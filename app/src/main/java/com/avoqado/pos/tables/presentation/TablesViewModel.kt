@@ -914,30 +914,36 @@ class TablesViewModel @Inject constructor(
     }
 
     /**
-     * Codex r6 R4: ¿la cuenta de esta tarjeta de la foto ([foto]; [alDia] con su id de ahora) sigue en su ficha? Otra caja pudo moverla a una
-     * mesa mientras el diálogo estaba abierto: entonces no se toca (ni se libera la ficha). Una mesa del plano, como hoy: sí.
+     * Codex r6 R4 y r7: ¿la cuenta [id] de la foto del diálogo sigue VIVA en la mesa o ficha que tenía en la foto ([foto])? Se revisa justo
+     * antes de SU petición: otra caja pudo cobrarla y abrir otra en esa mesa, o moverla, mientras el diálogo estaba abierto o mientras se
+     * anulaba la anterior del lote. Nunca se toma «la cuenta que esté ahora en la mesa». Se reconoce por el id de la foto, el de ahora
+     * ([id]) y, si era provisional, el que le dio el acuse (el mapeo del borrador).
      */
-    private fun sigueEnSuLugar(foto: DiningTable, alDia: DiningTable): Boolean {
-        if (!foto.isTabSlot) return true
-        val ids = setOfNotNull(foto.primaryCheck?.id, alDia.primaryCheck?.id)
-        val ficha = repository.tables.value.firstOrNull { it.id == foto.id } ?: return false
-        return ficha.openOrders.any { it.id in ids } || ficha.currentOrder?.id in ids
+    private suspend fun sigueEnSuLugar(vId: String, foto: DiningTable, id: String): Boolean {
+        val ids = mutableSetOf(id)
+        if (foto.isTabSlot) foto.primaryCheck?.id?.let { ids += it }
+        foto.openOrders.firstOrNull { it.id == id }?.takeIf { it.isProvisional }?.let { c ->
+            kotlinx.coroutines.withContext(discoParaFusionar) { repository.idVigente(vId, c.id) }.takeIf { it.isNotBlank() }?.let { ids += it }
+        }
+        val mesa = repository.tables.value.firstOrNull { it.id == foto.id } ?: return false
+        return mesa.openOrders.any { it.id in ids } || mesa.currentOrder?.id in ids
     }
 
-    /** Anula la cuenta de CADA mesa seleccionada (ocupadas) con una razón. */
+    /** Anula la cuenta de CADA mesa seleccionada (ocupadas) con una razón: la de la foto del diálogo, nunca otra (r7). */
     fun bulkAnular(seleccion: List<DiningTable>, reason: String, onDone: (Int, Int, String?) -> Unit) {
         val vId = venueId ?: return
         val sessionEpoch = tableSession.contextoActual()
         viewModelScope.launch {
-            val (siguen, cambiaron) = seleccion.map { it to conIdVigente(vId, it) }.partition { (foto, t) -> sigueEnSuLugar(foto, t) }
-            val tables = siguen.map { it.second }
             var ok = 0
-            var fail = cambiaron.size
+            var fail = 0
             // El MOTIVO de la primera que falló: "3 anuladas, 1 falló" sin decir por qué deja al
             // mesero sin su siguiente movimiento — y el motivo más probable es un cobro vivo.
-            var primerMotivo: String? = CUENTA_CAMBIO_DE_LUGAR.takeIf { cambiaron.isNotEmpty() }
-            tables.forEach { table ->
+            var primerMotivo: String? = null
+            seleccion.forEach { foto ->
+                val table = conIdVigente(vId, foto)
                 val order = table.primaryCheck ?: return@forEach
+                // r7: justo antes de su petición; si cambió de lugar no se anula ni se libera su mesa de origen.
+                if (!sigueEnSuLugar(vId, foto, order.id)) { if (primerMotivo == null) primerMotivo = CUENTA_CAMBIO_DE_LUGAR; fail++; return@forEach }
                 bloqueoDeSaldo(vId, setOf(order.id))?.let { if (primerMotivo == null) primerMotivo = it; fail++; return@forEach }
                 mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason) }.fold(
                     onSuccess = {
@@ -1034,14 +1040,14 @@ class TablesViewModel @Inject constructor(
         val sessionEpoch = tableSession.contextoActual()
         viewModelScope.launch {
             val target = conIdVigente(vId, destino)
-            // Codex r6 R4: lo que otra caja movió mientras el diálogo estaba abierto no se une (si es el destino, nada).
-            if (!sigueEnSuLugar(destino, target)) { onDone(0, origenes.size, CUENTA_CAMBIO_DE_LUGAR); return@launch }
-            val (siguen, cambiaron) = origenes.map { it to conIdVigente(vId, it) }.partition { (foto, t) -> sigueEnSuLugar(foto, t) }
-            val sources = siguen.map { it.second }
+            val pares = origenes.map { it to conIdVigente(vId, it) }
+            val sources = pares.map { it.second }
             val targetOrder = target.primaryCheck ?: return@launch
+            // r7: de qué mesa o ficha de la foto es cada cuenta (se revisa que siga ahí justo antes de su fusión).
+            val fotoDe = (pares + (destino to target)).flatMap { (foto, alDia) -> openOrderIds(alDia).map { it to foto } }.toMap()
             var ok = 0
-            var fail = cambiaron.size
-            var firstError: String? = CUENTA_CAMBIO_DE_LUGAR.takeIf { cambiaron.isNotEmpty() }
+            var fail = 0
+            var firstError: String? = null
             // 🔴 TODAS las cuentas abiertas, no solo la "actual" de cada mesa.
             // Unir el cheque actual dejaba la mesa origen OCUPADA con sus otros
             // cheques —el server la re-apunta a una cuenta hermana— y entonces
@@ -1056,7 +1062,7 @@ class TablesViewModel @Inject constructor(
             // se une ninguna (no queda una unión a medias por algo que ya se sabía).
             for (sourceOrderId in orderIds) {
                 motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
-                    discoParaFusionar))?.let { onDone(0, orderIds.size + cambiaron.size, it); return@launch }
+                    discoParaFusionar))?.let { onDone(0, orderIds.size, it); return@launch }
             }
             for (sourceOrderId in orderIds) {
                 // D62 (Codex r3 #1): las fusiones van una por una y pueden tardar; mientras, la cajera puede abrir otra cuenta de la lista
@@ -1064,11 +1070,18 @@ class TablesViewModel @Inject constructor(
                 // cuántas sí entraron (nunca se junta una cuenta con efectivo sin subir).
                 motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
                     discoParaFusionar))?.let { motivo ->
-                    fail = orderIds.size + cambiaron.size - ok
+                    fail += orderIds.size - ok - fail
                     if (firstError == null) firstError = motivo
                     repository.refresh(vId)
                     onDone(ok, fail, firstError)
                     return@launch
+                }
+                // r7 (Codex r6 R4): el destino y esta cuenta siguen vivos donde estaban en la foto; si no, ésta no se une.
+                val fotoOrigen = fotoDe[sourceOrderId]
+                if (!sigueEnSuLugar(vId, destino, targetOrder.id) || fotoOrigen == null || !sigueEnSuLugar(vId, fotoOrigen, sourceOrderId)) {
+                    fail++
+                    if (firstError == null) firstError = CUENTA_CAMBIO_DE_LUGAR
+                    continue
                 }
                 mutarCuenta(vId, setOf(targetOrder.id, sourceOrderId)) { repository.mergeOrders(vId, targetOrder.id, sourceOrderId) }.fold(
                     onSuccess = {

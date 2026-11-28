@@ -185,9 +185,9 @@ fun TablesScreen(
     val abrirCuenta: (() -> Unit)? = if (viewModel.puedeAbrirCuenta) ({ viewModel.selectTable(null); showAbrirCuenta = true }) else null
     // Codex r5 (antes de unir): lo que el diálogo de Unir o Anular muestra y confirma se guarda al abrirlo; un acuse que cambia el id de
     // una cuenta mientras tanto ya no la saca del diálogo (el ViewModel actúa con su id de ahora).
-    var fotoDelDialogo by remember { mutableStateOf<List<DiningTable>>(emptyList()) }
-    // Las mesas del plano, como siempre, al día; las tarjetas de «Sin mesa», de la foto (el ViewModel revalida que sigan en su ficha, r6 R4).
-    val seleccionDelDialogo = selectedOccupied.filterNot { it.isTabSlot } + fotoDelDialogo.filter { it.isTabSlot }
+    // r7: TODO lo seleccionado (mesas del plano y fichas) con la cuenta que se eligió; el ViewModel revisa, justo antes de cada petición, que
+    // esa cuenta siga viva donde estaba (nunca toma «la que esté ahora en la mesa»).
+    var seleccionDelDialogo by remember { mutableStateOf<List<DiningTable>>(emptyList()) }
     val avisoDeIsla by viewModel.avisoDeIsla.collectAsState()
     val rememberedTab by viewModel.rememberedTab.collectAsState()
     // Tablet con plano ⇒ el lienzo; tablet sin plano y teléfono ⇒ la lista con pestañas (spec 2026-10-09 §4.2-4.3).
@@ -357,10 +357,10 @@ fun TablesScreen(
             if (selectionMode) {
                 BulkActionBar(
                     selectedCount = selectedOccupied.size,
-                    onUnir = { fotoDelDialogo = selectedOccupied; showBulkUnir = true },
+                    onUnir = { seleccionDelDialogo = selectedOccupied; showBulkUnir = true },
                     onMover = { showBulkMover = true },
                     onAsignar = { showBulkAsignar = true },
-                    onAnular = { fotoDelDialogo = selectedOccupied; showBulkAnular = true },
+                    onAnular = { seleccionDelDialogo = selectedOccupied; showBulkAnular = true },
                     onCortesia = { showBulkCortesia = true },
                 )
             }

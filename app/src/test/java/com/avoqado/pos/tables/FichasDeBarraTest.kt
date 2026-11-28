@@ -303,7 +303,7 @@ class FichasDeBarraTest {
 
     @Test fun `anular, asignar y unir desde la tarjeta de Ana tocan sólo su cuenta, no la de Juan en la misma ficha`() = runTest {
         val f = ficha(1, juan, ana)
-        mesas.value = listOf(f)
+        mesas.value = listOf(f, mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9")))) // r7: el destino también está en el plano
         coEvery { repo.cancelOrder(any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.assignOrder(any(), any(), any()) } returns Result.success(Unit)
@@ -453,7 +453,7 @@ class FichasDeBarraTest {
         coEvery { api.getTables("v") } returns TablesResponse(data = listOf(mesa, ficha(1), ficha(2)))
         val cola = mockk<SyncOutbox>(relaxed = true)
         val pendientes = mutableListOf<AperturaPendiente>()
-        coEvery { cola.aperturasPendientes("v", any()) } answers { pendientes.toList() }
+        coEvery { cola.aperturasPendientes("v") } answers { pendientes.toList() }
         val root = java.nio.file.Files.createTempDirectory("fichas-reinicio").toFile()
         fun repo() = TableServiceRepository(api, PayloadCache(dao), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root))
         try {
@@ -533,14 +533,15 @@ class FichasDeBarraTest {
         coEvery { api.getTables("v") } returns TablesResponse(data = mesasDelServidor.toList())
         val cola = mockk<SyncOutbox>(relaxed = true)
         val pendientes = mutableListOf<AperturaPendiente>()
-        coEvery { cola.aperturasPendientes("v", any()) } answers {
-            pendientes.filter { secondArg<Boolean>() || !it.confirmada }
+        coEvery { cola.aperturasPendientes("v") } answers { pendientes.filter { !it.confirmada } }
+        coEvery { cola.aperturasConNombreConfirmadas("v", any(), any()) } answers {
+            pendientes.filter { it.confirmada && it.nombre != null && it.seq > secondArg<Long>() }.sortedByDescending { it.seq }.take(thirdArg<Int>())
         }
         return Plano(api, cola, mutableMapOf(), pendientes, mutableMapOf())
     }
 
     private fun juanEnF1(confirmada: Boolean = false) = AperturaPendiente(tableId = "f1", localOrderId = "l1", covers = 2, nombre = "Juan",
-        folio = "LOCAL-007", mesero = "Ana", creadaEnMillis = 1_795_000_000_000L, confirmada = confirmada)
+        folio = "LOCAL-007", mesero = "Ana", creadaEnMillis = 1_795_000_000_000L, confirmada = confirmada, seq = if (confirmada) 7 else 0)
 
     @Test fun `r6-5 una apertura ya confirmada cuya tarjeta no se guardo vuelve al reiniciar sin red, y deja de volver tras un refresco`() = runTest {
         val p = plano(mesa, ficha(1), ficha(2))
@@ -617,5 +618,59 @@ class FichasDeBarraTest {
         coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
         assertEquals(listOf(Triple(0, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR)), anular)
         assertEquals(listOf(Triple(0, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR), Triple(0, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR)), unir)
+    }
+
+    // MARK: - Tercera ola (Codex r7)
+
+    @Test fun `r7 anular no toca la cuenta nueva de la mesa 3 si otra caja cobro la elegida y abrio otra`() = runTest {
+        val elegida = OpenCheckSummary("o-vieja", "ORD-1")
+        val foto = mesa.copy(id = "m3", number = "3", openOrders = listOf(elegida)) // lo que el diálogo guardó al abrirse
+        mesas.value = listOf(foto.copy(openOrders = listOf(OpenCheckSummary("o-nueva", "ORD-2")))) // cobrada y reabierta por otra caja
+        coEvery { repo.cancelOrder(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
+        var r: Triple<Int, Int, String?>? = null
+        val subject = vm()
+        try {
+            subject.bulkAnular(listOf(foto), "Error de entrada") { ok, fail, m -> r = Triple(ok, fail, m) }
+            advanceUntilIdle()
+        } finally { subject.viewModelScope.cancel() }
+        coVerify(exactly = 0) { repo.cancelOrder(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.clearTable(any(), any(), any()) }
+        assertEquals(Triple(0, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR), r)
+    }
+
+    @Test fun `r7 en un lote de dos, la segunda que se mueve mientras se anula la primera se salta`() = runTest {
+        val primera = mesa.copy(openOrders = listOf(OpenCheckSummary("o-1", "ORD-1")))
+        val segunda = ficha(1, juan).soloLaCuenta(juan)
+        val m3 = mesa.copy(id = "m3", number = "3")
+        mesas.value = listOf(primera, ficha(1, juan), m3)
+        coEvery { repo.cancelOrder(venue, "o-1", any()) } answers {
+            mesas.value = listOf(primera, ficha(1), m3.copy(openOrders = listOf(juan))) // otra caja mueve a Juan a la mesa 3
+            Result.success(Unit)
+        }
+        coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
+        var r: Triple<Int, Int, String?>? = null
+        val subject = vm()
+        try {
+            subject.bulkAnular(listOf(primera, segunda), "Error de entrada") { ok, fail, m -> r = Triple(ok, fail, m) }
+            advanceUntilIdle()
+        } finally { subject.viewModelScope.cancel() }
+        coVerify(exactly = 1) { repo.cancelOrder(venue, "o-1", any()) }
+        coVerify(exactly = 0) { repo.cancelOrder(venue, "o-juan", any()) }
+        coVerify(exactly = 0) { repo.clearTable(venue, "f1", any()) }
+        assertEquals(Triple(1, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR), r)
+    }
+
+    @Test fun `r7 el refresco sólo pide confirmadas de ficha desde la última vista, con tope, y no la de una mesa del plano`() = runTest {
+        val p = plano(mesa, ficha(1), ficha(2))
+        p.pendientes += juanEnF1(confirmada = true) // seq 7
+        p.pendientes += AperturaPendiente(tableId = "m1", localOrderId = "l9", confirmada = true, seq = 8) // mesa del plano, sin nombre
+        p.promovidas["l1"] = "o-srv"
+        val r = p.repo()
+        r.refresh("v").getOrThrow()
+        coVerify { p.cola.aperturasConNombreConfirmadas("v", 0L, com.avoqado.pos.tables.data.TOPE_DE_CONFIRMADAS) }
+        r.refresh("v").getOrThrow()
+        coVerify { p.cola.aperturasConNombreConfirmadas("v", 7L, com.avoqado.pos.tables.data.TOPE_DE_CONFIRMADAS) }
+        assertEquals(50, com.avoqado.pos.tables.data.TOPE_DE_CONFIRMADAS)
     }
 }

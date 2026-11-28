@@ -883,22 +883,25 @@ class SyncOutbox @Inject constructor(
      * (Arreglo #2; Codex r5 #3: sí la de una cuenta ya cobrada y soltada aquí), y el plano rearma con ellas la tarjeta que no alcanzó a
      * guardarse si la app murió entre las dos escrituras (Codex r5 #5). Una fila ilegible se salta.
      */
-    suspend fun aperturasPendientes(venueId: String,
-        /** Codex r6 #5: también las ya confirmadas (`ACKED`, hasta que se purgan): la tarjeta pudo no guardarse antes del acuse. */
-        conConfirmadas: Boolean = false,
-    ): List<AperturaPendiente> = withContext(Dispatchers.IO) {
-        val filas = dao.pendingPayloads(venueId, SyncIntentTypes.OPEN_TABLE).map { it to false } +
-            (if (conConfirmadas) dao.ackedPayloads(venueId, SyncIntentTypes.OPEN_TABLE).map { it to true } else emptyList())
-        filas.mapNotNull { (row, confirmada) ->
-            runCatching {
-                val p = json.parseToJsonElement(row.payloadJson) as JsonObject
-                fun texto(k: String) = (p[k] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
-                AperturaPendiente(tableId = texto("tableId")!!, localOrderId = texto("localOrderId"),
-                    covers = (p["covers"] as? JsonPrimitive)?.content?.toIntOrNull(), nombre = texto("customerName"),
-                    folio = texto("folioLocal"), mesero = texto("meseroNombre"), creadaEnMillis = row.createdAt, confirmada = confirmada)
-            }.getOrNull()
-        }
+    suspend fun aperturasPendientes(venueId: String): List<AperturaPendiente> = withContext(Dispatchers.IO) {
+        dao.pendingPayloads(venueId, SyncIntentTypes.OPEN_TABLE).mapNotNull { aperturaDe(it.payloadJson, it.createdAt, confirmada = false) }
     }
+
+    /**
+     * Codex r6 #5 y r7: las aperturas de ficha (con nombre) ya confirmadas después de la secuencia [desdeSeq] (la última que el plano vio
+     * resuelta), las más nuevas primero, a lo más [tope]. La tarjeta pudo no guardarse antes del acuse.
+     */
+    suspend fun aperturasConNombreConfirmadas(venueId: String, desdeSeq: Long, tope: Int): List<AperturaPendiente> = withContext(Dispatchers.IO) {
+        dao.aperturasConNombreConfirmadas(venueId, desdeSeq, tope).mapNotNull { aperturaDe(it.payloadJson, it.createdAt, confirmada = true, it.seq) }
+    }
+
+    private fun aperturaDe(payloadJson: String, creadaEn: Long, confirmada: Boolean, seq: Long = 0): AperturaPendiente? = runCatching {
+        val p = json.parseToJsonElement(payloadJson) as JsonObject
+        fun texto(k: String) = (p[k] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+        AperturaPendiente(tableId = texto("tableId")!!, localOrderId = texto("localOrderId"),
+            covers = (p["covers"] as? JsonPrimitive)?.content?.toIntOrNull(), nombre = texto("customerName"),
+            folio = texto("folioLocal"), mesero = texto("meseroNombre"), creadaEnMillis = creadaEn, confirmada = confirmada, seq = seq)
+    }.getOrNull()
 
     suspend fun secuenciaActual(): Long = withContext(Dispatchers.IO) { maxOf(dao.sequenceState() ?: 0L, dao.maxSeq()) }
 
@@ -1033,4 +1036,6 @@ data class AperturaPendiente(
     val creadaEnMillis: Long = 0,
     /** Ya subió (`ACKED`): el SERVIDOR la conoce con el id al que el borrador liga [localOrderId]. */
     val confirmada: Boolean = false,
+    /** La secuencia de la cola (sólo en las confirmadas: la marca de hasta dónde el plano ya las vio resueltas). */
+    val seq: Long = 0,
 )

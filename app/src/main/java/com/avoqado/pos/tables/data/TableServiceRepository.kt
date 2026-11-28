@@ -12,6 +12,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "TableServiceRepository"
+/** Codex r7: a lo más tantas aperturas de ficha confirmadas por lectura (las más nuevas). */
+internal const val TOPE_DE_CONFIRMADAS = 50
 /**
  * Cobrada en el servidor: no se reabre (otro cobro es venta nueva). Cancelada o borrada NO cuentan: un abono cobrado sin red
  * que llega tarde la reabre (avoqado-server `estadoAlRecibirDinero`, `services/shared/orderBalance.ts`; Codex r7).
@@ -103,8 +105,8 @@ class TableServiceRepository @Inject constructor(
         val liberadasSinRed: List<LiberadaSinRed> = emptyList(),
         /** D8: la última respuesta buena de /tables dijo que el servidor entiende `OPEN_TABLE.visitaNueva`. */
         val servidorConVisitaNueva: Boolean = false,
-        /** Codex r6 #5: aperturas con nombre ya confirmadas que una respuesta buena de /tables ya resolvió (no se rearman). */
-        val confirmadasVistas: Set<String> = emptySet(),
+        /** Codex r6 #5 y r7: la secuencia de la última apertura con nombre confirmada que una respuesta buena de /tables ya resolvió. */
+        val ultimaConfirmadaVista: Long = 0,
     )
 
     /**
@@ -133,8 +135,8 @@ class TableServiceRepository @Inject constructor(
     @Volatile private var liberadas: List<LiberadaSinRed> = emptyList()
     /** D8 (Codex r1 #6): sólo con un servidor que entiende la visita nueva se suelta una mesa sin red (uno viejo podría juntarlas). */
     @Volatile private var servidorConVisitaNueva: Boolean = false
-    /** Codex r6 #5: ids locales de aperturas confirmadas que /tables ya resolvió; viajan con el plano, en la misma escritura. */
-    @Volatile private var confirmadasVistas: Set<String> = emptySet()
+    /** Codex r6 #5 y r7: hasta qué secuencia de la cola /tables ya resolvió las aperturas confirmadas; viaja con el plano. */
+    @Volatile private var ultimaConfirmadaVista: Long = 0
     // Un GET /tables a la vez: dos en el aire pueden llegar al revés y la foto vieja pisar a la nueva.
     // ponytail: si un GET se cuelga, los demás esperan su timeout; cola por sucursal si algún día estorba.
     private val refrescos = Mutex()
@@ -209,7 +211,7 @@ class TableServiceRepository @Inject constructor(
         _tables.value = emptyList()
         liberadas = emptyList()
         servidorConVisitaNueva = false
-        confirmadasVistas = emptySet()
+        ultimaConfirmadaVista = 0
         _ownership.value = TableOwnership()
         tablesVersion = null
         _floorPlanVersionFromTables.value = null
@@ -296,9 +298,9 @@ class TableServiceRepository @Inject constructor(
         // D8: cómo estaba el trabajo de cada cuenta soltada ANTES del GET (una respuesta pedida antes de que suba no la suelta).
         val estadoDeMarcas = marcas.associateWith { estadoDeLaMarca(venueId, it) }
         // Codex r6 #5: las aperturas confirmadas ANTES del GET quedan resueltas por su respuesta (la trae o ya se cerró). Sin leerlas, como antes.
-        val confirmadasAntes = try {
-            syncOutbox.aperturasPendientes(venueId, conConfirmadas = true).filter { it.confirmada }.mapNotNullTo(mutableSetOf()) { it.localOrderId }
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+        // r7: sólo las de ficha confirmadas desde la última vista, con tope (no el historial), y fuera del hilo de pantalla.
+        val confirmadasAntes = try { syncOutbox.aperturasConNombreConfirmadas(venueId, ultimaConfirmadaVista, TOPE_DE_CONFIRMADAS) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
         _isLoading.value = true
         try {
             val response = apiService.getTables(venueId)
@@ -318,8 +320,8 @@ class TableServiceRepository @Inject constructor(
                     // vuelve a ver como hoy y la siguiente cuenta de esa mesa se abre como siempre.
                     liberadas.associateWith { if (!conVisitaNueva) EstadoDeMarca.ANULADA else estadoDeMarcas[it] ?: EstadoDeMarca.EN_CAMINO })
                 // Codex r5 #5: la cuenta con nombre cuya tarjeta no alcanzó a guardarse (el SERVIDOR aún no la conoce) no se pierde.
-                val tables = conAperturasPendientes(venueId, conMarcas, vivas, conConfirmadas = false)
-                val vistas = confirmadasAntes ?: confirmadasVistas
+                val tables = conAperturasPendientes(venueId, conMarcas, vivas, ligadasA = confirmadasAntes.orEmpty())
+                val vistas = maxOf(ultimaConfirmadaVista, confirmadasAntes?.maxOfOrNull { it.seq } ?: 0)
                 val ownership = TableOwnership(response.settings?.enforceTableOwnership == true,
                     response.viewer?.staffId, response.viewer?.canManageAllTables ?: true, roleManager.canSettleAnyTable)
                 // Con cuentas provisionales la lista no está reconciliada: sin versión, la siguiente vuelta vuelve a pedir
@@ -333,7 +335,7 @@ class TableServiceRepository @Inject constructor(
                         ownership.canManageAll, versionGuardada, response.floorPlanVersion, vivas, conVisitaNueva, vistas)))
                 liberadas = vivas
                 servidorConVisitaNueva = conVisitaNueva
-                confirmadasVistas = vistas
+                ultimaConfirmadaVista = vistas
                 tablesVersion = versionGuardada
                 _floorPlanVersionFromTables.value = response.floorPlanVersion
                 _tables.value = tables
@@ -369,7 +371,7 @@ class TableServiceRepository @Inject constructor(
         }
         payloadCache.saveDurable(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId,
             cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, _ownership.value.enforced, _ownership.value.staffId,
-                _ownership.value.canManageAll, tablesVersion, floorPlanVersionFromTables, liberadas, servidorConVisitaNueva, confirmadasVistas)))
+                _ownership.value.canManageAll, tablesVersion, floorPlanVersionFromTables, liberadas, servidorConVisitaNueva, ultimaConfirmadaVista)))
         _tables.value = tables
     }
 
@@ -460,7 +462,7 @@ class TableServiceRepository @Inject constructor(
         val nuevas = liberadas - rechazadas.toSet()
         payloadCache.saveDurable(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId,
             cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, _ownership.value.enforced, _ownership.value.staffId,
-                _ownership.value.canManageAll, null, floorPlanVersionFromTables, nuevas, servidorConVisitaNueva, confirmadasVistas)))
+                _ownership.value.canManageAll, null, floorPlanVersionFromTables, nuevas, servidorConVisitaNueva, ultimaConfirmadaVista)))
         tablesVersion = null
         liberadas = nuevas
         _tables.value = tables
@@ -484,22 +486,27 @@ class TableServiceRepository @Inject constructor(
      * Codex r5 #5: la app pudo morir entre guardar el `OPEN_TABLE` de una cuenta con nombre y guardar su tarjeta: la cola la conserva y el
      * plano no. Cada apertura con nombre que [tables] no trae (por su id local ni por el del servidor) y que no se soltó aquí ([marcas])
      * vuelve a su ficha como la dejó [markTableOccupiedLocally]. Las mesas del plano no cambian. Si la cola no se puede leer, [tables] tal cual.
-     * - [conConfirmadas] (sin respuesta de /tables, r6 #5): también las ya confirmadas, con su id del servidor, hasta que una respuesta
-     *   buena las resuelva ([confirmadasVistas]).
+     * - [confirmadas] (sin respuesta de /tables, r6 #5): también las ya confirmadas, con su id del servidor, posteriores a la última que
+     *   una respuesta buena resolvió ([ultimaConfirmadaVista]). Todo en IO (r7).
      * - r6 R3: si se perdió el acuse y /tables ya trae en esa ficha una cuenta del servidor con el mismo nombre que no es de otra apertura,
      *   ésa es la real: no se agrega la provisional.
      */
     private suspend fun conAperturasPendientes(venueId: String, tables: List<DiningTable>, marcas: List<LiberadaSinRed>,
-        conConfirmadas: Boolean = true): List<DiningTable> {
-        val aperturas = try { syncOutbox.aperturasPendientes(venueId, conConfirmadas = true) }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { return tables }
-        val reales = aperturas.mapNotNull { a -> a.localOrderId?.let { l -> idDelServidor(venueId, l).takeIf { it != l } } }
-        val ligadas = reales.toMutableSet() // las cuentas del servidor que ya son de alguna apertura (o que una provisional ya tomó)
+        /** Las confirmadas que se rearman (sólo sin respuesta de /tables). */
+        confirmadas: List<com.avoqado.pos.core.data.sync.AperturaPendiente> = emptyList(),
+        /** Otras aperturas confirmadas que sólo cuentan para saber qué cuenta del servidor ya es de alguna (R3). */
+        ligadasA: List<com.avoqado.pos.core.data.sync.AperturaPendiente> = emptyList(),
+    ): List<DiningTable> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        // r7: sólo aperturas de ficha (con nombre): ningún borrador de mesas del plano ni del historial ya resuelto.
+        val aperturas = try {
+            syncOutbox.aperturasPendientes(venueId).filter { it.nombre != null } + confirmadas
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { return@withContext tables }
+        val ligadas = (aperturas + ligadasA).mapNotNullTo(mutableSetOf()) { a ->
+            a.localOrderId?.let { l -> idDelServidor(venueId, l).takeIf { it != l } }
+        } // las cuentas del servidor que ya son de alguna apertura (o que una provisional ya tomó)
         var result = tables
         for (a in aperturas) {
             val local = a.localOrderId ?: continue
-            if (a.nombre == null) continue
-            if (a.confirmada && (!conConfirmadas || local in confirmadasVistas)) continue
             val real = idDelServidor(venueId, local)
             if (a.confirmada && real == local) continue // sin la liga del acuse no se sabe su id
             val ids = setOf(local, real)
@@ -514,17 +521,19 @@ class TableServiceRepository @Inject constructor(
                 createdAt = java.time.Instant.ofEpochMilli(a.creadaEnMillis).toString(), isProvisional = !a.confirmada)
             result = result.map { if (it.id == ficha.id) it.copy(status = "OCCUPIED", openOrders = it.openOrders + check) else it }
         }
-        return result
+        result
     }
 
     /** Siempre dentro de `floorWrites`: [conAperturasPendientes] sobre el plano cargado; si rearmó alguna, se guarda antes de pintarla. */
     private suspend fun reponerAperturas(venueId: String) {
         if (loadedVenueId != venueId) return
-        val tables = conAperturasPendientes(venueId, _tables.value, liberadas)
+        val confirmadas = try { syncOutbox.aperturasConNombreConfirmadas(venueId, ultimaConfirmadaVista, TOPE_DE_CONFIRMADAS) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        val tables = conAperturasPendientes(venueId, _tables.value, liberadas, confirmadas)
         if (tables == _tables.value) return
         payloadCache.saveDurable(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId,
             cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, _ownership.value.enforced, _ownership.value.staffId,
-                _ownership.value.canManageAll, null, floorPlanVersionFromTables, liberadas, servidorConVisitaNueva, confirmadasVistas)))
+                _ownership.value.canManageAll, null, floorPlanVersionFromTables, liberadas, servidorConVisitaNueva, ultimaConfirmadaVista)))
         tablesVersion = null
         _tables.value = tables
     }
@@ -575,7 +584,7 @@ class TableServiceRepository @Inject constructor(
             // Sin versión: la siguiente vuelta del sondeo vuelve a pedir /tables (lo guardado ya no es la foto del servidor).
             payloadCache.saveDurable(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId,
                 cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, _ownership.value.enforced, _ownership.value.staffId,
-                    _ownership.value.canManageAll, null, floorPlanVersionFromTables, nuevas, servidorConVisitaNueva, confirmadasVistas)))
+                    _ownership.value.canManageAll, null, floorPlanVersionFromTables, nuevas, servidorConVisitaNueva, ultimaConfirmadaVista)))
             tablesVersion = null
             liberadas = nuevas
             _tables.value = tables
@@ -598,7 +607,7 @@ class TableServiceRepository @Inject constructor(
             _floorPlanVersionFromTables.value = blob.floorPlanVersion
             liberadas = blob.liberadasSinRed
             servidorConVisitaNueva = blob.servidorConVisitaNueva
-            confirmadasVistas = blob.confirmadasVistas
+            ultimaConfirmadaVista = blob.ultimaConfirmadaVista
             _tables.value = blob.tables
             _ownership.value = TableOwnership(blob.enforced, blob.staffId, blob.canManageAll, roleManager.canSettleAnyTable)
         }.onFailure { Log.e(TAG, "❌ Cache de mesas corrupto: ${it.message}") }

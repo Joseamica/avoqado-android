@@ -126,7 +126,13 @@ class F04SyncSequenceSqlTest {
         override suspend fun pendingCount(venueId: String): Int = error("Not used")
         override suspend fun heldCount(venueId: String): Int = error("Not used")
         override suspend fun pendingPayloads(venueId: String, type: String): List<SyncIntentPayload> = error("Not used")
-        override suspend fun ackedPayloads(venueId: String, type: String): List<SyncIntentPayload> = error("Not used")
+        /** Cuenta con nombre (r7): el SQL real de las aperturas de ficha confirmadas desde una secuencia, con tope. */
+        override suspend fun aperturasConNombreConfirmadas(venueId: String, desdeSeq: Long, tope: Int): List<AperturaConfirmadaFila> =
+            db.prepareStatement(APERTURAS_CON_NOMBRE_CONFIRMADAS_SQL.replace(":venueId", "?").replace(":desdeSeq", "?").replace(":tope", "?")).use {
+                it.setString(1, venueId); it.setLong(2, desdeSeq); it.setInt(3, tope)
+                it.executeQuery().use { r -> buildList { while (r.next()) add(AperturaConfirmadaFila(r.getString("id"), r.getLong("seq"),
+                    r.getString("payload_json"), r.getLong("created_at"))) } }
+            }
         /** D5 · B3 (C3): el SQL real del conteo de rechazos (el mismo «Liberar mesa» cuenta una vez). */
         override suspend fun rejectedCount(venueId: String): Int =
             db.prepareStatement(REJECTED_COUNT_SQL.replace(":venueId", "?")).use {
@@ -153,6 +159,23 @@ class F04SyncSequenceSqlTest {
             assertEquals(4L, filas.single { it.id == "nuevo-ok" }.seq)
             assertEquals("sin foto: sólo lo sin resolver", setOf("viejo-pendiente", "viejo-rechazo", "nuevo-retenido"),
                 f.dao.filasDesde("v1", Long.MAX_VALUE).map { it.id }.toSet())
+        }
+    }
+
+    @Test fun `r7 las aperturas confirmadas que lee Mesas son solo de ficha, de su sucursal, despues de la ultima vista y con tope`() = runBlocking {
+        Fixture().use { f ->
+            fun apertura(id: String, venue: String = "v1", status: String = "ACKED", nombre: Boolean = true, type: String = "OPEN_TABLE") =
+                intent(id, venue, status).copy(type = type,
+                    payloadJson = if (nombre) "{\"tableId\":\"f1\",\"localOrderId\":\"l-$id\",\"customerName\":\"Juan\"}" else "{\"tableId\":\"m1\",\"localOrderId\":\"l-$id\"}")
+            f.write { f.dao.insertWithNextSeq(apertura("vieja")) } // seq 1: ya vista
+            for (i in 1..4) f.write { f.dao.insertWithNextSeq(apertura("ficha-$i")) } // seq 2..5
+            f.write { f.dao.insertWithNextSeq(apertura("mesa", nombre = false)) }
+            f.write { f.dao.insertWithNextSeq(apertura("pendiente", status = "PENDING")) }
+            f.write { f.dao.insertWithNextSeq(apertura("ronda", type = "ADD_ITEMS")) }
+            f.write { f.dao.insertWithNextSeq(apertura("otra", venue = "v2")) }
+            assertEquals(listOf("ficha-4", "ficha-3", "ficha-2", "ficha-1"), f.dao.aperturasConNombreConfirmadas("v1", 1, 50).map { it.id })
+            assertEquals(listOf("ficha-4", "ficha-3"), f.dao.aperturasConNombreConfirmadas("v1", 1, 2).map { it.id })
+            assertTrue(f.dao.aperturasConNombreConfirmadas("v1", 5, 50).isEmpty())
         }
     }
 

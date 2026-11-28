@@ -609,6 +609,7 @@ class TableOrderCuentaGarantizadaTest {
     private fun floor(): TablesViewModel {
         every { repository.isLoading } returns MutableStateFlow(false)
         return TablesViewModel(repository, mockk(relaxed = true), session, mockk(relaxed = true), storage, outbox, mockk(relaxed = true), com.avoqado.pos.tables.data.FloorPlanRepository(io.mockk.mockk(relaxed = true), io.mockk.mockk(relaxed = true)), io.mockk.mockk(relaxed = true), io.mockk.mockk<com.avoqado.pos.tables.data.ApiFuenteDeVersiones>(relaxed = true), io.mockk.mockk(relaxed = true))
+            .also { it.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext }
     }
     private fun table(id: String = "o1", tableId: String = "t1", provisional: Boolean = true) =
         DiningTable(tableId, "5", openOrders = listOf(OpenCheckSummary(id, "LOCAL", total = 0.0, isProvisional = provisional)))
@@ -915,6 +916,7 @@ class TableOrderCuentaGarantizadaTest {
             coEvery { repository.cancelOrder(any(), any(), any()) } returns Result.success(Unit)
             coEvery { repository.clearTable(any(), any(), any()) } returns Result.success(Unit)
             var completed = false
+            every { repository.tables } returns MutableStateFlow(listOf(table(), table("b", "t2"))) // r7: la cuenta sigue en su mesa
             f.bulkAnular(listOf(table()), "Cancelación autorizada") { ok, fail, _ -> assertEquals(1, ok); assertEquals(0, fail); completed = true }
             advanceUntilIdle(); assertTrue(completed); assertEquals(b, session.current())
             assertTrue(a.exitToFloor()); f.startOrdering(table()) {}; assertFalse(session.current()!!.saldoSinRedConocido)
@@ -943,6 +945,7 @@ class TableOrderCuentaGarantizadaTest {
             f.startOrdering(table("other", "t3")) {}; val other = session.current()
             coEvery { repository.mergeOrders(any(), any(), any()) } returns Result.success(Unit)
             var finished = false
+            every { repository.tables } returns MutableStateFlow(listOf(table(), table("target", "t2"))) // r7: siguen en su mesa
             f.bulkUnir(table("target", "t2"), listOf(table())) { ok, fail, _ -> assertEquals(1, ok); assertEquals(0, fail); finished = true }
             advanceUntilIdle(); assertTrue(finished); assertEquals(other, session.current())
             assertTrue(a.exitToFloor()); f.startOrdering(table()) {}; assertFalse(session.current()!!.saldoSinRedConocido)
