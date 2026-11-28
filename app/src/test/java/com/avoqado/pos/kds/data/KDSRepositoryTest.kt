@@ -298,7 +298,8 @@ class KDSRepositoryTest {
     }
 
     @Test fun `D2 regla G sin respuesta, cualquier 5xx o cuerpo ilegible es incierto`() = runTest {
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        // Sin red: el reintento único (conexión vieja) también falla.
+        repeat(2) { server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)) }
         assertEquals("sin red", TerminarRespuesta.Incierto, repo.terminar("k1", vistas))
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         assertEquals("sin respuesta (tiempo agotado)", TerminarRespuesta.Incierto, repo.terminar("k1", vistas))
@@ -319,6 +320,33 @@ class KDSRepositoryTest {
 
         assertEquals(TerminarRespuesta.Incierto, repo.terminar("k1", listOf(FilaVista("r1", 3))))
         assertEquals("OkHttp no reenvió el POST", 1, server.requestCount)
+    }
+    private val terminadaOk = """{"success":true,"data":{"terminada":true,"pendientesDeLiberar":[],"items":[]}}"""
+
+    /** Aparato real (SAMSUNG): la primera conexión del pool estaba muerta y el POST nunca llegó; con el cuerpo de una sola vez OkHttp ya no reintenta. */
+    @Test fun `D2 conexion vieja - la conexion se cae sin respuesta y el unico reintento confirma`() = runTest {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        server.enqueue(MockResponse().setBody(terminadaOk))
+
+        assertEquals(TerminarRespuesta.Confirmado(true, emptyList(), emptyList()), repo.terminar("k1", listOf(FilaVista("r1", 3))))
+        assertEquals(2, server.requestCount)
+        // Mismo cuerpo y mismas vistas en los dos intentos.
+        val primero = server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()
+        assertEquals(primero, server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8())
+    }
+    @Test fun `D2 conexion vieja - dos caidas seguidas quedan inciertas con exactamente 2 peticiones`() = runTest {
+        repeat(2) { server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)) }
+        server.enqueue(MockResponse().setBody(terminadaOk))
+
+        assertEquals(TerminarRespuesta.Incierto, repo.terminar("k1", listOf(FilaVista("r1", 3))))
+        assertEquals(2, server.requestCount)
+    }
+    @Test fun `D2 un tiempo agotado no se reintenta - incierto con 1 peticion`() = runTest {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        server.enqueue(MockResponse().setBody(terminadaOk))
+
+        assertEquals(TerminarRespuesta.Incierto, repo.terminar("k1", listOf(FilaVista("r1", 3))))
+        assertEquals(1, server.requestCount)
     }
     @Test fun `D2 regla G un no del servidor trae su mensaje y su codigo`() = runTest {
         server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"La comanda cambió. Revisa el tablero.","code":"KDS_FINISH_STALE"}"""))

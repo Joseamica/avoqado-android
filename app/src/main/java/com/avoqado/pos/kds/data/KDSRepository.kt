@@ -212,7 +212,13 @@ class KDSRepository @Inject constructor(
             override fun writeTo(sink: okio.BufferedSink) = original.writeTo(sink)
             override fun isOneShot() = true
         }).build()
-        return ejecutar(unaVez).fold(
+        // Conexión vieja del pool («unexpected end of stream», visto en un aparato): con el cuerpo de una sola vez OkHttp ya no reintenta,
+        // así que UN reintento explícito, con el mismo cuerpo y las mismas vistas. Es seguro: el SERVIDOR contesta éxito si ya no queda
+        // nada por terminar y 409 KDS_FINISH_STALE si la deshicieron entre los dos. Un tiempo agotado no se reintenta. Nunca más de 2.
+        val primero = ejecutar(unaVez)
+        val falla = primero.exceptionOrNull()
+        val resultado = if (falla is java.io.IOException && falla !is java.io.InterruptedIOException) ejecutar(unaVez) else primero
+        return resultado.fold(
             onSuccess = { body ->
                 runCatching { jsonTolerante.decodeFromString<TerminarCuerpo>(body).data }.getOrNull()
                     ?.let { TerminarRespuesta.Confirmado(it.terminada, it.pendientesDeLiberar, it.items) }
