@@ -16,6 +16,7 @@ import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.data.TablesVersionPoller
 import com.avoqado.pos.tables.domain.FloorLayout
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
+import com.avoqado.pos.tables.domain.etiqueta
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -545,6 +546,8 @@ class TablesViewModel @Inject constructor(
                 mode = TableSession.Mode.ORDERING,
                 isProvisional = order.isProvisional,
                 meseroNombre = order.waiterName?.takeIf { it.isNotBlank() },
+                esFicha = table.isTabSlot,
+                nombreDeCuenta = order.name,
             ),
         ) ?: return
         _selectedTableId.value = null
@@ -566,6 +569,8 @@ class TablesViewModel @Inject constructor(
                 mode = TableSession.Mode.ORDERING,
                 isProvisional = check.isProvisional,
                 meseroNombre = check.waiterName?.takeIf { it.isNotBlank() },
+                esFicha = table.isTabSlot,
+                nombreDeCuenta = check.name,
             ),
         ) ?: return
         _selectedTableId.value = null
@@ -636,6 +641,8 @@ class TablesViewModel @Inject constructor(
                     isProvisional = order.isProvisional,
                     // D4: el «Atendió» del ticket es el mesero dueño de la cuenta, también sin red (resumen del plano).
                     meseroNombre = order.waiterName?.takeIf { it.isNotBlank() },
+                    esFicha = table.isTabSlot,
+                    nombreDeCuenta = order.name,
                 ),
             )
             _selectedTableId.value = null
@@ -697,7 +704,7 @@ class TablesViewModel @Inject constructor(
                     // The cancelled order must never keep steering a session.
                     tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
                     lanHub.release(table.id)
-                    _actionState.value = TableActionState.Success("Cuenta anulada — Mesa ${table.number} liberada")
+                    _actionState.value = TableActionState.Success("Cuenta anulada — ${table.etiqueta} liberada")
                     _selectedTableId.value = null
                 },
                 onFailure = { e ->
@@ -984,7 +991,7 @@ class TablesViewModel @Inject constructor(
                 val balance = order.preBillBalance
                 val receipt = ReceiptData(
                     orderNumber = order.orderNumber,
-                    orderType = "Mesa ${table.number} - PRE-CUENTA",
+                    orderType = "${table.etiqueta} - PRE-CUENTA",
                     items = renglonesDePreCuenta(order.items),
                     subtotal = subtotal,
                     taxAmount = cents(order.addedTaxAmount),

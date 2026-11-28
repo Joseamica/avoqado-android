@@ -927,7 +927,8 @@ fun TableOrderScreen(
     }
 
     if (showMoveDialog) {
-        val freeTables = floorTables.filter { it.isAvailable && it.id != active.tableId }
+        // Mover nunca ofrece fichas de barra (para eso está Unir).
+        val freeTables = com.avoqado.pos.tables.domain.destinosDeMover(floorTables, origen = active.tableId)
         MoveTableDialog(
             tables = freeTables,
             onDismiss = { showMoveDialog = false },
@@ -1118,7 +1119,7 @@ fun TableOrderScreen(
             items = listOf(
                 com.avoqado.pos.pos.data.model.CartItem(
                     type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
-                    name = "Cuenta Mesa ${session?.tableNumber ?: ""}",
+                    name = "Cuenta ${session?.etiqueta ?: "Mesa"}",
                     unitPrice = paymentSeedCents,
                 ),
             ),
@@ -1159,7 +1160,7 @@ fun TableOrderScreen(
                 items = listOf(
                     com.avoqado.pos.pos.data.model.CartItem(
                         type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
-                        name = "Cuenta Mesa ${session?.tableNumber ?: ""}",
+                        name = "Cuenta ${session?.etiqueta ?: "Mesa"}",
                         unitPrice = subtotal,
                     ),
                 ),
@@ -3430,7 +3431,7 @@ private fun MergeOrdersDialog(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "Mesa ${mesa.number} · ${cuenta.itemCount} artículo(s)",
+                                text = (if (mesa.isTabSlot) mesa.number else "Mesa ${mesa.number}") + " · ${cuenta.itemCount} artículo(s)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

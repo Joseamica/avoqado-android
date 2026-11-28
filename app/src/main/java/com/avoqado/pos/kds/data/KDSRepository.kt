@@ -289,7 +289,11 @@ class KDSRepository @Inject constructor(
 
             // KDS 3.6: la comanda de una mesa dice cuál («Mesa 8»), no «En tienda». Servidor viejo = sin el campo.
             val mesa = json.optString("tableNumber", "").takeIf { it.isNotBlank() && it != "null" }
-            val displayType = if (mesa != null) {
+            // Cuenta con nombre: el SERVIDOR manda la etiqueta aditiva («Juan» en una ficha); uno viejo, sólo el número.
+            val etiqueta = json.optString("etiqueta", "").takeIf { it.isNotBlank() && it != "null" }
+            val displayType = if (etiqueta != null) {
+                etiqueta
+            } else if (mesa != null) {
                 "Mesa $mesa"
             } else {
                 when (orderType) {

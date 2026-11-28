@@ -29,6 +29,11 @@ data class DiningTable(
     /** Tamaño propio (spec 2026-10-12), 0–1 de la cuadrícula de su área; null = automático. Servidores viejos no lo mandan. */
     val width: Double? = null,
     val height: Double? = null,
+    /**
+     * Ficha de barra (cuenta con nombre, 27-nov): una mesa real sin lugar en el plano («Barra N») donde vive una cuenta «Juan».
+     * No se dibuja en el plano ni en las pestañas: sus cuentas salen en «Sin mesa». Servidores viejos no lo mandan (= mesa).
+     */
+    val isTabSlot: Boolean = false,
 ) {
     /**
      * ¿Hay dinero vivo en esta mesa? Se mira la CUENTA, no el campo `status`.

@@ -63,8 +63,14 @@ class TableSession @Inject constructor() {
          * cobro; la quitan volver al piso y `finalizar`. Un ACK a media pantalla no la quita. Apagada (siempre en B1), todo como antes.
          */
         val cobroSinRed: Boolean = false,
+        /** Cuenta con nombre: la mesa es una ficha de barra («Barra N»); la cuenta se llama [nombreDeCuenta], no «Mesa N». */
+        val esFicha: Boolean = false,
+        /** El nombre de la cuenta («Juan»), guardado desde el toque: tarjeta, comanda, MARCHAR, pre-cuenta y ticket lo dicen sin red. */
+        val nombreDeCuenta: String? = null,
     ) {
-        val label: String get() = "Mesa $tableNumber" + (areaName?.let { " · $it" } ?: "")
+        /** «Juan» (ficha con nombre), «Barra 7» (ficha sin nombre) o «Mesa 5»: lo que dicen la comanda, los avisos y los impresos. */
+        val etiqueta: String get() = com.avoqado.pos.tables.domain.etiquetaDeMesa(tableNumber, esFicha, nombreDeCuenta)
+        val label: String get() = etiqueta + (areaName?.let { " · $it" } ?: "")
         val idsDeLaOrden: Set<String> get() = setOfNotNull(orderId, localOrderId)
     }
 

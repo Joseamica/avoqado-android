@@ -71,6 +71,9 @@ import com.avoqado.pos.designsystem.theme.SurfaceDark
 import com.avoqado.pos.designsystem.theme.SurfaceVariantDark
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
+import com.avoqado.pos.tables.domain.claveDeSeleccion
+import com.avoqado.pos.tables.domain.destinosDeMover
+import com.avoqado.pos.tables.domain.etiqueta
 import java.util.Locale
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.SnackbarDuration
@@ -168,9 +171,14 @@ fun TablesScreen(
     val actionHint by viewModel.actionHint.collectAsState()
     val bulkCtx = androidx.compose.ui.platform.LocalContext.current
     fun exitSelection() { selectionMode = false; selectedIds = emptySet() }
-    val selectedOccupied = tables.filter { it.id in selectedIds && it.isOccupied }
 
     val layout by viewModel.layout.collectAsState()
+    // Cuenta con nombre: una tarjeta de «Sin mesa» se selecciona por SU cuenta (Arreglo #3); una mesa del plano, por su id.
+    val selectedOccupied = tables.filter { !it.isTabSlot && it.id in selectedIds && it.isOccupied } +
+        layout.cuentasSinMesa.map { it.first }.filter { it.claveDeSeleccion() in selectedIds }
+    // Arreglo #8: el contador «N/M ocupadas» es de las mesas del plano; las fichas no cuentan.
+    val mesasDelPlano = tables.filterNot { it.isTabSlot }
+    var showAbrirCuenta by remember { mutableStateOf(false) }
     val avisoDeIsla by viewModel.avisoDeIsla.collectAsState()
     val rememberedTab by viewModel.rememberedTab.collectAsState()
     // Tablet con plano ⇒ el lienzo; tablet sin plano y teléfono ⇒ la lista con pestañas (spec 2026-10-09 §4.2-4.3).
@@ -191,7 +199,8 @@ fun TablesScreen(
     val onTableTap: (DiningTable) -> Unit = { t ->
         if (selectionMode) {
             if (t.isOccupied) {
-                selectedIds = if (t.id in selectedIds) selectedIds - t.id else selectedIds + t.id
+                val clave = t.claveDeSeleccion()
+                selectedIds = if (clave in selectedIds) selectedIds - clave else selectedIds + clave
             }
         } else if (t.isOccupied) {
             // Entra SIEMPRE a la cuenta principal de la mesa (Square no
@@ -226,23 +235,25 @@ fun TablesScreen(
                 onShowUnplaced = { showUnplaced = true },
                 selectionMode = selectionMode,
                 selectedCount = selectedOccupied.size,
-                occupiedCount = tables.count { it.isOccupied },
-                totalCount = tables.size,
+                occupiedCount = mesasDelPlano.count { it.isOccupied },
+                totalCount = mesasDelPlano.size,
                 isLoading = isLoading,
                 onRefresh = { viewModel.refresh() },
                 onAcciones = { selectionMode = true },
                 onListo = { exitSelection() },
+                onAbrirCuenta = { showAbrirCuenta = true },
             )
         } else {
             TablesHeader(
                 selectionMode = selectionMode,
                 selectedCount = selectedOccupied.size,
-                occupiedCount = tables.count { it.isOccupied },
-                totalCount = tables.size,
+                occupiedCount = mesasDelPlano.count { it.isOccupied },
+                totalCount = mesasDelPlano.size,
                 isLoading = isLoading,
                 onAcciones = { selectionMode = true },
                 onListo = { exitSelection() },
                 onRefresh = { viewModel.refresh() },
+                onAbrirCuenta = { showAbrirCuenta = true },
             )
             if (tables.isNotEmpty()) {
                 FloorAreaTabs(
@@ -277,20 +288,30 @@ fun TablesScreen(
                     )
                 }
                 val tab = layout.tabs.firstOrNull { it.key == activeTabKey }
-                if (tab != null) {
-                    FloorPlanCanvas(
-                        tab = tab,
-                        placed = layout.placedByTab[tab.key].orEmpty(),
-                        elements = layout.elementsByTab[tab.key].orEmpty(),
-                        selectedIds = if (selectionMode) selectedIds else emptySet(),
-                        onTap = onTableTap,
-                        onLongPress = onTableLongPress,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(bottom = AvoqadoTheme.spacing.md),
-                    )
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
+                // Cuenta con nombre: el lienzo y, a su derecha, la columna «Sin mesa» con las cuentas de las fichas.
+                Row(modifier = Modifier.weight(1f).padding(bottom = AvoqadoTheme.spacing.md)) {
+                    if (tab != null) {
+                        FloorPlanCanvas(
+                            tab = tab,
+                            placed = layout.placedByTab[tab.key].orEmpty(),
+                            elements = layout.elementsByTab[tab.key].orEmpty(),
+                            selectedIds = if (selectionMode) selectedIds else emptySet(),
+                            onTap = onTableTap,
+                            onLongPress = onTableLongPress,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                    if (layout.hayFichas) {
+                        ColumnaSinMesa(
+                            cuentas = layout.cuentasSinMesa,
+                            selectedKeys = if (selectionMode) selectedIds else emptySet(),
+                            onTap = onTableTap,
+                            onLongPress = onTableLongPress,
+                            onAbrirCuenta = { showAbrirCuenta = true },
+                        )
+                    }
                 }
             } else {
                 if (isTablet && !layout.hasPlan && tables.isNotEmpty() && layoutAlDia && viewModel.canConfigureTables) {
@@ -303,6 +324,15 @@ fun TablesScreen(
                 }
                 if (tables.isEmpty() || !layoutAlDia) {
                     Spacer(modifier = Modifier.weight(1f)) // primera carga sin nada guardado, o el armado va un cuadro atrás
+                } else if (activeTabKey == FloorLayoutBuilder.SIN_MESA_KEY) {
+                    PestanaSinMesa(
+                        cuentas = layout.cuentasSinMesa,
+                        selectedKeys = if (selectionMode) selectedIds else emptySet(),
+                        onTap = onTableTap,
+                        onLongPress = onTableLongPress,
+                        onAbrirCuenta = { showAbrirCuenta = true },
+                        modifier = Modifier.weight(1f),
+                    )
                 } else {
                     TableAreaList(
                         tables = activeTabKey?.let { layout.listByTab[it] }.orEmpty(),
@@ -359,10 +389,10 @@ fun TablesScreen(
                     TextButton(
                         onClick = {
                             showBulkUnir = false
-                            val sources = selectedOccupied.filter { it.id != table.id }
+                            val sources = selectedOccupied.filter { it.claveDeSeleccion() != table.claveDeSeleccion() }
                             viewModel.bulkUnir(table, sources) { ok, fail, err ->
                                 val msg = when {
-                                    fail == 0 -> "Cuentas unidas en la mesa ${table.number}"
+                                    fail == 0 -> if (table.isTabSlot) "Cuentas unidas en ${table.etiqueta}" else "Cuentas unidas en la mesa ${table.number}"
                                     ok == 0 -> err ?: "No se pudieron unir"
                                     else -> "$ok unidas, $fail no: ${err ?: "error"}"
                                 }
@@ -371,7 +401,7 @@ fun TablesScreen(
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Mesa ${table.number}", modifier = Modifier.fillMaxWidth()) }
+                    ) { Text(table.etiqueta, modifier = Modifier.fillMaxWidth()) }
                 }
             }
         }
@@ -379,7 +409,7 @@ fun TablesScreen(
 
     if (showBulkAnular) {
         AnularCuentaDialog(
-            tableNumber = selectedOccupied.joinToString(", ") { it.number },
+            tableNumber = selectedOccupied.joinToString(", ") { if (it.isTabSlot) it.etiqueta else it.number },
             onDismiss = { showBulkAnular = false },
             onConfirm = { reason ->
                 showBulkAnular = false
@@ -433,10 +463,11 @@ fun TablesScreen(
 
     if (showBulkMover) {
         val source = selectedOccupied.firstOrNull()
-        val freeTables = tables.filter { it.isAvailable }
+        // Mover nunca ofrece fichas de barra (para eso está Unir).
+        val freeTables = destinosDeMover(tables)
         if (source != null) {
             AvoqadoDialog(
-                title = "Mover cuenta — Mesa ${source.number}",
+                title = "Mover cuenta — ${source.etiqueta}",
                 onDismiss = { showBulkMover = false },
             ) {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -460,6 +491,17 @@ fun TablesScreen(
                     if (freeTables.isEmpty()) Text("No hay mesas libres.")
                 }
             }
+        }
+    }
+
+    if (showAbrirCuenta) {
+        AvoqadoModalBottomSheet(
+            onDismissRequest = { showAbrirCuenta = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            com.avoqado.pos.designsystem.components.ImmersiveWindow()
+            val actionState by viewModel.actionState.collectAsState()
+            AbrirCuentaSheet(actionState = actionState, onAbrir = { _, _ -> })
         }
     }
 
@@ -537,6 +579,7 @@ private fun TablesHeader(
     onAcciones: () -> Unit,
     onListo: () -> Unit,
     onRefresh: () -> Unit,
+    onAbrirCuenta: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -574,6 +617,7 @@ private fun TablesHeader(
                 )
             }
             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
+            TextButton(onClick = onAbrirCuenta) { Text(TEXTO_ABRIR_CUENTA) }
             TextButton(onClick = onAcciones) { Text("Acciones") }
             if (isLoading) {
                 CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -724,7 +768,7 @@ private fun TableCheckSheet(
         // Header
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "Mesa ${table.number}",
+                text = table.etiqueta,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
@@ -922,7 +966,7 @@ private fun TableCheckSheet(
                 }
                 if (showAnularDialog) {
                     AnularCuentaDialog(
-                        tableNumber = table.number,
+                        tableNumber = if (table.isTabSlot) table.etiqueta else table.number,
                         onDismiss = { showAnularDialog = false },
                         onConfirm = { reason ->
                             showAnularDialog = false

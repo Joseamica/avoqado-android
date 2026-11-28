@@ -1,0 +1,34 @@
+package com.avoqado.pos.tables.domain
+
+import com.avoqado.pos.tables.data.DiningTable
+import com.avoqado.pos.tables.data.OpenCheckSummary
+
+/**
+ * Cuenta con nombre (fichas de barra, 27-nov): cómo se llama una cuenta en pantalla e impresos. Una ficha dice el nombre de su
+ * cuenta («Juan»); sin nombre (la abrió un POS viejo o la TPV), su número («Barra 7»). Una mesa del plano, lo de siempre: «Mesa 5».
+ * Espejo del SERVIDOR `etiquetaDeCuenta`.
+ */
+fun etiquetaDeMesa(numero: String, esFicha: Boolean, nombreDeCuenta: String?): String =
+    if (esFicha) nombreDeCuenta?.trim()?.takeIf { it.isNotEmpty() } ?: numero else "Mesa $numero"
+
+/** La etiqueta de la cuenta principal de la mesa; en una tarjeta de «Sin mesa» ([soloLaCuenta]), la de SU cuenta. */
+val DiningTable.etiqueta: String get() = etiquetaDeMesa(number, isTabSlot, primaryCheck?.name)
+
+/**
+ * Una tarjeta de «Sin mesa»: la ficha con SÓLO esta cuenta (Arreglo #3). Toda acción que se dispare desde ella (abrir, Unir, Mover,
+ * Asignar, Anular, Cortesía, pre-cuenta) lee `primaryCheck` y cae en este orderId, nunca en otra cuenta de la misma ficha.
+ */
+fun DiningTable.soloLaCuenta(check: OpenCheckSummary): DiningTable =
+    copy(openOrders = listOf(check), currentOrder = currentOrder?.takeIf { it.id == check.id })
+
+/** La clave con que se selecciona en «Acciones»: una tarjeta de ficha por su cuenta; una mesa del plano por su id, como hoy. */
+fun DiningTable.claveDeSeleccion(): String = if (isTabSlot) primaryCheck?.id ?: id else id
+
+/** Mover nunca ofrece fichas como destino (para eso está Unir). */
+fun destinosDeMover(tables: List<DiningTable>, origen: String? = null): List<DiningTable> =
+    tables.filter { it.isAvailable && !it.isTabSlot && it.id != origen }
+
+/** La ficha libre de menor número («Barra 2» antes que «Barra 10») que no esté en [apartadas]. */
+fun elegirFicha(tables: List<DiningTable>, apartadas: Set<String>): DiningTable? =
+    tables.filter { it.isTabSlot && it.isAvailable && it.id !in apartadas }
+        .minWithOrNull(compareBy<DiningTable> { Regex("\\d+").find(it.number)?.value?.toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.number }.thenBy { it.id })

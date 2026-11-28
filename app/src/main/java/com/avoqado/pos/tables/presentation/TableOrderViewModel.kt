@@ -26,6 +26,8 @@ import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.RondaConLlave
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.domain.etiqueta
+import com.avoqado.pos.tables.domain.soloLaCuenta
 import com.avoqado.pos.tables.data.paraLaCuenta
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.first
@@ -1286,7 +1288,7 @@ class TableOrderViewModel @Inject constructor(
                 sacarDePendientes(lines) // D16: ya está en el servidor, aunque el disco no deje guardar
                 _isSending.value = false
                 onDone(true, if (lines.any { it.item.serviceCourse?.preparationVersion == 1 })
-                    "Comanda registrada — Mesa ${session.tableNumber}" else "Ronda enviada a cocina — Mesa ${session.tableNumber}")
+                    "Comanda registrada — ${session.etiqueta}" else "Ronda enviada a cocina — ${session.etiqueta}")
                 loadCheck()
                 printRoundComandas(vId, session, lines, refreshFloor = true, servidorLaTiene = true, roundKey = roundKey)
             }
@@ -1626,7 +1628,7 @@ class TableOrderViewModel @Inject constructor(
         if (refreshFloor) viewModelScope.launch { repository.refresh(vId) }
         // Comandas route catalog products only — custom amounts ride to the check but never to kitchen. One batch per course so
         // each ticket reads "Mesa 8 · Aperitivos" (el mismo armado que «Volver a imprimir»).
-        val pedidos = com.avoqado.pos.tables.data.pedidosDeLaRonda(lines, roundKey, session.tableNumber, draftRouting[roundKey])
+        val pedidos = com.avoqado.pos.tables.data.pedidosDeLaRonda(lines, roundKey, session.tableNumber, draftRouting[roundKey], etiqueta = session.etiqueta)
         if (pedidos.isEmpty()) return
         comandaDispatcher.despacharEnFondo(
             venueId = vId,
@@ -2213,6 +2215,8 @@ class TableOrderViewModel @Inject constructor(
             requiereLecturaServidor = mismaCuenta && current.requiereLecturaServidor,
             // D4 (ronda 2 de Codex): el mesero es de CADA cuenta; el de la anterior nunca pasa a la otra.
             meseroNombre = if (mismaCuenta) current.meseroNombre else check.waiterName?.takeIf { it.isNotBlank() },
+            // Cuenta con nombre: cada cuenta de la ficha trae el suyo.
+            nombreDeCuenta = if (mismaCuenta) current.nombreDeCuenta else check.name,
         )
         if (!mismaCuenta && !tableSession.estacionar(scopedVenue, current)) return null
         val next = if (mismaCuenta) candidate.also { tableSession.start(it) }
@@ -2366,7 +2370,7 @@ class TableOrderViewModel @Inject constructor(
                     mutarCuenta(vId, session) { mutar { repository.clearTable(vId, session.tableId, session.orderId)  }}
                     repository.refresh(vId)
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
-                    onDone(true, "Cuenta anulada — Mesa ${session.tableNumber} liberada")
+                    onDone(true, "Cuenta anulada — ${session.etiqueta} liberada")
                 },
                 onFailure = { e ->
                     repository.refresh(vId)
@@ -2479,9 +2483,11 @@ class TableOrderViewModel @Inject constructor(
             // Codex r7 #6 y r8 #4: si otra caja movió la cuenta, la comanda dice la mesa donde está ahora. Con la cuenta leída (hay internet)
             // se relee el plano (3 s) antes de buscarla; si no aparece, la de la sesión.
             if (fresca != null) withTimeoutOrNull(3_000L) { runCatching { repository.refresh(vId) } }
+            // Cuenta con nombre: en una ficha, la etiqueta de SU cuenta («Juan»); en una mesa, «Mesa N» como siempre.
             val mesaAhora = repository.tables.value.firstOrNull { mesa ->
                 mesa.currentOrder?.id == session.orderId || mesa.openOrders.any { it.id == session.orderId }
-            }?.number ?: session.tableNumber
+            }?.let { mesa -> mesa.openOrders.firstOrNull { it.id == session.orderId }?.let { mesa.soloLaCuenta(it) } ?: mesa }
+                ?.etiqueta ?: session.etiqueta
             if (deLaCuentaAlDia.isEmpty() && enCola.isEmpty()) {
                 _isReprinting.value = false
                 when {
@@ -2554,7 +2560,7 @@ class TableOrderViewModel @Inject constructor(
                         if (rondaDelGrupo != null && rondaConfirmada(rondaDelGrupo)) { confirmadasAMedias++; continue }
                         val planes = tanda
                         if (planes.isEmpty()) continue
-                        val tipo = "Mesa $mesaAhora" + (course?.let { " · $it" } ?: "") + " · REIMPRESIÓN"
+                        val tipo = mesaAhora + (course?.let { " · $it" } ?: "") + " · REIMPRESIÓN"
                         if (rondaDelGrupo == null) {
                             val r = comandaPrinter.printComandas(plans = planes, config = config, orderNumber = session.orderNumber, orderType = tipo)
                             intentadas += r.attempted
@@ -2681,7 +2687,7 @@ class TableOrderViewModel @Inject constructor(
                 plans = ruteo.plans,
                 config = config,
                 orderNumber = session.orderNumber,
-                orderType = "Mesa ${session.tableNumber} · ¡MARCHAR ${course ?: "Inmediato"}!",
+                orderType = "${session.etiqueta} · ¡MARCHAR ${course ?: "Inmediato"}!",
             )
             showMessage("¡Marchando ${course ?: "Inmediato"}!")
         }
@@ -2751,7 +2757,7 @@ class TableOrderViewModel @Inject constructor(
                 val balance = order.preBillBalance
                 val receipt = ReceiptData(
                     orderNumber = order.orderNumber,
-                    orderType = "Mesa ${session.tableNumber} - PRE-CUENTA",
+                    orderType = "${session.etiqueta} - PRE-CUENTA",
                     items = renglonesDePreCuenta(order.items),
                     subtotal = subtotal,
                     taxAmount = cents(order.addedTaxAmount),

@@ -1656,7 +1656,7 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide(avisar = false)) return
         val session = tableSession.current() ?: return
         if (session.mode != com.avoqado.pos.tables.data.TableSession.Mode.PAYING) return
-        val label = "Cuenta Mesa ${session.tableNumber}"
+        val label = "Cuenta ${session.etiqueta}"
         val items = _cartState.value.items
         if (items.any { it.name == label }) return
         // Mid-split re-entry: the cart already carries the live remainder line
