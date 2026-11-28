@@ -322,4 +322,24 @@ class KitchenPreparationRepositoryTest {
         val fila = repo.merge("v1", listOf(base)).single()
         assertEquals(PreparationCounts(PREPARING = 1), fila.preparation); assertEquals(6, fila.preparationRevision)
     }
+
+    @Test fun `D2 el ACK que ya esta en la linea base se suelta pero un avance pendiente a su lado se conserva y se proyecta`() = runTest {
+        val repo = repository()
+        val base = line.copy(preparation = PreparationCounts(PREPARING = 1), preparationRevision = 6)
+        val inicio = com.avoqado.pos.kds.domain.PreparationEffect("ini", 6, PreparationAction.START, 1)
+        val listo = com.avoqado.pos.kds.domain.PreparationEffect("lis", 6, PreparationAction.READY, 1)
+        coEvery { cache.preparationSnapshots("v1", listOf("preparation:v1:line")) } returns
+            listOf(guardada(com.avoqado.pos.kds.domain.PreparationLocalLine(base, listOf(inicio, listo))))
+        // «ini» ya reconocido por el SERVIDOR en la 6 (la de la base): sobra. «lis» sigue sin enviar (sin fila de estado): se queda.
+        coEvery { intents.preparationStatuses("v1", any()) } returns listOf(ack("ini", 6, true))
+        val escritas = io.mockk.slot<List<CachedPayloadEntity>>()
+        coEvery { cache.upsertAll(capture(escritas)) } returns Unit
+
+        val fila = repo.merge("v1", listOf(base)).single()
+
+        val guardado = com.avoqado.pos.kds.domain.PreparationPeerProtocol.json.decodeFromString(
+            com.avoqado.pos.kds.domain.PreparationLocalLine.serializer(), escritas.captured.single().json)
+        assertEquals(listOf("lis"), guardado.effects.map { it.intentId })
+        assertEquals(PreparationCounts(READY = 1), fila.preparation); assertEquals(7, fila.preparationRevision)
+    }
 }
