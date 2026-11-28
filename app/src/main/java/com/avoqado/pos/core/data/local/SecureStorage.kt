@@ -345,6 +345,10 @@ class SecureStorage @Inject constructor(
     var storeCreditOnly: Boolean
         get() = prefs.getBoolean(KEY_STORE_CREDIT_ONLY, false)
         set(value) { prefs.edit().putBoolean(KEY_STORE_CREDIT_ONLY, value).apply() }
+    /** Redondeo de efectivo de la sucursal activa (para cobrar sin red); `null` = no se redondea. Se borra al dejarla. */
+    var cashRoundingMode: String?
+        get() = prefs.getString(KEY_CASH_ROUNDING_MODE, null)
+        set(value) { prefs.edit().apply { if (value == null) remove(KEY_CASH_ROUNDING_MODE) else putString(KEY_CASH_ROUNDING_MODE, value) }.apply() }
     /** `null` = el servidor no lo dijo (servidor anterior): la opción no aparece; `false` = sin llaves: sale en gris. */
     var storeCreditAvailable: Boolean?
         get() = if (prefs.contains(KEY_STORE_CREDIT_AVAILABLE)) prefs.getBoolean(KEY_STORE_CREDIT_AVAILABLE, false) else null
@@ -894,6 +898,7 @@ class SecureStorage @Inject constructor(
         this.exchangesEnabled = false
         this.storeCreditOnly = false
         this.storeCreditAvailable = null
+        this.cashRoundingMode = null
     }
 
     fun saveBiometricCredentials(
@@ -1056,6 +1061,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_DISCOUNT_REASONS = "discountReasons"
         private const val KEY_STORE_CREDIT_ONLY = "storeCreditOnly"
         private const val KEY_STORE_CREDIT_AVAILABLE = "storeCreditAvailable"
+        private const val KEY_CASH_ROUNDING_MODE = "cashRoundingMode"
         private const val KEY_VENUE_PERMISSIONS = "venuePermissions"
         private const val KEY_LISTA_DE_PERMISOS_VIGENTE = "listaDePermisosVigente"
         private const val KEY_ACCESS_TOKEN = "accessToken"

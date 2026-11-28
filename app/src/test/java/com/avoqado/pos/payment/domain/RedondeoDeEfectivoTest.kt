@@ -64,3 +64,15 @@ class DecidirTrasCorreccionTest {
         assertEquals(Correccion(3992, 0, 8, 0, false), c(3992, 3992, 4000, null))
     }
 }
+
+class AjusteDeRedondeoDecodeTest {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun `el ajuste viaja como hermano del PIN de gerente y uno viejo sin el campo no redondea`() {
+        val nuevo = json.decodeFromString<com.avoqado.pos.tpvsettings.data.VenueSettingsData>("""{"managerPinOverrideEnabled":true,"cashRoundingMode":"UP"}""")
+        assertEquals(ModoDeRedondeo.UP, modoDeRedondeoDe(nuevo.cashRoundingMode))
+        val viejo = json.decodeFromString<com.avoqado.pos.tpvsettings.data.VenueSettingsData>("""{"managerPinOverrideEnabled":true}""")
+        assertNull(modoDeRedondeoDe(viejo.cashRoundingMode))
+    }
+}

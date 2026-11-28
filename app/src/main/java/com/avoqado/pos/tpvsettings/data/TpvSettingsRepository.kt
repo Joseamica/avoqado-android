@@ -431,6 +431,13 @@ class TpvSettingsRepository internal constructor(
     private val _storeCreditOnly = MutableStateFlow(secureStorage.storeCreditOnly)
     val storeCreditOnly: StateFlow<Boolean> = _storeCreditOnly.asStateFlow()
 
+    /**
+     * Redondeo de efectivo del negocio (venta exacta, ajuste de caja). Viaja en la misma fila que el PIN de gerente y se guarda
+     * para cobrar sin red. `null` = el servidor no lo mandó (servidor viejo) o la sucursal se soltó ⇒ no se redondea.
+     */
+    private val _cashRoundingMode = MutableStateFlow(com.avoqado.pos.payment.domain.modoDeRedondeoDe(secureStorage.cashRoundingMode))
+    val cashRoundingMode: StateFlow<com.avoqado.pos.payment.domain.ModoDeRedondeo?> = _cashRoundingMode.asStateFlow()
+
     /** El SERVIDOR sabe dar saldo a favor (tiene las llaves). Apagado o servidor anterior: la opción sale en gris. */
     private val _storeCreditAvailable = MutableStateFlow(secureStorage.storeCreditAvailable)
     val storeCreditAvailable: StateFlow<Boolean?> = _storeCreditAvailable.asStateFlow()
@@ -671,6 +678,9 @@ class TpvSettingsRepository internal constructor(
                     val storeCreditAvailable = result.data?.storeCreditAvailable
                     _storeCreditAvailable.value = storeCreditAvailable
                     secureStorage.storeCreditAvailable = storeCreditAvailable
+                    val modoDeRedondeo = com.avoqado.pos.payment.domain.modoDeRedondeoDe(result.data?.cashRoundingMode)
+                    _cashRoundingMode.value = modoDeRedondeo
+                    secureStorage.cashRoundingMode = modoDeRedondeo?.name
                 }
 
                 // Panel de promociones: es de VENUE, así que aplica HAYA o NO una terminal activa. Fallido ⇒ el previo
@@ -977,6 +987,8 @@ class TpvSettingsRepository internal constructor(
             secureStorage.storeCreditOnly = false
             _storeCreditAvailable.value = null
             secureStorage.storeCreditAvailable = null
+            _cashRoundingMode.value = null
+            secureStorage.cashRoundingMode = null
         }
     }
 
@@ -1095,6 +1107,8 @@ internal data class VenueSettingsData(
     /** Saldo a favor (aditivo): el SERVIDOR sabe dar saldo (sus dos llaves). Ausente ⇒ null ⇒ no disponible. */
     @Serializable(with = com.avoqado.pos.transactions.data.model.BooleanTolerante::class)
     val storeCreditAvailable: Boolean? = null,
+    /** Redondeo de efectivo del negocio: `OFF`/`DOWN`/`NEAREST`/`UP`. Ausente (servidor viejo) ⇒ null ⇒ no se redondea. */
+    val cashRoundingMode: String? = null,
     /** Permisos vigentes de quien pide (retiro con gerente). Ausente (servidor viejo) ⇒ null ⇒ no se toca la lista guardada. */
     val permisosDeLaSesion: List<String>? = null,
     /**
