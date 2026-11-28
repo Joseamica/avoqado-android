@@ -74,6 +74,10 @@ sealed interface KioskContent {
          */
         val arrivedCount: Int = 0,
         val expectedCount: Int = 0,
+        /** Paneles del código abiertos, por reserva; [openPanelId] es el que se ve. */
+        val panels: Map<String, KioskCodePanel> = emptyMap(),
+        val openPanelId: String? = null,
+        val notice: KioskNotice? = null,
     ) : KioskContent
 
     /**
@@ -144,6 +148,8 @@ sealed interface KioskContent {
         val customerName: String,
         val packs: List<KioskPack>,
         val selectedId: String? = null,
+        /** El paquete cambió en el servidor ("El paquete cambió"): se enseña el nuevo antes de cobrar. */
+        val changed: Boolean = false,
     ) : KioskContent {
         val selected: KioskPack? get() = packs.firstOrNull { it.id == selectedId }
     }
@@ -192,6 +198,12 @@ sealed interface KioskContent {
          */
         val title: String = "Algo salió mal",
     ) : KioskContent
+}
+
+/** Aviso de arriba de la lista tras confirmar con código. */
+sealed interface KioskNotice {
+    data class Arrived(val firstName: String, val spotLabel: String?) : KioskNotice
+    data object AlreadyArrived : KioskNotice
 }
 
 /**
