@@ -257,16 +257,55 @@ class EdgeDesechableTest {
     private val noExiste = ResultadoReg(1, "")
     private val truena = ResultadoReg(null, null)
 
-    @Test fun `r6 R2 - decidirPoliticas`() {
-        assertEquals(DecisionDePolitica.Abrir, decidirPoliticas(listOf(ok(), ok()), listOf(noExiste, noExiste)))
-        assertEquals(DecisionDePolitica.Abrir, decidirPoliticas(listOf(ok(), ok()), listOf(ok(linea("BrowserSignin", "REG_DWORD", "0x1")), noExiste)))
-        assertEquals(DecisionDePolitica.Politica("BrowserSignin"), decidirPoliticas(listOf(ok(), ok()), listOf(noExiste, ok(linea("BrowserSignin", "REG_DWORD", "0x2")))))
-        // un padre que no sale 0, truena o pasa el plazo ⇒ no se puede leer
-        assertTrue(decidirPoliticas(listOf(noExiste, ok()), listOf(noExiste, noExiste)) is DecisionDePolitica.NoSePuedeLeer)
-        assertTrue(decidirPoliticas(listOf(ok(), truena), listOf(noExiste, noExiste)) is DecisionDePolitica.NoSePuedeLeer)
-        // llave de Edge: 1 = no existe; otra salida o error ⇒ no se puede leer
-        assertTrue(decidirPoliticas(listOf(ok(), ok()), listOf(ResultadoReg(5, ""), noExiste)) is DecisionDePolitica.NoSePuedeLeer)
-        assertTrue(decidirPoliticas(listOf(ok(), ok()), listOf(noExiste, truena)) is DecisionDePolitica.NoSePuedeLeer)
+    private val msHklm = "HKLM\\SOFTWARE\\Policies\\Microsoft"
+    private val edgeHklm = "$msHklm\\Edge"
+    private val polHkcu = "HKCU\\SOFTWARE\\Policies"
+    private val msHkcu = "$polHkcu\\Microsoft"
+    private val edgeHkcu = "$msHkcu\\Edge"
+    private val conBloqueo = ok(linea("BrowserSignin", "REG_DWORD", "0x2"))
+
+    /** Salida de `reg query <padre>`: la propia llave y sus subllaves (con la raíz larga, como la imprime Windows). */
+    private fun lista(padre: String, vararg hijas: String) =
+        ok((listOf(padre) + hijas.map { "$padre\\$it" }).joinToString("\r\n", prefix = "\r\n", postfix = "\r\n")
+            .replace("HKLM", "HKEY_LOCAL_MACHINE").replace("HKCU", "HKEY_CURRENT_USER"))
+
+    private fun decidir(tabla: Map<String, ResultadoReg>) = decidirPoliticas { tabla[it] ?: error("consultó $it") }
+
+    @Test fun `r7 F4 - sin Edge listado en ninguna parte ⇒ Abrir, sin consultar Edge`() {
+        assertEquals(DecisionDePolitica.Abrir, decidir(mapOf(msHklm to lista(msHklm, "Windows"), polHkcu to lista(polHkcu, "Google"))))
+        assertEquals(DecisionDePolitica.Abrir, decidir(mapOf(msHklm to lista(msHklm), polHkcu to lista(polHkcu))))
+        // «EdgeUpdate» no es «Edge»
+        assertEquals(DecisionDePolitica.Abrir, decidir(mapOf(msHklm to lista(msHklm, "EdgeUpdate"), polHkcu to lista(polHkcu))))
+    }
+
+    @Test fun `r7 F4 - Edge listado en HKLM se lee y se analiza, sin importar mayusculas`() {
+        assertEquals(DecisionDePolitica.Politica("BrowserSignin"),
+            decidir(mapOf(msHklm to lista(msHklm, "Edge"), edgeHklm to conBloqueo, polHkcu to lista(polHkcu))))
+        val minus = ok("hkey_local_machine\\software\\policies\\microsoft\\edge")
+        assertEquals(DecisionDePolitica.Politica("BrowserSignin"),
+            decidir(mapOf(msHklm to minus, edgeHklm to conBloqueo, polHkcu to lista(polHkcu))))
+        assertEquals(DecisionDePolitica.Abrir,
+            decidir(mapOf(msHklm to lista(msHklm, "Edge"), edgeHklm to ok(linea("BrowserSignin", "REG_DWORD", "0x1")), polHkcu to lista(polHkcu))))
+    }
+
+    @Test fun `r7 F4 - Edge listado que no sale 0, o un padre que no sale 0 ⇒ no se puede leer`() {
+        for (falla in listOf(noExiste, truena, ResultadoReg(5, ""))) {
+            assertTrue(decidir(mapOf(msHklm to lista(msHklm, "Edge"), edgeHklm to falla, polHkcu to lista(polHkcu))) is DecisionDePolitica.NoSePuedeLeer)
+            assertTrue(decidir(mapOf(msHklm to falla, polHkcu to lista(polHkcu))) is DecisionDePolitica.NoSePuedeLeer)
+            assertTrue(decidir(mapOf(msHklm to lista(msHklm), polHkcu to falla)) is DecisionDePolitica.NoSePuedeLeer)
+        }
+    }
+
+    @Test fun `r7 F4 - HKCU baja de Policies a Microsoft y a Edge`() {
+        val base = mapOf(msHklm to lista(msHklm), polHkcu to lista(polHkcu, "Microsoft"))
+        assertEquals(DecisionDePolitica.Abrir, decidir(base + (msHkcu to lista(msHkcu, "Office"))))
+        assertEquals(DecisionDePolitica.Politica("BrowserSignin"), decidir(base + mapOf(msHkcu to lista(msHkcu, "Edge"), edgeHkcu to conBloqueo)))
+        assertEquals(DecisionDePolitica.Abrir,
+            decidir(base + mapOf(msHkcu to lista(msHkcu, "Edge"), edgeHkcu to ok(linea("BrowserSignin", "REG_DWORD", "0x0")))))
+        for (falla in listOf(noExiste, truena)) {
+            assertTrue(decidir(base + (msHkcu to falla)) is DecisionDePolitica.NoSePuedeLeer)
+            assertTrue(decidir(base + mapOf(msHkcu to lista(msHkcu, "Edge"), edgeHkcu to falla)) is DecisionDePolitica.NoSePuedeLeer)
+        }
     }
 
     @Test fun `r6 R2 - no se puede leer ⇒ Fallo de aparato y no se abre Edge`() = runBlocking<Unit> {
@@ -335,9 +374,9 @@ class EdgeDesechableTest {
         tmp.deleteRecursively()
     }
 
-    @Test fun `r6 R3 - el intento escribe la marca en su carpeta`() = runBlocking<Unit> {
+    @Test fun `r6 R3 - el intento escribe la marca hermana antes de abrir Edge`() = runBlocking<Unit> {
         val marcaVista = java.util.concurrent.atomic.AtomicBoolean(false)
-        val entrar = EntrarConGoogle(180_000) { _, perfil -> marcaVista.set(File(perfil, MARCA_DE_DUENO).exists()); null }
+        val entrar = EntrarConGoogle(180_000) { _, perfil -> marcaVista.set(File(perfil.path + SUFIJO_DE_DUENO).exists()); null }
         val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
         val job = launch(Dispatchers.Default) { entrar.pedirPase(FragmentActivity(null), config) }
         while (!marcaVista.get()) delay(10)
@@ -431,12 +470,124 @@ class EdgeDesechableTest {
 
     @Test fun `el intento escribe en la marca su pid e inicio`() = runBlocking<Unit> {
         val contenido = java.util.concurrent.atomic.AtomicReference<String>()
-        val entrar = EntrarConGoogle(180_000) { _, perfil -> contenido.set(File(perfil, MARCA_DE_DUENO).readText()); null }
+        val entrar = EntrarConGoogle(180_000) { _, perfil -> contenido.set(File(perfil.path + SUFIJO_DE_DUENO).readText()); null }
         val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
         val job = launch(Dispatchers.Default) { entrar.pedirPase(FragmentActivity(null), config) }
         while (contenido.get() == null) delay(10)
         entrar.cancelar()
         job.cancelAndJoin()
         assertTrue(contenido.get().startsWith("${ProcessHandle.current().pid()} "), contenido.get())
+    }
+
+    // --- r7 F1: cerrar el POS con Edge abierto ---
+
+    @Test fun `r7 F1 - el gancho de salida mata a Edge y borra carpeta y marcas`() {
+        val perfil = Files.createTempDirectory("avoqado-google-").toFile()
+        File(perfil, "Default").mkdirs()
+        val pid = File(perfil.path + ".pid").also { it.writeText("1 2 3 4") }
+        val dueno = File(perfil.path + SUFIJO_DE_DUENO).also { it.writeText("3 4") }
+        val falso = ProcesoFalso()
+        intentoVivo = IntentoVivo(perfil, falso)
+        try {
+            limpiarAlSalir(esperaMs = 0)
+            assertTrue(falso.muerto)
+            assertFalse(perfil.exists())
+            assertFalse(pid.exists())
+            assertFalse(dueno.exists())
+        } finally { intentoVivo = null; perfil.deleteRecursively(); pid.delete(); dueno.delete() }
+    }
+
+    @Test fun `r7 F1 - sin intento vivo el gancho no hace nada`() {
+        val perfil = Files.createTempDirectory("avoqado-google-").toFile()
+        try {
+            intentoVivo = null
+            limpiarAlSalir(esperaMs = 0)
+            assertTrue(perfil.exists())
+        } finally { perfil.deleteRecursively() }
+    }
+
+    @Test fun `r7 F1 - un intento en curso queda registrado y al terminar se quita`() = runBlocking<Unit> {
+        val vistos = java.util.concurrent.atomic.AtomicReference<IntentoVivo?>()
+        val falso = ProcesoFalso()
+        val entrar = EntrarConGoogle(180_000) { _, _ -> vistos.set(intentoVivo); falso }
+        val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
+        val job = launch(Dispatchers.Default) { entrar.pedirPase(FragmentActivity(null), config) }
+        while (vistos.get() == null) delay(10)
+        assertTrue(vistos.get()!!.perfil.name.startsWith("avoqado-google-"))
+        entrar.cancelar()
+        job.cancelAndJoin()
+        assertNull(intentoVivo)
+    }
+
+    // --- r7 F2: la marca de dueño va fuera de la carpeta ---
+
+    private fun tmpConDueno(marca: String): Triple<File, File, File> {
+        val tmp = Files.createTempDirectory("tmp-barrido").toFile()
+        val dir = File(tmp, "avoqado-google-abc").also { it.mkdirs(); File(it, "a").writeText("x"); File(it, "b").writeText("y") }
+        return Triple(tmp, dir, File(tmp, "avoqado-google-abc$SUFIJO_DE_DUENO").also { it.writeText(marca) })
+    }
+
+    @Test fun `r7 F2 - borrado parcial ⇒ la marca hermana se queda y el siguiente barrido termina`() {
+        val (tmp, dir, dueno) = tmpConDueno("88 9000")
+        // borra un archivo y falla, como un Edge que aún retiene otro
+        barrerRestos(tmp, { null }, esperaMs = 0, yo = 1L to 1L, borrar = { File(it, "a").delete(); false })
+        assertTrue(dir.exists())
+        assertTrue(dueno.exists())
+        barrerRestos(tmp, { null }, esperaMs = 0, yo = 1L to 1L)
+        assertFalse(dir.exists())
+        assertFalse(dueno.exists())
+        tmp.deleteRecursively()
+    }
+
+    @Test fun `r7 F2 - marca hermana con dueno vivo ajeno ⇒ carpeta y marca intactas`() {
+        val (tmp, dir, dueno) = tmpConDueno("88 9000")
+        barrerRestos(tmp, { n -> if (n == 88L) InfoProceso(9000L, "pos.exe") {} else null }, esperaMs = 0, yo = 1L to 1L)
+        assertTrue(dir.exists())
+        assertTrue(dueno.exists())
+        tmp.deleteRecursively()
+    }
+
+    @Test fun `r7 F2 - marca hermana de una carpeta que ya no existe ⇒ se borra`() {
+        val (tmp, dir, dueno) = tmpConDueno("88 9000")
+        dir.deleteRecursively()
+        barrerRestos(tmp, { null }, esperaMs = 0, yo = 1L to 1L)
+        assertFalse(dueno.exists())
+        tmp.deleteRecursively()
+    }
+
+    @Test fun `r7 F2 - limpiar borra la marca hermana sólo si la carpeta se borró`() {
+        val perfil = Files.createTempDirectory("avoqado-google-").toFile()
+        val dueno = File(perfil.path + SUFIJO_DE_DUENO).also { it.writeText("1 2") }
+        try {
+            limpiar(null, perfil, borrar = { false }, esperaMs = 0)
+            assertTrue(dueno.exists())
+            limpiar(null, perfil, esperaMs = 0)
+            assertFalse(dueno.exists())
+        } finally { perfil.deleteRecursively(); dueno.delete() }
+    }
+
+    // --- r7 F3: Edge se cierra justo cuando el código ya viene en camino ---
+
+    @Test fun `r7 F3 - Edge termina y el codigo llega 300 ms despues ⇒ Codigo`() = runBlocking<Unit> {
+        val query = java.util.concurrent.atomic.AtomicReference<Map<String, String>>()
+        val falso = ProcesoFalso()
+        val entrar = EntrarConGoogle(180_000) { uri, _ -> query.set(parametrosDe(uri.rawQuery)); falso }
+        val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
+        val resultado = CompletableFuture<PaseDeGoogle>()
+        val job = launch(Dispatchers.Default) { resultado.complete(entrar.pedirPase(FragmentActivity(null), config)) }
+        while (query.get() == null) delay(20)
+        falso.salida.complete(falso)
+        delay(300)
+        val q = query.get()
+        val puerto = java.net.URI(q.getValue("redirect_uri")).port
+        java.net.Socket("127.0.0.1", puerto).use { s ->
+            s.soTimeout = 5_000
+            s.getOutputStream().write("GET /?state=${q.getValue("state")}&code=4%2Ftarde HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray())
+            s.getInputStream().readBytes()
+        }
+        job.join()
+        val r = resultado.get()
+        assertTrue(r is PaseDeGoogle.Codigo, r.toString())
+        assertEquals("4/tarde", r.code)
     }
 }

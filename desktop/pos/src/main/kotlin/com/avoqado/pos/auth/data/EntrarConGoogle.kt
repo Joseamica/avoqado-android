@@ -44,8 +44,25 @@ private const val ESPERA_POR_CONEXION_MS = 5_000
 private const val CONEXIONES_A_LA_VEZ = 4
 
 private const val PREFIJO_PERFIL = "avoqado-google-"
-/** Dentro de la carpeta del intento, con «pidPos inicioPosMs»: sólo se barren carpetas marcadas, y no si su POS dueño sigue vivo (Codex r6 #3). */
+/** Marca vieja, DENTRO de la carpeta (r6): se sigue leyendo en el barrido, ya no se escribe. */
 internal const val MARCA_DE_DUENO = ".avoqado-pos"
+/** `<carpeta>.dueno` con «pidPos inicioPosMs», hermano de la carpeta: sobrevive a un borrado a medias (Codex r7 #2). */
+internal const val SUFIJO_DE_DUENO = ".dueno"
+private const val ESPERA_TRAS_EDGE_MS = 2_000L
+
+/** El intento vivo, para que el gancho de salida del POS cierre su Edge y borre su carpeta (Codex r7 #1). */
+internal class IntentoVivo(val perfil: File, @Volatile var proceso: Process?)
+@Volatile internal var intentoVivo: IntentoVivo? = null
+
+private val ganchoDeSalida = lazy {
+    Runtime.getRuntime().addShutdownHook(Thread { runCatching { limpiarAlSalir() } })
+}
+
+/** Lo que corre el gancho: tope ~3 s (2 s a que muera Edge, borrado con pausas cortas). Sin intento vivo no hace nada. */
+internal fun limpiarAlSalir(esperaMs: Long = 200) {
+    val vivo = intentoVivo ?: return
+    limpiar(vivo.proceso, vivo.perfil, esperaMs = esperaMs, esperaMuerteMs = 2_000)
+}
 
 /** Un intento a la vez, desde el barrido hasta su limpieza (Codex r5 #4): «Cancelar» + Google al instante espera aquí. */
 internal val unIntentoALaVez = Mutex()
@@ -100,6 +117,7 @@ class EntrarConGoogle internal constructor(
         var perfil: File? = null
         var proceso: Process? = null
         var intento: Intento? = null
+        ganchoDeSalida.value
         try {
             when (val politica = withContext(Dispatchers.IO) { politicaDeEdge() }) {
                 is DecisionDePolitica.Politica -> return PaseDeGoogle.Fallo(TEXTO_EDGE_ADMINISTRADO, "política de Edge: ${politica.nombre}")
@@ -109,7 +127,10 @@ class EntrarConGoogle internal constructor(
             }
             withContext(Dispatchers.IO) {
                 barrerRestos()
-                perfil = Files.createTempDirectory(PREFIJO_PERFIL).toFile().also { File(it, MARCA_DE_DUENO).writeText(esteProceso().let { (pid, inicio) -> "$pid ${inicio ?: 0L}" }) }
+                perfil = Files.createTempDirectory(PREFIJO_PERFIL).toFile().also {
+                    intentoVivo = IntentoVivo(it, null)
+                    File(it.path + SUFIJO_DE_DUENO).writeText(esteProceso().let { (pid, inicio) -> "$pid ${inicio ?: 0L}" })
+                }
             }
             val perfilDelIntento = perfil!!
             val enCursoAhora = Intento(ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")))
@@ -126,7 +147,9 @@ class EntrarConGoogle internal constructor(
                 return PaseDeGoogle.Fallo(TEXTO_SIN_EDGE, causa)
             }
             // Cerrar Edge con la X cancela; si la vuelta con código llegó antes, el desenlace ya está y esto no cambia nada.
-            proceso?.onExit()?.thenRun { enCursoAhora.cancelar() }
+            intentoVivo?.proceso = proceso
+            // Si Edge se cierra, el código puede venir ya en camino: se le dan 2 s antes de dar por cancelado.
+            proceso?.onExit()?.thenRun { CompletableFuture.delayedExecutor(ESPERA_TRAS_EDGE_MS, TimeUnit.MILLISECONDS).execute { enCursoAhora.cancelar() } }
             return when (val vuelta = enCursoAhora.esperar(state)) {
                 is Vuelta.Codigo -> PaseDeGoogle.Codigo(vuelta.code, verificador, redirectUri)
                 else -> PaseDeGoogle.Cancelado
@@ -136,6 +159,7 @@ class EntrarConGoogle internal constructor(
                 // Por cualquier camino (código, cancelar, plazo o error), también si ya los cancelaron, y fuera del hilo de la pantalla.
                 withContext(NonCancellable + Dispatchers.IO) { limpiar(proceso, perfil) }
             } finally {
+                if (intentoVivo?.perfil == perfil) intentoVivo = null
                 intento?.cerrar()
                 if (enCurso === intento) enCurso = null
             }
@@ -197,20 +221,43 @@ internal sealed interface DecisionDePolitica {
     data class NoSePuedeLeer(val motivo: String) : DecisionDePolitica
 }
 
-/**
- * [padres] = `Policies` de HKLM y HKCU (existen en todo Windows: si no se leen, el registro no es confiable); [edge] = las
- * llaves de Edge (salida 0 se analiza, 1 = no existe = sin políticas, otra cosa = no se pudo leer ⇒ no se abre Edge).
- */
-internal fun decidirPoliticas(padres: List<ResultadoReg>, edge: List<ResultadoReg>): DecisionDePolitica {
-    padres.firstOrNull { it.codigo != 0 }?.let { return DecisionDePolitica.NoSePuedeLeer("Policies salió ${it.codigo ?: "con error o plazo"}") }
-    edge.firstOrNull { it.codigo != 0 && it.codigo != 1 }
-        ?.let { return DecisionDePolitica.NoSePuedeLeer("llave de Edge salió ${it.codigo ?: "con error o plazo"}") }
-    val motivo = motivoDePoliticaDeEdge(edge.filter { it.codigo == 0 }.map { it.salida })
-    return if (motivo != null) DecisionDePolitica.Politica(motivo) else DecisionDePolitica.Abrir
+private const val MS_HKLM = "HKLM\\SOFTWARE\\Policies\\Microsoft"
+private const val POL_HKCU = "HKCU\\SOFTWARE\\Policies"
+
+/** ¿La salida de `reg query <padre>` lista la subllave [ruta] (línea que es la ruta completa, sin mayúsculas ni raíz larga)? */
+private fun lista(salida: String?, ruta: String): Boolean = salida.orEmpty().lineSequence().any {
+    it.trim().replace("HKEY_LOCAL_MACHINE", "HKLM", true).replace("HKEY_CURRENT_USER", "HKCU", true).equals(ruta, ignoreCase = true)
 }
 
-private val LLAVES_PADRE = listOf("HKLM\\SOFTWARE\\Policies", "HKCU\\SOFTWARE\\Policies")
-private val LLAVES_DE_EDGE = listOf("HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HKCU\\SOFTWARE\\Policies\\Microsoft\\Edge")
+/**
+ * `reg query` sale 1 tanto si la llave no existe como por otros errores, así que no se adivina con ese 1: se listan las llaves
+ * PADRE (salida 0 obligatoria) y sólo se consulta Edge donde el padre dice que existe (también con salida 0 obligatoria).
+ * [reg] corre un `reg query`; lo que no sale 0 es «no se pudo leer» y no se abre Edge.
+ */
+internal fun decidirPoliticas(reg: (String) -> ResultadoReg): DecisionDePolitica {
+    val salidas = mutableListOf<String?>()
+    fun leer(llave: String): ResultadoReg? {
+        val r = reg(llave)
+        return if (r.codigo == 0) r else null
+    }
+    fun noSePuede(llave: String) = DecisionDePolitica.NoSePuedeLeer("$llave no se pudo leer")
+    fun edgeDe(padre: String, ms: String): DecisionDePolitica? {
+        if (!lista(padre, "$ms\\Edge")) return null
+        val edge = leer("$ms\\Edge") ?: return noSePuede("$ms\\Edge")
+        salidas += edge.salida
+        return null
+    }
+    val hklm = leer(MS_HKLM) ?: return noSePuede(MS_HKLM)
+    edgeDe(hklm.salida.orEmpty(), MS_HKLM)?.let { return it }
+    val hkcu = leer(POL_HKCU) ?: return noSePuede(POL_HKCU)
+    if (lista(hkcu.salida, "$POL_HKCU\\Microsoft")) {
+        val ms = "$POL_HKCU\\Microsoft"
+        val msHkcu = leer(ms) ?: return noSePuede(ms)
+        edgeDe(msHkcu.salida.orEmpty(), ms)?.let { return it }
+    }
+    val motivo = motivoDePoliticaDeEdge(salidas)
+    return if (motivo != null) DecisionDePolitica.Politica(motivo) else DecisionDePolitica.Abrir
+}
 
 private fun consultarReg(llave: String): ResultadoReg = try {
     val p = ProcessBuilder("reg", "query", llave).redirectErrorStream(true).start()
@@ -223,7 +270,7 @@ private fun consultarReg(llave: String): ResultadoReg = try {
 }
 
 private fun politicaDeEdgeEnElRegistro(): DecisionDePolitica =
-    decidirPoliticas(LLAVES_PADRE.map(::consultarReg), LLAVES_DE_EDGE.map(::consultarReg))
+    decidirPoliticas(::consultarReg)
 
 private fun inicioDe(h: ProcessHandle): Long? = h.info().startInstant().orElse(null)?.toEpochMilli()
 
@@ -238,14 +285,22 @@ internal fun escribirPid(perfil: File, pid: Long, inicioMs: Long?, pidPos: Long 
     if (inicioMs != null) File(perfil.path + ".pid").writeText("$pid $inicioMs $pidPos ${inicioPosMs ?: 0L}")
 }
 
-/** Mata Edge (y lo que lanzó), espera a que muera (hasta 3 s), borra su carpeta y, sólo si quedó borrada, su `.pid`. Nunca lanza. */
-internal fun limpiar(proceso: Process?, perfil: File?, borrar: (File) -> Boolean = { it.deleteRecursively() }, esperaMs: Long = 500) {
+/** Mata Edge (y lo que lanzó), espera a que muera, borra su carpeta y, sólo si quedó borrada, su `.pid` y su `.dueno`. Nunca lanza. */
+internal fun limpiar(
+    proceso: Process?, perfil: File?, borrar: (File) -> Boolean = { it.deleteRecursively() }, esperaMs: Long = 500,
+    esperaMuerteMs: Long = 3_000,
+) {
     if (proceso != null) {
         runCatching { proceso.toHandle().descendants().forEach { it.destroyForcibly() } }
         runCatching { proceso.destroyForcibly() }
-        runCatching { proceso.onExit().get(3, TimeUnit.SECONDS) }
+        runCatching { proceso.onExit().get(esperaMuerteMs, TimeUnit.MILLISECONDS) }
     }
-    if (perfil != null && borrarPerfil(perfil, borrar, esperaMs)) runCatching { File(perfil.path + ".pid").delete() }
+    if (perfil != null && borrarPerfil(perfil, borrar, esperaMs)) quitarMarcas(perfil)
+}
+
+private fun quitarMarcas(perfil: File) {
+    runCatching { File(perfil.path + ".pid").delete() }
+    runCatching { File(perfil.path + SUFIJO_DE_DUENO).delete() }
 }
 
 /** Hasta 3 intentos con [esperaMs] entre ellos (Windows suelta los archivos un instante después de morir el proceso). */
@@ -279,6 +334,7 @@ internal fun barrerRestos(
     consulta: (Long) -> InfoProceso? = ::infoDeProceso,
     esperaMs: Long = 500,
     yo: Pair<Long, Long?> = esteProceso(),
+    borrar: (File) -> Boolean = { it.deleteRecursively() },
 ) {
     val ajenas = mutableSetOf<String>()
     tmp.listFiles { f -> f.isFile && f.name.startsWith(PREFIJO_PERFIL) && f.name.endsWith(".pid") }?.forEach { archivo ->
@@ -294,13 +350,19 @@ internal fun barrerRestos(
         }
         runCatching { archivo.delete() }
     }
-    tmp.listFiles { f -> f.isDirectory && f.name.startsWith(PREFIJO_PERFIL) && f.name !in ajenas && File(f, MARCA_DE_DUENO).exists() }
-        ?.forEach { dir ->
-            // Marca vacía o ilegible (carpetas de antes): sin dueño que respetar, se borra.
-            val dueno = runCatching { File(dir, MARCA_DE_DUENO).readText().trim().split(" ").map { it.toLong() }.let { it[0] to it[1] } }.getOrNull()
-            if (dueno != null && dueno != yo && consulta(dueno.first)?.inicioMs == dueno.second) return@forEach
-            borrarPerfil(dir, esperaMs = esperaMs)
-        }
+    tmp.listFiles { f -> f.isDirectory && f.name.startsWith(PREFIJO_PERFIL) && f.name !in ajenas }?.forEach { dir ->
+        val hermana = File(dir.path + SUFIJO_DE_DUENO)
+        val interna = File(dir, MARCA_DE_DUENO)
+        if (!hermana.exists() && !interna.exists()) return@forEach   // sin marca no es nuestra
+        // Marca vacía o ilegible (carpetas de antes): sin dueño que respetar, se borra.
+        val dueno = runCatching { (if (hermana.exists()) hermana else interna).readText().trim().split(" ").map { it.toLong() }.let { it[0] to it[1] } }.getOrNull()
+        if (dueno != null && dueno != yo && consulta(dueno.first)?.inicioMs == dueno.second) return@forEach
+        if (borrarPerfil(dir, borrar, esperaMs)) quitarMarcas(dir)
+    }
+    // Una marca hermana cuya carpeta ya no existe no sirve para nada.
+    tmp.listFiles { f -> f.isFile && f.name.startsWith(PREFIJO_PERFIL) && f.name.endsWith(SUFIJO_DE_DUENO) }?.forEach {
+        if (!File(it.path.removeSuffix(SUFIJO_DE_DUENO)).exists()) runCatching { it.delete() }
+    }
 }
 
 /** Al arrancar el POS de WINDOWS: cierra el Edge huérfano de un POS que cayó, bajo el mismo candado de los intentos. */
