@@ -394,7 +394,7 @@ class CashPaymentRepository @Inject constructor(
      * si lo que falló fue anotar su venta en el cajón: es la misma transacción).
      */
     private suspend fun pasarALaCola(id: String, conDosXx: Boolean, delFlujo: Boolean, importeCents: Int? = null): Boolean = try {
-        salir(id, conDosXx, delFlujo, importe = { fila -> importeCents ?: (fila.amountCents + fila.tipCents) }) { pendingPaymentDao.enVueloAPendiente(id) == 1 }
+        salir(id, conDosXx, delFlujo, importe = { fila -> importeCents ?: (fila.amountCents + fila.tipCents + fila.cashRoundingCents) }) { pendingPaymentDao.enVueloAPendiente(id) == 1 }
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -461,7 +461,7 @@ class CashPaymentRepository @Inject constructor(
         id: String,
         conDosXx: Boolean,
         delFlujo: Boolean,
-        importe: (PendingPaymentEntity) -> Int = { it.amountCents + it.tipCents },
+        importe: (PendingPaymentEntity) -> Int = { it.amountCents + it.tipCents + it.cashRoundingCents },
         transicion: suspend () -> Boolean,
     ): Boolean = salida?.salir(id, conDosXx, delFlujo, importe, transicion) ?: transicion()
 

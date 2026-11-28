@@ -400,6 +400,15 @@ class SecureStorage @Inject constructor(
         prefs.edit().putString("drawerSessionAliases.$venueId", value).commit()
     }
 
+    /**
+     * Redondeo de efectivo (27-nov), POR VENUE (JSON): «venta del servidor en el cajón → llave del cobro que la originó». La salida de un
+     * apartado sin 2xx busca su gemela por llave antes que por importe. `apply()`: si se pierde, la gemela se busca por importe, como antes.
+     */
+    fun drawerSaleKeysJson(venueId: String): String? = prefs.getString("drawerSaleKeys.$venueId", null)
+    fun setDrawerSaleKeysJson(venueId: String, value: String?) {
+        prefs.edit().putString("drawerSaleKeys.$venueId", value).apply()
+    }
+
     var venuePermissions: List<String>
         get() {
             val raw = prefs.getString(KEY_VENUE_PERMISSIONS, null) ?: return emptyList()

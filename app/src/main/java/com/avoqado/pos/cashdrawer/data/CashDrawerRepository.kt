@@ -25,6 +25,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlin.math.roundToInt
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -844,6 +846,37 @@ internal fun leerAliasDeCajas(secureStorage: SecureStorage, sucursal: String): L
     emptyList()
 }
 
+/**
+ * Redondeo de efectivo (27-nov): «venta del SERVIDOR → llave del cobro que la originó» (`paymentIdempotencyKey`, D23) de las ventas que
+ * ninguna copia de este aparato adoptó. La salida de un apartado sin 2xx comprobado (`SalidaDelApartado`) busca su gemela por esta llave
+ * antes que por importe: con el redondeo muchas ventas quedan en $40.00 justos, y la de otra caja del mismo importe no es la suya. Sólo
+ * se anota una llave con valor (un `null` no prueba nada, Codex r2 de D23). Ilegibles = ninguna: la gemela se busca por importe, como antes.
+ */
+internal fun leerLlavesDeVentasDelServidor(secureStorage: SecureStorage, sucursal: String): Map<String, String> = try {
+    secureStorage.drawerSaleKeysJson(sucursal)?.takeIf { it.isNotBlank() }
+        ?.let { jsonDeLosAlias.decodeFromString(MapSerializer(String.serializer(), String.serializer()), it) } ?: emptyMap()
+} catch (e: Exception) {
+    Log.e(TAG, "❌ Llaves de las ventas del servidor ilegibles: ${e.message}")
+    emptyMap()
+}
+
+/** Agrega [nuevas] a las llaves guardadas; se conservan las [TOPE_DE_LLAVES_DE_VENTAS] más recientes. Nunca tumba la fusión. */
+internal fun anotarLlavesDeVentasDelServidor(secureStorage: SecureStorage, sucursal: String, nuevas: Map<String, String>) {
+    if (sucursal.isBlank() || nuevas.isEmpty()) return
+    try {
+        val viejas = leerLlavesDeVentasDelServidor(secureStorage, sucursal)
+        if (nuevas.all { (venta, llave) -> viejas[venta] == llave }) return
+        val todas = LinkedHashMap(viejas).apply { nuevas.forEach { (venta, llave) -> remove(venta); put(venta, llave) } }
+        val quedan = todas.entries.toList().takeLast(TOPE_DE_LLAVES_DE_VENTAS).associate { it.key to it.value }
+        secureStorage.setDrawerSaleKeysJson(sucursal, jsonDeLosAlias.encodeToString(MapSerializer(String.serializer(), String.serializer()), quedan))
+    } catch (e: Exception) {
+        Log.e(TAG, "❌ No se pudieron guardar las llaves de las ventas del servidor: ${e.message}")
+    }
+}
+
+/** Cuántas llaves de ventas del servidor se conservan (las de una jornada larga sobran; la gemela sólo mira 10 min). */
+internal const val TOPE_DE_LLAVES_DE_VENTAS = 500
+
 /** Cuántos alias SIN USO se conservan. Los que nombra algo que todavía puede subir no se podan nunca. */
 internal const val TOPE_DE_ALIAS_SIN_USO = 200
 
@@ -1571,6 +1604,8 @@ class CashDrawerRepository @Inject constructor(
         val ventasNuevasDelServer = mutableListOf<VentaConfirmadaPorPrimeraVez>()
         var servidorConfirmaVentas = false
         var servidorConfirmaCierre = false
+        // Redondeo de efectivo: la llave de las ventas del servidor que no adoptó ninguna copia mía, para la gemela de la salida.
+        val llavesDeVentasNuevas = mutableMapOf<String, String>()
         val confirmedIds = eventsArray.orEmpty().map { eventJson ->
             val obj = eventJson.jsonObject
             val event = parseEventFromApi(obj, server.id)
@@ -1592,6 +1627,7 @@ class CashDrawerRepository @Inject constructor(
             val adoptada = promoteEvent(obj["localId"]?.jsonPrimitive?.contentOrNull, event.id) != null ||
                 (llaveDelCobro != null && promoteEvent(idDeLaVentaEnEfectivo(llaveDelCobro), event.id) != null)
             if (event.type == CashDrawerEventType.CLOSE.name) servidorConfirmaCierre = true
+            if (llaveDelCobro != null && !adoptada) llavesDeVentasNuevas[event.id] = llaveDelCobro
             if (esVenta) {
                 servidorConfirmaVentas = true
                 if (!yaEstaba && !adoptada) {
@@ -1605,6 +1641,7 @@ class CashDrawerRepository @Inject constructor(
             dao.insertEvent(event)
             event.id
         }
+        anotarLlavesDeVentasDelServidor(secureStorage, venueId, llavesDeVentasNuevas)
 
         // Un payload SIN eventos no autoriza a borrar nada: sería el mismo error que
         // pisar la config de impresoras con un refresh fallido. Sólo se limpia cuando
@@ -2358,6 +2395,8 @@ class CashDrawerRepository @Inject constructor(
          * de otra forma», tipos del catálogo); la venta de un apartado la anota su salida de `EN_VUELO` (`SalidaDelApartado`).
          */
         llaveDelCobro: String? = null,
+        /** Redondeo de efectivo: la parte de [amountCents] que es ajuste de caja (con signo); [amountCents] ya la incluye. */
+        roundingCents: Int = 0,
     ): CashDrawerEventEntity? {
         val capturedVenueId = venueId ?: this.venueId
         val capturedStaffId = staffId ?: this.staffId
@@ -2375,6 +2414,7 @@ class CashDrawerRepository @Inject constructor(
             staffName = capturedStaffName,
             orderId = orderId,
             createdAt = System.currentTimeMillis(),
+            roundingCents = roundingCents,
         )
         if (dao.insertarEventoSiNoExiste(event) == -1L) {
             Log.d(TAG, "💵 La venta del cobro $llaveDelCobro ya estaba en el cajón: no se anota dos veces")
@@ -3385,6 +3425,9 @@ class CashDrawerRepository @Inject constructor(
             staffName = obj["staffName"]?.jsonPrimitive?.contentOrNull ?: "",
             orderId = obj["orderId"]?.jsonPrimitive?.contentOrNull,
             createdAt = parseTimestamp(obj["createdAt"]?.jsonPrimitive?.contentOrNull),
+            // Redondeo de efectivo: la parte del CASH_SALE que es ajuste de caja (pesos con signo, número o texto «"0.08"»). Sin el
+            // campo (servidor de antes), 0: la copia del servidor conserva lo que trae y el corte separa la venta exacta del redondeo.
+            roundingCents = obj["cashRoundingAmount"]?.jsonPrimitive?.doubleOrNull?.let { (it * 100).roundToInt() } ?: 0,
         )
     }
 

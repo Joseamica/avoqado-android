@@ -1199,6 +1199,8 @@ internal fun Transaction.toReceiptData(
         receiptUrl = receiptUrl,
         autofacturaAvailable = autofacturaAvailable,
         reprintedAt = reprintedAt,
+        // Redondeo de efectivo: el TOTAL sigue siendo la venta exacta; el renglón «Redondeo» sale en el bloque de pago.
+        cashRoundingCents = if (esDevolucion) 0 else cents(cashRoundingAmount),
     )
 }
 

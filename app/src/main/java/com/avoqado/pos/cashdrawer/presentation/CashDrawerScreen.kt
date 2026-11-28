@@ -822,6 +822,7 @@ private fun CurrentDrawerContent(
             events = events,
             expectedCents = expectedCents,
             cashSalesCents = viewModel.cashSalesTotal(),
+            redondeoCents = viewModel.redondeoALaVista(),
             payInsCents = viewModel.payInsTotal(),
             payOutsCents = viewModel.payOutsTotal(),
             onPayIn = onPayIn,
@@ -914,6 +915,8 @@ private fun OpenDrawerContent(
     events: List<CashDrawerEventEntity>,
     expectedCents: Int,
     cashSalesCents: Int,
+    /** Redondeo de efectivo de la caja (null = no se enseña: sin permiso de ver el esperado, o 0). */
+    redondeoCents: Int? = null,
     payInsCents: Int,
     payOutsCents: Int,
     onPayIn: () -> Unit,
@@ -1001,6 +1004,15 @@ private fun OpenDrawerContent(
                 label = "Egresos",
                 amountCents = payOutsCents,
                 modifier = Modifier.weight(1f),
+            )
+        }
+
+        if (showExpected && redondeoCents != null) {
+            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+            Text(
+                text = "Redondeo de efectivo ${com.avoqado.pos.cashdrawer.data.CorteTicketBuilder.importeDelRedondeo(redondeoCents)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 

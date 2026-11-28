@@ -39,6 +39,16 @@ fun textoDeRedondeo(r: Int, modo: ModoDeRedondeo): String {
     return "Redondeo $signo${formatMoneyFromCents(abs(r))} · $como"
 }
 
+/** «+$0.08» / «−$0.42»: el importe del redondeo con su signo (ticket, corte y pantallas). */
+fun importeDeRedondeo(r: Int): String = (if (r < 0) "−" else "+") + formatMoneyFromCents(abs(r))
+
+/**
+ * La línea gris bajo «Cobrado $40.00» en la pantalla del cajero y en la del cliente: «Venta $39.92 · Redondeo +$0.08». null sin
+ * redondeo (la pantalla queda como hoy). [ventaCents] es la venta exacta (con propina); lo cobrado es `venta + r`.
+ */
+fun lineaDeVentaYRedondeo(ventaCents: Int, r: Int): String? =
+    if (r == 0) null else "Venta ${formatMoneyFromCents(ventaCents)} · Redondeo ${importeDeRedondeo(r)}"
+
 /** Lo que se manda cuando el SERVIDOR corrigió el total al crear la orden (decisión «B» del founder, 27-nov). Importes con propina. */
 data class Correccion(
     val amountCents: Int,

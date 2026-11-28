@@ -176,8 +176,8 @@ class PendingCashSales @Inject constructor(
                 CobroSinReproducir(
                     orderId = it.orderId?.takeIf(String::isNotBlank),
                     // El arqueo suma el total CON propina, así que el monto que parea
-                    // tiene que sumarla también o nunca coincidiría con la fila.
-                    totalCents = it.amountCents + it.tipCents,
+                    // tiene que sumarla también o nunca coincidiría con la fila. Y su redondeo de efectivo: al cajón entró $40.00.
+                    totalCents = it.amountCents + it.tipCents + it.cashRoundingCents,
                     llave = it.id,
                 )
             }
@@ -250,7 +250,8 @@ class PendingCashSales @Inject constructor(
                 // proteger una fila (mismo criterio que la otra cola).
                 if (obj["method"] != null) return@runCatching null
                 val total = (obj["amountCents"]?.jsonPrimitive?.intOrNull ?: 0) +
-                    (obj["tipCents"]?.jsonPrimitive?.intOrNull ?: 0)
+                    (obj["tipCents"]?.jsonPrimitive?.intOrNull ?: 0) +
+                    (obj["cashRoundingCents"]?.jsonPrimitive?.intOrNull ?: 0)
                 if (total <= 0) return@runCatching null
                 CobroSinReproducir(
                     // D5 · T: la mesa del servidor por la cola (B1) trae `orderId` en vez de `localOrderId`.
@@ -450,8 +451,12 @@ class PendingCashSales @Inject constructor(
                 }
                 if (porOrden != null) reclamadas += porOrden.id else sinOrdenQueParear += confirmada
             }
+            // 🔴 Redondeo de efectivo: por monto se reclama PRIMERO una copia sin pareja exacta y sólo después la de un cobro que sigue
+            // por subir (su llave la protege). Con el redondeo muchas ventas quedan en $40.00 justos: la de otra caja ya no se lleva la
+            // venta tecleada que espera en la cola si hay otra copia de ese importe que nadie protege.
+            val porLlaveAlFinal = compareBy<CashDrawerEventEntity> { it.id in paresExactos }
             for (confirmada in sinOrdenQueParear) {
-                val porMonto = deLaMasViejaHaciaAdelante.firstOrNull {
+                val porMonto = deLaMasViejaHaciaAdelante.sortedWith(porLlaveAlFinal).firstOrNull {
                     puedeReclamar(confirmada, it) && it.amountCents == confirmada.totalCents
                 }
                 if (porMonto != null) reclamadas += porMonto.id

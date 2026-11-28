@@ -1339,6 +1339,8 @@ class OrderRepository @Inject constructor(
          * esto. null = servidor viejo: el cambio se calcula como siempre. Contrato acordado con Rappi 2b (21-oct).
          */
         val cashRetainedCents: Int? = null,
+        /** Redondeo de efectivo que el SERVIDOR registró (centavos con signo, `payment.cashRoundingCents`); null = no vino. */
+        val cashRoundingCents: Int? = null,
     )
 
     suspend fun recordCashPayment(
@@ -1465,6 +1467,7 @@ class OrderRepository @Inject constructor(
                             recordedTipCents = recordedTip,
                             authoritativeChangeCents = authoritativeChange,
                             cashRetainedCents = cashRetained,
+                            cashRoundingCents = extractCashRoundingCentsFromResponse(body),
                         ),
                     )
                 } catch (e: kotlinx.coroutines.CancellationException) {

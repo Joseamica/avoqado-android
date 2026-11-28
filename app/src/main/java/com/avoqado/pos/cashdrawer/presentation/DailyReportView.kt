@@ -89,25 +89,13 @@ fun DailyReportView(
     fun formatTime(epochMillis: Long): String =
         com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.ofEpochMilli(epochMillis)).format(timePattern)
 
-    // Compute totals from events
-    val cashSalesCents = events
-        .filter { it.type == CashDrawerEventType.CASH_SALE.name }
-        .sumOf { it.amountCents }
-    val payInsCents = events
-        .filter { it.type == CashDrawerEventType.PAY_IN.name }
-        .sumOf { it.amountCents }
-    // Lo devuelto en efectivo va en su propia línea (como Square), así que se
-    // separa de los demás egresos para no contarlo DOS veces en la pantalla.
-    val reembolsosCents = events
-        .filter {
-            it.type == CashDrawerEventType.PAY_OUT.name &&
-                it.note?.startsWith(CorteTicketBuilder.PREFIJO_REEMBOLSO) == true
-        }
-        .sumOf { it.amountCents }
-    val payOutsTodosCents = events
-        .filter { it.type == CashDrawerEventType.PAY_OUT.name }
-        .sumOf { it.amountCents }
-    val payOutsCents = payOutsTodosCents - reembolsosCents
+    // Las MISMAS cifras que el papel (`CorteTicketBuilder.cifras`): ventas en efectivo exactas y el redondeo de efectivo aparte;
+    // el esperado, con el dinero físico.
+    val cifras = CorteTicketBuilder.cifras(session, events, tenderBreakdown)
+    val cashSalesCents = cifras.ventasEnEfectivoCents
+    val payInsCents = cifras.ingresosCents
+    val reembolsosCents = cifras.reembolsosCents
+    val payOutsCents = cifras.egresosCents
 
     // Payment-method breakdown: prefer the server tender data (all methods),
     // fall back to local cash-only when it hasn't loaded (offline).
@@ -123,20 +111,16 @@ fun DailyReportView(
     // hubo cobros, y decir «sin conexión» ahí es mentir (lo vio el founder, 28-ago).
     val hasServerBreakdown = tenderBreakdown != null
 
-    val transactionCount = events.count { it.type == CashDrawerEventType.CASH_SALE.name }
-    // Total sales = all tenders when the server breakdown is available.
-    // Sin propina: es del personal, no venta (regla 6). Misma cuenta que el ticket impreso.
-    val totalSalesCents = if (hasServerBreakdown) CorteTicketBuilder.ventasNetasCents(tenderBreakdown.orEmpty()) else cashSalesCents
-    // 🔴 `transactionCount` sólo cuenta las ventas en EFECTIVO del cajón: dividir entre él el total
-    // de todos los métodos inflaba el promedio. Mismo criterio y mismos textos que el ticket
-    // impreso (`CorteTicketBuilder`) y que iOS.
-    val avgTicketCents = CorteTicketBuilder.ticketPromedioEfectivoCents(cashSalesCents, transactionCount, tenderBreakdown)
+    val transactionCount = cifras.transacciones
+    // Sin propina: es del personal, no venta (regla 6). Misma cuenta que el ticket impreso, que también dice el alcance.
+    val totalSalesCents = cifras.ventasCents
+    val avgTicketCents = cifras.ticketPromedioCents
     // Conteo ciego: corte PARCIAL de quien no tiene `cash-drawer:view-expected`. Nada que deje
     // reconstruir el esperado: ni el efectivo del desglose ni el promedio (× transacciones).
     val ciego = isPartial && !showExpected
 
     // Resta TODOS los egresos, reembolsos incluidos: ese dinero salió del cajón.
-    val expectedCents = session.startingAmountCents + cashSalesCents + payInsCents - payOutsTodosCents
+    val expectedCents = cifras.esperadoCents
     val actualCents = session.actualAmountCents ?: 0
     val differenceCents = actualCents - expectedCents
 
@@ -374,6 +358,10 @@ fun DailyReportView(
                             value = "+${formatCurrency(cashSalesCents)}",
                             valueColor = Success,
                         )
+                        // Redondeo de efectivo: aparte de las ventas, con el mismo candado del conteo ciego.
+                        if (cifras.redondeoCents != 0) {
+                            ReportRow(label = "Redondeo de efectivo", value = CorteTicketBuilder.importeDelRedondeo(cifras.redondeoCents))
+                        }
                     }
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outlineVariant,

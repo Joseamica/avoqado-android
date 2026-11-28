@@ -655,11 +655,21 @@ class CashDrawerViewModel @Inject constructor(
 
     // MARK: - Helpers
 
+    /** Las ventas en efectivo EXACTAS de la caja abierta (sin el redondeo de efectivo, que va aparte: [redondeoALaVista]). */
     fun cashSalesTotal(): Int {
         return _events.value
             .filter { it.type == CashDrawerEventType.CASH_SALE.name }
-            .sumOf { it.amountCents }
+            .sumOf { it.amountCents - it.roundingCents }
     }
+
+    /**
+     * Redondeo de efectivo de la caja abierta («Redondeo de efectivo $0.08»), con el MISMO candado que «Ventas»: sin
+     * `cash-drawer:view-expected` no se enseña (con las ventas reconstruiría el esperado). null = no se enseña (o es 0).
+     */
+    fun redondeoALaVista(): Int? = _events.value
+        .filter { it.type == CashDrawerEventType.CASH_SALE.name }
+        .sumOf { it.roundingCents }
+        .takeIf { it != 0 && puedeVerEsperado }
 
     fun payInsTotal(): Int {
         return _events.value

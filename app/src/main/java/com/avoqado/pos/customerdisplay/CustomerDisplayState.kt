@@ -97,7 +97,20 @@ sealed interface CustomerContent {
      * Gracias + QR del recibo digital. [offerReceipt] = «Ofrecer recibo» de la copia del cobro: apagado, sólo el gracias y
      * el total (sin QR ni envío).
      */
-    data class Done(val totalCents: Int, val receiptUrl: String?, val offerReceipt: Boolean = true) : CustomerContent
+    data class Done(
+        /** Lo COBRADO (lo que entregó el cliente menos su cambio): con redondeo de efectivo, $40.00 por una venta de $39.92. */
+        val totalCents: Int,
+        val receiptUrl: String?,
+        val offerReceipt: Boolean = true,
+        /** Redondeo de efectivo (con signo); 0 = sin redondeo, la pantalla como hoy. */
+        val roundingCents: Int = 0,
+    ) : CustomerContent {
+        /** La venta exacta: [totalCents] − [roundingCents]. */
+        val saleCents: Int get() = totalCents - roundingCents
+
+        /** La línea gris bajo lo cobrado: «Venta $39.92 · Redondeo +$0.08»; null sin redondeo. */
+        val lineaDeRedondeo: String? get() = com.avoqado.pos.payment.domain.lineaDeVentaYRedondeo(saleCents, roundingCents)
+    }
 }
 
 /** Dónde se dibuja la pantalla del cliente; viaja en el acuse (`surface`) con estos mismos valores que acepta el server. */

@@ -533,6 +533,7 @@ fun PaymentFlowScreen(
                         saldoPagado = (resultadoDeSaldo as? DesenlaceDeCobro.Cobrado)?.cobro,
                         method = currentState.method,
                         changeCents = if (esDeLaMaquina) cierreDeLaMaquina?.cambioCents ?: 0 else currentState.changeAmount,
+                        lineaDeRedondeo = com.avoqado.pos.payment.domain.lineaDeVentaYRedondeo(currentState.saleCents, currentState.roundingCents),
                         isQueued = currentState.isQueued,
                         sincronizacion = sincronizacion,
                         avisoDeLaMaquina = cierreDeLaMaquina?.deuda,

@@ -1616,6 +1616,8 @@ class PaymentFlowViewModel @Inject constructor(
                         ),
                         // «Ofrecer recibo» de la copia del cobro (`settings` = `flowSettings`), igual que la caja.
                         offerReceipt = settings.showReceiptScreen,
+                        // Redondeo de efectivo: el cliente ve lo cobrado y, en gris, la venta y el redondeo.
+                        roundingCents = st.roundingCents,
                     )
 
                 // Le toca al cajero: el cliente ve su total, sin nada tocable.
@@ -4694,11 +4696,12 @@ class PaymentFlowViewModel @Inject constructor(
                                             cashRoundingMode = modoCapturado,
                                         )
                                         // FIX B4: Record cash sale in drawer even on offline queue
-                                        recordCashSale(total, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado)
+                                        recordCashSale(total + redondeoCapturado, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado, roundingCents = redondeoCapturado)
                                         // Codex r9 #5: encolar suspende. Si mientras tanto empezó otra venta, su éxito no se pinta en ella.
                                         if (otraVenta(venta)) return@fold
                                         _state.value = PaymentFlowState.Success(
-                                            totalAmount = total,
+                                            totalAmount = total + redondeoCapturado,
+                                            roundingCents = redondeoCapturado,
                                             method = PaymentMethod.CASH,
                                             changeAmount = result.changeCents,
                                             isQueued = true,
@@ -4743,7 +4746,7 @@ class PaymentFlowViewModel @Inject constructor(
                                 // 🔴 Ronda 1 (I2): otra venta ya está en pantalla. El cobro de ésta SÍ ocurrió: su cajón se registra,
                                 // pero su recibo, su cliente y su éxito no se escriben sobre la venta nueva.
                                 if (generacion != paymentGeneration) {
-                                    recordCashSale(total, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado)
+                                    recordCashSale(total + redondeoCapturado, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado, roundingCents = redondeoCapturado)
                                     return@fold
                                 }
                                 lastPaymentId = fast.paymentId
@@ -4758,16 +4761,17 @@ class PaymentFlowViewModel @Inject constructor(
                                     attachedCustomerId = null
                                     _attachedCustomerName.value = null
                                 }
-                                recordCashSale(total, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado)
+                                recordCashSale(total + redondeoCapturado, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado, roundingCents = redondeoCapturado)
                                 // 🔴 D16: este camino (cobro rápido en efectivo) NUNCA pasa por
                                 // `autoPrintAfterPayment`, así que sin
                                 // congelar `lastReceipt` AQUÍ, el primer toque de «Imprimir» en la
                                 // pantalla de éxito arma el recibo con la hora de ESE toque — no la
                                 // de la venta (revisión de conjunto, I2).
-                                lastReceipt = buildReceiptSnapshot(PaymentMethod.CASH, result.changeCents)
-                                abrirCajonSiCorresponde(PaymentMethod.CASH, total)
+                                lastReceipt = buildReceiptSnapshot(PaymentMethod.CASH, result.changeCents, redondeoCents = redondeoCapturado)
+                                abrirCajonSiCorresponde(PaymentMethod.CASH, total + redondeoCapturado)
                                 _state.value = PaymentFlowState.Success(
-                                    totalAmount = total,
+                                    totalAmount = total + redondeoCapturado,
+                                    roundingCents = redondeoCapturado,
                                     method = PaymentMethod.CASH,
                                     changeAmount = result.changeCents,
                                     paymentId = fast.paymentId,
@@ -4811,15 +4815,16 @@ class PaymentFlowViewModel @Inject constructor(
                                     } else {
                                         null
                                     }
-                                    recordCashSale(total, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado)
+                                    recordCashSale(total + redondeoCapturado, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado, roundingCents = redondeoCapturado)
                                     if (generacion != paymentGeneration) return@fold // ronda 1 (I2): otra venta en pantalla
                                     // 🔴 Mismo hueco de D16 que arriba, camino encolado: sin esto
                                     // el ticket de una venta rápida que se guardó offline también
                                     // toma la hora de cuando alguien la imprima, no la de la venta.
-                                    lastReceipt = buildReceiptSnapshot(PaymentMethod.CASH, result.changeCents)
-                                    abrirCajonSiCorresponde(PaymentMethod.CASH, total)
+                                    lastReceipt = buildReceiptSnapshot(PaymentMethod.CASH, result.changeCents, redondeoCents = redondeoCapturado)
+                                    abrirCajonSiCorresponde(PaymentMethod.CASH, total + redondeoCapturado)
                                     _state.value = PaymentFlowState.Success(
-                                        totalAmount = total,
+                                        totalAmount = total + redondeoCapturado,
+                                        roundingCents = redondeoCapturado,
                                         method = PaymentMethod.CASH,
                                         changeAmount = result.changeCents,
                                         isQueued = true,
@@ -4954,10 +4959,11 @@ class PaymentFlowViewModel @Inject constructor(
                     // cola ignora un id repetido) en vez de encolar un segundo cobro; el servidor deduplica por este id.
                     id = llaveCapturada,
                 )
-                recordCashSale(total, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado)
+                recordCashSale(total + redondeoCents, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoCents)
                 if (generacion != paymentGeneration) return // ronda 1 (I2): otra venta en pantalla
                 _state.value = PaymentFlowState.Success(
-                    totalAmount = total,
+                    totalAmount = total + redondeoCents,
+                    roundingCents = redondeoCents,
                     method = PaymentMethod.CASH,
                     changeAmount = changeCents,
                     isQueued = true,
@@ -5000,10 +5006,12 @@ class PaymentFlowViewModel @Inject constructor(
                 val retenido = OrderRepository.importeCobradoEnEfectivo(
                     result.recordedAmountCents, result.recordedTipCents, total + redondeoCents, cashRetainedCents = result.cashRetainedCents,
                 )
+                // Redondeo de efectivo: el que registró el SERVIDOR (topado si otra caja abonó a la vez); si no lo dice, el que se mandó.
+                val redondeoRegistrado = result.cashRoundingCents ?: redondeoCents.takeIf { retenido == total + redondeoCents } ?: 0
                 // 🔴 Ronda 1 (I2): otra venta ya está en pantalla. El cobro de ésta SÍ ocurrió (el servidor lo tiene y su recibo
                 // también): se registra su cajón, pero su saldo, su recibo y su éxito no se escriben sobre la venta nueva.
                 if (generacion != paymentGeneration) {
-                    recordCashSale(retenido, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado)
+                    recordCashSale(retenido, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoRegistrado)
                     liberarLaMesaDeOtraVenta(mesaCapturada, orderId) // como iOS: con SU contexto
                     return@fold
                 }
@@ -5038,9 +5046,10 @@ class PaymentFlowViewModel @Inject constructor(
                 result.receiptAccessKey?.let { lastReceiptAccessKey = it }
                 result.receiptUrl?.let { lastReceiptUrl = it }
                 finishAreaTicketPayment()
-                recordCashSale(retenido, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado)
+                recordCashSale(retenido, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoRegistrado)
                 _state.value = PaymentFlowState.Success(
                     totalAmount = retenido,
+                    roundingCents = redondeoRegistrado,
                     method = PaymentMethod.CASH,
                     changeAmount = finalChange,
                     paymentId = result.paymentId,
@@ -5081,11 +5090,12 @@ class PaymentFlowViewModel @Inject constructor(
                         cashRoundingCents = redondeoCents,
                         cashRoundingMode = modoDeRedondeo,
                     )
-                    recordCashSale(cobrado, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado)
+                    recordCashSale(cobrado, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoCents)
                     if (generacion != paymentGeneration) return@fold // ronda 1 (I2): otra venta en pantalla
                     if (registrado) finishAreaTicketPayment()
                     _state.value = PaymentFlowState.Success(
                         totalAmount = cobrado,
+                        roundingCents = redondeoCents,
                         method = PaymentMethod.CASH,
                         changeAmount = cambio,
                         isQueued = true,
@@ -6390,6 +6400,8 @@ class PaymentFlowViewModel @Inject constructor(
          * «Ya pagó de otra forma», tipos del catálogo) el único escritor sigue siendo éste, como hoy.
          */
         conApartado: Boolean,
+        /** Redondeo de efectivo: la parte de [amountCents] que es ajuste de caja (con signo); el corte enseña la venta sin ella. */
+        roundingCents: Int = 0,
     ) {
         if (conApartado) return
         // Todos los callers son registros de efectivo: conservar el medio de ESA captura,
@@ -6401,7 +6413,7 @@ class PaymentFlowViewModel @Inject constructor(
                 // (normal — not every venue runs one). A thrown exception is a
                 // REAL insert failure: the drawer total will drift from recorded
                 // sales, so log at error level instead of a silent Log.d.
-                cashDrawerRepository.addCashSale(amountCents, orderId, venueCapturado, actorCapturado, nombreActorCapturado, llaveDelCobro = llave)
+                cashDrawerRepository.addCashSale(amountCents, orderId, venueCapturado, actorCapturado, nombreActorCapturado, llaveDelCobro = llave, roundingCents = roundingCents)
             } catch (e: Exception) {
                 Log.e("💰", "Cash drawer insert FAILED (drawer total will drift): ${e.message}", e)
             }
@@ -6842,12 +6854,23 @@ class PaymentFlowViewModel @Inject constructor(
         cart?.selectedStaffName?.takeIf { cart.selectedStaffId.isNotBlank() } ?: nombreDeLaSesionDelCobro
     }
 
-    private fun buildReceiptSnapshot(method: PaymentMethod? = null, changeCents: Int? = null): ReceiptData? {
+    private fun buildReceiptSnapshot(
+        method: PaymentMethod? = null,
+        changeCents: Int? = null,
+        /**
+         * Redondeo de efectivo: el ajuste de ESTE cobro, cuando el recibo se arma ANTES de publicar el éxito (`/fast`, con red y al
+         * encolar). null = el del éxito en pantalla (0 si no hay).
+         */
+        redondeoCents: Int? = null,
+    ): ReceiptData? {
         val cart = cartState
         val successState = _state.value as? PaymentFlowState.Success
         val resolvedMethod = method ?: successState?.method ?: selectedMethod
         val baseAmount = currentBaseAmount()
-        val receiptTotal = successState?.totalAmount ?: (baseAmount + currentTipCents)
+        // 🔴 Redondeo de efectivo (Codex r3 #6): el TOTAL del papel es la VENTA exacta; lo cobrado de más o de menos va en su renglón
+        // «Redondeo», nunca como un descuento (de lo cobrado el papel deducía un descuento falso).
+        val redondeo = redondeoCents ?: successState?.roundingCents ?: 0
+        val receiptTotal = successState?.saleCents ?: (baseAmount + currentTipCents)
         val delPapel = papelDelCobro(baseAmount, cobrado = receiptTotal - currentTipCents)
         val papel = com.avoqado.pos.printing.data.model.TotalesDelTicket.desdeLoCobrado(
             cobrado = receiptTotal - currentTipCents,
@@ -6919,6 +6942,7 @@ class PaymentFlowViewModel @Inject constructor(
             // mismo total cobrado es el que viaja en `Success.totalAmount`.
             cashTendered = if (resolvedMethod == PaymentMethod.CASH && manualMethodLabel == null) lastCashTenderedCents else null,
             changeAmount = resolvedChange,
+            cashRoundingCents = redondeo.takeIf { resolvedMethod == PaymentMethod.CASH } ?: 0,
             transactionId = lastPaymentId,
             receiptUrl = receiptUrl,
             areaDeliveryCode = lastAreaDeliveryCode,

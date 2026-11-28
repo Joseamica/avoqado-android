@@ -212,6 +212,11 @@ data class Transaction(
     /** Saldo a favor (aditivo): en la devolución a saldo, a quién y cuánto se abonó (reimpresión). `null` = sin saldo o servidor anterior. */
     @Serializable(with = StoreCreditAbonoTolerante::class)
     val storeCredit: StoreCreditAbono? = null,
+    /**
+     * Redondeo de efectivo (SERVIDOR aditivo, 27-nov; pesos con signo): lo que el cajón recibió de más o de menos en este cobro. La venta
+     * ([amount] + [tipAmount]) queda exacta; la reimpresión imprime su renglón «Redondeo». 0 = sin redondeo o servidor anterior.
+     */
+    val cashRoundingAmount: Double = 0.0,
 ) {
     val paymentMethod: String? get() = method
 

@@ -96,6 +96,7 @@ private fun SalesNoticesList(rows:List<SalesNoticeSnapshot>,total:Int,query:Stri
                     Text("${salesNoticeDate(row.originalCreatedAt)} · ${row.id.take(8)}",style=MaterialTheme.typography.bodySmall,
                         color=MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(salesNoticeStatus(row),style=MaterialTheme.typography.bodyMedium)
+                    salesNoticeChange(row)?.let { Text(it,style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.SemiBold) }
                     if(row.acknowledgement!=null) Text(salesNoticeAcknowledged(row),style=MaterialTheme.typography.bodySmall,
                         color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -126,6 +127,7 @@ private fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mob
             Text("Captura original del aparato",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Text(salesNoticeStatus(row),style=MaterialTheme.typography.titleSmall)
             Text(salesNoticeReason(row),style=MaterialTheme.typography.bodyLarge)
+            salesNoticeChange(row)?.let { Text(it,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold) }
             HorizontalDivider()
             Text("Folio ${row.id}",style=MaterialTheme.typography.bodyMedium)
             row.reference?.takeIf { it!=row.id }?.let { Text("Cuenta $it",style=MaterialTheme.typography.bodyMedium) }
@@ -181,6 +183,17 @@ internal fun salesNoticeReason(row:SalesNoticeSnapshot)=when {
     row.reason==ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA -> "Falta la evidencia original de este pago."
     row.reason==ConciliacionDelCobro.PRICE_PROOF_PENDING -> "El pago espera comprobar el precio original."
     else -> "Todavía no podemos comprobar el resultado de este pago. Sus datos siguen guardados."
+}
+/**
+ * Redondeo de efectivo (27-nov): el SERVIDOR corrigió el precio y el cambio definitivo no es el que se enseñó. Si la app se cerró antes
+ * de enseñarlo, aquí sale: «El cambio correcto es $9.99: diste $0.51 de más · folio …» o «Devuelve $0.01 más de cambio · folio …».
+ */
+internal fun salesNoticeChange(row:SalesNoticeSnapshot):String? {
+    val diferencia=row.diferenciaDeCambioCents ?: return null
+    val correcto=row.changeCents ?: return null
+    val texto=if(diferencia>0) "Devuelve ${salesNoticeMoney(diferencia)} más de cambio"
+        else "El cambio correcto es ${salesNoticeMoney(correcto)}: diste ${salesNoticeMoney(-diferencia)} de más"
+    return "$texto · folio ${row.id.take(8)}"
 }
 internal fun salesNoticeAcknowledged(row:SalesNoticeSnapshot)=if(row.registeredResult()!=null) "Aviso entendido · datos conservados" else "Aviso entendido · sigue pendiente"
 internal fun salesNoticeServerMoney(row:SalesNoticeSnapshot):String {

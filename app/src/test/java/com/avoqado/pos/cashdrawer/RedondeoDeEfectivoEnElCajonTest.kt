@@ -1,0 +1,333 @@
+package com.avoqado.pos.cashdrawer
+
+import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
+import com.avoqado.pos.cashdrawer.data.EndOfDayResponse
+import com.avoqado.pos.cashdrawer.data.PendingCashSales
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.database.PendingPaymentDao
+import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
+import com.avoqado.pos.core.data.local.database.SyncIntentPayload
+import com.avoqado.pos.core.data.local.database.filaAlReemplazar
+import com.avoqado.pos.payment.data.CapturaDelCobro
+import com.avoqado.pos.payment.data.CashPaymentRepository
+import com.avoqado.pos.payment.data.ConciliacionDelCobro
+import com.avoqado.pos.payment.data.PaymentSyncService
+import com.avoqado.pos.payment.data.SalidaDelApartado
+import com.avoqado.pos.printing.data.model.PaperWidth
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 🔴 DINERO — redondeo de efectivo en el cajón del aparato (Task 10). La venta de $39.92 cobrada en $40.00 deja en el cajón $40.00 con
+ * su ajuste APARTE (`roundingCents` 8): el corte enseña «Ventas en efectivo $39.92» y «Redondeo de efectivo +$0.08», y el esperado
+ * cuadra con el dinero físico. Con el redondeo muchas ventas quedan en $40.00 justos: la de otra caja ya no se lleva la de este aparato.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class RedondeoDeEfectivoEnElCajonTest {
+
+    private val abrio = haceMinutos(60)
+
+    /** Una caja con la llave de las ventas del servidor guardada en memoria (la comparten el cajón y la salida del apartado). */
+    private fun almacen(): SecureStorage = cashDrawerSecureStorage().also { st ->
+        var llaves: String? = null
+        every { st.drawerSaleKeysJson(any()) } answers { llaves }
+        every { st.setDrawerSaleKeysJson(any(), any()) } answers { llaves = secondArg() }
+    }
+
+    /** El evento del servidor con su redondeo como lo serializa Prisma (texto «"0.08"»). */
+    private fun ventaDelServidor(id: String, pesos: String, redondeo: String = "0.00", llave: String? = null, createdAt: Long = haceMinutos(30)) =
+        eventoJson(id, "CASH_SALE", pesos, paymentIdempotencyKey = llave, createdAt = createdAt)
+            .replace("\"amount\":$pesos,", "\"amount\":$pesos,\"cashRoundingAmount\":\"$redondeo\",")
+
+    private fun caja(vararg locales: CashDrawerEventEntity) = FakeCashDrawerDao().apply {
+        sessions["srv-1"] = sesionLocal("srv-1", openedAt = abrio)
+        locales.forEach { events[it.id] = it }
+    }
+
+    private fun copiaDe(llave: String, cents: Int, redondeo: Int, createdAt: Long = haceMinutos(10)) =
+        eventoLocal(CashDrawerRepository.idDeLaVentaEnEfectivo(llave), "srv-1", "CASH_SALE", cents, createdAt = createdAt).copy(roundingCents = redondeo)
+
+    private fun pendiente(id: String, amountCents: Int, redondeo: Int, estado: String = "PENDING") = PendingPaymentEntity(
+        id = id, venueId = VENUE_ID, staffId = "staff-1", amountCents = amountCents, tipCents = 0, method = "CASH", paymentType = "FAST",
+        syncStatus = estado, createdAt = haceMinutos(10), cashDrawerSessionId = "srv-1", cashRoundingCents = redondeo,
+        cashRoundingMode = "UP".takeIf { redondeo != 0 },
+    )
+
+    private fun cajon(dao: FakeCashDrawerDao, filas: List<PendingPaymentEntity>, storage: SecureStorage = almacen(), vararg eventosDelServidor: String) =
+        cashDrawerRepo(
+            dao,
+            cashDrawerClient("/cash-drawer/current" to sesionJson("srv-1", aperturaDelServer, *eventosDelServidor, openedAt = abrio)),
+            pendingCashSales = colaDeCobros(cobros = filas),
+            secureStorage = storage,
+        )
+
+    // MARK: - El cajón local guarda el redondeo
+
+    @Test
+    fun `la venta en efectivo del aparato suma el redondeo y lo guarda aparte`() = runTest {
+        val dao = caja()
+        val repo = cashDrawerRepo(dao, cashDrawerClient())
+
+        val evento = repo.addCashSale(4_000, null, VENUE_ID, "staff-1", "Ana Ruiz", llaveDelCobro = "K", roundingCents = 8)
+
+        assertEquals(4_000, evento?.amountCents)
+        assertEquals(8, evento?.roundingCents)
+        assertEquals("el esperado cuenta el dinero físico", FONDO_CENTS + 4_000, repo.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    @Test
+    fun `al adoptar la copia del servidor se conserva su redondeo del JSON real`() = runTest {
+        val dao = caja(copiaDe("K", 4_000, redondeo = 8))
+        val repo = cajon(dao, emptyList(), almacen(), ventaDelServidor("srv-ev-K", "40.00", redondeo = "0.08", llave = "K"))
+
+        repo.syncFromApi()
+
+        val ventas = dao.events.values.filter { it.type == "CASH_SALE" }
+        assertEquals("una sola fila: la del servidor", listOf("srv-ev-K"), ventas.map { it.id })
+        assertEquals(8, ventas.single().roundingCents)
+        assertEquals(4_000, ventas.single().amountCents)
+    }
+
+    @Test
+    fun `un servidor de antes sin cashRoundingAmount deja el redondeo en 0`() = runTest {
+        val dao = caja()
+        val repo = cajon(dao, emptyList(), almacen(), eventoJson("srv-ev-vieja", "CASH_SALE", "39.92"))
+        repo.syncFromApi()
+        assertEquals(0, dao.events.getValue("srv-ev-vieja").roundingCents)
+    }
+
+    // MARK: - PendingCashSales empareja por lo que entró al cajón
+
+    @Test
+    fun `los cobros por subir de las dos colas cuentan su redondeo`() = runTest {
+        val intent = SyncIntentPayload(
+            payloadJson = """{"localOrderId":"mesa-1","amountCents":3992,"tipCents":0,"cashRoundingCents":8,"cashRoundingMode":"UP"}""",
+            createdAt = haceMinutos(5), id = "PC-1",
+        )
+        val cola = colaDeCobros(cobros = listOf(pendiente("K", 3_992, redondeo = 8)), intents = listOf(intent))
+
+        val totales = cola.sinReproducir(VENUE_ID, abrio).map { it.totalCents }
+
+        assertEquals(listOf(4_000, 4_000), totales)
+    }
+
+    @Test
+    fun `la venta de otra caja de 40 pesos con su llave no se lleva la venta tecleada que espera en la cola`() = runTest {
+        val dao = caja(copiaDe("K", 4_000, redondeo = 8))
+        val repo = cajon(dao, listOf(pendiente("K", 3_992, redondeo = 8)), almacen(), ventaDelServidor("srv-ev-otra", "40.00", llave = "K-otra"))
+
+        repo.syncFromApi()
+
+        assertTrue("la venta tecleada se conserva por su llave", dao.events.containsKey(CashDrawerRepository.idDeLaVentaEnEfectivo("K")))
+        assertEquals("fondo + 40 de la otra caja + 40 de la tecleada", FONDO_CENTS + 8_000, repo.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    @Test
+    fun `una venta de 40 sin llave reclama primero la copia que nadie protege y no la que espera por su llave`() = runTest {
+        // La copia de K es la MÁS VIEJA: antes, el pareo por monto (de la más vieja hacia adelante) se la llevaba y el corte decía $40.00.
+        val suelta = eventoLocal("venta-suelta", "srv-1", "CASH_SALE", 4_000, createdAt = haceMinutos(4))
+        val dao = caja(copiaDe("K", 4_000, redondeo = 8, createdAt = haceMinutos(20)), suelta)
+        val repo = cajon(dao, listOf(pendiente("K", 3_992, redondeo = 8)), almacen(), ventaDelServidor("srv-ev-otra", "40.00"))
+
+        repo.syncFromApi()
+
+        assertTrue(dao.events.containsKey(CashDrawerRepository.idDeLaVentaEnEfectivo("K")))
+        assertFalse("la copia sin dueño es la que cede", dao.events.containsKey("venta-suelta"))
+        assertEquals(FONDO_CENTS + 8_000, repo.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    @Test
+    fun `control - en la misma respuesta llega primero la otra caja y despues la de K, y cada una cuenta una vez`() = runTest {
+        val dao = caja(copiaDe("K", 4_000, redondeo = 8))
+        val repo = cajon(
+            dao, listOf(pendiente("K", 3_992, redondeo = 8)), almacen(),
+            ventaDelServidor("srv-ev-otra", "40.00", llave = "K-otra"),
+            ventaDelServidor("srv-ev-K", "40.00", redondeo = "0.08", llave = "K"),
+        )
+
+        repo.syncFromApi()
+
+        assertEquals(setOf("srv-ev-otra", "srv-ev-K"), dao.events.values.filter { it.type == "CASH_SALE" }.map { it.id }.toSet())
+        assertEquals(FONDO_CENTS + 8_000, repo.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    // MARK: - La salida del apartado busca su gemela por la llave
+
+    /** La tabla `pending_payments` con la SQL que importa aquí (como `CashDrawerVentaDadaPorCobradaTest`). */
+    private class Pagos(vararg iniciales: PendingPaymentEntity) {
+        val filas = iniciales.associateBy { it.id }.toMutableMap()
+        val dao = mockk<PendingPaymentDao>(relaxed = true).also { dao ->
+            coEvery { dao.enVueloDelVenue(any()) } answers { filas.values.filter { it.venueId == firstArg<String>() && it.syncStatus == "EN_VUELO" } }
+            coEvery { dao.enVueloAPendiente(any()) } answers {
+                val fila = filas[firstArg()]
+                if (fila?.syncStatus == "EN_VUELO" && fila.q15CaptureJson != null && fila.q15Reason == null) {
+                    filas[fila.id] = fila.copy(syncStatus = "PENDING"); 1
+                } else 0
+            }
+            coEvery { dao.insert(any()) } answers { val f = firstArg<PendingPaymentEntity>(); filas[f.id] = filaAlReemplazar(filas[f.id], f) }
+            coEvery { dao.findByIdQ15(any()) } answers { filas[firstArg()] }
+            coEvery { dao.forVenue(any()) } answers { filas.values.filter { it.venueId == firstArg<String>() } }
+            coEvery { dao.cobrosDeEfectivoVivos(any(), any(), any(), any(), any()) } answers { filas.values.toList().tandaDeVivos(arg(0), arg(1), arg(2), arg(3), arg(4)) }
+            every { dao.getPendingCount() } returns flowOf(0)
+            every { dao.getFailedCount() } returns flowOf(0)
+        }
+    }
+
+    /** Un cobro de mostrador tecleado de $39.92, cobrado en $40.00, que la app apartó y que cayó a la cola sin respuesta (sin orden). */
+    private fun apartadoSinRespuesta(id: String) = PendingPaymentEntity(
+        id = id, venueId = VENUE_ID, staffId = "staff-1", amountCents = 3_992, tipCents = 0, method = "CASH", paymentType = "FAST",
+        syncStatus = "EN_VUELO", createdAt = haceMinutos(5), cashDrawerSessionId = "srv-1", cashRoundingCents = 8, cashRoundingMode = "UP",
+        q15CaptureJson = ConciliacionDelCobro.guardarCaptura(
+            CapturaDelCobro(VENUE_ID, id, amountCents = 3_992, tipCents = 0, method = "CASH", daPorCobradaAlAbandonar = true),
+        ),
+    )
+
+    private fun TestScope.barrido(pagos: Pagos, dao: FakeCashDrawerDao, cajon: CashDrawerRepository, storage: SecureStorage) =
+        PaymentSyncService(
+            pagos.dao, storage, mockk(relaxed = true), conectividadDePrueba(), cajon, mockk(relaxed = true),
+            CashPaymentRepository(storage, pagos.dao, SalidaDelApartado(pagos.dao, dao, storage)),
+        ).also { it.usarContextoDeSincronizacion(StandardTestDispatcher(testScheduler)) }
+
+    private fun cajonDe(dao: FakeCashDrawerDao, pagos: Pagos, storage: SecureStorage, vararg eventosDelServidor: String) = cashDrawerRepo(
+        dao,
+        cashDrawerClient("/cash-drawer/current" to sesionJson("srv-1", aperturaDelServer, *eventosDelServidor, openedAt = abrio)),
+        pendingCashSales = PendingCashSales(intentDao = mockk { coEvery { pendingPayloads(any(), any()) } returns emptyList() }, pendingPaymentDao = pagos.dao),
+        secureStorage = storage,
+    )
+
+    @Test
+    fun `orden inverso - la venta de 40 de otra caja llego antes y la salida sin respuesta anota la suya`() = runTest {
+        val storage = almacen()
+        val dao = caja()
+        val pagos = Pagos(apartadoSinRespuesta("K"))
+        val cajon = cajonDe(dao, pagos, storage, ventaDelServidor("srv-ev-otra", "40.00", llave = "K-otra", createdAt = haceMinutos(3)))
+        cajon.syncFromApi() // la de la otra caja entra a Room mientras K espera su orden
+
+        barrido(pagos, dao, cajon, storage).darPorCobradasLasAbandonadasYa().join()
+
+        val suya = dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")]
+        assertEquals("la otra trae OTRA llave: no es su gemela", 4_000, suya?.amountCents)
+        assertEquals(8, suya?.roundingCents)
+        assertEquals(FONDO_CENTS + 8_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    @Test
+    fun `control - si la venta que llego antes trae la llave de K, la salida no anota otra`() = runTest {
+        val storage = almacen()
+        val dao = caja()
+        val pagos = Pagos(apartadoSinRespuesta("K"))
+        val cajon = cajonDe(dao, pagos, storage, ventaDelServidor("srv-ev-K", "40.00", redondeo = "0.08", llave = "K", createdAt = haceMinutos(3)))
+        cajon.syncFromApi()
+
+        barrido(pagos, dao, cajon, storage).darPorCobradasLasAbandonadasYa().join()
+
+        assertNull(dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")])
+        assertEquals(FONDO_CENTS + 4_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    // MARK: - El corte: ventas exactas y el redondeo aparte
+
+    private val abierta = CashDrawerSessionEntity(
+        id = "s1", venueId = VENUE_ID, deviceName = "Caja 1", openedByStaffId = "st1", openedByName = "Ana Ruiz",
+        openedAt = 1_785_000_000_000L, startingAmountCents = 10_000,
+    )
+    private val cerrada = abierta.copy(closedAt = 1_785_010_000_000L, actualAmountCents = 14_000)
+    private fun venta(cents: Int, redondeo: Int) =
+        eventoLocal("e-$cents-$redondeo", "s1", "CASH_SALE", cents).copy(roundingCents = redondeo)
+
+    private fun papel(
+        events: List<CashDrawerEventEntity>,
+        tenders: List<CashDrawerRepository.TenderRow>?,
+        session: CashDrawerSessionEntity = cerrada,
+        isPartial: Boolean = false,
+        showExpected: Boolean = true,
+    ) = String(
+        CorteTicketBuilder.build(session, events, tenders, "Un negocio", PaperWidth.MM80, isPartial = isPartial, showExpected = showExpected),
+        Charsets.ISO_8859_1,
+    )
+
+    @Test
+    fun `corte con red - ventas exactas, redondeo aparte y el esperado con lo fisico`() {
+        val t = papel(listOf(venta(4_000, 8)), tenders = listOf(CashDrawerRepository.TenderRow("CASH", 3_992)))
+
+        assertTrue(t, Regex("Ventas netas\\s+\\$39\\.92").containsMatchIn(t))
+        assertTrue(t, Regex("Ventas en efectivo\\s+\\+\\$39\\.92").containsMatchIn(t))
+        assertTrue(t, Regex("Redondeo de efectivo\\s+\\+\\$0\\.08").containsMatchIn(t))
+        assertTrue(t, Regex("Efectivo esperado\\s+\\$140\\.00").containsMatchIn(t))
+        assertTrue("contado 140 contra esperado 140: sin diferencia", Regex("Diferencia\\s+\\$0\\.00").containsMatchIn(t))
+    }
+
+    @Test
+    fun `corte sin red - lo mismo desde los eventos locales`() {
+        val t = papel(listOf(venta(4_000, 8)), tenders = null)
+
+        assertTrue(t, Regex("Ventas en efectivo\\s+\\$39\\.92").containsMatchIn(t))
+        assertTrue(t, Regex("Ticket promedio\\s+\\$39\\.92").containsMatchIn(t))
+        assertTrue(t, Regex("Efectivo\\s+\\$39\\.92").containsMatchIn(t))
+        assertTrue(t, Regex("Redondeo de efectivo\\s+\\+\\$0\\.08").containsMatchIn(t))
+        assertTrue(t, Regex("Efectivo esperado\\s+\\$140\\.00").containsMatchIn(t))
+    }
+
+    @Test
+    fun `hacia abajo el redondeo sale con su signo y el esperado sigue con lo fisico`() {
+        val t = papel(listOf(venta(3_950, -42)), tenders = null, session = cerrada.copy(actualAmountCents = 13_950))
+        assertTrue(t, Regex("Ventas en efectivo\\s+\\+\\$39\\.92").containsMatchIn(t))
+        assertTrue(t, Regex("Redondeo de efectivo\\s+-\\$0\\.42").containsMatchIn(t))
+        assertTrue(t, Regex("Efectivo esperado\\s+\\$139\\.50").containsMatchIn(t))
+    }
+
+    @Test
+    fun `conteo ciego en el corte parcial tampoco ensena el redondeo`() {
+        val t = papel(listOf(venta(4_000, 8)), tenders = null, session = abierta, isPartial = true, showExpected = false)
+        assertFalse(t, t.contains("Redondeo de efectivo"))
+        assertFalse(t, t.contains("Ventas en efectivo"))
+        assertTrue(t, t.contains("Efectivo esperado: se revela al cerrar"))
+    }
+
+    @Test
+    fun `sin redondeo el corte queda como hoy`() {
+        val t = papel(listOf(venta(3_992, 0)), tenders = null, session = cerrada.copy(actualAmountCents = 13_992))
+        assertFalse(t, t.contains("Redondeo"))
+        assertTrue(t, Regex("Ventas en efectivo\\s+\\+\\$39\\.92").containsMatchIn(t))
+    }
+
+    @Test
+    fun `la pantalla del corte usa las mismas cifras, con y sin red`() {
+        val sinRed = CorteTicketBuilder.cifras(cerrada, listOf(venta(4_000, 8)), tenders = null)
+        assertEquals(3_992, sinRed.ventasEnEfectivoCents)
+        assertEquals(8, sinRed.redondeoCents)
+        assertEquals(3_992, sinRed.ventasCents)
+        assertEquals(3_992, sinRed.ticketPromedioCents)
+        assertEquals(14_000, sinRed.esperadoCents)
+        val conRed = CorteTicketBuilder.cifras(cerrada, listOf(venta(4_000, 8)), listOf(CashDrawerRepository.TenderRow("CASH", 3_992)))
+        assertEquals("las ventas netas no cambian", 3_992, conRed.ventasCents)
+        assertEquals(14_000, conRed.esperadoCents)
+    }
+
+    // MARK: - «Cierre del día»
+
+    @Test
+    fun `el Cierre del dia lee el redondeo del servidor y sin el campo no lo ensena`() {
+        val json = Json { ignoreUnknownKeys = true }
+        val con = json.decodeFromString<EndOfDayResponse>("""{"success":true,"data":{"sales":{"totalCents":3992},"cashRounding":0.08}}""")
+        val sin = json.decodeFromString<EndOfDayResponse>("""{"success":true,"data":{"sales":{"totalCents":3992}}}""")
+        assertEquals(8, con.data?.redondeoCents)
+        assertNull("conteo ciego: el servidor no lo manda", sin.data?.redondeoCents)
+        assertEquals("+\$0.08", CorteTicketBuilder.importeDelRedondeo(8))
+    }
+}
