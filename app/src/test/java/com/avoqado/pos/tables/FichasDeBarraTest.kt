@@ -25,11 +25,33 @@ import com.avoqado.pos.tables.domain.etiqueta
 import com.avoqado.pos.tables.domain.soloLaCuenta
 import com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine
 import com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden
+import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.core.data.lan.Apertura
+import com.avoqado.pos.core.data.lan.LanHubService
+import com.avoqado.pos.core.data.lan.LeaseOutcome
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.sync.SyncIntentTypes
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.tables.data.ApiFuenteDeVersiones
+import com.avoqado.pos.tables.data.FloorPlanRepository
+import com.avoqado.pos.tables.presentation.SIN_FICHAS_SIN_RED
+import com.avoqado.pos.tables.presentation.TableActionState
+import com.avoqado.pos.tables.presentation.TablesViewModel
 import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -38,6 +60,7 @@ import org.junit.Test
  * Cuenta con nombre (fichas de barra, 27-nov): una ficha es una mesa real sin lugar en el plano («Barra N»). La pantalla la saca del
  * plano y enseña una tarjeta por cada cuenta viva en «Sin mesa»; el nombre de la cuenta sale donde hoy sale «Mesa N».
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class FichasDeBarraTest {
     @get:Rule val main = MainDispatcherRule()
 
@@ -141,5 +164,163 @@ class FichasDeBarraTest {
             val tarjeta = FloorLayoutBuilder.build(repo.tables.value, null).cuentasSinMesa.single()
             assertEquals("Juan", tarjeta.first.etiqueta)
         } finally { root.deleteRecursively() }
+    }
+
+    // MARK: - Abrir cuenta (siempre por la cola, Arreglos #1 y #2)
+
+    private val venue = "test-fichas"
+    private val repo = mockk<TableServiceRepository>(relaxed = true)
+    private val outbox = mockk<SyncOutbox>(relaxed = true)
+    private val sesion = TableSession()
+    private val hub = mockk<LanHubService>(relaxed = true)
+    private val mesas = MutableStateFlow<List<DiningTable>>(emptyList())
+    private val conRed = MutableStateFlow(true)
+    private val payloads = mutableListOf<JsonObject>()
+    private val tipos = mutableListOf<String>()
+    /** Lo que contesta el Hub por mesa (por omisión, isla). */
+    private var hubDice: (String) -> LeaseOutcome = { LeaseOutcome.NoHub }
+
+    private fun vm(): TablesViewModel {
+        every { repo.tables } returns mesas
+        every { repo.isLoading } returns MutableStateFlow(false)
+        every { outbox.nextLocalFolio(venue) } returns "LOCAL-001"
+        coEvery { outbox.enqueue(any(), capture(tipos), capture(payloads), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        every { hub.abrirApertura(any(), any(), any()) } answers { Apertura("ap-${firstArg<String>()}", firstArg(), secondArg(), thirdArg(), venue, 0L) }
+        coEvery { hub.esperarApertura(any(), any(), any()) } answers { hubDice(firstArg<Apertura>().tableId) }
+        val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns venue }
+        val monitor = mockk<ConnectivityMonitor>(relaxed = true).also {
+            every { it.isConnected } returns conRed
+            every { it.isServerReachable } returns conRed
+        }
+        return TablesViewModel(repo, mockk(relaxed = true), sesion, mockk(relaxed = true), storage, outbox, hub,
+            FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true), mockk<ApiFuenteDeVersiones>(relaxed = true),
+            mockk(relaxed = true), connectivityMonitor = monitor)
+    }
+
+    private fun TestScope.abrirCuenta(nombre: String = "  Juan ", comensales: Int = 2): Int {
+        val subject = vm()
+        var listas = 0
+        try {
+            subject.abrirCuenta(nombre, comensales) { listas++ }
+            advanceUntilIdle()
+        } finally { subject.viewModelScope.cancel() }
+        return listas
+    }
+
+    @Test fun `con red abrir cuenta encola OPEN_TABLE con el nombre y visita nueva, nunca el POST de abrir, y entra a la cuenta Juan`() = runTest {
+        mesas.value = listOf(mesa, ficha(3), ficha(1, ana), ficha(2))
+        assertEquals(1, abrirCuenta())
+        coVerify(exactly = 0) { repo.openTable(any(), any(), any()) }
+        assertEquals(listOf(SyncIntentTypes.OPEN_TABLE), tipos)
+        val p = payloads.single()
+        assertEquals("f2", p["tableId"]!!.jsonPrimitive.content)
+        assertEquals("Juan", p["customerName"]!!.jsonPrimitive.content)
+        assertEquals("true", p["visitaNueva"]!!.jsonPrimitive.content)
+        assertEquals("2", p["covers"]!!.jsonPrimitive.content)
+        val activa = sesion.current()!!
+        assertTrue(activa.esFicha && activa.isProvisional)
+        assertEquals("Juan", activa.etiqueta)
+        assertEquals("f2", activa.tableId)
+        coVerify { repo.markTableOccupiedLocally("f2", 2, venue, null) }
+    }
+
+    @Test fun `no elige una ficha con una apertura propia pendiente en la cola`() = runTest {
+        mesas.value = listOf(ficha(1), ficha(2))
+        coEvery { outbox.mesasConAperturaPendiente(venue) } returns setOf("f1")
+        abrirCuenta()
+        assertEquals("f2", payloads.single()["tableId"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `si el Hub niega la ficha prueba la siguiente`() = runTest {
+        mesas.value = listOf(ficha(1), ficha(2), ficha(3))
+        hubDice = { if (it == "f3") LeaseOutcome.NoHub else LeaseOutcome.Taken("Caja 2") }
+        assertEquals(1, abrirCuenta())
+        assertEquals("f3", payloads.single()["tableId"]!!.jsonPrimitive.content)
+        assertEquals("Juan", sesion.current()!!.etiqueta)
+    }
+
+    @Test fun `si el Hub niega cinco fichas se rinde con un aviso y no encola nada`() = runTest {
+        mesas.value = (1..7).map { ficha(it) }
+        hubDice = { LeaseOutcome.Taken("Caja 2") }
+        val subject = vm()
+        try {
+            subject.abrirCuenta("Juan", 2) {}
+            advanceUntilIdle()
+            assertTrue(subject.actionState.value is TableActionState.Error)
+        } finally { subject.viewModelScope.cancel() }
+        assertTrue(payloads.isEmpty())
+        io.mockk.verify(exactly = 5) { hub.abrirApertura(any(), any(), any()) }
+    }
+
+    @Test fun `sin fichas libres y con red pide más al SERVIDOR, refresca y vuelve a intentar`() = runTest {
+        mesas.value = listOf(ficha(1, juan))
+        coEvery { repo.ensureTabSlots(venue) } answers { mesas.value = mesas.value + ficha(2); Result.success(Unit) }
+        assertEquals(1, abrirCuenta("Ana"))
+        coVerify(exactly = 1) { repo.ensureTabSlots(venue) }
+        assertEquals("f2", payloads.single()["tableId"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `sin red y sin fichas libres dice el aviso y no encola nada`() = runTest {
+        mesas.value = listOf(ficha(1, juan))
+        conRed.value = false
+        val subject = vm()
+        try {
+            subject.abrirCuenta("Ana", 2) {}
+            advanceUntilIdle()
+            assertEquals(TableActionState.Error(SIN_FICHAS_SIN_RED), subject.actionState.value)
+        } finally { subject.viewModelScope.cancel() }
+        assertTrue(payloads.isEmpty())
+        coVerify(exactly = 0) { repo.ensureTabSlots(any()) }
+        assertNull(sesion.current())
+    }
+
+    @Test fun `sin red con una ficha libre abre igual por la cola`() = runTest {
+        mesas.value = listOf(ficha(1))
+        conRed.value = false
+        assertEquals(1, abrirCuenta())
+        assertEquals("Juan", payloads.single()["customerName"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `un nombre vacío no abre nada`() = runTest {
+        mesas.value = listOf(ficha(1))
+        assertEquals(0, abrirCuenta("   "))
+        assertTrue(payloads.isEmpty())
+    }
+
+    // MARK: - Cada tarjeta actúa sobre SU cuenta (Arreglo #3)
+
+    @Test fun `anular, asignar y unir desde la tarjeta de Ana tocan sólo su cuenta, no la de Juan en la misma ficha`() = runTest {
+        val f = ficha(1, juan, ana)
+        mesas.value = listOf(f)
+        coEvery { repo.cancelOrder(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.assignOrder(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.mergeOrders(any(), any(), any()) } returns Result.success(Unit)
+        val subject = vm()
+        try {
+            subject.bulkAnular(listOf(f.soloLaCuenta(ana)), "Error de entrada") { _, _, _ -> }
+            subject.bulkAsignar(listOf(f.soloLaCuenta(ana)), "staff-2") { _, _ -> }
+            advanceUntilIdle()
+            subject.bulkUnir(mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9"))), listOf(f.soloLaCuenta(ana))) { _, _, _ -> }
+            advanceUntilIdle()
+        } finally { subject.viewModelScope.cancel() }
+        coVerify(exactly = 1) { repo.cancelOrder(venue, "o-ana", "Error de entrada") }
+        coVerify(exactly = 0) { repo.cancelOrder(venue, "o-juan", any()) }
+        coVerify(exactly = 1) { repo.assignOrder(venue, "o-ana", "staff-2") }
+        coVerify(exactly = 0) { repo.assignOrder(venue, "o-juan", any()) }
+        coVerify(exactly = 1) { repo.mergeOrders(venue, "o-mesa", "o-ana") }
+        coVerify(exactly = 0) { repo.mergeOrders(venue, any(), "o-juan") }
+    }
+
+    @Test fun `la hoja de una tarjeta de ficha es la de SU cuenta`() = runTest {
+        mesas.value = listOf(ficha(1, juan, ana))
+        val subject = vm()
+        try {
+            subject.selectTable("f1", orderId = "o-ana")
+            assertEquals(listOf("o-ana"), subject.selectedTable()!!.openOrders.map { it.id })
+            assertEquals("Ana", subject.selectedTable()!!.etiqueta)
+            subject.selectTable("f1", orderId = "o-ya-cobrada")
+            assertNull("una cuenta que ya no está no abre la hoja de otra", subject.selectedTable())
+        } finally { subject.viewModelScope.cancel() }
     }
 }

@@ -534,6 +534,9 @@ class TableServiceRepository @Inject constructor(
         devolverRechazadas(venueId)
     }
 
+    /** Cuenta con nombre: pide al SERVIDOR más fichas de barra libres (sólo cuando no queda ninguna; él también reabastece al abrir). */
+    suspend fun ensureTabSlots(venueId: String): Result<Unit> = runCatching { apiService.ensureTabSlots(venueId); Unit }
+
     /** Opens a table (reuses its active order or creates an empty one). Returns the order. */
     suspend fun openTable(venueId: String, tableId: String, covers: Int): Result<OpenedOrder> = runCatching {
         val response = apiService.openTable(venueId, tableId, OpenTableRequest(covers))

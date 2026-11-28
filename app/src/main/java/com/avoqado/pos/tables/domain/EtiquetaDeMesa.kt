@@ -21,6 +21,13 @@ val DiningTable.etiqueta: String get() = etiquetaDeMesa(number, isTabSlot, prima
 fun DiningTable.soloLaCuenta(check: OpenCheckSummary): DiningTable =
     copy(openOrders = listOf(check), currentOrder = currentOrder?.takeIf { it.id == check.id })
 
+/** La mesa de la hoja: con [orderId] (una tarjeta de ficha), la ficha reducida a esa cuenta; si esa cuenta ya no está, ninguna. */
+fun mesaSeleccionada(tables: List<DiningTable>, tableId: String?, orderId: String?): DiningTable? {
+    val t = tables.firstOrNull { it.id == tableId } ?: return null
+    if (orderId == null) return t
+    return t.openOrders.firstOrNull { it.id == orderId }?.let { t.soloLaCuenta(it) }
+}
+
 /** La clave con que se selecciona en «Acciones»: una tarjeta de ficha por su cuenta; una mesa del plano por su id, como hoy. */
 fun DiningTable.claveDeSeleccion(): String = if (isTabSlot) primaryCheck?.id ?: id else id
 

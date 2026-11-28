@@ -878,6 +878,13 @@ class SyncOutbox @Inject constructor(
     }
 
     /** D5 · B2b: la secuencia de la cola ahora; lo que se encole después tendrá una mayor. */
+    /** Cuenta con nombre (Arreglo #2): las mesas con un `OPEN_TABLE` de este aparato que todavía no sube (no se eligen como ficha). */
+    suspend fun mesasConAperturaPendiente(venueId: String): Set<String> = withContext(Dispatchers.IO) {
+        dao.pendingPayloads(venueId, SyncIntentTypes.OPEN_TABLE).mapNotNullTo(mutableSetOf()) { row ->
+            runCatching { (json.parseToJsonElement(row.payloadJson) as? JsonObject)?.get("tableId")?.let { (it as? JsonPrimitive)?.content } }.getOrNull()
+        }
+    }
+
     suspend fun secuenciaActual(): Long = withContext(Dispatchers.IO) { maxOf(dao.sequenceState() ?: 0L, dao.maxSeq()) }
 
     private fun conAlias(venueId: String, ids: Set<String>, payloads: List<String>): Set<String> {

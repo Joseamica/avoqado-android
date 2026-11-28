@@ -74,6 +74,7 @@ import com.avoqado.pos.tables.domain.FloorLayoutBuilder
 import com.avoqado.pos.tables.domain.claveDeSeleccion
 import com.avoqado.pos.tables.domain.destinosDeMover
 import com.avoqado.pos.tables.domain.etiqueta
+import com.avoqado.pos.tables.domain.mesaSeleccionada
 import java.util.Locale
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.SnackbarDuration
@@ -211,7 +212,8 @@ fun TablesScreen(
             viewModel.selectTable(t.id)
         }
     }
-    val onTableLongPress: (DiningTable) -> Unit = { viewModel.selectTable(it.id) }
+    // Una tarjeta de ficha abre la hoja de SU cuenta (Arreglo #3); una mesa del plano, la de siempre.
+    val onTableLongPress: (DiningTable) -> Unit = { viewModel.selectTable(it.id, it.primaryCheck?.id?.takeIf { _ -> it.isTabSlot }) }
 
     // Consulta sólo con la pantalla abierta y en primer plano (spec §4.1). Al volver de segundo plano entra de nuevo:
     // pinta lo guardado y pide lo fresco.
@@ -241,7 +243,7 @@ fun TablesScreen(
                 onRefresh = { viewModel.refresh() },
                 onAcciones = { selectionMode = true },
                 onListo = { exitSelection() },
-                onAbrirCuenta = { showAbrirCuenta = true },
+                onAbrirCuenta = { viewModel.selectTable(null); showAbrirCuenta = true },
             )
         } else {
             TablesHeader(
@@ -253,7 +255,7 @@ fun TablesScreen(
                 onAcciones = { selectionMode = true },
                 onListo = { exitSelection() },
                 onRefresh = { viewModel.refresh() },
-                onAbrirCuenta = { showAbrirCuenta = true },
+                onAbrirCuenta = { viewModel.selectTable(null); showAbrirCuenta = true },
             )
             if (tables.isNotEmpty()) {
                 FloorAreaTabs(
@@ -309,7 +311,7 @@ fun TablesScreen(
                             selectedKeys = if (selectionMode) selectedIds else emptySet(),
                             onTap = onTableTap,
                             onLongPress = onTableLongPress,
-                            onAbrirCuenta = { showAbrirCuenta = true },
+                            onAbrirCuenta = { viewModel.selectTable(null); showAbrirCuenta = true },
                         )
                     }
                 }
@@ -330,7 +332,7 @@ fun TablesScreen(
                         selectedKeys = if (selectionMode) selectedIds else emptySet(),
                         onTap = onTableTap,
                         onLongPress = onTableLongPress,
-                        onAbrirCuenta = { showAbrirCuenta = true },
+                        onAbrirCuenta = { viewModel.selectTable(null); showAbrirCuenta = true },
                         modifier = Modifier.weight(1f),
                     )
                 } else {
@@ -496,12 +498,15 @@ fun TablesScreen(
 
     if (showAbrirCuenta) {
         AvoqadoModalBottomSheet(
-            onDismissRequest = { showAbrirCuenta = false },
+            // Como la hoja de una mesa libre: cerrarla abandona la apertura que todavía no se comprometió.
+            onDismissRequest = { showAbrirCuenta = false; viewModel.selectTable(null) },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
             val actionState by viewModel.actionState.collectAsState()
-            AbrirCuentaSheet(actionState = actionState, onAbrir = { _, _ -> })
+            AbrirCuentaSheet(actionState = actionState, onAbrir = { nombre, comensales ->
+                viewModel.abrirCuenta(nombre, comensales) { showAbrirCuenta = false; onOpenTableOrder() }
+            })
         }
     }
 
@@ -517,7 +522,8 @@ fun TablesScreen(
     }
 
     if (selectedTableId != null) {
-        val table = tables.firstOrNull { it.id == selectedTableId }
+        val selectedOrderId by viewModel.selectedOrderId.collectAsState()
+        val table = mesaSeleccionada(tables, selectedTableId, selectedOrderId)
         if (table != null) {
             AvoqadoModalBottomSheet(
                 onDismissRequest = { viewModel.selectTable(null) },
