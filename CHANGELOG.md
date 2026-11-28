@@ -10,6 +10,7 @@
   WINDOWS dice «Termina en tu navegador…» y trae «Cancelar»; a los 3 minutos sin respuesta avisa. Sólo entran cuentas que ya existen: el POS nunca crea cuentas ni negocios, y los avisos dicen qué hacer
   (sin cuenta, cuenta ligada a otra cuenta de Google, cuenta con contraseña sin Gmail, sin internet, aparato sin Chrome actualizado o sin Edge, o caja bloqueada). Necesita el SERVIDOR con la ruta nueva de Google del POS; con uno viejo avisa que no está disponible y se entra con correo y
   contraseña. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  En WINDOWS, Edge se abre de invitado y sin sincronizar (no baja contraseñas ni pestañas de la PC); si las reglas de Edge de la PC lo impiden, avisa y se entra con correo y contraseña. En ANDROID sólo se usa Chrome.
 - **Mesas · el «Quitar» de una rebaja fija del cobro de vales sale en gris con su razón (D15, tarjeta hz:e82938e1:D15).** En el
   diálogo «Descuentos» de una mesa, la rebaja del vale y la del producto suelto de esa venta se siguen viendo con su monto, pero
   «Quitar» sale apagado con «Fija: viene del cobro de vales», y tocar la fila dice por qué («Esta rebaja quedó fija al cobrar los
