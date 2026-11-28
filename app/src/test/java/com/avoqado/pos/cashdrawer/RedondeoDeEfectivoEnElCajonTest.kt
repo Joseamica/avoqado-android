@@ -240,6 +240,40 @@ class RedondeoDeEfectivoEnElCajonTest {
         assertEquals(FONDO_CENTS + 4_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
     }
 
+    /** Una venta que escribió el SERVIDOR y cuyo pago NO trae llave (una liquidación del DASHBOARD): el campo viene, con `null`. */
+    private fun ventaSinLlaveDeCobro(id: String, pesos: String, createdAt: Long) =
+        ventaDelServidor(id, pesos, createdAt = createdAt).replace("\"createdAt\":", "\"paymentIdempotencyKey\":null,\"createdAt\":")
+
+    @Test
+    fun `la liquidacion de 40 del DASHBOARD sin llave no es la gemela de la venta tecleada y el corte suma 80`() = runTest {
+        val storage = almacen()
+        val dao = caja()
+        val pagos = Pagos(apartadoSinRespuesta("K"))
+        val cajon = cajonDe(dao, pagos, storage, ventaSinLlaveDeCobro("srv-ev-dash", "40.00", createdAt = haceMinutos(3)))
+        cajon.syncFromApi() // la liquidación entra a Room mientras K espera su orden
+
+        barrido(pagos, dao, cajon, storage).darPorCobradasLasAbandonadasYa().join()
+
+        val suya = dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")]
+        assertEquals("el SERVIDOR dijo que su pago no tiene llave: no es de ningún cobro del POS", 4_000, suya?.amountCents)
+        assertEquals(8, suya?.roundingCents)
+        assertEquals(FONDO_CENTS + 8_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    @Test
+    fun `control - un SERVIDOR viejo sin el campo de la llave sigue pareando por importe como hoy`() = runTest {
+        val storage = almacen()
+        val dao = caja()
+        val pagos = Pagos(apartadoSinRespuesta("K"))
+        val cajon = cajonDe(dao, pagos, storage, ventaDelServidor("srv-ev-vieja", "40.00", createdAt = haceMinutos(3)))
+        cajon.syncFromApi()
+
+        barrido(pagos, dao, cajon, storage).darPorCobradasLasAbandonadasYa().join()
+
+        assertNull(dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")])
+        assertEquals(FONDO_CENTS + 4_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
     // MARK: - El corte: ventas exactas y el redondeo aparte
 
     private val abierta = CashDrawerSessionEntity(

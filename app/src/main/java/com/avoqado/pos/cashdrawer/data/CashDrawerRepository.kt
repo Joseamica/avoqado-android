@@ -29,6 +29,7 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
@@ -850,7 +851,8 @@ internal fun leerAliasDeCajas(secureStorage: SecureStorage, sucursal: String): L
  * Redondeo de efectivo (27-nov): «venta del SERVIDOR → llave del cobro que la originó» (`paymentIdempotencyKey`, D23) de las ventas que
  * ninguna copia de este aparato adoptó. La salida de un apartado sin 2xx comprobado (`SalidaDelApartado`) busca su gemela por esta llave
  * antes que por importe: con el redondeo muchas ventas quedan en $40.00 justos, y la de otra caja del mismo importe no es la suya. Sólo
- * se anota una llave con valor (un `null` no prueba nada, Codex r2 de D23). Ilegibles = ninguna: la gemela se busca por importe, como antes.
+ * se anota una llave con valor (un `null` no prueba nada, Codex r2 de D23), o [SIN_LLAVE_DEL_COBRO] si el SERVIDOR dijo que su pago no tiene
+ * llave (Codex POS r1 #5). Ilegibles = ninguna: la gemela se busca por importe, como antes.
  */
 internal fun leerLlavesDeVentasDelServidor(secureStorage: SecureStorage, sucursal: String): Map<String, String> = try {
     secureStorage.drawerSaleKeysJson(sucursal)?.takeIf { it.isNotBlank() }
@@ -873,6 +875,12 @@ internal fun anotarLlavesDeVentasDelServidor(secureStorage: SecureStorage, sucur
         Log.e(TAG, "❌ No se pudieron guardar las llaves de las ventas del servidor: ${e.message}")
     }
 }
+
+/**
+ * La venta del SERVIDOR cuyo pago no tiene llave (el campo vino con `null`): no es la gemela de ningún apartado, ni por importe. Nunca
+ * coincide con una llave real (las del POS no son vacías).
+ */
+internal const val SIN_LLAVE_DEL_COBRO = ""
 
 /** Cuántas llaves de ventas del servidor se conservan (las de una jornada larga sobran; la gemela sólo mira 10 min). */
 internal const val TOPE_DE_LLAVES_DE_VENTAS = 500
@@ -1628,6 +1636,10 @@ class CashDrawerRepository @Inject constructor(
                 (llaveDelCobro != null && promoteEvent(idDeLaVentaEnEfectivo(llaveDelCobro), event.id) != null)
             if (event.type == CashDrawerEventType.CLOSE.name) servidorConfirmaCierre = true
             if (llaveDelCobro != null && !adoptada) llavesDeVentasNuevas[event.id] = llaveDelCobro
+            // 🔴 Redondeo de efectivo (Codex POS r1 #5): el campo VIENE con `null` = el SERVIDOR leyó el pago y no tiene llave (una
+            // liquidación del DASHBOARD): no es de ningún cobro del POS. Se anota con [SIN_LLAVE_DEL_COBRO] para que la gemela no la
+            // tome por importe. Sin el campo («no lo sé»: servidor viejo, pago de otra sucursal) no se anota y se parea como hoy.
+            if (esVenta && !adoptada && obj[CAMPO_LLAVE_DEL_COBRO] is JsonNull) llavesDeVentasNuevas[event.id] = SIN_LLAVE_DEL_COBRO
             if (esVenta) {
                 servidorConfirmaVentas = true
                 if (!yaEstaba && !adoptada) {

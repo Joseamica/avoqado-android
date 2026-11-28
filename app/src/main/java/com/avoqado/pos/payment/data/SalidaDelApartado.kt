@@ -160,7 +160,8 @@ class SalidaDelApartado @Inject constructor(
         val ventas = cajon.getSessionEvents(sesion).filter { it.type == CashDrawerEventType.CASH_SALE.name && esDelServidor(it.id) && it.id !in yaEstaban }
         // 🔴 Redondeo de efectivo: primero por la LLAVE del cobro (la que el servidor mandó con su venta, D23). La venta que trae la llave
         // de K es su gemela, del importe que sea; la que trae OTRA llave nunca lo es, aunque sea del mismo importe ($40.00 justos son
-        // comunes con el redondeo). Sólo las ventas sin llave conocida se buscan por importe, como antes.
+        // comunes con el redondeo). La que el SERVIDOR dijo sin llave (`SIN_LLAVE_DEL_COBRO`, una liquidación del DASHBOARD) tampoco.
+        // Sólo las ventas de las que no se sabe la llave (servidor viejo) se buscan por importe, como antes.
         val llaves = leerLlavesDeVentasDelServidor(secureStorage, fila.venueId)
         if (ventas.any { llaves[it.id] == fila.id }) return true
         return ventas.any {
