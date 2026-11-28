@@ -528,10 +528,18 @@ class TpvSettingsRepository internal constructor(
                 // medio leer no puede dejar la sucursal marcada como cargada y en fábrica (la siguiente se saltaría la
                 // hidratación y, sin red, el cobro saldría con DEFAULT; lección iOS #2).
                 val (cachedSettings, cachedNavigation) = readLastKnownSettings(venueId)
+                // Codex POS r2 #3: el modo de redondeo de ESTA sucursal (volver a ella sin red no lo apaga). Sin guardado propio, la
+                // llave global, que es la de la sucursal activa (arranque en frío) o null tras cambiar de sucursal.
+                val cachedRounding = readLastKnownRounding(venueId)
                 val selected = whileCurrent {
                     loadedVenueId = venueId
                     _settings.value = applyIncludeTaxOverride(cachedSettings ?: TpvSettings.DEFAULT, localIncludeTaxOverride)
                     _terminalNavigation.value = cachedNavigation ?: TerminalNavigationSettings.DEFAULT
+                    if (cachedRounding != null) {
+                        val modo = com.avoqado.pos.payment.domain.modoDeRedondeoDe(cachedRounding)
+                        _cashRoundingMode.value = modo
+                        secureStorage.cashRoundingMode = modo?.name
+                    }
                 }
                 if (!selected) return
             }
@@ -707,6 +715,7 @@ class TpvSettingsRepository internal constructor(
             }
             if (!applied) return
             persistTpvSettings(venueId, resolvedSettings)
+            if (!panelFailed) persistRounding(venueId, com.avoqado.pos.payment.domain.modoDeRedondeoDe(result.data?.cashRoundingMode))
             Log.d("📦", "✅ Settings loaded (terminal: ${result.data?.activeTerminalId})")
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -1030,10 +1039,20 @@ class TpvSettingsRepository internal constructor(
         }.onFailure { Log.w("📦", "No se pudo guardar cache de terminal: ${it.message}") }
     }
 
+    /** Codex POS r2 #3: `""` = la sucursal no redondea (distinto de «no hay guardado», que es null). */
+    private suspend fun readLastKnownRounding(venueId: String): String? =
+        runCatching { preferencesDataStore.getString(cashRoundingKey(venueId)).first() }.getOrNull()
+
+    private suspend fun persistRounding(venueId: String, modo: com.avoqado.pos.payment.domain.ModoDeRedondeo?) {
+        runCatching { preferencesDataStore.setString(cashRoundingKey(venueId), modo?.name ?: "") }
+            .onFailure { Log.w("📦", "No se pudo guardar el modo de redondeo: ${it.message}") }
+    }
+
     private suspend fun clearPersistedSettings(venueId: String) {
         runCatching {
             preferencesDataStore.removeString(tpvSettingsKey(venueId))
             preferencesDataStore.removeString(terminalNavigationKey(venueId))
+            preferencesDataStore.removeString(cashRoundingKey(venueId))
         }.onFailure { Log.w("📦", "No se pudo invalidar el cache de terminal: ${it.message}") }
     }
 
@@ -1050,6 +1069,8 @@ class TpvSettingsRepository internal constructor(
     }
 
     private fun tpvSettingsKey(venueId: String): String = "${KEY_TPV_SETTINGS_PREFIX}_$venueId"
+
+    private fun cashRoundingKey(venueId: String): String = "cash_rounding_mode_$venueId"
 
     private fun terminalNavigationKey(venueId: String): String =
         "${KEY_TERMINAL_NAVIGATION_PREFIX}_$venueId"
