@@ -44,26 +44,31 @@ data class Correccion(
     val amountCents: Int,
     val roundingCents: Int,
     val cambioCents: Int,
-    val cambioDeMasCents: Int,
-    /** El precio subió de escalón y el efectivo no alcanza: se cobra lo que vio la cajera, como hoy («se cobra el estimado»). */
-    val faltaDinero: Boolean,
+    /** Cambio definitivo − cambio enseñado antes de confirmar: + «devuelve más», − «diste de más». */
+    val diferenciaDeCambioCents: Int,
+    /** > 0 sólo si no alcanza ni redondeado (regla 4): lo mismo que pedirá el siguiente intento. */
+    val faltanCents: Int,
 )
 
 /**
- * 🔴 Nunca se recalcula el redondeo con el precio nuevo si eso cambia lo que la cajera ya cobró (r7 #4, r8 #1, r9 #2/#3):
+ * 🔴 Nunca se recalcula el redondeo con el precio nuevo si eso cambia lo que la cajera ya cobró (r7 #4, r8 #1, r9 #2/#3, r10 #3/#4):
  * 1. mismo escalón (`T + r(T) == E + r(E)`) ⇒ T con r(T): mismo efectivo, mismo cambio;
  * 2. cambia el escalón y `recibido ≥ T` ⇒ T exacto con r 0, cambio con centavos (el camino de hoy sin redondeo);
- * 3. cambia el escalón y no alcanza ⇒ E con r(E), como hoy.
+ * 3. `T > recibido ≥ T + r(T)` ⇒ T con r(T): no se pide un dinero que el siguiente intento aceptaría;
+ * 4. no alcanza ni redondeado ⇒ E con r(E), como hoy («se cobra el estimado»), y `faltanCents = T + r(T) − recibido`.
  * Con [modo] null (no liquida, modo apagado o servidor viejo) es exactamente la regla de hoy.
  */
 fun decidirTrasCorreccion(estimadoCents: Int, servidorCents: Int, recibidoCents: Int, modo: ModoDeRedondeo?): Correccion {
     fun r(x: Int) = modo?.let { redondearEfectivo(x, it) } ?: 0
     val efectivoVisto = estimadoCents + r(estimadoCents)
-    val (amount, rounding, falta) = when {
-        servidorCents + r(servidorCents) == efectivoVisto -> Triple(servidorCents, r(servidorCents), false)
-        recibidoCents >= servidorCents -> Triple(servidorCents, 0, false)
-        else -> Triple(estimadoCents, r(estimadoCents), true)
+    val efectivoNuevo = servidorCents + r(servidorCents)
+    val (amount, rounding) = when {
+        efectivoNuevo == efectivoVisto -> servidorCents to r(servidorCents)
+        recibidoCents >= servidorCents -> servidorCents to 0
+        recibidoCents >= efectivoNuevo -> servidorCents to r(servidorCents)
+        else -> estimadoCents to r(estimadoCents)
     }
-    val retenido = amount + rounding
-    return Correccion(amount, rounding, (recibidoCents - retenido).coerceAtLeast(0), (efectivoVisto - retenido).coerceAtLeast(0), falta)
+    val cambio = (recibidoCents - amount - rounding).coerceAtLeast(0)
+    val cambioEnsenado = (recibidoCents - efectivoVisto).coerceAtLeast(0)
+    return Correccion(amount, rounding, cambio, cambio - cambioEnsenado, (efectivoNuevo - recibidoCents).coerceAtLeast(0))
 }

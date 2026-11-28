@@ -43,25 +43,32 @@ class DecidirTrasCorreccionTest {
 
     @Test
     fun `mismo escalon se manda el precio nuevo con su redondeo y la cajera no nota nada`() {
-        assertEquals(Correccion(3982, -32, 1050, 0, false), c(3992, 3982, 5000, ModoDeRedondeo.DOWN))
-        assertEquals(Correccion(3982, -32, 0, 0, false), c(3992, 3982, 3950, ModoDeRedondeo.DOWN))
+        assertEquals(Correccion(3982, -32, 1050, 0, 0), c(3992, 3982, 5000, ModoDeRedondeo.DOWN))
+        assertEquals(Correccion(3982, -32, 0, 0, 0), c(3992, 3982, 3950, ModoDeRedondeo.DOWN))
     }
 
     @Test
-    fun `si cambia el escalon y alcanza se cobra exacto como hoy`() {
-        assertEquals(Correccion(3999, 0, 1001, 1, false), c(4001, 3999, 5000, ModoDeRedondeo.DOWN))
+    fun `si cambia el escalon y alcanza se cobra exacto y el aviso va en los dos sentidos`() {
+        assertEquals(Correccion(3999, 0, 1001, 1, 0), c(4001, 3999, 5000, ModoDeRedondeo.DOWN))
+        assertEquals(Correccion(4001, 0, 999, -51, 0), c(3999, 4001, 5000, ModoDeRedondeo.DOWN))
     }
 
     @Test
-    fun `si cambia el escalon y no alcanza se cobra lo que vio la cajera como hoy`() {
-        assertEquals(Correccion(9898, -48, 0, 0, true), c(9898, 9900, 9850, ModoDeRedondeo.DOWN))
+    fun `no se pide dinero que el siguiente intento aceptaria`() {
+        assertEquals(Correccion(4001, -1, 0, -50, 0), c(3999, 4001, 4000, ModoDeRedondeo.DOWN))
+    }
+
+    @Test
+    fun `si no alcanza ni redondeado se cobra lo que vio la cajera y dice cuanto falta`() {
+        assertEquals(Correccion(9898, -48, 0, 0, 50), c(9898, 9900, 9850, ModoDeRedondeo.DOWN))
+        assertEquals(100, c(3999, 4001, 3900, ModoDeRedondeo.DOWN).faltanCents)
     }
 
     @Test
     fun `sin modo es el comportamiento de hoy`() {
-        assertEquals(Correccion(3982, 0, 1018, 10, false), c(3992, 3982, 5000, null))
-        assertEquals(Correccion(3992, 0, 0, 0, true), c(3992, 4000, 3992, null))
-        assertEquals(Correccion(3992, 0, 8, 0, false), c(3992, 3992, 4000, null))
+        assertEquals(Correccion(3982, 0, 1018, 10, 0), c(3992, 3982, 5000, null))
+        assertEquals(Correccion(3992, 0, 0, 0, 8), c(3992, 4000, 3992, null))
+        assertEquals(Correccion(3992, 0, 8, 0, 0), c(3992, 3992, 4000, null))
     }
 }
 
