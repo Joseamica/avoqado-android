@@ -54,7 +54,17 @@ data class CobroSinReproducir(
  *   puede reclamarlas. `false` = sin llave (servidor de antes de D23, no pudo leer el pago, o el pago no tiene llave): se adivina como
  *   siempre. Un `null` no prueba nada: un camino que no guardara K dejaría la copia sin dueño (Codex r2).
  */
-data class VentaConfirmadaPorPrimeraVez(val orderId: String?, val totalCents: Int, val deOtroCobro: Boolean = false)
+data class VentaConfirmadaPorPrimeraVez(
+    val orderId: String?,
+    val totalCents: Int,
+    val deOtroCobro: Boolean = false,
+    /**
+     * Codex POS r2 #2: el SERVIDOR dijo que su pago NO tiene llave (`paymentIdempotencyKey: null`, una liquidación del DASHBOARD). No
+     * es la versión de ningún cobro de la cola: no reclama la copia de un cobro pendiente (por orden ni por importe). Campo ausente
+     * (servidor viejo) = false, como hoy.
+     */
+    val sinLlave: Boolean = false,
+)
 
 /**
  * Los cobros en efectivo que este aparato YA cobró y que el server TODAVÍA no ha
@@ -442,7 +452,10 @@ class PendingCashSales @Inject constructor(
             // sigue en la cola, tenga o no pareja exacta. Las filas que no son copia de un cobro (sin llave, de antes) y las ventas
             // sin llave siguen como siempre.
             fun puedeReclamar(confirmada: VentaConfirmadaPorPrimeraVez, copia: CashDrawerEventEntity) = copia.id !in reclamadas &&
-                !(confirmada.deOtroCobro && CashDrawerRepository.esCopiaDeUnCobro(copia.id))
+                !(confirmada.deOtroCobro && CashDrawerRepository.esCopiaDeUnCobro(copia.id)) &&
+                // Codex POS r2 #2: la protección por llave va ANTES de cualquier pareo: una venta sin llave no se lleva la copia de un
+                // cobro que sigue en la cola (su K vive en [paresExactos]).
+                !(confirmada.sinLlave && copia.id in paresExactos)
             val sinOrdenQueParear = mutableListOf<VentaConfirmadaPorPrimeraVez>()
             for (confirmada in ventasConfirmadasPorPrimeraVez) {
                 val orderId = confirmada.orderId?.takeIf(String::isNotBlank)

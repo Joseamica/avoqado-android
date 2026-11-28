@@ -1647,6 +1647,7 @@ class CashDrawerRepository @Inject constructor(
                         orderId = event.orderId,
                         totalCents = event.amountCents,
                         deOtroCobro = llaveDelCobro != null,
+                        sinLlave = obj[CAMPO_LLAVE_DEL_COBRO] is JsonNull,
                     )
                 }
             }

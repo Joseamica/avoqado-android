@@ -274,6 +274,39 @@ class RedondeoDeEfectivoEnElCajonTest {
         assertEquals(FONDO_CENTS + 4_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
     }
 
+    @Test
+    fun `orden inverso - la venta tecleada ya estaba en el cajon y la liquidacion del DASHBOARD sin llave no la borra`() = runTest {
+        // Codex POS r2 #2: primero el movimiento local de K (su cobro sigue en la cola), después llega la liquidación sin llave.
+        val storage = almacen()
+        val dao = caja()
+        val pagos = Pagos(apartadoSinRespuesta("K"))
+        val cajon = cajonDe(dao, pagos, storage, ventaSinLlaveDeCobro("srv-ev-dash", "40.00", createdAt = haceMinutos(3)))
+        barrido(pagos, dao, cajon, storage).darPorCobradasLasAbandonadasYa().join()
+        assertEquals(4_000, dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")]?.amountCents)
+
+        cajon.syncFromApi()
+
+        val suya = dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")]
+        assertEquals("una venta sin llave no reemplaza la copia de un cobro pendiente", 4_000, suya?.amountCents)
+        assertEquals(8, suya?.roundingCents)
+        assertEquals(FONDO_CENTS + 8_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    @Test
+    fun `control orden inverso - un SERVIDOR viejo sin el campo de la llave sigue pareando por importe como hoy`() = runTest {
+        val storage = almacen()
+        val dao = caja()
+        val pagos = Pagos(apartadoSinRespuesta("K"))
+        val cajon = cajonDe(dao, pagos, storage, ventaDelServidor("srv-ev-vieja", "40.00", createdAt = haceMinutos(3)))
+        barrido(pagos, dao, cajon, storage).darPorCobradasLasAbandonadasYa().join()
+        assertEquals(4_000, dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")]?.amountCents)
+
+        cajon.syncFromApi()
+
+        assertNull(dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")])
+        assertEquals(FONDO_CENTS + 4_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
     // MARK: - El corte: ventas exactas y el redondeo aparte
 
     private val abierta = CashDrawerSessionEntity(
