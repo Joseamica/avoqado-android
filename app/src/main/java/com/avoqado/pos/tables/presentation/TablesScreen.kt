@@ -187,7 +187,7 @@ fun TablesScreen(
     val activeTabKey = FloorLayoutBuilder.pickActiveTab(if (showPlan) layout.tabs else layout.listTabs, rememberedTab)
     // El plano se arma fuera del hilo principal: si las mesas ya llegaron y el armado todavía no (un cuadro), no se pinta
     // «No hay mesas en esta área» ni el aviso de armar el plano. Con mesas, la lista siempre tiene al menos una pestaña.
-    val layoutAlDia = tables.isEmpty() || layout.listByTab.isNotEmpty()
+    val layoutAlDia = layoutAlDia(tables, layout)
     var showUnplaced by remember { mutableStateOf(false) }
     // La hoja «sin acomodar» no se queda abierta y vacía (se acomodaron todas, o ya no hay plano).
     val hayQueAcomodar = showPlan && layout.unplaced.isNotEmpty()
@@ -316,7 +316,7 @@ fun TablesScreen(
                     }
                 }
             } else {
-                if (isTablet && !layout.hasPlan && tables.isNotEmpty() && layoutAlDia && viewModel.canConfigureTables) {
+                if (isTablet && !layout.hasPlan && mesasDelPlano.isNotEmpty() && layoutAlDia && viewModel.canConfigureTables) {
                     Text(
                         text = "Arma el plano en tu computadora: Configuración › Mesas y plano",
                         style = MaterialTheme.typography.bodySmall,
@@ -411,7 +411,7 @@ fun TablesScreen(
 
     if (showBulkAnular) {
         AnularCuentaDialog(
-            tableNumber = selectedOccupied.joinToString(", ") { if (it.isTabSlot) it.etiqueta else it.number },
+            etiqueta = selectedOccupied.joinToString(", ") { it.etiqueta },
             onDismiss = { showBulkAnular = false },
             onConfirm = { reason ->
                 showBulkAnular = false
@@ -540,6 +540,13 @@ fun TablesScreen(
         }
     }
 }
+
+/**
+ * El armado del plano ya alcanzó a las mesas (va fuera del hilo principal: un cuadro atrás no pinta «No hay mesas»). Un negocio con
+ * SÓLO fichas no tiene renglones en la lista, pero sí su pestaña «Sin mesa».
+ */
+internal fun layoutAlDia(tables: List<DiningTable>, layout: com.avoqado.pos.tables.domain.FloorLayout): Boolean =
+    tables.isEmpty() || layout.listByTab.isNotEmpty() || layout.hayFichas
 
 // MARK: - Empty state
 
@@ -972,7 +979,7 @@ private fun TableCheckSheet(
                 }
                 if (showAnularDialog) {
                     AnularCuentaDialog(
-                        tableNumber = if (table.isTabSlot) table.etiqueta else table.number,
+                        etiqueta = table.etiqueta,
                         onDismiss = { showAnularDialog = false },
                         onConfirm = { reason ->
                             showAnularDialog = false
@@ -1152,7 +1159,8 @@ internal fun RenglonEnviadoDialog(
  */
 @Composable
 internal fun AnularCuentaDialog(
-    tableNumber: String,
+    /** «Mesa 5», «Juan» o «Mesa 3, Juan»: la etiqueta completa de cada cuenta. */
+    etiqueta: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
@@ -1164,7 +1172,7 @@ internal fun AnularCuentaDialog(
     var selected by remember { mutableStateOf<String?>(null) }
 
     AvoqadoDialog(
-        title = "Anular cuenta — Mesa $tableNumber",
+        title = "Anular cuenta — $etiqueta",
         description = "Se eliminarán todos los artículos y se cerrará la cuenta inmediatamente.",
         onDismiss = onDismiss,
         // Destructivo e irreversible: fuera del click al vacío. Se sale por la X

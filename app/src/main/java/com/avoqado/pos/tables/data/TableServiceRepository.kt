@@ -348,7 +348,9 @@ class TableServiceRepository @Inject constructor(
         check(session.tableId == tableId && session.isProvisional)
         check(_tables.value.any { it.id == tableId }) { "No se pudo guardar la mesa en este aparato" }
         val check = OpenCheckSummary(session.orderId, session.orderNumber, covers, version = session.version,
-            name = session.nombreDeCuenta, waiterId = _ownership.value.staffId, isProvisional = true)
+            name = session.nombreDeCuenta, waiterId = _ownership.value.staffId, waiterName = session.meseroNombre?.takeIf { session.esFicha },
+            // Una cuenta sin mesa enseña su hora desde el toque (en una mesa del plano, como hoy: sin hora hasta que suba).
+            createdAt = if (session.esFicha) java.time.Instant.now().toString() else null, isProvisional = true)
         val tables = _tables.value.map { table ->
             if (table.id != tableId) table else table.copy(status = "OCCUPIED", openOrders = table.openOrders.filterNot { it.id == check.id } + check)
         }

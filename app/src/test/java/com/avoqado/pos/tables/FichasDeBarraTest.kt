@@ -37,6 +37,8 @@ import com.avoqado.pos.tables.data.FloorPlanRepository
 import com.avoqado.pos.tables.presentation.SIN_FICHAS_SIN_RED
 import com.avoqado.pos.tables.presentation.TableActionState
 import com.avoqado.pos.tables.presentation.TablesViewModel
+import com.avoqado.pos.tables.presentation.esAvisoSinRed
+import com.avoqado.pos.tables.presentation.layoutAlDia
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -157,10 +159,14 @@ class FichasDeBarraTest {
                 mockk<RoleManager>(relaxed = true), TableRoundDraftStore(root))
             repo.refresh("v").getOrThrow()
             session.start(TableSession.Active(tableId = "f1", tableNumber = "Barra 1", areaName = null, orderId = "local", orderNumber = "LOCAL",
-                version = 1, totalCents = 0, mode = TableSession.Mode.ORDERING, isProvisional = true, esFicha = true, nombreDeCuenta = "Juan"))
+                version = 1, totalCents = 0, mode = TableSession.Mode.ORDERING, isProvisional = true, esFicha = true, nombreDeCuenta = "Juan",
+                meseroNombre = "Ana"))
             repo.markTableOccupiedLocally("f1", 2, "v")
             val check = repo.tables.value.single().openOrders.single()
             assertEquals("Juan", check.name)
+            // La tarjeta provisional dice quién la abrió y desde cuándo.
+            assertEquals("Ana", check.waiterName)
+            assertTrue(check.createdAt != null)
             val tarjeta = FloorLayoutBuilder.build(repo.tables.value, null).cuentasSinMesa.single()
             assertEquals("Juan", tarjeta.first.etiqueta)
         } finally { root.deleteRecursively() }
@@ -322,5 +328,52 @@ class FichasDeBarraTest {
             subject.selectTable("f1", orderId = "o-ya-cobrada")
             assertNull("una cuenta que ya no está no abre la hoja de otra", subject.selectedTable())
         } finally { subject.viewModelScope.cancel() }
+    }
+
+    // MARK: - Ronda 1/5
+
+    @Test fun `un negocio con sólo fichas tiene su pestaña Sin mesa y la pantalla no se queda en blanco`() {
+        val fichas = listOf(ficha(1, juan), ficha(2))
+        val layout = FloorLayoutBuilder.build(fichas, null)
+        assertEquals(listOf(FloorLayoutBuilder.SIN_MESA_KEY), layout.listTabs.map { it.key })
+        assertTrue(layout.listByTab.isEmpty())
+        assertEquals(1, layout.cuentasSinMesa.size)
+        assertTrue(layoutAlDia(fichas, layout))
+        // Un cuadro atrás (el armado todavía no llega) sigue sin pintar «No hay mesas», como hoy.
+        assertFalse(layoutAlDia(listOf(mesa), com.avoqado.pos.tables.domain.FloorLayout()))
+    }
+
+    @Test fun `mientras pide fichas al SERVIDOR la hoja dice Abriendo, y si se cierra no abre ni navega`() = runTest {
+        mesas.value = listOf(ficha(1, juan))
+        val subject = vm()
+        var durante: TableActionState? = null
+        coEvery { repo.ensureTabSlots(venue) } answers {
+            durante = subject.actionState.value
+            subject.selectTable(null) // el mesero cierra la hoja mientras el SERVIDOR contesta
+            mesas.value = mesas.value + ficha(2)
+            Result.success(Unit)
+        }
+        var listas = 0
+        try {
+            subject.abrirCuenta("Ana", 2) { listas++ }
+            advanceUntilIdle()
+            assertEquals(TableActionState.Working, durante)
+            assertEquals(TableActionState.Idle, subject.actionState.value)
+        } finally { subject.viewModelScope.cancel() }
+        assertEquals(0, listas)
+        assertTrue(payloads.isEmpty())
+        assertNull(sesion.current())
+    }
+
+    @Test fun `pedir fichas se rinde rápido sin respuesta, como abrir mesa`() {
+        val m = ApiService::class.java.methods.first { it.name == "ensureTabSlots" }
+        val headers = m.getAnnotation(retrofit2.http.Headers::class.java)!!.value.toList()
+        assertTrue(headers.any { it.startsWith(com.avoqado.pos.core.data.network.RendirseRapido.HEADER) })
+    }
+
+    @Test fun `el aviso sin red no es un error rojo`() {
+        assertTrue(esAvisoSinRed(TableActionState.Error(SIN_FICHAS_SIN_RED)))
+        assertFalse(esAvisoSinRed(TableActionState.Error("No se pudo abrir la cuenta")))
+        assertFalse(esAvisoSinRed(TableActionState.Idle))
     }
 }

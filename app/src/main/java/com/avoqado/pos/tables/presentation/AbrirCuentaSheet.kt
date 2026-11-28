@@ -44,6 +44,9 @@ internal const val MAX_NOMBRE_DE_CUENTA = 30
 /** Sin internet y sin fichas libres: no se encola nada (Arreglo #2). */
 internal const val SIN_FICHAS_SIN_RED = "No hay lugares de barra libres sin internet: usa una mesa o espera la conexión"
 
+/** El aviso sin red se pinta gris, no rojo. */
+internal fun esAvisoSinRed(estado: TableActionState): Boolean = (estado as? TableActionState.Error)?.message == SIN_FICHAS_SIN_RED
+
 /**
  * «+ Abrir cuenta» (cuenta con nombre, 27-nov): nombre y comensales, como la hoja de una mesa libre ([TableCheckSheet]). «Abrir» sigue
  * apagado con el nombre vacío; en el POS de WINDOWS, Enter = Abrir. Lo que pasa al abrir (la ficha, la cola) lo decide
@@ -86,8 +89,10 @@ internal fun AbrirCuentaSheet(
                 },
         )
         when (actionState) {
+            // Sin red es un estado normal, no un error: gris, como el aviso de isla (regla «todo funciona sin red»).
             is TableActionState.Error -> Text(actionState.message, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm))
+                color = if (esAvisoSinRed(actionState)) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm))
             else -> {}
         }
         Row(

@@ -317,6 +317,7 @@ class TablesViewModel @Inject constructor(
     // MARK: - Selection
 
     fun selectTable(tableId: String?, orderId: String? = null) {
+        abrirCuentaGen++ // la hoja de «+ Abrir cuenta» ya no está: su intento que no ha abierto se abandona
         _selectedTableId.value = tableId
         _selectedOrderId.value = orderId
         // La hoja sigue mostrando la mesa que se está abriendo, o el intento ya está comprometido: sigue («Abriendo...»).
@@ -537,6 +538,9 @@ class TablesViewModel @Inject constructor(
                 // Arreglo #9: el nombre desde el toque (tarjeta, comanda, MARCHAR, pre-cuenta y ticket dicen «Juan» sin red).
                 esFicha = table.isTabSlot,
                 nombreDeCuenta = nombreDeCuenta,
+                // La tarjeta de «Sin mesa» dice quién la abrió (la de una mesa del plano, como hoy).
+                meseroNombre = if (table.isTabSlot) (secureStorage.selectedStaffNameForCurrentVenue ?: secureStorage.userFirstName)
+                    ?.takeIf { it.isNotBlank() } else null,
         )
         if (!tableSession.startIfCurrent(opened, original, vId, sessionEpoch, entradas)) {
             // Codex código r2 H3: el OPEN_TABLE ya está en la cola y abrirá la cuenta al reproducirse, pero se entró a otra cuenta mientras
@@ -546,58 +550,74 @@ class TablesViewModel @Inject constructor(
         }
         onActivated(opened)
         mutar { repository.markTableOccupiedLocally(table.id, covers, vId) }
-        android.util.Log.w("TablesViewModel", "📴 Mesa ${table.number} abierta OFFLINE (folio $folio)")
+        android.util.Log.w("TablesViewModel", if (nombreDeCuenta != null) "🧾 Cuenta sin mesa abierta por la cola en ${table.number} (folio $folio)"
+            else "📴 Mesa ${table.number} abierta OFFLINE (folio $folio)")
         return opened
     }
 
     // MARK: - Cuenta con nombre (fichas de barra, 27-nov)
 
-    /** Entre el toque y la apertura (leer la cola, pedir fichas) todavía no hay `Working`: esto frena el doble toque. Sólo en Main. */
-    private var abriendoCuenta = false
+    /**
+     * El intento de «+ Abrir cuenta» vigente. Sube con cada intento nuevo y con cada `selectTable` (cerrar la hoja, elegir otra mesa): un
+     * intento viejo que sigue leyendo la cola o esperando al SERVIDOR (`ensure`) ya no abre ni navega. Sólo en Main.
+     */
+    private var abrirCuentaGen = 0L
 
     /**
      * «+ Abrir cuenta»: elige la ficha libre de menor número —sin cuenta viva, sin una apertura propia pendiente en la cola y que el Hub
      * no niegue (máx. [MAX_FICHAS_NEGADAS])— y la abre por el camino de abrir mesa de hoy, SIEMPRE por la cola (Arreglo #1), con el nombre.
-     * Sin fichas libres: con red le pide más al SERVIDOR una vez; sin red, [SIN_FICHAS_SIN_RED] y no se encola nada (Arreglo #2).
+     * Sin fichas libres: con red le pide más al SERVIDOR una vez; sin red, [SIN_FICHAS_SIN_RED] y no se encola nada (Arreglo #2). Desde
+     * el toque la hoja dice «Abriendo...» (`Working`), también mientras se espera al SERVIDOR.
      */
     fun abrirCuenta(nombre: String, comensales: Int, onReady: () -> Unit = {}) {
         val limpio = nombre.trim().take(MAX_NOMBRE_DE_CUENTA)
         val vId = venueId ?: return
-        if (limpio.isEmpty() || abriendoCuenta || _actionState.value is TableActionState.Working) return
-        _actionState.value = TableActionState.Idle
-        intentarFicha(vId, limpio, comensales, onReady, negadas = emptySet())
+        if (limpio.isEmpty() || _actionState.value is TableActionState.Working) return
+        intentarFicha(++abrirCuentaGen, vId, limpio, comensales, onReady, negadas = emptySet())
     }
 
-    private fun intentarFicha(vId: String, nombre: String, comensales: Int, onReady: () -> Unit, negadas: Set<String>) {
-        abriendoCuenta = true
+    private fun intentarFicha(gen: Long, vId: String, nombre: String, comensales: Int, onReady: () -> Unit, negadas: Set<String>) {
+        if (gen != abrirCuentaGen) return
+        _actionState.value = TableActionState.Working
+        fun vigente() = gen == abrirCuentaGen && venueId == vId
         viewModelScope.launch {
+            var entregado = false
             try {
                 val pendientes = try { syncOutbox.mesasConAperturaPendiente(vId) }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptySet() }
                 fun elegir() = com.avoqado.pos.tables.domain.elegirFicha(tables.value, negadas + pendientes)
                 var ficha = elegir()
                 var sinRed = connectivityMonitor?.let { !(it.isConnected.value && it.isServerReachable.value) } == true
-                if (ficha == null && !sinRed) {
+                if (ficha == null && !sinRed && vigente()) {
                     val pedido = repository.ensureTabSlots(vId)
                     if (pedido.isSuccess) { repository.refresh(vId); ficha = elegir() }
                     else if (pedido.exceptionOrNull()?.let(::isNetworkError) == true) sinRed = true
-                    else {
+                    else if (vigente()) {
+                        entregado = true
                         _actionState.value = TableActionState.Error(
                             com.avoqado.pos.core.data.network.ServerErrorText.humanize(pedido.exceptionOrNull()!!, "No se pudo abrir la cuenta"))
                         return@launch
                     }
                 }
-                if (venueId != vId) return@launch
+                // Se cerró la hoja (o se eligió otra mesa) mientras se leía la cola o se esperaba al SERVIDOR: no se abre nada.
+                if (!vigente()) return@launch
+                entregado = true
                 if (ficha == null) {
                     _actionState.value = TableActionState.Error(if (sinRed) SIN_FICHAS_SIN_RED else SIN_FICHAS)
                     return@launch
                 }
                 val elegida = ficha
+                _actionState.value = TableActionState.Idle // la apertura de hoy pone su propio `Working` en el mismo instante
                 openTableAndStartOrdering(elegida, comensales, nombreDeCuenta = nombre, onReady = onReady, siOcupada = {
-                    if (negadas.size + 1 >= MAX_FICHAS_NEGADAS) _actionState.value = TableActionState.Error(FICHAS_EN_OTRAS_CAJAS)
-                    else intentarFicha(vId, nombre, comensales, onReady, negadas + elegida.id)
+                    when {
+                        gen != abrirCuentaGen -> {}
+                        negadas.size + 1 >= MAX_FICHAS_NEGADAS -> _actionState.value = TableActionState.Error(FICHAS_EN_OTRAS_CAJAS)
+                        else -> intentarFicha(gen, vId, nombre, comensales, onReady, negadas + elegida.id)
+                    }
                 })
-            } finally { abriendoCuenta = false }
+            } finally {
+                if (!entregado && gen == abrirCuentaGen && _actionState.value is TableActionState.Working) _actionState.value = TableActionState.Idle
+            }
         }
     }
 

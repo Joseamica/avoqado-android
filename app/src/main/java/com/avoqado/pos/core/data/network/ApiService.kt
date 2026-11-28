@@ -333,6 +333,7 @@ interface ApiService {
     ): com.avoqado.pos.tables.data.OpenTableResponse
 
     /** Cuenta con nombre: el SERVIDOR crea fichas de barra hasta tener libres (TABLE_SERVICE + tables:update). */
+    @Headers("${RendirseRapido.HEADER}: 1") // como abrir mesa (D12): sin respuesta, rápido al aviso sin red
     @POST("mobile/venues/{venueId}/tab-slots/ensure")
     suspend fun ensureTabSlots(@Path("venueId") venueId: String): com.avoqado.pos.tables.data.SimpleSuccessResponse
 

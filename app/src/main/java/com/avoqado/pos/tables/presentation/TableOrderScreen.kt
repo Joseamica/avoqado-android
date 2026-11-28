@@ -1605,7 +1605,7 @@ fun TableOrderScreen(
                     exitOnce()
                 })
         } else AnularCuentaDialog(
-            tableNumber = active.tableNumber,
+            etiqueta = active.etiqueta,
             onDismiss = { showAnularDialog = false },
             onConfirm = { reason ->
                 showAnularDialog = false
