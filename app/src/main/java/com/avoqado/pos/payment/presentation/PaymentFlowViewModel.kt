@@ -694,8 +694,9 @@ class PaymentFlowViewModel @Inject constructor(
                 rating = ratingCapturado,
                 orderId = ordenExistente,
                 // La MISMA identidad con que se crea la orden en línea: si la creación sí llegó, el
-                // reintento la encuentra en vez de crear otra.
-                orderExternalId = if (ordenExistente == null) llave else null,
+                // reintento la encuentra en vez de crear otra. Codex POS r2 #1: también la orden que ACABA de nacer con esa llave
+                // (cupón o premio): su pedido guardado lleva `llave`, no `offline-order:<llave>`, o la consulta por llave lo rechaza.
+                orderExternalId = if (ordenExistente == null || trasCrearLaOrden) llave else null,
                 customerId = clienteCapturado,
                 idempotencyKey = llave,
                 manualMethod = manualCapturado,

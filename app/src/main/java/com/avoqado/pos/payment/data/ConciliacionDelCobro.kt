@@ -37,6 +37,12 @@ data class CapturaDelCobro(
      * viejas: como antes. No es evidencia del cobro: `evaluar` no la compara. Mismo nombre que en iOS.
      */
     val ventasYaEnLaCaja: List<String>? = null,
+    /**
+     * Codex POS r2 #1: el cambio que se ENSEÑÓ antes de confirmar cuando la fila nace ya con el definitivo (orden nueva con cupón o
+     * premio). Campo propio: [changeCents] sigue siendo el de la fila, así la consulta por llave y la revisión no lo excluyen. Sólo
+     * alimenta el aviso «CAMBIO»; no es evidencia del cobro: `evaluar` no lo compara. Null = el mismo que [changeCents].
+     */
+    val cambioEnsenadoCents: Int? = null,
 )
 
 data class EvaluacionDelCobro(
@@ -55,6 +61,7 @@ object ConciliacionDelCobro {
         require(c.amountCents >= 0 && c.tipCents >= 0 && c.amountCents.toLong() + c.tipCents <= Int.MAX_VALUE) { "Importe del cobro fuera de rango" }
         require(c.cashTenderedCents == null || c.cashTenderedCents >= 0) { "Efectivo recibido fuera de rango" }
         require(c.changeCents == null || c.changeCents >= 0) { "Cambio fuera de rango" }
+        require(c.cambioEnsenadoCents == null || c.cambioEnsenadoCents >= 0) { "Cambio enseñado fuera de rango" }
         require(c.restanteEsperadoCents == null || c.restanteEsperadoCents >= 0) { "Saldo esperado fuera de rango" }
         require(c.toleranciaCents == null || c.toleranciaCents >= 0) { "Tolerancia fuera de rango" }
         require(c.tenderTypeId == null || c.tenderTypeId.isNotBlank() && c.tenderRevision != null && c.tenderRevision >= 0) { "Tipo de cobro sin revisión" }
@@ -71,6 +78,7 @@ object ConciliacionDelCobro {
             c.daPorCobradaAlAbandonar?.let { put("daPorCobradaAlAbandonar", it) }
             c.primeraCapturaEn?.let { put("primeraCapturaEn", it) }
             c.ventasYaEnLaCaja?.let { put("ventasYaEnLaCaja", JsonArray(it.map(::JsonPrimitive))) }
+            c.cambioEnsenadoCents?.let { put("cambioEnsenadoCents", it) }
         }.toString()
     }
 
@@ -102,7 +110,8 @@ object ConciliacionDelCobro {
             restanteEsperadoCents = integer(o["restanteEsperadoCents"]), toleranciaCents = integer(o["toleranciaCents"]),
             daPorCobradaAlAbandonar = (o["daPorCobradaAlAbandonar"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull,
             primeraCapturaEn = (o["primeraCapturaEn"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull,
-            ventasYaEnLaCaja = (o["ventasYaEnLaCaja"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content })
+            ventasYaEnLaCaja = (o["ventasYaEnLaCaja"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content },
+            cambioEnsenadoCents = integer(o["cambioEnsenadoCents"]))
             .also { guardarCaptura(it) }
     }.getOrNull()
 

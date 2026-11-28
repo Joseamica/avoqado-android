@@ -70,7 +70,7 @@ data class SalesNoticeSnapshot(val venueId: String, val origin: String, val id: 
     /** Cambio definitivo − cambio enseñado: + «devuelve más», − «diste de más». null = no se corrigió el cambio. */
     @get:Ignore val diferenciaDeCambioCents: Int? get() {
         val definitivo = changeCents ?: return null
-        val ensenado = ConciliacionDelCobro.leerCaptura(capture,venueId,id)?.changeCents ?: return null
+        val ensenado = ConciliacionDelCobro.leerCaptura(capture,venueId,id)?.let { it.cambioEnsenadoCents ?: it.changeCents } ?: return null
         return (definitivo - ensenado).takeIf { it != 0 && changeGroup == 1 }
     }
     fun eligible(): Boolean {
@@ -144,11 +144,15 @@ private fun JsonObject.redondeoAviso(key:String):Int?=(get(key) as? JsonPrimitiv
 /**
  * Redondeo de efectivo (27-nov): ¿el cambio de la fila ya no es el que se enseñó al cobrar? La captura lo guarda como `"changeCents":N`
  * (`ConciliacionDelCobro.guardarCaptura`, sin espacios; dentro de un texto anidado las comillas van escapadas y no coinciden). Sin
- * captura, sin cambio en ella o con el mismo cambio, 0. Lo escribe sólo la corrección de precio (`CashPaymentRepository.actualizarApartado`).
+ * captura, sin cambio en ella o con el mismo cambio, 0. Lo escriben la corrección de precio (`CashPaymentRepository.actualizarApartado`) y,
+ * en `"cambioEnsenadoCents":N`, la orden nueva con cupón o premio (`CashPaymentRepository.reservarCobro`).
  */
-private const val CAMBIO_CORREGIDO = "CASE WHEN q15CaptureJson IS NOT NULL AND changeCents IS NOT NULL AND " +
-    "instr(q15CaptureJson,'\"changeCents\":')>0 AND instr(q15CaptureJson,'\"changeCents\":'||changeCents||',')=0 AND " +
-    "instr(q15CaptureJson,'\"changeCents\":'||changeCents||'}')=0 THEN 1 ELSE 0 END"
+private const val CAMBIO_CORREGIDO = "CASE WHEN q15CaptureJson IS NOT NULL AND changeCents IS NOT NULL AND (" +
+    "(instr(q15CaptureJson,'\"changeCents\":')>0 AND instr(q15CaptureJson,'\"changeCents\":'||changeCents||',')=0 AND " +
+    "instr(q15CaptureJson,'\"changeCents\":'||changeCents||'}')=0) OR " +
+    // Codex POS r2 #1: la orden nueva con cupón o premio guarda el cambio enseñado en su campo propio.
+    "(instr(q15CaptureJson,'\"cambioEnsenadoCents\":')>0 AND instr(q15CaptureJson,'\"cambioEnsenadoCents\":'||changeCents||',')=0 AND " +
+    "instr(q15CaptureJson,'\"cambioEnsenadoCents\":'||changeCents||'}')=0)) THEN 1 ELSE 0 END"
 
 internal object SalesNoticeSql {
     private val payment = """SELECT venueId,'PAYMENT' AS origin,id,createdAt,paymentType AS type,method,amountCents,tipCents,

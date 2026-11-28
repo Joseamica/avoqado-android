@@ -688,7 +688,8 @@ class CashPaymentRepository @Inject constructor(
             amountCents = entity.amountCents, tipCents = entity.tipCents, splitType = entity.splitType,
             method = if (tenderType == null) manualMethod?.serverMethod ?: "CASH" else null,
             tenderTypeId = entity.tenderTypeId, tenderRevision = entity.tenderRevision,
-            cashTenderedCents = entity.cashTenderedCents, changeCents = cambioEnsenadoCents ?: entity.changeCents,
+            cashTenderedCents = entity.cashTenderedCents, changeCents = entity.changeCents,
+            cambioEnsenadoCents = cambioEnsenadoCents?.takeIf { it != entity.changeCents },
             customerId = entity.customerId, orderRequestJson = entity.orderRequestJson,
             // 🔴 D2 v7: el apartado que guarda ESTA app se da por cobrado si nadie lo resuelve. Un reintento con la misma llave
             // conserva la captura de disco (y su marca): `filaAlReemplazar`.

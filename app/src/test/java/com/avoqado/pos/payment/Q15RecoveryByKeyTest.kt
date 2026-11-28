@@ -436,6 +436,34 @@ class Q15RecoveryByKeyTest {
         }
     }
 
+    /**
+     * Codex POS r2 #1: cupón que corrige $39.99 a $40.01 con «Hacia abajo» y $50. La orden nueva nació en línea con externalId = la
+     * llave; la fila se aparta DESPUÉS con el cambio definitivo ($9.99) y la captura recuerda el enseñado ($10.50). El `/pay` registró
+     * el cobro con un 2xx sin cuerpo comprobable: la consulta por llave lo confirma, sin que el cambio enseñado ni la referencia
+     * del pedido lo excluyan.
+     */
+    @Test fun coupon_corrected_change_retained_after_2xx_is_confirmed_by_key() = runBlocking {
+        Harness().use { h ->
+            val dao = mockk<PendingPaymentDao>(relaxed = true)
+            val guardada = slot<PendingPaymentEntity>()
+            coEvery { dao.insert(capture(guardada), any()) } returns Unit
+            val storage = mockk<com.avoqado.pos.core.data.local.SecureStorage>(relaxed = true)
+            every { storage.venueId } returns Q16PrecioCapturadoTest.VENUE
+            val pedido = com.avoqado.pos.payment.data.model.CreateOrderRequest(
+                items = listOf(com.avoqado.pos.payment.data.model.OrderItemRequest(productId = "p1", name = "Café", quantity = 1, unitPrice = 4499)),
+                subtotal = 4001, tip = 0, total = 4001, paymentMethod = "CASH", couponCode = "CUPON")
+            CashPaymentRepository(storage, dao).reservarCobro(pedido, "staff-1", cashTenderedCents = 5000, changeCents = 999, rating = null,
+                orderId = ORDER, orderExternalId = KEY, idempotencyKey = KEY, amountCents = 4001, tipCents = 0,
+                venueId = Q16PrecioCapturadoTest.VENUE, cambioEnsenadoCents = 1050)
+            val retenida = guardada.captured.copy(syncStatus = "PENDING", q15Reason = ConciliacionDelCobro.RESULTADO_NO_COMPROBADO, q15DetectedAt = 102)
+            assertEquals(999, ConciliacionDelCobro.leerCaptura(retenida.q15CaptureJson, retenida.venueId, KEY)!!.changeCents)
+            h.save(retenida)
+            h.response = JSONObject(proof()).apply { getJSONObject("data").put("amountCents", 4001).put("tipCents", 0).put("cashRetainedCents", 4001) }.toString()
+            h.first()
+            assertEquals("SYNCED", h.read()!!.syncStatus); h.exactGetOnly()
+        }
+    }
+
     companion object {
         private fun mutations(): List<Pair<String,(PendingPaymentEntity)->PendingPaymentEntity>> = listOf(
             "id" to {it.copy(id="new-key")}, "venueId" to {it.copy(venueId="new-venue")}, "staffId" to {it.copy(staffId="new-actor")},

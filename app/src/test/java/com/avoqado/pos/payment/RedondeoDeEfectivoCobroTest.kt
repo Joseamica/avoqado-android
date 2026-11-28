@@ -38,6 +38,7 @@ import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -340,13 +341,17 @@ class RedondeoDeEfectivoCobroTest {
         assertEquals(listOf(4001), importes)
         assertTrue(vm.avisoDePrecio.value.orEmpty(), vm.avisoDePrecio.value.orEmpty().contains("El cambio correcto es \$9.99: diste \$0.51 de más."))
         // La primera captura guarda el cambio ENSEÑADO ($10.50) y la fila el definitivo ($9.99): al reabrir, el aviso sale en Inicio.
+        // Codex POS r2 #1: la referencia del pedido es la MISMA con que nació la orden en línea (la llave), no `offline-order:<llave>`.
+        val externa = slot<String>()
+        val llave = slot<String>()
         coVerify {
             cashPaymentRepository.reservarCobro(any(), any(), cashTenderedCents = 5000, changeCents = 999, rating = any(), orderId = "order-1",
-                orderExternalId = any(), customerId = any(), idempotencyKey = any(), manualMethod = any(), tenderType = any(), amountCents = 4001,
+                orderExternalId = capture(externa), customerId = any(), idempotencyKey = capture(llave), manualMethod = any(), tenderType = any(), amountCents = 4001,
                 tipCents = any(), splitType = any(), venueId = any(), capturadaEn = any(), cajaDelCobro = any(), enLugarDe = any(),
                 lineasDelTicket = any(), restanteEsperadoCents = any(), antesDeGuardar = any(), seDaPorCobradaAlAbandonar = any(),
                 cashRoundingCents = 0, cashRoundingMode = null, cambioEnsenadoCents = 1050)
         }
+        assertEquals(llave.captured, externa.captured)
     }
 
     @Before
