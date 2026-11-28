@@ -258,4 +258,44 @@ class KdsReglasTest {
         assertEquals(listOf("t", "otra"), sinTerminadasEnCocina(lista, PreparationCapabilities(version = 1)).map { it.id })
         assertEquals(listOf("otra"), sinTerminadasEnCocina(lista, PreparationCapabilities(version = 1, kitchenDoneVersion = 1)).map { it.id })
     }
+
+    // MARK: - hz:6ee38407:D2 «Terminar comanda»
+
+    private val conTerminar = PreparationCapabilities(version = 1, enabled = true, kitchenDoneVersion = 1, finishVersion = 1)
+    private fun boton(comanda: KDSOrder, capacidades: PreparationCapabilities = conTerminar, puede: Boolean = true, sinRed: Boolean = false) =
+        botonTerminar(comanda, capacidades, puedeMarcarListo = puede, sinConexion = sinRed)
+
+    @Test fun `D2 el boton se oculta en lo que no puede terminar el servidor`() {
+        val viva = conTiempos(PreparationCounts(HELD = 1), PreparationCounts(READY = 1))
+        assertEquals(BotonTerminar.HABILITADO, boton(viva))
+        assertEquals("comanda vieja (v0)", BotonTerminar.OCULTO, boton(comanda("vieja")))
+        assertEquals("reparto sin aceptar", BotonTerminar.OCULTO, boton(viva.copy(needsAcceptance = true)))
+        assertEquals("ya terminada", BotonTerminar.OCULTO, boton(conTiempos(PreparationCounts(READY = 1), PreparationCounts(DELIVERED = 1))))
+        assertEquals("servidor sin finishVersion", BotonTerminar.OCULTO, boton(viva, conTerminar.copy(finishVersion = 0)))
+        assertEquals("preparación apagada en el negocio", BotonTerminar.OCULTO, boton(viva, conTerminar.copy(enabled = false)))
+        assertEquals("sin permiso de marcar listo", BotonTerminar.OCULTO, boton(viva, puede = false))
+        // Regla C: una tarjeta que sólo está en este aparato (llegó por el WiFi) no tiene id del SERVIDOR que terminar.
+        assertEquals("tarjeta lan sin id del servidor", BotonTerminar.OCULTO, boton(viva.copy(id = ID_LAN + "round:r1:st-barra")))
+    }
+
+    @Test fun `D2 lo unico sin terminar esta anulado en la caja - no hay nada que terminar`() {
+        val anulada = conTiempos(PreparationCounts(READY = 1), PreparationCounts(PENDING = 1))
+        val conAnulado = anulada.copy(items = anulada.items.mapIndexed { i, it -> if (i == 1) it.copy(removedAt = "2026-11-27T12:00:00.000Z") else it })
+        assertEquals(BotonTerminar.OCULTO, boton(conAnulado))
+    }
+
+    @Test fun `D2 sin red o con avances por sincronizar el boton se ve en gris`() {
+        val viva = conTiempos(PreparationCounts(PREPARING = 1), PreparationCounts(PENDING = 1))
+        assertEquals(BotonTerminar.GRIS_SIN_RED, boton(viva, sinRed = true))
+        val pendiente = viva.copy(items = viva.items.mapIndexed { i, it -> if (i == 0) it.copy(pendingPreparation = true) else it })
+        assertEquals(BotonTerminar.GRIS_PENDIENTE, boton(pendiente))
+        assertEquals("sin red manda sobre el pendiente", BotonTerminar.GRIS_SIN_RED, boton(pendiente, sinRed = true))
+    }
+
+    @Test fun `D2 regla D se retiran solo las copias del WiFi de folios que el servidor ya cerro`() {
+        fun local(folio: String, lista: Long? = null) = KdsTicketLocal(folio, "v1", "st-barra", "7", "Mesa 1", emptyList(), 0L, lista)
+        val locales = listOf(local("round:a:st-barra"), local("round:b:st-barra"), local("round:c:st-barra", lista = 5L))
+        assertEquals(setOf("round:a:st-barra"), foliosLocalesCerrados(locales, listOf("round:a:st-barra", "round:c:st-barra", "round:z:st-barra")))
+        assertEquals(emptySet<String>(), foliosLocalesCerrados(locales, emptyList()))
+    }
 }

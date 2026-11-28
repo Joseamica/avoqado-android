@@ -30,6 +30,7 @@ import com.avoqado.pos.kds.domain.estacionElegida
 import com.avoqado.pos.kds.domain.estacionesParaElegir
 import com.avoqado.pos.kds.domain.estadoDeCasilla
 import com.avoqado.pos.kds.domain.idsParaMarcarTodas
+import com.avoqado.pos.kds.domain.foliosLocalesCerrados
 import com.avoqado.pos.kds.domain.juntarPorFolio
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.EstadoDeComanda
@@ -391,6 +392,9 @@ class KDSViewModel @Inject constructor(
                 val antes = delServidor
                 delServidor = nuevas
                 estacionDelServidor = tablero.estacion.id
+                // hz:6ee38407:D2 regla D: otra pantalla terminó una comanda que aquí sólo estaba por el WiFi: no se vuelve a pintar.
+                val cerradas = foliosLocalesCerrados(locales, page.cerradasRecientes)
+                if (cerradas.isNotEmpty()) locales = locales.filterNot { it.sourceKey in cerradas }
                 guardarFoto()
                 publicar(desdeServidor = true)
                 // Después de publicar: la cocina ve el pedido primero, el papel sale enseguida.
@@ -400,7 +404,7 @@ class KDSViewModel @Inject constructor(
                 // I1 (revisión T8): también los de la lectura ANTERIOR — si la copia del WiFi llegó después de la lectura
                 // que traía su folio y se terminó antes de la siguiente, un folio que el servidor devolvía y ya no devuelve
                 // está terminado. (El tope de 100 sólo deja fuera folios viejos, cuyas copias ya se retiraron.)
-                ticketsLocales.retirarPendientes((antes + nuevas).mapNotNull { it.sourceKey }.toSet())
+                ticketsLocales.retirarPendientes((antes + nuevas).mapNotNull { it.sourceKey }.toSet() + cerradas)
             },
             onFailure = { e ->
                 boardOffset = _boardPaging.value.offset

@@ -1277,6 +1277,25 @@ class KDSViewModelTest {
         coVerify(exactly = 0) { ticketsLocales.retirarPendientes(match { "sale:vieja:st-barra" in it }) }
     }
 
+    /** hz:6ee38407:D2 regla D: otra pantalla terminó la comanda; esta sólo tenía su copia del WiFi y el servidor ya no la manda. */
+    @Test
+    fun `D2 la copia del WiFi de un folio que el servidor ya cerro sale del tablero y del disco`() = runTest {
+        val vm = armar(comandas = listOf(comanda("k2", 2_000)))
+        backgroundScope.launch { vm.mientrasSeVe() }
+        runCurrent()
+        locales.value = listOf(local("round:r1:st-barra", 900), local("round:r2:st-barra", 950))
+        runCurrent()
+        assertEquals(listOf("lan:round:r1:st-barra", "lan:round:r2:st-barra", "k2"), vm.comandas.value.map { it.id })
+
+        coEvery { repo.fetchBoardPage("st-barra", 0) } returns Result.success(
+            KDSRepository.BoardPage(listOf(comanda("k2", 2_000)), cerradasRecientes = listOf("round:r1:st-barra")))
+        vm.refrescar()
+        runCurrent()
+
+        assertEquals(listOf("lan:round:r2:st-barra", "k2"), vm.comandas.value.map { it.id })
+        coVerify { ticketsLocales.retirarPendientes(match { "round:r1:st-barra" in it && "round:r2:st-barra" !in it }) }
+    }
+
     // MARK: - D14 (Flautas, 20-nov): la ventana minimizada de WINDOWS
 
     /**

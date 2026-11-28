@@ -10,6 +10,7 @@ import com.avoqado.pos.kds.domain.ImpresionReparto
 import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.KDSOrderStatus
+import com.avoqado.pos.kds.domain.PreparationLineaDelServidor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -93,19 +94,25 @@ class KDSRepository @Inject constructor(
      * Las comandas pendientes de UNA estación (más las «Sin estación»), de la más vieja a la más nueva. El servidor topa
      * en 100. `stationId = null` = todas (sólo lo usan las apps viejas).
      */
-    data class BoardPage(val items: List<KDSOrder>, val total: Int? = null, val nextOffset: Int? = null)
+    data class BoardPage(val items: List<KDSOrder>, val total: Int? = null, val nextOffset: Int? = null,
+        /** hz:6ee38407:D2 regla D: folios de esta estación que la cocina cerró en la última hora (sólo en la primera página). */
+        val cerradasRecientes: List<String> = emptyList())
     suspend fun fetchOrders(stationId: String? = null): Result<List<KDSOrder>> = fetchBoardPage(stationId).map { it.items }
     suspend fun fetchBoardPage(stationId: String?, offset: Int = 0): Result<BoardPage> {
         require(offset in 0..1_000_000)
         val (venueId, token) = sesion() ?: return sinSesion()
         val consulta = listOfNotNull("status=NEW,PREPARING,READY", conEstacion(stationId),
-            "urgencyVersion=1", "kitchenDoneVersion=1", "offset=$offset", "limit=100").joinToString("&")
+            "urgencyVersion=1", "kitchenDoneVersion=1", "finishVersion=1", "offset=$offset", "limit=100").joinToString("&")
         val request = Request.Builder().url(ruta(venueId, "kds/orders?$consulta"))
             .header("Authorization", "Bearer $token").header(ForbiddenInterceptor.BACKGROUND_HEADER, "1").get().build()
         return ejecutar(request).mapCatching { body ->
-            val page = JSONObject(body).optJSONObject("page")
+            val json = JSONObject(body)
+            val page = json.optJSONObject("page")
+            // Aparte del arreglo de comandas: un campo raro aquí nunca tumba el tablero.
+            val cerradas = json.optJSONArray("cerradasRecientes")
             BoardPage(comandas(body), page?.optInt("total")?.takeIf { it >= 0 },
-                page?.let { if (it.isNull("nextOffset")) null else it.getInt("nextOffset") })
+                page?.let { if (it.isNull("nextOffset")) null else it.getInt("nextOffset") },
+                (0 until (cerradas?.length() ?: 0)).mapNotNull { i -> cerradas?.optString(i)?.takeIf { it.isNotBlank() && it != "null" } })
         }.onFailure { Log.d(TAG, "Tablero no leído: ${it.message}") }
     }
 
@@ -185,6 +192,31 @@ class KDSRepository @Inject constructor(
         val cuerpo = terminadaEnMillis?.let { JSONObject().put("expectedDoneAt", isoUtc(it)) }
         return ejecutar(accion(ruta(venueId, "kds/orders/$kdsId/recall"), token, "POST", cuerpo)).map { }
     }
+
+    /**
+     * hz:6ee38407:D2 «Terminar comanda»: todo lo que falta de la comanda con tiempos queda Listo, en UNA llamada directa al SERVIDOR.
+     * Sólo con internet y NUNCA por la cola: sin respuesta no se reenvía sola. [vistas] es la revisión que vio la cocina de cada fila
+     * (si algo cambió, 409 `KDS_FINISH_STALE`). Regla G: `200` legible = confirmado; sin respuesta, `502–504` o cuerpo ilegible =
+     * incierto (no se afirma que no se terminó); cualquier otro «no» = su mensaje.
+     */
+    suspend fun terminar(kdsId: String, vistas: List<FilaVista>): TerminarRespuesta {
+        val (venueId, token) = sesion() ?: return TerminarRespuesta.Rechazado("Sin sesión o sin sucursal", null)
+        val cuerpo = JSONObject().put("vistas", JSONArray(vistas.map { JSONObject().put("id", it.id).put("preparationRevision", it.preparationRevision) }))
+        return ejecutar(accion(ruta(venueId, "kds/orders/$kdsId/finish"), token, "POST", cuerpo)).fold(
+            onSuccess = { body ->
+                runCatching { jsonTolerante.decodeFromString<TerminarCuerpo>(body).data }.getOrNull()
+                    ?.let { TerminarRespuesta.Confirmado(it.terminada, it.pendientesDeLiberar, it.items) }
+                    ?: TerminarRespuesta.Incierto
+            },
+            onFailure = { e ->
+                if (e is KdsHttpException && e.status !in 502..504) TerminarRespuesta.Rechazado(e.message.orEmpty(), e.codigo)
+                else TerminarRespuesta.Incierto
+            },
+        )
+    }
+
+    /** Sólo para la respuesta de «Terminar comanda»: lo nuevo del SERVIDOR se ignora (el lector de `preparation` sigue estricto). */
+    private val jsonTolerante = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
     private fun isoUtc(millis: Long): String =
         java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
@@ -628,6 +660,26 @@ data class KDSOrderItemRequest(
     val modifiers: List<String> = emptyList(),
     val notes: String? = null,
 )
+
+/** hz:6ee38407:D2: lo que vio la cocina de una fila al tocar «Terminar comanda». */
+data class FilaVista(val id: String, val preparationRevision: Int)
+
+/** hz:6ee38407:D2 regla G: qué se sabe después de «Terminar comanda». */
+sealed interface TerminarRespuesta {
+    /** El SERVIDOR la terminó (o ya no quedaba nada). `terminada = false`: algo de varias estaciones lo tiene que liberar la caja. */
+    data class Confirmado(val terminada: Boolean, val pendientesDeLiberar: List<String>, val items: List<PreparationLineaDelServidor>) : TerminarRespuesta
+    /** No se sabe si se terminó: no se reenvía sola; se relee el tablero cuando vuelva la red. */
+    data object Incierto : TerminarRespuesta
+    /** El SERVIDOR dijo que no y no escribió nada. */
+    data class Rechazado(val mensaje: String, val codigo: String?) : TerminarRespuesta
+}
+
+@kotlinx.serialization.Serializable
+private data class TerminarCuerpo(val data: TerminarDatos)
+
+@kotlinx.serialization.Serializable
+private data class TerminarDatos(val terminada: Boolean, val pendientesDeLiberar: List<String> = emptyList(),
+    val items: List<PreparationLineaDelServidor>)
 
 /** Un «no» del servidor con su código (`{ message, code }` del manejador global). */
 class KdsHttpException(val status: Int, val codigo: String?, message: String) : Exception(message)
