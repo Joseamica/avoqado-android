@@ -24,6 +24,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
@@ -59,23 +60,69 @@ class TpvSettingsRepositoryRedondeoTest {
         assertNull(repo.cashRoundingMode.value)
     }
 
-    private class Fixture {
+    @Test fun `morir despues de cualquier escritura nunca resucita al arrancar sin red un modo que el negocio apago`() = runTest {
+        // Codex POS r3 #3: A tenía «Hacia arriba» y el SERVIDOR dice que ya no redondea. Se simula que el proceso muere tras CADA edición
+        // de las preferencias y que vuelve sin red: en cuanto alguna copia ya dice «apagado», la siguiente venta de $39.92 no pide $40.00.
+        val f = Fixture()
+        val repo = f.repository()
+        f.body = """{"data":{"cashRoundingMode":"UP"}}"""
+        repo.refreshSettingsForVenue("venue-a")
+        val prefsAntes = f.prefs.toMap(); val discoAntes = f.disco.toMap()
+        f.ediciones.clear()
+
+        f.body = """{"data":{"cashRoundingMode":"OFF"}}"""
+        repo.refreshSettingsForVenue("venue-a")
+        assertEquals(ModoDeRedondeo.OFF, repo.cashRoundingMode.value)
+        assertTrue("el apagado se guardó", f.ediciones.isNotEmpty())
+
+        for (n in 0..f.ediciones.size) {
+            val prefs = prefsAntes.toMutableMap(); val disco = discoAntes.toMutableMap()
+            f.ediciones.take(n).forEach { it(prefs, disco) }
+            val algunaCopiaApagada = prefs[GLOBAL] == "OFF" || prefs["$GLOBAL.venue-a"] == "OFF"
+            val reiniciado = Fixture(prefs, disco).apply { failure = IOException("offline") }.repository()
+            reiniciado.refreshSettingsForVenue("venue-a")
+            if (algunaCopiaApagada) assertEquals("murió tras $n ediciones: $prefs", ModoDeRedondeo.OFF, reiniciado.cashRoundingMode.value)
+            else assertEquals("murió antes de guardar nada: sigue lo de antes", ModoDeRedondeo.UP, reiniciado.cashRoundingMode.value)
+        }
+    }
+
+    /**
+     * Las preferencias del aparato como un registro de EDICIONES: cada `edit().apply()` de SharedPreferences (y cada escritura de
+     * DataStore) es una entrada atómica. [ediciones] deja simular que el proceso muere después de cualquiera de ellas.
+     */
+    private class Fixture(val prefs: MutableMap<String, String> = mutableMapOf(), val disco: MutableMap<String, String> = mutableMapOf()) {
         var venue = "venue-a"
-        var global: String? = null
+        val global: String? get() = prefs[GLOBAL]
         var body = """{"data":{}}"""
         var failure: IOException? = null
-        val disco = mutableMapOf<String, String>()
+        val ediciones = mutableListOf<(MutableMap<String, String>, MutableMap<String, String>) -> Unit>()
+        private fun editar(edicion: (MutableMap<String, String>, MutableMap<String, String>) -> Unit) {
+            ediciones += edicion
+            edicion(prefs, disco)
+        }
         private val storage = mockk<SecureStorage>(relaxed = true).also { s ->
             every { s.accessToken } returns "test-token"
             every { s.venueId } answers { venue }
-            every { s.cashRoundingMode } answers { global }
-            every { s.cashRoundingMode = any() } answers { global = firstArg() }
+            every { s.cashRoundingMode } answers { prefs[GLOBAL] }
+            every { s.cashRoundingMode = any() } answers {
+                val valor = firstArg<String?>()
+                editar { p, _ -> if (valor == null) p.remove(GLOBAL) else p[GLOBAL] = valor }
+            }
+            every { s.guardarModoDeRedondeo(any(), any()) } answers {
+                val sucursal = firstArg<String>(); val valor = secondArg<String?>()
+                editar { p, _ -> if (valor == null) p.remove(GLOBAL) else p[GLOBAL] = valor; p["$GLOBAL.$sucursal"] = valor ?: "" }
+            }
+            every { s.modoDeRedondeoDeLaSucursal(any()) } answers { prefs["$GLOBAL.${firstArg<String>()}"] }
+            every { s.olvidarModoDeRedondeoDeLaSucursal(any()) } answers {
+                val sucursal = firstArg<String>()
+                editar { p, _ -> p.remove("$GLOBAL.$sucursal") }
+            }
         }
 
         /** Lo que hace `AuthRepository.switchVenue`: `SecureStorage.switchVenue` borra la llave global y el repositorio suelta su caché. */
         fun cambiarA(otra: String, repo: TpvSettingsRepository) {
             venue = otra
-            global = null
+            prefs.remove(GLOBAL)
             repo.clearCache()
             failure = null
         }
@@ -83,8 +130,14 @@ class TpvSettingsRepositoryRedondeoTest {
         fun repository(): TpvSettingsRepository {
             val preferences = mockk<PreferencesDataStore>(relaxed = true) {
                 every { getString(any()) } answers { flowOf(disco[firstArg()]) }
-                coEvery { setString(any(), any()) } answers { disco[firstArg()] = secondArg() }
-                coEvery { removeString(any()) } answers { disco.remove(firstArg<String>()); Unit }
+                coEvery { setString(any(), any()) } answers {
+                    val llave = firstArg<String>(); val valor = secondArg<String>()
+                    editar { _, d -> d[llave] = valor }
+                }
+                coEvery { removeString(any()) } answers {
+                    val llave = firstArg<String>()
+                    editar { _, d -> d.remove(llave) }
+                }
                 every { getBooleanOrNull(any()) } returns flowOf(null)
             }
             val client = mockk<OkHttpClient> {
@@ -117,5 +170,10 @@ class TpvSettingsRepositoryRedondeoTest {
                 displayModeAuthorityGate = DisplayModeAuthorityGate(),
             )
         }
+    }
+
+    private companion object {
+        /** La llave global de SecureStorage (`KEY_CASH_ROUNDING_MODE`); la de la sucursal es `<global>.<sucursal>`. */
+        const val GLOBAL = "cashRoundingMode"
     }
 }

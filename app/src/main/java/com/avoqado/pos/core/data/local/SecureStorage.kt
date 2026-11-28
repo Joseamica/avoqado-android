@@ -349,6 +349,24 @@ class SecureStorage @Inject constructor(
     var cashRoundingMode: String?
         get() = prefs.getString(KEY_CASH_ROUNDING_MODE, null)
         set(value) { prefs.edit().apply { if (value == null) remove(KEY_CASH_ROUNDING_MODE) else putString(KEY_CASH_ROUNDING_MODE, value) }.apply() }
+
+    /**
+     * Codex POS r3 #3: el modo de la sucursal [venueId] y la llave global en UNA sola edición: morir entre las dos escrituras ya no deja
+     * una copia vieja que resucite al arrancar sin red un modo que el negocio apagó. En la copia de la sucursal, `""` = no redondea.
+     */
+    fun guardarModoDeRedondeo(venueId: String, modo: String?) {
+        prefs.edit().apply {
+            if (modo == null) remove(KEY_CASH_ROUNDING_MODE) else putString(KEY_CASH_ROUNDING_MODE, modo)
+            putString("$KEY_CASH_ROUNDING_MODE.$venueId", modo ?: "")
+        }.apply()
+    }
+
+    /** La copia de la sucursal: null = nunca se guardó; `""` = no redondea. */
+    fun modoDeRedondeoDeLaSucursal(venueId: String): String? = prefs.getString("$KEY_CASH_ROUNDING_MODE.$venueId", null)
+
+    fun olvidarModoDeRedondeoDeLaSucursal(venueId: String) {
+        prefs.edit().remove("$KEY_CASH_ROUNDING_MODE.$venueId").apply()
+    }
     /** `null` = el servidor no lo dijo (servidor anterior): la opción no aparece; `false` = sin llaves: sale en gris. */
     var storeCreditAvailable: Boolean?
         get() = if (prefs.contains(KEY_STORE_CREDIT_AVAILABLE)) prefs.getBoolean(KEY_STORE_CREDIT_AVAILABLE, false) else null
