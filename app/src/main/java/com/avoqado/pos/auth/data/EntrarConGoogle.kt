@@ -9,7 +9,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.browser.auth.AuthTabIntent
 import androidx.browser.customtabs.CustomTabsClient
-import androidx.browser.customtabs.CustomTabsService
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -81,7 +80,6 @@ class EntrarConGoogle @Inject constructor() {
         val bloqueo = (activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).lockTaskModeState
         if (cajaBloqueada(bloqueo)) return PaseDeGoogle.Fallo(TEXTO_CAJA_BLOQUEADA, "lockTaskModeState=$bloqueo")
         val paquete = elegirNavegador(
-            navegadores(activity),
             soportaAuthTab = { CustomTabsClient.isAuthTabSupported(activity, it) },
             soportaEfimera = { CustomTabsClient.isEphemeralBrowsingSupported(activity, it) },
         ) ?: return PaseDeGoogle.Fallo(TEXTO_SIN_CHROME, "ningún navegador con Auth Tab e incógnito")
@@ -111,19 +109,12 @@ class EntrarConGoogle @Inject constructor() {
     fun cancelar() = Unit
 }
 
-/** El navegador por defecto (si da pestañas) y todos los que dicen darlas (`<queries>` del manifiesto). */
-@Suppress("DEPRECATION") // queryIntentServices(Intent, Int): la de ResolveInfoFlags no existe antes de la API 33
-private fun navegadores(contexto: Context): List<String> =
-    listOfNotNull(CustomTabsClient.getPackageName(contexto, null)) +
-        contexto.packageManager.queryIntentServices(Intent(CustomTabsService.ACTION_CUSTOM_TABS_CONNECTION), 0)
-            .mapNotNull { it.serviceInfo?.packageName }
-
-/** Chrome primero si da Auth Tab e incógnito; si no, el primer candidato que dé las dos. Ninguno ⇒ null (Codex r4 #2). */
-internal fun elegirNavegador(
-    candidatos: List<String>,
-    soportaAuthTab: (String) -> Boolean,
-    soportaEfimera: (String) -> Boolean,
-): String? = (listOf(CHROME) + candidatos).distinct().firstOrNull { soportaAuthTab(it) && soportaEfimera(it) }
+/**
+ * Sólo Chrome: es el único medido respetando la pestaña efímera (D3, 27-nov, hz:6bfcd3a1:D1); lo que otro navegador
+ * «declara» no se puede comprobar. Sin Chrome que dé las dos ⇒ null (sale [TEXTO_SIN_CHROME]).
+ */
+internal fun elegirNavegador(soportaAuthTab: (String) -> Boolean, soportaEfimera: (String) -> Boolean): String? =
+    CHROME.takeIf { soportaAuthTab(it) && soportaEfimera(it) }
 
 /** Sólo el bloqueo de administrador (LOCKED) frena; el fijado normal del POS (PINNED) se intenta (Codex r4 #4). */
 internal fun cajaBloqueada(estadoDeBloqueo: Int): Boolean = estadoDeBloqueo == ActivityManager.LOCK_TASK_MODE_LOCKED

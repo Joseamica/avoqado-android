@@ -82,33 +82,18 @@ class EntrarConGoogleTest {
 
     // --- El navegador (Codex r4 #2) ---
 
-    private val ambas = setOf("com.android.chrome", "com.sec.android.app.sbrowser")
-
     @Test
-    fun `Chrome va primero si cumple las dos`() {
-        assertEquals(
-            "com.android.chrome",
-            elegirNavegador(listOf("com.sec.android.app.sbrowser", "com.android.chrome"), { it in ambas }, { it in ambas }),
-        )
+    fun `Chrome que da las dos - Chrome`() {
+        assertEquals("com.android.chrome", elegirNavegador({ it == "com.android.chrome" }, { it == "com.android.chrome" }))
     }
 
     @Test
-    fun `sin Chrome que cumpla, el primer candidato que cumpla las dos`() {
-        val soloAuthTab = setOf("com.android.chrome", "org.mozilla.firefox", "com.sec.android.app.sbrowser")
-        assertEquals(
-            "com.sec.android.app.sbrowser",
-            elegirNavegador(
-                listOf("org.mozilla.firefox", "com.sec.android.app.sbrowser"),
-                { it in soloAuthTab },
-                { it == "com.sec.android.app.sbrowser" },
-            ),
-        )
-    }
-
-    @Test
-    fun `ninguno con Auth Tab e incógnito - nulo`() {
-        assertNull(elegirNavegador(listOf("org.mozilla.firefox"), { true }, { false }))
-        assertNull(elegirNavegador(emptyList(), { false }, { true }))
+    fun `solo Chrome se consulta y se acepta - otro navegador que dice darlas no cuenta`() {
+        val consultados = mutableListOf<String>()
+        assertNull(elegirNavegador({ consultados += it; it != "com.android.chrome" }, { it != "com.android.chrome" }))
+        assertNull(elegirNavegador({ true }, { false }))
+        assertNull(elegirNavegador({ false }, { true }))
+        assertEquals(setOf("com.android.chrome"), consultados.toSet())
     }
 
     // --- La caja bloqueada (Codex r4 #4) ---
