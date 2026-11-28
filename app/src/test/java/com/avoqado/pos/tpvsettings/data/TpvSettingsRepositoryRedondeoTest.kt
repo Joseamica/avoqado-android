@@ -28,7 +28,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
-/** Codex POS r2 #3: el modo de redondeo es de la SUCURSAL; volver sin red a una conocida restaura el suyo. */
+/**
+ * Codex POS r2 #3 y r4 #2/#3: el modo de redondeo es de la SUCURSAL, en UNA sola llave por sucursal escrita con `commit()`; volver sin
+ * red a una conocida restaura el suyo y una sucursal sin llave propia arranca sin redondeo.
+ */
 class TpvSettingsRepositoryRedondeoTest {
     @Test fun `A con UP, cambiar a B, volver a A sin red restaura UP`() = runTest {
         val f = Fixture()
@@ -46,7 +49,7 @@ class TpvSettingsRepositoryRedondeoTest {
         f.failure = IOException("offline")
         repo.refreshSettingsForVenue("venue-a")
         assertEquals(ModoDeRedondeo.UP, repo.cashRoundingMode.value)
-        assertEquals("la llave global vuelve a ser la de la sucursal activa", "UP", f.global)
+        assertEquals("al reiniciar sin red en A también", ModoDeRedondeo.UP, f.reiniciarSinRed("venue-a").cashRoundingMode.value)
     }
 
     @Test fun `B sin modo guardado se queda sin redondeo aunque A tenga UP`() = runTest {
@@ -60,9 +63,28 @@ class TpvSettingsRepositoryRedondeoTest {
         assertNull(repo.cashRoundingMode.value)
     }
 
+    @Test fun `un Apagado que no llego al disco no se publica`() = runTest {
+        // Codex POS r4 #2: si `commit()` devuelve false, la memoria sigue con lo que dice el disco (UP), no con un OFF que el reinicio borraría.
+        val f = Fixture()
+        val repo = f.repository()
+        f.body = """{"data":{"cashRoundingMode":"UP"}}"""
+        repo.refreshSettingsForVenue("venue-a")
+
+        f.commitFalla = true
+        f.body = """{"data":{"cashRoundingMode":"OFF"}}"""
+        repo.refreshSettingsForVenue("venue-a")
+
+        assertEquals("no quedó en disco: no se usa", ModoDeRedondeo.UP, repo.cashRoundingMode.value)
+        assertEquals("y el reinicio dice lo mismo que la memoria", ModoDeRedondeo.UP, f.reiniciarSinRed("venue-a").cashRoundingMode.value)
+
+        f.commitFalla = false
+        repo.refreshSettingsForVenue("venue-a")
+        assertEquals("al quedar en disco, sí", ModoDeRedondeo.OFF, repo.cashRoundingMode.value)
+    }
+
     @Test fun `morir despues de cualquier escritura nunca resucita al arrancar sin red un modo que el negocio apago`() = runTest {
         // Codex POS r3 #3: A tenía «Hacia arriba» y el SERVIDOR dice que ya no redondea. Se simula que el proceso muere tras CADA edición
-        // de las preferencias y que vuelve sin red: en cuanto alguna copia ya dice «apagado», la siguiente venta de $39.92 no pide $40.00.
+        // de las preferencias y que vuelve sin red: en cuanto la llave de A dice «apagado», la siguiente venta de $39.92 no pide $40.00.
         val f = Fixture()
         val repo = f.repository()
         f.body = """{"data":{"cashRoundingMode":"UP"}}"""
@@ -78,11 +100,35 @@ class TpvSettingsRepositoryRedondeoTest {
         for (n in 0..f.ediciones.size) {
             val prefs = prefsAntes.toMutableMap(); val disco = discoAntes.toMutableMap()
             f.ediciones.take(n).forEach { it(prefs, disco) }
-            val algunaCopiaApagada = prefs[GLOBAL] == "OFF" || prefs["$GLOBAL.venue-a"] == "OFF"
-            val reiniciado = Fixture(prefs, disco).apply { failure = IOException("offline") }.repository()
-            reiniciado.refreshSettingsForVenue("venue-a")
-            if (algunaCopiaApagada) assertEquals("murió tras $n ediciones: $prefs", ModoDeRedondeo.OFF, reiniciado.cashRoundingMode.value)
+            val reiniciado = Fixture(prefs, disco).reiniciarSinRed("venue-a")
+            if (prefs[llave("venue-a")] == "OFF") assertEquals("murió tras $n ediciones: $prefs", ModoDeRedondeo.OFF, reiniciado.cashRoundingMode.value)
             else assertEquals("murió antes de guardar nada: sigue lo de antes", ModoDeRedondeo.UP, reiniciado.cashRoundingMode.value)
+        }
+    }
+
+    @Test fun `cambiar de A con UP a B por primera vez y morir en cualquier punto arranca B sin redondeo`() = runTest {
+        // Codex POS r4 #3: el cambio de sucursal ya no borra ninguna copia global; B no tiene llave propia y una llave global vieja
+        // (de una versión anterior de esta rama) no se lee.
+        val f = Fixture()
+        val repo = f.repository()
+        f.body = """{"data":{"cashRoundingMode":"UP"}}"""
+        repo.refreshSettingsForVenue("venue-a")
+        f.prefs[LLAVE_GLOBAL_VIEJA] = "UP"
+        val prefsAntes = f.prefs.toMap(); val discoAntes = f.disco.toMap()
+        f.ediciones.clear()
+
+        f.cambiarA("venue-b", repo)
+        f.failure = IOException("offline")
+        repo.refreshSettingsForVenue("venue-b")
+        assertNull(repo.cashRoundingMode.value)
+
+        for (n in 0..f.ediciones.size) {
+            val prefs = prefsAntes.toMutableMap(); val disco = discoAntes.toMutableMap()
+            f.ediciones.take(n).forEach { it(prefs, disco) }
+            val reiniciado = Fixture(prefs, disco).apply { venue = "venue-b"; failure = IOException("offline") }.repository()
+            assertNull("al arrancar en B tras $n ediciones", reiniciado.cashRoundingMode.value)
+            reiniciado.refreshSettingsForVenue("venue-b")
+            assertNull("y tras leer su caché sin red", reiniciado.cashRoundingMode.value)
         }
     }
 
@@ -92,7 +138,8 @@ class TpvSettingsRepositoryRedondeoTest {
      */
     private class Fixture(val prefs: MutableMap<String, String> = mutableMapOf(), val disco: MutableMap<String, String> = mutableMapOf()) {
         var venue = "venue-a"
-        val global: String? get() = prefs[GLOBAL]
+        /** `commit()` que devuelve false: Android ya cambió su mapa en memoria, pero el disco (lo que ve el reinicio) no. */
+        var commitFalla = false
         var body = """{"data":{}}"""
         var failure: IOException? = null
         val ediciones = mutableListOf<(MutableMap<String, String>, MutableMap<String, String>) -> Unit>()
@@ -103,29 +150,28 @@ class TpvSettingsRepositoryRedondeoTest {
         private val storage = mockk<SecureStorage>(relaxed = true).also { s ->
             every { s.accessToken } returns "test-token"
             every { s.venueId } answers { venue }
-            every { s.cashRoundingMode } answers { prefs[GLOBAL] }
-            every { s.cashRoundingMode = any() } answers {
-                val valor = firstArg<String?>()
-                editar { p, _ -> if (valor == null) p.remove(GLOBAL) else p[GLOBAL] = valor }
-            }
             every { s.guardarModoDeRedondeo(any(), any()) } answers {
                 val sucursal = firstArg<String>(); val valor = secondArg<String?>()
-                editar { p, _ -> if (valor == null) p.remove(GLOBAL) else p[GLOBAL] = valor; p["$GLOBAL.$sucursal"] = valor ?: "" }
+                if (commitFalla) false else { editar { p, _ -> p[llave(sucursal)] = valor ?: "" }; true }
             }
-            every { s.modoDeRedondeoDeLaSucursal(any()) } answers { prefs["$GLOBAL.${firstArg<String>()}"] }
+            every { s.modoDeRedondeoDeLaSucursal(any()) } answers { prefs[llave(firstArg())] }
             every { s.olvidarModoDeRedondeoDeLaSucursal(any()) } answers {
                 val sucursal = firstArg<String>()
-                editar { p, _ -> p.remove("$GLOBAL.$sucursal") }
+                editar { p, _ -> p.remove(llave(sucursal)) }; true
             }
         }
 
-        /** Lo que hace `AuthRepository.switchVenue`: `SecureStorage.switchVenue` borra la llave global y el repositorio suelta su caché. */
+        /** Lo que hace `AuthRepository.switchVenue`: `SecureStorage.switchVenue` guarda la sucursal y el repositorio suelta su caché. */
         fun cambiarA(otra: String, repo: TpvSettingsRepository) {
             venue = otra
-            prefs.remove(GLOBAL)
             repo.clearCache()
             failure = null
         }
+
+        /** El proceso muere y vuelve sin red en [sucursal], con lo que hay en disco. */
+        suspend fun reiniciarSinRed(sucursal: String): TpvSettingsRepository =
+            Fixture(prefs.toMutableMap(), disco.toMutableMap()).apply { venue = sucursal; failure = IOException("offline") }
+                .repository().also { it.refreshSettingsForVenue(sucursal) }
 
         fun repository(): TpvSettingsRepository {
             val preferences = mockk<PreferencesDataStore>(relaxed = true) {
@@ -173,7 +219,9 @@ class TpvSettingsRepositoryRedondeoTest {
     }
 
     private companion object {
-        /** La llave global de SecureStorage (`KEY_CASH_ROUNDING_MODE`); la de la sucursal es `<global>.<sucursal>`. */
-        const val GLOBAL = "cashRoundingMode"
+        /** La única llave del modo (`SecureStorage.guardarModoDeRedondeo`). */
+        fun llave(sucursal: String) = "cash_rounding_mode_$sucursal"
+        /** La llave global de versiones anteriores de esta rama: ya no se lee. */
+        const val LLAVE_GLOBAL_VIEJA = "cashRoundingMode"
     }
 }

@@ -433,9 +433,12 @@ class TpvSettingsRepository internal constructor(
 
     /**
      * Redondeo de efectivo del negocio (venta exacta, ajuste de caja). Viaja en la misma fila que el PIN de gerente y se guarda
-     * para cobrar sin red. `null` = el servidor no lo mandó (servidor viejo) o la sucursal se soltó ⇒ no se redondea.
+     * para cobrar sin red. `null` = el servidor no lo mandó (servidor viejo) o la sucursal se soltó ⇒ no se redondea. Codex POS r4 #3:
+     * al arrancar se lee SÓLO la llave de la sucursal activa; sin ella, no se redondea.
      */
-    private val _cashRoundingMode = MutableStateFlow(com.avoqado.pos.payment.domain.modoDeRedondeoDe(secureStorage.cashRoundingMode))
+    private val _cashRoundingMode = MutableStateFlow(
+        secureStorage.venueId?.let { com.avoqado.pos.payment.domain.modoDeRedondeoDe(secureStorage.modoDeRedondeoDeLaSucursal(it)) },
+    )
     val cashRoundingMode: StateFlow<com.avoqado.pos.payment.domain.ModoDeRedondeo?> = _cashRoundingMode.asStateFlow()
 
     /** El SERVIDOR sabe dar saldo a favor (tiene las llaves). Apagado o servidor anterior: la opción sale en gris. */
@@ -528,18 +531,14 @@ class TpvSettingsRepository internal constructor(
                 // medio leer no puede dejar la sucursal marcada como cargada y en fábrica (la siguiente se saltaría la
                 // hidratación y, sin red, el cobro saldría con DEFAULT; lección iOS #2).
                 val (cachedSettings, cachedNavigation) = readLastKnownSettings(venueId)
-                // Codex POS r2 #3: el modo de redondeo de ESTA sucursal (volver a ella sin red no lo apaga). Sin guardado propio, la
-                // llave global, que es la de la sucursal activa (arranque en frío) o null tras cambiar de sucursal.
+                // Codex POS r2 #3 y r4 #3: el modo de redondeo de ESTA sucursal, de su única llave (volver a ella sin red no lo apaga;
+                // sin llave propia no se redondea, nunca se hereda el de otra).
                 val cachedRounding = secureStorage.modoDeRedondeoDeLaSucursal(venueId)
                 val selected = whileCurrent {
                     loadedVenueId = venueId
                     _settings.value = applyIncludeTaxOverride(cachedSettings ?: TpvSettings.DEFAULT, localIncludeTaxOverride)
                     _terminalNavigation.value = cachedNavigation ?: TerminalNavigationSettings.DEFAULT
-                    if (cachedRounding != null) {
-                        val modo = com.avoqado.pos.payment.domain.modoDeRedondeoDe(cachedRounding)
-                        _cashRoundingMode.value = modo
-                        secureStorage.guardarModoDeRedondeo(venueId, modo?.name)
-                    }
+                    _cashRoundingMode.value = com.avoqado.pos.payment.domain.modoDeRedondeoDe(cachedRounding)
                 }
                 if (!selected) return
             }
@@ -687,9 +686,13 @@ class TpvSettingsRepository internal constructor(
                     _storeCreditAvailable.value = storeCreditAvailable
                     secureStorage.storeCreditAvailable = storeCreditAvailable
                     val modoDeRedondeo = com.avoqado.pos.payment.domain.modoDeRedondeoDe(result.data?.cashRoundingMode)
-                    _cashRoundingMode.value = modoDeRedondeo
-                    // Codex POS r3 #3: la global y la copia de la sucursal en UNA edición (morir en medio no resucita un modo apagado).
-                    secureStorage.guardarModoDeRedondeo(venueId, modoDeRedondeo?.name)
+                    // Codex POS r4 #2: primero al disco (`commit()`), y sólo si quedó se publica. Si no quedó, la memoria sigue con lo
+                    // que dice el disco: un «Apagado» que se perdería al reiniciar no se usa ni un cobro.
+                    if (secureStorage.guardarModoDeRedondeo(venueId, modoDeRedondeo?.name)) {
+                        _cashRoundingMode.value = modoDeRedondeo
+                    } else {
+                        Log.e("📦", "No se guardó en disco el redondeo de $venueId (${modoDeRedondeo?.name}); sigue el anterior")
+                    }
                 }
 
                 // Panel de promociones: es de VENUE, así que aplica HAYA o NO una terminal activa. Fallido ⇒ el previo
@@ -997,7 +1000,6 @@ class TpvSettingsRepository internal constructor(
             _storeCreditAvailable.value = null
             secureStorage.storeCreditAvailable = null
             _cashRoundingMode.value = null
-            secureStorage.cashRoundingMode = null
         }
     }
 

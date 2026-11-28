@@ -345,28 +345,20 @@ class SecureStorage @Inject constructor(
     var storeCreditOnly: Boolean
         get() = prefs.getBoolean(KEY_STORE_CREDIT_ONLY, false)
         set(value) { prefs.edit().putBoolean(KEY_STORE_CREDIT_ONLY, value).apply() }
-    /** Redondeo de efectivo de la sucursal activa (para cobrar sin red); `null` = no se redondea. Se borra al dejarla. */
-    var cashRoundingMode: String?
-        get() = prefs.getString(KEY_CASH_ROUNDING_MODE, null)
-        set(value) { prefs.edit().apply { if (value == null) remove(KEY_CASH_ROUNDING_MODE) else putString(KEY_CASH_ROUNDING_MODE, value) }.apply() }
-
     /**
-     * Codex POS r3 #3: el modo de la sucursal [venueId] y la llave global en UNA sola edición: morir entre las dos escrituras ya no deja
-     * una copia vieja que resucite al arrancar sin red un modo que el negocio apagó. En la copia de la sucursal, `""` = no redondea.
+     * Codex POS r4 #2 y #3: el redondeo de efectivo vive en UNA sola llave por sucursal (`cash_rounding_mode_<venueId>`) y no hay copia
+     * global: al arrancar se lee sólo la de la sucursal activa, así que cambiar de sucursal no depende de borrar nada. Se escribe con
+     * `commit()`; quien llama publica el modo en memoria sólo si devolvió `true`. En la llave, `""` = no redondea.
      */
-    fun guardarModoDeRedondeo(venueId: String, modo: String?) {
-        prefs.edit().apply {
-            if (modo == null) remove(KEY_CASH_ROUNDING_MODE) else putString(KEY_CASH_ROUNDING_MODE, modo)
-            putString("$KEY_CASH_ROUNDING_MODE.$venueId", modo ?: "")
-        }.apply()
-    }
+    fun guardarModoDeRedondeo(venueId: String, modo: String?): Boolean =
+        prefs.edit().putString(llaveDeRedondeo(venueId), modo ?: "").commit()
 
-    /** La copia de la sucursal: null = nunca se guardó; `""` = no redondea. */
-    fun modoDeRedondeoDeLaSucursal(venueId: String): String? = prefs.getString("$KEY_CASH_ROUNDING_MODE.$venueId", null)
+    /** La llave de la sucursal: null = nunca se guardó; `""` = no redondea. Las dos, para el cobro, son «sin redondeo». */
+    fun modoDeRedondeoDeLaSucursal(venueId: String): String? = prefs.getString(llaveDeRedondeo(venueId), null)
 
-    fun olvidarModoDeRedondeoDeLaSucursal(venueId: String) {
-        prefs.edit().remove("$KEY_CASH_ROUNDING_MODE.$venueId").apply()
-    }
+    fun olvidarModoDeRedondeoDeLaSucursal(venueId: String): Boolean = prefs.edit().remove(llaveDeRedondeo(venueId)).commit()
+
+    private fun llaveDeRedondeo(venueId: String) = "cash_rounding_mode_$venueId"
     /** `null` = el servidor no lo dijo (servidor anterior): la opción no aparece; `false` = sin llaves: sale en gris. */
     var storeCreditAvailable: Boolean?
         get() = if (prefs.contains(KEY_STORE_CREDIT_AVAILABLE)) prefs.getBoolean(KEY_STORE_CREDIT_AVAILABLE, false) else null
@@ -916,7 +908,6 @@ class SecureStorage @Inject constructor(
         this.exchangesEnabled = false
         this.storeCreditOnly = false
         this.storeCreditAvailable = null
-        this.cashRoundingMode = null
     }
 
     fun saveBiometricCredentials(
@@ -1079,7 +1070,6 @@ class SecureStorage @Inject constructor(
         private const val KEY_DISCOUNT_REASONS = "discountReasons"
         private const val KEY_STORE_CREDIT_ONLY = "storeCreditOnly"
         private const val KEY_STORE_CREDIT_AVAILABLE = "storeCreditAvailable"
-        private const val KEY_CASH_ROUNDING_MODE = "cashRoundingMode"
         private const val KEY_VENUE_PERMISSIONS = "venuePermissions"
         private const val KEY_LISTA_DE_PERMISOS_VIGENTE = "listaDePermisosVigente"
         private const val KEY_ACCESS_TOKEN = "accessToken"
