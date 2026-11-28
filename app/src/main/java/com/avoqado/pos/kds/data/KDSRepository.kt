@@ -95,14 +95,15 @@ class KDSRepository @Inject constructor(
      * en 100. `stationId = null` = todas (sólo lo usan las apps viejas).
      */
     data class BoardPage(val items: List<KDSOrder>, val total: Int? = null, val nextOffset: Int? = null,
-        /** hz:6ee38407:D2 regla D: folios de esta estación que la cocina cerró en la última hora (sólo en la primera página). */
+        /** hz:6ee38407:D2 regla D: folios de esta estación que la cocina cerró en la última hora (sólo si se pidieron). */
         val cerradasRecientes: List<String> = emptyList())
     suspend fun fetchOrders(stationId: String? = null): Result<List<KDSOrder>> = fetchBoardPage(stationId).map { it.items }
-    suspend fun fetchBoardPage(stationId: String?, offset: Int = 0): Result<BoardPage> {
+    suspend fun fetchBoardPage(stationId: String?, offset: Int = 0, conCerradas: Boolean = false): Result<BoardPage> {
         require(offset in 0..1_000_000)
         val (venueId, token) = sesion() ?: return sinSesion()
+        // #7: los folios cerrados sólo en la vuelta del sondeo (en cualquier página); cambiar de página o releer tras una acción no.
         val consulta = listOfNotNull("status=NEW,PREPARING,READY", conEstacion(stationId),
-            "urgencyVersion=1", "kitchenDoneVersion=1", "finishVersion=1", "offset=$offset", "limit=100").joinToString("&")
+            "urgencyVersion=1", "kitchenDoneVersion=1", "finishVersion=1".takeIf { conCerradas }, "offset=$offset", "limit=100").joinToString("&")
         val request = Request.Builder().url(ruta(venueId, "kds/orders?$consulta"))
             .header("Authorization", "Bearer $token").header(ForbiddenInterceptor.BACKGROUND_HEADER, "1").get().build()
         return ejecutar(request).mapCatching { body ->
@@ -202,7 +203,16 @@ class KDSRepository @Inject constructor(
     suspend fun terminar(kdsId: String, vistas: List<FilaVista>): TerminarRespuesta {
         val (venueId, token) = sesion() ?: return TerminarRespuesta.Rechazado("Sin sesión o sin sucursal", null)
         val cuerpo = JSONObject().put("vistas", JSONArray(vistas.map { JSONObject().put("id", it.id).put("preparationRevision", it.preparationRevision) }))
-        return ejecutar(accion(ruta(venueId, "kds/orders/$kdsId/finish"), token, "POST", cuerpo)).fold(
+        val peticion = accion(ruta(venueId, "kds/orders/$kdsId/finish"), token, "POST", cuerpo)
+        // #9: cuerpo de una sola vez: OkHttp no reenvía solo este POST (503 con `Retry-After: 0`, conexión caída a media escritura).
+        val unaVez = peticion.newBuilder().post(object : okhttp3.RequestBody() {
+            private val original = peticion.body!!
+            override fun contentType() = original.contentType()
+            override fun contentLength() = original.contentLength()
+            override fun writeTo(sink: okio.BufferedSink) = original.writeTo(sink)
+            override fun isOneShot() = true
+        }).build()
+        return ejecutar(unaVez).fold(
             onSuccess = { body ->
                 runCatching { jsonTolerante.decodeFromString<TerminarCuerpo>(body).data }.getOrNull()
                     ?.let { TerminarRespuesta.Confirmado(it.terminada, it.pendientesDeLiberar, it.items) }

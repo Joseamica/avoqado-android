@@ -342,4 +342,30 @@ class KitchenPreparationRepositoryTest {
         assertEquals(listOf("lis"), guardado.effects.map { it.intentId })
         assertEquals(PreparationCounts(READY = 1), fila.preparation); assertEquals(7, fila.preparationRevision)
     }
+
+    // hz:6ee38407:D2 #6: con «Terminar» en vuelo, ni el tablero ni «Servicio y entregas» del mismo aparato guardan avances de esas filas.
+    @Test fun `D2 numero 6 con su Terminar en vuelo ningun avance de esas filas se guarda y al soltarlo si`() = runTest {
+        val repo = repository()
+        assertTrue(repo.apartarParaTerminar("v1", listOf(line)))
+        org.junit.Assert.assertFalse("otro Terminar de la misma fila espera", repo.apartarParaTerminar("v1", listOf(line)))
+
+        assertEquals(com.avoqado.pos.kds.domain.TextosDeCocina.TERMINANDO,
+            runCatching { repo.act("v1", listOf(line), PreparationAction.START, 1) }.exceptionOrNull()?.message)
+        coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        repo.soltarTerminar(listOf(line))
+        assertEquals(1, repo.act("v1", listOf(line), PreparationAction.START, 1).single().preparation.PREPARING)
+    }
+
+    @Test fun `D2 numero 6 con un avance por sincronizar no se aparta`() = runTest {
+        val repo = repository()
+        val efecto = com.avoqado.pos.kds.domain.PreparationEffect("e1", 0, PreparationAction.START, 1)
+        coEvery { cache.preparationSnapshots("v1", listOf("preparation:v1:line")) } returns
+            listOf(guardada(com.avoqado.pos.kds.domain.PreparationLocalLine(line, listOf(efecto))))
+
+        org.junit.Assert.assertFalse(repo.apartarParaTerminar("v1", listOf(line)))
+        // No quedó apartada: el avance de la cocina sigue.
+        coEvery { cache.preparationSnapshots(any(), any()) } returns emptyList()
+        assertTrue(repo.apartarParaTerminar("v1", listOf(line)))
+    }
 }

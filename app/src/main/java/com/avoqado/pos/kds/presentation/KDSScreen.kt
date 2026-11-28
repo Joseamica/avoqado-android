@@ -322,6 +322,11 @@ fun KDSScreen(
     }
 
     // MARK: - hz:6ee38407:D2 ¿Terminar la comanda? (WINDOWS sin `sinTeclasDeClic`: no es dinero)
+    // #5: si la comanda se fue del tablero con el diálogo abierto (otra pantalla la terminó), se cierra y se dice.
+    LaunchedEffect(terminarDe, comandas) {
+        val c = terminarDe ?: return@LaunchedEffect
+        if (comandas.none { it.id == c.id }) { terminarDe = null; viewModel.comandaDelDialogoSeFue() }
+    }
     terminarDe?.let { c ->
         val cerrar = { terminarDe = null }
         val porLiberar = com.avoqado.pos.kds.domain.porLiberarEnCaja(c)
@@ -337,7 +342,7 @@ fun KDSScreen(
                     }
                     PrimaryButton(
                         text = TextosDeCocina.TERMINAR,
-                        onClick = { viewModel.terminarComanda(c.id); cerrar() },
+                        onClick = { viewModel.terminarComanda(c); cerrar() },
                         modifier = Modifier.weight(1f).testTag("kds-terminar-confirmar"),
                     )
                 }

@@ -66,9 +66,16 @@ class KDSRepositoryTest {
         assertEquals("1", url.queryParameter("urgencyVersion")); assertEquals("100", url.queryParameter("offset"))
         // Pantalla nueva (D17): sin esto el servidor le manda lo que la cocina terminó y lo archivado al cerrar el día.
         assertEquals("1", url.queryParameter("kitchenDoneVersion"))
-        // hz:6ee38407:D2 regla D: sólo quien lo pide recibe los folios que la cocina cerró (las apps viejas no lo mandan).
-        assertEquals("1", url.queryParameter("finishVersion"))
+        // hz:6ee38407:D2 #7: cambiar de página no pide los folios cerrados (cuestan al SERVIDOR); sólo la vuelta del sondeo.
+        assertNull(url.queryParameter("finishVersion"))
         assertEquals(emptyList<String>(), page.cerradasRecientes)
+    }
+    @Test fun `D2 numero 7 la vuelta del sondeo pide los cerrados en cualquier pagina`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"data":[],"page":{"total":250,"offset":100,"limit":100,"nextOffset":null}}"""))
+        repo.fetchBoardPage("st-barra", 100, conCerradas = true).getOrThrow()
+        val url = server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!
+        // Regla D: sólo quien lo pide recibe los folios que la cocina cerró (las apps viejas no lo mandan).
+        assertEquals("1", url.queryParameter("finishVersion")); assertEquals("100", url.queryParameter("offset"))
     }
     @Test fun `D2 la lectura del tablero trae los folios cerrados en la ultima hora`() = runTest {
         server.enqueue(MockResponse().setBody("""{"data":[${comanda()}],"page":{"total":1,"offset":0,"limit":100,"nextOffset":null},""" +
@@ -306,6 +313,13 @@ class KDSRepositoryTest {
         assertEquals("200 sin terminada", TerminarRespuesta.Incierto, repo.terminar("k1", vistas))
     }
 
+    @Test fun `D2 numero 9 un 503 con Retry-After 0 no se reenvia solo - una sola peticion y queda incierto`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"terminada":true,"pendientesDeLiberar":[],"items":[]}}"""))
+
+        assertEquals(TerminarRespuesta.Incierto, repo.terminar("k1", listOf(FilaVista("r1", 3))))
+        assertEquals("OkHttp no reenvió el POST", 1, server.requestCount)
+    }
     @Test fun `D2 regla G un no del servidor trae su mensaje y su codigo`() = runTest {
         server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"La comanda cambió. Revisa el tablero.","code":"KDS_FINISH_STALE"}"""))
         assertEquals(TerminarRespuesta.Rechazado("La comanda cambió. Revisa el tablero.", "KDS_FINISH_STALE"), repo.terminar("k1", vistas))

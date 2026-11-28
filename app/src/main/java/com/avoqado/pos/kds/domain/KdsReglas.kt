@@ -280,6 +280,8 @@ object TextosDeCocina {
     const val COMANDA_TERMINADA = "Comanda terminada"
     const val TERMINAR_INCIERTO = "No se pudo confirmar. Revisa el tablero cuando vuelva la red."
     const val TERMINAR_CAMBIO = "La comanda cambió. Revisa el tablero."
+    /** #6: un avance de una comanda cuyo «Terminar» va al SERVIDOR (también desde «Servicio y entregas» del mismo aparato). */
+    const val TERMINANDO = "Se está terminando esta comanda. Espera la respuesta."
     /** La mesa si la tiene («Mesa 3», como la píldora de la tarjeta); si no, su folio como el encabezado («#123»). */
     fun terminarTitulo(comanda: KDSOrder) =
         "¿Terminar la comanda de ${comanda.orderType.takeIf { it.startsWith("Mesa ") } ?: "#${comanda.orderNumber}"}?"

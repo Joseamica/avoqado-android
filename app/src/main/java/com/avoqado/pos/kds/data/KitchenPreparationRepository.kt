@@ -318,6 +318,25 @@ class KitchenPreparationRepository @Inject constructor(
         }
     }.toSet()
 
+    /**
+     * hz:6ee38407:D2 #6: filas cuyo «Terminar comanda» va al SERVIDOR. Vive aquí, en el repositorio de todo el aparato, para que
+     * ningún avance de esas filas se guarde mientras tanto, salga del tablero o de «Servicio y entregas» (se reproduciría encima).
+     * Por clave estable y por id: las dos pantallas arman la misma fila.
+     */
+    private val terminando: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private fun clavesDe(lines: List<PreparationLine>) = lines.flatMap { listOf(it.stableKey, it.id) }.toSet()
+
+    /** Bajo el mismo candado que [act]: o no hay avances por sincronizar ni otro «Terminar» y queda apartada, o `false`. */
+    suspend fun apartarParaTerminar(venueId: String, lines: List<PreparationLine>): Boolean = mutex.withLock {
+        val claves = clavesDe(lines)
+        if (claves.any { it in terminando } || pendingKeys(venueId, lines).isNotEmpty()) return@withLock false
+        terminando.addAll(claves)
+        true
+    }
+
+    /** Sin suspender: se llama en el `finally` de cada salida, también si cancelaron la corrutina. */
+    fun soltarTerminar(lines: List<PreparationLine>) { terminando.removeAll(clavesDe(lines)) }
+
     suspend fun pending(venueId: String, line: PreparationLine): Boolean {
         val saved = cache.get(rowKey(venueId, line)) ?: return false
         return runCatching { json.decodeFromString<PreparationLocalLine>(saved.json).effects.isNotEmpty() }.getOrDefault(false)
@@ -342,6 +361,7 @@ class KitchenPreparationRepository @Inject constructor(
           atomic {
             checkOrigin()
             require(selected.size in 1..100 && selected.map { it.stableKey }.distinct().size == selected.size)
+            check(clavesDe(selected).none { it in terminando }) { TextosDeCocina.TERMINANDO }
             val orders = selected.map { it.orderId }.distinct()
             require(orders.size == 1) { "Selecciona productos de una misma cuenta" }
             val localOrderRefs = selected.mapNotNull { it.localOrderId }.distinct()
