@@ -263,7 +263,7 @@ class KioskCheckInApi @Inject constructor(
                             else -> throw e
                         }
                     }
-                        val root = json.parseToJsonElement(body).jsonObject
+                    val root = json.parseToJsonElement(body).jsonObject
                     val display = root["display"] as? JsonObject
                     CodeConfirmed(
                         alreadyCheckedIn = root.text("outcome") == "ALREADY_CHECKED_IN",

@@ -222,6 +222,23 @@ class KioskCodigoDriverTest {
         assertFalse(persona("r1").checkedIn)
     }
 
+    @Test
+    fun `un toque nuevo dentro de los 5 s de un rechazo no lo cierra el reloj viejo`() = prueba {
+        coEvery { api.requestCode("r1") } returns Result.failure(KioskCheckInApi.Rejected(429, "Espera"))
+        arrancar()
+        tocar(ana)
+
+        advanceTimeBy(3_000)
+        tocar(ana) // otra petición, otro rechazo: su reloj es el nuevo
+
+        advanceTimeBy(2_001) // vence el reloj del primer rechazo
+        assertEquals(Note.Rejected, panel().note)
+        assertEquals("r1", roster().openPanelId)
+
+        advanceTimeBy(3_000) // vence el del segundo
+        assertFalse("r1" in roster().panels)
+    }
+
     // MARK: - 2. Tocar un nombre con ✓
 
     @Test
@@ -234,6 +251,18 @@ class KioskCodigoDriverTest {
         assertEquals(KioskNotice.AlreadyArrived, roster().notice)
         assertNull(roster().openPanelId)
         coVerify(exactly = 0) { api.requestCode(any()) }
+    }
+
+    @Test
+    fun `tocar un renglon con palomita no le cierra el panel a otra alumna`() = prueba {
+        coEvery { api.roster() } returns Result.success(lista(people = listOf(ana.copy(checkedIn = true), bea), arrived = 2))
+        arrancar()
+        tocar(bea)
+
+        tocar(ana.copy(checkedIn = true))
+
+        assertEquals("r2", roster().openPanelId)
+        assertEquals(KioskNotice.AlreadyArrived, roster().notice)
     }
 
     // MARK: - 3. Dígitos y confirmación
@@ -500,6 +529,52 @@ class KioskCodigoDriverTest {
         assertNotNull(roster().notice)
         invocar(kiosk.onNoticeOk)
         assertNull(roster().notice)
+    }
+
+    // MARK: - Respuestas que llegan con otra pantalla encima (comprar un paquete)
+
+    private fun TestScope.irAComprar() {
+        coEvery { api.packs() } returns Result.success(listOf(KioskCheckInApi.Pack("p1", "10 clases", 150_000, null, 30)))
+        invocar(kiosk.onSeePacks)
+        assertTrue(kiosk.content.value is KioskContent.Offer)
+    }
+
+    @Test
+    fun `el codigo que llega con la compra encima no deja el panel atorado y la lista caduca`() = prueba {
+        coEvery { api.roster() } returnsMany listOf(
+            Result.success(lista().copy(closesInMs = 60_000)),
+            Result.failure(IOException()),
+        )
+        coEvery { api.requestCode("r1") } coAnswers { delay(2_000); Result.success(sent()) }
+        arrancar()
+        tocar(ana)
+        irAComprar()
+
+        advanceTimeBy(2_001) // contesta el SERVIDOR con la oferta a la vista
+        invocar(kiosk.onRestart)
+
+        assertEquals(Stage.Enter, panel().stage)
+
+        advanceTimeBy(60_000)
+        assertEquals(KioskContent.Welcome, kiosk.content.value)
+    }
+
+    @Test
+    fun `una llegada aceptada con la compra encima se ve al volver`() = prueba {
+        coEvery { api.confirmCode(any(), any(), any()) } coAnswers { delay(2_000); Result.success(ok()) }
+        // «Cancelar» pide la lista al día; sin red, lo que se ve es lo guardado mientras estaba la compra encima.
+        coEvery { api.roster() } returnsMany listOf(Result.success(lista()), Result.failure(IOException()))
+        arrancar()
+        tocar(ana); teclear("07")
+        irAComprar()
+
+        advanceTimeBy(2_001)
+        invocar(kiosk.onRestart)
+
+        assertTrue(persona("r1").checkedIn)
+        assertEquals(2, roster().arrivedCount)
+        assertFalse("r1" in roster().panels)
+        assertEquals(KioskNotice.Arrived("Ana", "Cama 4"), roster().notice)
     }
 
     // MARK: - 7. La lista que llega no borra lo de las personas

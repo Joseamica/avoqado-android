@@ -344,7 +344,7 @@ class KioskDriver @Inject constructor(
     /** Alguien confirmando, pidiendo su código o leyendo su aviso: la caducidad espera a que termine. */
     private fun KioskContent.Roster.enCamino(): Boolean =
         busyId != null || justConfirmedId != null || notice != null ||
-            panels.values.any { it.stage == Stage.Sending || it.stage == Stage.Confirming }
+            panels.any { (id, p) -> (p.stage == Stage.Sending || p.stage == Stage.Confirming) && codeJobs[id]?.isActive == true }
 
     /**
      * La lista CADUCA sola al cerrar su ventana (Codex 0.e r1 #3, r2 R1-3, r3 #2). Con red, la siguiente lista la
@@ -524,10 +524,7 @@ class KioskDriver @Inject constructor(
             return
         }
         val id = person.reservationId
-        if (person.checkedIn) {
-            kiosk.show(current.copy(openPanelId = null))
-            return showNotice(KioskNotice.AlreadyArrived)
-        }
+        if (person.checkedIn) return showNotice(KioskNotice.AlreadyArrived)
         val previo = current.panels[id]
         if (previo != null && (previo.stage != Stage.Mostrador || previo.note == Note.OfflineConfirm)) {
             // Su panel sigue vivo (pidiendo, tecleando, confirmando o con «Reintentar» al confirmar): sólo se vuelve a ver.
@@ -658,7 +655,7 @@ class KioskDriver @Inject constructor(
     private suspend fun rejected(id: String) {
         mostrador(id, Note.Rejected)
         delay(KioskState.NOTICE_MS)
-        if (lista()?.panels?.get(id)?.note == Note.Rejected) dropPanel(id)
+        if (guardada()?.panels?.get(id)?.note == Note.Rejected) dropPanel(id)
     }
 
     private fun mostrador(id: String, note: Note) = editPanel(id) { it.copy(stage = Stage.Mostrador, note = note) }
@@ -668,18 +665,18 @@ class KioskDriver @Inject constructor(
      * suma lugares si la llegada es de ESTA confirmación.
      */
     private fun arrived(id: String, already: Boolean, spot: String? = null) {
-        val r = lista() ?: return
+        val r = guardada() ?: return
         val person = r.people.firstOrNull { it.reservationId == id } ?: return
         confirmadasAqui[id] = refreshGen
         val suma = !already && !person.checkedIn
-        kiosk.show(
+        editRoster {
             r.copy(
                 people = r.people.map { if (it.reservationId == id) it.copy(checkedIn = true) else it },
                 arrivedCount = if (suma) r.arrivedCount + person.partySize else r.arrivedCount,
                 panels = r.panels - id,
                 openPanelId = r.openPanelId.takeIf { it != id },
-            ),
-        )
+            )
+        }
         // Otra alumna tiene su panel abierto: no se le tapa; Ana ya tiene su ✓.
         if (r.openPanelId != null && r.openPanelId != id) return
         showNotice(
@@ -727,8 +724,12 @@ class KioskDriver @Inject constructor(
         }
     }
 
-    /** Una petición por reserva; nadie más la cancela (sólo apagar el kiosco). */
+    /**
+     * Una petición por reserva; ninguna otra alumna la cancela. Sólo se lanza con su panel en reposo, así que la anterior
+     * de ESTA reserva ya contestó: lo único que puede seguir vivo es su reloj de rechazo, que no debe cerrar la nueva.
+     */
     private fun launchCode(id: String, block: suspend () -> Unit) {
+        codeJobs[id]?.cancel()
         val job = scope.launch { block() }
         codeJobs[id] = job
         job.invokeOnCompletion { if (codeJobs[id] === job) codeJobs.remove(id) }
@@ -736,10 +737,16 @@ class KioskDriver @Inject constructor(
 
     private fun lista(): KioskContent.Roster? = kiosk.content.value as? KioskContent.Roster
 
+    /** La lista a la vista o, con otra pantalla encima, la que «Cancelar» va a restaurar. */
+    private fun guardada(): KioskContent.Roster? = lista() ?: kiosk.lastRoster
+
+    /** Las respuestas del código nunca se tiran: si la lista no está a la vista, se guardan en la que se restaura. */
     private fun editRoster(f: (KioskContent.Roster) -> KioskContent.Roster) {
-        val r = lista() ?: return
+        val visible = lista()
+        val r = visible ?: kiosk.lastRoster ?: return
         val nuevo = f(r)
-        if (nuevo != r) kiosk.show(nuevo)
+        if (nuevo == r) return
+        if (visible != null) kiosk.show(nuevo) else kiosk.updateHiddenRoster(nuevo)
     }
 
     /** Sólo el panel de [id], si sigue a la vista: una respuesta tardía nunca toca el de otra. */

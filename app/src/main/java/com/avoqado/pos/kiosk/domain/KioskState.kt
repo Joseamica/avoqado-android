@@ -159,8 +159,17 @@ class KioskState @Inject constructor() {
     fun backToList() {
         val lista = lastRoster?.takeIf { now() - lastRosterAt < LIST_FRESH_MS }
         if (lista == null) return restart()
-        // El panel abierto y el aviso eran de quien ya se fue; los paneles se quedan (sus peticiones siguen en camino).
-        show(lista.copy(busyId = null, justConfirmedId = null, openPanelId = null, notice = null))
+        // El panel abierto era de quien ya se fue; los paneles se quedan (con lo que contestó el SERVIDOR mientras tanto)
+        // y el aviso también: se quita solo a los 5 s.
+        show(lista.copy(busyId = null, justConfirmedId = null, openPanelId = null))
+    }
+
+    /**
+     * Otra pantalla está encima (comprar un paquete): lo que contesta el SERVIDOR de un código se guarda en la lista que
+     * «Cancelar» restaura, sin enseñarla y sin hacerla más nueva. Así no se pierde un ✓ aceptado ni queda un panel atorado.
+     */
+    fun updateHiddenRoster(roster: KioskContent.Roster) {
+        if (_content.value !is KioskContent.Roster && lastRoster != null) lastRoster = roster
     }
 
     /** La lista recién llegada del servidor: la única que cuenta para su vigencia. */
