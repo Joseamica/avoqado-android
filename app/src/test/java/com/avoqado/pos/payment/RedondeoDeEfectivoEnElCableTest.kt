@@ -1,5 +1,7 @@
 package com.avoqado.pos.payment
 
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.payment.data.CanalDelCobro
 import com.avoqado.pos.payment.data.CapturaDelCobro
@@ -12,6 +14,10 @@ import com.avoqado.pos.sync.data.SalesNoticeSnapshot
 import com.avoqado.pos.sync.presentation.lineaDeRedondeo
 import com.avoqado.pos.sync.presentation.salesNoticeResultWarnings
 import com.avoqado.pos.sync.presentation.salesNoticeServerMoney
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
@@ -22,6 +28,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Test
 
 /**
@@ -132,6 +141,43 @@ class RedondeoDeEfectivoEnElCableTest {
         assertNull(e.motivo)
         assertEquals("sin la fila final es diferencia", ConciliacionDelCobro.DIFERENCIA,
             evaluar(pago(amount = 3982, retained = 3950, rounding = -32), firmado = -32).motivo)
+    }
+
+    @Test
+    fun `combo que bajo sin priceChanges - la primera respuesta del pay compara contra la fila final y no avisa`() = runBlocking {
+        // Codex POS r3 #1: la cajera vio $39.92 (captura); el SERVIDOR armó el combo en $39.82 SIN `priceChanges`. «Hacia abajo» los dos
+        // piden $39.50: la fila final dice 3982 con −32 y el SERVIDOR registra $39.50. Antes se esperaba 3992 − 32 = $39.60: aviso falso.
+        val server = MockWebServer().apply {
+            enqueue(MockResponse().setResponseCode(200).setBody(pago(amount = 3982, retained = 3950, rounding = -32)))
+            start()
+        }
+        try {
+            val client = OkHttpClient.Builder().addInterceptor { c ->
+                c.proceed(c.request().newBuilder().url(server.url(c.request().url.encodedPath)).build())
+            }.build()
+            val storage = mockk<SecureStorage>(relaxed = true) { every { accessToken } returns "token-de-prueba" }
+            val fila = PendingPaymentEntity(
+                id = "k1", venueId = "v1", staffId = "s1", amountCents = 3982, tipCents = 0, method = "CASH", paymentType = "ORDER",
+                orderId = "o1", syncStatus = "EN_VUELO", cashRoundingCents = -32, cashRoundingMode = "DOWN",
+                q15CaptureJson = ConciliacionDelCobro.guardarCaptura(captura),
+            )
+            val resultados = mutableListOf<Pair<Boolean, String?>>()
+            val dao = mockk<PendingPaymentDao>(relaxed = true) {
+                coEvery { findForVenue("v1", "k1") } returns fila
+                coEvery { registrarResultadoQ15("v1", "k1", any(), any(), any(), any()) } answers {
+                    resultados += arg<Boolean>(2) to arg<String?>(3); 1
+                }
+            }
+
+            val r = OrderRepository(storage, client, dao).recordCashPayment(
+                "o1", 3982, "s1", idempotencyKey = "k1", capturedVenueId = "v1", cashRoundingCents = -32, cashRoundingMode = "DOWN",
+            )
+
+            assertTrue(r.exceptionOrNull()?.toString().orEmpty(), r.isSuccess)
+            assertEquals("cobrado y cuadrado, sin aviso", listOf<Pair<Boolean, String?>>(true to null), resultados)
+        } finally {
+            server.shutdown()
+        }
     }
 
     @Test

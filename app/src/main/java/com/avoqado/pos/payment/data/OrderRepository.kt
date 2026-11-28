@@ -1124,11 +1124,11 @@ class OrderRepository @Inject constructor(
         val result = try {
             val original = dao.findForVenue(venueId, key) ?: return // Unsupported/no-reservation flows keep their existing contract.
             if (original.syncStatus == "SYNCED") return
-            // Se compara contra lo que el cajero aceptó; lo que se guarda sigue siendo la captura original (evidencia Q15).
-            val contraQue = importeAceptadoCents?.let { aceptado ->
-                ConciliacionDelCobro.leerCaptura(original.q15CaptureJson, venueId, key)?.let { ConciliacionDelCobro.guardarCaptura(it.copy(amountCents = aceptado)) }
-            } ?: original.q15CaptureJson
-            ConciliacionDelCobro.evaluar(contraQue, venueId, key, channel, body, redondeoFirmadoCents = original.cashRoundingCents)
+            // Se compara contra lo que el cajero aceptó; lo que se guarda sigue siendo la captura original (evidencia Q15). 🔴 Codex POS
+            // r3 #1: sin importe aceptado, contra la FILA FINAL (su importe y su ajuste, `actualizarApartado`), como la cola y la consulta
+            // por llave: el SERVIDOR pudo corregir el total sin `priceChanges` (un combo) y mezclar la captura con el ajuste final mentía.
+            ConciliacionDelCobro.evaluar(original.q15CaptureJson, venueId, key, channel, body, redondeoFirmadoCents = original.cashRoundingCents,
+                importeFinalCents = importeAceptadoCents ?: original.amountCents)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
