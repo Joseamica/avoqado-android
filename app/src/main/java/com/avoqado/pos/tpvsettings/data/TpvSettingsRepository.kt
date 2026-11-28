@@ -654,6 +654,7 @@ class TpvSettingsRepository internal constructor(
             }
 
             var resolvedSettings = TpvSettings.DEFAULT
+            var redondeoSinDisco = false
             val applied = whileCurrent {
                 // Missing/unsupported/stale responses preserve the last complete snapshot.
                 if (status?.plan != ComponentsStatusDto.FAILED) secureStorage.storePlanSnapshot(venueId, result.data?.plan)
@@ -686,13 +687,14 @@ class TpvSettingsRepository internal constructor(
                     _storeCreditAvailable.value = storeCreditAvailable
                     secureStorage.storeCreditAvailable = storeCreditAvailable
                     val modoDeRedondeo = com.avoqado.pos.payment.domain.modoDeRedondeoDe(result.data?.cashRoundingMode)
-                    // Codex POS r4 #2: primero al disco (`commit()`), y sólo si quedó se publica. Si no quedó, la memoria sigue con lo
-                    // que dice el disco: un «Apagado» que se perdería al reiniciar no se usa ni un cobro.
-                    if (secureStorage.guardarModoDeRedondeo(venueId, modoDeRedondeo?.name)) {
-                        _cashRoundingMode.value = modoDeRedondeo
-                    } else {
-                        Log.e("📦", "No se guardó en disco el redondeo de $venueId (${modoDeRedondeo?.name}); sigue el anterior")
+                    // Codex POS r5 #1 y #2: con `commit()` en false, SharedPreferences YA tiene el valor nuevo en memoria; se publica
+                    // igual para que pantalla y lectura de la sucursal coincidan en el proceso (cada cobro guarda su modo y el SERVIDOR
+                    // valida contra ése). La huella queda sin aplicar (abajo): el siguiente sondeo lo vuelve a escribir.
+                    if (!secureStorage.guardarModoDeRedondeo(venueId, modoDeRedondeo?.name)) {
+                        redondeoSinDisco = true
+                        Log.e("📦", "No se guardó en disco el redondeo de $venueId (${modoDeRedondeo?.name}); el sondeo reintenta")
                     }
+                    _cashRoundingMode.value = modoDeRedondeo
                 }
 
                 // Panel de promociones: es de VENUE, así que aplica HAYA o NO una terminal activa. Fallido ⇒ el previo
@@ -711,7 +713,7 @@ class TpvSettingsRepository internal constructor(
 
                 // La huella sólo cuenta como aplicada si NINGÚN componente falló: si no, el siguiente poll reintenta.
                 val fingerprint = result.data?.fingerprints?.settings
-                if (fingerprint == null || status?.anyFailed == true || navegacionEnEspera) {
+                if (fingerprint == null || status?.anyFailed == true || navegacionEnEspera || redondeoSinDisco) {
                     appliedFingerprints.remove(venueId)
                 } else {
                     appliedFingerprints[venueId] = fingerprint

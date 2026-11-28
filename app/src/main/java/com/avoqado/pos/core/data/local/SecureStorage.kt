@@ -348,7 +348,8 @@ class SecureStorage @Inject constructor(
     /**
      * Codex POS r4 #2 y #3: el redondeo de efectivo vive en UNA sola llave por sucursal (`cash_rounding_mode_<venueId>`) y no hay copia
      * global: al arrancar se lee sólo la de la sucursal activa, así que cambiar de sucursal no depende de borrar nada. Se escribe con
-     * `commit()`; quien llama publica el modo en memoria sólo si devolvió `true`. En la llave, `""` = no redondea.
+     * `commit()`; con `false` la memoria de SharedPreferences ya trae el valor nuevo, así que quien llama lo publica igual y deja la
+     * huella sin aplicar para reescribirlo en el siguiente sondeo (Codex POS r5 #1 y #2). En la llave, `""` = no redondea.
      */
     fun guardarModoDeRedondeo(venueId: String, modo: String?): Boolean =
         prefs.edit().putString(llaveDeRedondeo(venueId), modo ?: "").commit()

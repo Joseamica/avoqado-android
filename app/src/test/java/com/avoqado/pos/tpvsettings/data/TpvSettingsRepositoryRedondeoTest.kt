@@ -63,8 +63,9 @@ class TpvSettingsRepositoryRedondeoTest {
         assertNull(repo.cashRoundingMode.value)
     }
 
-    @Test fun `un Apagado que no llego al disco no se publica`() = runTest {
-        // Codex POS r4 #2: si `commit()` devuelve false, la memoria sigue con lo que dice el disco (UP), no con un OFF que el reinicio borraría.
+    @Test fun `un Apagado que no llego al disco se usa igual en pantalla y al volver de B a A`() = runTest {
+        // Codex POS r5 #1: con `commit()` en false Android YA cambió su mapa en memoria. Pantalla y lectura de la sucursal dicen lo
+        // mismo dentro del proceso (OFF); sólo tras reiniciar se toma lo del disco (UP) hasta el siguiente refresco.
         val f = Fixture()
         val repo = f.repository()
         f.body = """{"data":{"cashRoundingMode":"UP"}}"""
@@ -73,13 +74,38 @@ class TpvSettingsRepositoryRedondeoTest {
         f.commitFalla = true
         f.body = """{"data":{"cashRoundingMode":"OFF"}}"""
         repo.refreshSettingsForVenue("venue-a")
+        assertEquals("memoria y pantalla coinciden", ModoDeRedondeo.OFF, repo.cashRoundingMode.value)
 
-        assertEquals("no quedó en disco: no se usa", ModoDeRedondeo.UP, repo.cashRoundingMode.value)
-        assertEquals("y el reinicio dice lo mismo que la memoria", ModoDeRedondeo.UP, f.reiniciarSinRed("venue-a").cashRoundingMode.value)
+        f.cambiarA("venue-b", repo)
+        f.body = """{"data":{}}"""
+        repo.refreshSettingsForVenue("venue-b")
+        f.cambiarA("venue-a", repo)
+        f.failure = IOException("offline")
+        repo.refreshSettingsForVenue("venue-a")
+        assertEquals("al volver de B a A sin red, el mismo modo", ModoDeRedondeo.OFF, repo.cashRoundingMode.value)
+
+        assertEquals("tras reiniciar, lo del disco", ModoDeRedondeo.UP, f.reiniciarSinRed("venue-a").cashRoundingMode.value)
+    }
+
+    @Test fun `si el modo no llego al disco la huella no queda aplicada y el siguiente sondeo lo guarda`() = runTest {
+        // Codex POS r5 #2: el sondeo vuelve a pedir la misma huella hasta que el disco confirme, y entonces la marca aplicada.
+        val f = Fixture()
+        val repo = f.repository()
+        f.body = """{"data":{"cashRoundingMode":"UP","fingerprints":{"settings":"h1"}}}"""
+        repo.refreshIfFingerprintChanged("venue-a", "h1")
+
+        f.commitFalla = true
+        f.body = """{"data":{"cashRoundingMode":"OFF","fingerprints":{"settings":"h2"}}}"""
+        repo.refreshIfFingerprintChanged("venue-a", "h2")
+        val antes = f.peticiones
 
         f.commitFalla = false
-        repo.refreshSettingsForVenue("venue-a")
-        assertEquals("al quedar en disco, sí", ModoDeRedondeo.OFF, repo.cashRoundingMode.value)
+        repo.refreshIfFingerprintChanged("venue-a", "h2")
+        assertEquals("el sondeo vuelve a pedir la huella", antes + 1, f.peticiones)
+        assertEquals("y ahora quedó en disco", ModoDeRedondeo.OFF, f.reiniciarSinRed("venue-a").cashRoundingMode.value)
+
+        repo.refreshIfFingerprintChanged("venue-a", "h2")
+        assertEquals("ya aplicada: no se vuelve a pedir", antes + 1, f.peticiones)
     }
 
     @Test fun `morir despues de cualquier escritura nunca resucita al arrancar sin red un modo que el negocio apago`() = runTest {
@@ -140,6 +166,9 @@ class TpvSettingsRepositoryRedondeoTest {
         var venue = "venue-a"
         /** `commit()` que devuelve false: Android ya cambió su mapa en memoria, pero el disco (lo que ve el reinicio) no. */
         var commitFalla = false
+        /** Lo que el disco tenía en las llaves cuya memoria cambió sin `commit()` (null = no existía): el reinicio lo ve. */
+        private val noEnDisco = mutableMapOf<String, String?>()
+        var peticiones = 0
         var body = """{"data":{}}"""
         var failure: IOException? = null
         val ediciones = mutableListOf<(MutableMap<String, String>, MutableMap<String, String>) -> Unit>()
@@ -152,12 +181,17 @@ class TpvSettingsRepositoryRedondeoTest {
             every { s.venueId } answers { venue }
             every { s.guardarModoDeRedondeo(any(), any()) } answers {
                 val sucursal = firstArg<String>(); val valor = secondArg<String?>()
-                if (commitFalla) false else { editar { p, _ -> p[llave(sucursal)] = valor ?: "" }; true }
+                val k = llave(sucursal)
+                if (commitFalla) {
+                    if (k !in noEnDisco) noEnDisco[k] = prefs[k]
+                    prefs[k] = valor ?: ""
+                    false
+                } else { noEnDisco.remove(k); editar { p, _ -> p[k] = valor ?: "" }; true }
             }
             every { s.modoDeRedondeoDeLaSucursal(any()) } answers { prefs[llave(firstArg())] }
             every { s.olvidarModoDeRedondeoDeLaSucursal(any()) } answers {
                 val sucursal = firstArg<String>()
-                editar { p, _ -> p.remove(llave(sucursal)) }; true
+                noEnDisco.remove(llave(sucursal)); editar { p, _ -> p.remove(llave(sucursal)) }; true
             }
         }
 
@@ -170,7 +204,7 @@ class TpvSettingsRepositoryRedondeoTest {
 
         /** El proceso muere y vuelve sin red en [sucursal], con lo que hay en disco. */
         suspend fun reiniciarSinRed(sucursal: String): TpvSettingsRepository =
-            Fixture(prefs.toMutableMap(), disco.toMutableMap()).apply { venue = sucursal; failure = IOException("offline") }
+            Fixture(prefs.toMutableMap().also { p -> noEnDisco.forEach { (k, v) -> if (v == null) p.remove(k) else p[k] = v } }, disco.toMutableMap()).apply { venue = sucursal; failure = IOException("offline") }
                 .repository().also { it.refreshSettingsForVenue(sucursal) }
 
         fun repository(): TpvSettingsRepository {
@@ -191,6 +225,7 @@ class TpvSettingsRepositoryRedondeoTest {
                     val request = firstArg<Request>()
                     mockk<Call> {
                         every { execute() } answers {
+                            peticiones++
                             failure?.let { throw it }
                             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                                 .body(body.toResponseBody("application/json".toMediaType())).build()
