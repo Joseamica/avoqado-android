@@ -7,6 +7,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -14,6 +15,7 @@ import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 import kotlinx.coroutines.sync.withLock
 import com.avoqado.pos.auth.data.model.PaseDeGoogle
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -22,6 +24,12 @@ import kotlin.test.assertTrue
 
 /** Edge con perfil desechable en WINDOWS (hz:6bfcd3a1:D1, Codex r4#1). */
 class EdgeDesechableTest {
+    /** El gancho de salida deja `posCerrando` en true para siempre (en producción la JVM ya se va): cada prueba lo regresa. */
+    @AfterTest fun soltarGancho() {
+        synchronized(turnoDeEdge) { posCerrando = false }
+        intentoVivo = null
+    }
+
     private val sufijo = "Microsoft\\Edge\\Application\\msedge.exe"
 
     @Test fun `buscarEdge toma la primera ruta que existe`() {
@@ -110,7 +118,7 @@ class EdgeDesechableTest {
         val entrar = EntrarConGoogle(180_000) { _, perfil -> perfilUsado.set(perfil); falso }
         val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
         val job = launch(Dispatchers.Default) { entrar.pedirPase(FragmentActivity(null), config) }
-        while (perfilUsado.get() == null) delay(20)
+        withTimeout(10_000) { while (perfilUsado.get() == null) delay(20) }
         job.cancelAndJoin()
         assertTrue(falso.muerto)
         assertTrue(hiloDeLimpieza.get() !== hiloLlamador)
@@ -440,7 +448,7 @@ class EdgeDesechableTest {
         val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
         val resultado = CompletableFuture<PaseDeGoogle>()
         val job = launch(Dispatchers.Default) { resultado.complete(entrar.pedirPase(FragmentActivity(null), config)) }
-        while (perfilUsado.get() == null) delay(20)
+        withTimeout(10_000) { while (perfilUsado.get() == null) delay(20) }
         falso.salida.complete(falso)   // la persona cerró Edge con la X
         job.join()
         assertEquals(PaseDeGoogle.Cancelado, resultado.get())
@@ -484,7 +492,7 @@ class EdgeDesechableTest {
         val entrar = EntrarConGoogle(180_000) { _, perfil -> contenido.set(File(perfil.path + SUFIJO_DE_DUENO).readText()); null }
         val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
         val job = launch(Dispatchers.Default) { entrar.pedirPase(FragmentActivity(null), config) }
-        while (contenido.get() == null) delay(10)
+        withTimeout(10_000) { while (contenido.get() == null) delay(10) }
         entrar.cancelar()
         job.cancelAndJoin()
         assertTrue(contenido.get().startsWith("${ProcessHandle.current().pid()} "), contenido.get())
@@ -523,7 +531,7 @@ class EdgeDesechableTest {
         val entrar = EntrarConGoogle(180_000) { _, _ -> vistos.set(intentoVivo); falso }
         val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
         val job = launch(Dispatchers.Default) { entrar.pedirPase(FragmentActivity(null), config) }
-        while (vistos.get() == null) delay(10)
+        withTimeout(10_000) { while (vistos.get() == null) delay(10) }
         assertTrue(vistos.get()!!.perfil.name.startsWith("avoqado-google-"))
         entrar.cancelar()
         job.cancelAndJoin()
@@ -586,7 +594,7 @@ class EdgeDesechableTest {
         val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
         val resultado = CompletableFuture<PaseDeGoogle>()
         val job = launch(Dispatchers.Default) { resultado.complete(entrar.pedirPase(FragmentActivity(null), config)) }
-        while (query.get() == null) delay(20)
+        withTimeout(10_000) { while (query.get() == null) delay(20) }
         falso.salida.complete(falso)
         delay(300)
         val q = query.get()
@@ -602,22 +610,44 @@ class EdgeDesechableTest {
         assertEquals("4/tarde", r.code)
     }
 
-    // --- r8: el gancho llega mientras Edge arranca ---
+    // --- r9: cerrar el POS y arrancar Edge se turnan (sin plazos) ---
 
-    @Test fun `r8 - proceso que aparece 200 ms despues ⇒ el gancho lo destruye`() {
+    private fun soltarTurno(perfil: File) {
+        synchronized(turnoDeEdge) { posCerrando = false }
+        intentoVivo = null
+        perfil.deleteRecursively(); File(perfil.path + ".pid").delete(); File(perfil.path + SUFIJO_DE_DUENO).delete()
+    }
+
+    @Test fun `r9 - el gancho llega mientras Edge tarda 1,5 s en arrancar ⇒ lo espera, lo destruye y borra carpeta y marcas`() {
         val perfil = Files.createTempDirectory("avoqado-google-").toFile()
+        val pid = File(perfil.path + ".pid").also { it.writeText("1 2 3 4") }
+        val dueno = File(perfil.path + SUFIJO_DE_DUENO).also { it.writeText("3 4") }
         val falso = ProcesoFalso()
-        val vivo = IntentoVivo(perfil, null)
-        intentoVivo = vivo
-        Thread { Thread.sleep(200); vivo.proceso = falso }.start()
+        intentoVivo = IntentoVivo(perfil, null)
+        val arrancando = java.util.concurrent.CountDownLatch(1)
+        val hilo = Thread { arrancarEnSuTurno(perfil) { arrancando.countDown(); Thread.sleep(1_500); falso } }.also { it.start() }
         try {
+            arrancando.await()
             limpiarAlSalir(esperaMs = 0)
             assertTrue(falso.muerto)
             assertFalse(perfil.exists())
-        } finally { intentoVivo = null; perfil.deleteRecursively() }
+            assertFalse(pid.exists())
+            assertFalse(dueno.exists())
+        } finally { hilo.join(); soltarTurno(perfil) }
     }
 
-    @Test fun `r8 - proceso que nunca llega ⇒ carpeta borrada y marcas intactas`() {
+    @Test fun `r9 - despues del gancho ya no se abre Edge`() {
+        val perfil = Files.createTempDirectory("avoqado-google-").toFile()
+        intentoVivo = IntentoVivo(perfil, null)
+        try {
+            limpiarAlSalir(esperaMs = 0)
+            var llamado = false
+            assertNull(arrancarEnSuTurno(perfil) { llamado = true; ProcesoFalso() })
+            assertFalse(llamado)
+        } finally { soltarTurno(perfil) }
+    }
+
+    @Test fun `r9 - gancho sin Edge ⇒ se borran la carpeta y sus marcas`() {
         val perfil = Files.createTempDirectory("avoqado-google-").toFile()
         val pid = File(perfil.path + ".pid").also { it.writeText("1 2 3 4") }
         val dueno = File(perfil.path + SUFIJO_DE_DUENO).also { it.writeText("3 4") }
@@ -625,8 +655,20 @@ class EdgeDesechableTest {
         try {
             limpiarAlSalir(esperaMs = 0)
             assertFalse(perfil.exists())
-            assertTrue(pid.exists())
-            assertTrue(dueno.exists())
-        } finally { intentoVivo = null; perfil.deleteRecursively(); pid.delete(); dueno.delete() }
+            assertFalse(pid.exists())
+            assertFalse(dueno.exists())
+        } finally { soltarTurno(perfil) }
+    }
+
+    @Test fun `r9 - con el POS cerrando, Google no crea carpeta ni abre Edge`() = runBlocking<Unit> {
+        var abierto = false
+        val entrar = EntrarConGoogle(180_000) { _, _ -> abierto = true; ProcesoFalso() }
+        val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
+        synchronized(turnoDeEdge) { posCerrando = true }
+        try {
+            assertEquals(PaseDeGoogle.Cancelado, entrar.pedirPase(FragmentActivity(null), config))
+            assertFalse(abierto)
+            assertNull(intentoVivo)
+        } finally { synchronized(turnoDeEdge) { posCerrando = false } }
     }
 }
