@@ -71,4 +71,8 @@ interface CachedPayloadDao {
      */
     @Query("DELETE FROM cached_payloads WHERE cache_key = :cacheKey")
     suspend fun delete(cacheKey: String)
+
+    /** hz:6ee38407:D2: borra lo de un tipo (`patron` en GLOB, p. ej. `kds_cerrada:<venue>:*`) guardado antes de [corte]. */
+    @Query("DELETE FROM cached_payloads WHERE cache_key GLOB :patron AND updated_at < :corte")
+    suspend fun borrarVencidas(patron: String, corte: Long)
 }

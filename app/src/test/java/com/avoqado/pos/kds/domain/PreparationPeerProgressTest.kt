@@ -201,4 +201,22 @@ class PreparationPeerProgressTest {
         assertEquals("NONE", cocina.paperState)
         assertEquals(caja.commands.size, cocina.commands.size) // las otras pantallas se enteran igual por el WiFi
     }
+
+    /**
+     * hz:6ee38407:D2 (Codex código r4 #1): la caja encola dos avances; el primero se rechaza y el SERVIDOR confirma el segundo (su
+     * «Liberar» atrasado ya estaba en la historia). El segundo dependía del primero: sin esto la copia quedaba con un hueco y error.
+     */
+    @Test fun `D2 r4 numero 1 un ACKED cuyo antecesor se rechazo adelanta la copia a lo confirmado en vez de dejar el hueco`() {
+        val conPrimero = applyPreparationPeerProgress(PreparationLocalLine(row), item, command)
+        val item2 = item.copy(expectedRevision = 1, before = PreparationCounts(HELD = 2, PENDING = 1))
+        val segundo = command.copy(intentId = "dos", deliveryId = "dos:0", quantity = 2, items = listOf(item2))
+        val conAmbos = applyPreparationPeerProgress(conPrimero, item2, segundo)
+        val sinElPrimero = applyPreparationPeerProgress(conAmbos, item, command.copy(phase = "REJECTED"))
+        assertNotNull("el hueco de hoy", runCatching { sinElPrimero.projected() }.exceptionOrNull())
+
+        val confirmado = applyPreparationPeerProgress(sinElPrimero, item2, segundo.copy(phase = "ACKED"))
+
+        assertEquals(2, confirmado.projected().preparationRevision)
+        assertEquals(PreparationCounts(PENDING = 3), confirmado.projected().preparation)
+    }
 }

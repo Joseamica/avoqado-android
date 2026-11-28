@@ -89,6 +89,10 @@ class KDSViewModelTest {
             val folios = firstArg<Collection<String>>()
             locales.value = locales.value.filterNot { it.listaEnMillis == null && it.sourceKey in folios }
         }
+        coEvery { recordarCerradas(any(), any(), any()) } answers {
+            val folios = secondArg<Collection<String>>()
+            locales.value = locales.value.filterNot { it.listaEnMillis == null && it.sourceKey in folios }
+        }
         coEvery { quitarLista(any()) } answers {
             val folio = firstArg<String>()
             locales.value = locales.value.map { if (it.sourceKey == folio) it.copy(listaEnMillis = null) else it }
@@ -1294,7 +1298,7 @@ class KDSViewModelTest {
         runCurrent()
 
         assertEquals(listOf("lan:round:r2:st-barra", "k2"), vm.comandas.value.map { it.id })
-        coVerify { ticketsLocales.retirarPendientes(match { "round:r1:st-barra" in it && "round:r2:st-barra" !in it }) }
+        coVerify { ticketsLocales.recordarCerradas("v1", listOf("round:r1:st-barra"), any()) }
     }
 
     // MARK: - D14 (Flautas, 20-nov): la ventana minimizada de WINDOWS
@@ -1783,8 +1787,8 @@ class KDSViewModelTest {
     /** R3-5: los folios cerrados se borran del disco por folio, aunque la copia del WiFi todavía no haya salido del disco. */
     @Test fun `D2 R3-5 el folio cerrado se borra del disco aunque la copia del WiFi cargue despues de la lectura`() = runTest {
         val retirados = mutableSetOf<String>()
-        coEvery { ticketsLocales.retirarPendientes(any()) } answers {
-            val folios = firstArg<Collection<String>>()
+        coEvery { ticketsLocales.recordarCerradas(any(), any(), any()) } answers {
+            val folios = secondArg<Collection<String>>()
             retirados += folios
             locales.value = locales.value.filterNot { it.listaEnMillis == null && it.sourceKey in folios }
         }
@@ -1800,5 +1804,38 @@ class KDSViewModelTest {
         locales.value = listOf(local("round:r1:st-barra", 900), local("round:r2:st-barra", 950)).filterNot { it.sourceKey in retirados }
         runCurrent()
         assertEquals(listOf("lan:round:r2:st-barra", "k2"), vm.comandas.value.map { it.id })
+    }
+
+    /** Codex código r4 #4: al confirmarse A, la tarjeta de B (con un «Preparando» guardado aquí y sin subir) no regresa a «Pendiente». */
+    @Test fun `D2 r4 numero 4 terminar A no repinta B con los datos del servidor`() = runTest {
+        val a = conTiempos()
+        val b = conTiempos("k8")
+        val deB = { filas: List<com.avoqado.pos.kds.domain.PreparationLine> -> filas.filter { it.id.startsWith("i-k8") } }
+        coEvery { preparacion.merge(any(), any(), any()) } answers {
+            secondArg<List<com.avoqado.pos.kds.domain.PreparationLine>>().map { f ->
+                if (f.id.startsWith("i-k8")) f.copy(preparation = com.avoqado.pos.kds.domain.PreparationCounts(PREPARING = 1)) else f }
+        }
+        coEvery { preparacion.pendingKeys(any(), any()) } answers { deB(secondArg()).map { it.stableKey }.toSet() }
+        val vm = armar(comandas = listOf(a, b), preparacion = preparacion)
+        advanceUntilIdle()
+        fun estadoDeB() = vm.comandas.value.first { it.id == "k8" }.items.first().preparation
+        assertEquals(com.avoqado.pos.kds.domain.PreparationCounts(PREPARING = 1), estadoDeB())
+
+        // El disco tarda en contestar y, tras el 200, se cae la red.
+        val disco = CompletableDeferred<Unit>()
+        coEvery { preparacion.pendingKeys(any(), any()) } coAnswers { disco.await(); deB(secondArg()).map { it.stableKey }.toSet() }
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(a))
+        val colgada = CompletableDeferred<Result<KDSRepository.BoardPage>>()
+        coEvery { repo.fetchBoardPage(any(), any(), any()) } coAnswers { colgada.await() }
+
+        vm.terminarComanda(a)
+        runCurrent()
+
+        assertTrue(vm.comandas.value.none { it.id == terminarDe })
+        assertEquals("B conserva su Preparando", com.avoqado.pos.kds.domain.PreparationCounts(PREPARING = 1), estadoDeB())
+        disco.complete(Unit)
+        colgada.complete(Result.failure(IOException("sin red")))
+        advanceUntilIdle()
     }
 }

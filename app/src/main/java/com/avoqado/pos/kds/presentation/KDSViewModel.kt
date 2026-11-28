@@ -417,7 +417,9 @@ class KDSViewModel @Inject constructor(
                 // está terminado. (El tope de 100 sólo deja fuera folios viejos, cuyas copias ya se retiraron.)
                 // R3-5: los folios cerrados se borran del disco POR FOLIO, aunque su copia del WiFi todavía no haya salido del disco
                 // (si sale después, Room ya no la tiene).
-                ticketsLocales.retirarPendientes((antes + nuevas).mapNotNull { it.sourceKey }.toSet() + page.cerradasRecientes)
+                ticketsLocales.retirarPendientes((antes + nuevas).mapNotNull { it.sourceKey }.toSet())
+                // Codex código r4 #5: y se recuerdan una hora, para que un reenvío por WiFi de la caja no la resucite.
+                venueId?.let { ticketsLocales.recordarCerradas(it, page.cerradasRecientes) }
             },
             onFailure = { e ->
                 boardOffset = _boardPaging.value.offset
@@ -643,9 +645,10 @@ class KDSViewModel @Inject constructor(
                             bumpsRecientes[id] = System.currentTimeMillis()
                             revisionesDeTerminar[id] = vista.items.associate { it.id to it.preparationRevision } +
                                 r.items.associate { it.id to it.preparationRevision }
-                            // R3-4: como un avance por producto, se vuelve a publicar: la proyección que un sondeo armó ANTES del
-                            // 200 queda invalidada y ya no puede regresar la tarjeta (la protección de arriba la deja fuera).
-                            publicar(desdeServidor = false, sonar = false)
+                            // R3-4 / r4 #4: sale sólo esta tarjeta (las demás conservan su proyección: un «Preparando» guardado aquí
+                            // no regresa a «Pendiente») y la proyección que un sondeo armó ANTES del 200 queda invalidada.
+                            preparationEpoch++
+                            _comandas.value = _comandas.value.filterNot { it.id == id }
                         }
                         try {
                             // Regla E: unidas por id a las filas conocidas, sólo si son más nuevas, en lotes de 100.
