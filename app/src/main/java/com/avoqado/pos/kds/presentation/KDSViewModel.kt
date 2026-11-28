@@ -415,7 +415,9 @@ class KDSViewModel @Inject constructor(
                 // I1 (revisión T8): también los de la lectura ANTERIOR — si la copia del WiFi llegó después de la lectura
                 // que traía su folio y se terminó antes de la siguiente, un folio que el servidor devolvía y ya no devuelve
                 // está terminado. (El tope de 100 sólo deja fuera folios viejos, cuyas copias ya se retiraron.)
-                ticketsLocales.retirarPendientes((antes + nuevas).mapNotNull { it.sourceKey }.toSet() + cerradas)
+                // R3-5: los folios cerrados se borran del disco POR FOLIO, aunque su copia del WiFi todavía no haya salido del disco
+                // (si sale después, Room ya no la tiene).
+                ticketsLocales.retirarPendientes((antes + nuevas).mapNotNull { it.sourceKey }.toSet() + page.cerradasRecientes)
             },
             onFailure = { e ->
                 boardOffset = _boardPaging.value.offset
@@ -641,7 +643,9 @@ class KDSViewModel @Inject constructor(
                             bumpsRecientes[id] = System.currentTimeMillis()
                             revisionesDeTerminar[id] = vista.items.associate { it.id to it.preparationRevision } +
                                 r.items.associate { it.id to it.preparationRevision }
-                            _comandas.value = _comandas.value.filterNot { it.id == id }
+                            // R3-4: como un avance por producto, se vuelve a publicar: la proyección que un sondeo armó ANTES del
+                            // 200 queda invalidada y ya no puede regresar la tarjeta (la protección de arriba la deja fuera).
+                            publicar(desdeServidor = false, sonar = false)
                         }
                         try {
                             // Regla E: unidas por id a las filas conocidas, sólo si son más nuevas, en lotes de 100.

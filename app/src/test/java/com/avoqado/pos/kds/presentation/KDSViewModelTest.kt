@@ -1753,4 +1753,52 @@ class KDSViewModelTest {
 
         assertTrue("el Deshacer de la otra pantalla se ve", vm.comandas.value.any { it.id == terminarDe })
     }
+
+    @Test fun `D2 R3-4 una proyeccion anterior al 200 que termina despues no vuelve a pintar la comanda terminada`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        // Un sondeo arma su proyección con la comanda viva y se queda esperando los pendientes del disco.
+        val disco = CompletableDeferred<Unit>()
+        coEvery { preparacion.pendingKeys(any(), any()) } coAnswers { disco.await(); emptySet() }
+        vm.refrescar()
+        runCurrent()
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
+        // Tras el 200 se cae la red: la relectura se queda colgada.
+        val colgada = CompletableDeferred<Result<KDSRepository.BoardPage>>()
+        coEvery { repo.fetchBoardPage(any(), any(), any()) } coAnswers { colgada.await() }
+
+        vm.terminarComanda(c)
+        runCurrent()
+        assertEquals("Comanda terminada", vm.exito.value)
+        disco.complete(Unit)
+        runCurrent()
+
+        assertTrue("la proyección vieja no la regresa", vm.comandas.value.none { it.id == terminarDe })
+        colgada.complete(Result.failure(IOException("sin red")))
+        advanceUntilIdle()
+    }
+
+    /** R3-5: los folios cerrados se borran del disco por folio, aunque la copia del WiFi todavía no haya salido del disco. */
+    @Test fun `D2 R3-5 el folio cerrado se borra del disco aunque la copia del WiFi cargue despues de la lectura`() = runTest {
+        val retirados = mutableSetOf<String>()
+        coEvery { ticketsLocales.retirarPendientes(any()) } answers {
+            val folios = firstArg<Collection<String>>()
+            retirados += folios
+            locales.value = locales.value.filterNot { it.listaEnMillis == null && it.sourceKey in folios }
+        }
+        val vm = armar(comandas = listOf(comanda("k2", 2_000)))
+        coEvery { repo.fetchBoardPage("st-barra", 0, any()) } returns Result.success(
+            KDSRepository.BoardPage(listOf(comanda("k2", 2_000)), cerradasRecientes = listOf("round:r1:st-barra")))
+        // El disco todavía no entrega las copias del WiFi cuando llega la lectura con los folios cerrados.
+        backgroundScope.launch { vm.mientrasSeVe() }
+        runCurrent()
+        assertTrue("se borra por folio, sin esperar a la copia en memoria", "round:r1:st-barra" in retirados)
+
+        // Ahora el disco entrega lo que quedó en él (Room ya no tiene la del folio cerrado).
+        locales.value = listOf(local("round:r1:st-barra", 900), local("round:r2:st-barra", 950)).filterNot { it.sourceKey in retirados }
+        runCurrent()
+        assertEquals(listOf("lan:round:r2:st-barra", "k2"), vm.comandas.value.map { it.id })
+    }
 }

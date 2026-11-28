@@ -127,6 +127,24 @@ class PuertaDeLaFotoTest {
         assertFalse(fotoAlLlegar.last()); assertNull(enDisco("order-F"))
     }
 
+    /** hz:6ee38407:D2 R3-1: «Terminar comanda» (cuerpo de un solo uso) sólo toca la cocina: ninguna foto de mesa se borra, salga o no. */
+    @Test fun `D2 R3-1 Terminar comanda de cocina no borra fotos de mesas, con 200 ni con 4xx`() {
+        val unSoloUso = object : RequestBody() {
+            override fun contentType() = "application/json".toMediaType()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) { sink.writeUtf8("""{"vistas":[{"id":"r1","preparationRevision":3}]}""") }
+        }
+        tomar(); tomar("order-G", "local-G", "table-G")
+        for (codigo in listOf(200, 409, 403)) {
+            respuesta = { MockResponse().setResponseCode(codigo).setBody("{}") }
+            post("kds/orders/kds-1/finish", cuerpo = unSoloUso)
+            assertNotNull("$codigo", enDisco("order-F")); assertNotNull("$codigo", enDisco("order-G"))
+        }
+        // Sólo esa ruta: otra escritura de cuerpo ilegible sigue contando como que menciona todo.
+        post("kds/orders/kds-1/finish-otra", cuerpo = unSoloUso)
+        assertNull(enDisco("order-F"))
+    }
+
     // MARK: - La ronda (POST …/orders/{id}/items): al VOLVER, con 2xx o 4xx (r4 #4); sin respuesta, 409 o 5xx la conserva
 
     @Test fun `la ronda no borra al salir y borra al volver con 2xx 400 o 403`() {
