@@ -9,7 +9,6 @@ import com.avoqado.pos.kiosk.domain.KioskDriver
 import com.avoqado.pos.kiosk.domain.KioskPack
 import com.avoqado.pos.kiosk.domain.KioskState
 import io.mockk.coEvery
-import io.mockk.every
 import io.mockk.coVerify
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
@@ -31,15 +30,11 @@ class KioskPaisTest {
     private val pack = KioskPack("p1", "10 clases", 150_000, null)
     private val api = mockk<KioskCheckInApi>().also {
         coEvery { it.packCheckout(any(), any(), any(), any()) } returns Result.failure(IOException())
-        coEvery { it.checkIn(any(), any(), any(), any()) } returns Result.failure(IOException())
-        // Asistencia verificada: sin ancla de hora del servidor (no se guarda en la cola) y sin llave de QR.
-        every { it.horaDelServidorMs() } returns null
-        coEvery { it.qrKey(any()) } returns Result.failure(IOException())
     }
     // Perezoso: KioskState toma Dispatchers.Main al construirse, y la regla lo cambia hasta que empieza la prueba.
     private val kiosk by lazy { KioskState() }
 
-    private fun driver() = KioskDriver(kiosk, mockk<VenueDateTimeFormatter>(relaxed = true), api, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+    private fun driver() = KioskDriver(kiosk, mockk<VenueDateTimeFormatter>(relaxed = true), api, mockk(relaxed = true), mockk(relaxed = true))
         .also { it.attach() }
 
     private fun comprar() {
@@ -71,20 +66,9 @@ class KioskPaisTest {
     }
 
     @Test
-    fun `buscar la reserva tambien manda la lada elegida`() {
-        driver()
-        kiosk.onStart?.invoke()
-        kiosk.onCountry?.invoke(Countries.byIso("US"))
-        teclear("2025550123")
-        kiosk.onSearch?.invoke()
-
-        coVerify { api.checkIn("+12025550123", any(), any(), any()) }
-    }
-
-    @Test
     fun `cambiar de pais limpia los avisos y borra el numero, nunca lo recorta`() {
         driver()
-        kiosk.onStart?.invoke()
+        comprar() // el teclado del teléfono ya sólo sirve para comprar (la llegada va con código)
         kiosk.onCountry?.invoke(Countries.byIso("CR")) // +506: hasta 12 dígitos (E.164 = 15 con la lada)
         teclear("123456789012345")
         assertEquals("123456789012", (kiosk.content.value as KioskContent.Identify).national)

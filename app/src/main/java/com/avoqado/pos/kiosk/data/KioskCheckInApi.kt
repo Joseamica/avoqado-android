@@ -58,26 +58,6 @@ class KioskCheckInApi @Inject constructor(
      */
     internal val kioskClient: OkHttpClient by lazy { client.newBuilder().callTimeout(10, TimeUnit.SECONDS).build() }
 
-    /**
-     * Asistencia verificada (Codex r1 #4): la última hora que dijo el SERVIDOR (encabezado `Date`) y el reloj MONÓTONO de
-     * este aparato en ese momento. Con ella se estima la hora del servidor sin creerle al reloj de pared del aparato. Vive
-     * en memoria: tras reiniciar sin red no hay ancla, y entonces el teléfono no se guarda sin red.
-     */
-    private class Ancla(val servidorMs: Long, val monoNanos: Long)
-
-    @Volatile private var ancla: Ancla? = null
-
-    /** Reloj monótono en nanos; las pruebas lo cambian. */
-    internal var mono: () -> Long = System::nanoTime
-
-    /** La hora del SERVIDOR estimada ahora (ms), o null si este proceso todavía no oye al servidor. */
-    fun horaDelServidorMs(): Long? = ancla?.let { it.servidorMs + (mono() - it.monoNanos) / 1_000_000 }
-
-    private fun anclar(res: okhttp3.Response) {
-        val fecha = res.headers.getDate("Date") ?: return
-        ancla = Ancla(fecha.time, mono())
-    }
-
     /** Lo mínimo para pintar la confirmación. Sólo llega DESPUÉS de un check-in bueno. */
     data class Confirmed(
         val reservationId: String?,
@@ -186,7 +166,6 @@ class KioskCheckInApi @Inject constructor(
         return kioskClient.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
             if (!res.isSuccessful) throw rejected(res.code, body)
-            anclar(res)
             val roster = json.parseToJsonElement(body).jsonObject["roster"] as? JsonObject ?: return@use null
             val dto = KioskRosterDto(
                 classTitle = roster.text("classTitle") ?: "Tu clase",
@@ -230,7 +209,6 @@ class KioskCheckInApi @Inject constructor(
             kioskClient.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw rejected(res.code, body)
-                anclar(res)
                 val root = json.parseToJsonElement(body).jsonObject
                 when (root.text("outcome")) {
                     "SENT" -> {
@@ -285,8 +263,7 @@ class KioskCheckInApi @Inject constructor(
                             else -> throw e
                         }
                     }
-                    anclar(res)
-                    val root = json.parseToJsonElement(body).jsonObject
+                        val root = json.parseToJsonElement(body).jsonObject
                     val display = root["display"] as? JsonObject
                     CodeConfirmed(
                         alreadyCheckedIn = root.text("outcome") == "ALREADY_CHECKED_IN",
@@ -390,7 +367,6 @@ class KioskCheckInApi @Inject constructor(
                 if (res.code == 404) throw NotFound()
                 if (res.code == 429) throw TooManyAttempts()
                 if (!res.isSuccessful) throw rejected(res.code, body)
-                anclar(res)
 
                 val root = json.parseToJsonElement(body).jsonObject
                 val display = root["display"]?.jsonObject
@@ -401,34 +377,6 @@ class KioskCheckInApi @Inject constructor(
                     title = display?.get("title")?.jsonPrimitive?.contentOrNull ?: "Tu clase",
                     staffLabel = display?.get("staffLabel")?.jsonPrimitive?.contentOrNull,
                     spotLabel = (display?.get("spotLabel") as? JsonPrimitive)?.contentOrNull,
-                )
-            }
-        }
-    }
-
-    /**
-     * La llave con la que este aparato firma su QR de llegada (asistencia verificada). Se pide una vez con red; pedir otra
-     * revoca la anterior de este mismo aparato ([deviceKey]).
-     */
-    suspend fun qrKey(deviceKey: String): Result<KioskQr.Llave> = withContext(Dispatchers.IO) {
-        runCatching {
-            val venueId = secureStorage.venueId ?: error("No venue")
-            val req = Request.Builder()
-                .url("${baseUrlProvider()}/mobile/venues/$venueId/kiosk/qr-key")
-                .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
-                .post(json.encodeToString(JsonObject.serializer(), buildJsonObject { put("deviceKey", JsonPrimitive(deviceKey)) }).toRequestBody(jsonMedia))
-                .build()
-            kioskClient.newCall(req).execute().use { res ->
-                val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) throw rejected(res.code, body)
-                anclar(res)
-                val root = json.parseToJsonElement(body).jsonObject
-                KioskQr.Llave(
-                    venueId = venueId,
-                    keyId = root.text("keyId") ?: error("Llave sin id"),
-                    secret = root.text("secret") ?: error("Llave sin secreto"),
-                    checkInUrl = root.text("checkInUrl") ?: error("Llave sin página"),
-                    rotateSeconds = root["rotateSeconds"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 30,
                 )
             }
         }

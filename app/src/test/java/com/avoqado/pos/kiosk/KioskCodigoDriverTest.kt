@@ -1,0 +1,622 @@
+package com.avoqado.pos.kiosk
+
+import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.kiosk.data.KioskCheckInApi
+import com.avoqado.pos.kiosk.data.KioskCheckInApi.CodeConfirmed
+import com.avoqado.pos.kiosk.data.KioskCheckInApi.CodeRequest
+import com.avoqado.pos.kiosk.data.KioskPhone
+import com.avoqado.pos.kiosk.data.KioskRosterDto
+import com.avoqado.pos.kiosk.data.KioskTap
+import com.avoqado.pos.kiosk.domain.KioskCodePanel.Note
+import com.avoqado.pos.kiosk.domain.KioskCodePanel.Stage
+import com.avoqado.pos.kiosk.domain.KioskContent
+import com.avoqado.pos.kiosk.domain.KioskDriver
+import com.avoqado.pos.kiosk.domain.KioskNotice
+import com.avoqado.pos.kiosk.domain.KioskPack
+import com.avoqado.pos.kiosk.domain.KioskPerson
+import com.avoqado.pos.kiosk.domain.KioskState
+import com.avoqado.pos.reservations.data.ReservationActionsRetrier
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import java.io.IOException
+
+/**
+ * La llegada con código en el kiosco (hz:d46b99a0): la alumna toca su nombre, le llega un código y lo teclea en SU panel.
+ * Cada punto de la ficha A3, una prueba. Lo que contesta el SERVIDOR manda; el toque nunca guarda nada en la cola.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class KioskCodigoDriverTest {
+
+    private val dispatcher = StandardTestDispatcher()
+
+    @get:Rule
+    val mainRule = MainDispatcherRule(dispatcher)
+
+    private val C = "2026-11-28T19:20:00.000Z"
+    private val ana = KioskPerson("r1", "Ana Ruiz", false, "Cama 4", partySize = 2)
+    private val bea = KioskPerson("r2", "Bea Soto", false)
+
+    private fun lista(
+        people: List<KioskPerson> = listOf(ana, bea),
+        arrived: Int = 0,
+        expected: Int = 3,
+        clase: String = "c1",
+    ) = KioskRosterDto("Yoga", "2026-11-28T19:00:00.000Z", "María", people, C, 1_200_000, arrived, expected, clase)
+
+    private fun sent(
+        whatsapp: Boolean = true,
+        hint: String? = "34",
+        resendInMs: Long = 30_000,
+        reused: Boolean = false,
+        attemptsLeft: Int = 3,
+    ) = CodeRequest.Sent(hint, null, whatsapp, false, attemptsLeft, 2, resendInMs, reused)
+
+    private fun ok(checkedInNow: Boolean = true, already: Boolean = false, attemptsLeft: Int = 2) =
+        CodeConfirmed(already, checkedInNow, attemptsLeft, "Ana Ruiz", "Cama 4")
+
+    private val api = mockk<KioskCheckInApi>().also {
+        coEvery { it.roster() } returns Result.success(lista())
+        coEvery { it.requestCode(any()) } returns Result.success(sent())
+        coEvery { it.confirmCode(any(), any(), any()) } returns Result.success(ok())
+    }
+    private val dao = FakeReservationDao()
+    private val retrier = mockk<ReservationActionsRetrier>().also { coEvery { it.drain(any()) } returns emptyMap() }
+
+    // Perezoso: KioskState toma Dispatchers.Main al construirse, y la regla lo cambia hasta que empieza la prueba.
+    private val kiosk by lazy { KioskState() }
+
+    /** 🔴 Al terminar se APAGA el kiosco: su reloj de 15 s nunca se queda quieto y `runTest` giraría sin fin. */
+    private fun prueba(cuerpo: suspend TestScope.() -> Unit) = runTest(dispatcher) {
+        try {
+            cuerpo()
+        } finally {
+            kiosk.setEnabled(false)
+            runCurrent()
+        }
+    }
+
+    @After
+    fun nadaEnLaCola() {
+        // Punto 8: el toque por nombre nunca guarda una llegada en el aparato.
+        assertEquals(0, dao.rows.count { it.action == KioskTap.ACTION || it.action == KioskPhone.ACTION })
+    }
+
+    private fun TestScope.arrancar() {
+        KioskDriver(kiosk, mockk(relaxed = true), api, dao, retrier).apply {
+            mono = { testScheduler.currentTime * 1_000_000 }
+            attach()
+        }
+        kiosk.setEnabled(true)
+        runCurrent()
+    }
+
+    private fun TestScope.tocar(p: KioskPerson) {
+        kiosk.onCheckIn?.invoke(p)
+        runCurrent()
+    }
+
+    private fun TestScope.teclear(codigo: String) {
+        codigo.forEach { kiosk.onCodeDigit?.invoke(it.toString()) }
+        runCurrent()
+    }
+
+    private fun TestScope.invocar(cb: (() -> Unit)?) {
+        cb?.invoke()
+        runCurrent()
+    }
+
+    private fun roster() = kiosk.content.value as KioskContent.Roster
+    private fun panel(id: String = "r1") = roster().panels.getValue(id)
+    private fun persona(id: String) = roster().people.first { it.reservationId == id }
+
+    // MARK: - 1. Tocar un nombre sin ✓
+
+    @Test
+    fun `tocar abre su panel y pide el codigo, Reenviar se habilita al cumplirse su espera`() = prueba {
+        coEvery { api.requestCode("r1") } coAnswers { delay(1_000); Result.success(sent()) }
+        arrancar()
+
+        tocar(ana)
+        assertEquals("r1", roster().openPanelId)
+        assertEquals(Stage.Sending, panel().stage)
+        assertEquals("Ana", panel().firstName)
+
+        advanceTimeBy(1_001)
+        val p = panel()
+        assertEquals(Stage.Enter, p.stage)
+        assertTrue(p.viaWhatsapp)
+        assertEquals("34", p.phoneHint)
+        assertFalse(p.canResend)
+
+        advanceTimeBy(30_000)
+        assertTrue(panel().canResend)
+        coVerify(exactly = 1) { api.requestCode("r1") }
+    }
+
+    @Test
+    fun `no se pudo mandar - sin intentos o por otra razon, al mostrador`() = prueba {
+        coEvery { api.requestCode("r1") } returns Result.success(CodeRequest.NotSent("SIN_INTENTOS"))
+        coEvery { api.requestCode("r2") } returns Result.success(CodeRequest.NotSent("SIN_CONTACTO"))
+        arrancar()
+
+        tocar(ana)
+        assertEquals(Stage.Mostrador, panel("r1").stage)
+        assertEquals(Note.NoAttempts, panel("r1").note)
+
+        tocar(bea)
+        assertEquals(Note.CannotSend, panel("r2").note)
+    }
+
+    @Test
+    fun `ya registrada al pedir - palomita y Ya habias registrado tu llegada`() = prueba {
+        coEvery { api.requestCode("r1") } returns Result.success(CodeRequest.AlreadyCheckedIn)
+        arrancar()
+
+        tocar(ana)
+
+        assertTrue(persona("r1").checkedIn)
+        assertNull(roster().openPanelId)
+        assertFalse("r1" in roster().panels)
+        assertEquals(KioskNotice.AlreadyArrived, roster().notice)
+        assertEquals(0, roster().arrivedCount)
+    }
+
+    @Test
+    fun `sin red al pedir - gris y Reintentar vuelve a pedir`() = prueba {
+        coEvery { api.requestCode("r1") } returnsMany listOf(Result.failure(IOException()), Result.success(sent()))
+        arrancar()
+
+        tocar(ana)
+        assertEquals(Stage.Mostrador, panel().stage)
+        assertEquals(Note.OfflineSend, panel().note)
+
+        invocar(kiosk.onCodeRetry)
+
+        assertEquals(Stage.Enter, panel().stage)
+        coVerify(exactly = 2) { api.requestCode("r1") }
+    }
+
+    @Test
+    fun `un envio reusado conserva los canales y el hint que ya se veian`() = prueba {
+        coEvery { api.requestCode("r1") } returnsMany listOf(
+            Result.success(sent(resendInMs = 0)),
+            Result.success(sent(whatsapp = false, hint = null, reused = true)),
+        )
+        arrancar()
+        tocar(ana)
+
+        invocar(kiosk.onCodeResend)
+
+        assertTrue(panel().viaWhatsapp)
+        assertEquals("34", panel().phoneHint)
+        assertEquals(Stage.Enter, panel().stage)
+    }
+
+    @Test
+    fun `429 al pedir - mostrador y a los 5 s la lista`() = prueba {
+        coEvery { api.requestCode("r1") } returns Result.failure(KioskCheckInApi.Rejected(429, "Demasiadas", "TOO_MANY"))
+        arrancar()
+
+        tocar(ana)
+        assertEquals(Note.Rejected, panel().note)
+
+        advanceTimeBy(KioskState.NOTICE_MS + 1)
+        assertNull(roster().openPanelId)
+        assertFalse("r1" in roster().panels)
+        assertFalse(persona("r1").checkedIn)
+    }
+
+    // MARK: - 2. Tocar un nombre con ✓
+
+    @Test
+    fun `tocar un renglon con palomita avisa sin tocar la red`() = prueba {
+        coEvery { api.roster() } returns Result.success(lista(people = listOf(ana.copy(checkedIn = true), bea), arrived = 2))
+        arrancar()
+
+        tocar(ana.copy(checkedIn = true))
+
+        assertEquals(KioskNotice.AlreadyArrived, roster().notice)
+        assertNull(roster().openPanelId)
+        coVerify(exactly = 0) { api.requestCode(any()) }
+    }
+
+    // MARK: - 3. Dígitos y confirmación
+
+    @Test
+    fun `al segundo digito confirma sola - palomita, lugares, panel cerrado y Listo que se va a los 5 s`() = prueba {
+        arrancar()
+        tocar(ana)
+
+        kiosk.onCodeDigit?.invoke("0")
+        runCurrent()
+        assertEquals("0", panel().digits)
+        coVerify(exactly = 0) { api.confirmCode(any(), any(), any()) }
+
+        teclear("7")
+
+        coVerify(exactly = 1) { api.confirmCode("r1", "07", match { it.length == 36 }) }
+        assertTrue(persona("r1").checkedIn)
+        assertEquals(2, roster().arrivedCount) // partySize de Ana
+        assertNull(roster().openPanelId)
+        assertFalse("r1" in roster().panels)
+        assertEquals(KioskNotice.Arrived("Ana", "Cama 4"), roster().notice)
+
+        advanceTimeBy(KioskState.NOTICE_MS + 1)
+        assertNull(roster().notice)
+    }
+
+    @Test
+    fun `ya estaba registrada al confirmar - palomita sin sumar lugares`() = prueba {
+        coEvery { api.confirmCode(any(), any(), any()) } returns Result.success(ok(already = true))
+        arrancar()
+        tocar(ana)
+
+        teclear("07")
+
+        assertTrue(persona("r1").checkedIn)
+        assertEquals(0, roster().arrivedCount)
+        assertEquals(KioskNotice.AlreadyArrived, roster().notice)
+    }
+
+    @Test
+    fun `recepcion la deshizo - sin palomita y a teclear de nuevo`() = prueba {
+        coEvery { api.confirmCode(any(), any(), any()) } returns Result.success(ok(checkedInNow = false, already = true, attemptsLeft = 2))
+        arrancar()
+        tocar(ana)
+
+        teclear("07")
+
+        assertFalse(persona("r1").checkedIn)
+        val p = panel()
+        assertEquals(Stage.Enter, p.stage)
+        assertEquals("", p.digits)
+        assertNull(p.attemptId)
+        assertEquals(2, p.attemptsLeft)
+    }
+
+    @Test
+    fun `codigo incorrecto - intentos del SERVIDOR, y con 0 al mostrador`() = prueba {
+        coEvery { api.confirmCode("r1", any(), any()) } returnsMany listOf(
+            Result.failure(KioskCheckInApi.WrongCode(2, false)),
+            Result.failure(KioskCheckInApi.WrongCode(0, false)),
+        )
+        arrancar()
+        tocar(ana)
+
+        teclear("11")
+        var p = panel()
+        assertEquals(Stage.Enter, p.stage)
+        assertEquals(Note.Wrong, p.note)
+        assertEquals(2, p.attemptsLeft)
+        assertEquals("", p.digits)
+        assertNull(p.attemptId)
+
+        teclear("22")
+        p = panel()
+        assertEquals(Stage.Mostrador, p.stage)
+        assertEquals(Note.NoAttempts, p.note)
+    }
+
+    @Test
+    fun `codigo incorrecto pero el SERVIDOR ya la tiene - palomita y aviso`() = prueba {
+        coEvery { api.confirmCode(any(), any(), any()) } returns Result.failure(KioskCheckInApi.WrongCode(1, true))
+        arrancar()
+        tocar(ana)
+
+        teclear("11")
+
+        assertTrue(persona("r1").checkedIn)
+        assertEquals(KioskNotice.AlreadyArrived, roster().notice)
+    }
+
+    @Test
+    fun `codigo bloqueado o contacto cambiado - al mostrador`() = prueba {
+        coEvery { api.confirmCode("r1", any(), any()) } returns Result.failure(KioskCheckInApi.CodeLocked())
+        coEvery { api.confirmCode("r2", any(), any()) } returns Result.failure(KioskCheckInApi.ContactChanged())
+        arrancar()
+
+        tocar(ana); teclear("07")
+        assertEquals(Note.NoAttempts, panel("r1").note)
+
+        tocar(bea); teclear("07")
+        assertEquals(Note.CannotSend, panel("r2").note)
+    }
+
+    @Test
+    fun `la clase se cancela con el panel abierto - 409, sin palomita y a los 5 s la lista`() = prueba {
+        coEvery { api.confirmCode(any(), any(), any()) } returns
+            Result.failure(KioskCheckInApi.Rejected(409, "La clase se canceló", "CLASS_CANCELLED"))
+        arrancar()
+        tocar(ana)
+
+        teclear("07")
+        assertEquals(Stage.Mostrador, panel().stage)
+        assertEquals(Note.Rejected, panel().note)
+        assertFalse(persona("r1").checkedIn)
+
+        advanceTimeBy(KioskState.NOTICE_MS + 1)
+        assertNull(roster().openPanelId)
+        assertFalse("r1" in roster().panels)
+    }
+
+    @Test
+    fun `429 al confirmar - mostrador y Cancelar vuelve a la lista`() = prueba {
+        coEvery { api.confirmCode(any(), any(), any()) } returns Result.failure(KioskCheckInApi.Rejected(429, "Espera"))
+        arrancar()
+        tocar(ana)
+        teclear("07")
+        assertEquals(Note.Rejected, panel().note)
+
+        invocar(kiosk.onCodeCancel)
+
+        assertNull(roster().openPanelId)
+        assertFalse("r1" in roster().panels)
+    }
+
+    @Test
+    fun `sin red al confirmar - conserva el codigo y Reintentar repite el MISMO attemptId`() = prueba {
+        val intentos = mutableListOf<String>()
+        coEvery { api.confirmCode("r1", "07", capture(intentos)) } returnsMany listOf(
+            Result.failure(IOException()),
+            // El SERVIDOR sí la había registrado, pero recepción la deshizo después: manda el estado vigente.
+            Result.success(ok(checkedInNow = false, already = true)),
+        )
+        arrancar()
+        tocar(ana)
+
+        teclear("07")
+        val p = panel()
+        assertEquals(Stage.Mostrador, p.stage)
+        assertEquals(Note.OfflineConfirm, p.note)
+        assertEquals("07", p.digits)
+        assertNotNull(p.attemptId)
+
+        invocar(kiosk.onCodeRetry)
+
+        assertEquals(2, intentos.size)
+        assertEquals(intentos[0], intentos[1])
+        assertFalse(persona("r1").checkedIn)
+    }
+
+    @Test
+    fun `tocar otra vez su nombre sin red al confirmar no pierde el codigo`() = prueba {
+        coEvery { api.confirmCode(any(), any(), any()) } returns Result.failure(IOException())
+        arrancar()
+        tocar(ana); teclear("07")
+        invocar(kiosk.onCodeCancel)
+
+        tocar(ana)
+
+        assertEquals("r1", roster().openPanelId)
+        assertEquals(Note.OfflineConfirm, panel().note)
+        assertEquals("07", panel().digits)
+        coVerify(exactly = 1) { api.requestCode("r1") }
+    }
+
+    // MARK: - 4. Reenviar
+
+    @Test
+    fun `Reenviar sólo con su espera cumplida, nunca a media peticion, y los intentos los dice el SERVIDOR`() = prueba {
+        coEvery { api.requestCode("r1") } coAnswers { delay(1_000); Result.success(sent(attemptsLeft = 3)) }
+        coEvery { api.confirmCode(any(), any(), any()) } returns Result.failure(KioskCheckInApi.WrongCode(2, false))
+        arrancar()
+        tocar(ana)
+
+        invocar(kiosk.onCodeResend) // pidiendo
+        advanceTimeBy(1_001)
+        invocar(kiosk.onCodeResend) // todavía no se cumple la espera
+        coVerify(exactly = 1) { api.requestCode("r1") }
+
+        teclear("11")
+        assertEquals(2, panel().attemptsLeft)
+
+        coEvery { api.requestCode("r1") } returns Result.success(sent(attemptsLeft = 2))
+        advanceTimeBy(30_000)
+        assertTrue(panel().canResend)
+        invocar(kiosk.onCodeResend)
+
+        coVerify(exactly = 2) { api.requestCode("r1") }
+        assertEquals(2, panel().attemptsLeft)
+        assertEquals(Stage.Enter, panel().stage)
+    }
+
+    // MARK: - 5. Dos alumnas intercaladas
+
+    @Test
+    fun `tocar a Bea con el panel de Ana abierto no cancela a Ana ni le quita la pantalla a Bea`() = prueba {
+        coEvery { api.requestCode("r1") } coAnswers { delay(8_000); Result.success(sent()) }
+        coEvery { api.requestCode("r2") } returns Result.success(sent())
+        arrancar()
+
+        kiosk.onCheckIn?.invoke(ana); runCurrent()
+        kiosk.onCheckIn?.invoke(bea); runCurrent()
+        assertEquals("r2", roster().openPanelId)
+        assertEquals(Stage.Enter, roster().panels["r2"]!!.stage)
+
+        advanceTimeBy(8_001); runCurrent()
+        assertEquals(Stage.Enter, roster().panels["r1"]!!.stage) // Ana sí recibió su código
+        assertEquals("r2", roster().openPanelId) // y no le quitó la pantalla a Bea
+        coVerify(exactly = 1) { api.requestCode("r1") } // nadie canceló ni repitió a Ana
+        assertEquals(0, dao.rows.count { it.action == KioskTap.ACTION })
+    }
+
+    @Test
+    fun `Ana confirma mientras Bea tiene su panel - Ana recibe su palomita sin taparle el panel a Bea`() = prueba {
+        coEvery { api.confirmCode("r1", any(), any()) } coAnswers { delay(5_000); Result.success(ok()) }
+        arrancar()
+        tocar(ana); teclear("07")
+        tocar(bea)
+
+        advanceTimeBy(5_001)
+
+        assertTrue(persona("r1").checkedIn)
+        assertEquals("r2", roster().openPanelId)
+        assertNull(roster().notice)
+        assertEquals(Stage.Enter, panel("r2").stage)
+    }
+
+    // MARK: - 6. Cancelar, 60 s y OK
+
+    @Test
+    fun `Cancelar cierra el panel sin cancelar su peticion`() = prueba {
+        coEvery { api.requestCode("r1") } coAnswers { delay(3_000); Result.success(sent()) }
+        arrancar()
+        tocar(ana)
+
+        invocar(kiosk.onCodeCancel)
+        assertNull(roster().openPanelId)
+
+        advanceTimeBy(3_001)
+        assertEquals(Stage.Enter, panel().stage)
+        assertNull(roster().openPanelId)
+    }
+
+    @Test
+    fun `60 s sin tocar cierran el panel, y OK quita el aviso`() = prueba {
+        arrancar()
+        tocar(ana)
+        advanceTimeBy(KioskState.PANEL_IDLE_MS - 1)
+        assertEquals("r1", roster().openPanelId)
+        advanceTimeBy(2)
+        assertNull(roster().openPanelId)
+
+        tocar(ana); teclear("07")
+        assertNotNull(roster().notice)
+        invocar(kiosk.onNoticeOk)
+        assertNull(roster().notice)
+    }
+
+    // MARK: - 7. La lista que llega no borra lo de las personas
+
+    @Test
+    fun `la lista nueva conserva paneles y aviso y suelta los de reservas que ya no vienen`() = prueba {
+        var llamadas = 0
+        coEvery { api.roster() } coAnswers {
+            llamadas++
+            Result.success(if (llamadas == 1) lista() else lista(people = listOf(ana)))
+        }
+        arrancar()
+        tocar(bea)
+        tocar(ana)
+
+        advanceTimeBy(45_001) // pasa el guardia de 25 s y llega la lista sin Bea
+
+        assertTrue("r1" in roster().panels)
+        assertFalse("r2" in roster().panels)
+    }
+
+    @Test
+    fun `la palomita confirmada resiste a la consulta que salio antes y obedece a la que salio despues`() = prueba {
+        var llamadas = 0
+        coEvery { api.roster() } coAnswers {
+            llamadas++
+            when (llamadas) {
+                1 -> Result.success(lista())
+                2 -> { delay(5_000); Result.success(lista()) } // salió ANTES de la confirmación
+                else -> Result.success(lista()) // salió DESPUÉS: recepción la deshizo
+            }
+        }
+        arrancar()
+
+        advanceTimeBy(15_001) // sale la consulta 2
+        tocar(ana); teclear("07")
+        assertTrue(persona("r1").checkedIn)
+
+        advanceTimeBy(5_000) // vuelve la consulta 2 sin el ✓ de Ana
+        assertTrue("salió antes de la confirmación: no manda", persona("r1").checkedIn)
+        assertEquals(2, roster().arrivedCount)
+
+        advanceTimeBy(30_000) // la consulta 4 salió después
+        assertFalse("salió después: manda la lista", persona("r1").checkedIn)
+
+        tocar(ana)
+        coVerify(exactly = 2) { api.requestCode("r1") }
+    }
+
+    @Test
+    fun `cambio de clase borra paneles, aviso y palomitas retenidas`() = prueba {
+        var llamadas = 0
+        coEvery { api.roster() } coAnswers {
+            llamadas++
+            Result.success(if (llamadas == 1) lista() else lista(clase = "c2"))
+        }
+        arrancar()
+        tocar(bea)
+        tocar(ana); teclear("07")
+        assertTrue(persona("r1").checkedIn)
+
+        advanceTimeBy(45_001)
+
+        assertTrue(roster().panels.isEmpty())
+        assertNull(roster().openPanelId)
+        assertNull(roster().notice)
+        assertFalse(persona("r1").checkedIn)
+    }
+
+    // MARK: - 8. Nunca se guarda en la cola; el teléfono ya no es para llegar
+
+    @Test
+    fun `el teclado del telefono ya no es para llegar`() = prueba {
+        arrancar()
+        assertNull(kiosk.onStart)
+        tocar(ana); teclear("07")
+        coVerify(exactly = 0) { retrier.drain(any()) }
+    }
+
+    // MARK: - 9. Sin QR de llegada
+
+    @Test
+    fun `no hay QR de llegada`() = prueba {
+        arrancar()
+        advanceTimeBy(10_000)
+        assertNull(kiosk.qr.value)
+    }
+
+    // MARK: - 10. Paquetes
+
+    @Test
+    fun `comprar manda lo que se enseno y si el paquete cambio lo vuelve a ensenar`() = prueba {
+        val viejo = KioskPack("p1", "10 clases", 150_000, null, 30)
+        coEvery { api.packCheckout(any(), any(), any(), any()) } returns Result.failure(KioskCheckInApi.PackChanged())
+        coEvery { api.packs() } returns Result.success(listOf(KioskCheckInApi.Pack("p1", "10 clases", 170_000, null, 60)))
+        arrancar()
+        kiosk.show(KioskContent.Offer(customerName = "", packs = listOf(viejo), selectedId = "p1"))
+        invocar(kiosk.onBuy)
+        "5512345678".forEach { kiosk.onDigit?.invoke(it.toString()) }
+        invocar(kiosk.onSearch)
+
+        coVerify { api.packCheckout("p1", "+525512345678", 150_000, 30) }
+        val oferta = kiosk.content.value as KioskContent.Offer
+        assertTrue(oferta.changed)
+        assertEquals("p1", oferta.selectedId)
+        assertEquals(170_000, oferta.selected!!.priceCents)
+        assertEquals(60, oferta.selected!!.validityDays)
+    }
+
+    // MARK: - 11. El contador es del SERVIDOR
+
+    @Test
+    fun `el contador usa los lugares del SERVIDOR, no cuantos nombres hay`() = prueba {
+        coEvery { api.roster() } returns Result.success(lista(arrived = 5, expected = 12))
+        arrancar()
+
+        assertEquals(5, roster().arrivedCount)
+        assertEquals(12, roster().expectedCount)
+    }
+}
