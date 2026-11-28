@@ -686,13 +686,10 @@ class TpvSettingsRepository internal constructor(
                     _storeCreditAvailable.value = storeCreditAvailable
                     secureStorage.storeCreditAvailable = storeCreditAvailable
                     val modoDeRedondeo = com.avoqado.pos.payment.domain.modoDeRedondeoDe(result.data?.cashRoundingMode)
-                    // Codex POS r4 #2: primero al disco (`commit()`), y sólo si quedó se publica. Si no quedó, la memoria sigue con lo
-                    // que dice el disco: un «Apagado» que se perdería al reiniciar no se usa ni un cobro.
-                    if (secureStorage.guardarModoDeRedondeo(venueId, modoDeRedondeo?.name)) {
-                        _cashRoundingMode.value = modoDeRedondeo
-                    } else {
-                        Log.e("📦", "No se guardó en disco el redondeo de $venueId (${modoDeRedondeo?.name}); sigue el anterior")
-                    }
+                    // Codex POS r4 #2: primero al disco (`commit()`) y después se publica. Si el disco no lo confirma, la app se detiene
+                    // ahí mismo (fail-stop): un «Apagado» que se perdería al reiniciar no se usa ni un cobro.
+                    secureStorage.guardarModoDeRedondeo(venueId, modoDeRedondeo?.name)
+                    _cashRoundingMode.value = modoDeRedondeo
                 }
 
                 // Panel de promociones: es de VENUE, así que aplica HAYA o NO una terminal activa. Fallido ⇒ el previo

@@ -19,6 +19,7 @@ import kotlinx.serialization.json.Json
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.system.exitProcess
 
 @Singleton
 class SecureStorage @Inject constructor(
@@ -346,19 +347,16 @@ class SecureStorage @Inject constructor(
         get() = prefs.getBoolean(KEY_STORE_CREDIT_ONLY, false)
         set(value) { prefs.edit().putBoolean(KEY_STORE_CREDIT_ONLY, value).apply() }
     /**
-     * Codex POS r4 #2 y #3: el redondeo de efectivo vive en UNA sola llave por sucursal (`cash_rounding_mode_<venueId>`) y no hay copia
-     * global: al arrancar se lee sólo la de la sucursal activa, así que cambiar de sucursal no depende de borrar nada. Se escribe con
-     * `commit()`; quien llama publica el modo en memoria sólo si devolvió `true`. En la llave, `""` = no redondea.
+     * Codex POS r4 #2 y #3: el redondeo de efectivo vive en UNA sola llave por sucursal y no hay copia global; al arrancar se lee sólo la
+     * de la sucursal activa. Se escribe con `commit()` y, si el disco no lo confirma, la app se DETIENE ([ModoDeRedondeoEnDisco]):
+     * quien llama publica el modo en memoria sólo después, así que nunca se cobra con un modo que no llegó a disco.
      */
-    fun guardarModoDeRedondeo(venueId: String, modo: String?): Boolean =
-        prefs.edit().putString(llaveDeRedondeo(venueId), modo ?: "").commit()
+    fun guardarModoDeRedondeo(venueId: String, modo: String?) = ModoDeRedondeoEnDisco.guardar(prefs, venueId, modo)
 
     /** La llave de la sucursal: null = nunca se guardó; `""` = no redondea. Las dos, para el cobro, son «sin redondeo». */
-    fun modoDeRedondeoDeLaSucursal(venueId: String): String? = prefs.getString(llaveDeRedondeo(venueId), null)
+    fun modoDeRedondeoDeLaSucursal(venueId: String): String? = ModoDeRedondeoEnDisco.leer(prefs, venueId)
 
-    fun olvidarModoDeRedondeoDeLaSucursal(venueId: String): Boolean = prefs.edit().remove(llaveDeRedondeo(venueId)).commit()
-
-    private fun llaveDeRedondeo(venueId: String) = "cash_rounding_mode_$venueId"
+    fun olvidarModoDeRedondeoDeLaSucursal(venueId: String) = ModoDeRedondeoEnDisco.olvidar(prefs, venueId)
     /** `null` = el servidor no lo dijo (servidor anterior): la opción no aparece; `false` = sin llaves: sale en gris. */
     var storeCreditAvailable: Boolean?
         get() = if (prefs.contains(KEY_STORE_CREDIT_AVAILABLE)) prefs.getBoolean(KEY_STORE_CREDIT_AVAILABLE, false) else null
@@ -1285,5 +1283,46 @@ internal object LlaveDeEmisionDeVales {
     fun olvidarSinConfirmar(prefs: SharedPreferences, venueId: String, llave: String) {
         if (valeSinConfirmar(prefs, venueId)?.llave != llave) return
         prefs.edit().remove(sinConfirmar(venueId)).commit()
+    }
+}
+
+/**
+ * 🔴 El modo de redondeo de efectivo en disco: UNA llave por sucursal (`cash_rounding_mode_<venueId>`, `""` = no redondea). Aparte de
+ * [SecureStorage] para probarla sin el cifrado.
+ *
+ * R-D (fail-stop, como el almacén de `:campo` de la TPV): si `commit()` devuelve `false` o lanza, Android YA cambió su copia en
+ * memoria y no el disco; seguir sería cobrar con un modo que desaparece al reiniciar (y que una vuelta a la sucursal releería de
+ * esa memoria). Por eso la app se detiene en ese momento: al volver a abrir, memoria = disco. Lo mismo vale para WINDOWS.
+ * Escribir lo que ya está no toca el disco: sin espacio, la app sólo se detiene cuando el negocio de verdad cambió el modo.
+ */
+internal object ModoDeRedondeoEnDisco {
+    private fun llave(venueId: String) = "cash_rounding_mode_$venueId"
+
+    fun leer(prefs: SharedPreferences, venueId: String): String? = prefs.getString(llave(venueId), null)
+
+    fun guardar(prefs: SharedPreferences, venueId: String, modo: String?, detener: (String) -> Nothing = ::detenerLaApp) {
+        val valor = modo ?: ""
+        if (leer(prefs, venueId) == valor) return
+        escribirODetener(prefs.edit().putString(llave(venueId), valor), "modo de redondeo de $venueId", detener)
+    }
+
+    fun olvidar(prefs: SharedPreferences, venueId: String, detener: (String) -> Nothing = ::detenerLaApp) {
+        if (leer(prefs, venueId) == null) return
+        escribirODetener(prefs.edit().remove(llave(venueId)), "olvidar el modo de redondeo de $venueId", detener)
+    }
+
+    /** UNA escritura con `commit()`. Si no guardó (o lanzó), [detener]: nada de lo que sigue corre. */
+    private fun escribirODetener(editor: SharedPreferences.Editor, motivo: String, detener: (String) -> Nothing) {
+        val guardo = try { editor.commit() } catch (t: Throwable) { false }
+        if (!guardo) detener("no se guardó en disco: $motivo")
+    }
+
+    /**
+     * Salir del proceso y no lanzar: un `runCatching` o un `catch (e: Exception)` del refresco de ajustes la atraparía y la app seguiría
+     * con la copia en memoria. `exitProcess` existe en ANDROID y en WINDOWS (el `Process.killProcess` de `:campo`, no en WINDOWS).
+     */
+    private fun detenerLaApp(motivo: String): Nothing {
+        android.util.Log.e("SecureStorage", "R-D · la app se detiene: $motivo")
+        exitProcess(10)
     }
 }
