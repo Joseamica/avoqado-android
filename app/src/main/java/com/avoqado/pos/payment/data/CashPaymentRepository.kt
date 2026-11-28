@@ -248,6 +248,11 @@ class CashPaymentRepository @Inject constructor(
         /** Redondeo de efectivo: el ajuste de caja y su modo, guardados ANTES de la red; el reenvío manda éstos. */
         cashRoundingCents: Int = 0,
         cashRoundingMode: String? = null,
+        /**
+         * Codex POS r1 #3: el cambio que se ENSEÑÓ antes de confirmar, si no es [changeCents] (la orden nueva con cupón o premio se aparta
+         * ya con el definitivo). Va sólo a la captura: de la diferencia sale el aviso «CAMBIO» al reabrir. null = el mismo.
+         */
+        cambioEnsenadoCents: Int? = null,
     ) {
         require(venueId == null || venueId.isNotBlank()) { "No venue" }
         val venue = venueId ?: secureStorage.venueId.orEmpty()
@@ -266,7 +271,7 @@ class CashPaymentRepository @Inject constructor(
             ventasYaEnLaCaja = if (primeraVez) salida?.ventasDelServidorEnLaCaja(cajaDelCobro, venue, hora) else null,
             lineasDelTicket = lineasDelTicket, restanteEsperadoCents = restanteEsperadoCents,
             daPorCobradaAlAbandonar = seDaPorCobradaAlAbandonar,
-            cashRoundingCents = cashRoundingCents, cashRoundingMode = cashRoundingMode,
+            cashRoundingCents = cashRoundingCents, cashRoundingMode = cashRoundingMode, cambioEnsenadoCents = cambioEnsenadoCents,
         )
         val anteriores = enLugarDe.filter { it != entity.id }
         // Primero la marca en memoria y DESPUÉS la fila: quien observe la tabla nunca ve este
@@ -617,6 +622,8 @@ class CashPaymentRepository @Inject constructor(
         daPorCobradaAlAbandonar: Boolean = true,
         cashRoundingCents: Int = 0,
         cashRoundingMode: String? = null,
+        /** Sólo la captura: el cambio enseñado si no es el de la fila ([CashPaymentRepository.reservarCobro]). */
+        cambioEnsenadoCents: Int? = null,
     ): PendingPaymentEntity {
         require(kotlin.math.abs(cashRoundingCents) <= 49 && (cashRoundingCents == 0 || cashRoundingMode != null)) { "Redondeo fuera de forma" }
         val localId = idempotencyKey?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
@@ -681,7 +688,7 @@ class CashPaymentRepository @Inject constructor(
             amountCents = entity.amountCents, tipCents = entity.tipCents, splitType = entity.splitType,
             method = if (tenderType == null) manualMethod?.serverMethod ?: "CASH" else null,
             tenderTypeId = entity.tenderTypeId, tenderRevision = entity.tenderRevision,
-            cashTenderedCents = entity.cashTenderedCents, changeCents = entity.changeCents,
+            cashTenderedCents = entity.cashTenderedCents, changeCents = cambioEnsenadoCents ?: entity.changeCents,
             customerId = entity.customerId, orderRequestJson = entity.orderRequestJson,
             // 🔴 D2 v7: el apartado que guarda ESTA app se da por cobrado si nadie lo resuelve. Un reintento con la misma llave
             // conserva la captura de disco (y su marca): `filaAlReemplazar`.

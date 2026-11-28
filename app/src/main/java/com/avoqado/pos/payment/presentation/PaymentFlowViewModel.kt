@@ -668,6 +668,8 @@ class PaymentFlowViewModel @Inject constructor(
          * se escribe ahora, antes del `/pay`, con el importe, el ajuste y el cambio definitivos. Antes del POST de la orden no se aparta.
          */
         trasCrearLaOrden: Boolean = false,
+        /** Codex POS r1 #3: el cambio que vio la cajera, si no es [changeCents]; va a la captura para el aviso al reabrir. */
+        cambioEnsenadoCents: Int? = null,
     ): Apartado {
         if (cart == null || pedido == null) return Apartado.NINGUNO
         if (!permiteColaCapturada) return Apartado.NINGUNO
@@ -709,6 +711,7 @@ class PaymentFlowViewModel @Inject constructor(
                 seDaPorCobradaAlAbandonar = seDaPorCobrada,
                 cashRoundingCents = redondeoCents,
                 cashRoundingMode = modoDeRedondeo,
+                cambioEnsenadoCents = cambioEnsenadoCents,
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -4530,8 +4533,9 @@ class PaymentFlowViewModel @Inject constructor(
                                     val redondeoFinal = decision.roundingCents
                                     val modoFinal = modoDelIntento?.name?.takeIf { redondeoFinal != 0 }
                                     // r10 #3: con el efectivo ya en la mano, el aviso del cambio va en los dos sentidos («Devuelve $X más de
-                                    // cambio» o «El cambio correcto es $Y: diste $X de más»).
-                                    if (hayAvisoDePrecio) {
+                                    // cambio» o «El cambio correcto es $Y: diste $X de más»). Codex POS r1 #3: lo decide el cambio, no
+                                    // `priceChanges` (un cupón o una promoción mueven el total sin mandarlo).
+                                    if (hayAvisoDePrecio || decision.diferenciaDeCambioCents != 0) {
                                         publicarAvisoDePrecio(
                                             totalNuevoCents = totalFinal,
                                             cambioDeMasCents = decision.diferenciaDeCambioCents,
@@ -4550,7 +4554,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     val apartadoTrasCrear = if (!reservado && (cart.pendingStampRewardId != null || orderRequest.couponCode != null)) {
                                         try {
                                             com.avoqado.pos.payment.domain.PuertaDelEfectivo.candadoDe(orderId).withLock {
-                                                reservarEfectivo(generacion, anterioresDeEstaVenta, cart, totalFinal, cashReceivedCents, decision.cambioCents, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, orderRequest, orderId, empleadoCapturado, clienteCapturado, ratingCapturado, venueCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, actorCapturado, nombreActorCapturado, papelNuevo, restanteEsperadoCents = restanteEsperadoCapturado, redondeoCents = redondeoFinal, modoDeRedondeo = modoFinal, trasCrearLaOrden = true)
+                                                reservarEfectivo(generacion, anterioresDeEstaVenta, cart, totalFinal, cashReceivedCents, decision.cambioCents, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, orderRequest, orderId, empleadoCapturado, clienteCapturado, ratingCapturado, venueCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, actorCapturado, nombreActorCapturado, papelNuevo, restanteEsperadoCents = restanteEsperadoCapturado, redondeoCents = redondeoFinal, modoDeRedondeo = modoFinal, trasCrearLaOrden = true, cambioEnsenadoCents = result.changeCents.takeIf { it != decision.cambioCents })
                                             }
                                         } catch (e: kotlinx.coroutines.CancellationException) {
                                             throw e

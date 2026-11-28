@@ -1,6 +1,15 @@
 package com.avoqado.pos.sync
 
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.database.PendingPaymentDao
+import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.payment.data.CapturaDelCobro
+import com.avoqado.pos.payment.data.CashPaymentRepository
+import com.avoqado.pos.payment.data.model.CreateOrderRequest
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.slot
 import com.avoqado.pos.payment.data.ConciliacionDelCobro
 import com.avoqado.pos.sync.presentation.salesNoticeChange
 import com.avoqado.pos.sync.presentation.salesNoticeStatus
@@ -70,6 +79,28 @@ class SalesNoticeCambioCorregidoTest {
             // La app murió antes de enseñarlo: al reabrir, el cobro interrumpido trae el cambio correcto.
             val tras = f.dao.page("venue-A", "", null, emptySet()).rows.single()
             assertEquals("El cambio correcto es \$9.99: diste \$0.51 de más · folio K3", salesNoticeChange(tras))
+        }
+    }
+
+    @Test
+    fun `la orden nueva con cupon guarda el cambio ensenado en la captura y al reabrir el aviso sale en Inicio`() = runBlocking {
+        // Codex POS r1 #3: la app murió tras guardar el cobro (fila con el cambio definitivo) y antes de enseñar el aviso.
+        val dao = mockk<PendingPaymentDao>(relaxed = true)
+        val guardada = slot<PendingPaymentEntity>()
+        coEvery { dao.insert(capture(guardada), any()) } returns Unit
+        val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns "venue-A" }
+        CashPaymentRepository(storage, dao).reservarCobro(
+            CreateOrderRequest(items = emptyList(), subtotal = 4_001, tip = 0, total = 4_001, paymentMethod = "CASH"), "staff-1",
+            cashTenderedCents = 5_000, changeCents = 999, rating = null, orderId = "order-1", orderExternalId = null, customerId = null,
+            idempotencyKey = "K4", manualMethod = null, tenderType = null, amountCents = 4_001, tipCents = 0, venueId = "venue-A",
+            cambioEnsenadoCents = 1_050,
+        )
+        assertEquals(999, guardada.captured.changeCents)
+        SalesNoticeSqlTest.Fixture().use { f ->
+            f.payment("K4", changes = mapOf("q15CaptureJson" to guardada.captured.q15CaptureJson, "amountCents" to 4_001, "orderId" to "order-1",
+                "paymentType" to "ORDER", "cashTenderedCents" to 5_000, "changeCents" to 999, "syncStatus" to "PENDING"))
+            val fila = f.dao.page("venue-A", "", null, emptySet()).rows.single()
+            assertEquals("El cambio correcto es \$9.99: diste \$0.51 de más · folio K4", salesNoticeChange(fila))
         }
     }
 

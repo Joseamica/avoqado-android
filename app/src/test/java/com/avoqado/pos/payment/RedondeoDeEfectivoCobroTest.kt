@@ -327,6 +327,28 @@ class RedondeoDeEfectivoCobroTest {
         }
     }
 
+    @Test
+    fun `cupon que cambia el escalon sin priceChanges avisa que dio de mas y guarda el cambio ensenado en la captura`() = runTest {
+        modo.value = ModoDeRedondeo.DOWN
+        // Codex POS r1 #3: vio $39.99 (cambio enseñado $10.50 de $50); el SERVIDOR dice $40.01 por el cupón, SIN `priceChanges`.
+        creada(40.01)
+        pagoResponde(Result.success(OrderRepository.CashPayResult("pay-1", null, cashRetainedCents = 4001)))
+
+        cobrar(CartState(items = listOf(linea(4499)), orderDiscount = cupon), recibido = 5000)
+        advanceUntilIdle()
+
+        assertEquals(listOf(4001), importes)
+        assertTrue(vm.avisoDePrecio.value.orEmpty(), vm.avisoDePrecio.value.orEmpty().contains("El cambio correcto es \$9.99: diste \$0.51 de más."))
+        // La primera captura guarda el cambio ENSEÑADO ($10.50) y la fila el definitivo ($9.99): al reabrir, el aviso sale en Inicio.
+        coVerify {
+            cashPaymentRepository.reservarCobro(any(), any(), cashTenderedCents = 5000, changeCents = 999, rating = any(), orderId = "order-1",
+                orderExternalId = any(), customerId = any(), idempotencyKey = any(), manualMethod = any(), tenderType = any(), amountCents = 4001,
+                tipCents = any(), splitType = any(), venueId = any(), capturadaEn = any(), cajaDelCobro = any(), enLugarDe = any(),
+                lineasDelTicket = any(), restanteEsperadoCents = any(), antesDeGuardar = any(), seDaPorCobradaAlAbandonar = any(),
+                cashRoundingCents = 0, cashRoundingMode = null, cambioEnsenadoCents = 1050)
+        }
+    }
+
     @Before
     fun setup() {
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = false)
