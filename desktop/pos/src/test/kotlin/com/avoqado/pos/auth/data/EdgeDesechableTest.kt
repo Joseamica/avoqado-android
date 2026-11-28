@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
 class EdgeDesechableTest {
     /** El gancho de salida deja `posCerrando` en true para siempre (en producción la JVM ya se va): cada prueba lo regresa. */
     @AfterTest fun soltarGancho() {
-        synchronized(turnoDeEdge) { posCerrando = false }
+        posCerrando = false
         intentoVivo = null
     }
 
@@ -70,6 +70,26 @@ class EdgeDesechableTest {
         override fun waitFor(): Int = 0
         override fun exitValue(): Int = 0
         override fun onExit(): CompletableFuture<Process> = salida
+    }
+
+    /** Manija con hora de arranque (la de esta JVM) y sin hijos: para que el `.pid` se escriba sin tocar procesos reales. */
+    private class ManijaFalsa(private val pid: Long) : ProcessHandle {
+        override fun pid() = pid
+        override fun parent(): java.util.Optional<ProcessHandle> = java.util.Optional.empty()
+        override fun children(): java.util.stream.Stream<ProcessHandle> = java.util.stream.Stream.empty()
+        override fun descendants(): java.util.stream.Stream<ProcessHandle> = java.util.stream.Stream.empty()
+        override fun info(): ProcessHandle.Info = ProcessHandle.current().info()
+        override fun onExit(): CompletableFuture<ProcessHandle> = CompletableFuture()
+        override fun supportsNormalTermination() = true
+        override fun destroy() = false
+        override fun destroyForcibly() = false
+        override fun isAlive() = true
+        override fun compareTo(other: ProcessHandle) = pid.compareTo(other.pid())
+    }
+
+    private class ProcesoConPid : ProcesoFalso() {
+        override fun pid() = 4242L
+        override fun toHandle(): ProcessHandle = ManijaFalsa(4242L)
     }
 
     @Test fun `limpiar mata el proceso y borra la carpeta`() {
@@ -613,7 +633,7 @@ class EdgeDesechableTest {
     // --- r9: cerrar el POS y arrancar Edge se turnan (sin plazos) ---
 
     private fun soltarTurno(perfil: File) {
-        synchronized(turnoDeEdge) { posCerrando = false }
+        posCerrando = false
         intentoVivo = null
         perfil.deleteRecursively(); File(perfil.path + ".pid").delete(); File(perfil.path + SUFIJO_DE_DUENO).delete()
     }
@@ -622,17 +642,48 @@ class EdgeDesechableTest {
         val perfil = Files.createTempDirectory("avoqado-google-").toFile()
         val pid = File(perfil.path + ".pid").also { it.writeText("1 2 3 4") }
         val dueno = File(perfil.path + SUFIJO_DE_DUENO).also { it.writeText("3 4") }
-        val falso = ProcesoFalso()
+        val falso = ProcesoConPid()
         intentoVivo = IntentoVivo(perfil, null)
         val arrancando = java.util.concurrent.CountDownLatch(1)
         val hilo = Thread { arrancarEnSuTurno(perfil) { arrancando.countDown(); Thread.sleep(1_500); falso } }.also { it.start() }
         try {
             arrancando.await()
             limpiarAlSalir(esperaMs = 0)
+            hilo.join()
             assertTrue(falso.muerto)
             assertFalse(perfil.exists())
-            assertFalse(pid.exists())
+            assertFalse(pid.exists(), "el .pid se escribe en el turno del arranque: el gancho lo borra después (r10 #2)")
             assertFalse(dueno.exists())
+        } finally { hilo.join(); soltarTurno(perfil) }
+    }
+
+    @Test fun `r10 - el arranque escribe el pid de Edge dentro de su turno`() {
+        val perfil = Files.createTempDirectory("avoqado-google-").toFile()
+        intentoVivo = IntentoVivo(perfil, null)
+        try {
+            val p = arrancarEnSuTurno(perfil) { ProcesoConPid() }
+            assertTrue(p != null)
+            assertTrue(File(perfil.path + ".pid").readText().startsWith("4242 "))
+            assertEquals(p, intentoVivo?.proceso)
+        } finally { soltarTurno(perfil) }
+    }
+
+    @Test fun `r10 - Windows atorado creando Edge ⇒ el POS cierra en el tope y el arranque cierra su propio Edge`() {
+        val perfil = Files.createTempDirectory("avoqado-google-").toFile()
+        val falso = ProcesoFalso()
+        intentoVivo = IntentoVivo(perfil, null)
+        val arrancando = java.util.concurrent.CountDownLatch(1)
+        val devuelto = java.util.concurrent.atomic.AtomicReference<Any?>("sin terminar")
+        val hilo = Thread { devuelto.set(arrancarEnSuTurno(perfil) { arrancando.countDown(); Thread.sleep(1_500); falso }) }.also { it.start() }
+        try {
+            arrancando.await()
+            val inicio = System.nanoTime()
+            limpiarAlSalir(esperaMs = 0, esperaTurnoMs = 200)
+            val ms = (System.nanoTime() - inicio) / 1_000_000
+            assertTrue(ms < 1_000, "el gancho no espera de más: $ms ms")
+            hilo.join()
+            assertNull(devuelto.get())
+            assertTrue(falso.muerto)
         } finally { hilo.join(); soltarTurno(perfil) }
     }
 
@@ -664,11 +715,11 @@ class EdgeDesechableTest {
         var abierto = false
         val entrar = EntrarConGoogle(180_000) { _, _ -> abierto = true; ProcesoFalso() }
         val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
-        synchronized(turnoDeEdge) { posCerrando = true }
+        posCerrando = true
         try {
             assertEquals(PaseDeGoogle.Cancelado, entrar.pedirPase(FragmentActivity(null), config))
             assertFalse(abierto)
             assertNull(intentoVivo)
-        } finally { synchronized(turnoDeEdge) { posCerrando = false } }
+        } finally { posCerrando = false }
     }
 }

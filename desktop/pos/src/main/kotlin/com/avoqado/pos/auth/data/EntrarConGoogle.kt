@@ -27,6 +27,8 @@ import java.net.Socket
 import java.net.URI
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import java.nio.file.Files
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -56,26 +58,47 @@ internal class IntentoVivo(val perfil: File, var proceso: Process?)
 
 /**
  * Crear la carpeta, arrancar Edge y cerrar el POS se turnan aquí (Codex r9 #1): si el gancho llega mientras Edge arranca,
- * espera a tenerlo y lo cierra; si llega antes, ya no se crea carpeta ni se abre Edge. No depende de cuánto tarde Windows.
+ * espera a tenerlo y lo cierra; si llega antes, ya no se crea carpeta ni se abre Edge.
  */
-internal val turnoDeEdge = Any()
-/** El gancho de salida ya corrió: ningún intento abre carpeta ni Edge. En [turnoDeEdge]; las pruebas lo regresan a false. */
-internal var posCerrando = false
+internal val turnoDeEdge = ReentrantLock()
+/** El POS está cerrando: ningún intento abre carpeta ni Edge. Lo pone el gancho ANTES de pedir el turno; las pruebas lo regresan a false. */
+@Volatile internal var posCerrando = false
 
 private val ganchoDeSalida = lazy {
     Runtime.getRuntime().addShutdownHook(Thread { runCatching { limpiarAlSalir() } })
 }
 
-/** Lo que corre el gancho: tope ~3 s (2 s a que muera Edge, borrado con pausas cortas). Sin intento vivo no hace nada. */
-internal fun limpiarAlSalir(esperaMs: Long = 200) {
-    val (vivo, proceso) = synchronized(turnoDeEdge) { posCerrando = true; intentoVivo.let { it to it?.proceso } }
-    // Sin proceso, Edge ya no va a arrancar para esta carpeta: se borran la carpeta y sus marcas (Codex r9 #2).
-    if (vivo != null) limpiar(proceso, vivo.perfil, esperaMs = esperaMs, esperaMuerteMs = 2_000)
+/**
+ * Lo que corre el gancho: tope ~13 s (10 s por el turno, 2 s a que muera Edge, borrado con pausas cortas). Sin intento vivo
+ * no hace nada. El turno se espera con tope para que el POS nunca se quede abierto si Windows se atora creando Edge (Codex r10 #1).
+ */
+internal fun limpiarAlSalir(esperaMs: Long = 200, esperaTurnoMs: Long = 10_000) {
+    posCerrando = true
+    val conTurno = runCatching { turnoDeEdge.tryLock(esperaTurnoMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+    try {
+        val vivo = intentoVivo ?: return
+        val proceso = vivo.proceso
+        // Con el turno y sin proceso, Edge ya no va a arrancar para esta carpeta: carpeta y marcas fuera (Codex r9 #2).
+        // ponytail: sin turno (Windows lleva >10 s creando Edge) sólo se borra lo que se pueda y las marcas quedan para el
+        // barrido del siguiente arranque; si ese Edge alcanza a abrir antes de que la JVM se vaya, lo cierra su propio arranque.
+        if (conTurno || proceso != null) limpiar(proceso, vivo.perfil, esperaMs = esperaMs, esperaMuerteMs = 2_000)
+        else borrarPerfil(vivo.perfil, esperaMs = esperaMs)
+    } finally {
+        if (conTurno) turnoDeEdge.unlock()
+    }
 }
 
-/** Arranca el Edge de [perfil] en su turno y lo anota para el gancho; null si el POS ya está cerrando (no se abre nada). */
-internal fun arrancarEnSuTurno(perfil: File, arrancar: () -> Process): Process? = synchronized(turnoDeEdge) {
-    if (posCerrando) null else arrancar().also { p -> intentoVivo?.takeIf { it.perfil == perfil }?.proceso = p }
+/**
+ * Arranca el Edge de [perfil] en su turno, lo anota para el gancho y escribe su `.pid` dentro del mismo turno (Codex r10 #2).
+ * null si el POS ya está cerrando: no se abre nada, y si cerró mientras Windows creaba el proceso, este mismo lo cierra.
+ */
+internal fun arrancarEnSuTurno(perfil: File, arrancar: () -> Process): Process? = turnoDeEdge.withLock {
+    if (posCerrando) return@withLock null
+    val p = arrancar()
+    if (posCerrando) { limpiar(p, null, esperaMuerteMs = 2_000); return@withLock null }
+    intentoVivo?.takeIf { it.perfil == perfil }?.proceso = p
+    runCatching { escribirPid(perfil, p.pid(), runCatching { inicioDe(p.toHandle()) }.getOrNull()) }
+    p
 }
 
 /** Un intento a la vez, desde el barrido hasta su limpieza (Codex r5 #4): «Cancelar» + Google al instante espera aquí. */
@@ -142,7 +165,7 @@ class EntrarConGoogle internal constructor(
             withContext(Dispatchers.IO) {
                 barrerRestos()
                 // En su turno: si el POS ya cierra, no se crea carpeta (el gancho ya pasó y nadie la borraría).
-                perfil = synchronized(turnoDeEdge) {
+                perfil = turnoDeEdge.withLock {
                     if (posCerrando) null else Files.createTempDirectory(PREFIJO_PERFIL).toFile().also {
                         intentoVivo = IntentoVivo(it, null)
                         File(it.path + SUFIJO_DE_DUENO).writeText(esteProceso().let { (pid, inicio) -> "$pid ${inicio ?: 0L}" })
@@ -164,7 +187,7 @@ class EntrarConGoogle internal constructor(
                 return PaseDeGoogle.Fallo(TEXTO_SIN_EDGE, causa)
             }
             // Cerrar Edge con la X cancela; si la vuelta con código llegó antes, el desenlace ya está y esto no cambia nada.
-            synchronized(turnoDeEdge) { intentoVivo?.takeIf { it.perfil == perfilDelIntento && it.proceso == null }?.proceso = proceso }
+            turnoDeEdge.withLock { intentoVivo?.takeIf { it.perfil == perfilDelIntento && it.proceso == null }?.proceso = proceso }
             // Si Edge se cierra, el código puede venir ya en camino: se le dan 2 s antes de dar por cancelado.
             proceso?.onExit()?.thenRun { CompletableFuture.delayedExecutor(ESPERA_TRAS_EDGE_MS, TimeUnit.MILLISECONDS).execute { enCursoAhora.cancelar() } }
             return when (val vuelta = enCursoAhora.esperar(state)) {
@@ -176,7 +199,7 @@ class EntrarConGoogle internal constructor(
                 // Por cualquier camino (código, cancelar, plazo o error), también si ya los cancelaron, y fuera del hilo de la pantalla.
                 withContext(NonCancellable + Dispatchers.IO) { limpiar(proceso, perfil) }
             } finally {
-                synchronized(turnoDeEdge) { if (intentoVivo?.perfil == perfil) intentoVivo = null }
+                turnoDeEdge.withLock { if (intentoVivo?.perfil == perfil) intentoVivo = null }
                 intento?.cerrar()
                 if (enCurso === intento) enCurso = null
             }
@@ -205,11 +228,9 @@ internal fun ordenDeEdge(edge: File, perfil: File, url: String): List<String> =
 /** null: el POS ya está cerrando y no se abre Edge. */
 private fun abrirEnEdge(uri: URI, perfil: File): Process? {
     val edge = buscarEdge({ System.getenv(it) }) { it.isFile } ?: throw FileNotFoundException("msedge.exe")
-    val p = arrancarEnSuTurno(perfil) {
+    return arrancarEnSuTurno(perfil) {
         ProcessBuilder(ordenDeEdge(edge, perfil, uri.toString())).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-    } ?: return null
-    runCatching { escribirPid(perfil, p.pid(), inicioDe(p.toHandle())) }
-    return p
+    }
 }
 
 /** Valores de política de Edge que hacen que el invitado se guarde o se firme: bloquean (línea de `reg query`: `  nombre  REG_TIPO  valor`). */
