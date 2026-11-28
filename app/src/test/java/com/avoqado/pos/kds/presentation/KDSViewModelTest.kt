@@ -1731,4 +1731,26 @@ class KDSViewModelTest {
         coVerify(exactly = 2) { repo.fetchBoardPage("st-barra", 100, true) }
         coVerify(exactly = 1) { repo.fetchBoardPage("st-barra", 100, false) }
     }
+
+    @Test fun `D2 N6 un Deshacer de otra pantalla que llega en la primera relectura no queda escondido por la proteccion`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
+        // Una lectura que salió antes del 200 todavía la trae como estaba (revisión 3): la protección la sigue escondiendo.
+        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(c, comanda("k1", 1_000))))
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+        assertTrue("lectura vieja: sigue escondida", vm.comandas.value.none { it.id == terminarDe })
+
+        // Otra pantalla la deshizo: regresa con una revisión más nueva que la que dio «Terminar» (la 4).
+        val regresada = c.copy(items = c.items.map { it.copy(preparation = com.avoqado.pos.kds.domain.PreparationCounts(PREPARING = 1), preparationRevision = 5) })
+        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(regresada, comanda("k1", 1_000))))
+        vm.refrescar()
+        advanceUntilIdle()
+
+        assertTrue("el Deshacer de la otra pantalla se ve", vm.comandas.value.any { it.id == terminarDe })
+    }
 }

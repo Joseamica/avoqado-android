@@ -222,6 +222,12 @@ class KDSViewModel @Inject constructor(
 
     /** M4: ids marcados LISTO hace poco → cuándo. Ver `bumpsVigentes()`. */
     private val bumpsRecientes = mutableMapOf<String, Long>()
+    /**
+     * hz:6ee38407:D2 N6: comandas que ESTA pantalla terminó → la revisión de cada fila al quedar Listo (la de la respuesta, o la
+     * que se mandó si no vino). Si una lectura la trae con una revisión más nueva, otra pantalla la deshizo: la protección de M4
+     * ya no la esconde.
+     */
+    private val revisionesDeTerminar = mutableMapOf<String, Map<String, Int>>()
 
     // Etapa 3 del KDS (3.5, D9): las dos fuentes de la mezcla por folio.
     private var delServidor: List<KDSOrder> = emptyList()
@@ -393,6 +399,7 @@ class KDSViewModel @Inject constructor(
                 // M4: un sondeo que arrancó ANTES de un LISTO puede traer todavía esa comanda — se ignora mientras
                 // el bump está en vuelo, o hasta que el servidor confirme que ya no la manda.
                 olvidarBumpsConfirmadosPorElServidor(nuevas)
+                soltarTerminadasQueRegresaron(nuevas)
                 val antes = delServidor
                 delServidor = nuevas
                 estacionDelServidor = tablero.estacion.id
@@ -632,6 +639,8 @@ class KDSViewModel @Inject constructor(
                             _exito.value = TextosDeCocina.COMANDA_TERMINADA
                             // Como un LISTO (M4): sale ya y un sondeo que salió antes no la regresa.
                             bumpsRecientes[id] = System.currentTimeMillis()
+                            revisionesDeTerminar[id] = vista.items.associate { it.id to it.preparationRevision } +
+                                r.items.associate { it.id to it.preparationRevision }
                             _comandas.value = _comandas.value.filterNot { it.id == id }
                         }
                         try {
@@ -724,6 +733,18 @@ class KDSViewModel @Inject constructor(
         val corte = System.currentTimeMillis() - VENTANA_BUMP_RECIENTE_MS
         bumpsRecientes.entries.removeAll { it.value < corte }
         return bumpsRecientes.keys
+    }
+
+    /** N6: una comanda terminada aquí que el SERVIDOR devuelve con una fila más nueva que su «Listo» regresó (Deshacer): se ve. */
+    private fun soltarTerminadasQueRegresaron(nuevas: List<KDSOrder>) {
+        revisionesDeTerminar.keys.retainAll(bumpsVigentes())
+        for (c in nuevas) {
+            val listas = revisionesDeTerminar[c.id] ?: continue
+            if (c.items.any { it.removedAt == null && it.preparation != null && it.preparationRevision > (listas[it.id] ?: -1) }) {
+                bumpsRecientes.remove(c.id)
+                revisionesDeTerminar.remove(c.id)
+            }
+        }
     }
 
     /** El servidor ya no manda estos ids: dejó de hacer falta protegerlos (no hay que esperar los 15 s). */
