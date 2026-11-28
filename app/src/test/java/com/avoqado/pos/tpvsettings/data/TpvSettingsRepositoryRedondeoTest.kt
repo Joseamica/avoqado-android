@@ -63,9 +63,8 @@ class TpvSettingsRepositoryRedondeoTest {
         assertNull(repo.cashRoundingMode.value)
     }
 
-    @Test fun `un Apagado que no llego al disco detiene la app antes de publicarse`() = runTest {
-        // Codex POS r4 #2 + R-D: si el disco no confirma, la app se detiene (aquí, [ProcesoDetenido]) y el OFF nunca llega a la memoria
-        // del cobro; el `catch (e: Exception)` del refresco no lo atrapa. Al reabrir, el disco dice UP.
+    @Test fun `un Apagado que no llego al disco no se publica`() = runTest {
+        // Codex POS r4 #2: si `commit()` devuelve false, la memoria sigue con lo que dice el disco (UP), no con un OFF que el reinicio borraría.
         val f = Fixture()
         val repo = f.repository()
         f.body = """{"data":{"cashRoundingMode":"UP"}}"""
@@ -73,11 +72,14 @@ class TpvSettingsRepositoryRedondeoTest {
 
         f.commitFalla = true
         f.body = """{"data":{"cashRoundingMode":"OFF"}}"""
-        val murio = runCatching { repo.refreshSettingsForVenue("venue-a") }.exceptionOrNull()
-        assertTrue("la app se detuvo: $murio", murio is ProcesoDetenido)
+        repo.refreshSettingsForVenue("venue-a")
 
         assertEquals("no quedó en disco: no se usa", ModoDeRedondeo.UP, repo.cashRoundingMode.value)
-        assertEquals("y el reinicio dice lo mismo", ModoDeRedondeo.UP, f.reiniciarSinRed("venue-a").cashRoundingMode.value)
+        assertEquals("y el reinicio dice lo mismo que la memoria", ModoDeRedondeo.UP, f.reiniciarSinRed("venue-a").cashRoundingMode.value)
+
+        f.commitFalla = false
+        repo.refreshSettingsForVenue("venue-a")
+        assertEquals("al quedar en disco, sí", ModoDeRedondeo.OFF, repo.cashRoundingMode.value)
     }
 
     @Test fun `morir despues de cualquier escritura nunca resucita al arrancar sin red un modo que el negocio apago`() = runTest {
@@ -150,13 +152,12 @@ class TpvSettingsRepositoryRedondeoTest {
             every { s.venueId } answers { venue }
             every { s.guardarModoDeRedondeo(any(), any()) } answers {
                 val sucursal = firstArg<String>(); val valor = secondArg<String?>()
-                if (commitFalla) throw ProcesoDetenido()
-                editar { p, _ -> p[llave(sucursal)] = valor ?: "" }
+                if (commitFalla) false else { editar { p, _ -> p[llave(sucursal)] = valor ?: "" }; true }
             }
             every { s.modoDeRedondeoDeLaSucursal(any()) } answers { prefs[llave(firstArg())] }
             every { s.olvidarModoDeRedondeoDeLaSucursal(any()) } answers {
                 val sucursal = firstArg<String>()
-                editar { p, _ -> p.remove(llave(sucursal)) }
+                editar { p, _ -> p.remove(llave(sucursal)) }; true
             }
         }
 
@@ -216,9 +217,6 @@ class TpvSettingsRepositoryRedondeoTest {
             )
         }
     }
-
-    /** Lo que hace `SecureStorage` cuando el disco no confirma: detener la app. Un `Error`, como el proceso que muere, no una `Exception`. */
-    private class ProcesoDetenido : Error()
 
     private companion object {
         /** La única llave del modo (`SecureStorage.guardarModoDeRedondeo`). */
