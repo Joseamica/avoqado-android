@@ -215,7 +215,10 @@ class MigracionCopiaDelTicketTest {
 
 internal fun SQLiteConnection.leerLargo(sql: String): Long = prepare(sql).use { it.step(); it.getLong(0) }
 
-/** v25 (redondeo de efectivo): un pago pendiente y un movimiento del cajón de la v24 llegan idénticos, con el ajuste en 0 y el modo NULL. */
+/**
+ * v25 (redondeo de efectivo): un pago pendiente y un movimiento del cajón de la v24 llegan idénticos, con el ajuste en 0 y el modo NULL;
+ * el movimiento, además, sin llave de cobro y «no se sabe» (Codex POS r3 #2: se parea por importe, como antes).
+ */
 class MigracionRedondeoDeEfectivoRoomTest {
     @Test fun `un cobro pendiente y un movimiento del cajón de la v24 llegan intactos a la v25`() {
         val carpeta = Files.createTempDirectory("migraciones")
@@ -234,8 +237,8 @@ class MigracionRedondeoDeEfectivoRoomTest {
                 val eventos = v25.volcar("cash_drawer_events")
                 assertEquals(antes[0], pagos.map { it.dropLast(2) }, "las columnas de la v24 no cambian")
                 assertEquals(listOf("0", "NULL"), pagos.single().takeLast(2))
-                assertEquals(antes[1], eventos.map { it.dropLast(1) })
-                assertEquals("0", eventos.single().last())
+                assertEquals(antes[1], eventos.map { it.dropLast(3) })
+                assertEquals(listOf("0", "NULL", "0"), eventos.single().takeLast(3))
             }
         } finally { carpeta.toFile().deleteRecursively() }
     }

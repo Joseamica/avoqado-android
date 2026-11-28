@@ -69,9 +69,11 @@ class MigracionRedondeoDeEfectivoTest {
                 assertTrue(rs.next())
                 assertEquals(listOf<Any?>(3992, 1008, 2, "{\"version\":1}", 0, null),
                     listOf(rs.getInt(1), rs.getInt(2), rs.getInt(3), rs.getString(4), rs.getInt(5), rs.getString(6)))
-                val ev = st.executeQuery("SELECT amountCents, orderId, roundingCents FROM cash_drawer_events")
+                // Codex POS r3 #2: el movimiento de la v24 queda sin llave de cobro y «no se sabe» (se parea por importe, como antes).
+                val ev = st.executeQuery("SELECT amountCents, orderId, roundingCents, paymentIdempotencyKey, paymentKeyKnown FROM cash_drawer_events")
                 assertTrue(ev.next())
-                assertEquals(listOf<Any?>(3992, "orden-1", 0), listOf(ev.getInt(1), ev.getString(2), ev.getInt(3)))
+                assertEquals(listOf<Any?>(3992, "orden-1", 0, null, 0),
+                    listOf(ev.getInt(1), ev.getString(2), ev.getInt(3), ev.getString(4), ev.getInt(5)))
             }
         }
     }

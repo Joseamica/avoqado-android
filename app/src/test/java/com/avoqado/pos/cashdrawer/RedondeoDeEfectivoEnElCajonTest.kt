@@ -42,12 +42,8 @@ class RedondeoDeEfectivoEnElCajonTest {
 
     private val abrio = haceMinutos(60)
 
-    /** Una caja con la llave de las ventas del servidor guardada en memoria (la comparten el cajón y la salida del apartado). */
-    private fun almacen(): SecureStorage = cashDrawerSecureStorage().also { st ->
-        var llaves: String? = null
-        every { st.drawerSaleKeysJson(any()) } answers { llaves }
-        every { st.setDrawerSaleKeysJson(any(), any()) } answers { llaves = secondArg() }
-    }
+    /** Codex POS r3 #2: la llave del cobro vive en cada movimiento del cajón (Room), no en un mapa aparte de las preferencias. */
+    private fun almacen(): SecureStorage = cashDrawerSecureStorage()
 
     /** El evento del servidor con su redondeo como lo serializa Prisma (texto «"0.08"»). */
     private fun ventaDelServidor(id: String, pesos: String, redondeo: String = "0.00", llave: String? = null, createdAt: Long = haceMinutos(30)) =
@@ -305,6 +301,75 @@ class RedondeoDeEfectivoEnElCajonTest {
 
         assertNull(dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")])
         assertEquals(FONDO_CENTS + 4_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    // MARK: - Codex POS r3 #2: la llave del cobro vive en cada movimiento del cajón
+
+    @Test
+    fun `cada venta del servidor guarda en su fila la llave de su cobro, o que el SERVIDOR dijo que no tiene`() = runTest {
+        val dao = caja()
+        val repo = cajon(
+            dao, emptyList(), almacen(),
+            ventaDelServidor("srv-ev-otra", "40.00", llave = "K-otra"),
+            ventaSinLlaveDeCobro("srv-ev-dash", "40.00", createdAt = haceMinutos(3)),
+            ventaDelServidor("srv-ev-vieja", "12.00"),
+        )
+
+        repo.syncFromApi()
+
+        assertEquals("K-otra" to true, dao.events.getValue("srv-ev-otra").let { it.paymentIdempotencyKey to it.paymentKeyKnown })
+        assertEquals("el campo vino con null: se sabe que no tiene", null to true,
+            dao.events.getValue("srv-ev-dash").let { it.paymentIdempotencyKey to it.paymentKeyKnown })
+        assertEquals("servidor viejo, sin el campo: no se sabe", null to false,
+            dao.events.getValue("srv-ev-vieja").let { it.paymentIdempotencyKey to it.paymentKeyKnown })
+    }
+
+    @Test
+    fun `las ventas que escribe el aparato guardan la llave de su cobro`() = runTest {
+        val dao = caja()
+        val repo = cashDrawerRepo(dao, cashDrawerClient())
+        val evento = repo.addCashSale(4_000, null, VENUE_ID, "staff-1", "Ana Ruiz", llaveDelCobro = "K", roundingCents = 8)
+        assertEquals("K" to true, evento?.let { it.paymentIdempotencyKey to it.paymentKeyKnown })
+
+        val storage = almacen()
+        val pagos = Pagos(apartadoSinRespuesta("K2"))
+        barrido(pagos, dao, cajonDe(dao, pagos, storage), storage).darPorCobradasLasAbandonadasYa().join()
+        assertEquals("K2" to true, dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K2")]?.let { it.paymentIdempotencyKey to it.paymentKeyKnown })
+    }
+
+    @Test
+    fun `mas de 500 ventas - la liquidacion sin llave mas reciente no se pierde y la salida sin respuesta anota la suya`() = runTest {
+        // El SERVIDOR manda de la más reciente a la más vieja: la liquidación de $40.00 del DASHBOARD va primero y detrás 600 ventas
+        // con llave. Con el mapa de 500 llaves, la marca «sin llave» de la liquidación se perdía y se tomaba por la gemela de K.
+        val storage = almacen()
+        val dao = caja()
+        val pagos = Pagos(apartadoSinRespuesta("K"))
+        val otras = (1..600).map { ventaDelServidor("srv-ev-$it", "12.00", llave = "K-$it", createdAt = haceMinutos(50) + it) }
+        val cajon = cajonDe(dao, pagos, storage, ventaSinLlaveDeCobro("srv-ev-dash", "40.00", createdAt = haceMinutos(3)), *otras.toTypedArray())
+        cajon.syncFromApi()
+
+        barrido(pagos, dao, cajon, storage).darPorCobradasLasAbandonadasYa().join()
+
+        assertEquals("la liquidación y K son dos ventas distintas", 4_000, dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")]?.amountCents)
+        assertEquals(FONDO_CENTS + 4_000 + 600 * 1_200 + 4_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    @Test
+    fun `control mas de 500 - si la venta mas reciente trae la llave de K, la salida no anota otra`() = runTest {
+        val storage = almacen()
+        val dao = caja()
+        val pagos = Pagos(apartadoSinRespuesta("K"))
+        val otras = (1..600).map { ventaDelServidor("srv-ev-$it", "12.00", llave = "K-$it", createdAt = haceMinutos(50) + it) }
+        val cajon = cajonDe(
+            dao, pagos, storage,
+            ventaDelServidor("srv-ev-K", "40.00", redondeo = "0.08", llave = "K", createdAt = haceMinutos(3)), *otras.toTypedArray(),
+        )
+        cajon.syncFromApi()
+
+        barrido(pagos, dao, cajon, storage).darPorCobradasLasAbandonadasYa().join()
+
+        assertNull(dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")])
+        assertEquals(FONDO_CENTS + 600 * 1_200 + 4_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
     }
 
     // MARK: - El corte: ventas exactas y el redondeo aparte

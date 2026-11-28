@@ -6,7 +6,6 @@ import com.avoqado.pos.cashdrawer.data.CashDrawerDao
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.PendingCashSales
 import com.avoqado.pos.cashdrawer.data.leerAliasDeCajas
-import com.avoqado.pos.cashdrawer.data.leerLlavesDeVentasDelServidor
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
@@ -123,6 +122,9 @@ class SalidaDelApartado @Inject constructor(
             createdAt = fila.createdAt,
             // Redondeo de efectivo: la parte del importe que es ajuste de caja, firmada en la fila (el corte enseña la venta exacta).
             roundingCents = fila.cashRoundingCents,
+            // Codex POS r3 #2: la llave de su cobro, en la fila.
+            paymentIdempotencyKey = fila.id,
+            paymentKeyKnown = true,
         )
         if (cajon.insertarEventoSiNoExiste(evento) == -1L) {
             Log.d(TAG, "💵 La venta del cobro ${fila.id} ya estaba en el cajón: no se anota dos veces")
@@ -160,12 +162,11 @@ class SalidaDelApartado @Inject constructor(
         val ventas = cajon.getSessionEvents(sesion).filter { it.type == CashDrawerEventType.CASH_SALE.name && esDelServidor(it.id) && it.id !in yaEstaban }
         // 🔴 Redondeo de efectivo: primero por la LLAVE del cobro (la que el servidor mandó con su venta, D23). La venta que trae la llave
         // de K es su gemela, del importe que sea; la que trae OTRA llave nunca lo es, aunque sea del mismo importe ($40.00 justos son
-        // comunes con el redondeo). La que el SERVIDOR dijo sin llave (`SIN_LLAVE_DEL_COBRO`, una liquidación del DASHBOARD) tampoco.
-        // Sólo las ventas de las que no se sabe la llave (servidor viejo) se buscan por importe, como antes.
-        val llaves = leerLlavesDeVentasDelServidor(secureStorage, fila.venueId)
-        if (ventas.any { llaves[it.id] == fila.id }) return true
+        // comunes con el redondeo). La que el SERVIDOR dijo sin llave (una liquidación del DASHBOARD) tampoco. Codex POS r3 #2: la llave
+        // vive en la fila del cajón, sin tope. Sólo las ventas de las que no se sabe la llave (servidor viejo) se buscan por importe.
+        if (ventas.any { it.paymentKeyKnown && it.paymentIdempotencyKey == fila.id }) return true
         return ventas.any {
-            it.id !in llaves && it.amountCents == importeCents &&
+            !it.paymentKeyKnown && it.amountCents == importeCents &&
                 (fila.orderId == null || it.orderId == fila.orderId) && it.createdAt in desde..hasta
         }
     }

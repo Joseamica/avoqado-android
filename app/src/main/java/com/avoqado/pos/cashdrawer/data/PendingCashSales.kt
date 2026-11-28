@@ -64,7 +64,17 @@ data class VentaConfirmadaPorPrimeraVez(
      * (servidor viejo) = false, como hoy.
      */
     val sinLlave: Boolean = false,
-)
+) {
+    companion object {
+        /** Codex POS r3 #2: la venta del SERVIDOR leída de su fila, con la llave de su cobro tal como quedó en el cajón. */
+        fun de(venta: CashDrawerEventEntity) = VentaConfirmadaPorPrimeraVez(
+            orderId = venta.orderId,
+            totalCents = venta.amountCents,
+            deOtroCobro = venta.paymentIdempotencyKey != null,
+            sinLlave = venta.paymentKeyKnown && venta.paymentIdempotencyKey == null,
+        )
+    }
+}
 
 /**
  * Los cobros en efectivo que este aparato YA cobró y que el server TODAVÍA no ha
