@@ -1598,7 +1598,13 @@ class CashDrawerRepository @Inject constructor(
                 // de ahí: la salida de un apartado y la protección de la cola la consultan en Room, sin mapa aparte ni tope.
                 if (!yaEstaba && !adoptada) ventasNuevasDelServer += VentaConfirmadaPorPrimeraVez.de(event)
             }
-            dao.insertEvent(event)
+            // 🔴 Codex POS r4 #1: una certeza de llave nunca se degrada. Si la fila (la mía adoptada o la de una lectura anterior) ya sabía
+            // de qué cobro es, y esta lectura viene SIN el campo (al SERVIDOR le falló la consulta de llaves), se conserva lo sabido; sólo
+            // un campo presente (con llave o `null`) la cambia.
+            val anterior = if (event.paymentKeyKnown) null else dao.getEvent(event.id)?.takeIf { it.paymentKeyKnown }
+            dao.insertEvent(
+                anterior?.let { event.copy(paymentIdempotencyKey = it.paymentIdempotencyKey, paymentKeyKnown = true) } ?: event,
+            )
             event.id
         }
 

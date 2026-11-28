@@ -372,6 +372,38 @@ class RedondeoDeEfectivoEnElCajonTest {
         assertEquals(FONDO_CENTS + 600 * 1_200 + 4_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
     }
 
+    // MARK: - Codex POS r4 #1: una certeza de llave nunca se degrada
+
+    @Test
+    fun `una segunda lectura sin el campo no borra que la liquidacion del DASHBOARD no tiene llave y el corte suma 80`() = runTest {
+        // 1ª lectura: la liquidación trae `paymentIdempotencyKey: null` explícito. 2ª lectura, con K todavía en vuelo: al SERVIDOR le
+        // falló la consulta de llaves y manda el mismo movimiento SIN el campo. Después K sale a la cola sin respuesta.
+        val storage = almacen()
+        val dao = caja()
+        val pagos = Pagos(apartadoSinRespuesta("K"))
+        cajonDe(dao, pagos, storage, ventaSinLlaveDeCobro("srv-ev-dash", "40.00", createdAt = haceMinutos(3))).syncFromApi()
+        val cajon = cajonDe(dao, pagos, storage, ventaDelServidor("srv-ev-dash", "40.00", createdAt = haceMinutos(3)))
+        cajon.syncFromApi()
+        assertEquals("lo que ya se sabía se conserva", null to true,
+            dao.events.getValue("srv-ev-dash").let { it.paymentIdempotencyKey to it.paymentKeyKnown })
+
+        barrido(pagos, dao, cajon, storage).darPorCobradasLasAbandonadasYa().join()
+
+        assertEquals("la liquidación no es la gemela de K", 4_000, dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")]?.amountCents)
+        assertEquals(FONDO_CENTS + 8_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    @Test
+    fun `control - un campo presente si cambia la certeza, y una lectura sin campo no borra una llave ya sabida`() = runTest {
+        val dao = caja()
+        cajon(dao, emptyList(), almacen(), ventaSinLlaveDeCobro("srv-ev-x", "40.00", createdAt = haceMinutos(3))).syncFromApi()
+        cajon(dao, emptyList(), almacen(), ventaDelServidor("srv-ev-x", "40.00", llave = "K", createdAt = haceMinutos(3))).syncFromApi()
+        assertEquals("K" to true, dao.events.getValue("srv-ev-x").let { it.paymentIdempotencyKey to it.paymentKeyKnown })
+
+        cajon(dao, emptyList(), almacen(), ventaDelServidor("srv-ev-x", "40.00", createdAt = haceMinutos(3))).syncFromApi()
+        assertEquals("K" to true, dao.events.getValue("srv-ev-x").let { it.paymentIdempotencyKey to it.paymentKeyKnown })
+    }
+
     // MARK: - El corte: ventas exactas y el redondeo aparte
 
     private val abierta = CashDrawerSessionEntity(
