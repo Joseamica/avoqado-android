@@ -298,4 +298,19 @@ class KdsReglasTest {
         assertEquals(setOf("round:a:st-barra"), foliosLocalesCerrados(locales, listOf("round:a:st-barra", "round:c:st-barra", "round:z:st-barra")))
         assertEquals(emptySet<String>(), foliosLocalesCerrados(locales, emptyList()))
     }
+
+    @Test fun `D2 el dialogo nombra la mesa o, sin mesa, el folio, y avisa lo que la caja tiene que liberar`() {
+        val viva = conTiempos(PreparationCounts(HELD = 1), PreparationCounts(HELD = 2), PreparationCounts(PENDING = 1), PreparationCounts(HELD = 1))
+        assertEquals("¿Terminar la comanda de Mesa 3?", TextosDeCocina.terminarTitulo(viva.copy(orderType = "Mesa 3")))
+        assertEquals("¿Terminar la comanda de #t?", TextosDeCocina.terminarTitulo(viva))
+        // Regla F: sólo lo retenido de un producto de varias estaciones (lo libera la caja en todas); lo anulado no cuenta.
+        val varias = viva.copy(items = viva.items.mapIndexed { i, it -> when (i) {
+            0, 2 -> it.copy(stationCount = 2)
+            3 -> it.copy(stationCount = 2, removedAt = "2026-11-27T12:00:00.000Z")
+            else -> it
+        } })
+        assertEquals(listOf("Plato 0"), porLiberarEnCaja(varias))
+        assertEquals("La caja todavía tiene que liberar: Plato 0, Flan", TextosDeCocina.cajaTieneQueLiberar(listOf("Plato 0", "Flan")))
+        assertEquals(emptyList<String>(), porLiberarEnCaja(viva))
+    }
 }

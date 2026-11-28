@@ -126,6 +126,10 @@ fun botonTerminar(comanda: KDSOrder, capacidades: PreparationCapabilities, puede
     return BotonTerminar.HABILITADO
 }
 
+/** Regla F: lo que «Terminar» no toca (retenido de un producto de varias estaciones: lo libera la caja en todas), por nombre. */
+fun porLiberarEnCaja(comanda: KDSOrder): List<String> = comanda.items
+    .filter { it.removedAt == null && (it.stationCount ?: 1) > 1 && (it.preparation?.HELD ?: 0) > 0 }.map { it.productName }.distinct()
+
 // MARK: - KDS 3.6: los tiempos de una mesa
 
 /** Los platillos de UN tiempo de la tarjeta. [tiempo] `null` = sin encabezado. */
@@ -267,6 +271,19 @@ object TextosDeCocina {
     const val APAGAR_SIN_IMPRESORA = "Las comandas dejan de llegar a la pantalla y vuelven a salir en la impresora de cocina de la caja."
     const val ENTENDIDO = "Entendido"
     const val CANCELAR = "Cancelar"
+    // hz:6ee38407:D2 «Terminar comanda»
+    const val TERMINAR_COMANDA = "Terminar comanda"
+    const val TERMINAR_SIN_RED = "Sin conexión: márcala producto por producto o espera a que regrese la red"
+    const val TERMINAR_PENDIENTE = "Espera a que se sincronice"
+    const val TERMINAR_DETALLE = "Todo lo que falta queda listo, también lo que espera su tiempo."
+    const val TERMINAR = "Terminar"
+    const val COMANDA_TERMINADA = "Comanda terminada"
+    const val TERMINAR_INCIERTO = "No se pudo confirmar. Revisa el tablero cuando vuelva la red."
+    const val TERMINAR_CAMBIO = "La comanda cambió. Revisa el tablero."
+    /** La mesa si la tiene («Mesa 3», como la píldora de la tarjeta); si no, su folio como el encabezado («#123»). */
+    fun terminarTitulo(comanda: KDSOrder) =
+        "¿Terminar la comanda de ${comanda.orderType.takeIf { it.startsWith("Mesa ") } ?: "#${comanda.orderNumber}"}?"
+    fun cajaTieneQueLiberar(nombres: List<String>) = "La caja todavía tiene que liberar: ${nombres.joinToString(", ")}"
 
     fun sinPantalla(estacion: String) = "$estacion no tiene pantalla de cocina"
     fun prenderPara(estacion: String) = "Prender pantalla para $estacion"

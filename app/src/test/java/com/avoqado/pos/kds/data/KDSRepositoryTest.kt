@@ -290,14 +290,15 @@ class KDSRepositoryTest {
             com.avoqado.pos.kds.domain.PreparationLineaDelServidor("i2", com.avoqado.pos.kds.domain.PreparationCounts(READY = 2), 1))), respuesta)
     }
 
-    @Test fun `D2 regla G sin respuesta, 502 a 504 o cuerpo ilegible es incierto`() = runTest {
+    @Test fun `D2 regla G sin respuesta, cualquier 5xx o cuerpo ilegible es incierto`() = runTest {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
         assertEquals("sin red", TerminarRespuesta.Incierto, repo.terminar("k1", vistas))
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         assertEquals("sin respuesta (tiempo agotado)", TerminarRespuesta.Incierto, repo.terminar("k1", vistas))
-        for (codigo in 502..504) {
+        // Cualquier 5xx: un 500 no prueba que no se escribió (pudo tronar después del COMMIT).
+        for (codigo in listOf(500, 501, 502, 503, 504, 505)) {
             server.enqueue(MockResponse().setResponseCode(codigo).setBody("<html>Bad gateway</html>"))
-            assertEquals("proxy $codigo", TerminarRespuesta.Incierto, repo.terminar("k1", vistas))
+            assertEquals("servidor $codigo", TerminarRespuesta.Incierto, repo.terminar("k1", vistas))
         }
         server.enqueue(MockResponse().setBody("<html>no es json</html>"))
         assertEquals("200 ilegible", TerminarRespuesta.Incierto, repo.terminar("k1", vistas))

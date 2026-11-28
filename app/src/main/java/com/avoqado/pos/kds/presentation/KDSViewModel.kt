@@ -560,13 +560,97 @@ class KDSViewModel @Inject constructor(
             try {
                 val repository = preparationRepository ?: error("Actualiza la app para usar preparación por producto")
                 if (!repository.negotiated(venueId)) repository.refreshCapabilities(venueId)
+                // hz:6ee38407:D2 regla C: con su «Terminar» en vuelo, ningún avance de esta comanda se guarda (se reproduciría encima).
+                if (orderId in _terminando.value) return@launch
+                avanzando[orderId] = (avanzando[orderId] ?: 0) + 1
                 // D17: lo que se libera desde la cocina no imprime el papel «LIBERAR» (la cocina ya lo ve en su pantalla).
-                repository.act(venueId, listOf(row), action, quantity, from, reason, withPaper = false, fromKitchen = true)
+                try { repository.act(venueId, listOf(row), action, quantity, from, reason, withPaper = false, fromKitchen = true) }
+                finally { val n = (avanzando[orderId] ?: 1) - 1; if (n <= 0) avanzando.remove(orderId) else avanzando[orderId] = n }
                 publicar(desdeServidor = false, sonar = false)
                 _exito.value = "${action.label}: $quantity · ${item.productName}"
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { _aviso.value = AvisoDeCocina(e.message ?: "No se pudo guardar el avance", esError = true) }
         }
+    }
+
+    // MARK: - hz:6ee38407:D2 «Terminar comanda» (sólo con internet; nunca por la cola)
+
+    /** Comandas cuyo «Terminar» va al SERVIDOR: su botón trabaja y no acepta otro toque, y sus avances no se guardan. */
+    private val _terminando = MutableStateFlow<Set<String>>(emptySet())
+    val terminando: StateFlow<Set<String>> = _terminando.asStateFlow()
+
+    /** Regla C: cuántos avances de cada comanda se están guardando ahora mismo (mientras, no se termina). */
+    private val avanzando = mutableMapOf<String, Int>()
+
+    /**
+     * La pantalla confirma antes. Una llamada directa: el SERVIDOR deja Listo todo lo que falta, en una transacción. Sin respuesta
+     * no se reenvía sola (regla G): se dice y el tablero se relee, ahora y en cada sondeo.
+     */
+    fun terminarComanda(id: String) {
+        val comanda = _comandas.value.firstOrNull { it.id == id } ?: return
+        if (id in _terminando.value) return
+        val venueId = kdsRepository.venueIdActual() ?: return
+        val repository = preparationRepository ?: return
+        val filas = comanda.items.filter { it.removedAt == null }.mapNotNull { preparationLine(comanda, it) }
+        // El diálogo pudo quedarse abierto al caerse la red: sólo con internet.
+        if (_sinConexion.value) {
+            _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_SIN_RED, esError = false)
+            return
+        }
+        if ((avanzando[id] ?: 0) > 0) {
+            _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_PENDIENTE, esError = false)
+            return
+        }
+        _terminando.value = _terminando.value + id
+        viewModelScope.launch {
+            try {
+                // Regla C: lo pintado puede ir atrasado; el repositorio sabe si algo de estas filas espera sincronizarse.
+                val pendientes = try { repository.pendingKeys(venueId, filas) }
+                    catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+                if (pendientes == null || pendientes.isNotEmpty()) {
+                    _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_PENDIENTE, esError = false)
+                    return@launch
+                }
+                when (val r = kdsRepository.terminar(id, filas.map { com.avoqado.pos.kds.data.FilaVista(it.id, it.preparationRevision) })) {
+                    is com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado -> {
+                        // Regla G: el 200 manda. Se dice primero: si la caché o la relectura fallan, sigue confirmado.
+                        if (r.pendientesDeLiberar.isNotEmpty()) {
+                            _aviso.value = AvisoDeCocina(TextosDeCocina.cajaTieneQueLiberar(r.pendientesDeLiberar), esError = false)
+                        } else if (r.terminada) {
+                            _exito.value = TextosDeCocina.COMANDA_TERMINADA
+                            // Como un LISTO (M4): sale ya y un sondeo que salió antes no la regresa.
+                            bumpsRecientes[id] = System.currentTimeMillis()
+                            _comandas.value = _comandas.value.filterNot { it.id == id }
+                        }
+                        try {
+                            // Regla E: unidas por id a las filas conocidas, sólo si son más nuevas, en lotes de 100.
+                            com.avoqado.pos.kds.domain.unirDevueltas(filas, r.items).chunked(100)
+                                .forEach { repository.merge(venueId, it, acceptBaseline = true) }
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { Log.w(TAG, "No se guardó la respuesta de Terminar (la relectura la corrige): ${e.message}") }
+                        releerTrasTerminar()
+                    }
+                    com.avoqado.pos.kds.data.TerminarRespuesta.Incierto -> {
+                        _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_INCIERTO, esError = false)
+                        releerTrasTerminar()
+                    }
+                    is com.avoqado.pos.kds.data.TerminarRespuesta.Rechazado -> {
+                        val cambio = r.codigo == "KDS_FINISH_STALE"
+                        _aviso.value = AvisoDeCocina(if (cambio) TextosDeCocina.TERMINAR_CAMBIO else r.mensaje, esError = true)
+                        if (cambio) releerTrasTerminar()
+                    }
+                }
+            } finally {
+                _terminando.value = _terminando.value - id
+            }
+        }
+    }
+
+    /** Si la relectura falla, el sondeo de cada 10 s vuelve a leer: nada de lo ya dicho cambia. */
+    private suspend fun releerTrasTerminar() {
+        try { guardarFoto(); refrescarTablero() }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Log.w(TAG, "No se releyó el tablero tras Terminar: ${e.message}") }
     }
 
     /**

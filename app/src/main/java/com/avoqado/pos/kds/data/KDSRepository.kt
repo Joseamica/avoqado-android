@@ -196,8 +196,8 @@ class KDSRepository @Inject constructor(
     /**
      * hz:6ee38407:D2 «Terminar comanda»: todo lo que falta de la comanda con tiempos queda Listo, en UNA llamada directa al SERVIDOR.
      * Sólo con internet y NUNCA por la cola: sin respuesta no se reenvía sola. [vistas] es la revisión que vio la cocina de cada fila
-     * (si algo cambió, 409 `KDS_FINISH_STALE`). Regla G: `200` legible = confirmado; sin respuesta, `502–504` o cuerpo ilegible =
-     * incierto (no se afirma que no se terminó); cualquier otro «no» = su mensaje.
+     * (si algo cambió, 409 `KDS_FINISH_STALE`). Regla G: `200` legible = confirmado; sin respuesta, cualquier `5xx` (un 500 no prueba
+     * que no se escribió) o cuerpo ilegible = incierto (no se afirma que no se terminó); un `4xx` = su mensaje.
      */
     suspend fun terminar(kdsId: String, vistas: List<FilaVista>): TerminarRespuesta {
         val (venueId, token) = sesion() ?: return TerminarRespuesta.Rechazado("Sin sesión o sin sucursal", null)
@@ -209,7 +209,7 @@ class KDSRepository @Inject constructor(
                     ?: TerminarRespuesta.Incierto
             },
             onFailure = { e ->
-                if (e is KdsHttpException && e.status !in 502..504) TerminarRespuesta.Rechazado(e.message.orEmpty(), e.codigo)
+                if (e is KdsHttpException && e.status < 500) TerminarRespuesta.Rechazado(e.message.orEmpty(), e.codigo)
                 else TerminarRespuesta.Incierto
             },
         )
@@ -670,7 +670,7 @@ sealed interface TerminarRespuesta {
     data class Confirmado(val terminada: Boolean, val pendientesDeLiberar: List<String>, val items: List<PreparationLineaDelServidor>) : TerminarRespuesta
     /** No se sabe si se terminó: no se reenvía sola; se relee el tablero cuando vuelva la red. */
     data object Incierto : TerminarRespuesta
-    /** El SERVIDOR dijo que no y no escribió nada. */
+    /** Un `4xx`: el SERVIDOR dijo que no y no escribió nada. */
     data class Rechazado(val mensaje: String, val codigo: String?) : TerminarRespuesta
 }
 
