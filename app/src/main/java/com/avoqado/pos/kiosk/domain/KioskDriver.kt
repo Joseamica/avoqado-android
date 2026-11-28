@@ -524,7 +524,7 @@ class KioskDriver @Inject constructor(
                         kiosk.show(
                             KioskContent.Offer(
                                 customerName = "",
-                                packs = list.map { KioskPack(it.id, it.name, it.priceCents, it.detail) },
+                                packs = list.map { KioskPack(it.id, it.name, it.priceCents, it.detail, it.validityDays) },
                             ),
                         )
                     }
@@ -576,7 +576,7 @@ class KioskDriver @Inject constructor(
         kiosk.show(KioskContent.Paying(customerName = "", pack = pack, payUrl = null))
 
         work = scope.launch {
-            val checkout = kioskCheckIn.packCheckout(pack.id, phone).getOrElse {
+            val checkout = kioskCheckIn.packCheckout(pack.id, phone, pack.priceCents, pack.validityDays).getOrElse {
                 // Una cancelación («Regresar») también llega como falla: ésa no se pinta.
                 if (isActive) (kiosk.content.value as? KioskContent.Paying)?.let { kiosk.show(it.copy(failed = true)) }
                 return@launch

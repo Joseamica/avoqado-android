@@ -236,6 +236,8 @@ data class KioskPack(
     val priceCents: Int,
     /** "Vence en 3 meses", o null. */
     val detail: String?,
+    /** Vigencia que enseñó el kiosco; se manda al comprar para el cotejo «El paquete cambió». */
+    val validityDays: Int? = null,
 )
 
 /**
@@ -255,6 +257,12 @@ data class KioskPerson(
      * normal, así que la pantalla NO puede darlo por hecho.
      */
     val spotLabel: String? = null,
+    /** Lugares de la reserva (un grupo llega junto). */
+    val partySize: Int = 1,
+    /** Últimos 2 dígitos del teléfono, para distinguir homónimas. */
+    val phoneHint: String? = null,
+    /** «an•••@gmail.com». */
+    val emailHint: String? = null,
 )
 
 /**

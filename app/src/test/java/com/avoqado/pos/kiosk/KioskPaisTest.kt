@@ -30,7 +30,7 @@ class KioskPaisTest {
 
     private val pack = KioskPack("p1", "10 clases", 150_000, null)
     private val api = mockk<KioskCheckInApi>().also {
-        coEvery { it.packCheckout(any(), any()) } returns Result.failure(IOException())
+        coEvery { it.packCheckout(any(), any(), any(), any()) } returns Result.failure(IOException())
         coEvery { it.checkIn(any(), any(), any(), any()) } returns Result.failure(IOException())
         // Asistencia verificada: sin ancla de hora del servidor (no se guarda en la cola) y sin llave de QR.
         every { it.horaDelServidorMs() } returns null
@@ -57,7 +57,7 @@ class KioskPaisTest {
         teclear("2025550123")
         kiosk.onSearch?.invoke()
 
-        coVerify { api.packCheckout("p1", "+12025550123") }
+        coVerify { api.packCheckout("p1", "+12025550123", 150_000, null) }
     }
 
     @Test
@@ -67,7 +67,7 @@ class KioskPaisTest {
         teclear("5512345678")
         kiosk.onSearch?.invoke()
 
-        coVerify { api.packCheckout("p1", "+525512345678") }
+        coVerify { api.packCheckout("p1", "+525512345678", 150_000, null) }
     }
 
     @Test

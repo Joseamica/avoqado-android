@@ -2,6 +2,7 @@ package com.avoqado.pos.kiosk
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.kiosk.data.KioskCheckInApi
+import com.avoqado.pos.kiosk.data.KioskCheckInApi.CodeRequest
 import com.avoqado.pos.kiosk.data.PackCheckout
 import com.avoqado.pos.kiosk.data.PackStatus
 import com.avoqado.pos.kiosk.domain.KioskPerson
@@ -14,6 +15,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,25 +45,28 @@ class KioskCheckInApiTest {
 
         assertEquals(
             PackCheckout("https://pay/x", "cs_1", "2026-10-28T18:00:00.000Z"),
-            api().packCheckout("p1", "+525512345678").getOrThrow(),
+            api().packCheckout("p1", "+525512345678", 49900, 30).getOrThrow(),
         )
         val req = server.takeRequest()
         assertEquals("/api/v1/mobile/venues/v1/kiosk/pack-checkout", req.path)
-        assertEquals("""{"packId":"p1","phone":"+525512345678"}""", req.body.readUtf8())
+        assertEquals(
+            """{"packId":"p1","phone":"+525512345678","shown":{"priceCents":49900,"validityDays":30}}""",
+            req.body.readUtf8(),
+        )
     }
 
     @Test
     fun `packCheckout sin url es falla, nunca un QR vacio`() = runTest {
         server.enqueue(MockResponse().setBody("""{"url":null,"sessionId":"cs_1"}"""))
 
-        assertTrue(api().packCheckout("p1", "+525512345678").isFailure)
+        assertTrue(api().packCheckout("p1", "+525512345678", 49900, 30).isFailure)
     }
 
     @Test
     fun `packCheckout con error del servidor es falla`() = runTest {
         server.enqueue(MockResponse().setResponseCode(403).setBody("""{"message":"No podemos venderte este paquete aquí."}"""))
 
-        assertTrue(api().packCheckout("p1", "+525512345678").isFailure)
+        assertTrue(api().packCheckout("p1", "+525512345678", 49900, 30).isFailure)
     }
 
     @Test
@@ -155,5 +160,163 @@ class KioskCheckInApiTest {
 
         assertEquals("1", server.takeRequest().getHeader("X-Avoqado-Background"))
         assertEquals("1", server.takeRequest().getHeader("X-Avoqado-Background"))
+    }
+
+    // MARK: - hz:d46b99a0 · lista con nombres + código de llegada
+
+    private val cap = "x-kiosk-capabilities"
+
+    private fun rosterJson(people: String, next: String?, sessionId: String = "cs1") =
+        """{"roster":{"classTitle":"Yoga","startsAt":"2026-10-28T19:10:00.000Z","staffFirstName":null,"people":[$people],
+        "closesAt":"$C","closesInMs":1200000,"classSessionId":"$sessionId","nextCursor":${next?.let { "\"$it\"" }}}}"""
+
+    private fun personas(desde: Int, n: Int) = (desde until desde + n).joinToString(",") {
+        """{"reservationId":"r$it","displayName":"P$it","checkedIn":false,"spotLabel":null,"partySize":1,"phoneHint":null,"emailHint":null}"""
+    }
+
+    @Test
+    fun `las rutas de la app nueva mandan la capacidad y las dos viejas de la cola no`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"roster":null}"""))
+        server.enqueue(MockResponse().setBody("""{"outcome":"ALREADY_CHECKED_IN"}"""))
+        server.enqueue(MockResponse().setBody("""{"outcome":"CHECKED_IN","display":{"displayName":"Ana R."}}"""))
+        server.enqueue(MockResponse().setBody("""{"packs":[]}"""))
+        server.enqueue(MockResponse().setBody("""{"url":"https://pay/x","sessionId":"cs_1"}"""))
+        server.enqueue(MockResponse().setBody("""{}"""))
+        server.enqueue(MockResponse().setBody("""{"reservationId":"r1","display":{}}"""))
+
+        api().roster()
+        api().requestCode("r1")
+        api().confirmCode("r1", "07", "a-1")
+        api().packs()
+        api().packCheckout("p1", "+525512345678", 100, null)
+        api().checkInReservation("v1", "r1", C, 1)
+        api().checkIn("5512345678")
+
+        repeat(5) { assertEquals("checkin-code-v1", server.takeRequest().getHeader(cap)) }
+        assertNull(server.takeRequest().getHeader(cap))
+        assertNull(server.takeRequest().getHeader(cap))
+    }
+
+    @Test
+    fun `roster sigue el cursor con la clase de la primera pagina y junta las 401 personas`() = runTest {
+        server.enqueue(MockResponse().setBody(rosterJson(personas(0, 200), "r199")))
+        server.enqueue(MockResponse().setBody(rosterJson(personas(200, 200), "r399")))
+        server.enqueue(MockResponse().setBody(rosterJson(personas(400, 1), null)))
+
+        val r = api().roster().getOrThrow()!!
+
+        assertEquals(401, r.people.size)
+        assertEquals("r400", r.people.last().reservationId)
+        assertEquals("/api/v1/mobile/venues/v1/kiosk/roster", server.takeRequest().path)
+        assertEquals("/api/v1/mobile/venues/v1/kiosk/roster?classSessionId=cs1&cursor=r199", server.takeRequest().path)
+        assertEquals("/api/v1/mobile/venues/v1/kiosk/roster?classSessionId=cs1&cursor=r399", server.takeRequest().path)
+    }
+
+    @Test
+    fun `roster con una pagina que falla falla entera`() = runTest {
+        server.enqueue(MockResponse().setBody(rosterJson(personas(0, 2), "r1")))
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"message":"x"}"""))
+
+        assertTrue(api().roster().isFailure)
+    }
+
+    @Test
+    fun `roster parsea partySize, phoneHint y emailHint`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                rosterJson(
+                    """{"reservationId":"r1","displayName":"Ana R.","checkedIn":false,"spotLabel":null,"partySize":3,"phoneHint":"21","emailHint":"an•••@gmail.com"}""",
+                    null,
+                ),
+            ),
+        )
+
+        val p = api().roster().getOrThrow()!!.people.single()
+        assertEquals(KioskPerson("r1", "Ana R.", false, null, 3, "21", "an•••@gmail.com"), p)
+    }
+
+    @Test
+    fun `packs lee validityDays`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"packs":[{"id":"p1","name":"10","price":499,"validityDays":30},{"id":"p2","name":"5","price":100,"validityDays":null}]}"""))
+
+        val l = api().packs().getOrThrow()
+        assertEquals(30, l[0].validityDays)
+        assertNull(l[1].validityDays)
+    }
+
+    @Test
+    fun `requestCode hace POST sin body y parsea los tres desenlaces`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"outcome":"SENT","phoneHint":"21","emailHint":null,"channels":{"whatsapp":true,"email":false},
+                "attemptsLeft":3,"deliveriesLeft":2,"resendInMs":30000,"reused":true}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"outcome":"NOT_SENT","reason":"SIN_CONTACTO"}"""))
+        server.enqueue(MockResponse().setBody("""{"outcome":"ALREADY_CHECKED_IN"}"""))
+
+        assertEquals(CodeRequest.Sent("21", null, true, false, 3, 2, 30_000L, true), api().requestCode("r1").getOrThrow())
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/mobile/venues/v1/kiosk/reservations/r1/code", req.path)
+        assertEquals(0L, req.bodySize)
+        assertEquals(CodeRequest.NotSent("SIN_CONTACTO"), api().requestCode("r1").getOrThrow())
+        assertEquals(CodeRequest.AlreadyCheckedIn, api().requestCode("r1").getOrThrow())
+    }
+
+    @Test
+    fun `requestCode 429 es Rejected y red caida es IOException`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"message":"Demasiados intentos"}"""))
+        val e = api().requestCode("r1").exceptionOrNull() as KioskCheckInApi.Rejected
+        assertEquals(429, e.status)
+
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        assertTrue(api().requestCode("r1").exceptionOrNull() is IOException)
+    }
+
+    @Test
+    fun `confirmCode manda code y attemptId y mapea 200 nuevo y ya registrado`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"outcome":"CHECKED_IN","checkedInNow":true,"attemptsLeft":3,"display":{"displayName":"Ana R.","spotLabel":"Tapete 4"}}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"outcome":"ALREADY_CHECKED_IN","checkedInNow":true,"attemptsLeft":2,"display":{"displayName":"Ana R.","spotLabel":null}}"""))
+
+        assertEquals(KioskCheckInApi.CodeConfirmed(false, true, 3, "Ana R.", "Tapete 4"), api().confirmCode("r1", "07", "att-1").getOrThrow())
+        val req = server.takeRequest()
+        assertEquals("/api/v1/mobile/venues/v1/kiosk/reservations/r1/check-in", req.path)
+        assertEquals("""{"code":"07","attemptId":"att-1"}""", req.body.readUtf8())
+        val ya = api().confirmCode("r1", "07", "att-1").getOrThrow()
+        assertTrue(ya.alreadyCheckedIn)
+        assertEquals(2, ya.attemptsLeft)
+    }
+
+    @Test
+    fun `confirmCode mapea 422 wrong, 409 locked, 409 contacto y otros 409 a Rejected`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(422).setBody("""{"message":"x","code":"KIOSK_CODE_WRONG","details":{"attemptsLeft":2,"checkedInNow":false}}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"x","code":"KIOSK_CODE_LOCKED","details":{"attemptsLeft":0,"checkedInNow":false}}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"x","code":"KIOSK_CODE_CONTACT_CHANGED"}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"clase cancelada","code":"RESERVATION_NOT_CHECKINABLE"}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"Primero pide tu código.","code":"KIOSK_CODE_NOT_SENT","details":{"attemptsLeft":3,"checkedInNow":false}}"""))
+
+        val w = api().confirmCode("r1", "07", "a").exceptionOrNull() as KioskCheckInApi.WrongCode
+        assertEquals(2, w.attemptsLeft)
+        assertFalse(w.checkedInNow)
+        assertTrue(api().confirmCode("r1", "07", "a").exceptionOrNull() is KioskCheckInApi.CodeLocked)
+        assertTrue(api().confirmCode("r1", "07", "a").exceptionOrNull() is KioskCheckInApi.ContactChanged)
+        assertTrue(api().confirmCode("r1", "07", "a").exceptionOrNull() is KioskCheckInApi.Rejected)
+        val ns = api().confirmCode("r1", "07", "a").exceptionOrNull() as KioskCheckInApi.Rejected
+        assertEquals("KIOSK_CODE_NOT_SENT", ns.code)
+        assertEquals(3, ns.attemptsLeft)
+    }
+
+    @Test
+    fun `packCheckout 409 KIOSK_PACK_CHANGED es PackChanged y sin red es IOException`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"El paquete cambió. Revísalo antes de pagar.","code":"KIOSK_PACK_CHANGED"}"""))
+        assertTrue(api().packCheckout("p1", "+525512345678", 49900, 30).exceptionOrNull() is KioskCheckInApi.PackChanged)
+
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        assertTrue(api().packCheckout("p1", "+525512345678", 49900, null).exceptionOrNull() is IOException)
     }
 }

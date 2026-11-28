@@ -6,6 +6,7 @@ import com.avoqado.pos.kiosk.domain.KioskPerson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -14,6 +15,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -22,6 +24,12 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
+
+/** hz:d46b99a0: la app se anuncia con esto; el SERVIDOR sólo manda nombres y pide el código a quien lo trae. */
+internal const val KIOSK_CAPABILITIES = "checkin-code-v1"
+
+/** Sólo las rutas de la app nueva. La cola de toques guardados por la versión anterior NO lo manda (el SERVIDOR la sigue como hoy). */
+private fun Request.Builder.conCapacidad(): Request.Builder = header("x-kiosk-capabilities", KIOSK_CAPABILITIES)
 
 /**
  * El respaldo del kiosco: "no aparezco en la lista".
@@ -91,7 +99,52 @@ class KioskCheckInApi @Inject constructor(
     class OutsideWindow(message: String? = null) : Exception(message)
 
     /** Cualquier otra respuesta HTTP que no es éxito, con el texto del SERVIDOR (lo que la cuarentena enseña). */
-    class Rejected(val status: Int, message: String, val code: String? = null) : Exception(message)
+    class Rejected(
+        val status: Int,
+        message: String,
+        val code: String? = null,
+        /** `details.attemptsLeft` de los errores del código (null si el SERVIDOR no lo manda). */
+        val attemptsLeft: Int? = null,
+        val checkedInNow: Boolean? = null,
+    ) : Exception(message)
+
+    /** 422 `KIOSK_CODE_WRONG`: el código no coincide; quedan [attemptsLeft] intentos. */
+    class WrongCode(val attemptsLeft: Int, val checkedInNow: Boolean, message: String? = null) : Exception(message)
+
+    /** 409 `KIOSK_CODE_LOCKED`: ya no quedan intentos (o el código ya se usó): que lo registren en el mostrador. */
+    class CodeLocked(message: String? = null) : Exception(message)
+
+    /** 409 `KIOSK_CODE_CONTACT_CHANGED`: el personal cambió el contacto después de reservar: mostrador. */
+    class ContactChanged(message: String? = null) : Exception(message)
+
+    /** 409 `KIOSK_PACK_CHANGED`: el precio o la vigencia del paquete cambiaron desde que el kiosco los enseñó. */
+    class PackChanged(message: String? = null) : Exception(message)
+
+    /** Respuesta de «pedir código». */
+    sealed interface CodeRequest {
+        data class Sent(
+            val phoneHint: String?,
+            val emailHint: String?,
+            val whatsapp: Boolean,
+            val email: Boolean,
+            val attemptsLeft: Int,
+            val deliveriesLeft: Int,
+            val resendInMs: Long,
+            val reused: Boolean,
+        ) : CodeRequest
+
+        data class NotSent(val reason: String) : CodeRequest
+        data object AlreadyCheckedIn : CodeRequest
+    }
+
+    /** Lo mínimo para pintar la confirmación con código. */
+    data class CodeConfirmed(
+        val alreadyCheckedIn: Boolean,
+        val checkedInNow: Boolean,
+        val attemptsLeft: Int,
+        val displayName: String,
+        val spotLabel: String?,
+    )
 
     /**
      * La clase del kiosco ahora mismo, o null si no hay ninguna en ventana. La ventana la calcula el SERVIDOR (0.e):
@@ -100,40 +153,151 @@ class KioskCheckInApi @Inject constructor(
     suspend fun roster(): Result<KioskRosterDto?> = withContext(Dispatchers.IO) {
         runCatching {
             val venueId = secureStorage.venueId ?: error("No venue")
+            val first = rosterPage(venueId, null, null) ?: return@runCatching null
+            // La lista llega por páginas: se piden hasta que el SERVIDOR deja de dar cursor. Una que falla tumba la consulta
+            // entera (se queda la lista anterior, como sin red). ponytail: sin tope de páginas; sólo se corta si el cursor no avanza.
+            val people = first.dto.people.toMutableList()
+            var cursor = first.nextCursor
+            while (cursor != null) {
+                val sessionId = first.dto.classSessionId ?: error("Lista sin clase")
+                val page = rosterPage(venueId, sessionId, cursor) ?: error("La clase ya no está en la lista")
+                people += page.dto.people
+                if (page.nextCursor == cursor) error("Cursor repetido")
+                cursor = page.nextCursor
+            }
+            first.dto.copy(people = people)
+        }
+    }
+
+    private class RosterPage(val dto: KioskRosterDto, val nextCursor: String?)
+
+    private fun rosterPage(venueId: String, classSessionId: String?, cursor: String?): RosterPage? {
+        val url = "${baseUrlProvider()}/mobile/venues/$venueId/kiosk/roster".toHttpUrl().newBuilder().apply {
+            if (classSessionId != null) addQueryParameter("classSessionId", classSessionId)
+            if (cursor != null) addQueryParameter("cursor", cursor)
+        }.build()
+        val req = Request.Builder()
+            .url(url)
+            .conCapacidad()
+            // Corre sola cada 15 s en la pantalla del cliente: un 403 no puede abrirle un diálogo al cajero.
+            .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
+            .get()
+            .build()
+        return kioskClient.newCall(req).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throw rejected(res.code, body)
+            anclar(res)
+            val roster = json.parseToJsonElement(body).jsonObject["roster"] as? JsonObject ?: return@use null
+            val dto = KioskRosterDto(
+                classTitle = roster.text("classTitle") ?: "Tu clase",
+                startsAt = roster.text("startsAt").orEmpty(),
+                staffFirstName = roster.text("staffFirstName"),
+                people = roster["people"]?.jsonArray.orEmpty().map { it.jsonObject }.map { p ->
+                    KioskPerson(
+                        reservationId = p.text("reservationId") ?: error("Persona sin reserva"),
+                        displayName = p.text("displayName") ?: "Invitada",
+                        checkedIn = p["checkedIn"]?.jsonPrimitive?.booleanOrNull == true,
+                        spotLabel = p.text("spotLabel"),
+                        partySize = p.text("partySize")?.toIntOrNull() ?: 1,
+                        phoneHint = p.text("phoneHint"),
+                        emailHint = p.text("emailHint"),
+                    )
+                },
+                // Sin cierre no hay forma de guardar una llegada sin red: es falla, no una lista que nunca caduca.
+                closesAt = roster.text("closesAt") ?: error("Lista sin cierre"),
+                closesInMs = roster["closesInMs"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: error("Lista sin cierre"),
+                // Un servidor viejo no trae los conteos: se cuentan de su lista.
+                arrivedCount = roster["arrivedCount"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
+                expectedCount = roster["expectedCount"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
+                classSessionId = roster.text("classSessionId"),
+            )
+            RosterPage(dto, roster.text("nextCursor"))
+        }
+    }
+
+    /**
+     * Pide (o «Reenvía») el código de llegada de [reservationId]: `POST …/code` sin body. Corre con el tope de 10 s.
+     * 429 y cualquier otro rechazo ⇒ [Rejected]; red ⇒ `IOException` tal cual.
+     */
+    suspend fun requestCode(reservationId: String): Result<CodeRequest> = withContext(Dispatchers.IO) {
+        runCatching {
+            val venueId = secureStorage.venueId ?: error("No venue")
             val req = Request.Builder()
-                .url("${baseUrlProvider()}/mobile/venues/$venueId/kiosk/roster")
-                // Corre sola cada 15 s en la pantalla del cliente: un 403 no puede abrirle un diálogo al cajero.
-                .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
-                .get()
+                .url("${baseUrlProvider()}/mobile/venues/$venueId/kiosk/reservations/$reservationId/code")
+                .conCapacidad()
+                .post(ByteArray(0).toRequestBody(null))
                 .build()
             kioskClient.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw rejected(res.code, body)
                 anclar(res)
-                val roster = json.parseToJsonElement(body).jsonObject["roster"] as? JsonObject ?: return@use null
-                KioskRosterDto(
-                    classTitle = roster.text("classTitle") ?: "Tu clase",
-                    startsAt = roster.text("startsAt").orEmpty(),
-                    staffFirstName = roster.text("staffFirstName"),
-                    people = roster["people"]?.jsonArray.orEmpty().map { it.jsonObject }.map { p ->
-                        KioskPerson(
-                            reservationId = p.text("reservationId") ?: error("Persona sin reserva"),
-                            displayName = p.text("displayName") ?: "Invitada",
-                            checkedIn = p["checkedIn"]?.jsonPrimitive?.booleanOrNull == true,
-                            spotLabel = p.text("spotLabel"),
+                val root = json.parseToJsonElement(body).jsonObject
+                when (root.text("outcome")) {
+                    "SENT" -> {
+                        val canales = root["channels"] as? JsonObject
+                        CodeRequest.Sent(
+                            phoneHint = root.text("phoneHint"),
+                            emailHint = root.text("emailHint"),
+                            whatsapp = canales?.get("whatsapp")?.jsonPrimitive?.booleanOrNull == true,
+                            email = canales?.get("email")?.jsonPrimitive?.booleanOrNull == true,
+                            attemptsLeft = root.text("attemptsLeft")?.toIntOrNull() ?: error("Sin intentos"),
+                            deliveriesLeft = root.text("deliveriesLeft")?.toIntOrNull() ?: error("Sin envíos"),
+                            resendInMs = root.text("resendInMs")?.toLongOrNull() ?: error("Sin espera"),
+                            reused = root["reused"]?.jsonPrimitive?.booleanOrNull == true,
                         )
-                    },
-                    // Sin cierre no hay forma de guardar una llegada sin red: es falla, no una lista que nunca caduca.
-                    closesAt = roster.text("closesAt") ?: error("Lista sin cierre"),
-                    closesInMs = roster["closesInMs"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: error("Lista sin cierre"),
-                    // Asistencia verificada: el servidor ya no manda nombres, sólo cuántos llegaron. Un servidor viejo no
-                    // trae los conteos: se cuentan de su lista.
-                    arrivedCount = roster["arrivedCount"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
-                    expectedCount = roster["expectedCount"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
-                )
+                    }
+                    "NOT_SENT" -> CodeRequest.NotSent(root.text("reason") ?: "NO_SALIO")
+                    "ALREADY_CHECKED_IN" -> CodeRequest.AlreadyCheckedIn
+                    else -> error("Respuesta desconocida")
+                }
             }
         }
     }
+
+    /**
+     * Registra la llegada con el código de 2 dígitos. [attemptId] lo genera quien llama y se REUSA al reintentar el mismo
+     * intento (el SERVIDOR contesta lo de la primera vez sin gastar otro).
+     *
+     * 422 `KIOSK_CODE_WRONG` ⇒ [WrongCode]; 409 `KIOSK_CODE_LOCKED` ⇒ [CodeLocked]; 409 `KIOSK_CODE_CONTACT_CHANGED` ⇒
+     * [ContactChanged]; cualquier otro rechazo ⇒ [Rejected]; red ⇒ `IOException` tal cual.
+     */
+    suspend fun confirmCode(reservationId: String, code: String, attemptId: String): Result<CodeConfirmed> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val venueId = secureStorage.venueId ?: error("No venue")
+                val payload = buildJsonObject {
+                    put("code", JsonPrimitive(code))
+                    put("attemptId", JsonPrimitive(attemptId))
+                }
+                val req = Request.Builder()
+                    .url("${baseUrlProvider()}/mobile/venues/$venueId/kiosk/reservations/$reservationId/check-in")
+                    .conCapacidad()
+                    .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(jsonMedia))
+                    .build()
+                kioskClient.newCall(req).execute().use { res ->
+                    val body = res.body?.string().orEmpty()
+                    if (!res.isSuccessful) {
+                        val e = rejected(res.code, body)
+                        when {
+                            res.code == 422 && e.code == "KIOSK_CODE_WRONG" -> throw WrongCode(e.attemptsLeft ?: 0, e.checkedInNow == true, e.message)
+                            res.code == 409 && e.code == "KIOSK_CODE_LOCKED" -> throw CodeLocked(e.message)
+                            res.code == 409 && e.code == "KIOSK_CODE_CONTACT_CHANGED" -> throw ContactChanged(e.message)
+                            else -> throw e
+                        }
+                    }
+                    anclar(res)
+                    val root = json.parseToJsonElement(body).jsonObject
+                    val display = root["display"] as? JsonObject
+                    CodeConfirmed(
+                        alreadyCheckedIn = root.text("outcome") == "ALREADY_CHECKED_IN",
+                        checkedInNow = root["checkedInNow"]?.jsonPrimitive?.booleanOrNull == true,
+                        attemptsLeft = root.text("attemptsLeft")?.toIntOrNull() ?: 0,
+                        displayName = display?.text("displayName") ?: "Tú",
+                        spotLabel = display?.text("spotLabel"),
+                    )
+                }
+            }
+        }
 
     /**
      * Registra la llegada de [reservationId] en la sucursal [venueId] de la FILA (no la de la sesión: la llegada pudo
@@ -180,7 +344,14 @@ class KioskCheckInApi @Inject constructor(
     /** El error del servidor viene como `{ message, code }` en la raíz (`app.ts`, manejador de `AppError`). */
     private fun rejected(status: Int, body: String): Rejected {
         val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-        return Rejected(status, root?.text("message") ?: "HTTP $status", root?.text("code"))
+        val details = root?.get("details") as? JsonObject
+        return Rejected(
+            status,
+            root?.text("message") ?: "HTTP $status",
+            root?.text("code"),
+            attemptsLeft = details?.text("attemptsLeft")?.toIntOrNull(),
+            checkedInNow = (details?.get("checkedInNow") as? JsonPrimitive)?.booleanOrNull,
+        )
     }
 
     private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
@@ -264,7 +435,7 @@ class KioskCheckInApi @Inject constructor(
     }
 
     /** Un paquete comprable, con su precio de CATÁLOGO. El kiosco nunca lo cambia. */
-    data class Pack(val id: String, val name: String, val priceCents: Int, val detail: String?)
+    data class Pack(val id: String, val name: String, val priceCents: Int, val detail: String?, val validityDays: Int?)
 
     /** Lo que el kiosco puede ofrecer. El precio sale del catálogo, no de la pantalla. */
     suspend fun packs(): Result<List<Pack>> = withContext(Dispatchers.IO) {
@@ -272,6 +443,7 @@ class KioskCheckInApi @Inject constructor(
             val venueId = secureStorage.venueId ?: error("No venue")
             val req = Request.Builder()
                 .url("${baseUrlProvider()}/mobile/venues/$venueId/kiosk/packs")
+                .conCapacidad()
                 .get()
                 .build()
             client.newCall(req).execute().use { res ->
@@ -288,6 +460,7 @@ class KioskCheckInApi @Inject constructor(
                             name = p["name"]?.jsonPrimitive?.contentOrNull ?: "Paquete",
                             priceCents = Math.round(pesos * 100).toInt(),
                             detail = p["description"]?.jsonPrimitive?.contentOrNull,
+                            validityDays = p["validityDays"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
                         )
                     }
             }
@@ -302,20 +475,38 @@ class KioskCheckInApi @Inject constructor(
      * cobraba y el servidor no podía entregar (D3 del pizarrón). Sin `url` o sin `sessionId` es
      * falla: nunca se pinta un QR vacío.
      */
-    suspend fun packCheckout(packId: String, phone: String): Result<PackCheckout> = withContext(Dispatchers.IO) {
+    suspend fun packCheckout(
+        packId: String,
+        phone: String,
+        shownPriceCents: Int,
+        shownValidityDays: Int?,
+    ): Result<PackCheckout> = withContext(Dispatchers.IO) {
         runCatching {
             val venueId = secureStorage.venueId ?: error("No venue")
             val payload = buildJsonObject {
                 put("packId", JsonPrimitive(packId))
                 put("phone", JsonPrimitive(phone))
+                // Lo que el kiosco enseñó: si cambió en el catálogo, el SERVIDOR contesta 409 «El paquete cambió».
+                put(
+                    "shown",
+                    buildJsonObject {
+                        put("priceCents", JsonPrimitive(shownPriceCents))
+                        put("validityDays", shownValidityDays?.let { JsonPrimitive(it) } ?: JsonNull)
+                    },
+                )
             }
             val req = Request.Builder()
                 .url("${baseUrlProvider()}/mobile/venues/$venueId/kiosk/pack-checkout")
+                .conCapacidad()
                 .post(json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), payload).toRequestBody(jsonMedia))
                 .build()
             client.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) error("HTTP ${res.code}")
+                if (!res.isSuccessful) {
+                    val e = rejected(res.code, body)
+                    if (res.code == 409 && e.code == "KIOSK_PACK_CHANGED") throw PackChanged(e.message)
+                    error("HTTP ${res.code}")
+                }
                 val root = json.parseToJsonElement(body).jsonObject
                 PackCheckout(
                     url = root["url"]?.jsonPrimitive?.contentOrNull ?: error("Sin enlace de pago"),
@@ -358,6 +549,8 @@ data class KioskRosterDto(
     val closesInMs: Long,
     val arrivedCount: Int? = null,
     val expectedCount: Int? = null,
+    /** La clase listada: con ella se piden las páginas siguientes de ESA clase. */
+    val classSessionId: String? = null,
 )
 
 /** El pago de un paquete, listo para enseñarse como QR. */
