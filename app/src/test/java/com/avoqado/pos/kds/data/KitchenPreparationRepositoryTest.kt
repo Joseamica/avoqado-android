@@ -282,4 +282,44 @@ class KitchenPreparationRepositoryTest {
         assertEquals(listOf("orders:update", "orders:create"), prendido.permissionsFor(PreparationAction.DELIVER))
         assertEquals(1, prendido.capabilities.value.kitchenDoneVersion)
     }
+
+    // hz:6ee38407:D2: otra pantalla terminó la comanda mientras ésta tenía encolados «Liberar → Preparar → Listo». El SERVIDOR los
+    // reconoce con `yaAplicada` y contesta SU revisión (6), menor que la que esta tablet proyectó (8): nada queda pendiente ni truena.
+    private fun guardada(local: com.avoqado.pos.kds.domain.PreparationLocalLine) = CachedPayloadEntity("preparation:v1:line", "v1",
+        com.avoqado.pos.kds.domain.PreparationPeerProtocol.json.encodeToString(com.avoqado.pos.kds.domain.PreparationLocalLine.serializer(), local), 100)
+    private fun ack(id: String, revision: Int, yaAplicada: Boolean) = com.avoqado.pos.core.data.local.database.SyncIntentEntity(
+        id, "v1", "staff-a", 1, "KDS_ITEM_PROGRESS", "{}", status = "ACKED",
+        resultJson = """{"orderId":"order","items":[{"id":"line","preparation":{"READY":1},"preparationRevision":$revision${if (yaAplicada) ",\"yaAplicada\":true" else ""}}]}""")
+
+    @Test fun `D2 avances encolados que el servidor reconocio tras Terminar comanda no dejan la fila pendiente`() = runTest {
+        val repo = repository()
+        val base = line.copy(preparation = PreparationCounts(HELD = 1), preparationRevision = 5)
+        val efectos = listOf(com.avoqado.pos.kds.domain.PreparationEffect("rel", 5, PreparationAction.RELEASE, 1),
+            com.avoqado.pos.kds.domain.PreparationEffect("ini", 6, PreparationAction.START, 1),
+            com.avoqado.pos.kds.domain.PreparationEffect("lis", 7, PreparationAction.READY, 1))
+        coEvery { cache.preparationSnapshots("v1", listOf("preparation:v1:line")) } returns
+            listOf(guardada(com.avoqado.pos.kds.domain.PreparationLocalLine(base, efectos)))
+        coEvery { intents.preparationStatuses("v1", any()) } returns listOf(ack("rel", 6, true), ack("ini", 6, true), ack("lis", 6, true))
+        val escritas = io.mockk.slot<List<CachedPayloadEntity>>()
+        coEvery { cache.upsertAll(capture(escritas)) } returns Unit
+
+        val fila = repo.merge("v1", listOf(base.copy(preparation = PreparationCounts(READY = 1), preparationRevision = 6))).single()
+
+        assertEquals(PreparationCounts(READY = 1), fila.preparation); assertEquals(6, fila.preparationRevision)
+        val guardado = com.avoqado.pos.kds.domain.PreparationPeerProtocol.json.decodeFromString(
+            com.avoqado.pos.kds.domain.PreparationLocalLine.serializer(), escritas.captured.single().json)
+        assertEquals(emptyList<com.avoqado.pos.kds.domain.PreparationEffect>(), guardado.effects)
+    }
+
+    @Test fun `D2 una lectura mas vieja que el ACK no regresa la fila`() = runTest {
+        val repo = repository()
+        val base = line.copy(preparation = PreparationCounts(PENDING = 1), preparationRevision = 5)
+        val inicio = com.avoqado.pos.kds.domain.PreparationEffect("ini", 5, PreparationAction.START, 1)
+        coEvery { cache.preparationSnapshots("v1", listOf("preparation:v1:line")) } returns
+            listOf(guardada(com.avoqado.pos.kds.domain.PreparationLocalLine(base, listOf(inicio))))
+        // ACK normal: el servidor ya va en la 6, pero la lectura que llega salió antes (revisión 5).
+        coEvery { intents.preparationStatuses("v1", any()) } returns listOf(ack("ini", 6, false))
+        val fila = repo.merge("v1", listOf(base)).single()
+        assertEquals(PreparationCounts(PREPARING = 1), fila.preparation); assertEquals(6, fila.preparationRevision)
+    }
 }

@@ -290,11 +290,26 @@ class KitchenPreparationRepository @Inject constructor(
         val statuses = ids.chunked(200).flatMap { intents.preparationStatuses(venueId, it) }.associateBy { it.id }
         val rejected = statuses.values.filter { it.status == SyncIntentEntity.STATUS_REJECTED }.map { it.id }.toSet()
         if (rejected.isNotEmpty()) _notice.value = "Una acción no fue aceptada: ${(statuses[rejected.first()]?.message ?: "otro compañero cambió el producto").trimEnd().removeSuffix(".")}. Revisa su estado antes de repetirla."
-        val corrected = local.map { saved -> saved.copy(effects = saved.effects.filterNot { it.intentId in rejected }) }
+        // hz:6ee38407:D2: un avance ya confirmado cuya revisión de ACK (la del SERVIDOR) ya está en la línea base también sobra. Tras
+        // «Terminar comanda» en otra pantalla, los avances encolados aquí vuelven con `yaAplicada` y una revisión MENOR que la que esta
+        // tablet proyectó: sin esto se quedaban «pendientes» para siempre y su proyección tronaba.
+        val confirmadas = statuses.values.filter { it.status == SyncIntentEntity.STATUS_ACKED }
+            .associate { it.id to revisionesDelAck(it.resultJson) }
+        val corrected = local.map { saved -> saved.copy(effects = saved.effects.filterNot {
+            it.intentId in rejected || (confirmadas[it.intentId]?.get(saved.base.id) ?: Int.MAX_VALUE) <= saved.base.preparationRevision
+        }) }
         cache.upsertAll(corrected.map { cached(venueId, it) })
         corrected.map { it.projected() }
         }
     }
+
+    /** `resultJson.items` de un ACK de avance: id de la fila → su revisión en el SERVIDOR. Ilegible o sin renglones: vacío (nada se suelta). */
+    private fun revisionesDelAck(resultJson: String?): Map<String, Int> = runCatching {
+        json.parseToJsonElement(resultJson ?: return emptyMap()).jsonObject["items"]!!.jsonArray.mapNotNull { item ->
+            val o = item.jsonObject
+            o["id"]?.jsonPrimitive?.contentOrNull?.let { id -> o["preparationRevision"]?.jsonPrimitive?.intOrNull?.let { id to it } }
+        }.toMap()
+    }.getOrDefault(emptyMap())
 
     suspend fun pendingKeys(venueId: String, lines: List<PreparationLine>): Set<String> = lines.chunked(100).flatMap { rows ->
         cache.preparationSnapshots(venueId, rows.map { rowKey(venueId, it) }).mapNotNull { record ->
