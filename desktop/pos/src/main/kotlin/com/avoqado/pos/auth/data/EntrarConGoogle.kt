@@ -44,9 +44,11 @@ private const val ESPERA_POR_CONEXION_MS = 5_000
 private const val CONEXIONES_A_LA_VEZ = 4
 
 private const val PREFIJO_PERFIL = "avoqado-google-"
+/** Archivo vacío dentro de la carpeta del intento: sólo se barren carpetas que el POS marcó como suyas (Codex r6 #3). */
+internal const val MARCA_DE_DUENO = ".avoqado-pos"
 
 /** Un intento a la vez, desde el barrido hasta su limpieza (Codex r5 #4): «Cancelar» + Google al instante espera aquí. */
-private val unIntentoALaVez = Mutex()
+internal val unIntentoALaVez = Mutex()
 
 /**
  * Reemplazo de escritorio (la Auth Tab de Chrome no existe en Windows), con la misma forma pública que el de Android
@@ -56,8 +58,8 @@ private val unIntentoALaVez = Mutex()
 @Singleton
 class EntrarConGoogle internal constructor(
     private val plazoMs: Long = ESPERA_DE_GOOGLE_MS,
-    /** Nombre del valor de política de Edge que impide entrar sin guardar la sesión, o null (producción: lee el registro). */
-    private val politicaDeEdge: () -> String? = { null },
+    /** Si se puede abrir Edge según sus políticas (producción: lee el registro). */
+    private val politicaDeEdge: () -> DecisionDePolitica = { DecisionDePolitica.Abrir },
     /** Abre Edge con la carpeta de perfil del intento y devuelve su proceso para cerrarlo al terminar (null en pruebas). */
     private val abrirNavegador: (URI, File) -> Process?,
 ) {
@@ -86,7 +88,10 @@ class EntrarConGoogle internal constructor(
         enCurso?.cancelar()
     }
 
-    private suspend fun pedirPorElNavegador(clientId: String): PaseDeGoogle = unIntentoALaVez.withLock { intentar(clientId) }
+    /** El plazo cuenta desde el toque: la espera del candado, las políticas y el barrido también gastan de los 3 min (Codex r6). */
+    private suspend fun pedirPorElNavegador(clientId: String): PaseDeGoogle =
+        withTimeoutOrNull(plazoMs) { unIntentoALaVez.withLock { intentar(clientId) } }
+            ?: PaseDeGoogle.Fallo(TEXTO_SIN_RESPUESTA, "plazo de 3 min agotado sin vuelta del navegador")
 
     private suspend fun intentar(clientId: String): PaseDeGoogle {
         val verificador = nuevoVerificador()
@@ -96,34 +101,36 @@ class EntrarConGoogle internal constructor(
         var proceso: Process? = null
         var intento: Intento? = null
         try {
-            val politica = withContext(Dispatchers.IO) { politicaDeEdge() }
-            if (politica != null) return PaseDeGoogle.Fallo(TEXTO_EDGE_ADMINISTRADO, "política de Edge: $politica")
+            when (val politica = withContext(Dispatchers.IO) { politicaDeEdge() }) {
+                is DecisionDePolitica.Politica -> return PaseDeGoogle.Fallo(TEXTO_EDGE_ADMINISTRADO, "política de Edge: ${politica.nombre}")
+                is DecisionDePolitica.NoSePuedeLeer ->
+                    return PaseDeGoogle.Fallo(TEXTO_APARATO, "no se pudieron leer las políticas de Edge: ${politica.motivo}")
+                DecisionDePolitica.Abrir -> Unit
+            }
             withContext(Dispatchers.IO) {
                 barrerRestos()
-                perfil = Files.createTempDirectory(PREFIJO_PERFIL).toFile()
+                perfil = Files.createTempDirectory(PREFIJO_PERFIL).toFile().also { File(it, MARCA_DE_DUENO).createNewFile() }
             }
             val perfilDelIntento = perfil!!
             val enCursoAhora = Intento(ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")))
             intento = enCursoAhora
             enCurso = enCursoAhora
             val redirectUri = "http://127.0.0.1:${enCursoAhora.servidor.localPort}"
-            // El plazo cuenta desde ANTES de abrir el navegador: abrirlo también gasta de los 3 min (Codex r2 #6).
-            val pase = withTimeoutOrNull(plazoMs) {
-                try {
-                    val url = URI(urlDeGoogle(clientId, redirectUri, state, retoPkce(verificador)))
-                    withContext(Dispatchers.IO) { proceso = abrirNavegador(url, perfilDelIntento) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    val causa = "${e.javaClass.simpleName}: ${e.message.orEmpty()}"
-                    return@withTimeoutOrNull PaseDeGoogle.Fallo(TEXTO_SIN_EDGE, causa)
-                }
-                when (val vuelta = enCursoAhora.esperar(state)) {
-                    is Vuelta.Codigo -> PaseDeGoogle.Codigo(vuelta.code, verificador, redirectUri)
-                    else -> PaseDeGoogle.Cancelado
-                }
+            try {
+                val url = URI(urlDeGoogle(clientId, redirectUri, state, retoPkce(verificador)))
+                withContext(Dispatchers.IO) { proceso = abrirNavegador(url, perfilDelIntento) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val causa = "${e.javaClass.simpleName}: ${e.message.orEmpty()}"
+                return PaseDeGoogle.Fallo(TEXTO_SIN_EDGE, causa)
             }
-            return pase ?: PaseDeGoogle.Fallo(TEXTO_SIN_RESPUESTA, "3 min sin vuelta del navegador")
+            // Cerrar Edge con la X cancela; si la vuelta con código llegó antes, el desenlace ya está y esto no cambia nada.
+            proceso?.onExit()?.thenRun { enCursoAhora.cancelar() }
+            return when (val vuelta = enCursoAhora.esperar(state)) {
+                is Vuelta.Codigo -> PaseDeGoogle.Codigo(vuelta.code, verificador, redirectUri)
+                else -> PaseDeGoogle.Cancelado
+            }
         } finally {
             try {
                 // Por cualquier camino (código, cancelar, plazo o error), también si ya los cancelaron, y fuera del hilo de la pantalla.
@@ -158,7 +165,7 @@ private fun abrirEnEdge(uri: URI, perfil: File): Process {
     val edge = buscarEdge({ System.getenv(it) }) { it.isFile } ?: throw FileNotFoundException("msedge.exe")
     val p = ProcessBuilder(ordenDeEdge(edge, perfil, uri.toString()))
         .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-    runCatching { escribirPid(perfil, p.pid(), p.toHandle().info().startInstant().orElse(null)?.toEpochMilli()) }
+    runCatching { escribirPid(perfil, p.pid(), inicioDe(p.toHandle())) }
     return p
 }
 
@@ -173,40 +180,72 @@ internal fun motivoDePoliticaDeEdge(salidas: List<String?>): String? {
             "userdatadir" -> if (tipo.startsWith("REG_")) return "UserDataDir"
             "browserguestmodeenabled" -> if (tipo == "REG_DWORD" && valor == "0x0") return "BrowserGuestModeEnabled"
             "browsersignin" -> if (tipo == "REG_DWORD" && valor == "0x2") return "BrowserSignin"
+            "ambientauthenticationinprivatemodesenabled" ->
+                if (tipo == "REG_DWORD" && (valor == "0x2" || valor == "0x3")) return "AmbientAuthenticationInPrivateModesEnabled"
+            "edgedefaultprofileenabled" -> if (tipo.startsWith("REG_")) return "EdgeDefaultProfileEnabled"
         }
     }
     return null
 }
 
-private val LLAVES_DE_POLITICA = listOf("HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HKCU\\SOFTWARE\\Policies\\Microsoft\\Edge")
+/** Salida de un `reg query`: [codigo] null = tronó o pasó de 5 s. */
+internal class ResultadoReg(val codigo: Int?, val salida: String?)
 
-private fun politicaDeEdgeEnElRegistro(): String? = motivoDePoliticaDeEdge(LLAVES_DE_POLITICA.map { llave ->
-    try {
-        val p = ProcessBuilder("reg", "query", llave).redirectErrorStream(true).start()
-        val salida = CompletableFuture.supplyAsync { p.inputStream.readBytes().toString(Charsets.ISO_8859_1) }
-        if (!p.waitFor(5, TimeUnit.SECONDS)) { p.destroyForcibly(); error("reg query tardó más de 5 s") }
-        if (p.exitValue() == 0) salida.get(1, TimeUnit.SECONDS) else null   // 1 = la llave no existe: sin políticas
-    } catch (e: Exception) {
-        System.err.println("No se pudo leer $llave: ${e.message}")
-        null
-    }
-})
-
-/** `<carpeta>.pid` con «pid inicio-en-ms» (hermano de la carpeta): si el POS cae, el siguiente arranque cierra ese Edge. */
-internal fun escribirPid(perfil: File, pid: Long, inicioMs: Long?) {
-    if (inicioMs != null) File(perfil.path + ".pid").writeText("$pid $inicioMs")
+internal sealed interface DecisionDePolitica {
+    object Abrir : DecisionDePolitica
+    data class Politica(val nombre: String) : DecisionDePolitica
+    data class NoSePuedeLeer(val motivo: String) : DecisionDePolitica
 }
 
-/** Mata Edge (y lo que lanzó) y borra su carpeta. Nunca lanza. */
+/**
+ * [padres] = `Policies` de HKLM y HKCU (existen en todo Windows: si no se leen, el registro no es confiable); [edge] = las
+ * llaves de Edge (salida 0 se analiza, 1 = no existe = sin políticas, otra cosa = no se pudo leer ⇒ no se abre Edge).
+ */
+internal fun decidirPoliticas(padres: List<ResultadoReg>, edge: List<ResultadoReg>): DecisionDePolitica {
+    padres.firstOrNull { it.codigo != 0 }?.let { return DecisionDePolitica.NoSePuedeLeer("Policies salió ${it.codigo ?: "con error o plazo"}") }
+    edge.firstOrNull { it.codigo != 0 && it.codigo != 1 }
+        ?.let { return DecisionDePolitica.NoSePuedeLeer("llave de Edge salió ${it.codigo ?: "con error o plazo"}") }
+    val motivo = motivoDePoliticaDeEdge(edge.filter { it.codigo == 0 }.map { it.salida })
+    return if (motivo != null) DecisionDePolitica.Politica(motivo) else DecisionDePolitica.Abrir
+}
+
+private val LLAVES_PADRE = listOf("HKLM\\SOFTWARE\\Policies", "HKCU\\SOFTWARE\\Policies")
+private val LLAVES_DE_EDGE = listOf("HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HKCU\\SOFTWARE\\Policies\\Microsoft\\Edge")
+
+private fun consultarReg(llave: String): ResultadoReg = try {
+    val p = ProcessBuilder("reg", "query", llave).redirectErrorStream(true).start()
+    val salida = CompletableFuture.supplyAsync { p.inputStream.readBytes().toString(Charsets.ISO_8859_1) }
+    if (!p.waitFor(5, TimeUnit.SECONDS)) { p.destroyForcibly(); error("reg query tardó más de 5 s") }
+    ResultadoReg(p.exitValue(), if (p.exitValue() == 0) salida.get(1, TimeUnit.SECONDS) else null)
+} catch (e: Exception) {
+    System.err.println("No se pudo leer $llave: ${e.message}")
+    ResultadoReg(null, null)
+}
+
+private fun politicaDeEdgeEnElRegistro(): DecisionDePolitica =
+    decidirPoliticas(LLAVES_PADRE.map(::consultarReg), LLAVES_DE_EDGE.map(::consultarReg))
+
+private fun inicioDe(h: ProcessHandle): Long? = h.info().startInstant().orElse(null)?.toEpochMilli()
+
+/** Este POS: su pid y su instante de arranque. */
+private fun esteProceso(): Pair<Long, Long?> = ProcessHandle.current().let { it.pid() to inicioDe(it) }
+
+/**
+ * `<carpeta>.pid` con «pidEdge inicioEdge pidPos inicioPos» (hermano de la carpeta): si el POS cae, el siguiente arranque cierra
+ * ese Edge, salvo que su POS dueño siga vivo (otra copia del POS con un intento en curso).
+ */
+internal fun escribirPid(perfil: File, pid: Long, inicioMs: Long?, pidPos: Long = esteProceso().first, inicioPosMs: Long? = esteProceso().second) {
+    if (inicioMs != null) File(perfil.path + ".pid").writeText("$pid $inicioMs $pidPos ${inicioPosMs ?: 0L}")
+}
+
+/** Mata Edge (y lo que lanzó), espera a que muera (hasta 3 s), borra su carpeta y, sólo si quedó borrada, su `.pid`. Nunca lanza. */
 internal fun limpiar(proceso: Process?, perfil: File?, borrar: (File) -> Boolean = { it.deleteRecursively() }, esperaMs: Long = 500) {
     if (proceso != null) {
         runCatching { proceso.toHandle().descendants().forEach { it.destroyForcibly() } }
         runCatching { proceso.destroyForcibly() }
+        runCatching { proceso.onExit().get(3, TimeUnit.SECONDS) }
     }
-    if (perfil != null) {
-        runCatching { File(perfil.path + ".pid").delete() }
-        borrarPerfil(perfil, borrar, esperaMs)
-    }
+    if (perfil != null && borrarPerfil(perfil, borrar, esperaMs)) runCatching { File(perfil.path + ".pid").delete() }
 }
 
 /** Hasta 3 intentos con [esperaMs] entre ellos (Windows suelta los archivos un instante después de morir el proceso). */
@@ -231,23 +270,32 @@ private fun infoDeProceso(pid: Long): InfoProceso? = ProcessHandle.of(pid).orEls
 
 /**
  * Lo que un intento anterior no pudo cerrar o borrar: el prefijo lo identifica. Un `.pid` cuyo proceso sigue vivo, con el
- * MISMO instante de arranque y que es `msedge.exe` (un pid reciclado no cuenta) se mata con sus hijos; luego se borran
- * los `.pid` y las carpetas.
+ * MISMO instante de arranque y que es `msedge.exe` (un pid reciclado no cuenta) se mata con sus hijos, salvo que su POS dueño
+ * (campos 3 y 4) siga vivo y no sea [yo]: es un intento en curso de otra copia y no se toca ni su `.pid` ni su carpeta. Luego se
+ * borran los `.pid` y las carpetas que traen la [MARCA_DE_DUENO].
  */
 internal fun barrerRestos(
     tmp: File = File(System.getProperty("java.io.tmpdir")),
     consulta: (Long) -> InfoProceso? = ::infoDeProceso,
     esperaMs: Long = 500,
+    yo: Pair<Long, Long?> = esteProceso(),
 ) {
+    val ajenas = mutableSetOf<String>()
     tmp.listFiles { f -> f.isFile && f.name.startsWith(PREFIJO_PERFIL) && f.name.endsWith(".pid") }?.forEach { archivo ->
         runCatching {
-            val (pid, inicio) = archivo.readText().trim().split(" ").map { it.toLong() }
-            val info = consulta(pid)
-            if (info != null && info.inicioMs == inicio && info.comando.orEmpty().endsWith("msedge.exe", ignoreCase = true)) info.matar()
+            val campos = archivo.readText().trim().split(" ").map { it.toLong() }
+            val dueno = if (campos.size >= 4) campos[2] to campos[3] else null
+            if (dueno != null && dueno != yo && consulta(dueno.first)?.inicioMs == dueno.second) {
+                ajenas += archivo.name.removeSuffix(".pid")
+                return@forEach
+            }
+            val info = consulta(campos[0])
+            if (info != null && info.inicioMs == campos[1] && info.comando.orEmpty().endsWith("msedge.exe", ignoreCase = true)) info.matar()
         }
         runCatching { archivo.delete() }
     }
-    tmp.listFiles { f -> f.isDirectory && f.name.startsWith(PREFIJO_PERFIL) }?.forEach { borrarPerfil(it, esperaMs = esperaMs) }
+    tmp.listFiles { f -> f.isDirectory && f.name.startsWith(PREFIJO_PERFIL) && f.name !in ajenas && File(f, MARCA_DE_DUENO).exists() }
+        ?.forEach { borrarPerfil(it, esperaMs = esperaMs) }
 }
 
 /** Al arrancar el POS de WINDOWS: cierra el Edge huérfano de un POS que cayó, bajo el mismo candado de los intentos. */

@@ -11,6 +11,9 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
+import kotlinx.coroutines.sync.withLock
+import com.avoqado.pos.auth.data.model.PaseDeGoogle
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -47,15 +50,18 @@ class EdgeDesechableTest {
         assertFalse(o.any { it.contains("inprivate", true) || it.equals("cmd", true) })
     }
 
-    private class ProcesoFalso : Process() {
-        var muerto = false
-        override fun destroy() { muerto = true }
-        override fun destroyForcibly(): Process { muerto = true; return this }
+    /** Proceso falso vivo hasta que lo matan o el test completa [salida] (su `onExit`). */
+    private open class ProcesoFalso : Process() {
+        val salida = CompletableFuture<Process>()
+        @Volatile var muerto = false
+        override fun destroy() { muerto = true; salida.complete(this) }
+        override fun destroyForcibly(): Process { destroy(); return this }
         override fun getOutputStream(): OutputStream = OutputStream.nullOutputStream()
         override fun getInputStream(): InputStream = InputStream.nullInputStream()
         override fun getErrorStream(): InputStream = InputStream.nullInputStream()
         override fun waitFor(): Int = 0
         override fun exitValue(): Int = 0
+        override fun onExit(): CompletableFuture<Process> = salida
     }
 
     @Test fun `limpiar mata el proceso y borra la carpeta`() {
@@ -98,15 +104,8 @@ class EdgeDesechableTest {
         val hiloLlamador = Thread.currentThread()
         val hiloDeLimpieza = java.util.concurrent.atomic.AtomicReference<Thread>()
         val perfilUsado = java.util.concurrent.atomic.AtomicReference<File>()
-        val falso = object : Process() {
-            @Volatile var muerto = false
-            override fun destroy() { muerto = true; hiloDeLimpieza.set(Thread.currentThread()) }
-            override fun destroyForcibly(): Process { destroy(); return this }
-            override fun getOutputStream(): OutputStream = OutputStream.nullOutputStream()
-            override fun getInputStream(): InputStream = InputStream.nullInputStream()
-            override fun getErrorStream(): InputStream = InputStream.nullInputStream()
-            override fun waitFor(): Int = 0
-            override fun exitValue(): Int = 0
+        val falso = object : ProcesoFalso() {
+            override fun destroy() { hiloDeLimpieza.set(Thread.currentThread()); super.destroy() }
         }
         val entrar = EntrarConGoogle(180_000) { _, perfil -> perfilUsado.set(perfil); falso }
         val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
@@ -122,16 +121,7 @@ class EdgeDesechableTest {
         val perfilUsado = java.util.concurrent.atomic.AtomicReference<File>()
         val arrancando = java.util.concurrent.CountDownLatch(1)
         val soltar = java.util.concurrent.CountDownLatch(1)
-        val falso = object : Process() {
-            @Volatile var muerto = false
-            override fun destroy() { muerto = true }
-            override fun destroyForcibly(): Process { muerto = true; return this }
-            override fun getOutputStream(): OutputStream = OutputStream.nullOutputStream()
-            override fun getInputStream(): InputStream = InputStream.nullInputStream()
-            override fun getErrorStream(): InputStream = InputStream.nullInputStream()
-            override fun waitFor(): Int = 0
-            override fun exitValue(): Int = 0
-        }
+        val falso = ProcesoFalso()
         // El opener sigue «arrancando» (bloqueado) cuando llega la cancelación, y recién después devuelve el proceso.
         val entrar = EntrarConGoogle(180_000) { _, perfil ->
             perfilUsado.set(perfil); arrancando.countDown(); soltar.await(5, java.util.concurrent.TimeUnit.SECONDS); falso
@@ -168,7 +158,7 @@ class EdgeDesechableTest {
 
     @Test fun `con politica que bloquea - Fallo y no se crea carpeta ni se abre Edge`() = runBlocking<Unit> {
         var abierto = false
-        val entrar = EntrarConGoogle(180_000, { "UserDataDir" }) { _, _ -> abierto = true; null }
+        val entrar = EntrarConGoogle(180_000, { DecisionDePolitica.Politica("UserDataDir") }) { _, _ -> abierto = true; null }
         val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
         val r = entrar.pedirPase(FragmentActivity(null), config)
         assertTrue(r is com.avoqado.pos.auth.data.model.PaseDeGoogle.Fallo)
@@ -181,8 +171,8 @@ class EdgeDesechableTest {
     @Test fun `el pid se escribe junto a la carpeta y limpiar lo borra`() {
         val perfil = Files.createTempDirectory("avoqado-google-").toFile()
         val pid = File(perfil.path + ".pid")
-        escribirPid(perfil, 1234, 99_000L)
-        assertEquals("1234 99000", pid.readText().trim())
+        escribirPid(perfil, 1234, 99_000L, 55, 66_000L)
+        assertEquals("1234 99000 55 66000", pid.readText().trim())
         limpiar(null, perfil, esperaMs = 0)
         assertFalse(pid.exists())
         assertFalse(perfil.exists())
@@ -198,7 +188,7 @@ class EdgeDesechableTest {
 
     private fun tmpConRestos(pid: String): Pair<File, File> {
         val tmp = Files.createTempDirectory("tmp-barrido").toFile()
-        val perfil = File(tmp, "avoqado-google-abc").also { it.mkdirs() }
+        val perfil = File(tmp, "avoqado-google-abc").also { it.mkdirs(); File(it, MARCA_DE_DUENO).writeText("") }
         val f = File(tmp, "avoqado-google-abc.pid").also { it.writeText(pid) }
         return tmp to f
     }
@@ -230,14 +220,8 @@ class EdgeDesechableTest {
         val abiertoDespuesDeLimpiar = java.util.concurrent.atomic.AtomicReference<Boolean>()
         val carpetaDelSegundo = java.util.concurrent.atomic.AtomicReference<File>()
         val abiertos = java.util.concurrent.atomic.AtomicInteger(0)
-        val lento = object : Process() {
-            override fun destroy() { Thread.sleep(400); limpiezaTermino.set(true) }
-            override fun destroyForcibly(): Process { destroy(); return this }
-            override fun getOutputStream(): OutputStream = OutputStream.nullOutputStream()
-            override fun getInputStream(): InputStream = InputStream.nullInputStream()
-            override fun getErrorStream(): InputStream = InputStream.nullInputStream()
-            override fun waitFor(): Int = 0
-            override fun exitValue(): Int = 0
+        val lento = object : ProcesoFalso() {
+            override fun destroy() { Thread.sleep(400); limpiezaTermino.set(true); super.destroy() }
         }
         val entrar = EntrarConGoogle(180_000) { _, perfil ->
             if (abiertos.incrementAndGet() == 1) lento
@@ -254,5 +238,163 @@ class EdgeDesechableTest {
         entrar.cancelar()
         j2.cancelAndJoin()
         j1.join()
+    }
+
+    // --- r6 R1: más políticas ---
+
+    @Test fun `r6 R1 - ambient e perfil inicial bloquean`() {
+        assertEquals("AmbientAuthenticationInPrivateModesEnabled", motivoDePoliticaDeEdge(listOf(linea("AmbientAuthenticationInPrivateModesEnabled", "REG_DWORD", "0x2"))))
+        assertEquals("AmbientAuthenticationInPrivateModesEnabled", motivoDePoliticaDeEdge(listOf(linea("AmbientAuthenticationInPrivateModesEnabled", "REG_DWORD", "0x3"))))
+        assertEquals("EdgeDefaultProfileEnabled", motivoDePoliticaDeEdge(listOf(linea("EdgeDefaultProfileEnabled", "REG_SZ", "Default"))))
+        assertEquals("EdgeDefaultProfileEnabled", motivoDePoliticaDeEdge(listOf(linea("EdgeDefaultProfileEnabled", "REG_DWORD", "0x1"))))
+        assertNull(motivoDePoliticaDeEdge(listOf(linea("AmbientAuthenticationInPrivateModesEnabled", "REG_DWORD", "0x0"))))
+        assertNull(motivoDePoliticaDeEdge(listOf(linea("AmbientAuthenticationInPrivateModesEnabled", "REG_DWORD", "0x1"))))
+    }
+
+    // --- r6 R2: sin poder leer las políticas no se abre Edge ---
+
+    private fun ok(salida: String = "") = ResultadoReg(0, salida)
+    private val noExiste = ResultadoReg(1, "")
+    private val truena = ResultadoReg(null, null)
+
+    @Test fun `r6 R2 - decidirPoliticas`() {
+        assertEquals(DecisionDePolitica.Abrir, decidirPoliticas(listOf(ok(), ok()), listOf(noExiste, noExiste)))
+        assertEquals(DecisionDePolitica.Abrir, decidirPoliticas(listOf(ok(), ok()), listOf(ok(linea("BrowserSignin", "REG_DWORD", "0x1")), noExiste)))
+        assertEquals(DecisionDePolitica.Politica("BrowserSignin"), decidirPoliticas(listOf(ok(), ok()), listOf(noExiste, ok(linea("BrowserSignin", "REG_DWORD", "0x2")))))
+        // un padre que no sale 0, truena o pasa el plazo ⇒ no se puede leer
+        assertTrue(decidirPoliticas(listOf(noExiste, ok()), listOf(noExiste, noExiste)) is DecisionDePolitica.NoSePuedeLeer)
+        assertTrue(decidirPoliticas(listOf(ok(), truena), listOf(noExiste, noExiste)) is DecisionDePolitica.NoSePuedeLeer)
+        // llave de Edge: 1 = no existe; otra salida o error ⇒ no se puede leer
+        assertTrue(decidirPoliticas(listOf(ok(), ok()), listOf(ResultadoReg(5, ""), noExiste)) is DecisionDePolitica.NoSePuedeLeer)
+        assertTrue(decidirPoliticas(listOf(ok(), ok()), listOf(noExiste, truena)) is DecisionDePolitica.NoSePuedeLeer)
+    }
+
+    @Test fun `r6 R2 - no se puede leer ⇒ Fallo de aparato y no se abre Edge`() = runBlocking<Unit> {
+        var abierto = false
+        val entrar = EntrarConGoogle(180_000, { DecisionDePolitica.NoSePuedeLeer("HKLM") }) { _, _ -> abierto = true; null }
+        val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
+        val r = entrar.pedirPase(FragmentActivity(null), config)
+        assertTrue(r is PaseDeGoogle.Fallo)
+        assertEquals(TEXTO_APARATO, r.texto)
+        assertTrue(r.causa.contains("no se pudieron leer las políticas de Edge"))
+        assertFalse(abierto)
+    }
+
+    // --- r6 R3: marca de dueño, dueño del .pid y orden de la limpieza ---
+
+    private fun tmpConPid(contenido: String, marca: Boolean = true): Pair<File, File> {
+        val tmp = Files.createTempDirectory("tmp-barrido").toFile()
+        File(tmp, "avoqado-google-abc").also { it.mkdirs(); if (marca) File(it, MARCA_DE_DUENO).writeText("") }
+        return tmp to File(tmp, "avoqado-google-abc.pid").also { it.writeText(contenido) }
+    }
+    private val edge = "C:\\Edge\\msedge.exe"
+
+    @Test fun `r6 R3 - dueno vivo ajeno ⇒ no se mata ni se borra nada`() {
+        val (tmp, pid) = tmpConPid("77 5000 88 9000")
+        barrerRestos(tmp, { n -> if (n == 77L) InfoProceso(5000L, edge) { error("no debe morir") } else if (n == 88L) InfoProceso(9000L, "pos.exe") {} else null }, esperaMs = 0, yo = 1L to 1L)
+        assertTrue(pid.exists())
+        assertTrue(File(tmp, "avoqado-google-abc").exists())
+        tmp.deleteRecursively()
+    }
+
+    @Test fun `r6 R3 - dueno muerto o con otro inicio ⇒ mata y borra`() {
+        for (duenoVivo in listOf<InfoProceso?>(null, InfoProceso(1L, "pos.exe") {})) {
+            val (tmp, pid) = tmpConPid("77 5000 88 9000")
+            var muertos = 0
+            barrerRestos(tmp, { n -> if (n == 77L) InfoProceso(5000L, edge) { muertos++ } else if (n == 88L) duenoVivo else null }, esperaMs = 0, yo = 1L to 1L)
+            assertEquals(1, muertos)
+            assertFalse(pid.exists())
+            assertFalse(File(tmp, "avoqado-google-abc").exists())
+            tmp.deleteRecursively()
+        }
+    }
+
+    @Test fun `r6 R3 - dueno soy yo ⇒ mata y borra`() {
+        val (tmp, pid) = tmpConPid("77 5000 88 9000")
+        var muertos = 0
+        barrerRestos(tmp, { n -> if (n == 77L) InfoProceso(5000L, edge) { muertos++ } else if (n == 88L) InfoProceso(9000L, "pos.exe") {} else null }, esperaMs = 0, yo = 88L to 9000L)
+        assertEquals(1, muertos)
+        assertFalse(pid.exists())
+        assertFalse(File(tmp, "avoqado-google-abc").exists())
+        tmp.deleteRecursively()
+    }
+
+    @Test fun `r6 R3 - pid viejo de 2 campos se trata como antes`() {
+        val (tmp, pid) = tmpConPid("77 5000")
+        var muertos = 0
+        barrerRestos(tmp, { n -> if (n == 77L) InfoProceso(5000L, edge) { muertos++ } else null }, esperaMs = 0, yo = 1L to 1L)
+        assertEquals(1, muertos)
+        assertFalse(pid.exists())
+        tmp.deleteRecursively()
+    }
+
+    @Test fun `r6 R3 - carpeta sin marca de dueno no se borra`() {
+        val (tmp, _) = tmpConPid("77 5000", marca = false)
+        barrerRestos(tmp, { null }, esperaMs = 0, yo = 1L to 1L)
+        assertTrue(File(tmp, "avoqado-google-abc").exists())
+        tmp.deleteRecursively()
+    }
+
+    @Test fun `r6 R3 - el intento escribe la marca en su carpeta`() = runBlocking<Unit> {
+        val marcaVista = java.util.concurrent.atomic.AtomicBoolean(false)
+        val entrar = EntrarConGoogle(180_000) { _, perfil -> marcaVista.set(File(perfil, MARCA_DE_DUENO).exists()); null }
+        val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
+        val job = launch(Dispatchers.Default) { entrar.pedirPase(FragmentActivity(null), config) }
+        while (!marcaVista.get()) delay(10)
+        entrar.cancelar()
+        job.cancelAndJoin()
+    }
+
+    @Test fun `r6 R3 - borrado fallido ⇒ el pid se queda, y borrado bueno ⇒ se va`() {
+        val perfil = Files.createTempDirectory("avoqado-google-").toFile()
+        val pid = File(perfil.path + ".pid")
+        try {
+            escribirPid(perfil, 1, 2L, 3, 4L)
+            limpiar(null, perfil, borrar = { false }, esperaMs = 0)
+            assertTrue(pid.exists())
+            limpiar(null, perfil, esperaMs = 0)
+            assertFalse(pid.exists())
+            assertFalse(perfil.exists())
+        } finally { perfil.deleteRecursively(); pid.delete() }
+    }
+
+    @Test fun `r6 R3 - limpiar espera a que Edge muera antes de borrar`() {
+        val perfil = Files.createTempDirectory("avoqado-google-").toFile()
+        val orden = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val lento = object : ProcesoFalso() {
+            override fun destroy() { muerto = true; Thread.sleep(300); orden.add("muerto"); salida.complete(this) }
+        }
+        limpiar(lento, perfil, borrar = { orden.add("borrado"); it.deleteRecursively() }, esperaMs = 0)
+        assertEquals(listOf("muerto", "borrado"), orden)
+    }
+
+    // --- r6 R4: el plazo cuenta la espera del candado ---
+
+    @Test fun `r6 R4 - candado ocupado mas que el plazo ⇒ Fallo sin abrir Edge`() = runBlocking<Unit> {
+        var abierto = false
+        val entrar = EntrarConGoogle(300) { _, _ -> abierto = true; null }
+        val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
+        val r = unIntentoALaVez.withLock { entrar.pedirPase(FragmentActivity(null), config) }
+        assertTrue(r is PaseDeGoogle.Fallo)
+        assertEquals(TEXTO_SIN_RESPUESTA, r.texto)
+        assertFalse(abierto)
+        assertFalse(unIntentoALaVez.isLocked)
+    }
+
+    // --- r6 R5: cerrar Edge con la X cancela ---
+
+    @Test fun `r6 R5 - el proceso de Edge termina ⇒ Cancelado y limpieza hecha`() = runBlocking<Unit> {
+        val perfilUsado = java.util.concurrent.atomic.AtomicReference<File>()
+        val falso = ProcesoFalso()
+        val entrar = EntrarConGoogle(180_000) { _, perfil -> perfilUsado.set(perfil); falso }
+        val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
+        val resultado = CompletableFuture<PaseDeGoogle>()
+        val job = launch(Dispatchers.Default) { resultado.complete(entrar.pedirPase(FragmentActivity(null), config)) }
+        while (perfilUsado.get() == null) delay(20)
+        falso.salida.complete(falso)   // la persona cerró Edge con la X
+        job.join()
+        assertEquals(PaseDeGoogle.Cancelado, resultado.get())
+        assertTrue(falso.muerto)
+        assertFalse(perfilUsado.get().exists())
     }
 }
