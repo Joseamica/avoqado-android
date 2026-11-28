@@ -883,14 +883,19 @@ class SyncOutbox @Inject constructor(
      * (Arreglo #2; Codex r5 #3: sí la de una cuenta ya cobrada y soltada aquí), y el plano rearma con ellas la tarjeta que no alcanzó a
      * guardarse si la app murió entre las dos escrituras (Codex r5 #5). Una fila ilegible se salta.
      */
-    suspend fun aperturasPendientes(venueId: String): List<AperturaPendiente> = withContext(Dispatchers.IO) {
-        dao.pendingPayloads(venueId, SyncIntentTypes.OPEN_TABLE).mapNotNull { row ->
+    suspend fun aperturasPendientes(venueId: String,
+        /** Codex r6 #5: también las ya confirmadas (`ACKED`, hasta que se purgan): la tarjeta pudo no guardarse antes del acuse. */
+        conConfirmadas: Boolean = false,
+    ): List<AperturaPendiente> = withContext(Dispatchers.IO) {
+        val filas = dao.pendingPayloads(venueId, SyncIntentTypes.OPEN_TABLE).map { it to false } +
+            (if (conConfirmadas) dao.ackedPayloads(venueId, SyncIntentTypes.OPEN_TABLE).map { it to true } else emptyList())
+        filas.mapNotNull { (row, confirmada) ->
             runCatching {
                 val p = json.parseToJsonElement(row.payloadJson) as JsonObject
                 fun texto(k: String) = (p[k] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
                 AperturaPendiente(tableId = texto("tableId")!!, localOrderId = texto("localOrderId"),
                     covers = (p["covers"] as? JsonPrimitive)?.content?.toIntOrNull(), nombre = texto("customerName"),
-                    folio = texto("folioLocal"), mesero = texto("meseroNombre"), creadaEnMillis = row.createdAt)
+                    folio = texto("folioLocal"), mesero = texto("meseroNombre"), creadaEnMillis = row.createdAt, confirmada = confirmada)
             }.getOrNull()
         }
     }
@@ -1026,4 +1031,6 @@ data class AperturaPendiente(
     val folio: String? = null,
     val mesero: String? = null,
     val creadaEnMillis: Long = 0,
+    /** Ya subió (`ACKED`): el SERVIDOR la conoce con el id al que el borrador liga [localOrderId]. */
+    val confirmada: Boolean = false,
 )

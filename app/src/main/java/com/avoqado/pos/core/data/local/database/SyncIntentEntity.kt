@@ -366,6 +366,10 @@ interface SyncIntentDao {
     @Query("SELECT id, payload_json, created_at, q15Reason FROM pos_sync_intents WHERE venue_id = :venueId AND status = 'PENDING' AND type = :type")
     suspend fun pendingPayloads(venueId: String, type: String): List<SyncIntentPayload>
 
+    /** Cuenta con nombre (Codex r6 #5): los ya confirmados de un tipo (se purgan a los 7 días, `ACKED_TTL_MS`). */
+    @Query("SELECT id, payload_json, created_at, q15Reason FROM pos_sync_intents WHERE venue_id = :venueId AND status = 'ACKED' AND type = :type")
+    suspend fun ackedPayloads(venueId: String, type: String): List<SyncIntentPayload>
+
     @Query(Q15_HISTORY_COUNT_SQL)
     fun observarRevisionesQ15(venueId:String,revisadas:Boolean,busqueda:String):kotlinx.coroutines.flow.Flow<Int>
 

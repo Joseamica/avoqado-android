@@ -913,17 +913,29 @@ class TablesViewModel @Inject constructor(
         return if (real == check.id) table else table.soloLaCuenta(check.copy(id = real, isProvisional = false))
     }
 
+    /**
+     * Codex r6 R4: ¿la cuenta de esta tarjeta de la foto ([foto]; [alDia] con su id de ahora) sigue en su ficha? Otra caja pudo moverla a una
+     * mesa mientras el diálogo estaba abierto: entonces no se toca (ni se libera la ficha). Una mesa del plano, como hoy: sí.
+     */
+    private fun sigueEnSuLugar(foto: DiningTable, alDia: DiningTable): Boolean {
+        if (!foto.isTabSlot) return true
+        val ids = setOfNotNull(foto.primaryCheck?.id, alDia.primaryCheck?.id)
+        val ficha = repository.tables.value.firstOrNull { it.id == foto.id } ?: return false
+        return ficha.openOrders.any { it.id in ids } || ficha.currentOrder?.id in ids
+    }
+
     /** Anula la cuenta de CADA mesa seleccionada (ocupadas) con una razón. */
     fun bulkAnular(seleccion: List<DiningTable>, reason: String, onDone: (Int, Int, String?) -> Unit) {
         val vId = venueId ?: return
         val sessionEpoch = tableSession.contextoActual()
         viewModelScope.launch {
-            val tables = seleccion.map { conIdVigente(vId, it) }
+            val (siguen, cambiaron) = seleccion.map { it to conIdVigente(vId, it) }.partition { (foto, t) -> sigueEnSuLugar(foto, t) }
+            val tables = siguen.map { it.second }
             var ok = 0
-            var fail = 0
+            var fail = cambiaron.size
             // El MOTIVO de la primera que falló: "3 anuladas, 1 falló" sin decir por qué deja al
             // mesero sin su siguiente movimiento — y el motivo más probable es un cobro vivo.
-            var primerMotivo: String? = null
+            var primerMotivo: String? = CUENTA_CAMBIO_DE_LUGAR.takeIf { cambiaron.isNotEmpty() }
             tables.forEach { table ->
                 val order = table.primaryCheck ?: return@forEach
                 bloqueoDeSaldo(vId, setOf(order.id))?.let { if (primerMotivo == null) primerMotivo = it; fail++; return@forEach }
@@ -1022,11 +1034,14 @@ class TablesViewModel @Inject constructor(
         val sessionEpoch = tableSession.contextoActual()
         viewModelScope.launch {
             val target = conIdVigente(vId, destino)
-            val sources = origenes.map { conIdVigente(vId, it) }
+            // Codex r6 R4: lo que otra caja movió mientras el diálogo estaba abierto no se une (si es el destino, nada).
+            if (!sigueEnSuLugar(destino, target)) { onDone(0, origenes.size, CUENTA_CAMBIO_DE_LUGAR); return@launch }
+            val (siguen, cambiaron) = origenes.map { it to conIdVigente(vId, it) }.partition { (foto, t) -> sigueEnSuLugar(foto, t) }
+            val sources = siguen.map { it.second }
             val targetOrder = target.primaryCheck ?: return@launch
             var ok = 0
-            var fail = 0
-            var firstError: String? = null
+            var fail = cambiaron.size
+            var firstError: String? = CUENTA_CAMBIO_DE_LUGAR.takeIf { cambiaron.isNotEmpty() }
             // 🔴 TODAS las cuentas abiertas, no solo la "actual" de cada mesa.
             // Unir el cheque actual dejaba la mesa origen OCUPADA con sus otros
             // cheques —el server la re-apunta a una cuenta hermana— y entonces
@@ -1041,7 +1056,7 @@ class TablesViewModel @Inject constructor(
             // se une ninguna (no queda una unión a medias por algo que ya se sabía).
             for (sourceOrderId in orderIds) {
                 motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
-                    discoParaFusionar))?.let { onDone(0, orderIds.size, it); return@launch }
+                    discoParaFusionar))?.let { onDone(0, orderIds.size + cambiaron.size, it); return@launch }
             }
             for (sourceOrderId in orderIds) {
                 // D62 (Codex r3 #1): las fusiones van una por una y pueden tardar; mientras, la cajera puede abrir otra cuenta de la lista
@@ -1049,7 +1064,7 @@ class TablesViewModel @Inject constructor(
                 // cuántas sí entraron (nunca se junta una cuenta con efectivo sin subir).
                 motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
                     discoParaFusionar))?.let { motivo ->
-                    fail += orderIds.size - ok - fail
+                    fail = orderIds.size + cambiaron.size - ok
                     if (firstError == null) firstError = motivo
                     repository.refresh(vId)
                     onDone(ok, fail, firstError)
@@ -1172,6 +1187,7 @@ class TablesViewModel @Inject constructor(
         const val MAX_FICHAS_NEGADAS = 5
         const val SIN_FICHAS = "No hay lugares de barra libres. Intenta de nuevo en un momento."
         const val FICHAS_EN_OTRAS_CAJAS = "Las otras cajas están abriendo cuentas. Intenta de nuevo."
+        const val CUENTA_CAMBIO_DE_LUGAR = "Esa cuenta cambió de lugar; vuelve a elegirla."
         const val SIN_PERMISO_PARA_ABRIR_CUENTA = "Tu usuario no puede abrir cuentas. Pide a un gerente el permiso de mesas."
     }
 }

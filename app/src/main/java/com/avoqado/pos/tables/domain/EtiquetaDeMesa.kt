@@ -41,13 +41,25 @@ fun elegirFicha(tables: List<DiningTable>, apartadas: Set<String>): DiningTable?
         .minWithOrNull(compareBy<DiningTable> { Regex("\\d+").find(it.number)?.value?.toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.number }.thenBy { it.id })
 
 /**
+ * El folio que distingue a cada cuenta cuya etiqueta se repite («Juan» y «Juan»): los últimos 4 dígitos, o los que hagan falta si esos
+ * también coinciden (Codex r6 #9: la secuencia de folios es global, «ORD-10007» y «ORD-20007»). Sin repetir, null. Tarjetas y Unir.
+ */
+fun foliosQueDistinguen(tables: List<DiningTable>): List<String?> {
+    val porEtiqueta = tables.groupBy { it.etiqueta }
+    return tables.map { t ->
+        val grupo = porEtiqueta.getValue(t.etiqueta).takeIf { it.size > 1 } ?: return@map null
+        val folio = t.primaryCheck?.orderNumber ?: return@map null
+        val otros = grupo.mapNotNull { it.primaryCheck?.orderNumber }.filter { it != folio }
+        var n = minOf(4, folio.length)
+        while (n < folio.length && otros.any { it.takeLast(n) == folio.takeLast(n) }) n++
+        "#${folio.takeLast(n)}"
+    }
+}
+
+/**
  * Los botones de «¿En qué mesa se queda la cuenta?» de Unir (Codex r5 #9): la etiqueta de cada una y, si se repite («Juan» y «Juan»), su
  * lugar y folio, como las tarjetas («Juan · Barra 1 · #0001»). Las que no se repiten, igual que hoy.
  */
-fun etiquetasParaElegir(tables: List<DiningTable>): List<String> {
-    val repetidas = tables.groupingBy { it.etiqueta }.eachCount().filterValues { it > 1 }.keys
-    return tables.map { t ->
-        if (t.etiqueta !in repetidas) t.etiqueta
-        else listOfNotNull(t.etiqueta, t.number.takeIf { t.isTabSlot }, t.primaryCheck?.orderNumber?.let { "#${it.takeLast(4)}" }).joinToString(" · ")
-    }
+fun etiquetasParaElegir(tables: List<DiningTable>): List<String> = tables.zip(foliosQueDistinguen(tables)) { t, folio ->
+    if (folio == null) t.etiqueta else listOfNotNull(t.etiqueta, t.number.takeIf { t.isTabSlot }, folio).joinToString(" · ")
 }

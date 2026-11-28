@@ -126,6 +126,7 @@ class F04SyncSequenceSqlTest {
         override suspend fun pendingCount(venueId: String): Int = error("Not used")
         override suspend fun heldCount(venueId: String): Int = error("Not used")
         override suspend fun pendingPayloads(venueId: String, type: String): List<SyncIntentPayload> = error("Not used")
+        override suspend fun ackedPayloads(venueId: String, type: String): List<SyncIntentPayload> = error("Not used")
         /** D5 · B3 (C3): el SQL real del conteo de rechazos (el mismo «Liberar mesa» cuenta una vez). */
         override suspend fun rejectedCount(venueId: String): Int =
             db.prepareStatement(REJECTED_COUNT_SQL.replace(":venueId", "?")).use {

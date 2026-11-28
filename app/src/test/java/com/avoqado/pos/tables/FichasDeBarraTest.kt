@@ -453,7 +453,7 @@ class FichasDeBarraTest {
         coEvery { api.getTables("v") } returns TablesResponse(data = listOf(mesa, ficha(1), ficha(2)))
         val cola = mockk<SyncOutbox>(relaxed = true)
         val pendientes = mutableListOf<AperturaPendiente>()
-        coEvery { cola.aperturasPendientes("v") } answers { pendientes.toList() }
+        coEvery { cola.aperturasPendientes("v", any()) } answers { pendientes.toList() }
         val root = java.nio.file.Files.createTempDirectory("fichas-reinicio").toFile()
         fun repo() = TableServiceRepository(api, PayloadCache(dao), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root))
         try {
@@ -511,5 +511,111 @@ class FichasDeBarraTest {
         coVerify(exactly = 0) { repo.mergeOrders(venue, any(), "local-1") }
         coVerify(exactly = 1) { repo.cancelOrder(venue, "o-srv", "Error de entrada") }
         coVerify(exactly = 0) { repo.cancelOrder(venue, "local-1", any()) }
+    }
+
+    // MARK: - Segunda ola (Codex r6)
+
+    /** Un plano guardado + una cola falsa (pendientes y confirmadas) + el borrador que liga el id local al del servidor. */
+    private class Plano(val api: ApiService, val cola: SyncOutbox, val rows: MutableMap<String, CachedPayloadEntity>,
+        val pendientes: MutableList<AperturaPendiente>, val promovidas: MutableMap<String, String>) {
+        fun repo(): TableServiceRepository {
+            val dao = mockk<CachedPayloadDao>()
+            coEvery { dao.get(any()) } answers { rows[firstArg()] }
+            coEvery { dao.upsert(any()) } answers { val row = firstArg<CachedPayloadEntity>(); rows[row.cacheKey] = row }
+            val drafts = mockk<TableRoundDraftStore>()
+            every { drafts.loadResolved("v", any()) } answers { (promovidas[secondArg()] ?: secondArg<String>()) to TableRoundDraftStore.Snapshot() }
+            return TableServiceRepository(api, PayloadCache(dao), cola, TableSession(), mockk(relaxed = true), drafts)
+        }
+    }
+
+    private fun plano(vararg mesasDelServidor: DiningTable): Plano {
+        val api = mockk<ApiService>()
+        coEvery { api.getTables("v") } returns TablesResponse(data = mesasDelServidor.toList())
+        val cola = mockk<SyncOutbox>(relaxed = true)
+        val pendientes = mutableListOf<AperturaPendiente>()
+        coEvery { cola.aperturasPendientes("v", any()) } answers {
+            pendientes.filter { secondArg<Boolean>() || !it.confirmada }
+        }
+        return Plano(api, cola, mutableMapOf(), pendientes, mutableMapOf())
+    }
+
+    private fun juanEnF1(confirmada: Boolean = false) = AperturaPendiente(tableId = "f1", localOrderId = "l1", covers = 2, nombre = "Juan",
+        folio = "LOCAL-007", mesero = "Ana", creadaEnMillis = 1_795_000_000_000L, confirmada = confirmada)
+
+    @Test fun `r6-5 una apertura ya confirmada cuya tarjeta no se guardo vuelve al reiniciar sin red, y deja de volver tras un refresco`() = runTest {
+        val p = plano(mesa, ficha(1), ficha(2))
+        p.repo().refresh("v").getOrThrow() // el plano guardado, sin la cuenta
+        // Subió el OPEN_TABLE y se guardó su acuse; la app murió antes de guardar la tarjeta o refrescar.
+        p.pendientes += juanEnF1(confirmada = true)
+        p.promovidas["l1"] = "o-srv"
+        coEvery { p.api.getTables("v") } throws java.net.ConnectException("sin red")
+        val sinRed = p.repo()
+        sinRed.hydrate("v")
+        sinRed.refresh("v") // falla: sigue la tarjeta
+        val (t, c) = FloorLayoutBuilder.build(sinRed.tables.value, null).cuentasSinMesa.single()
+        assertEquals("Juan", t.etiqueta)
+        assertEquals("o-srv", c.id)
+        assertFalse("el SERVIDOR ya la conoce", c.isProvisional)
+        // Vuelve la red: el SERVIDOR la trae y luego se cobra; un reinicio sin red ya no la revive.
+        coEvery { p.api.getTables("v") } returns TablesResponse(data = listOf(mesa, ficha(1, juan.copy(id = "o-srv")), ficha(2)))
+        val conRed = p.repo()
+        conRed.refresh("v").getOrThrow()
+        assertEquals(listOf("o-srv"), FloorLayoutBuilder.build(conRed.tables.value, null).cuentasSinMesa.map { it.second.id })
+        coEvery { p.api.getTables("v") } returns TablesResponse(data = listOf(mesa, ficha(1), ficha(2)))
+        conRed.refresh("v").getOrThrow()
+        coEvery { p.api.getTables("v") } throws java.net.ConnectException("sin red")
+        val otraVez = p.repo()
+        otraVez.hydrate("v")
+        assertTrue(FloorLayoutBuilder.build(otraVez.tables.value, null).cuentasSinMesa.isEmpty())
+    }
+
+    @Test fun `r6-R3 sin el acuse, si el SERVIDOR ya trae a Juan en esa ficha no se agrega otra tarjeta`() = runTest {
+        val p = plano(mesa, ficha(1, juan.copy(id = "o-real")), ficha(2))
+        p.pendientes += juanEnF1()
+        val r = p.repo()
+        r.refresh("v").getOrThrow()
+        assertEquals(listOf("o-real"), FloorLayoutBuilder.build(r.tables.value, null).cuentasSinMesa.map { it.second.id })
+        // Con otra persona en la ficha, la de Juan sí vuelve (son dos cuentas).
+        coEvery { p.api.getTables("v") } returns TablesResponse(data = listOf(mesa, ficha(1, ana.copy(id = "o-ana")), ficha(2)))
+        r.refresh("v").getOrThrow()
+        assertEquals(setOf("o-ana", "l1"), FloorLayoutBuilder.build(r.tables.value, null).cuentasSinMesa.map { it.second.id }.toSet())
+    }
+
+    @Test fun `r6-9 dos Juan con los mismos ultimos 4 digitos muestran los digitos que los distinguen`() {
+        val a1 = juan.copy(id = "o-a", orderNumber = "ORD-10007")
+        val a2 = juan.copy(id = "o-b", orderNumber = "ORD-20007")
+        val f = ficha(1, a1, a2)
+        assertEquals(listOf("Juan · Barra 1 · #10007", "Juan · Barra 1 · #20007"),
+            com.avoqado.pos.tables.domain.etiquetasParaElegir(listOf(f.soloLaCuenta(a1), f.soloLaCuenta(a2))))
+        // Las tarjetas usan la misma regla.
+        assertEquals(listOf("#10007", "#20007"),
+            com.avoqado.pos.tables.domain.foliosQueDistinguen(listOf(f.soloLaCuenta(a1), f.soloLaCuenta(a2))))
+        assertEquals(listOf<String?>(null, null), com.avoqado.pos.tables.domain.foliosQueDistinguen(listOf(f.soloLaCuenta(a1), mesa)))
+    }
+
+    @Test fun `r6-R4 si otra caja movió la cuenta de la foto, Anular y Unir no la tocan y avisan`() = runTest {
+        val tarjeta = ficha(1, juan).soloLaCuenta(juan) // la foto del diálogo
+        val m3 = mesa.copy(id = "m3", number = "3", openOrders = listOf(juan)) // otra caja movió a Juan a la mesa 3
+        val destino = mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9")))
+        mesas.value = listOf(ficha(1), m3, destino)
+        coEvery { repo.cancelOrder(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.mergeOrders(any(), any(), any()) } returns Result.success(Unit)
+        val anular = mutableListOf<Triple<Int, Int, String?>>()
+        val unir = mutableListOf<Triple<Int, Int, String?>>()
+        val subject = vm()
+        try {
+            subject.bulkAnular(listOf(tarjeta), "Error de entrada") { ok, fail, m -> anular += Triple(ok, fail, m) }
+            advanceUntilIdle()
+            subject.bulkUnir(destino, listOf(tarjeta)) { ok, fail, m -> unir += Triple(ok, fail, m) }
+            advanceUntilIdle()
+            subject.bulkUnir(tarjeta, listOf(destino)) { ok, fail, m -> unir += Triple(ok, fail, m) }
+            advanceUntilIdle()
+        } finally { subject.viewModelScope.cancel() }
+        coVerify(exactly = 0) { repo.cancelOrder(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.clearTable(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        assertEquals(listOf(Triple(0, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR)), anular)
+        assertEquals(listOf(Triple(0, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR), Triple(0, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR)), unir)
     }
 }

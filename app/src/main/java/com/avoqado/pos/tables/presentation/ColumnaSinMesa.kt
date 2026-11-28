@@ -16,8 +16,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,6 +37,7 @@ import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.domain.claveDeSeleccion
 import com.avoqado.pos.tables.domain.etiqueta
+import com.avoqado.pos.tables.domain.foliosQueDistinguen
 import com.avoqado.pos.tables.domain.soloLaCuenta
 
 /** Una cuenta de «Sin mesa»: la ficha reducida a esa cuenta y la cuenta misma ([com.avoqado.pos.tables.domain.FloorLayout.cuentasSinMesa]). */
@@ -65,7 +66,7 @@ internal fun ColumnaSinMesa(
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm),
         )
-        val repetidos = nombresRepetidos(cuentas)
+        val folios = foliosQueDistinguen(cuentas.map { it.first })
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
@@ -79,8 +80,8 @@ internal fun ColumnaSinMesa(
                     )
                 }
             }
-            items(cuentas, key = { it.second.id }) { (t, c) ->
-                CuentaSinMesaCard(t, c, conFolio = t.etiqueta in repetidos, selected = t.claveDeSeleccion() in selectedKeys,
+            itemsIndexed(cuentas, key = { _, it -> it.second.id }) { i, (t, c) ->
+                CuentaSinMesaCard(t, c, folio = folios[i], selected = t.claveDeSeleccion() in selectedKeys,
                     onTap = { onTap(t) }, onLongPress = { onLongPress(t) })
             }
         }
@@ -122,23 +123,19 @@ internal fun PestanaSinMesa(
             }
             return@Column
         }
-        val repetidos = nombresRepetidos(cuentas)
+        val folios = foliosQueDistinguen(cuentas.map { it.first })
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 150.dp),
             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
         ) {
-            items(cuentas, key = { it.second.id }) { (t, c) ->
-                CuentaSinMesaCard(t, c, conFolio = t.etiqueta in repetidos, selected = t.claveDeSeleccion() in selectedKeys,
+            itemsIndexed(cuentas, key = { _, it -> it.second.id }) { i, (t, c) ->
+                CuentaSinMesaCard(t, c, folio = folios[i], selected = t.claveDeSeleccion() in selectedKeys,
                     onTap = { onTap(t) }, onLongPress = { onLongPress(t) })
             }
         }
     }
 }
-
-/** Dos tarjetas con el mismo nombre se distinguen por folio (Arreglo #9). */
-private fun nombresRepetidos(cuentas: List<CuentaSinMesa>): Set<String> =
-    cuentas.groupingBy { it.first.etiqueta }.eachCount().filterValues { it > 1 }.keys
 
 /** El nombre grande, «Barra N» chico, monto · hora y el mesero: el mismo lenguaje que [TableCard] de una mesa ocupada. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -146,7 +143,8 @@ private fun nombresRepetidos(cuentas: List<CuentaSinMesa>): Set<String> =
 private fun CuentaSinMesaCard(
     table: DiningTable,
     check: OpenCheckSummary,
-    conFolio: Boolean,
+    /** Dos tarjetas con el mismo nombre se distinguen por folio (Arreglo #9; r6 #9: [foliosQueDistinguen]). */
+    folio: String?,
     selected: Boolean,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
@@ -173,7 +171,7 @@ private fun CuentaSinMesaCard(
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = table.number + (if (conFolio) " · #${check.orderNumber.takeLast(4)}" else ""),
+            text = table.number + (folio?.let { " · $it" } ?: ""),
             style = MaterialTheme.typography.labelSmall,
             color = colors.content.copy(alpha = 0.6f),
         )
