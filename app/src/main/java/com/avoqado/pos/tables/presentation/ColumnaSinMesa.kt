@@ -54,7 +54,8 @@ internal fun ColumnaSinMesa(
     selectedKeys: Set<String>,
     onTap: (DiningTable) -> Unit,
     onLongPress: (DiningTable) -> Unit,
-    onAbrirCuenta: () -> Unit,
+    /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
+    onAbrirCuenta: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.width(220.dp).fillMaxHeight().padding(start = AvoqadoTheme.spacing.md)) {
@@ -83,7 +84,7 @@ internal fun ColumnaSinMesa(
                     onTap = { onTap(t) }, onLongPress = { onLongPress(t) })
             }
         }
-        PrimaryButton(
+        if (onAbrirCuenta != null) PrimaryButton(
             text = TEXTO_ABRIR_CUENTA,
             onClick = onAbrirCuenta,
             fullWidth = true,
@@ -99,11 +100,12 @@ internal fun PestanaSinMesa(
     selectedKeys: Set<String>,
     onTap: (DiningTable) -> Unit,
     onLongPress: (DiningTable) -> Unit,
-    onAbrirCuenta: () -> Unit,
+    /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
+    onAbrirCuenta: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        PrimaryButton(
+        if (onAbrirCuenta != null) PrimaryButton(
             text = TEXTO_ABRIR_CUENTA,
             onClick = onAbrirCuenta,
             fullWidth = true,

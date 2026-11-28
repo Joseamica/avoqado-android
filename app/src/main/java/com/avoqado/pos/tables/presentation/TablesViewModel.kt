@@ -18,6 +18,7 @@ import com.avoqado.pos.tables.domain.FloorLayout
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
 import com.avoqado.pos.tables.domain.etiqueta
 import com.avoqado.pos.tables.domain.mesaSeleccionada
+import com.avoqado.pos.tables.domain.soloLaCuenta
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -508,6 +509,9 @@ class TablesViewModel @Inject constructor(
             cashDrawerRepository.getOpenSession()?.id?.takeIf { it.isNotBlank() }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
         val folio = syncOutbox.nextLocalFolio(vId)
+        // La tarjeta de «Sin mesa» dice quién la abrió (la de una mesa del plano, como hoy).
+        val mesero = if (table.isTabSlot) (secureStorage.selectedStaffNameForCurrentVenue ?: secureStorage.userFirstName)
+            ?.takeIf { it.isNotBlank() } else null
         if (!sigueOriginal()) return null
         alComprometer() // a partir de la escritura, partirla dejaría la mesa a medias: el intento ya no se abandona
         syncOutbox.enqueue(
@@ -522,6 +526,11 @@ class TablesViewModel @Inject constructor(
                 if (visitaNueva) put("visitaNueva", kotlinx.serialization.json.JsonPrimitive(true))
                 // Cuenta con nombre: «Nombre de la cuenta» (el SERVIDOR lo recorta y acepta de 1 a 30).
                 nombreDeCuenta?.let { put("customerName", kotlinx.serialization.json.JsonPrimitive(it)) }
+                // Codex r5 #5: si la app muere antes de guardar la tarjeta, el plano la rearma desde aquí (el SERVIDOR no los lee).
+                if (nombreDeCuenta != null) {
+                    put("folioLocal", kotlinx.serialization.json.JsonPrimitive(folio))
+                    mesero?.let { put("meseroNombre", kotlinx.serialization.json.JsonPrimitive(it)) }
+                }
             },
         )
         val opened = TableSession.Active(
@@ -538,9 +547,7 @@ class TablesViewModel @Inject constructor(
                 // Arreglo #9: el nombre desde el toque (tarjeta, comanda, MARCHAR, pre-cuenta y ticket dicen «Juan» sin red).
                 esFicha = table.isTabSlot,
                 nombreDeCuenta = nombreDeCuenta,
-                // La tarjeta de «Sin mesa» dice quién la abrió (la de una mesa del plano, como hoy).
-                meseroNombre = if (table.isTabSlot) (secureStorage.selectedStaffNameForCurrentVenue ?: secureStorage.userFirstName)
-                    ?.takeIf { it.isNotBlank() } else null,
+                meseroNombre = mesero,
         )
         if (!tableSession.startIfCurrent(opened, original, vId, sessionEpoch, entradas)) {
             // Codex código r2 H3: el OPEN_TABLE ya está en la cola y abrirá la cuenta al reproducirse, pero se entró a otra cuenta mientras
@@ -563,6 +570,9 @@ class TablesViewModel @Inject constructor(
      */
     private var abrirCuentaGen = 0L
 
+    /** «+ Abrir cuenta» sólo con `tables:update` (Codex r5 #4); sin él, el botón no sale. */
+    val puedeAbrirCuenta: Boolean get() = roleManager.canUpdateTables
+
     /**
      * «+ Abrir cuenta»: elige la ficha libre de menor número —sin cuenta viva, sin una apertura propia pendiente en la cola y que el Hub
      * no niegue (máx. [MAX_FICHAS_NEGADAS])— y la abre por el camino de abrir mesa de hoy, SIEMPRE por la cola (Arreglo #1), con el nombre.
@@ -573,6 +583,8 @@ class TablesViewModel @Inject constructor(
         val limpio = nombre.trim().take(MAX_NOMBRE_DE_CUENTA)
         val vId = venueId ?: return
         if (limpio.isEmpty() || _actionState.value is TableActionState.Working) return
+        // Codex r5 #4: el mismo permiso que abrir una mesa (`tables:update`); sin él la pantalla ni ofrece el botón.
+        if (!puedeAbrirCuenta) { _actionState.value = TableActionState.Error(SIN_PERMISO_PARA_ABRIR_CUENTA); return }
         intentarFicha(++abrirCuentaGen, vId, limpio, comensales, onReady, negadas = emptySet())
     }
 
@@ -583,8 +595,13 @@ class TablesViewModel @Inject constructor(
         viewModelScope.launch {
             var entregado = false
             try {
-                val pendientes = try { syncOutbox.mesasConAperturaPendiente(vId) }
-                    catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptySet() }
+                // Codex r5 #3: la ficha de una apertura en cola cuya cuenta ya se cobró y soltó aquí sí se vuelve a usar (D8: la cuenta
+                // nueva sale detrás de su cobro y su «liberar»); si no, se gastaban las fichas abriendo y cobrando de una en una sin red.
+                val pendientes = try {
+                    syncOutbox.aperturasPendientes(vId)
+                        .filterNot { a -> a.localOrderId?.let { repository.cuentaSoltadaSinRed(vId, it) } == true }
+                        .mapTo(mutableSetOf()) { it.tableId }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptySet() }
                 fun elegir() = com.avoqado.pos.tables.domain.elegirFicha(tables.value, negadas + pendientes)
                 var ficha = elegir()
                 var sinRed = connectivityMonitor?.let { !(it.isConnected.value && it.isServerReachable.value) } == true
@@ -886,11 +903,22 @@ class TablesViewModel @Inject constructor(
 
     // MARK: - Acciones masivas del plano (Square: "Seleccionar cheques")
 
+    /**
+     * Codex r5 (antes de unir): el diálogo de «Unir» o «Anular» guarda las tarjetas al abrirse; si mientras tanto llegó el acuse de la
+     * apertura sin red de una cuenta con nombre, su id local ya es el del SERVIDOR. Se actúa con el id de AHORA. Una mesa del plano, igual.
+     */
+    private suspend fun conIdVigente(vId: String, table: DiningTable): DiningTable {
+        val check = table.primaryCheck?.takeIf { table.isTabSlot && it.isProvisional } ?: return table
+        val real = kotlinx.coroutines.withContext(discoParaFusionar) { repository.idVigente(vId, check.id) }
+        return if (real == check.id) table else table.soloLaCuenta(check.copy(id = real, isProvisional = false))
+    }
+
     /** Anula la cuenta de CADA mesa seleccionada (ocupadas) con una razón. */
-    fun bulkAnular(tables: List<DiningTable>, reason: String, onDone: (Int, Int, String?) -> Unit) {
+    fun bulkAnular(seleccion: List<DiningTable>, reason: String, onDone: (Int, Int, String?) -> Unit) {
         val vId = venueId ?: return
         val sessionEpoch = tableSession.contextoActual()
         viewModelScope.launch {
+            val tables = seleccion.map { conIdVigente(vId, it) }
             var ok = 0
             var fail = 0
             // El MOTIVO de la primera que falló: "3 anuladas, 1 falló" sin decir por qué deja al
@@ -988,11 +1016,14 @@ class TablesViewModel @Inject constructor(
      * descuento), las demás YA se fusionaron y decir solo "no se pudo" seria
      * mentira sobre el estado de las cuentas.
      */
-    fun bulkUnir(target: DiningTable, sources: List<DiningTable>, onDone: (Int, Int, String?) -> Unit) {
+    fun bulkUnir(destino: DiningTable, origenes: List<DiningTable>, onDone: (Int, Int, String?) -> Unit) {
         val vId = venueId ?: return
-        val targetOrder = target.primaryCheck ?: return
+        if (destino.primaryCheck == null) return
         val sessionEpoch = tableSession.contextoActual()
         viewModelScope.launch {
+            val target = conIdVigente(vId, destino)
+            val sources = origenes.map { conIdVigente(vId, it) }
+            val targetOrder = target.primaryCheck ?: return@launch
             var ok = 0
             var fail = 0
             var firstError: String? = null
@@ -1141,5 +1172,6 @@ class TablesViewModel @Inject constructor(
         const val MAX_FICHAS_NEGADAS = 5
         const val SIN_FICHAS = "No hay lugares de barra libres. Intenta de nuevo en un momento."
         const val FICHAS_EN_OTRAS_CAJAS = "Las otras cajas están abriendo cuentas. Intenta de nuevo."
+        const val SIN_PERMISO_PARA_ABRIR_CUENTA = "Tu usuario no puede abrir cuentas. Pide a un gerente el permiso de mesas."
     }
 }

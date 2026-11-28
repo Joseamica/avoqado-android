@@ -39,3 +39,15 @@ fun destinosDeMover(tables: List<DiningTable>, origen: String? = null): List<Din
 fun elegirFicha(tables: List<DiningTable>, apartadas: Set<String>): DiningTable? =
     tables.filter { it.isTabSlot && it.isAvailable && it.id !in apartadas }
         .minWithOrNull(compareBy<DiningTable> { Regex("\\d+").find(it.number)?.value?.toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.number }.thenBy { it.id })
+
+/**
+ * Los botones de «¿En qué mesa se queda la cuenta?» de Unir (Codex r5 #9): la etiqueta de cada una y, si se repite («Juan» y «Juan»), su
+ * lugar y folio, como las tarjetas («Juan · Barra 1 · #0001»). Las que no se repiten, igual que hoy.
+ */
+fun etiquetasParaElegir(tables: List<DiningTable>): List<String> {
+    val repetidas = tables.groupingBy { it.etiqueta }.eachCount().filterValues { it > 1 }.keys
+    return tables.map { t ->
+        if (t.etiqueta !in repetidas) t.etiqueta
+        else listOfNotNull(t.etiqueta, t.number.takeIf { t.isTabSlot }, t.primaryCheck?.orderNumber?.let { "#${it.takeLast(4)}" }).joinToString(" · ")
+    }
+}

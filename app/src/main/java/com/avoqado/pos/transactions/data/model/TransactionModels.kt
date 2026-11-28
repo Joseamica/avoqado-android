@@ -193,6 +193,8 @@ data class Transaction(
      */
     val orderType: String? = null,
     val tableNumber: String? = null,
+    /** Cuenta con nombre (Codex r5 #8), aditivo: cómo se llama la cuenta («Juan», «Barra 7», «Mesa 5»). Sin él, lo de hoy. */
+    val etiqueta: String? = null,
     val exchangeable: Boolean? = null,
     val notExchangeableReason: String? = null,
     val tenderSystemKind: String? = null,

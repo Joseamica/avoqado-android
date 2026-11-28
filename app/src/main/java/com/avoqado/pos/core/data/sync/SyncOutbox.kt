@@ -878,10 +878,20 @@ class SyncOutbox @Inject constructor(
     }
 
     /** D5 · B2b: la secuencia de la cola ahora; lo que se encole después tendrá una mayor. */
-    /** Cuenta con nombre (Arreglo #2): las mesas con un `OPEN_TABLE` de este aparato que todavía no sube (no se eligen como ficha). */
-    suspend fun mesasConAperturaPendiente(venueId: String): Set<String> = withContext(Dispatchers.IO) {
-        dao.pendingPayloads(venueId, SyncIntentTypes.OPEN_TABLE).mapNotNullTo(mutableSetOf()) { row ->
-            runCatching { (json.parseToJsonElement(row.payloadJson) as? JsonObject)?.get("tableId")?.let { (it as? JsonPrimitive)?.content } }.getOrNull()
+    /**
+     * Cuenta con nombre: los `OPEN_TABLE` de este aparato que todavía no suben. El selector de fichas no elige la ficha de una que siga viva
+     * (Arreglo #2; Codex r5 #3: sí la de una cuenta ya cobrada y soltada aquí), y el plano rearma con ellas la tarjeta que no alcanzó a
+     * guardarse si la app murió entre las dos escrituras (Codex r5 #5). Una fila ilegible se salta.
+     */
+    suspend fun aperturasPendientes(venueId: String): List<AperturaPendiente> = withContext(Dispatchers.IO) {
+        dao.pendingPayloads(venueId, SyncIntentTypes.OPEN_TABLE).mapNotNull { row ->
+            runCatching {
+                val p = json.parseToJsonElement(row.payloadJson) as JsonObject
+                fun texto(k: String) = (p[k] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+                AperturaPendiente(tableId = texto("tableId")!!, localOrderId = texto("localOrderId"),
+                    covers = (p["covers"] as? JsonPrimitive)?.content?.toIntOrNull(), nombre = texto("customerName"),
+                    folio = texto("folioLocal"), mesero = texto("meseroNombre"), creadaEnMillis = row.createdAt)
+            }.getOrNull()
         }
     }
 
@@ -1003,3 +1013,17 @@ class SyncOutbox @Inject constructor(
         private const val ACKED_TTL_MS = 7L * 24 * 60 * 60 * 1000
     }
 }
+
+/**
+ * Un `OPEN_TABLE` de este aparato que todavía no sube ([SyncOutbox.aperturasPendientes]). [folio] y [mesero] sólo los lleva la apertura de
+ * una ficha, para rearmar su tarjeta en este aparato (el SERVIDOR no los lee).
+ */
+data class AperturaPendiente(
+    val tableId: String,
+    val localOrderId: String?,
+    val covers: Int? = null,
+    val nombre: String? = null,
+    val folio: String? = null,
+    val mesero: String? = null,
+    val creadaEnMillis: Long = 0,
+)

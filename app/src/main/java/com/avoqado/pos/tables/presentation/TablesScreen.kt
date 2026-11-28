@@ -74,6 +74,7 @@ import com.avoqado.pos.tables.domain.FloorLayoutBuilder
 import com.avoqado.pos.tables.domain.claveDeSeleccion
 import com.avoqado.pos.tables.domain.destinosDeMover
 import com.avoqado.pos.tables.domain.etiqueta
+import com.avoqado.pos.tables.domain.etiquetasParaElegir
 import com.avoqado.pos.tables.domain.mesaSeleccionada
 import java.util.Locale
 import androidx.compose.runtime.LaunchedEffect
@@ -180,6 +181,11 @@ fun TablesScreen(
     // Arreglo #8: el contador «N/M ocupadas» es de las mesas del plano; las fichas no cuentan.
     val mesasDelPlano = tables.filterNot { it.isTabSlot }
     var showAbrirCuenta by remember { mutableStateOf(false) }
+    // Codex r5 #4: «+ Abrir cuenta» sólo con el permiso de abrir mesa (`tables:update`); sin él, no se ofrece.
+    val abrirCuenta: (() -> Unit)? = if (viewModel.puedeAbrirCuenta) ({ viewModel.selectTable(null); showAbrirCuenta = true }) else null
+    // Codex r5 (antes de unir): lo que el diálogo de Unir o Anular muestra y confirma se guarda al abrirlo; un acuse que cambia el id de
+    // una cuenta mientras tanto ya no la saca del diálogo (el ViewModel actúa con su id de ahora).
+    var seleccionDelDialogo by remember { mutableStateOf<List<DiningTable>>(emptyList()) }
     val avisoDeIsla by viewModel.avisoDeIsla.collectAsState()
     val rememberedTab by viewModel.rememberedTab.collectAsState()
     // Tablet con plano ⇒ el lienzo; tablet sin plano y teléfono ⇒ la lista con pestañas (spec 2026-10-09 §4.2-4.3).
@@ -243,7 +249,7 @@ fun TablesScreen(
                 onRefresh = { viewModel.refresh() },
                 onAcciones = { selectionMode = true },
                 onListo = { exitSelection() },
-                onAbrirCuenta = { viewModel.selectTable(null); showAbrirCuenta = true },
+                onAbrirCuenta = abrirCuenta,
             )
         } else {
             TablesHeader(
@@ -255,7 +261,7 @@ fun TablesScreen(
                 onAcciones = { selectionMode = true },
                 onListo = { exitSelection() },
                 onRefresh = { viewModel.refresh() },
-                onAbrirCuenta = { viewModel.selectTable(null); showAbrirCuenta = true },
+                onAbrirCuenta = abrirCuenta,
             )
             if (tables.isNotEmpty()) {
                 FloorAreaTabs(
@@ -311,7 +317,7 @@ fun TablesScreen(
                             selectedKeys = if (selectionMode) selectedIds else emptySet(),
                             onTap = onTableTap,
                             onLongPress = onTableLongPress,
-                            onAbrirCuenta = { viewModel.selectTable(null); showAbrirCuenta = true },
+                            onAbrirCuenta = abrirCuenta,
                         )
                     }
                 }
@@ -332,7 +338,7 @@ fun TablesScreen(
                         selectedKeys = if (selectionMode) selectedIds else emptySet(),
                         onTap = onTableTap,
                         onLongPress = onTableLongPress,
-                        onAbrirCuenta = { viewModel.selectTable(null); showAbrirCuenta = true },
+                        onAbrirCuenta = abrirCuenta,
                         modifier = Modifier.weight(1f),
                     )
                 } else {
@@ -349,10 +355,10 @@ fun TablesScreen(
             if (selectionMode) {
                 BulkActionBar(
                     selectedCount = selectedOccupied.size,
-                    onUnir = { showBulkUnir = true },
+                    onUnir = { seleccionDelDialogo = selectedOccupied; showBulkUnir = true },
                     onMover = { showBulkMover = true },
                     onAsignar = { showBulkAsignar = true },
-                    onAnular = { showBulkAnular = true },
+                    onAnular = { seleccionDelDialogo = selectedOccupied; showBulkAnular = true },
                     onCortesia = { showBulkCortesia = true },
                 )
             }
@@ -382,16 +388,19 @@ fun TablesScreen(
         // Hay que elegir CUÁL mesa se queda con la cuenta: el server cierra las
         // otras, así que la decisión no puede ser implícita.
         AvoqadoDialog(
-            title = "Unir ${selectedOccupied.size} cuentas",
+            title = "Unir ${seleccionDelDialogo.size} cuentas",
             description = "¿En qué mesa se queda la cuenta? Las otras mesas se liberan y TODOS sus artículos pasan a ella, en una sola cuenta.",
             onDismiss = { showBulkUnir = false },
         ) {
             Column {
-                selectedOccupied.forEach { table ->
+                val seleccion = seleccionDelDialogo
+                // Codex r5 #9: dos «Juan» se distinguen por su lugar y folio, como las tarjetas.
+                val etiquetas = etiquetasParaElegir(seleccion)
+                seleccion.forEachIndexed { i, table ->
                     TextButton(
                         onClick = {
                             showBulkUnir = false
-                            val sources = selectedOccupied.filter { it.claveDeSeleccion() != table.claveDeSeleccion() }
+                            val sources = seleccion.filter { it.claveDeSeleccion() != table.claveDeSeleccion() }
                             viewModel.bulkUnir(table, sources) { ok, fail, err ->
                                 val msg = when {
                                     fail == 0 -> if (table.isTabSlot) "Cuentas unidas en ${table.etiqueta}" else "Cuentas unidas en la mesa ${table.number}"
@@ -403,7 +412,7 @@ fun TablesScreen(
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text(table.etiqueta, modifier = Modifier.fillMaxWidth()) }
+                    ) { Text(etiquetas[i], modifier = Modifier.fillMaxWidth()) }
                 }
             }
         }
@@ -411,11 +420,11 @@ fun TablesScreen(
 
     if (showBulkAnular) {
         AnularCuentaDialog(
-            etiqueta = selectedOccupied.joinToString(", ") { it.etiqueta },
+            etiqueta = seleccionDelDialogo.joinToString(", ") { it.etiqueta },
             onDismiss = { showBulkAnular = false },
             onConfirm = { reason ->
                 showBulkAnular = false
-                viewModel.bulkAnular(selectedOccupied, reason) { ok, fail, motivo ->
+                viewModel.bulkAnular(seleccionDelDialogo, reason) { ok, fail, motivo ->
                     val msg = "$ok anuladas" + (if (fail > 0) ", $fail fallaron" else "")
                     // El motivo de la primera que falló va como PISTA: con fila enfrente lo que
                     // hace falta es el siguiente movimiento, no sólo el conteo.
@@ -592,7 +601,8 @@ private fun TablesHeader(
     onAcciones: () -> Unit,
     onListo: () -> Unit,
     onRefresh: () -> Unit,
-    onAbrirCuenta: () -> Unit,
+    /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
+    onAbrirCuenta: (() -> Unit)?,
 ) {
     Row(
         modifier = Modifier
@@ -630,7 +640,7 @@ private fun TablesHeader(
                 )
             }
             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
-            TextButton(onClick = onAbrirCuenta) { Text(TEXTO_ABRIR_CUENTA) }
+            if (onAbrirCuenta != null) TextButton(onClick = onAbrirCuenta) { Text(TEXTO_ABRIR_CUENTA) }
             TextButton(onClick = onAcciones) { Text("Acciones") }
             if (isLoading) {
                 CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)

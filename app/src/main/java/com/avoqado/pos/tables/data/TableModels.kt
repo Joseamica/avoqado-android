@@ -301,7 +301,14 @@ data class OrderDetailsRequest(
 
 /** POST .../orders/:orderId/merge body — fusionar otra cuenta en esta. */
 @Serializable
-data class MergeOrdersRequest(val sourceOrderId: String)
+data class MergeOrdersRequest(
+    val sourceOrderId: String,
+    /**
+     * Cuenta con nombre (Codex r5 #1): este POS une CUENTAS, no mesas enteras. El SERVIDOR rechaza la unión sin esta marca cuando el
+     * origen es una ficha con más de una cuenta viva (un POS viejo mandaba todas las de la mesa y juntaba a dos clientes). Opcional para él.
+     */
+    val porCuenta: Boolean,
+)
 
 /** POST .../orders/:orderId/split body — separar artículos en cuenta nueva. */
 @Serializable

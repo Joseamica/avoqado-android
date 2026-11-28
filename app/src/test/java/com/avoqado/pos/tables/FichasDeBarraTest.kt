@@ -5,6 +5,7 @@ import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
 import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.core.data.sync.AperturaPendiente
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.pos.data.model.CartItem
@@ -185,10 +186,15 @@ class FichasDeBarraTest {
     private val tipos = mutableListOf<String>()
     /** Lo que contesta el Hub por mesa (por omisión, isla). */
     private var hubDice: (String) -> LeaseOutcome = { LeaseOutcome.NoHub }
+    /** `tables:update` de quien opera (por omisión, sí). */
+    private var puedeMesas = true
+    private val roles = mockk<RoleManager>(relaxed = true)
 
     private fun vm(): TablesViewModel {
         every { repo.tables } returns mesas
         every { repo.isLoading } returns MutableStateFlow(false)
+        every { repo.idVigente(any(), any()) } answers { secondArg() }
+        every { roles.canUpdateTables } answers { puedeMesas }
         every { outbox.nextLocalFolio(venue) } returns "LOCAL-001"
         coEvery { outbox.enqueue(any(), capture(tipos), capture(payloads), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
         every { hub.abrirApertura(any(), any(), any()) } answers { Apertura("ap-${firstArg<String>()}", firstArg(), secondArg(), thirdArg(), venue, 0L) }
@@ -199,8 +205,8 @@ class FichasDeBarraTest {
             every { it.isServerReachable } returns conRed
         }
         return TablesViewModel(repo, mockk(relaxed = true), sesion, mockk(relaxed = true), storage, outbox, hub,
-            FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true), mockk<ApiFuenteDeVersiones>(relaxed = true),
-            mockk(relaxed = true), connectivityMonitor = monitor)
+            FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), roles, mockk<ApiFuenteDeVersiones>(relaxed = true),
+            mockk(relaxed = true), connectivityMonitor = monitor).also { it.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext }
     }
 
     private fun TestScope.abrirCuenta(nombre: String = "  Juan ", comensales: Int = 2): Int {
@@ -232,7 +238,7 @@ class FichasDeBarraTest {
 
     @Test fun `no elige una ficha con una apertura propia pendiente en la cola`() = runTest {
         mesas.value = listOf(ficha(1), ficha(2))
-        coEvery { outbox.mesasConAperturaPendiente(venue) } returns setOf("f1")
+        coEvery { outbox.aperturasPendientes(venue) } returns listOf(AperturaPendiente(tableId = "f1", localOrderId = "l1"))
         abrirCuenta()
         assertEquals("f2", payloads.single()["tableId"]!!.jsonPrimitive.content)
     }
@@ -375,5 +381,135 @@ class FichasDeBarraTest {
         assertTrue(esAvisoSinRed(TableActionState.Error(SIN_FICHAS_SIN_RED)))
         assertFalse(esAvisoSinRed(TableActionState.Error("No se pudo abrir la cuenta")))
         assertFalse(esAvisoSinRed(TableActionState.Idle))
+    }
+
+    // MARK: - Auditoría final (Codex r5)
+
+    @Test fun `r5-1 unir manda porCuenta con red y en la cola sin red`() = runTest {
+        val api = mockk<ApiService>()
+        val pedidos = mutableListOf<com.avoqado.pos.tables.data.MergeOrdersRequest>()
+        coEvery { api.mergeOrders("v", "o-mesa", capture(pedidos)) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
+        val cola = mockk<SyncOutbox>(relaxed = true)
+        val enCola = mutableListOf<JsonObject>()
+        coEvery { cola.enqueue(any(), any(), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        val root = java.nio.file.Files.createTempDirectory("fichas-unir").toFile()
+        try {
+            val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root))
+            r.mergeOrders("v", "o-mesa", "o-ana").getOrThrow()
+            assertEquals(true, pedidos.single().porCuenta)
+            assertTrue(kotlinx.serialization.json.Json.encodeToString(com.avoqado.pos.tables.data.MergeOrdersRequest.serializer(), pedidos.single())
+                .contains("\"porCuenta\":true"))
+            coEvery { api.mergeOrders("v", "o-mesa", any()) } throws java.net.ConnectException("sin red")
+            r.mergeOrders("v", "o-mesa", "o-ana").getOrThrow()
+            assertEquals("true", enCola.single()["porCuenta"]!!.jsonPrimitive.content)
+            assertEquals("o-ana", enCola.single()["sourceOrderId"]!!.jsonPrimitive.content)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun `r5-3 una ficha cobrada y soltada sin red se vuelve a usar aunque su apertura siga en la cola`() = runTest {
+        mesas.value = listOf(ficha(1), ficha(2))
+        coEvery { outbox.aperturasPendientes(venue) } returns listOf(AperturaPendiente(tableId = "f1", localOrderId = "l1"))
+        every { repo.cuentaSoltadaSinRed(venue, "l1") } returns true
+        assertEquals(1, abrirCuenta())
+        assertEquals("f1", payloads.single()["tableId"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `r5-4 sin permiso de mesas no se ofrece abrir cuenta ni se encola nada`() = runTest {
+        mesas.value = listOf(ficha(1))
+        puedeMesas = false
+        val subject = vm()
+        try {
+            assertFalse(subject.puedeAbrirCuenta)
+            subject.abrirCuenta("Juan", 2) {}
+            advanceUntilIdle()
+            assertEquals(TableActionState.Error(TablesViewModel.SIN_PERMISO_PARA_ABRIR_CUENTA), subject.actionState.value)
+        } finally { subject.viewModelScope.cancel() }
+        assertTrue(payloads.isEmpty())
+        assertNull(sesion.current())
+        puedeMesas = true
+        val otro = vm()
+        try { assertTrue(otro.puedeAbrirCuenta) } finally { otro.viewModelScope.cancel() }
+    }
+
+    @Test fun `r5-4 el permiso de abrir cuenta espeja tables update en cada rol, con y sin lista del servidor`() {
+        val storage = mockk<SecureStorage>()
+        val roleManager = RoleManager(storage)
+        com.avoqado.pos.core.domain.PermisosRealesDelServer.PorRol.forEach { (rol, permisos) ->
+            every { storage.userRole } returns rol
+            val concedido = permisos.any { it == "tables:update" || it == "tables:*" || it == "*:*" }
+            every { storage.venuePermissions } returns permisos
+            assertEquals("lista de $rol", concedido, roleManager.canUpdateTables)
+            every { storage.venuePermissions } returns emptyList()
+            assertEquals("respaldo de $rol", concedido, roleManager.canUpdateTables)
+        }
+    }
+
+    @Test fun `r5-5 si la app muere entre guardar la apertura y el plano, al volver la tarjeta Juan regresa`() = runTest {
+        val rows = mutableMapOf<String, CachedPayloadEntity>()
+        val dao = mockk<CachedPayloadDao>()
+        coEvery { dao.get(any()) } answers { rows[firstArg()] }
+        coEvery { dao.upsert(any()) } answers { val row = firstArg<CachedPayloadEntity>(); rows[row.cacheKey] = row }
+        val api = mockk<ApiService>()
+        coEvery { api.getTables("v") } returns TablesResponse(data = listOf(mesa, ficha(1), ficha(2)))
+        val cola = mockk<SyncOutbox>(relaxed = true)
+        val pendientes = mutableListOf<AperturaPendiente>()
+        coEvery { cola.aperturasPendientes("v") } answers { pendientes.toList() }
+        val root = java.nio.file.Files.createTempDirectory("fichas-reinicio").toFile()
+        fun repo() = TableServiceRepository(api, PayloadCache(dao), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root))
+        try {
+            repo().refresh("v").getOrThrow() // el plano guardado, sin la cuenta
+            // Se guardó el OPEN_TABLE y la app murió antes de guardar la tarjeta. Una mesa del plano pendiente no cambia (sin nombre).
+            pendientes += AperturaPendiente(tableId = "f1", localOrderId = "l1", covers = 2, nombre = "Juan", folio = "LOCAL-007",
+                mesero = "Ana", creadaEnMillis = 1_795_000_000_000L)
+            pendientes += AperturaPendiente(tableId = "m1", localOrderId = "l2", covers = 4)
+            val reinicio = repo()
+            reinicio.hydrate("v")
+            fun tarjetas() = FloorLayoutBuilder.build(reinicio.tables.value, null).cuentasSinMesa
+            val (t, c) = tarjetas().single()
+            assertEquals("Juan", t.etiqueta)
+            assertEquals("f1", t.id)
+            assertEquals("l1", c.id)
+            assertEquals("LOCAL-007", c.orderNumber)
+            assertEquals(2, c.covers)
+            assertEquals("Ana", c.waiterName)
+            assertTrue(c.isProvisional && c.createdAt != null)
+            assertTrue("la mesa del plano no se toca", reinicio.tables.value.first { it.id == "m1" }.openOrders.isEmpty())
+            // El refresco con red (el SERVIDOR aún no la conoce) no la borra ni la duplica.
+            reinicio.refresh("v").getOrThrow()
+            assertEquals(listOf("l1"), tarjetas().map { it.second.id })
+            reinicio.hydrate("v")
+            assertEquals(listOf("l1"), tarjetas().map { it.second.id })
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun `r5-9 el destino de Unir distingue dos Juan por su lugar y folio, y lo demás queda igual`() {
+        val juan2 = juan.copy(id = "o-juan2", orderNumber = "ORD-0002")
+        val a = ficha(1, juan.copy(orderNumber = "ORD-0001")).soloLaCuenta(juan.copy(orderNumber = "ORD-0001"))
+        val b = ficha(2, juan2).soloLaCuenta(juan2)
+        val m = mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9")))
+        assertEquals(listOf("Juan · Barra 1 · #0001", "Juan · Barra 2 · #0002", "Mesa 1"),
+            com.avoqado.pos.tables.domain.etiquetasParaElegir(listOf(a, b, m)))
+        assertEquals(listOf("Juan", "Mesa 1"), com.avoqado.pos.tables.domain.etiquetasParaElegir(listOf(a, m)))
+    }
+
+    @Test fun `r5-pre la confirmacion de Unir y Anular sigue a la cuenta cuando el acuse cambia su id`() = runTest {
+        val local = OpenCheckSummary(id = "local-1", orderNumber = "LOCAL-001", name = "Juan", isProvisional = true)
+        val tarjeta = ficha(1, local).soloLaCuenta(local) // lo que el diálogo guardó al abrirse
+        mesas.value = listOf(ficha(1, juan.copy(id = "o-srv")), mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9"))))
+        coEvery { repo.mergeOrders(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.cancelOrder(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
+        val subject = vm()
+        every { repo.idVigente(venue, "local-1") } returns "o-srv" // el acuse llegó con el diálogo abierto
+        try {
+            subject.bulkUnir(mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9"))), listOf(tarjeta)) { _, _, _ -> }
+            advanceUntilIdle()
+            subject.bulkAnular(listOf(tarjeta), "Error de entrada") { _, _, _ -> }
+            advanceUntilIdle()
+        } finally { subject.viewModelScope.cancel() }
+        coVerify(exactly = 1) { repo.mergeOrders(venue, "o-mesa", "o-srv") }
+        coVerify(exactly = 0) { repo.mergeOrders(venue, any(), "local-1") }
+        coVerify(exactly = 1) { repo.cancelOrder(venue, "o-srv", "Error de entrada") }
+        coVerify(exactly = 0) { repo.cancelOrder(venue, "local-1", any()) }
     }
 }

@@ -42,6 +42,16 @@ class TransactionReprintReceiptTest {
         assertEquals("En tienda", tipo(Transaction(id = "p3", method = "CASH", amount = 10.0)))
     }
 
+    /** Cuenta con nombre (Codex r5 #8): la reimpresión dice el nombre de la cuenta, como el ticket del cobro. */
+    @Test
+    fun `r5-8 la reimpresion dice el nombre de la cuenta y sin etiqueta queda como hoy`() {
+        fun tipo(tx: Transaction) = tx.toReceiptData(venueName = "T", reprintedAt = cuando).orderType
+        val base = Transaction(id = "p1", method = "CASH", amount = 10.0, orderType = "DINE_IN", tableNumber = "Barra 3")
+        assertEquals("Juan", tipo(base.copy(etiqueta = "Juan")))
+        assertEquals("Mesa 5", tipo(base.copy(tableNumber = "5")))
+        assertEquals("Mesa 5", tipo(base.copy(tableNumber = "5", etiqueta = " ")))
+    }
+
     @Test
     fun `efectivo sigue siendo Efectivo y sin datos de tarjeta`() {
         val r = Transaction(id = "pay_1", method = "CASH", amount = 10.0).toReceiptData(venueName = "T", reprintedAt = cuando)
