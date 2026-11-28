@@ -45,13 +45,15 @@ class EfectivoVentasRoom18Test {
                 BundledSQLiteDriver().open(archivo.toString()).use { db ->
                     // v19 (D1, 28-oct) sólo agrega la copia del ticket, nula, y v20–v23 (máquina de efectivo) sólo su tabla
                     // `cobros_en_maquina`: lo de la v18 llega igual.
-                    assertEquals(24L, db.leerLargo("PRAGMA user_version"), "$variante debe actualizar a la versión de la app")
+                    assertEquals(25L, db.leerLargo("PRAGMA user_version"), "$variante debe actualizar a la versión de la app")
                     antes.forEach { (tabla, foto) ->
                         assertEquals(foto, fotografiar(db, tabla, foto.columnas), "$variante perdió datos de $tabla")
                     }
                     val columnas = columnas(db, "pending_payments")
-                    assertEquals(34, columnas.size)
+                    // v25 (redondeo de efectivo): el ajuste y su modo, en 0/NULL.
+                    assertEquals(36, columnas.size)
                     assertTrue("lineasDelTicketJson" in columnas)
+                    assertTrue("cashRoundingCents" in columnas && "cashRoundingMode" in columnas)
                     assertTrue("cashDrawerSessionId" in columnas)
                     assertEquals(if (variante == "d2") 8L else 0L,
                         db.leerLargo("SELECT COUNT(*) FROM pending_payments WHERE cashDrawerSessionId IS NOT NULL"))

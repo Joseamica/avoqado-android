@@ -62,13 +62,18 @@ fun decidirTrasCorreccion(estimadoCents: Int, servidorCents: Int, recibidoCents:
     fun r(x: Int) = modo?.let { redondearEfectivo(x, it) } ?: 0
     val efectivoVisto = estimadoCents + r(estimadoCents)
     val efectivoNuevo = servidorCents + r(servidorCents)
+    var faltan = 0
     val (amount, rounding) = when {
         efectivoNuevo == efectivoVisto -> servidorCents to r(servidorCents)
         recibidoCents >= servidorCents -> servidorCents to 0
         recibidoCents >= efectivoNuevo -> servidorCents to r(servidorCents)
-        else -> estimadoCents to r(estimadoCents)
+        else -> {
+            // Sólo aquí: en la regla 2 con «hacia arriba» T + r(T) puede pasar de lo recibido y aun así alcanza (se cobra T exacto).
+            faltan = efectivoNuevo - recibidoCents
+            estimadoCents to r(estimadoCents)
+        }
     }
     val cambio = (recibidoCents - amount - rounding).coerceAtLeast(0)
     val cambioEnsenado = (recibidoCents - efectivoVisto).coerceAtLeast(0)
-    return Correccion(amount, rounding, cambio, cambio - cambioEnsenado, (efectivoNuevo - recibidoCents).coerceAtLeast(0))
+    return Correccion(amount, rounding, cambio, cambio - cambioEnsenado, faltan)
 }

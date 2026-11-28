@@ -67,7 +67,9 @@ data class SalesNoticeSnapshot(val venueId: String, val origin: String, val id: 
         val c = ConciliacionDelCobro.leerCaptura(capture,venueId,id) ?: return false
         if (ConciliacionDelCobro.guardarCaptura(c) != capture || c.method != "CASH" || c.tenderTypeId != null ||
             c.tenderRevision != null || tenderTypeId != null || tenderRevision != null) return false
-        if (origin == "PAYMENT" && (method != "CASH" || amountCents != c.amountCents || tipCents != c.tipCents)) return false
+        // Redondeo de efectivo (r8 #2): tras corregir un precio la fila guarda el importe FINAL (con su orden) y la captura el original;
+        // el aviso compara contra la fila final. Sin orden, la fila sigue siendo la captura.
+        if (origin == "PAYMENT" && (method != "CASH" || (amountCents != c.amountCents && orderId == null) || tipCents != c.tipCents)) return false
         if (origin == "INTENT" && (type != "PAY_CASH" || c.intentoPayloadJson != body)) return false
         fun native(raw: String?, normalizedResult: Boolean = false): Boolean {
             if (raw == null) return true
@@ -75,13 +77,15 @@ data class SalesNoticeSnapshot(val venueId: String, val origin: String, val id: 
             if(normalizedResult) {
                 val allowed=setOf("paymentId","orderId","amountCents","tipCents","method","splitType","tenderTypeId","tenderRevision",
                     "camposDiferentes","camposNoComprobados","totalAlCobrarCents","totalEnElServidorCents","saldoEsperadoCents","saldoEnElServidorCents","cobradoDeMasCents",
-                    "saldoCents","estadoDeLaOrden")
+                    "saldoCents","estadoDeLaOrden","cashRoundingCents","cashRoundingFirmadoCents","cashRetainedCents")
                 if(o.keys.any {it !in allowed} || listOf("paymentId","orderId").any { key ->
                     (o[key] as? JsonPrimitive)?.takeIf {it.isString}?.content.isNullOrBlank()
                 } || listOf("camposDiferentes","camposNoComprobados").any {key ->
                     val values=o[key] as? JsonArray
                     values == null || values.any {(it as? JsonPrimitive)?.isString != true}
                 }) return false
+                if (listOf("cashRoundingCents","cashRoundingFirmadoCents").any { k -> o.containsKey(k) && o.redondeoAviso(k) == null } ||
+                    o.containsKey("cashRetainedCents") && o.enteroAviso("cashRetainedCents") == null) return false
                 if (o.containsKey("saldoCents") && o.enteroAviso("saldoCents") == null ||
                     o.containsKey("estadoDeLaOrden") && (o["estadoDeLaOrden"] as? JsonPrimitive)?.takeIf { it.isString }?.content !in setOf("PAID","PARTIAL")) return false
             }
@@ -122,6 +126,8 @@ data class SalesNoticeSnapshot(val venueId: String, val origin: String, val id: 
 }
 
 private fun JsonObject.enteroAviso(key:String):Int?=(get(key) as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { it>=0 }
+/** El ajuste de caja del resultado: entero con signo, `|r| ≤ 49`. */
+private fun JsonObject.redondeoAviso(key:String):Int?=(get(key) as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { kotlin.math.abs(it)<=49 }
 
 internal object SalesNoticeSql {
     private val payment = """SELECT venueId,'PAYMENT' AS origin,id,createdAt,paymentType AS type,method,amountCents,tipCents,

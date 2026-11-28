@@ -50,4 +50,6 @@ data class CashDrawerEventEntity(
     val staffName: String,
     val orderId: String? = null,
     val createdAt: Long,
+    /** Redondeo de efectivo (v25): la parte de [amountCents] que es ajuste de caja (con signo), no venta. 0 = sin redondeo. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val roundingCents: Int = 0,
 )

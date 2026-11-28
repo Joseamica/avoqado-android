@@ -65,6 +65,11 @@ class DecidirTrasCorreccionTest {
     }
 
     @Test
+    fun `con hacia arriba la regla 2 alcanza aunque el precio nuevo redondeado pase de lo recibido y no pide nada`() {
+        assertEquals(Correccion(4001, 0, 9, -1, 0), c(3999, 4001, 4010, ModoDeRedondeo.UP))
+    }
+
+    @Test
     fun `sin modo es el comportamiento de hoy`() {
         assertEquals(Correccion(3982, 0, 1018, 10, 0), c(3992, 3982, 5000, null))
         assertEquals(Correccion(3992, 0, 0, 0, 8), c(3992, 4000, 3992, null))

@@ -214,3 +214,29 @@ class MigracionCopiaDelTicketTest {
 }
 
 internal fun SQLiteConnection.leerLargo(sql: String): Long = prepare(sql).use { it.step(); it.getLong(0) }
+
+/** v25 (redondeo de efectivo): un pago pendiente y un movimiento del cajón de la v24 llegan idénticos, con el ajuste en 0 y el modo NULL. */
+class MigracionRedondeoDeEfectivoRoomTest {
+    @Test fun `un cobro pendiente y un movimiento del cajón de la v24 llegan intactos a la v25`() {
+        val carpeta = Files.createTempDirectory("migraciones")
+        try {
+            val ayudante = ayudanteDeMigraciones(carpeta.resolve("base"))
+            val antes = ayudante.createDatabase(24).use { v24 ->
+                v24.execSQL(SIEMBRA_V16)
+                v24.execSQL(
+                    "INSERT INTO cash_drawer_events (id, sessionId, venueId, type, amountCents, note, staffId, staffName, orderId, createdAt) " +
+                        "VALUES ('ev-1', 'caja-1', 'venue-1', 'CASH_SALE', 3992, 'nota', 'staff-1', 'Ana', 'orden-1', 1700000000001)",
+                )
+                listOf(v24.volcar("pending_payments"), v24.volcar("cash_drawer_events"))
+            }
+            ayudante.runMigrationsAndValidate(25, migracionesDeAndroid().map { it.paraRoom() }).use { v25 ->
+                val pagos = v25.volcar("pending_payments")
+                val eventos = v25.volcar("cash_drawer_events")
+                assertEquals(antes[0], pagos.map { it.dropLast(2) }, "las columnas de la v24 no cambian")
+                assertEquals(listOf("0", "NULL"), pagos.single().takeLast(2))
+                assertEquals(antes[1], eventos.map { it.dropLast(1) })
+                assertEquals("0", eventos.single().last())
+            }
+        } finally { carpeta.toFile().deleteRecursively() }
+    }
+}

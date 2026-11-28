@@ -108,8 +108,20 @@ object ConciliacionDelCobro {
 
     fun evaluar(captureJson: String?, venueId: String, key: String, canal: CanalDelCobro, body: String, aliasComprobado: Pair<String, String>? = null,
         /** Q16: la cola sin red creó ESTA orden desde el pedido de la fila (`PaymentSyncService`). false = como antes. */
-        ordenNacidaEnLaCola: Boolean = false): EvaluacionDelCobro {
-        val c = leerCaptura(captureJson, venueId, key)
+        ordenNacidaEnLaCola: Boolean = false,
+        /**
+         * Redondeo de efectivo (r7 #2): el ajuste de caja FIRMADO en la fila final (columna `cashRoundingCents`, o el `PAY_CASH` del
+         * intento). Se compara contra el `cashRoundingCents` del SERVIDOR y contra lo retenido; los dos quedan en el resultado. 0 y un
+         * servidor que no lo dice = como antes.
+         */
+        redondeoFirmadoCents: Int = 0,
+        /**
+         * r5 #5: el importe de la FILA FINAL cuando el SERVIDOR corrigió el precio al crear la orden (`actualizarApartado`) y el cobro
+         * se comprueba después (reenvío de la cola, consulta por llave). La captura original no se toca: queda para auditoría. null = la
+         * captura, como antes.
+         */
+        importeFinalCents: Int? = null): EvaluacionDelCobro {
+        val c = leerCaptura(captureJson, venueId, key)?.let { original -> importeFinalCents?.let { original.copy(amountCents = it) } ?: original }
             ?: return EvaluacionDelCobro(false, CAPTURA_SIN_EVIDENCIA, null)
         val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
             ?: return EvaluacionDelCobro(false, RESULTADO_NO_COMPROBADO, null)
@@ -140,6 +152,15 @@ object ConciliacionDelCobro {
             compare("cashRetainedCents", c.amountCents + c.tipCents, integer(payment["cashRetainedCents"]))
         } else {
             compare("amountCents", c.amountCents, amount); compare("tipCents", c.tipCents, tip)
+        }
+        // Redondeo de efectivo (Codex r3 #1, r7 #2): la venta exacta se compara arriba como hoy; lo retenido y el ajuste, aparte. Una
+        // respuesta coherente consigo misma pero con otro ajuste (0 y 3992 en vez de 8 y 4000) queda «diferente».
+        val redondeoDelServidor = conSigno(payment["cashRoundingCents"])
+        if (redondeoFirmadoCents != 0 || redondeoDelServidor.let { it != null && it != 0 }) {
+            compare("cashRoundingCents", redondeoFirmadoCents, redondeoDelServidor)
+            if (payment["deliveryCashAllocation"] !is JsonObject) {
+                compare("cashRetainedCents", c.amountCents + c.tipCents + redondeoFirmadoCents, integer(payment["cashRetainedCents"]))
+            }
         }
         compare("method", c.method, text(payment["method"]))
         // D2 (25-oct): `/fast` guarda siempre FULLPAYMENT (SERVIDOR), así que el reparto de una venta rápida dividida no se puede
@@ -196,6 +217,12 @@ object ConciliacionDelCobro {
             amount?.let { put("amountCents", it) }; tip?.let { put("tipCents", it) }
             for (field in listOf("method", "splitType", "tenderTypeId")) text(payment[field])?.let { put(field, it) }
             integer(payment["tenderRevision"])?.let { put("tenderRevision", it) }
+            // Los dos ajustes (el del SERVIDOR y el firmado en la fila) y lo retenido: el gerente ve «cobrado +$0.08 · registrado $0.00».
+            if (redondeoFirmadoCents != 0 || redondeoDelServidor != null) {
+                redondeoDelServidor?.let { put("cashRoundingCents", it) }
+                put("cashRoundingFirmadoCents", redondeoFirmadoCents)
+                integer(payment["cashRetainedCents"])?.let { put("cashRetainedCents", it) }
+            }
             put("camposDiferentes", JsonArray(different.map(::JsonPrimitive)))
             put("camposNoComprobados", JsonArray(missing.map(::JsonPrimitive)))
             totalDeLaOrden?.let { (alCobrar, enServidor) -> put("totalAlCobrarCents", alCobrar); put("totalEnElServidorCents", enServidor) }
@@ -228,6 +255,10 @@ object ConciliacionDelCobro {
     private fun text(value: JsonElement?): String? = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
     private fun integer(value: JsonElement?): Int? = (value as? JsonPrimitive)?.takeIf { !it.isString }?.content?.let {
         runCatching { BigDecimal(it).intValueExact() }.getOrNull()?.takeIf { n -> n >= 0 }
+    }
+    /** Un entero con signo (el ajuste de caja puede ser negativo); null si no es un número entero. */
+    private fun conSigno(value: JsonElement?): Int? = (value as? JsonPrimitive)?.takeIf { !it.isString }?.content?.let {
+        runCatching { BigDecimal(it).intValueExact() }.getOrNull()
     }
     private fun pesos(value: JsonElement?): Int? = (value as? JsonPrimitive)?.content?.let {
         runCatching { BigDecimal(it).movePointRight(2).intValueExact() }.getOrNull()?.takeIf { n -> n >= 0 }

@@ -44,7 +44,7 @@ class Q15RecoveryByKeyTest {
         @Volatile var actor: String? = "current-operator"
         @Volatile var epoch = 0L
         init {
-            val entities = JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/19.json").readText())
+            val entities = JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/25.json").readText())
                 .getJSONObject("database").getJSONArray("entities")
             val entity = (0 until entities.length()).map { entities.getJSONObject(it) }.single { it.getString("tableName") == "pending_payments" }
             f.sql("DROP TABLE pending_payments")
@@ -98,7 +98,7 @@ class Q15RecoveryByKeyTest {
             // Both real DAOs use this same owned JDBC connection; no copy of the recovered payment into another store.
             val notices=com.avoqado.pos.sync.SalesNoticeSqlTest.Fixture()
             f.db.close(); f.db=notices.db
-            val entities=JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/19.json").readText())
+            val entities=JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/25.json").readText())
                 .getJSONObject("database").getJSONArray("entities")
             val entity=(0 until entities.length()).map {entities.getJSONObject(it)}.single {it.getString("tableName")=="pending_payments"}
             f.sql("DROP TABLE pending_payments"); f.sql(entity.getString("createSql").replace("\${TABLE_NAME}","pending_payments"))
@@ -134,7 +134,8 @@ class Q15RecoveryByKeyTest {
                 q15CaptureJson = s("q15CaptureJson"), q15InitialResultJson = s("q15InitialResultJson"), q15ResultJson = s("q15ResultJson"),
                 q15Reason = s("q15Reason"), q15DetectedAt = l("q15DetectedAt"), q15ReviewedAt = l("q15ReviewedAt"),
                 q15ReviewedBy = s("q15ReviewedBy"), q15ReviewRole = s("q15ReviewRole"), capturedOrderRef = s("capturedOrderRef"),
-                cashDrawerSessionId = s("cashDrawerSessionId"), lineasDelTicketJson = s("lineasDelTicketJson"))
+                cashDrawerSessionId = s("cashDrawerSessionId"), lineasDelTicketJson = s("lineasDelTicketJson"),
+                cashRoundingCents = i("cashRoundingCents") ?: 0, cashRoundingMode = s("cashRoundingMode"))
         }
     }
 
@@ -449,7 +450,8 @@ class Q15RecoveryByKeyTest {
             "q15ResultJson" to {it.copy(q15ResultJson="{}")}, "q15Reason" to {it.copy(q15Reason="other-reason")}, "q15DetectedAt" to {it.copy(q15DetectedAt=105)},
             "q15ReviewedAt" to {it.copy(q15ReviewedAt=106)}, "q15ReviewedBy" to {it.copy(q15ReviewedBy="new-reviewer")}, "q15ReviewRole" to {it.copy(q15ReviewRole="OWNER")},
             "capturedOrderRef" to {it.copy(capturedOrderRef="new-reference")}, "cashDrawerSessionId" to {it.copy(cashDrawerSessionId="new-drawer")},
-            "lineasDelTicketJson" to {it.copy(lineasDelTicketJson="{}")})
+            "lineasDelTicketJson" to {it.copy(lineasDelTicketJson="{}")},
+            "cashRoundingCents" to {it.copy(cashRoundingCents=8, cashRoundingMode="UP")}, "cashRoundingMode" to {it.copy(cashRoundingMode="DOWN")})
 
         internal const val KEY="q15-owned-recovery-key"
         internal const val ORDER="q15-owned-order"
