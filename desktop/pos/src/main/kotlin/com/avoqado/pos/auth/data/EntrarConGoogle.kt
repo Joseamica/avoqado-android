@@ -59,9 +59,14 @@ private val ganchoDeSalida = lazy {
 }
 
 /** Lo que corre el gancho: tope ~3 s (2 s a que muera Edge, borrado con pausas cortas). Sin intento vivo no hace nada. */
-internal fun limpiarAlSalir(esperaMs: Long = 200) {
+internal fun limpiarAlSalir(esperaMs: Long = 200, esperaProcesoMs: Long = 1_000) {
     val vivo = intentoVivo ?: return
-    limpiar(vivo.proceso, vivo.perfil, esperaMs = esperaMs, esperaMuerteMs = 2_000)
+    // Edge puede estar arrancando: el proceso aún no se registra. Se le da hasta 1 s.
+    var espera = 0L
+    while (vivo.proceso == null && espera < esperaProcesoMs) { runCatching { Thread.sleep(50) }; espera += 50 }
+    val proceso = vivo.proceso
+    if (proceso != null) limpiar(proceso, vivo.perfil, esperaMs = esperaMs, esperaMuerteMs = 2_000)
+    else borrarPerfil(vivo.perfil, esperaMs = esperaMs)   // sin proceso conocido las marcas se quedan: el barrido del siguiente arranque las ve
 }
 
 /** Un intento a la vez, desde el barrido hasta su limpieza (Codex r5 #4): «Cancelar» + Google al instante espera aquí. */
@@ -189,6 +194,7 @@ private fun abrirEnEdge(uri: URI, perfil: File): Process {
     val edge = buscarEdge({ System.getenv(it) }) { it.isFile } ?: throw FileNotFoundException("msedge.exe")
     val p = ProcessBuilder(ordenDeEdge(edge, perfil, uri.toString()))
         .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+    intentoVivo?.takeIf { it.perfil == perfil }?.proceso = p   // lo antes posible, para el gancho de salida
     runCatching { escribirPid(perfil, p.pid(), inicioDe(p.toHandle())) }
     return p
 }
@@ -221,7 +227,7 @@ internal sealed interface DecisionDePolitica {
     data class NoSePuedeLeer(val motivo: String) : DecisionDePolitica
 }
 
-private const val MS_HKLM = "HKLM\\SOFTWARE\\Policies\\Microsoft"
+private const val POL_HKLM = "HKLM\\SOFTWARE\\Policies"
 private const val POL_HKCU = "HKCU\\SOFTWARE\\Policies"
 
 /** ¿La salida de `reg query <padre>` lista la subllave [ruta] (línea que es la ruta completa, sin mayúsculas ni raíz larga)? */
@@ -230,30 +236,21 @@ private fun lista(salida: String?, ruta: String): Boolean = salida.orEmpty().lin
 }
 
 /**
- * `reg query` sale 1 tanto si la llave no existe como por otros errores, así que no se adivina con ese 1: se listan las llaves
- * PADRE (salida 0 obligatoria) y sólo se consulta Edge donde el padre dice que existe (también con salida 0 obligatoria).
- * [reg] corre un `reg query`; lo que no sale 0 es «no se pudo leer» y no se abre Edge.
+ * `reg query` sale 1 tanto si la llave no existe como por otros errores, así que no se adivina con ese 1: en HKLM y en HKCU se
+ * lista `Policies` (salida 0 obligatoria) y se baja a Microsoft y a Edge sólo donde el padre dice que existen (también con
+ * salida 0 obligatoria). [reg] corre un `reg query`; lo que no sale 0 es «no se pudo leer» y no se abre Edge.
  */
 internal fun decidirPoliticas(reg: (String) -> ResultadoReg): DecisionDePolitica {
     val salidas = mutableListOf<String?>()
-    fun leer(llave: String): ResultadoReg? {
-        val r = reg(llave)
-        return if (r.codigo == 0) r else null
-    }
-    fun noSePuede(llave: String) = DecisionDePolitica.NoSePuedeLeer("$llave no se pudo leer")
-    fun edgeDe(padre: String, ms: String): DecisionDePolitica? {
-        if (!lista(padre, "$ms\\Edge")) return null
-        val edge = leer("$ms\\Edge") ?: return noSePuede("$ms\\Edge")
-        salidas += edge.salida
-        return null
-    }
-    val hklm = leer(MS_HKLM) ?: return noSePuede(MS_HKLM)
-    edgeDe(hklm.salida.orEmpty(), MS_HKLM)?.let { return it }
-    val hkcu = leer(POL_HKCU) ?: return noSePuede(POL_HKCU)
-    if (lista(hkcu.salida, "$POL_HKCU\\Microsoft")) {
-        val ms = "$POL_HKCU\\Microsoft"
-        val msHkcu = leer(ms) ?: return noSePuede(ms)
-        edgeDe(msHkcu.salida.orEmpty(), ms)?.let { return it }
+    for (pol in listOf(POL_HKLM, POL_HKCU)) {
+        val padre = reg(pol).takeIf { it.codigo == 0 } ?: return DecisionDePolitica.NoSePuedeLeer("$pol no se pudo leer")
+        val ms = "$pol\\Microsoft"
+        if (!lista(padre.salida, ms)) continue
+        val msR = reg(ms).takeIf { it.codigo == 0 } ?: return DecisionDePolitica.NoSePuedeLeer("$ms no se pudo leer")
+        val edge = "$ms\\Edge"
+        if (!lista(msR.salida, edge)) continue
+        val edgeR = reg(edge).takeIf { it.codigo == 0 } ?: return DecisionDePolitica.NoSePuedeLeer("$edge no se pudo leer")
+        salidas += edgeR.salida
     }
     val motivo = motivoDePoliticaDeEdge(salidas)
     return if (motivo != null) DecisionDePolitica.Politica(motivo) else DecisionDePolitica.Abrir

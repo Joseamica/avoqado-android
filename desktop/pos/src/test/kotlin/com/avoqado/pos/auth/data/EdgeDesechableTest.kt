@@ -269,7 +269,18 @@ class EdgeDesechableTest {
         ok((listOf(padre) + hijas.map { "$padre\\$it" }).joinToString("\r\n", prefix = "\r\n", postfix = "\r\n")
             .replace("HKLM", "HKEY_LOCAL_MACHINE").replace("HKCU", "HKEY_CURRENT_USER"))
 
-    private fun decidir(tabla: Map<String, ResultadoReg>) = decidirPoliticas { tabla[it] ?: error("consultó $it") }
+    private val polHklm = "HKLM\\SOFTWARE\\Policies"
+
+    /** HKLM\SOFTWARE\Policies lista Microsoft por default (como el Windows de siempre), salvo que la tabla diga otra cosa. */
+    private fun decidir(tabla: Map<String, ResultadoReg>): DecisionDePolitica {
+        val t = if (polHklm in tabla) tabla else tabla + (polHklm to lista(polHklm, "Microsoft"))
+        return decidirPoliticas { t[it] ?: error("consultó $it") }
+    }
+
+    @Test fun `r8 - HKLM Policies sin Microsoft ⇒ sin politicas, Abrir, y si no sale 0 ⇒ no se puede leer`() {
+        assertEquals(DecisionDePolitica.Abrir, decidir(mapOf(polHklm to lista(polHklm, "Google"), polHkcu to lista(polHkcu))))
+        assertTrue(decidir(mapOf(polHklm to noExiste, polHkcu to lista(polHkcu))) is DecisionDePolitica.NoSePuedeLeer)
+    }
 
     @Test fun `r7 F4 - sin Edge listado en ninguna parte ⇒ Abrir, sin consultar Edge`() {
         assertEquals(DecisionDePolitica.Abrir, decidir(mapOf(msHklm to lista(msHklm, "Windows"), polHkcu to lista(polHkcu, "Google"))))
@@ -589,5 +600,33 @@ class EdgeDesechableTest {
         val r = resultado.get()
         assertTrue(r is PaseDeGoogle.Codigo, r.toString())
         assertEquals("4/tarde", r.code)
+    }
+
+    // --- r8: el gancho llega mientras Edge arranca ---
+
+    @Test fun `r8 - proceso que aparece 200 ms despues ⇒ el gancho lo destruye`() {
+        val perfil = Files.createTempDirectory("avoqado-google-").toFile()
+        val falso = ProcesoFalso()
+        val vivo = IntentoVivo(perfil, null)
+        intentoVivo = vivo
+        Thread { Thread.sleep(200); vivo.proceso = falso }.start()
+        try {
+            limpiarAlSalir(esperaMs = 0)
+            assertTrue(falso.muerto)
+            assertFalse(perfil.exists())
+        } finally { intentoVivo = null; perfil.deleteRecursively() }
+    }
+
+    @Test fun `r8 - proceso que nunca llega ⇒ carpeta borrada y marcas intactas`() {
+        val perfil = Files.createTempDirectory("avoqado-google-").toFile()
+        val pid = File(perfil.path + ".pid").also { it.writeText("1 2 3 4") }
+        val dueno = File(perfil.path + SUFIJO_DE_DUENO).also { it.writeText("3 4") }
+        intentoVivo = IntentoVivo(perfil, null)
+        try {
+            limpiarAlSalir(esperaMs = 0)
+            assertFalse(perfil.exists())
+            assertTrue(pid.exists())
+            assertTrue(dueno.exists())
+        } finally { intentoVivo = null; perfil.deleteRecursively(); pid.delete(); dueno.delete() }
     }
 }
