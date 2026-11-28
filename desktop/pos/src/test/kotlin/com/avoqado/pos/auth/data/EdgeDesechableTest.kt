@@ -397,4 +397,46 @@ class EdgeDesechableTest {
         assertTrue(falso.muerto)
         assertFalse(perfilUsado.get().exists())
     }
+
+    // --- Duda 1: la marca guarda al dueño ---
+
+    private fun tmpSoloMarca(contenido: String): Pair<File, File> {
+        val tmp = Files.createTempDirectory("tmp-barrido").toFile()
+        val dir = File(tmp, "avoqado-google-abc").also { it.mkdirs(); File(it, MARCA_DE_DUENO).writeText(contenido) }
+        return tmp to dir
+    }
+
+    @Test fun `marca con dueno vivo ajeno y sin pid ⇒ intacta`() {
+        val (tmp, dir) = tmpSoloMarca("88 9000")
+        barrerRestos(tmp, { n -> if (n == 88L) InfoProceso(9000L, "pos.exe") {} else null }, esperaMs = 0, yo = 1L to 1L)
+        assertTrue(dir.exists())
+        tmp.deleteRecursively()
+    }
+
+    @Test fun `marca con dueno muerto, de otro inicio, yo, vacia o ilegible ⇒ se borra`() {
+        val casos = listOf(
+            Triple("88 9000", { n: Long -> if (n == 88L) null else null }, 1L to 1L),
+            Triple("88 9000", { n: Long -> if (n == 88L) InfoProceso(5L, "pos.exe") {} else null }, 1L to 1L),
+            Triple("88 9000", { n: Long -> if (n == 88L) InfoProceso(9000L, "pos.exe") {} else null }, 88L to 9000L),
+            Triple("", { _: Long -> null }, 1L to 1L),
+            Triple("basura", { _: Long -> null }, 1L to 1L),
+        )
+        for ((marca, consulta, yo) in casos) {
+            val (tmp, dir) = tmpSoloMarca(marca)
+            barrerRestos(tmp, consulta, esperaMs = 0, yo = yo)
+            assertFalse(dir.exists(), marca)
+            tmp.deleteRecursively()
+        }
+    }
+
+    @Test fun `el intento escribe en la marca su pid e inicio`() = runBlocking<Unit> {
+        val contenido = java.util.concurrent.atomic.AtomicReference<String>()
+        val entrar = EntrarConGoogle(180_000) { _, perfil -> contenido.set(File(perfil, MARCA_DE_DUENO).readText()); null }
+        val config = GoogleConfigResponse(success = true, windows = true, desktopClientId = "cliente.apps.googleusercontent.com")
+        val job = launch(Dispatchers.Default) { entrar.pedirPase(FragmentActivity(null), config) }
+        while (contenido.get() == null) delay(10)
+        entrar.cancelar()
+        job.cancelAndJoin()
+        assertTrue(contenido.get().startsWith("${ProcessHandle.current().pid()} "), contenido.get())
+    }
 }

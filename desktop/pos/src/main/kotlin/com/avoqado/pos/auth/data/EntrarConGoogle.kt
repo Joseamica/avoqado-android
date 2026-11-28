@@ -44,7 +44,7 @@ private const val ESPERA_POR_CONEXION_MS = 5_000
 private const val CONEXIONES_A_LA_VEZ = 4
 
 private const val PREFIJO_PERFIL = "avoqado-google-"
-/** Archivo vacío dentro de la carpeta del intento: sólo se barren carpetas que el POS marcó como suyas (Codex r6 #3). */
+/** Dentro de la carpeta del intento, con «pidPos inicioPosMs»: sólo se barren carpetas marcadas, y no si su POS dueño sigue vivo (Codex r6 #3). */
 internal const val MARCA_DE_DUENO = ".avoqado-pos"
 
 /** Un intento a la vez, desde el barrido hasta su limpieza (Codex r5 #4): «Cancelar» + Google al instante espera aquí. */
@@ -109,7 +109,7 @@ class EntrarConGoogle internal constructor(
             }
             withContext(Dispatchers.IO) {
                 barrerRestos()
-                perfil = Files.createTempDirectory(PREFIJO_PERFIL).toFile().also { File(it, MARCA_DE_DUENO).createNewFile() }
+                perfil = Files.createTempDirectory(PREFIJO_PERFIL).toFile().also { File(it, MARCA_DE_DUENO).writeText(esteProceso().let { (pid, inicio) -> "$pid ${inicio ?: 0L}" }) }
             }
             val perfilDelIntento = perfil!!
             val enCursoAhora = Intento(ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")))
@@ -295,7 +295,12 @@ internal fun barrerRestos(
         runCatching { archivo.delete() }
     }
     tmp.listFiles { f -> f.isDirectory && f.name.startsWith(PREFIJO_PERFIL) && f.name !in ajenas && File(f, MARCA_DE_DUENO).exists() }
-        ?.forEach { borrarPerfil(it, esperaMs = esperaMs) }
+        ?.forEach { dir ->
+            // Marca vacía o ilegible (carpetas de antes): sin dueño que respetar, se borra.
+            val dueno = runCatching { File(dir, MARCA_DE_DUENO).readText().trim().split(" ").map { it.toLong() }.let { it[0] to it[1] } }.getOrNull()
+            if (dueno != null && dueno != yo && consulta(dueno.first)?.inicioMs == dueno.second) return@forEach
+            borrarPerfil(dir, esperaMs = esperaMs)
+        }
 }
 
 /** Al arrancar el POS de WINDOWS: cierra el Edge huérfano de un POS que cayó, bajo el mismo candado de los intentos. */
