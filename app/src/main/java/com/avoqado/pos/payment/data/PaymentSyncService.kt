@@ -207,6 +207,12 @@ class PaymentSyncService @Inject constructor(
             put("staffId", payment.staffId)
             put("source", "AVOQADO_ANDROID")
             put("idempotencyKey", payment.id)
+            // Redondeo de efectivo: el ajuste y el modo GUARDADOS en la fila (r6 #1), nunca el modo vigente del negocio. Sin ajuste no
+            // viajan y el cuerpo es el de hoy.
+            if (payment.cashRoundingCents != 0 && !payment.cashRoundingMode.isNullOrBlank()) {
+                put("cashRoundingCents", payment.cashRoundingCents)
+                put("cashRoundingMode", payment.cashRoundingMode)
+            }
             // 🔴 "Esta venta YA OCURRIÓ y viene de mi cola." Con un tipo del catálogo,
             // el server honra la revisión que el cajero tenía enfrente al cobrar. Sin
             // esto, subir la comisión de un tipo el martes RECHAZA para siempre las
@@ -570,7 +576,8 @@ class PaymentSyncService @Inject constructor(
         val alias = capture.orderId?.takeIf { it != proof.orderId }?.let { it to proof.orderId }
         val evaluation = ConciliacionDelCobro.evaluar(payment.q15CaptureJson, payment.venueId, payment.id,
             if (payment.paymentType == "FAST") CanalDelCobro.FAST else CanalDelCobro.ORDER, proof.respuesta, alias,
-            ordenNacidaEnLaCola = nacioSinOrden(payment))
+            ordenNacidaEnLaCola = nacioSinOrden(payment),
+            redondeoFirmadoCents = payment.cashRoundingCents, importeFinalCents = payment.amountCents)
         if (!evaluation.aplicado || evaluation.resultadoJson == null) return retenida
         return try {
             if (dao.recuperarResultadoPorLlaveQ15(payment, evaluation.motivo, evaluation.resultadoJson,
@@ -1585,7 +1592,9 @@ class PaymentSyncService @Inject constructor(
                     if (payment.paymentType == "FAST") CanalDelCobro.FAST else CanalDelCobro.ORDER, body, aliasComprobado,
                     // Q16: la orden nació en la cola desde el pedido de esta fila (`resolveMissingOrderId`, o la que adoptó
                     // la recuperación). Se decide con la captura: la adopción ya le escribió `orderId` a la fila (Codex P1-4).
-                    ordenNacidaEnLaCola = nacioSinOrden(payment))
+                    ordenNacidaEnLaCola = nacioSinOrden(payment),
+                    // Redondeo de efectivo: contra la FILA FINAL (importe y ajuste ya corregidos); la captura queda para auditoría.
+                    redondeoFirmadoCents = payment.cashRoundingCents, importeFinalCents = payment.amountCents)
                 try {
                     check(dao.registrarResultadoQ15(payment.venueId, payment.id, evaluation.aplicado,
                         evaluation.motivo, evaluation.resultadoJson, System.currentTimeMillis()) == 1) { "No se pudo conservar el resultado del cobro" }

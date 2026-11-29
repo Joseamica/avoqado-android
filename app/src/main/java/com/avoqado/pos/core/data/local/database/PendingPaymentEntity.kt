@@ -101,4 +101,11 @@ data class PendingPaymentEntity(
      * pago: esas suben exactamente como hoy.
      */
     val lineasDelTicketJson: String? = null,
+    /**
+     * Redondeo de efectivo (v25, 27-nov): el ajuste de caja con signo (`|r| ≤ 49`) que decidió el POS para ESTE cobro, y el modo con
+     * que lo calculó. La venta (`amountCents` + `tipCents`) queda exacta; al cajón entra `amount + tip + r`. Se escriben con la fila,
+     * ANTES de la red, y el reenvío manda ESTOS dos (nunca el modo vigente del negocio). 0/null = sin redondeo, como hoy.
+     */
+    @ColumnInfo(defaultValue = "0") val cashRoundingCents: Int = 0,
+    val cashRoundingMode: String? = null,
 )

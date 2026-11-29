@@ -1142,14 +1142,21 @@ private fun DonePrompt(
     // el QR: el cliente lo hace en su teléfono. La detección de táctil es por
     // hardware (ver CustomerDisplayState.setTouchCapable).
     if (canInteract && url != null) {
-        DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive)
+        DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive, c.lineaDeRedondeo)
     } else {
-        DoneQrOnly(c.totalCents, url)
+        DoneQrOnly(c.totalCents, url, c.lineaDeRedondeo)
     }
 }
 
+/** Redondeo de efectivo: la línea gris bajo lo cobrado («Venta $39.92 · Redondeo +$0.08»). Nada sin redondeo. */
 @Composable
-private fun DoneQrOnly(totalCents: Int, url: String?) {
+private fun LineaDeRedondeo(texto: String?) {
+    if (texto == null) return
+    Text(text = texto, fontSize = CdBody, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+}
+
+@Composable
+private fun DoneQrOnly(totalCents: Int, url: String?, lineaDeRedondeo: String? = null) {
     Column(
         modifier = Modifier.fillMaxSize().padding(AvoqadoTheme.spacing.lg),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1169,6 +1176,7 @@ private fun DoneQrOnly(totalCents: Int, url: String?) {
             fontWeight = FontWeight.Bold,
             color = acento() ?: Color.Unspecified,
         )
+        LineaDeRedondeo(lineaDeRedondeo)
         url?.let { link ->
             Spacer(Modifier.height(AvoqadoTheme.spacing.md))
             Text(
@@ -1209,6 +1217,7 @@ private fun DoneInteractive(
     onWhatsApp: (String) -> Unit,
     onEmail: (String) -> Unit,
     onKeepAlive: () -> Unit,
+    lineaDeRedondeo: String? = null,
 ) {
     var mode by remember { mutableStateOf(DoneMode.Options) }
     var input by remember { mutableStateOf("") }
@@ -1230,6 +1239,7 @@ private fun DoneInteractive(
         DoneMode.Options -> DoneOptions(
             totalCents = totalCents,
             url = url,
+            lineaDeRedondeo = lineaDeRedondeo,
             onWhatsApp = { touched(); input = ""; mode = DoneMode.WhatsApp },
             onEmail = { touched(); input = ""; mode = DoneMode.Email },
         )
@@ -1301,6 +1311,7 @@ private fun DoneOptions(
     url: String,
     onWhatsApp: () -> Unit,
     onEmail: () -> Unit,
+    lineaDeRedondeo: String? = null,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().padding(AvoqadoTheme.spacing.lg),
@@ -1315,6 +1326,7 @@ private fun DoneOptions(
         )
         Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
         Text(text = money(totalCents), fontSize = 44.sp, fontWeight = FontWeight.Bold)
+        LineaDeRedondeo(lineaDeRedondeo)
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
         Text(
             text = "¿Cómo quieres tu recibo?",

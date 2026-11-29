@@ -760,7 +760,9 @@ class SyncOutbox @Inject constructor(
                 ack.latestSeqFor(row.id,row.seq,row.venueId,venueId,sentDeviceId,currentDeviceId),ack.errorCode,ack.message,resultJson)
         } else if(row.type == SyncIntentTypes.PAY_CASH) {
             val evaluation = if(ack.isAcked) com.avoqado.pos.payment.data.ConciliacionDelCobro.evaluar(row.q15CaptureJson,row.venueId,row.id,
-                com.avoqado.pos.payment.data.CanalDelCobro.ACK,resultJson ?: "") else null
+                com.avoqado.pos.payment.data.CanalDelCobro.ACK,resultJson ?: "",
+                // Redondeo de efectivo: el ajuste firmado viaja en el payload del intento (el mismo que se mandó).
+                redondeoFirmadoCents = redondeoDelIntento(row.payloadJson)) else null
             dao.resolverCobroQ15(row.id,venueId,row.seq,if(ack.isAcked) SyncIntentEntity.STATUS_ACKED else SyncIntentEntity.STATUS_REJECTED,
                 ack.errorCode,ack.message,resultJson,evaluation?.motivo ?: if(!ack.isAcked) com.avoqado.pos.payment.data.ConciliacionDelCobro.RESULTADO_NO_COMPROBADO else null,
                 evaluation?.resultadoJson,System.currentTimeMillis())
@@ -781,6 +783,12 @@ class SyncOutbox @Inject constructor(
         // informe). Avisar de más cuesta una recarga agrupada; de menos, cifras viejas.
         if (ack.isAcked) avisosDeVentas.subio(row.venueId)
     }
+
+    /** El `cashRoundingCents` (entero con signo) del payload de un `PAY_CASH`; 0 si no trae o no se lee. */
+    private fun redondeoDelIntento(payloadJson: String): Int = runCatching {
+        (json.decodeFromString(JsonObject.serializer(), payloadJson)["cashRoundingCents"] as? JsonPrimitive)
+            ?.takeIf { !it.isString }?.content?.let { java.math.BigDecimal(it).intValueExact() }
+    }.getOrNull() ?: 0
 
     private suspend fun refreshCounts(venueId: String) {
         _pendingCount.value = dao.pendingCount(venueId)

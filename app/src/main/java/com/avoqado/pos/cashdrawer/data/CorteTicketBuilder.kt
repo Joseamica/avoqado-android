@@ -112,6 +112,63 @@ object CorteTicketBuilder {
     ): List<CashDrawerEventEntity> =
         if (puedeVerEsperado) events else events.filter { it.type != CashDrawerEventType.CASH_SALE.name }
 
+    /**
+     * Las cifras del corte, LAS MISMAS en pantalla ([com.avoqado.pos.cashdrawer.presentation.DailyReportView]) y en el papel ([build]),
+     * con y sin red (sin red salen de los eventos locales, que guardan su redondeo).
+     *
+     * 🔴 Redondeo de efectivo (27-nov): cada venta en efectivo trae su ajuste de caja ([CashDrawerEventEntity.roundingCents]). Las
+     * «Ventas en efectivo» son la venta exacta (`amount − rounding`) y el «Redondeo de efectivo» va aparte; el ESPERADO sigue con el
+     * dinero físico (fondo + lo que entró al cajón + ingresos − egresos), así que cuadra con el conteo.
+     */
+    data class Cifras(
+        /** Lo que entró al cajón por ventas (con su redondeo): lo que suma el esperado. */
+        val cajonPorVentasCents: Int,
+        /** La venta exacta en efectivo (sin el redondeo). */
+        val ventasEnEfectivoCents: Int,
+        val redondeoCents: Int,
+        val ingresosCents: Int,
+        /** Los egresos que NO son reembolsos (se presentan aparte). */
+        val egresosCents: Int,
+        val reembolsosCents: Int,
+        val esperadoCents: Int,
+        val transacciones: Int,
+        /** «Ventas netas» del desglose del servidor, o las ventas en efectivo exactas sin él. */
+        val ventasCents: Int,
+        val ticketPromedioCents: Int,
+    )
+
+    fun cifras(
+        session: CashDrawerSessionEntity,
+        events: List<CashDrawerEventEntity>,
+        tenders: List<CashDrawerRepository.TenderRow>?,
+    ): Cifras {
+        fun deTipo(type: CashDrawerEventType) = events.filter { it.type == type.name }
+        val ventas = deTipo(CashDrawerEventType.CASH_SALE)
+        val cajon = ventas.sumOf { it.amountCents }
+        val redondeo = ventas.sumOf { it.roundingCents }
+        val ingresos = deTipo(CashDrawerEventType.PAY_IN).sumOf { it.amountCents }
+        val egresosTodos = deTipo(CashDrawerEventType.PAY_OUT).sumOf { it.amountCents }
+        // Los reembolsos en efectivo van APARTE de los demás egresos (ver [build]); el esperado resta TODOS.
+        val reembolsos = deTipo(CashDrawerEventType.PAY_OUT).filter { it.note?.startsWith(PREFIJO_REEMBOLSO) == true }.sumOf { it.amountCents }
+        val ventasEnEfectivo = cajon - redondeo
+        return Cifras(
+            cajonPorVentasCents = cajon,
+            ventasEnEfectivoCents = ventasEnEfectivo,
+            redondeoCents = redondeo,
+            ingresosCents = ingresos,
+            egresosCents = egresosTodos - reembolsos,
+            reembolsosCents = reembolsos,
+            esperadoCents = session.startingAmountCents + cajon + ingresos - egresosTodos,
+            transacciones = ventas.size,
+            ventasCents = if (tenders != null) ventasNetasCents(tenders) else ventasEnEfectivo,
+            ticketPromedioCents = ticketPromedioEfectivoCents(ventasEnEfectivo, ventas.size, tenders),
+        )
+    }
+
+    /** «+$0.08» / «-$0.42» del renglón «Redondeo de efectivo» (ASCII en el papel, como los demás importes). */
+    fun importeDelRedondeo(cents: Int): String =
+        (if (cents > 0) "+" else "") + com.avoqado.pos.core.util.formatMoneyFromCents(cents)
+
     fun build(
         session: CashDrawerSessionEntity,
         events: List<CashDrawerEventEntity>,
@@ -147,35 +204,17 @@ object CorteTicketBuilder {
         fun money(cents: Int) = com.avoqado.pos.core.util.formatMoneyFromCents(cents)
         fun at(millis: Long) = com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.ofEpochMilli(millis))
 
-        fun sumOf(type: CashDrawerEventType) =
-            events.filter { it.type == type.name }.sumOf { it.amountCents }
-
-        val cashSales = sumOf(CashDrawerEventType.CASH_SALE)
-        val payIns = sumOf(CashDrawerEventType.PAY_IN)
-        val payOutsTodos = sumOf(CashDrawerEventType.PAY_OUT)
-        // Los reembolsos en efectivo van APARTE de los demás egresos, como en
-        // Square ("Reembolsos en efectivo" es una línea propia de su arqueo).
-        // Mezclarlos con los pagos a proveedores o el retiro de propinas impide
-        // saber cuánto se devolvió, que es lo que el dueño quiere revisar cuando
-        // el cajón sale corto.
-        //
-        // Se distinguen por el prefijo de la nota, que pone el SERVIDOR al registrar
-        // el egreso (ver `PREFIJO_REEMBOLSO`). Frágil a propósito y a falta de un
-        // tipo de evento propio: añadirlo obliga a tocar el enum del server y migrar.
-        val reembolsos = events
-            .filter { it.type == CashDrawerEventType.PAY_OUT.name && it.note?.startsWith(PREFIJO_REEMBOLSO) == true }
-            .sumOf { it.amountCents }
-        val payOuts = payOutsTodos - reembolsos
-        // 🔴 El esperado resta payOutsTODOS, no `payOuts`: el dinero devuelto salió
-        // del cajón igual. Separarlos es sólo para PRESENTARLOS aparte; usar aquí
-        // la cifra ya descontada inflaría el esperado y acusaría un faltante
-        // inexistente por el importe de las devoluciones.
-        val expected = session.startingAmountCents + cashSales + payIns - payOutsTodos
+        val c = cifras(session, events, tenders)
+        val cashSales = c.ventasEnEfectivoCents
+        val payIns = c.ingresosCents
+        val payOuts = c.egresosCents
+        val reembolsos = c.reembolsosCents
+        val expected = c.esperadoCents
         val actual = session.actualAmountCents ?: 0
         val diff = actual - expected
         val hasServerBreakdown = tenders != null
-        val totalSales = if (tenders != null) ventasNetasCents(tenders) else cashSales
-        val txCount = events.count { it.type == CashDrawerEventType.CASH_SALE.name }
+        val totalSales = c.ventasCents
+        val txCount = c.transacciones
         // Conteo ciego: corte PARCIAL de quien no tiene `cash-drawer:view-expected`.
         val ciego = isPartial && !showExpected
 
@@ -227,7 +266,7 @@ object CorteTicketBuilder {
         if (!ciego) {
             p.printTwoColumns(
                 if (hasServerBreakdown) "Ticket promedio en efectivo" else "Ticket promedio",
-                money(ticketPromedioEfectivoCents(cashSales, txCount, tenders)),
+                money(c.ticketPromedioCents),
             )
         }
         p.printDivider()
@@ -291,7 +330,11 @@ object CorteTicketBuilder {
         p.printLine("MOVIMIENTOS DE EFECTIVO")
         p.setBold(false)
         p.printTwoColumns("Monto inicial", money(session.startingAmountCents))
-        if (showExpected || !isPartial) p.printTwoColumns("Ventas en efectivo", "+" + money(cashSales))
+        if (showExpected || !isPartial) {
+            p.printTwoColumns("Ventas en efectivo", "+" + money(cashSales))
+            // Redondeo de efectivo: aparte, nunca dentro de las ventas; con el mismo candado del conteo ciego que las ventas.
+            if (c.redondeoCents != 0) p.printTwoColumns("Redondeo de efectivo", importeDelRedondeo(c.redondeoCents))
+        }
         p.printTwoColumns("Ingresos", "+" + money(payIns))
         p.printTwoColumns("Egresos", "-" + money(payOuts))
         if (reembolsos > 0) {
