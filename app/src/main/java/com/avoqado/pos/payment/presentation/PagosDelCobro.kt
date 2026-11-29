@@ -159,16 +159,11 @@ internal fun FilasDePagos(
             ) {
                 Column(Modifier.padding(horizontal = espacio.sm, vertical = espacio.xs)) {
                     RenglonDeImporte("✓ ${pago.etiqueta}", formatMoneyFromCents(pago.montoCents))
+                    pago.recibidoCents?.let { RenglonDeImporte("Recibió", formatMoneyFromCents(it)) }
+                    pago.cambioCents?.takeIf { it > 0 }?.let { RenglonDeImporte("Cambio", formatMoneyFromCents(it)) }
                     val ultimos4 = comprobantes[pago.paymentId]
                     if (onImprimirComprobante != null && ultimos4 != null) {
-                        TextButton(
-                            enabled = habilitarImpresion,
-                            onClick = { onImprimirComprobante(pago.paymentId) },
-                        ) {
-                            val etiqueta = if (ultimos4.isBlank()) "Imprimir comprobante de la tarjeta"
-                            else "Imprimir comprobante de la tarjeta ····$ultimos4"
-                            Text(etiqueta)
-                        }
+                        BotonDeComprobanteDeTarjeta(ultimos4, habilitarImpresion) { onImprimirComprobante(pago.paymentId) }
                     }
                 }
             }
@@ -177,6 +172,14 @@ internal fun FilasDePagos(
             val ajuste = cuenta.totalCents.toLong() - cuenta.pagos.sumOf { it.montoCents.toLong() }
             if (ajuste != 0L) RenglonDeImporte("Ajustes", formatMoney(ajuste / 100.0))
         }
+    }
+}
+
+@Composable
+internal fun BotonDeComprobanteDeTarjeta(ultimos4: String, habilitado: Boolean, onImprimir: () -> Unit) {
+    TextButton(onClick = onImprimir, enabled = habilitado) {
+        Text(if (ultimos4.isBlank()) "Imprimir comprobante de la tarjeta"
+            else "Imprimir comprobante de la tarjeta ····$ultimos4")
     }
 }
 

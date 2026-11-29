@@ -121,6 +121,7 @@ fun PaymentMethodSelectionScreen(
     onImprimirTicketsDeLaMaquina: () -> Unit = {},
     onAbrirPropina: (() -> Unit)? = null,
     pagoMixto: PagoMixtoVisible? = null,
+    avisoDeCambio: (@Composable () -> Unit)? = null,
 ) {
     val conMaquina = maquina != null && LocalEsEscritorio.current
     val metodosVigentes by rememberUpdatedState(metodosHabilitados)
@@ -242,6 +243,7 @@ fun PaymentMethodSelectionScreen(
                             style = MaterialTheme.typography.titleSmall,
                         )
                         Text(formatMoneyFromCents(amountCents), style = MaterialTheme.typography.headlineLarge)
+                        avisoDeCambio?.invoke()
                         motivoDeshabilitado?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         EditorDeMontoMixto(
                             montoActual(), amountCents,
@@ -348,6 +350,7 @@ fun PaymentMethodSelectionScreen(
 
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
 
+        avisoDeCambio?.invoke()
         Text(
             text = subtituloDelCobro(terminalsUnavailable, metodosHabilitados, soloEfectivoSinRed, sinRed),
             style = MaterialTheme.typography.bodyMedium,

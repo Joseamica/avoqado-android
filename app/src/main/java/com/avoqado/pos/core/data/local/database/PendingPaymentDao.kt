@@ -198,6 +198,14 @@ interface PendingPaymentDao {
     @Query("SELECT * FROM pending_payments WHERE venueId = :venueId")
     suspend fun forVenue(venueId: String): List<PendingPaymentEntity>
 
+    @Query(
+        """SELECT * FROM pending_payments WHERE venueId = :venueId AND capturedOrderRef = :orderId
+            AND orderId = :orderId AND syncStatus = 'SYNCED' AND paymentType = 'ORDER'
+            AND method = 'CASH' AND tenderTypeId IS NULL AND cashTenderedCents IS NOT NULL
+            AND q15ResultJson IS NOT NULL AND id > :cursor ORDER BY id LIMIT 50""",
+    )
+    suspend fun efectivoConfirmadoParaRecibo(venueId: String, orderId: String, cursor: String): List<PendingPaymentEntity>
+
     @Query("UPDATE pending_payments SET syncStatus = :status WHERE id = :id")
     suspend fun updateStatus(id: String, status: String)
 

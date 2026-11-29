@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,8 +70,8 @@ fun PaymentFlowScreen(
      */
     onPreviousChargeResolved: (String) -> Unit,
     splitConfig: SplitConfig = SplitConfig(),
-    /** Link "Dividir importe" en la selección de método (Mesas y tienda, como Square). */
-    onSplitImporte: (() -> Unit)? = null,
+    /** «Dividir» recibe la falta confirmada de la mesa. Null conserva la semilla del anfitrión. */
+    onSplitImporte: ((saldoConfirmadoCents: Int?) -> Unit)? = null,
     /**
      * Cliente que el cajero ya eligió ANTES de cobrar (encabezado del carrito o
      * cliente del cheque). Se lo lleva la orden y se muestra ya puesto en la
@@ -163,6 +164,7 @@ fun PaymentFlowScreen(
     val pagoMixtoDisponible by viewModel.pagoMixtoDisponible.collectAsState()
     val cuentaMixta by viewModel.estadoDeLaCuenta.collectAsState()
     val comprobantesMixtos by viewModel.comprobantesDeTarjeta.collectAsState()
+    val cambioDeMesa by viewModel.cambioDeMesa.collectAsState()
     val imprimiendoMixto by viewModel.printSending.collectAsState()
     val mensajeDeImpresionMixta by viewModel.printResult.collectAsState()
     val avisoDePropina by viewModel.avisoDePropina.collectAsState()
@@ -383,10 +385,15 @@ fun PaymentFlowScreen(
                         }
                     }
                 }
+                val comprobante = comprobantesMixtos.keys.lastOrNull()?.let(viewModel::comprobanteDuranteLectura)
                 LecturaDeCuentaDeMesa(
                     lectura = currentState,
                     onRetry = viewModel::retry,
                     onClose = viewModel::salirDeLaLecturaMixta,
+                    comprobante = comprobante,
+                    onImprimir = viewModel::imprimirComprobanteDeTarjeta,
+                    impresionHabilitada = !sinRedEnElCobro && !imprimiendoMixto,
+                    mensajeDeImpresion = mensajeDeImpresionMixta,
                 )
             }
             is PaymentFlowState.CollectingRating -> {
@@ -495,9 +502,14 @@ fun PaymentFlowScreen(
                     onRetryTerminals = { viewModel.probeTerminalAvailability(background = false) },
                     // D15: con $0 no hay nada que dividir.
                     onSplitImporte = onSplitImporte.takeUnless { viewModel.ventaRapidaEnCero() }?.let { dividir ->
-                        {
+                        abrirDividir@{
+                            val saldoConfirmadoCents = if (habilitarPagoMixtoDeMesa) {
+                                if (viewModel.state.value !is PaymentFlowState.SelectingPaymentMethod) return@abrirDividir
+                                viewModel.estadoDeLaCuenta.value?.takeIf { it.admitePagoMixto }?.faltaCents
+                            } else null
+                            if (saldoConfirmadoCents == 0) return@abrirDividir
                             viewModel.cerrarEntradaDePagoMixto(aperturaDelCobro)
-                            dividir()
+                            dividir(saldoConfirmadoCents)
                         }
                     },
                     // A1: el ViewModel decide (`conOrigen`): el cobro de siempre y un folio la ofrecen; plataforma y «Mi equipo», no.
@@ -512,6 +524,9 @@ fun PaymentFlowScreen(
                     onImprimirTicketsDeLaMaquina = { viewModel.maquina?.imprimirTicketsPendientes() },
                     onAbrirPropina = (viewModel::abrirPropinaDesdeElCobro).takeIf { pagoMixto != null && recibiendo == null },
                     pagoMixto = pagoMixto,
+                    avisoDeCambio = cambioDeMesa?.let { cambio ->
+                        @Composable { CambioConfirmadoDeMesa(cambio.cents) { viewModel.entenderCambioDeMesa(cambio) } }
+                    },
                 )
             }
             is PaymentFlowState.Confirming -> {
@@ -991,6 +1006,10 @@ private fun LecturaDeCuentaDeMesa(
     lectura: PaymentFlowState.LeyendoLaCuenta,
     onRetry: () -> Unit,
     onClose: () -> Unit,
+    comprobante: ComprobanteDeTarjeta?,
+    onImprimir: (String) -> Unit,
+    impresionHabilitada: Boolean,
+    mensajeDeImpresion: String?,
 ) {
     val paso = lectura.paso
     val enCurso = paso == PaymentFlowState.LeyendoLaCuenta.Paso.LEYENDO ||
@@ -1019,6 +1038,20 @@ private fun LecturaDeCuentaDeMesa(
             if (paso == PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR) {
                 PrimaryButton(text = "Reintentar", onClick = onRetry)
             }
+            comprobante?.let {
+                BotonDeComprobanteDeTarjeta(it.ultimos4, impresionHabilitada) { onImprimir(it.paymentId) }
+                mensajeDeImpresion?.let { mensaje -> Text(mensaje, style = MaterialTheme.typography.bodyMedium) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CambioConfirmadoDeMesa(cents: Int, onEntendido: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+        Text("Cambio: ${formatMoneyFromCents(cents)}", style = MaterialTheme.typography.headlineSmall)
+        TextButton(onClick = onEntendido, modifier = Modifier.sinTeclasDeClic(LocalEsEscritorio.current)) {
+            Text("Entendido")
         }
     }
 }

@@ -1251,7 +1251,9 @@ fun TableOrderScreen(
                     // muestra en vez de pedirlo otra vez al cerrar la mesa.
                     preselectedCustomerId = check?.customerId,
                     preselectedCustomerName = check?.customerName,
-                    onSplitImporte = {
+                    onSplitImporte = dividir@{ saldoConfirmadoCents ->
+                        if (!showPayment || cobroDeLaMesa.apertura != aperturaActiva) return@dividir
+                        saldoConfirmadoCents?.let { paymentSeedCents = it }
                         showPayment = false
                         showSplitImporte = true
                     },

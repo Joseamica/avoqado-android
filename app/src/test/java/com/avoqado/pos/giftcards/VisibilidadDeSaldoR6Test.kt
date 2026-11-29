@@ -71,7 +71,10 @@ class VisibilidadDeSaldoR6Test {
         val efecto=pago.substringAfter("LaunchedEffect(resultadoDeSaldo,").substringBefore("if (muestraSaldo && !hojaVigente")
         assertFalse(efecto.contains("onPreviousChargeResolved"))
         assertTrue(pago.contains("else viewModel.cuentaParaContinuarConSaldo?.let { onCuentaConSaldo?.invoke(it) }"))
-        assertTrue(pago.contains("viewModel.descartarSaldoInsuficienteAlIdentificar(); identificadaDeSaldo = it"))
+        val descartaAntesDeAbrir = Regex(
+            """(?m)^[ \t]*viewModel\.descartarSaldoInsuficienteAlIdentificar\(\)\s+hojaDelSaldo\s*=\s*HojaDeSaldo\(it\)""",
+        )
+        assertEquals(2, descartaAntesDeAbrir.findAll(pago).count())
         assertEquals(2, Regex("viewModel\\.descartarSaldoInsuficienteAlIdentificar\\(\\)").findAll(pago).count())
     }
     private fun fuente(nombre: String): String {

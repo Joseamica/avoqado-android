@@ -115,6 +115,16 @@ class TerminalPaymentServiceHttpTest {
     private suspend fun charge() = service.sendPaymentToTerminal(terminalId = "t1", amountCents = 25)
 
     @Test
+    fun `P1 recupera la cuenta no cobrable desde el resultado de su misma solicitud`() = runBlocking {
+        pendientes = PendientesDeTarjeta.agregar(null, "pending", null, "{}")
+        enqueue(200, """{"status":"FAILED","inProgress":false,"failureCode":"REJECTED_ORDER_PAID","outcome":"NOT_CHARGED"}""")
+        val result = service.resolveOutcome("pending") as TerminalPaymentResult.Error
+        assertTrue(result.cuentaNoCobrable)
+        assertEquals("pending", result.requestId)
+        assertTrue(idsPendientes().isEmpty())
+    }
+
+    @Test
     fun `legacy cancellation or rejected cancellation does not prove no charge`() = runBlocking {
         for (status in listOf("CANCELLED", "FAILED")) {
             pendientes = PendientesDeTarjeta.agregar(null, "pending", null, "{}")

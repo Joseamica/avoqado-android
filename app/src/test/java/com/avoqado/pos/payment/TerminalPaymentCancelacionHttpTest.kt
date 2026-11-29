@@ -230,6 +230,7 @@ class TerminalPaymentCancelacionHttpTest {
         val error = resultado as TerminalPaymentResult.Error
         assertEquals(CancelacionDeCobro.RECHAZO_CUENTA_CANCELADA, error.message)
         assertTrue(error.noSeCreo)
+        assertTrue(error.cuentaNoCobrable)
         assertNotNull(error.requestId)
         assertTrue("consta que no se creó: la entrada se suelta", idsPendientes().isEmpty())
         assertEquals("no hay nada que consultar", 1, server.requestCount)
@@ -255,6 +256,7 @@ class TerminalPaymentCancelacionHttpTest {
             }
             val resultado = cobrar()
             assertEquals(code, texto, (resultado as TerminalPaymentResult.Error).message)
+            assertEquals(code, code == "ORDER_ALREADY_PAID" || code == "ORDER_NOT_FOUND", resultado.cuentaNoCobrable)
             assertTrue(code, idsPendientes().isEmpty())
         }
     }

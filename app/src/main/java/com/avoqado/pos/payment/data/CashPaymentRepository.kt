@@ -538,6 +538,30 @@ class CashPaymentRepository @Inject constructor(
         return pendingPaymentDao.forVenue(venueId).filter { it.orderId == orderId }.map(::dineroDeLaFila)
     }
 
+    /** Billetes capturados en este aparato para abonos que ya están en la lectura del servidor. Sólo evidencia de recibo. */
+    internal suspend fun recibidoDeAbonosConfirmados(venueId: String, orderId: String, pagos: Set<String>): Map<String, Int> {
+        if (pagos.isEmpty() || orderId.isBlank() || secureStorage.venueId != venueId) return emptyMap()
+        val recibidos = mutableMapOf<String, Int>()
+        var cursor = ""
+        while (recibidos.size < pagos.size && secureStorage.venueId == venueId) {
+            val filas = pendingPaymentDao.efectivoConfirmadoParaRecibo(venueId, orderId, cursor)
+            for (fila in filas) {
+                val resultado = runCatching { Json.parseToJsonElement(fila.q15ResultJson.orEmpty()).jsonObject }.getOrNull()
+                    ?: continue
+                fun texto(campo: String) = (resultado[campo] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                val pago = texto("paymentId")?.takeIf { it in pagos } ?: continue
+                if (texto("orderId") != orderId) continue
+                val captura = ConciliacionDelCobro.leerCaptura(fila.q15CaptureJson, venueId, fila.id)
+                    ?.takeIf { it.orderId == orderId && it.method == "CASH" && it.tenderTypeId == null }
+                val recibido = captura?.cashTenderedCents?.takeIf { it == fila.cashTenderedCents } ?: continue
+                recibidos[pago] = recibido
+            }
+            if (filas.size < 50) break
+            cursor = filas.last().id
+        }
+        return recibidos
+    }
+
     /** El estado en vivo de un cobro encolado (null = ya no está: la cola lo sincronizó y lo limpió). */
     fun observarEstado(id: String): Flow<String?> = pendingPaymentDao.observarEstado(id)
 

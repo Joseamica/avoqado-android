@@ -88,6 +88,27 @@ class CobroDeMesaAlGirarTest {
     }
 
     @Test
+    fun `Dividir usa los 600 confirmados despues de preparar 1000 aunque haya propina pendiente`() {
+        val flujo = sinComentarios(leerFuente(FLUJO))
+            .substringAfter("onSplitImporte = onSplitImporte").substringBefore("conductaDeSaldo =")
+        assertTrue(
+            "Dividir recibe lo que falta segun el servidor, sin la propina por cobrar del selector",
+            Regex("""estadoDeLaCuenta\.value\s*\?\.takeIf\s*\{\s*it\.admitePagoMixto\s*\}\s*\?\.faltaCents""").containsMatchIn(flujo),
+        )
+        assertTrue("El saldo confirmado debe viajar al anfitrion", flujo.contains("dividir(saldoConfirmadoCents)"))
+
+        val mesa = sinComentarios(leerFuente(PANTALLA))
+        val abrir = mesa.substringAfter("onSplitImporte =").substringBefore("showSplitImporte = true")
+        assertTrue(
+            "Los 600 confirmados deben reemplazar la semilla de 1000 antes de abrir Dividir",
+            Regex("""saldoConfirmadoCents\?\.let\s*\{\s*paymentSeedCents\s*=\s*it\s*\}""").containsMatchIn(abrir),
+        )
+        val hoja = mesa.substringAfter("if (showSplitImporte)").substringBefore("onConfirm =")
+        assertTrue(hoja.contains("totalCents = paymentSeedCents"))
+        assertTrue(hoja.contains("unitPrice = paymentSeedCents"))
+    }
+
+    @Test
     fun `toda salida del cobro de la mesa pasa por cerrarCobro`() {
         val codigo = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
         // En pantalla sólo la salida al plano y el paso a «Dividir importe» bajan la bandera directamente.
@@ -102,6 +123,7 @@ class CobroDeMesaAlGirarTest {
 
     private companion object {
         const val PANTALLA = "app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt"
+        const val FLUJO = "app/src/main/java/com/avoqado/pos/payment/presentation/PaymentFlowScreen.kt"
         const val VIEW_MODEL = "app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt"
     }
 

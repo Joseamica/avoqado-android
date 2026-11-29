@@ -907,7 +907,13 @@ class TerminalPaymentService @Inject constructor(
                     if (rechazoQueNoSeCreo != null) {
                         Log.w("💳", "🚫 Admisión rechazada (${rejectionDto?.code}) para $requestId: este cobro NO se envió")
                         clearMatching(requestId)
-                        return TerminalPaymentResult.Error(rechazoQueNoSeCreo, requestId = requestId, noSeCreo = true)
+                        return TerminalPaymentResult.Error(
+                            rechazoQueNoSeCreo, requestId = requestId, noSeCreo = true,
+                            cuentaNoCobrable = when (rejectionDto?.code) {
+                                "ORDER_ALREADY_PAID", "ORDER_CANCELLED_NO_NEW_CHARGE", "ORDER_NOT_FOUND" -> true
+                                else -> false
+                            },
+                        )
                     }
                     if (CardChargeDecision.mustReconcile(
                             ChargeWaitEnding.Http(responseCode),
@@ -1158,7 +1164,10 @@ class TerminalPaymentService @Inject constructor(
             // Consta que NO se cobró: reintentar es seguro.
             clearMatching(requestId)
             Log.d("💳", "🚫 Consta que no se cobró: $message")
-            TerminalPaymentResult.Error(message, requestId = requestId, sinCobroNiRechazo = sinCobroNiRechazo, cuentaCambio = cuentaCambio).also {
+            TerminalPaymentResult.Error(
+                message, requestId = requestId, sinCobroNiRechazo = sinCobroNiRechazo,
+                cuentaCambio = cuentaCambio, cuentaNoCobrable = cuentaNoCobrable,
+            ).also {
                 if (requestId in activePosts) recoveredPosts[requestId] = it
             }
         }
@@ -1528,6 +1537,7 @@ sealed class TerminalPaymentResult {
          */
         val cuentaCambio: Boolean = false,
         val remainingCents: Int? = null,
+        val cuentaNoCobrable: Boolean = false,
     ) : TerminalPaymentResult()
 
     /**
