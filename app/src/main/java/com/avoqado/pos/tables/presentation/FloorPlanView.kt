@@ -145,6 +145,8 @@ internal fun FloorTopBar(
     onRefresh: () -> Unit,
     onAcciones: () -> Unit,
     onListo: () -> Unit,
+    /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
+    onAbrirCuenta: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -182,6 +184,8 @@ internal fun FloorTopBar(
                 )
             }
             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
+            // Cuenta con nombre: abrir una cuenta sin mesa («Juan»), con la misma letra.
+            if (onAbrirCuenta != null) TextButton(onClick = onAbrirCuenta) { Text(TEXTO_ABRIR_CUENTA, style = MaterialTheme.typography.labelLarge) }
             // La misma letra que las pestañas y «N sin acomodar» (A13).
             TextButton(onClick = onAcciones) { Text("Acciones", style = MaterialTheme.typography.labelLarge) }
             if (isLoading) {

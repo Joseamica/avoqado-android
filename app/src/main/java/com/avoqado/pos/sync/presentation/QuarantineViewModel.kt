@@ -614,6 +614,8 @@ class QuarantineViewModel @Inject constructor(
         com.avoqado.pos.payment.domain.CancelacionDeCobro.ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE ->
             com.avoqado.pos.payment.domain.CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA
         "TABLE_OWNED_BY_OTHER" -> "Otro mesero ya trabajaba esta mesa. Revisa con él y vuelve a hacer la operación si aplica."
+        // Ola 4: Anular / Unir de la cola, rechazado porque la cuenta ya no estaba donde se eligió.
+        com.avoqado.pos.tables.domain.ORDER_MOVED -> com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR
         "FEATURE_LOCKED" -> "El plan del local no tiene esta función activa. Contacta a administración."
         "ORDER_NOT_FOUND" -> "La orden ya no existe (pudo cancelarse). No requiere acción."
         "OUTCOME_UNKNOWN" -> "El servidor evitó repetirla porque su resultado quedó incierto. Revisa la cuenta y la caja antes de hacer cualquier corrección."

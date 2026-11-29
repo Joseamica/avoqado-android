@@ -269,6 +269,14 @@ class RoleManager @Inject constructor(
     val canConfigureTables: Boolean
         get() = hasVenuePermission("tables:configure", fallbackRoles = MANAGER_UP)
 
+    /**
+     * Abrir y liberar mesa — espejo EXACTO de `tables:update` (la ruta en línea y el `OPEN_TABLE` de la cola piden el mismo, con y sin
+     * WiFi). Lo usa «+ Abrir cuenta» (Codex r5 #4): la cuenta sin mesa va siempre por la cola, así que sin esta revisión el aparato
+     * dejaba trabajar en una cuenta que el SERVIDOR rechaza después. De fábrica: anfitrión, mesero, cajero (implícito) y gerente para arriba.
+     */
+    val canUpdateTables: Boolean
+        get() = hasVenuePermission("tables:update", fallbackRoles = FLOOR + "HOST")
+
     val canReadGiftCards: Boolean get() = hasVenuePermission("giftCards:read", GIFT_CARDS_PISO)
     val canSellGiftCards: Boolean get() = hasVenuePermission("giftCards:sell", GIFT_CARDS_PISO)
     val canRedeemGiftCards: Boolean get() = hasVenuePermission("giftCards:redeem", GIFT_CARDS_PISO)

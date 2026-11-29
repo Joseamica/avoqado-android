@@ -427,7 +427,7 @@ fun TableOrderScreen(
     /** Read-only por propiedad de mesa: avisa y bloquea la acción de EDITAR. */
     fun blockIfReadOnly(): Boolean {
         if (!readOnlyCheck) return false
-        viewModel.showMessage("Mesa de ${lockOwnerName ?: "otro mesero"} — solo lectura")
+        viewModel.showError("Mesa de ${lockOwnerName ?: "otro mesero"} — solo lectura")
         return true
     }
 
@@ -442,7 +442,7 @@ fun TableOrderScreen(
      */
     fun blockIfCannotPay(): Boolean {
         if (!readOnlyForPayment) return false
-        viewModel.showMessage("Mesa de ${lockOwnerName ?: "otro mesero"} — pídele que la cobre él")
+        viewModel.showError("Mesa de ${lockOwnerName ?: "otro mesero"} — pídele que la cobre él")
         return true
     }
 
@@ -655,7 +655,7 @@ fun TableOrderScreen(
                                 onCustomAmount = { showCustomAmount = true },
                                 onMover = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showMessage("Envía o borra los artículos pendientes antes de mover")
+                                        viewModel.showError("Envía o borra los artículos pendientes antes de mover")
                                     } else {
                                         showMoveDialog = true
                                     }
@@ -667,7 +667,7 @@ fun TableOrderScreen(
                                 onCompWhole = { showWholeCortesia = true },
                                 onDividir = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showMessage("Envía o borra los artículos pendientes antes de dividir")
+                                        viewModel.showError("Envía o borra los artículos pendientes antes de dividir")
                                     } else {
                                         showSplitModes = true
                                     }
@@ -852,7 +852,7 @@ fun TableOrderScreen(
                                 onCustomAmount = { showCustomAmount = true },
                                 onMover = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showMessage("Envía o borra los artículos pendientes antes de mover")
+                                        viewModel.showError("Envía o borra los artículos pendientes antes de mover")
                                     } else {
                                         showMoveDialog = true
                                     }
@@ -864,7 +864,7 @@ fun TableOrderScreen(
                                 onCompWhole = { showWholeCortesia = true },
                                 onDividir = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showMessage("Envía o borra los artículos pendientes antes de dividir")
+                                        viewModel.showError("Envía o borra los artículos pendientes antes de dividir")
                                     } else {
                                         showSplitModes = true
                                     }
@@ -962,14 +962,16 @@ fun TableOrderScreen(
     }
 
     if (showMoveDialog) {
-        val freeTables = floorTables.filter { it.isAvailable && it.id != active.tableId }.sortedWith(FloorLayoutBuilder.ordenNatural())
+        // Mover nunca ofrece fichas de barra (para eso está Unir).
+        val freeTables = com.avoqado.pos.tables.domain.destinosDeMover(floorTables, origen = active.tableId)
+            .sortedWith(FloorLayoutBuilder.ordenNatural()) // develop: orden natural (M2 antes que M10)
         MoveTableDialog(
             tables = freeTables,
             onDismiss = { showMoveDialog = false },
             onConfirm = { targetId ->
                 showMoveDialog = false
                 viewModel.moveTable(targetId) { ok, msg ->
-                    viewModel.showMessage(msg)
+                    viewModel.mostrarResultado(ok, msg)
                     if (ok) exitOnce()
                 }
             },
@@ -1153,7 +1155,7 @@ fun TableOrderScreen(
             items = listOf(
                 com.avoqado.pos.pos.data.model.CartItem(
                     type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
-                    name = "Cuenta ${etiquetaDeMesa(session?.tableNumber ?: "")}",
+                    name = "Cuenta ${session?.etiqueta ?: "Mesa"}",
                     unitPrice = paymentSeedCents,
                 ),
             ),
@@ -1195,7 +1197,7 @@ fun TableOrderScreen(
                 items = listOf(
                     com.avoqado.pos.pos.data.model.CartItem(
                         type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
-                        name = "Cuenta ${etiquetaDeMesa(session?.tableNumber ?: "")}",
+                        name = "Cuenta ${session?.etiqueta ?: "Mesa"}",
                         unitPrice = subtotal,
                     ),
                 ),
@@ -1342,21 +1344,18 @@ fun TableOrderScreen(
         MergeOrdersDialog(
             otras = otras,
             onDismiss = { showMerge = false },
-            onPick = { sourceId ->
+            onPick = { sourceId, sourceTableId ->
                 showMerge = false
-                viewModel.mergeFrom(sourceId) { ok, msg ->
+                viewModel.mergeFrom(sourceId, sourceTableId) { ok, msg ->
                     if (ok) {
-                        viewModel.showMessage(msg)
+                        viewModel.mostrarResultado(true, msg) // Ola 8: lo encolado sale gris, no con la palomita
                     } else {
                         // El motivo lo da el server; el QUÉ HACER lo ponemos
                         // nosotros — un mesero con fila necesita su siguiente
                         // movimiento, no un diagnóstico. Con un cobro de tarjeta vivo el mensaje
                         // YA dice qué hacer (cancélalo o espera), así que no se le pega otra pista
                         // que apunta a lo contrario.
-                        val pista = "Cobra el resto de esa cuenta por separado, o reversa su pago antes de fusionarla."
-                            .takeIf { msg != com.avoqado.pos.payment.domain.CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA &&
-                                msg !in MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA }
-                        viewModel.showError(msg, pista)
+                        viewModel.showError(msg, pistaDeFusionar(msg))
                     }
                 }
                 panelTab = PanelTab.CUENTA
@@ -1371,7 +1370,7 @@ fun TableOrderScreen(
             onPorPuesto = {
                 showSplitModes = false
                 viewModel.splitBySeat { ok, msg ->
-                    viewModel.showMessage(msg)
+                    viewModel.mostrarResultado(ok, msg)
                     if (ok) exitOnce()
                 }
             },
@@ -1635,12 +1634,12 @@ fun TableOrderScreen(
                     exitOnce()
                 })
         } else AnularCuentaDialog(
-            tableNumber = active.tableNumber,
+            etiqueta = active.etiqueta,
             onDismiss = { showAnularDialog = false },
             onConfirm = { reason ->
                 showAnularDialog = false
                 viewModel.anularCuenta(reason) { ok, msg ->
-                    viewModel.showMessage(msg)
+                    viewModel.mostrarResultado(ok, msg)
                     if (ok) exitOnce()
                 }
             },
@@ -3434,11 +3433,21 @@ private fun OrderDiscountsDialog(
 
 // MARK: - Fusionar cuentas (el inverso de dividir)
 
+/**
+ * Qué hacer cuando el SERVIDOR no fusiona. Con un cobro de tarjeta vivo, un abono en la cola o la cuenta que cambió de lugar (Ola 5,
+ * r9 #2) el mensaje ya dice qué hacer: no se le pega «reversa su pago», que apunta a lo contrario.
+ */
+internal fun pistaDeFusionar(msg: String): String? =
+    "Cobra el resto de esa cuenta por separado, o reversa su pago antes de fusionarla."
+        .takeIf { msg != com.avoqado.pos.payment.domain.CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA &&
+            msg !in MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA && msg != com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR }
+
 @Composable
 private fun MergeOrdersDialog(
     otras: List<Pair<com.avoqado.pos.tables.data.DiningTable, com.avoqado.pos.tables.data.OpenCheckSummary>>,
     onDismiss: () -> Unit,
-    onPick: (String) -> Unit,
+    /** La cuenta elegida y la mesa o ficha donde se mostró (Ola 5, r9 #2). */
+    onPick: (String, String) -> Unit,
 ) {
     AvoqadoDialog(
         title = "Fusionar cuentas",
@@ -3457,7 +3466,7 @@ private fun MergeOrdersDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onPick(cuenta.id) }
+                            .clickable { onPick(cuenta.id, mesa.id) }
                             .padding(vertical = AvoqadoTheme.spacing.sm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -3467,7 +3476,7 @@ private fun MergeOrdersDialog(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "${etiquetaDeMesa(mesa.number)} · ${cuenta.itemCount} artículo(s)",
+                                text = (if (mesa.isTabSlot) mesa.number else etiquetaDeMesa(mesa.number)) + " · ${cuenta.itemCount} artículo(s)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

@@ -16,6 +16,8 @@ import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.data.TablesVersionPoller
 import com.avoqado.pos.tables.domain.FloorLayout
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
+import com.avoqado.pos.tables.domain.etiqueta
+import com.avoqado.pos.tables.domain.mesaSeleccionada
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -119,7 +121,7 @@ class TablesViewModel @Inject constructor(
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { null }
         val initialReason = when {
-            tableSession.revisionParaPreCuenta(vId, ids) != revisionAlSalir || tableSession.contextoActual() != contextoAlSalir || venueId != vId || generacion != epoch || mutacionesEnVuelo > 0 || repository.tables.value.firstOrNull { it.id == table.id }?.primaryCheck?.id != order.id -> "La cuenta se está actualizando. Intenta en un momento."
+            tableSession.revisionParaPreCuenta(vId, ids) != revisionAlSalir || tableSession.contextoActual() != contextoAlSalir || venueId != vId || generacion != epoch || mutacionesEnVuelo > 0 || cuentaVigente(table) != order.id -> "La cuenta se está actualizando. Intenta en un momento."
             workBefore == null -> "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."
             workBefore.intents > 0 -> "Esta mesa tiene cambios sin sincronizar: la pre-cuenta sale cuando se sincronicen."
             order.isProvisional || revisionAlSalir == null -> "Abre esta cuenta para revisar el saldo antes de imprimir la pre-cuenta."
@@ -134,7 +136,7 @@ class TablesViewModel @Inject constructor(
         val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { null }
-        if (tableSession.revisionParaPreCuenta(vId, ids) != revisionAlSalir || tableSession.contextoActual() != contextoAlSalir || venueId != vId || generacion != epoch || mutacionesEnVuelo > 0 || repository.tables.value.firstOrNull { it.id == table.id }?.primaryCheck?.id != order.id) {
+        if (tableSession.revisionParaPreCuenta(vId, ids) != revisionAlSalir || tableSession.contextoActual() != contextoAlSalir || venueId != vId || generacion != epoch || mutacionesEnVuelo > 0 || cuentaVigente(table) != order.id) {
             _actionState.value = TableActionState.Error("La cuenta se está actualizando. Intenta en un momento.")
             return null
         }
@@ -227,8 +229,20 @@ class TablesViewModel @Inject constructor(
     fun showMessage(text: String) {
         _actionMessage.value = text
         _actionIsError.value = false
+        _actionEsAviso.value = false
         _actionHint.value = null
     }
+
+    /** Ola 8: un aviso neutral («Se aplicará al sincronizar»): ni la palomita del éxito ni el círculo rojo del fallo. */
+    fun showAviso(text: String) {
+        _actionMessage.value = text
+        _actionIsError.value = false
+        _actionEsAviso.value = true
+        _actionHint.value = null
+    }
+
+    private val _actionEsAviso = MutableStateFlow(false)
+    val actionEsAviso: StateFlow<Boolean> = _actionEsAviso.asStateFlow()
 
     /**
      * Un FALLO se ve como fallo (círculo rojo), no con el mismo aviso gris de
@@ -240,6 +254,7 @@ class TablesViewModel @Inject constructor(
     fun showError(text: String, hint: String? = null) {
         _actionMessage.value = text
         _actionIsError.value = true
+        _actionEsAviso.value = false
         _actionHint.value = hint
     }
 
@@ -255,6 +270,10 @@ class TablesViewModel @Inject constructor(
 
     private val _selectedTableId = MutableStateFlow<String?>(null)
     val selectedTableId: StateFlow<String?> = _selectedTableId.asStateFlow()
+
+    /** Cuenta con nombre (Arreglo #3): la hoja de una tarjeta de ficha es la de SU cuenta, no la principal de la ficha. */
+    private val _selectedOrderId = MutableStateFlow<String?>(null)
+    val selectedOrderId: StateFlow<String?> = _selectedOrderId.asStateFlow()
 
     private val _actionState = MutableStateFlow<TableActionState>(TableActionState.Idle)
     val actionState: StateFlow<TableActionState> = _actionState.asStateFlow()
@@ -279,6 +298,8 @@ class TablesViewModel @Inject constructor(
     // MARK: - Lifecycle
 
     fun startPolling() {
+        // Ola 9 (r13 #3): lo que la pantalla de la cuenta dejó para el plano al cerrarse (p. ej. una anulación que quedó en la cola).
+        repository.tomarAvisoDelPlano()?.takeIf { it.isNotBlank() }?.let(::showAviso)
         if (pollJob?.isActive == true) return
         pollJob = viewModelScope.launch {
             var enPantalla: String? = null
@@ -311,8 +332,10 @@ class TablesViewModel @Inject constructor(
 
     // MARK: - Selection
 
-    fun selectTable(tableId: String?) {
+    fun selectTable(tableId: String?, orderId: String? = null) {
+        abrirCuentaGen++ // la hoja de «+ Abrir cuenta» ya no está: su intento que no ha abierto se abandona
         _selectedTableId.value = tableId
+        _selectedOrderId.value = orderId
         // La hoja sigue mostrando la mesa que se está abriendo, o el intento ya está comprometido: sigue («Abriendo...»).
         val enCurso = aperturaEnCurso
         if (enCurso != null && (tableId == enCurso.ticket.tableId || enCurso.comprometida)) return
@@ -337,7 +360,16 @@ class TablesViewModel @Inject constructor(
         aperturaEnCurso = null
     }
 
-    fun selectedTable(): DiningTable? = tables.value.firstOrNull { it.id == _selectedTableId.value }
+    fun selectedTable(): DiningTable? = mesaSeleccionada(tables.value, _selectedTableId.value, _selectedOrderId.value)
+
+    /**
+     * La cuenta sobre la que actúa [table] en el plano de AHORA: en una tarjeta de ficha, SU cuenta mientras siga abierta (Arreglo #3: la
+     * otra cuenta de la misma ficha no la cambia); en una mesa del plano, su principal, como siempre.
+     */
+    private fun cuentaVigente(table: DiningTable): String? = repository.tables.value.firstOrNull { it.id == table.id }?.let { f ->
+        val suya = table.primaryCheck?.id
+        if (table.isTabSlot) suya?.takeIf { id -> f.openOrders.any { it.id == id } || f.primaryCheck?.id == id } else f.primaryCheck?.id
+    }
 
     // MARK: - Session hand-offs (Square-style)
 
@@ -346,7 +378,13 @@ class TablesViewModel @Inject constructor(
      * the caller navigate to the normal Cobrar screen (grid + modifiers). The
      * cart's CTA becomes "Enviar a cocina" while the session is active.
      */
-    fun openTableAndStartOrdering(table: DiningTable, covers: Int, onReady: () -> Unit) {
+    fun openTableAndStartOrdering(table: DiningTable, covers: Int,
+        /** Cuenta con nombre: la ficha se abre SIEMPRE por la cola (Arreglo #1), con este nombre y como visita nueva. */
+        nombreDeCuenta: String? = null,
+        /** Cuenta con nombre (Arreglo #2): si el Hub dice que otra caja tiene la ficha, en vez del aviso se prueba la siguiente. */
+        siOcupada: (() -> Unit)? = null,
+        onReady: () -> Unit,
+    ) {
         val vId = venueId ?: return
         // Double-tap guard: one open in flight at a time (avoids opening twice).
         if (_actionState.value is TableActionState.Working) return
@@ -381,6 +419,7 @@ class TablesViewModel @Inject constructor(
             // Codex código r1 #2: el ticket se suelta EN CUANTO la sesión de la mesa la declara (con y sin red), no tras el refresco: si
             // no, seguía declarando esta mesa aunque el mesero ya hubiera entrado a otra y salido. El `finally` es la red de seguridad.
             var ticketVivo = true
+            var alSalir: (() -> Unit)? = null
             fun soltarTicket() {
                 if (ticketVivo) { ticketVivo = false; lanHub.terminarApertura(ticket) }
             }
@@ -404,13 +443,16 @@ class TablesViewModel @Inject constructor(
                 if (apertura == aperturaGeneration) _revisandoConCajas.value = false // ya contestó: ahora «Abriendo...»
                 if (!vigente(original)) { desistir(); return@launch }
                 if (lease is LeaseOutcome.Taken) {
+                    if (siOcupada != null) { _actionState.value = TableActionState.Idle; alSalir = siOcupada; return@launch }
                     _actionState.value = TableActionState.OcupadaEnOtraCaja(lease.holderName)
                     return@launch
                 }
 
                 // D8: si este aparato soltó sin red una cuenta de esta mesa y su cobro sigue en la cola, la nueva sale por la MISMA cola,
                 // detrás de él (en línea, el SERVIDOR la metería en la cuenta anterior mientras ésta no suba), como visita nueva.
-                val visitaNueva = repository.abrirComoVisitaNueva(vId, table.id)
+                // Cuenta con nombre (Arreglo #1): una ficha va SIEMPRE por la cola como visita nueva —una sola identidad por toque; con red la
+                // cola manda al instante y su huella cubre la respuesta perdida—; si otra caja ya la ocupó, el SERVIDOR la abre junto a la otra.
+                val visitaNueva = nombreDeCuenta != null || repository.abrirComoVisitaNueva(vId, table.id)
                 (if (visitaNueva) Result.failure(DetrasDeLaCuentaSoltada())
                 else mutar { repository.openTable(vId, table.id, covers) }).fold(
                     onSuccess = { order ->
@@ -424,6 +466,7 @@ class TablesViewModel @Inject constructor(
                                 version = order.version,
                                 totalCents = 0,
                                 mode = TableSession.Mode.ORDERING,
+                                esFicha = table.isTabSlot,
                         )
                         if (!tableSession.startIfCurrent(opened, original, vId, sessionEpoch, entradas)) { desistir(); return@launch }
                         enCurso.comprometida = true // la sesión ya declara la mesa: cerrar la hoja ya no la suelta
@@ -443,7 +486,7 @@ class TablesViewModel @Inject constructor(
                         if (isNetworkError(e)) {
                             var aperturaLocal: TableSession.Active? = null
                             try {
-                                val opened = openTableOffline(vId, table, covers, original, sessionEpoch, entradas, visitaNueva,
+                                val opened = openTableOffline(vId, table, covers, original, sessionEpoch, entradas, visitaNueva, nombreDeCuenta,
                                     onActivated = { aperturaLocal = it; soltarTicket() }, sigueOriginal = { vigente(original) },
                                     alComprometer = { enCurso.comprometida = true })
                                 if (opened == null || !vigenteAbierta(opened)) { desistir(); return@launch }
@@ -465,13 +508,14 @@ class TablesViewModel @Inject constructor(
                 if (aperturaEnCurso === enCurso) { aperturaEnCurso = null; _revisandoConCajas.value = false }
                 // En el éxito ya se soltó justo después de `startIfCurrent` (la sesión declara la mesa ANTES: sin hueco). Aquí, toda otra salida.
                 soltarTicket()
+                alSalir?.invoke() // la siguiente ficha, ya con este intento cerrado
             }
         }
     }
 
     /** Apertura provisional sin red (el server la confirma en el replay). */
     private suspend fun openTableOffline(vId: String, table: DiningTable, covers: Int,
-        original: TableSession.Active?, sessionEpoch: Long, entradas: Long, visitaNueva: Boolean,
+        original: TableSession.Active?, sessionEpoch: Long, entradas: Long, visitaNueva: Boolean, nombreDeCuenta: String?,
         onActivated: (TableSession.Active) -> Unit, sigueOriginal: () -> Boolean, alComprometer: () -> Unit): TableSession.Active? {
         val localOrderId = java.util.UUID.randomUUID().toString()
         // 🔴 La caja abierta AHORA va en el `OPEN_TABLE` (efectivo sin red en el turno correcto, Codex r4 #1): la cuenta nace en
@@ -480,6 +524,9 @@ class TablesViewModel @Inject constructor(
             cashDrawerRepository.getOpenSession()?.id?.takeIf { it.isNotBlank() }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
         val folio = syncOutbox.nextLocalFolio(vId)
+        // La tarjeta de «Sin mesa» dice quién la abrió (la de una mesa del plano, como hoy).
+        val mesero = if (table.isTabSlot) (secureStorage.selectedStaffNameForCurrentVenue ?: secureStorage.userFirstName)
+            ?.takeIf { it.isNotBlank() } else null
         if (!sigueOriginal()) return null
         alComprometer() // a partir de la escritura, partirla dejaría la mesa a medias: el intento ya no se abandona
         syncOutbox.enqueue(
@@ -492,6 +539,13 @@ class TablesViewModel @Inject constructor(
                 caja?.let { put("cashDrawerSessionId", kotlinx.serialization.json.JsonPrimitive(it)) }
                 // D8: la mesa la soltó sin red este aparato tras cobrarla: el SERVIDOR no mete esta cuenta en ninguna otra de la mesa.
                 if (visitaNueva) put("visitaNueva", kotlinx.serialization.json.JsonPrimitive(true))
+                // Cuenta con nombre: «Nombre de la cuenta» (el SERVIDOR lo recorta y acepta de 1 a 30).
+                nombreDeCuenta?.let { put("customerName", kotlinx.serialization.json.JsonPrimitive(it)) }
+                // Codex r5 #5: si la app muere antes de guardar la tarjeta, el plano la rearma desde aquí (el SERVIDOR no los lee).
+                if (nombreDeCuenta != null) {
+                    put("folioLocal", kotlinx.serialization.json.JsonPrimitive(folio))
+                    mesero?.let { put("meseroNombre", kotlinx.serialization.json.JsonPrimitive(it)) }
+                }
             },
         )
         val opened = TableSession.Active(
@@ -505,6 +559,10 @@ class TablesViewModel @Inject constructor(
                 mode = TableSession.Mode.ORDERING,
                 isProvisional = true,
                 localOrderId = localOrderId,
+                // Arreglo #9: el nombre desde el toque (tarjeta, comanda, MARCHAR, pre-cuenta y ticket dicen «Juan» sin red).
+                esFicha = table.isTabSlot,
+                nombreDeCuenta = nombreDeCuenta,
+                meseroNombre = mesero,
         )
         if (!tableSession.startIfCurrent(opened, original, vId, sessionEpoch, entradas)) {
             // Codex código r2 H3: el OPEN_TABLE ya está en la cola y abrirá la cuenta al reproducirse, pero se entró a otra cuenta mientras
@@ -514,8 +572,85 @@ class TablesViewModel @Inject constructor(
         }
         onActivated(opened)
         mutar { repository.markTableOccupiedLocally(table.id, covers, vId) }
-        android.util.Log.w("TablesViewModel", "📴 ${etiquetaDeMesa(table.number)} abierta OFFLINE (folio $folio)")
+        android.util.Log.w("TablesViewModel", if (nombreDeCuenta != null) "🧾 Cuenta sin mesa abierta por la cola en ${table.number} (folio $folio)"
+            else "📴 ${etiquetaDeMesa(table.number)} abierta OFFLINE (folio $folio)")
         return opened
+    }
+
+    // MARK: - Cuenta con nombre (fichas de barra, 27-nov)
+
+    /**
+     * El intento de «+ Abrir cuenta» vigente. Sube con cada intento nuevo y con cada `selectTable` (cerrar la hoja, elegir otra mesa): un
+     * intento viejo que sigue leyendo la cola o esperando al SERVIDOR (`ensure`) ya no abre ni navega. Sólo en Main.
+     */
+    private var abrirCuentaGen = 0L
+
+    /** «+ Abrir cuenta» sólo con `tables:update` (Codex r5 #4); sin él, el botón no sale. */
+    val puedeAbrirCuenta: Boolean get() = roleManager.canUpdateTables
+
+    /**
+     * «+ Abrir cuenta»: elige la ficha libre de menor número —sin cuenta viva, sin una apertura propia pendiente en la cola y que el Hub
+     * no niegue (máx. [MAX_FICHAS_NEGADAS])— y la abre por el camino de abrir mesa de hoy, SIEMPRE por la cola (Arreglo #1), con el nombre.
+     * Sin fichas libres: con red le pide más al SERVIDOR una vez; sin red, [SIN_FICHAS_SIN_RED] y no se encola nada (Arreglo #2). Desde
+     * el toque la hoja dice «Abriendo...» (`Working`), también mientras se espera al SERVIDOR.
+     */
+    fun abrirCuenta(nombre: String, comensales: Int, onReady: () -> Unit = {}) {
+        val limpio = nombre.trim().take(MAX_NOMBRE_DE_CUENTA)
+        val vId = venueId ?: return
+        if (limpio.isEmpty() || _actionState.value is TableActionState.Working) return
+        // Codex r5 #4: el mismo permiso que abrir una mesa (`tables:update`); sin él la pantalla ni ofrece el botón.
+        if (!puedeAbrirCuenta) { _actionState.value = TableActionState.Error(SIN_PERMISO_PARA_ABRIR_CUENTA); return }
+        intentarFicha(++abrirCuentaGen, vId, limpio, comensales, onReady, negadas = emptySet())
+    }
+
+    private fun intentarFicha(gen: Long, vId: String, nombre: String, comensales: Int, onReady: () -> Unit, negadas: Set<String>) {
+        if (gen != abrirCuentaGen) return
+        _actionState.value = TableActionState.Working
+        fun vigente() = gen == abrirCuentaGen && venueId == vId
+        viewModelScope.launch {
+            var entregado = false
+            try {
+                // Codex r5 #3: la ficha de una apertura en cola cuya cuenta ya se cobró y soltó aquí sí se vuelve a usar (D8: la cuenta
+                // nueva sale detrás de su cobro y su «liberar»); si no, se gastaban las fichas abriendo y cobrando de una en una sin red.
+                val pendientes = try {
+                    syncOutbox.aperturasPendientes(vId)
+                        .filterNot { a -> a.localOrderId?.let { repository.cuentaSoltadaSinRed(vId, it) } == true }
+                        .mapTo(mutableSetOf()) { it.tableId }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptySet() }
+                fun elegir() = com.avoqado.pos.tables.domain.elegirFicha(tables.value, negadas + pendientes)
+                var ficha = elegir()
+                var sinRed = connectivityMonitor?.let { !(it.isConnected.value && it.isServerReachable.value) } == true
+                if (ficha == null && !sinRed && vigente()) {
+                    val pedido = repository.ensureTabSlots(vId)
+                    if (pedido.isSuccess) { repository.refresh(vId); ficha = elegir() }
+                    else if (pedido.exceptionOrNull()?.let(::isNetworkError) == true) sinRed = true
+                    else if (vigente()) {
+                        entregado = true
+                        _actionState.value = TableActionState.Error(
+                            com.avoqado.pos.core.data.network.ServerErrorText.humanize(pedido.exceptionOrNull()!!, "No se pudo abrir la cuenta"))
+                        return@launch
+                    }
+                }
+                // Se cerró la hoja (o se eligió otra mesa) mientras se leía la cola o se esperaba al SERVIDOR: no se abre nada.
+                if (!vigente()) return@launch
+                entregado = true
+                if (ficha == null) {
+                    _actionState.value = TableActionState.Error(if (sinRed) SIN_FICHAS_SIN_RED else SIN_FICHAS)
+                    return@launch
+                }
+                val elegida = ficha
+                _actionState.value = TableActionState.Idle // la apertura de hoy pone su propio `Working` en el mismo instante
+                openTableAndStartOrdering(elegida, comensales, nombreDeCuenta = nombre, onReady = onReady, siOcupada = {
+                    when {
+                        gen != abrirCuentaGen -> {}
+                        negadas.size + 1 >= MAX_FICHAS_NEGADAS -> _actionState.value = TableActionState.Error(FICHAS_EN_OTRAS_CAJAS)
+                        else -> intentarFicha(gen, vId, nombre, comensales, onReady, negadas + elegida.id)
+                    }
+                })
+            } finally {
+                if (!entregado && gen == abrirCuentaGen && _actionState.value is TableActionState.Working) _actionState.value = TableActionState.Idle
+            }
+        }
     }
 
     /** D8: la apertura va por la cola aunque haya red (la cuenta anterior de la mesa sigue en ella). Cuenta como fallo de red. */
@@ -546,6 +681,8 @@ class TablesViewModel @Inject constructor(
                 mode = TableSession.Mode.ORDERING,
                 isProvisional = order.isProvisional,
                 meseroNombre = order.waiterName?.takeIf { it.isNotBlank() },
+                esFicha = table.isTabSlot,
+                nombreDeCuenta = order.name,
             ),
         ) ?: return
         _selectedTableId.value = null
@@ -567,6 +704,8 @@ class TablesViewModel @Inject constructor(
                 mode = TableSession.Mode.ORDERING,
                 isProvisional = check.isProvisional,
                 meseroNombre = check.waiterName?.takeIf { it.isNotBlank() },
+                esFicha = table.isTabSlot,
+                nombreDeCuenta = check.name,
             ),
         ) ?: return
         _selectedTableId.value = null
@@ -597,7 +736,7 @@ class TablesViewModel @Inject constructor(
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (_: Exception) { null }
             val reason = when {
-                tableSession.contextoActual() != contextoAlSalir || venueId != vId || tableSession.current() != sessionAlSalir || generacion != epoch || mutacionesEnVuelo > 0 || repository.tables.value.firstOrNull { it.id == table.id }?.primaryCheck?.id != order.id -> "La cuenta se está actualizando. Intenta en un momento."
+                tableSession.contextoActual() != contextoAlSalir || venueId != vId || tableSession.current() != sessionAlSalir || generacion != epoch || mutacionesEnVuelo > 0 || cuentaVigente(table) != order.id -> "La cuenta se está actualizando. Intenta en un momento."
                 work == null -> "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."
                 // D5 · B2b (piloto): con trabajo sin subir o sin red, el saldo sin red se arma en la cuenta (y el plano ya no cobra su
                 // total sin restar abonos, A1).
@@ -637,6 +776,8 @@ class TablesViewModel @Inject constructor(
                     isProvisional = order.isProvisional,
                     // D4: el «Atendió» del ticket es el mesero dueño de la cuenta, también sin red (resumen del plano).
                     meseroNombre = order.waiterName?.takeIf { it.isNotBlank() },
+                    esFicha = table.isTabSlot,
+                    nombreDeCuenta = order.name,
                 ),
             )
             _selectedTableId.value = null
@@ -682,24 +823,39 @@ class TablesViewModel @Inject constructor(
      * with the mandatory reason; the server releases the table. Rejected
      * server-side if the order is PAID or a terminal charge is in flight.
      */
-    fun anularCuenta(table: DiningTable, reason: String) {
-        val order = table.primaryCheck ?: return
+    fun anularCuenta(foto: DiningTable, reason: String) {
+        val elegida = foto.primaryCheck ?: return
         val vId = venueId ?: return
-        bloqueoDeSaldo(vId, setOf(order.id))?.let { _actionState.value = TableActionState.Error(it); return }
+        bloqueoDeSaldo(vId, setOf(elegida.id))?.let { _actionState.value = TableActionState.Error(it); return }
         val sessionEpoch = tableSession.contextoActual()
         viewModelScope.launch {
             _actionState.value = TableActionState.Working
-            mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason) }.fold(
-                onSuccess = {
-                    // Belt & suspenders for servers without the release-on-cancel
-                    // change: try clearing explicitly (no-op/failure is fine).
-                    mutarCuenta(vId, setOf(order.id)) { repository.clearTable(vId, table.id, order.id) }
+            // Ola 5 (r9 #1): [foto] es la mesa como se veía al ABRIR el diálogo; se anula ESA cuenta (con su id de ahora), nunca la principal
+            // que tenga la mesa al confirmar (otra caja pudo cobrarla y abrir otra).
+            val table = conIdVigente(vId, foto)
+            val order = table.primaryCheck ?: return@launch
+            if (!sigueEnSuLugar(foto, order.id, elegida.id)) {
+                repository.refresh(vId)
+                _actionState.value = TableActionState.Error(CUENTA_CAMBIO_DE_LUGAR)
+                return@launch
+            }
+            // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
+            // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera en la misma transacción de la anulación (con sólo la
+            // mesa, una liberación suelta podía pasar a libre una mesa que otra caja reservó). El plano se refresca y la muestra libre.
+            mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, com.avoqado.pos.tables.data.EsperadoDeAnular(table.id)) }.fold(
+                onSuccess = { aplicado ->
                     repository.refresh(vId)
                     // The cancelled order must never keep steering a session.
                     tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
                     lanHub.release(table.id)
-                    _actionState.value = TableActionState.Success("Cuenta anulada — ${etiquetaDeMesa(table.number)} liberada")
                     _selectedTableId.value = null
+                    // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar (si se rechaza, a la cuarentena).
+                    if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) {
+                        _actionState.value = TableActionState.Success("Cuenta anulada — ${table.etiqueta} liberada")
+                    } else {
+                        _actionState.value = TableActionState.Idle
+                        showAviso(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+                    }
                 },
                 onFailure = { e ->
                     repository.refresh(vId)
@@ -777,8 +933,38 @@ class TablesViewModel @Inject constructor(
 
     // MARK: - Acciones masivas del plano (Square: "Seleccionar cheques")
 
-    /** Anula la cuenta de CADA mesa seleccionada (ocupadas) con una razón. */
-    fun bulkAnular(tables: List<DiningTable>, reason: String, onDone: (Int, Int, String?) -> Unit) {
+    /**
+     * Codex r5 (antes de unir) y r8 #1: el diálogo de «Unir» o «Anular» guarda su foto al abrirse; si mientras tanto llegó el acuse de una
+     * apertura sin red, su id local ya es el del SERVIDOR. La petición va con el id de AHORA (mapeo del borrador), en fichas y en mesas.
+     */
+    private suspend fun conIdVigente(vId: String, table: DiningTable): DiningTable {
+        val provisionales = table.openOrders.filter { it.isProvisional }
+        if (provisionales.isEmpty()) return table
+        val reales = kotlinx.coroutines.withContext(discoParaFusionar) {
+            provisionales.associate { c -> c.id to repository.idVigente(vId, c.id).takeIf { it.isNotBlank() && it != c.id } }
+        }.filterValues { it != null }
+        if (reales.isEmpty()) return table
+        return table.copy(
+            openOrders = table.openOrders.map { c -> reales[c.id]?.let { c.copy(id = it, isProvisional = false) } ?: c },
+            currentOrder = table.currentOrder?.let { o -> reales[o.id]?.let { o.copy(id = it) } ?: o },
+        )
+    }
+
+    /**
+     * Codex r6 R4 y r7: ¿la cuenta sigue VIVA en la mesa o ficha que tenía en la foto ([foto])? Se revisa justo antes de SU petición, por
+     * el id de la foto y el de ahora. Es un atajo: el juez es el SERVIDOR (Ola 4, `esperado` y su 409 `ORDER_MOVED`).
+     */
+    private fun sigueEnSuLugar(foto: DiningTable, vararg ids: String?): Boolean {
+        val buscados = ids.filterNotNull().toSet()
+        val mesa = repository.tables.value.firstOrNull { it.id == foto.id } ?: return false
+        return mesa.openOrders.any { it.id in buscados } || mesa.currentOrder?.id in buscados
+    }
+
+    /** Anula la cuenta de CADA mesa seleccionada (ocupadas) con una razón: la de la foto del diálogo, nunca otra (r7). */
+    fun bulkAnular(seleccion: List<DiningTable>, reason: String,
+        /** Ola 8: cuántas quedaron en la cola (se aplicarán al sincronizar); [onDone] cuenta en `ok` sólo las que el SERVIDOR ya hizo. */
+        alEncolar: (Int) -> Unit = {},
+        onDone: (Int, Int, String?) -> Unit) {
         val vId = venueId ?: return
         val sessionEpoch = tableSession.contextoActual()
         viewModelScope.launch {
@@ -787,15 +973,23 @@ class TablesViewModel @Inject constructor(
             // El MOTIVO de la primera que falló: "3 anuladas, 1 falló" sin decir por qué deja al
             // mesero sin su siguiente movimiento — y el motivo más probable es un cobro vivo.
             var primerMotivo: String? = null
-            tables.forEach { table ->
+            var enCola = 0
+            seleccion.forEach { foto ->
+                val table = conIdVigente(vId, foto)
                 val order = table.primaryCheck ?: return@forEach
+                // r7: justo antes de su petición; si cambió de lugar no se anula ni se libera su mesa de origen.
+                if (!sigueEnSuLugar(foto, order.id, foto.primaryCheck?.id)) {
+                    if (primerMotivo == null) primerMotivo = CUENTA_CAMBIO_DE_LUGAR; fail++; return@forEach
+                }
                 bloqueoDeSaldo(vId, setOf(order.id))?.let { if (primerMotivo == null) primerMotivo = it; fail++; return@forEach }
-                mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason) }.fold(
-                    onSuccess = {
-                        mutarCuenta(vId, setOf(order.id)) { repository.clearTable(vId, table.id, order.id) }
+                // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esa mesa o ficha (si no, 409 `ORDER_MOVED` y se sigue con las demás).
+                val esperado = com.avoqado.pos.tables.data.EsperadoDeAnular(foto.id)
+                // Ola 8 (r12 #1): sin liberar la mesa aparte (el SERVIDOR la libera al anular; ver [anularCuenta]).
+                mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, esperado) }.fold(
+                    onSuccess = { aplicado ->
                         tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
                         lanHub.release(table.id)
-                        ok++
+                        if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++
                     },
                     onFailure = { e ->
                         fail++
@@ -807,6 +1001,7 @@ class TablesViewModel @Inject constructor(
                 )
             }
             repository.refresh(vId)
+            alEncolar(enCola)
             onDone(ok, fail, primerMotivo)
         }
     }
@@ -879,47 +1074,80 @@ class TablesViewModel @Inject constructor(
      * descuento), las demás YA se fusionaron y decir solo "no se pudo" seria
      * mentira sobre el estado de las cuentas.
      */
-    fun bulkUnir(target: DiningTable, sources: List<DiningTable>, onDone: (Int, Int, String?) -> Unit) {
+    fun bulkUnir(destino: DiningTable, origenes: List<DiningTable>,
+        /** Ola 8: cuántas uniones quedaron en la cola; [onDone] cuenta en `ok` sólo las que el SERVIDOR ya hizo. */
+        alEncolar: (Int) -> Unit = {},
+        onDone: (Int, Int, String?) -> Unit) {
         val vId = venueId ?: return
-        val targetOrder = target.primaryCheck ?: return
+        if (destino.primaryCheck == null) return
         val sessionEpoch = tableSession.contextoActual()
         viewModelScope.launch {
+            val target = conIdVigente(vId, destino)
+            val pares = origenes.map { it to conIdVigente(vId, it) }
+            val sources = pares.map { it.second }
+            val targetOrder = target.primaryCheck ?: return@launch
+            // r7: de qué mesa o ficha de la foto es cada cuenta, y con qué id estaba ahí (se revisa justo antes de su fusión).
+            val fotoDe = (pares + (destino to target)).flatMap { (foto, alDia) ->
+                openOrderIds(alDia).zip(openOrderIds(foto)).map { (ahora, enLaFoto) -> ahora to (foto to enLaFoto) }
+            }.toMap()
+            fun sigue(id: String) = fotoDe[id]?.let { (foto, enLaFoto) -> sigueEnSuLugar(foto, id, enLaFoto) } == true
             var ok = 0
             var fail = 0
+            var enCola = 0
             var firstError: String? = null
             // 🔴 TODAS las cuentas abiertas, no solo la "actual" de cada mesa.
             // Unir el cheque actual dejaba la mesa origen OCUPADA con sus otros
             // cheques —el server la re-apunta a una cuenta hermana— y entonces
             // "unir mesas" no unía nada visible. Se incluyen también las
             // hermanas del DESTINO para que quede UNA sola cuenta.
-            val orderIds = (sources + target)
+            val todas = (sources + target)
                 .flatMap { openOrderIds(it) }
                 .distinct()
                 .filter { it != targetOrder.id }
+            // r8 #2: primero dónde está cada cuenta: la que ya cambió de lugar se excluye (sin frenar a las demás) ANTES de revisar efectivo.
+            // Si el destino cambió de lugar, no se une nada.
+            if (!sigue(targetOrder.id)) { onDone(0, todas.size, CUENTA_CAMBIO_DE_LUGAR); return@launch }
+            val (orderIds, movidas) = todas.partition { sigue(it) }
+            fail = movidas.size
+            if (movidas.isNotEmpty()) firstError = CUENTA_CAMBIO_DE_LUGAR
             // D62: antes de unir NADA, ninguna cuenta que se junta puede tener efectivo en la cola de COBROS (en cola, por revisar o sin
             // poder leerla): su fila se queda con la llave de esa cuenta y la mesa destino ofrecería su total. Si una ya tiene abono, no
             // se une ninguna (no queda una unión a medias por algo que ya se sabía).
             for (sourceOrderId in orderIds) {
                 motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
-                    discoParaFusionar))?.let { onDone(0, orderIds.size, it); return@launch }
+                    discoParaFusionar))?.let { onDone(0, todas.size, it); return@launch }
             }
             for (sourceOrderId in orderIds) {
+                // r7 (Codex r6 R4): el destino y esta cuenta siguen vivos donde estaban en la foto; si no, ésta no se une.
+                if (!sigue(targetOrder.id) || !sigue(sourceOrderId)) {
+                    fail++
+                    if (firstError == null) firstError = CUENTA_CAMBIO_DE_LUGAR
+                    continue
+                }
                 // D62 (Codex r3 #1): las fusiones van una por una y pueden tardar; mientras, la cajera puede abrir otra cuenta de la lista
                 // y abonarle. Cada cuenta se vuelve a revisar justo antes de SU fusión; si ya tiene un abono, se para ahí y se dice
                 // cuántas sí entraron (nunca se junta una cuenta con efectivo sin subir).
                 motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
                     discoParaFusionar))?.let { motivo ->
-                    fail += orderIds.size - ok - fail
+                    fail = todas.size - ok - enCola
                     if (firstError == null) firstError = motivo
                     repository.refresh(vId)
+                    alEncolar(enCola)
                     onDone(ok, fail, firstError)
                     return@launch
                 }
-                mutarCuenta(vId, setOf(targetOrder.id, sourceOrderId)) { repository.mergeOrders(vId, targetOrder.id, sourceOrderId) }.fold(
-                    onSuccess = {
+                // Ola 4: el SERVIDOR une sólo si el destino y el origen siguen donde estaban en la foto (si no, 409 `ORDER_MOVED`).
+                val esperado = com.avoqado.pos.tables.data.EsperadoDeUnir(
+                    destino = com.avoqado.pos.tables.data.EsperadoDeAnular(destino.id),
+                    origenes = listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, fotoDe[sourceOrderId]?.first?.id)),
+                )
+                mutarCuenta(vId, setOf(targetOrder.id, sourceOrderId)) {
+                    repository.mergeOrders(vId, targetOrder.id, sourceOrderId, esperado)
+                }.fold(
+                    onSuccess = { aplicado ->
                         tableSession.finalizar(vId, setOf(sourceOrderId), sessionEpoch)
                         tableSession.marcarSaldoDesconocido(vId, setOf(targetOrder.id), sessionEpoch)
-                        ok++
+                        if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++
                     },
                     onFailure = { e ->
                         fail++
@@ -931,6 +1159,7 @@ class TablesViewModel @Inject constructor(
                 )
             }
             repository.refresh(vId)
+            alEncolar(enCola)
             onDone(ok, fail, firstError)
         }
     }
@@ -985,7 +1214,7 @@ class TablesViewModel @Inject constructor(
                 val balance = order.preBillBalance
                 val receipt = ReceiptData(
                     orderNumber = order.orderNumber,
-                    orderType = "${etiquetaDeMesa(table.number)} - PRE-CUENTA",
+                    orderType = "${table.etiqueta} - PRE-CUENTA",
                     items = renglonesDePreCuenta(order.items),
                     subtotal = subtotal,
                     taxAmount = cents(order.addedTaxAmount),
@@ -1028,5 +1257,11 @@ class TablesViewModel @Inject constructor(
         private const val POLL_MS = 10_000L
         /** D5 · B2b (piloto): el plano manda a la cuenta, que es donde se arma el saldo sin red. */
         const val ABRE_PARA_COBRAR = "Abre esta cuenta para cobrarla."
+        /** Arreglo #2: cuántas fichas que el Hub niega se prueban antes de rendirse. */
+        const val MAX_FICHAS_NEGADAS = 5
+        const val SIN_FICHAS = "No hay lugares de barra libres. Intenta de nuevo en un momento."
+        const val FICHAS_EN_OTRAS_CAJAS = "Las otras cajas están abriendo cuentas. Intenta de nuevo."
+        const val CUENTA_CAMBIO_DE_LUGAR = com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR
+        const val SIN_PERMISO_PARA_ABRIR_CUENTA = "Tu usuario no puede abrir cuentas. Pide a un gerente el permiso de mesas."
     }
 }
