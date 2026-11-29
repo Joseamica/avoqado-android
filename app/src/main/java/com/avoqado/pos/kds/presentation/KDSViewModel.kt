@@ -44,6 +44,7 @@ import com.avoqado.pos.printing.routing.TicketPlan
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -412,12 +413,10 @@ class KDSViewModel @Inject constructor(
                 // hz:6ee38407:D2 regla D: otra pantalla terminó una comanda que aquí sólo estaba por el WiFi: no se vuelve a pintar.
                 val cerradas = foliosLocalesCerrados(locales, page.cerradasRecientes)
                 if (cerradas.isNotEmpty()) locales = locales.filterNot { it.sourceKey in cerradas }
+                guardarFoto()
                 publicar(desdeServidor = true)
                 // Después de publicar: la cocina ve el pedido primero, el papel sale enseguida.
                 viewModelScope.launch { impresion.imprimirPendientes(delServidor.filterNot { it.id in bumpsVigentes() }) }
-                // hz:128dcac1:D1 #3: la foto ya en el disco ANTES de retirar las copias del WiFi: si la tablet se apaga en medio,
-                // queda una de las dos.
-                guardarFoto()
                 // Ronda 1: la copia del servidor gana también en el disco. La local pendiente de estos folios sobra; si se
                 // quedara, al terminarla en línea (aquí u otra pantalla) el servidor deja de mandarla y resucitaba.
                 // I1 (revisión T8): también los de la lectura ANTERIOR — si la copia del WiFi llegó después de la lectura
@@ -455,14 +454,20 @@ class KDSViewModel @Inject constructor(
      * ([confirmadas]). Una comanda terminada en línea que regresara de la foto al reabrir sin internet, la cocina la volvería a
      * preparar. hz:128dcac1:D1 #1: un «Listo» todavía en camino SÍ se queda (la pantalla lo esconde, la foto no): si falla y la
      * tablet se reinicia sin red, no estaría en ningún lado. Se reescribe en cada lectura buena y al confirmar un «Listo».
-     * Al regresar ya está en el disco (#3).
+     *
+     * #3: la escritura arranca en el acto con lo de ahora y no se cancela aunque se cierre la pantalla (`KdsPrefs`); quien anuncia
+     * («Terminar») espera el [Job] y así la foto ya está en el disco. La lectura buena no espera: sigue en el mismo orden que antes
+     * (Codex r1 #2: una espera antes de `retirarPendientes` dejaba que un «Deshacer» se colara y se borrara su copia del WiFi).
      */
-    private suspend fun guardarFoto() {
-        val estacion = estacionDelServidor ?: return
-        val venueId = kdsRepository.venueIdActual() ?: return
+    private fun guardarFoto(): Job? {
+        val estacion = estacionDelServidor ?: return null
+        val venueId = kdsRepository.venueIdActual() ?: return null
         confirmadas.retainAll(bumpsVigentes())
-        if (!prefs.guardarFoto(venueId, estacion, delServidor.filterNot { it.id in confirmadas })) {
-            Log.w(TAG, "El disco no aceptó la foto del tablero: al reabrir sin red se ve la anterior hasta la siguiente lectura buena")
+        val comandas = delServidor.filterNot { it.id in confirmadas }
+        return viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (!prefs.guardarFoto(venueId, estacion, comandas)) {
+                Log.w(TAG, "El disco no aceptó la foto del tablero: al reabrir sin red se ve la anterior hasta la siguiente lectura buena")
+            }
         }
     }
 
@@ -651,22 +656,19 @@ class KDSViewModel @Inject constructor(
                         // Regla G: el 200 manda; si la caché o la relectura fallan, sigue confirmado. Codex código r6 #4: primero se
                         // guarda en el aparato (la foto sin esta comanda y sus filas) y DESPUÉS se anuncia, como un «Listo» por
                         // producto: si el proceso muere en medio, al reabrir sin red no regresa algo que ya se dijo terminado.
-                        val terminada = r.pendientesDeLiberar.isEmpty() && r.terminada
-                        if (terminada) {
+                        // hz:128dcac1:D1 #2: si la tablet YA leyó la comanda de regreso (una fila con revisión más nueva que la que dejó
+                        // este 200: la deshicieron mientras venía en camino), el 200 tardío no la esconde ni la quita de la foto. Sólo
+                        // cuentan las filas de la respuesta (Codex r1 #3: una fila anulada no trae revisión del 200 y no prueba nada).
+                        val seEsconde = r.pendientesDeLiberar.isEmpty() && r.terminada && !yaRegreso(id, r.items)
+                        if (seEsconde) {
                             // Como un LISTO (M4): un sondeo que salió antes no la regresa y la foto del aparato ya no la trae.
                             bumpsRecientes[id] = System.currentTimeMillis()
                             revisionesDeTerminar[id] = vista.items.associate { it.id to it.preparationRevision } +
                                 r.items.associate { it.id to it.preparationRevision }
-                            // hz:128dcac1:D1 #2: N6 con lo que la tablet YA leyó. Si la trajo de regreso con una revisión más nueva
-                            // (la deshicieron mientras el 200 venía en camino), este 200 tardío no la esconde ni la quita de la foto.
-                            soltarTerminadasQueRegresaron(delServidor)
-                        }
-                        val seEsconde = terminada && id in bumpsRecientes
-                        if (seEsconde) {
                             confirmadas += id
                             // R3-4 / r4 #4: la proyección que un sondeo armó ANTES del 200 queda invalidada.
                             preparationEpoch++
-                            try { guardarFoto() }
+                            try { guardarFoto()?.join() }
                             catch (e: CancellationException) { throw e }
                             catch (e: Exception) { Log.w(TAG, "No se guardó la foto tras Terminar (la relectura la corrige): ${e.message}") }
                         }
@@ -678,7 +680,8 @@ class KDSViewModel @Inject constructor(
                         catch (e: Exception) { Log.w(TAG, "No se guardó la respuesta de Terminar (la relectura la corrige): ${e.message}") }
                         if (r.pendientesDeLiberar.isNotEmpty()) {
                             _aviso.value = AvisoDeCocina(TextosDeCocina.cajaTieneQueLiberar(r.pendientesDeLiberar), esError = false)
-                        } else if (seEsconde) {
+                        } else if (seEsconde && id in bumpsRecientes) {
+                            // Codex r1 #4: mientras se guardaba, una lectura pudo traerla de regreso (N6 la soltó): ya no se anuncia.
                             _exito.value = TextosDeCocina.COMANDA_TERMINADA
                             // R3-4: sale sólo esta tarjeta (las demás conservan su proyección: un «Preparando» guardado aquí no
                             // regresa a «Pendiente»).
@@ -763,6 +766,10 @@ class KDSViewModel @Inject constructor(
         }
     }
 
+    private var ultimoToque = 0L
+    /** hz:128dcac1:D1 (Codex r1 #8): la hora del toque, nunca igual a la de otro: el 200 de un toque no se confunde con el de otro. */
+    private fun marcaDeToque(): Long = maxOf(System.currentTimeMillis(), ultimoToque + 1).also { ultimoToque = it }
+
     /** M4: ids protegidos AHORA MISMO — poda primero los que ya caducaron (ventana de 15 s). */
     private fun bumpsVigentes(): Set<String> {
         val corte = System.currentTimeMillis() - VENTANA_BUMP_RECIENTE_MS
@@ -779,6 +786,14 @@ class KDSViewModel @Inject constructor(
                 bumpsRecientes.remove(c.id)
                 revisionesDeTerminar.remove(c.id)
             }
+        }
+    }
+
+    /** hz:128dcac1:D1 #2: la última lectura ya trae [id] con una fila más nueva que la revisión que dejó el 200 de «Terminar». */
+    private fun yaRegreso(id: String, delDosCientos: List<com.avoqado.pos.kds.domain.PreparationLineaDelServidor>): Boolean {
+        val revisiones = delDosCientos.associate { it.id to it.preparationRevision }
+        return delServidor.firstOrNull { it.id == id }?.items.orEmpty().any {
+            it.removedAt == null && it.preparation != null && it.preparationRevision > (revisiones[it.id] ?: return@any false)
         }
     }
 
@@ -828,11 +843,13 @@ class KDSViewModel @Inject constructor(
             return
         }
         // M4: protege contra un sondeo que ya estaba en vuelo y todavía no sabe de este bump.
-        bumpsRecientes[id] = System.currentTimeMillis()
+        val toque = marcaDeToque()
+        bumpsRecientes[id] = toque
         viewModelScope.launch {
             kdsRepository.bumpOrder(id).onSuccess {
-                // hz:128dcac1:D1 #1/#2: confirmada sólo si sigue protegida (un «Deshacer» confirmado mientras tanto ya la soltó).
-                if (id in bumpsVigentes()) confirmadas += id
+                // hz:128dcac1:D1 #1/#2: confirmada sólo si sigue protegida por ESTE toque (un «Deshacer» confirmado mientras tanto ya
+                // la soltó, y un toque nuevo tras el «Deshacer» espera su propio 200; Codex r1 #8).
+                if (bumpsRecientes[id] == toque) confirmadas += id
                 guardarFoto()
             }.onFailure { e ->
                 bumpsRecientes.remove(id)
@@ -896,7 +913,7 @@ class KDSViewModel @Inject constructor(
         val quitadas = _comandas.value.filter { it.id in ids }
         _comandas.value = _comandas.value.filterNot { it.id in ids }
         val (localesIds, delServidorIds) = ids.partition { esLocal(it) }
-        val ahora = System.currentTimeMillis()
+        val ahora = marcaDeToque()
         localesIds.forEach { bumpsRecientes[it] = ahora } // M3 (revisión final): como en listo()
         viewModelScope.launch { quitadas.filter { it.id in localesIds }.forEach { marcarListaSinServidor(it) } }
         if (delServidorIds.isEmpty()) return
@@ -905,7 +922,7 @@ class KDSViewModel @Inject constructor(
         viewModelScope.launch {
             kdsRepository.bumpBatch(delServidorIds)
                 .onSuccess {
-                    confirmadas += delServidorIds.intersect(bumpsVigentes()) // hz:128dcac1:D1 #1, como en listo()
+                    confirmadas += delServidorIds.filter { bumpsRecientes[it] == ahora } // hz:128dcac1:D1 #1, como en listo()
                     guardarFoto()
                     refrescarTablero()
                 }

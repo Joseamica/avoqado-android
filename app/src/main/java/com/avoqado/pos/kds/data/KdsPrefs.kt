@@ -5,6 +5,7 @@ import com.avoqado.pos.kds.domain.KDSOrder
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -43,16 +44,19 @@ class KdsPrefs @Inject constructor(@ApplicationContext context: Context) {
      * hz:128dcac1:D1 #3: `commit()` en un hilo de disco, no `apply()`: al regresar, la foto ya está en el disco y quien llama
      * puede anunciar o retirar las copias del WiFi. `false` = el disco no la aceptó; Android ya cambió su memoria, así que se
      * regresa a lo que tiene el disco (memoria `sharedpreferences-commit-false-memoria-ya-cambio`, como `PendingGrantQueue`).
-     * No se detiene la app: al reabrir leería del disco esa misma foto anterior.
+     * No se detiene la app: al reabrir leería del disco esa misma foto anterior. Una vez pedida no se cancela (cerrar la pantalla
+     * mientras espera su turno no la tira; Codex r1 #1).
      */
     suspend fun guardarFoto(venueId: String, stationId: String, comandas: List<KDSOrder>, tomadaEnMillis: Long = System.currentTimeMillis()): Boolean =
-        escribiendoFoto.withLock {
-            withContext(io) {
-                val llave = llaveDeFoto(venueId, stationId)
-                val anterior = prefs.getString(llave, null)
-                val texto = json.encodeToString(FotoDelTablero.serializer(), FotoDelTablero(tomadaEnMillis, comandas))
-                prefs.edit().putString(llave, texto).commit().also { ok ->
-                    if (!ok) prefs.edit().putString(llave, anterior).commit()
+        withContext(NonCancellable) {
+            escribiendoFoto.withLock {
+                withContext(io) {
+                    val llave = llaveDeFoto(venueId, stationId)
+                    val anterior = prefs.getString(llave, null)
+                    val texto = json.encodeToString(FotoDelTablero.serializer(), FotoDelTablero(tomadaEnMillis, comandas))
+                    prefs.edit().putString(llave, texto).commit().also { ok ->
+                        if (!ok) prefs.edit().putString(llave, anterior).commit()
+                    }
                 }
             }
         }

@@ -1032,6 +1032,37 @@ class KDSViewModelTest {
         assertEquals("y a la foto", listOf("k1"), reabierta.comandas.value.map { it.id })
     }
 
+    /**
+     * hz:128dcac1:D1 (Codex r1 #8): el 200 tardío del PRIMER «Listo» no confirma el segundo toque que se hizo tras «Deshacer». Si el
+     * segundo falla, la comanda sigue en la foto.
+     */
+    @Test
+    fun `D1 1 el 200 tardio de un Listo no confirma el toque nuevo que se hizo tras Deshacer`() = runTest {
+        val disco = prefsEnDisco()
+        val vm = armar(kdsPrefs = disco) // k1 y k2
+        val respuestas = mutableListOf(CompletableDeferred<Result<Unit>>(), CompletableDeferred())
+        val (primero, segundo) = respuestas.toList()
+        coEvery { repo.bumpOrder("k1") } coAnswers { respuestas.removeAt(0).await() }
+        coEvery { repo.fetchRecientes(any()) } returns Result.success(listOf(comanda("k1", 1_000)))
+        coEvery { repo.recall("k1", any()) } returns Result.success(Unit)
+
+        vm.listo("k1") // el SERVIDOR la aplica, pero su 200 se tarda
+        runCurrent()
+        vm.abrirRecientes()
+        runCurrent()
+        vm.deshacer("k1") // regresa (la lectura la trae)
+        advanceUntilIdle()
+        vm.listo("k1") // otro toque
+        runCurrent()
+        primero.complete(Result.success(Unit)) // llega el 200 del PRIMERO
+        runCurrent()
+        segundo.complete(Result.failure(KdsHttpException(409, null, "no se pudo")))
+        advanceUntilIdle()
+
+        val reabierta = armar(kdsPrefs = disco, lectura = sinInternet)
+        assertTrue(reabierta.comandas.value.any { it.id == "k1" })
+    }
+
     private class PantallaDePrueba : LifecycleOwner {
         val registro = LifecycleRegistry.createUnsafe(this)
         override val lifecycle: Lifecycle get() = registro
@@ -1634,6 +1665,34 @@ class KDSViewModelTest {
         assertNull("no se dice terminada", vm.exito.value)
         val reabierta = armar(kdsPrefs = disco, lectura = sinInternet)
         assertEquals("y sigue en la foto", setOf(terminarDe, "k1"), reabierta.comandas.value.map { it.id }.toSet())
+    }
+
+    /**
+     * hz:128dcac1:D1 #2 (Codex r1 #3): otra pantalla avanzó las filas (la tablet leyó la revisión 4) y la caja las anuló después,
+     * sin que la tablet lo leyera. El 200 viene sin filas: eso no prueba que regresó (la revisión del diálogo es vieja), así que sí
+     * se esconde y se dice «Comanda terminada».
+     */
+    @Test fun `D1 2 un 200 sin filas tras avances de otra pantalla si esconde y dice terminada`() = runTest {
+        val disco = prefsEnDisco()
+        val c = conTiempos()
+        val vm = armar(comandas = listOf(c, comanda("k1", 1_000)), kdsPrefs = disco, preparacion = preparacion)
+        advanceUntilIdle()
+        val avanzada = c.copy(items = c.items.map { it.copy(preparationRevision = 4) })
+        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns
+            Result.success(KDSRepository.BoardPage(listOf(avanzada, comanda("k1", 1_000))))
+        vm.refrescar()
+        advanceUntilIdle()
+        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.failure(IOException("se fue la red"))
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), emptyList())
+
+        vm.terminarComanda(c) // el diálogo se abrió con la revisión 3
+        advanceUntilIdle()
+
+        assertEquals("Comanda terminada", vm.exito.value)
+        assertTrue(vm.comandas.value.none { it.id == terminarDe })
+        val reabierta = armar(kdsPrefs = disco, lectura = sinInternet)
+        assertEquals(listOf("k1"), reabierta.comandas.value.map { it.id })
     }
 
     /** hz:128dcac1:D1 #3 (Codex código r7 #3): al decir «Comanda terminada» la foto ya está en el disco, no sólo en memoria. */

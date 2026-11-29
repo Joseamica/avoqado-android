@@ -7,6 +7,10 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,10 +69,6 @@ class KdsPrefsTest {
     @Test
     fun `si el disco no acepta la foto la memoria vuelve a la anterior y lo dice`() = runTest {
         val kds = KdsPrefs(context).also { it.io = Dispatchers.Unconfined }
-        fun foto(id: String) = listOf(com.avoqado.pos.kds.domain.KDSOrder(
-            id = id, orderNumber = "1", orderType = "Mesa 1", items = emptyList(), createdAt = 1L,
-            status = com.avoqado.pos.kds.domain.KDSOrderStatus.NEW,
-        ))
         assertTrue(kds.guardarFoto("v", "s", foto("k1"), tomadaEnMillis = 1_000L))
 
         every { editor.commit() } returns false
@@ -76,6 +76,21 @@ class KdsPrefsTest {
 
         assertEquals(listOf("k1"), kds.foto("v", "s", ahora = 2_000L)!!.map { it.id })
     }
+
+    /** hz:128dcac1:D1 (Codex r1 #1): una foto ya pedida se escribe aunque se cancele quien la pidió (la pantalla se cerró). */
+    @Test
+    fun `una foto pedida se escribe aunque se cancele quien la pidio`() = runTest {
+        val kds = KdsPrefs(context).also { it.io = StandardTestDispatcher(testScheduler) }
+        val pidio = launch(start = CoroutineStart.UNDISPATCHED) { kds.guardarFoto("v", "s", foto("k1"), tomadaEnMillis = 1_000L) }
+        pidio.cancel()
+        advanceUntilIdle()
+        assertEquals(listOf("k1"), kds.foto("v", "s", ahora = 2_000L)?.map { it.id })
+    }
+
+    private fun foto(id: String) = listOf(com.avoqado.pos.kds.domain.KDSOrder(
+        id = id, orderNumber = "1", orderType = "Mesa 1", items = emptyList(), createdAt = 1L,
+        status = com.avoqado.pos.kds.domain.KDSOrderStatus.NEW,
+    ))
 
     @Test
     fun `sin nada guardado suena y la letra es normal`() {
