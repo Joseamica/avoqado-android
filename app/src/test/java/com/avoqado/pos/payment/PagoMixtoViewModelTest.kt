@@ -45,6 +45,7 @@ import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
+import com.avoqado.pos.printing.data.model.ReceiptData
 import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailPayment
@@ -57,6 +58,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -125,6 +127,143 @@ class PagoMixtoViewModelTest {
         assertEquals("EN_VUELO", reserva.syncStatus)
         reservas[llave] = reserva.copy(syncStatus = "SYNCED")
     }
+
+
+    @Test fun `P1 efectivo intermedio pulsa el cajon una vez y no imprime recibo`() = runTest {
+        val vm = modelo()
+        abrir(vm)
+        runCurrent()
+        val caja = SavedPrinter(id = "caja", name = "Caja", connectionType = "internal", address = "internal")
+        every { impresora.getDefaultPrinter(PrinterRole.RECEIPT) } returns caja
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-cash", null))
+        }
+        publicarSaldoTrasCobro(40_000, 60_000, listOf(abono("p-cash", 40_000)))
+
+        assertEquals(RepartoDeParte.Ok(40_000, 0, 0), vm.fijarMontoDeLaParte(40_000, true, true))
+        vm.confirmCashPreset(40_000)
+        runCurrent()
+
+        coVerify(exactly = 1) { impresora.openCashDrawer(caja) }
+        coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
+    }
+
+    @Test fun `P1 tarjeta y efectivo producen papel conjunto y conservan el comprobante de la tarjeta`() = runTest {
+        val vm = modelo()
+        val pCard = abono("p-card", 40_000).copy(method = "CREDIT_CARD")
+        val pEfectivo = abono("p-cash", 60_000)
+        abrir(vm, apertura = "parte-1")
+        runCurrent()
+        val conAbono = publicarSaldoTrasCobro(40_000, 60_000, listOf(pCard))
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Success(
+                paymentId = "p-card", cardLastFour = "5293",
+                receiptAccessKey = "acceso-tarjeta", receiptUrl = "https://example.test/tarjeta",
+            )
+        val parteImpresa = slot<ReceiptData>()
+        coEvery { terminal.printReceiptOnTerminal("terminal-1", capture(parteImpresa), "p-card", "acceso-tarjeta") } returns
+            Result.success(Unit)
+        val finalImpreso = slot<ReceiptData>()
+        coEvery { impresora.autoPrintReceipt(capture(finalImpreso)) } returns Unit
+
+        assertEquals(RepartoDeParte.Ok(40_000, 0, 0), vm.fijarMontoDeLaParte(40_000, true, false))
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.selectTerminalAndPay("terminal-1")
+        runCurrent()
+
+        coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
+        assertEquals(60_000, vm.consumeCompletion()?.remainingBalanceCents)
+        abrir(vm, semilla = 60_000, detalle = conAbono, apertura = "parte-2", continuacion = true)
+        runCurrent()
+        vm.imprimirComprobanteDeTarjeta("p-card")
+        runCurrent()
+        coVerify(exactly = 1) { terminal.printReceiptOnTerminal("terminal-1", any(), "p-card", "acceso-tarjeta") }
+
+        val saldada = cuenta(pagado = 100_000, falta = 0, estado = "PAID", pagos = listOf(pCard, pEfectivo)).copy(
+            subtotal = 950.00, discountAmount = 30.00, serviceChargeAmount = 50.00, addedTaxAmount = 30.00,
+        )
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(saldada)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-cash", "acceso-efectivo", "https://example.test/efectivo",
+                remainingBalanceCents = 0, orderPaymentStatus = "PAID", recordedAmountCents = 60_000))
+        }
+        assertEquals(RepartoDeParte.Ok(60_000, 0, 0), vm.fijarMontoDeLaParte(60_000, true, true))
+        vm.confirmCashPreset(100_000)
+        runCurrent()
+
+        coVerify(exactly = 1) { impresora.autoPrintReceipt(any()) }
+        val r = finalImpreso.captured
+        assertEquals(100_000, r.total)
+        assertEquals(95_000, r.subtotal)
+        assertEquals(3_000, r.discountAmount)
+        assertEquals(5_000, r.serviceChargeAmount)
+        assertEquals(3_000, r.taxAmount)
+        assertNull(r.cashTendered)
+        assertNull(r.changeAmount)
+        val pagos = requireNotNull(r.pagos)
+        assertEquals(listOf(40_000, 60_000), pagos.map { it.montoCents })
+        assertNull(pagos[0].recibidoCents)
+        assertEquals(100_000, pagos[1].recibidoCents)
+        assertEquals(40_000, pagos[1].cambioCents)
+
+        vm.imprimirComprobanteDeTarjeta("p-card")
+        runCurrent()
+        coVerify(exactly = 2) { terminal.printReceiptOnTerminal("terminal-1", any(), "p-card", "acceso-tarjeta") }
+        coVerify(exactly = 2) { terminal.printReceiptOnTerminal(any(), any(), any(), any()) }
+        assertEquals(40_000, parteImpresa.captured.total)
+        assertEquals("5293", parteImpresa.captured.cardLastFour)
+        assertEquals("https://example.test/tarjeta", parteImpresa.captured.receiptUrl)
+        assertNull(parteImpresa.captured.pagos)
+
+        abrir(vm, detalle = conAbono, apertura = "otra-sesion")
+        runCurrent()
+        assertEquals(listOf("p-card"), vm.estadoDeLaCuenta.value?.pagos?.map { it.paymentId })
+        vm.imprimirComprobanteDeTarjeta("p-card")
+        runCurrent()
+        coVerify(exactly = 2) { terminal.printReceiptOnTerminal(any(), any(), any(), any()) }
+    }
+
+    @Test fun `P1 quitar propina abre monto recibido sin acreditar el billete`() = runTest {
+        val vm = modelo(pidePropina = true)
+        abrir(vm)
+        runCurrent()
+        vm.submitTip(10_000)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 5_000))
+        }
+
+        vm.elegirEfectivoMixto(5_000)
+        runCurrent()
+        val aviso = requireNotNull(vm.avisoDePropina.value)
+        assertEquals("Este monto no cubre la propina", aviso.titulo)
+        assertTrue(reservas.isEmpty())
+
+        vm.quitarPropina(aviso)
+        runCurrent()
+        assertEquals(5_000, (vm.state.value as PaymentFlowState.CollectingCashAmount).total)
+        assertTrue(reservas.isEmpty())
+        coVerify(exactly = 0) {
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+
+        publicarSaldoTrasCobro(5_000, 95_000, listOf(abono("p-cash", 5_000)))
+        vm.confirmCashCustom(6_000)
+        runCurrent()
+        coVerify(exactly = 1) {
+            ordenes.recordCashPayment("orden-1", 5_000, "staff-1", 0, "CUSTOMAMOUNT", any(),
+                null, null, "venue-1", any(), any(), any(), any())
+        }
+        assertEquals(1_000, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).cambioCents)
+        coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
+    }
+
+    private fun publicarSaldoTrasCobro(pagado: Int, falta: Int, pagos: List<OrderDetailPayment>): OrderDetail =
+        cuenta(pagado = pagado, falta = falta, pagos = pagos).also { detalle ->
+            coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(detalle)
+        }
 
     private fun abono(id: String, centavos: Int) =
         OrderDetailPayment(id = id, amount = centavos / 100.0, status = "COMPLETED", method = "CASH")
@@ -579,8 +718,17 @@ class PagoMixtoViewModelTest {
         runCurrent()
         assertTrue(vm.state.value is PaymentFlowState.Error)
         vm.volverAMetodosTrasRechazoMixto()
+        runCurrent()
         assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
+        servidor.value = false
+        runCurrent()
         assertEquals("La tarjeta fue rechazada", vm.avisoPagoMixto.value)
+        vm.descartarAvisoPagoMixto()
+        runCurrent()
+        assertEquals("Sin conexión: cobra el total con una sola forma de pago", vm.avisoPagoMixto.value)
+        servidor.value = true
+        runCurrent()
+        assertNull(vm.avisoPagoMixto.value)
         coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-1", null))
@@ -890,12 +1038,50 @@ class PagoMixtoViewModelTest {
         runCurrent()
         assertFalse(vm.pagoMixtoDisponible.value)
         assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
+        assertEquals("Sin conexión: cobra el total con una sola forma de pago", vm.avisoPagoMixto.value)
         coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
         conectado.value = true
         runCurrent()
         assertFalse(vm.pagoMixtoDisponible.value)
         assertEquals(RepartoDeParte.MontoInvalido, vm.fijarMontoDeLaParte(40_000, true, true))
         assertTrue(reservas.isEmpty())
+    }
+
+    @Test fun `P1 aviso de red aparece y se retira sin tocar dinero en el selector de mesa`() = runTest {
+        val vm = modelo()
+        abrir(vm)
+        runCurrent()
+        assertNull(vm.avisoPagoMixto.value)
+        assertTrue(vm.pagoMixtoDisponible.value)
+
+        servidor.value = false
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
+        assertFalse(vm.pagoMixtoDisponible.value)
+        assertEquals("Sin conexión: cobra el total con una sola forma de pago", vm.avisoPagoMixto.value)
+        servidor.value = true
+        runCurrent()
+        assertNull(vm.avisoPagoMixto.value)
+        assertTrue(vm.pagoMixtoDisponible.value)
+        coVerify(exactly = 1) { mesas.getOrderDetail(any(), any()) }
+        coVerify(exactly = 0) {
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        assertTrue(reservas.isEmpty())
+    }
+
+    @Test fun `P1 sin acceso al servidor Cobrar y Dividir conservan su ruta sin aviso de pago mixto`() = runTest {
+        servidor.value = false
+        val vm = modelo()
+        abrir(vm, desdeMesa = false, apertura = "cobrar")
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
+        assertNull(vm.avisoPagoMixto.value)
+        abrir(vm, split = "CUSTOMAMOUNT", apertura = "dividir")
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(30_000), vm.state.value)
+        assertNull(vm.avisoPagoMixto.value)
+        coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
     }
 
     @Test fun `P1 abrir dentro de Dividir no cambia como cobra esa parte`() = runTest {
@@ -1194,6 +1380,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
 
         assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
+        assertNull(vm.avisoPagoMixto.value)
         assertEquals("PENDING", reservas.values.single().syncStatus)
         vm.salirDeLaLecturaMixta()
         val completion = requireNotNull(vm.consumirSalida())
@@ -2078,5 +2265,86 @@ class PagoMixtoViewModelTest {
             respuesta.complete(Unit)
             runCurrent()
         }
+    }
+
+    @Test fun `P1 otro toque de efectivo en vuelo no cambia lo recibido del ticket`() = runTest {
+        val vm = modelo()
+        val anterior = abono("p-card", 40_000).copy(method = "CREDIT_CARD")
+        abrir(vm, semilla = 60_000, detalle = cuenta(pagado = 40_000, falta = 60_000, pagos = listOf(anterior)))
+        runCurrent()
+        val saldada = cuenta(pagado = 100_000, falta = 0, estado = "PAID", pagos = listOf(anterior, abono("p-cash", 60_000)))
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(saldada)
+        val postEnVuelo = CompletableDeferred<Unit>()
+        val devolverElPost = CompletableDeferred<Unit>()
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            postEnVuelo.complete(Unit)
+            devolverElPost.await()
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 60_000))
+        }
+        val impreso = slot<ReceiptData>()
+        coEvery { impresora.autoPrintReceipt(capture(impreso)) } returns Unit
+
+        try {
+            vm.elegirEfectivoMixto(60_000)
+            assertEquals(PaymentFlowState.CollectingCashAmount(60_000), vm.state.value)
+            vm.confirmCashCustom(100_000)
+            runCurrent()
+            assertTrue("El primer POST sigue esperando su respuesta", postEnVuelo.isCompleted)
+            vm.confirmCashPreset(60_000)
+            devolverElPost.complete(Unit)
+            runCurrent()
+
+            coVerify(exactly = 1) {
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            val pago = impreso.captured.pagos?.single { it.etiqueta == "Efectivo" }
+            assertEquals(60_000, pago?.montoCents)
+            assertEquals(100_000, pago?.recibidoCents)
+            assertEquals(40_000, pago?.cambioCents)
+        } finally {
+            devolverElPost.complete(Unit)
+            runCurrent()
+        }
+    }
+
+    @Test fun `P1 el recibo final toma todo el desglose de la lectura pagada y no el pago de efectivo`() = runTest {
+        val vm = modelo()
+        val historico = abono("p-historico", 40_000).copy(method = "CREDIT_CARD", tipAmount = 100.00)
+        val detalleConAbono = cuenta(
+            total = 110_000, pagado = 50_000, falta = 60_000, propina = 10_000, pagos = listOf(historico),
+        )
+        val final = detalleConAbono.copy(
+            orderNumber = "M-42",
+            subtotal = 950.00, discountAmount = 30.00, addedTaxAmount = 30.00, serviceChargeAmount = 50.00,
+            paymentStatus = "PAID",
+            preBillBalance = PreBillBalance(110_000, 110_000, 0, 10_000),
+            payments = listOf(historico, abono("p-efectivo", 60_000)),
+        )
+        abrir(vm, semilla = 60_000, detalle = detalleConAbono)
+        runCurrent()
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(final)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-efectivo", null, recordedAmountCents = 60_000))
+        }
+        val recibido = slot<ReceiptData>()
+        coEvery { impresora.autoPrintReceipt(capture(recibido)) } returns Unit
+
+        vm.confirmCashPreset(100_000)
+        runCurrent()
+
+        assertEquals(true, vm.consumeCompletion()?.saldoConfirmado)
+        coVerify(exactly = 1) { impresora.autoPrintReceipt(any()) }
+        val ticket = recibido.captured
+        assertEquals("El total sale del GET final", 110_000, ticket.total)
+        assertEquals(95_000, ticket.subtotal)
+        assertEquals(3_000, ticket.discountAmount)
+        assertEquals(3_000, ticket.taxAmount)
+        assertEquals(5_000, ticket.serviceChargeAmount)
+        assertEquals(10_000, ticket.tipAmount)
+        assertEquals("M-42", ticket.orderNumber)
+        assertNull(ticket.cashTendered)
+        assertNull(ticket.changeAmount)
     }
 }

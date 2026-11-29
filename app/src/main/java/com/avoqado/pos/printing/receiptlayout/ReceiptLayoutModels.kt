@@ -1,5 +1,6 @@
 package com.avoqado.pos.printing.receiptlayout
 
+import com.avoqado.pos.printing.data.model.PagoDelTicket
 import kotlinx.serialization.Serializable
 
 /*
@@ -107,6 +108,7 @@ data class ReceiptSale(
     val exchange: ReceiptExchange? = null,
     /** C7: un cobro de la máquina de efectivo (sólo de las apps; el SERVIDOR no lo manda). */
     val cashMachine: ReceiptCashMachine? = null,
+    val pagos: List<PagoDelTicket>? = null,
 )
 
 /** C7: el comprobante de la máquina de efectivo (lo que le debemos al cliente, con el folio de la máquina). Sólo de las apps. */
@@ -222,6 +224,7 @@ object ReceiptLabels {
     const val PROPINA = "Propina:"
     const val TOTAL = "TOTAL:"
     const val PAGO = "Pago:"
+    const val AJUSTES = "Ajustes:"
     const val TARJETA = "Tarjeta:"
     const val AUTORIZACION = "Autorización:"
     const val REFERENCIA = "Referencia:"
@@ -243,4 +246,6 @@ object ReceiptLabels {
     const val POWERED_BY = "Powered by Avoqado"
     const val QR_DEFAULT_CAPTION = "Escanea para tu recibo y factura"
     const val QR_SIN_FACTURA = "Escanea para tu recibo digital"
+    const val QR_ULTIMO_PAGO = "Recibo del último pago"
+    const val QR_ULTIMO_PAGO_Y_FACTURA = "Recibo del último pago y factura de la cuenta"
 }

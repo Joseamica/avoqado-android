@@ -46,6 +46,7 @@ import com.avoqado.pos.customers.presentation.CustomersView
 import com.avoqado.pos.customers.domain.esTextoDeTelefono
 import com.avoqado.pos.customers.presentation.CustomersViewModel
 import com.avoqado.pos.payment.data.model.PaymentFlowState
+import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.pos.data.model.TITULO_AVISO_DE_PRECIO
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.printing.data.EstadoDeComanda
@@ -160,6 +161,10 @@ fun PaymentFlowScreen(
     val salirSinCobrar: () -> Unit = { viewModel.alSalirSinCobrar(); onCancel() }
     val state by viewModel.state.collectAsState()
     val pagoMixtoDisponible by viewModel.pagoMixtoDisponible.collectAsState()
+    val cuentaMixta by viewModel.estadoDeLaCuenta.collectAsState()
+    val comprobantesMixtos by viewModel.comprobantesDeTarjeta.collectAsState()
+    val imprimiendoMixto by viewModel.printSending.collectAsState()
+    val mensajeDeImpresionMixta by viewModel.printResult.collectAsState()
     val avisoDePropina by viewModel.avisoDePropina.collectAsState()
     // D12 · Opción D: al irse la pantalla, el permiso de la cuenta se termina (lo decide lo durable).
     androidx.compose.runtime.DisposableEffect(viewModel) { onDispose { viewModel.alSalirDeLaPantalla() } }
@@ -218,6 +223,26 @@ fun PaymentFlowScreen(
     // se perdía, porque quien llama lo guarda en un `remember` que no sobrevive al cambio.
     val aperturaGuardada = rememberSaveable { java.util.UUID.randomUUID().toString() }
     val aperturaDelCobro = apertura ?: aperturaGuardada
+    fun pagoMixtoVisible(montoRecibido: Int? = null): PagoMixtoVisible? {
+        val cuenta = cuentaMixta ?: return null
+        if ((!pagoMixtoDisponible && montoRecibido == null) || viewModel.maquina?.activa == true) return null
+        val deLaMesa = cartState.items.singleOrNull()?.name?.removePrefix("Cuenta ")
+        return PagoMixtoVisible(
+            cuenta = cuenta,
+            apertura = aperturaDelCobro,
+            titulo = deLaMesa?.let { "$it · Cuenta" } ?: "Cuenta",
+            montoRecibido = montoRecibido,
+            comprobantes = comprobantesMixtos.mapValues { it.value.ultimos4 },
+            onImprimirComprobante = viewModel::imprimirComprobanteDeTarjeta,
+            onTarjeta = { viewModel.selectPaymentMethod(PaymentMethod.CARD, it) },
+            onEfectivo = viewModel::elegirEfectivoMixto,
+            onOtros = { choice, monto -> viewModel.confirmManualChoice(choice, monto) },
+            onCerrarRecepcion = viewModel::cerrarRecepcionMixta,
+            imprimiendo = imprimiendoMixto,
+            mensajeDeImpresion = mensajeDeImpresionMixta,
+            mesero = viewModel.meseroDelCobro,
+        )
+    }
     var aperturaIniciada by remember(aperturaDelCobro) { mutableStateOf(false) }
     val cancelarEstaApertura = {
         viewModel.cerrarEntradaDePagoMixto(aperturaDelCobro)
@@ -400,7 +425,7 @@ fun PaymentFlowScreen(
                     // Sin pantalla de cliente: método de pago con la hoja de
                     // propina encima, como siempre.
                     PaymentMethodSelectionScreen(
-                        metodosHabilitados = metodosHabilitados && !enDudaSinMaquina,
+                        metodosHabilitados = metodosHabilitados && !enDudaSinMaquina && !pagoMixtoDisponible,
                         motivoDeshabilitado = if (enDudaSinMaquina) com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA
                         else if (!metodosHabilitados) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_SIN_RED else null,
                         paymentContext = paymentContext.copy(totalCents = currentState.amount),
@@ -421,6 +446,7 @@ fun PaymentFlowScreen(
                         maquina = vistaDeLaMaquina,
                         onCobrarConMaquina = viewModel::cobrarConMaquina,
                         onImprimirTicketsDeLaMaquina = { viewModel.maquina?.imprimirTicketsPendientes() },
+                        pagoMixto = pagoMixtoVisible(),
                     )
                     TipSelectionSheet(
                         amountCents = currentState.amount,
@@ -432,9 +458,17 @@ fun PaymentFlowScreen(
                     )
                 }
             }
-            is PaymentFlowState.SelectingPaymentMethod -> {
+            is PaymentFlowState.SelectingPaymentMethod, is PaymentFlowState.CollectingCashAmount -> {
+                val recibiendo = currentState as? PaymentFlowState.CollectingCashAmount
+                val pagoMixto = pagoMixtoVisible(recibiendo?.total?.takeIf { viewModel.recepcionMixtaPreparada() })
                 val caja = viewModel.maquina
-                if (caja != null && vistaDeLaMaquina != null &&
+                if (recibiendo != null && pagoMixto?.montoRecibido == null) {
+                    CashPaymentScreen(
+                        totalCents = recibiendo.total,
+                        onCashReceived = { viewModel.processCashPayment(it) },
+                        onCancel = cancelarElCobro,
+                    )
+                } else if (caja != null && vistaDeLaMaquina != null &&
                     (vistaDeLaMaquina.cobro != null || vistaDeLaMaquina.resuelto != null || vistaDeLaMaquina.incidencia != null)
                 ) {
                     // C5: el cobro de ESTA venta en la máquina (o lo que decidió el gerente en el panel).
@@ -443,7 +477,9 @@ fun PaymentFlowScreen(
                     metodosHabilitados = metodosHabilitados && !enDudaSinMaquina && avisoDePropina == null,
                     motivoDeshabilitado = if (enDudaSinMaquina) com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA
                     else if (!metodosHabilitados) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_SIN_RED else null,
-                    paymentContext = paymentContext.copy(totalCents = currentState.amount),
+                    paymentContext = paymentContext.copy(totalCents = if (recibiendo == null) {
+                        (currentState as PaymentFlowState.SelectingPaymentMethod).amount
+                    } else (pagoMixto?.cuenta?.faltaCents ?: recibiendo.total) + paymentContext.tipCents),
                     onMethodSelected = { viewModel.selectPaymentMethod(it) },
                     onCashPresetSelected = { viewModel.confirmCashPreset(it) },
                     onCashCustomSelected = { viewModel.confirmCashCustom(it) },
@@ -474,15 +510,8 @@ fun PaymentFlowScreen(
                     maquina = vistaDeLaMaquina,
                     onCobrarConMaquina = viewModel::cobrarConMaquina,
                     onImprimirTicketsDeLaMaquina = { viewModel.maquina?.imprimirTicketsPendientes() },
-                    onAbrirPropina = if (pagoMixtoDisponible) viewModel::abrirPropinaDesdeElCobro else null,
-                )
-            }
-            is PaymentFlowState.CollectingCashAmount -> {
-                // Legacy full-screen cash (kept for backward compat, rarely reached)
-                CashPaymentScreen(
-                    totalCents = currentState.total,
-                    onCashReceived = { viewModel.processCashPayment(it) },
-                    onCancel = cancelarElCobro,
+                    onAbrirPropina = (viewModel::abrirPropinaDesdeElCobro).takeIf { pagoMixto != null && recibiendo == null },
+                    pagoMixto = pagoMixto,
                 )
             }
             is PaymentFlowState.Confirming -> {
@@ -594,11 +623,12 @@ fun PaymentFlowScreen(
                     // desmentido ni el que tecleó un gerente); sin él no hay línea de «Cambio».
                     val esDeLaMaquina = currentState.colaDelCobro is com.avoqado.pos.payment.data.model.ColaDelCobro.Maquina
 
+                    val resultadoDeMesa = cuentaMixta?.takeIf { it.admitePagoMixto && it.cierre == null && it.faltaCents == 0 }
                     PaymentResultScreen(
                         accionesDeRedHabilitadas = accionesDeRedHabilitadas,
                         // Sin red el cobro va en cola y la tarjeta todavía no se activa: ahí no hay nada que entregar aún.
                         entregarTarjeta = cuentaDeTarjetas && !currentState.isQueued,
-                        totalCents = currentState.totalAmount,
+                        totalCents = resultadoDeMesa?.totalCents ?: currentState.totalAmount,
                         methodLabel = viewModel.manualMethodLabel,
                         saldoPagado = (resultadoDeSaldo as? DesenlaceDeCobro.Cobrado)?.cobro,
                         method = currentState.method,
@@ -619,7 +649,10 @@ fun PaymentFlowScreen(
                         isPrintingReceipt = printSending,
                         printResultMessage = printResult,
                         onPrintReceipt = { viewModel.reprintReceipt() },
-                        canPrintOnTerminal = canPrintOnTerminal,
+                        canPrintOnTerminal = canPrintOnTerminal && resultadoDeMesa == null,
+                        cuentaMixta = resultadoDeMesa,
+                        comprobantes = comprobantesMixtos.mapValues { it.value.ultimos4 },
+                        onImprimirComprobante = viewModel::imprimirComprobanteDeTarjeta,
                         onPrintOnTerminalReceipt = { viewModel.printReceiptOnTerminal() },
                         onClearPrintResult = { viewModel.clearPrintResult() },
                         hayImpresoraDeRecibos = hayImpresoraDeRecibos,
@@ -807,9 +840,15 @@ fun PaymentFlowScreen(
     }
 
     val avisoMixto by viewModel.avisoPagoMixto.collectAsState()
+    var descartoAvisoDeConexion by rememberSaveable(aperturaDelCobro, sinRedEnElCobro) { mutableStateOf(false) }
     if (state is PaymentFlowState.SelectingPaymentMethod) {
-        avisoMixto?.let {
-            AvoqadoWarningToast(message = it, onDismiss = viewModel::descartarAvisoPagoMixto)
+        avisoMixto?.let { aviso ->
+            val esDeConexion = aviso == PaymentFlowViewModel.PAGO_MIXTO_SIN_CONEXION
+            if (!esDeConexion || !descartoAvisoDeConexion) {
+                AvoqadoWarningToast(message = aviso, onDismiss = {
+                    if (esDeConexion) descartoAvisoDeConexion = true else viewModel.descartarAvisoPagoMixto()
+                })
+            }
         }
     }
 

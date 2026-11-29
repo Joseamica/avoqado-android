@@ -8,10 +8,13 @@ import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.TableServiceRepository
 import kotlinx.coroutines.CancellationException
 
-internal suspend fun TableServiceRepository.leerCuenta(venueId: String, orderId: String): EstadoDeLaCuenta? {
+internal suspend fun TableServiceRepository.leerCuenta(venueId: String, orderId: String): EstadoDeLaCuenta? =
+    leerDetalleDeCuenta(venueId, orderId)?.comoEstadoDeLaCuenta()
+
+internal suspend fun TableServiceRepository.leerDetalleDeCuenta(venueId: String, orderId: String): OrderDetail? {
     val detalle = getOrderDetail(venueId, orderId)
     (detalle.exceptionOrNull() as? CancellationException)?.let { throw it }
-    return detalle.getOrNull()?.takeIf { it.id == orderId }?.comoEstadoDeLaCuenta()
+    return detalle.getOrNull()?.takeIf { it.id == orderId }
 }
 
 private val fuentesDePlataforma = setOf("RAPPI", "UBER_EATS", "DIDI_FOOD", "DELIVERY_PLATFORM")

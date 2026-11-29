@@ -363,6 +363,8 @@ data class ReceiptData(
     val paymentRowLabel: String? = null,
     /** C7: el cobro de la máquina de efectivo (su referencia, lo que se le debe y si el precio está por confirmar). */
     val cashMachine: com.avoqado.pos.printing.receiptlayout.ReceiptCashMachine? = null,
+    /** Desglose de la cuenta de Mesa. Null conserva el recibo de un pago individual. */
+    val pagos: List<PagoDelTicket>? = null,
 ) {
     val isCashPayment: Boolean
         get() = paymentMethod == "Efectivo"
@@ -382,6 +384,15 @@ data class ReceiptData(
         return String.format(Locale.US, "$%.2f", amount)
     }
 }
+
+@Serializable
+data class PagoDelTicket(
+    val etiqueta: String,
+    val montoCents: Int,
+    val recibidoCents: Int? = null,
+    val cambioCents: Int? = null,
+    val ultimos4: String? = null,
+)
 
 // MARK: - Receipt Item
 
