@@ -22,22 +22,7 @@ import com.avoqado.pos.core.data.network.ApiConstants
  * comerciante a una pantalla en blanco y le enseña a desconfiar de todo el grupo. Las de abajo se
  * verificaron una por una contra ese archivo el 18-sep.
  *
- * ⚠️ El precio, declarado: el navegador pide iniciar sesión si esa cuenta no la tiene abierta en
- * ese aparato. Por eso la pantalla se llama «en el panel web» y cada fila lo repite ANTES de que
- * la toquen: una sorpresa de login a media jornada es peor que un renglón de más.
- */
-/**
- * Los grupos son los MISMOS de la pantalla de Ajustes, a propósito.
- *
- * 🔴 La primera versión los apartaba en una pantalla «Configurar en el panel web» con los 22
- * juntos. El founder lo cuestionó el mismo día —*«¿crees conveniente que todo esté en un solo
- * lugar, o que esté acomodado en los lugares correctos?»*— y tenía razón: era otro cajón de
- * sastre, exactamente lo que se le había criticado a «Complementos» esa mañana. Quien buscaba la
- * impresora veía «Impresora» y no se enteraba de que las estaciones vivían en otra pantalla.
- *
- * Ahora cada destino se mezcla con lo que ya se configura en el aparato, bajo su tema. El
- * descubrimiento no se pierde —Ajustes YA es el sitio donde se configura, así que entrar ahí
- * sigue enseñando todo lo configurable— pero cada cosa está donde uno la busca.
+ * Cada fila de «Ajustes del negocio» avisa que abre el panel web. El navegador puede pedir sesión.
  */
 enum class GrupoDelPanel(val titulo: String) {
     NEGOCIO("Tu negocio"),

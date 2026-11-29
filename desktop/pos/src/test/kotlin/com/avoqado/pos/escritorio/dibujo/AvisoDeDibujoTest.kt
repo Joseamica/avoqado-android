@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
@@ -469,9 +470,16 @@ class AvisoDeDibujoTest {
                 ConfiguracionDeAndroid(1280.dp, 800.dp) { AvoqadoTheme(darkTheme = false) { MoreMenuScreen(onLogout = {}) } }
             }
         }
-        onNodeWithText("Ajustes").assertExists()
+        onNodeWithText("Ajustes del negocio").assertExists()
         onNodeWithText("Modo de dibujo").assertDoesNotExist()
         onNodeWithText("Diagnóstico de esta computadora").assertDoesNotExist()
+
+        onNodeWithText("Impresoras y cajón").assertIsDisplayed()
+        onNodeWithText("Pantalla del cliente").assertIsDisplayed()
+        onNodeWithText("Personalizar menú").assertDoesNotExist()
+        onNodeWithText("Otros ajustes del aparato").performClick()
+        onNodeWithText("Personalizar menú").assertExists()
+        onNodeWithText("Máquina de efectivo").assertDoesNotExist()
     }
 
     // MARK: - La hoja de «Modo de dibujo», sola

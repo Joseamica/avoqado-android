@@ -104,11 +104,11 @@ import com.avoqado.pos.auth.presentation.VenueSwitcherSheet
 import com.avoqado.pos.cashdrawer.presentation.CashDrawerScreen
 import com.avoqado.pos.core.util.findActivity
 import com.avoqado.pos.customers.presentation.CustomersScreen
+import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.components.TierBadge
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.settings.domain.EnElPanelWeb
-import com.avoqado.pos.settings.domain.GrupoDelPanel
 import com.avoqado.pos.settings.domain.PreferenciasDelMenu
 import com.avoqado.pos.settings.presentation.CustomizeMenuSheet
 import com.avoqado.pos.settings.domain.RepartoDeGrupos
@@ -184,7 +184,7 @@ fun MoreMenuScreen(
     var showCustomerDisplay by remember { mutableStateOf(false) }
     var showAreaTicketDelivery by remember { mutableStateOf(false) }
     var showScreenPinning by remember { mutableStateOf(false) }
-    var showSettingsHub by remember { mutableStateOf(false) }
+    var ajustesAbiertos by remember { mutableStateOf<AjustesDeMas?>(null) }
     var showCustomizeMenu by remember { mutableStateOf(false) }
     var showCashMachine by remember { mutableStateOf(false) }
     val screenPinned by viewModel.screenPinningManager.enabled.collectAsState()
@@ -210,7 +210,7 @@ fun MoreMenuScreen(
         showEndOfDay = false
         showEstimates = false
         showSetupWizard = false
-        showSettingsHub = false
+        ajustesAbiertos = null
         showCustomizeMenu = false
         showSupport = false
         showChangeMode = false
@@ -248,6 +248,7 @@ fun MoreMenuScreen(
 
     // Get real version from PackageManager
     val context = LocalContext.current
+    val esEscritorio = com.avoqado.pos.designsystem.components.LocalEsEscritorio.current
     val configuration = LocalConfiguration.current
     val versionName = remember {
         try {
@@ -567,6 +568,30 @@ fun MoreMenuScreen(
 
         Spacer(modifier = Modifier.height(sectionGap))
 
+        MenuSection(
+            title = "Este aparato",
+            dense = denseMenu,
+            entries = listOf(
+                MenuEntry(
+                    icon = Icons.Outlined.Print,
+                    label = "Impresoras y cajón",
+                    subtitle = "Tickets, comandas y cajón de dinero",
+                    onClick = { showPrinter = true },
+                ),
+                MenuEntry(
+                    icon = Icons.Outlined.Monitor,
+                    label = "Pantalla del cliente",
+                    subtitle = if (customerDisplayDetected) "Detectada" else "No detectada",
+                    onClick = { showCustomerDisplay = true },
+                ),
+                MenuEntry(
+                    icon = Icons.Outlined.Tune,
+                    label = AjustesDeMas.APARATO.titulo,
+                    onClick = { ajustesAbiertos = AjustesDeMas.APARATO },
+                ),
+            ),
+        )
+
         // Los grupos se arman como DATOS y no como Composables sueltos: así el
         // filtrado por rol/plan decide la MEMBRESÍA de cada tarjeta. Un grupo que
         // se queda sin filas no pinta encabezado ni tarjeta vacía, y cada fila
@@ -577,7 +602,7 @@ fun MoreMenuScreen(
         // Antes eran 24 entradas en Operación / Catálogo / Ajustes / Hardware, donde «Ajustes»
         // se había vuelto cajón de sastre: convivían Permisos, PIN, Propinas, Personalizar menú,
         // Complementos y Atención al cliente. Ahora los grupos se llaman por el TRABAJO que
-        // hace quien los abre, y lo que no es trabajo diario bajó a la pantalla de Ajustes.
+        // hace quien los abre.
         //
         // 🔴 Lo que se RETIRÓ, y por qué (no volver a agregarlo sin que funcione):
         //   · `Permisos` y `Configuración PIN` abrían un aviso de «estará disponible
@@ -784,15 +809,14 @@ fun MoreMenuScreen(
         }
 
         // Sólo en WINDOWS: los renglones que pone la raíz del escritorio (hz:a5fa2439:D2). En ANDROID nadie los provee.
-        val esEscritorio = com.avoqado.pos.designsystem.components.LocalEsEscritorio.current
         val renglonesDelEscritorio = LocalRenglonesDeEscritorio.current
         val delEscritorio = if (esEscritorio && renglonesDelEscritorio != null) renglonesDelEscritorio() else emptyList()
         val sistema = listOf(
             MenuEntry(
                 icon = Icons.Outlined.Tune,
-                label = "Ajustes",
-                subtitle = "Cobro · Hardware · Este aparato",
-                onClick = { showSettingsHub = true },
+                label = AjustesDeMas.NEGOCIO.titulo,
+                subtitle = "Configurar en el panel web",
+                onClick = { ajustesAbiertos = AjustesDeMas.NEGOCIO },
             ),
             MenuEntry(
                 icon = Icons.AutoMirrored.Outlined.HelpOutline,
@@ -1139,57 +1163,89 @@ fun MoreMenuScreen(
 
     } // end Box
 
-    if (showSettingsHub) {
-        SettingsHubSheet(
-            dense = denseMenu,
-            customerDisplayDetected = customerDisplayDetected,
-            screenPinned = screenPinned,
-            onOpenTips = {
-                showSettingsHub = false
-                showSetupWizard = true
-            },
-            onOpenPrinter = {
-                showSettingsHub = false
-                showPrinter = true
-            },
-            onOpenCustomerDisplay = {
-                showSettingsHub = false
-                showCustomerDisplay = true
-            },
-            onOpenScreenPinning = {
-                showSettingsHub = false
-                showScreenPinning = true
-            },
-            onOpenCustomizeMenu = {
-                showSettingsHub = false
-                showCustomizeMenu = true
-            },
-            puedeConfigurarMaquina = viewModel.puedeConfigurarMaquina,
-            onOpenCashMachine = {
-                showSettingsHub = false
-                showCashMachine = true
-            },
-            enlacesDe = { grupo ->
-                EnElPanelWeb.entries
-                    .filter { it.grupo == grupo }
-                    .filter { viewModel.canCreateProducts || !it.soloAdministradores }
-                    .mapNotNull { destino ->
-                        val url = destino.url(viewModel.venueSlug) ?: return@mapNotNull null
-                        MenuEntry(
-                            icon = Icons.Outlined.OpenInNew,
-                            label = destino.etiqueta,
-                            subtitle = destino.subtitulo + " · en el panel web",
+    ajustesAbiertos?.let { ajustes ->
+        SettingsMenuSheet(title = ajustes.titulo, onDismiss = { ajustesAbiertos = null }) {
+            when (ajustes) {
+                AjustesDeMas.APARATO -> MenuSection(
+                    title = null,
+                    dense = denseMenu,
+                    entries = buildList {
+                        add(MenuEntry(
+                            icon = Icons.Outlined.Payments,
+                            label = "Propinas",
+                            subtitle = "Propinas y pantallas del cobro en este aparato",
                             onClick = {
-                                showSettingsHub = false
-                                runCatching {
-                                    contextoDelMenu.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
-                                }
+                                ajustesAbiertos = null
+                                showSetupWizard = true
                             },
+                        ))
+                        add(MenuEntry(
+                            icon = Icons.Outlined.GridView,
+                            label = "Personalizar menú",
+                            subtitle = "Qué opciones aparecen en Más",
+                            onClick = {
+                                ajustesAbiertos = null
+                                showCustomizeMenu = true
+                            },
+                        ))
+                        add(MenuEntry(
+                            icon = Icons.Outlined.Lock,
+                            label = "Esconder barras de Android",
+                            subtitle = if (screenPinned) "Activado - no se puede salir de la app" else "Salir de la app",
+                            onClick = {
+                                ajustesAbiertos = null
+                                showScreenPinning = true
+                            },
+                        ))
+                        if (esEscritorio) {
+                            val permitido = viewModel.puedeConfigurarMaquina
+                            add(MenuEntry(
+                                icon = Icons.Outlined.LocalAtm,
+                                label = "Máquina de efectivo",
+                                subtitle = if (permitido) "QuickPay Mini: IP y emparejar esta PC" else com.avoqado.pos.maquina.TEXTO_SIN_PERMISO,
+                                enabled = permitido,
+                                onClick = {
+                                    ajustesAbiertos = null
+                                    showCashMachine = true
+                                },
+                            ))
+                        }
+                    },
+                )
+
+                AjustesDeMas.NEGOCIO -> {
+                    val slug = viewModel.venueSlug
+                    if (slug.isNullOrBlank()) {
+                        Text(
+                            text = "No hay una sucursal disponible para abrir su panel web.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    } else {
+                        EnElPanelWeb.porGrupo(viewModel.canCreateProducts).forEach { (grupo, destinos) ->
+                            MenuSection(
+                                title = grupo.titulo,
+                                dense = denseMenu,
+                                entries = destinos.mapNotNull { destino ->
+                                    val url = destino.url(slug) ?: return@mapNotNull null
+                                    MenuEntry(
+                                        icon = Icons.Outlined.OpenInNew,
+                                        label = destino.etiqueta,
+                                        subtitle = destino.subtitulo + " · en el panel web",
+                                        onClick = {
+                                            ajustesAbiertos = null
+                                            runCatching {
+                                                contextoDelMenu.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                                            }
+                                        },
+                                    )
+                                },
+                            )
+                        }
                     }
-            },
-            onDismiss = { showSettingsHub = false },
-        )
+                }
+            }
+        }
     }
 
     if (showCustomizeMenu) {
@@ -1280,7 +1336,7 @@ fun MoreMenuScreen(
         )
     }
 
-    // Máquina de efectivo (sólo WINDOWS; la fila ya pidió el permiso de la sesión)
+    // Máquina de efectivo (sólo WINDOWS; la fila valida el permiso de la sesión)
     if (showCashMachine) {
         com.avoqado.pos.maquina.ui.MaquinaDeEfectivoSheet(onDismiss = { showCashMachine = false })
     }
@@ -1898,37 +1954,22 @@ private fun MenuRow(
     }
 }
 
-// MARK: - Ajustes
-//
-// La puerta única a lo que NO es trabajo diario. Nació el 2026-09-18 para vaciar el cajón de
-// sastre en que se había convertido la sección «Ajustes» del menú: ahí convivían Propinas con
-// Permisos, Complementos y Atención al cliente.
-//
-// 🔴 Cada renglón abre una pantalla que YA existe. Esta hoja agrupa; no configura nada por su
-// cuenta, y no debe crecer con interruptores propios: un ajuste vive donde vive su pantalla.
-// Cuando se construyan Seguridad (PIN, permisos) y Plan y funciones, entran aquí como grupos.
+private enum class AjustesDeMas(val titulo: String) {
+    APARATO("Otros ajustes del aparato"),
+    NEGOCIO("Ajustes del negocio"),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsHubSheet(
-    dense: Boolean,
-    customerDisplayDetected: Boolean,
-    screenPinned: Boolean,
-    onOpenTips: () -> Unit,
-    onOpenPrinter: () -> Unit,
-    onOpenCustomerDisplay: () -> Unit,
-    onOpenScreenPinning: () -> Unit,
-    onOpenCustomizeMenu: () -> Unit,
-    puedeConfigurarMaquina: Boolean,
-    onOpenCashMachine: () -> Unit,
-    enlacesDe: (GrupoDelPanel) -> List<MenuEntry>,
+private fun SettingsMenuSheet(
+    title: String,
     onDismiss: () -> Unit,
+    content: @Composable () -> Unit,
 ) {
-    val esEscritorio = com.avoqado.pos.designsystem.components.LocalEsEscritorio.current
-    ModalBottomSheet(
+    AvoqadoModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        com.avoqado.pos.designsystem.components.ImmersiveWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1940,116 +1981,13 @@ private fun SettingsHubSheet(
                 ),
         ) {
             Text(
-                text = "Ajustes",
+                text = title,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Text(
-                text = "Lo que se configura una vez y no se toca durante el turno.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
-
-            // 🔴 Lo del aparato y lo del panel web van MEZCLADOS, bajo el mismo tema.
-            //
-            // La primera versión apartaba los enlaces en una pantalla «Configurar en el panel
-            // web» con los 22 juntos: otro cajón de sastre, justo lo que se le había criticado a
-            // «Complementos» esa mañana. Quien buscaba la impresora veía «Impresora» y no se
-            // enteraba de que las estaciones de impresión vivían en otra pantalla.
-            //
-            // Las filas con `abreElNavegador = true` llevan la flecha ↗ y avisan a dónde van,
-            // porque el navegador puede pedir sesión.
-            MenuSection(
-                title = GrupoDelPanel.COBRO.titulo,
-                dense = dense,
-                entries = listOf(
-                    MenuEntry(
-                        icon = Icons.Outlined.Payments,
-                        label = "Propinas",
-                        subtitle = "Sobre qué base se calcula el porcentaje",
-                        onClick = onOpenTips,
-                    ),
-                ) + enlacesDe(GrupoDelPanel.COBRO),
-            )
-
-            MenuSection(
-                title = GrupoDelPanel.CATALOGO.titulo,
-                dense = dense,
-                entries = enlacesDe(GrupoDelPanel.CATALOGO),
-            )
-
-            MenuSection(
-                title = GrupoDelPanel.PERSONAL.titulo,
-                dense = dense,
-                entries = enlacesDe(GrupoDelPanel.PERSONAL),
-            )
-
-            MenuSection(
-                title = GrupoDelPanel.OPERACION.titulo,
-                dense = dense,
-                entries = listOf(
-                    MenuEntry(
-                        icon = Icons.Outlined.Print,
-                        // El cajón abre por la impresora de recibos: quien busca «cajón» lo encuentra aquí (La Galeterie, 8-oct).
-                        label = "Impresoras y cajón",
-                        subtitle = "Tickets, comandas y cajón de dinero",
-                        onClick = onOpenPrinter,
-                    ),
-                    MenuEntry(
-                        icon = Icons.Outlined.Monitor,
-                        label = "Pantalla del cliente",
-                        subtitle = if (customerDisplayDetected) "Detectada" else "No detectada",
-                        onClick = onOpenCustomerDisplay,
-                    ),
-                ) + enlacesDe(GrupoDelPanel.OPERACION),
-            )
-
-            MenuSection(
-                title = GrupoDelPanel.NEGOCIO.titulo,
-                dense = dense,
-                entries = enlacesDe(GrupoDelPanel.NEGOCIO),
-            )
-
-            MenuSection(
-                title = "Este aparato",
-                dense = dense,
-                entries = listOf(
-                    MenuEntry(
-                        icon = Icons.Outlined.GridView,
-                        label = "Personalizar menú",
-                        subtitle = "Qué opciones aparecen en Más",
-                        onClick = onOpenCustomizeMenu,
-                    ),
-                    MenuEntry(
-                        icon = Icons.Outlined.Lock,
-                        label = "Esconder barras de Android",
-                        subtitle = if (screenPinned) {
-                            "Activado - no se puede salir de la app"
-                        } else {
-                            "Salir de la app"
-                        },
-                        onClick = onOpenScreenPinning,
-                    ),
-                ) + listOfNotNull(
-                    // C6: la QuickPay sólo se conecta a la PC (WINDOWS). Sin `cash-machine:configure` en la sesión se ve en gris y dice
-                    // cómo entrar; no se ofrece el PIN de gerente aquí (R5#10). Las dudas se resuelven en el panel (recorte R2).
-                    MenuEntry(
-                        icon = Icons.Outlined.LocalAtm,
-                        label = "Máquina de efectivo",
-                        subtitle = if (puedeConfigurarMaquina) "QuickPay Mini: IP y emparejar esta PC" else com.avoqado.pos.maquina.TEXTO_SIN_PERMISO,
-                        enabled = puedeConfigurarMaquina,
-                        onClick = onOpenCashMachine,
-                    ).takeIf { esEscritorio },
-                ),
-            )
-
-            MenuSection(
-                title = GrupoDelPanel.PLAN.titulo,
-                dense = dense,
-                entries = enlacesDe(GrupoDelPanel.PLAN),
-            )
+            content()
         }
     }
 }
