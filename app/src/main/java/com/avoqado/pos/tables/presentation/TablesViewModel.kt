@@ -825,7 +825,7 @@ class TablesViewModel @Inject constructor(
             }
             // Ola 6 (r10): una provisional se anula por la cola, detrás de su apertura; liberar la mesa por HTTP ahora (sólo con la mesa)
             // podía pasar a libre una mesa que otra caja reservó. Al reproducirse, la anulación libera la mesa en el SERVIDOR.
-            val provisional = repository.esCuentaProvisional(order.id)
+            val provisional = repository.vaPorLaCola(vId, order.id)
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, com.avoqado.pos.tables.data.EsperadoDeAnular(table.id)) }.fold(
                 onSuccess = {
@@ -963,7 +963,7 @@ class TablesViewModel @Inject constructor(
                 // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esa mesa o ficha (si no, 409 `ORDER_MOVED` y se sigue con las demás).
                 val esperado = com.avoqado.pos.tables.data.EsperadoDeAnular(foto.id)
                 // Ola 6 (r10): una provisional no libera su mesa por HTTP (ver [anularCuenta]).
-                val provisional = repository.esCuentaProvisional(order.id)
+                val provisional = repository.vaPorLaCola(vId, order.id)
                 mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, esperado) }.fold(
                     onSuccess = {
                         if (!provisional) mutarCuenta(vId, setOf(order.id)) { repository.clearTable(vId, table.id, order.id) }

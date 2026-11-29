@@ -2377,7 +2377,7 @@ class TableOrderViewModel @Inject constructor(
         bloqueoDeSaldo(vId, session)?.let { onDone(false, it); return }
         viewModelScope.launch {
             // Ola 6 (r10): una provisional se anula por la cola, detrás de su apertura; no se libera su mesa por HTTP antes que eso.
-            val provisional = repository.esCuentaProvisional(session.orderId)
+            val provisional = repository.vaPorLaCola(vId, session.orderId)
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             mutarCuenta(vId, session) { mutar { repository.cancelOrder(vId, session.orderId, reason,
                 com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId))  }}.fold(

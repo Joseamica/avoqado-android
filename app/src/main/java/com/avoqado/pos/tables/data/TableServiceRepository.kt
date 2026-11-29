@@ -83,7 +83,24 @@ class TableServiceRepository @Inject constructor(
      * Ola 5 (Codex r9 #3): ¿[orderId] es una cuenta provisional (su `OPEN_TABLE` todavía no sube)? La de la sesión activa, o una que el plano
      * enseña como provisional (elegida desde el plano sin abrirla: Anular, Unir, Fusionar).
      */
-    fun esCuentaProvisional(orderId: String): Boolean = esProvisional(orderId)
+    /**
+     * Ola 7 (Codex r11): cómo sale una cuenta en Anular / Unir, decidido por la COLA y no por el plano (que puede ir atrás). Si algo de la
+     * cola nombra la cuenta (su `OPEN_TABLE`, sus rondas…), va por la cola detrás de eso, con su id local en el campo local; si no, por
+     * HTTP con el id del servidor. Sin poder leer la cola, por la cola. El id del servidor se resuelve DESPUÉS de mirar la cola: el acuse
+     * guarda la liga antes de dejar de estar pendiente, así que «nada pendiente» siempre trae el id real (las dos lecturas no se cruzan).
+     */
+    private class Envio(val porCola: Boolean, val id: String, val local: Boolean)
+
+    private suspend fun envioDe(venueId: String, elegido: String): Envio {
+        val antes = idAlEnviar(venueId, elegido)
+        val enCamino = try { syncOutbox.trabajoEnCamino(venueId, setOf(elegido, antes)) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { true }
+        val real = idAlEnviar(venueId, elegido)
+        return if (enCamino) Envio(true, elegido, local = real != elegido || esProvisional(elegido)) else Envio(false, real, false)
+    }
+
+    /** Ola 6/7: ¿el Anular de esta cuenta saldría por la cola? Entonces no se libera su mesa por HTTP antes (r10). */
+    suspend fun vaPorLaCola(venueId: String, orderId: String): Boolean = envioDe(venueId, orderId).porCola
 
     private fun esProvisional(orderId: String): Boolean {
         val session = tableSession.current()
@@ -95,8 +112,8 @@ class TableServiceRepository @Inject constructor(
     private suspend fun idAlEnviar(venueId: String, id: String): String =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { idDelServidor(venueId, id) }.takeIf { it.isNotBlank() } ?: id
 
-    /** Ola 5: una cuenta provisional no tiene id en el SERVIDOR todavía: su Anular / Unir va por la cola, detrás de su apertura. */
-    private class ProvisionalPorLaCola : java.io.IOException("La cuenta todavía no sube: va por la cola, detrás de su apertura")
+    /** Ola 5/7: la cuenta tiene trabajo en la cola: su Anular / Unir va por la cola, detrás de él ([envioDe]). */
+    private class PorLaCola : java.io.IOException("La cuenta tiene trabajo en la cola: va por la cola, detrás de él")
 
     /** orderId real, o localOrderId si es una cuenta provisional ([esProvisional]). */
     private fun kotlinx.serialization.json.JsonObjectBuilder.putOrderRef(orderId: String) {
@@ -789,20 +806,23 @@ class TableServiceRepository @Inject constructor(
         /** Ola 4: dónde estaban el destino y el origen al elegirlos; el SERVIDOR rechaza con `ORDER_MOVED` si cambiaron. */
         esperadoElegido: EsperadoDeUnir? = null,
     ): Result<Unit> {
-        // Ola 6 (r10 r9 #3): los ids se resuelven AL ENVIAR; el origen de `esperado` es el mismo id que se manda.
-        val orderId = idAlEnviar(venueId, destinoElegido)
-        val sourceOrderId = idAlEnviar(venueId, origenElegido)
+        // Ola 7 (r11): la COLA decide para las dos cuentas: si cualquiera tiene trabajo en camino (su apertura, una ronda), la unión sale
+        // por la cola detrás de él (nunca «la cuenta origen no tiene artículos»), con el id local en su campo local; si no, HTTP con los
+        // ids del servidor. El origen de `esperado` es el mismo id que se manda.
+        val destino = envioDe(venueId, destinoElegido)
+        val origen = envioDe(venueId, origenElegido)
+        val porCola = destino.porCola || origen.porCola
         val esperado = esperadoElegido?.copy(origenes = esperadoElegido.origenes.map {
-            if (it.orderId == origenElegido) it.copy(orderId = sourceOrderId) else it
+            if (it.orderId == origenElegido) it.copy(orderId = origen.id) else it
         })
         return runCatching {
-        if (esProvisional(orderId) || esProvisional(sourceOrderId)) throw ProvisionalPorLaCola()
-        apiService.mergeOrders(venueId, orderId, MergeOrdersRequest(sourceOrderId, porCuenta = true, esperado = esperado))
+        if (porCola) throw PorLaCola()
+        apiService.mergeOrders(venueId, destino.id, MergeOrdersRequest(origen.id, porCuenta = true, esperado = esperado))
         Unit
     }.orQueueOffline(venueId, "MERGE_ORDERS", Unit) {
-        putOrderRef(orderId)
-        // Ola 5 (r9 #3): el origen provisional va en su campo local (el SERVIDOR lo traduce con el mapa de aperturas).
-        put(if (esProvisional(sourceOrderId)) "sourceLocalOrderId" else "sourceOrderId", kotlinx.serialization.json.JsonPrimitive(sourceOrderId))
+        put(if (destino.local) "localOrderId" else "orderId", kotlinx.serialization.json.JsonPrimitive(destino.id))
+        // Ola 5 (r9 #3): el origen local va en su campo local (el SERVIDOR lo traduce con el mapa de aperturas).
+        put(if (origen.local) "sourceLocalOrderId" else "sourceOrderId", kotlinx.serialization.json.JsonPrimitive(origen.id))
         put("porCuenta", kotlinx.serialization.json.JsonPrimitive(true)) // la misma marca que en línea (Codex r5 #1)
         esperado?.let { put("esperado", cacheJson.encodeToJsonElement(EsperadoDeUnir.serializer(), it)) }
     }.onFailure { Log.e(TAG, "❌ mergeOrders failed: ${it.message}") }
@@ -1035,13 +1055,14 @@ class TableServiceRepository @Inject constructor(
         /** Ola 4: dónde estaba la cuenta al elegirla; el SERVIDOR la rechaza con `ORDER_MOVED` si cambió (también en la cola). */
         esperado: EsperadoDeAnular? = null,
     ): Result<Unit> {
-        val orderId = idAlEnviar(venueId, elegida)
+        // Ola 7: la cola decide (r11): con trabajo de la cuenta en camino, por la cola detrás de él; si no, HTTP con el id del servidor.
+        val envio = envioDe(venueId, elegida)
         return runCatching {
-        if (esProvisional(orderId)) throw ProvisionalPorLaCola()
-        apiService.cancelOrder(venueId, orderId, CancelOrderRequest(reason, esperado))
+        if (envio.porCola) throw PorLaCola()
+        apiService.cancelOrder(venueId, envio.id, CancelOrderRequest(reason, esperado))
         Unit
     }.orQueueOffline(venueId, "CANCEL_ORDER", Unit) {
-        putOrderRef(orderId)
+        put(if (envio.local) "localOrderId" else "orderId", kotlinx.serialization.json.JsonPrimitive(envio.id))
         put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
         esperado?.let { put("esperado", cacheJson.encodeToJsonElement(EsperadoDeAnular.serializer(), it)) }
     }.onFailure { Log.e(TAG, "❌ cancelOrder failed: ${it.message}") }

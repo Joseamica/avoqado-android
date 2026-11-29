@@ -823,6 +823,7 @@ class FichasDeBarraTest {
                 version = 1, totalCents = 0, mode = TableSession.Mode.ORDERING, isProvisional = true, esFicha = true, nombreDeCuenta = "Juan"))
             r.markTableOccupiedLocally("f1", 2, "v")
             session.clear() // ya no es la sesión activa: se elige desde el plano
+            coEvery { cola.trabajoEnCamino("v", match { "l-juan" in it }) } returns true // su OPEN_TABLE sigue en la cola
             val unir = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular("m1"),
                 listOf(com.avoqado.pos.tables.data.OrigenEsperado("l-juan", "f1")))
             r.mergeOrders("v", "o-mesa", "l-juan", unir).getOrThrow()
@@ -846,7 +847,7 @@ class FichasDeBarraTest {
         val local = OpenCheckSummary("l-ana", "LOCAL-1", name = "Ana", isProvisional = true)
         val foto = mesa.copy(id = "m3", number = "3", openOrders = listOf(local))
         mesas.value = listOf(foto)
-        every { repo.esCuentaProvisional("l-ana") } returns true
+        coEvery { repo.vaPorLaCola(any(), "l-ana") } returns true
         coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         val subject = vm()
@@ -879,5 +880,62 @@ class FichasDeBarraTest {
         assertEquals("m2", unidos.single().esperado!!.origenes.single().tableId)
         coVerify(exactly = 1) { api.cancelOrder("v", "o-a", any()) }
         coVerify(exactly = 0) { api.cancelOrder("v", "l-a", any()) }
+    }
+
+    // MARK: - Ola 7 (Codex r11): la cola decide, no el plano
+
+    private class Envios(val repo: TableServiceRepository, val api: ApiService, val cola: SyncOutbox, val promovidas: MutableMap<String, String>,
+        val enCola: MutableList<Pair<String, JsonObject>>)
+
+    private fun envios(): Envios {
+        val api = mockk<ApiService>()
+        coEvery { api.mergeOrders(any(), any(), any()) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
+        coEvery { api.cancelOrder(any(), any(), any()) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
+        val promovidas = mutableMapOf<String, String>()
+        val drafts = mockk<TableRoundDraftStore>()
+        every { drafts.loadResolved("v", any()) } answers { (promovidas[secondArg()] ?: secondArg<String>()) to TableRoundDraftStore.Snapshot() }
+        val cola = mockk<SyncOutbox>(relaxed = true)
+        val enCola = mutableListOf<Pair<String, JsonObject>>()
+        coEvery { cola.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            enCola += secondArg<String>() to thirdArg<JsonObject>(); "i${enCola.size}"
+        }
+        val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true), drafts)
+        return Envios(r, api, cola, promovidas, enCola)
+    }
+
+    private val unirAJuan = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular("m1"),
+        listOf(com.avoqado.pos.tables.data.OrigenEsperado("l-a", "f1")))
+
+    @Test fun `r11-1 si el acuse llega entre mirar la cola y enviar, la union sale por la cola con el id local y nunca un ORDER_MOVED falso`() = runTest {
+        val e = envios()
+        // La apertura de l-a estaba pendiente al mirar la cola; su acuse llega justo después (ya liga l-a con o-a).
+        coEvery { e.cola.trabajoEnCamino("v", match { "l-a" in it }) } answers { e.promovidas["l-a"] = "o-a"; true }
+        e.repo.mergeOrders("v", "o-1", "l-a", unirAJuan).getOrThrow()
+        coVerify(exactly = 0) { e.api.mergeOrders(any(), any(), any()) }
+        val (tipo, p) = e.enCola.single()
+        assertEquals("MERGE_ORDERS", tipo)
+        assertEquals("l-a", p["sourceLocalOrderId"]!!.jsonPrimitive.content)
+        assertNull(p["sourceOrderId"])
+        assertEquals("o-1", p["orderId"]!!.jsonPrimitive.content)
+        assertEquals("l-a", p["esperado"]!!.jsonObject["origenes"]!!.jsonArray.single().jsonObject["orderId"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `r11-2 un origen con una ronda aun en la cola se une por la cola detras de ella, aunque ya tenga id del servidor`() = runTest {
+        val e = envios()
+        e.promovidas["l-a"] = "o-a" // su apertura ya subió; su ronda todavía no
+        coEvery { e.cola.trabajoEnCamino("v", match { "o-a" in it || "l-a" in it }) } returns true
+        e.repo.mergeOrders("v", "o-1", "l-a", unirAJuan).getOrThrow() // elegido desde un plano atrasado (id local)
+        e.repo.mergeOrders("v", "o-1", "o-a").getOrThrow() // elegido desde un plano al día (id del servidor)
+        e.repo.cancelOrder("v", "l-a", "Error").getOrThrow()
+        coVerify(exactly = 0) { e.api.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { e.api.cancelOrder(any(), any(), any()) }
+        assertEquals(listOf("MERGE_ORDERS", "MERGE_ORDERS", "CANCEL_ORDER"), e.enCola.map { it.first })
+        assertEquals("l-a", e.enCola[0].second["sourceLocalOrderId"]!!.jsonPrimitive.content)
+        assertEquals("o-a", e.enCola[1].second["sourceOrderId"]!!.jsonPrimitive.content)
+        assertEquals("l-a", e.enCola[2].second["localOrderId"]!!.jsonPrimitive.content)
+        // Sin nada en camino: HTTP con el id del servidor.
+        coEvery { e.cola.trabajoEnCamino("v", any()) } returns false
+        e.repo.mergeOrders("v", "o-1", "l-a", unirAJuan).getOrThrow()
+        coVerify(exactly = 1) { e.api.mergeOrders("v", "o-1", match { it.sourceOrderId == "o-a" && it.esperado!!.origenes.single().orderId == "o-a" }) }
     }
 }

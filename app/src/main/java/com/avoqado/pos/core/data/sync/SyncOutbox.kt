@@ -856,6 +856,13 @@ class SyncOutbox @Inject constructor(
         resumirTrabajo(filas, conAlias(venueId, ids, filas.map { it.payloadJson }))
     }
 
+    /**
+     * Ola 7 (Codex r11): ¿hay trabajo de la cola EN CAMINO (pendiente, en vuelo o retenido; no lo rechazado) que nombre esta cuenta, por
+     * cualquiera de [ids] o por el id local que la cola ya le mapeó? Entonces su Anular / Unir sale por la cola, detrás de él.
+     */
+    suspend fun trabajoEnCamino(venueId: String, ids: Set<String>): Boolean =
+        trabajoSinResolverDeLaOrden(venueId, ids).let { it.intents - it.rechazados > 0 }
+
     /** D5 · B2a: las filas sin resolver de la orden con su id, y el importe de cada efectivo (ilegible ⇒ falla, nunca cero). */
     suspend fun filasSinResolverDeLaOrden(venueId: String, ids: Set<String>): List<FilaDeLaOrden> = withContext(Dispatchers.IO) {
         val filas = dao.filasSinResolver(venueId)

@@ -911,7 +911,7 @@ class TableOrderCuentaGarantizadaTest {
     /** Ola 6 (r10): anular desde la cuenta una provisional no libera su mesa por HTTP; y el rechazo no sale con la palomita (WARN-1). */
     @Test fun `r10-1 anular una cuenta provisional desde su pantalla no libera la mesa y un rechazo se pinta como fallo`() = runTest {
         val subject = vm(provisional = true)
-        every { repository.esCuentaProvisional("o1") } returns true
+        coEvery { repository.vaPorLaCola(any(), "o1") } returns true
         coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
         try {
             var hecho: Boolean? = null
