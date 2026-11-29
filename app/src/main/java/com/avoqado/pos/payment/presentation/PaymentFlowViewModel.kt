@@ -2609,10 +2609,8 @@ class PaymentFlowViewModel @Inject constructor(
             _state.value = LeyendoLaCuenta(Paso.CERRADA, aviso = CancelacionDeCobro.RECHAZO_CUENTA_INEXISTENTE)
             return
         }
-        val continuando = apertura.continuacion && motivo == LecturaMixta.ENTRADA
         val leyendo = LeyendoLaCuenta(cambioCents = cambioAnteriorCents)
-        val soloLeer = continuando || motivo == LecturaMixta.RECONEXION || motivo == LecturaMixta.CUENTA_NO_COBRABLE
-        _state.value = if (soloLeer || aprobadaAntesDelGet != null) leyendo else PaymentFlowState.Loading
+        _state.value = leyendo
         viewModelScope.launch {
             var cuenta = tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)
             if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
@@ -2620,7 +2618,6 @@ class PaymentFlowViewModel @Inject constructor(
             if (aprobada != null) {
                 // La aprobación puede llegar mientras el GET trae una foto que aún no la incluye.
                 lecturaMixtaPendiente = LecturaMixtaPendiente(motivo, aprobada, faseAlReconectar)
-                _state.value = leyendo
                 val contextoDelCobro = terminalPaymentService.contextoDe(aprobada)
                 val contextoIncompatible = contextoDelCobro != null && (
                     contextoDelCobro.requestId != aprobada ||
@@ -2653,8 +2650,7 @@ class PaymentFlowViewModel @Inject constructor(
                 _avisoPagoMixto.value = "El cobro anterior sí se había realizado"
             }
             if (cuenta == null) {
-                _state.value = if (soloLeer) leyendo.copy(paso = Paso.REINTENTAR)
-                else PaymentFlowState.Error("Leyendo la cuenta…", PaymentErrorSource.NETWORK)
+                _state.value = leyendo.copy(paso = Paso.REINTENTAR)
                 return@launch
             }
             val cuentaConDatosLocales = cuenta.conDatosLocales(apertura)
@@ -4985,10 +4981,12 @@ class PaymentFlowViewModel @Inject constructor(
 
     private fun capturarEfectivoSinRedAntesDelDisco(recibidoCents: Int): EfectivoSinRedEnRevision? {
         val apertura = aperturaMixta ?: return null
-        if (apertura.continuacion || cobroDeMesaSinRed() ||
-            estadoDeLaCuenta.value != null || !sinConexionDePagoMixto() || intentoDeLaMesaEnCaja != null ||
-            !esPagoCompleto() || manualMethod != null || selectedTender != null || bloquearCobroMixto()
+        if (apertura.continuacion || cobroDeMesaSinRed() || intentoDeLaMesaEnCaja != null ||
+            manualMethod != null || selectedTender != null || bloquearCobroMixto()
         ) return null
+        val esTotalSinRed = if (estadoDeLaCuenta.value == null) sinConexionDePagoMixto() && esPagoCompleto()
+        else cobroCompletoSinRedPorRutaLegada()
+        if (!esTotalSinRed) return null
         val fase = _state.value
         if (fase !is PaymentFlowState.SelectingPaymentMethod && fase !is PaymentFlowState.CollectingCashAmount) return null
         val propina = currentTipCents
@@ -4996,9 +4994,11 @@ class PaymentFlowViewModel @Inject constructor(
         if (recibidoCents < total) return null
         val generacion = paymentGeneration
         val contexto = contextoDeLaMesaDelCobro
+        val selloDeSesion = secureStorage.generacion
         // El toque de efectivo completo espera el disco con su billete y propina. Aún no es una reserva.
         return EfectivoSinRedEnRevision(recibidoCents, total, propina, {
-            apertura.aceptaToquesPendientes && sigueLaAperturaMixta(apertura, generacion, contexto)
+            secureStorage.generacion == selloDeSesion && apertura.aceptaToquesPendientes &&
+                sigueLaAperturaMixta(apertura, generacion, contexto)
         }, fase)
     }
 
@@ -6074,14 +6074,7 @@ class PaymentFlowViewModel @Inject constructor(
             cancelarVenta()
             return
         }
-        lecturaMixtaPendiente?.let {
-            if (_state.value is PaymentFlowState.Error) {
-                pedirLecturaDelPagoMixto(
-                    it.motivo, solicitudAprobada = it.solicitudAprobada, faseAlReconectar = it.faseAlReconectar,
-                )
-            }
-            return
-        }
+        if (lecturaMixtaPendiente != null) return
         if (aperturaMixta != null && _state.value is PaymentFlowState.Undetermined) {
             recheckCardCharge()
             return

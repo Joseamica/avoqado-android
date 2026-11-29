@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.core.util.formatMoneyFromCents
@@ -215,6 +216,8 @@ internal fun EditorDeMontoMixto(
                 "Quedarán ${formatMoneyFromCents(porPagarCents - montoCents)} por pagar"
             } else "",
             minLines = 1,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Column(
             modifier = Modifier.widthIn(max = 320.dp),

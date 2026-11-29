@@ -1,6 +1,7 @@
 package com.avoqado.pos.escritorio.teclado
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -13,6 +14,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isFocused
@@ -21,6 +23,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.avoqado.escritorio.ActividadDeEscritorio
 import com.avoqado.escritorio.Bitacora
 import com.avoqado.escritorio.Escritorio
@@ -30,6 +34,7 @@ import com.avoqado.pos.escritorio.Inyector
 import com.avoqado.pos.payment.data.model.PaymentContext
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
+import com.avoqado.pos.payment.presentation.EditorDeMontoMixto
 import com.avoqado.pos.payment.presentation.PagoMixtoVisible
 import com.avoqado.pos.payment.presentation.PaymentMethodSelectionScreen
 import java.nio.file.Files
@@ -62,6 +67,25 @@ class PagoMixtoAtajosTest {
         cuentaVisible, "sesion", "Mesa 4 · Cuenta", recibido, emptyMap(), {},
         onTarjeta, onEfectivo, { _, _ -> }, {}, false, null,
     )
+
+    @Test fun `el aviso conserva fija la tecla cero en pantalla chica con letra grande`() = runComposeUiTest {
+        val saldo = 123_456
+        var monto by mutableStateOf(saldo)
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 2f)) {
+                MaterialTheme {
+                    Box(Modifier.width(240.dp)) {
+                        EditorDeMontoMixto(monto, saldo, true, { monto = it.toInt() }, { monto = 0 })
+                    }
+                }
+            }
+        }
+        val cero = onNodeWithText("0", useUnmergedTree = true)
+        val posicionInicial = cero.getUnclippedBoundsInRoot().top
+        onNodeWithText("4", useUnmergedTree = true).performClick()
+        onNodeWithText("Quedarán $1,234.52 por pagar").assertExists()
+        assertEquals(posicionInicial, cero.getUnclippedBoundsInRoot().top)
+    }
 
     @Test fun `P1 F4 y Tarjeta usan monto vivo y la pistola nunca cobra`() = runComposeUiTest {
         val solicitudes = mutableListOf<Int>()

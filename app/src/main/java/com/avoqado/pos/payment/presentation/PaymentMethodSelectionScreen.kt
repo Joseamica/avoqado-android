@@ -132,7 +132,8 @@ fun PaymentMethodSelectionScreen(
     var showCustomCashSheet by remember { mutableStateOf(false) }
     // F5 abre «Monto recibido» con el total ya puesto; el clic en «Personalizado», en cero como siempre.
     var efectivoConTotal by remember { mutableStateOf(false) }
-    var showItemsSheet by remember { mutableStateOf(false) }
+    // Si cae la red, «Ver cuenta» cierra antes de que el selector vuelva a sus renglones legados.
+    var showItemsSheet by remember(pagoMixto?.apertura) { mutableStateOf(false) }
     var showManualMethodSheet by remember { mutableStateOf(false) }
     var montoDeOtraForma by remember { mutableStateOf<Int?>(null) }
     var montoTecleado by rememberSaveable(pagoMixto?.apertura, amountCents) { mutableStateOf<Int?>(null) }

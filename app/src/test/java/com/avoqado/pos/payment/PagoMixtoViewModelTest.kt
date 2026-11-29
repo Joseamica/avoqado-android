@@ -1471,33 +1471,46 @@ class PagoMixtoViewModelTest {
     }
 
     @Test fun `P1 efectivo elegido sin red conserva el primer billete y la propina si reconecta mientras revisa disco`() = runTest {
-        conectado.value = false
+        comprobarEfectivoSinRedMientrasRevisaDisco(saldoLeido = false)
+    }
+
+    @Test fun `P1 efectivo completo de una mesa ya leida conserva el primer billete y la propina al reconectar mientras revisa disco`() = runTest {
+        comprobarEfectivoSinRedMientrasRevisaDisco(saldoLeido = true)
+    }
+
+    private fun TestScope.comprobarEfectivoSinRedMientrasRevisaDisco(saldoLeido: Boolean) {
+        conectado.value = saldoLeido
+        val saldo = if (saldoLeido) 40_000 else 60_000
         val lectura = LecturaDeLaMaquina()
         val vm = modelo(pidePropina = true, maquinaDeEfectivo = lectura.maquina)
         abrir(vm, semilla = 60_000, apertura = "parte-1", detalle = cuenta(total = 40_000, falta = 40_000))
         runCurrent()
+        assertEquals(if (saldoLeido) saldo else null, vm.estadoDeLaCuenta.value?.faltaCents)
         vm.submitTip(10_000)
+        conectado.value = false
+        runCurrent()
         coEvery {
             ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns Result.failure(IOException("sin respuesta"))
 
         try {
             lectura.pausar()
-            vm.confirmCashPreset(80_000)
+            vm.confirmCashPreset(saldo + 20_000)
             runCurrent()
             assertTrue(lectura.empezo)
-            vm.confirmCashPreset(90_000)
+            vm.confirmCashPreset(saldo + 30_000)
             conectado.value = true
+            vm.confirmCashPreset(saldo + 40_000) // Otro toque antes del turno del colector de reconexión.
             runCurrent()
             assertTrue("El disco sigue decidiendo y aun no hay dinero reservado", reservas.isEmpty())
-            coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
+            coVerify(exactly = if (saldoLeido) 1 else 0) { mesas.getOrderDetail(any(), any()) }
 
             lectura.continuar()
             runCurrent()
 
             val captura = reservas.values.single()
             coVerify(exactly = 1) {
-                ordenes.recordCashPayment("orden-1", 60_000, "staff-1", 10_000, "FULLPAYMENT", captura.id,
+                ordenes.recordCashPayment("orden-1", saldo, "staff-1", 10_000, "FULLPAYMENT", captura.id,
                     null, null, "venue-1", any(), any(), any(), any())
             }
             assertEquals("PENDING", captura.syncStatus)
@@ -1527,6 +1540,38 @@ class PagoMixtoViewModelTest {
             lectura.continuar()
             runCurrent()
 
+            assertTrue(reservas.isEmpty())
+            coVerify(exactly = 0) {
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+        } finally {
+            lectura.continuar()
+        }
+    }
+
+    @Test fun `P1 el billete que espera disco no se cobra con una sesion nueva en la misma sucursal`() = runTest {
+        var selloDeSesion = 7L
+        every { storage.generacion } answers { selloDeSesion }
+        val lectura = LecturaDeLaMaquina()
+        val vm = modelo(maquinaDeEfectivo = lectura.maquina)
+        abrir(vm, apertura = "parte-1")
+        runCurrent()
+        conectado.value = false
+        runCurrent()
+        coEvery {
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } returns Result.failure(IOException("sin respuesta"))
+
+        try {
+            lectura.pausar()
+            vm.confirmCashPreset(110_000)
+            runCurrent()
+            assertTrue(lectura.empezo)
+
+            selloDeSesion++
+            conectado.value = true
+            lectura.continuar()
+            runCurrent()
             assertTrue(reservas.isEmpty())
             coVerify(exactly = 0) {
                 ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
@@ -2015,6 +2060,33 @@ class PagoMixtoViewModelTest {
         }
         coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
         assertEquals("SYNCED", reservas.values.single().syncStatus)
+    }
+
+    @Test fun `P1 dos fallos identicos del primer GET de mesa vencen los toques de la lectura anterior`() = runTest {
+        val vm = modelo()
+        val apertura = "primer-get"
+        abrir(vm, apertura = apertura, obtenerDetalle = { Result.failure(IOException("sin respuesta")) })
+        runCurrent()
+
+        val primera = vm.state.value
+        fun sigueLaPrimera(): Boolean = vm.esElCobroEnCurso(apertura) && vm.state.value === primera
+        val reintentarPrimera = { if (sigueLaPrimera()) vm.retry() }
+        val salirDePrimera = { if (sigueLaPrimera()) vm.salirDeLaLecturaMixta() }
+        reintentarPrimera()
+        runCurrent()
+
+        val segunda = vm.state.value
+        assertFalse("Compose debe recibir otro fallo aunque su texto y acciones sean iguales", primera == segunda)
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, (primera as PaymentFlowState.LeyendoLaCuenta).paso)
+        assertEquals(primera.paso, (segunda as PaymentFlowState.LeyendoLaCuenta).paso)
+        assertEquals(primera.aviso, segunda.aviso)
+
+        reintentarPrimera()
+        salirDePrimera()
+        runCurrent()
+        assertTrue(vm.state.value === segunda)
+        assertFalse(vm.debeSalir.value)
+        coVerify(exactly = 2) { mesas.getOrderDetail("venue-1", "orden-1") }
     }
 
     @Test fun `P1 dos lecturas fallidas con el mismo mensaje conservan acciones vigentes distintas`() = runTest {

@@ -140,13 +140,13 @@ class CobroDeMesaAlGirarTest {
     }
 
     @Test
-    fun `los botones del primer GET de mesa fallido no actuan sobre una lectura posterior`() {
+    fun `los botones del aviso generico de red de mesa comprueban su apertura`() {
         val flujo = sinComentarios(leerFuente(FLUJO)).replace(Regex("""\s+"""), " ")
         val error = flujo.substringAfter("is PaymentFlowState.Error ->").substringBefore("is PaymentFlowState.Undetermined ->")
         assertTrue("El candado sólo aplica a fallos de red desde el flujo de mesa",
             error.contains("val falloDeRedDeMesa = habilitarPagoMixtoDeMesa &&") &&
                 error.contains("fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NETWORK"))
-        assertTrue("El Error inicial conserva su apertura y su propio estado",
+        assertTrue("El aviso genérico de red de mesa conserva su apertura y su propio estado",
             error.contains("!falloDeRedDeMesa || toqueDelCobroVigente() && viewModel.state.value == currentState"))
         assertTrue(error.contains("onRetry = { if (errorVigente()) viewModel.retry() }"))
         assertTrue(error.contains("onCancel = { if (errorVigente()) viewModel.cancelarVenta() }"))
@@ -159,6 +159,13 @@ class CobroDeMesaAlGirarTest {
             "if (toqueDelCobroVigente()) viewModel.imprimirComprobanteDeTarjeta(paymentId) }"))
         assertEquals(2, Regex("""onImprimirComprobante\s*=\s*::imprimirComprobanteDelCobro""").findAll(flujo).count())
         assertFalse(flujo.contains("viewModel::imprimirComprobanteDeTarjeta"))
+    }
+
+    @Test
+    fun `Ver cuenta se cierra al perder su apertura mixta antes de mostrar los productos del flujo legado`() {
+        val formas = sinComentarios(leerFuente(FORMAS)).replace(Regex("""\s+"""), " ")
+        assertTrue("La hoja mixta se debe cerrar en la misma composición que deja de mostrar la cuenta verificada",
+            formas.contains("var showItemsSheet by remember(pagoMixto?.apertura) { mutableStateOf(false) }"))
     }
 
     @Test
@@ -177,6 +184,7 @@ class CobroDeMesaAlGirarTest {
     private companion object {
         const val PANTALLA = "app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt"
         const val FLUJO = "app/src/main/java/com/avoqado/pos/payment/presentation/PaymentFlowScreen.kt"
+        const val FORMAS = "app/src/main/java/com/avoqado/pos/payment/presentation/PaymentMethodSelectionScreen.kt"
         const val VIEW_MODEL = "app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt"
     }
 
