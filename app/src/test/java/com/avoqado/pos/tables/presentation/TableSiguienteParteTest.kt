@@ -28,16 +28,19 @@ import com.avoqado.pos.tables.data.PreBillBalance
 import com.avoqado.pos.tables.data.TableRoundDraftStore
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -392,5 +395,49 @@ class TableSiguienteParteTest {
         assertEquals(PasoTrasCobrar.Salir, siguientePasoTrasCobrar(parte.copy(saldoConfirmado = false)))
         assertEquals(PasoTrasCobrar.Salir, siguientePasoTrasCobrar(parte.copy(saldoConfirmado = true, parteEnCola = "pago")))
         assertEquals(PasoTrasCobrar.Salir, siguientePasoTrasCobrar(parte.copy(saldoConfirmado = true, colaDelCobro = ColaDelCobro.Outbox("intent"))))
+    }
+
+    @Test fun `P1 un saldo confirmado abre una vez la misma orden despues de revisar sus colas`() = runTest {
+        val mesa = mesa()
+        val inicioLecturaDeCola = CompletableDeferred<Unit>()
+        val consultaCola = CompletableDeferred<Unit>()
+        try {
+            mesa.loadCheck()
+            advanceUntilIdle()
+            clearMocks(outbox, answers = false)
+            val entradasOriginales = session.entradasActuales()
+            val cobro = mesa.cobroDeLaMesa
+            cobro.abrir()
+            val primera = cobro.apertura
+            val pago = PaymentCompletion("CUSTOMAMOUNT", 60_000, orderId = idCuenta, saldoConfirmado = true)
+            cobro.ultimoPago = pago
+            coEvery { pagosLocales.forVenue(venue) } coAnswers {
+                inicioLecturaDeCola.complete(Unit)
+                consultaCola.await()
+                emptyList()
+            }
+
+            continuarPagoMixtoDeMesa(mesa, primera, pago)
+            runCurrent()
+            assertTrue(inicioLecturaDeCola.isCompleted)
+            assertEquals(primera, mesa.cobroDeLaMesa.apertura)
+            assertEquals(pago, mesa.cobroDeLaMesa.ultimoPago)
+
+            consultaCola.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(idCuenta, session.current()?.orderId)
+            assertEquals(60_000, session.current()?.totalCents)
+            assertEquals(60_000, mesa.cobroDeLaMesa.semillaCents)
+            assertNotEquals(primera, mesa.cobroDeLaMesa.apertura)
+            assertTrue(mesa.cobroDeLaMesa.continuacionDePagoMixto)
+            assertNull(mesa.cobroDeLaMesa.ultimoPago)
+            continuarPagoMixtoDeMesa(mesa, primera, pago)
+            runCurrent()
+            assertEquals(entradasOriginales + 1, session.entradasActuales())
+            coVerify(exactly = 1) { outbox.trabajoSinResolverDeLaOrden(venue, setOf(idCuenta)) }
+        } finally {
+            consultaCola.complete(Unit)
+            mesa.viewModelScope.cancel()
+        }
     }
 }

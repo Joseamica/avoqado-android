@@ -72,6 +72,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.launch
@@ -124,6 +125,35 @@ import com.avoqado.pos.core.util.aCentavos
 /** El toque real pasa por la guarda de la cuenta antes de abrir el flujo de pago. */
 internal suspend fun prepararPagoDeMesa(viewModel: TableOrderViewModel, onReady: () -> Unit) {
     if (viewModel.preparePagar()) onReady()
+}
+
+internal fun continuarPagoMixtoDeMesa(
+    viewModel: TableOrderViewModel,
+    apertura: String?,
+    completion: com.avoqado.pos.payment.presentation.PaymentCompletion,
+) {
+    val cobro = viewModel.cobroDeLaMesa
+    val sesion = viewModel.tableSession
+    val contexto = sesion.contextoActual()
+    val orderId = completion.orderId ?: return
+    val paso = siguientePasoTrasCobrar(completion) as? PasoTrasCobrar.SiguienteParte ?: return
+    fun sigueVigente() = apertura != null && cobro.abierto && cobro.apertura == apertura &&
+        cobro.ultimoPago == completion && sesion.contextoActual() == contexto && sesion.current()?.orderId == orderId
+    if (!sigueVigente()) return
+
+    // D61: la autorización de la nueva apertura sigue en curso aunque se rehaga la composición.
+    viewModel.viewModelScope.launch {
+        if (!sigueVigente()) return@launch
+        val listo = viewModel.preparePagar(saldoConfirmadoCents = paso.saldoCents)
+        if (!sigueVigente()) return@launch
+        if (!listo) {
+            viewModel.cerrarCobroDeMesa()
+            return@launch
+        }
+        cobro.semillaCents = paso.saldoCents
+        cobro.ultimoPago = null
+        cobro.abrir(continuacion = true)
+    }
 }
 
 /**
@@ -338,7 +368,10 @@ fun TableOrderScreen(
     var compTarget by remember { mutableStateOf<OrderDetailItem?>(null) }
     var showPhoneCheck by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { viewModel.loadCheck(); cargaPedida = true }
+    LaunchedEffect(Unit) {
+        if (!cobroDeLaMesa.abierto) viewModel.loadCheck()
+        cargaPedida = true
+    }
     // TODOS los avisos de esta pantalla pasan por aquí: por qué no se puede mover
     // una cuenta, que un producto está agotado, que la cuenta no tiene cargos.
     //
@@ -1136,6 +1169,7 @@ fun TableOrderScreen(
     }
 
     if (showPayment) {
+        val aperturaActiva = cobroDeLaMesa.apertura
         // 🔴 Semilla ESTABLE (auditoría): construir el CartState inline generaba
         // un id nuevo por recompose y PaymentFlowScreen (LaunchedEffect(cartState))
         // REINICIABA el flujo — hasta con un cargo en vuelo en la terminal.
@@ -1209,7 +1243,10 @@ fun TableOrderScreen(
                     splitConfig = pendingSplitConfig,
                     // D61: la apertura del ViewModel de la mesa: tras girar (también de teléfono a tableta) es la MISMA y el
                     // flujo sigue el cobro en vuelo en vez de arrancar otro.
-                    apertura = cobroDeLaMesa.apertura,
+                    apertura = aperturaActiva,
+                    habilitarPagoMixtoDeMesa = pendingSplitConfig.type == com.avoqado.pos.payment.presentation.SplitType.FULL_PAYMENT,
+                    continuacionDePagoMixto = cobroDeLaMesa.continuacionDePagoMixto,
+                    onSiguienteParte = { continuarPagoMixtoDeMesa(viewModel, aperturaActiva, it) },
                     // El cheque ya trae su cliente asignado; el recibo lo
                     // muestra en vez de pedirlo otra vez al cerrar la mesa.
                     preselectedCustomerId = check?.customerId,
@@ -1218,7 +1255,10 @@ fun TableOrderScreen(
                         showPayment = false
                         showSplitImporte = true
                     },
-                    onPaymentCommitted = { completion ->
+                    onPaymentCommitted = alConfirmar@{ completion ->
+                        if (completion.saldoConfirmado != null && (cobroDeLaMesa.apertura != aperturaActiva ||
+                                completion.orderId != viewModel.tableSession.current()?.orderId)
+                        ) return@alConfirmar
                         ultimoPago = completion
                         when {
                             completion.liquidaLaMesa() ->

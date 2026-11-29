@@ -3,9 +3,16 @@ package com.avoqado.pos.payment.presentation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.*
 import kotlinx.coroutines.launch
 import com.avoqado.pos.giftcards.data.*
@@ -27,6 +34,9 @@ import com.avoqado.pos.payment.data.model.OrigenDeLaDeclaracion
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.designsystem.components.AvoqadoWarningToast
+import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
+import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.customers.presentation.CreateCustomerView
 import com.avoqado.pos.customers.presentation.CustomersView
 import com.avoqado.pos.customers.domain.esTextoDeTelefono
@@ -79,6 +89,9 @@ fun PaymentFlowScreen(
      * `rememberSaveable`. Ver la nota de `aperturaDelCobro` abajo.
      */
     apertura: String? = null,
+    habilitarPagoMixtoDeMesa: Boolean = false,
+    continuacionDePagoMixto: Boolean = false,
+    onSiguienteParte: ((PaymentCompletion) -> Unit)? = null,
     viewModel: PaymentFlowViewModel = hiltViewModel(),
     cuentaDeTarjetas: Boolean = false,
     onCreacionIncierta: (String, String) -> Unit = { _, _ -> },
@@ -233,6 +246,8 @@ fun PaymentFlowScreen(
             dineroConocido = dineroConocido,
             saldoLeidoDeLaCuenta = saldoLeidoDeLaCuenta,
             soloConConexion = soloConConexion,
+            habilitarPagoMixtoDeMesa = habilitarPagoMixtoDeMesa,
+            continuacionDePagoMixto = continuacionDePagoMixto,
         )
         aperturaIniciada = true
     }
@@ -298,6 +313,22 @@ fun PaymentFlowScreen(
         when (val currentState = state) {
             is PaymentFlowState.Loading -> {
                 PaymentLoadingView()
+            }
+            is PaymentFlowState.LeyendoLaCuenta -> {
+                val paso = currentState.paso
+                if (paso == PaymentFlowState.LeyendoLaCuenta.Paso.CONTINUAR && onSiguienteParte != null) {
+                    LaunchedEffect(aperturaDelCobro, paso) {
+                        viewModel.consumeCompletion()?.let { completion ->
+                            onPaymentCommitted(completion)
+                            onSiguienteParte(completion)
+                        }
+                    }
+                }
+                LecturaDeCuentaDeMesa(
+                    lectura = currentState,
+                    onRetry = viewModel::retry,
+                    onClose = viewModel::salirDeLaLecturaMixta,
+                )
             }
             is PaymentFlowState.CollectingRating -> {
                 // 🔴 Con pantalla de cliente, las estrellas son SUYAS: el cajero
@@ -629,32 +660,37 @@ fun PaymentFlowScreen(
                 }
             }
             is PaymentFlowState.Error -> {
-                val fuente = currentState.source
-                // D14 (hz:87f4b879:D14): «lo autoriza un gerente» no es una falla del cobro: gris; con el PIN apagado no hay nada que
-                // reintentar y la salida es «Volver al carrito» (el carrito se queda como estaba).
-                val pideGerente = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN ||
-                    fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE
-                PaymentErrorView(
-                    accionesDeRedHabilitadas = accionesDeRedHabilitadas,
-                    // D59: el texto del SERVIDOR se dice en español aquí, al pintarlo («Order is already paid»); el estado lo conserva
-                    // tal cual porque otras piezas lo comparan.
-                    message = com.avoqado.pos.core.data.network.ServerErrorText.humanize(currentState.message, currentState.message),
-                    sinRed = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NETWORK,
-                    pideGerente = pideGerente,
-                    noSeCobro = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NO_SE_COBRO,
-                    retryLabel = when (fuente) {
-                        com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN -> "Volver a cobrar"
-                        com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE -> null
-                        else -> "Reintentar"
-                    },
-                    cancelLabel = if (pideGerente) "Volver al carrito" else "Cancelar",
-                    onRetry = { viewModel.retry() },
-                    // Cancelar aquí NO borra la orden a ciegas: primero se resuelve el cobro (si
-                    // llegó a existir) y sólo cuando conste que no se cobró se cancela la venta.
-                    onCancel = { viewModel.cancelarVenta() },
-                    // C1: «Terminal ocupada» con salida. Sólo si el servidor nombró el cobro que la ocupa.
-                    onRevisarCobro = { viewModel.revisarCobroQueOcupa() }.takeIf { currentState.revisarCobroId != null },
-                )
+                if (currentState.volverAMetodosMixtos) {
+                    LaunchedEffect(aperturaDelCobro, currentState) { viewModel.volverAMetodosTrasRechazoMixto() }
+                    PaymentLoadingView()
+                } else {
+                    val fuente = currentState.source
+                    // D14 (hz:87f4b879:D14): «lo autoriza un gerente» no es una falla del cobro: gris; con el PIN apagado no hay nada que
+                    // reintentar y la salida es «Volver al carrito» (el carrito se queda como estaba).
+                    val pideGerente = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN ||
+                        fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE
+                    PaymentErrorView(
+                        accionesDeRedHabilitadas = accionesDeRedHabilitadas,
+                        // D59: el texto del SERVIDOR se dice en español aquí, al pintarlo («Order is already paid»); el estado lo conserva
+                        // tal cual porque otras piezas lo comparan.
+                        message = com.avoqado.pos.core.data.network.ServerErrorText.humanize(currentState.message, currentState.message),
+                        sinRed = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NETWORK,
+                        pideGerente = pideGerente,
+                        noSeCobro = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NO_SE_COBRO,
+                        retryLabel = when (fuente) {
+                            com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN -> "Volver a cobrar"
+                            com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE -> null
+                            else -> "Reintentar"
+                        },
+                        cancelLabel = if (pideGerente) "Volver al carrito" else "Cancelar",
+                        onRetry = { viewModel.retry() },
+                        // Cancelar aquí NO borra la orden a ciegas: primero se resuelve el cobro (si
+                        // llegó a existir) y sólo cuando conste que no se cobró se cancela la venta.
+                        onCancel = { viewModel.cancelarVenta() },
+                        // C1: «Terminal ocupada» con salida. Sólo si el servidor nombró el cobro que la ocupa.
+                        onRevisarCobro = { viewModel.revisarCobroQueOcupa() }.takeIf { currentState.revisarCobroId != null },
+                    )
+                }
             }
             // 🔴 Ni éxito ni fracaso: no se sabe si la tarjeta se cobró. Pantalla propia,
             // sin Reintentar a ciegas — ver PaymentUndeterminedView.
@@ -726,12 +762,19 @@ fun PaymentFlowScreen(
         }
     }
 
+    val avisoMixto by viewModel.avisoPagoMixto.collectAsState()
+    if (state is PaymentFlowState.SelectingPaymentMethod) {
+        avisoMixto?.let {
+            AvoqadoWarningToast(message = it, onDismiss = viewModel::descartarAvisoPagoMixto)
+        }
+    }
+
     // El flujo terminó por una cancelación (se canceló la venta, o el cajero salió dejándola
     // pendiente): cerrar es decisión del ViewModel, que es quien sabe si el cobro ya se resolvió.
     val debeSalir by viewModel.debeSalir.collectAsState()
     LaunchedEffect(debeSalir) {
         if (debeSalir) {
-            viewModel.consumirSalida()
+            viewModel.consumirSalida()?.let(onPaymentCommitted)
             onCancel()
         }
     }
@@ -834,6 +877,43 @@ fun PaymentFlowScreen(
                         showCreateCustomer = true
                     },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LecturaDeCuentaDeMesa(
+    lectura: PaymentFlowState.LeyendoLaCuenta,
+    onRetry: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val paso = lectura.paso
+    val enCurso = paso == PaymentFlowState.LeyendoLaCuenta.Paso.LEYENDO ||
+        paso == PaymentFlowState.LeyendoLaCuenta.Paso.CONTINUAR
+    val titulo = when (paso) {
+        PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA -> "Cobro guardado sin conexión: falta confirmar la cuenta"
+        PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA -> lectura.aviso ?: "La cuenta ya no está abierta."
+        else -> "Leyendo la cuenta…"
+    }
+    Column(Modifier.fillMaxSize()) {
+        AvoqadoFullscreenHeader(
+            title = "Cobrar",
+            onNav = onClose,
+            navEnabled = paso != PaymentFlowState.LeyendoLaCuenta.Paso.CONTINUAR,
+        )
+        Column(
+            modifier = Modifier.fillMaxSize().padding(AvoqadoTheme.spacing.lg),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg, Alignment.CenterVertically),
+        ) {
+            if (lectura.cambioCents > 0) {
+                Text("Cambio: ${formatMoneyFromCents(lectura.cambioCents)}", style = MaterialTheme.typography.headlineMedium)
+            }
+            Text(titulo, style = MaterialTheme.typography.titleMedium)
+            if (enCurso) CircularProgressIndicator()
+            if (paso == PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR) {
+                PrimaryButton(text = "Reintentar", onClick = onRetry)
             }
         }
     }

@@ -88,6 +88,13 @@ sealed class PaymentFlowState {
      */
     data class Processing(val totalAmount: Int, val efectivoEnVuelo: Boolean = false) : PaymentFlowState()
     data class SentToTerminal(val totalAmount: Int) : PaymentFlowState()
+    data class LeyendoLaCuenta(
+        val paso: Paso = Paso.LEYENDO,
+        val cambioCents: Int = 0,
+        val aviso: String? = null,
+    ) : PaymentFlowState() {
+        enum class Paso { LEYENDO, REINTENTAR, EN_COLA, CERRADA, CONTINUAR }
+    }
     data class Success(
         val totalAmount: Int,
         val method: PaymentMethod,
@@ -138,7 +145,12 @@ sealed class PaymentFlowState {
      * @param revisarCobroId C1 (22-oct): la terminal (o la venta) la ocupa OTRO cobro y éste es su id: la pantalla ofrece
      *   «Revisar ese cobro». `null` cuando no hay a quién preguntar (cualquier otro error, o el servidor mandó `"unknown"`).
      */
-    data class Error(val message: String, val source: PaymentErrorSource, val revisarCobroId: String? = null) : PaymentFlowState()
+    data class Error(
+        val message: String,
+        val source: PaymentErrorSource,
+        val revisarCobroId: String? = null,
+        val volverAMetodosMixtos: Boolean = false,
+    ) : PaymentFlowState()
 
     /**
      * 🔴 Tercer desenlace del cobro con tarjeta: **no se sabe si se cobró**.

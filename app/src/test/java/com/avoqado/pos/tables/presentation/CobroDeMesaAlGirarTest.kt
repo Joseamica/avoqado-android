@@ -79,8 +79,10 @@ class CobroDeMesaAlGirarTest {
         assertFalse("el cobro se abre sin apertura nueva: usa cobroDeLaMesa.abrir()", plana.contains("showPayment = true"))
         assertEquals("el cobro se abre en dos lugares («Pagar» y «Dividir importe»)", 2,
             Regex("""cobroDeLaMesa\.abrir\(\)""").findAll(plana).count())
+        assertTrue("la pantalla no toma la apertura del ViewModel",
+            plana.contains("val aperturaActiva = cobroDeLaMesa.apertura"))
         assertTrue("PaymentFlowScreen no recibe la apertura del ViewModel: tras girar arrancaría otro cobro",
-            plana.contains("apertura = cobroDeLaMesa.apertura,"))
+            plana.contains("apertura = aperturaActiva,"))
         assertTrue("el ViewModel de la mesa no guarda el cobro",
             sinComentarios(leerFuente(VIEW_MODEL)).contains("val cobroDeLaMesa = CobroDeLaMesa()"))
     }

@@ -47,7 +47,13 @@ internal class CobroDeLaMesa {
     /** «Cobro anterior resuelto»: el dinero de un cobro que el cajero creía sin confirmar, hasta que lo reconoce. */
     var avisoCobroAnterior by mutableStateOf<String?>(null)
 
-    fun abrir() {
+    var continuacionDePagoMixto by mutableStateOf(false)
+        private set
+
+    fun abrir() = abrir(continuacion = false)
+
+    fun abrir(continuacion: Boolean) {
+        continuacionDePagoMixto = continuacion
         apertura = java.util.UUID.randomUUID().toString()
         abierto = true
     }
