@@ -115,6 +115,7 @@ fun PaymentMethodSelectionScreen(
     onCobrarConMaquina: () -> Unit = {},
     /** Codex código r1 #12: «Imprimir» los tickets de la máquina que no salieron. */
     onImprimirTicketsDeLaMaquina: () -> Unit = {},
+    onAbrirPropina: (() -> Unit)? = null,
 ) {
     val conMaquina = maquina != null && LocalEsEscritorio.current
     val metodosVigentes by rememberUpdatedState(metodosHabilitados)
@@ -219,6 +220,11 @@ fun PaymentMethodSelectionScreen(
                 null
             },
         )
+        if (onAbrirPropina != null) {
+            TextButton(onClick = onAbrirPropina, enabled = metodosHabilitados) {
+                Text(if (paymentContext.tipCents > 0) "Propina ✎" else "+ Agregar propina")
+            }
+        }
 
         Spacer(modifier = Modifier.weight(1f))
 

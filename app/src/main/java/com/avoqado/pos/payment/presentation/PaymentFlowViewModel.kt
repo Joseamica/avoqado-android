@@ -2392,7 +2392,9 @@ class PaymentFlowViewModel @Inject constructor(
         splitCustomAmountCents = customAmountCents
     }
 
-    private data class AperturaMixta(val venueId: String, val orderId: String, val continuacion: Boolean)
+    private data class AperturaMixta(val venueId: String, val orderId: String, val continuacion: Boolean) {
+        var aceptaToquesPendientes = true
+    }
     private data class MontoDeParte(
         val montoCents: Int,
         val llevaPropina: Boolean,
@@ -2459,6 +2461,7 @@ class PaymentFlowViewModel @Inject constructor(
         connectivityMonitor?.let { !it.isConnected.value || !it.isServerReachable.value } == true
 
     private fun limpiarMontoDeParte() {
+        _avisoDePropina.value = null
         montoDeParte = null
         _repartoDeParte.value = null
         setSplitType("FULLPAYMENT")
@@ -2576,22 +2579,74 @@ class PaymentFlowViewModel @Inject constructor(
         return reparto
     }
 
-    fun quitarPropina(): RepartoDeParte? {
-        if (!puedePrepararOtraParte() || lecturaMixtaPendiente != null) return null
-        val cuenta = estadoDeLaCuenta.value?.takeIf { it.esRepartible() } ?: return null
-        currentTipCents = 0
-        val parte = montoDeParte ?: run {
-            _state.value = PaymentFlowState.SelectingPaymentMethod(cuenta.faltaCents)
-            return null
+    class AvisoDePropina internal constructor(
+        val titulo: String,
+        val propinaCents: Int,
+        internal val intentarSinPropina: () -> Unit,
+    )
+
+    private val _avisoDePropina = MutableStateFlow<AvisoDePropina?>(null)
+    val avisoDePropina: StateFlow<AvisoDePropina?> = _avisoDePropina.asStateFlow()
+
+    private fun prepararParteParaElMedio(
+        montoCents: Int,
+        llevaPropina: Boolean,
+        esEfectivo: Boolean,
+        intentarSinPropina: () -> Unit,
+    ): Boolean {
+        val reparto = fijarMontoDeLaParte(montoCents, llevaPropina, esEfectivo)
+        if (reparto is RepartoDeParte.PropinaDebeIrEnEstePago) {
+            _avisoDePropina.value = AvisoDePropina(
+                titulo = if (llevaPropina) "Este monto no cubre la propina" else "Esta forma de pago no lleva propina",
+                propinaCents = reparto.propinaCents,
+                intentarSinPropina = intentarSinPropina,
+            )
         }
-        val monto = if (parte.esEfectivo) parte.montoCents else parte.montoCents.coerceAtMost(cuenta.faltaCents)
-        return fijarMontoDeLaParte(monto, parte.llevaPropina, parte.esEfectivo)
+        return reparto is RepartoDeParte.Ok
     }
 
-    private fun bloquearCobroMixto(): Boolean {
+    fun elegirOtraForma(aviso: AvisoDePropina? = _avisoDePropina.value) {
+        if (aviso == null || aviso !== _avisoDePropina.value) return
+        _avisoDePropina.value = null
+        val cuenta = estadoDeLaCuenta.value?.takeIf { it.esRepartible() } ?: return
+        if (bloquearCobroMixto() || isProcessingPayment) return
+        selectedMethod = null
+        manualMethod = null
+        selectedTender = null
+        _state.value = PaymentFlowState.SelectingPaymentMethod(cuenta.faltaCents + currentTipCents)
+    }
+
+    fun quitarPropina(aviso: AvisoDePropina? = _avisoDePropina.value): RepartoDeParte? {
+        if (aviso !== _avisoDePropina.value || _repartoDeParte.value !is RepartoDeParte.PropinaDebeIrEnEstePago) return null
+        val apertura = aperturaMixta ?: return null
+        if (!sigueLaAperturaMixta(apertura, paymentGeneration, contextoDeLaMesaDelCobro)) return null
+        // Consumir el aviso antes de volver a entrar a la misma puerta de cobro.
+        _avisoDePropina.value = null
+        if (!puedePrepararOtraParte()) {
+            if (aviso != null && sinConexionDePagoMixto() && !bloquearCobroMixto() && !isProcessingPayment) {
+                volverAlTotalSinConexion()
+            }
+            return null
+        }
+        val cuenta = estadoDeLaCuenta.value?.takeIf { it.esRepartible() } ?: return null
+        val parte = montoDeParte ?: return null
+        val monto = if (parte.esEfectivo) parte.montoCents else parte.montoCents.coerceAtMost(cuenta.faltaCents)
+        currentTipCents = 0
+        if (aviso != null) _state.value = PaymentFlowState.SelectingPaymentMethod(cuenta.faltaCents)
+        val reparto = fijarMontoDeLaParte(monto, parte.llevaPropina, parte.esEfectivo)
+        if (reparto is RepartoDeParte.Ok) aviso?.intentarSinPropina?.invoke()
+        return reparto
+    }
+
+    private fun bloquearCobroMixto(): Boolean =
+        aperturaMixta?.aceptaToquesPendientes == false || bloquearPorEstadoDelCobroMixto()
+
+    private fun bloquearPorEstadoDelCobroMixto(): Boolean {
         val estado = _state.value
-        return estado is LeyendoLaCuenta || aperturaMixta != null &&
-            (lecturaMixtaPendiente != null || estadoDeLaCuenta.value?.permiteCobrar == false ||
+        val cuenta = estadoDeLaCuenta.value
+        return _avisoDePropina.value != null || estado is LeyendoLaCuenta || aperturaMixta != null &&
+            (lecturaMixtaPendiente != null || cuenta?.permiteCobrar == false ||
+                (estado is PaymentFlowState.CollectingTip && cuenta?.esRepartible() == true) ||
                 estado is PaymentFlowState.Undetermined || estado is PaymentFlowState.Success)
     }
 
@@ -2961,10 +3016,29 @@ class PaymentFlowViewModel @Inject constructor(
             tarjetasRepository?.refrescarAjustes(venue)
         if (venue == secureStorage.venueId) filaDeSaldo.value = conductaDeSaldo()
     }
-    suspend fun cobrarConSaldo(identificada: TarjetaIdentificada, montoCents: Int): DesenlaceDeCobro {
+    suspend fun abrirHojaDeSaldo(): Boolean {
+        val sigueElToque = aperturaMixta?.let { vigenciaDelToqueMixto() }
+        if (sigueElToque != null && (_state.value !is PaymentFlowState.SelectingPaymentMethod || !sigueElToque())) return false
+        actualizarFilaDeSaldo()
+        return filaDeSaldo.value.habilitada && sigueElToque?.invoke() != false
+    }
+
+    suspend fun cobrarConSaldo(
+        identificada: TarjetaIdentificada,
+        montoCents: Int,
+        sigueLaHoja: (() -> Boolean)? = null,
+    ): DesenlaceDeCobro {
+        val sigueElToque = aperturaMixta?.let { vigenciaDelToqueMixto() }
+        fun puedeEnviar(): Boolean = sigueLaHoja?.invoke() != false &&
+            (sigueElToque == null || _state.value is PaymentFlowState.SelectingPaymentMethod && sigueElToque())
+
+        val sinEnviar = DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
+        if (!puedeEnviar()) return sinEnviar
         if (conMaquina()) return DesenlaceDeCobro.NoSalio(com.avoqado.pos.maquina.TEXTO_SOLO_MAQUINA_O_TARJETA).also { resultadoDeSaldo.value = it }
         // Codex código r2 H1: con la máquina apagada, la venta con su efectivo en duda tampoco se cobra con saldo.
-        if (maquina?.revisarSinMaquina == true && maquina.ventaBloqueadaEnDisco()) {
+        val bloqueadaPorMaquina = maquina?.takeIf { it.revisarSinMaquina }?.ventaBloqueadaEnDisco() == true
+        if (!puedeEnviar()) return sinEnviar
+        if (bloqueadaPorMaquina) {
             return DesenlaceDeCobro.NoSalio(com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA).also { resultadoDeSaldo.value = it }
         }
         if (bloqueoDeEntregaDeSaldo()) return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_RECUPERAR).also { resultadoDeSaldo.value = it }
@@ -2975,7 +3049,8 @@ class PaymentFlowViewModel @Inject constructor(
         val epoch = paymentGeneration
         try {
             val fila = conductaDeSaldo()
-            if (!fila.habilitada) return DesenlaceDeCobro.NoSalio(fila.motivo ?: TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
+            if (!puedeEnviar()) return sinEnviar
+            if (!fila.habilitada || bloquearCobroMixto()) return DesenlaceDeCobro.NoSalio(fila.motivo ?: TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 .also { resultadoDeSaldo.value = it }
             if (venue == null || venue != secureStorage.venueId || epoch != paymentGeneration)
                 return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO).also {resultadoDeSaldo.value=it}
@@ -3195,6 +3270,7 @@ class PaymentFlowViewModel @Inject constructor(
         completionAlSalirMixto = null
         _estadoDeLaCuenta.value = null
         _avisoPagoMixto.value = null
+        _avisoDePropina.value = null
         lecturaMixtaPendiente = null
         montoDeParte = null
         _repartoDeParte.value = null
@@ -3571,11 +3647,22 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 
+    fun abrirPropinaDesdeElCobro() {
+        val cuenta = estadoDeLaCuenta.value?.takeIf { it.esRepartible() } ?: return
+        if (_state.value !is PaymentFlowState.SelectingPaymentMethod || !puedePrepararOtraParte()) return
+        _state.value = PaymentFlowState.CollectingTip(cuenta.faltaCents, currentRating)
+    }
+
+    fun cerrarPropina() {
+        submitTip(if (estadoDeLaCuenta.value?.esRepartible() == true) currentTipCents else 0)
+    }
+
     fun submitTip(tipCents: Int) {
         // 🔴 MONEY: un toque tardío del cliente NO puede cambiar la propina con
         // el cajero ya en método de pago / efectivo / terminal — cambiaría el
         // total por debajo de una pantalla que ya mostraba otro.
         if (_state.value !is PaymentFlowState.CollectingTip) return
+        if (estadoDeLaCuenta.value?.esRepartible() == true) limpiarMontoDeParte()
         currentTipCents = tipCents
         val amount = currentBaseAmount()
 
@@ -3594,7 +3681,10 @@ class PaymentFlowViewModel @Inject constructor(
             // duda o terminado), tampoco tarjeta: se lee el disco, no la pantalla.
             if (method == PaymentMethod.CASH) return
             // Codex código r1 #1: tras leer el disco se vuelve a preguntar, síncrono, si la máquina la apartó mientras tanto.
-            viewModelScope.launch { if (!caja.bloqueaLaTarjeta() && !caja.apartadaAhora()) elegirMetodo(method) }
+            val sigueElToque = vigenciaDelToqueMixto()
+            viewModelScope.launch {
+                if (!caja.bloqueaLaTarjeta() && !caja.apartadaAhora() && sigueElToque()) elegirMetodo(method)
+            }
             return
         }
         siLaVentaNoEsperaALaMaquina { elegirMetodo(method) }
@@ -3607,7 +3697,24 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private fun siLaVentaNoEsperaALaMaquina(accion: () -> Unit) {
         val caja = maquina?.takeIf { it.revisarSinMaquina } ?: return accion()
-        viewModelScope.launch { if (!caja.ventaBloqueadaEnDisco()) accion() }
+        val sigueElToque = vigenciaDelToqueMixto()
+        viewModelScope.launch { if (!caja.ventaBloqueadaEnDisco() && sigueElToque()) accion() }
+    }
+
+    private fun vigenciaDelToqueMixto(): () -> Boolean {
+        val apertura = aperturaMixta?.takeIf { estadoDeLaCuenta.value?.esRepartible() == true }
+            ?: return { estadoDeLaCuenta.value?.esRepartible() != true }
+        val generacion = paymentGeneration
+        val contexto = contextoDeLaMesaDelCobro
+        val fase = _state.value
+        val parte = montoDeParte
+        val forma = selectedMethod
+        val recibido = lastCashTenderedCents
+        // Abrir y cerrar la propina puede volver a mostrar el mismo total con una fase nueva.
+        return {
+            !bloquearCobroMixto() && fase === _state.value && parte === montoDeParte && forma == selectedMethod &&
+                recibido == lastCashTenderedCents && sigueLaAperturaMixta(apertura, generacion, contexto)
+        }
     }
 
     private fun elegirMetodo(method: PaymentMethod) {
@@ -3620,7 +3727,9 @@ class PaymentFlowViewModel @Inject constructor(
             when (method) {
                 PaymentMethod.CARD -> {
                     val monto = montoParaElegirForma(cuenta)
-                    if (fijarMontoDeLaParte(monto, llevaPropina = true, esEfectivo = false) !is RepartoDeParte.Ok) return
+                    if (!prepararParteParaElMedio(monto, llevaPropina = true, esEfectivo = false) {
+                            selectPaymentMethod(method)
+                        }) return
                 }
                 PaymentMethod.CASH -> if (montoDeParte?.esEfectivo == false || parteMixtaInvalida()) limpiarMontoDeParte()
             }
@@ -3703,7 +3812,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (cuentaParaRepartir != null) {
             val llevaPropina = choice !is com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender || choice.option.captureTip
             val monto = montoParaElegirForma(cuentaParaRepartir)
-            if (fijarMontoDeLaParte(monto, llevaPropina, esEfectivo = false) !is RepartoDeParte.Ok) return
+            if (!prepararParteParaElMedio(monto, llevaPropina, esEfectivo = false) { confirmManualChoice(choice) }) return
         } else if (cuenta != null && montoDeParte != null && !cobroCompletoSinRedPorRutaLegada()) {
             volverAlTotalSinConexion()
             return
@@ -4626,7 +4735,9 @@ class PaymentFlowViewModel @Inject constructor(
                 ) {
                     // Sin una parte de efectivo elegida, el preset o teclado sí define una nueva.
                     if (!sinConexionDePagoMixto()) {
-                        if (fijarMontoDeLaParte(cashReceivedCents, llevaPropina = true, esEfectivo = true) !is RepartoDeParte.Ok) return
+                        if (!prepararParteParaElMedio(cashReceivedCents, llevaPropina = true, esEfectivo = true) {
+                                confirmCashPreset(cashReceivedCents)
+                            }) return
                     } else if (montoDeParte != null) {
                         volverAlTotalSinConexion()
                         return
@@ -5676,21 +5787,16 @@ class PaymentFlowViewModel @Inject constructor(
             recheckCardCharge()
             return
         }
+        // La consulta de una llave ya guardada sigue disponible aunque se haya cerrado la entrada a cobros nuevos.
+        // Un desenlace sin cargo solamente ofrece terminales: el siguiente envío requiere otro toque.
+        val pendiente = undeterminedRequestId.takeIf { selectedMethod == PaymentMethod.CARD }
+        if (pendiente != null) {
+            if (!bloquearPorEstadoDelCobroMixto()) reconcileThenOffer(pendiente, currentBaseAmount() + currentTipCents)
+            return
+        }
         if (bloquearCobroMixto()) return
         when (selectedMethod) {
-            PaymentMethod.CARD -> {
-                val total = currentBaseAmount() + currentTipCents
-                // 🔴 NUNCA cobrar de nuevo sin preguntar antes cómo quedó el intento anterior.
-                // Este `retry()` mandaba directo a "Seleccionar terminal" y cobró una tarjeta
-                // dos veces (2026-08-10). Si queda un cobro sin resolver, primero se consulta;
-                // sólo si CONSTA que no hubo cargo se ofrece cobrar.
-                val pending = undeterminedRequestId
-                if (pending != null) {
-                    reconcileThenOffer(pending, total)
-                    return
-                }
-                ofrecerTerminales(total)
-            }
+            PaymentMethod.CARD -> ofrecerTerminales(currentBaseAmount() + currentTipCents)
             PaymentMethod.CASH -> {
                 val tendered = lastCashTenderedCents ?: (currentBaseAmount() + currentTipCents)
                 processCashPayment(tendered)
@@ -6781,7 +6887,15 @@ class PaymentFlowViewModel @Inject constructor(
      */
     /** El cajero salió sin cobrar sin pasar por «Cancelar»: una cuenta de vales que armó ESTE cobro se suelta (Codex r4 #6). */
     fun alSalirSinCobrar() {
+        cerrarEntradaDePagoMixto()
         if (areaTicketRepository.session.cobroQueLaArmo == cobroDeValesId) soltarApartadoDeVales()
+    }
+
+    fun cerrarEntradaDePagoMixto(apertura: String? = aperturaEnCurso) {
+        val mixta = aperturaMixta?.takeIf { apertura == aperturaEnCurso } ?: return
+        // Deja sin vigencia los toques de cobro de esta pantalla. La reserva y su resultado tienen su propio dueño.
+        mixta.aceptaToquesPendientes = false
+        _avisoDePropina.value = null
     }
 
     /**
@@ -6850,6 +6964,7 @@ class PaymentFlowViewModel @Inject constructor(
     private fun salirDelFlujo() {
         // Codex código r3 #5: salir de este cobro cierra su apertura en la máquina: lo que regrese tarde ya no la enciende.
         maquina?.cerrar()
+        cerrarEntradaDePagoMixto()
         terminarPermiso(cobrado = false)
         _state.value = PaymentFlowState.Loading
         _debeSalir.value = true
