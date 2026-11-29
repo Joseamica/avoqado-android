@@ -29,6 +29,13 @@ class KioskPantallaEnLaD3Test {
     }
 
     @Test
+    fun `el aviso va encima de la lista sin apartar una franja y el pie lleva el logo`() {
+        assertTrue("el aviso volvió a apartar su franja", "Notice(notice, onNoticeOk, Modifier.align(Alignment.BottomCenter))" in pantalla)
+        assertTrue("franja fija del aviso", "NOTICE_HEIGHT" !in pantalla)
+        assertTrue("«Powered by» sin logo", "R.drawable.avoqado_logo_inline_black" in pantalla)
+    }
+
+    @Test
     fun `el panel compacto cabe sin deslizar`() {
         assertTrue("teclas de 72 dp en 601 dp de alto", "keyHeight = if (compact) 60.dp else null" in pantalla)
     }

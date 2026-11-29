@@ -13,6 +13,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -148,14 +152,25 @@ fun KioskScreen(
                 is KioskContent.Trouble -> Trouble(c) { state.onRestart?.invoke() }
             }
         }
-        // D2: al pie de TODAS las pantallas del kiosco; fuera del cuerpo, así no empuja la lista ni tapa el pie.
-        Text(
-            text = "Powered by Avoqado",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-        )
+        // D2: al pie de TODAS las pantallas del kiosco, con el logo (founder, 29-nov); fuera del cuerpo, así no empuja la
+        // lista ni tapa el pie. Letras negras sobre fondo claro y blancas sobre oscuro, como la pantalla del cliente.
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Powered by", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(6.dp))
+            Image(
+                painter = painterResource(
+                    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) com.avoqado.pos.R.drawable.avoqado_logo_inline_white
+                    else com.avoqado.pos.R.drawable.avoqado_logo_inline_black,
+                ),
+                contentDescription = "Avoqado",
+                modifier = Modifier.height(14.dp),
+                contentScale = ContentScale.FillHeight,
+            )
+        }
     }
 }
 
@@ -294,7 +309,7 @@ private fun Roster(
                         }
                         // Con 20 nombres en la pantalla normal sólo caben 4 filas: que se vea que hay más (D3, F1). Sin toque:
                         // el renglón de abajo sigue respondiendo.
-                        if (listState.canScrollForward) {
+                        if (listState.canScrollForward && notice == null) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -311,6 +326,10 @@ private fun Roster(
                                 )
                             }
                         }
+                        // 🔴 El aviso («¡Listo!», «Ya habías…») va ENCIMA del final de la lista, no en una franja apartada: esa franja
+                        // vacía se comía dos filas de nombres casi siempre (founder, 29-nov). Encima tampoco mueve nada bajo el dedo
+                        // de nadie, y se toca entero para cerrarlo, así que un toque no cae en el nombre de abajo.
+                        if (notice != null) Notice(notice, onNoticeOk, Modifier.align(Alignment.BottomCenter))
                     }
                 }
 
@@ -324,11 +343,6 @@ private fun Roster(
                     Sub("Sin conexión · Tu llegada quedó guardada y se envía sola.")
                 }
 
-                // 🔴 ZONA DE AVISO, de alto FIJO y DEBAJO de la lista: si creciera empujaría la lista y el toque de quien
-                // viene atrás caería en el hueco (visto en la D3).
-                Notice(notice, onNoticeOk)
-
-                Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     if (onSeePacks != null) FooterAction("Comprar paquete", onClick = onSeePacks)
                 }
@@ -484,14 +498,11 @@ private fun PanelButton(label: String, enabled: Boolean, onClick: () -> Unit) {
  * El aviso de la llegada: «¡Listo, Sofía!» + «Cama 4», o «Ya habías registrado tu llegada», con su botón OK. El conductor
  * lo cierra solo a los 5 s ([KioskState.NOTICE_MS]).
  *
- * 🔴 De alto FIJO y debajo de la lista: vacío reserva su espacio en silencio y, al aparecer, nada de arriba se mueve.
+ * 🔴 Va ENCIMA del final de la lista (no aparta espacio): al aparecer nada se mueve, y se toca entero para cerrarlo.
  */
 @Composable
-private fun Notice(notice: KioskNotice?, onOk: () -> Unit) {
-    Box(
-        modifier = Modifier.fillMaxWidth().height(NOTICE_HEIGHT),
-        contentAlignment = Alignment.Center,
-    ) {
+private fun Notice(notice: KioskNotice?, onOk: () -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         if (notice == null) return@Box
         val (titulo, detalle) = when (notice) {
             is KioskNotice.Arrived -> "¡Listo, ${notice.firstName}!" to notice.spotLabel
@@ -502,6 +513,7 @@ private fun Notice(notice: KioskNotice?, onOk: () -> Unit) {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .clickable(onClick = onOk)
                 .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -522,9 +534,6 @@ private fun Notice(notice: KioskNotice?, onOk: () -> Unit) {
         }
     }
 }
-
-/** Lo que mide la zona del aviso, ocupada o no. Fijo: que nada se mueva. */
-private val NOTICE_HEIGHT = 88.dp
 
 /** Acción discreta del pie: el kiosco es para llegar, comprar es lo secundario. */
 @Composable
