@@ -888,11 +888,13 @@ class SyncOutbox @Inject constructor(
     }
 
     /**
-     * Codex r6 #5 y r7: las aperturas de ficha (con nombre) ya confirmadas después de la secuencia [desdeSeq] (la última que el plano vio
-     * resuelta), las más nuevas primero, a lo más [tope]. La tarjeta pudo no guardarse antes del acuse.
+     * Codex r6 #5, r7 y r8 #3: TODAS las aperturas de ficha (con nombre) ya confirmadas después de la secuencia [desdeSeq] (la última que el
+     * plano vio resuelta), en orden de la cola, leídas por páginas de [PAGINA_DE_CONFIRMADAS] (sin un tope que esconda una cuenta viva).
+     * La tarjeta pudo no guardarse antes del acuse. Se purgan a los 7 días (`ACKED_TTL_MS`).
      */
-    suspend fun aperturasConNombreConfirmadas(venueId: String, desdeSeq: Long, tope: Int): List<AperturaPendiente> = withContext(Dispatchers.IO) {
-        dao.aperturasConNombreConfirmadas(venueId, desdeSeq, tope).mapNotNull { aperturaDe(it.payloadJson, it.createdAt, confirmada = true, it.seq) }
+    suspend fun aperturasConNombreConfirmadas(venueId: String, desdeSeq: Long): List<AperturaPendiente> = withContext(Dispatchers.IO) {
+        paginarPorSecuencia(desdeSeq, PAGINA_DE_CONFIRMADAS, { desde, tope -> dao.aperturasConNombreConfirmadas(venueId, desde, tope) }) { it.seq }
+            .mapNotNull { aperturaDe(it.payloadJson, it.createdAt, confirmada = true, it.seq) }
     }
 
     private fun aperturaDe(payloadJson: String, creadaEn: Long, confirmada: Boolean, seq: Long = 0): AperturaPendiente? = runCatching {
@@ -1039,3 +1041,18 @@ data class AperturaPendiente(
     /** La secuencia de la cola (sólo en las confirmadas: la marca de hasta dónde el plano ya las vio resueltas). */
     val seq: Long = 0,
 )
+
+/** Codex r8 #3: cuántas aperturas confirmadas se leen por página. */
+internal const val PAGINA_DE_CONFIRMADAS = 50
+
+/** Lee [leer] por páginas de [pagina], en orden de secuencia, desde [desde] hasta que una página llega incompleta (todas, sin tope). */
+internal suspend fun <T> paginarPorSecuencia(desde: Long, pagina: Int, leer: suspend (Long, Int) -> List<T>, seqDe: (T) -> Long): List<T> {
+    val todas = mutableListOf<T>()
+    var cursor = desde
+    while (true) {
+        val filas = leer(cursor, pagina)
+        todas += filas
+        if (filas.size < pagina) return todas
+        cursor = seqDe(filas.last())
+    }
+}

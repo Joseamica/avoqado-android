@@ -913,7 +913,7 @@ class TableOrderCuentaGarantizadaTest {
         try {
             a.addCustomAmount("Ronda A", 11000); a.sendRound(); advanceUntilIdle(); assertTrue(a.exitToFloor())
             f.startOrdering(table("b", "t2")) {}; val b = session.current()
-            coEvery { repository.cancelOrder(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
             coEvery { repository.clearTable(any(), any(), any()) } returns Result.success(Unit)
             var completed = false
             every { repository.tables } returns MutableStateFlow(listOf(table(), table("b", "t2"))) // r7: la cuenta sigue en su mesa
@@ -943,7 +943,7 @@ class TableOrderCuentaGarantizadaTest {
             val target = session.current()!!.copy(saldoSinRedConocido = true, valorRondasSinRedCents = 7000)
             session.start(target, ownedVenue); assertTrue(a.exitToFloor())
             f.startOrdering(table("other", "t3")) {}; val other = session.current()
-            coEvery { repository.mergeOrders(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
             var finished = false
             every { repository.tables } returns MutableStateFlow(listOf(table(), table("target", "t2"))) // r7: siguen en su mesa
             f.bulkUnir(table("target", "t2"), listOf(table())) { ok, fail, _ -> assertEquals(1, ok); assertEquals(0, fail); finished = true }

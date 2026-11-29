@@ -162,7 +162,7 @@ class F04SyncSequenceSqlTest {
         }
     }
 
-    @Test fun `r7 las aperturas confirmadas que lee Mesas son solo de ficha, de su sucursal, despues de la ultima vista y con tope`() = runBlocking {
+    @Test fun `r7 las aperturas confirmadas que lee Mesas son solo de ficha, de su sucursal, despues de la ultima vista, en orden y por paginas`() = runBlocking {
         Fixture().use { f ->
             fun apertura(id: String, venue: String = "v1", status: String = "ACKED", nombre: Boolean = true, type: String = "OPEN_TABLE") =
                 intent(id, venue, status).copy(type = type,
@@ -173,9 +173,22 @@ class F04SyncSequenceSqlTest {
             f.write { f.dao.insertWithNextSeq(apertura("pendiente", status = "PENDING")) }
             f.write { f.dao.insertWithNextSeq(apertura("ronda", type = "ADD_ITEMS")) }
             f.write { f.dao.insertWithNextSeq(apertura("otra", venue = "v2")) }
-            assertEquals(listOf("ficha-4", "ficha-3", "ficha-2", "ficha-1"), f.dao.aperturasConNombreConfirmadas("v1", 1, 50).map { it.id })
-            assertEquals(listOf("ficha-4", "ficha-3"), f.dao.aperturasConNombreConfirmadas("v1", 1, 2).map { it.id })
+            assertEquals(listOf("ficha-1", "ficha-2", "ficha-3", "ficha-4"), f.dao.aperturasConNombreConfirmadas("v1", 1, 50).map { it.id })
+            assertEquals(listOf("ficha-1", "ficha-2"), f.dao.aperturasConNombreConfirmadas("v1", 1, 2).map { it.id })
             assertTrue(f.dao.aperturasConNombreConfirmadas("v1", 5, 50).isEmpty())
+        }
+    }
+
+    /** Codex r8 #3: con más de una página (120 > 50) se leen todas, por la secuencia; ninguna cuenta viva se queda fuera. */
+    @Test fun `r8-3 las aperturas confirmadas se leen por paginas hasta agotarlas`() = runBlocking {
+        Fixture().use { f ->
+            for (i in 1..120) f.write { f.dao.insertWithNextSeq(intent("a-$i", status = "ACKED").copy(type = "OPEN_TABLE",
+                payloadJson = "{\"tableId\":\"f1\",\"localOrderId\":\"l-$i\",\"customerName\":\"Juan\"}")) }
+            var lecturas = 0
+            val todas = paginarPorSecuencia(0L, PAGINA_DE_CONFIRMADAS, { desde, tope -> lecturas++; f.dao.aperturasConNombreConfirmadas("v1", desde, tope) }) { it.seq }
+            assertEquals((1..120).map { "a-$it" }, todas.map { it.id })
+            assertEquals(3, lecturas)
+            assertTrue(paginarPorSecuencia(120L, PAGINA_DE_CONFIRMADAS, { d, t -> f.dao.aperturasConNombreConfirmadas("v1", d, t) }) { it.seq }.isEmpty())
         }
     }
 

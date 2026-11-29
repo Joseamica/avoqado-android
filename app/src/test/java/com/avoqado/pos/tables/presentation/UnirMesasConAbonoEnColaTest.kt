@@ -37,7 +37,7 @@ class UnirMesasConAbonoEnColaTest {
     private fun vm(): TablesViewModel {
         every { repository.tables } returns MutableStateFlow(listOf(destino, origen))
         every { repository.isLoading } returns MutableStateFlow(false)
-        coEvery { repository.mergeOrders(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { cola.efectivoDelPedido(any()) } answers {
             val id = firstArg<String>()
             if (id in efectivo) efectivo[id] ?: throw IllegalStateException("disco") else EfectivoDelPedido.NINGUNO
@@ -62,12 +62,12 @@ class UnirMesasConAbonoEnColaTest {
         try {
             efectivo["order-C"] = EfectivoDelPedido.EN_COLA // la SEGUNDA cuenta de la mesa: tampoco se une la primera
             assertEquals(Triple(0, 2, FUSIONAR_COBRO_SIN_SINCRONIZAR), unir(subject))
-            coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any()) }
+            coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any(), any()) }
 
             efectivo["order-C"] = EfectivoDelPedido.NINGUNO // ya subió: se unen las dos
             assertEquals(Triple(2, 0, null), unir(subject))
-            coVerify(exactly = 1) { repository.mergeOrders(venue, "order-B", "order-A") }
-            coVerify(exactly = 1) { repository.mergeOrders(venue, "order-B", "order-C") }
+            coVerify(exactly = 1) { repository.mergeOrders(venue, "order-B", "order-A", any()) }
+            coVerify(exactly = 1) { repository.mergeOrders(venue, "order-B", "order-C", any()) }
         } finally { subject.viewModelScope.cancel() }
     }
 
@@ -75,13 +75,13 @@ class UnirMesasConAbonoEnColaTest {
     @Test fun `P2 D62 un abono que nace a media union frena la cuenta que falta`() = runTest {
         val subject = vm()
         try {
-            coEvery { repository.mergeOrders(any(), any(), "order-A") } answers {
+            coEvery { repository.mergeOrders(any(), any(), "order-A", any()) } answers {
                 efectivo["order-C"] = EfectivoDelPedido.EN_COLA
                 Result.success(Unit)
             }
             assertEquals(Triple(1, 1, FUSIONAR_COBRO_SIN_SINCRONIZAR), unir(subject))
-            coVerify(exactly = 1) { repository.mergeOrders(venue, "order-B", "order-A") }
-            coVerify(exactly = 0) { repository.mergeOrders(any(), any(), "order-C") }
+            coVerify(exactly = 1) { repository.mergeOrders(venue, "order-B", "order-A", any()) }
+            coVerify(exactly = 0) { repository.mergeOrders(any(), any(), "order-C", any()) }
         } finally { subject.viewModelScope.cancel() }
     }
 
@@ -96,7 +96,26 @@ class UnirMesasConAbonoEnColaTest {
             drafts.promote(venue, "local-A", "order-A") // A nació sin red; tras reiniciar sólo el disco sabe que fue «local-A»
             efectivo["local-A"] = EfectivoDelPedido.EN_COLA
             assertEquals(FUSIONAR_COBRO_SIN_SINCRONIZAR, unir(subject)?.third)
-            coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any()) }
+            coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    /** Codex r8 #2: una ficha que ya cambió de lugar se excluye ANTES de revisar su efectivo: no frena a las demás. */
+    @Test fun `r8-2 una ficha movida con efectivo en la cola se excluye y las demas se unen`() = runTest {
+        val juan = OpenCheckSummary("order-J", "J-1", name = "Juan")
+        val tarjeta = DiningTable("f1", "Barra 1", isTabSlot = true, openOrders = listOf(juan)) // la foto del diálogo
+        val subject = vm()
+        every { repository.tables } returns MutableStateFlow(listOf(destino, origen, DiningTable("f1", "Barra 1", isTabSlot = true),
+            DiningTable("t-3", "3", openOrders = listOf(juan)))) // otra caja movió a Juan a la mesa 3
+        try {
+            efectivo["order-J"] = EfectivoDelPedido.EN_COLA
+            var resultado: Triple<Int, Int, String?>? = null
+            subject.bulkUnir(destino, listOf(origen, tarjeta)) { ok, fail, err -> resultado = Triple(ok, fail, err) }
+            advanceUntilIdle()
+            assertEquals(Triple(2, 1, com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR), resultado)
+            coVerify(exactly = 1) { repository.mergeOrders(venue, "order-B", "order-A", any()) }
+            coVerify(exactly = 1) { repository.mergeOrders(venue, "order-B", "order-C", any()) }
+            coVerify(exactly = 0) { repository.mergeOrders(any(), any(), "order-J", any()) }
         } finally { subject.viewModelScope.cancel() }
     }
 }

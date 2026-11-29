@@ -12,8 +12,6 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "TableServiceRepository"
-/** Codex r7: a lo más tantas aperturas de ficha confirmadas por lectura (las más nuevas). */
-internal const val TOPE_DE_CONFIRMADAS = 50
 /**
  * Cobrada en el servidor: no se reabre (otro cobro es venta nueva). Cancelada o borrada NO cuentan: un abono cobrado sin red
  * que llega tarde la reabre (avoqado-server `estadoAlRecibirDinero`, `services/shared/orderBalance.ts`; Codex r7).
@@ -298,8 +296,8 @@ class TableServiceRepository @Inject constructor(
         // D8: cómo estaba el trabajo de cada cuenta soltada ANTES del GET (una respuesta pedida antes de que suba no la suelta).
         val estadoDeMarcas = marcas.associateWith { estadoDeLaMarca(venueId, it) }
         // Codex r6 #5: las aperturas confirmadas ANTES del GET quedan resueltas por su respuesta (la trae o ya se cerró). Sin leerlas, como antes.
-        // r7: sólo las de ficha confirmadas desde la última vista, con tope (no el historial), y fuera del hilo de pantalla.
-        val confirmadasAntes = try { syncOutbox.aperturasConNombreConfirmadas(venueId, ultimaConfirmadaVista, TOPE_DE_CONFIRMADAS) }
+        // r7 / r8 #3: sólo las de ficha confirmadas desde la última vista (todas, por páginas; no el historial), fuera del hilo de pantalla.
+        val confirmadasAntes = try { syncOutbox.aperturasConNombreConfirmadas(venueId, ultimaConfirmadaVista) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
         _isLoading.value = true
         try {
@@ -527,7 +525,7 @@ class TableServiceRepository @Inject constructor(
     /** Siempre dentro de `floorWrites`: [conAperturasPendientes] sobre el plano cargado; si rearmó alguna, se guarda antes de pintarla. */
     private suspend fun reponerAperturas(venueId: String) {
         if (loadedVenueId != venueId) return
-        val confirmadas = try { syncOutbox.aperturasConNombreConfirmadas(venueId, ultimaConfirmadaVista, TOPE_DE_CONFIRMADAS) }
+        val confirmadas = try { syncOutbox.aperturasConNombreConfirmadas(venueId, ultimaConfirmadaVista) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyList() }
         val tables = conAperturasPendientes(venueId, _tables.value, liberadas, confirmadas)
         if (tables == _tables.value) return
@@ -769,13 +767,17 @@ class TableServiceRepository @Inject constructor(
      * Sin red cae al outbox: el reducer resuelve ambos cheques y valida propiedad
      * de mesa en los DOS — absorber el cheque de otro mesero es modificar el suyo.
      */
-    suspend fun mergeOrders(venueId: String, orderId: String, sourceOrderId: String): Result<Unit> = runCatching {
-        apiService.mergeOrders(venueId, orderId, MergeOrdersRequest(sourceOrderId, porCuenta = true))
+    suspend fun mergeOrders(venueId: String, orderId: String, sourceOrderId: String,
+        /** Ola 4: dónde estaban el destino y el origen al elegirlos; el SERVIDOR rechaza con `ORDER_MOVED` si cambiaron. */
+        esperado: EsperadoDeUnir? = null,
+    ): Result<Unit> = runCatching {
+        apiService.mergeOrders(venueId, orderId, MergeOrdersRequest(sourceOrderId, porCuenta = true, esperado = esperado))
         Unit
     }.orQueueOffline(venueId, "MERGE_ORDERS", Unit) {
         putOrderRef(orderId)
         put("sourceOrderId", kotlinx.serialization.json.JsonPrimitive(sourceOrderId))
         put("porCuenta", kotlinx.serialization.json.JsonPrimitive(true)) // la misma marca que en línea (Codex r5 #1)
+        esperado?.let { put("esperado", cacheJson.encodeToJsonElement(EsperadoDeUnir.serializer(), it)) }
     }.onFailure { Log.e(TAG, "❌ mergeOrders failed: ${it.message}") }
 
     /**
@@ -1001,12 +1003,16 @@ class TableServiceRepository @Inject constructor(
         Unit
     }
 
-    suspend fun cancelOrder(venueId: String, orderId: String, reason: String): Result<Unit> = runCatching {
-        apiService.cancelOrder(venueId, orderId, CancelOrderRequest(reason))
+    suspend fun cancelOrder(venueId: String, orderId: String, reason: String,
+        /** Ola 4: dónde estaba la cuenta al elegirla; el SERVIDOR la rechaza con `ORDER_MOVED` si cambió (también en la cola). */
+        esperado: EsperadoDeAnular? = null,
+    ): Result<Unit> = runCatching {
+        apiService.cancelOrder(venueId, orderId, CancelOrderRequest(reason, esperado))
         Unit
     }.orQueueOffline(venueId, "CANCEL_ORDER", Unit) {
         putOrderRef(orderId)
         put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
+        esperado?.let { put("esperado", cacheJson.encodeToJsonElement(EsperadoDeAnular.serializer(), it)) }
     }.onFailure { Log.e(TAG, "❌ cancelOrder failed: ${it.message}") }
 
     /**

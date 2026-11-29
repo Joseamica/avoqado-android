@@ -11,6 +11,10 @@ import com.avoqado.pos.tables.data.OpenCheckSummary
 fun etiquetaDeMesa(numero: String, esFicha: Boolean, nombreDeCuenta: String?): String =
     if (esFicha) nombreDeCuenta?.trim()?.takeIf { it.isNotEmpty() } ?: numero else "Mesa $numero"
 
+/** Ola 4: el código del SERVIDOR cuando la cuenta de Anular / Unir ya no estaba donde se eligió (HTTP 409 o el rechazo de la cola). */
+const val ORDER_MOVED = "ORDER_MOVED"
+const val CUENTA_CAMBIO_DE_LUGAR = "Esa cuenta cambió de lugar; vuelve a elegirla."
+
 /** La etiqueta de la cuenta principal de la mesa; en una tarjeta de «Sin mesa» ([soloLaCuenta]), la de SU cuenta. */
 val DiningTable.etiqueta: String get() = etiquetaDeMesa(number, isTabSlot, primaryCheck?.name)
 

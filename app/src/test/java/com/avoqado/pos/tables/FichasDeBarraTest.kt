@@ -52,6 +52,10 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -304,10 +308,10 @@ class FichasDeBarraTest {
     @Test fun `anular, asignar y unir desde la tarjeta de Ana tocan sólo su cuenta, no la de Juan en la misma ficha`() = runTest {
         val f = ficha(1, juan, ana)
         mesas.value = listOf(f, mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9")))) // r7: el destino también está en el plano
-        coEvery { repo.cancelOrder(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.assignOrder(any(), any(), any()) } returns Result.success(Unit)
-        coEvery { repo.mergeOrders(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
         val subject = vm()
         try {
             subject.bulkAnular(listOf(f.soloLaCuenta(ana)), "Error de entrada") { _, _, _ -> }
@@ -316,12 +320,12 @@ class FichasDeBarraTest {
             subject.bulkUnir(mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9"))), listOf(f.soloLaCuenta(ana))) { _, _, _ -> }
             advanceUntilIdle()
         } finally { subject.viewModelScope.cancel() }
-        coVerify(exactly = 1) { repo.cancelOrder(venue, "o-ana", "Error de entrada") }
-        coVerify(exactly = 0) { repo.cancelOrder(venue, "o-juan", any()) }
+        coVerify(exactly = 1) { repo.cancelOrder(venue, "o-ana", "Error de entrada", any()) }
+        coVerify(exactly = 0) { repo.cancelOrder(venue, "o-juan", any(), any()) }
         coVerify(exactly = 1) { repo.assignOrder(venue, "o-ana", "staff-2") }
         coVerify(exactly = 0) { repo.assignOrder(venue, "o-juan", any()) }
-        coVerify(exactly = 1) { repo.mergeOrders(venue, "o-mesa", "o-ana") }
-        coVerify(exactly = 0) { repo.mergeOrders(venue, any(), "o-juan") }
+        coVerify(exactly = 1) { repo.mergeOrders(venue, "o-mesa", "o-ana", any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(venue, any(), "o-juan", any()) }
     }
 
     @Test fun `la hoja de una tarjeta de ficha es la de SU cuenta`() = runTest {
@@ -496,8 +500,8 @@ class FichasDeBarraTest {
         val local = OpenCheckSummary(id = "local-1", orderNumber = "LOCAL-001", name = "Juan", isProvisional = true)
         val tarjeta = ficha(1, local).soloLaCuenta(local) // lo que el diálogo guardó al abrirse
         mesas.value = listOf(ficha(1, juan.copy(id = "o-srv")), mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9"))))
-        coEvery { repo.mergeOrders(any(), any(), any()) } returns Result.success(Unit)
-        coEvery { repo.cancelOrder(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         val subject = vm()
         every { repo.idVigente(venue, "local-1") } returns "o-srv" // el acuse llegó con el diálogo abierto
@@ -507,10 +511,10 @@ class FichasDeBarraTest {
             subject.bulkAnular(listOf(tarjeta), "Error de entrada") { _, _, _ -> }
             advanceUntilIdle()
         } finally { subject.viewModelScope.cancel() }
-        coVerify(exactly = 1) { repo.mergeOrders(venue, "o-mesa", "o-srv") }
-        coVerify(exactly = 0) { repo.mergeOrders(venue, any(), "local-1") }
-        coVerify(exactly = 1) { repo.cancelOrder(venue, "o-srv", "Error de entrada") }
-        coVerify(exactly = 0) { repo.cancelOrder(venue, "local-1", any()) }
+        coVerify(exactly = 1) { repo.mergeOrders(venue, "o-mesa", "o-srv", any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(venue, any(), "local-1", any()) }
+        coVerify(exactly = 1) { repo.cancelOrder(venue, "o-srv", "Error de entrada", any()) }
+        coVerify(exactly = 0) { repo.cancelOrder(venue, "local-1", any(), any()) }
     }
 
     // MARK: - Segunda ola (Codex r6)
@@ -534,8 +538,8 @@ class FichasDeBarraTest {
         val cola = mockk<SyncOutbox>(relaxed = true)
         val pendientes = mutableListOf<AperturaPendiente>()
         coEvery { cola.aperturasPendientes("v") } answers { pendientes.filter { !it.confirmada } }
-        coEvery { cola.aperturasConNombreConfirmadas("v", any(), any()) } answers {
-            pendientes.filter { it.confirmada && it.nombre != null && it.seq > secondArg<Long>() }.sortedByDescending { it.seq }.take(thirdArg<Int>())
+        coEvery { cola.aperturasConNombreConfirmadas("v", any()) } answers {
+            pendientes.filter { it.confirmada && it.nombre != null && it.seq > secondArg<Long>() }.sortedBy { it.seq }
         }
         return Plano(api, cola, mutableMapOf(), pendientes, mutableMapOf())
     }
@@ -599,9 +603,9 @@ class FichasDeBarraTest {
         val m3 = mesa.copy(id = "m3", number = "3", openOrders = listOf(juan)) // otra caja movió a Juan a la mesa 3
         val destino = mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9")))
         mesas.value = listOf(ficha(1), m3, destino)
-        coEvery { repo.cancelOrder(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
-        coEvery { repo.mergeOrders(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
         val anular = mutableListOf<Triple<Int, Int, String?>>()
         val unir = mutableListOf<Triple<Int, Int, String?>>()
         val subject = vm()
@@ -613,9 +617,9 @@ class FichasDeBarraTest {
             subject.bulkUnir(tarjeta, listOf(destino)) { ok, fail, m -> unir += Triple(ok, fail, m) }
             advanceUntilIdle()
         } finally { subject.viewModelScope.cancel() }
-        coVerify(exactly = 0) { repo.cancelOrder(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.cancelOrder(any(), any(), any(), any()) }
         coVerify(exactly = 0) { repo.clearTable(any(), any(), any()) }
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
         assertEquals(listOf(Triple(0, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR)), anular)
         assertEquals(listOf(Triple(0, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR), Triple(0, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR)), unir)
     }
@@ -626,7 +630,7 @@ class FichasDeBarraTest {
         val elegida = OpenCheckSummary("o-vieja", "ORD-1")
         val foto = mesa.copy(id = "m3", number = "3", openOrders = listOf(elegida)) // lo que el diálogo guardó al abrirse
         mesas.value = listOf(foto.copy(openOrders = listOf(OpenCheckSummary("o-nueva", "ORD-2")))) // cobrada y reabierta por otra caja
-        coEvery { repo.cancelOrder(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         var r: Triple<Int, Int, String?>? = null
         val subject = vm()
@@ -634,7 +638,7 @@ class FichasDeBarraTest {
             subject.bulkAnular(listOf(foto), "Error de entrada") { ok, fail, m -> r = Triple(ok, fail, m) }
             advanceUntilIdle()
         } finally { subject.viewModelScope.cancel() }
-        coVerify(exactly = 0) { repo.cancelOrder(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.cancelOrder(any(), any(), any(), any()) }
         coVerify(exactly = 0) { repo.clearTable(any(), any(), any()) }
         assertEquals(Triple(0, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR), r)
     }
@@ -644,7 +648,7 @@ class FichasDeBarraTest {
         val segunda = ficha(1, juan).soloLaCuenta(juan)
         val m3 = mesa.copy(id = "m3", number = "3")
         mesas.value = listOf(primera, ficha(1, juan), m3)
-        coEvery { repo.cancelOrder(venue, "o-1", any()) } answers {
+        coEvery { repo.cancelOrder(venue, "o-1", any(), any()) } answers {
             mesas.value = listOf(primera, ficha(1), m3.copy(openOrders = listOf(juan))) // otra caja mueve a Juan a la mesa 3
             Result.success(Unit)
         }
@@ -655,22 +659,124 @@ class FichasDeBarraTest {
             subject.bulkAnular(listOf(primera, segunda), "Error de entrada") { ok, fail, m -> r = Triple(ok, fail, m) }
             advanceUntilIdle()
         } finally { subject.viewModelScope.cancel() }
-        coVerify(exactly = 1) { repo.cancelOrder(venue, "o-1", any()) }
-        coVerify(exactly = 0) { repo.cancelOrder(venue, "o-juan", any()) }
+        coVerify(exactly = 1) { repo.cancelOrder(venue, "o-1", any(), any()) }
+        coVerify(exactly = 0) { repo.cancelOrder(venue, "o-juan", any(), any()) }
         coVerify(exactly = 0) { repo.clearTable(venue, "f1", any()) }
         assertEquals(Triple(1, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR), r)
     }
 
-    @Test fun `r7 el refresco sólo pide confirmadas de ficha desde la última vista, con tope, y no la de una mesa del plano`() = runTest {
+    @Test fun `r7 el refresco sólo pide confirmadas de ficha desde la última vista y no la de una mesa del plano`() = runTest {
         val p = plano(mesa, ficha(1), ficha(2))
         p.pendientes += juanEnF1(confirmada = true) // seq 7
         p.pendientes += AperturaPendiente(tableId = "m1", localOrderId = "l9", confirmada = true, seq = 8) // mesa del plano, sin nombre
         p.promovidas["l1"] = "o-srv"
         val r = p.repo()
         r.refresh("v").getOrThrow()
-        coVerify { p.cola.aperturasConNombreConfirmadas("v", 0L, com.avoqado.pos.tables.data.TOPE_DE_CONFIRMADAS) }
+        coVerify { p.cola.aperturasConNombreConfirmadas("v", 0L) }
         r.refresh("v").getOrThrow()
-        coVerify { p.cola.aperturasConNombreConfirmadas("v", 7L, com.avoqado.pos.tables.data.TOPE_DE_CONFIRMADAS) }
-        assertEquals(50, com.avoqado.pos.tables.data.TOPE_DE_CONFIRMADAS)
+        coVerify { p.cola.aperturasConNombreConfirmadas("v", 7L) }
+    }
+
+    // MARK: - Ola 4 (el SERVIDOR como juez)
+
+    @Test fun `ola4 anular y unir mandan esperado con y sin red, y sin esperado el cuerpo queda como hoy`() = runTest {
+        val api = mockk<ApiService>()
+        val anulados = mutableListOf<com.avoqado.pos.tables.data.CancelOrderRequest>()
+        val unidos = mutableListOf<com.avoqado.pos.tables.data.MergeOrdersRequest>()
+        coEvery { api.cancelOrder("v", "o-1", capture(anulados)) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
+        coEvery { api.mergeOrders("v", "o-1", capture(unidos)) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
+        val cola = mockk<SyncOutbox>(relaxed = true)
+        val enCola = mutableListOf<JsonObject>()
+        coEvery { cola.enqueue(any(), any(), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        val root = java.nio.file.Files.createTempDirectory("ola4").toFile()
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true }
+        try {
+            val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root))
+            val anular = com.avoqado.pos.tables.data.EsperadoDeAnular("m3")
+            val unir = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular("m3"),
+                listOf(com.avoqado.pos.tables.data.OrigenEsperado("o-2", null)))
+            r.cancelOrder("v", "o-1", "Error", anular).getOrThrow()
+            r.mergeOrders("v", "o-1", "o-2", unir).getOrThrow()
+            assertEquals("""{"reason":"Error","esperado":{"tableId":"m3"}}""",
+                json.encodeToString(com.avoqado.pos.tables.data.CancelOrderRequest.serializer(), anulados.single()))
+            assertTrue(json.encodeToString(com.avoqado.pos.tables.data.MergeOrdersRequest.serializer(), unidos.single())
+                .contains(""""esperado":{"destino":{"tableId":"m3"},"origenes":[{"orderId":"o-2","tableId":null}]}"""))
+            assertEquals("""{"reason":"Error"}""", json.encodeToString(com.avoqado.pos.tables.data.CancelOrderRequest.serializer(),
+                com.avoqado.pos.tables.data.CancelOrderRequest("Error")))
+            coEvery { api.cancelOrder("v", "o-1", any()) } throws java.net.ConnectException("sin red")
+            coEvery { api.mergeOrders("v", "o-1", any()) } throws java.net.ConnectException("sin red")
+            r.cancelOrder("v", "o-1", "Error", anular).getOrThrow()
+            r.mergeOrders("v", "o-1", "o-2", unir).getOrThrow()
+            assertEquals("m3", enCola[0]["esperado"]!!.jsonObject["tableId"]!!.jsonPrimitive.content)
+            val origen = enCola[1]["esperado"]!!.jsonObject["origenes"]!!.jsonArray.single().jsonObject
+            assertEquals("o-2", origen["orderId"]!!.jsonPrimitive.content)
+            assertEquals(kotlinx.serialization.json.JsonNull, origen["tableId"])
+        } finally { root.deleteRecursively() }
+    }
+
+    private fun ordenMovida() = retrofit2.HttpException(retrofit2.Response.error<Any>(409,
+        """{"code":"ORDER_MOVED","message":"cambió","orderIds":["o-1"]}""".toResponseBody("application/json".toMediaType())))
+
+    @Test fun `ola4 con 409 ORDER_MOVED anular salta esa cuenta, avisa, sigue con la otra y manda donde estaba cada una`() = runTest {
+        val m3 = mesa.copy(id = "m3", number = "3", openOrders = listOf(OpenCheckSummary("o-1", "ORD-1")))
+        val f1 = ficha(1, juan)
+        mesas.value = listOf(m3, f1)
+        coEvery { repo.cancelOrder(venue, "o-1", any(), any()) } returns Result.failure(ordenMovida())
+        coEvery { repo.cancelOrder(venue, "o-juan", any(), any()) } returns Result.success(Unit)
+        coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
+        var r: Triple<Int, Int, String?>? = null
+        val subject = vm()
+        try {
+            subject.bulkAnular(listOf(m3, f1.soloLaCuenta(juan)), "Error") { ok, fail, m -> r = Triple(ok, fail, m) }
+            advanceUntilIdle()
+        } finally { subject.viewModelScope.cancel() }
+        coVerify { repo.cancelOrder(venue, "o-1", "Error", com.avoqado.pos.tables.data.EsperadoDeAnular("m3")) }
+        coVerify { repo.cancelOrder(venue, "o-juan", "Error", com.avoqado.pos.tables.data.EsperadoDeAnular("f1")) }
+        coVerify(exactly = 0) { repo.clearTable(venue, "m3", any()) }
+        coVerify(exactly = 1) { repo.clearTable(venue, "f1", "o-juan") }
+        coVerify { repo.refresh(venue) }
+        assertEquals(Triple(1, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR), r)
+    }
+
+    @Test fun `ola4 con 409 ORDER_MOVED unir salta ese origen y sigue, con destino y origen esperados`() = runTest {
+        val destino = mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9")))
+        val m2 = mesa.copy(id = "m2", number = "2", openOrders = listOf(OpenCheckSummary("o-2", "ORD-2")))
+        val f1 = ficha(1, juan)
+        mesas.value = listOf(destino, m2, f1)
+        coEvery { repo.mergeOrders(venue, "o-mesa", "o-2", any()) } returns Result.failure(ordenMovida())
+        coEvery { repo.mergeOrders(venue, "o-mesa", "o-juan", any()) } returns Result.success(Unit)
+        var r: Triple<Int, Int, String?>? = null
+        val subject = vm()
+        try {
+            subject.bulkUnir(destino, listOf(m2, f1.soloLaCuenta(juan))) { ok, fail, m -> r = Triple(ok, fail, m) }
+            advanceUntilIdle()
+        } finally { subject.viewModelScope.cancel() }
+        val esperado = { origen: String, mesaDeOrigen: String -> com.avoqado.pos.tables.data.EsperadoDeUnir(
+            com.avoqado.pos.tables.data.EsperadoDeAnular("m1"), listOf(com.avoqado.pos.tables.data.OrigenEsperado(origen, mesaDeOrigen))) }
+        coVerify { repo.mergeOrders(venue, "o-mesa", "o-2", esperado("o-2", "m2")) }
+        coVerify { repo.mergeOrders(venue, "o-mesa", "o-juan", esperado("o-juan", "f1")) }
+        assertEquals(Triple(1, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR), r)
+    }
+
+    @Test fun `r8-1 una mesa del plano abierta sin red que ya subio se anula y une con su id del servidor`() = runTest {
+        val local = OpenCheckSummary("l-5", "LOCAL-005", isProvisional = true)
+        val foto = mesa.copy(id = "m5", number = "5", openOrders = listOf(local))
+        val destino = mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9")))
+        mesas.value = listOf(foto.copy(openOrders = listOf(OpenCheckSummary("o-srv5", "ORD-5"))), destino)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
+        val subject = vm()
+        every { repo.idVigente(venue, "l-5") } returns "o-srv5"
+        try {
+            subject.bulkUnir(destino, listOf(foto)) { _, _, _ -> }
+            advanceUntilIdle()
+            subject.bulkAnular(listOf(foto), "Error") { _, _, _ -> }
+            advanceUntilIdle()
+        } finally { subject.viewModelScope.cancel() }
+        coVerify(exactly = 1) { repo.mergeOrders(venue, "o-mesa", "o-srv5", any()) }
+        coVerify(exactly = 1) { repo.cancelOrder(venue, "o-srv5", "Error", any()) }
+        coVerify(exactly = 0) { repo.cancelOrder(venue, "l-5", any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(venue, any(), "l-5", any()) }
     }
 }

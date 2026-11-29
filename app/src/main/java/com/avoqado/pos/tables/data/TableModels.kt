@@ -277,8 +277,25 @@ data class UpdatedOrder(val id: String, val version: Int = 1, val total: Double?
 data class PayCashRequest(val amount: Int, val tip: Int = 0)
 
 /** DELETE /mobile/venues/:id/orders/:orderId body — "Anular cuenta" reason. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
-data class CancelOrderRequest(val reason: String)
+data class CancelOrderRequest(
+    val reason: String,
+    /** Ola 4: dónde estaba la cuenta cuando se eligió (el SERVIDOR contesta 409 `ORDER_MOVED` si cambió). Null = no viaja (como hoy). */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val esperado: EsperadoDeAnular? = null,
+)
+
+/** Ola 4 (el SERVIDOR como juez): la mesa o ficha donde estaba la cuenta en la foto; `tableId = null` = cuenta sin mesa. */
+@Serializable
+data class EsperadoDeAnular(val tableId: String?)
+
+/** Ola 4: dónde estaban el destino y cada origen de «Unir» en la foto. */
+@Serializable
+data class EsperadoDeUnir(val destino: EsperadoDeAnular, val origenes: List<OrigenEsperado>)
+
+@Serializable
+data class OrigenEsperado(val orderId: String, val tableId: String?)
 
 /** POST .../orders/:orderId/move body — "Mover" cuenta a otra mesa. */
 @Serializable
@@ -300,6 +317,7 @@ data class OrderDetailsRequest(
 )
 
 /** POST .../orders/:orderId/merge body — fusionar otra cuenta en esta. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
 data class MergeOrdersRequest(
     val sourceOrderId: String,
@@ -308,6 +326,9 @@ data class MergeOrdersRequest(
      * origen es una ficha con más de una cuenta viva (un POS viejo mandaba todas las de la mesa y juntaba a dos clientes). Opcional para él.
      */
     val porCuenta: Boolean,
+    /** Ola 4: dónde estaban el destino y el origen cuando se eligieron (409 `ORDER_MOVED` si cambiaron). Null = no viaja. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val esperado: EsperadoDeUnir? = null,
 )
 
 /** POST .../orders/:orderId/split body — separar artículos en cuenta nueva. */

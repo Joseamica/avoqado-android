@@ -18,7 +18,6 @@ import com.avoqado.pos.tables.domain.FloorLayout
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
 import com.avoqado.pos.tables.domain.etiqueta
 import com.avoqado.pos.tables.domain.mesaSeleccionada
-import com.avoqado.pos.tables.domain.soloLaCuenta
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -815,7 +814,8 @@ class TablesViewModel @Inject constructor(
         val sessionEpoch = tableSession.contextoActual()
         viewModelScope.launch {
             _actionState.value = TableActionState.Working
-            mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason) }.fold(
+            // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
+            mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, com.avoqado.pos.tables.data.EsperadoDeAnular(table.id)) }.fold(
                 onSuccess = {
                     // Belt & suspenders for servers without the release-on-cancel
                     // change: try clearing explicitly (no-op/failure is fine).
@@ -904,29 +904,30 @@ class TablesViewModel @Inject constructor(
     // MARK: - Acciones masivas del plano (Square: "Seleccionar cheques")
 
     /**
-     * Codex r5 (antes de unir): el diálogo de «Unir» o «Anular» guarda las tarjetas al abrirse; si mientras tanto llegó el acuse de la
-     * apertura sin red de una cuenta con nombre, su id local ya es el del SERVIDOR. Se actúa con el id de AHORA. Una mesa del plano, igual.
+     * Codex r5 (antes de unir) y r8 #1: el diálogo de «Unir» o «Anular» guarda su foto al abrirse; si mientras tanto llegó el acuse de una
+     * apertura sin red, su id local ya es el del SERVIDOR. La petición va con el id de AHORA (mapeo del borrador), en fichas y en mesas.
      */
     private suspend fun conIdVigente(vId: String, table: DiningTable): DiningTable {
-        val check = table.primaryCheck?.takeIf { table.isTabSlot && it.isProvisional } ?: return table
-        val real = kotlinx.coroutines.withContext(discoParaFusionar) { repository.idVigente(vId, check.id) }
-        return if (real == check.id) table else table.soloLaCuenta(check.copy(id = real, isProvisional = false))
+        val provisionales = table.openOrders.filter { it.isProvisional }
+        if (provisionales.isEmpty()) return table
+        val reales = kotlinx.coroutines.withContext(discoParaFusionar) {
+            provisionales.associate { c -> c.id to repository.idVigente(vId, c.id).takeIf { it.isNotBlank() && it != c.id } }
+        }.filterValues { it != null }
+        if (reales.isEmpty()) return table
+        return table.copy(
+            openOrders = table.openOrders.map { c -> reales[c.id]?.let { c.copy(id = it, isProvisional = false) } ?: c },
+            currentOrder = table.currentOrder?.let { o -> reales[o.id]?.let { o.copy(id = it) } ?: o },
+        )
     }
 
     /**
-     * Codex r6 R4 y r7: ¿la cuenta [id] de la foto del diálogo sigue VIVA en la mesa o ficha que tenía en la foto ([foto])? Se revisa justo
-     * antes de SU petición: otra caja pudo cobrarla y abrir otra en esa mesa, o moverla, mientras el diálogo estaba abierto o mientras se
-     * anulaba la anterior del lote. Nunca se toma «la cuenta que esté ahora en la mesa». Se reconoce por el id de la foto, el de ahora
-     * ([id]) y, si era provisional, el que le dio el acuse (el mapeo del borrador).
+     * Codex r6 R4 y r7: ¿la cuenta sigue VIVA en la mesa o ficha que tenía en la foto ([foto])? Se revisa justo antes de SU petición, por
+     * el id de la foto y el de ahora. Es un atajo: el juez es el SERVIDOR (Ola 4, `esperado` y su 409 `ORDER_MOVED`).
      */
-    private suspend fun sigueEnSuLugar(vId: String, foto: DiningTable, id: String): Boolean {
-        val ids = mutableSetOf(id)
-        if (foto.isTabSlot) foto.primaryCheck?.id?.let { ids += it }
-        foto.openOrders.firstOrNull { it.id == id }?.takeIf { it.isProvisional }?.let { c ->
-            kotlinx.coroutines.withContext(discoParaFusionar) { repository.idVigente(vId, c.id) }.takeIf { it.isNotBlank() }?.let { ids += it }
-        }
+    private fun sigueEnSuLugar(foto: DiningTable, vararg ids: String?): Boolean {
+        val buscados = ids.filterNotNull().toSet()
         val mesa = repository.tables.value.firstOrNull { it.id == foto.id } ?: return false
-        return mesa.openOrders.any { it.id in ids } || mesa.currentOrder?.id in ids
+        return mesa.openOrders.any { it.id in buscados } || mesa.currentOrder?.id in buscados
     }
 
     /** Anula la cuenta de CADA mesa seleccionada (ocupadas) con una razón: la de la foto del diálogo, nunca otra (r7). */
@@ -943,9 +944,13 @@ class TablesViewModel @Inject constructor(
                 val table = conIdVigente(vId, foto)
                 val order = table.primaryCheck ?: return@forEach
                 // r7: justo antes de su petición; si cambió de lugar no se anula ni se libera su mesa de origen.
-                if (!sigueEnSuLugar(vId, foto, order.id)) { if (primerMotivo == null) primerMotivo = CUENTA_CAMBIO_DE_LUGAR; fail++; return@forEach }
+                if (!sigueEnSuLugar(foto, order.id, foto.primaryCheck?.id)) {
+                    if (primerMotivo == null) primerMotivo = CUENTA_CAMBIO_DE_LUGAR; fail++; return@forEach
+                }
                 bloqueoDeSaldo(vId, setOf(order.id))?.let { if (primerMotivo == null) primerMotivo = it; fail++; return@forEach }
-                mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason) }.fold(
+                // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esa mesa o ficha (si no, 409 `ORDER_MOVED` y se sigue con las demás).
+                val esperado = com.avoqado.pos.tables.data.EsperadoDeAnular(foto.id)
+                mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, esperado) }.fold(
                     onSuccess = {
                         mutarCuenta(vId, setOf(order.id)) { repository.clearTable(vId, table.id, order.id) }
                         tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
@@ -1043,8 +1048,11 @@ class TablesViewModel @Inject constructor(
             val pares = origenes.map { it to conIdVigente(vId, it) }
             val sources = pares.map { it.second }
             val targetOrder = target.primaryCheck ?: return@launch
-            // r7: de qué mesa o ficha de la foto es cada cuenta (se revisa que siga ahí justo antes de su fusión).
-            val fotoDe = (pares + (destino to target)).flatMap { (foto, alDia) -> openOrderIds(alDia).map { it to foto } }.toMap()
+            // r7: de qué mesa o ficha de la foto es cada cuenta, y con qué id estaba ahí (se revisa justo antes de su fusión).
+            val fotoDe = (pares + (destino to target)).flatMap { (foto, alDia) ->
+                openOrderIds(alDia).zip(openOrderIds(foto)).map { (ahora, enLaFoto) -> ahora to (foto to enLaFoto) }
+            }.toMap()
+            fun sigue(id: String) = fotoDe[id]?.let { (foto, enLaFoto) -> sigueEnSuLugar(foto, id, enLaFoto) } == true
             var ok = 0
             var fail = 0
             var firstError: String? = null
@@ -1053,37 +1061,49 @@ class TablesViewModel @Inject constructor(
             // cheques —el server la re-apunta a una cuenta hermana— y entonces
             // "unir mesas" no unía nada visible. Se incluyen también las
             // hermanas del DESTINO para que quede UNA sola cuenta.
-            val orderIds = (sources + target)
+            val todas = (sources + target)
                 .flatMap { openOrderIds(it) }
                 .distinct()
                 .filter { it != targetOrder.id }
+            // r8 #2: primero dónde está cada cuenta: la que ya cambió de lugar se excluye (sin frenar a las demás) ANTES de revisar efectivo.
+            // Si el destino cambió de lugar, no se une nada.
+            if (!sigue(targetOrder.id)) { onDone(0, todas.size, CUENTA_CAMBIO_DE_LUGAR); return@launch }
+            val (orderIds, movidas) = todas.partition { sigue(it) }
+            fail = movidas.size
+            if (movidas.isNotEmpty()) firstError = CUENTA_CAMBIO_DE_LUGAR
             // D62: antes de unir NADA, ninguna cuenta que se junta puede tener efectivo en la cola de COBROS (en cola, por revisar o sin
             // poder leerla): su fila se queda con la llave de esa cuenta y la mesa destino ofrecería su total. Si una ya tiene abono, no
             // se une ninguna (no queda una unión a medias por algo que ya se sabía).
             for (sourceOrderId in orderIds) {
                 motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
-                    discoParaFusionar))?.let { onDone(0, orderIds.size, it); return@launch }
+                    discoParaFusionar))?.let { onDone(0, todas.size, it); return@launch }
             }
             for (sourceOrderId in orderIds) {
+                // r7 (Codex r6 R4): el destino y esta cuenta siguen vivos donde estaban en la foto; si no, ésta no se une.
+                if (!sigue(targetOrder.id) || !sigue(sourceOrderId)) {
+                    fail++
+                    if (firstError == null) firstError = CUENTA_CAMBIO_DE_LUGAR
+                    continue
+                }
                 // D62 (Codex r3 #1): las fusiones van una por una y pueden tardar; mientras, la cajera puede abrir otra cuenta de la lista
                 // y abonarle. Cada cuenta se vuelve a revisar justo antes de SU fusión; si ya tiene un abono, se para ahí y se dice
                 // cuántas sí entraron (nunca se junta una cuenta con efectivo sin subir).
                 motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
                     discoParaFusionar))?.let { motivo ->
-                    fail += orderIds.size - ok - fail
+                    fail = todas.size - ok
                     if (firstError == null) firstError = motivo
                     repository.refresh(vId)
                     onDone(ok, fail, firstError)
                     return@launch
                 }
-                // r7 (Codex r6 R4): el destino y esta cuenta siguen vivos donde estaban en la foto; si no, ésta no se une.
-                val fotoOrigen = fotoDe[sourceOrderId]
-                if (!sigueEnSuLugar(vId, destino, targetOrder.id) || fotoOrigen == null || !sigueEnSuLugar(vId, fotoOrigen, sourceOrderId)) {
-                    fail++
-                    if (firstError == null) firstError = CUENTA_CAMBIO_DE_LUGAR
-                    continue
-                }
-                mutarCuenta(vId, setOf(targetOrder.id, sourceOrderId)) { repository.mergeOrders(vId, targetOrder.id, sourceOrderId) }.fold(
+                // Ola 4: el SERVIDOR une sólo si el destino y el origen siguen donde estaban en la foto (si no, 409 `ORDER_MOVED`).
+                val esperado = com.avoqado.pos.tables.data.EsperadoDeUnir(
+                    destino = com.avoqado.pos.tables.data.EsperadoDeAnular(destino.id),
+                    origenes = listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, fotoDe[sourceOrderId]?.first?.id)),
+                )
+                mutarCuenta(vId, setOf(targetOrder.id, sourceOrderId)) {
+                    repository.mergeOrders(vId, targetOrder.id, sourceOrderId, esperado)
+                }.fold(
                     onSuccess = {
                         tableSession.finalizar(vId, setOf(sourceOrderId), sessionEpoch)
                         tableSession.marcarSaldoDesconocido(vId, setOf(targetOrder.id), sessionEpoch)
@@ -1200,7 +1220,7 @@ class TablesViewModel @Inject constructor(
         const val MAX_FICHAS_NEGADAS = 5
         const val SIN_FICHAS = "No hay lugares de barra libres. Intenta de nuevo en un momento."
         const val FICHAS_EN_OTRAS_CAJAS = "Las otras cajas están abriendo cuentas. Intenta de nuevo."
-        const val CUENTA_CAMBIO_DE_LUGAR = "Esa cuenta cambió de lugar; vuelve a elegirla."
+        const val CUENTA_CAMBIO_DE_LUGAR = com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR
         const val SIN_PERMISO_PARA_ABRIR_CUENTA = "Tu usuario no puede abrir cuentas. Pide a un gerente el permiso de mesas."
     }
 }

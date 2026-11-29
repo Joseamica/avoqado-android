@@ -165,7 +165,7 @@ class MesaDelServidorSinRedTest {
         client = OkHttpClient.Builder().addInterceptor(PuertaDeLaFoto(fotos)).build()
         val repository = mockk<TableServiceRepository>(relaxed = true)
         repo = repository
-        coEvery { repository.mergeOrders(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
         every { repository.tables } returns MutableStateFlow(emptyList())
         every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
         coEvery { repository.getOrderDetail(any(), any()) } answers {
@@ -522,11 +522,11 @@ class MesaDelServidorSinRedTest {
         // La cuenta A de la mesa tiene $50 en efectivo cuyo POST no llegó: su fila conserva orderId = A.
         efectivoDeOtraCuenta["order-A"] = EfectivoDelPedido.EN_COLA
         assertEquals(false to FUSIONAR_COBRO_SIN_SINCRONIZAR, fusionar(subject, "order-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
 
         efectivoDeOtraCuenta["order-A"] = EfectivoDelPedido.NINGUNO // ya subió: el SERVIDOR decide (con pagos rechaza la fusión)
         assertEquals(true, fusionar(subject, "order-A")?.first)
-        coVerify(exactly = 1) { repo.mergeOrders(venue, "order-F", "order-A") }
+        coVerify(exactly = 1) { repo.mergeOrders(venue, "order-F", "order-A", any()) }
         subject.viewModelScope.cancel()
     }
 
@@ -536,7 +536,7 @@ class MesaDelServidorSinRedTest {
         assertEquals(false to FUSIONAR_COBRO_POR_REVISAR, fusionar(subject, "order-A"))
         efectivoDeOtraCuenta["order-A"] = null // la lectura de la cola truena: falla CERRADO
         assertEquals(false to FUSIONAR_COBROS_SIN_LEER, fusionar(subject, "order-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
         subject.viewModelScope.cancel()
     }
 
@@ -548,7 +548,7 @@ class MesaDelServidorSinRedTest {
         efectivoDeOtraCuenta["local-A"] = EfectivoDelPedido.EN_COLA
         val subject = mesaDeCien()
         assertEquals(false to FUSIONAR_COBRO_SIN_SINCRONIZAR, fusionar(subject, "order-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
         subject.viewModelScope.cancel()
     }
 
@@ -558,7 +558,7 @@ class MesaDelServidorSinRedTest {
         efectivoDeOtraCuenta["local-A"] = EfectivoDelPedido.POR_REVISAR
         val subject = mesaDeCien()
         assertEquals(false to FUSIONAR_COBRO_POR_REVISAR, fusionar(subject, "order-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
         subject.viewModelScope.cancel()
     }
 
@@ -567,7 +567,7 @@ class MesaDelServidorSinRedTest {
         efectivoDeOtraCuenta["order-A"] = EfectivoDelPedido.EN_COLA
         val subject = mesaDeCien()
         assertEquals(false to FUSIONAR_COBRO_SIN_SINCRONIZAR, fusionar(subject, "local-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
         subject.viewModelScope.cancel()
     }
 

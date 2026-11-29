@@ -42,10 +42,10 @@ internal const val REJECTED_COUNT_SQL = "SELECT COUNT(*) FROM (SELECT 1 FROM pos
 internal fun SyncIntentEntity.esMesaConSaldo() =
     type == "CLEAR_TABLE" && errorCode == "BUSINESS_RULE" && message?.startsWith(RECHAZO_MESA_CON_SALDO) == true
 /**
- * Cuenta con nombre (Codex r7): sólo las aperturas de ficha (`OPEN_TABLE` con `customerName`) ya confirmadas DESPUÉS de la última que el plano
- * vio resuelta ([desdeSeq]), las más nuevas primero y con tope: el refresco de Mesas no lee todo el historial de la semana.
+ * Cuenta con nombre (Codex r7, r8 #3): sólo las aperturas de ficha (`OPEN_TABLE` con `customerName`) ya confirmadas DESPUÉS de la secuencia
+ * [desdeSeq], en orden de la cola y por páginas de [tope]: quien lee pagina hasta agotarlas (`paginarPorSecuencia`), así ninguna se esconde.
  */
-internal const val APERTURAS_CON_NOMBRE_CONFIRMADAS_SQL = "SELECT id, seq, payload_json, created_at FROM pos_sync_intents WHERE venue_id = :venueId AND status = 'ACKED' AND type = 'OPEN_TABLE' AND payload_json LIKE '%\"customerName\"%' AND seq > :desdeSeq ORDER BY seq DESC LIMIT :tope"
+internal const val APERTURAS_CON_NOMBRE_CONFIRMADAS_SQL = "SELECT id, seq, payload_json, created_at FROM pos_sync_intents WHERE venue_id = :venueId AND status = 'ACKED' AND type = 'OPEN_TABLE' AND payload_json LIKE '%\"customerName\"%' AND seq > :desdeSeq ORDER BY seq ASC LIMIT :tope"
 
 data class AperturaConfirmadaFila(
     @ColumnInfo(name = "id") val id: String,

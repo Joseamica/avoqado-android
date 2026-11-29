@@ -2242,7 +2242,10 @@ class TableOrderViewModel @Inject constructor(
             // D62: un cobro del ORIGEN en la cola de COBROS se queda con la llave del origen; fusionado, «Pagar» del destino no lo ve.
             motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
                 discoParaFusionar))?.let { onDone(false, it); return@launch }
-            mutarCuenta(vId, session, sourceOrderId) { mutar { repository.mergeOrders(vId, session.orderId, sourceOrderId)  }}.fold(
+            // Ola 4: las dos cuentas son de esta mesa; el SERVIDOR une sólo si siguen ahí (si no, 409 `ORDER_MOVED`).
+            val esperado = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId),
+                listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, session.tableId)))
+            mutarCuenta(vId, session, sourceOrderId) { mutar { repository.mergeOrders(vId, session.orderId, sourceOrderId, esperado)  }}.fold(
                 onSuccess = {
                     tableSession.finalizar(vId, setOf(sourceOrderId), contextoDeSesion)
                     tableSession.marcarSaldoDesconocido(vId, session.idsDeLaOrden, contextoDeSesion)
@@ -2365,7 +2368,9 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { onDone(false, it); return }
         viewModelScope.launch {
-            mutarCuenta(vId, session) { mutar { repository.cancelOrder(vId, session.orderId, reason)  }}.fold(
+            // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
+            mutarCuenta(vId, session) { mutar { repository.cancelOrder(vId, session.orderId, reason,
+                com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId))  }}.fold(
                 onSuccess = {
                     mutarCuenta(vId, session) { mutar { repository.clearTable(vId, session.tableId, session.orderId)  }}
                     repository.refresh(vId)
