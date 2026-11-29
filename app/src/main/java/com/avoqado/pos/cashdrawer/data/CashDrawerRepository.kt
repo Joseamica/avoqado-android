@@ -1571,9 +1571,12 @@ class CashDrawerRepository @Inject constructor(
         val ventasNuevasDelServer = mutableListOf<VentaConfirmadaPorPrimeraVez>()
         var servidorConfirmaVentas = false
         var servidorConfirmaCierre = false
+        // 🔴 Codex POS r5 #3 + apps viejas #1: al SERVIDOR le falló la consulta de las llaves de ESTA lectura. Sus ventas sin el campo no son
+        // «servidor viejo»: no se sabe, y no se parean por importe (ver [LLAVE_NO_DISPONIBLE]).
+        val llavesNoDisponibles = sessionObj[CAMPO_LLAVES_NO_DISPONIBLES]?.jsonPrimitive?.booleanOrNull == true
         val confirmedIds = eventsArray.orEmpty().map { eventJson ->
             val obj = eventJson.jsonObject
-            val event = parseEventFromApi(obj, server.id)
+            val event = parseEventFromApi(obj, server.id, llavesNoDisponibles)
             // 🔴 Se pregunta ANTES de tocar Room: después de insertar, TODA fila
             // "ya estaba". Es justo la diferencia entre la venta que el server acaba de
             // confirmar y la que trae en cada payload desde hace tres syncs.
@@ -3379,14 +3382,16 @@ class CashDrawerRepository @Inject constructor(
         )
     }
 
-    private fun parseEventFromApi(obj: JsonObject, sessionId: String): CashDrawerEventEntity {
+    private fun parseEventFromApi(obj: JsonObject, sessionId: String, llavesNoDisponibles: Boolean = false): CashDrawerEventEntity {
         val amountDollars = obj["amount"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+        val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: ""
+        val conCampo = obj.containsKey(CAMPO_LLAVE_DEL_COBRO)
 
         return CashDrawerEventEntity(
             id = obj["id"]?.jsonPrimitive?.contentOrNull ?: UUID.randomUUID().toString(),
             sessionId = sessionId,
             venueId = venueId,
-            type = obj["type"]?.jsonPrimitive?.contentOrNull ?: "",
+            type = type,
             amountCents = (amountDollars * 100).roundToInt(),
             note = obj["note"]?.jsonPrimitive?.contentOrNull,
             staffId = obj["staffId"]?.jsonPrimitive?.contentOrNull ?: "",
@@ -3398,8 +3403,10 @@ class CashDrawerRepository @Inject constructor(
             roundingCents = obj["cashRoundingAmount"]?.jsonPrimitive?.doubleOrNull?.let { (it * 100).roundToInt() } ?: 0,
             // Codex POS r3 #2 (D23): la llave del cobro de la venta. El campo presente (aunque con `null`, una liquidación del
             // DASHBOARD) = el SERVIDOR sabe de quién es; ausente (servidor viejo, pago que no pudo leer) = no se sabe: se parea por importe.
-            paymentIdempotencyKey = obj[CAMPO_LLAVE_DEL_COBRO]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
-            paymentKeyKnown = obj.containsKey(CAMPO_LLAVE_DEL_COBRO),
+            // Sin el campo en una lectura con `paymentKeysUnavailable` (sólo ventas): [LLAVE_NO_DISPONIBLE], ni conocida ni de servidor viejo.
+            paymentIdempotencyKey = obj[CAMPO_LLAVE_DEL_COBRO]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: LLAVE_NO_DISPONIBLE.takeIf { !conCampo && llavesNoDisponibles && type == CashDrawerEventType.CASH_SALE.name },
+            paymentKeyKnown = conCampo,
         )
     }
 
@@ -3413,6 +3420,18 @@ class CashDrawerRepository @Inject constructor(
 
         /** D23: el campo de la venta del servidor con la llave del cobro que la originó (`Payment.idempotencyKey`). */
         internal const val CAMPO_LLAVE_DEL_COBRO = "paymentIdempotencyKey"
+
+        /** Codex POS r5 #3: la bandera de la sesión (hermana de `events`) cuando al SERVIDOR le falló la consulta de las llaves. */
+        internal const val CAMPO_LLAVES_NO_DISPONIBLES = "paymentKeysUnavailable"
+
+        /**
+         * Codex POS r5 #3: la marca, en `paymentIdempotencyKey` con `paymentKeyKnown = false`, de una venta del SERVIDOR que llegó sin el
+         * campo en una lectura con `paymentKeysUnavailable`: «no se sabe en esta lectura». No es conocida ni se parea por importe (no se
+         * lleva la copia de un cobro del aparato); la siguiente lectura buena la reescribe (con el campo: conocida; sin él: importe).
+         * Nunca es una llave real (son UUID).
+         * ponytail: marca en la columna de la llave para no tocar la v25 ni su hash; una columna propia si algún día se lee en más lados.
+         */
+        internal const val LLAVE_NO_DISPONIBLE = "paymentKeysUnavailable"
 
         /**
          * D23: ¿esta fila del cajón es la copia de un cobro, `idDeLaVentaEnEfectivo(K)`? Esos ids son UUID versión 3 (`nameUUIDFromBytes`)

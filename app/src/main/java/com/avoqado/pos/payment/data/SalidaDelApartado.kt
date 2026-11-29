@@ -166,7 +166,8 @@ class SalidaDelApartado @Inject constructor(
         // vive en la fila del cajón, sin tope. Sólo las ventas de las que no se sabe la llave (servidor viejo) se buscan por importe.
         if (ventas.any { it.paymentKeyKnown && it.paymentIdempotencyKey == fila.id }) return true
         return ventas.any {
-            !it.paymentKeyKnown && it.amountCents == importeCents &&
+            // Codex POS r5 #3: la que llegó en una lectura sin llaves ([CashDrawerRepository.LLAVE_NO_DISPONIBLE]) no cuenta por importe.
+            !it.paymentKeyKnown && it.paymentIdempotencyKey == null && it.amountCents == importeCents &&
                 (fila.orderId == null || it.orderId == fila.orderId) && it.createdAt in desde..hasta
         }
     }
