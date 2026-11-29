@@ -41,6 +41,19 @@ internal const val REJECTED_COUNT_SQL = "SELECT COUNT(*) FROM (SELECT 1 FROM pos
 /** El «Liberar mesa» rechazado porque la cuenta debe: sus gemelos (misma mesa, mismo motivo) se ven y se resuelven juntos. */
 internal fun SyncIntentEntity.esMesaConSaldo() =
     type == "CLEAR_TABLE" && errorCode == "BUSINESS_RULE" && message?.startsWith(RECHAZO_MESA_CON_SALDO) == true
+/**
+ * Cuenta con nombre (Codex r7, r8 #3): sólo las aperturas de ficha (`OPEN_TABLE` con `customerName`) ya confirmadas DESPUÉS de la secuencia
+ * [desdeSeq], en orden de la cola y por páginas de [tope]: quien lee pagina hasta agotarlas (`paginarPorSecuencia`), así ninguna se esconde.
+ */
+internal const val APERTURAS_CON_NOMBRE_CONFIRMADAS_SQL = "SELECT id, seq, payload_json, created_at FROM pos_sync_intents WHERE venue_id = :venueId AND status = 'ACKED' AND type = 'OPEN_TABLE' AND payload_json LIKE '%\"customerName\"%' AND seq > :desdeSeq ORDER BY seq ASC LIMIT :tope"
+
+data class AperturaConfirmadaFila(
+    @ColumnInfo(name = "id") val id: String,
+    @ColumnInfo(name = "seq") val seq: Long,
+    @ColumnInfo(name = "payload_json") val payloadJson: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+)
+
 internal const val FILAS_DESDE_SQL = "SELECT id, type, status, seq, payload_json FROM pos_sync_intents WHERE venue_id = :venueId AND (seq > :desde OR status IN ('PENDING','HELD','REJECTED'))"
 
 data class FilaConSecuencia(
@@ -365,6 +378,10 @@ interface SyncIntentDao {
      */
     @Query("SELECT id, payload_json, created_at, q15Reason FROM pos_sync_intents WHERE venue_id = :venueId AND status = 'PENDING' AND type = :type")
     suspend fun pendingPayloads(venueId: String, type: String): List<SyncIntentPayload>
+
+    /** Cuenta con nombre (Codex r6 #5, r7): [APERTURAS_CON_NOMBRE_CONFIRMADAS_SQL]. */
+    @Query(APERTURAS_CON_NOMBRE_CONFIRMADAS_SQL)
+    suspend fun aperturasConNombreConfirmadas(venueId: String, desdeSeq: Long, tope: Int): List<AperturaConfirmadaFila>
 
     @Query(Q15_HISTORY_COUNT_SQL)
     fun observarRevisionesQ15(venueId:String,revisadas:Boolean,busqueda:String):kotlinx.coroutines.flow.Flow<Int>

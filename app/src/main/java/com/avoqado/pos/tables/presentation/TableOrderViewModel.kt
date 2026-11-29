@@ -26,6 +26,8 @@ import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.RondaConLlave
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.domain.etiqueta
+import com.avoqado.pos.tables.domain.soloLaCuenta
 import com.avoqado.pos.tables.data.paraLaCuenta
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -1287,7 +1289,7 @@ class TableOrderViewModel @Inject constructor(
                 sacarDePendientes(lines) // D16: ya está en el servidor, aunque el disco no deje guardar
                 _isSending.value = false
                 onDone(true, if (lines.any { it.item.serviceCourse?.preparationVersion == 1 })
-                    "Comanda registrada — ${etiquetaDeMesa(session.tableNumber)}" else "Ronda enviada a cocina — ${etiquetaDeMesa(session.tableNumber)}")
+                    "Comanda registrada — ${session.etiqueta}" else "Ronda enviada a cocina — ${session.etiqueta}")
                 loadCheck()
                 printRoundComandas(vId, session, lines, refreshFloor = true, servidorLaTiene = true, roundKey = roundKey)
             }
@@ -1436,6 +1438,14 @@ class TableOrderViewModel @Inject constructor(
      * @param hint qué HACER al respecto. El motivo solo dice qué pasó; el mesero
      *   con fila necesita saber su siguiente movimiento, no un diagnóstico.
      */
+    /** Ola 6 (WARN-1 del aparato): el resultado de una acción de la cuenta; un rechazo se pinta como fallo, nunca con la palomita. */
+    fun mostrarResultado(ok: Boolean, msg: String) = when {
+        !ok -> showError(msg)
+        // Ola 8: lo encolado no es un éxito todavía: gris, como lo de sin red.
+        msg == com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR -> showSinRed(msg)
+        else -> showMessage(msg)
+    }
+
     fun showError(text: String, hint: String? = null) {
         _actionMessage.value = text
         _actionIsError.value = true
@@ -1627,7 +1637,7 @@ class TableOrderViewModel @Inject constructor(
         if (refreshFloor) viewModelScope.launch { repository.refresh(vId) }
         // Comandas route catalog products only — custom amounts ride to the check but never to kitchen. One batch per course so
         // each ticket reads "Mesa 8 · Aperitivos" (el mismo armado que «Volver a imprimir»).
-        val pedidos = com.avoqado.pos.tables.data.pedidosDeLaRonda(lines, roundKey, session.tableNumber, draftRouting[roundKey])
+        val pedidos = com.avoqado.pos.tables.data.pedidosDeLaRonda(lines, roundKey, session.tableNumber, draftRouting[roundKey], etiqueta = session.etiqueta)
         if (pedidos.isEmpty()) return
         comandaDispatcher.despacharEnFondo(
             venueId = vId,
@@ -2214,6 +2224,8 @@ class TableOrderViewModel @Inject constructor(
             requiereLecturaServidor = mismaCuenta && current.requiereLecturaServidor,
             // D4 (ronda 2 de Codex): el mesero es de CADA cuenta; el de la anterior nunca pasa a la otra.
             meseroNombre = if (mismaCuenta) current.meseroNombre else check.waiterName?.takeIf { it.isNotBlank() },
+            // Cuenta con nombre: cada cuenta de la ficha trae el suyo.
+            nombreDeCuenta = if (mismaCuenta) current.nombreDeCuenta else check.name,
         )
         if (!mismaCuenta && !tableSession.estacionar(scopedVenue, current)) return null
         val next = if (mismaCuenta) candidate.also { tableSession.start(it) }
@@ -2230,26 +2242,35 @@ class TableOrderViewModel @Inject constructor(
      * rechaza si el origen trae descuentos/recompensas (su monto se calculó
      * sobre esa cuenta) — el mensaje se muestra tal cual al mesero.
      */
-    fun mergeFrom(sourceOrderId: String, onDone: (Boolean, String) -> Unit) {
+    fun mergeFrom(sourceOrderId: String,
+        /** Ola 5 (r9 #2): la mesa o ficha donde el selector mostró esa cuenta (p. ej. la mesa 2); sin ella, la de esta cuenta. */
+        sourceTableId: String? = null,
+        onDone: (Boolean, String) -> Unit) {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session, sourceOrderId)?.let { onDone(false, it); return }
-        val offline = !connectivityMonitor.isConnected.value
         viewModelScope.launch {
             // D62: un cobro del ORIGEN en la cola de COBROS se queda con la llave del origen; fusionado, «Pagar» del destino no lo ve.
             motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
                 discoParaFusionar))?.let { onDone(false, it); return@launch }
-            mutarCuenta(vId, session, sourceOrderId) { mutar { repository.mergeOrders(vId, session.orderId, sourceOrderId)  }}.fold(
-                onSuccess = {
+            // Ola 4: el SERVIDOR une sólo si esta cuenta y la elegida siguen donde estaban (si no, 409 `ORDER_MOVED`).
+            val esperado = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId),
+                listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, sourceTableId ?: session.tableId)))
+            mutarCuenta(vId, session, sourceOrderId) { mutar { repository.mergeOrders(vId, session.orderId, sourceOrderId, esperado)  }}.fold(
+                onSuccess = { aplicado ->
                     tableSession.finalizar(vId, setOf(sourceOrderId), contextoDeSesion)
                     tableSession.marcarSaldoDesconocido(vId, session.idsDeLaOrden, contextoDeSesion)
                     repository.refresh(vId)
-                    onDone(true, if (offline) "Cuentas fusionadas — se sincroniza al volver la señal" else "Cuentas fusionadas")
+                    // Ola 8 (r12 #3): sólo un 2xx es «fusionadas»; lo encolado (con o sin red) se aplicará al sincronizar.
+                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuentas fusionadas"
+                        else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
                 // El MOTIVO lo pone el server ("La cuenta origen ya tiene pagos;
                 // no se puede fusionar"): sin humanize, Retrofit entregaba
                 // "HTTP 400" y el mesero se quedaba sin saber qué hacer.
                 onFailure = { e ->
+                    // Ola 5 (r9 #2): el plano también se refresca en el fallo (con 409 `ORDER_MOVED` la cuenta ya está en otro lado).
+                    repository.refresh(vId)
                     onDone(
                         false,
                         com.avoqado.pos.core.data.network.ServerErrorText
@@ -2362,12 +2383,20 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { onDone(false, it); return }
         viewModelScope.launch {
-            mutarCuenta(vId, session) { mutar { repository.cancelOrder(vId, session.orderId, reason)  }}.fold(
-                onSuccess = {
-                    mutarCuenta(vId, session) { mutar { repository.clearTable(vId, session.tableId, session.orderId)  }}
+            // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
+            // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera dentro de la anulación.
+            mutarCuenta(vId, session) { mutar { repository.cancelOrder(vId, session.orderId, reason,
+                com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId))  }}.fold(
+                onSuccess = { aplicado ->
                     repository.refresh(vId)
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
-                    onDone(true, "Cuenta anulada — ${etiquetaDeMesa(session.tableNumber)} liberada")
+                    // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar. Ola 9 (r13 #3): esta pantalla se
+                    // cierra, así que el aviso neutral también se le deja al plano al que regresa.
+                    if (aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
+                        repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+                    }
+                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta anulada — ${session.etiqueta} liberada"
+                        else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
                 onFailure = { e ->
                     repository.refresh(vId)
@@ -2480,9 +2509,11 @@ class TableOrderViewModel @Inject constructor(
             // Codex r7 #6 y r8 #4: si otra caja movió la cuenta, la comanda dice la mesa donde está ahora. Con la cuenta leída (hay internet)
             // se relee el plano (3 s) antes de buscarla; si no aparece, la de la sesión.
             if (fresca != null) withTimeoutOrNull(3_000L) { runCatching { repository.refresh(vId) } }
+            // Cuenta con nombre: en una ficha, la etiqueta de SU cuenta («Juan»); en una mesa, «Mesa N» como siempre.
             val mesaAhora = repository.tables.value.firstOrNull { mesa ->
                 mesa.currentOrder?.id == session.orderId || mesa.openOrders.any { it.id == session.orderId }
-            }?.number ?: session.tableNumber
+            }?.let { mesa -> mesa.openOrders.firstOrNull { it.id == session.orderId }?.let { mesa.soloLaCuenta(it) } ?: mesa }
+                ?.etiqueta ?: session.etiqueta
             if (deLaCuentaAlDia.isEmpty() && enCola.isEmpty()) {
                 _isReprinting.value = false
                 when {
@@ -2555,7 +2586,7 @@ class TableOrderViewModel @Inject constructor(
                         if (rondaDelGrupo != null && rondaConfirmada(rondaDelGrupo)) { confirmadasAMedias++; continue }
                         val planes = tanda
                         if (planes.isEmpty()) continue
-                        val tipo = etiquetaDeMesa(mesaAhora) + (course?.let { " · $it" } ?: "") + " · REIMPRESIÓN"
+                        val tipo = mesaAhora + (course?.let { " · $it" } ?: "") + " · REIMPRESIÓN"
                         if (rondaDelGrupo == null) {
                             val r = comandaPrinter.printComandas(plans = planes, config = config, orderNumber = session.orderNumber, orderType = tipo)
                             intentadas += r.attempted
@@ -2682,7 +2713,7 @@ class TableOrderViewModel @Inject constructor(
                 plans = ruteo.plans,
                 config = config,
                 orderNumber = session.orderNumber,
-                orderType = "${etiquetaDeMesa(session.tableNumber)} · ¡MARCHAR ${course ?: "Inmediato"}!",
+                orderType = "${session.etiqueta} · ¡MARCHAR ${course ?: "Inmediato"}!",
             )
             showMessage("¡Marchando ${course ?: "Inmediato"}!")
         }
@@ -2752,7 +2783,7 @@ class TableOrderViewModel @Inject constructor(
                 val balance = order.preBillBalance
                 val receipt = ReceiptData(
                     orderNumber = order.orderNumber,
-                    orderType = "${etiquetaDeMesa(session.tableNumber)} - PRE-CUENTA",
+                    orderType = "${session.etiqueta} - PRE-CUENTA",
                     items = renglonesDePreCuenta(order.items),
                     subtotal = subtotal,
                     taxAmount = cents(order.addedTaxAmount),

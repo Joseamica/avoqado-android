@@ -40,6 +40,16 @@ interface ApiService {
     @POST("mobile/auth/login")
     suspend fun login(@Body request: LoginRequest): LoginResponse
 
+    /** hz:6bfcd3a1:D1 — Entrar con Google en el POS. */
+    @retrofit2.http.GET("mobile/auth/google/config")
+    suspend fun configDeGoogle(): com.avoqado.pos.auth.data.model.GoogleConfigResponse
+
+    @POST("mobile/auth/google")
+    suspend fun loginWithGoogleState(@Body request: com.avoqado.pos.auth.data.model.GoogleStateRequest): LoginResponse
+
+    @POST("mobile/auth/google")
+    suspend fun loginWithGoogleCode(@Body request: com.avoqado.pos.auth.data.model.GoogleCodeRequest): LoginResponse
+
     @POST("mobile/auth/refresh")
     suspend fun refreshToken(@Body request: RefreshRequest): RefreshResponse
 
@@ -331,6 +341,11 @@ interface ApiService {
         @Path("tableId") tableId: String,
         @Body request: com.avoqado.pos.tables.data.OpenTableRequest,
     ): com.avoqado.pos.tables.data.OpenTableResponse
+
+    /** Cuenta con nombre: el SERVIDOR crea fichas de barra hasta tener libres (TABLE_SERVICE + tables:update). */
+    @Headers("${RendirseRapido.HEADER}: 1") // como abrir mesa (D12): sin respuesta, rápido al aviso sin red
+    @POST("mobile/venues/{venueId}/tab-slots/ensure")
+    suspend fun ensureTabSlots(@Path("venueId") venueId: String): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
     @POST("mobile/venues/{venueId}/tables/{tableId}/clear")
     suspend fun clearTable(

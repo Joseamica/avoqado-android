@@ -52,7 +52,6 @@ import com.avoqado.pos.referrals.domain.repository.ReferralValidationException
 import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
 import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
 import com.avoqado.pos.referrals.presentation.ReferralCaptureUiState
-import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -436,12 +435,39 @@ internal fun renglonDelVale(ticket: com.avoqado.pos.areatickets.data.AreaTicket,
         quantity = 1,
         areaTicketId = ticket.id,
         areaTicketLineId = line.id,
+        areaTicketCode = ticket.code,
         locked = true,
         itemDiscountType = "FIXED_AMOUNT".takeIf { descuentoCents > 0 },
         itemDiscountValue = (descuentoCents / 100.0).takeIf { descuentoCents > 0 },
         itemDiscountName = "Descuento del vale".takeIf { descuentoCents > 0 },
     )
 }
+
+/**
+ * Quitar un renglón de un vale quita el vale COMPLETO ([CartViewModel.removeItem]); la pantalla lo avisa antes, como el combo.
+ * null = no es de un vale, o el vale sólo trae ese renglón (no hay sorpresa).
+ */
+internal data class ValeAQuitar(val itemId: String, val valeId: String, val codigo: String?, val productos: Int) {
+    val aviso: String
+        get() = "Este producto es del vale ${codigo ?: ""}".trimEnd() +
+            ". Se quitarán los $productos productos del vale; si el cliente sí se lleva alguno, agrégalo a mano."
+}
+
+internal fun valeAQuitar(items: List<CartItem>, itemId: String): ValeAQuitar? {
+    val valeId = items.firstOrNull { it.id == itemId }?.areaTicketId ?: return null
+    val delVale = items.filter { it.areaTicketId == valeId }
+    if (delVale.size < 2) return null
+    return ValeAQuitar(itemId, valeId, delVale.firstNotNullOfOrNull { it.areaTicketCode }, delVale.size)
+}
+
+/** Deslizar: la fila sólo se da por quitada si no puede abrir un aviso (combo o vale); si no, queda barrida al cancelar (D5). */
+internal fun seDaPorQuitadaAlDeslizar(item: CartItem): Boolean = !item.isPromotionLine && item.areaTicketId == null
+
+/** «Anular artículos»: el primer vale del que se marcaron algunos renglones y no todos (los demás se irían sin avisar). */
+internal fun valeQueSeVaCompleto(items: List<CartItem>, seleccion: Set<String>): ValeAQuitar? =
+    seleccion.firstNotNullOfOrNull { id ->
+        valeAQuitar(items, id)?.takeIf { vale -> items.any { it.areaTicketId == vale.valeId && it.id !in seleccion } }
+    }
 
 internal const val AVISO_CARRITO_SIN_IMPUESTO =
     "Este carrito guardado sumaba impuesto aparte. Ya no se suma: el precio ya incluye el IVA."
@@ -1657,7 +1683,7 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide(avisar = false)) return
         val session = tableSession.current() ?: return
         if (session.mode != com.avoqado.pos.tables.data.TableSession.Mode.PAYING) return
-        val label = "Cuenta ${etiquetaDeMesa(session.tableNumber)}"
+        val label = "Cuenta ${session.etiqueta}"
         val items = _cartState.value.items
         if (items.any { it.name == label }) return
         // Mid-split re-entry: the cart already carries the live remainder line

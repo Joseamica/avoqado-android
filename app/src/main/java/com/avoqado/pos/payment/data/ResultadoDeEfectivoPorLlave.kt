@@ -16,9 +16,12 @@ internal object ResultadoDeEfectivoPorLlave {
             fila.venueId.isBlank() || fila.paymentType !in setOf("ORDER", "FAST") || fila.orderId?.isBlank() == true) return null
         val c = ConciliacionDelCobro.leerCaptura(fila.q15CaptureJson, fila.venueId, fila.id) ?: return null
         if (ConciliacionDelCobro.guardarCaptura(c) != fila.q15CaptureJson || c.method != "CASH" || c.tenderTypeId != null || c.tenderRevision != null ||
-            c.amountCents != fila.amountCents || c.tipCents != fila.tipCents || c.splitType != fila.splitType ||
+            // r5 #5: el importe (y con él el cambio) de la fila pueden ser los FINALES: el SERVIDOR corrigió el precio al crear la orden
+            // y la fila se actualizó antes del `/pay` (`actualizarApartado`, con su orden). La comparación se hace contra la fila final. Un
+            // cambio distinto con el MISMO importe no es una corrección: se retiene como hoy. Lo demás debe ser lo capturado.
+            (c.amountCents != fila.amountCents && fila.orderId == null) || c.tipCents != fila.tipCents || c.splitType != fila.splitType ||
             c.customerId != fila.customerId || c.cashTenderedCents != fila.cashTenderedCents ||
-            c.changeCents != fila.changeCents || c.orderRequestJson != fila.orderRequestJson ||
+            (c.changeCents != fila.changeCents && c.amountCents == fila.amountCents) || c.orderRequestJson != fila.orderRequestJson ||
             c.orderId?.isBlank() == true || c.localOrderId?.isBlank() == true) return null
         val referencias = listOfNotNull(fila.orderId, c.orderId, c.localOrderId, external(c.orderRequestJson))
         if (fila.capturedOrderRef?.let { it.isBlank() || it !in referencias } == true ||
@@ -44,13 +47,15 @@ internal object ResultadoDeEfectivoPorLlave {
         val amount = p.entero("amountCents") ?: return null
         val tip = p.entero("tipCents") ?: return null
         val retained = p.entero("cashRetainedCents") ?: return null
+        // Redondeo de efectivo: el ajuste es un entero CON signo (`|r| ≤ 49`); sin el campo (servidor viejo) vale 0, como antes.
+        val redondeo = if (p.containsKey("cashRoundingCents")) p.enteroConSigno("cashRoundingCents")?.takeIf { kotlin.math.abs(it) <= 49 } ?: return null else 0
         if (amount.toLong() + tip > Int.MAX_VALUE) return null
         val allocation = if (p.containsKey("deliveryCashAllocation")) p["deliveryCashAllocation"] as? JsonObject ?: return null else null
         val terceros = if (allocation != null) {
             if (fila.paymentType != "ORDER" || allocation.entero("saleCents") != amount || allocation.entero("tipCents") != tip) return null
             allocation.entero("thirdPartyCents") ?: return null
         } else 0
-        if (amount.toLong() + tip + terceros != retained.toLong()) return null
+        if (amount.toLong() + tip + terceros + redondeo != retained.toLong()) return null
         val flujo = p["fundsFlow"]
         if (flujo != JsonNull && p.texto("fundsFlow") != "CASH_DRAWER") return null
         if (p["tenderTypeId"] == JsonNull) {
@@ -73,6 +78,7 @@ internal object ResultadoDeEfectivoPorLlave {
                 put("remainingBalanceCents", saldo); put("orderPaymentStatus", estado)
             }
             put("splitType", split); put("cashRetainedCents", retained)
+            if (p.containsKey("cashRoundingCents")) put("cashRoundingCents", redondeo)
             put("tenderTypeId", p.getValue("tenderTypeId")); put("tenderRevision", p.getValue("tenderRevision"))
             allocation?.let { put("deliveryCashAllocation", it) }
         }
@@ -83,6 +89,8 @@ internal object ResultadoDeEfectivoPorLlave {
 
     private fun JsonObject.texto(key: String): String? = (get(key) as? JsonPrimitive)
         ?.takeIf { it.isString && it.content.isNotBlank() }?.content
+    private fun JsonObject.enteroConSigno(key: String): Int? = (get(key) as? JsonPrimitive)?.takeIf { !it.isString }
+        ?.content?.let { runCatching { BigDecimal(it).intValueExact() }.getOrNull() }
     private fun JsonObject.entero(key: String): Int? = (get(key) as? JsonPrimitive)?.takeIf { !it.isString }
         ?.content?.let { runCatching { BigDecimal(it).intValueExact() }.getOrNull() }?.takeIf { it >= 0 }
 }

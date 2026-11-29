@@ -1171,7 +1171,9 @@ internal fun Transaction.toReceiptData(
     return ReceiptData(
         orderNumber = orderNumber ?: id.takeLast(4),
         // D4: el mismo «Tipo» que el ticket del cobro, si el servidor lo manda (hoy no: «En tienda»).
-        orderType = com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden(tableNumber, orderType),
+        // Cuenta con nombre (Codex r5 #8): el nombre de la cuenta, como el ticket del cobro; un SERVIDOR viejo no lo manda.
+        orderType = etiqueta?.trim()?.takeIf { it.isNotEmpty() }
+            ?: com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden(tableNumber, orderType),
         items = receiptItems,
         subtotal = subtotal,
         taxAmount = impuestoAgregado,
@@ -1199,6 +1201,8 @@ internal fun Transaction.toReceiptData(
         receiptUrl = receiptUrl,
         autofacturaAvailable = autofacturaAvailable,
         reprintedAt = reprintedAt,
+        // Redondeo de efectivo: el TOTAL sigue siendo la venta exacta; el renglón «Redondeo» sale en el bloque de pago.
+        cashRoundingCents = if (esDevolucion) 0 else cents(cashRoundingAmount),
     )
 }
 

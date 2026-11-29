@@ -127,6 +127,9 @@ class CashPaymentRepository @Inject constructor(
          * 🔴 El MISMO que el de [reservarCobro] con esta llave: `PendingPaymentDao.insert` exige la captura de la reserva.
          */
         restanteEsperadoCents: Int? = null,
+        /** Redondeo de efectivo: el ajuste de caja de ESTE cobro y su modo, tal como se decidieron al cobrar (0/null = sin). */
+        cashRoundingCents: Int = 0,
+        cashRoundingMode: String? = null,
     ): String {
         require(venueId == null || venueId.isNotBlank()) { "No venue" }
         val venue = venueId ?: secureStorage.venueId.orEmpty()
@@ -137,6 +140,7 @@ class CashPaymentRepository @Inject constructor(
             orderExternalId ?: original?.externalOriginal(),
             customerId, idempotencyKey, manualMethod, tenderType, PaymentSyncStatus.PENDING, amountCents, tipCents, splitType, venue, hora,
             cajaDelCobro, lineasDelTicket = lineasDelTicket, restanteEsperadoCents = restanteEsperadoCents,
+            cashRoundingCents = cashRoundingCents, cashRoundingMode = cashRoundingMode,
         )
         // REPLACE: si este cobro se había reservado (`reservarCobro`, misma llave) la reserva se
         // vuelve la fila de la cola, con los datos finales del intento. 🔴 Rediseño r9: si esa reserva seguía `EN_VUELO`, su
@@ -241,6 +245,14 @@ class CashPaymentRepository @Inject constructor(
          * precio»): sin red no se cobra ni se encola, así que darla por cobrada la subiría sin aprobar aunque la cajera no cobró.
          */
         seDaPorCobradaAlAbandonar: Boolean = true,
+        /** Redondeo de efectivo: el ajuste de caja y su modo, guardados ANTES de la red; el reenvío manda éstos. */
+        cashRoundingCents: Int = 0,
+        cashRoundingMode: String? = null,
+        /**
+         * Codex POS r1 #3: el cambio que se ENSEÑÓ antes de confirmar, si no es [changeCents] (la orden nueva con cupón o premio se aparta
+         * ya con el definitivo). Va sólo a la captura: de la diferencia sale el aviso «CAMBIO» al reabrir. null = el mismo.
+         */
+        cambioEnsenadoCents: Int? = null,
     ) {
         require(venueId == null || venueId.isNotBlank()) { "No venue" }
         val venue = venueId ?: secureStorage.venueId.orEmpty()
@@ -259,6 +271,7 @@ class CashPaymentRepository @Inject constructor(
             ventasYaEnLaCaja = if (primeraVez) salida?.ventasDelServidorEnLaCaja(cajaDelCobro, venue, hora) else null,
             lineasDelTicket = lineasDelTicket, restanteEsperadoCents = restanteEsperadoCents,
             daPorCobradaAlAbandonar = seDaPorCobradaAlAbandonar,
+            cashRoundingCents = cashRoundingCents, cashRoundingMode = cashRoundingMode, cambioEnsenadoCents = cambioEnsenadoCents,
         )
         val anteriores = enLugarDe.filter { it != entity.id }
         // Primero la marca en memoria y DESPUÉS la fila: quien observe la tabla nunca ve este
@@ -386,7 +399,7 @@ class CashPaymentRepository @Inject constructor(
      * si lo que falló fue anotar su venta en el cajón: es la misma transacción).
      */
     private suspend fun pasarALaCola(id: String, conDosXx: Boolean, delFlujo: Boolean, importeCents: Int? = null): Boolean = try {
-        salir(id, conDosXx, delFlujo, importe = { fila -> importeCents ?: (fila.amountCents + fila.tipCents) }) { pendingPaymentDao.enVueloAPendiente(id) == 1 }
+        salir(id, conDosXx, delFlujo, importe = { fila -> importeCents ?: (fila.amountCents + fila.tipCents + fila.cashRoundingCents) }) { pendingPaymentDao.enVueloAPendiente(id) == 1 }
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -435,9 +448,16 @@ class CashPaymentRepository @Inject constructor(
         orderId: String,
         /** D1 (Codex código r3 #1): la copia del papel con el importe NUEVO; sin ella el reenvío mandaría la vieja, que ya no cuadra. */
         lineasDelTicket: String? = null,
+        /**
+         * Redondeo de efectivo (decisión «B», `decidirTrasCorreccion`): el ajuste, su modo y el cambio DEFINITIVOS, en la MISMA escritura
+         * que el importe. La captura conserva el cambio que se enseñó antes de confirmar (de ahí sale el aviso al reabrir). null = el de hoy.
+         */
+        cashRoundingCents: Int = 0,
+        cashRoundingMode: String? = null,
+        changeCents: Int? = null,
     ) {
         val escritas = com.avoqado.pos.core.data.sync.AdmisionDePrecioQ16.write(venueId) {
-            pendingPaymentDao.actualizarApartadoEnVuelo(id, amountCents, orderId, lineasDelTicket)
+            pendingPaymentDao.actualizarApartadoEnVuelo(id, amountCents, orderId, lineasDelTicket, cashRoundingCents, cashRoundingMode, changeCents)
         }
         check(escritas == 1) { "El apartado $id ya no está en vuelo: no se actualizó su importe ni su orden" }
     }
@@ -446,7 +466,7 @@ class CashPaymentRepository @Inject constructor(
         id: String,
         conDosXx: Boolean,
         delFlujo: Boolean,
-        importe: (PendingPaymentEntity) -> Int = { it.amountCents + it.tipCents },
+        importe: (PendingPaymentEntity) -> Int = { it.amountCents + it.tipCents + it.cashRoundingCents },
         transicion: suspend () -> Boolean,
     ): Boolean = salida?.salir(id, conDosXx, delFlujo, importe, transicion) ?: transicion()
 
@@ -600,7 +620,12 @@ class CashPaymentRepository @Inject constructor(
         restanteEsperadoCents: Int? = null,
         /** Encargo 1afe04: `false` = el apartado no se da por cobrado solo ([CashPaymentRepository.reservarCobro]). */
         daPorCobradaAlAbandonar: Boolean = true,
+        cashRoundingCents: Int = 0,
+        cashRoundingMode: String? = null,
+        /** Sólo la captura: el cambio enseñado si no es el de la fila ([CashPaymentRepository.reservarCobro]). */
+        cambioEnsenadoCents: Int? = null,
     ): PendingPaymentEntity {
+        require(kotlin.math.abs(cashRoundingCents) <= 49 && (cashRoundingCents == 0 || cashRoundingMode != null)) { "Redondeo fuera de forma" }
         val localId = idempotencyKey?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         // La misma regla que crear la orden en línea: una venta rápida DIVIDIDA también es ORDER (D2 etapa 2), así su parte
         // guardada sin red se reproduce contra la misma orden y entra a la espera de D1-B.
@@ -655,6 +680,8 @@ class CashPaymentRepository @Inject constructor(
             // 🔴 La caja de la venta viaja en la fila desde la PRIMERA escritura (la reserva, antes de la red).
             cashDrawerSessionId = cajaDelCobro?.takeIf { it.isNotBlank() },
             lineasDelTicketJson = lineasDelTicket,
+            cashRoundingCents = cashRoundingCents,
+            cashRoundingMode = cashRoundingMode.takeIf { cashRoundingCents != 0 },
         )
         val capture = CapturaDelCobro(
             venueId = entity.venueId, key = entity.id, orderId = entity.orderId,
@@ -662,6 +689,7 @@ class CashPaymentRepository @Inject constructor(
             method = if (tenderType == null) manualMethod?.serverMethod ?: "CASH" else null,
             tenderTypeId = entity.tenderTypeId, tenderRevision = entity.tenderRevision,
             cashTenderedCents = entity.cashTenderedCents, changeCents = entity.changeCents,
+            cambioEnsenadoCents = cambioEnsenadoCents?.takeIf { it != entity.changeCents },
             customerId = entity.customerId, orderRequestJson = entity.orderRequestJson,
             // 🔴 D2 v7: el apartado que guarda ESTA app se da por cobrado si nadie lo resuelve. Un reintento con la misma llave
             // conserva la captura de disco (y su marca): `filaAlReemplazar`.
