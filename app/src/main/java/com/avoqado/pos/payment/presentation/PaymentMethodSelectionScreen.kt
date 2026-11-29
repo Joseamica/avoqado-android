@@ -146,11 +146,11 @@ fun PaymentMethodSelectionScreen(
     var montoTecleado by rememberSaveable(pagoMixto?.apertura, amountCents) { mutableStateOf<Int?>(null) }
     fun montoActual() = montoTecleado ?: amountCents
     fun editarMonto(tecla: Char?, borrar: Boolean): Boolean {
-        if (!montoEditable(metodosVigentes, montoActual(), amountCents)) return false
+        if (!montoEditable(metodosVigentes && !sinRed, montoActual(), amountCents)) return false
         montoTecleado = montoConTecla(montoTecleado ?: 0, tecla, borrar) ?: return false
         return true
     }
-    fun puedeCobrarMonto() = metodosVigentes && montoValidoParaCobrar(montoActual(), amountCents)
+    fun puedeCobrarMonto() = metodosVigentes && !sinRed && montoValidoParaCobrar(montoActual(), amountCents)
     fun registrarOtroMetodo(method: com.avoqado.pos.payment.domain.ManualPaymentChoice) {
         val monto = montoDeOtraForma
         if (monto == null) onManualMethodSelected?.invoke(method)
@@ -170,8 +170,10 @@ fun PaymentMethodSelectionScreen(
         }
     }
     val enVentanaDeEfectivo = pagoMixto?.montoRecibido != null
+    fun puedeElegirEfectivoMixto() =
+        metodosVigentes && !sinRed && !enVentanaDeEfectivo && amountCents > 0 && montoActual() > 0
     fun elegirEfectivoMixto() {
-        if (puedeCobrarMonto() && !enVentanaDeEfectivo) pagoMixto?.onEfectivo?.invoke(montoActual())
+        if (puedeElegirEfectivoMixto()) pagoMixto?.onEfectivo?.invoke(montoActual(), montoTecleado != null)
     }
     AtajoDeTeclado(Key.F5, activo = metodosHabilitados && !conMaquina && !enVentanaDeEfectivo) {
         if (!metodosVigentes) return@AtajoDeTeclado
@@ -256,9 +258,10 @@ fun PaymentMethodSelectionScreen(
                         motivoDeshabilitado?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         EditorDeMontoMixto(
                             montoActual(), amountCents,
-                            editable = montoEditable(metodosHabilitados && !enVentanaDeEfectivo, montoActual(), amountCents),
+                            editable = montoEditable(metodosHabilitados && !sinRed && !enVentanaDeEfectivo, montoActual(), amountCents),
                             onDigitos = { it.forEach { digito -> editarMonto(digito, false) } },
                             onBorrar = { editarMonto(null, true) },
+                            liquidaEnEfectivo = montoActual() >= efectivoCents,
                         )
                         val habilitado = puedeCobrarMonto() && !enVentanaDeEfectivo
                         val elegirOtra: () -> Unit = {
@@ -270,13 +273,14 @@ fun PaymentMethodSelectionScreen(
                         BotonesDePagoMixto(
                             ancho = ancho,
                             enWindows = enWindows,
-                            habilitado = habilitado,
+                            efectivoHabilitado = puedeElegirEfectivoMixto(),
+                            otrosHabilitados = habilitado,
                             efectivo = { elegirEfectivoMixto() },
                             tarjeta = { elegirTarjeta() },
                             otraForma = elegirOtra,
                             tarjetaDisponible = tarjetaDisponible,
                         )
-                        if (montoActual() == amountCents && lineaDeRedondeo != null) {
+                        if (montoActual() >= minOf(efectivoCents, amountCents) && lineaDeRedondeo != null) {
                             Text(
                                 text = "Efectivo ${formatMoneyFromCents(efectivoCents)} · $lineaDeRedondeo",
                                 style = MaterialTheme.typography.bodySmall,
@@ -645,6 +649,7 @@ fun PaymentMethodSelectionScreen(
             onConfirm = { if (metodosVigentes) onCashCustomSelected?.invoke(it) },
             onDismiss = pagoMixto.onCerrarRecepcion,
             mostrarSugerencias = true,
+            recibidoInicialCents = pagoMixto.recibidoInicialCents,
         )
     } else if (metodosHabilitados && showCustomCashSheet) {
         CustomCashSheet(
@@ -839,10 +844,11 @@ private fun CustomCashSheet(
     onConfirm: (Int) -> Unit,
     onDismiss: () -> Unit,
     mostrarSugerencias: Boolean = false,
+    recibidoInicialCents: Int? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var inputCents by remember { mutableIntStateOf(if (conTotal) totalCents else 0) }
-    var totalSugerido by remember { mutableStateOf(conTotal) }
+    var inputCents by remember { mutableIntStateOf(recibidoInicialCents ?: if (conTotal) totalCents else 0) }
+    var totalSugerido by remember { mutableStateOf(conTotal || recibidoInicialCents != null) }
     fun teclear(caracter: Char?, borrar: Boolean): Boolean {
         inputCents = montoConTecla(if (totalSugerido) 0 else inputCents, caracter, borrar) ?: return false
         totalSugerido = false
@@ -884,10 +890,8 @@ private fun CustomCashSheet(
                     }
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     if (enWindows && e.key == Key.F5 && !conModificador) {
-                        when {
-                            totalSugerido -> onConfirm(totalCents)
-                            alcanza -> onConfirm(inputCents)
-                        }
+                        if (totalSugerido && recibidoInicialCents == null) onConfirm(totalCents)
+                        else if (alcanza) onConfirm(inputCents)
                         return@onPreviewKeyEvent true
                     }
                     teclear(
@@ -947,7 +951,7 @@ private fun CustomCashSheet(
                     color = Success,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 )
-            } else if (totalSugerido) {
+            } else if (conTotal && totalSugerido) {
                 Text(
                     text = "F5 otra vez: exacto · o teclea lo que te dieron",
                     style = MaterialTheme.typography.bodyMedium,
@@ -1411,7 +1415,8 @@ internal const val SUBTITULO_SIN_RED = "Sin conexión: el cobro con terminal nec
 private fun BotonesDePagoMixto(
     ancho: Boolean,
     enWindows: Boolean,
-    habilitado: Boolean,
+    efectivoHabilitado: Boolean,
+    otrosHabilitados: Boolean,
     efectivo: () -> Unit,
     tarjeta: () -> Unit,
     otraForma: () -> Unit,
@@ -1420,9 +1425,9 @@ private fun BotonesDePagoMixto(
     val espacio = AvoqadoTheme.spacing
     val botones: @Composable (Modifier) -> Unit = { modifier ->
         val boton = modifier.sinTeclasDeClic(enWindows)
-        PrimaryButton(text = "Efectivo", onClick = efectivo, modifier = boton, enabled = habilitado, tecla = "F5")
-        PrimaryButton(text = "Tarjeta", onClick = tarjeta, modifier = boton, enabled = habilitado && tarjetaDisponible, tecla = "F4")
-        PrimaryButton(text = "Otro método ▸", onClick = otraForma, modifier = boton, enabled = habilitado)
+        PrimaryButton(text = "Efectivo", onClick = efectivo, modifier = boton, enabled = efectivoHabilitado, tecla = "F5")
+        PrimaryButton(text = "Tarjeta", onClick = tarjeta, modifier = boton, enabled = otrosHabilitados && tarjetaDisponible, tecla = "F4")
+        PrimaryButton(text = "Otro método ▸", onClick = otraForma, modifier = boton, enabled = otrosHabilitados)
     }
     if (ancho) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(espacio.sm)) {

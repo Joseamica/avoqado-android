@@ -16,6 +16,8 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithText
@@ -62,10 +64,11 @@ class PagoMixtoAtajosTest {
         cuentaVisible: EstadoDeLaCuenta,
         recibido: Int?,
         onTarjeta: (Int) -> Unit,
-        onEfectivo: (Int) -> Unit,
+        recibidoInicial: Int? = null,
+        onEfectivo: (Int, Boolean) -> Unit,
     ) = PagoMixtoVisible(
         cuentaVisible, "sesion", "Mesa 4 · Cuenta", recibido, emptyMap(), {},
-        onTarjeta, onEfectivo, { _, _ -> }, {}, false, null,
+        onTarjeta, onEfectivo, { _, _ -> }, {}, false, null, recibidoInicialCents = recibidoInicial,
     )
 
     @Test fun `el aviso conserva fija la tecla cero en pantalla chica con letra grande`() = runComposeUiTest {
@@ -96,7 +99,7 @@ class PagoMixtoAtajosTest {
                         PaymentMethodSelectionScreen(
                             paymentContext = PaymentContext(subtotalCents = 100_000),
                             onMethodSelected = {}, onCancel = {},
-                            pagoMixto = selector(cuenta, null, { solicitudes += it }, {}),
+                            pagoMixto = selector(cuenta, null, { solicitudes += it }) { _, _ -> },
                         )
                     }
                 }
@@ -132,7 +135,7 @@ class PagoMixtoAtajosTest {
                         paymentContext = PaymentContext(subtotalCents = 60_000),
                         onMethodSelected = {}, onCancel = {},
                         onCashPresetSelected = { solicitudes += it },
-                        pagoMixto = if (mixto.value) selector(saldo, null, {}, {}) else null,
+                        pagoMixto = if (mixto.value) selector(saldo, null, {}) { _, _ -> } else null,
                     )
                 }
             }
@@ -148,6 +151,47 @@ class PagoMixtoAtajosTest {
         runOnIdle { assertEquals(listOf(60_000, 60_000), solicitudes) }
     }
 
+    @Test fun `P1 F5 recibe el efectivo por encima del saldo y F4 y otros conservan su tope`() = runComposeUiTest {
+        val recibidos = mutableListOf<Int>()
+        val tarjetas = mutableListOf<Int>()
+        val nominal = 6_008
+        val redondeado = 6_050
+        val saldo = cuenta.copy(faltaCents = nominal)
+        setContent {
+            var montoRecibido by remember { mutableStateOf<Int?>(null) }
+            var recibidoInicial by remember { mutableStateOf<Int?>(null) }
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    PaymentMethodSelectionScreen(
+                        paymentContext = PaymentContext(subtotalCents = nominal),
+                        onMethodSelected = {}, onCancel = {},
+                        onCashCustomSelected = { recibidos += it },
+                        efectivoCents = redondeado,
+                        lineaDeRedondeo = "Redondeo +$0.42 · hacia arriba",
+                        pagoMixto = selector(saldo, montoRecibido, { tarjetas += it }, recibidoInicial) { monto, tecleado ->
+                            montoRecibido = redondeado
+                            recibidoInicial = monto.takeIf { tecleado }
+                        },
+                    )
+                }
+            }
+        }
+
+        listOf("7", "0", "0", "0").forEach { onNodeWithText(it, useUnmergedTree = true).performClick() }
+        onNodeWithText("Efectivo").assertIsEnabled()
+        onNodeWithText("Tarjeta").assertIsNotEnabled()
+        onNodeWithText("Otro método ▸").assertIsNotEnabled()
+        runOnIdle {
+            AtajosDeTeclado.atender(Key.F4)
+            assertTrue(tarjetas.isEmpty())
+            assertTrue(AtajosDeTeclado.atender(Key.F5))
+        }
+        onNodeWithText("Monto recibido").assertExists()
+        onNodeWithText("Cambio: $9.50").assertExists()
+        onNode(isFocused()).performKeyInput { pressKey(Key.F5) }
+        runOnIdle { assertEquals(listOf(7_000), recibidos) }
+    }
+
     @Test fun `P1 F5 abre el monto de la parte y otro F5 confirma solo lo recibido`() = runComposeUiTest {
         val solicitudes = mutableListOf<Pair<Int, Int>>()
         val cuentaConAbono = cuenta.copy(pagadoCents = 40_000, faltaCents = 60_000,
@@ -160,7 +204,7 @@ class PagoMixtoAtajosTest {
                         paymentContext = PaymentContext(subtotalCents = 60_000),
                         onMethodSelected = {}, onCancel = {},
                         onCashCustomSelected = { solicitudes += checkNotNull(montoRecibido) to it },
-                        pagoMixto = selector(cuentaConAbono, montoRecibido, {}, { montoRecibido = it }),
+                        pagoMixto = selector(cuentaConAbono, montoRecibido, {}) { monto, _ -> montoRecibido = monto },
                     )
                 }
             }

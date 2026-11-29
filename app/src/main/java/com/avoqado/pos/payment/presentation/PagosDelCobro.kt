@@ -197,6 +197,7 @@ internal fun EditorDeMontoMixto(
     editable: Boolean,
     onDigitos: (String) -> Unit,
     onBorrar: () -> Unit,
+    liquidaEnEfectivo: Boolean = false,
 ) {
     val espacio = AvoqadoTheme.spacing
     val enWindows = LocalEsEscritorio.current
@@ -230,7 +231,8 @@ internal fun EditorDeMontoMixto(
         // Conservar el lugar de las teclas al pasar del total sugerido al primer dígito.
         Text(
             text = if (montoCents in 1 until porPagarCents) {
-                "Quedarán ${formatMoneyFromCents(porPagarCents - montoCents)} por pagar"
+                val falta = formatMoneyFromCents(porPagarCents - montoCents)
+                if (liquidaEnEfectivo) "Con tarjeta u otro método faltan $falta" else "Quedarán $falta por pagar"
             } else " ",
             minLines = 1,
             maxLines = 1,
@@ -288,10 +290,11 @@ class PagoMixtoVisible(
     val comprobantes: Map<String, String>,
     val onImprimirComprobante: (String) -> Unit,
     val onTarjeta: (Int) -> Unit,
-    val onEfectivo: (Int) -> Unit,
+    val onEfectivo: (montoCents: Int, tecleado: Boolean) -> Unit,
     val onOtros: (ManualPaymentChoice, Int) -> Unit,
     val onCerrarRecepcion: () -> Unit,
     val imprimiendo: Boolean,
     val mensajeDeImpresion: String?,
     val mesero: String? = null,
+    val recibidoInicialCents: Int? = null,
 )

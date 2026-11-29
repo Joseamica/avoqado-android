@@ -246,6 +246,7 @@ fun PaymentFlowScreen(
             apertura = aperturaDelCobro,
             titulo = deLaMesa?.let { "$it · Cuenta" } ?: "Cuenta",
             montoRecibido = montoRecibido,
+            recibidoInicialCents = viewModel.recibidoInicialMixtoCents,
             comprobantes = comprobantesMixtos.mapValues { it.value.ultimos4 },
             onImprimirComprobante = ::imprimirComprobanteDelCobro,
             onTarjeta = { viewModel.selectPaymentMethod(PaymentMethod.CARD, it) },

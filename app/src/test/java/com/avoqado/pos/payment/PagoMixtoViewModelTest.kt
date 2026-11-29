@@ -1225,6 +1225,47 @@ class PagoMixtoViewModelTest {
         }
     }
 
+    @Test fun `P1 efectivo tecleado por el saldo redondeado hacia arriba permite cobrar la cuenta`() = runTest {
+        val vm = modelo()
+        every { ajustes.cashRoundingMode } returns MutableStateFlow(com.avoqado.pos.payment.domain.ModoDeRedondeo.UP)
+        abrir(vm, semilla = 6_008, detalle = cuenta(total = 6_008, falta = 6_008))
+        runCurrent()
+
+        vm.selectPaymentMethod(PaymentMethod.CARD, 6_050)
+        vm.confirmManualChoice(ManualPaymentChoice.Fixed(ManualPaymentMethod.TRANSFER), 6_050)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(6_008), vm.state.value)
+
+        vm.elegirEfectivoMixto(6_050, tecleado = true)
+        assertEquals(6_050, vm.recibidoInicialMixtoCents)
+        assertEquals(PaymentFlowState.CollectingCashAmount(6_008), vm.state.value)
+        assertEquals(RepartoDeParte.Ok(6_008, 0, 0), vm.repartoDeParte.value)
+        assertEquals(6_050 to 42, vm.efectivoACobrar(6_008))
+    }
+
+    @Test fun `P1 efectivo tecleado hacia abajo distingue minimo total y abono menor`() = runTest {
+        val vm = modelo()
+        every { ajustes.cashRoundingMode } returns MutableStateFlow(com.avoqado.pos.payment.domain.ModoDeRedondeo.DOWN)
+        abrir(vm, semilla = 6_008, detalle = cuenta(total = 6_008, falta = 6_008))
+        runCurrent()
+
+        vm.elegirEfectivoMixto(5_999)
+        assertEquals(PaymentFlowState.CollectingCashAmount(5_999), vm.state.value)
+        assertEquals(5_999 to 0, vm.efectivoACobrar(5_999))
+        vm.cerrarRecepcionMixta()
+
+        vm.elegirEfectivoMixto(6_000, tecleado = true)
+        assertEquals(6_000, vm.recibidoInicialMixtoCents)
+        assertEquals(PaymentFlowState.CollectingCashAmount(6_008), vm.state.value)
+        assertEquals(RepartoDeParte.Ok(6_008, 0, 0), vm.repartoDeParte.value)
+        assertEquals(6_000 to -8, vm.efectivoACobrar(6_008))
+        vm.cerrarRecepcionMixta()
+
+        conectado.value = false
+        vm.elegirEfectivoMixto(5_999)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(6_008), vm.state.value)
+        assertNull(vm.repartoDeParte.value)
+    }
+
     @Test fun `P1 el abono queda exacto y un preset redondeado hacia abajo liquida el saldo`() = runTest {
         val vm = modelo()
         every { ajustes.cashRoundingMode } returns MutableStateFlow(com.avoqado.pos.payment.domain.ModoDeRedondeo.DOWN)

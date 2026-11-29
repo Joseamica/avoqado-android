@@ -2475,6 +2475,7 @@ class PaymentFlowViewModel @Inject constructor(
         val llevaPropina: Boolean,
         val esEfectivo: Boolean,
         val enviadaATerminal: Boolean = false,
+        val recibidoInicialCents: Int? = null,
     )
     private enum class LecturaMixta { ENTRADA, RECONEXION, SALDO_CAMBIO, CUENTA_NO_COBRABLE, INEXISTENTE, APROBADO_HEREDADO }
     private data class LecturaMixtaPendiente(
@@ -3910,7 +3911,10 @@ class PaymentFlowViewModel @Inject constructor(
             ?: computeTipPercentageBaseAmount(currentBaseAmount())
     }
 
-    fun elegirEfectivoMixto(montoCents: Int) = selectPaymentMethod(PaymentMethod.CASH, montoCents)
+    fun elegirEfectivoMixto(montoCents: Int, tecleado: Boolean = false) =
+        selectPaymentMethod(PaymentMethod.CASH, montoCents, montoEfectivoTecleado = tecleado)
+
+    internal val recibidoInicialMixtoCents: Int? get() = montoDeParte?.recibidoInicialCents
 
     fun recepcionMixtaPreparada(): Boolean =
         _state.value is PaymentFlowState.CollectingCashAmount && montoDeParte?.esEfectivo == true
@@ -3923,7 +3927,7 @@ class PaymentFlowViewModel @Inject constructor(
         _state.value = PaymentFlowState.SelectingPaymentMethod(cuenta.faltaCents + currentTipCents)
     }
 
-    fun selectPaymentMethod(method: PaymentMethod, montoMixtoCents: Int? = null) {
+    fun selectPaymentMethod(method: PaymentMethod, montoMixtoCents: Int? = null, montoEfectivoTecleado: Boolean = false) {
         val caja = maquina?.takeIf { conMaquina() }
         if (caja != null) {
             // R4-5: el efectivo de esta PC es sólo el de la máquina. R2#1: con un intento de ESTA venta en la máquina (abierto, en
@@ -3932,11 +3936,11 @@ class PaymentFlowViewModel @Inject constructor(
             // Codex código r1 #1: tras leer el disco se vuelve a preguntar, síncrono, si la máquina la apartó mientras tanto.
             val sigueElToque = vigenciaDelToqueMixto()
             viewModelScope.launch {
-                if (!caja.bloqueaLaTarjeta() && !caja.apartadaAhora() && sigueElToque()) elegirMetodo(method, montoMixtoCents)
+                if (!caja.bloqueaLaTarjeta() && !caja.apartadaAhora() && sigueElToque()) elegirMetodo(method, montoMixtoCents, montoEfectivoTecleado)
             }
             return
         }
-        siLaVentaNoEsperaALaMaquina { elegirMetodo(method, montoMixtoCents) }
+        siLaVentaNoEsperaALaMaquina { elegirMetodo(method, montoMixtoCents, montoEfectivoTecleado) }
     }
 
     /**
@@ -3966,13 +3970,13 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 
-    private fun elegirMetodo(method: PaymentMethod, montoMixtoCents: Int?) {
+    private fun elegirMetodo(method: PaymentMethod, montoMixtoCents: Int?, montoEfectivoTecleado: Boolean) {
         if (bloquearCobroMixto() || (aperturaMixta != null && isProcessingPayment)) return
         // D5 · B1: la mesa cobrada por la cola de mesas es sólo efectivo, aunque vuelva la red.
         if (method == PaymentMethod.CARD && (!origenDelCobro.permiteTarjeta || ventaRapidaEnCero() || cobroDeMesaSinRed())) return
         if (bloquearCuentaSinRed() || aplazarCobroHastaLeerLaMesa()) return
         val cuenta = estadoDeLaCuenta.value?.takeIf { it.esRepartible() }
-        if (montoMixtoCents != null && !parteVisiblePuedeElegirMedio(cuenta, montoMixtoCents)) return
+        if (montoMixtoCents != null && !parteVisiblePuedeElegirMedio(cuenta, montoMixtoCents, method == PaymentMethod.CASH)) return
         if (cuenta != null && !sinConexionDePagoMixto()) {
             when (method) {
                 PaymentMethod.CARD -> {
@@ -3982,9 +3986,15 @@ class PaymentFlowViewModel @Inject constructor(
                         }) return
                 }
                 PaymentMethod.CASH -> if (montoMixtoCents != null) {
-                    if (!prepararParteParaElMedio(montoMixtoCents, llevaPropina = true, esEfectivo = true) {
+                    val saldoConPropina = cuenta.faltaCents + currentTipCents
+                    val cubreElEfectivo = cubreSaldoEnEfectivoMixto(montoMixtoCents, saldoConPropina)
+                    val aplicado = if (cubreElEfectivo) saldoConPropina else montoMixtoCents
+                    if (!prepararParteParaElMedio(aplicado, llevaPropina = true, esEfectivo = true) {
                             selectPaymentMethod(method)
                         }) return
+                    // El billete tecleado pertenece a este toque, incluso si hubo que esperar la revisión del disco.
+                    val recibidoInicial = montoMixtoCents.takeIf { montoEfectivoTecleado && cubreElEfectivo }
+                    montoDeParte = montoDeParte?.copy(recibidoInicialCents = recibidoInicial)
                 } else if (montoDeParte?.esEfectivo == false || parteMixtaInvalida()) limpiarMontoDeParte()
             }
         }
@@ -4051,9 +4061,12 @@ class PaymentFlowViewModel @Inject constructor(
     val tenderTypes: StateFlow<List<com.avoqado.pos.payment.domain.TenderTypeOption>> =
         tenderTypeRepository.tenderTypes
 
-    private fun parteVisiblePuedeElegirMedio(cuenta: EstadoDeLaCuenta?, montoCents: Int): Boolean =
+    private fun parteVisiblePuedeElegirMedio(cuenta: EstadoDeLaCuenta?, montoCents: Int, esEfectivo: Boolean = false): Boolean =
         _state.value is PaymentFlowState.SelectingPaymentMethod && !sinConexionDePagoMixto() &&
-            cuenta != null && montoCents in 1..(cuenta.faltaCents + currentTipCents)
+            cuenta != null && montoCents > 0 && (esEfectivo || montoCents <= cuenta.faltaCents + currentTipCents)
+
+    private fun cubreSaldoEnEfectivoMixto(montoCents: Int, saldoConPropina: Int): Boolean =
+        montoCents >= efectivoACobrar(saldoConPropina).first
 
     fun confirmManualChoice(choice: com.avoqado.pos.payment.domain.ManualPaymentChoice, montoMixtoCents: Int? = null) {
         // Un pedido de plataforma o una cuenta cobrada con la copia (D12) se cobran SÓLO en efectivo puro (la pantalla ni lo ofrece).
@@ -5047,7 +5060,7 @@ class PaymentFlowViewModel @Inject constructor(
                     // Los presets cobran el saldo completo si alcanza el efectivo pedido, incluso al redondear hacia abajo.
                     if (!sinConexionDePagoMixto()) {
                         val saldoConPropina = cuenta.faltaCents + currentTipCents
-                        val monto = if (cashReceivedCents >= efectivoACobrar(saldoConPropina).first) saldoConPropina else cashReceivedCents
+                        val monto = if (cubreSaldoEnEfectivoMixto(cashReceivedCents, saldoConPropina)) saldoConPropina else cashReceivedCents
                         if (!prepararParteParaElMedio(monto, llevaPropina = true, esEfectivo = true) {
                                 confirmCashPreset(cashReceivedCents)
                             }) return
