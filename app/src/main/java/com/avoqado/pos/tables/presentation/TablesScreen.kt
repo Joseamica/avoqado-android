@@ -172,6 +172,7 @@ fun TablesScreen(
     // descentrado. El consumo va en el `onDismiss`, nunca antes de pintar.
     val actionIsError by viewModel.actionIsError.collectAsState()
     val actionHint by viewModel.actionHint.collectAsState()
+    val actionEsAviso by viewModel.actionEsAviso.collectAsState()
     val bulkCtx = androidx.compose.ui.platform.LocalContext.current
     fun exitSelection() { selectionMode = false; selectedIds = emptySet() }
 
@@ -378,6 +379,14 @@ fun TablesScreen(
                     subtitle = actionHint,
                     onDismiss = { viewModel.consumeActionMessage() },
                 )
+            } else if (actionEsAviso) {
+                // Ola 8: «Se aplicará al sincronizar» es un estado normal de la cola: gris, ni éxito ni error.
+                com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
+                    message = mensaje,
+                    onDismiss = { viewModel.consumeActionMessage() },
+                    durationMs = 4000L,
+                    sinRed = true,
+                )
             } else {
                 AvoqadoSuccessToast(
                     message = mensaje,
@@ -404,13 +413,15 @@ fun TablesScreen(
                         onClick = {
                             showBulkUnir = false
                             val sources = seleccion.filter { it.claveDeSeleccion() != table.claveDeSeleccion() }
-                            viewModel.bulkUnir(table, sources) { ok, fail, err ->
-                                val msg = when {
-                                    fail == 0 -> if (table.isTabSlot) "Cuentas unidas en ${table.etiqueta}" else "Cuentas unidas en la mesa ${table.number}"
-                                    ok == 0 -> err ?: "No se pudieron unir"
-                                    else -> "$ok unidas, $fail no: ${err ?: "error"}"
+                            var enCola = 0
+                            viewModel.bulkUnir(table, sources, alEncolar = { enCola = it }) { ok, fail, err ->
+                                val msg = textoDeUnirLote(table.etiqueta, ok, enCola, fail, err)
+                                // Ola 8: lo encolado no se anuncia como hecho (aviso neutral).
+                                when {
+                                    fail > 0 -> viewModel.showError(msg)
+                                    enCola > 0 -> viewModel.showAviso(msg)
+                                    else -> viewModel.showMessage(msg)
                                 }
-                                if (fail > 0) viewModel.showError(msg) else viewModel.showMessage(msg)
                                 exitSelection()
                             }
                         },
@@ -427,11 +438,16 @@ fun TablesScreen(
             onDismiss = { showBulkAnular = false },
             onConfirm = { reason ->
                 showBulkAnular = false
-                viewModel.bulkAnular(seleccionDelDialogo, reason) { ok, fail, motivo ->
-                    val msg = "$ok anuladas" + (if (fail > 0) ", $fail fallaron" else "")
+                var enCola = 0
+                viewModel.bulkAnular(seleccionDelDialogo, reason, alEncolar = { enCola = it }) { ok, fail, motivo ->
+                    val msg = textoDeAnularLote(ok, enCola, fail)
                     // El motivo de la primera que falló va como PISTA: con fila enfrente lo que
-                    // hace falta es el siguiente movimiento, no sólo el conteo.
-                    if (fail > 0) viewModel.showError(msg, motivo) else viewModel.showMessage(msg)
+                    // hace falta es el siguiente movimiento, no sólo el conteo. Ola 8: lo encolado, aviso neutral.
+                    when {
+                        fail > 0 -> viewModel.showError(msg, motivo)
+                        enCola > 0 -> viewModel.showAviso(msg)
+                        else -> viewModel.showMessage(msg)
+                    }
                 }
                 exitSelection()
             },
@@ -551,6 +567,20 @@ fun TablesScreen(
             }
         }
     }
+}
+
+/** Ola 8: el resultado de «Anular» en lote; lo encolado se cuenta aparte (se aplicará al sincronizar), nunca como anulado. */
+internal fun textoDeAnularLote(ok: Int, enCola: Int, fail: Int): String =
+    listOfNotNull("$ok anuladas".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
+        .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
+
+/** Ola 8: el resultado de «Unir»; lo encolado no se anuncia como unido. La etiqueta del destino ya dice «Mesa 7», «Bar 1» o «Juan». */
+internal fun textoDeUnirLote(destino: String, ok: Int, enCola: Int, fail: Int, err: String?): String = when {
+    fail == 0 && enCola == 0 -> "Cuentas unidas en $destino"
+    fail == 0 && ok == 0 -> com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
+    fail == 0 -> "$ok unidas en $destino, $enCola se aplicarán al sincronizar"
+    ok == 0 && enCola == 0 -> err ?: "No se pudieron unir"
+    else -> "$ok unidas" + (if (enCola > 0) ", $enCola se aplicarán al sincronizar" else "") + ", $fail no: ${err ?: "error"}"
 }
 
 /**

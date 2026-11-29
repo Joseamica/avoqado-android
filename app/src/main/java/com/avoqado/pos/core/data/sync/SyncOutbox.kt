@@ -914,22 +914,36 @@ class SyncOutbox @Inject constructor(
 
     suspend fun secuenciaActual(): Long = withContext(Dispatchers.IO) { maxOf(dao.sequenceState() ?: 0L, dao.maxSeq()) }
 
-    private fun conAlias(venueId: String, ids: Set<String>, payloads: List<String>): Set<String> {
-        val expanded = ids.toMutableSet()
-        val localIds = payloads.mapNotNull { payloadJson ->
-            runCatching {
-                val payload = Json.parseToJsonElement(payloadJson) as? JsonObject
-                (payload?.get("localOrderId") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
-            }.getOrNull()
-        }.toSet()
-        // OPEN puede estar confirmado y depurado mientras ADD conserva el id local.
-        for (local in localIds - ids) {
-            if (tableDrafts.loadResolved(venueId, local).first in ids) expanded += local
-        }
-        return expanded
-    }
+    private fun conAlias(venueId: String, ids: Set<String>, payloads: List<String>): Set<String> =
+        expandirAlias(ids, payloads) { local -> tableDrafts.loadResolved(venueId, local).first }
 
     companion object {
+        /**
+         * [ids] más los ids LOCALES de [payloads] que la cola ya ligó a alguno de ellos ([resolver]: local → id del servidor). Ola 8 (Codex
+         * r12 #2): no sólo `localOrderId`, también `sourceLocalOrderId` y cualquier otra referencia local (`…LocalOrderId`, anidada): una
+         * fusión encolada con su origen local cuenta como trabajo de esa cuenta aunque se la elija después por su id real.
+         * (OPEN puede estar confirmado y depurado mientras ADD o MERGE conservan el id local.)
+         */
+        internal fun expandirAlias(ids: Set<String>, payloads: List<String>, resolver: (String) -> String): Set<String> {
+            val expanded = ids.toMutableSet()
+            fun locales(value: JsonElement, out: MutableSet<String>) {
+                when (value) {
+                    is JsonObject -> value.forEach { (k, v) ->
+                        if ((k == "localOrderId" || k.endsWith("LocalOrderId")) && v is JsonPrimitive && v.isString && v.content.isNotBlank()) out += v.content
+                        else locales(v, out)
+                    }
+                    is JsonArray -> value.forEach { locales(it, out) }
+                    else -> {}
+                }
+            }
+            val localIds = mutableSetOf<String>()
+            payloads.forEach { runCatching { locales(Json.parseToJsonElement(it), localIds) } }
+            for (local in localIds - ids) {
+                if (resolver(local) in ids) expanded += local // un fallo de disco se propaga (nunca «la cuenta está limpia»)
+            }
+            return expanded
+        }
+
         internal fun resumirTrabajo(filas: List<IntentSinResolver>, ids: Set<String>): TrabajoSinResolver {
             var intents = 0
             var rechazados = 0

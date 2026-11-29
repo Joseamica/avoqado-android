@@ -308,10 +308,10 @@ class FichasDeBarraTest {
     @Test fun `anular, asignar y unir desde la tarjeta de Ana tocan sólo su cuenta, no la de Juan en la misma ficha`() = runTest {
         val f = ficha(1, juan, ana)
         mesas.value = listOf(f, mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9")))) // r7: el destino también está en el plano
-        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.assignOrder(any(), any(), any()) } returns Result.success(Unit)
-        coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         val subject = vm()
         try {
             subject.bulkAnular(listOf(f.soloLaCuenta(ana)), "Error de entrada") { _, _, _ -> }
@@ -500,8 +500,8 @@ class FichasDeBarraTest {
         val local = OpenCheckSummary(id = "local-1", orderNumber = "LOCAL-001", name = "Juan", isProvisional = true)
         val tarjeta = ficha(1, local).soloLaCuenta(local) // lo que el diálogo guardó al abrirse
         mesas.value = listOf(ficha(1, juan.copy(id = "o-srv")), mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9"))))
-        coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
-        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         val subject = vm()
         every { repo.idVigente(venue, "local-1") } returns "o-srv" // el acuse llegó con el diálogo abierto
@@ -603,9 +603,9 @@ class FichasDeBarraTest {
         val m3 = mesa.copy(id = "m3", number = "3", openOrders = listOf(juan)) // otra caja movió a Juan a la mesa 3
         val destino = mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9")))
         mesas.value = listOf(ficha(1), m3, destino)
-        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
-        coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         val anular = mutableListOf<Triple<Int, Int, String?>>()
         val unir = mutableListOf<Triple<Int, Int, String?>>()
         val subject = vm()
@@ -630,7 +630,7 @@ class FichasDeBarraTest {
         val elegida = OpenCheckSummary("o-vieja", "ORD-1")
         val foto = mesa.copy(id = "m3", number = "3", openOrders = listOf(elegida)) // lo que el diálogo guardó al abrirse
         mesas.value = listOf(foto.copy(openOrders = listOf(OpenCheckSummary("o-nueva", "ORD-2")))) // cobrada y reabierta por otra caja
-        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         var r: Triple<Int, Int, String?>? = null
         val subject = vm()
@@ -650,7 +650,7 @@ class FichasDeBarraTest {
         mesas.value = listOf(primera, ficha(1, juan), m3)
         coEvery { repo.cancelOrder(venue, "o-1", any(), any()) } answers {
             mesas.value = listOf(primera, ficha(1), m3.copy(openOrders = listOf(juan))) // otra caja mueve a Juan a la mesa 3
-            Result.success(Unit)
+            Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         }
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         var r: Triple<Int, Int, String?>? = null
@@ -722,7 +722,7 @@ class FichasDeBarraTest {
         val f1 = ficha(1, juan)
         mesas.value = listOf(m3, f1)
         coEvery { repo.cancelOrder(venue, "o-1", any(), any()) } returns Result.failure(ordenMovida())
-        coEvery { repo.cancelOrder(venue, "o-juan", any(), any()) } returns Result.success(Unit)
+        coEvery { repo.cancelOrder(venue, "o-juan", any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         var r: Triple<Int, Int, String?>? = null
         val subject = vm()
@@ -732,8 +732,7 @@ class FichasDeBarraTest {
         } finally { subject.viewModelScope.cancel() }
         coVerify { repo.cancelOrder(venue, "o-1", "Error", com.avoqado.pos.tables.data.EsperadoDeAnular("m3")) }
         coVerify { repo.cancelOrder(venue, "o-juan", "Error", com.avoqado.pos.tables.data.EsperadoDeAnular("f1")) }
-        coVerify(exactly = 0) { repo.clearTable(venue, "m3", any()) }
-        coVerify(exactly = 1) { repo.clearTable(venue, "f1", "o-juan") }
+        coVerify(exactly = 0) { repo.clearTable(any(), any(), any()) } // Ola 8: anular nunca libera la mesa aparte
         coVerify { repo.refresh(venue) }
         assertEquals(Triple(1, 1, TablesViewModel.CUENTA_CAMBIO_DE_LUGAR), r)
     }
@@ -744,7 +743,7 @@ class FichasDeBarraTest {
         val f1 = ficha(1, juan)
         mesas.value = listOf(destino, m2, f1)
         coEvery { repo.mergeOrders(venue, "o-mesa", "o-2", any()) } returns Result.failure(ordenMovida())
-        coEvery { repo.mergeOrders(venue, "o-mesa", "o-juan", any()) } returns Result.success(Unit)
+        coEvery { repo.mergeOrders(venue, "o-mesa", "o-juan", any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         var r: Triple<Int, Int, String?>? = null
         val subject = vm()
         try {
@@ -763,9 +762,9 @@ class FichasDeBarraTest {
         val foto = mesa.copy(id = "m5", number = "5", openOrders = listOf(local))
         val destino = mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9")))
         mesas.value = listOf(foto.copy(openOrders = listOf(OpenCheckSummary("o-srv5", "ORD-5"))), destino)
-        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
-        coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         val subject = vm()
         every { repo.idVigente(venue, "l-5") } returns "o-srv5"
         try {
@@ -785,7 +784,7 @@ class FichasDeBarraTest {
     @Test fun `r9-1 anular desde la hoja anula la cuenta que se mostro al abrir, nunca la siguiente de la mesa`() = runTest {
         val foto = mesa.copy(id = "m3", number = "3", openOrders = listOf(OpenCheckSummary("o-ana", "ORD-1", name = "Ana")))
         mesas.value = listOf(foto.copy(openOrders = listOf(OpenCheckSummary("o-luis", "ORD-2", name = "Luis")))) // otra caja cobró a Ana y entró Luis
-        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         val subject = vm()
         try {
@@ -847,8 +846,7 @@ class FichasDeBarraTest {
         val local = OpenCheckSummary("l-ana", "LOCAL-1", name = "Ana", isProvisional = true)
         val foto = mesa.copy(id = "m3", number = "3", openOrders = listOf(local))
         mesas.value = listOf(foto)
-        coEvery { repo.vaPorLaCola(any(), "l-ana") } returns true
-        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
         val subject = vm()
         try {
@@ -937,5 +935,69 @@ class FichasDeBarraTest {
         coEvery { e.cola.trabajoEnCamino("v", any()) } returns false
         e.repo.mergeOrders("v", "o-1", "l-a", unirAJuan).getOrThrow()
         coVerify(exactly = 1) { e.api.mergeOrders("v", "o-1", match { it.sourceOrderId == "o-a" && it.esperado!!.origenes.single().orderId == "o-a" }) }
+    }
+
+    // MARK: - Ola 8 (Codex r12)
+
+    @Test fun `r12-1 anular nunca libera la mesa aparte y el plano la muestra libre tras el refresco`() = runTest {
+        val foto = mesa.copy(id = "m3", number = "3", openOrders = listOf(OpenCheckSummary("o-ana", "ORD-1", name = "Ana")))
+        mesas.value = listOf(foto)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+        // El SERVIDOR liberó la mesa dentro de la anulación: el refresco la trae libre.
+        coEvery { repo.refresh(venue) } answers { mesas.value = listOf(foto.copy(openOrders = emptyList())); Result.success(mesas.value) }
+        val subject = vm()
+        try {
+            subject.anularCuenta(foto, "Error")
+            advanceUntilIdle()
+            assertTrue(subject.actionState.value is TableActionState.Success)
+        } finally { subject.viewModelScope.cancel() }
+        coVerify(exactly = 0) { repo.clearTable(any(), any(), any()) }
+        assertTrue(mesas.value.single().isAvailable)
+    }
+
+    @Test fun `r12-3 anular o unir encolados no se anuncian como hechos sino como se aplicara al sincronizar`() = runTest {
+        val foto = mesa.copy(id = "m3", number = "3", openOrders = listOf(OpenCheckSummary("o-ana", "ORD-1", name = "Ana")))
+        val destino = mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9")))
+        mesas.value = listOf(foto, destino)
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+        coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+        val subject = vm()
+        var lote: Triple<Int, Int, String?>? = null
+        var encoladas = -1
+        var unidas: Triple<Int, Int, String?>? = null
+        var uniones = -1
+        try {
+            subject.anularCuenta(foto, "Error")
+            advanceUntilIdle()
+            assertFalse(subject.actionState.value is TableActionState.Success)
+            assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, subject.actionMessage.value)
+            assertTrue(subject.actionEsAviso.value)
+            assertFalse(subject.actionIsError.value)
+            subject.bulkAnular(listOf(foto), "Error", alEncolar = { encoladas = it }) { ok, fail, m -> lote = Triple(ok, fail, m) }
+            advanceUntilIdle()
+            subject.bulkUnir(destino, listOf(foto), alEncolar = { uniones = it }) { ok, fail, m -> unidas = Triple(ok, fail, m) }
+            advanceUntilIdle()
+        } finally { subject.viewModelScope.cancel() }
+        assertEquals(1, encoladas); assertEquals(Triple(0, 0, null), lote)
+        assertEquals(1, uniones); assertEquals(Triple(0, 0, null), unidas)
+        assertEquals("1 se aplicarán al sincronizar", com.avoqado.pos.tables.presentation.textoDeAnularLote(0, 1, 0))
+        assertEquals("2 anuladas, 1 se aplicarán al sincronizar, 1 fallaron", com.avoqado.pos.tables.presentation.textoDeAnularLote(2, 1, 1))
+        assertEquals("3 anuladas", com.avoqado.pos.tables.presentation.textoDeAnularLote(3, 0, 0))
+        assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR,
+            com.avoqado.pos.tables.presentation.textoDeUnirLote("Mesa 7", 0, 1, 0, null))
+        assertEquals("Cuentas unidas en Mesa 7", com.avoqado.pos.tables.presentation.textoDeUnirLote("Mesa 7", 2, 0, 0, null))
+    }
+
+    @Test fun `r12-3 el repositorio dice AHORA sólo con la respuesta del SERVIDOR y AL_SINCRONIZAR al encolar`() = runTest {
+        val e = envios()
+        coEvery { e.cola.trabajoEnCamino("v", any()) } returns false
+        assertEquals(com.avoqado.pos.tables.data.Aplicado.AHORA, e.repo.cancelOrder("v", "o-a", "Error").getOrThrow())
+        assertEquals(com.avoqado.pos.tables.data.Aplicado.AHORA, e.repo.mergeOrders("v", "o-1", "o-a").getOrThrow())
+        coEvery { e.cola.trabajoEnCamino("v", any()) } returns true
+        assertEquals(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR, e.repo.cancelOrder("v", "o-a", "Error").getOrThrow())
+        assertEquals(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR, e.repo.mergeOrders("v", "o-1", "o-a").getOrThrow())
+        coEvery { e.cola.trabajoEnCamino("v", any()) } returns false
+        coEvery { e.api.cancelOrder(any(), any(), any()) } throws java.net.ConnectException("sin red")
+        assertEquals(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR, e.repo.cancelOrder("v", "o-a", "Error").getOrThrow())
     }
 }

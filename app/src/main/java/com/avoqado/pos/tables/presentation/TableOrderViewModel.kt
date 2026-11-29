@@ -1439,7 +1439,12 @@ class TableOrderViewModel @Inject constructor(
      *   con fila necesita saber su siguiente movimiento, no un diagnóstico.
      */
     /** Ola 6 (WARN-1 del aparato): el resultado de una acción de la cuenta; un rechazo se pinta como fallo, nunca con la palomita. */
-    fun mostrarResultado(ok: Boolean, msg: String) = if (ok) showMessage(msg) else showError(msg)
+    fun mostrarResultado(ok: Boolean, msg: String) = when {
+        !ok -> showError(msg)
+        // Ola 8: lo encolado no es un éxito todavía: gris, como lo de sin red.
+        msg == com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR -> showSinRed(msg)
+        else -> showMessage(msg)
+    }
 
     fun showError(text: String, hint: String? = null) {
         _actionMessage.value = text
@@ -2244,7 +2249,6 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session, sourceOrderId)?.let { onDone(false, it); return }
-        val offline = !connectivityMonitor.isConnected.value
         viewModelScope.launch {
             // D62: un cobro del ORIGEN en la cola de COBROS se queda con la llave del origen; fusionado, «Pagar» del destino no lo ve.
             motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
@@ -2253,11 +2257,13 @@ class TableOrderViewModel @Inject constructor(
             val esperado = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId),
                 listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, sourceTableId ?: session.tableId)))
             mutarCuenta(vId, session, sourceOrderId) { mutar { repository.mergeOrders(vId, session.orderId, sourceOrderId, esperado)  }}.fold(
-                onSuccess = {
+                onSuccess = { aplicado ->
                     tableSession.finalizar(vId, setOf(sourceOrderId), contextoDeSesion)
                     tableSession.marcarSaldoDesconocido(vId, session.idsDeLaOrden, contextoDeSesion)
                     repository.refresh(vId)
-                    onDone(true, if (offline) "Cuentas fusionadas — se sincroniza al volver la señal" else "Cuentas fusionadas")
+                    // Ola 8 (r12 #3): sólo un 2xx es «fusionadas»; lo encolado (con o sin red) se aplicará al sincronizar.
+                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuentas fusionadas"
+                        else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
                 // El MOTIVO lo pone el server ("La cuenta origen ya tiene pagos;
                 // no se puede fusionar"): sin humanize, Retrofit entregaba
@@ -2377,16 +2383,16 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { onDone(false, it); return }
         viewModelScope.launch {
-            // Ola 6 (r10): una provisional se anula por la cola, detrás de su apertura; no se libera su mesa por HTTP antes que eso.
-            val provisional = repository.vaPorLaCola(vId, session.orderId)
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
+            // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera dentro de la anulación.
             mutarCuenta(vId, session) { mutar { repository.cancelOrder(vId, session.orderId, reason,
                 com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId))  }}.fold(
-                onSuccess = {
-                    if (!provisional) mutarCuenta(vId, session) { mutar { repository.clearTable(vId, session.tableId, session.orderId)  }}
+                onSuccess = { aplicado ->
                     repository.refresh(vId)
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
-                    onDone(true, "Cuenta anulada — ${session.etiqueta} liberada")
+                    // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar.
+                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta anulada — ${session.etiqueta} liberada"
+                        else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
                 onFailure = { e ->
                     repository.refresh(vId)

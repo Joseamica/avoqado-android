@@ -37,7 +37,7 @@ class UnirMesasConAbonoEnColaTest {
     private fun vm(): TablesViewModel {
         every { repository.tables } returns MutableStateFlow(listOf(destino, origen))
         every { repository.isLoading } returns MutableStateFlow(false)
-        coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { cola.efectivoDelPedido(any()) } answers {
             val id = firstArg<String>()
             if (id in efectivo) efectivo[id] ?: throw IllegalStateException("disco") else EfectivoDelPedido.NINGUNO
@@ -77,7 +77,7 @@ class UnirMesasConAbonoEnColaTest {
         try {
             coEvery { repository.mergeOrders(any(), any(), "order-A", any()) } answers {
                 efectivo["order-C"] = EfectivoDelPedido.EN_COLA
-                Result.success(Unit)
+                Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
             }
             assertEquals(Triple(1, 1, FUSIONAR_COBRO_SIN_SINCRONIZAR), unir(subject))
             coVerify(exactly = 1) { repository.mergeOrders(venue, "order-B", "order-A", any()) }

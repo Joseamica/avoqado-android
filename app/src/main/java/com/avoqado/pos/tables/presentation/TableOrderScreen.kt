@@ -1319,7 +1319,7 @@ fun TableOrderScreen(
                 showMerge = false
                 viewModel.mergeFrom(sourceId, sourceTableId) { ok, msg ->
                     if (ok) {
-                        viewModel.showMessage(msg)
+                        viewModel.mostrarResultado(true, msg) // Ola 8: lo encolado sale gris, no con la palomita
                     } else {
                         // El motivo lo da el server; el QUÉ HACER lo ponemos
                         // nosotros — un mesero con fila necesita su siguiente

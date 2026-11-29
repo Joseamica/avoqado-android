@@ -229,8 +229,20 @@ class TablesViewModel @Inject constructor(
     fun showMessage(text: String) {
         _actionMessage.value = text
         _actionIsError.value = false
+        _actionEsAviso.value = false
         _actionHint.value = null
     }
+
+    /** Ola 8: un aviso neutral («Se aplicará al sincronizar»): ni la palomita del éxito ni el círculo rojo del fallo. */
+    fun showAviso(text: String) {
+        _actionMessage.value = text
+        _actionIsError.value = false
+        _actionEsAviso.value = true
+        _actionHint.value = null
+    }
+
+    private val _actionEsAviso = MutableStateFlow(false)
+    val actionEsAviso: StateFlow<Boolean> = _actionEsAviso.asStateFlow()
 
     /**
      * Un FALLO se ve como fallo (círculo rojo), no con el mismo aviso gris de
@@ -242,6 +254,7 @@ class TablesViewModel @Inject constructor(
     fun showError(text: String, hint: String? = null) {
         _actionMessage.value = text
         _actionIsError.value = true
+        _actionEsAviso.value = false
         _actionHint.value = hint
     }
 
@@ -824,21 +837,23 @@ class TablesViewModel @Inject constructor(
                 _actionState.value = TableActionState.Error(CUENTA_CAMBIO_DE_LUGAR)
                 return@launch
             }
-            // Ola 6 (r10): una provisional se anula por la cola, detrás de su apertura; liberar la mesa por HTTP ahora (sólo con la mesa)
-            // podía pasar a libre una mesa que otra caja reservó. Al reproducirse, la anulación libera la mesa en el SERVIDOR.
-            val provisional = repository.vaPorLaCola(vId, order.id)
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
+            // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera en la misma transacción de la anulación (con sólo la
+            // mesa, una liberación suelta podía pasar a libre una mesa que otra caja reservó). El plano se refresca y la muestra libre.
             mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, com.avoqado.pos.tables.data.EsperadoDeAnular(table.id)) }.fold(
-                onSuccess = {
-                    // Belt & suspenders for servers without the release-on-cancel
-                    // change: try clearing explicitly (no-op/failure is fine).
-                    if (!provisional) mutarCuenta(vId, setOf(order.id)) { repository.clearTable(vId, table.id, order.id) }
+                onSuccess = { aplicado ->
                     repository.refresh(vId)
                     // The cancelled order must never keep steering a session.
                     tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
                     lanHub.release(table.id)
-                    _actionState.value = TableActionState.Success("Cuenta anulada — ${table.etiqueta} liberada")
                     _selectedTableId.value = null
+                    // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar (si se rechaza, a la cuarentena).
+                    if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) {
+                        _actionState.value = TableActionState.Success("Cuenta anulada — ${table.etiqueta} liberada")
+                    } else {
+                        _actionState.value = TableActionState.Idle
+                        showAviso(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+                    }
                 },
                 onFailure = { e ->
                     repository.refresh(vId)
@@ -944,7 +959,10 @@ class TablesViewModel @Inject constructor(
     }
 
     /** Anula la cuenta de CADA mesa seleccionada (ocupadas) con una razón: la de la foto del diálogo, nunca otra (r7). */
-    fun bulkAnular(seleccion: List<DiningTable>, reason: String, onDone: (Int, Int, String?) -> Unit) {
+    fun bulkAnular(seleccion: List<DiningTable>, reason: String,
+        /** Ola 8: cuántas quedaron en la cola (se aplicarán al sincronizar); [onDone] cuenta en `ok` sólo las que el SERVIDOR ya hizo. */
+        alEncolar: (Int) -> Unit = {},
+        onDone: (Int, Int, String?) -> Unit) {
         val vId = venueId ?: return
         val sessionEpoch = tableSession.contextoActual()
         viewModelScope.launch {
@@ -953,6 +971,7 @@ class TablesViewModel @Inject constructor(
             // El MOTIVO de la primera que falló: "3 anuladas, 1 falló" sin decir por qué deja al
             // mesero sin su siguiente movimiento — y el motivo más probable es un cobro vivo.
             var primerMotivo: String? = null
+            var enCola = 0
             seleccion.forEach { foto ->
                 val table = conIdVigente(vId, foto)
                 val order = table.primaryCheck ?: return@forEach
@@ -963,14 +982,12 @@ class TablesViewModel @Inject constructor(
                 bloqueoDeSaldo(vId, setOf(order.id))?.let { if (primerMotivo == null) primerMotivo = it; fail++; return@forEach }
                 // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esa mesa o ficha (si no, 409 `ORDER_MOVED` y se sigue con las demás).
                 val esperado = com.avoqado.pos.tables.data.EsperadoDeAnular(foto.id)
-                // Ola 6 (r10): una provisional no libera su mesa por HTTP (ver [anularCuenta]).
-                val provisional = repository.vaPorLaCola(vId, order.id)
+                // Ola 8 (r12 #1): sin liberar la mesa aparte (el SERVIDOR la libera al anular; ver [anularCuenta]).
                 mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, esperado) }.fold(
-                    onSuccess = {
-                        if (!provisional) mutarCuenta(vId, setOf(order.id)) { repository.clearTable(vId, table.id, order.id) }
+                    onSuccess = { aplicado ->
                         tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
                         lanHub.release(table.id)
-                        ok++
+                        if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++
                     },
                     onFailure = { e ->
                         fail++
@@ -982,6 +999,7 @@ class TablesViewModel @Inject constructor(
                 )
             }
             repository.refresh(vId)
+            alEncolar(enCola)
             onDone(ok, fail, primerMotivo)
         }
     }
@@ -1054,7 +1072,10 @@ class TablesViewModel @Inject constructor(
      * descuento), las demás YA se fusionaron y decir solo "no se pudo" seria
      * mentira sobre el estado de las cuentas.
      */
-    fun bulkUnir(destino: DiningTable, origenes: List<DiningTable>, onDone: (Int, Int, String?) -> Unit) {
+    fun bulkUnir(destino: DiningTable, origenes: List<DiningTable>,
+        /** Ola 8: cuántas uniones quedaron en la cola; [onDone] cuenta en `ok` sólo las que el SERVIDOR ya hizo. */
+        alEncolar: (Int) -> Unit = {},
+        onDone: (Int, Int, String?) -> Unit) {
         val vId = venueId ?: return
         if (destino.primaryCheck == null) return
         val sessionEpoch = tableSession.contextoActual()
@@ -1070,6 +1091,7 @@ class TablesViewModel @Inject constructor(
             fun sigue(id: String) = fotoDe[id]?.let { (foto, enLaFoto) -> sigueEnSuLugar(foto, id, enLaFoto) } == true
             var ok = 0
             var fail = 0
+            var enCola = 0
             var firstError: String? = null
             // 🔴 TODAS las cuentas abiertas, no solo la "actual" de cada mesa.
             // Unir el cheque actual dejaba la mesa origen OCUPADA con sus otros
@@ -1105,9 +1127,10 @@ class TablesViewModel @Inject constructor(
                 // cuántas sí entraron (nunca se junta una cuenta con efectivo sin subir).
                 motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
                     discoParaFusionar))?.let { motivo ->
-                    fail = todas.size - ok
+                    fail = todas.size - ok - enCola
                     if (firstError == null) firstError = motivo
                     repository.refresh(vId)
+                    alEncolar(enCola)
                     onDone(ok, fail, firstError)
                     return@launch
                 }
@@ -1119,10 +1142,10 @@ class TablesViewModel @Inject constructor(
                 mutarCuenta(vId, setOf(targetOrder.id, sourceOrderId)) {
                     repository.mergeOrders(vId, targetOrder.id, sourceOrderId, esperado)
                 }.fold(
-                    onSuccess = {
+                    onSuccess = { aplicado ->
                         tableSession.finalizar(vId, setOf(sourceOrderId), sessionEpoch)
                         tableSession.marcarSaldoDesconocido(vId, setOf(targetOrder.id), sessionEpoch)
-                        ok++
+                        if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++
                     },
                     onFailure = { e ->
                         fail++
@@ -1134,6 +1157,7 @@ class TablesViewModel @Inject constructor(
                 )
             }
             repository.refresh(vId)
+            alEncolar(enCola)
             onDone(ok, fail, firstError)
         }
     }

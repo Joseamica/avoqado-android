@@ -166,7 +166,7 @@ class MesaDelServidorSinRedTest {
         client = OkHttpClient.Builder().addInterceptor(PuertaDeLaFoto(fotos)).build()
         val repository = mockk<TableServiceRepository>(relaxed = true)
         repo = repository
-        coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         every { repository.tables } returns MutableStateFlow(emptyList())
         every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
         coEvery { repository.getOrderDetail(any(), any()) } answers {
@@ -588,6 +588,20 @@ class MesaDelServidorSinRedTest {
         coVerify { repo.refresh(venue) }
         assertNull("nunca «reversa su pago»", pistaDeFusionar(com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR))
         assertTrue(pistaDeFusionar("La cuenta origen ya tiene pagos")!!.contains("reversa"))
+        subject.viewModelScope.cancel()
+    }
+
+    /** Ola 8 (r12 #3): una fusión que quedó en la cola no dice «Cuentas fusionadas»: «Se aplicará al sincronizar», en gris. */
+    @Test fun `r12-3 fusionar encolado dice se aplicara al sincronizar y no sale como exito`() = runTest {
+        val subject = mesaDeCien()
+        coEvery { repo.mergeOrders(venue, "order-F", "order-A", any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+        var resultado: Pair<Boolean, String>? = null
+        subject.mergeFrom("order-A", "table-F") { ok, msg -> resultado = ok to msg }
+        advanceUntilIdle()
+        assertEquals(true to com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, resultado)
+        subject.mostrarResultado(true, resultado!!.second)
+        assertFalse(subject.actionIsError.value)
+        assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, subject.mensajeSinRed.value)
         subject.viewModelScope.cancel()
     }
 

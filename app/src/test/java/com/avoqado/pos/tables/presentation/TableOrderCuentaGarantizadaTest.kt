@@ -594,10 +594,12 @@ class TableOrderCuentaGarantizadaTest {
 
     private fun String.componentsCount(value: String): Int = split(value).size - 1
 
-    @Test fun `las diecisiete llamadas de escritura reales llevan la barrera de generacion`() {
+    /** Ola 8 (Codex r12 #1): «Anular» ya no libera la mesa aparte, así que esta pantalla ya no llama `clearTable` (eran diecisiete). */
+    @Test fun `las dieciseis llamadas de escritura reales llevan la barrera de generacion`() {
         val path = "src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt"
         val source = listOf(File(path), File("app/$path")).first { it.exists() }.readText()
-        val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "clearTable", "compItem", "compWholeOrder", "mergeOrders", "moveOrder", "redeemLoyaltyPoints", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
+        assertEquals("anular ya no libera la mesa aparte", 0, Regex("repository\\.clearTable\\(").findAll(source).count())
+        val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "compItem", "compWholeOrder", "mergeOrders", "moveOrder", "redeemLoyaltyPoints", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
         for (name in names) {
             val real = Regex("repository\\.$name\\(").findAll(source).count()
             val wrapped = Regex("mutar\\s*\\{\\s*repository\\.$name\\(").findAll(source).count()
@@ -911,8 +913,7 @@ class TableOrderCuentaGarantizadaTest {
     /** Ola 6 (r10): anular desde la cuenta una provisional no libera su mesa por HTTP; y el rechazo no sale con la palomita (WARN-1). */
     @Test fun `r10-1 anular una cuenta provisional desde su pantalla no libera la mesa y un rechazo se pinta como fallo`() = runTest {
         val subject = vm(provisional = true)
-        coEvery { repository.vaPorLaCola(any(), "o1") } returns true
-        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         try {
             var hecho: Boolean? = null
             subject.anularCuenta("Error") { ok, _ -> hecho = ok }
@@ -933,7 +934,7 @@ class TableOrderCuentaGarantizadaTest {
         try {
             a.addCustomAmount("Ronda A", 11000); a.sendRound(); advanceUntilIdle(); assertTrue(a.exitToFloor())
             f.startOrdering(table("b", "t2")) {}; val b = session.current()
-            coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
             coEvery { repository.clearTable(any(), any(), any()) } returns Result.success(Unit)
             var completed = false
             every { repository.tables } returns MutableStateFlow(listOf(table(), table("b", "t2"))) // r7: la cuenta sigue en su mesa
@@ -963,7 +964,7 @@ class TableOrderCuentaGarantizadaTest {
             val target = session.current()!!.copy(saldoSinRedConocido = true, valorRondasSinRedCents = 7000)
             session.start(target, ownedVenue); assertTrue(a.exitToFloor())
             f.startOrdering(table("other", "t3")) {}; val other = session.current()
-            coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
             var finished = false
             every { repository.tables } returns MutableStateFlow(listOf(table(), table("target", "t2"))) // r7: siguen en su mesa
             f.bulkUnir(table("target", "t2"), listOf(table())) { ok, fail, _ -> assertEquals(1, ok); assertEquals(0, fail); finished = true }

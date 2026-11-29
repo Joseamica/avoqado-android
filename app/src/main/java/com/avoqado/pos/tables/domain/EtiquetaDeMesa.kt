@@ -30,6 +30,9 @@ fun etiquetaDeMesa(numero: String, esFicha: Boolean, nombreDeCuenta: String?): S
 const val ORDER_MOVED = "ORDER_MOVED"
 const val CUENTA_CAMBIO_DE_LUGAR = "Esa cuenta cambió de lugar; vuelve a elegirla."
 
+/** Ola 8: un Anular / Unir que quedó en la cola (no hecho todavía): aviso neutral, ni éxito ni error. */
+const val SE_APLICARA_AL_SINCRONIZAR = "Se aplicará al sincronizar"
+
 /** La etiqueta de la cuenta principal de la mesa; en una tarjeta de «Sin mesa» ([soloLaCuenta]), la de SU cuenta. */
 val DiningTable.etiqueta: String get() = etiquetaDeMesa(number, isTabSlot, primaryCheck?.name)
 

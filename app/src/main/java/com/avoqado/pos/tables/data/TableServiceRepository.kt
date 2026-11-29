@@ -12,6 +12,12 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "TableServiceRepository"
+
+/**
+ * Ola 8 (Codex r12 #3): cómo quedó un Anular / Unir. [AHORA]: el SERVIDOR contestó 2xx. [AL_SINCRONIZAR]: se guardó en la cola (detrás del
+ * trabajo de la cuenta, o sin red); su resultado real llega con la cola, y si se rechaza, a la cuarentena. Sólo [AHORA] se anuncia como hecho.
+ */
+enum class Aplicado { AHORA, AL_SINCRONIZAR }
 /**
  * Cobrada en el servidor: no se reabre (otro cobro es venta nueva). Cancelada o borrada NO cuentan: un abono cobrado sin red
  * que llega tarde la reabre (avoqado-server `estadoAlRecibirDinero`, `services/shared/orderBalance.ts`; Codex r7).
@@ -98,9 +104,6 @@ class TableServiceRepository @Inject constructor(
         val real = idAlEnviar(venueId, elegido)
         return if (enCamino) Envio(true, elegido, local = real != elegido || esProvisional(elegido)) else Envio(false, real, false)
     }
-
-    /** Ola 6/7: ¿el Anular de esta cuenta saldría por la cola? Entonces no se libera su mesa por HTTP antes (r10). */
-    suspend fun vaPorLaCola(venueId: String, orderId: String): Boolean = envioDe(venueId, orderId).porCola
 
     private fun esProvisional(orderId: String): Boolean {
         val session = tableSession.current()
@@ -805,7 +808,7 @@ class TableServiceRepository @Inject constructor(
     suspend fun mergeOrders(venueId: String, destinoElegido: String, origenElegido: String,
         /** Ola 4: dónde estaban el destino y el origen al elegirlos; el SERVIDOR rechaza con `ORDER_MOVED` si cambiaron. */
         esperadoElegido: EsperadoDeUnir? = null,
-    ): Result<Unit> {
+    ): Result<Aplicado> {
         // Ola 7 (r11): la COLA decide para las dos cuentas: si cualquiera tiene trabajo en camino (su apertura, una ronda), la unión sale
         // por la cola detrás de él (nunca «la cuenta origen no tiene artículos»), con el id local en su campo local; si no, HTTP con los
         // ids del servidor. El origen de `esperado` es el mismo id que se manda.
@@ -818,8 +821,8 @@ class TableServiceRepository @Inject constructor(
         return runCatching {
         if (porCola) throw PorLaCola()
         apiService.mergeOrders(venueId, destino.id, MergeOrdersRequest(origen.id, porCuenta = true, esperado = esperado))
-        Unit
-    }.orQueueOffline(venueId, "MERGE_ORDERS", Unit) {
+        Aplicado.AHORA
+    }.orQueueOffline(venueId, "MERGE_ORDERS", Aplicado.AL_SINCRONIZAR) {
         put(if (destino.local) "localOrderId" else "orderId", kotlinx.serialization.json.JsonPrimitive(destino.id))
         // Ola 5 (r9 #3): el origen local va en su campo local (el SERVIDOR lo traduce con el mapa de aperturas).
         put(if (origen.local) "sourceLocalOrderId" else "sourceOrderId", kotlinx.serialization.json.JsonPrimitive(origen.id))
@@ -1054,14 +1057,14 @@ class TableServiceRepository @Inject constructor(
     suspend fun cancelOrder(venueId: String, elegida: String, reason: String,
         /** Ola 4: dónde estaba la cuenta al elegirla; el SERVIDOR la rechaza con `ORDER_MOVED` si cambió (también en la cola). */
         esperado: EsperadoDeAnular? = null,
-    ): Result<Unit> {
+    ): Result<Aplicado> {
         // Ola 7: la cola decide (r11): con trabajo de la cuenta en camino, por la cola detrás de él; si no, HTTP con el id del servidor.
         val envio = envioDe(venueId, elegida)
         return runCatching {
         if (envio.porCola) throw PorLaCola()
         apiService.cancelOrder(venueId, envio.id, CancelOrderRequest(reason, esperado))
-        Unit
-    }.orQueueOffline(venueId, "CANCEL_ORDER", Unit) {
+        Aplicado.AHORA
+    }.orQueueOffline(venueId, "CANCEL_ORDER", Aplicado.AL_SINCRONIZAR) {
         put(if (envio.local) "localOrderId" else "orderId", kotlinx.serialization.json.JsonPrimitive(envio.id))
         put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
         esperado?.let { put("esperado", cacheJson.encodeToJsonElement(EsperadoDeAnular.serializer(), it)) }
