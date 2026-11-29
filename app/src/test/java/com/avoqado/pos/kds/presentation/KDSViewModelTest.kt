@@ -1513,6 +1513,32 @@ class KDSViewModelTest {
         assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
     }
 
+    /** Codex código r6 #4: si el proceso muere entre el 200 y lo guardado, no se anunció nada y la foto ya no la trae. */
+    @Test fun `D2 r6 4 la foto y las filas se guardan antes de decir Comanda terminada`() = runTest {
+        val disco = prefsEnDisco()
+        val c = conTiempos()
+        val vm = armar(comandas = listOf(c, comanda("k1", 1_000)), kdsPrefs = disco, preparacion = preparacion)
+        advanceUntilIdle()
+        val guardando = CompletableDeferred<Unit>()
+        coEvery { preparacion.merge("v1", match { filas -> filas.all { it.preparationRevision == 4 } }, true) } coAnswers {
+            guardando.await(); secondArg()
+        }
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
+
+        vm.terminarComanda(c)
+        runCurrent()
+
+        assertNull("todavía no se anuncia: las filas se están guardando", vm.exito.value)
+        val reabierta = armar(kdsPrefs = disco, lectura = sinInternet)
+        assertTrue("al reabrir sin red no regresa", reabierta.comandas.value.none { it.id == terminarDe })
+
+        guardando.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("Comanda terminada", vm.exito.value)
+        assertTrue(vm.comandas.value.none { it.id == terminarDe })
+    }
+
     @Test fun `D2 tras el 200 si fallan la cache y la relectura igual dice Comanda terminada y relee despues`() = runTest {
         val c = conTiempos()
         val vm = armarTerminar(c)

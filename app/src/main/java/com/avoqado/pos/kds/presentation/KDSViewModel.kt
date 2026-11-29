@@ -636,19 +636,19 @@ class KDSViewModel @Inject constructor(
                 }
                 when (val r = kdsRepository.terminar(id, filas.map { com.avoqado.pos.kds.data.FilaVista(it.id, it.preparationRevision) })) {
                     is com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado -> {
-                        // Regla G: el 200 manda. Se dice primero: si la caché o la relectura fallan, sigue confirmado.
-                        if (r.pendientesDeLiberar.isNotEmpty()) {
-                            _aviso.value = AvisoDeCocina(TextosDeCocina.cajaTieneQueLiberar(r.pendientesDeLiberar), esError = false)
-                        } else if (r.terminada) {
-                            _exito.value = TextosDeCocina.COMANDA_TERMINADA
-                            // Como un LISTO (M4): sale ya y un sondeo que salió antes no la regresa.
+                        // Regla G: el 200 manda; si la caché o la relectura fallan, sigue confirmado. Codex código r6 #4: primero se
+                        // guarda en el aparato (la foto sin esta comanda y sus filas) y DESPUÉS se anuncia, como un «Listo» por
+                        // producto: si el proceso muere en medio, al reabrir sin red no regresa algo que ya se dijo terminado.
+                        val terminada = r.pendientesDeLiberar.isEmpty() && r.terminada
+                        if (terminada) {
+                            // Como un LISTO (M4): un sondeo que salió antes no la regresa y la foto del aparato ya no la trae.
                             bumpsRecientes[id] = System.currentTimeMillis()
                             revisionesDeTerminar[id] = vista.items.associate { it.id to it.preparationRevision } +
                                 r.items.associate { it.id to it.preparationRevision }
-                            // R3-4 / r4 #4: sale sólo esta tarjeta (las demás conservan su proyección: un «Preparando» guardado aquí
-                            // no regresa a «Pendiente») y la proyección que un sondeo armó ANTES del 200 queda invalidada.
+                            // R3-4 / r4 #4: la proyección que un sondeo armó ANTES del 200 queda invalidada.
                             preparationEpoch++
-                            _comandas.value = _comandas.value.filterNot { it.id == id }
+                            try { guardarFoto() }
+                            catch (e: Exception) { Log.w(TAG, "No se guardó la foto tras Terminar (la relectura la corrige): ${e.message}") }
                         }
                         try {
                             // Regla E: unidas por id a las filas conocidas, sólo si son más nuevas, en lotes de 100.
@@ -656,6 +656,14 @@ class KDSViewModel @Inject constructor(
                                 .forEach { repository.merge(venueId, it, acceptBaseline = true) }
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) { Log.w(TAG, "No se guardó la respuesta de Terminar (la relectura la corrige): ${e.message}") }
+                        if (r.pendientesDeLiberar.isNotEmpty()) {
+                            _aviso.value = AvisoDeCocina(TextosDeCocina.cajaTieneQueLiberar(r.pendientesDeLiberar), esError = false)
+                        } else if (terminada) {
+                            _exito.value = TextosDeCocina.COMANDA_TERMINADA
+                            // R3-4: sale sólo esta tarjeta (las demás conservan su proyección: un «Preparando» guardado aquí no
+                            // regresa a «Pendiente»).
+                            _comandas.value = _comandas.value.filterNot { it.id == id }
+                        }
                         releer = true
                     }
                     com.avoqado.pos.kds.data.TerminarRespuesta.Incierto -> {
