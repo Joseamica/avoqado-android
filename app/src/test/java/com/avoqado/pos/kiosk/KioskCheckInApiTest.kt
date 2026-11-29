@@ -331,11 +331,11 @@ class KioskCheckInApiTest {
     }
 
     @Test
-    fun `r6 7 - el registro compartido sigue siendo un HttpLoggingInterceptor, el que el checador, el PIN y las tarjetas quitan por tipo`() {
+    fun `r6 7 - el registro compartido es el que el checador, el PIN, las tarjetas y el codigo quitan con esRegistroDeRed`() {
         val compartido = OkHttpClient.Builder().addInterceptor(com.avoqado.pos.core.di.registroDeRed(depuracion = true)).build()
-        assertTrue(compartido.interceptors.single() is okhttp3.logging.HttpLoggingInterceptor)
+        assertTrue(com.avoqado.pos.core.di.esRegistroDeRed(compartido.interceptors.single()))
         // El mismo quitado que TimeEntryRepository, TerminalPaymentService y GiftCardsRepository.
-        val sinRegistro = compartido.newBuilder().apply { interceptors().removeAll { it is okhttp3.logging.HttpLoggingInterceptor } }.build()
+        val sinRegistro = compartido.newBuilder().apply { interceptors().removeAll { com.avoqado.pos.core.di.esRegistroDeRed(it) } }.build()
         assertTrue(sinRegistro.interceptors.isEmpty())
     }
 

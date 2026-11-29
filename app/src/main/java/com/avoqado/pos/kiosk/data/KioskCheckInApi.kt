@@ -63,7 +63,9 @@ class KioskCheckInApi @Inject constructor(
      * checador, el PIN de gerente y las tarjetas de regalo. El cuerpo de confirmar lleva el código.
      */
     internal val codeClient: OkHttpClient by lazy {
-        kioskClient.newBuilder().apply { interceptors().removeAll { it is okhttp3.logging.HttpLoggingInterceptor } }.build()
+        // Por la regla compartida, no por un tipo: el registro de red de `develop` va envuelto (`RegistroDeRed`) y quitarlo
+        // sólo como HttpLoggingInterceptor lo dejaba escribir el código en depuración (CI de #366, 29-nov).
+        kioskClient.newBuilder().apply { interceptors().removeAll { com.avoqado.pos.core.di.esRegistroDeRed(it) } }.build()
     }
 
     /** Lo mínimo para pintar la confirmación. Sólo llega DESPUÉS de un check-in bueno. */
