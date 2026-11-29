@@ -904,6 +904,12 @@ private fun TotalSection(transaction: Transaction) {
 
         TotalRow(label = "Total", value = transaction.totalDisplay, isBold = true)
         ThinDivider()
+
+        // Redondeo de efectivo: el total de arriba es la venta exacta; aquí, el ajuste y lo que entró al cajón.
+        transaction.renglonesDeRedondeo.forEach { (label, value) ->
+            TotalRow(label = label, value = value)
+            ThinDivider()
+        }
     }
 }
 

@@ -257,10 +257,14 @@ interface PendingPaymentDao {
      * `CashPaymentRepository.actualizarApartado` (pasa por `AdmisionDePrecioQ16.write`). La captura no se toca.
      */
     @Query(
-        "UPDATE pending_payments SET amountCents = :amountCents, orderId = :orderId, lineasDelTicketJson = :lineasDelTicketJson " +
+        "UPDATE pending_payments SET amountCents = :amountCents, orderId = :orderId, lineasDelTicketJson = :lineasDelTicketJson, " +
+            "cashRoundingCents = :cashRoundingCents, cashRoundingMode = :cashRoundingMode, changeCents = COALESCE(:changeCents, changeCents) " +
             "WHERE id = :id AND syncStatus = 'EN_VUELO'",
     )
-    suspend fun actualizarApartadoEnVuelo(id: String, amountCents: Int, orderId: String, lineasDelTicketJson: String? = null): Int
+    suspend fun actualizarApartadoEnVuelo(
+        id: String, amountCents: Int, orderId: String, lineasDelTicketJson: String? = null,
+        cashRoundingCents: Int = 0, cashRoundingMode: String? = null, changeCents: Int? = null,
+    ): Int
 
     /**
      * Agregado 5 y Codex r11 #2: una TANDA de los cobros de efectivo PURO que todavía pueden subir, de UN negocio y de las cajas

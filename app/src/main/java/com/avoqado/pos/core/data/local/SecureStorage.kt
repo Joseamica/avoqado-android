@@ -345,6 +345,21 @@ class SecureStorage @Inject constructor(
     var storeCreditOnly: Boolean
         get() = prefs.getBoolean(KEY_STORE_CREDIT_ONLY, false)
         set(value) { prefs.edit().putBoolean(KEY_STORE_CREDIT_ONLY, value).apply() }
+    /**
+     * Codex POS r4 #2 y #3: el redondeo de efectivo vive en UNA sola llave por sucursal (`cash_rounding_mode_<venueId>`) y no hay copia
+     * global: al arrancar se lee sólo la de la sucursal activa, así que cambiar de sucursal no depende de borrar nada. Se escribe con
+     * `commit()`; con `false` la memoria de SharedPreferences ya trae el valor nuevo, así que quien llama lo publica igual y deja la
+     * huella sin aplicar para reescribirlo en el siguiente sondeo (Codex POS r5 #1 y #2). En la llave, `""` = no redondea.
+     */
+    fun guardarModoDeRedondeo(venueId: String, modo: String?): Boolean =
+        prefs.edit().putString(llaveDeRedondeo(venueId), modo ?: "").commit()
+
+    /** La llave de la sucursal: null = nunca se guardó; `""` = no redondea. Las dos, para el cobro, son «sin redondeo». */
+    fun modoDeRedondeoDeLaSucursal(venueId: String): String? = prefs.getString(llaveDeRedondeo(venueId), null)
+
+    fun olvidarModoDeRedondeoDeLaSucursal(venueId: String): Boolean = prefs.edit().remove(llaveDeRedondeo(venueId)).commit()
+
+    private fun llaveDeRedondeo(venueId: String) = "cash_rounding_mode_$venueId"
     /** `null` = el servidor no lo dijo (servidor anterior): la opción no aparece; `false` = sin llaves: sale en gris. */
     var storeCreditAvailable: Boolean?
         get() = if (prefs.contains(KEY_STORE_CREDIT_AVAILABLE)) prefs.getBoolean(KEY_STORE_CREDIT_AVAILABLE, false) else null

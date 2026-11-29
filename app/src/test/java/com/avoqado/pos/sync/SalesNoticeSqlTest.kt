@@ -26,7 +26,8 @@ class SalesNoticeSqlTest {
                 check(r.next())
                 SalesNoticeAggregate(r.getInt("total"),r.getInt("unseenCount"),r.getInt("failedGroup"),r.getInt("interruptedGroup"),
                     r.getInt("q15Group"),r.getInt("rejectedGroup"),r.getInt("ackfailedGroup"),r.getInt("ackinterruptedGroup"),
-                    r.getInt("ackq15Group"),r.getInt("ackrejectedGroup"),r.getInt("untouchedQ15"),r.getInt("untouchedRejected"),r.getInt("appliedAlerts"))
+                    r.getInt("ackq15Group"),r.getInt("ackrejectedGroup"),r.getInt("untouchedQ15"),r.getInt("untouchedRejected"),r.getInt("appliedAlerts"),
+                    r.getInt("changeGroup"),r.getInt("ackchangeGroup"))
             } }
             override suspend fun save(row:SalesNoticeAcknowledgementEntity) {
                 val columns=listOf("venueId","origin","id","actor","acknowledgedAt")+SALES_NOTICE_VERSION_COLUMNS
@@ -84,7 +85,7 @@ class SalesNoticeSqlTest {
                 r.getString("body"),r.getString("result"),r.getString("reason"),r.getString("error"),r.getString("code"),n("reviewedAt"),
                 r.getString("reviewedBy"),r.getString("reviewRole"),n("cashTenderedCents")?.toInt(),n("changeCents")?.toInt(),
                 r.getString("splitType"),r.getString("customerId"),r.getInt("failedGroup"),r.getInt("interruptedGroup"),r.getInt("q15Group"),
-                r.getInt("rejectedGroup"),r.getString("acknowledgedActor"),n("acknowledgedAt"))
+                r.getInt("rejectedGroup"),r.getString("acknowledgedActor"),n("acknowledgedAt"),r.getInt("changeGroup"))
         }
         override fun close(){db.close()}
     }

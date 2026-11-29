@@ -396,6 +396,7 @@ class TpvSettingsRepositoryHuellaTest {
         val storage: SecureStorage = mockk<SecureStorage>(relaxed = true).also { s ->
             every { s.accessToken } returns "access-token"
             every { s.venueId } answers { venue }
+            every { s.guardarModoDeRedondeo(any(), any()) } returns true // el disco confirma (r5 #2: si no, la huella no se aplica)
             every { s.managerPinOverrideEnabled } answers { pin }
             every { s.managerPinOverrideEnabled = any() } answers { pin = firstArg() }
             every { s.storePlanSnapshot(any(), any()) } answers {

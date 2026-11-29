@@ -431,6 +431,16 @@ class TpvSettingsRepository internal constructor(
     private val _storeCreditOnly = MutableStateFlow(secureStorage.storeCreditOnly)
     val storeCreditOnly: StateFlow<Boolean> = _storeCreditOnly.asStateFlow()
 
+    /**
+     * Redondeo de efectivo del negocio (venta exacta, ajuste de caja). Viaja en la misma fila que el PIN de gerente y se guarda
+     * para cobrar sin red. `null` = el servidor no lo mandó (servidor viejo) o la sucursal se soltó ⇒ no se redondea. Codex POS r4 #3:
+     * al arrancar se lee SÓLO la llave de la sucursal activa; sin ella, no se redondea.
+     */
+    private val _cashRoundingMode = MutableStateFlow(
+        secureStorage.venueId?.let { com.avoqado.pos.payment.domain.modoDeRedondeoDe(secureStorage.modoDeRedondeoDeLaSucursal(it)) },
+    )
+    val cashRoundingMode: StateFlow<com.avoqado.pos.payment.domain.ModoDeRedondeo?> = _cashRoundingMode.asStateFlow()
+
     /** El SERVIDOR sabe dar saldo a favor (tiene las llaves). Apagado o servidor anterior: la opción sale en gris. */
     private val _storeCreditAvailable = MutableStateFlow(secureStorage.storeCreditAvailable)
     val storeCreditAvailable: StateFlow<Boolean?> = _storeCreditAvailable.asStateFlow()
@@ -521,10 +531,14 @@ class TpvSettingsRepository internal constructor(
                 // medio leer no puede dejar la sucursal marcada como cargada y en fábrica (la siguiente se saltaría la
                 // hidratación y, sin red, el cobro saldría con DEFAULT; lección iOS #2).
                 val (cachedSettings, cachedNavigation) = readLastKnownSettings(venueId)
+                // Codex POS r2 #3 y r4 #3: el modo de redondeo de ESTA sucursal, de su única llave (volver a ella sin red no lo apaga;
+                // sin llave propia no se redondea, nunca se hereda el de otra).
+                val cachedRounding = secureStorage.modoDeRedondeoDeLaSucursal(venueId)
                 val selected = whileCurrent {
                     loadedVenueId = venueId
                     _settings.value = applyIncludeTaxOverride(cachedSettings ?: TpvSettings.DEFAULT, localIncludeTaxOverride)
                     _terminalNavigation.value = cachedNavigation ?: TerminalNavigationSettings.DEFAULT
+                    _cashRoundingMode.value = com.avoqado.pos.payment.domain.modoDeRedondeoDe(cachedRounding)
                 }
                 if (!selected) return
             }
@@ -640,6 +654,7 @@ class TpvSettingsRepository internal constructor(
             }
 
             var resolvedSettings = TpvSettings.DEFAULT
+            var redondeoSinDisco = false
             val applied = whileCurrent {
                 // Missing/unsupported/stale responses preserve the last complete snapshot.
                 if (status?.plan != ComponentsStatusDto.FAILED) secureStorage.storePlanSnapshot(venueId, result.data?.plan)
@@ -671,6 +686,15 @@ class TpvSettingsRepository internal constructor(
                     val storeCreditAvailable = result.data?.storeCreditAvailable
                     _storeCreditAvailable.value = storeCreditAvailable
                     secureStorage.storeCreditAvailable = storeCreditAvailable
+                    val modoDeRedondeo = com.avoqado.pos.payment.domain.modoDeRedondeoDe(result.data?.cashRoundingMode)
+                    // Codex POS r5 #1 y #2: con `commit()` en false, SharedPreferences YA tiene el valor nuevo en memoria; se publica
+                    // igual para que pantalla y lectura de la sucursal coincidan en el proceso (cada cobro guarda su modo y el SERVIDOR
+                    // valida contra ése). La huella queda sin aplicar (abajo): el siguiente sondeo lo vuelve a escribir.
+                    if (!secureStorage.guardarModoDeRedondeo(venueId, modoDeRedondeo?.name)) {
+                        redondeoSinDisco = true
+                        Log.e("📦", "No se guardó en disco el redondeo de $venueId (${modoDeRedondeo?.name}); el sondeo reintenta")
+                    }
+                    _cashRoundingMode.value = modoDeRedondeo
                 }
 
                 // Panel de promociones: es de VENUE, así que aplica HAYA o NO una terminal activa. Fallido ⇒ el previo
@@ -689,7 +713,7 @@ class TpvSettingsRepository internal constructor(
 
                 // La huella sólo cuenta como aplicada si NINGÚN componente falló: si no, el siguiente poll reintenta.
                 val fingerprint = result.data?.fingerprints?.settings
-                if (fingerprint == null || status?.anyFailed == true || navegacionEnEspera) {
+                if (fingerprint == null || status?.anyFailed == true || navegacionEnEspera || redondeoSinDisco) {
                     appliedFingerprints.remove(venueId)
                 } else {
                     appliedFingerprints[venueId] = fingerprint
@@ -977,6 +1001,7 @@ class TpvSettingsRepository internal constructor(
             secureStorage.storeCreditOnly = false
             _storeCreditAvailable.value = null
             secureStorage.storeCreditAvailable = null
+            _cashRoundingMode.value = null
         }
     }
 
@@ -1022,6 +1047,7 @@ class TpvSettingsRepository internal constructor(
         runCatching {
             preferencesDataStore.removeString(tpvSettingsKey(venueId))
             preferencesDataStore.removeString(terminalNavigationKey(venueId))
+            secureStorage.olvidarModoDeRedondeoDeLaSucursal(venueId)
         }.onFailure { Log.w("📦", "No se pudo invalidar el cache de terminal: ${it.message}") }
     }
 
@@ -1095,6 +1121,8 @@ internal data class VenueSettingsData(
     /** Saldo a favor (aditivo): el SERVIDOR sabe dar saldo (sus dos llaves). Ausente ⇒ null ⇒ no disponible. */
     @Serializable(with = com.avoqado.pos.transactions.data.model.BooleanTolerante::class)
     val storeCreditAvailable: Boolean? = null,
+    /** Redondeo de efectivo del negocio: `OFF`/`DOWN`/`NEAREST`/`UP`. Ausente (servidor viejo) ⇒ null ⇒ no se redondea. */
+    val cashRoundingMode: String? = null,
     /** Permisos vigentes de quien pide (retiro con gerente). Ausente (servidor viejo) ⇒ null ⇒ no se toca la lista guardada. */
     val permisosDeLaSesion: List<String>? = null,
     /**

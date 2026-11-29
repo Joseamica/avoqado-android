@@ -70,14 +70,14 @@ class SalidaDelApartado @Inject constructor(
      * @param conDosXx el servidor CONFIRMÓ el cobro: se anota siempre, sin buscar su gemela del servidor.
      * @param delFlujo la salida la hace el flujo que cobró (2xx, encolar, respaldo del 2xx): quien cobró es su cajera
      *   ([recordarCajero]). false = barrido o «Sí se cobró»: el `staffId` de la fila, y su nombre si es la sesión de ahora.
-     * @param importe lo que entró al cajón, leído de la fila YA escrita. Por defecto su importe con propina (r10 #1: con 2xx
-     *   comprobado quien llama pasa el definitivo, [OrderRepository.importeCobradoEnEfectivo]).
+     * @param importe lo que entró al cajón, leído de la fila YA escrita. Por defecto su importe con propina y su redondeo de efectivo
+     *   (r10 #1: con 2xx comprobado quien llama pasa el definitivo, [OrderRepository.importeCobradoEnEfectivo]).
      */
     suspend fun salir(
         id: String,
         conDosXx: Boolean,
         delFlujo: Boolean,
-        importe: (PendingPaymentEntity) -> Int = { it.amountCents + it.tipCents },
+        importe: (PendingPaymentEntity) -> Int = { it.amountCents + it.tipCents + it.cashRoundingCents },
         transicion: suspend () -> Boolean,
     ): Boolean = enTransaccion {
         val antes = pagos.findByIdQ15(id)
@@ -120,6 +120,11 @@ class SalidaDelApartado @Inject constructor(
             orderId = fila.orderId,
             // La hora en que el efectivo entró al cajón: la de la captura, no la de esta vuelta de la cola.
             createdAt = fila.createdAt,
+            // Redondeo de efectivo: la parte del importe que es ajuste de caja, firmada en la fila (el corte enseña la venta exacta).
+            roundingCents = fila.cashRoundingCents,
+            // Codex POS r3 #2: la llave de su cobro, en la fila.
+            paymentIdempotencyKey = fila.id,
+            paymentKeyKnown = true,
         )
         if (cajon.insertarEventoSiNoExiste(evento) == -1L) {
             Log.d(TAG, "💵 La venta del cobro ${fila.id} ya estaba en el cajón: no se anota dos veces")
@@ -154,8 +159,14 @@ class SalidaDelApartado @Inject constructor(
         val hasta = fila.createdAt + VENTANA_DE_LA_GEMELA_MILLIS
         // D15: lo que la caja ya traía al apartar es de otro cobro (existía antes del POST de K).
         val yaEstaban = captura?.ventasYaEnLaCaja.orEmpty().toSet()
-        return cajon.getSessionEvents(sesion).any {
-            it.type == CashDrawerEventType.CASH_SALE.name && esDelServidor(it.id) && it.id !in yaEstaban && it.amountCents == importeCents &&
+        val ventas = cajon.getSessionEvents(sesion).filter { it.type == CashDrawerEventType.CASH_SALE.name && esDelServidor(it.id) && it.id !in yaEstaban }
+        // 🔴 Redondeo de efectivo: primero por la LLAVE del cobro (la que el servidor mandó con su venta, D23). La venta que trae la llave
+        // de K es su gemela, del importe que sea; la que trae OTRA llave nunca lo es, aunque sea del mismo importe ($40.00 justos son
+        // comunes con el redondeo). La que el SERVIDOR dijo sin llave (una liquidación del DASHBOARD) tampoco. Codex POS r3 #2: la llave
+        // vive en la fila del cajón, sin tope. Sólo las ventas de las que no se sabe la llave (servidor viejo) se buscan por importe.
+        if (ventas.any { it.paymentKeyKnown && it.paymentIdempotencyKey == fila.id }) return true
+        return ventas.any {
+            !it.paymentKeyKnown && it.amountCents == importeCents &&
                 (fila.orderId == null || it.orderId == fila.orderId) && it.createdAt in desde..hasta
         }
     }

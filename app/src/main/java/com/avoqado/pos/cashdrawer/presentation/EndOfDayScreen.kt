@@ -189,6 +189,10 @@ fun EndOfDayScreen(
             ReportRow(label = "Transacciones", value = "${s.sales.transactionCount}")
             if (!ciego) ReportRow(label = "Ticket promedio", value = money(s.sales.averageTicketCents))
             ReportRow(label = "Propinas", value = money(s.sales.tipsCents))
+            // Redondeo de efectivo: aparte de las ventas (que siguen exactas); el SERVIDOR sólo lo manda con el permiso de ver el esperado.
+            s.redondeoCents?.takeIf { !ciego }?.let {
+                ReportRow(label = "Redondeo de efectivo", value = com.avoqado.pos.payment.domain.importeDeRedondeo(it))
+            }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
             ReportSectionTitle(text = "Desglose por método de pago")

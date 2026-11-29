@@ -235,6 +235,8 @@ object ReceiptLayoutInterpreter {
             if (t.referenceNumber.present()) lines += row(L.REFERENCIA, T.force(t.referenceNumber!!))
         }
         if (t.kind == "CASH") {
+            // Redondeo de efectivo: con su signo y en ASCII («+$0.08» / «-$0.42»), como los demás importes del papel.
+            t.roundingCents?.takeIf { it != 0L }?.let { lines += row(L.REDONDEO, (if (it > 0) "+" else "") + ReceiptFormat.money(it)) }
             t.tenderedCents?.let { lines += row(L.RECIBIDO, ReceiptFormat.money(it)) }
             if (block.showChange && (t.changeCents ?: 0L) > 0L) lines += row(L.CAMBIO, ReceiptFormat.money(t.changeCents!!), bold = true)
             input.sale.cashMachine?.let { lines += pagoEnLaMaquina(it, width) }
