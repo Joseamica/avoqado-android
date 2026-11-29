@@ -17,7 +17,15 @@ data class EndOfDaySummary(
     val openDrawers: List<OpenDrawer> = emptyList(),
     val clockedInStaff: List<ClockedInStaff> = emptyList(),
     val readyToClose: Boolean = false,
-)
+    /**
+     * Redondeo de efectivo del día (SERVIDOR aditivo, 27-nov; pesos con signo). Ya NO está en [sales] (la venta exacta). Sólo viene con
+     * el permiso de ver el esperado (conteo ciego). null = no vino.
+     */
+    val cashRounding: Double? = null,
+) {
+    /** El renglón «Redondeo de efectivo» en centavos, o null si no se enseña (no vino o es 0). */
+    val redondeoCents: Int? get() = cashRounding?.let { kotlin.math.round(it * 100).toInt() }?.takeIf { it != 0 }
+}
 
 @Serializable
 data class EndOfDaySales(

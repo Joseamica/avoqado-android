@@ -50,4 +50,16 @@ data class CashDrawerEventEntity(
     val staffName: String,
     val orderId: String? = null,
     val createdAt: Long,
+    /** Redondeo de efectivo (v25): la parte de [amountCents] que es ajuste de caja (con signo), no venta. 0 = sin redondeo. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val roundingCents: Int = 0,
+    /**
+     * Redondeo de efectivo (v25, Codex POS r3 #2): la llave del cobro que originó esta venta (`paymentIdempotencyKey` del SERVIDOR, o la
+     * del cobro de este aparato). null = sin llave, o no se sabe (mira [paymentKeyKnown]).
+     */
+    val paymentIdempotencyKey: String? = null,
+    /**
+     * true = se sabe de qué cobro es: el SERVIDOR mandó el campo (aunque fuera `null`: un pago sin llave, una liquidación del DASHBOARD)
+     * o la escribió este aparato con la llave de su cobro. false = servidor viejo o fila de antes de la v25: se parea por importe.
+     */
+    @androidx.room.ColumnInfo(defaultValue = "0") val paymentKeyKnown: Boolean = false,
 )

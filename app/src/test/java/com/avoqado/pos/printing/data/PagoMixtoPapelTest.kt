@@ -104,6 +104,21 @@ class PagoMixtoPapelTest {
         assertFalse(lines.any { "ajustes" in it.lowercase() })
     }
 
+    @Test fun `el redondeo de la ultima parte se imprime sin cambiar el total de la cuenta`() = runTest {
+        val lines = papel(cuenta.copy(
+            subtotal = 10_021, total = 10_021,
+            pagos = listOf(
+                tarjeta.copy(montoCents = 4_013),
+                PagoDelTicket("Efectivo", 6_008, recibidoCents = 6_000, redondeoCents = -8),
+            ),
+        ))
+        assertEquals(1, lines.count { it.trimStart().startsWith("TOTAL", ignoreCase = true) && "$100.21" in it })
+        assertEquals(1, lines.filasCon("efectivo", "$60.08").size)
+        assertEquals(1, lines.filasCon("redondeo", "-$0.08").size)
+        assertEquals(1, lines.filasCon("recibió", "$60.00").size)
+        assertFalse(lines.any { "ajustes" in it.lowercase() })
+    }
+
     @Test fun `P1 el centavo perdonado sale como ajuste positivo`() = runTest {
         val lines = papel(cuenta.copy(
             subtotal = 10_000, total = 10_000,

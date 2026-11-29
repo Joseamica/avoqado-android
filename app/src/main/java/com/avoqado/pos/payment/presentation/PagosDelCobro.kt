@@ -163,6 +163,9 @@ internal fun FilasDePagos(
             ) {
                 Column(Modifier.padding(horizontal = espacio.sm, vertical = espacio.xs)) {
                     RenglonDeImporte("✓ ${pago.etiqueta}", formatMoneyFromCents(pago.montoCents))
+                    if (pago.redondeoCents != 0) {
+                        RenglonDeImporte("Redondeo", com.avoqado.pos.payment.domain.importeDeRedondeo(pago.redondeoCents))
+                    }
                     pago.recibidoCents?.let { RenglonDeImporte("Recibió", formatMoneyFromCents(it)) }
                     pago.cambioCents?.takeIf { it > 0 }?.let { RenglonDeImporte("Cambio", formatMoneyFromCents(it)) }
                     val ultimos4 = comprobantes[pago.paymentId]

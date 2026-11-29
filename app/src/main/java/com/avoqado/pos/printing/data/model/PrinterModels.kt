@@ -365,6 +365,11 @@ data class ReceiptData(
     val cashMachine: com.avoqado.pos.printing.receiptlayout.ReceiptCashMachine? = null,
     /** Desglose de la cuenta de Mesa. Null conserva el recibo de un pago individual. */
     val pagos: List<PagoDelTicket>? = null,
+    /**
+     * Redondeo de efectivo (27-nov, centavos con signo). [total] sigue siendo la venta exacta; el bloque de pago imprime «Redondeo»
+     * y Recibido − Cambio = total + redondeo. 0 = sin redondeo.
+     */
+    val cashRoundingCents: Int = 0,
 ) {
     val isCashPayment: Boolean
         get() = paymentMethod == "Efectivo"
@@ -392,6 +397,7 @@ data class PagoDelTicket(
     val recibidoCents: Int? = null,
     val cambioCents: Int? = null,
     val ultimos4: String? = null,
+    val redondeoCents: Int = 0,
 )
 
 // MARK: - Receipt Item

@@ -169,6 +169,11 @@ data class ReceiptTender(
     val merchantAccountId: String? = null,
     /** Sólo de las apps (el SERVIDOR no lo manda): la etiqueta del renglón; `null` = «Pago:». */
     val rowLabel: String? = null,
+    /**
+     * Redondeo de efectivo (27-nov, centavos con signo): lo que el cajón recibió de más o de menos para no dar centavos. Nunca es un
+     * descuento: el TOTAL es la venta exacta y aquí sale «Redondeo: +$0.08», antes de «Recibido» y «Cambio». null/0 = no sale.
+     */
+    val roundingCents: Long? = null,
 )
 
 /**
@@ -228,6 +233,7 @@ object ReceiptLabels {
     const val TARJETA = "Tarjeta:"
     const val AUTORIZACION = "Autorización:"
     const val REFERENCIA = "Referencia:"
+    const val REDONDEO = "Redondeo:"
     const val RECIBIDO = "Recibido:"
     const val CAMBIO = "Cambio:"
     const val COBRADO_EN_LA_MAQUINA = "Cobrado en la máquina · Ref."

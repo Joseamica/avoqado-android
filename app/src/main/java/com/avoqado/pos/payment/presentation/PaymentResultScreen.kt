@@ -99,6 +99,8 @@ fun PaymentResultScreen(
      */
     methodLabel: String? = null,
     changeCents: Int = 0,
+    /** Redondeo de efectivo: «Venta $39.92 · Redondeo +$0.08» en gris bajo lo cobrado ([totalCents]). null = sin redondeo. */
+    lineaDeRedondeo: String? = null,
     isQueued: Boolean = false,
     /**
      * Lo que la cola dice HOY de este cobro. Sin esto el aviso «Se sincronizará…» se quedaba pegado
@@ -298,6 +300,9 @@ fun PaymentResultScreen(
             )
 
             if (cuentaMixta == null) {
+                lineaDeRedondeo?.let {
+                    Text(text = it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Text(
                     text = methodLabel ?: method.displayName,
                     style = MaterialTheme.typography.bodyLarge,

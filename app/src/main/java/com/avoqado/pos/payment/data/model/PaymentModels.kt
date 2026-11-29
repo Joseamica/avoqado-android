@@ -142,7 +142,18 @@ sealed class PaymentFlowState {
          * cajero tiene que enterarse antes de cobrarla otra vez por otro medio.
          */
         val cobroTrasCancelar: Boolean = false,
-    ) : PaymentFlowState()
+        /**
+         * Redondeo de efectivo (27-nov): el ajuste de caja de este cobro (con signo). [totalAmount] es lo COBRADO (lo que entró al
+         * cajón, venta + r); la venta exacta es [saleCents]. 0 = sin redondeo: las tres cifras son la misma, como hoy.
+         */
+        val roundingCents: Int = 0,
+    ) : PaymentFlowState() {
+        /** La venta exacta (con propina): lo que imprime el TOTAL del ticket. */
+        val saleCents: Int get() = totalAmount - roundingCents
+
+        /** Lo que se quedó en el cajón: lo que decide el pulso del cajón físico y el «Cobrado» de las pantallas. */
+        val retainedCents: Int get() = totalAmount
+    }
     /**
      * @param revisarCobroId C1 (22-oct): la terminal (o la venta) la ocupa OTRO cobro y éste es su id: la pantalla ofrece
      *   «Revisar ese cobro». `null` cuando no hay a quién preguntar (cualquier otro error, o el servidor mandó `"unknown"`).

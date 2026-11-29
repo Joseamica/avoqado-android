@@ -452,6 +452,9 @@ fun PaymentFlowScreen(
                         motivoDeshabilitado = if (enDudaSinMaquina) com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA
                         else if (!metodosHabilitados) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_SIN_RED else null,
                         paymentContext = paymentContext.copy(totalCents = currentState.amount),
+                        // Redondeo de efectivo: el VM decide el efectivo y su línea gris; la pantalla sólo los enseña.
+                        efectivoCents = viewModel.efectivoACobrar(currentState.amount).first,
+                        lineaDeRedondeo = viewModel.lineaDeRedondeo(currentState.amount),
                         onMethodSelected = { viewModel.selectPaymentMethod(it) },
                         onCashPresetSelected = { viewModel.confirmCashPreset(it) },
                         onCashCustomSelected = { viewModel.confirmCashCustom(it) },
@@ -483,11 +486,15 @@ fun PaymentFlowScreen(
             }
             is PaymentFlowState.SelectingPaymentMethod, is PaymentFlowState.CollectingCashAmount -> {
                 val recibiendo = currentState as? PaymentFlowState.CollectingCashAmount
-                val pagoMixto = pagoMixtoVisible(recibiendo?.total?.takeIf { viewModel.recepcionMixtaPreparada() })
+                val pagoMixto = pagoMixtoVisible(recibiendo?.total?.takeIf { viewModel.recepcionMixtaPreparada() }
+                    ?.let { viewModel.efectivoACobrar(it).first })
+                val totalDelSelector = if (recibiendo == null) {
+                    (currentState as PaymentFlowState.SelectingPaymentMethod).amount
+                } else (pagoMixto?.cuenta?.faltaCents ?: recibiendo.total) + paymentContext.tipCents
                 val caja = viewModel.maquina
                 if (recibiendo != null && pagoMixto?.montoRecibido == null) {
                     CashPaymentScreen(
-                        totalCents = recibiendo.total,
+                        totalCents = viewModel.efectivoACobrar(recibiendo.total).first,
                         onCashReceived = { viewModel.processCashPayment(it) },
                         onCancel = cancelarElCobro,
                     )
@@ -500,9 +507,9 @@ fun PaymentFlowScreen(
                     metodosHabilitados = metodosHabilitados && !enDudaSinMaquina && avisoDePropina == null,
                     motivoDeshabilitado = if (enDudaSinMaquina) com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA
                     else if (!metodosHabilitados) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_SIN_RED else null,
-                    paymentContext = paymentContext.copy(totalCents = if (recibiendo == null) {
-                        (currentState as PaymentFlowState.SelectingPaymentMethod).amount
-                    } else (pagoMixto?.cuenta?.faltaCents ?: recibiendo.total) + paymentContext.tipCents),
+                    paymentContext = paymentContext.copy(totalCents = totalDelSelector),
+                    efectivoCents = viewModel.efectivoACobrar(totalDelSelector).first,
+                    lineaDeRedondeo = viewModel.lineaDeRedondeo(totalDelSelector),
                     onMethodSelected = { viewModel.selectPaymentMethod(it) },
                     onCashPresetSelected = { viewModel.confirmCashPreset(it) },
                     onCashCustomSelected = { viewModel.confirmCashCustom(it) },
@@ -666,6 +673,9 @@ fun PaymentFlowScreen(
                         saldoPagado = (resultadoDeSaldo as? DesenlaceDeCobro.Cobrado)?.cobro,
                         method = currentState.method,
                         changeCents = if (esDeLaMaquina) cierreDeLaMaquina?.cambioCents ?: 0 else currentState.changeAmount,
+                        lineaDeRedondeo = if (resultadoDeMesa == null) {
+                            com.avoqado.pos.payment.domain.lineaDeVentaYRedondeo(currentState.saleCents, currentState.roundingCents)
+                        } else null,
                         isQueued = currentState.isQueued,
                         sincronizacion = sincronizacion,
                         avisoDeLaMaquina = cierreDeLaMaquina?.deuda,

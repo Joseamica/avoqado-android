@@ -29,5 +29,6 @@ internal fun ReceiptData.conDatosDeLaMesa(
         changeAmount = null,
         transactionId = null,
         pagos = pagos,
+        cashRoundingCents = 0,
     )
 }

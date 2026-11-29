@@ -9,6 +9,7 @@ data class PagoDeLaCuenta(
     val propinaCents: Int,
     val recibidoCents: Int? = null,
     val cambioCents: Int? = null,
+    val redondeoCents: Int = 0,
 )
 
 enum class CierreDeLaCuenta { CANCELADA, CERRADA }

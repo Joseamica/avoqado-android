@@ -469,6 +469,7 @@ class PagoMixtoViewModelTest {
         cobrosLocalesDeSaldo: CobrosLocalesDeLaCuenta? = null,
         rolesDeSaldo: RoleManager? = null,
     ): PaymentFlowViewModel {
+        every { ajustes.cashRoundingMode } returns MutableStateFlow(null)
         every { ajustes.getCurrentSettings() } returns TpvSettings(
             showReviewScreen = pideRevision,
             showTipScreen = pidePropina,
@@ -1222,6 +1223,62 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) {
             ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
+    }
+
+    @Test fun `P1 el abono queda exacto y un preset redondeado hacia abajo liquida el saldo`() = runTest {
+        val vm = modelo()
+        every { ajustes.cashRoundingMode } returns MutableStateFlow(com.avoqado.pos.payment.domain.ModoDeRedondeo.DOWN)
+        abrir(vm, semilla = 10_021, detalle = cuenta(total = 10_021, falta = 10_021))
+        runCurrent()
+
+        val primerPago = abono("p-abono", 4_013)
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns
+            Result.success(cuenta(total = 10_021, pagado = 4_013, falta = 6_008, pagos = listOf(primerPago)))
+        coEvery {
+            ordenes.recordCashPayment("orden-1", 4_013, "staff-1", 0, "CUSTOMAMOUNT", any(), null, null,
+                "venue-1", any(), any(), any(), any(), 0, null)
+        } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-abono", null, recordedAmountCents = 4_013))
+        }
+        vm.elegirEfectivoMixto(4_013)
+        assertEquals(4_013 to 0, vm.efectivoACobrar(4_013))
+        vm.confirmCashCustom(4_013)
+        runCurrent()
+        assertEquals(6_008, vm.consumeCompletion()?.remainingBalanceCents)
+
+        abrir(vm, semilla = 6_008, detalle = cuenta(total = 10_021, pagado = 4_013, falta = 6_008, pagos = listOf(primerPago)),
+            apertura = "parte-final", continuacion = true)
+        runCurrent()
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(
+            cuenta(total = 10_021, pagado = 10_021, falta = 0, estado = "PAID",
+                pagos = listOf(primerPago, abono("p-final", 6_008))),
+        )
+        coEvery {
+            ordenes.recordCashPayment("orden-1", 6_008, "staff-1", 0, "CUSTOMAMOUNT", any(), null, null,
+                "venue-1", any(), any(), any(), any(), -8, "DOWN")
+        } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-final", null, recordedAmountCents = 6_008,
+                cashRetainedCents = 6_000, cashRoundingCents = -8))
+        }
+        val papel = slot<ReceiptData>()
+        coEvery { impresora.autoPrintReceipt(capture(papel)) } returns Unit
+
+        assertEquals(6_000 to -8, vm.efectivoACobrar(6_008))
+        vm.confirmCashPreset(6_000)
+        assertEquals(RepartoDeParte.Ok(6_008, 0, 0), vm.repartoDeParte.value)
+        runCurrent()
+
+        val exito = vm.state.value as PaymentFlowState.Success
+        assertEquals(6_000, exito.totalAmount)
+        assertEquals(0, exito.changeAmount)
+        assertEquals(-8, exito.roundingCents)
+        assertEquals(0, vm.consumeCompletion()?.remainingBalanceCents)
+        assertEquals(10_021, papel.captured.total)
+        val final = requireNotNull(papel.captured.pagos).single { it.montoCents == 6_008 }
+        assertEquals(6_000, final.recibidoCents)
+        assertEquals(-8, final.redondeoCents)
     }
 
     @Test fun `P2 efectivo exacto configura una sola parte por todo el saldo confirmado`() = runTest {

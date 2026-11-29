@@ -122,13 +122,20 @@ fun PaymentMethodSelectionScreen(
     onAbrirPropina: (() -> Unit)? = null,
     pagoMixto: PagoMixtoVisible? = null,
     avisoDeCambio: (@Composable () -> Unit)? = null,
+    /**
+     * Redondeo de efectivo: lo que se pide EN EFECTIVO, ya redondeado por el ViewModel (`efectivoACobrar`; esta pantalla no lo calcula).
+     * Chips, F5 y «Personalizado» parten de aquí; el total grande sigue siendo la venta exacta. Sin ajuste = el total.
+     */
+    efectivoCents: Int = paymentContext.totalCents,
+    /** La línea gris «Redondeo +$0.08 · al $0.50 más cercano» (`lineaDeRedondeo` del ViewModel); null = no se enseña. */
+    lineaDeRedondeo: String? = null,
 ) {
     val conMaquina = maquina != null && LocalEsEscritorio.current
     val metodosVigentes by rememberUpdatedState(metodosHabilitados)
     val gris = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
     val amountCents = paymentContext.totalCents
     val renglonesParaVer = pagoMixto?.cuenta?.renglones ?: paymentContext.items
-    val suggestions = remember(amountCents) { calculateCashSuggestions(amountCents) }
+    val suggestions = remember(efectivoCents) { calculateCashSuggestions(efectivoCents) }
     var showCustomCashSheet by remember { mutableStateOf(false) }
     // F5 abre «Monto recibido» con el total ya puesto; el clic en «Personalizado», en cero como siempre.
     var efectivoConTotal by remember { mutableStateOf(false) }
@@ -269,6 +276,13 @@ fun PaymentMethodSelectionScreen(
                             otraForma = elegirOtra,
                             tarjetaDisponible = tarjetaDisponible,
                         )
+                        if (montoActual() == amountCents && lineaDeRedondeo != null) {
+                            Text(
+                                text = "Efectivo ${formatMoneyFromCents(efectivoCents)} · $lineaDeRedondeo",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (habilitado && montoActual() == amountCents && onCashPresetSelected != null) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Recibido", style = MaterialTheme.typography.bodyMedium)
@@ -404,13 +418,28 @@ fun PaymentMethodSelectionScreen(
                     .padding(vertical = AvoqadoTheme.spacing.md),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Efectivo",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurface else gris,
-                    modifier = Modifier.semantics { if (!metodosHabilitados) disabled() },
-                )
+                Column(modifier = Modifier.semantics { if (!metodosHabilitados) disabled() }) {
+                    Text(
+                        text = "Efectivo",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurface else gris,
+                    )
+                    // Redondeo de efectivo: lo que se pide en efectivo y por qué (la venta, arriba, queda exacta).
+                    if (lineaDeRedondeo != null) {
+                        Text(
+                            text = formatMoney(efectivoCents / 100.0),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurface else gris,
+                        )
+                        Text(
+                            text = lineaDeRedondeo,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.weight(1f))
 
@@ -619,7 +648,7 @@ fun PaymentMethodSelectionScreen(
         )
     } else if (metodosHabilitados && showCustomCashSheet) {
         CustomCashSheet(
-            totalCents = amountCents,
+            totalCents = efectivoCents,
             conTotal = efectivoConTotal,
             onConfirm = { amount ->
                 showCustomCashSheet = false

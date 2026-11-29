@@ -212,6 +212,11 @@ data class Transaction(
     /** Saldo a favor (aditivo): en la devolución a saldo, a quién y cuánto se abonó (reimpresión). `null` = sin saldo o servidor anterior. */
     @Serializable(with = StoreCreditAbonoTolerante::class)
     val storeCredit: StoreCreditAbono? = null,
+    /**
+     * Redondeo de efectivo (SERVIDOR aditivo, 27-nov; pesos con signo): lo que el cajón recibió de más o de menos en este cobro. La venta
+     * ([amount] + [tipAmount]) queda exacta; la reimpresión imprime su renglón «Redondeo». 0 = sin redondeo o servidor anterior.
+     */
+    val cashRoundingAmount: Double = 0.0,
 ) {
     val paymentMethod: String? get() = method
 
@@ -222,6 +227,21 @@ data class Transaction(
     val remainingRefundableDisplay: String get() = formatMoney(remainingRefundable)
     val formattedAmount: String get() = formatMoney(amount)
     val formattedTip: String get() = formatMoney(tipAmount)
+
+    /**
+     * Redondeo de efectivo en el detalle de la venta, debajo del total exacto: («Redondeo», «−$0.42») y («Cobrado en efectivo»,
+     * «$39.50»). Vacío sin redondeo o en una devolución (el detalle queda como hoy).
+     */
+    val renglonesDeRedondeo: List<Pair<String, String>>
+        get() {
+            val r = kotlin.math.round(cashRoundingAmount * 100).toInt()
+            if (r == 0 || totalAmount <= 0) return emptyList()
+            val efectivo = kotlin.math.round(totalAmount * 100).toInt() + r
+            return listOf(
+                "Redondeo" to com.avoqado.pos.payment.domain.importeDeRedondeo(r),
+                "Cobrado en efectivo" to com.avoqado.pos.core.util.formatMoneyFromCents(efectivo),
+            )
+        }
 
     /** Smart description: "Visa ****1234", "Efectivo", "Tarjeta", etc. Una devolución a saldo a favor (W-3, A5) se llama así, no «Otro». */
     val methodDescription: String

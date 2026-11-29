@@ -71,7 +71,10 @@ object ReceiptInputMapper {
     private fun tender(r: ReceiptData): ReceiptTender? {
         val label = r.paymentMethod ?: return null
         return when {
-            r.isCashPayment -> ReceiptTender(kind = "CASH", label = label, tenderedCents = r.cashTendered?.toLong(), changeCents = r.changeAmount?.toLong())
+            r.isCashPayment -> ReceiptTender(
+                kind = "CASH", label = label, tenderedCents = r.cashTendered?.toLong(), changeCents = r.changeAmount?.toLong(),
+                roundingCents = r.cashRoundingCents.takeIf { it != 0 }?.toLong(),
+            )
             r.cardLastFour != null || r.cardBrand != null || label == "Tarjeta" ->
                 ReceiptTender(kind = "CARD", label = label, cardBrand = r.cardBrand, cardLastFour = r.cardLastFour)
             else -> ReceiptTender(kind = "OTHER", label = label, rowLabel = r.paymentRowLabel)
