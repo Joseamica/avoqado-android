@@ -1,5 +1,7 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.payment.data.model.ColaDelCobro
+import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.payment.presentation.SplitConfig
 import com.avoqado.pos.payment.presentation.SplitType
 import org.junit.Assert.assertEquals
@@ -42,20 +44,30 @@ class CobroDeMesaAlGirarTest {
 
     @Test
     fun `tras el recibo sin cobro confirmado la mesa se cierra por cerrarCobro (no queda en PAYING)`() {
-        assertEquals(SalidaTrasElRecibo.CERRAR_COBRO, salidaTrasElRecibo(restanteConfirmado = null))
+        assertEquals(PasoTrasCobrar.Cerrar, siguientePasoTrasCobrar(null))
     }
 
     @Test
     fun `tras el recibo con resto la mesa vuelve a la cuenta y sin resto regresa al plano`() {
-        assertEquals(SalidaTrasElRecibo.CERRAR_COBRO, salidaTrasElRecibo(restanteConfirmado = 2500))
-        assertEquals(SalidaTrasElRecibo.SALIR_AL_PLANO, salidaTrasElRecibo(restanteConfirmado = 0))
+        val parcial = PaymentCompletion(splitType = "CUSTOMAMOUNT", remainingBalanceCents = 2500)
+        assertEquals(PasoTrasCobrar.Cerrar, siguientePasoTrasCobrar(parcial))
+        assertEquals(PasoTrasCobrar.Salir, siguientePasoTrasCobrar(parcial.copy(remainingBalanceCents = 0)))
+    }
+
+    @Test
+    fun `el cobro completo anterior conserva su liberacion en cola y el mixto espera confirmacion`() {
+        val pago = PaymentCompletion(splitType = "FULLPAYMENT", remainingBalanceCents = 0, colaDelCobro = ColaDelCobro.Outbox("pago"))
+        assertTrue(pago.liquidaLaMesa())
+        assertFalse(pago.copy(saldoConfirmado = false).liquidaLaMesa())
+        assertFalse(pago.copy(saldoConfirmado = true).liquidaLaMesa())
+        assertTrue(pago.copy(saldoConfirmado = true, colaDelCobro = null).liquidaLaMesa())
     }
 
     @Test
     fun `el estado del cobro de la mesa vive en el ViewModel y el flujo recibe su apertura`() {
         val pantalla = sinComentarios(leerFuente(PANTALLA))
         val campos = mapOf("showPayment" to "abierto", "paymentSeedCents" to "semillaCents", "pendingSplitConfig" to "reparto",
-            "restanteConfirmado" to "restanteConfirmado", "showSplitImporte" to "dividiendo",
+            "ultimoPago" to "ultimoPago", "showSplitImporte" to "dividiendo",
             "previousChargeNotice" to "avisoCobroAnterior")
         for ((variable, campo) in campos) {
             assertTrue("$variable de la mesa no sale del ViewModel: girar el aparato lo pierde a media venta",
@@ -67,28 +79,112 @@ class CobroDeMesaAlGirarTest {
         assertFalse("el cobro se abre sin apertura nueva: usa cobroDeLaMesa.abrir()", plana.contains("showPayment = true"))
         assertEquals("el cobro se abre en dos lugares («Pagar» y «Dividir importe»)", 2,
             Regex("""cobroDeLaMesa\.abrir\(\)""").findAll(plana).count())
+        assertTrue("la pantalla no toma la apertura del ViewModel",
+            plana.contains("val aperturaActiva = cobroDeLaMesa.apertura"))
         assertTrue("PaymentFlowScreen no recibe la apertura del ViewModel: tras girar arrancaría otro cobro",
-            plana.contains("apertura = cobroDeLaMesa.apertura,"))
+            plana.contains("apertura = aperturaActiva,"))
         assertTrue("el ViewModel de la mesa no guarda el cobro",
             sinComentarios(leerFuente(VIEW_MODEL)).contains("val cobroDeLaMesa = CobroDeLaMesa()"))
     }
 
     @Test
+    fun `Dividir usa los 600 confirmados despues de preparar 1000 aunque haya propina pendiente`() {
+        val flujo = sinComentarios(leerFuente(FLUJO))
+            .substringAfter("onSplitImporte = onSplitImporte").substringBefore("conductaDeSaldo =")
+        assertTrue(
+            "Dividir recibe lo que falta segun el servidor, sin la propina por cobrar del selector",
+            Regex("""estadoDeLaCuenta\.value\s*\?\.takeIf\s*\{\s*it\.admitePagoMixto\s*\}\s*\?\.faltaCents""").containsMatchIn(flujo),
+        )
+        assertTrue("El saldo confirmado debe viajar al anfitrion", flujo.contains("dividir(saldoConfirmadoCents)"))
+
+        val mesa = sinComentarios(leerFuente(PANTALLA))
+        val abrir = mesa.substringAfter("onSplitImporte =").substringBefore("showSplitImporte = true")
+        assertTrue(
+            "Los 600 confirmados deben reemplazar la semilla de 1000 antes de abrir Dividir",
+            Regex("""saldoConfirmadoCents\?\.let\s*\{\s*paymentSeedCents\s*=\s*it\s*\}""").containsMatchIn(abrir),
+        )
+        val hoja = mesa.substringAfter("if (showSplitImporte)").substringBefore("onConfirm =")
+        assertTrue(hoja.contains("totalCents = paymentSeedCents"))
+        assertTrue(hoja.contains("unitPrice = paymentSeedCents"))
+    }
+
+    @Test
+    fun `un Dividir de antes del giro no cierra la apertura restaurada`() {
+        val flujo = sinComentarios(leerFuente(FLUJO))
+        val dividir = flujo.substringAfter("abrirDividir@{").substringBefore("dividir(saldoConfirmadoCents)")
+        val guarda = dividir.indexOf("if (!toqueDelCobroVigente()) return@abrirDividir")
+        assertTrue("El toque debe verificar su pantalla y apertura antes de cerrar el selector",
+            guarda >= 0 && guarda < dividir.indexOf("cerrarEntradaDePagoMixto("))
+    }
+
+    @Test
+    fun `la mesa descarta Dividir de la pantalla anterior antes de abrir la hoja`() {
+        val mesa = sinComentarios(leerFuente(PANTALLA))
+        val dividir = mesa.substringAfter("onSplitImporte = dividir@{").substringBefore("paymentSeedCents = it")
+        assertTrue("La hoja debe exigir la misma pantalla viva y la misma apertura que recibió el toque",
+            dividir.contains("!pantallaViva.get()") && dividir.contains("cobroDeLaMesa.apertura != aperturaActiva"))
+    }
+
+    @Test
+    fun `los botones de lectura solo actuan sobre la pantalla apertura y lectura que los mostraron`() {
+        val flujo = sinComentarios(leerFuente(FLUJO)).replace(Regex("""\s+"""), " ")
+        assertTrue("Al girar se cancela el alcance de la pantalla anterior aunque la apertura sobreviva",
+            flujo.contains("val alcanceDelCancelar = rememberCoroutineScope()") &&
+                flujo.contains("alcanceDelCancelar.isActive && viewModel.esElCobroEnCurso(aperturaDelCobro)"))
+        val lectura = flujo.substringAfter("is PaymentFlowState.LeyendoLaCuenta ->").substringBefore("is PaymentFlowState.CollectingRating")
+        assertTrue(lectura.contains("toqueDelCobroVigente() && viewModel.state.value === currentState"))
+        assertTrue(lectura.contains("onRetry = { if (lecturaVigente()) viewModel.retry() }"))
+        assertTrue(lectura.contains("onClose = { if (lecturaVigente()) viewModel.salirDeLaLecturaMixta() }"))
+        assertTrue("La impresión se admite sólo desde la lectura que mostró ese comprobante",
+            lectura.contains("onImprimir = { paymentId -> if (lecturaVigente()) viewModel.imprimirComprobanteDeTarjeta(paymentId) }"))
+    }
+
+    @Test
+    fun `los botones del aviso generico de red de mesa comprueban su apertura`() {
+        val flujo = sinComentarios(leerFuente(FLUJO)).replace(Regex("""\s+"""), " ")
+        val error = flujo.substringAfter("is PaymentFlowState.Error ->").substringBefore("is PaymentFlowState.Undetermined ->")
+        assertTrue("El candado sólo aplica a fallos de red desde el flujo de mesa",
+            error.contains("val falloDeRedDeMesa = habilitarPagoMixtoDeMesa &&") &&
+                error.contains("fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NETWORK"))
+        assertTrue("El aviso genérico de red de mesa conserva su apertura y su propio estado",
+            error.contains("!falloDeRedDeMesa || toqueDelCobroVigente() && viewModel.state.value == currentState"))
+        assertTrue(error.contains("onRetry = { if (errorVigente()) viewModel.retry() }"))
+        assertTrue(error.contains("onCancel = { if (errorVigente()) viewModel.cancelarVenta() }"))
+    }
+
+    @Test
+    fun `los botones de comprobante en selector y recibo descartan toques de otra pantalla o apertura`() {
+        val flujo = sinComentarios(leerFuente(FLUJO)).replace(Regex("""\s+"""), " ")
+        assertTrue(flujo.contains("fun imprimirComprobanteDelCobro(paymentId: String) { " +
+            "if (toqueDelCobroVigente()) viewModel.imprimirComprobanteDeTarjeta(paymentId) }"))
+        assertEquals(2, Regex("""onImprimirComprobante\s*=\s*::imprimirComprobanteDelCobro""").findAll(flujo).count())
+        assertFalse(flujo.contains("viewModel::imprimirComprobanteDeTarjeta"))
+    }
+
+    @Test
+    fun `Ver cuenta se cierra al perder su apertura mixta antes de mostrar los productos del flujo legado`() {
+        val formas = sinComentarios(leerFuente(FORMAS)).replace(Regex("""\s+"""), " ")
+        assertTrue("La hoja mixta se debe cerrar en la misma composición que deja de mostrar la cuenta verificada",
+            formas.contains("var showItemsSheet by remember(pagoMixto?.apertura) { mutableStateOf(false) }"))
+    }
+
+    @Test
     fun `toda salida del cobro de la mesa pasa por cerrarCobro`() {
         val codigo = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
-        // `showPayment = false` sólo dentro de `cerrarCobro()` (cerrar), de la salida al plano (mesa pagada) y del paso a «Dividir
-        // importe» (el cobro se reabre con su reparto). Cualquier otro sitio deja la sesión en PAYING.
-        assertEquals("showPayment = false fuera de las tres salidas conocidas", 3,
+        // En pantalla sólo la salida al plano y el paso a «Dividir importe» bajan la bandera directamente.
+        assertEquals("showPayment = false fuera de la salida al plano o «Dividir»", 2,
             Regex("""showPayment = false""").findAll(codigo).count())
         assertTrue("cancelar «Dividir importe» no regresa la mesa a ORDERING",
             codigo.contains("onDismiss = { cerrarCobro() }"))
-        assertTrue("el cobro no usa salidaTrasElRecibo", codigo.contains("salidaTrasElRecibo("))
+        assertTrue("el cobro no usa siguientePasoTrasCobrar", codigo.contains("siguientePasoTrasCobrar("))
         assertTrue("cerrarCobro() de la composición que se fue al girar regresaría la sesión a ORDERING bajo el cobro restaurado",
-            codigo.contains("fun cerrarCobro() { if (!pantallaViva.get()) return"))
+            codigo.contains("fun cerrarCobro() { if (!pantallaViva.get()) return viewModel.cerrarCobroDeMesa()"))
     }
 
     private companion object {
         const val PANTALLA = "app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt"
+        const val FLUJO = "app/src/main/java/com/avoqado/pos/payment/presentation/PaymentFlowScreen.kt"
+        const val FORMAS = "app/src/main/java/com/avoqado/pos/payment/presentation/PaymentMethodSelectionScreen.kt"
         const val VIEW_MODEL = "app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt"
     }
 

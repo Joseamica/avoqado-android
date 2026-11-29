@@ -70,6 +70,8 @@ sealed class CardChargeOutcome {
         val sinCobroNiRechazo: Boolean = false,
         /** hz:bdd815fd:D4: la lápida de «la cuenta cambió» (D53): el flujo relee los vales y vuelve al carrito con el saldo nuevo. */
         val cuentaCambio: Boolean = false,
+        val cuentaNoCobrable: Boolean = false,
+        val cuentaInexistente: Boolean = false,
     ) : CardChargeOutcome()
 
     /** No se pudo determinar. Ni éxito ni fracaso: jamás ofrecer un reintento a ciegas. */
@@ -362,7 +364,14 @@ object CardChargeDecision {
                 )
             probe.status == "FAILED" && probe.failureCode in LAPIDAS_DE_SALDO && !probe.errorMessage.isNullOrBlank() ->
                 CardChargeOutcome.NotCharged(probe.errorMessage.trim())
-            probe.status == "FAILED" -> CardChargeOutcome.NotCharged("El cobro fue rechazado. No se cobró la tarjeta.")
+            probe.status == "FAILED" -> CardChargeOutcome.NotCharged(
+                "El cobro fue rechazado. No se cobró la tarjeta.",
+                cuentaNoCobrable = when (probe.failureCode) {
+                    "REJECTED_ORDER_PAID", "REJECTED_ORDER_CANCELLED", "REJECTED_ORDER_NOT_FOUND" -> true
+                    else -> false
+                },
+                cuentaInexistente = probe.failureCode == "REJECTED_ORDER_NOT_FOUND",
+            )
             probe.status == "CANCELLED" && probe.cancelDisposition == "ACCEPTED" -> CardChargeOutcome.NotCharged("El cobro se canceló. No se cobró la tarjeta.", sinCobroNiRechazo = true)
             // TIMED_OUT, UNKNOWN — y cualquier estado que este cliente no conozca todavía.
             // Adivinar aquí es exactamente el bug: se dice que no se sabe.

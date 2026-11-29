@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -556,6 +557,34 @@ class CashPaymentRepository @Inject constructor(
     suspend fun cobrosDelPedido(orderId: String, venueId: String? = secureStorage.venueId): List<com.avoqado.pos.payment.domain.DineroDeLaOrden> {
         if (venueId == null || orderId.isBlank()) return emptyList()
         return pendingPaymentDao.forVenue(venueId).filter { it.orderId == orderId }.map(::dineroDeLaFila)
+    }
+
+    internal data class EfectivoDeAbonoConfirmado(val recibidoCents: Int, val redondeoCents: Int)
+
+    /** Evidencia local para el recibo de pagos que constan en la lectura del servidor. */
+    internal suspend fun efectivoDeAbonosConfirmados(venueId: String, orderId: String, pagos: Set<String>): Map<String, EfectivoDeAbonoConfirmado> {
+        if (pagos.isEmpty() || orderId.isBlank() || secureStorage.venueId != venueId) return emptyMap()
+        val recibidos = mutableMapOf<String, EfectivoDeAbonoConfirmado>()
+        var cursor = ""
+        while (recibidos.size < pagos.size && secureStorage.venueId == venueId) {
+            val filas = pendingPaymentDao.efectivoConfirmadoParaRecibo(venueId, orderId, cursor)
+            for (fila in filas) {
+                val resultado = runCatching { Json.parseToJsonElement(fila.q15ResultJson.orEmpty()).jsonObject }.getOrNull()
+                    ?: continue
+                fun texto(campo: String) = (resultado[campo] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                val pago = texto("paymentId")?.takeIf { it in pagos } ?: continue
+                if (texto("orderId") != orderId) continue
+                val captura = ConciliacionDelCobro.leerCaptura(fila.q15CaptureJson, venueId, fila.id)
+                    ?.takeIf { it.orderId == orderId && it.method == "CASH" && it.tenderTypeId == null }
+                val recibido = captura?.cashTenderedCents?.takeIf { it == fila.cashTenderedCents } ?: continue
+                val redondeo = (resultado["cashRoundingCents"] as? JsonPrimitive)?.intOrNull
+                    ?.takeIf { it in -49..49 } ?: 0
+                recibidos[pago] = EfectivoDeAbonoConfirmado(recibido, redondeo)
+            }
+            if (filas.size < 50) break
+            cursor = filas.last().id
+        }
+        return recibidos
     }
 
     /** El estado en vivo de un cobro encolado (null = ya no está: la cola lo sincronizó y lo limpió). */

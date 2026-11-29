@@ -84,6 +84,7 @@ class TableOrderRondaConLlaveTest {
         coEvery { syncOutbox.enqueue(any(), any(), capture(payloads), capture(ids), any()) } answers { arg(3) }
         val connectivity = mockk<ConnectivityMonitor>(relaxed = true)
         every { connectivity.isConnected } returns MutableStateFlow(true)
+        every { connectivity.sinRespuesta } returns MutableStateFlow(false)
         val printConfig = mockk<PrintConfigRepository>(relaxed = true)
         every { printConfig.getCurrentConfig() } returns PrintConfig()
         tableSession.start(
