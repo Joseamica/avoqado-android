@@ -1309,9 +1309,11 @@ fun TableOrderScreen(
         ) {}
     }
 
-    if (showMerge) {
-        val otras = floorTables.sortedWith(FloorLayoutBuilder.ordenNatural()).flatMap { t -> t.openOrders.map { t to it } }
-            .filter { (_, cuenta) -> cuenta.id != session?.orderId }
+    // La lista sale del VM: reconoce ESTA cuenta por todos sus ids (lee disco), no sólo por el de la sesión.
+    val otrasParaFusionar by produceState<List<Pair<com.avoqado.pos.tables.data.DiningTable, com.avoqado.pos.tables.data.OpenCheckSummary>>?>(
+        null, showMerge, floorTables, session?.orderId) { value = if (showMerge) viewModel.cuentasParaFusionar() else null }
+    val otras = otrasParaFusionar
+    if (showMerge && otras != null) {
         MergeOrdersDialog(
             otras = otras,
             onDismiss = { showMerge = false },
@@ -3405,7 +3407,11 @@ private fun OrderDiscountsDialog(
 internal fun pistaDeFusionar(msg: String): String? =
     "Cobra el resto de esa cuenta por separado, o reversa su pago antes de fusionarla."
         .takeIf { msg != com.avoqado.pos.payment.domain.CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA &&
-            msg !in MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA && msg != com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR }
+            msg !in MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA && msg != com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR &&
+            msg != FUSIONAR_CONSIGO_MISMA }
+
+/** El rechazo del SERVIDOR al elegir la misma cuenta (`targetOrderId === sourceOrderId`): no hay pago que cobrar ni reversar. */
+internal const val FUSIONAR_CONSIGO_MISMA = "No se puede fusionar una cuenta consigo misma"
 
 @Composable
 private fun MergeOrdersDialog(

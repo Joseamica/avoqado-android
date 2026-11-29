@@ -2238,6 +2238,23 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /**
+     * Las cuentas que ofrece «Fusionar cuentas»: todas las abiertas del plano menos ÉSTA, reconocida por todos sus ids (el de la sesión, el
+     * local y el del servidor al que la cola ya la ligó, [TableServiceRepository.idVigente]), de los dos lados. Una ficha se abre siempre
+     * por la cola: su sesión sigue con el id local mientras el plano ya trae el del servidor, y salía en su propia lista (400 «consigo
+     * misma», 29-nov). Lee disco.
+     */
+    suspend fun cuentasParaFusionar(): List<Pair<com.avoqado.pos.tables.data.DiningTable, com.avoqado.pos.tables.data.OpenCheckSummary>> {
+        val todas = floorTables.value.sortedWith(com.avoqado.pos.tables.domain.FloorLayoutBuilder.ordenNatural())
+            .flatMap { t -> t.openOrders.map { t to it } }
+        val ids = tableSession.current()?.idsDeLaOrden.orEmpty()
+        val vId = venueId ?: return todas.filter { (_, cuenta) -> cuenta.id !in ids }
+        return kotlinx.coroutines.withContext(discoParaFusionar) {
+            val deEsta = ids + ids.map { repository.idVigente(vId, it) }
+            todas.filter { (_, cuenta) -> cuenta.id !in deEsta && repository.idVigente(vId, cuenta.id) !in deEsta }
+        }
+    }
+
+    /**
      * "Fusionar cuentas": vuelca OTRA cuenta abierta en la actual. El server
      * rechaza si el origen trae descuentos/recompensas (su monto se calculó
      * sobre esa cuenta) — el mensaje se muestra tal cual al mesero.
