@@ -18,6 +18,7 @@ import com.avoqado.pos.tables.domain.FloorLayout
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
 import com.avoqado.pos.tables.domain.etiqueta
 import com.avoqado.pos.tables.domain.mesaSeleccionada
+import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -557,7 +558,7 @@ class TablesViewModel @Inject constructor(
         onActivated(opened)
         mutar { repository.markTableOccupiedLocally(table.id, covers, vId) }
         android.util.Log.w("TablesViewModel", if (nombreDeCuenta != null) "🧾 Cuenta sin mesa abierta por la cola en ${table.number} (folio $folio)"
-            else "📴 Mesa ${table.number} abierta OFFLINE (folio $folio)")
+            else "📴 ${etiquetaDeMesa(table.number)} abierta OFFLINE (folio $folio)")
         return opened
     }
 

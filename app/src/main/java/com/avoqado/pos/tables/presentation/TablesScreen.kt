@@ -82,6 +82,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
+import com.avoqado.pos.tables.domain.etiquetaDeMesa
 
 // Status palette (floor plan), Square-style: occupied = solid dark block with
 // light text + elapsed h:mm timer; free = flat light gray; reserved = amber.
@@ -477,7 +478,7 @@ fun TablesScreen(
     if (showBulkMover) {
         val source = selectedOccupied.firstOrNull()
         // Mover nunca ofrece fichas de barra (para eso está Unir).
-        val freeTables = destinosDeMover(tables)
+        val freeTables = destinosDeMover(tables).sortedWith(FloorLayoutBuilder.ordenNatural()) // develop: orden natural (M2 antes que M10)
         if (source != null) {
             AvoqadoDialog(
                 title = "Mover cuenta — ${source.etiqueta}",
@@ -498,7 +499,7 @@ fun TablesScreen(
                                 .padding(vertical = AvoqadoTheme.spacing.sm),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Mesa ${t.number}" + (t.areaName?.let { " · $it" } ?: ""))
+                            Text(etiquetaDeMesa(t.number) + (t.areaName?.let { " · $it" } ?: ""))
                         }
                     }
                     if (freeTables.isEmpty()) Text("No hay mesas libres.")
@@ -750,7 +751,7 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "Mesa ${table.number}",
+            text = etiquetaDeMesa(table.number),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = content,

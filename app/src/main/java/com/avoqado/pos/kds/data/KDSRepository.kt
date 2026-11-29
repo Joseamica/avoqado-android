@@ -10,6 +10,7 @@ import com.avoqado.pos.kds.domain.ImpresionReparto
 import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.KDSOrderStatus
+import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -294,7 +295,7 @@ class KDSRepository @Inject constructor(
             val displayType = if (etiqueta != null) {
                 etiqueta
             } else if (mesa != null) {
-                "Mesa $mesa"
+                etiquetaDeMesa(mesa) // hz:3a60856a:D4 (develop)
             } else {
                 when (orderType) {
                     "DINE_IN" -> "En tienda"

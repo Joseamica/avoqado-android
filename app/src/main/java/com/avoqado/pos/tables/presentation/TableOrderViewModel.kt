@@ -29,6 +29,7 @@ import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.domain.etiqueta
 import com.avoqado.pos.tables.domain.soloLaCuenta
 import com.avoqado.pos.tables.data.paraLaCuenta
+import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1757,7 +1758,7 @@ class TableOrderViewModel @Inject constructor(
                     repository.refresh(vId)
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
                     val target = repository.tables.value.firstOrNull { it.id == targetTableId }
-                    onDone(true, "Cuenta movida a Mesa ${target?.number ?: ""}".trim())
+                    onDone(true, "Cuenta movida a ${etiquetaDeMesa(target?.number ?: "")}".trim())
                 },
                 onFailure = { e -> onDone(false, com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo mover la cuenta")) },
             )

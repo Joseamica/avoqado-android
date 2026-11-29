@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.data
 
+import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,7 +70,7 @@ class TableSession @Inject constructor() {
         val nombreDeCuenta: String? = null,
     ) {
         /** «Juan» (ficha con nombre), «Barra 7» (ficha sin nombre) o «Mesa 5»: lo que dicen la comanda, los avisos y los impresos. */
-        val etiqueta: String get() = com.avoqado.pos.tables.domain.etiquetaDeMesa(tableNumber, esFicha, nombreDeCuenta)
+        val etiqueta: String get() = etiquetaDeMesa(tableNumber, esFicha, nombreDeCuenta)
         val label: String get() = etiqueta + (areaName?.let { " · $it" } ?: "")
         val idsDeLaOrden: Set<String> get() = setOfNotNull(orderId, localOrderId)
     }

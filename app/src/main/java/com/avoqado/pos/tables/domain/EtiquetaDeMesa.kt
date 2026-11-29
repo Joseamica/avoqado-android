@@ -3,13 +3,28 @@ package com.avoqado.pos.tables.domain
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.OpenCheckSummary
 
+private val PALABRA_MESA = Regex("^(mesa|table)(?!\\p{L})[\\s#:.\\-–]*", RegexOption.IGNORE_CASE)
+private val DOS_LETRAS = Regex("\\p{L}{2}")
+
+/**
+ * Cómo se nombra una mesa en pantalla, comanda y ticket (hz:3a60856a:D4, 27-nov).
+ * El número es texto libre: un plano puede tener «Mesa 1» y «Bar 1». Un número o código («5», «A1», «12B») lleva «Mesa»;
+ * lo que ya trae una palabra («Bar 1», «Terraza 3») va tal cual; y nunca «Mesa Mesa 1». Igual que tableName() del DASHBOARD.
+ */
+fun etiquetaDeMesa(numero: String): String {
+    val n = numero.trim()
+    val sinPalabra = PALABRA_MESA.replace(n, "").ifBlank { n }
+    return if (DOS_LETRAS.containsMatchIn(sinPalabra)) sinPalabra else "Mesa $sinPalabra"
+}
+
 /**
  * Cuenta con nombre (fichas de barra, 27-nov): cómo se llama una cuenta en pantalla e impresos. Una ficha dice el nombre de su
  * cuenta («Juan»); sin nombre (la abrió un POS viejo o la TPV), su número («Barra 7»). Una mesa del plano, lo de siempre: «Mesa 5».
  * Espejo del SERVIDOR `etiquetaDeCuenta`.
  */
 fun etiquetaDeMesa(numero: String, esFicha: Boolean, nombreDeCuenta: String?): String =
-    if (esFicha) nombreDeCuenta?.trim()?.takeIf { it.isNotEmpty() } ?: numero else "Mesa $numero"
+    // Una mesa del plano se nombra con la regla de develop (hz:3a60856a:D4: «Bar 1» tal cual, «5» ⇒ «Mesa 5»).
+    if (esFicha) nombreDeCuenta?.trim()?.takeIf { it.isNotEmpty() } ?: numero else etiquetaDeMesa(numero)
 
 /** Ola 4: el código del SERVIDOR cuando la cuenta de Anular / Unir ya no estaba donde se eligió (HTTP 409 o el rechazo de la cola). */
 const val ORDER_MOVED = "ORDER_MOVED"

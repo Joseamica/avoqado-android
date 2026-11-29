@@ -5,6 +5,7 @@ import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.RoutableItem
+import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine
 
 /** Un renglón de la ronda (ya con su llave `sync:<ronda>:<i>`) como lo rutea la cocina: el MISMO al enviar y al reimprimir. */
@@ -27,8 +28,8 @@ fun renglonDeCocinaDeRonda(line: PendingLine) = RoutableItem(
  * va a la cuenta, nunca a cocina). El mismo armado al enviarla y al reimprimirla.
  */
 fun pedidosDeLaRonda(lines: List<PendingLine>, roundKey: String, tableNumber: String, configCongelada: PrintConfig?,
-    /** Cuenta con nombre: una ficha manda «Juan» (`TableSession.Active.etiqueta`); una mesa, «Mesa N» como siempre. */
-    etiqueta: String = "Mesa $tableNumber"): List<ComandaDispatcher.Pedido> =
+    /** Cuenta con nombre: una ficha manda «Juan» (`TableSession.Active.etiqueta`); una mesa, su nombre (hz:3a60856a:D4: «Mesa 8», «Bar 1»). */
+    etiqueta: String = etiquetaDeMesa(tableNumber)): List<ComandaDispatcher.Pedido> =
     stampTableRoundLines(lines, roundKey)
         .filter { it.item.type is CartItemType.ProductItem }
         .groupBy { kitchenCourseLabel(it.item.serviceCourse, it.course) }

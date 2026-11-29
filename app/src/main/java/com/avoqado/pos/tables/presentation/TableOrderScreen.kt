@@ -72,6 +72,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.avoqado.pos.tables.domain.FloorLayoutBuilder
+import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -929,6 +931,7 @@ fun TableOrderScreen(
     if (showMoveDialog) {
         // Mover nunca ofrece fichas de barra (para eso está Unir).
         val freeTables = com.avoqado.pos.tables.domain.destinosDeMover(floorTables, origen = active.tableId)
+            .sortedWith(FloorLayoutBuilder.ordenNatural()) // develop: orden natural (M2 antes que M10)
         MoveTableDialog(
             tables = freeTables,
             onDismiss = { showMoveDialog = false },
@@ -1307,7 +1310,7 @@ fun TableOrderScreen(
     }
 
     if (showMerge) {
-        val otras = floorTables.flatMap { t -> t.openOrders.map { t to it } }
+        val otras = floorTables.sortedWith(FloorLayoutBuilder.ordenNatural()).flatMap { t -> t.openOrders.map { t to it } }
             .filter { (_, cuenta) -> cuenta.id != session?.orderId }
         MergeOrdersDialog(
             otras = otras,
@@ -3013,7 +3016,7 @@ private fun MoveTableDialog(
                                 onClick = { selectedId = table.id },
                             )
                             Text(
-                                "Mesa ${table.number}" + (table.areaName?.let { " · $it" } ?: ""),
+                                etiquetaDeMesa(table.number) + (table.areaName?.let { " · $it" } ?: ""),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
@@ -3438,7 +3441,7 @@ private fun MergeOrdersDialog(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = (if (mesa.isTabSlot) mesa.number else "Mesa ${mesa.number}") + " · ${cuenta.itemCount} artículo(s)",
+                                text = (if (mesa.isTabSlot) mesa.number else etiquetaDeMesa(mesa.number)) + " · ${cuenta.itemCount} artículo(s)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
