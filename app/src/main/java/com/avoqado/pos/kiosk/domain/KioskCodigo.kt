@@ -24,6 +24,11 @@ data class KioskCodePanel(
      * panel NO dice «Te mandamos un código».
      */
     val reusedRetryInSeconds: Int? = null,
+    /**
+     * El SERVIDOR ya mandó sus [ENTREGAS_DEL_CODIGO] entregas (`SIN_ENTREGAS`): no hay «Reenviar», pero el código que ya le
+     * llegó sigue valiendo y se teclea aquí. Se queda aunque después falle un intento.
+     */
+    val sinEntregas: Boolean = false,
 ) {
     enum class Stage { Sending, Enter, Confirming, Mostrador }
 
@@ -32,6 +37,9 @@ data class KioskCodePanel(
 }
 
 private const val MOSTRADOR = "Pide que te registren en el mostrador"
+
+/** Espejo de `KIOSK_CODE_MAX_DELIVERIES` del SERVIDOR (fijo, no viaja en la respuesta). */
+const val ENTREGAS_DEL_CODIGO = 3
 
 fun textoDelPanel(p: KioskCodePanel): String = when (p.note) {
     KioskCodePanel.Note.Wrong ->
@@ -42,7 +50,9 @@ fun textoDelPanel(p: KioskCodePanel): String = when (p.note) {
     KioskCodePanel.Note.CannotSend -> "No pudimos mandarte el código. $MOSTRADOR"
     KioskCodePanel.Note.Rejected -> "No pudimos registrar tu llegada. Pide ayuda en el mostrador."
     KioskCodePanel.Note.ClassChanged -> "Tu clase cambió. Vuelve a tocar tu nombre."
-    null -> p.reusedRetryInSeconds?.let { s ->
+    null -> if (p.sinEntregas) {
+        "Ya te mandamos el código $ENTREGAS_DEL_CODIGO veces. Escríbelo aquí o pide que te registren en el mostrador"
+    } else p.reusedRetryInSeconds?.let { s ->
         "Si ya te llegó el código, úsalo. " + if (p.canResend) "Puedes pedir otro." else "Puedes pedir otro en $s s."
     } ?: run {
         val wa = if (p.viaWhatsapp) "al WhatsApp" + (p.phoneHint?.let { " que termina en $it" } ?: "") else null

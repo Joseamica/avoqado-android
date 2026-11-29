@@ -179,6 +179,43 @@ class KioskCodigoDriverTest {
     }
 
     @Test
+    fun `P1 tope de entregas - la 4a no la manda al mostrador, sigue tecleando sin Reenviar y el codigo bueno registra`() = prueba {
+        // Visto en la D3 (29-nov): 3 entregas del MISMO código; la 4.ª el SERVIDOR no la manda (SIN_ENTREGAS). El código
+        // que ya le llegó sigue valiendo: se queda en la etapa de teclear, con sus intentos, sin gastar ninguno.
+        coEvery { api.requestCode("r1", any()) } returnsMany listOf(
+            Result.success(sent(attemptsLeft = 3)),
+            Result.success(CodeRequest.NotSent("SIN_ENTREGAS")),
+        )
+        coEvery { api.confirmCode("r1", "11", any(), any()) } returns Result.failure(KioskCheckInApi.WrongCode(2, false))
+        arrancar()
+        tocar(ana)
+        advanceTimeBy(30_001)
+        assertTrue(panel().canResend)
+
+        invocar(kiosk.onCodeResend)
+
+        val p = panel()
+        assertEquals(Stage.Enter, p.stage)
+        assertNull(p.note)
+        assertTrue(p.sinEntregas)
+        assertFalse(p.canResend)
+        assertEquals(3, p.attemptsLeft)
+        assertEquals("Ya te mandamos el código 3 veces. Escríbelo aquí o pide que te registren en el mostrador", textoDelPanel(p))
+
+        // Uno equivocado: cuenta como siempre y «Reenviar» sigue sin volver.
+        teclear("11")
+        assertEquals(Note.Wrong, panel().note)
+        assertEquals(Stage.Enter, panel().stage)
+        assertTrue(panel().sinEntregas)
+        invocar(kiosk.onCodeResend)
+        coVerify(exactly = 2) { api.requestCode("r1", any()) }
+
+        teclear("07")
+        assertTrue(persona("r1").checkedIn)
+        coVerify(exactly = 1) { api.confirmCode("r1", "07", any(), any()) }
+    }
+
+    @Test
     fun `ya registrada al pedir - palomita y Ya habias registrado tu llegada`() = prueba {
         // Recepción la registró después del último refresco: el SERVIDOR ya la cuenta.
         coEvery { api.requestCode("r1", any()) } coAnswers { servidor += "r1"; Result.success(CodeRequest.AlreadyCheckedIn) }

@@ -597,8 +597,16 @@ class KioskDriver @Inject constructor(
                         }
                         resendTimer(id, esperaMs)
                     }
-                    is KioskCheckInApi.CodeRequest.NotSent ->
-                        mostrador(id, if (r.reason == "SIN_INTENTOS") Note.NoAttempts else Note.CannotSend)
+                    // Tope de entregas: el código que ya le llegó sigue valiendo, así que se queda tecleando, sin «Reenviar» y
+                    // con los intentos que ya tenía (D3, 29-nov). Sin contacto, contacto cambiado o sin salir: al mostrador.
+                    is KioskCheckInApi.CodeRequest.NotSent -> when (r.reason) {
+                        "SIN_ENTREGAS" -> editPanel(id) {
+                            it.copy(stage = Stage.Enter, digits = "", attemptId = null, note = null, canResend = false,
+                                reusedRetryInSeconds = null, sinEntregas = true)
+                        }
+                        "SIN_INTENTOS" -> mostrador(id, Note.NoAttempts)
+                        else -> mostrador(id, Note.CannotSend)
+                    }
                     KioskCheckInApi.CodeRequest.AlreadyCheckedIn -> arrived(id, already = true)
                 }
             },

@@ -454,7 +454,7 @@ private fun CodePanel(
         Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
         Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm), verticalAlignment = Alignment.CenterVertically) {
             if (gris) PanelButton("Reintentar", enabled = true, onClick = onRetry)
-            if (!sinSalida) PanelButton("Reenviar", enabled = panel.canResend, onClick = onResend)
+            if (!sinSalida && !panel.sinEntregas) PanelButton("Reenviar", enabled = panel.canResend, onClick = onResend)
             PanelButton("Cancelar", enabled = true, onClick = onCancel)
         }
     }
