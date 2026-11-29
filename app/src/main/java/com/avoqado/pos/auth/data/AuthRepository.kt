@@ -485,6 +485,9 @@ class AuthRepository @Inject constructor(
         const val SIN_CONEXION_PARA_GOOGLE = "Sin conexión: conéctate a internet para entrar con Google."
         const val NO_SE_PUDO_ENTRAR = "No se pudo iniciar sesión. Inténtalo de nuevo."
 
+        /** Los avisos de «sin conexión» de la entrada: van en gris, no como error (C2). PURA. */
+        fun esAvisoSinConexion(mensaje: String): Boolean = mensaje == SIN_CONEXION_PARA_ENTRAR || mensaje == SIN_CONEXION_PARA_GOOGLE
+
         /** Un fallo de red (sin respuesta del servidor) es «sin conexión»; otra excepción, un fallo genérico. PURA. */
         fun textoDeFalloAlEntrar(e: Throwable): String = if (e is java.io.IOException) SIN_CONEXION_PARA_ENTRAR else NO_SE_PUDO_ENTRAR
     }

@@ -396,7 +396,7 @@ private fun PasswordStepContent(
 @Composable
 private fun AuthErrorCard(errorMessage: String) {
     // C2 (16-nov): sin internet no es un error: el aviso va en gris, como el resto de los avisos de «Sin conexión».
-    val sinConexion = errorMessage == com.avoqado.pos.auth.data.AuthRepository.SIN_CONEXION_PARA_ENTRAR
+    val sinConexion = com.avoqado.pos.auth.data.AuthRepository.esAvisoSinConexion(errorMessage)
     val color = if (sinConexion) MaterialTheme.colorScheme.onSurfaceVariant else Error
     Row(
         modifier = Modifier
