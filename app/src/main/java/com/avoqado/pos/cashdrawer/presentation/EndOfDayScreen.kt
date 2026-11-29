@@ -191,7 +191,7 @@ fun EndOfDayScreen(
             ReportRow(label = "Propinas", value = money(s.sales.tipsCents))
             // Redondeo de efectivo: aparte de las ventas (que siguen exactas); el SERVIDOR sólo lo manda con el permiso de ver el esperado.
             s.redondeoCents?.takeIf { !ciego }?.let {
-                ReportRow(label = "Redondeo de efectivo", value = com.avoqado.pos.cashdrawer.data.CorteTicketBuilder.importeDelRedondeo(it))
+                ReportRow(label = "Redondeo de efectivo", value = com.avoqado.pos.payment.domain.importeDeRedondeo(it))
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))

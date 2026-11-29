@@ -228,6 +228,21 @@ data class Transaction(
     val formattedAmount: String get() = formatMoney(amount)
     val formattedTip: String get() = formatMoney(tipAmount)
 
+    /**
+     * Redondeo de efectivo en el detalle de la venta, debajo del total exacto: («Redondeo», «−$0.42») y («Cobrado en efectivo»,
+     * «$39.50»). Vacío sin redondeo o en una devolución (el detalle queda como hoy).
+     */
+    val renglonesDeRedondeo: List<Pair<String, String>>
+        get() {
+            val r = kotlin.math.round(cashRoundingAmount * 100).toInt()
+            if (r == 0 || totalAmount <= 0) return emptyList()
+            val efectivo = kotlin.math.round(totalAmount * 100).toInt() + r
+            return listOf(
+                "Redondeo" to com.avoqado.pos.payment.domain.importeDeRedondeo(r),
+                "Cobrado en efectivo" to com.avoqado.pos.core.util.formatMoneyFromCents(efectivo),
+            )
+        }
+
     /** Smart description: "Visa ****1234", "Efectivo", "Tarjeta", etc. Una devolución a saldo a favor (W-3, A5) se llama así, no «Otro». */
     val methodDescription: String
         get() = when {

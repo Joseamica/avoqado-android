@@ -39,7 +39,7 @@ fun textoDeRedondeo(r: Int, modo: ModoDeRedondeo): String {
     return "Redondeo $signo${formatMoneyFromCents(abs(r))} · $como"
 }
 
-/** «+$0.08» / «−$0.42»: el importe del redondeo con su signo (ticket, corte y pantallas). */
+/** «+$0.08» / «−$0.42»: el importe del redondeo con su signo, para PANTALLAS (el papel usa el guion ASCII: `CorteTicketBuilder.importeDelRedondeo`). */
 fun importeDeRedondeo(r: Int): String = (if (r < 0) "−" else "+") + formatMoneyFromCents(abs(r))
 
 /**

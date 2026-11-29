@@ -360,7 +360,7 @@ fun DailyReportView(
                         )
                         // Redondeo de efectivo: aparte de las ventas, con el mismo candado del conteo ciego.
                         if (cifras.redondeoCents != 0) {
-                            ReportRow(label = "Redondeo de efectivo", value = CorteTicketBuilder.importeDelRedondeo(cifras.redondeoCents))
+                            ReportRow(label = "Redondeo de efectivo", value = com.avoqado.pos.payment.domain.importeDeRedondeo(cifras.redondeoCents))
                         }
                     }
                     HorizontalDivider(

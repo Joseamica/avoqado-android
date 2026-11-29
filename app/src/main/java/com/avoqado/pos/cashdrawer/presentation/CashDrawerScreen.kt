@@ -1010,7 +1010,7 @@ private fun OpenDrawerContent(
         if (showExpected && redondeoCents != null) {
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             Text(
-                text = "Redondeo de efectivo ${com.avoqado.pos.cashdrawer.data.CorteTicketBuilder.importeDelRedondeo(redondeoCents)}",
+                text = "Redondeo de efectivo ${com.avoqado.pos.payment.domain.importeDeRedondeo(redondeoCents)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
