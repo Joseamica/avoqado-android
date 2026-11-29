@@ -894,6 +894,7 @@ class TerminalPaymentService @Inject constructor(
                             requestId = requestId,
                             noSeCreo = true,
                             cuentaCambio = true,
+                            remainingCents = rejectionDto.details?.remainingCents?.takeIf { it >= 0 },
                         )
                     }
                     // 🔴 Misma familia que el 409 de arriba y la MISMA garantía: la CORRELACIÓN.
@@ -1526,6 +1527,7 @@ sealed class TerminalPaymentResult {
          * El flujo no pinta un error: relee los vales y vuelve al carrito con el saldo nuevo.
          */
         val cuentaCambio: Boolean = false,
+        val remainingCents: Int? = null,
     ) : TerminalPaymentResult()
 
     /**
@@ -1763,6 +1765,7 @@ data class RejectionDetailsDto(
      * Texto libre y opcional: un servidor viejo no lo manda.
      */
     val scope: String? = null,
+    val remainingCents: Int? = null,
 )
 
 @Serializable

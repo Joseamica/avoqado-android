@@ -1,0 +1,56 @@
+package com.avoqado.pos.payment.data
+
+import com.avoqado.pos.core.util.aCentavos
+import com.avoqado.pos.payment.domain.CierreDeLaCuenta
+import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
+import com.avoqado.pos.payment.domain.PagoDeLaCuenta
+import com.avoqado.pos.tables.data.OrderDetail
+import com.avoqado.pos.tables.data.TableServiceRepository
+import kotlinx.coroutines.CancellationException
+
+internal suspend fun TableServiceRepository.leerCuenta(venueId: String, orderId: String): EstadoDeLaCuenta? {
+    val detalle = getOrderDetail(venueId, orderId)
+    (detalle.exceptionOrNull() as? CancellationException)?.let { throw it }
+    return detalle.getOrNull()?.takeIf { it.id == orderId }?.comoEstadoDeLaCuenta()
+}
+
+private val fuentesDePlataforma = setOf("RAPPI", "UBER_EATS", "DIDI_FOOD", "DELIVERY_PLATFORM")
+
+internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
+    val saldo = preBillBalance ?: return null
+    if (paymentStatus.isBlank() || saldo.remainingBalanceCents < 0 ||
+        saldo.tipAmountCents !in 0..saldo.orderTotalCents || saldo.totalPaidCents < 0
+    ) return null
+    val cierre = when {
+        status == "CANCELLED" -> CierreDeLaCuenta.CANCELADA
+        status == "DELETED" || paymentStatus == "REFUNDED" -> CierreDeLaCuenta.CERRADA
+        else -> null
+    }
+    val pagada = cierre == null && paymentStatus.equals("PAID", ignoreCase = true)
+    return EstadoDeLaCuenta(
+        totalCents = saldo.orderTotalCents,
+        pagadoCents = saldo.totalPaidCents,
+        faltaCents = if (pagada) 0 else saldo.remainingBalanceCents,
+        propinaPagadaCents = saldo.tipAmountCents,
+        pagada = pagada,
+        // El GET publica los reembolsos con importe negativo y separa la propina del importe.
+        pagos = payments.mapNotNull { pago ->
+            if (pago.status != "COMPLETED" || pago.id.isBlank() || !pago.amount.isFinite() ||
+                !pago.tipAmount.isFinite() || pago.amount <= 0
+            ) return@mapNotNull null
+            PagoDeLaCuenta(
+                paymentId = pago.id,
+                etiqueta = when (pago.method) {
+                    "CASH" -> "Efectivo"
+                    "CREDIT_CARD", "DEBIT_CARD" -> "Tarjeta"
+                    "BANK_TRANSFER" -> "Transferencia"
+                    else -> "Otro método"
+                },
+                montoCents = pago.amount.aCentavos() + pago.tipAmount.aCentavos(),
+                propinaCents = pago.tipAmount.aCentavos(),
+            )
+        },
+        admitePagoMixto = !esCuentaDeTarjetas && source !in fuentesDePlataforma,
+        cierre = cierre,
+    )
+}

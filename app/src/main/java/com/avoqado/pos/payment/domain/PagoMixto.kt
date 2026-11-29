@@ -1,0 +1,47 @@
+package com.avoqado.pos.payment.domain
+
+data class PagoDeLaCuenta(
+    val paymentId: String,
+    val etiqueta: String,
+    val montoCents: Int,
+    val propinaCents: Int,
+)
+
+enum class CierreDeLaCuenta { CANCELADA, CERRADA }
+
+data class EstadoDeLaCuenta(
+    val totalCents: Int,
+    val pagadoCents: Int,
+    val faltaCents: Int,
+    val propinaPagadaCents: Int,
+    val pagada: Boolean,
+    val pagos: List<PagoDeLaCuenta>,
+    val admitePagoMixto: Boolean = true,
+    val cierre: CierreDeLaCuenta? = null,
+) {
+    val permiteCobrar: Boolean get() = !pagada && cierre == null
+    val baseDeLaCuentaCents: Int get() = totalCents - propinaPagadaCents
+}
+
+sealed interface RepartoDeParte {
+    data class Ok(val baseCents: Int, val propinaCents: Int, val cambioCents: Int) : RepartoDeParte
+    data object MasQueLoQueFalta : RepartoDeParte
+    data object MontoInvalido : RepartoDeParte
+    data class PropinaDebeIrEnEstePago(val propinaCents: Int) : RepartoDeParte
+}
+
+fun repartirParte(
+    montoCents: Int,
+    faltaBaseCents: Int,
+    propinaCents: Int,
+    llevaPropina: Boolean,
+    esEfectivo: Boolean,
+): RepartoDeParte {
+    if (montoCents <= 0 || faltaBaseCents <= 0 || propinaCents < 0) return RepartoDeParte.MontoInvalido
+    if (propinaCents > 0 && (!llevaPropina || montoCents <= propinaCents)) {
+        return RepartoDeParte.PropinaDebeIrEnEstePago(propinaCents)
+    }
+    val base = montoCents - propinaCents
+    if (base > faltaBaseCents && !esEfectivo) return RepartoDeParte.MasQueLoQueFalta
+    return RepartoDeParte.Ok(base.coerceAtMost(faltaBaseCents), propinaCents, (base - faltaBaseCents).coerceAtLeast(0))
+}

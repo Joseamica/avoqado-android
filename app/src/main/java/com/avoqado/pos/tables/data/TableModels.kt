@@ -398,6 +398,7 @@ data class OrderDetail(
     val preBillBalance: PreBillBalance? = null,
     /** D39: «Pagar después» elegido a propósito (`Order.payLater`, aditivo del SERVIDOR); null = no se sabe (servidor viejo). */
     val payLater: Boolean? = null,
+    val source: String? = null,
 )
 
 @Serializable
@@ -693,6 +694,7 @@ data class OrderDetailPayment(
     /** La propina viaja aparte pero el server la mete al total: se resta también. */
     val tipAmount: Double = 0.0,
     val status: String = "",
+    val method: String? = null,
 )
 
 @Serializable

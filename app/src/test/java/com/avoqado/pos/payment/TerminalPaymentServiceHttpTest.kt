@@ -816,6 +816,7 @@ class TerminalPaymentServiceHttpTest {
         val error = result as TerminalPaymentResult.Error
         assertTrue("el SERVIDOR no creó el cobro", error.noSeCreo)
         assertTrue("es la cuenta que cambió", error.cuentaCambio)
+        assertEquals("el 412 conserva el saldo numérico", 7950, error.remainingCents)
         assertTrue(error.message, error.message.startsWith("La cuenta AREA-80 cambió"))
         assertTrue("la llave se soltó", idsPendientes().isEmpty())
         assertEquals("no hay nada que consultar", 1, server.requestCount)
@@ -830,6 +831,7 @@ class TerminalPaymentServiceHttpTest {
         val error = result as TerminalPaymentResult.Error
         assertFalse("sin correlación no prueba nada de ésta", error.cuentaCambio)
         assertFalse(error.noSeCreo)
+        assertNull(error.remainingCents)
     }
 
     // MARK: - La sonda de terminales corre SOLA
