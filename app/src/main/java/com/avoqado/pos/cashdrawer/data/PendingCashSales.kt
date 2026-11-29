@@ -70,10 +70,8 @@ data class VentaConfirmadaPorPrimeraVez(
         fun de(venta: CashDrawerEventEntity) = VentaConfirmadaPorPrimeraVez(
             orderId = venta.orderId,
             totalCents = venta.amountCents,
-            deOtroCobro = venta.paymentIdempotencyKey != null && venta.paymentIdempotencyKey != CashDrawerRepository.LLAVE_NO_DISPONIBLE,
-            // Codex POS r5 #3: la que llegó en una lectura sin llaves tampoco reclama la copia de un cobro pendiente (no se sabe de quién es).
-            sinLlave = (venta.paymentKeyKnown && venta.paymentIdempotencyKey == null) ||
-                venta.paymentIdempotencyKey == CashDrawerRepository.LLAVE_NO_DISPONIBLE,
+            deOtroCobro = venta.paymentIdempotencyKey != null,
+            sinLlave = venta.paymentKeyKnown && venta.paymentIdempotencyKey == null,
         )
     }
 }

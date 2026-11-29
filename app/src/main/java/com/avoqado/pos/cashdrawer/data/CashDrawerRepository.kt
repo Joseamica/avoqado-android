@@ -1350,6 +1350,9 @@ class CashDrawerRepository @Inject constructor(
             }
         } catch (e: FusionDescartada) {
             throw e
+        } catch (e: LecturaSinLlaves) {
+            Log.w(TAG, "⏭️ ${e.message}: se conserva lo del aparato hasta la siguiente lectura")
+            CajaDelServidor.NoSeSupo
         } catch (e: Exception) {
             Log.e(TAG, "❌ Parse current session error: ${e.message}")
             CajaDelServidor.NoSeSupo
@@ -1446,6 +1449,8 @@ class CashDrawerRepository @Inject constructor(
         /** Codex r13 #1 y r14 A1: [fotoDeLasCopias] tomada justo antes de pedir esta respuesta. */
         fotoDeAntes: FotoDeLasCopias = FotoDeLasCopias.VACIA,
     ): CashDrawerSessionEntity = enTransaccion {
+        // 🔴 Codex final #1: una lectura con `paymentKeysUnavailable` no se adopta (ni la sesión ni sus movimientos), antes de escribir nada.
+        if (traeLlavesNoDisponibles(sessionObj)) throw LecturaSinLlaves(sessionObj["id"]?.jsonPrimitive?.contentOrNull)
         // 🔴 Codex r14 A2: la fusión completa de la caja (promover, insertar, retirar) es UNA transacción: otra escritura (la salida de
         // un apartado, un cobro) espera a que termine, así que el borrado no alcanza una venta que no evaluó, la promoción no deja una
         // venta en una caja borrada, y si la app muere a la mitad no quedan la fila del servidor y su copia a la vez.
@@ -1571,12 +1576,9 @@ class CashDrawerRepository @Inject constructor(
         val ventasNuevasDelServer = mutableListOf<VentaConfirmadaPorPrimeraVez>()
         var servidorConfirmaVentas = false
         var servidorConfirmaCierre = false
-        // 🔴 Codex POS r5 #3 + apps viejas #1: al SERVIDOR le falló la consulta de las llaves de ESTA lectura. Sus ventas sin el campo no son
-        // «servidor viejo»: no se sabe, y no se parean por importe (ver [LLAVE_NO_DISPONIBLE]).
-        val llavesNoDisponibles = sessionObj[CAMPO_LLAVES_NO_DISPONIBLES]?.jsonPrimitive?.booleanOrNull == true
         val confirmedIds = eventsArray.orEmpty().map { eventJson ->
             val obj = eventJson.jsonObject
-            val event = parseEventFromApi(obj, server.id, llavesNoDisponibles)
+            val event = parseEventFromApi(obj, server.id)
             // 🔴 Se pregunta ANTES de tocar Room: después de insertar, TODA fila
             // "ya estaba". Es justo la diferencia entre la venta que el server acaba de
             // confirmar y la que trae en cada payload desde hace tres syncs.
@@ -1695,6 +1697,14 @@ class CashDrawerRepository @Inject constructor(
     /** Codex r17: una fusión que alcanzó cajas que su foto no leyó ([cajas]); no se aplicó nada. */
     private class FusionDescartada(val cajas: Set<String>) : Exception("La fusión alcanzó cajas sin foto: $cajas")
 
+    /**
+     * 🔴 Codex final #1: la caja llegó con `paymentKeysUnavailable` (al SERVIDOR le falló la consulta de las llaves). Sin llaves, su venta
+     * de un cobro de ESTE aparato cuya respuesta se perdió no se reconoce como la copia local (contaría dos veces), y una venta ajena del
+     * mismo importe se podría tomar por la del aparato (omitiría una). Se descarta la lectura ENTERA, como si hubiera fallado: la sesión
+     * (estado, fondo, cierre) y sus movimientos se quedan como estaban en el aparato hasta la siguiente lectura buena.
+     */
+    private class LecturaSinLlaves(caja: String?) : Exception("La caja $caja llegó sin las llaves de sus cobros: no se adopta")
+
     private class FotoDeLasCopias(val pares: Map<String, String>, val ventas: Set<String>?, val sinLeer: Set<String> = emptySet()) {
         companion object { val VACIA = FotoDeLasCopias(emptyMap(), null) }
     }
@@ -1781,6 +1791,8 @@ class CashDrawerRepository @Inject constructor(
                 val sessionsArray = root["sessions"]?.jsonArray
                 sessionsArray?.forEach { sessionJson ->
                     val obj = sessionJson.jsonObject
+                    // Codex final #1: una caja sin las llaves de sus cobros no se adopta ([LecturaSinLlaves]); las demás, sí.
+                    if (traeLlavesNoDisponibles(obj)) return@forEach
                     val session = parseSessionFromApi(obj)
                     // 🔴 El historial SÍ trae los movimientos de cada caja cerrada, y antes se tiraban:
                     // el corte de una caja cerrada se recalculaba con la copia local —incompleta si un
@@ -3382,16 +3394,14 @@ class CashDrawerRepository @Inject constructor(
         )
     }
 
-    private fun parseEventFromApi(obj: JsonObject, sessionId: String, llavesNoDisponibles: Boolean = false): CashDrawerEventEntity {
+    private fun parseEventFromApi(obj: JsonObject, sessionId: String): CashDrawerEventEntity {
         val amountDollars = obj["amount"]?.jsonPrimitive?.doubleOrNull ?: 0.0
-        val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: ""
-        val conCampo = obj.containsKey(CAMPO_LLAVE_DEL_COBRO)
 
         return CashDrawerEventEntity(
             id = obj["id"]?.jsonPrimitive?.contentOrNull ?: UUID.randomUUID().toString(),
             sessionId = sessionId,
             venueId = venueId,
-            type = type,
+            type = obj["type"]?.jsonPrimitive?.contentOrNull ?: "",
             amountCents = (amountDollars * 100).roundToInt(),
             note = obj["note"]?.jsonPrimitive?.contentOrNull,
             staffId = obj["staffId"]?.jsonPrimitive?.contentOrNull ?: "",
@@ -3403,10 +3413,8 @@ class CashDrawerRepository @Inject constructor(
             roundingCents = obj["cashRoundingAmount"]?.jsonPrimitive?.doubleOrNull?.let { (it * 100).roundToInt() } ?: 0,
             // Codex POS r3 #2 (D23): la llave del cobro de la venta. El campo presente (aunque con `null`, una liquidación del
             // DASHBOARD) = el SERVIDOR sabe de quién es; ausente (servidor viejo, pago que no pudo leer) = no se sabe: se parea por importe.
-            // Sin el campo en una lectura con `paymentKeysUnavailable` (sólo ventas): [LLAVE_NO_DISPONIBLE], ni conocida ni de servidor viejo.
-            paymentIdempotencyKey = obj[CAMPO_LLAVE_DEL_COBRO]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                ?: LLAVE_NO_DISPONIBLE.takeIf { !conCampo && llavesNoDisponibles && type == CashDrawerEventType.CASH_SALE.name },
-            paymentKeyKnown = conCampo,
+            paymentIdempotencyKey = obj[CAMPO_LLAVE_DEL_COBRO]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+            paymentKeyKnown = obj.containsKey(CAMPO_LLAVE_DEL_COBRO),
         )
     }
 
@@ -3421,17 +3429,14 @@ class CashDrawerRepository @Inject constructor(
         /** D23: el campo de la venta del servidor con la llave del cobro que la originó (`Payment.idempotencyKey`). */
         internal const val CAMPO_LLAVE_DEL_COBRO = "paymentIdempotencyKey"
 
-        /** Codex POS r5 #3: la bandera de la sesión (hermana de `events`) cuando al SERVIDOR le falló la consulta de las llaves. */
+        /**
+         * Codex POS r5 #3 y final #1: la bandera de la sesión (hermana de `events`) cuando al SERVIDOR le falló la consulta de las llaves.
+         * Esa lectura se trata como una que falló ([LecturaSinLlaves]): nada se adopta y se espera la siguiente buena.
+         */
         internal const val CAMPO_LLAVES_NO_DISPONIBLES = "paymentKeysUnavailable"
 
-        /**
-         * Codex POS r5 #3: la marca, en `paymentIdempotencyKey` con `paymentKeyKnown = false`, de una venta del SERVIDOR que llegó sin el
-         * campo en una lectura con `paymentKeysUnavailable`: «no se sabe en esta lectura». No es conocida ni se parea por importe (no se
-         * lleva la copia de un cobro del aparato); la siguiente lectura buena la reescribe (con el campo: conocida; sin él: importe).
-         * Nunca es una llave real (son UUID).
-         * ponytail: marca en la columna de la llave para no tocar la v25 ni su hash; una columna propia si algún día se lee en más lados.
-         */
-        internal const val LLAVE_NO_DISPONIBLE = "paymentKeysUnavailable"
+        internal fun traeLlavesNoDisponibles(sesion: JsonObject): Boolean =
+            sesion[CAMPO_LLAVES_NO_DISPONIBLES]?.jsonPrimitive?.booleanOrNull == true
 
         /**
          * D23: ¿esta fila del cajón es la copia de un cobro, `idDeLaVentaEnEfectivo(K)`? Esos ids son UUID versión 3 (`nameUUIDFromBytes`)

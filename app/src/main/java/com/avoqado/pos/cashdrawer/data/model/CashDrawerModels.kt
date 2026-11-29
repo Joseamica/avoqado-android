@@ -54,8 +54,7 @@ data class CashDrawerEventEntity(
     @androidx.room.ColumnInfo(defaultValue = "0") val roundingCents: Int = 0,
     /**
      * Redondeo de efectivo (v25, Codex POS r3 #2): la llave del cobro que originó esta venta (`paymentIdempotencyKey` del SERVIDOR, o la
-     * del cobro de este aparato). null = sin llave, o no se sabe (mira [paymentKeyKnown]). Con [paymentKeyKnown] false puede traer
-     * `CashDrawerRepository.LLAVE_NO_DISPONIBLE`: llegó en una lectura en la que al SERVIDOR le fallaron las llaves (no se parea por importe).
+     * del cobro de este aparato). null = sin llave, o no se sabe (mira [paymentKeyKnown]).
      */
     val paymentIdempotencyKey: String? = null,
     /**

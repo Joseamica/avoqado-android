@@ -64,10 +64,22 @@ class RedondeoDeEfectivoEnElCajonTest {
         cashRoundingMode = "UP".takeIf { redondeo != 0 },
     )
 
-    private fun cajon(dao: FakeCashDrawerDao, filas: List<PendingPaymentEntity>, storage: SecureStorage = almacen(), vararg eventosDelServidor: String) =
+    /** Codex final #1: la sesión como sale cuando al SERVIDOR le falló la consulta de las llaves (`paymentKeysUnavailable: true`). */
+    private fun conLlavesNoDisponibles(sesion: String) = sesion.replace("\"events\":[", "\"paymentKeysUnavailable\":true,\"events\":[")
+
+    private fun cajon(
+        dao: FakeCashDrawerDao,
+        filas: List<PendingPaymentEntity>,
+        storage: SecureStorage = almacen(),
+        vararg eventosDelServidor: String,
+        llavesNoDisponibles: Boolean = false,
+    ) =
         cashDrawerRepo(
             dao,
-            cashDrawerClient("/cash-drawer/current" to sesionJson("srv-1", aperturaDelServer, *eventosDelServidor, openedAt = abrio)),
+            cashDrawerClient(
+                "/cash-drawer/current" to sesionJson("srv-1", aperturaDelServer, *eventosDelServidor, openedAt = abrio)
+                    .let { if (llavesNoDisponibles) conLlavesNoDisponibles(it) else it },
+            ),
             pendingCashSales = colaDeCobros(cobros = filas),
             secureStorage = storage,
         )
@@ -210,7 +222,7 @@ class RedondeoDeEfectivoEnElCajonTest {
         dao,
         cashDrawerClient(
             "/cash-drawer/current" to sesionJson("srv-1", aperturaDelServer, *eventosDelServidor, openedAt = abrio)
-                .let { if (llavesNoDisponibles) it.replace("\"events\":[", "\"paymentKeysUnavailable\":true,\"events\":[") else it },
+                .let { if (llavesNoDisponibles) conLlavesNoDisponibles(it) else it },
         ),
         pendingCashSales = PendingCashSales(intentDao = mockk { coEvery { pendingPayloads(any(), any()) } returns emptyList() }, pendingPaymentDao = pagos.dao),
         secureStorage = storage,
@@ -414,49 +426,107 @@ class RedondeoDeEfectivoEnElCajonTest {
         assertEquals("K" to true, dao.events.getValue("srv-ev-x").let { it.paymentIdempotencyKey to it.paymentKeyKnown })
     }
 
-    // MARK: - Codex POS r5 #3: una lectura en la que al SERVIDOR le fallaron las llaves no es «servidor viejo»
+    // MARK: - Codex final #1: una lectura con `paymentKeysUnavailable` se trata como una que falló
+
+    private fun idsDeVentas(dao: FakeCashDrawerDao) = dao.events.values.filter { it.type == "CASH_SALE" }.map { it.id }.toSet()
 
     @Test
-    fun `la liquidacion de 40 que llega en una lectura sin llaves no es la gemela de K, y la lectura buena la deja conocida en 80`() = runTest {
-        // 1ª lectura, con K de $39.92→$40.00 en vuelo: la liquidación del DASHBOARD llega por PRIMERA vez y sin el campo, porque al
-        // SERVIDOR le falló la consulta de las llaves (`paymentKeysUnavailable`). Después K cae a la cola sin respuesta.
+    fun `una sola venta de 39_92 cobrada en 40 con la respuesta perdida y una lectura sin llaves suma 40 y no 80`() = runTest {
+        // K ya llegó al SERVIDOR pero se perdió la respuesta: su copia está en el cajón y K sigue en la cola. La lectura siguiente trae la
+        // venta del SERVIDOR sin la llave K porque le falló la consulta de las llaves.
         val storage = almacen()
-        val dao = caja()
-        val pagos = Pagos(apartadoSinRespuesta("K"))
-        val sinLlaves = cajonDe(dao, pagos, storage, ventaDelServidor("srv-ev-dash", "40.00", createdAt = haceMinutos(3)), llavesNoDisponibles = true)
+        val dao = caja(copiaDe("K", 4_000, redondeo = 8))
+        val filas = listOf(pendiente("K", 3_992, redondeo = 8))
+        val sesionAntes = dao.sessions.getValue("srv-1")
+        val sinLlaves = cajon(
+            dao, filas, storage, ventaDelServidor("srv-ev-K", "40.00", redondeo = "0.08", createdAt = haceMinutos(9)),
+            llavesNoDisponibles = true,
+        )
+
         sinLlaves.syncFromApi()
-        assertFalse("no queda conocida", dao.events.getValue("srv-ev-dash").paymentKeyKnown)
 
-        barrido(pagos, dao, sinLlaves, storage).darPorCobradasLasAbandonadasYa().join()
+        assertEquals("no se adopta nada de esa lectura", setOf(CashDrawerRepository.idDeLaVentaEnEfectivo("K")), idsDeVentas(dao))
+        assertEquals("la sesión del aparato queda tal cual", sesionAntes, dao.sessions.getValue("srv-1"))
+        assertEquals("un solo cobro: $40.00, no $80.00", FONDO_CENTS + 4_000, sinLlaves.computeExpectedAmount("srv-1", FONDO_CENTS))
 
-        assertEquals("no se parea por importe: K anota la suya", 4_000, dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")]?.amountCents)
-        assertEquals(FONDO_CENTS + 8_000, sinLlaves.computeExpectedAmount("srv-1", FONDO_CENTS))
-
-        // 2ª lectura, buena: la liquidación trae `paymentIdempotencyKey: null`.
-        val buena = cajonDe(dao, pagos, storage, ventaSinLlaveDeCobro("srv-ev-dash", "40.00", createdAt = haceMinutos(3)))
+        // La lectura buena siguiente trae la llave K: la copia adopta el id del SERVIDOR (una sola fila).
+        val buena = cajon(dao, filas, storage, ventaDelServidor("srv-ev-K", "40.00", redondeo = "0.08", llave = "K", createdAt = haceMinutos(9)))
         buena.syncFromApi()
-        assertEquals(null to true, dao.events.getValue("srv-ev-dash").let { it.paymentIdempotencyKey to it.paymentKeyKnown })
-        assertEquals(4_000, dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")]?.amountCents)
-        assertEquals(FONDO_CENTS + 8_000, buena.computeExpectedAmount("srv-1", FONDO_CENTS))
+
+        assertEquals(setOf("srv-ev-K"), idsDeVentas(dao))
+        assertEquals(8, dao.events.getValue("srv-ev-K").roundingCents)
+        assertEquals(FONDO_CENTS + 4_000, buena.computeExpectedAmount("srv-1", FONDO_CENTS))
     }
 
     @Test
-    fun `orden inverso - la venta tecleada ya estaba y la de 40 de una lectura sin llaves no se la lleva`() = runTest {
+    fun `la venta ajena de 40 de una lectura sin llaves no se lleva la de K que cae a la cola y todo conciliado suma 80`() = runTest {
+        val storage = almacen()
+        val dao = caja()
+        val pagos = Pagos(apartadoSinRespuesta("K"))
+        val ajena = ventaDelServidor("srv-ev-otra", "40.00", llave = "K-otra", createdAt = haceMinutos(3)).replace("\"paymentIdempotencyKey\":\"K-otra\",", "")
+        val sinLlaves = cajonDe(dao, pagos, storage, ajena, llavesNoDisponibles = true)
+        sinLlaves.syncFromApi()
+        assertFalse("la lectura sin llaves no trae la ajena al cajón", dao.events.containsKey("srv-ev-otra"))
+
+        barrido(pagos, dao, sinLlaves, storage).darPorCobradasLasAbandonadasYa().join()
+
+        val suya = CashDrawerRepository.idDeLaVentaEnEfectivo("K")
+        assertEquals("K anota la suya: nadie se la llevó", 4_000, dao.events[suya]?.amountCents)
+        assertEquals(8, dao.events[suya]?.roundingCents)
+
+        // Lectura buena: la ajena llega con SU llave y la copia de K, que sigue en la cola, se queda.
+        val buena = cajonDe(dao, pagos, storage, ventaDelServidor("srv-ev-otra", "40.00", llave = "K-otra", createdAt = haceMinutos(3)))
+        buena.syncFromApi()
+        assertEquals(setOf("srv-ev-otra", suya), idsDeVentas(dao))
+        assertEquals(FONDO_CENTS + 8_000, buena.computeExpectedAmount("srv-1", FONDO_CENTS))
+
+        // Todo conciliado: K ya subió y el SERVIDOR trae las dos con su llave.
+        pagos.filas.remove("K")
+        val conciliada = cajonDe(
+            dao, pagos, storage,
+            ventaDelServidor("srv-ev-otra", "40.00", llave = "K-otra", createdAt = haceMinutos(3)),
+            ventaDelServidor("srv-ev-K", "40.00", redondeo = "0.08", llave = "K", createdAt = haceMinutos(2)),
+        )
+        conciliada.syncFromApi()
+        assertEquals(setOf("srv-ev-otra", "srv-ev-K"), idsDeVentas(dao))
+        assertEquals(FONDO_CENTS + 8_000, conciliada.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    @Test
+    fun `orden inverso - la venta tecleada ya estaba y una lectura sin llaves no toca el cajon`() = runTest {
         val storage = almacen()
         val dao = caja()
         val pagos = Pagos(apartadoSinRespuesta("K"))
         val sinLlaves = cajonDe(dao, pagos, storage, ventaDelServidor("srv-ev-dash", "40.00", createdAt = haceMinutos(3)), llavesNoDisponibles = true)
         barrido(pagos, dao, sinLlaves, storage).darPorCobradasLasAbandonadasYa().join()
-        assertEquals(4_000, dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")]?.amountCents)
+        val antes = dao.events.toMap()
 
         sinLlaves.syncFromApi()
 
-        assertEquals(4_000, dao.events[CashDrawerRepository.idDeLaVentaEnEfectivo("K")]?.amountCents)
-        assertEquals(FONDO_CENTS + 8_000, sinLlaves.computeExpectedAmount("srv-1", FONDO_CENTS))
+        assertEquals("ni agrega, ni borra, ni reclama", antes, dao.events.toMap())
+        assertEquals(FONDO_CENTS + 4_000, sinLlaves.computeExpectedAmount("srv-1", FONDO_CENTS))
     }
 
-    // El control (SERVIDOR viejo: sin bandera ni campo ⇒ el pareo por importe de hoy) son los dos
-    // `control ... un SERVIDOR viejo sin el campo de la llave sigue pareando por importe como hoy` de arriba.
+    @Test
+    fun `el historial se salta la caja cerrada sin llaves y adopta las demas`() = runTest {
+        fun cerrada(id: String, vararg eventos: String) = sesionJson(id, *eventos, openedAt = abrio)
+            .substringAfter("\"data\":").substringBeforeLast("}").replace("\"status\":\"OPEN\"", "\"status\":\"CLOSED\"")
+        val dao = FakeCashDrawerDao()
+        val repo = cashDrawerRepo(
+            dao,
+            cashDrawerClient(
+                "/cash-drawer/current" to """{"success":true,"data":null}""",
+                "/cash-drawer/history" to """{"sessions":[${conLlavesNoDisponibles(cerrada("h-1", ventaDelServidor("srv-ev-h1", "40.00")))},""" +
+                    """${cerrada("h-2", ventaDelServidor("srv-ev-h2", "40.00", llave = "K2"))}]}""",
+            ),
+        )
+
+        repo.syncFromApi()
+
+        assertFalse(dao.sessions.containsKey("h-1"))
+        assertFalse(dao.events.containsKey("srv-ev-h1"))
+        assertTrue(dao.events.containsKey("srv-ev-h2"))
+    }
 
     // MARK: - El corte: ventas exactas y el redondeo aparte
 
