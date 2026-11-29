@@ -42,7 +42,10 @@ class KioskState @Inject constructor() {
         _enabled.value = value
         // Al apagar se vuelve a reposo: si no, al re-prenderlo aparecería el
         // nombre del cliente anterior en la pantalla, de cara a la entrada.
-        if (!value) restart()
+        if (!value) {
+            restart()
+            _notice.value = null
+        }
     }
 
     // MARK: - ¿La última lista falló por red? (Codex r4 #8)
@@ -54,6 +57,21 @@ class KioskState @Inject constructor() {
 
     fun setSinRed(value: Boolean) {
         _sinRed.value = value
+    }
+
+    // MARK: - El aviso general (Codex r6 #3)
+
+    private val _notice = MutableStateFlow<KioskNotice?>(null)
+
+    /**
+     * «¡Listo, Sofía! Cama 4» / «Ya habías registrado tu llegada», en su PROPIO estado: ningún refresco de la lista, cambio
+     * de clase ni rechazo de otra alumna lo toca. Lo pone y lo quita (a los 5 s, con OK o con el toque de otro nombre)
+     * quien conduce.
+     */
+    val notice: StateFlow<KioskNotice?> = _notice.asStateFlow()
+
+    fun setNotice(value: KioskNotice?) {
+        _notice.value = value
     }
 
     // MARK: - El QR de la llegada: ya no existe (hz:d46b99a0)
@@ -209,6 +227,7 @@ class KioskState @Inject constructor() {
      */
     fun forgetRoster() {
         epoch++
+        _notice.value = null
         restart()
     }
 

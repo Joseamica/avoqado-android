@@ -256,13 +256,13 @@ class KioskCheckInSinRedTest {
         assertEquals(KioskCodePanel.Stage.Confirming, pantalla().panels.getValue("r1").stage)
         assertNotNull(kiosk.lastRoster)
 
-        advanceTimeBy(8_000) // contesta el SERVIDOR
-        assertTrue(persona("r1").checkedIn)
-        assertNotNull(pantalla().notice)
-
-        advanceTimeBy(KioskState.NOTICE_MS) // se va el aviso, y con él la lista
+        advanceTimeBy(8_000) // contesta el SERVIDOR: su «¡Listo!» sale aunque la lista caduque enseguida
+        assertNotNull(kiosk.notice.value)
         assertEquals(KioskContent.Welcome, kiosk.content.value)
         assertNull(kiosk.lastRoster)
+
+        advanceTimeBy(KioskState.NOTICE_MS) // el aviso dura sus 5 s
+        assertNull(kiosk.notice.value)
     }
 
     @Test

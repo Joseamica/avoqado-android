@@ -58,6 +58,14 @@ class KioskCheckInApi @Inject constructor(
      */
     internal val kioskClient: OkHttpClient by lazy { client.newBuilder().callTimeout(10, TimeUnit.SECONDS).build() }
 
+    /**
+     * Pedir y confirmar el código (Codex r4–r6 #7): el mismo cliente del kiosco SIN el registro de cuerpos, igual que el
+     * checador, el PIN de gerente y las tarjetas de regalo. El cuerpo de confirmar lleva el código.
+     */
+    internal val codeClient: OkHttpClient by lazy {
+        kioskClient.newBuilder().apply { interceptors().removeAll { it is okhttp3.logging.HttpLoggingInterceptor } }.build()
+    }
+
     /** Lo mínimo para pintar la confirmación. Sólo llega DESPUÉS de un check-in bueno. */
     data class Confirmed(
         val reservationId: String?,
@@ -213,7 +221,7 @@ class KioskCheckInApi @Inject constructor(
                 .conCapacidad()
                 .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(jsonMedia))
                 .build()
-            kioskClient.newCall(req).execute().use { res ->
+            codeClient.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw claseCambiada(rejected(res.code, body))
                 val root = json.parseToJsonElement(body).jsonObject
@@ -262,7 +270,7 @@ class KioskCheckInApi @Inject constructor(
                     .conCapacidad()
                     .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(jsonMedia))
                     .build()
-                kioskClient.newCall(req).execute().use { res ->
+                codeClient.newCall(req).execute().use { res ->
                     val body = res.body?.string().orEmpty()
                     if (!res.isSuccessful) {
                         val e = rejected(res.code, body)

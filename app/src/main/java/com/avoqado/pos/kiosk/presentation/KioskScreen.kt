@@ -87,6 +87,7 @@ fun KioskScreen(
 ) {
     val content by state.content.collectAsState()
     val sinRed by state.sinRed.collectAsState()
+    val notice by state.notice.collectAsState()
 
     Column(
         modifier = Modifier
@@ -95,7 +96,7 @@ fun KioskScreen(
     ) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (val c = content) {
-                is KioskContent.Welcome -> Welcome(venueName, sinRed)
+                is KioskContent.Welcome -> Welcome(venueName, sinRed, notice) { state.onNoticeOk?.invoke() }
 
                 is KioskContent.Roster -> Roster(
                     content = c,
@@ -107,6 +108,7 @@ fun KioskScreen(
                     onCodeResend = { state.onCodeResend?.invoke() },
                     onCodeRetry = { state.onCodeRetry?.invoke() },
                     onCodeCancel = { state.onCodeCancel?.invoke() },
+                    notice = notice,
                     onNoticeOk = { state.onNoticeOk?.invoke() },
                 )
 
@@ -161,7 +163,7 @@ fun KioskScreen(
  * lista de check-in la abre el reloj sola cuando se acerca la clase.
  */
 @Composable
-private fun Welcome(venueName: String?, sinRed: Boolean = false) {
+private fun Welcome(venueName: String?, sinRed: Boolean = false, notice: KioskNotice? = null, onNoticeOk: () -> Unit = {}) {
     Screen {
         Spacer(Modifier.weight(1f))
         venueName?.let {
@@ -179,6 +181,8 @@ private fun Welcome(venueName: String?, sinRed: Boolean = false) {
         // Sin red va en GRIS (Sub), nunca en rojo: no es error, es un estado (Codex r4 #8).
         Sub(textoDeBienvenida(sinRed))
         Spacer(Modifier.weight(1f))
+        // La lista caducó con un «¡Listo!» a la vista: el aviso termina sus 5 s aquí.
+        if (notice != null) Notice(notice, onNoticeOk)
     }
 }
 
@@ -201,6 +205,7 @@ private fun Roster(
     onCodeResend: () -> Unit = {},
     onCodeRetry: () -> Unit = {},
     onCodeCancel: () -> Unit = {},
+    notice: KioskNotice? = null,
     onNoticeOk: () -> Unit = {},
 ) {
     // 🔴 LOS TAMAÑOS SE ADAPTAN A LA PANTALLA QUE TOCÓ: 962 × 601 dp (normal) y 1280 × 720 dp (invertida).
@@ -287,7 +292,7 @@ private fun Roster(
 
                 // 🔴 ZONA DE AVISO, de alto FIJO y DEBAJO de la lista: si creciera empujaría la lista y el toque de quien
                 // viene atrás caería en el hueco (visto en la D3).
-                Notice(content.notice, onNoticeOk)
+                Notice(notice, onNoticeOk)
 
                 Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
@@ -700,8 +705,7 @@ private fun previewRoster(n: Int, panel: KioskCodePanel? = null, notice: KioskNo
     people = previewGente(n),
     panels = panel?.let { mapOf("r1" to it) } ?: emptyMap(),
     openPanelId = panel?.let { "r1" },
-    notice = notice,
-)
+) to notice
 
 private val previewPanel = KioskCodePanel(
     reservationId = "r1", firstName = "Sofía", stage = KioskCodePanel.Stage.Enter, digits = "4",
@@ -709,8 +713,8 @@ private val previewPanel = KioskCodePanel(
 )
 
 @Composable
-private fun PreviewKiosco(c: KioskContent.Roster) {
-    AvoqadoTheme { Box(Modifier.background(MaterialTheme.colorScheme.surface)) { Roster(c, "Mindform", onTap = {}, onSeePacks = {}) } }
+private fun PreviewKiosco(c: Pair<KioskContent.Roster, KioskNotice?>) {
+    AvoqadoTheme { Box(Modifier.background(MaterialTheme.colorScheme.surface)) { Roster(c.first, "Mindform", onTap = {}, onSeePacks = {}, notice = c.second) } }
 }
 
 @androidx.compose.ui.tooling.preview.Preview(widthDp = 962, heightDp = 601, name = "D3 normal · 8")

@@ -352,7 +352,6 @@ class KioskDriver @Inject constructor(
                 // «Tu clase cambió» se queda sus 5 s en el panel de quien lo recibió aunque su renglón ya no venga.
                 panels = previo?.panels.orEmpty().filter { (k, p) -> k in ids || p.note == Note.ClassChanged },
                 openPanelId = previo?.openPanelId?.takeIf { it in ids || previo.panels[it]?.note == Note.ClassChanged },
-                notice = previo?.notice,
                 classSessionId = roster.classSessionId,
                 // Codex r4 #6: la ✓ de la cola vieja se rotula aparte y no entra al contador del SERVIDOR.
                 porSubir = enCola.toSet().intersect(ids) - llegadosSegunServidor - retenidas,
@@ -363,7 +362,7 @@ class KioskDriver @Inject constructor(
 
     /** Alguien confirmando, pidiendo su código o leyendo su aviso: la caducidad espera a que termine. */
     private fun KioskContent.Roster.enCamino(): Boolean =
-        busyId != null || justConfirmedId != null || notice != null ||
+        busyId != null || justConfirmedId != null ||
             panels.any { (id, p) -> (p.stage == Stage.Sending || p.stage == Stage.Confirming) && codeJobs[id]?.isActive == true }
 
     /**
@@ -419,8 +418,8 @@ class KioskDriver @Inject constructor(
     // MARK: - Comprar un paquete
 
     private fun showPacks() {
-        // Codex r5 #5: la lista que «Cancelar» restaura no se lleva cifras.
-        lista()?.let { r -> kiosk.show(r.copy(panels = r.panels.soltarCapturas())) }
+        // Codex r5/r6 #5: la lista que «Cancelar» restaura no se lleva cifras (tampoco con una confirmación en vuelo).
+        lista()?.let { r -> r.openPanelId?.let { kiosk.show(r.cerrarPanel(it)) } }
         work?.cancel()
         work = scope.launch {
             kioskCheckIn.packs().fold(
@@ -550,12 +549,14 @@ class KioskDriver @Inject constructor(
         // la lista al día y se vuelve a tocar.
         if (person.classSessionId != current.classSessionId) return pedirListaYa()
         if (person.checkedIn) return showNotice(KioskNotice.AlreadyArrived)
-        // Codex r4 #5: cambiar de renglón borra lo que se tecleó a medias en el panel que estaba a la vista.
-        val paneles = current.panels.mapValues { (k, p) -> if (k == current.openPanelId) p.sinCaptura() else p }
+        // Codex r6 #2: tocar otro nombre cierra el panel que estaba a la vista con la regla de siempre (sin captura).
+        val base = current.openPanelId?.takeIf { it != id }?.let { current.cerrarPanel(it) } ?: current
+        val paneles = base.panels
         val previo = paneles[id]
-        if (previo != null && (previo.stage != Stage.Mostrador || previo.note == Note.OfflineConfirm)) {
-            // Su panel sigue vivo (pidiendo, tecleando, confirmando o con «Reintentar» al confirmar): sólo se vuelve a ver.
-            kiosk.show(current.copy(panels = paneles, openPanelId = id, notice = null))
+        clearNotice()
+        if (previo != null && previo.stage != Stage.Mostrador) {
+            // Su panel sigue vivo (pidiendo, tecleando o confirmando): sólo se vuelve a ver.
+            kiosk.show(base.copy(openPanelId = id))
         } else {
             val panel = KioskCodePanel(
                 reservationId = id,
@@ -563,7 +564,7 @@ class KioskDriver @Inject constructor(
                 stage = Stage.Sending,
                 classSessionId = person.classSessionId,
             )
-            kiosk.show(current.copy(panels = paneles + (id to panel), openPanelId = id, notice = null))
+            kiosk.show(base.copy(panels = paneles + (id to panel), openPanelId = id))
             requestCode(id, person.classSessionId)
         }
         idleTimer(id)
@@ -642,7 +643,8 @@ class KioskDriver @Inject constructor(
                     e is KioskCheckInApi.CodeLocked -> mostrador(id, Note.NoAttempts)
                     e is KioskCheckInApi.ContactChanged -> mostrador(id, Note.CannotSend)
                     e is KioskCheckInApi.ClassChanged -> classChanged(id)
-                    // Sin red se conservan los dígitos y el attemptId: «Reintentar» repite la MISMA petición.
+                    // Sin red se conservan los dígitos y el attemptId mientras el panel siga abierto: «Reintentar» repite la
+                    // MISMA petición. Si ya se cerró, no queda nada que reintentar (Codex r6 #2).
                     else -> failed(id, e, Note.OfflineConfirm)
                 }
             },
@@ -745,7 +747,7 @@ class KioskDriver @Inject constructor(
     }
 
     private fun showNotice(n: KioskNotice) {
-        editRoster { it.copy(notice = n) }
+        kiosk.setNotice(n)
         noticeJob?.cancel()
         noticeJob = scope.launch {
             delay(KioskState.NOTICE_MS)
@@ -753,24 +755,34 @@ class KioskDriver @Inject constructor(
         }
     }
 
-    private fun clearNotice() = editRoster { it.copy(notice = null) }
+    private fun clearNotice() {
+        noticeJob?.cancel()
+        kiosk.setNotice(null)
+    }
 
-    /** «Cancelar»: cierra el panel visible; su petición sigue. Un rechazo cerrado ya no tiene nada que esperar. */
+    /** «Cancelar» (y los 60 s): cierra el panel visible con [cerrarPanel]; su petición en vuelo sigue. */
     private fun closeOpenPanel() {
         val r = lista() ?: return
         val id = r.openPanelId ?: return
         panelIdle?.cancel()
-        val p = r.panels[id]
-        // Codex r4 #5: la cifra tecleada a medias no se queda para quien llegue después.
-        if (p?.note == Note.Rejected || p?.note == Note.ClassChanged) dropPanel(id) else kiosk.show(r.copy(openPanelId = null, panels = r.panels.mapValues { (k, v) -> if (k == id) v.sinCaptura() else v }))
+        kiosk.show(r.cerrarPanel(id))
     }
 
-    /** Para dejar la lista sin cifras: la captura a medias se borra y el código guardado para «Reintentar» se suelta. */
-    private fun Map<String, KioskCodePanel>.soltarCapturas(): Map<String, KioskCodePanel> =
-        filterValues { !(it.stage == Stage.Mostrador && it.note == Note.OfflineConfirm) }.mapValues { it.value.sinCaptura() }
-
-    /** Sólo la captura a medias se borra: con 2 cifras ya va (o se reintenta) la confirmación con su `attemptId`. */
-    private fun KioskCodePanel.sinCaptura(): KioskCodePanel = if (stage == Stage.Enter && digits.isNotEmpty()) copy(digits = "") else this
+    /**
+     * La ÚNICA regla para cerrar un panel (Codex r6 #2: «Cancelar», tocar otro nombre, «Comprar paquete» y los 60 s). La
+     * captura (cifras y `attemptId`) se borra SIEMPRE; una respuesta que llegue después no la restaura. Un panel sin nada
+     * en vuelo (con aviso o «Reintentar») se suelta entero: «Reintentar» sólo existe con el panel abierto. Con una petición
+     * en vuelo se queda, sin captura, para recibir su respuesta.
+     */
+    private fun KioskContent.Roster.cerrarPanel(id: String): KioskContent.Roster {
+        val p = panels[id]
+        val nuevos = when {
+            p == null -> panels
+            p.stage == Stage.Mostrador -> panels - id
+            else -> panels + (id to p.copy(digits = "", attemptId = null))
+        }
+        return copy(panels = nuevos, openPanelId = openPanelId.takeIf { it != id })
+    }
 
     private fun dropPanel(id: String) = editRoster { r -> r.copy(panels = r.panels - id, openPanelId = r.openPanelId.takeIf { it != id }) }
 
@@ -779,10 +791,7 @@ class KioskDriver @Inject constructor(
         panelIdle?.cancel()
         panelIdle = scope.launch {
             delay(KioskState.PANEL_IDLE_MS)
-            if (lista()?.openPanelId != id) return@launch
-            // Codex r5 #5: a los 60 s no queda NADA tecleado, tampoco el código guardado para «Reintentar» sin red.
-            if (lista()?.panels?.get(id)?.let { it.stage == Stage.Mostrador && it.note == Note.OfflineConfirm } == true) dropPanel(id)
-            else closeOpenPanel()
+            if (lista()?.openPanelId == id) closeOpenPanel()
         }
     }
 

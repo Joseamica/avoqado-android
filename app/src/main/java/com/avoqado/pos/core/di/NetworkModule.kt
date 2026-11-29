@@ -17,7 +17,6 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
@@ -118,23 +117,12 @@ object NetworkModule {
 internal fun registroDeRed(
     depuracion: Boolean,
     logger: HttpLoggingInterceptor.Logger = HttpLoggingInterceptor.Logger.DEFAULT,
-): Interceptor {
-    val http = HttpLoggingInterceptor { linea -> logger.log(taparSecretosDelCuerpo(linea)) }.apply {
-        redactHeader("Authorization")
-        redactHeader(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER)
-        redactHeader(com.avoqado.pos.maquina.CierresDeLaMaquinaApi.CREDENCIAL)
-        level = if (depuracion) HttpLoggingInterceptor.Level.BODY else HttpLoggingInterceptor.Level.NONE
-    }
-    return Interceptor { chain ->
-        val req = chain.request()
-        // Pedir y confirmar el código del kiosco (Codex r4/r5 #7): sólo la línea, nunca los cuerpos (ni de ida ni de vuelta).
-        if (!depuracion || !RUTA_DEL_CODIGO_DEL_KIOSCO.containsMatchIn(req.url.encodedPath)) return@Interceptor http.intercept(chain)
-        logger.log("--> ${req.method} ${req.url} (cuerpo omitido)")
-        chain.proceed(req).also { logger.log("<-- ${it.code} ${req.url} (cuerpo omitido)") }
-    }
+): HttpLoggingInterceptor = HttpLoggingInterceptor { linea -> logger.log(taparSecretosDelCuerpo(linea)) }.apply {
+    redactHeader("Authorization")
+    redactHeader(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER)
+    redactHeader(com.avoqado.pos.maquina.CierresDeLaMaquinaApi.CREDENCIAL)
+    level = if (depuracion) HttpLoggingInterceptor.Level.BODY else HttpLoggingInterceptor.Level.NONE
 }
-
-private val RUTA_DEL_CODIGO_DEL_KIOSCO = Regex("/kiosk/reservations/[^/]+/code(/confirm)?$")
 
 /** Los campos del cuerpo que no se registran nunca (su valor de texto se tapa). */
 private val SECRETOS_DEL_CUERPO = listOf("autorizacionDelDescuento", "credential")

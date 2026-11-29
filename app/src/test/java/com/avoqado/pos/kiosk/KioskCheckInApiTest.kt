@@ -331,7 +331,16 @@ class KioskCheckInApiTest {
     }
 
     @Test
-    fun `r5 7 - el registro HTTP de depuracion omite los cuerpos de pedir y de confirmar el codigo`() = runTest {
+    fun `r6 7 - el registro compartido sigue siendo un HttpLoggingInterceptor, el que el checador, el PIN y las tarjetas quitan por tipo`() {
+        val compartido = OkHttpClient.Builder().addInterceptor(com.avoqado.pos.core.di.registroDeRed(depuracion = true)).build()
+        assertTrue(compartido.interceptors.single() is okhttp3.logging.HttpLoggingInterceptor)
+        // El mismo quitado que TimeEntryRepository, TerminalPaymentService y GiftCardsRepository.
+        val sinRegistro = compartido.newBuilder().apply { interceptors().removeAll { it is okhttp3.logging.HttpLoggingInterceptor } }.build()
+        assertTrue(sinRegistro.interceptors.isEmpty())
+    }
+
+    @Test
+    fun `r6 7 - con el registro compartido, pedir y confirmar el codigo no se registran y las demas rutas si`() = runTest {
         val lineas = mutableListOf<String>()
         val cliente = OkHttpClient.Builder()
             .addInterceptor(com.avoqado.pos.core.di.registroDeRed(depuracion = true) { lineas += it })
@@ -349,10 +358,8 @@ class KioskCheckInApiTest {
         assertEquals("""{"classSessionId":"clase-1"}""", server.takeRequest().body.readUtf8())
         assertEquals("""{"attemptId":"att-1","code":"93","classSessionId":"clase-1"}""", server.takeRequest().body.readUtf8())
         val registro = lineas.joinToString("\n")
-        assertTrue(registro, registro.contains("/reservations/r1/code (cuerpo omitido)"))
-        assertTrue(registro, registro.contains("/reservations/r1/code/confirm (cuerpo omitido)"))
-        // Ni el cuerpo de ida ni el de vuelta de las dos rutas.
-        listOf("clase-1", "att-1", "93", "phoneHint", "KIOSK_CODE_WRONG").forEach { assertFalse(it, registro.contains(it)) }
+        // Ni el cuerpo de ida ni el de vuelta de las dos rutas (ni la ruta misma).
+        listOf("/code", "clase-1", "att-1", "93", "phoneHint", "KIOSK_CODE_WRONG").forEach { assertFalse(it, registro.contains(it)) }
         // Las demás rutas sí siguen con su cuerpo.
         assertTrue(registro, registro.contains("""{"packs":[]}"""))
     }
