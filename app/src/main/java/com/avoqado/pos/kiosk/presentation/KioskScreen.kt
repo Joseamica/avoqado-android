@@ -43,6 +43,9 @@ import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.kiosk.domain.KioskCodePanel
 import com.avoqado.pos.kiosk.domain.KioskContent
 import com.avoqado.pos.kiosk.domain.KioskNotice
+import com.avoqado.pos.kiosk.domain.casillasDelCodigo
+import com.avoqado.pos.kiosk.domain.contadorDeLlegadas
+import com.avoqado.pos.kiosk.domain.textoDeBienvenida
 import com.avoqado.pos.kiosk.domain.textoDelPanel
 import com.avoqado.pos.kiosk.domain.KioskPack
 import com.avoqado.pos.kiosk.domain.KioskPerson
@@ -83,6 +86,7 @@ fun KioskScreen(
     venueName: String?,
 ) {
     val content by state.content.collectAsState()
+    val sinRed by state.sinRed.collectAsState()
 
     Column(
         modifier = Modifier
@@ -91,7 +95,7 @@ fun KioskScreen(
     ) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (val c = content) {
-                is KioskContent.Welcome -> Welcome(venueName)
+                is KioskContent.Welcome -> Welcome(venueName, sinRed)
 
                 is KioskContent.Roster -> Roster(
                     content = c,
@@ -157,7 +161,7 @@ fun KioskScreen(
  * lista de check-in la abre el reloj sola cuando se acerca la clase.
  */
 @Composable
-private fun Welcome(venueName: String?) {
+private fun Welcome(venueName: String?, sinRed: Boolean = false) {
     Screen {
         Spacer(Modifier.weight(1f))
         venueName?.let {
@@ -172,7 +176,8 @@ private fun Welcome(venueName: String?) {
         }
         Big("Bienvenida")
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-        Sub("El registro se abre antes de cada clase.")
+        // Sin red va en GRIS (Sub), nunca en rojo: no es error, es un estado (Codex r4 #8).
+        Sub(textoDeBienvenida(sinRed))
         Spacer(Modifier.weight(1f))
     }
 }
@@ -233,12 +238,8 @@ private fun Roster(
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                 )
-                val llegados = if (content.people.isEmpty()) content.arrivedCount else content.people.count { it.checkedIn }
-                val esperados = if (content.people.isEmpty()) content.expectedCount else content.people.size
-                val subtitulo = listOfNotNull(
-                    content.staffLabel,
-                    if (esperados > 0) "$llegados de $esperados ya llegaron" else null,
-                ).joinToString("  ·  ")
+                // Lugares del SERVIDOR, no renglones (Codex r4 #6).
+                val subtitulo = listOfNotNull(content.staffLabel, contadorDeLlegadas(content)).joinToString("  ·  ")
                 if (subtitulo.isNotBlank()) {
                     Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
                     Text(subtitulo, fontSize = tamSub, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -264,6 +265,7 @@ private fun Roster(
                                 PersonRow(
                                     person = p,
                                     selected = p.reservationId == content.openPanelId,
+                                    porSubir = p.reservationId in content.porSubir,
                                     nameSize = tamNombre,
                                     rowPadding = altoFila,
                                     onTap = { onTap(p) },
@@ -384,7 +386,7 @@ private fun CodePanel(
         if (!sinSalida) {
             Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-                for (i in 0 until 2) {
+                for (casilla in casillasDelCodigo(panel)) {
                     Box(
                         modifier = Modifier
                             .size(width = 56.dp, height = 56.dp)
@@ -392,7 +394,7 @@ private fun CodePanel(
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(panel.digits.getOrNull(i)?.toString() ?: "", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                        Text(casilla, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -451,7 +453,9 @@ private fun Notice(notice: KioskNotice?, onOk: () -> Unit) {
         val (titulo, detalle) = when (notice) {
             is KioskNotice.Arrived -> "¡Listo, ${notice.firstName}!" to notice.spotLabel
             KioskNotice.AlreadyArrived -> "Ya habías registrado tu llegada" to null
+            KioskNotice.ClassChanged -> "Tu clase cambió." to "Vuelve a tocar tu nombre."
         }
+        val llego = notice !is KioskNotice.ClassChanged
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -460,13 +464,15 @@ private fun Notice(notice: KioskNotice?, onOk: () -> Unit) {
                 .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(Success),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("✓", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            if (llego) {
+                Box(
+                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(Success),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("✓", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+                Spacer(Modifier.width(AvoqadoTheme.spacing.lg))
             }
-            Spacer(Modifier.width(AvoqadoTheme.spacing.lg))
             Column(modifier = Modifier.weight(1f)) {
                 Text(titulo, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                 if (detalle != null) {
@@ -501,6 +507,7 @@ private fun FooterAction(label: String, onClick: () -> Unit) {
 private fun PersonRow(
     person: KioskPerson,
     selected: Boolean,
+    porSubir: Boolean,
     nameSize: androidx.compose.ui.unit.TextUnit,
     rowPadding: androidx.compose.ui.unit.Dp,
     onTap: () -> Unit,
@@ -533,6 +540,10 @@ private fun PersonRow(
         )
         person.spotLabel?.let {
             Text(it, fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Spacer(Modifier.width(AvoqadoTheme.spacing.sm))
+        }
+        if (porSubir) {
+            Text("por subir", fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             Spacer(Modifier.width(AvoqadoTheme.spacing.sm))
         }
         if (person.checkedIn) Text("✓", fontSize = KAction, fontWeight = FontWeight.Bold, color = Success)

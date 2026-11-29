@@ -63,7 +63,7 @@ class KioskCheckInSinRedTest {
     private val api = mockk<KioskCheckInApi>().also {
         coEvery { it.checkInReservation(any(), any(), any(), any()) } returns Result.success(null)
         coEvery { it.roster() } returns Result.failure(IOException())
-        coEvery { it.requestCode(any()) } returns Result.failure(IOException())
+        coEvery { it.requestCode(any(), any()) } returns Result.failure(IOException())
     }
     private val dao = FakeReservationDao()
     private val retrier = mockk<ReservationActionsRetrier>().also { coEvery { it.drain(any()) } returns emptyMap() }
@@ -240,8 +240,8 @@ class KioskCheckInSinRedTest {
     @Test
     fun `caducar a media confirmacion espera su respuesta`() = prueba {
         unaListaYSinRed(lista(closesInMs = 60_000))
-        coEvery { api.requestCode("r1") } returns Result.success(enviado())
-        coEvery { api.confirmCode("r1", "07", any()) } coAnswers {
+        coEvery { api.requestCode("r1", any()) } returns Result.success(enviado())
+        coEvery { api.confirmCode("r1", "07", any(), any()) } coAnswers {
             delay(10_000)
             Result.success(KioskCheckInApi.CodeConfirmed(false, true, 2, "Ana R.", "Tapete 4"))
         }
@@ -275,8 +275,8 @@ class KioskCheckInSinRedTest {
                 Result.success(null)
             }
         }
-        coEvery { api.requestCode("r2") } returns Result.success(enviado())
-        coEvery { api.confirmCode("r2", "07", any()) } coAnswers {
+        coEvery { api.requestCode("r2", any()) } returns Result.success(enviado())
+        coEvery { api.confirmCode("r2", "07", any(), any()) } coAnswers {
             delay(10_000)
             Result.success(KioskCheckInApi.CodeConfirmed(false, true, 2, "Bea S.", null))
         }
@@ -329,7 +329,7 @@ class KioskCheckInSinRedTest {
 
         assertTrue(dao.rows.isEmpty())
         assertEquals(KioskContent.Welcome, kiosk.content.value)
-        coVerify(exactly = 0) { api.requestCode(any()) }
+        coVerify(exactly = 0) { api.requestCode(any(), any()) }
     }
 
     @Test

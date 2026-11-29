@@ -185,8 +185,8 @@ class KioskCheckInApiTest {
         server.enqueue(MockResponse().setBody("""{"reservationId":"r1","display":{}}"""))
 
         api().roster()
-        api().requestCode("r1")
-        api().confirmCode("r1", "07", "a-1")
+        api().requestCode("r1", "c1")
+        api().confirmCode("r1", "07", "a-1", "c1")
         api().packs()
         api().packCheckout("p1", "+525512345678", 100, null)
         api().checkInReservation("v1", "r1", C, 1)
@@ -245,37 +245,37 @@ class KioskCheckInApiTest {
     }
 
     @Test
-    fun `requestCode hace POST sin body y parsea los tres desenlaces`() = runTest {
+    fun `requestCode manda la clase visible y parsea los tres desenlaces y el retryInSeconds del reusado`() = runTest {
         server.enqueue(
             MockResponse().setBody(
                 """{"outcome":"SENT","phoneHint":"21","emailHint":null,"channels":{"whatsapp":true,"email":false},
-                "attemptsLeft":3,"deliveriesLeft":2,"resendInMs":30000,"reused":true}""",
+                "attemptsLeft":3,"deliveriesLeft":2,"resendInMs":30000,"reused":true,"retryInSeconds":18}""",
             ),
         )
         server.enqueue(MockResponse().setBody("""{"outcome":"NOT_SENT","reason":"SIN_CONTACTO"}"""))
         server.enqueue(MockResponse().setBody("""{"outcome":"ALREADY_CHECKED_IN"}"""))
 
-        assertEquals(CodeRequest.Sent("21", null, true, false, 3, 2, 30_000L, true), api().requestCode("r1").getOrThrow())
+        assertEquals(CodeRequest.Sent("21", null, true, false, 3, 2, 30_000L, true, 18), api().requestCode("r1", "c1").getOrThrow())
         val req = server.takeRequest()
         assertEquals("POST", req.method)
         assertEquals("/api/v1/mobile/venues/v1/kiosk/reservations/r1/code", req.path)
-        assertEquals(0L, req.bodySize)
-        assertEquals(CodeRequest.NotSent("SIN_CONTACTO"), api().requestCode("r1").getOrThrow())
-        assertEquals(CodeRequest.AlreadyCheckedIn, api().requestCode("r1").getOrThrow())
+        assertEquals("""{"classSessionId":"c1"}""", req.body.readUtf8())
+        assertEquals(CodeRequest.NotSent("SIN_CONTACTO"), api().requestCode("r1", "c1").getOrThrow())
+        assertEquals(CodeRequest.AlreadyCheckedIn, api().requestCode("r1", "c1").getOrThrow())
     }
 
     @Test
     fun `requestCode 429 es Rejected y red caida es IOException`() = runTest {
         server.enqueue(MockResponse().setResponseCode(429).setBody("""{"message":"Demasiados intentos"}"""))
-        val e = api().requestCode("r1").exceptionOrNull() as KioskCheckInApi.Rejected
+        val e = api().requestCode("r1", "c1").exceptionOrNull() as KioskCheckInApi.Rejected
         assertEquals(429, e.status)
 
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
-        assertTrue(api().requestCode("r1").exceptionOrNull() is IOException)
+        assertTrue(api().requestCode("r1", "c1").exceptionOrNull() is IOException)
     }
 
     @Test
-    fun `confirmCode manda code y attemptId y mapea 200 nuevo y ya registrado`() = runTest {
+    fun `confirmCode va a su ruta propia con attemptId, code y la clase visible, y mapea 200 nuevo y ya registrado`() = runTest {
         server.enqueue(
             MockResponse().setBody(
                 """{"outcome":"CHECKED_IN","checkedInNow":true,"attemptsLeft":3,"display":{"displayName":"Ana R.","spotLabel":"Tapete 4"}}""",
@@ -283,11 +283,11 @@ class KioskCheckInApiTest {
         )
         server.enqueue(MockResponse().setBody("""{"outcome":"ALREADY_CHECKED_IN","checkedInNow":true,"attemptsLeft":2,"display":{"displayName":"Ana R.","spotLabel":null}}"""))
 
-        assertEquals(KioskCheckInApi.CodeConfirmed(false, true, 3, "Ana R.", "Tapete 4"), api().confirmCode("r1", "07", "att-1").getOrThrow())
+        assertEquals(KioskCheckInApi.CodeConfirmed(false, true, 3, "Ana R.", "Tapete 4"), api().confirmCode("r1", "07", "att-1", "c1").getOrThrow())
         val req = server.takeRequest()
-        assertEquals("/api/v1/mobile/venues/v1/kiosk/reservations/r1/check-in", req.path)
-        assertEquals("""{"code":"07","attemptId":"att-1"}""", req.body.readUtf8())
-        val ya = api().confirmCode("r1", "07", "att-1").getOrThrow()
+        assertEquals("/api/v1/mobile/venues/v1/kiosk/reservations/r1/code/confirm", req.path)
+        assertEquals("""{"attemptId":"att-1","code":"07","classSessionId":"c1"}""", req.body.readUtf8())
+        val ya = api().confirmCode("r1", "07", "att-1", "c1").getOrThrow()
         assertTrue(ya.alreadyCheckedIn)
         assertEquals(2, ya.attemptsLeft)
     }
@@ -300,13 +300,13 @@ class KioskCheckInApiTest {
         server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"clase cancelada","code":"RESERVATION_NOT_CHECKINABLE"}"""))
         server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"Primero pide tu código.","code":"KIOSK_CODE_NOT_SENT","details":{"attemptsLeft":3,"checkedInNow":false}}"""))
 
-        val w = api().confirmCode("r1", "07", "a").exceptionOrNull() as KioskCheckInApi.WrongCode
+        val w = api().confirmCode("r1", "07", "a", "c1").exceptionOrNull() as KioskCheckInApi.WrongCode
         assertEquals(2, w.attemptsLeft)
         assertFalse(w.checkedInNow)
-        assertTrue(api().confirmCode("r1", "07", "a").exceptionOrNull() is KioskCheckInApi.CodeLocked)
-        assertTrue(api().confirmCode("r1", "07", "a").exceptionOrNull() is KioskCheckInApi.ContactChanged)
-        assertTrue(api().confirmCode("r1", "07", "a").exceptionOrNull() is KioskCheckInApi.Rejected)
-        val ns = api().confirmCode("r1", "07", "a").exceptionOrNull() as KioskCheckInApi.Rejected
+        assertTrue(api().confirmCode("r1", "07", "a", "c1").exceptionOrNull() is KioskCheckInApi.CodeLocked)
+        assertTrue(api().confirmCode("r1", "07", "a", "c1").exceptionOrNull() is KioskCheckInApi.ContactChanged)
+        assertTrue(api().confirmCode("r1", "07", "a", "c1").exceptionOrNull() is KioskCheckInApi.Rejected)
+        val ns = api().confirmCode("r1", "07", "a", "c1").exceptionOrNull() as KioskCheckInApi.Rejected
         assertEquals("KIOSK_CODE_NOT_SENT", ns.code)
         assertEquals(3, ns.attemptsLeft)
     }
@@ -318,5 +318,35 @@ class KioskCheckInApiTest {
 
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
         assertTrue(api().packCheckout("p1", "+525512345678", 49900, null).exceptionOrNull() is IOException)
+    }
+
+    @Test
+    fun `r4 3 - 409 KIOSK_CLASS_CHANGED al pedir y al confirmar es ClassChanged`() = runTest {
+        val cambio = """{"message":"Tu clase cambió","code":"KIOSK_CLASS_CHANGED"}"""
+        server.enqueue(MockResponse().setResponseCode(409).setBody(cambio))
+        server.enqueue(MockResponse().setResponseCode(409).setBody(cambio))
+
+        assertTrue(api().requestCode("r1", "c1").exceptionOrNull() is KioskCheckInApi.ClassChanged)
+        assertTrue(api().confirmCode("r1", "07", "a", "c1").exceptionOrNull() is KioskCheckInApi.ClassChanged)
+    }
+
+    @Test
+    fun `r4 7 - el registro HTTP de depuracion no imprime el codigo, pero sigue leyendo el code de un error`() = runTest {
+        val lineas = mutableListOf<String>()
+        val cliente = OkHttpClient.Builder()
+            .addInterceptor(com.avoqado.pos.core.di.registroDeRed(depuracion = true) { lineas += it })
+            .build()
+        val storage = mockk<SecureStorage> { every { venueId } returns "v1" }
+        val conRegistro = KioskCheckInApi(storage, cliente) { server.url("/api/v1").toString().trimEnd('/') }
+        server.enqueue(MockResponse().setResponseCode(422).setBody("""{"message":"x","code":"KIOSK_CODE_WRONG","details":{"attemptsLeft":2}}"""))
+
+        conRegistro.confirmCode("r1", "93", "att-1", "c1")
+
+        assertEquals("""{"attemptId":"att-1","code":"93","classSessionId":"c1"}""", server.takeRequest().body.readUtf8())
+        val registro = lineas.joinToString("\n")
+        assertTrue(registro, registro.contains("/code/confirm"))
+        assertFalse(registro, registro.contains("\"93\""))
+        assertTrue(registro, registro.contains("\"code\":\"██\""))
+        assertTrue(registro, registro.contains("KIOSK_CODE_WRONG"))
     }
 }

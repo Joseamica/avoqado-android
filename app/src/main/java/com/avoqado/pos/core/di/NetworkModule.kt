@@ -129,5 +129,13 @@ private val SECRETOS_DEL_CUERPO = listOf("autorizacionDelDescuento", "credential
 private val SECRETO_DEL_CUERPO =
     Regex("(\"(?:${SECRETOS_DEL_CUERPO.joinToString("|")})\"\\s*:\\s*)\"(?:[^\"\\\\]|\\\\.)*\"")
 
-private fun taparSecretosDelCuerpo(linea: String): String =
-    if (SECRETOS_DEL_CUERPO.none { it in linea }) linea else SECRETO_DEL_CUERPO.replace(linea, "$1\"██\"")
+/**
+ * El código de llegada del kiosco (`"code":"07"`, hz:d46b99a0, Codex r4 #7). Sólo un valor de puras cifras: el `code` de un error
+ * del SERVIDOR (`"KIOSK_CODE_WRONG"`) se sigue leyendo.
+ */
+private val CODIGO_DEL_KIOSCO = Regex("(\"code\"\\s*:\\s*)\"\\d+\"")
+
+private fun taparSecretosDelCuerpo(linea: String): String {
+    val sinCodigo = if ("\"code\"" in linea) CODIGO_DEL_KIOSCO.replace(linea, "$1\"██\"") else linea
+    return if (SECRETOS_DEL_CUERPO.none { it in sinCodigo }) sinCodigo else SECRETO_DEL_CUERPO.replace(sinCodigo, "$1\"██\"")
+}

@@ -45,6 +45,17 @@ class KioskState @Inject constructor() {
         if (!value) restart()
     }
 
+    // MARK: - ¿La última lista falló por red? (Codex r4 #8)
+
+    private val _sinRed = MutableStateFlow(false)
+
+    /** true ⇒ la última consulta de la lista no llegó por red: el reposo dice «Sin conexión…» y no «se abre antes…». */
+    val sinRed: StateFlow<Boolean> = _sinRed.asStateFlow()
+
+    fun setSinRed(value: Boolean) {
+        _sinRed.value = value
+    }
+
     // MARK: - El QR de la llegada: ya no existe (hz:d46b99a0)
 
     /** Siempre null: la app nueva no pinta QR de llegada. Queda sólo hasta que la pantalla deje de leerlo (A4). */

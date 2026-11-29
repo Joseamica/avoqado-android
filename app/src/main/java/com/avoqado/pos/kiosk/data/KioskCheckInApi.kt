@@ -97,6 +97,9 @@ class KioskCheckInApi @Inject constructor(
     /** 409 `KIOSK_CODE_CONTACT_CHANGED`: el personal cambió el contacto después de reservar: mostrador. */
     class ContactChanged(message: String? = null) : Exception(message)
 
+    /** 409 `KIOSK_CLASS_CHANGED`: la reserva ya no está en la clase que se ve en pantalla (Codex r4 #3): se refresca la lista. */
+    class ClassChanged(message: String? = null) : Exception(message)
+
     /** 409 `KIOSK_PACK_CHANGED`: el precio o la vigencia del paquete cambiaron desde que el kiosco los enseñó. */
     class PackChanged(message: String? = null) : Exception(message)
 
@@ -111,6 +114,8 @@ class KioskCheckInApi @Inject constructor(
             val deliveriesLeft: Int,
             val resendInMs: Long,
             val reused: Boolean,
+            /** Con `reused`: en cuántos segundos se puede pedir otro (Codex r4 #9). */
+            val retryInSeconds: Int? = null,
         ) : CodeRequest
 
         data class NotSent(val reason: String) : CodeRequest
@@ -195,20 +200,22 @@ class KioskCheckInApi @Inject constructor(
     }
 
     /**
-     * Pide (o «Reenvía») el código de llegada de [reservationId]: `POST …/code` sin body. Corre con el tope de 10 s.
-     * 429 y cualquier otro rechazo ⇒ [Rejected]; red ⇒ `IOException` tal cual.
+     * Pide (o «Reenvía») el código de llegada de [reservationId]: `POST …/code` con la clase que se ve en pantalla
+     * (`{classSessionId}`, Codex r4 #3). Corre con el tope de 10 s.
+     * 409 `KIOSK_CLASS_CHANGED` ⇒ [ClassChanged]; 429 y cualquier otro rechazo ⇒ [Rejected]; red ⇒ `IOException` tal cual.
      */
-    suspend fun requestCode(reservationId: String): Result<CodeRequest> = withContext(Dispatchers.IO) {
+    suspend fun requestCode(reservationId: String, classSessionId: String?): Result<CodeRequest> = withContext(Dispatchers.IO) {
         runCatching {
             val venueId = secureStorage.venueId ?: error("No venue")
+            val payload = buildJsonObject { put("classSessionId", JsonPrimitive(classSessionId)) }
             val req = Request.Builder()
                 .url("${baseUrlProvider()}/mobile/venues/$venueId/kiosk/reservations/$reservationId/code")
                 .conCapacidad()
-                .post(ByteArray(0).toRequestBody(null))
+                .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(jsonMedia))
                 .build()
             kioskClient.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) throw rejected(res.code, body)
+                if (!res.isSuccessful) throw claseCambiada(rejected(res.code, body))
                 val root = json.parseToJsonElement(body).jsonObject
                 when (root.text("outcome")) {
                     "SENT" -> {
@@ -222,6 +229,7 @@ class KioskCheckInApi @Inject constructor(
                             deliveriesLeft = root.text("deliveriesLeft")?.toIntOrNull() ?: error("Sin envíos"),
                             resendInMs = root.text("resendInMs")?.toLongOrNull() ?: error("Sin espera"),
                             reused = root["reused"]?.jsonPrimitive?.booleanOrNull == true,
+                            retryInSeconds = root.text("retryInSeconds")?.toIntOrNull(),
                         )
                     }
                     "NOT_SENT" -> CodeRequest.NotSent(root.text("reason") ?: "NO_SALIO")
@@ -233,22 +241,24 @@ class KioskCheckInApi @Inject constructor(
     }
 
     /**
-     * Registra la llegada con el código de 2 dígitos. [attemptId] lo genera quien llama y se REUSA al reintentar el mismo
-     * intento (el SERVIDOR contesta lo de la primera vez sin gastar otro).
+     * Registra la llegada con el código de 2 dígitos por su ruta PROPIA (`…/code/confirm`, Codex r4 #1: la de check-in por
+     * reserva sigue sólo para la cola vieja). [attemptId] lo genera quien llama y se REUSA al reintentar el mismo intento
+     * (el SERVIDOR contesta lo de la primera vez sin gastar otro). [classSessionId] es la clase que se ve en pantalla.
      *
      * 422 `KIOSK_CODE_WRONG` ⇒ [WrongCode]; 409 `KIOSK_CODE_LOCKED` ⇒ [CodeLocked]; 409 `KIOSK_CODE_CONTACT_CHANGED` ⇒
-     * [ContactChanged]; cualquier otro rechazo ⇒ [Rejected]; red ⇒ `IOException` tal cual.
+     * [ContactChanged]; 409 `KIOSK_CLASS_CHANGED` ⇒ [ClassChanged]; cualquier otro rechazo ⇒ [Rejected]; red ⇒ `IOException`.
      */
-    suspend fun confirmCode(reservationId: String, code: String, attemptId: String): Result<CodeConfirmed> =
+    suspend fun confirmCode(reservationId: String, code: String, attemptId: String, classSessionId: String?): Result<CodeConfirmed> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val venueId = secureStorage.venueId ?: error("No venue")
                 val payload = buildJsonObject {
-                    put("code", JsonPrimitive(code))
                     put("attemptId", JsonPrimitive(attemptId))
+                    put("code", JsonPrimitive(code))
+                    put("classSessionId", JsonPrimitive(classSessionId))
                 }
                 val req = Request.Builder()
-                    .url("${baseUrlProvider()}/mobile/venues/$venueId/kiosk/reservations/$reservationId/check-in")
+                    .url("${baseUrlProvider()}/mobile/venues/$venueId/kiosk/reservations/$reservationId/code/confirm")
                     .conCapacidad()
                     .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(jsonMedia))
                     .build()
@@ -260,7 +270,7 @@ class KioskCheckInApi @Inject constructor(
                             res.code == 422 && e.code == "KIOSK_CODE_WRONG" -> throw WrongCode(e.attemptsLeft ?: 0, e.checkedInNow == true, e.message)
                             res.code == 409 && e.code == "KIOSK_CODE_LOCKED" -> throw CodeLocked(e.message)
                             res.code == 409 && e.code == "KIOSK_CODE_CONTACT_CHANGED" -> throw ContactChanged(e.message)
-                            else -> throw e
+                            else -> throw claseCambiada(e)
                         }
                     }
                     val root = json.parseToJsonElement(body).jsonObject
@@ -330,6 +340,9 @@ class KioskCheckInApi @Inject constructor(
             checkedInNow = (details?.get("checkedInNow") as? JsonPrimitive)?.booleanOrNull,
         )
     }
+
+    private fun claseCambiada(e: Rejected): Exception =
+        if (e.status == 409 && e.code == "KIOSK_CLASS_CHANGED") ClassChanged(e.message) else e
 
     private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 

@@ -78,6 +78,10 @@ sealed interface KioskContent {
         val panels: Map<String, KioskCodePanel> = emptyMap(),
         val openPanelId: String? = null,
         val notice: KioskNotice? = null,
+        /** La clase listada: el código se pide y se confirma para ESTA (Codex r4 #3). */
+        val classSessionId: String? = null,
+        /** Llegadas viejas de la cola que el SERVIDOR todavía no tiene: se rotulan «por subir» y no suman al contador. */
+        val porSubir: Set<String> = emptySet(),
     ) : KioskContent
 
     /**
@@ -204,6 +208,9 @@ sealed interface KioskContent {
 sealed interface KioskNotice {
     data class Arrived(val firstName: String, val spotLabel: String?) : KioskNotice
     data object AlreadyArrived : KioskNotice
+
+    /** 409 `KIOSK_CLASS_CHANGED`: la reserva se movió de clase; la lista se refresca (Codex r4 #3). */
+    data object ClassChanged : KioskNotice
 }
 
 /**

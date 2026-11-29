@@ -240,7 +240,10 @@ class KioskDriver @Inject constructor(
         // Justo ANTES de pedirla: contar desde aquí hace que la demora de la red sólo pueda cerrar la lista antes, nunca
         // después (Codex 0.e r3 #1).
         val pedidaAt = mono()
-        val roster = kioskCheckIn.roster().getOrElse { return } // Sin red: deja lo que ya estaba, no parpadea.
+        val respuesta = kioskCheckIn.roster()
+        // Codex r4 #8: el reposo dice «Sin conexión…» si la última consulta no llegó por red (arranque sin red o lista caducada).
+        if (turno == refreshGen && epoca == kiosk.epoch) kiosk.setSinRed(respuesta.exceptionOrNull() is IOException)
+        val roster = respuesta.getOrElse { return } // Sin red: deja lo que ya estaba, no parpadea.
 
         pintar(roster, pedidaAt, turno, epoca)
 
@@ -250,10 +253,15 @@ class KioskDriver @Inject constructor(
         if (pendingDao.countPending(KioskPhone.ACTION, ReservationRepository.MAX_ATTEMPTS) > 0) retrier.drain(KioskPhone.ACTION)
         if (pendingDao.countPending(KioskTap.ACTION, ReservationRepository.MAX_ATTEMPTS) > 0) {
             retrier.drain(KioskTap.ACTION)
-            // Lo que se pintó arriba con la cola puede haber salido rechazado en este envío.
+            // Lo que se pintó arriba con la cola puede haber salido rechazado en este envío; y lo que ya salió deja de estar
+            // «por subir».
             val quitar = rechazadas()
+            val sigue = pendingDao.pendingIds(KioskTap.ACTION, ReservationRepository.MAX_ATTEMPTS).toSet()
             val actual = kiosk.content.value as? KioskContent.Roster
-            if (actual != null && quitar.isNotEmpty()) kiosk.show(actual.copy(people = actual.people.sinPalomita(quitar)))
+            if (actual != null) {
+                val nueva = actual.copy(people = actual.people.sinPalomita(quitar), porSubir = actual.porSubir intersect sigue)
+                if (nueva != actual) kiosk.show(nueva)
+            }
         }
     }
 
@@ -336,6 +344,9 @@ class KioskDriver @Inject constructor(
                 panels = previo?.panels.orEmpty().filterKeys { it in ids },
                 openPanelId = previo?.openPanelId?.takeIf { it in ids },
                 notice = previo?.notice,
+                classSessionId = roster.classSessionId,
+                // Codex r4 #6: la ✓ de la cola vieja se rotula aparte y no entra al contador del SERVIDOR.
+                porSubir = enCola.toSet().intersect(ids) - llegadosSegunServidor - retenidas,
             ),
         )
         caducarAlCerrar(Ventana(pedidaAt, roster.closesAt, roster.closesInMs))
@@ -525,49 +536,58 @@ class KioskDriver @Inject constructor(
         }
         val id = person.reservationId
         if (person.checkedIn) return showNotice(KioskNotice.AlreadyArrived)
-        val previo = current.panels[id]
+        // Codex r4 #5: cambiar de renglón borra lo que se tecleó a medias en el panel que estaba a la vista.
+        val paneles = current.panels.mapValues { (k, p) -> if (k == current.openPanelId) p.sinCaptura() else p }
+        val previo = paneles[id]
         if (previo != null && (previo.stage != Stage.Mostrador || previo.note == Note.OfflineConfirm)) {
             // Su panel sigue vivo (pidiendo, tecleando, confirmando o con «Reintentar» al confirmar): sólo se vuelve a ver.
-            kiosk.show(current.copy(openPanelId = id, notice = null))
+            kiosk.show(current.copy(panels = paneles, openPanelId = id, notice = null))
         } else {
-            val panel = KioskCodePanel(reservationId = id, firstName = primerNombre(person.displayName), stage = Stage.Sending)
-            kiosk.show(current.copy(panels = current.panels + (id to panel), openPanelId = id, notice = null))
-            requestCode(id)
+            val panel = KioskCodePanel(
+                reservationId = id,
+                firstName = primerNombre(person.displayName),
+                stage = Stage.Sending,
+                classSessionId = current.classSessionId,
+            )
+            kiosk.show(current.copy(panels = paneles + (id to panel), openPanelId = id, notice = null))
+            requestCode(id, current.classSessionId)
         }
         idleTimer(id)
     }
 
     /** Pide (o reenvía) el código de [id]. El mismo código; los intentos los dice el SERVIDOR. */
-    private fun requestCode(id: String) = launchCode(id) {
-        val res = kioskCheckIn.requestCode(id)
+    private fun requestCode(id: String, clase: String?) = launchCode(id) {
+        val res = kioskCheckIn.requestCode(id, clase)
         currentCoroutineContext().ensureActive()
         res.fold(
             onSuccess = { r ->
                 when (r) {
                     is KioskCheckInApi.CodeRequest.Sent -> {
+                        // Reusado (Codex r4 #9): el SERVIDOR no mandó nada nuevo y no afirma ningún canal. No se dice «Te
+                        // mandamos»: «Si ya te llegó, úsalo» y cuándo puede pedir otro.
+                        val esperaMs = if (r.reused) r.retryInSeconds?.let { it * 1_000L } ?: r.resendInMs else r.resendInMs
                         editPanel(id) { p ->
-                            // Reusado: el SERVIDOR no mandó nada nuevo (< 30 s); se conserva lo que el panel ya decía.
-                            val conserva = r.reused && (p.viaWhatsapp || p.viaEmail)
                             p.copy(
                                 stage = Stage.Enter,
                                 digits = "",
                                 attemptId = null,
                                 note = null,
-                                phoneHint = if (conserva) p.phoneHint else r.phoneHint,
-                                viaWhatsapp = if (conserva) p.viaWhatsapp else r.whatsapp,
-                                viaEmail = if (conserva) p.viaEmail else r.email,
+                                phoneHint = r.phoneHint,
+                                viaWhatsapp = r.whatsapp,
+                                viaEmail = r.email,
                                 attemptsLeft = r.attemptsLeft,
-                                canResend = r.resendInMs <= 0,
+                                canResend = esperaMs <= 0,
+                                reusedRetryInSeconds = if (r.reused) ((esperaMs + 999) / 1_000).toInt().coerceAtLeast(0) else null,
                             )
                         }
-                        resendTimer(id, r.resendInMs)
+                        resendTimer(id, esperaMs)
                     }
                     is KioskCheckInApi.CodeRequest.NotSent ->
                         mostrador(id, if (r.reason == "SIN_INTENTOS") Note.NoAttempts else Note.CannotSend)
                     KioskCheckInApi.CodeRequest.AlreadyCheckedIn -> arrived(id, already = true)
                 }
             },
-            onFailure = { e -> failed(id, e, Note.OfflineSend) },
+            onFailure = { e -> if (e is KioskCheckInApi.ClassChanged) classChanged(id) else failed(id, e, Note.OfflineSend) },
         )
     }
 
@@ -582,12 +602,12 @@ class KioskDriver @Inject constructor(
         if (digits.length < 2) return editPanel(id) { it.copy(digits = digits) }
         val attemptId = UUID.randomUUID().toString()
         editPanel(id) { it.copy(digits = digits, attemptId = attemptId, stage = Stage.Confirming, note = null) }
-        confirm(id, digits, attemptId)
+        confirm(id, digits, attemptId, p.classSessionId)
     }
 
     /** Confirma [code]. Se pinta según el estado VIGENTE que contesta el SERVIDOR, no según el desenlace guardado. */
-    private fun confirm(id: String, code: String, attemptId: String) = launchCode(id) {
-        val res = kioskCheckIn.confirmCode(id, code, attemptId)
+    private fun confirm(id: String, code: String, attemptId: String, clase: String?) = launchCode(id) {
+        val res = kioskCheckIn.confirmCode(id, code, attemptId, clase)
         currentCoroutineContext().ensureActive()
         res.fold(
             onSuccess = { c ->
@@ -607,6 +627,7 @@ class KioskDriver @Inject constructor(
                     }
                     e is KioskCheckInApi.CodeLocked -> mostrador(id, Note.NoAttempts)
                     e is KioskCheckInApi.ContactChanged -> mostrador(id, Note.CannotSend)
+                    e is KioskCheckInApi.ClassChanged -> classChanged(id)
                     // Sin red se conservan los dígitos y el attemptId: «Reintentar» repite la MISMA petición.
                     else -> failed(id, e, Note.OfflineConfirm)
                 }
@@ -621,7 +642,7 @@ class KioskDriver @Inject constructor(
         if (p.stage != Stage.Enter || !p.canResend) return
         idleTimer(id)
         editPanel(id) { it.copy(stage = Stage.Sending, canResend = false, note = null) }
-        requestCode(id)
+        requestCode(id, p.classSessionId)
     }
 
     /** «Reintentar» sin red: la misma petición (al confirmar, el mismo código y el mismo `attemptId`). */
@@ -633,12 +654,12 @@ class KioskDriver @Inject constructor(
         when (p.note) {
             Note.OfflineSend -> {
                 editPanel(id) { it.copy(stage = Stage.Sending, note = null) }
-                requestCode(id)
+                requestCode(id, p.classSessionId)
             }
             Note.OfflineConfirm -> {
                 val attemptId = p.attemptId ?: return
                 editPanel(id) { it.copy(stage = Stage.Confirming, note = null) }
-                confirm(id, p.digits, attemptId)
+                confirm(id, p.digits, attemptId, p.classSessionId)
             }
             else -> Unit
         }
@@ -656,6 +677,17 @@ class KioskDriver @Inject constructor(
         mostrador(id, Note.Rejected)
         delay(KioskState.NOTICE_MS)
         if (guardada()?.panels?.get(id)?.note == Note.Rejected) dropPanel(id)
+    }
+
+    /**
+     * Codex r4 #3: la reserva ya no está en la clase que se ve. Se cierra su panel, se avisa «Tu clase cambió…» y se pide la
+     * lista al día (sin cancelar una compra en curso: la lista sólo pinta si es del reloj).
+     */
+    private fun classChanged(id: String) {
+        dropPanel(id)
+        showNotice(KioskNotice.ClassChanged)
+        refreshJob?.cancel()
+        refreshJob = scope.launch { refresh(force = true) }
     }
 
     private fun mostrador(id: String, note: Note) = editPanel(id) { it.copy(stage = Stage.Mostrador, note = note) }
@@ -701,8 +733,13 @@ class KioskDriver @Inject constructor(
         val r = lista() ?: return
         val id = r.openPanelId ?: return
         panelIdle?.cancel()
-        if (r.panels[id]?.note == Note.Rejected) dropPanel(id) else kiosk.show(r.copy(openPanelId = null))
+        val p = r.panels[id]
+        // Codex r4 #5: la cifra tecleada a medias no se queda para quien llegue después.
+        if (p?.note == Note.Rejected) dropPanel(id) else kiosk.show(r.copy(openPanelId = null, panels = r.panels.mapValues { (k, v) -> if (k == id) v.sinCaptura() else v }))
     }
+
+    /** Sólo la captura a medias se borra: con 2 cifras ya va (o se reintenta) la confirmación con su `attemptId`. */
+    private fun KioskCodePanel.sinCaptura(): KioskCodePanel = if (stage == Stage.Enter && digits.isNotEmpty()) copy(digits = "") else this
 
     private fun dropPanel(id: String) = editRoster { r -> r.copy(panels = r.panels - id, openPanelId = r.openPanelId.takeIf { it != id }) }
 
