@@ -178,35 +178,4 @@ class KdsTicketsLocalesStoreTest {
         store.retirarPendientes(listOf("sale:a:st-barra"))
         store.quitarLista("sale:a:st-barra")
     }
-
-    // MARK: - hz:6ee38407:D2 (Codex código r4 #5): lápida de los folios que el SERVIDOR dio por cerrados
-
-    private val enDisco = mutableMapOf<String, com.avoqado.pos.core.data.local.database.CachedPayloadEntity>()
-    private val cache = mockk<com.avoqado.pos.core.data.local.database.CachedPayloadDao>(relaxed = true).also { c ->
-        coEvery { c.get(any()) } answers { enDisco[firstArg()] }
-        coEvery { c.upsertAll(any()) } answers { firstArg<List<com.avoqado.pos.core.data.local.database.CachedPayloadEntity>>().forEach { enDisco[it.cacheKey] = it } }
-        coEvery { c.delete(any()) } answers { enDisco.remove(firstArg<String>()) }
-    }
-    private val conLapidas = KdsTicketsLocalesStore(dao, cache)
-
-    @Test
-    fun `D2 r4 numero 5 una entrega por WiFi de un folio cerrado se acusa sin guardarse, y vencida la lapida se guarda`() = runTest {
-        coEvery { dao.unir(any(), any()) } returns true
-        conLapidas.recordarCerradas("v1", listOf("round:rk:st-barra"), ahora = 1_000)
-        coVerify { dao.retirarPendientes(listOf("round:rk:st-barra")) }
-
-        // La caja reenvía la entrega media hora después: se acusa (deja de reintentar) y NO se guarda.
-        assertTrue(conLapidas.unir(comanda, ahora = 1_000 + 30 * 60_000L))
-        coVerify(exactly = 0) { dao.unir(any(), any()) }
-
-        // Pasada la hora, la lápida ya no vale: se guarda como siempre.
-        assertTrue(conLapidas.unir(comanda, ahora = 1_000 + 60 * 60_000L + 1))
-        coVerify(exactly = 1) { dao.unir(any(), any()) }
-    }
-
-    @Test
-    fun `D2 r4 numero 5 la purga borra las lapidas vencidas`() = runTest {
-        conLapidas.purgar("v1", ahora = 10_000_000)
-        coVerify { cache.borrarVencidas("kds_cerrada:v1:*", 10_000_000 - 60 * 60_000L) }
-    }
 }

@@ -66,14 +66,6 @@ fun applyPreparationPeerProgress(saved: PreparationLocalLine, item: PreparationP
     val effect = PreparationEffect(command.intentId, item.expectedRevision, command.action, command.quantity, command.from, command.reason)
     if (prior != null) require(prior == effect) { "El identificador de esta acción ya tiene otro contenido" }
     if (command.phase == "REJECTED") return saved.copy(effects = saved.effects.filterNot { it.intentId == command.intentId })
-    // hz:6ee38407:D2 (Codex código r4 #1): un ACKED es lo que el SERVIDOR dejó en `expectedRevision + 1`. Si la copia va atrás (un avance
-    // anterior del mismo aparato se rechazó y éste, que dependía de él, sí se confirmó), la copia se adelanta a lo confirmado: los avances
-    // guardados de revisiones anteriores dejan de proyectarse y no queda un hueco con error.
-    if (command.phase == "ACKED" && saved.base.preparationRevision < item.expectedRevision) {
-        val antes = if (command.version == 1 && item.before.urgency == null) item.before.copy(urgency = saved.base.preparation.urgency) else item.before
-        return saved.copy(base = saved.base.copy(preparationRevision = item.expectedRevision + 1,
-            preparation = antes.move(command.action, command.quantity, command.from, command.reason, command.intentId)))
-    }
     if (prior != null) return saved
     fun normal(c: PreparationCounts) = if (command.version == 1 && item.before.urgency == null) c.copy(urgency = null) else c
     // Un ACKED es lo que ya confirmó el SERVIDOR. Si la copia guardada es justo la anterior (misma revisión y mismo estado) y sólo hay

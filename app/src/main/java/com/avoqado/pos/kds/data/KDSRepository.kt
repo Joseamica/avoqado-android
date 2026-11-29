@@ -217,8 +217,9 @@ class KDSRepository @Inject constructor(
         // nada por terminar y 409 KDS_FINISH_STALE si la deshicieron entre los dos. Un tiempo agotado no se reintenta. Nunca más de 2.
         val primero = ejecutar(unaVez)
         val falla = primero.exceptionOrNull()
-        val resultado = if (falla is java.io.IOException && falla !is java.io.InterruptedIOException) ejecutar(unaVez) else primero
-        return resultado.fold(
+        val reintento = falla is java.io.IOException && falla !is java.io.InterruptedIOException
+        val resultado = if (reintento) ejecutar(unaVez) else primero
+        val respuesta = resultado.fold(
             onSuccess = { body ->
                 runCatching { jsonTolerante.decodeFromString<TerminarCuerpo>(body).data }.getOrNull()
                     ?.let { TerminarRespuesta.Confirmado(it.terminada, it.pendientesDeLiberar, it.items) }
@@ -229,6 +230,9 @@ class KDSRepository @Inject constructor(
                 else TerminarRespuesta.Incierto
             },
         )
+        // Codex r5 #7: el primer intento pudo terminarla y un «no» del segundo no dice qué hizo aquél. Del reintento sólo vale el
+        // «sí»; lo demás es «No se pudo confirmar» (y la pantalla relee).
+        return if (reintento && respuesta !is TerminarRespuesta.Confirmado) TerminarRespuesta.Incierto else respuesta
     }
 
     /** Sólo para la respuesta de «Terminar comanda»: lo nuevo del SERVIDOR se ignora (el lector de `preparation` sigue estricto). */

@@ -203,20 +203,19 @@ class PreparationPeerProgressTest {
     }
 
     /**
-     * hz:6ee38407:D2 (Codex código r4 #1): la caja encola dos avances; el primero se rechaza y el SERVIDOR confirma el segundo (su
-     * «Liberar» atrasado ya estaba en la historia). El segundo dependía del primero: sin esto la copia quedaba con un hueco y error.
+     * hz:6ee38407:D2 «un solo jefe»: la caja encola dos «Liberar» y la cocina termina antes de que lleguen. El SERVIDOR acusa los DOS
+     * (un «Liberar» sobre una fila sin nada retenido es «ya estaba»), así que la pantalla por WiFi no queda con un hueco.
      */
-    @Test fun `D2 r4 numero 1 un ACKED cuyo antecesor se rechazo adelanta la copia a lo confirmado en vez de dejar el hueco`() {
+    @Test fun `D2 dos liberar encolados de la caja que el SERVIDOR acusa los dos no dejan hueco`() {
         val conPrimero = applyPreparationPeerProgress(PreparationLocalLine(row), item, command)
         val item2 = item.copy(expectedRevision = 1, before = PreparationCounts(HELD = 2, PENDING = 1))
         val segundo = command.copy(intentId = "dos", deliveryId = "dos:0", quantity = 2, items = listOf(item2))
         val conAmbos = applyPreparationPeerProgress(conPrimero, item2, segundo)
-        val sinElPrimero = applyPreparationPeerProgress(conAmbos, item, command.copy(phase = "REJECTED"))
-        assertNotNull("el hueco de hoy", runCatching { sinElPrimero.projected() }.exceptionOrNull())
 
-        val confirmado = applyPreparationPeerProgress(sinElPrimero, item2, segundo.copy(phase = "ACKED"))
+        val primeroAcusado = applyPreparationPeerProgress(conAmbos, item, command.copy(phase = "ACKED"))
+        val ambosAcusados = applyPreparationPeerProgress(primeroAcusado, item2, segundo.copy(phase = "ACKED"))
 
-        assertEquals(2, confirmado.projected().preparationRevision)
-        assertEquals(PreparationCounts(PENDING = 3), confirmado.projected().preparation)
+        assertEquals(2, ambosAcusados.projected().preparationRevision)
+        assertEquals(PreparationCounts(PENDING = 3), ambosAcusados.projected().preparation)
     }
 }

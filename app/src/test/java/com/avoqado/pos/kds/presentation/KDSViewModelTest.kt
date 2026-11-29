@@ -89,10 +89,6 @@ class KDSViewModelTest {
             val folios = firstArg<Collection<String>>()
             locales.value = locales.value.filterNot { it.listaEnMillis == null && it.sourceKey in folios }
         }
-        coEvery { recordarCerradas(any(), any(), any()) } answers {
-            val folios = secondArg<Collection<String>>()
-            locales.value = locales.value.filterNot { it.listaEnMillis == null && it.sourceKey in folios }
-        }
         coEvery { quitarLista(any()) } answers {
             val folio = firstArg<String>()
             locales.value = locales.value.map { if (it.sourceKey == folio) it.copy(listaEnMillis = null) else it }
@@ -1298,7 +1294,7 @@ class KDSViewModelTest {
         runCurrent()
 
         assertEquals(listOf("lan:round:r2:st-barra", "k2"), vm.comandas.value.map { it.id })
-        coVerify { ticketsLocales.recordarCerradas("v1", listOf("round:r1:st-barra"), any()) }
+        coVerify { ticketsLocales.retirarPendientes(match { "round:r1:st-barra" in it && "round:r2:st-barra" !in it }) }
     }
 
     // MARK: - D14 (Flautas, 20-nov): la ventana minimizada de WINDOWS
@@ -1787,8 +1783,8 @@ class KDSViewModelTest {
     /** R3-5: los folios cerrados se borran del disco por folio, aunque la copia del WiFi todavía no haya salido del disco. */
     @Test fun `D2 R3-5 el folio cerrado se borra del disco aunque la copia del WiFi cargue despues de la lectura`() = runTest {
         val retirados = mutableSetOf<String>()
-        coEvery { ticketsLocales.recordarCerradas(any(), any(), any()) } answers {
-            val folios = secondArg<Collection<String>>()
+        coEvery { ticketsLocales.retirarPendientes(any()) } answers {
+            val folios = firstArg<Collection<String>>()
             retirados += folios
             locales.value = locales.value.filterNot { it.listaEnMillis == null && it.sourceKey in folios }
         }

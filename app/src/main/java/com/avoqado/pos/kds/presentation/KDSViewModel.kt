@@ -417,9 +417,9 @@ class KDSViewModel @Inject constructor(
                 // está terminado. (El tope de 100 sólo deja fuera folios viejos, cuyas copias ya se retiraron.)
                 // R3-5: los folios cerrados se borran del disco POR FOLIO, aunque su copia del WiFi todavía no haya salido del disco
                 // (si sale después, Room ya no la tiene).
-                ticketsLocales.retirarPendientes((antes + nuevas).mapNotNull { it.sourceKey }.toSet())
-                // Codex código r4 #5: y se recuerdan una hora, para que un reenvío por WiFi de la caja no la resucite.
-                venueId?.let { ticketsLocales.recordarCerradas(it, page.cerradasRecientes) }
+                // «Un solo jefe»: un reenvío por WiFi de un folio cerrado puede volver a aparecer hasta la siguiente lectura buena,
+                // que lo vuelve a borrar (aceptado; D4).
+                ticketsLocales.retirarPendientes((antes + nuevas).mapNotNull { it.sourceKey }.toSet() + page.cerradasRecientes)
             },
             onFailure = { e ->
                 boardOffset = _boardPaging.value.offset

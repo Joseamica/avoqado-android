@@ -341,6 +341,21 @@ class KDSRepositoryTest {
         assertEquals(TerminarRespuesta.Incierto, repo.terminar("k1", listOf(FilaVista("r1", 3))))
         assertEquals(2, server.requestCount)
     }
+    /** Codex r5 #7: el primer intento pudo terminarla; un «no» del segundo no dice qué hizo el primero. */
+    @Test fun `D2 conexion vieja - si el reintento no confirma es incierto, nunca su rechazo`() = runTest {
+        for (segundo in listOf(
+            MockResponse().setResponseCode(403).setBody("""{"code":"FORBIDDEN","message":"Tu rol no permite"}"""),
+            MockResponse().setResponseCode(409).setBody("""{"code":"KDS_FINISH_STALE","message":"La comanda cambió. Revisa el tablero."}"""),
+            MockResponse().setResponseCode(500),
+            MockResponse().setBody("<html>no es json</html>"),
+        )) {
+            val antes = server.requestCount
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            server.enqueue(segundo)
+            assertEquals(segundo.status, TerminarRespuesta.Incierto, repo.terminar("k1", listOf(FilaVista("r1", 3))))
+            assertEquals(segundo.status, 2, server.requestCount - antes)
+        }
+    }
     @Test fun `D2 un tiempo agotado no se reintenta - incierto con 1 peticion`() = runTest {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         server.enqueue(MockResponse().setBody(terminadaOk))
