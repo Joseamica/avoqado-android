@@ -101,8 +101,9 @@ class KioskCheckInSinRedTest {
         coEvery { api.roster() } returnsMany listOf(Result.success(roster), Result.failure(IOException()))
     }
 
+    /** Como la pantalla: el toque lleva la clase del renglón pintado (Codex r5 #3). */
     private fun TestScope.tocar(p: KioskPerson) {
-        kiosk.onCheckIn?.invoke(p)
+        kiosk.onCheckIn?.invoke(if (p.classSessionId == null) p.copy(classSessionId = (kiosk.content.value as? KioskContent.Roster)?.classSessionId) else p)
         runCurrent()
     }
 

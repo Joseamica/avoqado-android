@@ -208,9 +208,6 @@ sealed interface KioskContent {
 sealed interface KioskNotice {
     data class Arrived(val firstName: String, val spotLabel: String?) : KioskNotice
     data object AlreadyArrived : KioskNotice
-
-    /** 409 `KIOSK_CLASS_CHANGED`: la reserva se movió de clase; la lista se refresca (Codex r4 #3). */
-    data object ClassChanged : KioskNotice
 }
 
 /**
@@ -282,6 +279,8 @@ data class KioskPerson(
     val phoneHint: String? = null,
     /** «an•••@gmail.com». */
     val emailHint: String? = null,
+    /** La clase del renglón PINTADO: el toque la lleva y el código se pide para ésa (Codex r5 #3). */
+    val classSessionId: String? = null,
 )
 
 /**

@@ -28,7 +28,7 @@ data class KioskCodePanel(
     enum class Stage { Sending, Enter, Confirming, Mostrador }
 
     /** [OfflineSend] y [OfflineConfirm] son estados grises (sin red), nunca error rojo. */
-    enum class Note { Wrong, OfflineSend, OfflineConfirm, NoAttempts, CannotSend, Rejected }
+    enum class Note { Wrong, OfflineSend, OfflineConfirm, NoAttempts, CannotSend, Rejected, ClassChanged }
 }
 
 private const val MOSTRADOR = "Pide que te registren en el mostrador"
@@ -41,6 +41,7 @@ fun textoDelPanel(p: KioskCodePanel): String = when (p.note) {
     KioskCodePanel.Note.OfflineConfirm -> "Sin conexión: no podemos confirmar tu código. $MOSTRADOR"
     KioskCodePanel.Note.CannotSend -> "No pudimos mandarte el código. $MOSTRADOR"
     KioskCodePanel.Note.Rejected -> "No pudimos registrar tu llegada. Pide ayuda en el mostrador."
+    KioskCodePanel.Note.ClassChanged -> "Tu clase cambió. Vuelve a tocar tu nombre."
     null -> p.reusedRetryInSeconds?.let { s ->
         "Si ya te llegó el código, úsalo. " + if (p.canResend) "Puedes pedir otro." else "Puedes pedir otro en $s s."
     } ?: run {

@@ -259,8 +259,15 @@ class KioskDriver @Inject constructor(
             val sigue = pendingDao.pendingIds(KioskTap.ACTION, ReservationRepository.MAX_ATTEMPTS).toSet()
             val actual = kiosk.content.value as? KioskContent.Roster
             if (actual != null) {
-                val nueva = actual.copy(people = actual.people.sinPalomita(quitar), porSubir = actual.porSubir intersect sigue)
+                // Codex r5: lo que ya subió cuenta YA (sus lugares, una sola vez) y se pide la lista con los totales del SERVIDOR.
+                val subieron = actual.porSubir - sigue - quitar
+                val nueva = actual.copy(
+                    people = actual.people.sinPalomita(quitar),
+                    porSubir = actual.porSubir intersect sigue,
+                    arrivedCount = actual.arrivedCount + actual.people.filter { it.reservationId in subieron }.sumOf { it.partySize },
+                )
                 if (nueva != actual) kiosk.show(nueva)
+                if (subieron.isNotEmpty()) pedirListaYa()
             }
         }
     }
@@ -334,15 +341,17 @@ class KioskDriver @Inject constructor(
                 // es como uno busca su propio nombre en una lista.
                 people = sortRoster(
                     roster.people.map {
-                        if (it.reservationId in enCola || it.reservationId in retenidas) it.copy(checkedIn = true) else it
+                        val p = it.copy(classSessionId = roster.classSessionId)
+                        if (it.reservationId in enCola || it.reservationId in retenidas) p.copy(checkedIn = true) else p
                     },
                 ),
                 // Lugares, no nombres: el contador es del SERVIDOR (con los ✓ retenidos encima).
                 arrivedCount = (roster.arrivedCount ?: roster.people.filter { it.checkedIn }.sumOf { it.partySize }) +
                     faltan.sumOf { it.partySize },
                 expectedCount = roster.expectedCount ?: roster.people.sumOf { it.partySize },
-                panels = previo?.panels.orEmpty().filterKeys { it in ids },
-                openPanelId = previo?.openPanelId?.takeIf { it in ids },
+                // «Tu clase cambió» se queda sus 5 s en el panel de quien lo recibió aunque su renglón ya no venga.
+                panels = previo?.panels.orEmpty().filter { (k, p) -> k in ids || p.note == Note.ClassChanged },
+                openPanelId = previo?.openPanelId?.takeIf { it in ids || previo.panels[it]?.note == Note.ClassChanged },
                 notice = previo?.notice,
                 classSessionId = roster.classSessionId,
                 // Codex r4 #6: la ✓ de la cola vieja se rotula aparte y no entra al contador del SERVIDOR.
@@ -410,6 +419,8 @@ class KioskDriver @Inject constructor(
     // MARK: - Comprar un paquete
 
     private fun showPacks() {
+        // Codex r5 #5: la lista que «Cancelar» restaura no se lleva cifras.
+        lista()?.let { r -> kiosk.show(r.copy(panels = r.panels.soltarCapturas())) }
         work?.cancel()
         work = scope.launch {
             kioskCheckIn.packs().fold(
@@ -535,6 +546,9 @@ class KioskDriver @Inject constructor(
             return
         }
         val id = person.reservationId
+        // Codex r5 #3: la clase es la del renglón PINTADO. Si la lista en memoria ya es de otra clase, no se pide nada: se trae
+        // la lista al día y se vuelve a tocar.
+        if (person.classSessionId != current.classSessionId) return pedirListaYa()
         if (person.checkedIn) return showNotice(KioskNotice.AlreadyArrived)
         // Codex r4 #5: cambiar de renglón borra lo que se tecleó a medias en el panel que estaba a la vista.
         val paneles = current.panels.mapValues { (k, p) -> if (k == current.openPanelId) p.sinCaptura() else p }
@@ -547,10 +561,10 @@ class KioskDriver @Inject constructor(
                 reservationId = id,
                 firstName = primerNombre(person.displayName),
                 stage = Stage.Sending,
-                classSessionId = current.classSessionId,
+                classSessionId = person.classSessionId,
             )
             kiosk.show(current.copy(panels = paneles + (id to panel), openPanelId = id, notice = null))
-            requestCode(id, current.classSessionId)
+            requestCode(id, person.classSessionId)
         }
         idleTimer(id)
     }
@@ -680,13 +694,21 @@ class KioskDriver @Inject constructor(
     }
 
     /**
-     * Codex r4 #3: la reserva ya no está en la clase que se ve. Se cierra su panel, se avisa «Tu clase cambió…» y se pide la
-     * lista al día (sin cancelar una compra en curso: la lista sólo pinta si es del reloj).
+     * Codex r4 #3 / r5: la reserva ya no está en la clase que se ve. «Tu clase cambió. Vuelve a tocar tu nombre.» va en SU
+     * panel (nunca en el aviso general, que puede ser el «¡Listo!» de otra), se pide la lista al día y a los 5 s se quita.
      */
-    private fun classChanged(id: String) {
-        dropPanel(id)
-        showNotice(KioskNotice.ClassChanged)
-        refreshJob?.cancel()
+    private suspend fun classChanged(id: String) {
+        mostrador(id, Note.ClassChanged)
+        pedirListaYa()
+        delay(KioskState.NOTICE_MS)
+        if (guardada()?.panels?.get(id)?.note == Note.ClassChanged) dropPanel(id)
+    }
+
+    /**
+     * La lista al día YA, sin cancelar una compra ni otra consulta (sólo pinta la más reciente, y sólo si la lista es del
+     * reloj).
+     */
+    private fun pedirListaYa() {
         refreshJob = scope.launch { refresh(force = true) }
     }
 
@@ -700,15 +722,20 @@ class KioskDriver @Inject constructor(
         val r = guardada() ?: return
         val person = r.people.firstOrNull { it.reservationId == id } ?: return
         confirmadasAqui[id] = refreshGen
-        val suma = !already && !person.checkedIn
+        // Codex r5: sus lugares cuentan si la lista todavía no los contaba (sin ✓, o ✓ «por subir»), también con
+        // ALREADY_CHECKED_IN (recepción la registró después del último refresco). Una vez: después ya tiene ✓ y no está
+        // «por subir». Los totales del SERVIDOR llegan con la lista que se pide aquí.
+        val suma = !person.checkedIn || id in r.porSubir
         editRoster {
             r.copy(
                 people = r.people.map { if (it.reservationId == id) it.copy(checkedIn = true) else it },
                 arrivedCount = if (suma) r.arrivedCount + person.partySize else r.arrivedCount,
+                porSubir = r.porSubir - id,
                 panels = r.panels - id,
                 openPanelId = r.openPanelId.takeIf { it != id },
             )
         }
+        pedirListaYa()
         // Otra alumna tiene su panel abierto: no se le tapa; Ana ya tiene su ✓.
         if (r.openPanelId != null && r.openPanelId != id) return
         showNotice(
@@ -735,8 +762,12 @@ class KioskDriver @Inject constructor(
         panelIdle?.cancel()
         val p = r.panels[id]
         // Codex r4 #5: la cifra tecleada a medias no se queda para quien llegue después.
-        if (p?.note == Note.Rejected) dropPanel(id) else kiosk.show(r.copy(openPanelId = null, panels = r.panels.mapValues { (k, v) -> if (k == id) v.sinCaptura() else v }))
+        if (p?.note == Note.Rejected || p?.note == Note.ClassChanged) dropPanel(id) else kiosk.show(r.copy(openPanelId = null, panels = r.panels.mapValues { (k, v) -> if (k == id) v.sinCaptura() else v }))
     }
+
+    /** Para dejar la lista sin cifras: la captura a medias se borra y el código guardado para «Reintentar» se suelta. */
+    private fun Map<String, KioskCodePanel>.soltarCapturas(): Map<String, KioskCodePanel> =
+        filterValues { !(it.stage == Stage.Mostrador && it.note == Note.OfflineConfirm) }.mapValues { it.value.sinCaptura() }
 
     /** Sólo la captura a medias se borra: con 2 cifras ya va (o se reintenta) la confirmación con su `attemptId`. */
     private fun KioskCodePanel.sinCaptura(): KioskCodePanel = if (stage == Stage.Enter && digits.isNotEmpty()) copy(digits = "") else this
@@ -748,7 +779,10 @@ class KioskDriver @Inject constructor(
         panelIdle?.cancel()
         panelIdle = scope.launch {
             delay(KioskState.PANEL_IDLE_MS)
-            if (lista()?.openPanelId == id) closeOpenPanel()
+            if (lista()?.openPanelId != id) return@launch
+            // Codex r5 #5: a los 60 s no queda NADA tecleado, tampoco el código guardado para «Reintentar» sin red.
+            if (lista()?.panels?.get(id)?.let { it.stage == Stage.Mostrador && it.note == Note.OfflineConfirm } == true) dropPanel(id)
+            else closeOpenPanel()
         }
     }
 

@@ -74,10 +74,20 @@ class KioskCodigoDriverTest {
     private fun ok(checkedInNow: Boolean = true, already: Boolean = false, attemptsLeft: Int = 2) =
         CodeConfirmed(already, checkedInNow, attemptsLeft, "Ana Ruiz", "Cama 4")
 
+    /** Lo que el SERVIDOR ya da por llegado: la lista por default lo trae (con sus lugares) en cuanto se confirma. */
+    private val servidor = mutableSetOf<String>()
+
+    private fun listaDelServidor() = listOf(ana, bea).let { gente ->
+        lista(
+            people = gente.map { if (it.reservationId in servidor) it.copy(checkedIn = true) else it },
+            arrived = gente.filter { it.reservationId in servidor }.sumOf { it.partySize },
+        )
+    }
+
     private val api = mockk<KioskCheckInApi>().also {
-        coEvery { it.roster() } returns Result.success(lista())
+        coEvery { it.roster() } coAnswers { Result.success(listaDelServidor()) }
         coEvery { it.requestCode(any(), any()) } returns Result.success(sent())
-        coEvery { it.confirmCode(any(), any(), any(), any()) } returns Result.success(ok())
+        coEvery { it.confirmCode(any(), any(), any(), any()) } coAnswers { servidor += firstArg<String>(); Result.success(ok()) }
     }
     private val dao = FakeReservationDao()
     private val retrier = mockk<ReservationActionsRetrier>().also { coEvery { it.drain(any()) } returns emptyMap() }
@@ -110,8 +120,9 @@ class KioskCodigoDriverTest {
         runCurrent()
     }
 
+    /** Como la pantalla: el toque lleva la clase del renglón pintado (Codex r5 #3). */
     private fun TestScope.tocar(p: KioskPerson) {
-        kiosk.onCheckIn?.invoke(p)
+        kiosk.onCheckIn?.invoke(if (p.classSessionId == null) p.copy(classSessionId = (kiosk.content.value as? KioskContent.Roster)?.classSessionId) else p)
         runCurrent()
     }
 
@@ -169,7 +180,8 @@ class KioskCodigoDriverTest {
 
     @Test
     fun `ya registrada al pedir - palomita y Ya habias registrado tu llegada`() = prueba {
-        coEvery { api.requestCode("r1", any()) } returns Result.success(CodeRequest.AlreadyCheckedIn)
+        // Recepción la registró después del último refresco: el SERVIDOR ya la cuenta.
+        coEvery { api.requestCode("r1", any()) } coAnswers { servidor += "r1"; Result.success(CodeRequest.AlreadyCheckedIn) }
         arrancar()
 
         tocar(ana)
@@ -178,7 +190,7 @@ class KioskCodigoDriverTest {
         assertNull(roster().openPanelId)
         assertFalse("r1" in roster().panels)
         assertEquals(KioskNotice.AlreadyArrived, roster().notice)
-        assertEquals(0, roster().arrivedCount)
+        assertEquals(2, roster().arrivedCount) // Codex r5: sus 2 lugares cuentan aunque ya estuviera registrada
     }
 
     @Test
@@ -296,15 +308,15 @@ class KioskCodigoDriverTest {
     }
 
     @Test
-    fun `ya estaba registrada al confirmar - palomita sin sumar lugares`() = prueba {
-        coEvery { api.confirmCode(any(), any(), any(), any()) } returns Result.success(ok(already = true))
+    fun `ya estaba registrada al confirmar - palomita y sus lugares cuentan una vez`() = prueba {
+        coEvery { api.confirmCode(any(), any(), any(), any()) } coAnswers { servidor += "r1"; Result.success(ok(already = true)) }
         arrancar()
         tocar(ana)
 
         teclear("07")
 
         assertTrue(persona("r1").checkedIn)
-        assertEquals(0, roster().arrivedCount)
+        assertEquals(2, roster().arrivedCount)
         assertEquals(KioskNotice.AlreadyArrived, roster().notice)
     }
 
@@ -349,7 +361,7 @@ class KioskCodigoDriverTest {
 
     @Test
     fun `codigo incorrecto pero el SERVIDOR ya la tiene - palomita y aviso`() = prueba {
-        coEvery { api.confirmCode(any(), any(), any(), any()) } returns Result.failure(KioskCheckInApi.WrongCode(1, true))
+        coEvery { api.confirmCode(any(), any(), any(), any()) } coAnswers { servidor += "r1"; Result.failure(KioskCheckInApi.WrongCode(1, true)) }
         arrancar()
         tocar(ana)
 
@@ -478,8 +490,8 @@ class KioskCodigoDriverTest {
         coEvery { api.requestCode("r2", any()) } returns Result.success(sent())
         arrancar()
 
-        kiosk.onCheckIn?.invoke(ana); runCurrent()
-        kiosk.onCheckIn?.invoke(bea); runCurrent()
+        tocar(ana)
+        tocar(bea)
         assertEquals("r2", roster().openPanelId)
         assertEquals(Stage.Enter, roster().panels["r2"]!!.stage)
 
@@ -492,7 +504,7 @@ class KioskCodigoDriverTest {
 
     @Test
     fun `Ana confirma mientras Bea tiene su panel - Ana recibe su palomita sin taparle el panel a Bea`() = prueba {
-        coEvery { api.confirmCode("r1", any(), any(), any()) } coAnswers { delay(5_000); Result.success(ok()) }
+        coEvery { api.confirmCode("r1", any(), any(), any()) } coAnswers { delay(5_000); servidor += "r1"; Result.success(ok()) }
         arrancar()
         tocar(ana); teclear("07")
         tocar(bea)
@@ -609,6 +621,7 @@ class KioskCodigoDriverTest {
             when (llamadas) {
                 1 -> Result.success(lista())
                 2 -> { delay(5_000); Result.success(lista()) } // salió ANTES de la confirmación
+                3 -> Result.success(listaDelServidor()) // la que se pide al confirmar: el SERVIDOR ya la tiene
                 else -> Result.success(lista()) // salió DESPUÉS: recepción la deshizo
             }
         }
@@ -634,7 +647,8 @@ class KioskCodigoDriverTest {
         var llamadas = 0
         coEvery { api.roster() } coAnswers {
             llamadas++
-            Result.success(if (llamadas == 1) lista() else lista(clase = "c2"))
+            // 1 y 2 (la que se pide al confirmar) son de c1; después cambia la clase.
+            Result.success(if (llamadas <= 2) listaDelServidor() else lista(clase = "c2"))
         }
         arrancar()
         tocar(bea)
@@ -713,33 +727,95 @@ class KioskCodigoDriverTest {
     }
 
     @Test
-    fun `r4 3 - 409 clase cambiada al pedir - cierra el panel, avisa y refresca la lista`() = prueba {
+    fun `r4 3 - 409 clase cambiada al pedir - el aviso va en SU panel, se refresca la lista y a los 5 s se quita`() = prueba {
         coEvery { api.requestCode("r1", any()) } returns Result.failure(KioskCheckInApi.ClassChanged("x"))
         coEvery { api.roster() } returnsMany listOf(Result.success(lista()), Result.success(lista(people = listOf(bea))))
         arrancar()
 
         tocar(ana)
 
-        assertNull(roster().openPanelId)
-        assertFalse("r1" in roster().panels)
-        assertEquals(KioskNotice.ClassChanged, roster().notice)
+        assertEquals(Note.ClassChanged, panel().note)
+        assertEquals("Tu clase cambió. Vuelve a tocar tu nombre.", textoDelPanel(panel()))
+        assertNull(roster().notice)
         coVerify(exactly = 2) { api.roster() }
         assertEquals(listOf("r2"), roster().people.map { it.reservationId })
+
+        advanceTimeBy(KioskState.NOTICE_MS + 1)
+        assertFalse("r1" in roster().panels)
+        assertNull(roster().openPanelId)
     }
 
     @Test
-    fun `r4 3 - 409 clase cambiada al confirmar - cierra el panel, avisa y refresca la lista`() = prueba {
+    fun `r4 3 - 409 clase cambiada al confirmar - aviso en su panel, sin palomita y se refresca`() = prueba {
         coEvery { api.confirmCode(any(), any(), any(), any()) } returns Result.failure(KioskCheckInApi.ClassChanged("x"))
         arrancar()
         tocar(ana)
 
         teclear("07")
 
-        assertNull(roster().openPanelId)
-        assertFalse("r1" in roster().panels)
+        assertEquals(Note.ClassChanged, panel().note)
         assertFalse(persona("r1").checkedIn)
-        assertEquals(KioskNotice.ClassChanged, roster().notice)
         coVerify(exactly = 2) { api.roster() }
+    }
+
+    @Test
+    fun `r5 3 - el toque lleva la clase del renglon pintado y si ya no coincide se refresca sin pedir nada`() = prueba {
+        arrancar()
+
+        tocar(ana.copy(classSessionId = "c-vieja"))
+
+        coVerify(exactly = 0) { api.requestCode(any(), any()) }
+        assertNull(roster().openPanelId)
+        coVerify(exactly = 2) { api.roster() }
+        assertEquals("c1", persona("r1").classSessionId) // la lista pintada lleva su clase en cada renglón
+    }
+
+    @Test
+    fun `r5 5 - el CLASS_CHANGED tardio de A no borra el Listo de B`() = prueba {
+        coEvery { api.requestCode("r1", any()) } coAnswers { delay(3_000); Result.failure(KioskCheckInApi.ClassChanged("x")) }
+        arrancar()
+        tocar(ana)
+        tocar(bea)
+        teclear("07")
+        assertEquals(KioskNotice.Arrived("Bea", "Cama 4"), roster().notice)
+
+        advanceTimeBy(3_001)
+
+        assertEquals(KioskNotice.Arrived("Bea", "Cama 4"), roster().notice)
+        assertEquals(Note.ClassChanged, panel("r1").note)
+    }
+
+    @Test
+    fun `r5 regresion - una reserva de 2 lugares que confirma pasa de 0 de 3 a 2 de 3 y no se cuenta dos veces`() = prueba {
+        coEvery { api.confirmCode(any(), any(), any(), any()) } coAnswers {
+            delay(100) // el SERVIDOR registra; la lista siguiente ya la trae
+            servidor += firstArg<String>()
+            Result.success(ok())
+        }
+        arrancar()
+        assertEquals("0 de 3 ya llegaron", contadorDeLlegadas(roster()))
+        tocar(ana)
+        kiosk.onCodeDigit?.invoke("0"); kiosk.onCodeDigit?.invoke("7")
+        advanceTimeBy(101)
+
+        assertEquals("2 de 3 ya llegaron", contadorDeLlegadas(roster()))
+        coVerify(exactly = 2) { api.roster() } // se pidió la lista en cuanto llegó
+        runCurrent()
+        assertEquals("2 de 3 ya llegaron", contadorDeLlegadas(roster()))
+    }
+
+    @Test
+    fun `r5 regresion - ALREADY_CHECKED_IN de alguien sin palomita suma sus lugares una vez`() = prueba {
+        coEvery { api.roster() } returnsMany listOf(Result.success(lista(arrived = 0)), Result.success(lista(people = listOf(ana.copy(checkedIn = true), bea), arrived = 2)))
+        coEvery { api.requestCode("r1", any()) } coAnswers { delay(50); Result.success(CodeRequest.AlreadyCheckedIn) }
+        arrancar()
+
+        tocar(ana)
+        advanceTimeBy(51)
+        runCurrent()
+
+        assertTrue(persona("r1").checkedIn)
+        assertEquals(2, roster().arrivedCount)
     }
 
     @Test
@@ -779,6 +855,39 @@ class KioskCodigoDriverTest {
 
         assertNull(roster().openPanelId)
         assertEquals("", panel().digits)
+    }
+
+    @Test
+    fun `r5 5 - a los 60 s tambien se suelta el codigo guardado sin red y al reabrir no queda Reintentar`() = prueba {
+        coEvery { api.confirmCode(any(), any(), any(), any()) } returns Result.failure(IOException())
+        arrancar()
+        tocar(ana); teclear("07")
+        assertEquals(Note.OfflineConfirm, panel().note)
+
+        advanceTimeBy(KioskState.PANEL_IDLE_MS + 1)
+        assertFalse("r1" in roster().panels)
+
+        tocar(ana)
+        assertEquals(Stage.Enter, panel().stage)
+        assertEquals("", panel().digits)
+        assertNull(panel().attemptId)
+        coVerify(exactly = 2) { api.requestCode("r1", any()) }
+    }
+
+    @Test
+    fun `r5 5 - ir a Comprar paquete no deja cifras en la lista guardada`() = prueba {
+        coEvery { api.confirmCode("r2", any(), any(), any()) } returns Result.failure(IOException())
+        coEvery { api.packs() } returns Result.success(listOf(KioskCheckInApi.Pack("p1", "10 clases", 150_000, null, 30)))
+        arrancar()
+        tocar(bea); teclear("07") // Bea: código guardado para «Reintentar» sin red
+        tocar(ana); teclear("0")  // Ana: una cifra a medias
+
+        invocar(kiosk.onSeePacks)
+        assertTrue(kiosk.content.value is KioskContent.Offer)
+
+        val guardada = kiosk.lastRoster!!
+        assertEquals("", guardada.panels.getValue("r1").digits)
+        assertFalse("r2" in guardada.panels)
     }
 
     @Test
@@ -845,5 +954,30 @@ class KioskCodigoDriverTest {
 
         assertEquals(KioskContent.Welcome, kiosk.content.value)
         assertTrue(kiosk.sinRed.value)
+    }
+
+    @Test
+    fun `r5 regresion - al subir un toque de la cola vieja el total lo refleja ya y la lista al dia no lo cuenta dos veces`() = prueba {
+        dao.insert(
+            com.avoqado.pos.reservations.data.PendingReservationActionEntity(
+                reservationId = "r1",
+                action = KioskTap.ACTION,
+                payloadJson = KioskTap.payload("v1", C, 60_000),
+            ),
+        )
+        coEvery { retrier.drain(KioskTap.ACTION) } coAnswers { dao.rows.clear(); servidor += "r1"; emptyMap() }
+        var llamadas = 0
+        coEvery { api.roster() } coAnswers {
+            llamadas++
+            if (llamadas == 1) Result.success(lista(arrived = 0)) else { delay(1_000); Result.success(listaDelServidor()) }
+        }
+        arrancar()
+
+        assertTrue(roster().porSubir.isEmpty())
+        assertEquals("2 de 3 ya llegaron", contadorDeLlegadas(roster()))
+        assertEquals(2, llamadas) // se pidió la lista en cuanto subió
+
+        advanceTimeBy(1_001)
+        assertEquals("2 de 3 ya llegaron", contadorDeLlegadas(roster()))
     }
 }

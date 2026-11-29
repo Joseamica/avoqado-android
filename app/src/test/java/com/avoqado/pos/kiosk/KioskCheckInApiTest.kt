@@ -331,22 +331,29 @@ class KioskCheckInApiTest {
     }
 
     @Test
-    fun `r4 7 - el registro HTTP de depuracion no imprime el codigo, pero sigue leyendo el code de un error`() = runTest {
+    fun `r5 7 - el registro HTTP de depuracion omite los cuerpos de pedir y de confirmar el codigo`() = runTest {
         val lineas = mutableListOf<String>()
         val cliente = OkHttpClient.Builder()
             .addInterceptor(com.avoqado.pos.core.di.registroDeRed(depuracion = true) { lineas += it })
             .build()
         val storage = mockk<SecureStorage> { every { venueId } returns "v1" }
         val conRegistro = KioskCheckInApi(storage, cliente) { server.url("/api/v1").toString().trimEnd('/') }
+        server.enqueue(MockResponse().setBody("""{"outcome":"SENT","phoneHint":"21","channels":{"whatsapp":true},"attemptsLeft":3,"deliveriesLeft":2,"resendInMs":30000}"""))
         server.enqueue(MockResponse().setResponseCode(422).setBody("""{"message":"x","code":"KIOSK_CODE_WRONG","details":{"attemptsLeft":2}}"""))
+        server.enqueue(MockResponse().setBody("""{"packs":[]}"""))
 
-        conRegistro.confirmCode("r1", "93", "att-1", "c1")
+        conRegistro.requestCode("r1", "clase-1")
+        conRegistro.confirmCode("r1", "93", "att-1", "clase-1")
+        conRegistro.packs()
 
-        assertEquals("""{"attemptId":"att-1","code":"93","classSessionId":"c1"}""", server.takeRequest().body.readUtf8())
+        assertEquals("""{"classSessionId":"clase-1"}""", server.takeRequest().body.readUtf8())
+        assertEquals("""{"attemptId":"att-1","code":"93","classSessionId":"clase-1"}""", server.takeRequest().body.readUtf8())
         val registro = lineas.joinToString("\n")
-        assertTrue(registro, registro.contains("/code/confirm"))
-        assertFalse(registro, registro.contains("\"93\""))
-        assertTrue(registro, registro.contains("\"code\":\"██\""))
-        assertTrue(registro, registro.contains("KIOSK_CODE_WRONG"))
+        assertTrue(registro, registro.contains("/reservations/r1/code (cuerpo omitido)"))
+        assertTrue(registro, registro.contains("/reservations/r1/code/confirm (cuerpo omitido)"))
+        // Ni el cuerpo de ida ni el de vuelta de las dos rutas.
+        listOf("clase-1", "att-1", "93", "phoneHint", "KIOSK_CODE_WRONG").forEach { assertFalse(it, registro.contains(it)) }
+        // Las demás rutas sí siguen con su cuerpo.
+        assertTrue(registro, registro.contains("""{"packs":[]}"""))
     }
 }

@@ -349,8 +349,10 @@ private fun CodePanel(
     val gris = panel.note == KioskCodePanel.Note.OfflineSend || panel.note == KioskCodePanel.Note.OfflineConfirm
     val sinSalida = panel.stage == KioskCodePanel.Stage.Mostrador
     val aviso = panel.note != null
+    // «Tu clase cambió» tampoco es error (gris), pero no lleva «Reintentar»: se vuelve a tocar el nombre.
+    val claseCambio = panel.note == KioskCodePanel.Note.ClassChanged
     val colorAviso = when {
-        gris || !aviso -> MaterialTheme.colorScheme.onSurfaceVariant
+        gris || claseCambio || !aviso -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.error
     }
     Column(
@@ -371,7 +373,7 @@ private fun CodePanel(
         Text(
             text = textoDelPanel(panel),
             fontSize = if (compact) 17.sp else 19.sp,
-            fontWeight = if (aviso && !gris) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (aviso && !gris && !claseCambio) FontWeight.SemiBold else FontWeight.Normal,
             textAlign = TextAlign.Center,
             color = colorAviso,
         )
@@ -453,9 +455,7 @@ private fun Notice(notice: KioskNotice?, onOk: () -> Unit) {
         val (titulo, detalle) = when (notice) {
             is KioskNotice.Arrived -> "¡Listo, ${notice.firstName}!" to notice.spotLabel
             KioskNotice.AlreadyArrived -> "Ya habías registrado tu llegada" to null
-            KioskNotice.ClassChanged -> "Tu clase cambió." to "Vuelve a tocar tu nombre."
         }
-        val llego = notice !is KioskNotice.ClassChanged
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -464,15 +464,13 @@ private fun Notice(notice: KioskNotice?, onOk: () -> Unit) {
                 .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (llego) {
-                Box(
-                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(Success),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("✓", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-                Spacer(Modifier.width(AvoqadoTheme.spacing.lg))
+            Box(
+                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(Success),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("✓", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
+            Spacer(Modifier.width(AvoqadoTheme.spacing.lg))
             Column(modifier = Modifier.weight(1f)) {
                 Text(titulo, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                 if (detalle != null) {
