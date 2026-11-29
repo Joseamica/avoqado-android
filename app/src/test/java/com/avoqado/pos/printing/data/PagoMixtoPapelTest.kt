@@ -112,7 +112,7 @@ class PagoMixtoPapelTest {
                 PagoDelTicket("Efectivo", 6_008, recibidoCents = 6_000, redondeoCents = -8),
             ),
         ))
-        assertEquals(1, lines.count { it.trimStart().startsWith("TOTAL", ignoreCase = true) && "$100.21" in it })
+        assertEquals(1, lines.filasCon("total", "$100.21").filterNot { "subtotal" in it.lowercase() }.size)
         assertEquals(1, lines.filasCon("efectivo", "$60.08").size)
         assertEquals(1, lines.filasCon("redondeo", "-$0.08").size)
         assertEquals(1, lines.filasCon("recibió", "$60.00").size)
