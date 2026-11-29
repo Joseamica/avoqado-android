@@ -39,6 +39,7 @@ import io.mockk.unmockkStatic
 import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -144,18 +145,31 @@ class KDSViewModelTest {
         ).also { it.refrescar() }
     }
 
-    /** Codex 3.6 (#2): un `KdsPrefs` REAL sobre un disco en memoria (patrón de `KdsPrefsTest`): sobrevive al ViewModel. */
+    /**
+     * hz:128dcac1:D1: el archivo de la tablet, como Android: `apply()` cambia la memoria ya y el disco «después» (aquí nunca);
+     * `commit()`, los dos. [reiniciar] = la tablet se apagó: la memoria vuelve a lo que tiene el disco.
+     */
+    private class ArchivoDeLaTablet {
+        val memoria = mutableMapOf<String, Any?>()
+        val disco = mutableMapOf<String, Any?>()
+        fun reiniciar() { memoria.clear(); memoria.putAll(disco) }
+    }
+    private val archivo = ArchivoDeLaTablet()
+
+    /** Codex 3.6 (#2): un `KdsPrefs` REAL sobre el [archivo] de la tablet (patrón de `KdsPrefsTest`): sobrevive al ViewModel. */
     private fun prefsEnDisco(estacion: String = "st-barra"): KdsPrefs {
-        val guardado = mutableMapOf<String, Any?>()
+        val cambios = mutableMapOf<String, Any?>()
         val editor = mockk<SharedPreferences.Editor>()
         val sp = mockk<SharedPreferences>()
-        every { sp.getString(any(), any()) } answers { guardado[firstArg<String>()] as String? ?: secondArg<String?>() }
-        every { sp.getBoolean(any(), any()) } answers { guardado[firstArg<String>()] as Boolean? ?: secondArg<Boolean>() }
+        every { sp.getString(any(), any()) } answers { archivo.memoria[firstArg<String>()] as String? ?: secondArg<String?>() }
+        every { sp.getBoolean(any(), any()) } answers { archivo.memoria[firstArg<String>()] as Boolean? ?: secondArg<Boolean>() }
         every { sp.edit() } returns editor
-        every { editor.putString(any(), any()) } answers { guardado[firstArg<String>()] = secondArg<String?>(); editor }
-        every { editor.apply() } just Runs
+        every { editor.putString(any(), any()) } answers { cambios[firstArg<String>()] = secondArg<String?>(); editor }
+        every { editor.apply() } answers { archivo.memoria.putAll(cambios); cambios.clear() }
+        every { editor.commit() } answers { archivo.memoria.putAll(cambios); archivo.disco.putAll(cambios); cambios.clear(); true }
         val context = mockk<Context> { every { getSharedPreferences("avoqado_kds", Context.MODE_PRIVATE) } returns sp }
-        return KdsPrefs(context).also { it.guardarEstacion("v1", estacion) }
+        // La estación ya estaba en el disco desde antes.
+        return KdsPrefs(context).also { it.io = Dispatchers.Unconfined; it.guardarEstacion("v1", estacion); archivo.disco.putAll(archivo.memoria) }
     }
 
     private val sinInternet = Result.failure<List<KDSOrder>>(IOException("sin internet"))
@@ -975,7 +989,10 @@ class KDSViewModelTest {
         assertEquals("una foto de hace 13 h ya no es la cocina de hoy", emptyList<String>(), vieja.comandas.value.map { it.id })
     }
 
-    /** Lo terminado EN LÍNEA no puede regresar de la foto al reabrir sin internet: la cocina lo volvería a preparar. */
+    /**
+     * Lo terminado EN LÍNEA no puede regresar de la foto al reabrir sin internet: la cocina lo volvería a preparar.
+     * hz:128dcac1:D1 #3: tampoco si la tablet se apaga justo después del 200 (la foto ya está en el disco, no sólo en memoria).
+     */
     @Test
     fun `P1 lo marcado LISTO en linea no regresa de la foto al reabrir sin internet`() = runTest {
         coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
@@ -983,10 +1000,36 @@ class KDSViewModelTest {
         val antes = armar(kdsPrefs = disco)
         antes.listo("k1")
         runCurrent()
+        archivo.reiniciar()
 
         val despues = armar(kdsPrefs = disco, lectura = sinInternet)
 
         assertEquals(listOf("k2"), despues.comandas.value.map { it.id })
+    }
+
+    /**
+     * hz:128dcac1:D1 #1: la foto quita SÓLO lo que el SERVIDOR confirmó. Un «Listo» que sigue en camino (y luego falla) no se borra
+     * de la foto: ni por el 200 de otra comanda ni por una lectura que salió antes. Si no, al reabrir sin red ya no estaba.
+     */
+    @Test
+    fun `D1 1 el Listo confirmado de una comanda no quita de la foto otra que sigue en camino`() = runTest {
+        val disco = prefsEnDisco()
+        val vm = armar(kdsPrefs = disco) // k1 y k2
+        val bump = CompletableDeferred<Result<Unit>>()
+        coEvery { repo.bumpOrder("k1") } coAnswers { bump.await() }
+        coEvery { repo.bumpOrder("k2") } returns Result.success(Unit)
+
+        vm.listo("k1")
+        runCurrent()
+        vm.listo("k2")
+        runCurrent()
+        vm.refrescar() // una lectura que salió antes: todavía trae las dos
+        bump.complete(Result.failure(KdsHttpException(409, null, "no se pudo")))
+        advanceUntilIdle()
+        assertEquals("k1 regresa a la pantalla", listOf("k1"), vm.comandas.value.map { it.id })
+
+        val reabierta = armar(kdsPrefs = disco, lectura = sinInternet)
+        assertEquals("y a la foto", listOf("k1"), reabierta.comandas.value.map { it.id })
     }
 
     private class PantallaDePrueba : LifecycleOwner {
@@ -1537,6 +1580,79 @@ class KDSViewModelTest {
         advanceUntilIdle()
         assertEquals("Comanda terminada", vm.exito.value)
         assertTrue(vm.comandas.value.none { it.id == terminarDe })
+    }
+
+    /** hz:128dcac1:D1 #1 (Codex código r7 #1): la foto de «Terminar» quita SÓLO esa comanda, no un «Listo» de otra en camino. */
+    @Test fun `D1 1 Terminar no quita de la foto un Listo de otra comanda que sigue en camino`() = runTest {
+        val disco = prefsEnDisco()
+        val c = conTiempos()
+        val vm = armar(comandas = listOf(c, comanda("k1", 1_000)), kdsPrefs = disco, preparacion = preparacion)
+        advanceUntilIdle()
+        val bump = CompletableDeferred<Result<Unit>>()
+        coEvery { repo.bumpOrder("k1") } coAnswers { bump.await() }
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
+        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.failure(IOException("se fue la red"))
+
+        vm.listo("k1")
+        runCurrent()
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+        assertEquals("Comanda terminada", vm.exito.value)
+        bump.complete(Result.failure(KdsHttpException(409, null, "no se pudo")))
+        advanceUntilIdle()
+
+        val reabierta = armar(kdsPrefs = disco, lectura = sinInternet)
+        assertEquals(listOf("k1"), reabierta.comandas.value.map { it.id })
+    }
+
+    /**
+     * hz:128dcac1:D1 #2 (Codex código r7 #2): el 200 de «Terminar» llega tarde, cuando la tablet ya leyó la comanda de regreso
+     * (la deshicieron: revisión más nueva que la del 200). Como N6: no se esconde, no sale de la foto y no se dice «terminada».
+     */
+    @Test fun `D1 2 un 200 tardio de Terminar no esconde la comanda que la tablet ya leyo deshecha`() = runTest {
+        val disco = prefsEnDisco()
+        val c = conTiempos()
+        val vm = armar(comandas = listOf(c, comanda("k1", 1_000)), kdsPrefs = disco, preparacion = preparacion)
+        advanceUntilIdle()
+        val respuesta = CompletableDeferred<com.avoqado.pos.kds.data.TerminarRespuesta>()
+        coEvery { repo.terminar(terminarDe, any()) } coAnswers { respuesta.await() }
+
+        vm.terminarComanda(c)
+        runCurrent()
+        val deshecha = c.copy(items = c.items.map { it.copy(preparationRevision = 5) })
+        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns
+            Result.success(KDSRepository.BoardPage(listOf(deshecha, comanda("k1", 1_000))))
+        vm.refrescar()
+        advanceUntilIdle()
+        // Se va la red antes de la relectura de después del 200.
+        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.failure(IOException("se fue la red"))
+        respuesta.complete(com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))) // revisión 4
+        advanceUntilIdle()
+
+        assertTrue("se sigue viendo", vm.comandas.value.any { it.id == terminarDe })
+        assertNull("no se dice terminada", vm.exito.value)
+        val reabierta = armar(kdsPrefs = disco, lectura = sinInternet)
+        assertEquals("y sigue en la foto", setOf(terminarDe, "k1"), reabierta.comandas.value.map { it.id }.toSet())
+    }
+
+    /** hz:128dcac1:D1 #3 (Codex código r7 #3): al decir «Comanda terminada» la foto ya está en el disco, no sólo en memoria. */
+    @Test fun `D1 3 al decir Comanda terminada la foto ya esta en el disco`() = runTest {
+        val disco = prefsEnDisco()
+        val c = conTiempos()
+        val vm = armar(comandas = listOf(c, comanda("k1", 1_000)), kdsPrefs = disco, preparacion = preparacion)
+        advanceUntilIdle()
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
+        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.failure(IOException("se fue la red"))
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+        assertEquals("Comanda terminada", vm.exito.value)
+        archivo.reiniciar() // la tablet se apagó justo después del aviso
+
+        val reabierta = armar(kdsPrefs = disco, lectura = sinInternet)
+        assertEquals(listOf("k1"), reabierta.comandas.value.map { it.id })
     }
 
     @Test fun `D2 tras el 200 si fallan la cache y la relectura igual dice Comanda terminada y relee despues`() = runTest {

@@ -6,6 +6,8 @@ import io.mockk.Runs
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -30,6 +32,7 @@ class KdsPrefsTest {
         every { editor.putString(any(), any()) } answers { guardado[firstArg<String>()] = secondArg<String?>(); editor }
         every { editor.putBoolean(any(), any()) } answers { guardado[firstArg<String>()] = secondArg<Boolean>(); editor }
         every { editor.apply() } just Runs
+        every { editor.commit() } returns true
     }
 
     @Test
@@ -41,8 +44,8 @@ class KdsPrefsTest {
     }
 
     @Test
-    fun `la foto del tablero conserva impresionReparto y una foto vieja sin el campo se lee con null`() {
-        val kds = KdsPrefs(context)
+    fun `la foto del tablero conserva impresionReparto y una foto vieja sin el campo se lee con null`() = runTest {
+        val kds = KdsPrefs(context).also { it.io = Dispatchers.Unconfined }
         val ir = com.avoqado.pos.kds.domain.ImpresionReparto("RAPPI", "cA", false, "cB")
         val o = com.avoqado.pos.kds.domain.KDSOrder(
             id = "k1", orderNumber = "1", orderType = "Delivery", items = emptyList(), createdAt = 1L,
@@ -53,6 +56,25 @@ class KdsPrefsTest {
 
         guardado["board_v_old"] = """{"tomadaEnMillis":1000,"comandas":[{"id":"k1","orderNumber":"1","orderType":"Delivery","items":[],"createdAt":1,"status":"NEW"}]}"""
         assertNull(kds.foto("v", "old", ahora = 2_000L)!!.single().impresionReparto)
+    }
+
+    /**
+     * hz:128dcac1:D1 #3: si el disco no acepta la foto, Android ya cambió su memoria (aquí, `putString` escribe de una vez): se
+     * regresa a la anterior, que es la que hay en el disco, y lo dice con `false`.
+     */
+    @Test
+    fun `si el disco no acepta la foto la memoria vuelve a la anterior y lo dice`() = runTest {
+        val kds = KdsPrefs(context).also { it.io = Dispatchers.Unconfined }
+        fun foto(id: String) = listOf(com.avoqado.pos.kds.domain.KDSOrder(
+            id = id, orderNumber = "1", orderType = "Mesa 1", items = emptyList(), createdAt = 1L,
+            status = com.avoqado.pos.kds.domain.KDSOrderStatus.NEW,
+        ))
+        assertTrue(kds.guardarFoto("v", "s", foto("k1"), tomadaEnMillis = 1_000L))
+
+        every { editor.commit() } returns false
+        assertFalse(kds.guardarFoto("v", "s", foto("k2"), tomadaEnMillis = 1_000L))
+
+        assertEquals(listOf("k1"), kds.foto("v", "s", ahora = 2_000L)!!.map { it.id })
     }
 
     @Test

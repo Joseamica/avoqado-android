@@ -228,6 +228,12 @@ class KDSViewModel @Inject constructor(
      * ya no la esconde.
      */
     private val revisionesDeTerminar = mutableMapOf<String, Map<String, Int>>()
+    /**
+     * hz:128dcac1:D1 #1: de las protegidas por M4, las que el SERVIDOR ya confirmó (200 de «Listo», del lote o de «Terminar»).
+     * Sólo éstas salen de la foto: un «Listo» en camino puede fallar. Se poda con `bumpsVigentes()`, así que lo que M4 suelta
+     * (falla, «Deshacer», N6, el servidor ya no la manda, 15 s) regresa a la foto.
+     */
+    private val confirmadas = mutableSetOf<String>()
 
     // Etapa 3 del KDS (3.5, D9): las dos fuentes de la mezcla por folio.
     private var delServidor: List<KDSOrder> = emptyList()
@@ -406,10 +412,12 @@ class KDSViewModel @Inject constructor(
                 // hz:6ee38407:D2 regla D: otra pantalla terminó una comanda que aquí sólo estaba por el WiFi: no se vuelve a pintar.
                 val cerradas = foliosLocalesCerrados(locales, page.cerradasRecientes)
                 if (cerradas.isNotEmpty()) locales = locales.filterNot { it.sourceKey in cerradas }
-                guardarFoto()
                 publicar(desdeServidor = true)
                 // Después de publicar: la cocina ve el pedido primero, el papel sale enseguida.
                 viewModelScope.launch { impresion.imprimirPendientes(delServidor.filterNot { it.id in bumpsVigentes() }) }
+                // hz:128dcac1:D1 #3: la foto ya en el disco ANTES de retirar las copias del WiFi: si la tablet se apaga en medio,
+                // queda una de las dos.
+                guardarFoto()
                 // Ronda 1: la copia del servidor gana también en el disco. La local pendiente de estos folios sobra; si se
                 // quedara, al terminarla en línea (aquí u otra pantalla) el servidor deja de mandarla y resucitaba.
                 // I1 (revisión T8): también los de la lectura ANTERIOR — si la copia del WiFi llegó después de la lectura
@@ -443,15 +451,19 @@ class KDSViewModel @Inject constructor(
     }
 
     /**
-     * Codex 3.6 (#2): la foto del aparato = lo que la pantalla muestra del servidor: lo último que devolvió, menos los LISTO
-     * en vuelo o recién confirmados (M4). Una comanda terminada en línea que regresara de la foto al reabrir sin internet, la
-     * cocina la volvería a preparar. Se reescribe en cada lectura buena y al confirmar un LISTO.
+     * Codex 3.6 (#2): la foto del aparato = lo último que devolvió el servidor, menos lo que ya confirmó como terminado
+     * ([confirmadas]). Una comanda terminada en línea que regresara de la foto al reabrir sin internet, la cocina la volvería a
+     * preparar. hz:128dcac1:D1 #1: un «Listo» todavía en camino SÍ se queda (la pantalla lo esconde, la foto no): si falla y la
+     * tablet se reinicia sin red, no estaría en ningún lado. Se reescribe en cada lectura buena y al confirmar un «Listo».
+     * Al regresar ya está en el disco (#3).
      */
-    private fun guardarFoto() {
+    private suspend fun guardarFoto() {
         val estacion = estacionDelServidor ?: return
         val venueId = kdsRepository.venueIdActual() ?: return
-        val enVuelo = bumpsVigentes()
-        prefs.guardarFoto(venueId, estacion, delServidor.filterNot { it.id in enVuelo })
+        confirmadas.retainAll(bumpsVigentes())
+        if (!prefs.guardarFoto(venueId, estacion, delServidor.filterNot { it.id in confirmadas })) {
+            Log.w(TAG, "El disco no aceptó la foto del tablero: al reabrir sin red se ve la anterior hasta la siguiente lectura buena")
+        }
     }
 
     /**
@@ -645,9 +657,17 @@ class KDSViewModel @Inject constructor(
                             bumpsRecientes[id] = System.currentTimeMillis()
                             revisionesDeTerminar[id] = vista.items.associate { it.id to it.preparationRevision } +
                                 r.items.associate { it.id to it.preparationRevision }
+                            // hz:128dcac1:D1 #2: N6 con lo que la tablet YA leyó. Si la trajo de regreso con una revisión más nueva
+                            // (la deshicieron mientras el 200 venía en camino), este 200 tardío no la esconde ni la quita de la foto.
+                            soltarTerminadasQueRegresaron(delServidor)
+                        }
+                        val seEsconde = terminada && id in bumpsRecientes
+                        if (seEsconde) {
+                            confirmadas += id
                             // R3-4 / r4 #4: la proyección que un sondeo armó ANTES del 200 queda invalidada.
                             preparationEpoch++
                             try { guardarFoto() }
+                            catch (e: CancellationException) { throw e }
                             catch (e: Exception) { Log.w(TAG, "No se guardó la foto tras Terminar (la relectura la corrige): ${e.message}") }
                         }
                         try {
@@ -658,7 +678,7 @@ class KDSViewModel @Inject constructor(
                         catch (e: Exception) { Log.w(TAG, "No se guardó la respuesta de Terminar (la relectura la corrige): ${e.message}") }
                         if (r.pendientesDeLiberar.isNotEmpty()) {
                             _aviso.value = AvisoDeCocina(TextosDeCocina.cajaTieneQueLiberar(r.pendientesDeLiberar), esError = false)
-                        } else if (terminada) {
+                        } else if (seEsconde) {
                             _exito.value = TextosDeCocina.COMANDA_TERMINADA
                             // R3-4: sale sólo esta tarjeta (las demás conservan su proyección: un «Preparando» guardado aquí no
                             // regresa a «Pendiente»).
@@ -810,7 +830,11 @@ class KDSViewModel @Inject constructor(
         // M4: protege contra un sondeo que ya estaba en vuelo y todavía no sabe de este bump.
         bumpsRecientes[id] = System.currentTimeMillis()
         viewModelScope.launch {
-            kdsRepository.bumpOrder(id).onSuccess { guardarFoto() }.onFailure { e ->
+            kdsRepository.bumpOrder(id).onSuccess {
+                // hz:128dcac1:D1 #1/#2: confirmada sólo si sigue protegida (un «Deshacer» confirmado mientras tanto ya la soltó).
+                if (id in bumpsVigentes()) confirmadas += id
+                guardarFoto()
+            }.onFailure { e ->
                 bumpsRecientes.remove(id)
                 if (esSinRed(e) && comanda.sourceKey != null) {
                     // D10: sin red, con folio ⇒ marca BUMP por la cola + `listaEnMillis`. Sale de la pantalla y NO dice error.
@@ -881,6 +905,7 @@ class KDSViewModel @Inject constructor(
         viewModelScope.launch {
             kdsRepository.bumpBatch(delServidorIds)
                 .onSuccess {
+                    confirmadas += delServidorIds.intersect(bumpsVigentes()) // hz:128dcac1:D1 #1, como en listo()
                     guardarFoto()
                     refrescarTablero()
                 }
