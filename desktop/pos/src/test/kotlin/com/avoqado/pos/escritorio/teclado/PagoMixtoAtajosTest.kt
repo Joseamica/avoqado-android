@@ -187,8 +187,12 @@ class PagoMixtoAtajosTest {
             assertTrue(AtajosDeTeclado.atender(Key.F5))
         }
         onNodeWithText("Monto recibido").assertExists()
+        // La escena no activa sola la ventana de la hoja. El punto le da el foco sin cambiar el efectivo.
+        val puntoDeLaHoja = onNodeWithText(".", useUnmergedTree = true)
+        puntoDeLaHoja.performClick()
         onNodeWithText("Cambio: $9.50").assertExists()
-        onNode(isFocused()).performKeyInput { pressKey(Key.F5) }
+        runOnIdle { assertTrue(recibidos.isEmpty()) }
+        puntoDeLaHoja.performKeyInput { pressKey(Key.F5) }
         runOnIdle { assertEquals(listOf(7_000), recibidos) }
     }
 
