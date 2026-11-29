@@ -93,10 +93,13 @@ class CashDrawerRetiroFlujoTest {
     private var impresoraFalla = false
     /** Sin impresora de recibos configurada, pero con la integrada del aparato (H10, caso B). */
     private var soloIntegrada = false
+    /** Si está puesta, la impresora no termina hasta que la prueba la abra: así un toque llega mientras el papel sale. */
+    @Volatile private var compuerta: CompletableDeferred<Unit>? = null
     private val printer = mockk<PrinterService>(relaxed = true).also {
         every { it.getDefaultPrinter(PrinterRole.RECEIPT) } answers { if (soloIntegrada) null else impresora }
         coEvery { it.getDefaultPrinterWithHardwareFallback(PrinterRole.RECEIPT) } answers { impresora }
         coEvery { it.sendPrintData(any(), any()) } coAnswers {
+            compuerta?.await()
             if (impresoraFalla) throw IOException("sin papel")
             papeles += String(firstArg<ByteArray>(), Charsets.ISO_8859_1)
         }
@@ -711,10 +714,14 @@ class CashDrawerRetiroFlujoTest {
     fun `doble toque en Reimprimir saca un solo papel, y sólo los retiros se reimprimen`() {
         val real = almacenReal()
         val vm = vm(real)
+        // El papel no termina hasta abrir la compuerta: el segundo toque llega con el primero todavía imprimiendo,
+        // sin depender de qué tan rápido corra la máquina (antes fallaba a veces con la suite completa en paralelo).
+        compuerta = CompletableDeferred()
 
         vm.reimprimirRetiro(movimiento("srv-1"))
         vm.reimprimirRetiro(movimiento("srv-1"))
         vm.reimprimirRetiro(movimiento("srv-2", CashDrawerEventType.PAY_IN))
+        compuerta?.complete(Unit)
         esperar("no salió la reimpresión") { papeles.isNotEmpty() }
         vm.esperarSuTrabajo()
 
