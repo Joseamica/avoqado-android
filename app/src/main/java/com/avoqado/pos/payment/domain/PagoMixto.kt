@@ -1,5 +1,7 @@
 package com.avoqado.pos.payment.domain
 
+import com.avoqado.pos.payment.data.model.PaymentItem
+
 data class PagoDeLaCuenta(
     val paymentId: String,
     val etiqueta: String,
@@ -20,6 +22,8 @@ data class EstadoDeLaCuenta(
     val pagos: List<PagoDeLaCuenta>,
     val admitePagoMixto: Boolean = true,
     val cierre: CierreDeLaCuenta? = null,
+    /** Productos de la cuenta completa obtenidos del mismo GET del saldo, sólo para mostrarlos. */
+    val renglones: List<PaymentItem> = emptyList(),
 ) {
     val permiteCobrar: Boolean get() = !pagada && cierre == null
     val baseDeLaCuentaCents: Int get() = totalCents - propinaPagadaCents

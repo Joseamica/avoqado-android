@@ -14,6 +14,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -78,7 +79,11 @@ class PagoMixtoAtajosTest {
             }
         }
         onNodeWithText("Monto", useUnmergedTree = true).assertExists()
-        listOf("4", "0", "0", "0", "0").forEach { onNodeWithText(it, useUnmergedTree = true).performClick() }
+        val teclaCero = onNodeWithText("0", useUnmergedTree = true)
+        val posicionInicialDelCero = teclaCero.getUnclippedBoundsInRoot().top
+        onNodeWithText("4", useUnmergedTree = true).performClick()
+        assertEquals(posicionInicialDelCero, teclaCero.getUnclippedBoundsInRoot().top)
+        repeat(4) { teclaCero.performClick() }
         onNodeWithText("Quedarán $600.00 por pagar").assertExists()
         onNodeWithText("Tarjeta").performClick()
         runOnIdle { assertEquals(listOf(40_000), solicitudes) }

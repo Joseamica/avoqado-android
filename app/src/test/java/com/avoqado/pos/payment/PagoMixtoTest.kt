@@ -1,11 +1,13 @@
 package com.avoqado.pos.payment
 
 import com.avoqado.pos.payment.data.comoEstadoDeLaCuenta
+import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
 import com.avoqado.pos.payment.domain.RepartoDeParte
 import com.avoqado.pos.payment.domain.repartirParte
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailResponse
+import com.avoqado.pos.tables.data.PreBillBalance
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,6 +72,36 @@ class PagoMixtoTest {
             PagoDeLaCuenta("efectivo", "Efectivo", 40_000, 10_000),
             PagoDeLaCuenta("tarjeta", "Tarjeta", 35_000, 0),
         ), cuenta.pagos)
+    }
+
+    @Test fun `P1 los productos del GET siguen siendo los de toda la mesa tras un abono`() {
+        val detalle = leerDetalle(
+            """{"order":{"id":"orden-1","status":"PENDING","paymentStatus":"PARTIAL","total":110,
+                "preBillBalance":{"orderTotalCents":11000,"totalPaidCents":4000,"remainingBalanceCents":7000,"tipAmountCents":1000},
+                "items":[
+                    {"id":"aguas","productName":"Agua","quantity":2,"unitPrice":35,"total":70,
+                        "modifiers":[{"name":"Con limón"}],"notes":"Sin hielo"},
+                    {"id":"cafe","productName":"Café","quantity":1,"unitPrice":30,"total":30},
+                    {"id":"pan","productName":"Pan","quantity":1,"unitPrice":0,"total":0,"isCortesia":true}
+                ],
+                "payments":[{"id":"abono","method":"CASH","status":"COMPLETED","amount":30,"tipAmount":10}]}}""",
+        )
+        val antes = requireNotNull(detalle.copy(
+            paymentStatus = "PENDING",
+            preBillBalance = PreBillBalance(10_000, 0, 10_000),
+            payments = emptyList(),
+        ).comoEstadoDeLaCuenta())
+        val despues = requireNotNull(detalle.comoEstadoDeLaCuenta())
+
+        assertEquals(listOf(
+            PaymentItem("Agua", 2, 3_500, 7_000, modifiers = listOf("Con limón"), note = "Sin hielo"),
+            PaymentItem("Café", 1, 3_000, 3_000),
+            PaymentItem("Pan", 1, 0, 0, isCortesia = true),
+        ), antes.renglones)
+        assertEquals(antes.renglones, despues.renglones)
+        assertEquals(10_000, despues.baseDeLaCuentaCents)
+        assertEquals(4_000, despues.pagos.single().montoCents)
+        assertEquals(7_000, despues.faltaCents)
     }
 
     @Test fun `P1 solo el estado PAID cierra una lectura con un centavo pendiente`() {

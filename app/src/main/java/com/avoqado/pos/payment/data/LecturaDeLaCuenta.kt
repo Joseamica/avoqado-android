@@ -1,11 +1,13 @@
 package com.avoqado.pos.payment.data
 
 import com.avoqado.pos.core.util.aCentavos
+import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.payment.domain.CierreDeLaCuenta
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.TableServiceRepository
+import com.avoqado.pos.tables.presentation.renglonesDePreCuenta
 import kotlinx.coroutines.CancellationException
 
 internal suspend fun TableServiceRepository.leerCuenta(venueId: String, orderId: String): EstadoDeLaCuenta? =
@@ -55,5 +57,16 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
         },
         admitePagoMixto = !esCuentaDeTarjetas && source !in fuentesDePlataforma,
         cierre = cierre,
+        renglones = renglonesDePreCuenta(items).map { renglon ->
+            PaymentItem(
+                name = renglon.name,
+                quantity = renglon.quantity,
+                unitPrice = renglon.unitPrice,
+                lineTotal = renglon.totalPrice,
+                modifiers = renglon.modifiers.orEmpty(),
+                note = renglon.note,
+                isCortesia = renglon.isCortesia,
+            )
+        },
     )
 }

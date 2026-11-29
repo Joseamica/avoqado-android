@@ -135,15 +135,29 @@ class CobroDeMesaAlGirarTest {
         assertTrue(lectura.contains("toqueDelCobroVigente() && viewModel.state.value === currentState"))
         assertTrue(lectura.contains("onRetry = { if (lecturaVigente()) viewModel.retry() }"))
         assertTrue(lectura.contains("onClose = { if (lecturaVigente()) viewModel.salirDeLaLecturaMixta() }"))
+        assertTrue("La impresión se admite sólo desde la lectura que mostró ese comprobante",
+            lectura.contains("onImprimir = { paymentId -> if (lecturaVigente()) viewModel.imprimirComprobanteDeTarjeta(paymentId) }"))
     }
 
     @Test
-    fun `los tres botones de comprobante mixto descartan toques de otra pantalla o apertura`() {
+    fun `los botones del primer GET de mesa fallido no actuan sobre una lectura posterior`() {
+        val flujo = sinComentarios(leerFuente(FLUJO)).replace(Regex("""\s+"""), " ")
+        val error = flujo.substringAfter("is PaymentFlowState.Error ->").substringBefore("is PaymentFlowState.Undetermined ->")
+        assertTrue("El candado sólo aplica a fallos de red desde el flujo de mesa",
+            error.contains("val falloDeRedDeMesa = habilitarPagoMixtoDeMesa &&") &&
+                error.contains("fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NETWORK"))
+        assertTrue("El Error inicial conserva su apertura y su propio estado",
+            error.contains("!falloDeRedDeMesa || toqueDelCobroVigente() && viewModel.state.value == currentState"))
+        assertTrue(error.contains("onRetry = { if (errorVigente()) viewModel.retry() }"))
+        assertTrue(error.contains("onCancel = { if (errorVigente()) viewModel.cancelarVenta() }"))
+    }
+
+    @Test
+    fun `los botones de comprobante en selector y recibo descartan toques de otra pantalla o apertura`() {
         val flujo = sinComentarios(leerFuente(FLUJO)).replace(Regex("""\s+"""), " ")
         assertTrue(flujo.contains("fun imprimirComprobanteDelCobro(paymentId: String) { " +
             "if (toqueDelCobroVigente()) viewModel.imprimirComprobanteDeTarjeta(paymentId) }"))
         assertEquals(2, Regex("""onImprimirComprobante\s*=\s*::imprimirComprobanteDelCobro""").findAll(flujo).count())
-        assertEquals(1, Regex("""onImprimir\s*=\s*::imprimirComprobanteDelCobro""").findAll(flujo).count())
         assertFalse(flujo.contains("viewModel::imprimirComprobanteDeTarjeta"))
     }
 

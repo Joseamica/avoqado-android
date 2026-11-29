@@ -1095,6 +1095,50 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
+    @Test fun `P1 cuenta inexistente conserva el comprobante aprobado en la misma sesion hasta salir`() = runTest {
+        val vm = modelo()
+        abrir(vm, apertura = "parte-aprobada")
+        runCurrent()
+        val abono = abono("p-aprobado", 40_000).copy(method = "CREDIT_CARD")
+        val conAbono = publicarSaldoTrasCobro(40_000, 60_000, listOf(abono))
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Success(paymentId = "p-aprobado", receiptAccessKey = "acceso-original", cardLastFour = "5293")
+        vm.selectPaymentMethod(PaymentMethod.CARD, 40_000)
+        vm.selectTerminalAndPay("terminal-1")
+        runCurrent()
+        assertEquals(60_000, vm.consumeCompletion()?.remainingBalanceCents)
+        abrir(vm, semilla = 60_000, detalle = conAbono, apertura = "parte-siguiente", continuacion = true)
+        runCurrent()
+
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("Cuenta inexistente", requestId = "solicitud-posterior", noSeCreo = true,
+                cuentaNoCobrable = true, cuentaInexistente = true)
+        coEvery { terminal.printReceiptOnTerminal("terminal-1", any(), "p-aprobado", "acceso-original") } returns
+            Result.success(Unit)
+        vm.selectPaymentMethod(PaymentMethod.CARD, 60_000)
+        vm.selectTerminalAndPay("terminal-2")
+        runCurrent()
+
+        val cerrada = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA, cerrada.paso)
+        assertNull(vm.estadoDeLaCuenta.value)
+        assertNull(vm.comprobanteDuranteLectura("solicitud-posterior"))
+        assertEquals("terminal-1", vm.comprobanteDuranteLectura("p-aprobado")?.terminalId)
+        vm.imprimirComprobanteDeTarjeta("p-aprobado")
+        runCurrent()
+        assertEquals(cerrada, vm.state.value)
+        coVerify(exactly = 1) { terminal.printReceiptOnTerminal("terminal-1", any(), "p-aprobado", "acceso-original") }
+
+        vm.salirDeLaLecturaMixta()
+        abrir(vm, semilla = 60_000, detalle = conAbono, apertura = "sesion-nueva")
+        runCurrent()
+        assertNull(vm.comprobantesDeTarjeta.value["p-aprobado"])
+        vm.imprimirComprobanteDeTarjeta("p-aprobado")
+        runCurrent()
+        coVerify(exactly = 1) { terminal.printReceiptOnTerminal(any(), any(), any(), any()) }
+        coVerify(exactly = 2) { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
     @Test fun `P1 una cuenta inexistente acreditada cierra sin un GET que siempre devolvera 404`() = runTest {
         val vm = modelo()
         abrir(vm)
@@ -1424,6 +1468,72 @@ class PagoMixtoViewModelTest {
             terminal.sendPaymentToTerminal("terminal-1", 60_000, 0, any(), "orden-1", any(), any(), any(), null, 60_000)
         }
         assertTrue(reservas.isEmpty())
+    }
+
+    @Test fun `P1 efectivo elegido sin red conserva el primer billete y la propina si reconecta mientras revisa disco`() = runTest {
+        conectado.value = false
+        val lectura = LecturaDeLaMaquina()
+        val vm = modelo(pidePropina = true, maquinaDeEfectivo = lectura.maquina)
+        abrir(vm, semilla = 60_000, apertura = "parte-1", detalle = cuenta(total = 40_000, falta = 40_000))
+        runCurrent()
+        vm.submitTip(10_000)
+        coEvery {
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        } returns Result.failure(IOException("sin respuesta"))
+
+        try {
+            lectura.pausar()
+            vm.confirmCashPreset(80_000)
+            runCurrent()
+            assertTrue(lectura.empezo)
+            vm.confirmCashPreset(90_000)
+            conectado.value = true
+            runCurrent()
+            assertTrue("El disco sigue decidiendo y aun no hay dinero reservado", reservas.isEmpty())
+            coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
+
+            lectura.continuar()
+            runCurrent()
+
+            val captura = reservas.values.single()
+            coVerify(exactly = 1) {
+                ordenes.recordCashPayment("orden-1", 60_000, "staff-1", 10_000, "FULLPAYMENT", captura.id,
+                    null, null, "venue-1", any(), any(), any(), any())
+            }
+            assertEquals("PENDING", captura.syncStatus)
+            assertEquals("FULLPAYMENT", captura.splitType)
+            assertEquals(10_000, (vm.state.value as PaymentFlowState.Success).changeAmount)
+            assertNull(vm.consumeCompletion()?.saldoConfirmado)
+        } finally {
+            lectura.continuar()
+        }
+    }
+
+    @Test fun `P1 cerrar la apertura invalida su efectivo sin red que espera revisar el disco`() = runTest {
+        conectado.value = false
+        val lectura = LecturaDeLaMaquina()
+        val vm = modelo(maquinaDeEfectivo = lectura.maquina)
+        abrir(vm, apertura = "parte-1")
+        runCurrent()
+
+        try {
+            lectura.pausar()
+            vm.confirmCashPreset(110_000)
+            runCurrent()
+            assertTrue(lectura.empezo)
+            vm.cerrarEntradaDePagoMixto("parte-1")
+            vm.alSalirSinCobrar()
+            conectado.value = true
+            lectura.continuar()
+            runCurrent()
+
+            assertTrue(reservas.isEmpty())
+            coVerify(exactly = 0) {
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+        } finally {
+            lectura.continuar()
+        }
     }
 
     @Test fun `P1 efectivo iniciado sin red conserva su ruta al reconectar mientras espera caja`() = runTest {

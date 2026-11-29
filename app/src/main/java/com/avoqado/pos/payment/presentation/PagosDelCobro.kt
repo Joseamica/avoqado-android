@@ -209,9 +209,13 @@ internal fun EditorDeMontoMixto(
                 modifier = Modifier.padding(horizontal = espacio.xxl, vertical = espacio.xs),
             )
         }
-        if (montoCents > 0 && montoCents < porPagarCents) {
-            Text("Quedarán ${formatMoneyFromCents(porPagarCents - montoCents)} por pagar")
-        }
+        // Conservar el lugar de las teclas al pasar del total sugerido al primer dígito.
+        Text(
+            text = if (montoCents in 1 until porPagarCents) {
+                "Quedarán ${formatMoneyFromCents(porPagarCents - montoCents)} por pagar"
+            } else "",
+            minLines = 1,
+        )
         Column(
             modifier = Modifier.widthIn(max = 320.dp),
             verticalArrangement = Arrangement.spacedBy(espacio.xxs),

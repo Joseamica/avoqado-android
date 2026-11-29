@@ -127,6 +127,7 @@ fun PaymentMethodSelectionScreen(
     val metodosVigentes by rememberUpdatedState(metodosHabilitados)
     val gris = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
     val amountCents = paymentContext.totalCents
+    val renglonesParaVer = pagoMixto?.cuenta?.renglones ?: paymentContext.items
     val suggestions = remember(amountCents) { calculateCashSuggestions(amountCents) }
     var showCustomCashSheet by remember { mutableStateOf(false) }
     // F5 abre «Monto recibido» con el total ya puesto; el clic en «Personalizado», en cero como siempre.
@@ -219,7 +220,7 @@ fun PaymentMethodSelectionScreen(
                         cuenta = pagoMixto.cuenta,
                         onPropina = onAbrirPropina,
                         tituloCuenta = pagoMixto.titulo,
-                        items = if (mostrarRenglones) paymentContext.items else emptyList(),
+                        items = if (mostrarRenglones) renglonesParaVer else emptyList(),
                         propinaPorCobrarCents = paymentContext.tipCents,
                         propinaHabilitada = metodosHabilitados,
                         comprobantes = pagoMixto.comprobantes,
@@ -228,7 +229,7 @@ fun PaymentMethodSelectionScreen(
                         mesero = pagoMixto.mesero,
                     )
                     pagoMixto.mensajeDeImpresion?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                    if (!mostrarRenglones && paymentContext.items.isNotEmpty()) {
+                    if (!mostrarRenglones && renglonesParaVer.isNotEmpty()) {
                         TextButton(onClick = { showItemsSheet = true }) { Text("Ver cuenta") }
                     }
                 },
@@ -579,6 +580,7 @@ fun PaymentMethodSelectionScreen(
     if (metodosHabilitados && showManualMethodSheet && onManualMethodSelected != null) {
         ManualMethodSheet(
             amountCents = montoDeOtraForma ?: amountCents,
+            esPagoMixto = pagoMixto != null,
             tenderTypes = tenderTypes,
             onSelect = { method ->
                 showManualMethodSheet = false
@@ -628,7 +630,9 @@ fun PaymentMethodSelectionScreen(
 
     if (showItemsSheet) {
         PaymentItemsSheet(
-            paymentContext = paymentContext,
+            renglones = renglonesParaVer,
+            splitType = paymentContext.splitType,
+            mostrarNotaDelCobro = pagoMixto == null,
             onDismiss = { showItemsSheet = false },
         )
     }
@@ -690,6 +694,7 @@ private fun AvisoDeTerminalDeAvoqadoDialog(
 @Composable
 private fun ManualMethodSheet(
     amountCents: Int,
+    esPagoMixto: Boolean,
     tenderTypes: List<com.avoqado.pos.payment.domain.TenderTypeOption>,
     onSelect: (com.avoqado.pos.payment.domain.ManualPaymentChoice) -> Unit,
     onDismiss: () -> Unit,
@@ -709,8 +714,9 @@ private fun ManualMethodSheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
+            val registro = "Se registra ${formatAmount(amountCents)} como cobrado."
             Text(
-                text = "Se registra ${formatAmount(amountCents)} como cobrado. No entra al corte de efectivo.",
+                text = if (esPagoMixto) registro else "$registro No entra al corte de efectivo.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm),
@@ -1144,7 +1150,9 @@ private fun SummaryRow(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PaymentItemsSheet(
-    paymentContext: PaymentContext,
+    renglones: List<PaymentItem>,
+    splitType: String,
+    mostrarNotaDelCobro: Boolean,
     onDismiss: () -> Unit,
 ) {
     AvoqadoModalBottomSheet(
@@ -1173,14 +1181,16 @@ private fun PaymentItemsSheet(
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text(
-                        text = when (paymentContext.splitType) {
-                            "CUSTOMAMOUNT", "EQUALPARTS" -> "Pago parcial: los productos se muestran como referencia."
-                            else -> "Detalle de lo que se va a cobrar."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (mostrarNotaDelCobro) {
+                        Text(
+                            text = when (splitType) {
+                                "CUSTOMAMOUNT", "EQUALPARTS" -> "Pago parcial: los productos se muestran como referencia."
+                                else -> "Detalle de lo que se va a cobrar."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 Box(
@@ -1209,7 +1219,7 @@ private fun PaymentItemsSheet(
                 ),
                 verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
             ) {
-                items(paymentContext.items) { item ->
+                items(renglones) { item ->
                     PaymentItemCard(item = item)
                 }
             }

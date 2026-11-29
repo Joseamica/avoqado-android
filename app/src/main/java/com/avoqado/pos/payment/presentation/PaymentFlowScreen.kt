@@ -405,7 +405,9 @@ fun PaymentFlowScreen(
                     onRetry = { if (lecturaVigente()) viewModel.retry() },
                     onClose = { if (lecturaVigente()) viewModel.salirDeLaLecturaMixta() },
                     comprobantes = comprobantesDeLaLectura,
-                    onImprimir = ::imprimirComprobanteDelCobro,
+                    onImprimir = { paymentId ->
+                        if (lecturaVigente()) viewModel.imprimirComprobanteDeTarjeta(paymentId)
+                    },
                     impresionHabilitada = !sinRedEnElCobro && !imprimiendoMixto,
                     mensajeDeImpresion = mensajeDeImpresionMixta,
                 )
@@ -773,6 +775,11 @@ fun PaymentFlowScreen(
                     PaymentLoadingView()
                 } else {
                     val fuente = currentState.source
+                    val falloDeRedDeMesa = habilitarPagoMixtoDeMesa &&
+                        fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NETWORK
+                    fun errorVigente(): Boolean =
+                        !falloDeRedDeMesa || toqueDelCobroVigente() && viewModel.state.value == currentState
+
                     // D14 (hz:87f4b879:D14): «lo autoriza un gerente» no es una falla del cobro: gris; con el PIN apagado no hay nada que
                     // reintentar y la salida es «Volver al carrito» (el carrito se queda como estaba).
                     val pideGerente = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN ||
@@ -791,10 +798,10 @@ fun PaymentFlowScreen(
                             else -> "Reintentar"
                         },
                         cancelLabel = if (pideGerente) "Volver al carrito" else "Cancelar",
-                        onRetry = { viewModel.retry() },
+                        onRetry = { if (errorVigente()) viewModel.retry() },
                         // Cancelar aquí NO borra la orden a ciegas: primero se resuelve el cobro (si
                         // llegó a existir) y sólo cuando conste que no se cobró se cancela la venta.
-                        onCancel = { viewModel.cancelarVenta() },
+                        onCancel = { if (errorVigente()) viewModel.cancelarVenta() },
                         // C1: «Terminal ocupada» con salida. Sólo si el servidor nombró el cobro que la ocupa.
                         onRevisarCobro = { viewModel.revisarCobroQueOcupa() }.takeIf { currentState.revisarCobroId != null },
                     )
