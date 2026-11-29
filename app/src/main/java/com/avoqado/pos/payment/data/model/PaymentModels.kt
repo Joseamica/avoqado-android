@@ -92,6 +92,8 @@ sealed class PaymentFlowState {
         val paso: Paso = Paso.LEYENDO,
         val cambioCents: Int = 0,
         val aviso: String? = null,
+        // Si dos GET fallan con el mismo aviso, Compose debe recibir el estado con las acciones de la lectura nueva.
+        private val identidadDeLaLectura: Any = Any(),
     ) : PaymentFlowState() {
         enum class Paso { LEYENDO, REINTENTAR, EN_COLA, CERRADA, CONTINUAR }
     }

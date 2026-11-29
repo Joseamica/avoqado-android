@@ -913,6 +913,7 @@ class TerminalPaymentService @Inject constructor(
                                 "ORDER_ALREADY_PAID", "ORDER_CANCELLED_NO_NEW_CHARGE", "ORDER_NOT_FOUND" -> true
                                 else -> false
                             },
+                            cuentaInexistente = rejectionDto?.code == "ORDER_NOT_FOUND",
                         )
                     }
                     if (CardChargeDecision.mustReconcile(
@@ -1166,7 +1167,7 @@ class TerminalPaymentService @Inject constructor(
             Log.d("💳", "🚫 Consta que no se cobró: $message")
             TerminalPaymentResult.Error(
                 message, requestId = requestId, sinCobroNiRechazo = sinCobroNiRechazo,
-                cuentaCambio = cuentaCambio, cuentaNoCobrable = cuentaNoCobrable,
+                cuentaCambio = cuentaCambio, cuentaNoCobrable = cuentaNoCobrable, cuentaInexistente = cuentaInexistente,
             ).also {
                 if (requestId in activePosts) recoveredPosts[requestId] = it
             }
@@ -1538,6 +1539,7 @@ sealed class TerminalPaymentResult {
         val cuentaCambio: Boolean = false,
         val remainingCents: Int? = null,
         val cuentaNoCobrable: Boolean = false,
+        val cuentaInexistente: Boolean = false,
     ) : TerminalPaymentResult()
 
     /**

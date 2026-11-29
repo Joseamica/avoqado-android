@@ -109,6 +109,45 @@ class CobroDeMesaAlGirarTest {
     }
 
     @Test
+    fun `un Dividir de antes del giro no cierra la apertura restaurada`() {
+        val flujo = sinComentarios(leerFuente(FLUJO))
+        val dividir = flujo.substringAfter("abrirDividir@{").substringBefore("dividir(saldoConfirmadoCents)")
+        val guarda = dividir.indexOf("if (!toqueDelCobroVigente()) return@abrirDividir")
+        assertTrue("El toque debe verificar su pantalla y apertura antes de cerrar el selector",
+            guarda >= 0 && guarda < dividir.indexOf("cerrarEntradaDePagoMixto("))
+    }
+
+    @Test
+    fun `la mesa descarta Dividir de la pantalla anterior antes de abrir la hoja`() {
+        val mesa = sinComentarios(leerFuente(PANTALLA))
+        val dividir = mesa.substringAfter("onSplitImporte = dividir@{").substringBefore("paymentSeedCents = it")
+        assertTrue("La hoja debe exigir la misma pantalla viva y la misma apertura que recibió el toque",
+            dividir.contains("!pantallaViva.get()") && dividir.contains("cobroDeLaMesa.apertura != aperturaActiva"))
+    }
+
+    @Test
+    fun `los botones de lectura solo actuan sobre la pantalla apertura y lectura que los mostraron`() {
+        val flujo = sinComentarios(leerFuente(FLUJO)).replace(Regex("""\s+"""), " ")
+        assertTrue("Al girar se cancela el alcance de la pantalla anterior aunque la apertura sobreviva",
+            flujo.contains("val alcanceDelCancelar = rememberCoroutineScope()") &&
+                flujo.contains("alcanceDelCancelar.isActive && viewModel.esElCobroEnCurso(aperturaDelCobro)"))
+        val lectura = flujo.substringAfter("is PaymentFlowState.LeyendoLaCuenta ->").substringBefore("is PaymentFlowState.CollectingRating")
+        assertTrue(lectura.contains("toqueDelCobroVigente() && viewModel.state.value === currentState"))
+        assertTrue(lectura.contains("onRetry = { if (lecturaVigente()) viewModel.retry() }"))
+        assertTrue(lectura.contains("onClose = { if (lecturaVigente()) viewModel.salirDeLaLecturaMixta() }"))
+    }
+
+    @Test
+    fun `los tres botones de comprobante mixto descartan toques de otra pantalla o apertura`() {
+        val flujo = sinComentarios(leerFuente(FLUJO)).replace(Regex("""\s+"""), " ")
+        assertTrue(flujo.contains("fun imprimirComprobanteDelCobro(paymentId: String) { " +
+            "if (toqueDelCobroVigente()) viewModel.imprimirComprobanteDeTarjeta(paymentId) }"))
+        assertEquals(2, Regex("""onImprimirComprobante\s*=\s*::imprimirComprobanteDelCobro""").findAll(flujo).count())
+        assertEquals(1, Regex("""onImprimir\s*=\s*::imprimirComprobanteDelCobro""").findAll(flujo).count())
+        assertFalse(flujo.contains("viewModel::imprimirComprobanteDeTarjeta"))
+    }
+
+    @Test
     fun `toda salida del cobro de la mesa pasa por cerrarCobro`() {
         val codigo = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
         // En pantalla sólo la salida al plano y el paso a «Dividir importe» bajan la bandera directamente.

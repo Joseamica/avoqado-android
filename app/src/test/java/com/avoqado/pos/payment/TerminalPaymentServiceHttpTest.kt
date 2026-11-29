@@ -125,6 +125,16 @@ class TerminalPaymentServiceHttpTest {
     }
 
     @Test
+    fun `P1 recupera la orden inexistente desde el rechazo de admision guardado`() = runBlocking {
+        pendientes = PendientesDeTarjeta.agregar(null, "pending", null, "{}")
+        enqueue(200, """{"status":"FAILED","inProgress":false,"failureCode":"REJECTED_ORDER_NOT_FOUND","outcome":"NOT_CHARGED"}""")
+        val result = service.resolveOutcome("pending") as TerminalPaymentResult.Error
+        assertTrue(result.cuentaNoCobrable)
+        assertTrue(result.cuentaInexistente)
+        assertTrue(idsPendientes().isEmpty())
+    }
+
+    @Test
     fun `legacy cancellation or rejected cancellation does not prove no charge`() = runBlocking {
         for (status in listOf("CANCELLED", "FAILED")) {
             pendientes = PendientesDeTarjeta.agregar(null, "pending", null, "{}")

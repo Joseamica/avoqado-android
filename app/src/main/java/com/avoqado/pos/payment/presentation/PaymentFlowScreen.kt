@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,6 +54,7 @@ import com.avoqado.pos.pos.data.model.TITULO_AVISO_DE_PRECIO
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private class HojaDeSaldo(val tarjeta: TarjetaIdentificada? = null)
@@ -166,7 +169,8 @@ fun PaymentFlowScreen(
     val comprobantesMixtos by viewModel.comprobantesDeTarjeta.collectAsState()
     val cambioDeMesa by viewModel.cambioDeMesa.collectAsState()
     val imprimiendoMixto by viewModel.printSending.collectAsState()
-    val mensajeDeImpresionMixta by viewModel.printResult.collectAsState()
+    val resultadoDeImpresionMixta by viewModel.printResult.collectAsState()
+    val mensajeDeImpresionMixta = if (imprimiendoMixto) "Imprimiendo…" else resultadoDeImpresionMixta
     val avisoDePropina by viewModel.avisoDePropina.collectAsState()
     // D12 · Opción D: al irse la pantalla, el permiso de la cuenta se termina (lo decide lo durable).
     androidx.compose.runtime.DisposableEffect(viewModel) { onDispose { viewModel.alSalirDeLaPantalla() } }
@@ -225,6 +229,14 @@ fun PaymentFlowScreen(
     // se perdía, porque quien llama lo guarda en un `remember` que no sobrevive al cambio.
     val aperturaGuardada = rememberSaveable { java.util.UUID.randomUUID().toString() }
     val aperturaDelCobro = apertura ?: aperturaGuardada
+    val alcanceDelCancelar = rememberCoroutineScope()
+    fun toqueDelCobroVigente(): Boolean =
+        alcanceDelCancelar.isActive && viewModel.esElCobroEnCurso(aperturaDelCobro)
+
+    fun imprimirComprobanteDelCobro(paymentId: String) {
+        if (toqueDelCobroVigente()) viewModel.imprimirComprobanteDeTarjeta(paymentId)
+    }
+
     fun pagoMixtoVisible(montoRecibido: Int? = null): PagoMixtoVisible? {
         val cuenta = cuentaMixta ?: return null
         if ((!pagoMixtoDisponible && montoRecibido == null) || viewModel.maquina?.activa == true) return null
@@ -235,7 +247,7 @@ fun PaymentFlowScreen(
             titulo = deLaMesa?.let { "$it · Cuenta" } ?: "Cuenta",
             montoRecibido = montoRecibido,
             comprobantes = comprobantesMixtos.mapValues { it.value.ultimos4 },
-            onImprimirComprobante = viewModel::imprimirComprobanteDeTarjeta,
+            onImprimirComprobante = ::imprimirComprobanteDelCobro,
             onTarjeta = { viewModel.selectPaymentMethod(PaymentMethod.CARD, it) },
             onEfectivo = viewModel::elegirEfectivoMixto,
             onOtros = { choice, monto -> viewModel.confirmManualChoice(choice, monto) },
@@ -254,7 +266,6 @@ fun PaymentFlowScreen(
     // 🔴 D2 v7: «Cancelar» (la X, Esc) es la decisión de la cajera sobre esta venta. Primero se borran —y se espera— sus
     // apartados de efectivo (p. ej. el del 409 de precio); si no se pudo, el aviso lo dice y la pantalla no se cierra. Sin
     // apartados sale en el mismo toque, como siempre.
-    val alcanceDelCancelar = rememberCoroutineScope()
     val cancelarElCobro: () -> Unit = {
         alcanceDelCancelar.launch(start = CoroutineStart.UNDISPATCHED) {
             if (viewModel.descartarApartadosDeEstaVenta()) salirSinCobrar()
@@ -376,6 +387,9 @@ fun PaymentFlowScreen(
                 PaymentLoadingView()
             }
             is PaymentFlowState.LeyendoLaCuenta -> {
+                fun lecturaVigente(): Boolean =
+                    toqueDelCobroVigente() && viewModel.state.value === currentState
+
                 val paso = currentState.paso
                 if (paso == PaymentFlowState.LeyendoLaCuenta.Paso.CONTINUAR && onSiguienteParte != null) {
                     LaunchedEffect(aperturaDelCobro, paso) {
@@ -385,13 +399,13 @@ fun PaymentFlowScreen(
                         }
                     }
                 }
-                val comprobante = comprobantesMixtos.keys.lastOrNull()?.let(viewModel::comprobanteDuranteLectura)
+                val comprobantesDeLaLectura = comprobantesMixtos.keys.mapNotNull(viewModel::comprobanteDuranteLectura)
                 LecturaDeCuentaDeMesa(
                     lectura = currentState,
-                    onRetry = viewModel::retry,
-                    onClose = viewModel::salirDeLaLecturaMixta,
-                    comprobante = comprobante,
-                    onImprimir = viewModel::imprimirComprobanteDeTarjeta,
+                    onRetry = { if (lecturaVigente()) viewModel.retry() },
+                    onClose = { if (lecturaVigente()) viewModel.salirDeLaLecturaMixta() },
+                    comprobantes = comprobantesDeLaLectura,
+                    onImprimir = ::imprimirComprobanteDelCobro,
                     impresionHabilitada = !sinRedEnElCobro && !imprimiendoMixto,
                     mensajeDeImpresion = mensajeDeImpresionMixta,
                 )
@@ -504,7 +518,9 @@ fun PaymentFlowScreen(
                     onSplitImporte = onSplitImporte.takeUnless { viewModel.ventaRapidaEnCero() }?.let { dividir ->
                         abrirDividir@{
                             val saldoConfirmadoCents = if (habilitarPagoMixtoDeMesa) {
+                                if (!toqueDelCobroVigente()) return@abrirDividir
                                 if (viewModel.state.value !is PaymentFlowState.SelectingPaymentMethod) return@abrirDividir
+                                if (viewModel.aplazarCobroHastaLeerLaMesa()) return@abrirDividir
                                 viewModel.estadoDeLaCuenta.value?.takeIf { it.admitePagoMixto }?.faltaCents
                             } else null
                             if (saldoConfirmadoCents == 0) return@abrirDividir
@@ -513,7 +529,7 @@ fun PaymentFlowScreen(
                         }
                     },
                     // A1: el ViewModel decide (`conOrigen`): el cobro de siempre y un folio la ofrecen; plataforma y «Mi equipo», no.
-                    conductaDeSaldo = filaDeSaldo,
+                    conductaDeSaldo = viewModel.conductaDeSaldoDeLaMesa(filaDeSaldo, cuentaMixta),
                     onSaldoSelected = {
                         scopeDeSaldo.launch(start = inicioDelToqueDeSaldo) {
                             if (viewModel.abrirHojaDeSaldo()) hojaDelSaldo = HojaDeSaldo()
@@ -667,7 +683,7 @@ fun PaymentFlowScreen(
                         canPrintOnTerminal = canPrintOnTerminal && resultadoDeMesa == null,
                         cuentaMixta = resultadoDeMesa,
                         comprobantes = comprobantesMixtos.mapValues { it.value.ultimos4 },
-                        onImprimirComprobante = viewModel::imprimirComprobanteDeTarjeta,
+                        onImprimirComprobante = ::imprimirComprobanteDelCobro,
                         onPrintOnTerminalReceipt = { viewModel.printReceiptOnTerminal() },
                         onClearPrintResult = { viewModel.clearPrintResult() },
                         hayImpresoraDeRecibos = hayImpresoraDeRecibos,
@@ -1006,7 +1022,7 @@ private fun LecturaDeCuentaDeMesa(
     lectura: PaymentFlowState.LeyendoLaCuenta,
     onRetry: () -> Unit,
     onClose: () -> Unit,
-    comprobante: ComprobanteDeTarjeta?,
+    comprobantes: List<ComprobanteDeTarjeta>,
     onImprimir: (String) -> Unit,
     impresionHabilitada: Boolean,
     mensajeDeImpresion: String?,
@@ -1026,7 +1042,7 @@ private fun LecturaDeCuentaDeMesa(
             navEnabled = paso != PaymentFlowState.LeyendoLaCuenta.Paso.CONTINUAR,
         )
         Column(
-            modifier = Modifier.fillMaxSize().padding(AvoqadoTheme.spacing.lg),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(AvoqadoTheme.spacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg, Alignment.CenterVertically),
         ) {
@@ -1038,8 +1054,10 @@ private fun LecturaDeCuentaDeMesa(
             if (paso == PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR) {
                 PrimaryButton(text = "Reintentar", onClick = onRetry)
             }
-            comprobante?.let {
-                BotonDeComprobanteDeTarjeta(it.ultimos4, impresionHabilitada) { onImprimir(it.paymentId) }
+            for (comprobante in comprobantes) {
+                BotonDeComprobanteDeTarjeta(comprobante.ultimos4, impresionHabilitada) { onImprimir(comprobante.paymentId) }
+            }
+            if (comprobantes.isNotEmpty()) {
                 mensajeDeImpresion?.let { mensaje -> Text(mensaje, style = MaterialTheme.typography.bodyMedium) }
             }
         }

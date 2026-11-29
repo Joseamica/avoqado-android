@@ -1252,7 +1252,7 @@ fun TableOrderScreen(
                     preselectedCustomerId = check?.customerId,
                     preselectedCustomerName = check?.customerName,
                     onSplitImporte = dividir@{ saldoConfirmadoCents ->
-                        if (!showPayment || cobroDeLaMesa.apertura != aperturaActiva) return@dividir
+                        if (!pantallaViva.get() || !showPayment || cobroDeLaMesa.apertura != aperturaActiva) return@dividir
                         saldoConfirmadoCents?.let { paymentSeedCents = it }
                         showPayment = false
                         showSplitImporte = true

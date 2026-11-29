@@ -257,6 +257,7 @@ class TerminalPaymentCancelacionHttpTest {
             val resultado = cobrar()
             assertEquals(code, texto, (resultado as TerminalPaymentResult.Error).message)
             assertEquals(code, code == "ORDER_ALREADY_PAID" || code == "ORDER_NOT_FOUND", resultado.cuentaNoCobrable)
+            assertEquals(code, code == "ORDER_NOT_FOUND", resultado.cuentaInexistente)
             assertTrue(code, idsPendientes().isEmpty())
         }
     }

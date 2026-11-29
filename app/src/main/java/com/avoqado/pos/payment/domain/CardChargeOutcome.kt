@@ -71,6 +71,7 @@ sealed class CardChargeOutcome {
         /** hz:bdd815fd:D4: la lápida de «la cuenta cambió» (D53): el flujo relee los vales y vuelve al carrito con el saldo nuevo. */
         val cuentaCambio: Boolean = false,
         val cuentaNoCobrable: Boolean = false,
+        val cuentaInexistente: Boolean = false,
     ) : CardChargeOutcome()
 
     /** No se pudo determinar. Ni éxito ni fracaso: jamás ofrecer un reintento a ciegas. */
@@ -369,6 +370,7 @@ object CardChargeDecision {
                     "REJECTED_ORDER_PAID", "REJECTED_ORDER_CANCELLED", "REJECTED_ORDER_NOT_FOUND" -> true
                     else -> false
                 },
+                cuentaInexistente = probe.failureCode == "REJECTED_ORDER_NOT_FOUND",
             )
             probe.status == "CANCELLED" && probe.cancelDisposition == "ACCEPTED" -> CardChargeOutcome.NotCharged("El cobro se canceló. No se cobró la tarjeta.", sinCobroNiRechazo = true)
             // TIMED_OUT, UNKNOWN — y cualquier estado que este cliente no conozca todavía.
