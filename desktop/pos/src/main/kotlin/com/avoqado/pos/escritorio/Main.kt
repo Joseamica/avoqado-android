@@ -97,6 +97,11 @@ fun main() {
         DibujoDeLaCaja.alArrancar(carpeta)
     }
 
+    // Un Edge de «Entrar con Google» que quedó vivo si el POS cayó (hz:6bfcd3a1:D1): en segundo plano, sin frenar la ventana.
+    kotlin.concurrent.thread(isDaemon = true, name = "barrido-google") {
+        runCatching { kotlinx.coroutines.runBlocking { com.avoqado.pos.auth.data.barrerGoogleAlArrancar() } }
+    }
+
     // La primera composición también lee preferencias (AppState → SyncOutbox, ComandasPendientesStore): si truena ahí o
     // más tarde, un aviso en español («se cerró por un error»), no el diálogo «Error» en inglés de Compose que pierde la
     // pila bajo javaw.

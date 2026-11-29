@@ -43,13 +43,20 @@ fun aplicarCambiosDePrecio(items: List<CartItem>, cambios: List<CambioDePrecio>)
     item.copy(unitPrice = cambio.unitPriceCents)
 }
 
-/** El aviso al cajero: un renglón por producto y precio distintos, luego el cambio de más y el total nuevo si aplican. */
-fun avisoDeCambioDePrecio(cambios: List<CambioDePrecio>, totalNuevoCents: Int? = null, cambioDeMasCents: Int = 0): String {
+/**
+ * El aviso al cajero: un renglón por producto y precio distintos, luego el cambio y el total nuevo si aplican. El cambio va en los dos
+ * sentidos (redondeo de efectivo, r10 #3): [cambioDeMasCents] > 0 «Devuelve $X más de cambio»; < 0, con [cambioCorrectoCents], «El
+ * cambio correcto es $Y: diste $X de más».
+ */
+fun avisoDeCambioDePrecio(cambios: List<CambioDePrecio>, totalNuevoCents: Int? = null, cambioDeMasCents: Int = 0, cambioCorrectoCents: Int? = null): String {
     val renglones = cambios.distinctBy { it.productId to it.unitPriceCents }.map { c ->
         val verbo = if (c.unitPriceCents < c.displayedUnitPriceCents) "bajó" else "cambió"
         "${c.productName} $verbo de precio: ahora cuesta ${formatMoneyFromCents(c.unitPriceCents)}."
     }.toMutableList()
     if (cambioDeMasCents > 0) renglones += "Devuelve ${formatMoneyFromCents(cambioDeMasCents)} más de cambio."
+    if (cambioDeMasCents < 0 && cambioCorrectoCents != null) {
+        renglones += "El cambio correcto es ${formatMoneyFromCents(cambioCorrectoCents)}: diste ${formatMoneyFromCents(-cambioDeMasCents)} de más."
+    }
     totalNuevoCents?.let { renglones += "Total nuevo: ${formatMoneyFromCents(it)}." }
     return renglones.joinToString("\n")
 }
@@ -76,11 +83,13 @@ fun avisoDePrecioDeLaCreacion(
     totalNuevoCents: Int?,
     totalAntesCents: Int?,
     cambioDeMasCents: Int = 0,
+    cambioCorrectoCents: Int? = null,
 ): String? {
     val visibles = cambios.filter { it.displayedUnitPriceCents != it.unitPriceCents }
     val total = totalNuevoCents?.takeIf { totalAntesCents != null }?.takeUnless { visibles.isEmpty() && it == totalAntesCents }
-    if (visibles.isEmpty() && total == null && cambioDeMasCents <= 0) return null
-    return avisoDeCambioDePrecio(visibles, total, cambioDeMasCents)
+    val dioDeMas = cambioDeMasCents < 0 && cambioCorrectoCents != null
+    if (visibles.isEmpty() && total == null && cambioDeMasCents <= 0 && !dioDeMas) return null
+    return avisoDeCambioDePrecio(visibles, total, cambioDeMasCents, cambioCorrectoCents)
 }
 
 /**

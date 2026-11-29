@@ -1350,6 +1350,9 @@ class CashDrawerRepository @Inject constructor(
             }
         } catch (e: FusionDescartada) {
             throw e
+        } catch (e: LecturaSinLlaves) {
+            Log.w(TAG, "⏭️ ${e.message}: se conserva lo del aparato hasta la siguiente lectura")
+            CajaDelServidor.NoSeSupo
         } catch (e: Exception) {
             Log.e(TAG, "❌ Parse current session error: ${e.message}")
             CajaDelServidor.NoSeSupo
@@ -1446,6 +1449,8 @@ class CashDrawerRepository @Inject constructor(
         /** Codex r13 #1 y r14 A1: [fotoDeLasCopias] tomada justo antes de pedir esta respuesta. */
         fotoDeAntes: FotoDeLasCopias = FotoDeLasCopias.VACIA,
     ): CashDrawerSessionEntity = enTransaccion {
+        // 🔴 Codex final #1: una lectura con `paymentKeysUnavailable` no se adopta (ni la sesión ni sus movimientos), antes de escribir nada.
+        if (traeLlavesNoDisponibles(sessionObj)) throw LecturaSinLlaves(sessionObj["id"]?.jsonPrimitive?.contentOrNull)
         // 🔴 Codex r14 A2: la fusión completa de la caja (promover, insertar, retirar) es UNA transacción: otra escritura (la salida de
         // un apartado, un cobro) espera a que termine, así que el borrado no alcanza una venta que no evaluó, la promoción no deja una
         // venta en una caja borrada, y si la app muere a la mitad no quedan la fila del servidor y su copia a la vez.
@@ -1594,15 +1599,17 @@ class CashDrawerRepository @Inject constructor(
             if (event.type == CashDrawerEventType.CLOSE.name) servidorConfirmaCierre = true
             if (esVenta) {
                 servidorConfirmaVentas = true
-                if (!yaEstaba && !adoptada) {
-                    ventasNuevasDelServer += VentaConfirmadaPorPrimeraVez(
-                        orderId = event.orderId,
-                        totalCents = event.amountCents,
-                        deOtroCobro = llaveDelCobro != null,
-                    )
-                }
+                // 🔴 Codex POS r3 #2: la llave del cobro (o «el SERVIDOR dijo que no tiene») viaja en la fila ([parseEventFromApi]) y se lee
+                // de ahí: la salida de un apartado y la protección de la cola la consultan en Room, sin mapa aparte ni tope.
+                if (!yaEstaba && !adoptada) ventasNuevasDelServer += VentaConfirmadaPorPrimeraVez.de(event)
             }
-            dao.insertEvent(event)
+            // 🔴 Codex POS r4 #1: una certeza de llave nunca se degrada. Si la fila (la mía adoptada o la de una lectura anterior) ya sabía
+            // de qué cobro es, y esta lectura viene SIN el campo (al SERVIDOR le falló la consulta de llaves), se conserva lo sabido; sólo
+            // un campo presente (con llave o `null`) la cambia.
+            val anterior = if (event.paymentKeyKnown) null else dao.getEvent(event.id)?.takeIf { it.paymentKeyKnown }
+            dao.insertEvent(
+                anterior?.let { event.copy(paymentIdempotencyKey = it.paymentIdempotencyKey, paymentKeyKnown = true) } ?: event,
+            )
             event.id
         }
 
@@ -1690,6 +1697,14 @@ class CashDrawerRepository @Inject constructor(
     /** Codex r17: una fusión que alcanzó cajas que su foto no leyó ([cajas]); no se aplicó nada. */
     private class FusionDescartada(val cajas: Set<String>) : Exception("La fusión alcanzó cajas sin foto: $cajas")
 
+    /**
+     * 🔴 Codex final #1: la caja llegó con `paymentKeysUnavailable` (al SERVIDOR le falló la consulta de las llaves). Sin llaves, su venta
+     * de un cobro de ESTE aparato cuya respuesta se perdió no se reconoce como la copia local (contaría dos veces), y una venta ajena del
+     * mismo importe se podría tomar por la del aparato (omitiría una). Se descarta la lectura ENTERA, como si hubiera fallado: la sesión
+     * (estado, fondo, cierre) y sus movimientos se quedan como estaban en el aparato hasta la siguiente lectura buena.
+     */
+    private class LecturaSinLlaves(caja: String?) : Exception("La caja $caja llegó sin las llaves de sus cobros: no se adopta")
+
     private class FotoDeLasCopias(val pares: Map<String, String>, val ventas: Set<String>?, val sinLeer: Set<String> = emptySet()) {
         companion object { val VACIA = FotoDeLasCopias(emptyMap(), null) }
     }
@@ -1728,6 +1743,11 @@ class CashDrawerRepository @Inject constructor(
         val promoted = local.copy(id = serverId).let { if (cuerpo == null) it else it.comoLoRegistro(cuerpo) }
         dao.promoverEvento(localId, promoted) // una transacción: nunca dos filas del mismo movimiento
         Log.d(TAG, "⬆️ Movimiento confirmado $localId → $serverId")
+        // El papel del retiro sigue a su fila, para que «Reimprimir» lo encuentre con el id nuevo. Nunca tumba la confirmación.
+        if (local.type == CashDrawerEventType.PAY_OUT.name) {
+            runCatching { comprobantes?.ligarAlServidor(local.venueId, localId, serverId) }
+                .onFailure { Log.e(TAG, "❌ No se pudo ligar el comprobante del retiro: ${it.message}") }
+        }
         return promoted
     }
 
@@ -1776,6 +1796,8 @@ class CashDrawerRepository @Inject constructor(
                 val sessionsArray = root["sessions"]?.jsonArray
                 sessionsArray?.forEach { sessionJson ->
                     val obj = sessionJson.jsonObject
+                    // Codex final #1: una caja sin las llaves de sus cobros no se adopta ([LecturaSinLlaves]); las demás, sí.
+                    if (traeLlavesNoDisponibles(obj)) return@forEach
                     val session = parseSessionFromApi(obj)
                     // 🔴 El historial SÍ trae los movimientos de cada caja cerrada, y antes se tiraban:
                     // el corte de una caja cerrada se recalculaba con la copia local —incompleta si un
@@ -2358,6 +2380,8 @@ class CashDrawerRepository @Inject constructor(
          * de otra forma», tipos del catálogo); la venta de un apartado la anota su salida de `EN_VUELO` (`SalidaDelApartado`).
          */
         llaveDelCobro: String? = null,
+        /** Redondeo de efectivo: la parte de [amountCents] que es ajuste de caja (con signo); [amountCents] ya la incluye. */
+        roundingCents: Int = 0,
     ): CashDrawerEventEntity? {
         val capturedVenueId = venueId ?: this.venueId
         val capturedStaffId = staffId ?: this.staffId
@@ -2375,6 +2399,10 @@ class CashDrawerRepository @Inject constructor(
             staffName = capturedStaffName,
             orderId = orderId,
             createdAt = System.currentTimeMillis(),
+            roundingCents = roundingCents,
+            // Codex POS r3 #2: la venta de un cobro lleva su llave en la fila (sin llave, como antes: no se sabe).
+            paymentIdempotencyKey = llaveDelCobro?.takeIf { it.isNotBlank() },
+            paymentKeyKnown = llaveDelCobro?.isNotBlank() == true,
         )
         if (dao.insertarEventoSiNoExiste(event) == -1L) {
             Log.d(TAG, "💵 La venta del cobro $llaveDelCobro ya estaba en el cajón: no se anota dos veces")
@@ -3385,6 +3413,13 @@ class CashDrawerRepository @Inject constructor(
             staffName = obj["staffName"]?.jsonPrimitive?.contentOrNull ?: "",
             orderId = obj["orderId"]?.jsonPrimitive?.contentOrNull,
             createdAt = parseTimestamp(obj["createdAt"]?.jsonPrimitive?.contentOrNull),
+            // Redondeo de efectivo: la parte del CASH_SALE que es ajuste de caja (pesos con signo, número o texto «"0.08"»). Sin el
+            // campo (servidor de antes), 0: la copia del servidor conserva lo que trae y el corte separa la venta exacta del redondeo.
+            roundingCents = obj["cashRoundingAmount"]?.jsonPrimitive?.doubleOrNull?.let { (it * 100).roundToInt() } ?: 0,
+            // Codex POS r3 #2 (D23): la llave del cobro de la venta. El campo presente (aunque con `null`, una liquidación del
+            // DASHBOARD) = el SERVIDOR sabe de quién es; ausente (servidor viejo, pago que no pudo leer) = no se sabe: se parea por importe.
+            paymentIdempotencyKey = obj[CAMPO_LLAVE_DEL_COBRO]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+            paymentKeyKnown = obj.containsKey(CAMPO_LLAVE_DEL_COBRO),
         )
     }
 
@@ -3398,6 +3433,15 @@ class CashDrawerRepository @Inject constructor(
 
         /** D23: el campo de la venta del servidor con la llave del cobro que la originó (`Payment.idempotencyKey`). */
         internal const val CAMPO_LLAVE_DEL_COBRO = "paymentIdempotencyKey"
+
+        /**
+         * Codex POS r5 #3 y final #1: la bandera de la sesión (hermana de `events`) cuando al SERVIDOR le falló la consulta de las llaves.
+         * Esa lectura se trata como una que falló ([LecturaSinLlaves]): nada se adopta y se espera la siguiente buena.
+         */
+        internal const val CAMPO_LLAVES_NO_DISPONIBLES = "paymentKeysUnavailable"
+
+        internal fun traeLlavesNoDisponibles(sesion: JsonObject): Boolean =
+            sesion[CAMPO_LLAVES_NO_DISPONIBLES]?.jsonPrimitive?.booleanOrNull == true
 
         /**
          * D23: ¿esta fila del cajón es la copia de un cobro, `idDeLaVentaEnEfectivo(K)`? Esos ids son UUID versión 3 (`nameUUIDFromBytes`)

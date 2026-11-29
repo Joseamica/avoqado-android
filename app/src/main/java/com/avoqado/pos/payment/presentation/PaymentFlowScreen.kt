@@ -338,6 +338,9 @@ fun PaymentFlowScreen(
                         motivoDeshabilitado = if (enDudaSinMaquina) com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA
                         else if (!metodosHabilitados) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_SIN_RED else null,
                         paymentContext = paymentContext.copy(totalCents = currentState.amount),
+                        // Redondeo de efectivo: el VM decide el efectivo y su línea gris; la pantalla sólo los enseña.
+                        efectivoCents = viewModel.efectivoACobrar(currentState.amount).first,
+                        lineaDeRedondeo = viewModel.lineaDeRedondeo(currentState.amount),
                         onMethodSelected = { viewModel.selectPaymentMethod(it) },
                         onCashPresetSelected = { viewModel.confirmCashPreset(it) },
                         onCashCustomSelected = { viewModel.confirmCashCustom(it) },
@@ -378,6 +381,9 @@ fun PaymentFlowScreen(
                     motivoDeshabilitado = if (enDudaSinMaquina) com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA
                     else if (!metodosHabilitados) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_SIN_RED else null,
                     paymentContext = paymentContext.copy(totalCents = currentState.amount),
+                    // Redondeo de efectivo: el VM decide el efectivo y su línea gris; la pantalla sólo los enseña.
+                    efectivoCents = viewModel.efectivoACobrar(currentState.amount).first,
+                    lineaDeRedondeo = viewModel.lineaDeRedondeo(currentState.amount),
                     onMethodSelected = { viewModel.selectPaymentMethod(it) },
                     onCashPresetSelected = { viewModel.confirmCashPreset(it) },
                     onCashCustomSelected = { viewModel.confirmCashCustom(it) },
@@ -404,7 +410,7 @@ fun PaymentFlowScreen(
             is PaymentFlowState.CollectingCashAmount -> {
                 // Legacy full-screen cash (kept for backward compat, rarely reached)
                 CashPaymentScreen(
-                    totalCents = currentState.total,
+                    totalCents = viewModel.efectivoACobrar(currentState.total).first,
                     onCashReceived = { viewModel.processCashPayment(it) },
                     onCancel = cancelarElCobro,
                 )
@@ -527,6 +533,7 @@ fun PaymentFlowScreen(
                         saldoPagado = (resultadoDeSaldo as? DesenlaceDeCobro.Cobrado)?.cobro,
                         method = currentState.method,
                         changeCents = if (esDeLaMaquina) cierreDeLaMaquina?.cambioCents ?: 0 else currentState.changeAmount,
+                        lineaDeRedondeo = com.avoqado.pos.payment.domain.lineaDeVentaYRedondeo(currentState.saleCents, currentState.roundingCents),
                         isQueued = currentState.isQueued,
                         sincronizacion = sincronizacion,
                         avisoDeLaMaquina = cierreDeLaMaquina?.deuda,

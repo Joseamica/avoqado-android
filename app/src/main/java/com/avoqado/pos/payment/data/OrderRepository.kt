@@ -547,6 +547,9 @@ class OrderRepository @Inject constructor(
             manualMethod: com.avoqado.pos.payment.domain.ManualPaymentMethod? = null,
             tenderType: com.avoqado.pos.payment.domain.TenderTypeOption? = null,
             customerId: String? = null,
+            /** Redondeo de efectivo: el ajuste de caja (con signo) y su modo. Sólo viajan con `r ≠ 0`: sin él, el cuerpo es el de hoy. */
+            cashRoundingCents: Int = 0,
+            cashRoundingMode: String? = null,
         ): String = buildString {
             append("{")
             append("\"venueId\":\"$venueId\",")
@@ -567,7 +570,34 @@ class OrderRepository @Inject constructor(
             append("\"source\":\"AVOQADO_ANDROID\",")
             append("\"idempotencyKey\":\"$idempotencyKey\"")
             customerId?.trim()?.takeIf { it.isNotEmpty() }?.let { append(",\"customerId\":\"$it\"") }
+            append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
             append("}")
+        }
+
+        /** `,"cashRoundingCents":8,"cashRoundingMode":"UP"` con `r ≠ 0` y modo; vacío si no (el cuerpo queda byte a byte como hoy). */
+        internal fun camposDeRedondeo(cashRoundingCents: Int, cashRoundingMode: String?): String =
+            if (cashRoundingCents == 0 || cashRoundingMode.isNullOrBlank()) ""
+            else ",\"cashRoundingCents\":$cashRoundingCents,\"cashRoundingMode\":${JsonPrimitive(cashRoundingMode)}"
+
+        /**
+         * El ajuste de caja que el SERVIDOR dice que registró (`cashRoundingCents`, entero CON signo, en `payment`, `data` o la raíz).
+         * null = no vino (servidor viejo) o no es un entero.
+         */
+        fun extractCashRoundingCentsFromResponse(responseBody: String): Int? = try {
+            val root = idExtractorJson.parseToJsonElement(responseBody).jsonObject
+            val value = root["payment"]?.jsonObject?.get("cashRoundingCents")?.jsonPrimitive
+                ?: root["data"]?.jsonObject?.get("cashRoundingCents")?.jsonPrimitive
+                ?: root["cashRoundingCents"]?.jsonPrimitive
+            value?.takeIf { !it.isString }?.content?.let { runCatching { java.math.BigDecimal(it).intValueExact() }.getOrNull() }
+        } catch (_: Exception) {
+            null
+        }
+
+        /** Se mandó un ajuste y el éxito no lo trae: no se pierde en silencio (el gerente lo ve en la conciliación). */
+        internal fun avisarSiNoSeRegistroElRedondeo(enviadoCents: Int, responseBody: String, llave: String) {
+            if (enviadoCents != 0 && extractCashRoundingCentsFromResponse(responseBody) == null) {
+                Log.w("💵", "⚠️ redondeo no registrado ($llave): se mandó $enviadoCents ¢ y el servidor no lo devolvió")
+            }
         }
 
         /**
@@ -1094,11 +1124,11 @@ class OrderRepository @Inject constructor(
         val result = try {
             val original = dao.findForVenue(venueId, key) ?: return // Unsupported/no-reservation flows keep their existing contract.
             if (original.syncStatus == "SYNCED") return
-            // Se compara contra lo que el cajero aceptó; lo que se guarda sigue siendo la captura original (evidencia Q15).
-            val contraQue = importeAceptadoCents?.let { aceptado ->
-                ConciliacionDelCobro.leerCaptura(original.q15CaptureJson, venueId, key)?.let { ConciliacionDelCobro.guardarCaptura(it.copy(amountCents = aceptado)) }
-            } ?: original.q15CaptureJson
-            ConciliacionDelCobro.evaluar(contraQue, venueId, key, channel, body)
+            // Se compara contra lo que el cajero aceptó; lo que se guarda sigue siendo la captura original (evidencia Q15). 🔴 Codex POS
+            // r3 #1: sin importe aceptado, contra la FILA FINAL (su importe y su ajuste, `actualizarApartado`), como la cola y la consulta
+            // por llave: el SERVIDOR pudo corregir el total sin `priceChanges` (un combo) y mezclar la captura con el ajuste final mentía.
+            ConciliacionDelCobro.evaluar(original.q15CaptureJson, venueId, key, channel, body, redondeoFirmadoCents = original.cashRoundingCents,
+                importeFinalCents = importeAceptadoCents ?: original.amountCents)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1182,6 +1212,9 @@ class OrderRepository @Inject constructor(
          */
         customerId: String? = null,
         capturedVenueId: String? = null,
+        /** Redondeo de efectivo: el ajuste de caja y su modo, decididos por el POS (0/null = sin). */
+        cashRoundingCents: Int = 0,
+        cashRoundingMode: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1198,6 +1231,8 @@ class OrderRepository @Inject constructor(
                 manualMethod = manualMethod,
                 tenderType = tenderType,
                 customerId = customerId,
+                cashRoundingCents = cashRoundingCents,
+                cashRoundingMode = cashRoundingMode,
             )
 
             val request = Request.Builder()
@@ -1212,7 +1247,9 @@ class OrderRepository @Inject constructor(
 
             if (code in 200..299) {
                 try {
-                    guardarRespuestaDeCaptura(venueId, idempotencyKey, CanalDelCobro.FAST, body, importeCobradoCents = amount + tip)
+                    avisarSiNoSeRegistroElRedondeo(cashRoundingCents, body, idempotencyKey)
+                    guardarRespuestaDeCaptura(venueId, idempotencyKey, CanalDelCobro.FAST, body,
+                        importeCobradoCents = extractCashRetainedCentsFromResponse(body) ?: (amount + tip + cashRoundingCents))
                     Log.d("💵", "✅ Fast cash payment recorded: $amount cents, body: ${body.take(200)}")
                     val paymentId = extractPaymentIdFromResponse(body)
                     val accessKey = extractReceiptAccessKeyFromResponse(body)
@@ -1238,7 +1275,7 @@ class OrderRepository @Inject constructor(
                 } catch (e: Exception) {
                     // 2xx: el servidor ya lo tiene. Lo que falló es de este aparato (D2 v7, punto 7).
                     Log.e("💵", "⚠️ Fast cash payment registrado (2xx) pero no se pudo guardar aquí: ${e.message}")
-                    Result.failure(CobroRegistradoSinGuardar(e, amount + tip))
+                    Result.failure(CobroRegistradoSinGuardar(e, extractCashRetainedCentsFromResponse(body) ?: (amount + tip + cashRoundingCents)))
                 }
             } else {
                 Log.e("💵", "❌ Fast cash payment failed ($code): $body")
@@ -1302,6 +1339,8 @@ class OrderRepository @Inject constructor(
          * esto. null = servidor viejo: el cambio se calcula como siempre. Contrato acordado con Rappi 2b (21-oct).
          */
         val cashRetainedCents: Int? = null,
+        /** Redondeo de efectivo que el SERVIDOR registró (centavos con signo, `payment.cashRoundingCents`); null = no vino. */
+        val cashRoundingCents: Int? = null,
     )
 
     suspend fun recordCashPayment(
@@ -1341,6 +1380,9 @@ class OrderRepository @Inject constructor(
          * con [capturaPrevia], igual que en el replay: el servidor saca de ahí el turno del efectivo ya recibido. null = no viaja.
          */
         cashDrawerSessionId: String? = null,
+        /** Redondeo de efectivo: el ajuste de caja y su modo, decididos por el POS (0/null = sin; el cuerpo queda como hoy). */
+        cashRoundingCents: Int = 0,
+        cashRoundingMode: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1374,6 +1416,7 @@ class OrderRepository @Inject constructor(
                 lineasDelTicket?.let { runCatching { Json.parseToJsonElement(it) as JsonObject }.getOrNull() }
                     ?.let { append("\"lineasDelTicket\":$it,") }
                 append("\"idempotencyKey\":\"$idempotencyKey\"")
+                append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
                 append("}")
             }
 
@@ -1391,9 +1434,10 @@ class OrderRepository @Inject constructor(
                 // Codex r14 A5: lo que el servidor registró, una sola vez: lo usan la captura y, si lo local falla, el respaldo.
                 val cashRetained = extractCashRetainedCentsFromResponse(body)
                 val importeCobrado = importeCobradoEnEfectivo(
-                    extractRecordedAmountCentsFromResponse(body), extractRecordedTipCentsFromResponse(body), amount + tip,
+                    extractRecordedAmountCentsFromResponse(body), extractRecordedTipCentsFromResponse(body), amount + tip + cashRoundingCents,
                     cashRetainedCents = cashRetained,
                 )
+                avisarSiNoSeRegistroElRedondeo(cashRoundingCents, body, idempotencyKey)
                 try {
                     guardarRespuestaDeCaptura(
                         venueId, idempotencyKey, CanalDelCobro.ORDER, body,
@@ -1423,6 +1467,7 @@ class OrderRepository @Inject constructor(
                             recordedTipCents = recordedTip,
                             authoritativeChangeCents = authoritativeChange,
                             cashRetainedCents = cashRetained,
+                            cashRoundingCents = extractCashRoundingCentsFromResponse(body),
                         ),
                     )
                 } catch (e: kotlinx.coroutines.CancellationException) {
