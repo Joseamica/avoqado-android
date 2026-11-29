@@ -807,13 +807,22 @@ class TablesViewModel @Inject constructor(
      * with the mandatory reason; the server releases the table. Rejected
      * server-side if the order is PAID or a terminal charge is in flight.
      */
-    fun anularCuenta(table: DiningTable, reason: String) {
-        val order = table.primaryCheck ?: return
+    fun anularCuenta(foto: DiningTable, reason: String) {
+        val elegida = foto.primaryCheck ?: return
         val vId = venueId ?: return
-        bloqueoDeSaldo(vId, setOf(order.id))?.let { _actionState.value = TableActionState.Error(it); return }
+        bloqueoDeSaldo(vId, setOf(elegida.id))?.let { _actionState.value = TableActionState.Error(it); return }
         val sessionEpoch = tableSession.contextoActual()
         viewModelScope.launch {
             _actionState.value = TableActionState.Working
+            // Ola 5 (r9 #1): [foto] es la mesa como se veía al ABRIR el diálogo; se anula ESA cuenta (con su id de ahora), nunca la principal
+            // que tenga la mesa al confirmar (otra caja pudo cobrarla y abrir otra).
+            val table = conIdVigente(vId, foto)
+            val order = table.primaryCheck ?: return@launch
+            if (!sigueEnSuLugar(foto, order.id, elegida.id)) {
+                repository.refresh(vId)
+                _actionState.value = TableActionState.Error(CUENTA_CAMBIO_DE_LUGAR)
+                return@launch
+            }
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, com.avoqado.pos.tables.data.EsperadoDeAnular(table.id)) }.fold(
                 onSuccess = {

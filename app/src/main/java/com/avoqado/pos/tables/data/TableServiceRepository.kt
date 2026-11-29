@@ -79,10 +79,22 @@ class TableServiceRepository @Inject constructor(
      */
     data class SplitItemRef(val serverId: String?, val externalId: String?)
 
-    /** orderId real, o localOrderId si la sesión activa es provisional. */
-    private fun kotlinx.serialization.json.JsonObjectBuilder.putOrderRef(orderId: String) {
+    /**
+     * Ola 5 (Codex r9 #3): ¿[orderId] es una cuenta provisional (su `OPEN_TABLE` todavía no sube)? La de la sesión activa, o una que el plano
+     * enseña como provisional (elegida desde el plano sin abrirla: Anular, Unir, Fusionar).
+     */
+    private fun esProvisional(orderId: String): Boolean {
         val session = tableSession.current()
-        if (session?.isProvisional == true && session.orderId == orderId) {
+        return (session?.isProvisional == true && session.orderId == orderId) ||
+            _tables.value.any { t -> t.openOrders.any { it.id == orderId && it.isProvisional } }
+    }
+
+    /** Ola 5: una cuenta provisional no tiene id en el SERVIDOR todavía: su Anular / Unir va por la cola, detrás de su apertura. */
+    private class ProvisionalPorLaCola : java.io.IOException("La cuenta todavía no sube: va por la cola, detrás de su apertura")
+
+    /** orderId real, o localOrderId si es una cuenta provisional ([esProvisional]). */
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putOrderRef(orderId: String) {
+        if (esProvisional(orderId)) {
             put("localOrderId", kotlinx.serialization.json.JsonPrimitive(orderId))
         } else {
             put("orderId", kotlinx.serialization.json.JsonPrimitive(orderId))
@@ -771,11 +783,13 @@ class TableServiceRepository @Inject constructor(
         /** Ola 4: dónde estaban el destino y el origen al elegirlos; el SERVIDOR rechaza con `ORDER_MOVED` si cambiaron. */
         esperado: EsperadoDeUnir? = null,
     ): Result<Unit> = runCatching {
+        if (esProvisional(orderId) || esProvisional(sourceOrderId)) throw ProvisionalPorLaCola()
         apiService.mergeOrders(venueId, orderId, MergeOrdersRequest(sourceOrderId, porCuenta = true, esperado = esperado))
         Unit
     }.orQueueOffline(venueId, "MERGE_ORDERS", Unit) {
         putOrderRef(orderId)
-        put("sourceOrderId", kotlinx.serialization.json.JsonPrimitive(sourceOrderId))
+        // Ola 5 (r9 #3): el origen provisional va en su campo local (el SERVIDOR lo traduce con el mapa de aperturas).
+        put(if (esProvisional(sourceOrderId)) "sourceLocalOrderId" else "sourceOrderId", kotlinx.serialization.json.JsonPrimitive(sourceOrderId))
         put("porCuenta", kotlinx.serialization.json.JsonPrimitive(true)) // la misma marca que en línea (Codex r5 #1)
         esperado?.let { put("esperado", cacheJson.encodeToJsonElement(EsperadoDeUnir.serializer(), it)) }
     }.onFailure { Log.e(TAG, "❌ mergeOrders failed: ${it.message}") }
@@ -1007,6 +1021,7 @@ class TableServiceRepository @Inject constructor(
         /** Ola 4: dónde estaba la cuenta al elegirla; el SERVIDOR la rechaza con `ORDER_MOVED` si cambió (también en la cola). */
         esperado: EsperadoDeAnular? = null,
     ): Result<Unit> = runCatching {
+        if (esProvisional(orderId)) throw ProvisionalPorLaCola()
         apiService.cancelOrder(venueId, orderId, CancelOrderRequest(reason, esperado))
         Unit
     }.orQueueOffline(venueId, "CANCEL_ORDER", Unit) {

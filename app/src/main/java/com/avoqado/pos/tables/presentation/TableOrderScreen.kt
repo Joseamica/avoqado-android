@@ -1312,9 +1312,9 @@ fun TableOrderScreen(
         MergeOrdersDialog(
             otras = otras,
             onDismiss = { showMerge = false },
-            onPick = { sourceId ->
+            onPick = { sourceId, sourceTableId ->
                 showMerge = false
-                viewModel.mergeFrom(sourceId) { ok, msg ->
+                viewModel.mergeFrom(sourceId, sourceTableId) { ok, msg ->
                     if (ok) {
                         viewModel.showMessage(msg)
                     } else {
@@ -1323,10 +1323,7 @@ fun TableOrderScreen(
                         // movimiento, no un diagnóstico. Con un cobro de tarjeta vivo el mensaje
                         // YA dice qué hacer (cancélalo o espera), así que no se le pega otra pista
                         // que apunta a lo contrario.
-                        val pista = "Cobra el resto de esa cuenta por separado, o reversa su pago antes de fusionarla."
-                            .takeIf { msg != com.avoqado.pos.payment.domain.CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA &&
-                                msg !in MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA }
-                        viewModel.showError(msg, pista)
+                        viewModel.showError(msg, pistaDeFusionar(msg))
                     }
                 }
                 panelTab = PanelTab.CUENTA
@@ -3398,11 +3395,21 @@ private fun OrderDiscountsDialog(
 
 // MARK: - Fusionar cuentas (el inverso de dividir)
 
+/**
+ * Qué hacer cuando el SERVIDOR no fusiona. Con un cobro de tarjeta vivo, un abono en la cola o la cuenta que cambió de lugar (Ola 5,
+ * r9 #2) el mensaje ya dice qué hacer: no se le pega «reversa su pago», que apunta a lo contrario.
+ */
+internal fun pistaDeFusionar(msg: String): String? =
+    "Cobra el resto de esa cuenta por separado, o reversa su pago antes de fusionarla."
+        .takeIf { msg != com.avoqado.pos.payment.domain.CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA &&
+            msg !in MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA && msg != com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR }
+
 @Composable
 private fun MergeOrdersDialog(
     otras: List<Pair<com.avoqado.pos.tables.data.DiningTable, com.avoqado.pos.tables.data.OpenCheckSummary>>,
     onDismiss: () -> Unit,
-    onPick: (String) -> Unit,
+    /** La cuenta elegida y la mesa o ficha donde se mostró (Ola 5, r9 #2). */
+    onPick: (String, String) -> Unit,
 ) {
     AvoqadoDialog(
         title = "Fusionar cuentas",
@@ -3421,7 +3428,7 @@ private fun MergeOrdersDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onPick(cuenta.id) }
+                            .clickable { onPick(cuenta.id, mesa.id) }
                             .padding(vertical = AvoqadoTheme.spacing.sm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

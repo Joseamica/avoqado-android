@@ -33,6 +33,7 @@ import com.avoqado.pos.tables.data.TableRoundDraftStore
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.data.UpdatedOrder
+import okhttp3.ResponseBody.Companion.toResponseBody
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -568,6 +569,25 @@ class MesaDelServidorSinRedTest {
         val subject = mesaDeCien()
         assertEquals(false to FUSIONAR_COBRO_SIN_SINCRONIZAR, fusionar(subject, "local-A"))
         coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
+        subject.viewModelScope.cancel()
+    }
+
+    /** Ola 5 (Codex r9 #2): la cuenta elegida de la mesa 2 lleva su mesa real; con 409 `ORDER_MOVED`, el aviso y el plano refrescado. */
+    @Test fun `r9-2 fusionar manda la mesa real del origen y con 409 avisa que cambio de lugar y refresca`() = runTest {
+        val subject = mesaDeCien()
+        val movida = retrofit2.HttpException(retrofit2.Response.error<Any>(409,
+            """{"code":"ORDER_MOVED","message":"cambió"}""".toResponseBody("application/json".toMediaType())))
+        coEvery { repo.mergeOrders(venue, "order-F", "order-A", any()) } returns Result.failure(movida)
+        io.mockk.clearMocks(repo, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+        var resultado: Pair<Boolean, String>? = null
+        subject.mergeFrom("order-A", "table-2") { ok, msg -> resultado = ok to msg }
+        advanceUntilIdle()
+        coVerify { repo.mergeOrders(venue, "order-F", "order-A", com.avoqado.pos.tables.data.EsperadoDeUnir(
+            com.avoqado.pos.tables.data.EsperadoDeAnular("table-F"), listOf(com.avoqado.pos.tables.data.OrigenEsperado("order-A", "table-2")))) }
+        assertEquals(false to com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR, resultado)
+        coVerify { repo.refresh(venue) }
+        assertNull("nunca «reversa su pago»", pistaDeFusionar(com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR))
+        assertTrue(pistaDeFusionar("La cuenta origen ya tiene pagos")!!.contains("reversa"))
         subject.viewModelScope.cancel()
     }
 

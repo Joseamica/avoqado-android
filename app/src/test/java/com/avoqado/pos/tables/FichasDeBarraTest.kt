@@ -779,4 +779,64 @@ class FichasDeBarraTest {
         coVerify(exactly = 0) { repo.cancelOrder(venue, "l-5", any(), any()) }
         coVerify(exactly = 0) { repo.mergeOrders(venue, any(), "l-5", any()) }
     }
+
+    // MARK: - Ola 5 (Codex r9)
+
+    @Test fun `r9-1 anular desde la hoja anula la cuenta que se mostro al abrir, nunca la siguiente de la mesa`() = runTest {
+        val foto = mesa.copy(id = "m3", number = "3", openOrders = listOf(OpenCheckSummary("o-ana", "ORD-1", name = "Ana")))
+        mesas.value = listOf(foto.copy(openOrders = listOf(OpenCheckSummary("o-luis", "ORD-2", name = "Luis")))) // otra caja cobró a Ana y entró Luis
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
+        val subject = vm()
+        try {
+            subject.anularCuenta(foto, "Error")
+            advanceUntilIdle()
+            assertEquals(TableActionState.Error(TablesViewModel.CUENTA_CAMBIO_DE_LUGAR), subject.actionState.value)
+            coVerify(exactly = 0) { repo.cancelOrder(any(), any(), any(), any()) }
+            coVerify(exactly = 0) { repo.clearTable(any(), any(), any()) }
+            // Ana sigue ahí: se anula Ana, con la mesa donde se vio.
+            mesas.value = listOf(foto)
+            subject.anularCuenta(foto, "Error")
+            advanceUntilIdle()
+        } finally { subject.viewModelScope.cancel() }
+        coVerify(exactly = 1) { repo.cancelOrder(venue, "o-ana", "Error", com.avoqado.pos.tables.data.EsperadoDeAnular("m3")) }
+        coVerify(exactly = 0) { repo.cancelOrder(venue, "o-luis", any(), any()) }
+    }
+
+    @Test fun `r9-3 una cuenta provisional elegida desde el plano anula y une por la cola con su id local en el campo local`() = runTest {
+        val rows = mutableMapOf<String, CachedPayloadEntity>()
+        val dao = mockk<CachedPayloadDao>()
+        coEvery { dao.get(any()) } answers { rows[firstArg()] }
+        coEvery { dao.upsert(any()) } answers { val row = firstArg<CachedPayloadEntity>(); rows[row.cacheKey] = row }
+        val api = mockk<ApiService>()
+        coEvery { api.getTables("v") } returns TablesResponse(data = listOf(mesa, ficha(1)))
+        val cola = mockk<SyncOutbox>(relaxed = true)
+        val tipos2 = mutableListOf<String>()
+        val enCola = mutableListOf<JsonObject>()
+        coEvery { cola.enqueue(any(), capture(tipos2), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        val root = java.nio.file.Files.createTempDirectory("ola5").toFile()
+        try {
+            val session = TableSession()
+            val r = TableServiceRepository(api, PayloadCache(dao), cola, session, mockk(relaxed = true), TableRoundDraftStore(root))
+            r.refresh("v").getOrThrow()
+            session.start(TableSession.Active(tableId = "f1", tableNumber = "Barra 1", areaName = null, orderId = "l-juan", orderNumber = "LOCAL-1",
+                version = 1, totalCents = 0, mode = TableSession.Mode.ORDERING, isProvisional = true, esFicha = true, nombreDeCuenta = "Juan"))
+            r.markTableOccupiedLocally("f1", 2, "v")
+            session.clear() // ya no es la sesión activa: se elige desde el plano
+            val unir = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular("m1"),
+                listOf(com.avoqado.pos.tables.data.OrigenEsperado("l-juan", "f1")))
+            r.mergeOrders("v", "o-mesa", "l-juan", unir).getOrThrow()
+            r.cancelOrder("v", "l-juan", "Error", com.avoqado.pos.tables.data.EsperadoDeAnular("f1")).getOrThrow()
+            coVerify(exactly = 0) { api.mergeOrders(any(), any(), any()) }
+            coVerify(exactly = 0) { api.cancelOrder(any(), any(), any()) }
+            assertEquals(listOf("MERGE_ORDERS", "CANCEL_ORDER"), tipos2)
+            val (merge, cancel) = enCola
+            assertEquals("l-juan", merge["sourceLocalOrderId"]!!.jsonPrimitive.content)
+            assertNull(merge["sourceOrderId"])
+            assertEquals("o-mesa", merge["orderId"]!!.jsonPrimitive.content)
+            assertEquals("l-juan", merge["esperado"]!!.jsonObject["origenes"]!!.jsonArray.single().jsonObject["orderId"]!!.jsonPrimitive.content)
+            assertEquals("l-juan", cancel["localOrderId"]!!.jsonPrimitive.content)
+            assertNull(cancel["orderId"])
+        } finally { root.deleteRecursively() }
+    }
 }

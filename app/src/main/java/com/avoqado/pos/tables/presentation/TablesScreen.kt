@@ -982,20 +982,21 @@ private fun TableCheckSheet(
                 }
 
                 // Square's "Anular cuenta": red text action, reason mandatory.
-                var showAnularDialog by remember { mutableStateOf(false) }
+                // Ola 5 (r9 #1): la mesa con la cuenta que se mostró al ABRIR el diálogo; se anula ésa, aunque la hoja se actualice.
+                var fotoParaAnular by remember { mutableStateOf<DiningTable?>(null) }
                 TextButton(
-                    onClick = { showAnularDialog = true },
+                    onClick = { fotoParaAnular = table },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Anular cuenta", color = Color(0xFFD32F2F))
                 }
-                if (showAnularDialog) {
+                fotoParaAnular?.let { foto ->
                     AnularCuentaDialog(
-                        etiqueta = table.etiqueta,
-                        onDismiss = { showAnularDialog = false },
+                        etiqueta = foto.etiqueta,
+                        onDismiss = { fotoParaAnular = null },
                         onConfirm = { reason ->
-                            showAnularDialog = false
-                            viewModel.anularCuenta(table, reason)
+                            fotoParaAnular = null
+                            viewModel.anularCuenta(foto, reason)
                         },
                     )
                 }

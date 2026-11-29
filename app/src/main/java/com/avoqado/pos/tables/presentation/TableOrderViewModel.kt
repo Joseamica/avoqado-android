@@ -2233,7 +2233,10 @@ class TableOrderViewModel @Inject constructor(
      * rechaza si el origen trae descuentos/recompensas (su monto se calculó
      * sobre esa cuenta) — el mensaje se muestra tal cual al mesero.
      */
-    fun mergeFrom(sourceOrderId: String, onDone: (Boolean, String) -> Unit) {
+    fun mergeFrom(sourceOrderId: String,
+        /** Ola 5 (r9 #2): la mesa o ficha donde el selector mostró esa cuenta (p. ej. la mesa 2); sin ella, la de esta cuenta. */
+        sourceTableId: String? = null,
+        onDone: (Boolean, String) -> Unit) {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session, sourceOrderId)?.let { onDone(false, it); return }
@@ -2242,9 +2245,9 @@ class TableOrderViewModel @Inject constructor(
             // D62: un cobro del ORIGEN en la cola de COBROS se queda con la llave del origen; fusionado, «Pagar» del destino no lo ve.
             motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
                 discoParaFusionar))?.let { onDone(false, it); return@launch }
-            // Ola 4: las dos cuentas son de esta mesa; el SERVIDOR une sólo si siguen ahí (si no, 409 `ORDER_MOVED`).
+            // Ola 4: el SERVIDOR une sólo si esta cuenta y la elegida siguen donde estaban (si no, 409 `ORDER_MOVED`).
             val esperado = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId),
-                listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, session.tableId)))
+                listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, sourceTableId ?: session.tableId)))
             mutarCuenta(vId, session, sourceOrderId) { mutar { repository.mergeOrders(vId, session.orderId, sourceOrderId, esperado)  }}.fold(
                 onSuccess = {
                     tableSession.finalizar(vId, setOf(sourceOrderId), contextoDeSesion)
@@ -2256,6 +2259,8 @@ class TableOrderViewModel @Inject constructor(
                 // no se puede fusionar"): sin humanize, Retrofit entregaba
                 // "HTTP 400" y el mesero se quedaba sin saber qué hacer.
                 onFailure = { e ->
+                    // Ola 5 (r9 #2): el plano también se refresca en el fallo (con 409 `ORDER_MOVED` la cuenta ya está en otro lado).
+                    repository.refresh(vId)
                     onDone(
                         false,
                         com.avoqado.pos.core.data.network.ServerErrorText
