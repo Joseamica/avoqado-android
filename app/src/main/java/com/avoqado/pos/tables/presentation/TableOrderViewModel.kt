@@ -1437,6 +1437,9 @@ class TableOrderViewModel @Inject constructor(
      * @param hint qué HACER al respecto. El motivo solo dice qué pasó; el mesero
      *   con fila necesita saber su siguiente movimiento, no un diagnóstico.
      */
+    /** Ola 6 (WARN-1 del aparato): el resultado de una acción de la cuenta; un rechazo se pinta como fallo, nunca con la palomita. */
+    fun mostrarResultado(ok: Boolean, msg: String) = if (ok) showMessage(msg) else showError(msg)
+
     fun showError(text: String, hint: String? = null) {
         _actionMessage.value = text
         _actionIsError.value = true
@@ -2373,11 +2376,13 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { onDone(false, it); return }
         viewModelScope.launch {
+            // Ola 6 (r10): una provisional se anula por la cola, detrás de su apertura; no se libera su mesa por HTTP antes que eso.
+            val provisional = repository.esCuentaProvisional(session.orderId)
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             mutarCuenta(vId, session) { mutar { repository.cancelOrder(vId, session.orderId, reason,
                 com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId))  }}.fold(
                 onSuccess = {
-                    mutarCuenta(vId, session) { mutar { repository.clearTable(vId, session.tableId, session.orderId)  }}
+                    if (!provisional) mutarCuenta(vId, session) { mutar { repository.clearTable(vId, session.tableId, session.orderId)  }}
                     repository.refresh(vId)
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
                     onDone(true, "Cuenta anulada — ${session.etiqueta} liberada")

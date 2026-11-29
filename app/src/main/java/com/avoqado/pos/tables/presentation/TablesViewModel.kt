@@ -823,12 +823,15 @@ class TablesViewModel @Inject constructor(
                 _actionState.value = TableActionState.Error(CUENTA_CAMBIO_DE_LUGAR)
                 return@launch
             }
+            // Ola 6 (r10): una provisional se anula por la cola, detrás de su apertura; liberar la mesa por HTTP ahora (sólo con la mesa)
+            // podía pasar a libre una mesa que otra caja reservó. Al reproducirse, la anulación libera la mesa en el SERVIDOR.
+            val provisional = repository.esCuentaProvisional(order.id)
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, com.avoqado.pos.tables.data.EsperadoDeAnular(table.id)) }.fold(
                 onSuccess = {
                     // Belt & suspenders for servers without the release-on-cancel
                     // change: try clearing explicitly (no-op/failure is fine).
-                    mutarCuenta(vId, setOf(order.id)) { repository.clearTable(vId, table.id, order.id) }
+                    if (!provisional) mutarCuenta(vId, setOf(order.id)) { repository.clearTable(vId, table.id, order.id) }
                     repository.refresh(vId)
                     // The cancelled order must never keep steering a session.
                     tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
@@ -959,9 +962,11 @@ class TablesViewModel @Inject constructor(
                 bloqueoDeSaldo(vId, setOf(order.id))?.let { if (primerMotivo == null) primerMotivo = it; fail++; return@forEach }
                 // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esa mesa o ficha (si no, 409 `ORDER_MOVED` y se sigue con las demás).
                 val esperado = com.avoqado.pos.tables.data.EsperadoDeAnular(foto.id)
+                // Ola 6 (r10): una provisional no libera su mesa por HTTP (ver [anularCuenta]).
+                val provisional = repository.esCuentaProvisional(order.id)
                 mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, esperado) }.fold(
                     onSuccess = {
-                        mutarCuenta(vId, setOf(order.id)) { repository.clearTable(vId, table.id, order.id) }
+                        if (!provisional) mutarCuenta(vId, setOf(order.id)) { repository.clearTable(vId, table.id, order.id) }
                         tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
                         lanHub.release(table.id)
                         ok++

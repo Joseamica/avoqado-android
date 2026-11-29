@@ -83,11 +83,17 @@ class TableServiceRepository @Inject constructor(
      * Ola 5 (Codex r9 #3): ¿[orderId] es una cuenta provisional (su `OPEN_TABLE` todavía no sube)? La de la sesión activa, o una que el plano
      * enseña como provisional (elegida desde el plano sin abrirla: Anular, Unir, Fusionar).
      */
+    fun esCuentaProvisional(orderId: String): Boolean = esProvisional(orderId)
+
     private fun esProvisional(orderId: String): Boolean {
         val session = tableSession.current()
         return (session?.isProvisional == true && session.orderId == orderId) ||
             _tables.value.any { t -> t.openOrders.any { it.id == orderId && it.isProvisional } }
     }
+
+    /** Ola 6 (r10 r9 #3): el id con que se ENVÍA: si el acuse llegó mientras se revisaba (el efectivo, el lugar), el del SERVIDOR. */
+    private suspend fun idAlEnviar(venueId: String, id: String): String =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { idDelServidor(venueId, id) }.takeIf { it.isNotBlank() } ?: id
 
     /** Ola 5: una cuenta provisional no tiene id en el SERVIDOR todavía: su Anular / Unir va por la cola, detrás de su apertura. */
     private class ProvisionalPorLaCola : java.io.IOException("La cuenta todavía no sube: va por la cola, detrás de su apertura")
@@ -779,10 +785,17 @@ class TableServiceRepository @Inject constructor(
      * Sin red cae al outbox: el reducer resuelve ambos cheques y valida propiedad
      * de mesa en los DOS — absorber el cheque de otro mesero es modificar el suyo.
      */
-    suspend fun mergeOrders(venueId: String, orderId: String, sourceOrderId: String,
+    suspend fun mergeOrders(venueId: String, destinoElegido: String, origenElegido: String,
         /** Ola 4: dónde estaban el destino y el origen al elegirlos; el SERVIDOR rechaza con `ORDER_MOVED` si cambiaron. */
-        esperado: EsperadoDeUnir? = null,
-    ): Result<Unit> = runCatching {
+        esperadoElegido: EsperadoDeUnir? = null,
+    ): Result<Unit> {
+        // Ola 6 (r10 r9 #3): los ids se resuelven AL ENVIAR; el origen de `esperado` es el mismo id que se manda.
+        val orderId = idAlEnviar(venueId, destinoElegido)
+        val sourceOrderId = idAlEnviar(venueId, origenElegido)
+        val esperado = esperadoElegido?.copy(origenes = esperadoElegido.origenes.map {
+            if (it.orderId == origenElegido) it.copy(orderId = sourceOrderId) else it
+        })
+        return runCatching {
         if (esProvisional(orderId) || esProvisional(sourceOrderId)) throw ProvisionalPorLaCola()
         apiService.mergeOrders(venueId, orderId, MergeOrdersRequest(sourceOrderId, porCuenta = true, esperado = esperado))
         Unit
@@ -793,6 +806,7 @@ class TableServiceRepository @Inject constructor(
         put("porCuenta", kotlinx.serialization.json.JsonPrimitive(true)) // la misma marca que en línea (Codex r5 #1)
         esperado?.let { put("esperado", cacheJson.encodeToJsonElement(EsperadoDeUnir.serializer(), it)) }
     }.onFailure { Log.e(TAG, "❌ mergeOrders failed: ${it.message}") }
+    }
 
     /**
      * "Dividir por puesto": un cheque por asiento (atómico en el server).
@@ -1017,10 +1031,12 @@ class TableServiceRepository @Inject constructor(
         Unit
     }
 
-    suspend fun cancelOrder(venueId: String, orderId: String, reason: String,
+    suspend fun cancelOrder(venueId: String, elegida: String, reason: String,
         /** Ola 4: dónde estaba la cuenta al elegirla; el SERVIDOR la rechaza con `ORDER_MOVED` si cambió (también en la cola). */
         esperado: EsperadoDeAnular? = null,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> {
+        val orderId = idAlEnviar(venueId, elegida)
+        return runCatching {
         if (esProvisional(orderId)) throw ProvisionalPorLaCola()
         apiService.cancelOrder(venueId, orderId, CancelOrderRequest(reason, esperado))
         Unit
@@ -1029,6 +1045,7 @@ class TableServiceRepository @Inject constructor(
         put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
         esperado?.let { put("esperado", cacheJson.encodeToJsonElement(EsperadoDeAnular.serializer(), it)) }
     }.onFailure { Log.e(TAG, "❌ cancelOrder failed: ${it.message}") }
+    }
 
     /**
      * Releases the table (the server rejects clearing a table with an unpaid order).

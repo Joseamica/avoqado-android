@@ -390,7 +390,7 @@ fun TableOrderScreen(
     /** Read-only por propiedad de mesa: avisa y bloquea la acción de EDITAR. */
     fun blockIfReadOnly(): Boolean {
         if (!readOnlyCheck) return false
-        viewModel.showMessage("Mesa de ${lockOwnerName ?: "otro mesero"} — solo lectura")
+        viewModel.showError("Mesa de ${lockOwnerName ?: "otro mesero"} — solo lectura")
         return true
     }
 
@@ -405,7 +405,7 @@ fun TableOrderScreen(
      */
     fun blockIfCannotPay(): Boolean {
         if (!readOnlyForPayment) return false
-        viewModel.showMessage("Mesa de ${lockOwnerName ?: "otro mesero"} — pídele que la cobre él")
+        viewModel.showError("Mesa de ${lockOwnerName ?: "otro mesero"} — pídele que la cobre él")
         return true
     }
 
@@ -622,7 +622,7 @@ fun TableOrderScreen(
                                 onCustomAmount = { showCustomAmount = true },
                                 onMover = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showMessage("Envía o borra los artículos pendientes antes de mover")
+                                        viewModel.showError("Envía o borra los artículos pendientes antes de mover")
                                     } else {
                                         showMoveDialog = true
                                     }
@@ -634,7 +634,7 @@ fun TableOrderScreen(
                                 onCompWhole = { showWholeCortesia = true },
                                 onDividir = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showMessage("Envía o borra los artículos pendientes antes de dividir")
+                                        viewModel.showError("Envía o borra los artículos pendientes antes de dividir")
                                     } else {
                                         showSplitModes = true
                                     }
@@ -817,7 +817,7 @@ fun TableOrderScreen(
                                 onCustomAmount = { showCustomAmount = true },
                                 onMover = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showMessage("Envía o borra los artículos pendientes antes de mover")
+                                        viewModel.showError("Envía o borra los artículos pendientes antes de mover")
                                     } else {
                                         showMoveDialog = true
                                     }
@@ -829,7 +829,7 @@ fun TableOrderScreen(
                                 onCompWhole = { showWholeCortesia = true },
                                 onDividir = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showMessage("Envía o borra los artículos pendientes antes de dividir")
+                                        viewModel.showError("Envía o borra los artículos pendientes antes de dividir")
                                     } else {
                                         showSplitModes = true
                                     }
@@ -935,7 +935,7 @@ fun TableOrderScreen(
             onConfirm = { targetId ->
                 showMoveDialog = false
                 viewModel.moveTable(targetId) { ok, msg ->
-                    viewModel.showMessage(msg)
+                    viewModel.mostrarResultado(ok, msg)
                     if (ok) exitOnce()
                 }
             },
@@ -1338,7 +1338,7 @@ fun TableOrderScreen(
             onPorPuesto = {
                 showSplitModes = false
                 viewModel.splitBySeat { ok, msg ->
-                    viewModel.showMessage(msg)
+                    viewModel.mostrarResultado(ok, msg)
                     if (ok) exitOnce()
                 }
             },
@@ -1607,7 +1607,7 @@ fun TableOrderScreen(
             onConfirm = { reason ->
                 showAnularDialog = false
                 viewModel.anularCuenta(reason) { ok, msg ->
-                    viewModel.showMessage(msg)
+                    viewModel.mostrarResultado(ok, msg)
                     if (ok) exitOnce()
                 }
             },

@@ -908,6 +908,26 @@ class TableOrderCuentaGarantizadaTest {
     }
 
 
+    /** Ola 6 (r10): anular desde la cuenta una provisional no libera su mesa por HTTP; y el rechazo no sale con la palomita (WARN-1). */
+    @Test fun `r10-1 anular una cuenta provisional desde su pantalla no libera la mesa y un rechazo se pinta como fallo`() = runTest {
+        val subject = vm(provisional = true)
+        every { repository.esCuentaProvisional("o1") } returns true
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+        try {
+            var hecho: Boolean? = null
+            subject.anularCuenta("Error") { ok, _ -> hecho = ok }
+            advanceUntilIdle()
+            assertEquals(true, hecho)
+            coVerify(exactly = 1) { repository.cancelOrder(any(), "o1", "Error", any()) }
+            coVerify(exactly = 0) { repository.clearTable(any(), any(), any()) }
+            subject.mostrarResultado(false, com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR)
+            assertTrue(subject.actionIsError.value)
+            assertEquals(com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR, subject.actionMessage.value)
+            subject.mostrarResultado(true, "Cuenta movida")
+            assertFalse(subject.actionIsError.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `anulacion masiva desde piso invalida A estacionada sin borrar B`() = runTest {
         val a = vm(provisional = true); val f = floor()
         try {

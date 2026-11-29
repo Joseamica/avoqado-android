@@ -839,4 +839,45 @@ class FichasDeBarraTest {
             assertNull(cancel["orderId"])
         } finally { root.deleteRecursively() }
     }
+
+    // MARK: - Ola 6 (Codex r10)
+
+    @Test fun `r10-1 anular una provisional no libera su mesa por HTTP, ni desde la hoja ni en el lote`() = runTest {
+        val local = OpenCheckSummary("l-ana", "LOCAL-1", name = "Ana", isProvisional = true)
+        val foto = mesa.copy(id = "m3", number = "3", openOrders = listOf(local))
+        mesas.value = listOf(foto)
+        every { repo.esCuentaProvisional("l-ana") } returns true
+        coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
+        val subject = vm()
+        try {
+            subject.anularCuenta(foto, "Error")
+            advanceUntilIdle()
+            subject.bulkAnular(listOf(foto), "Error") { _, _, _ -> }
+            advanceUntilIdle()
+        } finally { subject.viewModelScope.cancel() }
+        coVerify(exactly = 2) { repo.cancelOrder(venue, "l-ana", "Error", com.avoqado.pos.tables.data.EsperadoDeAnular("m3")) }
+        coVerify(exactly = 0) { repo.clearTable(any(), any(), any()) }
+    }
+
+    @Test fun `r10-2 si el acuse llega mientras se revisa, anular y unir mandan el id del servidor al enviar`() = runTest {
+        val api = mockk<ApiService>()
+        val unidos = mutableListOf<com.avoqado.pos.tables.data.MergeOrdersRequest>()
+        coEvery { api.mergeOrders("v", "o-1", capture(unidos)) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
+        coEvery { api.cancelOrder("v", "o-a", any()) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
+        val promovidas = mutableMapOf<String, String>()
+        val drafts = mockk<TableRoundDraftStore>()
+        every { drafts.loadResolved("v", any()) } answers { (promovidas[secondArg()] ?: secondArg<String>()) to TableRoundDraftStore.Snapshot() }
+        val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), mockk(relaxed = true), TableSession(), mockk(relaxed = true), drafts)
+        val esperado = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular("m1"),
+            listOf(com.avoqado.pos.tables.data.OrigenEsperado("l-a", "m2")))
+        promovidas["l-a"] = "o-a" // el acuse de su apertura llegó después de elegirla con su id local
+        r.mergeOrders("v", "o-1", "l-a", esperado).getOrThrow()
+        r.cancelOrder("v", "l-a", "Error").getOrThrow()
+        assertEquals("o-a", unidos.single().sourceOrderId)
+        assertEquals("o-a", unidos.single().esperado!!.origenes.single().orderId)
+        assertEquals("m2", unidos.single().esperado!!.origenes.single().tableId)
+        coVerify(exactly = 1) { api.cancelOrder("v", "o-a", any()) }
+        coVerify(exactly = 0) { api.cancelOrder("v", "l-a", any()) }
+    }
 }
