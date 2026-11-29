@@ -2,6 +2,7 @@ package com.avoqado.pos.payment.presentation
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,7 +29,9 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -204,17 +207,28 @@ internal fun EditorDeMontoMixto(
             shape = RoundedCornerShape(50),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
-            Text(
-                text = formatMoneyFromCents(montoCents),
-                style = MaterialTheme.typography.headlineSmall,
+            Box(
                 modifier = Modifier.padding(horizontal = espacio.xxl, vertical = espacio.xs),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                val estiloMonto = MaterialTheme.typography.headlineSmall
+                // Si el saldo ocupa dos líneas con letra grande, conserva su altura al teclear.
+                if (montoCents != porPagarCents) {
+                    Text(
+                        text = formatMoneyFromCents(porPagarCents),
+                        style = estiloMonto,
+                        color = Color.Transparent,
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                }
+                Text(formatMoneyFromCents(montoCents), style = estiloMonto)
+            }
         }
         // Conservar el lugar de las teclas al pasar del total sugerido al primer dígito.
         Text(
             text = if (montoCents in 1 until porPagarCents) {
                 "Quedarán ${formatMoneyFromCents(porPagarCents - montoCents)} por pagar"
-            } else "",
+            } else " ",
             minLines = 1,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
