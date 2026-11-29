@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -210,6 +213,16 @@ private fun Roster(
 ) {
     // 🔴 LOS TAMAÑOS SE ADAPTAN A LA PANTALLA QUE TOCÓ: 962 × 601 dp (normal) y 1280 × 720 dp (invertida).
     // Lo que hay que mirar es el alto disponible, no un número mágico.
+    // 🔴 Quien ve la lista desde arriba la sigue viendo desde arriba. Una lista perezosa se queda «pegada» al primer nombre
+    // que veía: si llega una reserva tarde que va antes en el orden, el nombre nuevo se esconde ARRIBA y nada lo dice (visto
+    // en la D3, F1). El estado vive aquí para que abrir o cerrar el panel no mueva la lista.
+    val listState = rememberLazyGridState()
+    val ids = content.people.map { it.reservationId }
+    val idsVistos = remember { arrayOf(ids) }
+    if (idsVistos[0] != ids) {
+        if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) listState.requestScrollToItem(0)
+        idsVistos[0] = ids
+    }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val apretado = maxHeight < 640.dp
         val ancha = maxWidth > maxHeight
@@ -258,10 +271,12 @@ private fun Roster(
                     }
                 } else {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        // Dos columnas si la pantalla es más ancha que alta, también con el panel abierto.
-                        val columnas = if (ancha) 2 else 1
+                        // Dos columnas si la pantalla es más ancha que alta. Con el panel abierto, UNA: a dos columnas en el 60 %
+                        // los nombres se cortaban («FULLTES…») y el de un grupo desaparecía detrás de sus camas (D3, F1).
+                        val columnas = if (ancha && panel == null) 2 else 1
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(columnas),
+                            state = listState,
                             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm, Alignment.CenterVertically),
                             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
                             contentPadding = PaddingValues(bottom = AvoqadoTheme.spacing.sm),
@@ -274,6 +289,25 @@ private fun Roster(
                                     nameSize = tamNombre,
                                     rowPadding = altoFila,
                                     onTap = { onTap(p) },
+                                )
+                            }
+                        }
+                        // Con 20 nombres en la pantalla normal sólo caben 4 filas: que se vea que hay más (D3, F1). Sin toque:
+                        // el renglón de abajo sigue respondiendo.
+                        if (listState.canScrollForward) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.surface))),
+                                contentAlignment = Alignment.BottomCenter,
+                            ) {
+                                Text(
+                                    "Desliza para ver más nombres",
+                                    fontSize = KSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -396,7 +430,7 @@ private fun CodePanel(
                 for (casilla in casillasDelCodigo(panel)) {
                     Box(
                         modifier = Modifier
-                            .size(width = 56.dp, height = 56.dp)
+                            .size(if (compact) 48.dp else 56.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                         contentAlignment = Alignment.Center,
@@ -408,10 +442,12 @@ private fun CodePanel(
             Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
             val tecleando = panel.stage == KioskCodePanel.Stage.Enter
             Box(Modifier.widthIn(max = 300.dp)) {
+                // En 601 dp de alto, con teclas de 72 dp «Reenviar» y «Cancelar» quedaban fuera y había que deslizar (D3, F1).
                 NumericPad(
                     onKey = { if (tecleando) onDigit(it) },
                     onDelete = { if (tecleando) onDelete() },
                     compact = true,
+                    keyHeight = if (compact) 60.dp else null,
                 )
             }
         }
@@ -542,7 +578,15 @@ private fun PersonRow(
             modifier = Modifier.weight(1f),
         )
         person.spotLabel?.let {
-            Text(it, fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            // Con tope: las camas de un grupo («Cama 4, Cama 5, Cama 6») no pueden sacar el nombre del renglón.
+            Text(
+                it,
+                fontSize = KSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 160.dp),
+            )
             Spacer(Modifier.width(AvoqadoTheme.spacing.sm))
         }
         if (porSubir) {

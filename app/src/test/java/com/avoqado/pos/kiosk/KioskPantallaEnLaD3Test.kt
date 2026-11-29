@@ -1,0 +1,35 @@
+package com.avoqado.pos.kiosk
+
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * Lo que salió en la D3 real (F1 del kiosco con código, 29-nov) y no ve el compilador: una lista o un panel que se pasan de
+ * alto no fallan, sólo recortan o esconden. Aquí no hay `createComposeRule`, así que se lee la fuente (como RebajaFijaTest).
+ */
+class KioskPantallaEnLaD3Test {
+
+    private val pantalla: String = listOf(
+        File("src/main/java/com/avoqado/pos/kiosk/presentation/KioskScreen.kt"),
+        File("app/src/main/java/com/avoqado/pos/kiosk/presentation/KioskScreen.kt"),
+    ).first { it.exists() }.readText()
+
+    @Test
+    fun `con el panel abierto la lista va a una columna y la cama no saca el nombre`() {
+        assertTrue("dos columnas con el panel abierto", "val columnas = if (ancha && panel == null) 2 else 1" in pantalla)
+        assertTrue("la cama sin tope", "modifier = Modifier.widthIn(max = 160.dp)" in pantalla)
+    }
+
+    @Test
+    fun `un nombre nuevo que va antes no se esconde arriba y se ve que hay mas`() {
+        assertTrue("la lista no vuelve arriba al cambiar", "listState.requestScrollToItem(0)" in pantalla)
+        assertTrue("la lista no usa el estado que vuelve arriba", "state = listState," in pantalla)
+        assertTrue("sin pista de que hay más nombres", "Desliza para ver más nombres" in pantalla)
+    }
+
+    @Test
+    fun `el panel compacto cabe sin deslizar`() {
+        assertTrue("teclas de 72 dp en 601 dp de alto", "keyHeight = if (compact) 60.dp else null" in pantalla)
+    }
+}
