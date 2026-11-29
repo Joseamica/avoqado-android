@@ -6906,7 +6906,8 @@ class PaymentFlowViewModel @Inject constructor(
         return ReceiptData(
             orderNumber = folio,
             // D4: «Mesa N» en el cobro de una mesa; si no, el cumplimiento del carrito con las etiquetas de la cuenta.
-            orderType = com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden(mesaDelCobro?.tableNumber, cart?.orderType),
+            // Cuenta con nombre: una ficha dice «Juan» (la etiqueta de la sesión); una mesa, «Mesa N».
+            orderType = mesaDelCobro?.etiqueta ?: com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden(null, cart?.orderType),
             items = renglones,
             subtotal = papel.subtotal,
             taxAmount = papel.impuesto,

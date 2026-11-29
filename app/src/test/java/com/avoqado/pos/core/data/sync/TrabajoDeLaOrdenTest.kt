@@ -76,6 +76,19 @@ class TrabajoDeLaOrdenTest {
         }
     }
 
+    /** Ola 8 (Codex r12 #2): la fusión encolada con su origen en `sourceLocalOrderId` es trabajo de esa cuenta también por su id real. */
+    @Test fun `ola8 una fusion encolada con sourceLocalOrderId cuenta como trabajo de la cuenta elegida por su id real`() {
+        val merge = """{"orderId":"o-m2","sourceLocalOrderId":"l-juan","porCuenta":true}"""
+        val anidado = """{"split":{"groups":[{"localOrderId":"l-ana"}]}}"""
+        val ligadas = mapOf("l-juan" to "o-juan", "l-ana" to "o-ana")
+        val ids = SyncOutbox.expandirAlias(setOf("o-juan"), listOf(merge, anidado)) { ligadas[it] ?: it }
+        assertEquals(setOf("o-juan", "l-juan"), ids)
+        assertEquals(1, SyncOutbox.resumirTrabajo(listOf(fila("MERGE_ORDERS", "PENDING", merge)), ids).enCamino)
+        // Sin la liga (antes): el id real no la reconocía.
+        assertEquals(0, SyncOutbox.resumirTrabajo(listOf(fila("MERGE_ORDERS", "PENDING", merge)), setOf("o-juan")).enCamino)
+        assertEquals(setOf("o-ana", "l-ana"), SyncOutbox.expandirAlias(setOf("o-ana"), listOf(anidado)) { ligadas[it] ?: it })
+    }
+
     private fun outbox(dao: SyncIntentDao) = SyncOutbox(
         dao, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
         mockk(relaxed = true), mockk<Context>(relaxed = true), mockk(relaxed = true),

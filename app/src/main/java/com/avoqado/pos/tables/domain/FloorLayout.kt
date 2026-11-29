@@ -42,6 +42,13 @@ data class FloorLayout(
     /** Alguna mesa con posición o algún elemento (spec §4.2; reemplaza el umbral viejo de ≥2 mesas). */
     val hasPlan: Boolean = false,
     val overLimit: Boolean = false,
+    /**
+     * Cuenta con nombre (fichas de barra): UNA tarjeta por cuenta viva en una ficha —con las provisionales de este aparato y dos
+     * cuentas en la misma ficha—, cada una con la ficha reducida a esa cuenta ([soloLaCuenta]). Las fichas libres no salen.
+     */
+    val cuentasSinMesa: List<Pair<DiningTable, com.avoqado.pos.tables.data.OpenCheckSummary>> = emptyList(),
+    /** El negocio tiene fichas: el teléfono enseña la pestaña «Sin mesa» y la tablet la columna. */
+    val hayFichas: Boolean = false,
 )
 
 /**
@@ -51,6 +58,8 @@ data class FloorLayout(
 object FloorLayoutBuilder {
     const val SIN_AREA_KEY = "__sin_area__"
     const val SIN_AREA_TITLE = "Sin área"
+    const val SIN_MESA_KEY = "__sin_mesa__"
+    const val SIN_MESA_TITLE = "Sin mesa"
 
     private val porNombre: Collator get() = Collator.getInstance(Locale("es")).apply { strength = Collator.SECONDARY }
 
@@ -104,7 +113,9 @@ object FloorLayoutBuilder {
      * dibujan los elementos de áreas que siguen existiendo. Nunca mesas nuevas sobre un área vieja (auditoría Codex C6). Una versión ausente —el servidor no pudo
      * calcularla— no confirma el plano guardado: camino atrasado.
      */
-    fun build(tables: List<DiningTable>, plan: FloorPlanPayload?, tablesFloorPlanVersion: String? = null): FloorLayout {
+    fun build(todas: List<DiningTable>, plan: FloorPlanPayload?, tablesFloorPlanVersion: String? = null): FloorLayout {
+        // Las fichas de barra no se dibujan ni se acomodan: sus cuentas van a «Sin mesa».
+        val (fichas, tables) = todas.partition { it.isTabSlot }
         val planAlDia = plan != null && plan.floorPlanVersion == tablesFloorPlanVersion
         val areas = areasOf(tables, plan.takeIf { planAlDia })
         val areaIds = areas.map { it.key }.toSet()
@@ -175,7 +186,13 @@ object FloorLayoutBuilder {
 
         // Teléfono (y tablet sin plano): las mismas áreas; lo que no tiene un área conocida va a «Sin área».
         val listKey = { t: DiningTable -> if (t.areaId != null && t.areaId in areaIds) t.areaId else SIN_AREA_KEY }
-        val listTabs = if (tables.any { listKey(it) == SIN_AREA_KEY }) areas + sinArea else areas
+        val listTabs = (if (tables.any { listKey(it) == SIN_AREA_KEY }) areas + sinArea else areas) +
+            listOfNotNull(FloorTab(SIN_MESA_KEY, SIN_MESA_TITLE, null).takeIf { fichas.isNotEmpty() })
+        val cuentasSinMesa = fichas
+            .flatMap { f -> f.openOrders.ifEmpty { listOfNotNull(f.primaryCheck) }.map { c -> f.soloLaCuenta(c) to c } }
+            // La más antigua primero; las provisionales (sin hora del servidor) al final.
+            .sortedWith(compareBy<Pair<DiningTable, com.avoqado.pos.tables.data.OpenCheckSummary>> { it.second.createdAt == null }
+                .thenBy { it.second.createdAt }.thenBy { it.second.orderNumber })
 
         return FloorLayout(
             tabs = tabs,
@@ -186,6 +203,8 @@ object FloorLayoutBuilder {
             unplaced = unplaced.sortedWith(ordenNatural()),
             hasPlan = tables.any { it.hasPosition } || elements.isNotEmpty(),
             overLimit = plan?.overLimit == true,
+            cuentasSinMesa = cuentasSinMesa,
+            hayFichas = fichas.isNotEmpty(),
         )
     }
 

@@ -33,6 +33,7 @@ import com.avoqado.pos.tables.data.TableRoundDraftStore
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.data.UpdatedOrder
+import okhttp3.ResponseBody.Companion.toResponseBody
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -165,7 +166,7 @@ class MesaDelServidorSinRedTest {
         client = OkHttpClient.Builder().addInterceptor(PuertaDeLaFoto(fotos)).build()
         val repository = mockk<TableServiceRepository>(relaxed = true)
         repo = repository
-        coEvery { repository.mergeOrders(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         every { repository.tables } returns MutableStateFlow(emptyList())
         every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
         coEvery { repository.getOrderDetail(any(), any()) } answers {
@@ -522,11 +523,11 @@ class MesaDelServidorSinRedTest {
         // La cuenta A de la mesa tiene $50 en efectivo cuyo POST no llegó: su fila conserva orderId = A.
         efectivoDeOtraCuenta["order-A"] = EfectivoDelPedido.EN_COLA
         assertEquals(false to FUSIONAR_COBRO_SIN_SINCRONIZAR, fusionar(subject, "order-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
 
         efectivoDeOtraCuenta["order-A"] = EfectivoDelPedido.NINGUNO // ya subió: el SERVIDOR decide (con pagos rechaza la fusión)
         assertEquals(true, fusionar(subject, "order-A")?.first)
-        coVerify(exactly = 1) { repo.mergeOrders(venue, "order-F", "order-A") }
+        coVerify(exactly = 1) { repo.mergeOrders(venue, "order-F", "order-A", any()) }
         subject.viewModelScope.cancel()
     }
 
@@ -536,7 +537,7 @@ class MesaDelServidorSinRedTest {
         assertEquals(false to FUSIONAR_COBRO_POR_REVISAR, fusionar(subject, "order-A"))
         efectivoDeOtraCuenta["order-A"] = null // la lectura de la cola truena: falla CERRADO
         assertEquals(false to FUSIONAR_COBROS_SIN_LEER, fusionar(subject, "order-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
         subject.viewModelScope.cancel()
     }
 
@@ -548,7 +549,7 @@ class MesaDelServidorSinRedTest {
         efectivoDeOtraCuenta["local-A"] = EfectivoDelPedido.EN_COLA
         val subject = mesaDeCien()
         assertEquals(false to FUSIONAR_COBRO_SIN_SINCRONIZAR, fusionar(subject, "order-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
         subject.viewModelScope.cancel()
     }
 
@@ -558,7 +559,7 @@ class MesaDelServidorSinRedTest {
         efectivoDeOtraCuenta["local-A"] = EfectivoDelPedido.POR_REVISAR
         val subject = mesaDeCien()
         assertEquals(false to FUSIONAR_COBRO_POR_REVISAR, fusionar(subject, "order-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
         subject.viewModelScope.cancel()
     }
 
@@ -567,7 +568,40 @@ class MesaDelServidorSinRedTest {
         efectivoDeOtraCuenta["order-A"] = EfectivoDelPedido.EN_COLA
         val subject = mesaDeCien()
         assertEquals(false to FUSIONAR_COBRO_SIN_SINCRONIZAR, fusionar(subject, "local-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
+        subject.viewModelScope.cancel()
+    }
+
+    /** Ola 5 (Codex r9 #2): la cuenta elegida de la mesa 2 lleva su mesa real; con 409 `ORDER_MOVED`, el aviso y el plano refrescado. */
+    @Test fun `r9-2 fusionar manda la mesa real del origen y con 409 avisa que cambio de lugar y refresca`() = runTest {
+        val subject = mesaDeCien()
+        val movida = retrofit2.HttpException(retrofit2.Response.error<Any>(409,
+            """{"code":"ORDER_MOVED","message":"cambió"}""".toResponseBody("application/json".toMediaType())))
+        coEvery { repo.mergeOrders(venue, "order-F", "order-A", any()) } returns Result.failure(movida)
+        io.mockk.clearMocks(repo, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+        var resultado: Pair<Boolean, String>? = null
+        subject.mergeFrom("order-A", "table-2") { ok, msg -> resultado = ok to msg }
+        advanceUntilIdle()
+        coVerify { repo.mergeOrders(venue, "order-F", "order-A", com.avoqado.pos.tables.data.EsperadoDeUnir(
+            com.avoqado.pos.tables.data.EsperadoDeAnular("table-F"), listOf(com.avoqado.pos.tables.data.OrigenEsperado("order-A", "table-2")))) }
+        assertEquals(false to com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR, resultado)
+        coVerify { repo.refresh(venue) }
+        assertNull("nunca «reversa su pago»", pistaDeFusionar(com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR))
+        assertTrue(pistaDeFusionar("La cuenta origen ya tiene pagos")!!.contains("reversa"))
+        subject.viewModelScope.cancel()
+    }
+
+    /** Ola 8 (r12 #3): una fusión que quedó en la cola no dice «Cuentas fusionadas»: «Se aplicará al sincronizar», en gris. */
+    @Test fun `r12-3 fusionar encolado dice se aplicara al sincronizar y no sale como exito`() = runTest {
+        val subject = mesaDeCien()
+        coEvery { repo.mergeOrders(venue, "order-F", "order-A", any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+        var resultado: Pair<Boolean, String>? = null
+        subject.mergeFrom("order-A", "table-F") { ok, msg -> resultado = ok to msg }
+        advanceUntilIdle()
+        assertEquals(true to com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, resultado)
+        subject.mostrarResultado(true, resultado!!.second)
+        assertFalse(subject.actionIsError.value)
+        assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, subject.mensajeSinRed.value)
         subject.viewModelScope.cancel()
     }
 

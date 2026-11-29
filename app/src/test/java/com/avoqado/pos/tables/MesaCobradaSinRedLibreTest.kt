@@ -108,6 +108,18 @@ class MesaCobradaSinRedLibreTest {
         assertNull("Sin versión: el sondeo vuelve a pedir /tables", m.repo.tablesVersion)
     }
 
+    /** Cuenta con nombre (Codex r5 #3): el selector de fichas pregunta si la cuenta de una apertura en cola ya se soltó aquí. */
+    @Test fun `r5-3 la cuenta cobrada y soltada sin red se reconoce como soltada, la otra no`() = prueba {
+        val m = mundo(TablesResponse(data = listOf(ocupada, otraMesa), capabilities = conCapacidad), sesion = sesionDe(cuentaA))
+        m.repo.refresh(venue).getOrThrow()
+        assertFalse(m.repo.cuentaSoltadaSinRed(venue, "orden-a"))
+        m.cobroEnCamino("orden-a")
+        assertTrue(m.cobrarYSoltar("orden-a"))
+        assertTrue(m.repo.cuentaSoltadaSinRed(venue, "orden-a"))
+        assertFalse(m.repo.cuentaSoltadaSinRed(venue, "orden-b"))
+        assertFalse(m.repo.cuentaSoltadaSinRed("otra-sucursal", "orden-a"))
+    }
+
     @Test fun `con un servidor que no anuncia la visita nueva, la mesa se queda como hoy`() = prueba {
         val m = mundo(TablesResponse(data = listOf(ocupada)), sesion = sesionDe(cuentaA))
         m.repo.refresh(venue).getOrThrow()

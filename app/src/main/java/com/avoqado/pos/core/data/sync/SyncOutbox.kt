@@ -864,6 +864,13 @@ class SyncOutbox @Inject constructor(
         resumirTrabajo(filas, conAlias(venueId, ids, filas.map { it.payloadJson }))
     }
 
+    /**
+     * Ola 7 (Codex r11): ¿hay trabajo de la cola EN CAMINO (pendiente, en vuelo o retenido; no lo rechazado) que nombre esta cuenta, por
+     * cualquiera de [ids] o por el id local que la cola ya le mapeó? Entonces su Anular / Unir sale por la cola, detrás de él.
+     */
+    suspend fun trabajoEnCamino(venueId: String, ids: Set<String>): Boolean =
+        trabajoSinResolverDeLaOrden(venueId, ids).let { it.intents - it.rechazados > 0 }
+
     /** D5 · B2a: las filas sin resolver de la orden con su id, y el importe de cada efectivo (ilegible ⇒ falla, nunca cero). */
     suspend fun filasSinResolverDeLaOrden(venueId: String, ids: Set<String>): List<FilaDeLaOrden> = withContext(Dispatchers.IO) {
         val filas = dao.filasSinResolver(venueId)
@@ -886,24 +893,65 @@ class SyncOutbox @Inject constructor(
     }
 
     /** D5 · B2b: la secuencia de la cola ahora; lo que se encole después tendrá una mayor. */
-    suspend fun secuenciaActual(): Long = withContext(Dispatchers.IO) { maxOf(dao.sequenceState() ?: 0L, dao.maxSeq()) }
-
-    private fun conAlias(venueId: String, ids: Set<String>, payloads: List<String>): Set<String> {
-        val expanded = ids.toMutableSet()
-        val localIds = payloads.mapNotNull { payloadJson ->
-            runCatching {
-                val payload = Json.parseToJsonElement(payloadJson) as? JsonObject
-                (payload?.get("localOrderId") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
-            }.getOrNull()
-        }.toSet()
-        // OPEN puede estar confirmado y depurado mientras ADD conserva el id local.
-        for (local in localIds - ids) {
-            if (tableDrafts.loadResolved(venueId, local).first in ids) expanded += local
-        }
-        return expanded
+    /**
+     * Cuenta con nombre: los `OPEN_TABLE` de este aparato que todavía no suben. El selector de fichas no elige la ficha de una que siga viva
+     * (Arreglo #2; Codex r5 #3: sí la de una cuenta ya cobrada y soltada aquí), y el plano rearma con ellas la tarjeta que no alcanzó a
+     * guardarse si la app murió entre las dos escrituras (Codex r5 #5). Una fila ilegible se salta.
+     */
+    suspend fun aperturasPendientes(venueId: String): List<AperturaPendiente> = withContext(Dispatchers.IO) {
+        dao.pendingPayloads(venueId, SyncIntentTypes.OPEN_TABLE).mapNotNull { aperturaDe(it.payloadJson, it.createdAt, confirmada = false) }
     }
 
+    /**
+     * Codex r6 #5, r7 y r8 #3: TODAS las aperturas de ficha (con nombre) ya confirmadas después de la secuencia [desdeSeq] (la última que el
+     * plano vio resuelta), en orden de la cola, leídas por páginas de [PAGINA_DE_CONFIRMADAS] (sin un tope que esconda una cuenta viva).
+     * La tarjeta pudo no guardarse antes del acuse. Se purgan a los 7 días (`ACKED_TTL_MS`).
+     */
+    suspend fun aperturasConNombreConfirmadas(venueId: String, desdeSeq: Long): List<AperturaPendiente> = withContext(Dispatchers.IO) {
+        paginarPorSecuencia(desdeSeq, PAGINA_DE_CONFIRMADAS, { desde, tope -> dao.aperturasConNombreConfirmadas(venueId, desde, tope) }) { it.seq }
+            .mapNotNull { aperturaDe(it.payloadJson, it.createdAt, confirmada = true, it.seq) }
+    }
+
+    private fun aperturaDe(payloadJson: String, creadaEn: Long, confirmada: Boolean, seq: Long = 0): AperturaPendiente? = runCatching {
+        val p = json.parseToJsonElement(payloadJson) as JsonObject
+        fun texto(k: String) = (p[k] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+        AperturaPendiente(tableId = texto("tableId")!!, localOrderId = texto("localOrderId"),
+            covers = (p["covers"] as? JsonPrimitive)?.content?.toIntOrNull(), nombre = texto("customerName"),
+            folio = texto("folioLocal"), mesero = texto("meseroNombre"), creadaEnMillis = creadaEn, confirmada = confirmada, seq = seq)
+    }.getOrNull()
+
+    suspend fun secuenciaActual(): Long = withContext(Dispatchers.IO) { maxOf(dao.sequenceState() ?: 0L, dao.maxSeq()) }
+
+    private fun conAlias(venueId: String, ids: Set<String>, payloads: List<String>): Set<String> =
+        expandirAlias(ids, payloads) { local -> tableDrafts.loadResolved(venueId, local).first }
+
     companion object {
+        /**
+         * [ids] más los ids LOCALES de [payloads] que la cola ya ligó a alguno de ellos ([resolver]: local → id del servidor). Ola 8 (Codex
+         * r12 #2): no sólo `localOrderId`, también `sourceLocalOrderId` y cualquier otra referencia local (`…LocalOrderId`, anidada): una
+         * fusión encolada con su origen local cuenta como trabajo de esa cuenta aunque se la elija después por su id real.
+         * (OPEN puede estar confirmado y depurado mientras ADD o MERGE conservan el id local.)
+         */
+        internal fun expandirAlias(ids: Set<String>, payloads: List<String>, resolver: (String) -> String): Set<String> {
+            val expanded = ids.toMutableSet()
+            fun locales(value: JsonElement, out: MutableSet<String>) {
+                when (value) {
+                    is JsonObject -> value.forEach { (k, v) ->
+                        if ((k == "localOrderId" || k.endsWith("LocalOrderId")) && v is JsonPrimitive && v.isString && v.content.isNotBlank()) out += v.content
+                        else locales(v, out)
+                    }
+                    is JsonArray -> value.forEach { locales(it, out) }
+                    else -> {}
+                }
+            }
+            val localIds = mutableSetOf<String>()
+            payloads.forEach { runCatching { locales(Json.parseToJsonElement(it), localIds) } }
+            for (local in localIds - ids) {
+                if (resolver(local) in ids) expanded += local // un fallo de disco se propaga (nunca «la cuenta está limpia»)
+            }
+            return expanded
+        }
+
         internal fun resumirTrabajo(filas: List<IntentSinResolver>, ids: Set<String>): TrabajoSinResolver {
             var intents = 0
             var rechazados = 0
@@ -1002,5 +1050,38 @@ class SyncOutbox @Inject constructor(
         internal const val REINTENTO_CORTO_MIN_MS = 15_000L
         internal const val REINTENTO_CORTO_MAX_MS = 60_000L
         private const val ACKED_TTL_MS = 7L * 24 * 60 * 60 * 1000
+    }
+}
+
+/**
+ * Un `OPEN_TABLE` de este aparato que todavía no sube ([SyncOutbox.aperturasPendientes]). [folio] y [mesero] sólo los lleva la apertura de
+ * una ficha, para rearmar su tarjeta en este aparato (el SERVIDOR no los lee).
+ */
+data class AperturaPendiente(
+    val tableId: String,
+    val localOrderId: String?,
+    val covers: Int? = null,
+    val nombre: String? = null,
+    val folio: String? = null,
+    val mesero: String? = null,
+    val creadaEnMillis: Long = 0,
+    /** Ya subió (`ACKED`): el SERVIDOR la conoce con el id al que el borrador liga [localOrderId]. */
+    val confirmada: Boolean = false,
+    /** La secuencia de la cola (sólo en las confirmadas: la marca de hasta dónde el plano ya las vio resueltas). */
+    val seq: Long = 0,
+)
+
+/** Codex r8 #3: cuántas aperturas confirmadas se leen por página. */
+internal const val PAGINA_DE_CONFIRMADAS = 50
+
+/** Lee [leer] por páginas de [pagina], en orden de secuencia, desde [desde] hasta que una página llega incompleta (todas, sin tope). */
+internal suspend fun <T> paginarPorSecuencia(desde: Long, pagina: Int, leer: suspend (Long, Int) -> List<T>, seqDe: (T) -> Long): List<T> {
+    val todas = mutableListOf<T>()
+    var cursor = desde
+    while (true) {
+        val filas = leer(cursor, pagina)
+        todas += filas
+        if (filas.size < pagina) return todas
+        cursor = seqDe(filas.last())
     }
 }

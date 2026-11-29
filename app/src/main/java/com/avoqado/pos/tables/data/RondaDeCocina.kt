@@ -27,17 +27,19 @@ fun renglonDeCocinaDeRonda(line: PendingLine) = RoutableItem(
  * Los pedidos de cocina de una ronda: un lote por tiempo («Mesa 8 · Aperitivos»), sólo productos del catálogo (un importe libre
  * va a la cuenta, nunca a cocina). El mismo armado al enviarla y al reimprimirla.
  */
-fun pedidosDeLaRonda(lines: List<PendingLine>, roundKey: String, tableNumber: String, configCongelada: PrintConfig?): List<ComandaDispatcher.Pedido> =
+fun pedidosDeLaRonda(lines: List<PendingLine>, roundKey: String, tableNumber: String, configCongelada: PrintConfig?,
+    /** Cuenta con nombre: una ficha manda «Juan» (`TableSession.Active.etiqueta`); una mesa, su nombre (hz:3a60856a:D4: «Mesa 8», «Bar 1»). */
+    etiqueta: String = etiquetaDeMesa(tableNumber)): List<ComandaDispatcher.Pedido> =
     stampTableRoundLines(lines, roundKey)
         .filter { it.item.type is CartItemType.ProductItem }
         .groupBy { kitchenCourseLabel(it.item.serviceCourse, it.course) }
         .map { (course, courseLines) ->
             ComandaDispatcher.Pedido(
                 lines = courseLines.map(::renglonDeCocinaDeRonda),
-                orderType = etiquetaDeMesa(tableNumber) + (course?.let { " · $it" } ?: ""),
+                orderType = etiqueta + (course?.let { " · $it" } ?: ""),
                 // KDS 3.6: la pantalla junta los cursos en una tarjeta — «Mesa 8» arriba y el tiempo en cada platillo.
                 curso = course,
-                etiquetaPantalla = etiquetaDeMesa(tableNumber),
+                etiquetaPantalla = etiqueta,
                 configCongelada = configCongelada,
                 omitirSinComanda = true, // «No lleva comanda»: la ronda es una venta del POS.
             )
