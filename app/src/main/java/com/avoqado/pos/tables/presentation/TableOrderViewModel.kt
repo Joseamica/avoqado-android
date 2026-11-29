@@ -2390,7 +2390,11 @@ class TableOrderViewModel @Inject constructor(
                 onSuccess = { aplicado ->
                     repository.refresh(vId)
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
-                    // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar.
+                    // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar. Ola 9 (r13 #3): esta pantalla se
+                    // cierra, así que el aviso neutral también se le deja al plano al que regresa.
+                    if (aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
+                        repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+                    }
                     onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta anulada — ${session.etiqueta} liberada"
                         else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },

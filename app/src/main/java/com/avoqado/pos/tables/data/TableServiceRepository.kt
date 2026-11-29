@@ -179,6 +179,14 @@ class TableServiceRepository @Inject constructor(
 
     private val cacheJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
+    /**
+     * Ola 9 (Codex r13 #3): un aviso que la pantalla de la cuenta deja para el plano al que regresa (p. ej. «Se aplicará al sincronizar»
+     * al anular una cuenta que quedó en la cola). El plano lo toma una sola vez al volver ([tomarAvisoDelPlano]).
+     */
+    private val avisoDelPlano = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    fun avisarAlPlano(texto: String) { avisoDelPlano.set(texto) }
+    fun tomarAvisoDelPlano(): String? = avisoDelPlano.getAndSet(null)
+
     private val _tables = MutableStateFlow<List<DiningTable>>(emptyList())
     val tables: StateFlow<List<DiningTable>> = _tables.asStateFlow()
 

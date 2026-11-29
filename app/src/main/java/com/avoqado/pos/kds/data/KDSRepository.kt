@@ -292,20 +292,7 @@ class KDSRepository @Inject constructor(
             val mesa = json.optString("tableNumber", "").takeIf { it.isNotBlank() && it != "null" }
             // Cuenta con nombre: el SERVIDOR manda la etiqueta aditiva («Juan» en una ficha); uno viejo, sólo el número.
             val etiqueta = json.optString("etiqueta", "").takeIf { it.isNotBlank() && it != "null" }
-            val displayType = if (etiqueta != null) {
-                etiqueta
-            } else if (mesa != null) {
-                etiquetaDeMesa(mesa) // hz:3a60856a:D4 (develop)
-            } else {
-                when (orderType) {
-                    "DINE_IN" -> "En tienda"
-                    "TAKEOUT" -> "Para llevar"
-                    "DELIVERY" -> "Delivery"
-                    // Pedido de la tienda web (1c): el cliente lo recoge, no es de una app de delivery.
-                    "PICKUP" -> "Para recoger"
-                    else -> orderType
-                }
-            }
+            val displayType = tipoDeLaComanda(etiqueta, mesa, orderType)
 
             KDSOrder(
                 id = id,
@@ -636,3 +623,23 @@ data class KDSOrderItemRequest(
 
 /** Un «no» del servidor con su código (`{ message, code }` del manejador global). */
 class KdsHttpException(val status: Int, val codigo: String?, message: String) : Exception(message)
+
+/**
+ * Lo que la pantalla de cocina dice arriba de una comanda. Ola 9 (Codex r13 #4): el nombre de la cuenta del SERVIDOR (`etiqueta`) sólo
+ * cuando dice otra cosa que el número de la mesa (una ficha con nombre, «Juan»); una mesa se nombra con la regla del POS
+ * ([etiquetaDeMesa], hz:3a60856a:D4: «mesa-3» ⇒ «Mesa 3», «Table 2» ⇒ «Mesa 2», «Bar 1» tal cual), igual que el resto del POS. Sin mesa,
+ * el tipo de la orden.
+ */
+internal fun tipoDeLaComanda(etiqueta: String?, mesa: String?, orderType: String): String = when {
+    etiqueta != null && etiqueta != mesa -> etiqueta
+    mesa != null -> etiquetaDeMesa(mesa)
+    etiqueta != null -> etiqueta
+    else -> when (orderType) {
+        "DINE_IN" -> "En tienda"
+        "TAKEOUT" -> "Para llevar"
+        "DELIVERY" -> "Delivery"
+        // Pedido de la tienda web (1c): el cliente lo recoge, no es de una app de delivery.
+        "PICKUP" -> "Para recoger"
+        else -> orderType
+    }
+}

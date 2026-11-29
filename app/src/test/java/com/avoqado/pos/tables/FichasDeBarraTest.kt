@@ -1000,4 +1000,38 @@ class FichasDeBarraTest {
         coEvery { e.api.cancelOrder(any(), any(), any()) } throws java.net.ConnectException("sin red")
         assertEquals(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR, e.repo.cancelOrder("v", "o-a", "Error").getOrThrow())
     }
+
+    // MARK: - Ola 9 (Codex r13)
+
+    @Test fun `r13-3 el aviso de una anulacion encolada desde la cuenta se ve en el plano al regresar`() = runTest {
+        every { repo.tomarAvisoDelPlano() } returnsMany listOf(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, null)
+        val subject = vm()
+        try {
+            subject.startPolling()
+            assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, subject.actionMessage.value)
+            assertTrue(subject.actionEsAviso.value)
+            assertFalse(subject.actionIsError.value)
+        } finally { subject.viewModelScope.cancel() }
+        // El repositorio entrega el aviso una sola vez.
+        val r = TableServiceRepository(mockk(relaxed = true), PayloadCache(mockk(relaxed = true)), mockk(relaxed = true), TableSession(),
+            mockk(relaxed = true), mockk(relaxed = true))
+        assertNull(r.tomarAvisoDelPlano())
+        r.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+        assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, r.tomarAvisoDelPlano())
+        assertNull(r.tomarAvisoDelPlano())
+    }
+
+    @Test fun `r13-4 cocina usa el nombre del SERVIDOR sólo para una ficha y la regla del POS para una mesa`() {
+        fun tipo(etiqueta: String?, mesa: String?, orderType: String = "DINE_IN") =
+            com.avoqado.pos.kds.data.tipoDeLaComanda(etiqueta, mesa, orderType)
+        assertEquals("Mesa 3", tipo(null, "mesa-3"))
+        assertEquals("Mesa 2", tipo(null, "Table 2"))
+        assertEquals("Mesa 3", tipo("mesa-3", "mesa-3")) // un SERVIDOR que manda el número crudo como etiqueta
+        assertEquals("Mesa 7", tipo(null, "Mesa 7"))
+        assertEquals("Bar 1", tipo(null, "Bar 1"))
+        assertEquals("Juan", tipo("Juan", "Barra 1"))
+        assertEquals("Barra 1", tipo("Barra 1", "Barra 1"))
+        assertEquals("Para llevar", tipo(null, null, "TAKEOUT"))
+        assertEquals("En tienda", tipo(null, null))
+    }
 }

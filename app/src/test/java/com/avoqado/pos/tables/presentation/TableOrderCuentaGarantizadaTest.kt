@@ -929,6 +929,25 @@ class TableOrderCuentaGarantizadaTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
+    /** Ola 9 (r13 #3): anular encolado desde la cuenta deja el aviso para el plano (esta pantalla se cierra); hecho en línea, no. */
+    @Test fun `r13-3 anular encolado desde la cuenta deja el aviso para el plano`() = runTest {
+        val subject = vm(provisional = true)
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+        try {
+            subject.anularCuenta("Error") { _, _ -> }
+            advanceUntilIdle()
+            io.mockk.verify(exactly = 1) { repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR) }
+        } finally { subject.viewModelScope.cancel() }
+        val enLinea = vm(provisional = true)
+        io.mockk.clearMocks(repository, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+        try {
+            enLinea.anularCuenta("Error") { _, _ -> }
+            advanceUntilIdle()
+            io.mockk.verify(exactly = 0) { repository.avisarAlPlano(any()) }
+        } finally { enLinea.viewModelScope.cancel() }
+    }
+
     @Test fun `anulacion masiva desde piso invalida A estacionada sin borrar B`() = runTest {
         val a = vm(provisional = true); val f = floor()
         try {

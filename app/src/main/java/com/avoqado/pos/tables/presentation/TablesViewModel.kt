@@ -298,6 +298,8 @@ class TablesViewModel @Inject constructor(
     // MARK: - Lifecycle
 
     fun startPolling() {
+        // Ola 9 (r13 #3): lo que la pantalla de la cuenta dejó para el plano al cerrarse (p. ej. una anulación que quedó en la cola).
+        repository.tomarAvisoDelPlano()?.takeIf { it.isNotBlank() }?.let(::showAviso)
         if (pollJob?.isActive == true) return
         pollJob = viewModelScope.launch {
             var enPantalla: String? = null
