@@ -148,6 +148,10 @@ data class PaymentCompletion(
      * resto de la venta espera a que suba (`CartViewModel.esperarParteEnCola`). null = subió, o no se encoló.
      */
     val parteEnCola: String? = null,
+    /** En Mesas también hay efectivo guardado en el outbox. */
+    val colaDelCobro: ColaDelCobro? = null,
+    /** Null para los flujos anteriores. El pago mixto declara si pudo leer el saldo después de esta parte. */
+    val saldoConfirmado: Boolean? = null,
 )
 
 const val LOCAL_PRINTER_UNAVAILABLE = "__LOCAL_PRINTER_UNAVAILABLE__"
@@ -7013,6 +7017,7 @@ class PaymentFlowViewModel @Inject constructor(
             carritoGuardadoDelCobro = cart.carritoGuardadoId,
             identidadDeVenta = cart.identidadDeVenta,
             parteEnCola = ((_state.value as? PaymentFlowState.Success)?.colaDelCobro as? com.avoqado.pos.payment.data.model.ColaDelCobro.Pagos)?.id,
+            colaDelCobro = (_state.value as? PaymentFlowState.Success)?.colaDelCobro,
             saldoDelServidor = serverRemainingBalanceCents != null,
             cambiosDePrecio = cambiosDeEstaVenta,
             descuentoDeCuentaCongelado = cart.descuentoDeCuentaCongelado,

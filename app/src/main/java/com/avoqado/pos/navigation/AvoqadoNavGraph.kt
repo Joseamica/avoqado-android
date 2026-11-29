@@ -586,6 +586,7 @@ private fun MainScaffold(
                         com.avoqado.pos.tables.presentation.TableOrderScreen(
                             isTablet = true,
                             onExit = { navController.popBackStack() },
+                            onRevisarCobro = { showQuarantineSheet = true },
                             onPagar = {
                                 navController.popBackStack()
                                 navigateToTab(MainTab.CHECKOUT)
@@ -920,6 +921,7 @@ private fun MainScaffold(
                         com.avoqado.pos.tables.presentation.TableOrderScreen(
                             isTablet = false,
                             onExit = { navController.popBackStack() },
+                            onRevisarCobro = { showQuarantineSheet = true },
                             onPagar = {
                                 navController.popBackStack()
                                 navigateToTab(MainTab.CHECKOUT)

@@ -14,7 +14,7 @@ internal const val SALDO_NO_RECUPERADO =
 internal const val CUENTA_SE_ACTUALIZA = "La cuenta se está actualizando. Intenta en un momento."
 internal const val CAMBIOS_SIN_SINCRONIZAR = "Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen."
 /** D45: un cobro de la cuenta que ESTE aparato guardó en la cola de COBROS y el SERVIDOR todavía no cuenta (la regla de la bandeja). */
-internal const val MESA_COBRO_SIN_SINCRONIZAR = "Esta mesa tiene un cobro sin sincronizar: cóbrala cuando se sincronice."
+internal const val MESA_COBRO_SIN_SINCRONIZAR = "Esperando que suba el pago anterior"
 internal const val MESA_COBRO_POR_REVISAR =
     "Esta mesa tiene un cobro por revisar: un gerente lo resuelve en Operaciones por revisar antes de cobrarla otra vez."
 internal const val MESA_COBROS_SIN_LEER = "No se pudo revisar si esta mesa tiene cobros sin sincronizar. Intenta de nuevo."

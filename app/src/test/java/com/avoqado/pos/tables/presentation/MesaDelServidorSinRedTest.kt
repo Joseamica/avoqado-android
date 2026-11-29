@@ -9,6 +9,7 @@ import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.network.PuertaDeLaFoto
 import com.avoqado.pos.core.data.sync.FilaDeLaOrden
+import com.avoqado.pos.core.data.sync.FotoDeMesa
 import com.avoqado.pos.core.data.sync.FotosDeMesas
 import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.core.data.sync.SyncOutbox
@@ -18,6 +19,7 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.giftcards.data.CobrosLocalesDeLaCuenta
 import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.EfectivoDelPedido
+import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -276,6 +278,54 @@ class MesaDelServidorSinRedTest {
     }
 
     // MARK: - D19 + D17 (16-nov): el internet se cae con el mesero DENTRO de la mesa
+
+    @Test fun `P1 Venta nueva tras un abono de Dividir exige verificar la cuenta aunque haya foto del piloto`() = runTest {
+        val subject = mesaConFoto()
+        try {
+            assertNotNull(fotoEnDisco())
+            val hermana = FotoDeMesa(venue, "hermana", tableId = "table-F", detalle = cuenta.copy(id = "hermana"),
+                seq = 0, tomadaEn = System.currentTimeMillis())
+            val lecturaHermana = fotos.empezarLectura(hermana.ids, venue)
+            assertTrue(fotos.crearSi(hermana, lecturaHermana))
+            fotos.terminarLectura(lecturaHermana)
+            assertTrue(subject.preparePagar())
+            subject.registrarAbonoLegacy(PaymentCompletion("CUSTOMAMOUNT", 1500, orderId = "order-F"))
+            conInternet = false
+            subject.cerrarCobroDeMesa()
+            advanceUntilIdle()
+
+            assertFalse("el respaldo de $25 ya no se puede cobrar", subject.preparePagar())
+            assertFalse("tampoco se muestra como si fuera el saldo actual", subject.saldoDeMesaConocido)
+            assertEquals(TableSession.Mode.ORDERING, session.current()?.mode)
+            val discoTrasReinicio = FotosDeMesas(dirFotos)
+            assertNull(discoTrasReinicio.foto(venue, "order-F"))
+            assertEquals(hermana, discoTrasReinicio.foto(venue, "hermana"))
+
+            conInternet = true
+            cuenta = cuenta.copy(total = 30.0, payments = listOf(OrderDetailPayment("abono", 10.0, 0.0, "COMPLETED")),
+                preBillBalance = PreBillBalance(3000, 1000, 2000))
+            leer(subject)
+            assertTrue(subject.preparePagar())
+            assertEquals("la ronda nueva sí entra al saldo", 2000, session.current()?.totalCents)
+            assertEquals(hermana, FotosDeMesas(dirFotos).foto(venue, "hermana"))
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `D17 el POST borra la foto y confirmar el abono invalida tambien el saldo en pantalla`() = runTest {
+        val subject = mesaConFoto()
+        try {
+            assertNotNull(fotoEnDisco())
+            assertTrue(subject.preparePagar())
+            assertTrue(escribir("orders/order-F/pay", "{}").isSuccess)
+            assertNull("la foto no sobrevive si el proceso muere antes del recibo", fotoEnDisco())
+            subject.registrarAbonoLegacy(PaymentCompletion("CUSTOMAMOUNT", 1500, orderId = "order-F"))
+            conInternet = false
+            subject.cerrarCobroDeMesa()
+            advanceUntilIdle()
+            assertFalse(subject.saldoDeMesaConocido)
+            assertFalse(subject.preparePagar())
+        } finally { subject.viewModelScope.cancel() }
+    }
 
     /**
      * Acta de D9 (M6, $40 por $20) y paso 3b de D8 (M2 ocupada toda la caída): la cuenta se leyó con internet y nadie la volvió a leer al

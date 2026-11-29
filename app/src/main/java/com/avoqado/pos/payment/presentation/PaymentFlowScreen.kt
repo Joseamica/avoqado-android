@@ -195,7 +195,7 @@ fun PaymentFlowScreen(
     // se perdía, porque quien llama lo guarda en un `remember` que no sobrevive al cambio.
     val aperturaGuardada = rememberSaveable { java.util.UUID.randomUUID().toString() }
     val aperturaDelCobro = apertura ?: aperturaGuardada
-    var aperturaIniciada by remember { mutableStateOf(false) }
+    var aperturaIniciada by remember(aperturaDelCobro) { mutableStateOf(false) }
 
     // 🔴 D2 v7: «Cancelar» (la X, Esc) es la decisión de la cajera sobre esta venta. Primero se borran —y se espera— sus
     // apartados de efectivo (p. ej. el del 409 de precio); si no se pudo, el aviso lo dice y la pantalla no se cierra. Sin
@@ -207,7 +207,7 @@ fun PaymentFlowScreen(
         }
     }
 
-    LaunchedEffect(cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas) {
+    LaunchedEffect(aperturaDelCobro, cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas) {
         if (viewModel.esElCobroEnCurso(aperturaDelCobro)) { aperturaIniciada = true; return@LaunchedEffect }
         viewModel.setSplitConfig(
             type = splitConfig.type.toApiSplitType(),
@@ -237,7 +237,8 @@ fun PaymentFlowScreen(
         aperturaIniciada = true
     }
 
-    if (aperturaIniciada && !resultadoDeSaldoVigente(viewModel.cuentaDelResultadoDeSaldo, cuentasDeSaldoCerradas)) {
+    if (!aperturaIniciada) return
+    if (!resultadoDeSaldoVigente(viewModel.cuentaDelResultadoDeSaldo, cuentasDeSaldoCerradas)) {
         LaunchedEffect(Unit) { onCancel() }
         return
     }

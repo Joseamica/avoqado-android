@@ -46,7 +46,14 @@ data class TrabajoSinResolver(val intents: Int, val rechazados: Int, val tipos: 
 }
 
 /** D5 · B2a: una fila sin resolver de la cola que toca la orden. `importeCents` sólo en el efectivo. B2b: `seq` (0 = no se leyó). */
-data class FilaDeLaOrden(val id: String, val tipo: String, val estado: String, val importeCents: Int?, val seq: Long = 0)
+data class FilaDeLaOrden(
+    val id: String,
+    val tipo: String,
+    val estado: String,
+    val importeCents: Int?,
+    val seq: Long = 0,
+    val requiereRevision: Boolean = false,
+)
 
 /**
  * Offline-first Corte B — el OUTBOX del POS.
@@ -861,7 +868,8 @@ class SyncOutbox @Inject constructor(
         val filas = dao.filasSinResolver(venueId)
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
         filas.filter { !it.type.liberaLaMesa() && tocaLaOrden(it.payloadJson, expanded) }.map {
-            FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null)
+            FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null,
+                requiereRevision = it.q15Reason != null)
         }
     }
 

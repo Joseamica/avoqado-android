@@ -56,7 +56,8 @@ class TableOrderCuentaGarantizadaTest {
     @After fun limpiarDisco() { raizDisco.deleteRecursively() }
     private fun detail(total: Double = 100.0, id: String = "o1") = OrderDetail(id = id, orderNumber = "ORD-1", total = total, items = emptyList(), version = 3)
 
-    private fun vm(provisional: Boolean = false, keepSession: Boolean = false, drafts: TableRoundDraftStore? = null): TableOrderViewModel {
+    private fun vm(provisional: Boolean = false, keepSession: Boolean = false, drafts: TableRoundDraftStore? = null,
+        servidorMudo: Boolean = false): TableOrderViewModel {
         every { repository.tables } returns MutableStateFlow(emptyList())
         every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
         every { outbox.acks } returns acks
@@ -71,6 +72,7 @@ class TableOrderCuentaGarantizadaTest {
         every { config.getCurrentConfig() } returns PrintConfig()
         val connectivity = mockk<ConnectivityMonitor>(relaxed = true)
         every { connectivity.isConnected } returns MutableStateFlow(true)
+        every { connectivity.sinRespuesta } returns MutableStateFlow(servidorMudo)
         if (!keepSession) session.start(TableSession.Active("t1", "5", "Patio", "o1", "ORD-1", 3, 10000, TableSession.Mode.ORDERING,
             isProvisional = provisional, localOrderId = "local-origin"))
         return TableOrderViewModel(repository, session, config, mockk(relaxed = true), printer, storage, outbox,
@@ -414,7 +416,7 @@ class TableOrderCuentaGarantizadaTest {
             assertEquals(11000, session.current()!!.valorRondasSinRedCents)
             coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(2, 0, setOf("OPEN_TABLE", "ADD_ITEMS"), 0)
             assertTrue(subject.preparePagar()); assertEquals(11000, session.current()!!.totalCents)
-            val recreated = vm(keepSession = true, drafts = disco)
+            val recreated = vm(keepSession = true, drafts = disco, servidorMudo = true)
             try {
                 cola += FilaDeLaOrden("cobro", "PAY_CASH", "PENDING", 3300)
                 coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(3, 0, setOf("OPEN_TABLE", "ADD_ITEMS", "PAY_CASH"), 3300)
@@ -695,7 +697,7 @@ class TableOrderCuentaGarantizadaTest {
     }
 
     @Test fun `abono de outbox se resta una vez despues de reabrir contador bruto`() = runTest {
-        val a = vm(provisional = true, drafts = disco); val f = floor()
+        val a = vm(provisional = true, drafts = disco, servidorMudo = true); val f = floor()
         try {
             a.addCustomAmount("Ronda", 11000); a.sendRound(); advanceUntilIdle()
             assertTrue(a.exitToFloor()); f.startOrdering(table()) {}

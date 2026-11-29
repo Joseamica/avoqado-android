@@ -1,5 +1,7 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.payment.data.model.ColaDelCobro
+import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.payment.presentation.SplitConfig
 import com.avoqado.pos.payment.presentation.SplitType
 import org.junit.Assert.assertEquals
@@ -42,20 +44,30 @@ class CobroDeMesaAlGirarTest {
 
     @Test
     fun `tras el recibo sin cobro confirmado la mesa se cierra por cerrarCobro (no queda en PAYING)`() {
-        assertEquals(SalidaTrasElRecibo.CERRAR_COBRO, salidaTrasElRecibo(restanteConfirmado = null))
+        assertEquals(PasoTrasCobrar.Cerrar, siguientePasoTrasCobrar(null))
     }
 
     @Test
     fun `tras el recibo con resto la mesa vuelve a la cuenta y sin resto regresa al plano`() {
-        assertEquals(SalidaTrasElRecibo.CERRAR_COBRO, salidaTrasElRecibo(restanteConfirmado = 2500))
-        assertEquals(SalidaTrasElRecibo.SALIR_AL_PLANO, salidaTrasElRecibo(restanteConfirmado = 0))
+        val parcial = PaymentCompletion(splitType = "CUSTOMAMOUNT", remainingBalanceCents = 2500)
+        assertEquals(PasoTrasCobrar.Cerrar, siguientePasoTrasCobrar(parcial))
+        assertEquals(PasoTrasCobrar.Salir, siguientePasoTrasCobrar(parcial.copy(remainingBalanceCents = 0)))
+    }
+
+    @Test
+    fun `el cobro completo anterior conserva su liberacion en cola y el mixto espera confirmacion`() {
+        val pago = PaymentCompletion(splitType = "FULLPAYMENT", remainingBalanceCents = 0, colaDelCobro = ColaDelCobro.Outbox("pago"))
+        assertTrue(pago.liquidaLaMesa())
+        assertFalse(pago.copy(saldoConfirmado = false).liquidaLaMesa())
+        assertFalse(pago.copy(saldoConfirmado = true).liquidaLaMesa())
+        assertTrue(pago.copy(saldoConfirmado = true, colaDelCobro = null).liquidaLaMesa())
     }
 
     @Test
     fun `el estado del cobro de la mesa vive en el ViewModel y el flujo recibe su apertura`() {
         val pantalla = sinComentarios(leerFuente(PANTALLA))
         val campos = mapOf("showPayment" to "abierto", "paymentSeedCents" to "semillaCents", "pendingSplitConfig" to "reparto",
-            "restanteConfirmado" to "restanteConfirmado", "showSplitImporte" to "dividiendo",
+            "ultimoPago" to "ultimoPago", "showSplitImporte" to "dividiendo",
             "previousChargeNotice" to "avisoCobroAnterior")
         for ((variable, campo) in campos) {
             assertTrue("$variable de la mesa no sale del ViewModel: girar el aparato lo pierde a media venta",
@@ -76,15 +88,14 @@ class CobroDeMesaAlGirarTest {
     @Test
     fun `toda salida del cobro de la mesa pasa por cerrarCobro`() {
         val codigo = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
-        // `showPayment = false` sólo dentro de `cerrarCobro()` (cerrar), de la salida al plano (mesa pagada) y del paso a «Dividir
-        // importe» (el cobro se reabre con su reparto). Cualquier otro sitio deja la sesión en PAYING.
-        assertEquals("showPayment = false fuera de las tres salidas conocidas", 3,
+        // En pantalla sólo la salida al plano y el paso a «Dividir importe» bajan la bandera directamente.
+        assertEquals("showPayment = false fuera de la salida al plano o «Dividir»", 2,
             Regex("""showPayment = false""").findAll(codigo).count())
         assertTrue("cancelar «Dividir importe» no regresa la mesa a ORDERING",
             codigo.contains("onDismiss = { cerrarCobro() }"))
-        assertTrue("el cobro no usa salidaTrasElRecibo", codigo.contains("salidaTrasElRecibo("))
+        assertTrue("el cobro no usa siguientePasoTrasCobrar", codigo.contains("siguientePasoTrasCobrar("))
         assertTrue("cerrarCobro() de la composición que se fue al girar regresaría la sesión a ORDERING bajo el cobro restaurado",
-            codigo.contains("fun cerrarCobro() { if (!pantallaViva.get()) return"))
+            codigo.contains("fun cerrarCobro() { if (!pantallaViva.get()) return viewModel.cerrarCobroDeMesa()"))
     }
 
     private companion object {
