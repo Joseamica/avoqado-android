@@ -13,6 +13,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -234,6 +238,10 @@ private fun Roster(
     val listState = rememberLazyGridState()
     val ids = content.people.map { it.reservationId }
     val idsVistos = remember { arrayOf(ids) }
+    // 🔴 Medio segundo sin tomar toques de la lista después de que algo la mueve (cambian los nombres, abre o cierra el
+    // panel, aparece o se va el aviso): el dedo que ya venía no cae en el nombre de otra alumna (Codex r7 #4 y #5).
+    val movidaEn = remember { longArrayOf(0L) }
+    val scope = rememberCoroutineScope()
     if (idsVistos[0] != ids) {
         if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) listState.requestScrollToItem(0)
         idsVistos[0] = ids
@@ -280,15 +288,18 @@ private fun Roster(
                 Spacer(Modifier.height(aire))
 
                 if (content.people.isEmpty()) {
-                    // Sólo pasa con un SERVIDOR viejo, que no manda nombres.
+                    // Sólo pasa con un SERVIDOR viejo, que no manda nombres (o una clase que se vació justo al refrescar: el
+                    // «¡Listo!» de quien acaba de llegar termina aquí sus 5 s, Codex r7 #7).
                     Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Sub("Pide que te registren en el mostrador")
+                        if (notice != null) Notice(notice, onNoticeOk, Modifier.align(Alignment.BottomCenter))
                     }
                 } else {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         // Dos columnas si la pantalla es más ancha que alta. Con el panel abierto, UNA: a dos columnas en el 60 %
                         // los nombres se cortaban («FULLTES…») y el de un grupo desaparecía detrás de sus camas (D3, F1).
                         val columnas = if (ancha && panel == null) 2 else 1
+                        LaunchedEffect(ids, columnas, notice != null) { movidaEn[0] = android.os.SystemClock.uptimeMillis() }
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(columnas),
                             state = listState,
@@ -303,19 +314,20 @@ private fun Roster(
                                     porSubir = p.reservationId in content.porSubir,
                                     nameSize = tamNombre,
                                     rowPadding = altoFila,
-                                    onTap = { onTap(p) },
+                                    onTap = { if (android.os.SystemClock.uptimeMillis() - movidaEn[0] >= QUIETO_MS) onTap(p) },
                                 )
                             }
                         }
-                        // Con 20 nombres en la pantalla normal sólo caben 4 filas: que se vea que hay más (D3, F1). Sin toque:
-                        // el renglón de abajo sigue respondiendo.
+                        // Con 20 nombres en la pantalla normal no caben todos: que se vea que hay más (D3, F1). Se toca y baja la
+                        // lista; así el toque no cae en el nombre medio tapado de abajo (Codex r7 #6).
                         if (listState.canScrollForward && notice == null) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
                                     .height(44.dp)
-                                    .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.surface))),
+                                    .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.surface)))
+                                    .clickable { scope.launch { listState.animateScrollBy(300f) } },
                                 contentAlignment = Alignment.BottomCenter,
                             ) {
                                 Text(
@@ -430,7 +442,8 @@ private fun CodePanel(
             textAlign = TextAlign.Center,
             color = colorAviso,
         )
-        if (!sinSalida && panel.note == null) {
+        // En el tope de entregas el SERVIDOR no dice cuántos intentos quedan: no se inventa un número (Codex r7 #2).
+        if (!sinSalida && panel.note == null && !panel.sinEntregas) {
             Spacer(Modifier.height(2.dp))
             Text(
                 text = if (panel.attemptsLeft == 1) "Te queda 1 intento" else "Te quedan ${panel.attemptsLeft} intentos",
@@ -605,6 +618,9 @@ private fun PersonRow(
         if (person.checkedIn) Text("✓", fontSize = KAction, fontWeight = FontWeight.Bold, color = Success)
     }
 }
+
+/** Lo que la lista no toma toques después de moverse. */
+private const val QUIETO_MS = 500L
 
 // MARK: - Se cayó algo
 

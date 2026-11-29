@@ -179,6 +179,28 @@ class KioskCodigoDriverTest {
     }
 
     @Test
+    fun `Codex r7 1 - el panel del tope no se guarda al cancelar - volver a tocar el nombre le pregunta otra vez al SERVIDOR`() = prueba {
+        // Si recepción corrige el contacto mientras tanto, el teclado guardado aceptaría un código que el SERVIDOR ya rechaza.
+        coEvery { api.requestCode("r1", any()) } returnsMany listOf(
+            Result.success(sent(attemptsLeft = 3)),
+            Result.success(CodeRequest.NotSent("SIN_ENTREGAS")),
+            Result.success(CodeRequest.NotSent("CONTACTO_EDITADO")),
+        )
+        arrancar()
+        tocar(ana)
+        advanceTimeBy(30_001)
+        invocar(kiosk.onCodeResend)
+        assertTrue(panel().sinEntregas)
+
+        invocar(kiosk.onCodeCancel)
+        tocar(ana)
+
+        coVerify(exactly = 3) { api.requestCode("r1", any()) }
+        assertEquals(Stage.Mostrador, panel().stage)
+        assertEquals(Note.CannotSend, panel().note)
+    }
+
+    @Test
     fun `P1 tope de entregas - la 4a no la manda al mostrador, sigue tecleando sin Reenviar y el codigo bueno registra`() = prueba {
         // Visto en la D3 (29-nov): 3 entregas del MISMO código; la 4.ª el SERVIDOR no la manda (SIN_ENTREGAS). El código
         // que ya le llegó sigue valiendo: se queda en la etapa de teclear, con sus intentos, sin gastar ninguno.
@@ -200,7 +222,7 @@ class KioskCodigoDriverTest {
         assertTrue(p.sinEntregas)
         assertFalse(p.canResend)
         assertEquals(3, p.attemptsLeft)
-        assertEquals("Ya te mandamos el código 3 veces. Escríbelo aquí o pide que te registren en el mostrador", textoDelPanel(p))
+        assertEquals("Ya pediste el código 3 veces. Si te llegó, escríbelo aquí o pide que te registren en el mostrador", textoDelPanel(p))
 
         // Uno equivocado: cuenta como siempre y «Reenviar» sigue sin volver.
         teclear("11")

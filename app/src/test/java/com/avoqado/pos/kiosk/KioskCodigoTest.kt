@@ -27,7 +27,7 @@ class KioskCodigoTest {
         assertEquals("No pudimos registrar tu llegada. Pide ayuda en el mostrador.", textoDelPanel(panel(note = Note.Rejected)))
         assertEquals("No pudimos mandarte el código. Pide que te registren en el mostrador", textoDelPanel(panel(note = Note.CannotSend)))
         val sinEntregas = panel(phoneHint = "65", viaWhatsapp = true).copy(sinEntregas = true)
-        assertEquals("Ya te mandamos el código 3 veces. Escríbelo aquí o pide que te registren en el mostrador", textoDelPanel(sinEntregas))
+        assertEquals("Ya pediste el código 3 veces. Si te llegó, escríbelo aquí o pide que te registren en el mostrador", textoDelPanel(sinEntregas))
         assertEquals("Código incorrecto. Te quedan 2 intentos", textoDelPanel(sinEntregas.copy(note = Note.Wrong, attemptsLeft = 2)))
     }
 

@@ -51,7 +51,9 @@ fun textoDelPanel(p: KioskCodePanel): String = when (p.note) {
     KioskCodePanel.Note.Rejected -> "No pudimos registrar tu llegada. Pide ayuda en el mostrador."
     KioskCodePanel.Note.ClassChanged -> "Tu clase cambió. Vuelve a tocar tu nombre."
     null -> if (p.sinEntregas) {
-        "Ya te mandamos el código $ENTREGAS_DEL_CODIGO veces. Escríbelo aquí o pide que te registren en el mostrador"
+        // «Pediste», no «te mandamos»: el SERVIDOR cuenta cada entrega ANTES de llamar a WhatsApp y al correo, así que con
+        // los dos caídos las 3 pudieron no salir (Codex r7 #3).
+        "Ya pediste el código $ENTREGAS_DEL_CODIGO veces. Si te llegó, escríbelo aquí o pide que te registren en el mostrador"
     } else p.reusedRetryInSeconds?.let { s ->
         "Si ya te llegó el código, úsalo. " + if (p.canResend) "Puedes pedir otro." else "Puedes pedir otro en $s s."
     } ?: run {

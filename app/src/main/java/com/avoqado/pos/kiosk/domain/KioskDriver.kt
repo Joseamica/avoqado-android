@@ -786,7 +786,9 @@ class KioskDriver @Inject constructor(
         val p = panels[id]
         val nuevos = when {
             p == null -> panels
-            p.stage == Stage.Mostrador -> panels - id
+            // El del tope de entregas tampoco se guarda (Codex r7 #1): al volver a tocar el nombre se le pregunta otra vez al
+            // SERVIDOR, que revisa contacto e intentos de ESE momento.
+            p.stage == Stage.Mostrador || (p.sinEntregas && p.stage == Stage.Enter) -> panels - id
             else -> panels + (id to p.copy(digits = "", attemptId = null))
         }
         return copy(panels = nuevos, openPanelId = openPanelId.takeIf { it != id })
