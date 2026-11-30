@@ -1778,8 +1778,11 @@ class PagoMixtoViewModelTest {
         assertNull(parteImpresa.captured.pagos)
 
         assertEquals(listOf(40_000), vm.cambiosDeMesa.value.map { it.cents })
+        // Codex v5 r4 #6: volver a abrir la MISMA cuenta conserva el aviso sin «Listo»; sólo «Listo» u otra cuenta lo quitan.
         abrir(vm, detalle = conAbono, apertura = "otra-sesion")
         runCurrent()
+        assertEquals(listOf(40_000), vm.cambiosDeMesa.value.map { it.cents })
+        vm.entenderCambiosDeMesa(vm.cambiosDeMesa.value)
         assertTrue(vm.cambiosDeMesa.value.isEmpty())
         assertEquals(listOf("p-card"), vm.estadoDeLaCuenta.value?.pagos?.map { it.paymentId })
         vm.imprimirComprobanteDeTarjeta("p-card")
@@ -2639,6 +2642,24 @@ class PagoMixtoViewModelTest {
         assertTrue(vm.edicionDeMesaValida(primero, 1_900))
     }
 
+    @Test fun `R4 con la respuesta perdida el aviso se corrige con el importe que confirma el servidor`() = runTest {
+        // Codex v5 r4 #2: otra caja abonó en medio; el SERVIDOR aplicó $40 de un billete de $100 y el cambio real es $60, no $40.
+        val vm = modelo()
+        vm.anotarCambioDeMesa("cajon-1", 4_000, 10_000)
+        vm.corregirCambioDeMesa("cajon-1", 4_000, 10_000)
+        assertEquals(listOf(4_000), vm.cambiosDeMesa.value.map { it.cents })
+        vm.corregirCambioDeMesa("cajon-1", 6_000, 10_000)
+        assertEquals(listOf(Triple(6_000, 4_000, 10_000)), vm.cambiosDeMesa.value.map { Triple(it.cents, it.pagadoCents, it.recibidoCents) })
+
+        // Si ya tocó «Listo» con $40, sólo se piden los $20 que faltan, para la misma persona.
+        vm.anotarCambioDeMesa("cajon-2", 4_000, 10_000)
+        vm.entenderCambiosDeMesa(vm.cambiosDeMesa.value)
+        assertTrue(vm.cambiosDeMesa.value.isEmpty())
+        vm.corregirCambioDeMesa("cajon-2", 6_000, 10_000)
+        assertEquals(listOf(Triple(2_000, 4_000, 10_000)), vm.cambiosDeMesa.value.map { Triple(it.cents, it.pagadoCents, it.recibidoCents) })
+        vm.corregirCambioDeMesa("cajon-2", 6_000, 10_000)
+        assertEquals(listOf(2_000), vm.cambiosDeMesa.value.map { it.cents })
+    }
     @Test fun `P1 efectivo tecleado por el saldo redondeado hacia arriba permite cobrar la cuenta`() = runTest {
         val vm = modelo()
         every { ajustes.cashRoundingMode } returns MutableStateFlow(com.avoqado.pos.payment.domain.ModoDeRedondeo.UP)

@@ -441,7 +441,9 @@ fun PaymentMethodSelectionScreen(
                         } ?: "Finalizar cobro",
                         avisoDeRegistro = when {
                             sobreasignado -> "Los pagos listos suman más de lo que debe la mesa. Corrige o quita uno."
-                            precisaRedParaRegistrar -> "Conéctate para cobrar estos pagos."
+                            precisaRedParaRegistrar && sinRed -> "Conéctate para cobrar estos pagos."
+                            // Codex v5 r4: con internet de vuelta, una cuenta abierta sin red se cobra al volver a abrirla.
+                            precisaRedParaRegistrar -> "Esta cuenta se abrió sin internet. Vuelve a abrirla desde Mesas para cobrarla."
                             else -> null
                         },
                     )
@@ -452,6 +454,7 @@ fun PaymentMethodSelectionScreen(
                             ultimoPago, terminalDeRevisionDisponible, elegirOtroPago, modifier,
                             registrando = registrando, sinRed = sinRed, textoDelRegistro = textoDelRegistro,
                             saldoPorConfirmar = saldoPorConfirmar,
+                            aviso = { avisosDeMesa?.invoke() },
                         )
                     } else {
                         EditorDeMontoMixto(

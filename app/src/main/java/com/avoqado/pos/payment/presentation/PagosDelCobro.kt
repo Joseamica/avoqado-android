@@ -371,6 +371,8 @@ internal fun RevisionDelUltimoPagoDeMesa(
     sinRed: Boolean = false,
     textoDelRegistro: String? = null,
     saldoPorConfirmar: Boolean = false,
+    /** Codex v5 r4: el aviso único «Entrega el cambio» también mientras se cobra o falta confirmar el saldo. */
+    aviso: @Composable () -> Unit = {},
 ) {
     val espacio = AvoqadoTheme.spacing
     val abrirRecibo = LocalUriHandler.current
@@ -394,6 +396,7 @@ internal fun RevisionDelUltimoPagoDeMesa(
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
+        aviso()
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),

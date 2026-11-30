@@ -135,6 +135,10 @@ fun repartirPreparacion(
     return ResultadoPreparacionDeMesa.Valida(partes, saldoRestante, if (numeroConPropina == null) propina else 0)
 }
 
+/** Codex v5 r4: lo único que el lápiz de una fila puede romper es lo recibido de un efectivo; los demás motivos son del registro. */
+fun ResultadoPreparacionDeMesa.dejaUnEfectivoCorto(): Boolean =
+    (this as? ResultadoPreparacionDeMesa.Invalida)?.motivo == MotivoPreparacionDeMesa.EFECTIVO_INSUFICIENTE
+
 private fun FormaPreparadaDeMesa.aceptaPropina(): Boolean =
     ((this as? FormaPreparadaDeMesa.Otro)?.choice as? ManualPaymentChoice.Tender)?.option?.captureTip != false
 

@@ -194,6 +194,13 @@ fun PaymentFlowScreen(
     val preparacion = preparacionActual.takeIf { habilitarPagoMixtoDeMesa }
     val comprobantesMixtos by viewModel.comprobantesDeTarjeta.collectAsState()
     val cambiosDeMesa by viewModel.cambiosDeMesa.collectAsState()
+    // Codex v5 r3/r4 («un solo aviso»): el mismo aviso del cambio, con su «Listo», en cada pantalla de la mesa.
+    val avisoDelCambio: @Composable () -> Unit = {
+        if (cambiosDeMesa.isNotEmpty()) {
+            val aLaVista = cambiosDeMesa
+            CambioConfirmadoDeMesa(aLaVista) { viewModel.entenderCambiosDeMesa(aLaVista) }
+        }
+    }
     val imprimiendoMixto by viewModel.printSending.collectAsState()
     val resultadoDeImpresionMixta by viewModel.printResult.collectAsState()
     val mensajeDeImpresionMixta = if (imprimiendoMixto) "Imprimiendo…" else resultadoDeImpresionMixta
@@ -383,6 +390,7 @@ fun PaymentFlowScreen(
             sinRed = sinRedEnElCobro,
             pagoMixto = registro,
             saldoPorConfirmar = saldoPorConfirmar,
+            avisosDeMesa = avisoDelCambio,
             textoDelRegistro = when {
                 fase is PaymentFlowState.SentToTerminal -> "Esperando respuesta de la terminal"
                 saldoPorConfirmar -> "Falta confirmar el saldo de la mesa"
@@ -608,12 +616,7 @@ fun PaymentFlowScreen(
                         },
                         impresionHabilitada = !sinRedEnElCobro && !imprimiendoMixto,
                         mensajeDeImpresion = mensajeDeImpresionMixta,
-                        avisoDeCambio = {
-                            if (cambiosDeMesa.isNotEmpty()) {
-                                val aLaVista = cambiosDeMesa
-                                CambioConfirmadoDeMesa(aLaVista) { viewModel.entenderCambiosDeMesa(aLaVista) }
-                            }
-                        },
+                        avisoDeCambio = avisoDelCambio,
                     )
                 }
             }
@@ -779,10 +782,7 @@ fun PaymentFlowScreen(
                                 if (toqueDeLaFaseVigente(eligiendo)) viewModel.reconocerRechazoDefinitivoDelUltimoPago(eligiendo)
                             }
                         }
-                        if (cambiosDeMesa.isNotEmpty()) {
-                            val aLaVista = cambiosDeMesa
-                            CambioConfirmadoDeMesa(aLaVista) { viewModel.entenderCambiosDeMesa(aLaVista) }
-                        }
+                        avisoDelCambio()
                     },
                 )
             }
@@ -921,14 +921,7 @@ fun PaymentFlowScreen(
                             esDeLaMaquina -> cierreDeLaMaquina?.cambioCents ?: 0
                             else -> currentState.changeAmount
                         },
-                        avisoDeCambioDeMesa = if (resultadoDeMesa != null) {
-                            {
-                                if (cambiosDeMesa.isNotEmpty()) {
-                                    val aLaVista = cambiosDeMesa
-                                    CambioConfirmadoDeMesa(aLaVista) { viewModel.entenderCambiosDeMesa(aLaVista) }
-                                }
-                            }
-                        } else null,
+                        avisoDeCambioDeMesa = avisoDelCambio.takeIf { resultadoDeMesa != null },
                         lineaDeRedondeo = if (resultadoDeMesa == null) {
                             com.avoqado.pos.payment.domain.lineaDeVentaYRedondeo(currentState.saleCents, currentState.roundingCents)
                         } else null,

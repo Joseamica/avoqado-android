@@ -46,6 +46,15 @@ class PreparacionDeMesaTest {
             repartirPreparacion(sinSalida, 10_000))
     }
 
+    @Test fun `R4 el lapiz solo se frena por un efectivo corto y no por la propina`() {
+        // Codex v5 r4 #4: la propina sin medio la revisa el registro; el lápiz no debe culpar a un efectivo.
+        val sinSalida = PreparacionDeMesa(propinaPendienteCents = 2_000).agregar(10_000, sinPropina)!!
+        assertFalse(repartirPreparacion(sinSalida, 10_000).dejaUnEfectivoCorto())
+        val corto = PreparacionDeMesa().agregar(4_013, exacto)!!.agregar(6_008, FormaPreparadaDeMesa.Efectivo(5_999))!!
+        assertTrue(repartirPreparacion(corto, 10_021, ModoDeRedondeo.DOWN).dejaUnEfectivoCorto())
+        assertFalse(repartirPreparacion(PreparacionDeMesa().agregar(2_000, exacto)!!, 10_000).dejaUnEfectivoCorto())
+    }
+
     @Test fun `seis partes de veinte no reparten una propina de veinte entre varias formas`() {
         val plan = (1..6).fold(PreparacionDeMesa(propinaPendienteCents = 2_000)) { p, _ ->
             p.agregar(2_000, tarjeta)!!
