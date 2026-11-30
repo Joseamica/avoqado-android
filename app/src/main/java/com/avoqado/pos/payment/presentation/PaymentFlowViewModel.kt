@@ -4563,6 +4563,10 @@ class PaymentFlowViewModel @Inject constructor(
             usaPreparacionDeMesa = true
             cargarPreparacionDeMesa(mesa)
             registroEnEstaMesa = continuarPreparados && continuaMismaMesa && sesionDelRegistro == secureStorage.generacion
+            // hz:52819893:D1 (Codex): una autorización que nadie va a continuar (app cerrada entre dos filas, apertura cancelada)
+            // dejaba el selector sin lápiz ni Finalizar. Sin intento en curso, las filas que faltan vuelven a ser editables.
+            preparacionDeMesa.value.takeIf { !registroEnEstaMesa && it.intento == null && it.numerosAutorizados.isNotEmpty() }
+                ?.let { guardarPreparacion(it.sinAutorizacion()) }
             recuperarPreparacionDeMesa = preparacionDeMesa.value.intento != null
         }
         val aprobadaPendiente = aperturaMixta?.let(::solicitudAprobadaDeLaCuenta)

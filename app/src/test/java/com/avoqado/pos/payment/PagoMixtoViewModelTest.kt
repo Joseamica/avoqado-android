@@ -262,6 +262,20 @@ class PagoMixtoViewModelTest {
         assertTrue(vm.preparacionDeMesa.value.pagos.isEmpty())
     }
 
+    @Test fun `D1 una autorizacion que nadie continua se libera al abrir la mesa`() = runTest {
+        // Codex (revisión de D1/D2): con la app cerrada entre dos filas, al volver las filas autorizadas sin intento quedaban
+        // sin lápiz ni Finalizar. Al abrir la mesa sin un registro que continuar, vuelven a ser editables.
+        simularDiscoDePreparacion()
+        val conFila = PreparacionDeMesa().agregar(4_000, FormaPreparadaDeMesa.Efectivo(5_000))!!
+        val trabada = conFila.copy(numerosAutorizados = conFila.pagos.map { it.numero })
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, trabada, 0L))
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        assertTrue(vm.preparacionDeMesa.value.numerosAutorizados.isEmpty())
+        assertEquals(listOf(4_000), vm.preparacionDeMesa.value.pagos.map { it.montoCents })
+    }
+
     @Test fun `PREPARAR Finalizar envia la propina solo al segundo pago autorizado`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo()
