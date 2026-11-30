@@ -71,6 +71,8 @@ class AppState @Inject constructor(
     private val subidaDeLaMaquina: com.avoqado.pos.maquina.SubidaDeLaMaquina? = null,
     /** C5: la máquina de efectivo arranca con la sesión (rescata lo de un proceso muerto y se conecta). Default para las pruebas de JVM. */
     private val maquinaDeEfectivo: com.avoqado.pos.maquina.MaquinaDeEfectivo? = null,
+    /** hz:52819893:D4: los cambios por entregar de las mesas se olvidan al cerrar la sesión. Default para las pruebas de JVM. */
+    private val avisosDeCambioDeMesa: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
 ) : ViewModel() {
 
     /**
@@ -331,6 +333,7 @@ class AppState @Inject constructor(
         settingsRefreshJob?.cancel()
         settingsRefreshJob = null
         tpvSettingsRepository.clearCache()
+        avisosDeCambioDeMesa?.vaciar()
     }
 
     private val _isLoggedIn = MutableStateFlow(secureStorage.isLoggedIn)
