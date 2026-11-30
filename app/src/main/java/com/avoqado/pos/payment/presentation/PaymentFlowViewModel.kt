@@ -2650,7 +2650,10 @@ class PaymentFlowViewModel @Inject constructor(
 
     fun registrarPreparadosDeMesa(foto: PreparacionDeMesa, numeroDeAbono: Long? = null) {
         val cuenta = cuentaParaEditarPreparacion() ?: return
-        if (foto !== preparacionDeMesa.value || foto.pagos.isEmpty()) return
+        // hz:3642d917:D1: por contenido, no por copia. Al volver a abrir la mesa la caja lee del disco una preparación IGUAL a la
+        // que ya pintaba la pantalla, y Compose se queda con la que tenía (descarta un valor igual): la pantalla mandaba una copia
+        // igual pero no la misma y «Finalizar cobro» no hacía nada. La revisión sube en cada guardado, así que igual = vigente.
+        if (foto != preparacionDeMesa.value || foto.pagos.isEmpty()) return
         val base = foto.sinAutorizacion()
         val elegidas = if (numeroDeAbono == null) base.pagos else base.pagos.filter { it.numero == numeroDeAbono }
         val reparto = validarPreparados(base.copy(pagos = elegidas), cuenta) ?: return
@@ -2810,7 +2813,7 @@ class PaymentFlowViewModel @Inject constructor(
         )
     }
 
-    private fun detenerPreparacion(aviso: String, guardar: Boolean = true) {
+    private fun detenerPreparacion(aviso: String, guardar: Boolean = true, rechazoDeTerminal: Boolean = false) {
         val foto = preparacionDeMesa.value
         if (guardar) guardarPreparacion(foto.copy(intento = null, numerosAutorizados = emptyList(),
             saldoBaseEsperadoCents = null, pagosAntesIds = emptySet()))
@@ -2819,10 +2822,14 @@ class PaymentFlowViewModel @Inject constructor(
         limpiarMontoDeParte()
         selectedMethod = null
         currentTipCents = preparacionDeMesa.value.propinaPendienteCents
-        _avisoPagoMixto.value = aviso
         val cuenta = estadoDeLaCuenta.value
-        _state.value = if (cuenta?.esRepartible() == true) PaymentFlowState.SelectingPaymentMethod(cuenta.faltaCents + currentTipCents)
-        else LeyendoLaCuenta(Paso.CERRADA, aviso = aviso)
+        // hz:3642d917:D2: el motivo de un rechazo de la terminal (p. ej. «Abre la caja» en la PAX) se queda con «Entendido», como
+        // el del último pago; en el aviso de 2.6 s el cajero, que mira la terminal, nunca sabía por qué no se cobró.
+        val fijo = rechazoDeTerminal && cuenta?.esRepartible() == true
+        _avisoPagoMixto.value = aviso.takeUnless { fijo }
+        _state.value = if (cuenta?.esRepartible() == true) {
+            PaymentFlowState.SelectingPaymentMethod(cuenta.faltaCents + currentTipCents, rechazoDefinitivoUltimoPago = aviso.takeIf { fijo })
+        } else LeyendoLaCuenta(Paso.CERRADA, aviso = aviso)
     }
 
     private suspend fun resolverPreparadoAnterior(
@@ -3811,6 +3818,14 @@ class PaymentFlowViewModel @Inject constructor(
 
     private fun esRechazoDefinitivoDelUltimoPago(error: TerminalPaymentResult.Error, intento: IntentoDeParteMixta?): Boolean =
         intento?.ultimoPagoDeMesa != null && error.requestId != null && !error.noSeCreo && esRechazoMixto(error)
+
+    /**
+     * hz:3642d917:D2: lo que diga la terminal de una tarjeta preparada (rechazo, caja cerrada, ocupada, sin permiso) se queda con
+     * «Entendido»: en un aviso de 2.6 s el cajero, que mira la terminal, nunca lo leía (Codex r3: elegir cuáles sí se quedaban
+     * abría un caso nuevo en cada ronda). Sólo la cuenta que cambió va aparte: relee la mesa con su propio aviso. Al reconsultar o
+     * reabrir sigue el aviso corto (el SERVIDOR no trae ahí el motivo de la terminal; límite escrito en la promesa).
+     */
+    private fun seQuedaElRechazo(error: TerminalPaymentResult.Error): Boolean = !error.cuentaCambio && !error.cuentaNoCobrable
 
     private fun esRechazoMixto(error: TerminalPaymentResult.Error): Boolean =
         error.bloqueador == null && !error.cuentaCambio && !error.cuentaNoCobrable && !error.sinCobroNiRechazo &&
@@ -5797,7 +5812,7 @@ class PaymentFlowViewModel @Inject constructor(
                         }
                         val preparado = intentoMixto?.preparado
                         if (preparado != null && (terminalResult.requestId == preparado.llave || terminalResult.noSeCreo)) {
-                            detenerPreparacion(terminalResult.message)
+                            detenerPreparacion(terminalResult.message, rechazoDeTerminal = seQuedaElRechazo(terminalResult))
                             if (terminalResult.cuentaCambio || terminalResult.cuentaNoCobrable) refrescarPreparacionDeMesa()
                             return
                         }
