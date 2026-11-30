@@ -21,11 +21,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -45,13 +47,30 @@ internal fun pinConTecla(pin: String, caracter: Char?, borrar: Boolean, maxLengt
     else -> null
 }
 
+/**
+ * hz:6ee38407:D3 (WINDOWS): Enter (también el del teclado numérico) confirma como el botón de abajo. `true` = confirmar,
+ * `false` = Enter con el PIN incompleto (se consume y no hace nada), `null` = no es Enter.
+ */
+internal fun confirmaConTecla(key: Key, pin: String, minLength: Int, maxLength: Int): Boolean? = when (key) {
+    Key.Enter, Key.NumPadEnter -> pin.length in minLength..maxLength
+    else -> null
+}
+
 @Composable
 fun PinPadView(
     pin: String,
     onPinChange: (String) -> Unit,
+    /**
+     * hz:6ee38407:D3: el PIN del dueño AL MOMENTO (`{ pin }` sobre su estado). Las teclas que llegan juntas (el lector de pistola
+     * de WINDOWS las suelta de golpe) se atienden antes de repintar: con `pin` a secas, «1234» en ráfaga dejaba «4»; con una copia
+     * propia, un PIN que el diálogo borró tras un rechazo podía revivir. Leer al dueño cubre las dos.
+     */
+    leerPin: () -> String,
     maxLength: Int = 10,
     minLength: Int = 4,
     compact: Boolean = false,
+    /** hz:6ee38407:D3: lo mismo que el botón de confirmar de la pantalla; con él, Enter confirma un PIN completo. */
+    onConfirmar: (() -> Unit)? = null,
     /**
      * D68 #1 (prueba final del 13-nov): un aviso («PIN incorrecto») en el renglón de los puntos, que tras un intento fallido queda
      * vacío. Abajo del teclado, en la N86 (592 dp útiles), el diálogo lo cortaba y el PIN se borraba sin decir nada.
@@ -71,20 +90,33 @@ fun PinPadView(
     val foco = remember { FocusRequester() }
     LaunchedEffect(pin.isEmpty()) { if (pin.isEmpty()) foco.requestFocus() }
 
+    fun cambiar(nuevo: String) {
+        if (nuevo != leerPin()) onPinChange(nuevo)
+    }
+    // Enter confirma sólo con el foco en el PIN mismo: con Tab en «Borrar» o en una cifra, Enter es de ese botón (como siempre).
+    val propioFoco = remember { mutableStateOf(false) }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .focusRequester(foco)
+            .onFocusChanged { propioFoco.value = it.isFocused }
             .focusable()
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (onConfirmar != null && propioFoco.value) {
+                    confirmaConTecla(e.key, leerPin(), minLength, maxLength)?.let { listo ->
+                        if (listo) onConfirmar()
+                        return@onPreviewKeyEvent true
+                    }
+                }
                 val nuevo = pinConTecla(
-                    pin,
+                    leerPin(),
                     caracter = e.utf16CodePoint.takeIf { it > 0 }?.toChar(),
                     borrar = e.key == Key.Backspace,
                     maxLength = maxLength,
                 ) ?: return@onPreviewKeyEvent false
-                if (nuevo != pin) onPinChange(nuevo)
+                cambiar(nuevo)
                 true
             },
     ) {
@@ -143,7 +175,7 @@ fun PinPadView(
                         "del" -> {
                             IconButton(
                                 onClick = {
-                                    if (pin.isNotEmpty()) onPinChange(pin.dropLast(1))
+                                    if (leerPin().isNotEmpty()) cambiar(leerPin().dropLast(1))
                                 },
                                 modifier = Modifier.size(keySize),
                             ) {
@@ -156,7 +188,7 @@ fun PinPadView(
                         else -> {
                             Surface(
                                 onClick = {
-                                    if (pin.length < maxLength) onPinChange(pin + key)
+                                    if (leerPin().length < maxLength) cambiar(leerPin() + key)
                                 },
                                 modifier = Modifier.size(keySize),
                                 shape = CircleShape,
