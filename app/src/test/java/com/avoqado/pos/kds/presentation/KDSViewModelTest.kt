@@ -1303,6 +1303,16 @@ class KDSViewModelTest {
         coVerify { repo.fetchBoardPage("st-barra", 0, true, listOf("round:r1:st-barra", "round:r2:st-barra")) }
     }
 
+    /** hz:6ee38407:D4 (Codex r1 #3): al abrir, la primera lectura de la estación ya pregunta por las copias guardadas. */
+    @Test
+    fun `D4 la primera lectura de la estacion pregunta por las copias del WiFi que ya guarda`() = runTest {
+        locales.value = listOf(local("round:viejo:st-barra", 900))
+        val vm = armar(comandas = listOf(comanda("k2", 2_000)))
+        backgroundScope.launch { vm.mientrasSeVe() }
+        runCurrent()
+        coVerify { repo.fetchBoardPage("st-barra", 0, true, listOf("round:viejo:st-barra")) }
+    }
+
     // MARK: - D14 (Flautas, 20-nov): la ventana minimizada de WINDOWS
 
     /**

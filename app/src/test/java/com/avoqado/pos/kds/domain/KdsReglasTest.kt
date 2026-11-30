@@ -309,6 +309,14 @@ class KdsReglasTest {
         assertEquals(emptyList<String>(), foliosPorPreguntar(emptyList(), listOf(servidor("round:b:st-barra"))))
         val muchas = (1..150).map { local("round:$it:st-barra") }
         assertEquals(100, foliosPorPreguntar(muchas, emptyList()).size)
+        // Codex r1 #4: rota; la vuelta siguiente empieza donde se quedó (y da la vuelta al final).
+        assertEquals("round:101:st-barra", foliosPorPreguntar(muchas, emptyList(), inicio = 100).first())
+        assertEquals(listOf("round:150:st-barra", "round:1:st-barra"), foliosPorPreguntar(muchas, emptyList(), inicio = 149).take(2))
+        // Codex r1 #5: no más de ~6,000 caracteres de folios en la URL (el SERVIDOR rechaza más de 16 KB de encabezado).
+        val largas = (1..100).map { local("round:" + "x".repeat(190) + it) }
+        val pedidas = foliosPorPreguntar(largas, emptyList())
+        assertTrue(pedidas.isNotEmpty() && pedidas.size < 100)
+        assertTrue(pedidas.sumOf { java.net.URLEncoder.encode(it, "UTF-8").length + 8 } <= 6_000)
     }
 
     @Test fun `D2 el dialogo nombra la mesa o, sin mesa, el folio, y avisa lo que la caja tiene que liberar`() {

@@ -203,9 +203,28 @@ fun foliosLocalesCerrados(locales: List<KdsTicketLocal>, cerradasRecientes: Coll
  * tablet pregunta por ellas en la vuelta del sondeo y el SERVIDOR contesta cuáles ya cerró, sin ventana de tiempo (la copia vive
  * 12 h y el barrido de las 4 a. m. cierra cientos a la vez). Hasta [max]: el SERVIDOR no acepta más por pregunta.
  */
-fun foliosPorPreguntar(locales: List<KdsTicketLocal>, delServidor: List<KDSOrder>, max: Int = 100): List<String> {
+fun foliosPorPreguntar(
+    locales: List<KdsTicketLocal>,
+    delServidor: List<KDSOrder>,
+    inicio: Int = 0,
+    max: Int = 100,
+    maxCaracteres: Int = 6_000,
+): List<String> {
     val devueltos = delServidor.mapNotNullTo(mutableSetOf()) { it.sourceKey }
-    return locales.filter { it.listaEnMillis == null && it.sourceKey !in devueltos }.map { it.sourceKey }.distinct().take(max)
+    val candidatos = locales.filter { it.listaEnMillis == null && it.sourceKey !in devueltos }.map { it.sourceKey }.distinct()
+    if (candidatos.isEmpty()) return emptyList()
+    // Codex r1 #4: rota desde [inicio] (con más de [max] copias, las de atrás también se preguntan).
+    val desde = Math.floorMod(inicio, candidatos.size)
+    val enOrden = candidatos.drop(desde) + candidatos.take(desde)
+    // Codex r1 #5: el SERVIDOR (Node) rechaza más de 16 KB de encabezado; los folios no pasan de [maxCaracteres] ya codificados.
+    val pedidos = mutableListOf<String>()
+    var largo = 0
+    for (folio in enOrden) {
+        largo += java.net.URLEncoder.encode(folio, "UTF-8").length + "&folios=".length
+        if (largo > maxCaracteres || pedidos.size == max) break
+        pedidos += folio
+    }
+    return pedidos
 }
 
 // MARK: - Errores: sin red es un ESTADO, no un error rojo

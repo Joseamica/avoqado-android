@@ -246,6 +246,8 @@ class KDSViewModel @Inject constructor(
     /** Codex 3.6 (#2): la estación de la que viene [delServidor] (lectura buena o foto del aparato); `null` = nada todavía. */
     private var estacionDelServidor: String? = null
     private var locales: List<KdsTicketLocal> = emptyList()
+    /** hz:6ee38407:D4 (Codex r1 #4): desde qué copia sigue la pregunta de folios en la próxima vuelta. */
+    private var inicioDeFolios = 0
     private var localesJob: Job? = null
     private var estacionObservada: String? = null
     /** Sólo mientras `mientrasSeVe()` corre: el receptor NO puede acusar con la pantalla cerrada (D8). */
@@ -385,8 +387,11 @@ class KDSViewModel @Inject constructor(
         }
         val requestedOffset = boardOffset
         _boardPaging.value = _boardPaging.value.copy(loading = true)
-        // hz:6ee38407:D4: en la vuelta del sondeo pregunta por sus copias del WiFi que el SERVIDOR no le devolvió la última vez.
-        val folios = if (conCerradas && estacionDelServidor == tablero.estacion.id) foliosPorPreguntar(locales, delServidor) else emptyList()
+        // hz:6ee38407:D4: en la vuelta del sondeo pregunta por sus copias del WiFi que el SERVIDOR no le devolvió la última vez; en la
+        // primera lectura de la estación, por todas (Codex r1 #3). Va rotando por si son más de las que caben (r1 #4).
+        val devueltas = if (estacionDelServidor == tablero.estacion.id) delServidor else emptyList()
+        val folios = if (conCerradas) foliosPorPreguntar(locales, devueltas, inicioDeFolios) else emptyList()
+        inicioDeFolios += folios.size
         val lectura = kdsRepository.fetchBoardPage(tablero.estacion.id, requestedOffset, conCerradas, folios)
         // Codex 3.6 (#7): si mientras tanto eligieron OTRA estación (o cambió la sucursal), esta respuesta es de la anterior:
         // no se pinta bajo el encabezado nuevo, ni se guarda como su foto, ni retira copias locales. La nueva trae la suya.
