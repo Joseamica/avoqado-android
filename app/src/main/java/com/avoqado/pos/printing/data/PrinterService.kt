@@ -1365,6 +1365,9 @@ class PrinterService @Inject constructor(
     suspend fun printGiftCardCertificate(c: CertificadoDeTarjeta): PrintOutcome =
         imprimirEnRecibos { it.generateGiftCardCertificate(c) }
 
+    /** El plazo del recibo del kiosco ([KIOSK_PRINT_TIMEOUT_MS]); las pruebas lo acortan para usar el reloj de verdad. */
+    internal var kioskPrintTimeoutMs = KIOSK_PRINT_TIMEOUT_MS
+
     /** ¿Este aparato trae impresora integrada con cabezal? Sin ella (T3 Pro, WINDOWS) el kiosco no ofrece [Imprimir recibo]. */
     suspend fun tieneIntegrada(): Boolean =
         runCatching { innerPrinter.ensureBound() && innerPrinter.hasPhysicalPrinter }.getOrDefault(false)
@@ -1377,26 +1380,33 @@ class PrinterService @Inject constructor(
      * - Codex código r1 #17: las llamadas a Sunmi son síncronas y pueden trabarse. Todo el trabajo corre aparte ([fondo], IO) y
      *   quien llama espera a lo más [KIOSK_PRINT_TIMEOUT_MS]: al vencer recibe la falla SIN esperar al hardware, el trabajo se
      *   cancela (suelta la fila en cuanto el hardware regresa) y no se reintenta.
+     * - Codex código r2 #17: si el hardware regresa DESPUÉS de vencido el plazo, la guarda del primer byte ya dice que no: un
+     *   trabajo vencido nunca manda bytes, aunque el folio siga a la vista.
      */
     suspend fun printKioskPurchaseReceipt(recibo: ReciboDeCompraDelKiosco, sigueALaVista: () -> Boolean): PrintOutcome {
+        val vencido = java.util.concurrent.atomic.AtomicBoolean(false)
         val trabajo = fondo.async {
             if (!tieneIntegrada()) return@async PrintOutcome.NoPrinter
             val integrada = _savedPrinters.value.firstOrNull { it.connectionTypeEnum == PrinterConnectionType.INTERNAL }
                 ?: selectDefaultPrinter(PrinterRole.RECEIPT, emptyList(), integratedAvailable = true, integratedPaperWidthMm = innerPrinter.paperWidthMm)
                 ?: return@async PrintOutcome.NoPrinter
-            withContext(GuardaDelPrimerByte(sigueALaVista)) {
+            withContext(GuardaDelPrimerByte { !vencido.get() && sigueALaVista() }) {
                 sendData(escposFor(integrada).generateKioskPurchaseReceipt(recibo), integrada)
             }
             PrintOutcome.Printed(1)
         }
         return try {
-            kotlinx.coroutines.withTimeoutOrNull(KIOSK_PRINT_TIMEOUT_MS) { trabajo.await() }
-                ?: PrintOutcome.Failed("La impresora integrada no contestó").also { trabajo.cancel() }
+            kotlinx.coroutines.withTimeoutOrNull(kioskPrintTimeoutMs) { trabajo.await() } ?: run {
+                vencido.set(true)
+                trabajo.cancel()
+                PrintOutcome.Failed("La impresora integrada no contestó")
+            }
         } catch (e: PermisoParaImprimirVencido) {
             PrintOutcome.Failed("La compra ya no está a la vista")
         } catch (e: PrinterException.OutOfPaper) {
             PrintOutcome.OutOfPaper
         } catch (e: kotlinx.coroutines.CancellationException) {
+            vencido.set(true)
             trabajo.cancel()
             throw e
         } catch (e: Exception) {

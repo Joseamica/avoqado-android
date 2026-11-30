@@ -33,8 +33,8 @@ sealed interface CoachAviso {
     data object SinConexion : CoachAviso
 
     /**
-     * Se perdió la respuesta dos veces: pudo quedar o no. El siguiente «Registrar» (hasta 2 min) reusa el mismo `actionId`:
-     * si la checada llegó, el SERVIDOR contesta lo de la primera vez en vez de decidir otra.
+     * Se perdió la respuesta dos veces: pudo quedar o no. Todo «Registrar» de los 2 min siguientes lleva el mismo `actionId`:
+     * si la checada llegó, el SERVIDOR le contesta a esa coach lo de la primera vez en vez de decidir otra.
      */
     data object NoSupimos : CoachAviso
 }
@@ -55,7 +55,7 @@ fun textoDelCoach(a: CoachAviso): String = when (a) {
     is CoachAviso.Espera -> (if (a.delServidor) "Demasiados intentos" else "PIN incorrecto") + ". Espera ${a.segundos} s"
     is CoachAviso.Rechazo -> a.mensaje
     CoachAviso.SinConexion -> "Sin conexión. Registra tu entrada en el mostrador cuando vuelva el internet"
-    // Codex código r1 #1: el siguiente «Registrar» lleva el mismo `actionId`, así que volver a ponerlo no invierte nada.
+    // Codex código r1/r2 #1: los «Registrar» de los 2 min siguientes llevan el mismo `actionId`: volver a ponerlo no invierte nada.
     CoachAviso.NoSupimos -> "No supimos si quedó. Vuelve a poner tu PIN y te decimos cómo quedó"
 }
 

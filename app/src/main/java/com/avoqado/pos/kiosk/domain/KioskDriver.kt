@@ -19,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.avoqado.pos.kiosk.data.KioskCheckInApi
 import com.avoqado.pos.kiosk.domain.KioskCodePanel.Note
@@ -197,7 +198,7 @@ class KioskDriver @Inject constructor(
         codeJobs.values.forEach { it.cancel() }; codeJobs.clear()
         resendJobs.values.forEach { it.cancel() }; resendJobs.clear()
         panelIdle?.cancel(); noticeJob?.cancel()
-        coachPinIdle?.cancel(); coachSend?.cancel(); coachTick?.cancel(); printJob?.cancel()
+        coachPinIdle?.cancel(); coachSend?.cancel(); coachTick?.cancel(); printJob?.cancel(); integradaJob?.cancel()
     }
 
 
@@ -585,7 +586,14 @@ class KioskDriver @Inject constructor(
     private fun averiguarIntegrada() {
         if (hayIntegrada != null || integradaJob?.isActive == true) return
         integradaJob = scope.launch(io) {
-            withTimeoutOrNull(INTEGRADA_PLAZO_MS) { printer.tieneIntegrada() }?.let { hayIntegrada = it }
+            val hay = withTimeoutOrNull(INTEGRADA_PLAZO_MS) { printer.tieneIntegrada() } ?: return@launch
+            hayIntegrada = hay
+            // Codex código r2 #17: se supo con «Compra confirmada» ya a la vista: el botón aparece sin alargar sus 20 s. La
+            // pantalla se toca sólo desde su hilo, y sólo si hay algo que cambiar.
+            if (hay) withContext(Dispatchers.Main.immediate) {
+                val c = kiosk.content.value as? KioskContent.Purchased
+                if (c != null && c.purchase != null && !c.canPrint) kiosk.replaceQuietly(c.copy(canPrint = true))
+            }
         }
     }
 
@@ -639,11 +647,19 @@ class KioskDriver @Inject constructor(
     private var pinMalos = 0
 
     /**
-     * Codex código r1 #1: el `actionId` de una checada que quedó en «No supimos» y cuándo (ms monótonos). El siguiente
-     * «Registrar» antes de [PENDIENTE_MS] lo reusa: si la primera llegó, el SERVIDOR devuelve su resultado y no invierte nada.
-     * Sólo en memoria. Se suelta con la primera respuesta del SERVIDOR.
+     * Codex código r1 #1 y r2 #1: el `actionId` de una checada que quedó en «No supimos» y cuándo (ms monótonos). TODO
+     * «Registrar» durante [PENDIENTE_MS] lo lleva, sea de esa coach o de otra, con su PIN bien o mal: el SERVIDOR separa por
+     * persona (la misma recibe su resultado guardado y otra se registra normal). Sólo lo borra el vencimiento; otro «No
+     * supimos» no lo reemplaza ni lo alarga. Sólo en memoria.
      */
     private var pendiente: Pair<String, Long>? = null
+
+    private fun pendienteVigente(): String? {
+        val p = pendiente ?: return null
+        if (nowMs() - p.second < PENDIENTE_MS) return p.first
+        pendiente = null
+        return null
+    }
 
     /** Hasta cuándo (ms monótonos) no se acepta otro PIN, y si la espera la puso el SERVIDOR (429). Sobrevive a cerrar el panel. */
     private var esperaHasta: Long? = null
@@ -687,8 +703,7 @@ class KioskDriver @Inject constructor(
         val c = coach() ?: return
         if (!c.canRegister) return
         val pin = c.pin
-        val actionId = pendiente?.takeIf { nowMs() - it.second < PENDIENTE_MS }?.first ?: UUID.randomUUID().toString()
-        pendiente = null
+        val actionId = pendienteVigente() ?: UUID.randomUUID().toString()
         coachPinIdle?.cancel()
         kiosk.show(c.copy(pin = "", sending = true, aviso = null))
         coachSend = scope.launch {
@@ -722,7 +737,7 @@ class KioskDriver @Inject constructor(
             is IOException -> if (nuncaSalio(e) && primera != null && nuncaSalio(primera)) {
                 CoachAviso.SinConexion
             } else {
-                pendiente = actionId to nowMs()
+                if (pendienteVigente() == null) pendiente = actionId to nowMs()
                 CoachAviso.NoSupimos
             }
             is KioskCheckInApi.Rejected -> CoachAviso.Rechazo(e.message?.takeUnless { it.startsWith("HTTP ") } ?: COACH_MOSTRADOR)

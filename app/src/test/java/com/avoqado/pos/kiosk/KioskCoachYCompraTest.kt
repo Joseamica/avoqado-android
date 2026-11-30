@@ -308,13 +308,58 @@ class KioskCoachYCompraTest {
         invocar(kiosk.onCoachRegister)
         assertEquals("el reintento a mano lleva el actionId pendiente", ids[0], ids[2])
         assertEquals(CoachResultado.CLOCKED_IN, (coach().aviso as CoachAviso.Hecho).resultado)
+    }
 
-        // Con respuesta en la mano ya no hay pendiente: la siguiente checada es otra.
+    /**
+     * Codex código r2 #1: COACH A pierde su respuesta → COACH B checa en la misma D3 → COACH A vuelve antes de 2 min. Si el
+     * pendiente se borraba con el toque de B (o con un PIN mal tecleado), A registraba su salida. Vive los 2 min completos.
+     */
+    @Test
+    fun `r2 1 - el actionId pendiente vive los 2 min completos - otra coach o un PIN malo no lo borran`() = prueba {
+        val ids = mutableListOf<String>()
+        coEvery { api.coachClock(any(), capture(ids)) } returns Result.failure(SocketTimeoutException()) andThen
+            Result.failure(SocketTimeoutException()) andThen ok() andThen Result.failure(KioskCheckInApi.WrongPin()) andThen ok()
+        arrancar()
+        invocar(kiosk.onCoach)
+        pin("1111")
+        invocar(kiosk.onCoachRegister) // A: «No supimos» (ids 0 y 1)
+
+        advanceTimeBy(20_000)
+        invocar(kiosk.onCoach)
+        pin("2222")
+        invocar(kiosk.onCoachRegister) // B: entra (id 2)
         advanceTimeBy(6_001)
         invocar(kiosk.onCoach)
-        pin("1234")
-        invocar(kiosk.onCoachRegister)
-        assertNotEquals(ids[0], ids[3])
+        pin("9999")
+        invocar(kiosk.onCoachRegister) // PIN malo (id 3)
+        pin("1111")
+        invocar(kiosk.onCoachRegister) // A otra vez (id 4)
+
+        assertEquals(listOf(ids[0], ids[0], ids[0]), listOf(ids[2], ids[3], ids[4]))
+    }
+
+    @Test
+    fun `r2 1 - un segundo No supimos no reemplaza ni alarga el pendiente`() = prueba {
+        val ids = mutableListOf<String>()
+        coEvery { api.coachClock(any(), capture(ids)) } returns Result.failure(SocketTimeoutException()) andThen
+            Result.failure(SocketTimeoutException()) andThen Result.failure(SocketTimeoutException()) andThen
+            Result.failure(SocketTimeoutException()) andThen ok()
+        arrancar()
+        invocar(kiosk.onCoach)
+        pin("1111")
+        invocar(kiosk.onCoachRegister) // t = 0: «No supimos» (ids 0 y 1)
+
+        advanceTimeBy(90_000)
+        invocar(kiosk.onCoach)
+        pin("1111")
+        invocar(kiosk.onCoachRegister) // t = 90 s: otro «No supimos» con el mismo (ids 2 y 3)
+        assertEquals(ids[0], ids[2])
+
+        advanceTimeBy(40_000)
+        invocar(kiosk.onCoach)
+        pin("1111")
+        invocar(kiosk.onCoachRegister) // t = 130 s: vencido desde el primero ⇒ uno nuevo (id 4)
+        assertNotEquals(ids[0], ids[4])
     }
 
     @Test
@@ -343,6 +388,20 @@ class KioskCoachYCompraTest {
 
         val p = kiosk.content.value as KioskContent.Purchased
         assertFalse("sin saber si hay integrada no se ofrece Imprimir", p.canPrint)
+    }
+
+    /** Codex código r2 #17: si se sabe que hay integrada DESPUÉS de pintar la compra, el botón aparece sin alargar los 20 s. */
+    @Test
+    fun `r2 17 - si la integrada se confirma despues de pintar la compra, aparece Imprimir`() = prueba {
+        coEvery { printer.tieneIntegrada() } coAnswers { kotlinx.coroutines.delay(3_000); true }
+        arrancar()
+        pagar(compra)
+        assertFalse((kiosk.content.value as KioskContent.Purchased).canPrint)
+
+        advanceTimeBy(3_001)
+        assertTrue("ya se sabe: sale Imprimir", (kiosk.content.value as KioskContent.Purchased).canPrint)
+        advanceTimeBy(17_000)
+        assertEquals("los 20 s no se alargan", KioskContent.Welcome, kiosk.content.value)
     }
 
     @Test

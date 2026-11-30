@@ -139,6 +139,33 @@ class ReciboDeCompraDelKioscoTest {
         service.sendPrintData(byteArrayOf(0x41), otraIntegrada)
     }
 
+    /**
+     * Codex código r2 #17: Sunmi se traba preparando el cabezal, a los 15 s la D3 ya dijo «No se pudo imprimir» y luego Sunmi
+     * regresa con el folio todavía a la vista. El trabajo vencido no puede mandar los bytes.
+     */
+    @Test
+    fun `r2 17 - un trabajo que ya vencio no manda bytes aunque el folio siga a la vista`() = runBlocking {
+        val entro = CountDownLatch(1)
+        val suelta = CountDownLatch(1)
+        var mandoBytes = false
+        coEvery { integrada.printRaw(any(), any()) } coAnswers {
+            if (esElRecibo(firstArg())) {
+                entro.countDown()
+                suelta.await(5, TimeUnit.SECONDS) // el cabezal tarda en prepararse
+                if (secondArg<() -> Boolean>()()) mandoBytes = true else throw PermisoParaImprimirVencido()
+            }
+        }
+        val service = servicio().also { it.kioskPrintTimeoutMs = 1_000 }
+
+        val salida = service.printKioskPurchaseReceipt(recibo) { true }
+        assertTrue(salida is PrinterService.PrintOutcome.Failed)
+        assertEquals("el trabajo no llegó al cabezal", 0L, entro.count)
+        suelta.countDown()
+        // La fila de la integrada se suelta cuando el trabajo vencido termina: después de esto ya terminó.
+        service.sendPrintData(byteArrayOf(0x41), otraIntegrada)
+        assertFalse("mandó los bytes de un trabajo vencido", mandoBytes)
+    }
+
     @Test
     fun `sin integrada no se ofrece ni se imprime`() = runBlocking {
         every { integrada.hasPhysicalPrinter } returns false
