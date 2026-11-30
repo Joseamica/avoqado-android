@@ -3001,58 +3001,30 @@ class PaymentFlowViewModel @Inject constructor(
      * Founder 29-nov (opción B, «uno por pago»): el cambio de CADA efectivo, pegado a su pago, como el «Change due» de Toast.
      * Nunca se suma: dos personas que pagan en efectivo ven cada quien el suyo, y una interrupción no lo mezcla.
      */
-    data class CambioDeMesa(
-        val paymentId: String,
-        val cents: Int,
-        val pagadoCents: Int,
-        val recibidoCents: Int,
-        /** Cuándo se abrió el cajón; lo guardado vence a las 12 h ([PersistenciaCambiosDeMesa]). */
-        val anotadoEnMs: Long = 0L,
-    )
+    data class CambioDeMesa(val paymentId: String, val cents: Int, val pagadoCents: Int, val recibidoCents: Int)
     private val _cambiosDeMesa = MutableStateFlow<List<CambioDeMesa>>(emptyList())
     internal val cambiosDeMesa = _cambiosDeMesa.asStateFlow()
 
-    /**
-     * hz:52819893:D2/D4: la cuenta (sucursal, orden) de la lista a la vista. Lo pendiente vive también en el aparato bajo
-     * ESTA cuenta, así sobrevive a cerrar la app y a salir al plano (que destruye esta pantalla) hasta «Listo».
-     */
-    private var cuentaDeLosCambios: Pair<String, String>? = null
+    /** Llave local de un cambio cuyo pago todavía no tiene id del SERVIDOR (efectivo en cola). */
+    private var aperturasDeCajonDeMesa = 0
 
     /** «Listo»: el cajero ya entregó los cambios que estaban a la vista. Es lo único que los quita. */
     internal fun entenderCambiosDeMesa(entregados: List<CambioDeMesa>) {
         val ids = entregados.map { it.paymentId }.toSet()
-        cambiarCambiosDeMesa { lista -> lista.filterNot { it.paymentId in ids } }
+        _cambiosDeMesa.value = _cambiosDeMesa.value.filterNot { it.paymentId in ids }
     }
 
-    private fun olvidarCambiosDeMesa() = cambiarCambiosDeMesa { emptyList() }
-
-    /** Abrir una cuenta enseña lo que ESA cuenta dejó pendiente; lo de la cuenta anterior se queda guardado para su regreso. */
-    private fun abrirCambiosDeLaCuenta(apertura: AperturaMixta?) {
-        cuentaDeLosCambios = apertura?.let { it.venueId to it.orderId }
-        val ahora = reloj()
-        _cambiosDeMesa.value = cuentaDeLosCambios?.let { (venue, orden) ->
-            runCatching { PersistenciaCambiosDeMesa.deLaCuenta(secureStorage.leerCambiosDeMesa(), venue, orden, ahora) }.getOrNull()
-        }.orEmpty()
-    }
-
-    /** Primero al aparato, luego a la pantalla. Si el aparato falla, el cobro sigue igual: sólo se pierde el recordatorio. */
-    private fun cambiarCambiosDeMesa(cambiar: (List<CambioDeMesa>) -> List<CambioDeMesa>) {
-        cuentaDeLosCambios?.let { (venue, orden) ->
-            val ahora = reloj()
-            runCatching {
-                secureStorage.actualizarCambiosDeMesa { PersistenciaCambiosDeMesa.conLaCuenta(it, venue, orden, ahora, cambiar) }
-            }
-        }
-        _cambiosDeMesa.value = cambiar(_cambiosDeMesa.value)
+    private fun olvidarCambiosDeMesa() {
+        _cambiosDeMesa.value = emptyList()
     }
 
     private fun anotarCambioDeMesa(paymentId: String, cambioCents: Int, recibidoCents: Int) {
         if (cambioCents <= 0) return
-        val cambio = CambioDeMesa(paymentId, cambioCents, recibidoCents - cambioCents, recibidoCents, reloj())
-        cambiarCambiosDeMesa { actual ->
-            if (actual.any { it.paymentId == paymentId }) actual.map { if (it.paymentId == paymentId) cambio else it }
-            else actual + cambio
-        }
+        val cambio = CambioDeMesa(paymentId, cambioCents, recibidoCents - cambioCents, recibidoCents)
+        val actual = _cambiosDeMesa.value
+        _cambiosDeMesa.value = if (actual.any { it.paymentId == paymentId }) {
+            actual.map { if (it.paymentId == paymentId) cambio else it }
+        } else actual + cambio
     }
     private val _comprobantesDeTarjeta = MutableStateFlow<Map<String, ComprobanteDeTarjeta>>(emptyMap())
     val comprobantesDeTarjeta: StateFlow<Map<String, ComprobanteDeTarjeta>> = _comprobantesDeTarjeta.asStateFlow()
@@ -3606,8 +3578,7 @@ class PaymentFlowViewModel @Inject constructor(
         // Codex v5 r3 (dirección «un solo aviso»): el cambio se anota cuando se abre el cajón —con red o en cola— y sólo
         // «Listo» lo quita. Ninguna relectura del SERVIDOR lo agrega ni lo borra, así no se pide dos veces ni se pierde.
         if (efectivoRecibidoCents != null) {
-            // Sin id del SERVIDOR (efectivo en cola), una llave única: un contador volvería a dar «cajon-1» tras reabrir la app.
-            val clave = exito.paymentId?.takeIf { it.isNotBlank() } ?: "cajon-${java.util.UUID.randomUUID()}"
+            val clave = exito.paymentId?.takeIf { it.isNotBlank() } ?: "cajon-${++aperturasDeCajonDeMesa}"
             anotarCambioDeMesa(clave, exito.changeAmount, efectivoRecibidoCents)
         }
         val ultimos4 = tarjeta?.cardLastFour?.takeIf { it.length == 4 && it.all { digito -> digito in '0'..'9' } }
@@ -4581,7 +4552,7 @@ class PaymentFlowViewModel @Inject constructor(
         // Codex v5 r4: el aviso del cambio sigue mientras sea la misma cuenta (también al salir y volver a «Pagar»), hasta «Listo».
         val mismaCuenta = aperturaMixta != null && aperturaMixtaAnterior?.orderId == aperturaMixta?.orderId &&
             aperturaMixtaAnterior?.venueId == aperturaMixta?.venueId
-        if (!mismaCuenta) abrirCambiosDeLaCuenta(aperturaMixta)
+        if (!mismaCuenta) olvidarCambiosDeMesa()
         if (!continuaMismaMesa) {
             etiquetasDeAbonosLocales.clear()
             efectivoDePartes.clear()

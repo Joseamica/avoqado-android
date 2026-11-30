@@ -524,24 +524,6 @@ class SecureStorage @Inject constructor(
         return guardado
     }
 
-    // D2/D4 de Mesas: los avisos «Entrega el cambio» que nadie cerró con «Listo». Sólo recordatorio (el dinero ya está en
-    // el pago). Un commit() fallido ya cambió la memoria: desde ahí no se leen ni se escriben en este proceso.
-    private var cambiosDeMesaInciertos = false
-
-    @Synchronized
-    fun leerCambiosDeMesa(): String? = if (cambiosDeMesaInciertos) null else prefs.getString(KEY_CAMBIOS_DE_MESA, null)
-
-    /** Reescribe el almacén entero con [cambiar] en una sola escritura durable. `false` = no consta en disco. */
-    @Synchronized
-    fun actualizarCambiosDeMesa(cambiar: (String?) -> String): Boolean {
-        if (cambiosDeMesaInciertos) return false
-        val guardado = runCatching {
-            prefs.edit().putString(KEY_CAMBIOS_DE_MESA, cambiar(prefs.getString(KEY_CAMBIOS_DE_MESA, null))).commit()
-        }.getOrDefault(false)
-        if (!guardado) cambiosDeMesaInciertos = true
-        return guardado
-    }
-
     var accessToken: String?
         get() = prefs.getString(KEY_ACCESS_TOKEN, null)
         set(value) = prefs.edit().putString(KEY_ACCESS_TOKEN, value).apply()
@@ -1119,7 +1101,6 @@ class SecureStorage @Inject constructor(
 
         private const val KEY_GIFT_CARD_REQUESTS = "giftCardRequests"
         private const val KEY_GIFT_CARD_REQUESTS_ILEGIBLE = "giftCardRequestsIlegible"
-        private const val KEY_CAMBIOS_DE_MESA = "cambiosDeMesa"
         // Session
         private const val KEY_USER_ID = "userId"
         private const val KEY_USER_EMAIL = "userEmail"
