@@ -57,7 +57,12 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-private class HojaDeSaldo(val tarjeta: TarjetaIdentificada? = null)
+internal class HojaDeSaldo(
+    val tarjeta: TarjetaIdentificada? = null,
+    val desdeMesa: Boolean = false,
+) {
+    fun alIdentificar(tarjeta: TarjetaIdentificada): HojaDeSaldo = HojaDeSaldo(tarjeta, desdeMesa)
+}
 
 @Composable
 fun PaymentFlowScreen(
@@ -103,6 +108,7 @@ fun PaymentFlowScreen(
     habilitarPagoMixtoDeMesa: Boolean = false,
     continuacionDePagoMixto: Boolean = false,
     onSiguienteParte: ((PaymentCompletion) -> Unit)? = null,
+    cobroDesdeMesa: Boolean = false,
     viewModel: PaymentFlowViewModel = hiltViewModel(),
     cuentaDeTarjetas: Boolean = false,
     onCreacionIncierta: (String, String) -> Unit = { _, _ -> },
@@ -233,29 +239,45 @@ fun PaymentFlowScreen(
     fun toqueDelCobroVigente(): Boolean =
         alcanceDelCancelar.isActive && viewModel.esElCobroEnCurso(aperturaDelCobro)
 
+    fun toqueDeLaFaseVigente(fase: PaymentFlowState): Boolean =
+        !habilitarPagoMixtoDeMesa || toqueDelCobroVigente() && viewModel.state.value === fase
+
     fun imprimirComprobanteDelCobro(paymentId: String) {
         if (toqueDelCobroVigente()) viewModel.imprimirComprobanteDeTarjeta(paymentId)
     }
 
-    fun pagoMixtoVisible(montoRecibido: Int? = null): PagoMixtoVisible? {
+    fun pagoMixtoVisible(fase: PaymentFlowState, montoRecibido: Int? = null): PagoMixtoVisible? {
         val cuenta = cuentaMixta ?: return null
-        if ((!pagoMixtoDisponible && montoRecibido == null) || viewModel.maquina?.activa == true) return null
+        val registroEnCurso = fase as? PaymentFlowState.Processing
+        val ultimoPago = when (fase) {
+            is PaymentFlowState.SelectingPaymentMethod -> fase.ultimoPago
+            is PaymentFlowState.Processing -> fase.ultimoPagoDeMesa
+            else -> null
+        }
+        if ((!pagoMixtoDisponible && montoRecibido == null && ultimoPago == null) || viewModel.maquina?.activa == true) return null
         val deLaMesa = cartState.items.singleOrNull()?.name?.removePrefix("Cuenta ")
         return PagoMixtoVisible(
             cuenta = cuenta,
             apertura = aperturaDelCobro,
             titulo = deLaMesa?.let { "$it · Cuenta" } ?: "Cuenta",
             montoRecibido = montoRecibido,
+            recepcionMixtaEsUltima = montoRecibido != null && viewModel.recepcionMixtaEsUltima(),
             recibidoInicialCents = viewModel.recibidoInicialMixtoCents,
             comprobantes = comprobantesMixtos.mapValues { it.value.ultimos4 },
             onImprimirComprobante = ::imprimirComprobanteDelCobro,
-            onTarjeta = { viewModel.selectPaymentMethod(PaymentMethod.CARD, it) },
-            onEfectivo = viewModel::elegirEfectivoMixto,
-            onOtros = { choice, monto -> viewModel.confirmManualChoice(choice, monto) },
-            onCerrarRecepcion = viewModel::cerrarRecepcionMixta,
+            onTarjeta = { if (toqueDeLaFaseVigente(fase)) viewModel.selectPaymentMethod(PaymentMethod.CARD, it) },
+            onEfectivo = { monto, tecleado -> if (toqueDeLaFaseVigente(fase)) viewModel.elegirEfectivoMixto(monto, tecleado) },
+            onOtros = { choice, monto -> if (toqueDeLaFaseVigente(fase)) viewModel.confirmManualChoice(choice, monto) },
+            onCerrarRecepcion = { if (toqueDeLaFaseVigente(fase)) viewModel.cerrarRecepcionMixta() },
             imprimiendo = imprimiendoMixto,
             mensajeDeImpresion = mensajeDeImpresionMixta,
             mesero = viewModel.meseroDelCobro,
+            ultimoPago = ultimoPago,
+            registrando = registroEnCurso?.registrandoUltimoDeMesa == true,
+            terminalDelUltimoPagoDisponible = ultimoPago?.let { viewModel.terminalDelUltimoPagoDisponible(it, terminals) } != false,
+            onFinalizar = { if (toqueDeLaFaseVigente(fase)) viewModel.finalizarUltimoPago(it) },
+            onCambiarUltimo = { if (toqueDeLaFaseVigente(fase)) viewModel.cambiarUltimoPago(it) },
+            onEfectivoExacto = { if (toqueDeLaFaseVigente(fase)) viewModel.elegirEfectivoExactoMixto(it) },
         )
     }
     var aperturaIniciada by remember(aperturaDelCobro) { mutableStateOf(false) }
@@ -350,7 +372,7 @@ fun PaymentFlowScreen(
                     onIdentificada = {
                         if (sigueLaHoja?.invoke() != false) {
                             viewModel.descartarSaldoInsuficienteAlIdentificar()
-                            hojaDelSaldo = HojaDeSaldo(it)
+                            hojaDelSaldo = hojaMostrada.alIdentificar(it)
                         }
                     },
                     onCerrar = { if (sigueLaHoja?.invoke() != false) hojaDelSaldo = null },
@@ -358,6 +380,7 @@ fun PaymentFlowScreen(
             }
         } else MontoConSaldoSheet(tarjeta, viewModel.montoParaSaldo(tarjeta), ocupadoDeSaldo, resultadoDeSaldo,
             reintentoDisponible, conectado = conexionDelSaldo, servidor = servidorDelSaldo,
+            soloClicEnWindows = hojaMostrada.desdeMesa,
             onPagar = { monto ->
                 scopeDeSaldo.launch(start = inicioDelToqueDeSaldo) { viewModel.cobrarConSaldo(tarjeta, monto, sigueLaHoja) }
             },
@@ -473,7 +496,7 @@ fun PaymentFlowScreen(
                         maquina = vistaDeLaMaquina,
                         onCobrarConMaquina = viewModel::cobrarConMaquina,
                         onImprimirTicketsDeLaMaquina = { viewModel.maquina?.imprimirTicketsPendientes() },
-                        pagoMixto = pagoMixtoVisible(),
+                        pagoMixto = pagoMixtoVisible(currentState),
                     )
                     TipSelectionSheet(
                         amountCents = currentState.amount,
@@ -487,17 +510,18 @@ fun PaymentFlowScreen(
             }
             is PaymentFlowState.SelectingPaymentMethod, is PaymentFlowState.CollectingCashAmount -> {
                 val recibiendo = currentState as? PaymentFlowState.CollectingCashAmount
-                val pagoMixto = pagoMixtoVisible(recibiendo?.total?.takeIf { viewModel.recepcionMixtaPreparada() }
+                val pagoMixto = pagoMixtoVisible(currentState, recibiendo?.total?.takeIf { viewModel.recepcionMixtaPreparada() }
                     ?.let { viewModel.efectivoACobrar(it).first })
                 val totalDelSelector = if (recibiendo == null) {
                     (currentState as PaymentFlowState.SelectingPaymentMethod).amount
                 } else (pagoMixto?.cuenta?.faltaCents ?: recibiendo.total) + paymentContext.tipCents
+                val saldoDelSelector = pagoMixto?.porPagarCon(paymentContext.tipCents) ?: totalDelSelector
                 val caja = viewModel.maquina
                 if (recibiendo != null && pagoMixto?.montoRecibido == null) {
                     CashPaymentScreen(
                         totalCents = viewModel.efectivoACobrar(recibiendo.total).first,
-                        onCashReceived = { viewModel.processCashPayment(it) },
-                        onCancel = cancelarElCobro,
+                        onCashReceived = { if (toqueDeLaFaseVigente(currentState)) viewModel.processCashPayment(it) },
+                        onCancel = { if (toqueDeLaFaseVigente(currentState)) cancelarElCobro() },
                     )
                 } else if (caja != null && vistaDeLaMaquina != null &&
                     (vistaDeLaMaquina.cobro != null || vistaDeLaMaquina.resuelto != null || vistaDeLaMaquina.incidencia != null)
@@ -509,27 +533,27 @@ fun PaymentFlowScreen(
                     motivoDeshabilitado = if (enDudaSinMaquina) com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA
                     else if (!metodosHabilitados) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_SIN_RED else null,
                     paymentContext = paymentContext.copy(totalCents = totalDelSelector),
-                    efectivoCents = viewModel.efectivoACobrar(totalDelSelector).first,
-                    lineaDeRedondeo = viewModel.lineaDeRedondeo(totalDelSelector),
-                    onMethodSelected = { viewModel.selectPaymentMethod(it) },
-                    onCashPresetSelected = { viewModel.confirmCashPreset(it) },
-                    onCashCustomSelected = { viewModel.confirmCashCustom(it) },
-                        onManualMethodSelected = { viewModel.confirmManualChoice(it) },
-                        tenderTypes = tenderTypes,
-                    onCancel = cancelarElCobro,
+                    efectivoCents = viewModel.efectivoACobrar(saldoDelSelector).first,
+                    lineaDeRedondeo = viewModel.lineaDeRedondeo(saldoDelSelector),
+                    onMethodSelected = { if (toqueDeLaFaseVigente(currentState)) viewModel.selectPaymentMethod(it) },
+                    onCashPresetSelected = { if (toqueDeLaFaseVigente(currentState)) viewModel.confirmCashPreset(it) },
+                    onCashCustomSelected = { if (toqueDeLaFaseVigente(currentState)) viewModel.confirmCashCustom(it) },
+                    onManualMethodSelected = { if (toqueDeLaFaseVigente(currentState)) viewModel.confirmManualChoice(it) },
+                    tenderTypes = tenderTypes,
+                    onCancel = { if (toqueDeLaFaseVigente(currentState)) cancelarElCobro() },
                     terminalsUnavailable = terminalesNoConectadas,
-                        saldoSinActualizar = !origen.permiteTarjeta || viewModel.ventaRapidaEnCero() || viewModel.cobroDeMesaSinRed(),
-                        textoSoloEfectivo = textoSoloEfectivoDe(origen, viewModel.ventaRapidaEnCero(), viewModel.cobroDeMesaSinRed()),
-                        soloEfectivoSinRed = viewModel.cobroDeMesaSinRed(),
-                        sinRed = sinRedEnElCobro,
+                    saldoSinActualizar = !origen.permiteTarjeta || viewModel.ventaRapidaEnCero() || viewModel.cobroDeMesaSinRed(),
+                    textoSoloEfectivo = textoSoloEfectivoDe(origen, viewModel.ventaRapidaEnCero(), viewModel.cobroDeMesaSinRed()),
+                    soloEfectivoSinRed = viewModel.cobroDeMesaSinRed(),
+                    sinRed = sinRedEnElCobro,
                     // Toque explícito del cajero: si el server dice que no, tiene que verse.
                     onRetryTerminals = { viewModel.probeTerminalAvailability(background = false) },
                     // D15: con $0 no hay nada que dividir.
                     onSplitImporte = onSplitImporte.takeUnless { viewModel.ventaRapidaEnCero() }?.let { dividir ->
                         abrirDividir@{
                             val saldoConfirmadoCents = if (habilitarPagoMixtoDeMesa) {
-                                if (!toqueDelCobroVigente()) return@abrirDividir
-                                if (viewModel.state.value !is PaymentFlowState.SelectingPaymentMethod) return@abrirDividir
+                                if (!toqueDeLaFaseVigente(currentState)) return@abrirDividir
+                                if (currentState !is PaymentFlowState.SelectingPaymentMethod || currentState.ultimoPago != null) return@abrirDividir
                                 if (viewModel.aplazarCobroHastaLeerLaMesa()) return@abrirDividir
                                 viewModel.estadoDeLaCuenta.value?.takeIf { it.admitePagoMixto }?.faltaCents
                             } else null
@@ -541,14 +565,18 @@ fun PaymentFlowScreen(
                     // A1: el ViewModel decide (`conOrigen`): el cobro de siempre y un folio la ofrecen; plataforma y «Mi equipo», no.
                     conductaDeSaldo = viewModel.conductaDeSaldoDeLaMesa(filaDeSaldo, cuentaMixta),
                     onSaldoSelected = {
-                        scopeDeSaldo.launch(start = inicioDelToqueDeSaldo) {
-                            if (viewModel.abrirHojaDeSaldo()) hojaDelSaldo = HojaDeSaldo()
+                        if (toqueDeLaFaseVigente(currentState)) {
+                            scopeDeSaldo.launch(start = inicioDelToqueDeSaldo) {
+                                if (viewModel.abrirHojaDeSaldo()) hojaDelSaldo = HojaDeSaldo(desdeMesa = cobroDesdeMesa)
+                            }
                         }
                     },
                     maquina = vistaDeLaMaquina,
                     onCobrarConMaquina = viewModel::cobrarConMaquina,
                     onImprimirTicketsDeLaMaquina = { viewModel.maquina?.imprimirTicketsPendientes() },
-                    onAbrirPropina = (viewModel::abrirPropinaDesdeElCobro).takeIf { pagoMixto != null && recibiendo == null },
+                    onAbrirPropina = if (pagoMixto != null && recibiendo == null && pagoMixto.ultimoPago == null) {
+                        { if (toqueDeLaFaseVigente(currentState)) viewModel.abrirPropinaDesdeElCobro() }
+                    } else null,
                     pagoMixto = pagoMixto,
                     avisoDeCambio = cambioDeMesa?.let { cambio ->
                         @Composable { CambioConfirmadoDeMesa(cambio.cents) { viewModel.entenderCambioDeMesa(cambio) } }
@@ -571,27 +599,39 @@ fun PaymentFlowScreen(
                     cuentaDeTarjetas = cuentaDeTarjetas || resultadoDeSaldo != null,
                     conectado = conexionDelSaldo,
                     servidor = servidorDelSaldo,
-                    onTerminalSelected = { viewModel.selectTerminalAndPay(it) },
+                    onTerminalSelected = { if (toqueDeLaFaseVigente(currentState)) viewModel.selectTerminalAndPay(it) },
                     // Tras un intento fallido esta pantalla vuelve con la ORDEN ya creada: salir
                     // sin más la dejaba abierta para siempre. Sin nada que cancelar, sale igual.
-                    onCancel = { viewModel.cancelarVenta() },
+                    onCancel = { if (toqueDeLaFaseVigente(currentState)) viewModel.cancelarVenta() },
                     avisoDeOtroCobro = avisoDeOtroCobro,
                     onRevisarAviso = { viewModel.revisarCobroDeOtraVenta(it) },
                     onEntendidoAviso = { viewModel.descartarAvisoDeOtroCobro(it) },
                     segundoAviso = segundoAviso,
                     sinLista = currentState.sinLista,
-                    onReintentar = { viewModel.retry() },
+                    onReintentar = { if (toqueDeLaFaseVigente(currentState)) viewModel.retry() },
                 )
             }
             is PaymentFlowState.Processing, is PaymentFlowState.SentToTerminal -> {
-                PaymentProcessingView(
+                val registrandoUltimo = (currentState as? PaymentFlowState.Processing)?.registrandoUltimoDeMesa == true
+                val registro = if (registrandoUltimo) pagoMixtoVisible(currentState) else null
+                if (registro != null) {
+                    PaymentMethodSelectionScreen(
+                        paymentContext = paymentContext,
+                        onMethodSelected = {},
+                        onCancel = {},
+                        metodosHabilitados = false,
+                        sinRed = sinRedEnElCobro,
+                        pagoMixto = registro,
+                    )
+                } else PaymentProcessingView(
                     esperandoTerminal = currentState is PaymentFlowState.SentToTerminal,
+                    title = "Registrando pago…".takeIf { registrandoUltimo },
                     // 🔴 Ya NO se cierra la pantalla aquí: la cancelación tiene que esperar el
                     // desenlace del cobro antes de cancelar la venta. El flujo se cierra cuando el
                     // coordinador dice que terminó (ver `debeSalir`).
                     // 🔴 D2 v6 punto 5: con el efectivo viajando no hay «Cancelar» (como iOS en `.processing`).
                     onCancel = { viewModel.cancelarVenta() }
-                        .takeIf { (currentState as? PaymentFlowState.Processing)?.efectivoEnVuelo != true },
+                        .takeIf { !registrandoUltimo && (currentState as? PaymentFlowState.Processing)?.efectivoEnVuelo != true },
                 )
             }
             is PaymentFlowState.CancelandoCobro -> {

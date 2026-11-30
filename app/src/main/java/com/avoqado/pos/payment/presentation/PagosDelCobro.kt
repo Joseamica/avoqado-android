@@ -10,14 +10,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,17 +38,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
+import com.avoqado.pos.designsystem.components.TeclaDeAtajo
 import com.avoqado.pos.designsystem.components.sinTeclasDeClic
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.designsystem.theme.Info
+import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.payment.domain.ManualPaymentChoice
+import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
 import com.avoqado.pos.printing.data.model.ReceiptData
 
 internal fun montoEditable(disponible: Boolean, montoCents: Int, porPagarCents: Int): Boolean =
@@ -53,13 +69,15 @@ internal fun montoValidoParaCobrar(montoCents: Int, porPagarCents: Int): Boolean
 
 @Composable
 internal fun VistaDelPagoMixto(
-    cabecera: @Composable () -> Unit,
-    cuenta: @Composable (mostrarRenglones: Boolean) -> Unit,
-    cobro: @Composable (pantallaAncha: Boolean) -> Unit,
+    cabecera: @Composable (mostrarCuenta: Boolean) -> Unit,
+    cuenta: @Composable () -> Unit,
+    saldo: @Composable () -> Unit,
+    cobro: @Composable (Modifier) -> Unit,
+    pie: @Composable () -> Unit,
 ) {
     val espacio = AvoqadoTheme.spacing
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (maxWidth >= 840.dp) {
+        if (maxWidth >= 701.dp) {
             Row(Modifier.fillMaxSize()) {
                 Column(
                     modifier = Modifier
@@ -67,31 +85,32 @@ internal fun VistaDelPagoMixto(
                         .fillMaxHeight()
                         .testTag("ResumenPagoMixto")
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .verticalScroll(rememberScrollState())
-                        .padding(espacio.lg),
-                ) { cuenta(true) }
+                        .padding(horizontal = espacio.lg),
+                ) {
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = espacio.lg)) {
+                        cuenta()
+                    }
+                    saldo()
+                }
                 VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Column(
                     modifier = Modifier
                         .weight(0.62f)
                         .fillMaxHeight()
                         .testTag("EditorPagoMixto")
-                        .verticalScroll(rememberScrollState())
-                        .padding(espacio.xl),
-                    verticalArrangement = Arrangement.spacedBy(espacio.md),
+                        .padding(horizontal = espacio.lg),
                 ) {
-                    cabecera()
-                    cobro(true)
+                    cabecera(false)
+                    cobro(Modifier.weight(1f))
+                    pie()
                 }
             }
         } else {
-            Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(espacio.lg),
-                verticalArrangement = Arrangement.spacedBy(espacio.md),
-            ) {
-                cabecera()
-                Column(Modifier.testTag("EditorPagoMixto")) { cobro(false) }
-                Column(Modifier.testTag("ResumenPagoMixto")) { cuenta(false) }
+            Column(Modifier.fillMaxSize().padding(horizontal = espacio.lg)) {
+                cabecera(true)
+                cobro(Modifier.weight(1f).testTag("EditorPagoMixto"))
+                pie()
+                saldo()
             }
         }
     }
@@ -135,8 +154,114 @@ internal fun PagosDelCobro(
             RenglonDeImporte("Total", formatMoneyFromCents(cuenta.totalCents + propinaPorCobrarCents), destacado = true)
         }
         FilasDePagos(cuenta, comprobantes, onImprimirComprobante, habilitarImpresion)
+    }
+}
+
+@Composable
+internal fun SaldoDeMesa(
+    porPagarCents: Int,
+    pagadoCents: Int,
+    incluyePropina: Boolean,
+    finalizar: (() -> Unit)?,
+) {
+    val espacio = AvoqadoTheme.spacing
+    Column(Modifier.fillMaxWidth().padding(bottom = espacio.sm), verticalArrangement = Arrangement.spacedBy(espacio.xxs)) {
         HorizontalDivider()
-        RenglonDeImporte("Por pagar", formatMoneyFromCents(cuenta.faltaCents + propinaPorCobrarCents), destacado = true)
+        RenglonDeImporte(
+            if (incluyePropina) "Por pagar (con propina)" else "Por pagar",
+            formatMoneyFromCents(porPagarCents),
+            destacado = true,
+            estiloMonto = MaterialTheme.typography.displaySmall,
+        )
+        if (pagadoCents > 0) {
+            Text(
+                "Ya pagado ${formatMoneyFromCents(pagadoCents)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Button(
+            onClick = { finalizar?.invoke() },
+            enabled = finalizar != null,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).sinTeclasDeClic(LocalEsEscritorio.current),
+            shape = RoundedCornerShape(50),
+        ) {
+            Text("Finalizar cobro", style = MaterialTheme.typography.titleMedium)
+            TeclaDeAtajo("F12", Modifier.padding(start = espacio.sm), color = androidx.compose.material3.LocalContentColor.current)
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.padding(start = espacio.sm))
+        }
+    }
+}
+
+@Composable
+internal fun RevisionDelUltimoPagoDeMesa(
+    pago: UltimoPagoDeMesa,
+    terminalDisponible: Boolean,
+    onCambiar: () -> Unit,
+    modifier: Modifier = Modifier,
+    registrando: Boolean = false,
+) {
+    val espacio = AvoqadoTheme.spacing
+    Column(
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = espacio.lg),
+        verticalArrangement = Arrangement.spacedBy(espacio.md),
+    ) {
+        Text(
+            if (registrando) "Registrando pago…" else "Último pago por confirmar",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.semantics {
+                heading()
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(Modifier.padding(espacio.lg), verticalArrangement = Arrangement.spacedBy(espacio.sm)) {
+                RenglonDeImporte(pago.etiqueta, formatMoneyFromCents(pago.montoCents), true, MaterialTheme.typography.displayMedium)
+                HorizontalDivider()
+                pago.nombreTerminal?.let { RenglonDeImporte("Terminal", it) }
+                pago.recibidoCents?.let { RenglonDeImporte("Efectivo recibido", formatMoneyFromCents(it)) }
+                if (pago.redondeoCents != 0) {
+                    RenglonDeImporte("Redondeo", com.avoqado.pos.payment.domain.importeDeRedondeo(pago.redondeoCents))
+                }
+                pago.cambioCents?.takeIf { it > 0 }?.let {
+                    AvisoDeCambioEnMesa("Cambio a devolver", formatMoneyFromCents(it))
+                }
+                if (!registrando) TextButton(onClick = onCambiar) {
+                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(
+                        "Cambiar último pago",
+                        modifier = Modifier.padding(start = espacio.xs),
+                        textDecoration = TextDecoration.Underline,
+                    )
+                }
+            }
+        }
+        if (!registrando) {
+            val texto = when {
+                pago.nombreTerminal == null -> "Al finalizar, el POS procesará este pago y te mostrará el estado de la cuenta."
+                terminalDisponible -> "Al finalizar, se enviarán ${formatMoneyFromCents(pago.montoCents)} a la terminal ${pago.nombreTerminal}."
+                else -> "La terminal ${pago.nombreTerminal} se desconectó. Puedes cambiar el último pago."
+            }
+            Text(texto, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+internal fun AvisoDeCambioEnMesa(etiqueta: String, monto: String) {
+    val espacio = AvoqadoTheme.spacing
+    Surface(shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md), color = Info.copy(alpha = 0.12f)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = espacio.md, vertical = espacio.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.padding(end = espacio.sm), tint = MaterialTheme.colorScheme.onSurface)
+            RenglonDeImporte(etiqueta, monto, true, MaterialTheme.typography.displaySmall)
+        }
     }
 }
 
@@ -154,20 +279,27 @@ internal fun FilasDePagos(
         verticalArrangement = Arrangement.spacedBy(espacio.xs),
     ) {
         Text("Pagos", style = MaterialTheme.typography.titleSmall)
+        if (cuenta.pagos.isEmpty()) {
+            Text("Aún no hay pagos.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         for (pago in cuenta.pagos) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ) {
-                Column(Modifier.padding(horizontal = espacio.sm, vertical = espacio.xs)) {
-                    RenglonDeImporte("✓ ${pago.etiqueta}", formatMoneyFromCents(pago.montoCents))
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth().padding(vertical = espacio.xs), horizontalArrangement = Arrangement.spacedBy(espacio.sm)) {
+                Box(
+                    Modifier.size(24.dp).background(Success.copy(alpha = 0.20f), RoundedCornerShape(50)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = "Pago registrado", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    RenglonDeImporte(pago.etiqueta, formatMoneyFromCents(pago.montoCents))
                     if (pago.redondeoCents != 0) {
                         RenglonDeImporte("Redondeo", com.avoqado.pos.payment.domain.importeDeRedondeo(pago.redondeoCents))
                     }
-                    pago.recibidoCents?.let { RenglonDeImporte("Recibió", formatMoneyFromCents(it)) }
-                    pago.cambioCents?.takeIf { it > 0 }?.let { RenglonDeImporte("Cambio", formatMoneyFromCents(it)) }
+                    pago.recibidoCents?.let { recibido ->
+                        val cambio = pago.cambioCents?.takeIf { it > 0 }?.let { " · Cambio ${formatMoneyFromCents(it)}" }.orEmpty()
+                        Text("Recibido ${formatMoneyFromCents(recibido)}$cambio", style = MaterialTheme.typography.bodySmall)
+                    }
                     val ultimos4 = comprobantes[pago.paymentId]
                     if (onImprimirComprobante != null && ultimos4 != null) {
                         BotonDeComprobanteDeTarjeta(ultimos4, habilitarImpresion) { onImprimirComprobante(pago.paymentId) }
@@ -197,25 +329,18 @@ internal fun EditorDeMontoMixto(
     editable: Boolean,
     onDigitos: (String) -> Unit,
     onBorrar: () -> Unit,
-    liquidaEnEfectivo: Boolean = false,
+    modifier: Modifier = Modifier,
+    onUsarSaldo: (() -> Unit)? = null,
+    aviso: (@Composable () -> Unit)? = null,
 ) {
     val espacio = AvoqadoTheme.spacing
-    val enWindows = LocalEsEscritorio.current
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(espacio.sm),
-    ) {
-        Text("Monto", style = MaterialTheme.typography.titleSmall)
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Box(
-                modifier = Modifier.padding(horizontal = espacio.xxl, vertical = espacio.xs),
-                contentAlignment = Alignment.Center,
-            ) {
-                val estiloMonto = MaterialTheme.typography.headlineSmall
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val compacto = maxHeight < 340.dp
+        val altoDelMonto = if (compacto) 76.dp else 132.dp
+        val altoTecla = ((maxHeight - altoDelMonto) / 4).coerceIn(48.dp, 112.dp)
+        val valor: @Composable () -> Unit = {
+            Box(contentAlignment = Alignment.Center) {
+                val estiloMonto = if (compacto) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displayLarge
                 // Si el saldo ocupa dos líneas con letra grande, conserva su altura al teclear.
                 if (montoCents != porPagarCents) {
                     Text(
@@ -228,34 +353,66 @@ internal fun EditorDeMontoMixto(
                 Text(formatMoneyFromCents(montoCents), style = estiloMonto)
             }
         }
-        // Conservar el lugar de las teclas al pasar del total sugerido al primer dígito.
-        Text(
-            text = if (montoCents in 1 until porPagarCents) {
-                val falta = formatMoneyFromCents(porPagarCents - montoCents)
-                if (liquidaEnEfectivo) "Con tarjeta u otro método faltan $falta" else "Quedarán $falta por pagar"
-            } else " ",
-            minLines = 1,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        val usarSaldo: @Composable () -> Unit = {
+            if (montoCents != porPagarCents && onUsarSaldo != null) {
+                TextButton(onClick = onUsarSaldo, enabled = editable, modifier = if (compacto) Modifier.height(44.dp) else Modifier) {
+                    Text("Usar todo el saldo", style = MaterialTheme.typography.bodySmall, textDecoration = TextDecoration.Underline)
+                }
+            }
+        }
         Column(
-            modifier = Modifier.widthIn(max = 320.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(espacio.xxs),
         ) {
-            val filas = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"),
-                listOf("7", "8", "9"), listOf("00", "0", ""))
-            for (fila in filas) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(espacio.sm)) {
-                    for (tecla in fila) {
-                        OutlinedButton(
-                            onClick = { if (tecla.isEmpty()) onBorrar() else onDigitos(tecla) },
-                            enabled = editable,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).sinTeclasDeClic(enWindows),
-                            shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
-                        ) {
-                            if (tecla.isEmpty()) Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Borrar un dígito")
-                            else Text(tecla)
-                        }
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = when {
+                    onUsarSaldo == null -> 0.dp
+                    compacto -> 44.dp
+                    else -> 48.dp
+                }),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Monto de este pago", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                if (compacto) valor()
+                if (onUsarSaldo != null) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                        usarSaldo()
+                    }
+                }
+            }
+            if (!compacto) valor()
+            val instruccion = when {
+                montoCents > porPagarCents -> "Puedes aplicar hasta ${formatMoneyFromCents(porPagarCents)} a la cuenta."
+                montoCents == porPagarCents -> "Elige el método del último pago para finalizar."
+                montoCents == 0 -> "Ingresa cuánto paga esta persona."
+                else -> "Quedarán ${formatMoneyFromCents(porPagarCents - montoCents)} por pagar"
+            }
+            Text(instruccion, minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            aviso?.invoke()
+            TecladoDePago(editable, onDigitos, onBorrar, altoTecla)
+        }
+    }
+}
+
+@Composable
+internal fun TecladoDePago(editable: Boolean, onDigitos: (String) -> Unit, onBorrar: () -> Unit, altoTecla: Dp = 48.dp) {
+    val espacio = AvoqadoTheme.spacing
+    val enWindows = LocalEsEscritorio.current
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(espacio.xxs)) {
+        val filas = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("00", "0", ""))
+        for (fila in filas) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(espacio.xxs)) {
+                for (tecla in fila) {
+                    OutlinedButton(
+                        onClick = { if (tecla.isEmpty()) onBorrar() else onDigitos(tecla) },
+                        enabled = editable,
+                        modifier = Modifier.weight(1f).height(altoTecla).sinTeclasDeClic(enWindows),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = espacio.xxs),
+                        shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
+                    ) {
+                        if (tecla.isEmpty()) Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Borrar un dígito")
+                        else Text(tecla, style = MaterialTheme.typography.titleLarge)
                     }
                 }
             }
@@ -264,13 +421,18 @@ internal fun EditorDeMontoMixto(
 }
 
 @Composable
-private fun RenglonDeImporte(etiqueta: String, monto: String, destacado: Boolean = false) {
+internal fun RenglonDeImporte(
+    etiqueta: String,
+    monto: String,
+    destacado: Boolean = false,
+    estiloMonto: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
+) {
     val estilo = MaterialTheme.typography.bodyMedium
     val peso = if (destacado) FontWeight.SemiBold else null
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(etiqueta, modifier = Modifier.weight(1f), style = estilo, fontWeight = peso)
         Spacer(Modifier.padding(horizontal = AvoqadoTheme.spacing.xs))
-        Text(monto, style = estilo, fontWeight = peso)
+        Text(monto, style = estiloMonto, fontWeight = peso)
     }
 }
 
@@ -297,4 +459,13 @@ class PagoMixtoVisible(
     val mensajeDeImpresion: String?,
     val mesero: String? = null,
     val recibidoInicialCents: Int? = null,
-)
+    val ultimoPago: UltimoPagoDeMesa? = null,
+    val onFinalizar: (UltimoPagoDeMesa) -> Unit = {},
+    val onCambiarUltimo: (UltimoPagoDeMesa) -> Unit = {},
+    val onEfectivoExacto: (Int) -> Unit = {},
+    val terminalDelUltimoPagoDisponible: Boolean = true,
+    val recepcionMixtaEsUltima: Boolean = false,
+    val registrando: Boolean = false,
+) {
+    internal fun porPagarCon(propinaCents: Int): Int = cuenta.faltaCents + propinaCents
+}

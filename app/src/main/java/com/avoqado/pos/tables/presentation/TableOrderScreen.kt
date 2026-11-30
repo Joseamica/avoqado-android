@@ -1246,6 +1246,7 @@ fun TableOrderScreen(
                     // D61: la apertura del ViewModel de la mesa: tras girar (también de teléfono a tableta) es la MISMA y el
                     // flujo sigue el cobro en vuelo en vez de arrancar otro.
                     apertura = aperturaActiva,
+                    cobroDesdeMesa = true,
                     habilitarPagoMixtoDeMesa = pendingSplitConfig.type == com.avoqado.pos.payment.presentation.SplitType.FULL_PAYMENT,
                     continuacionDePagoMixto = cobroDeLaMesa.continuacionDePagoMixto,
                     onSiguienteParte = { continuarPagoMixtoDeMesa(viewModel, aperturaActiva, it) },

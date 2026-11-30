@@ -1,8 +1,11 @@
 package com.avoqado.pos.escritorio.teclado
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,31 +17,56 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.avoqado.escritorio.ActividadDeEscritorio
 import com.avoqado.escritorio.Bitacora
 import com.avoqado.escritorio.Escritorio
+import com.avoqado.escritorio.configuracionDeAndroid
 import com.avoqado.pos.designsystem.components.AtajosDeTeclado
+import com.avoqado.pos.designsystem.components.BarreraDeAtajos
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.escritorio.Inyector
+import com.avoqado.pos.giftcards.data.PruebaDeTarjeta
+import com.avoqado.pos.giftcards.data.TarjetaConsultada
+import com.avoqado.pos.giftcards.data.TarjetaIdentificada
+import com.avoqado.pos.giftcards.domain.ConductaDeTarjeta
+import com.avoqado.pos.giftcards.domain.FilaDeLaCaja
+import com.avoqado.pos.giftcards.domain.MontoOfrecido
+import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
+import com.avoqado.pos.giftcards.presentation.MontoConSaldoSheet
+import com.avoqado.pos.payment.data.OnlineTerminal
 import com.avoqado.pos.payment.data.model.PaymentContext
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
+import com.avoqado.pos.payment.domain.ManualPaymentChoice
+import com.avoqado.pos.payment.domain.ManualPaymentMethod
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
+import com.avoqado.pos.payment.domain.TenderTypeOption
+import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
 import com.avoqado.pos.payment.presentation.EditorDeMontoMixto
+import com.avoqado.pos.payment.presentation.HojaDeSaldo
 import com.avoqado.pos.payment.presentation.PagoMixtoVisible
 import com.avoqado.pos.payment.presentation.PaymentMethodSelectionScreen
+import com.avoqado.pos.payment.presentation.TerminalSelectionScreen
 import java.nio.file.Files
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -64,11 +92,14 @@ class PagoMixtoAtajosTest {
         cuentaVisible: EstadoDeLaCuenta,
         recibido: Int?,
         onTarjeta: (Int) -> Unit,
-        recibidoInicial: Int? = null,
+        onExacto: (Int) -> Unit = {},
+        recepcionMixtaEsUltima: Boolean = false,
         onEfectivo: (Int, Boolean) -> Unit,
     ) = PagoMixtoVisible(
         cuentaVisible, "sesion", "Mesa 4 · Cuenta", recibido, emptyMap(), {},
-        onTarjeta, onEfectivo, { _, _ -> }, {}, false, null, recibidoInicialCents = recibidoInicial,
+        onTarjeta, onEfectivo, { _, _ -> }, {}, false, null,
+        onEfectivoExacto = onExacto,
+        recepcionMixtaEsUltima = recepcionMixtaEsUltima,
     )
 
     @Test fun `el aviso conserva fija la tecla cero en pantalla chica con letra grande`() = runComposeUiTest {
@@ -105,7 +136,7 @@ class PagoMixtoAtajosTest {
                 }
             }
         }
-        onNodeWithText("Monto", useUnmergedTree = true).assertExists()
+        onNodeWithText("Monto de este pago", useUnmergedTree = true).assertExists()
         val teclaCero = onNodeWithText("0", useUnmergedTree = true)
         val posicionInicialDelCero = teclaCero.getUnclippedBoundsInRoot().top
         onNodeWithText("4", useUnmergedTree = true).performClick()
@@ -124,7 +155,7 @@ class PagoMixtoAtajosTest {
         runOnIdle { assertEquals(listOf(40_000, 40_004), solicitudes) }
     }
 
-    @Test fun `P1 un toque de efectivo exacto registra el total y monto parcial retira las sugerencias directas`() = runComposeUiTest {
+    @Test fun `P1 efectivo exacto entrega al motor el monto de la parte y mostrador conserva los importes directos`() = runComposeUiTest {
         val solicitudes = mutableListOf<Int>()
         val mixto = mutableStateOf(true)
         val saldo = cuenta.copy(pagadoCents = 40_000, faltaCents = 60_000)
@@ -135,23 +166,25 @@ class PagoMixtoAtajosTest {
                         paymentContext = PaymentContext(subtotalCents = 60_000),
                         onMethodSelected = {}, onCancel = {},
                         onCashPresetSelected = { solicitudes += it },
-                        pagoMixto = if (mixto.value) selector(saldo, null, {}) { _, _ -> } else null,
+                        pagoMixto = if (mixto.value) selector(saldo, null, {}, onExacto = { solicitudes += it }) { _, _ -> } else null,
                     )
                 }
             }
         }
-        onNodeWithText("$600").performClick()
+        onNodeWithText("Efectivo exacto").performClick()
         onNodeWithText("Monto recibido").assertDoesNotExist()
         runOnIdle { assertEquals(listOf(60_000), solicitudes) }
-        onNodeWithText("4", useUnmergedTree = true).performClick()
-        onNodeWithText("$600").assertDoesNotExist()
+        listOf("4", "0", "0", "0", "0").forEach { onNodeWithText(it, useUnmergedTree = true).performClick() }
+        runOnIdle { assertTrue(AtajosDeTeclado.atender(Key.F5)) }
+        runOnIdle { assertEquals(listOf(60_000, 40_000), solicitudes) }
         runOnIdle { mixto.value = false }
-        onNodeWithText("Monto").assertDoesNotExist()
+        onNodeWithText("Monto de este pago").assertDoesNotExist()
         onNodeWithText("$600").performClick()
-        runOnIdle { assertEquals(listOf(60_000, 60_000), solicitudes) }
+        runOnIdle { assertEquals(listOf(60_000, 40_000, 60_000), solicitudes) }
     }
 
-    @Test fun `P1 F5 recibe el efectivo por encima del saldo y F4 y otros conservan su tope`() = runComposeUiTest {
+    @Test fun `P1 solo la hoja interpreta lo recibido y el teclado de la cuenta exige un monto aplicable`() = runComposeUiTest {
+        val aplicados = mutableListOf<Int>()
         val recibidos = mutableListOf<Int>()
         val tarjetas = mutableListOf<Int>()
         val nominal = 6_008
@@ -159,7 +192,6 @@ class PagoMixtoAtajosTest {
         val saldo = cuenta.copy(faltaCents = nominal)
         setContent {
             var montoRecibido by remember { mutableStateOf<Int?>(null) }
-            var recibidoInicial by remember { mutableStateOf<Int?>(null) }
             CompositionLocalProvider(LocalEsEscritorio provides true) {
                 MaterialTheme {
                     PaymentMethodSelectionScreen(
@@ -168,9 +200,10 @@ class PagoMixtoAtajosTest {
                         onCashCustomSelected = { recibidos += it },
                         efectivoCents = redondeado,
                         lineaDeRedondeo = "Redondeo +$0.42 · hacia arriba",
-                        pagoMixto = selector(saldo, montoRecibido, { tarjetas += it }, recibidoInicial) { monto, tecleado ->
+                        pagoMixto = selector(saldo, montoRecibido, { tarjetas += it }, onExacto = { aplicados += it }, recepcionMixtaEsUltima = true) { monto, tecleado ->
+                            assertTrue(!tecleado)
+                            aplicados += monto
                             montoRecibido = redondeado
-                            recibidoInicial = monto.takeIf { tecleado }
                         },
                     )
                 }
@@ -178,25 +211,64 @@ class PagoMixtoAtajosTest {
         }
 
         listOf("7", "0", "0", "0").forEach { onNodeWithText(it, useUnmergedTree = true).performClick() }
-        onNodeWithText("Efectivo").assertIsEnabled()
+        onNodeWithText("Efectivo exacto").assertIsNotEnabled()
+        onNodeWithText("Otro billete").assertIsNotEnabled()
         onNodeWithText("Tarjeta").assertIsNotEnabled()
-        onNodeWithText("Otro método ▸").assertIsNotEnabled()
+        onNodeWithText("Otro método").assertIsNotEnabled()
+        onNodeWithText("Puedes aplicar hasta $60.08 a la cuenta.").assertExists()
         runOnIdle {
             AtajosDeTeclado.atender(Key.F4)
-            assertTrue(tarjetas.isEmpty())
-            assertTrue(AtajosDeTeclado.atender(Key.F5))
+            AtajosDeTeclado.atender(Key.F5)
+            assertTrue(tarjetas.isEmpty() && aplicados.isEmpty())
         }
-        onNodeWithText("Monto recibido").assertExists()
-        // La escena no activa sola la ventana de la hoja. El punto le da el foco sin cambiar el efectivo.
-        val puntoDeLaHoja = onNodeWithText(".", useUnmergedTree = true)
-        puntoDeLaHoja.performClick()
-        onNodeWithText("Cambio: $9.50").assertExists()
+        onNodeWithText("Usar todo el saldo").performClick()
+        onNodeWithText("Otro billete").performClick()
+        runOnIdle { assertEquals(listOf(nominal), aplicados) }
+        onNodeWithText("Escribir cuánto recibí").performClick()
+        onNodeWithText("Monto recibido").performKeyInput {
+            pressKey(Key.Seven)
+            repeat(3) { pressKey(Key.Zero) }
+        }
+        onNodeWithText("Cambio a devolver").assertExists()
+        onNodeWithText("$9.50").assertExists()
+        val revisar = onNodeWithText("Revisar último pago")
+        revisar.performSemanticsAction(SemanticsActions.RequestFocus)
+        revisar.performKeyInput {
+            pressKey(Key.Enter)
+            pressKey(Key.NumPadEnter)
+            pressKey(Key.Spacebar)
+            pressKey(Key.F12)
+        }
         runOnIdle { assertTrue(recibidos.isEmpty()) }
-        puntoDeLaHoja.performKeyInput { pressKey(Key.F5) }
+        revisar.performKeyInput { pressKey(Key.F5) }
         runOnIdle { assertEquals(listOf(7_000), recibidos) }
     }
 
-    @Test fun `P1 F5 abre el monto de la parte y otro F5 confirma solo lo recibido`() = runComposeUiTest {
+    @Test fun `redondear hacia abajo el saldo completo no cambia lo que aplica un abono`() = runComposeUiTest {
+        val aplicados = mutableListOf<Int>()
+        val saldo = cuenta.copy(faltaCents = 6_008)
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    PaymentMethodSelectionScreen(
+                        paymentContext = PaymentContext(subtotalCents = 6_008),
+                        onMethodSelected = {}, onCancel = {},
+                        efectivoCents = 6_000,
+                        lineaDeRedondeo = "Redondeo −$0.08 · hacia abajo",
+                        pagoMixto = selector(saldo, null, {}, onExacto = { aplicados += it }) { _, _ -> },
+                    )
+                }
+            }
+        }
+        listOf("6", "0", "0", "0").forEach { onNodeWithText(it, useUnmergedTree = true).performClick() }
+        onNodeWithText("Quedarán $0.08 por pagar").assertExists()
+        onNodeWithText("Efectivo exacto").performClick()
+        onNodeWithText("Usar todo el saldo").performClick()
+        onNodeWithText("Efectivo exacto").performClick()
+        runOnIdle { assertEquals(listOf(6_000, 6_008), aplicados) }
+    }
+
+    @Test fun `P1 otro billete registra el abono con cambio y F12 nunca lo adelanta`() = runComposeUiTest {
         val solicitudes = mutableListOf<Pair<Int, Int>>()
         val cuentaConAbono = cuenta.copy(pagadoCents = 40_000, faltaCents = 60_000,
             pagos = listOf(PagoDeLaCuenta("anterior", "Transferencia", 40_000, 0)))
@@ -214,14 +286,466 @@ class PagoMixtoAtajosTest {
             }
         }
         onNodeWithText("Pagos").assertExists()
-        onNodeWithText("✓ Transferencia").assertExists()
+        onNodeWithText("Transferencia").assertExists()
         listOf("4", "0", "0", "0", "0").forEach { onNodeWithText(it, useUnmergedTree = true).performClick() }
-        runOnIdle { assertTrue(AtajosDeTeclado.atender(Key.F5)) }
-        onNodeWithText("Monto recibido").assertExists()
-        onNodeWithText(".", useUnmergedTree = true).performClick()
-        onNode(isFocused()).performKeyInput { pressKey(Key.Enter) }
-        runOnIdle { assertTrue(solicitudes.isEmpty()) }
-        onNode(isFocused()).performKeyInput { pressKey(Key.F5) }
-        runOnIdle { assertEquals(listOf(40_000 to 40_000), solicitudes) }
+        onNodeWithText("Otro billete").performClick()
+        onNodeWithText("¿Cuánto recibiste?").assertExists()
+        runOnIdle {
+            assertTrue(!AtajosDeTeclado.atender(Key.F12))
+            assertTrue(solicitudes.isEmpty())
+        }
+        onNodeWithText("Recibí $500").performClick()
+        runOnIdle { assertEquals(listOf(40_000 to 50_000), solicitudes) }
+    }
+
+    @Test fun `P1 el teclado de otro billete no cambia la parte ni deja finalizar detras de la hoja`() = runComposeUiTest {
+        val solicitudes = mutableListOf<Int>()
+        val cuentaConAbono = cuenta.copy(pagadoCents = 40_000, faltaCents = 60_000)
+        setContent {
+            var montoRecibido by remember { mutableStateOf<Int?>(null) }
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    PaymentMethodSelectionScreen(
+                        paymentContext = PaymentContext(subtotalCents = 60_000),
+                        onMethodSelected = {},
+                        onCancel = {},
+                        onCashCustomSelected = { solicitudes += it },
+                        pagoMixto = PagoMixtoVisible(
+                            cuentaConAbono, "mesa", "Mesa 4 · Cuenta", montoRecibido, emptyMap(), {},
+                            { solicitudes += it }, { monto, _ -> montoRecibido = monto },
+                            { _, monto -> solicitudes += monto }, { montoRecibido = null }, false, null,
+                        ),
+                    )
+                }
+            }
+        }
+        listOf("4", "0", "0", "0", "0").forEach { onNodeWithText(it, useUnmergedTree = true).performClick() }
+        onNodeWithText("Otro billete", substring = true).performClick()
+        onNodeWithText("¿Cuánto recibiste?").assertIsDisplayed()
+        onNodeWithText("Escribir cuánto recibí").performClick()
+        onNodeWithText("Monto recibido").assertIsDisplayed()
+        runOnIdle {
+            assertTrue(!AtajosDeTeclado.atender(Key.F12))
+            assertTrue(!AtajosDeTeclado.atender(Key.F4))
+            assertTrue(solicitudes.isEmpty())
+        }
+        onNodeWithText("Efectivo recibido").assertIsDisplayed()
+        val montoRecibido = onNodeWithText("Monto recibido")
+        montoRecibido.performKeyInput {
+            pressKey(Key.Five)
+            repeat(4) { pressKey(Key.Zero) }
+        }
+        onNodeWithText("$100.00").assertIsDisplayed()
+        montoRecibido.performKeyInput { pressKey(Key.Escape) }
+        onNodeWithText("Quedarán $200.00 por pagar").assertIsDisplayed()
+    }
+
+    @Test fun `P1 después de quitar propina el texto del efectivo usa la parte preparada`() = runComposeUiTest {
+        val recibidos = mutableListOf<Int>()
+        var saldoPorMostrar by mutableStateOf(12_000)
+        var partePreparada by mutableStateOf<Int?>(null)
+        val cuentaConPropina = cuenta.copy(totalCents = 10_000, faltaCents = 10_000)
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    PaymentMethodSelectionScreen(
+                        paymentContext = PaymentContext(
+                            subtotalCents = 10_000,
+                            tipCents = saldoPorMostrar - 10_000,
+                            totalCents = saldoPorMostrar,
+                        ),
+                        onMethodSelected = {},
+                        onCancel = {},
+                        onCashCustomSelected = { recibidos += it },
+                        pagoMixto = selector(cuentaConPropina, partePreparada, {}) { aplicado, _ ->
+                            partePreparada = aplicado
+                            saldoPorMostrar = 10_000
+                        },
+                    )
+                }
+            }
+        }
+        listOf("1", "0", "0", "0").forEach { onNodeWithText(it, useUnmergedTree = true).performClick() }
+        onNodeWithText("Otro billete").performClick()
+        onNodeWithText("Abono a la mesa").assertIsDisplayed()
+        onNodeWithText("Escribir cuánto recibí").performClick()
+        onNodeWithText("Registrar $10.00 en efectivo").assertIsDisplayed()
+        onNodeWithText("Revisar último pago").assertDoesNotExist()
+        onNodeWithText("Monto recibido").performKeyInput {
+            pressKey(Key.Two)
+            repeat(3) { pressKey(Key.Zero) }
+        }
+        onNodeWithText("Registrar $10.00 en efectivo").performClick()
+        runOnIdle { assertEquals(listOf(2_000), recibidos) }
+    }
+
+    @Test fun `en un CPad Enter conserva la captura de efectivo y abre la revisión del total`() = runComposeUiTest {
+        val recibidos = mutableListOf<Int>()
+        val finalizados = mutableListOf<UltimoPagoDeMesa>()
+        var recepcion by mutableStateOf<Int?>(10_000)
+        var ultimo by mutableStateOf<UltimoPagoDeMesa?>(null)
+        val saldo = cuenta.copy(totalCents = 10_000, faltaCents = 10_000)
+        setContent {
+            MaterialTheme {
+                Box(Modifier.size(673.dp, 504.dp)) {
+                    PaymentMethodSelectionScreen(
+                        paymentContext = PaymentContext(subtotalCents = 10_000),
+                        onMethodSelected = {}, onCancel = {},
+                        onCashCustomSelected = {
+                            recibidos += it
+                            recepcion = null
+                            ultimo = UltimoPagoDeMesa(10_000, "Efectivo", recibidoCents = it, cambioCents = it - 10_000)
+                        },
+                        pagoMixto = PagoMixtoVisible(
+                            saldo, "mesa", "Mesa 4 · Cuenta", recepcion, emptyMap(), {},
+                            {}, { _, _ -> }, { _, _ -> }, {}, false, null,
+                            ultimoPago = ultimo,
+                            onFinalizar = { finalizados += it },
+                            recepcionMixtaEsUltima = true,
+                        ),
+                    )
+                }
+            }
+        }
+        onNodeWithText("Escribir cuánto recibí").performClick()
+        onNodeWithText("Monto recibido").performKeyInput {
+            pressKey(Key.Two)
+            repeat(4) { pressKey(Key.Zero) }
+            pressKey(Key.Enter)
+        }
+        onNodeWithText("Último pago por confirmar").assertIsDisplayed()
+        onNodeWithText("Cambio a devolver").assertIsDisplayed()
+        onNodeWithText("Finalizar cobro").assertIsEnabled()
+        runOnIdle {
+            assertEquals(listOf(20_000), recibidos)
+            assertTrue(finalizados.isEmpty())
+        }
+    }
+
+    @Test fun `P1 solo F12 o clic finalizan lo que se revisa y Escape vuelve a elegir`() = runComposeUiTest {
+        val finalizados = mutableListOf<UltimoPagoDeMesa>()
+        var loQueSeRevisa by mutableStateOf<UltimoPagoDeMesa?>(null)
+        var avisoEncima by mutableStateOf(false)
+        var eligiendoTerminal by mutableStateOf(false)
+        var fueraDePagar by mutableStateOf(false)
+        var eleccionesDeTarjeta = 0
+        var eleccionesDeEfectivo = 0
+        var cancelaciones = 0
+        val pago = UltimoPagoDeMesa(100_000, "Tarjeta", nombreTerminal = "Caja")
+        val terminalCaja = OnlineTerminal("caja", "Caja")
+        val terminalBarra = OnlineTerminal("barra", "Barra")
+        var terminales by mutableStateOf(listOf(terminalCaja, terminalBarra))
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    Box(Modifier.onKeyEvent { it.type == KeyEventType.KeyDown && AtajosDeTeclado.atender(it.key) }) {
+                        if (fueraDePagar) {
+                            TextButton(onClick = { fueraDePagar = false }) { Text("Pagar") }
+                        } else if (eligiendoTerminal) {
+                            TerminalSelectionScreen(
+                                terminals = terminales,
+                                onTerminalSelected = {
+                                    assertEquals("caja", it)
+                                    eleccionesDeTarjeta++
+                                    eligiendoTerminal = false
+                                    loQueSeRevisa = pago
+                                },
+                                onCancel = {
+                                    eligiendoTerminal = false
+                                    fueraDePagar = true
+                                },
+                                avisoDeOtroCobro = null,
+                                onRevisarAviso = {},
+                                onEntendidoAviso = {},
+                            )
+                        } else PaymentMethodSelectionScreen(
+                            paymentContext = PaymentContext(subtotalCents = 100_000),
+                            onMethodSelected = {},
+                            onCancel = { cancelaciones++ },
+                            terminalsUnavailable = terminales.isEmpty(),
+                            pagoMixto = PagoMixtoVisible(
+                                cuenta, "mesa", "Mesa 4 · Cuenta", null, emptyMap(), {},
+                                { eligiendoTerminal = true },
+                                { _, _ -> }, { _, _ -> }, {}, false, null,
+                                ultimoPago = loQueSeRevisa,
+                                onFinalizar = { finalizados += it; loQueSeRevisa = null },
+                                onCambiarUltimo = { loQueSeRevisa = null },
+                                onEfectivoExacto = { eleccionesDeEfectivo++ },
+                                terminalDelUltimoPagoDisponible = terminales.any { it.terminalId == terminalCaja.terminalId },
+                            ),
+                        )
+                        if (avisoEncima) BarreraDeAtajos()
+                    }
+                }
+            }
+        }
+        onNodeWithText("Finalizar cobro").assertIsNotEnabled()
+        onNodeWithText("Tarjeta").performClick()
+        val caja = onNodeWithText("Caja")
+        caja.performSemanticsAction(SemanticsActions.RequestFocus)
+        caja.performKeyInput {
+            pressKey(Key.Enter)
+            pressKey(Key.NumPadEnter)
+            pressKey(Key.Spacebar)
+            pressKey(Key.F12)
+        }
+        runOnIdle { assertEquals(0, eleccionesDeTarjeta) }
+        caja.performKeyInput { pressKey(Key.Escape) }
+        // La escena prueba el callback del selector y simula la salida de Pagar.
+        onNodeWithText("Finalizar cobro").assertDoesNotExist()
+        onNodeWithText("Pagar").performClick()
+        onNodeWithText("Finalizar cobro").assertIsNotEnabled()
+        runOnIdle { assertTrue(AtajosDeTeclado.atender(Key.F4)) }
+        caja.assertExists()
+        runOnIdle { assertTrue(AtajosDeTeclado.atender(Key.F4)) }
+        onNodeWithText("Último pago por confirmar").assertExists()
+        onNodeWithText("Caja").assertExists()
+        runOnIdle { terminales = listOf(terminalBarra) }
+        onNodeWithText("La terminal Caja se desconectó. Puedes cambiar el último pago.").assertExists()
+        onNodeWithText("Finalizar cobro").assertIsNotEnabled()
+        onNodeWithText("Cambiar último pago").assertIsEnabled()
+        runOnIdle {
+            assertTrue(!AtajosDeTeclado.atender(Key.F12))
+            assertTrue(finalizados.isEmpty())
+            terminales = listOf(terminalCaja, terminalBarra)
+        }
+        val finalizar = onNodeWithText("Finalizar cobro").assertIsEnabled()
+        finalizar.performSemanticsAction(SemanticsActions.RequestFocus)
+        finalizar.performKeyInput {
+            pressKey(Key.Enter)
+            pressKey(Key.NumPadEnter)
+            pressKey(Key.Spacebar)
+            pressKey(Key.F5)
+            pressKey(Key.F4)
+        }
+        runOnIdle {
+            assertTrue(finalizados.isEmpty())
+            assertEquals(1, eleccionesDeTarjeta)
+            assertEquals(0, eleccionesDeEfectivo)
+            avisoEncima = true
+        }
+        finalizar.performKeyInput { pressKey(Key.F12) }
+        runOnIdle {
+            assertTrue(finalizados.isEmpty())
+            avisoEncima = false
+        }
+        onNode(isFocused()).performKeyInput { pressKey(Key.Escape) }
+        onNodeWithText("Último pago por confirmar").assertDoesNotExist()
+        onNodeWithText("Tarjeta").performClick()
+        caja.performClick()
+        onNode(isFocused()).performKeyInput { pressKey(Key.F12) }
+        runOnIdle {
+            assertEquals(listOf(pago), finalizados)
+            assertEquals(0, cancelaciones)
+        }
+        onNodeWithText("Tarjeta").performClick()
+        caja.performClick()
+        onNodeWithText("Finalizar cobro").performClick()
+        runOnIdle { assertEquals(listOf(pago, pago), finalizados) }
+    }
+
+    @Test fun `P1 Otro metodo enseña todo el catalogo y conserva las puertas de tarjeta externa y de regalo`() = runComposeUiTest {
+        val catalogo = (1..9).map { numero ->
+            TenderTypeOption("tipo-$numero", 1, "Convenio $numero", false, "OTHER", true, if (numero == 1) "PRIMARY" else "MORE", numero)
+        }
+        val elecciones = mutableListOf<Pair<ManualPaymentChoice, Int>>()
+        val finalizados = mutableListOf<UltimoPagoDeMesa>()
+        val pagoExterno = UltimoPagoDeMesa(100_000, ManualPaymentMethod.CARD_EXTERNAL.label)
+        var ultimoPago by mutableStateOf<UltimoPagoDeMesa?>(null)
+        var regalo = 0
+        setContent {
+            CompositionLocalProvider(
+                LocalEsEscritorio provides true,
+                LocalConfiguration provides configuracionDeAndroid(1280.dp, 800.dp, 1f),
+            ) {
+                MaterialTheme {
+                    PaymentMethodSelectionScreen(
+                        paymentContext = PaymentContext(subtotalCents = 100_000),
+                        onMethodSelected = {},
+                        onCancel = {},
+                        tenderTypes = catalogo,
+                        conductaDeSaldo = ConductaDeTarjeta(FilaDeLaCaja.T8, visible = true, habilitada = true, motivo = null),
+                        onSaldoSelected = { regalo++ },
+                        pagoMixto = PagoMixtoVisible(
+                            cuenta, "mesa", "Mesa 4 · Cuenta", null, emptyMap(), {},
+                            {}, { _, _ -> },
+                            { medio, monto ->
+                                elecciones += medio to monto
+                                ultimoPago = pagoExterno
+                            },
+                            {}, false, null,
+                            ultimoPago = ultimoPago,
+                            onFinalizar = {
+                                finalizados += it
+                                ultimoPago = null
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+        onNodeWithText("Otro método").performClick()
+        catalogo.forEach { onNodeWithText(it.name).assertExists() }
+        ManualPaymentMethod.entries.forEach { onNodeWithText(it.label).assertExists() }
+        onNodeWithText(ManualPaymentMethod.CARD_EXTERNAL.label).performScrollTo().performClick()
+        val registrarExterna = "Fue otra terminal · Revisar último pago"
+        onNodeWithText(registrarExterna).assertIsDisplayed().assertIsEnabled()
+        runOnIdle { assertTrue(elecciones.isEmpty()) }
+        onNodeWithText(registrarExterna).performClick()
+        onNodeWithText(registrarExterna).assertDoesNotExist()
+        onNodeWithText("Último pago por confirmar").assertIsDisplayed()
+        runOnIdle {
+            val (medio, monto) = elecciones.single()
+            assertEquals<ManualPaymentChoice>(ManualPaymentChoice.Fixed(ManualPaymentMethod.CARD_EXTERNAL), medio)
+            assertEquals(100_000, monto)
+            assertTrue(finalizados.isEmpty())
+        }
+        onNodeWithText("Finalizar cobro").assertIsEnabled().performClick()
+        runOnIdle { assertEquals(listOf(pagoExterno), finalizados) }
+
+        onNodeWithText("Otro método").performClick()
+        onNodeWithText("Tarjeta de regalo").performScrollTo().performClick()
+        runOnIdle { assertEquals(1, regalo) }
+        onNodeWithText("4", useUnmergedTree = true).performClick()
+        onNodeWithText("Otro método").performClick()
+        onNodeWithText("Tarjeta de regalo").performScrollTo().assertIsNotEnabled()
+        onNodeWithText("Disponible al cobrar el saldo completo.").assertExists()
+    }
+
+    @Test fun `P1 al volver de terminal la parte nunca sustituye Por pagar ni anuncia el último pago`() = runComposeUiTest {
+        val otraTerminal = ManualPaymentChoice.Fixed(ManualPaymentMethod.CARD_EXTERNAL)
+        val elecciones = mutableListOf<Pair<ManualPaymentChoice, Int>>()
+        val saldo = EstadoDeLaCuenta(10_000, 0, 10_000, 0, false, emptyList())
+        setContent {
+            CompositionLocalProvider(
+                LocalEsEscritorio provides true,
+                LocalConfiguration provides configuracionDeAndroid(673.dp, 504.dp, 1f),
+            ) {
+                MaterialTheme {
+                    Box(Modifier.size(673.dp, 504.dp)) {
+                        PaymentMethodSelectionScreen(
+                            paymentContext = PaymentContext(subtotalCents = 3_000),
+                            onMethodSelected = {}, onCancel = {},
+                            pagoMixto = PagoMixtoVisible(
+                                saldo, "mesa", "Mesa 4 · Cuenta", null, emptyMap(), {},
+                                {}, { _, _ -> }, { metodo, monto -> elecciones += metodo to monto }, {}, false, null,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        onNodeWithText("Por pagar").assertIsDisplayed()
+        onNodeWithText("$100.00").assertIsDisplayed()
+        onNodeWithText("$30.00").assertIsDisplayed()
+        onNodeWithText("Quedarán $70.00 por pagar").assertIsDisplayed()
+        onNodeWithText("Otro método").performClick()
+        onNodeWithText(otraTerminal.method.label).performClick()
+        onNodeWithText("Fue otra terminal · Revisar último pago").assertDoesNotExist()
+        onNodeWithText("Fue otra terminal: registrar $30.00").assertIsEnabled().performClick()
+        runOnIdle { assertEquals(otraTerminal to 3_000, elecciones.single()) }
+
+        onNodeWithText("Usar todo el saldo").performClick()
+        onAllNodesWithText("$100.00").assertCountEquals(2)
+        onNodeWithText("Otro método").performClick()
+        onNodeWithText(otraTerminal.method.label).performClick()
+        onNodeWithText("Fue otra terminal · Revisar último pago").assertIsDisplayed()
+    }
+
+    @Test fun `P1 durante el registro final siguen a la vista la cuenta el saldo y el importe recibido`() = runComposeUiTest {
+        val saldo = EstadoDeLaCuenta(30_000, 20_000, 10_000, 0, false,
+            listOf(PagoDeLaCuenta("abono", "Transferencia", 20_000, 0)))
+        val pago = UltimoPagoDeMesa(10_000, "Efectivo", recibidoCents = 15_000, cambioCents = 5_000)
+        var registrando by mutableStateOf(false)
+        var llamadas = 0
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    Box(Modifier.width(840.dp)) {
+                        PaymentMethodSelectionScreen(
+                            paymentContext = PaymentContext(subtotalCents = 10_000),
+                            onMethodSelected = {}, onCancel = {},
+                            pagoMixto = PagoMixtoVisible(
+                                saldo, "mesa", "Mesa 4 · Cuenta", null, emptyMap(), {},
+                                {}, { _, _ -> }, { _, _ -> }, {}, false, null,
+                                ultimoPago = pago,
+                                onFinalizar = {
+                                    llamadas++
+                                    registrando = true
+                                },
+                                registrando = registrando,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        onNodeWithText("Finalizar cobro").assertIsEnabled().performClick()
+        onNodeWithText("Registrando pago…").assertIsDisplayed()
+        onNodeWithText("Mesa 4 · Cuenta").assertIsDisplayed()
+        onNodeWithText("Ya pagado $200.00").assertIsDisplayed()
+        onNodeWithText("Por pagar").assertIsDisplayed()
+        onNodeWithText("Efectivo recibido").assertIsDisplayed()
+        onNodeWithText("Cambio a devolver").assertIsDisplayed()
+        onNodeWithText("Cambiar último pago").assertDoesNotExist()
+        onNodeWithContentDescription("Regresar").assertDoesNotExist()
+        onNodeWithText("Finalizar cobro").assertIsNotEnabled()
+        runOnIdle {
+            assertTrue(!AtajosDeTeclado.atender(Key.F12))
+            assertTrue(!AtajosDeTeclado.atender(Key.Escape))
+            assertEquals(1, llamadas)
+        }
+    }
+
+    @Test fun `P1 al identificar una tarjeta de regalo de Mesas la confirmación en Windows sólo admite clic`() = runComposeUiTest {
+        val tarjeta = TarjetaIdentificada(
+            PruebaDeTarjeta.Codigo("fixture"),
+            TarjetaConsultada("tarjeta", "1234", 200.0, "ACTIVE", usable = true),
+        )
+        val cobros = mutableListOf<Int>()
+        var enWindows by mutableStateOf(true)
+        var hoja by mutableStateOf(HojaDeSaldo(desdeMesa = true).alIdentificar(tarjeta))
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides enWindows) {
+                MaterialTheme {
+                    MontoConSaldoSheet(
+                        tarjeta = checkNotNull(hoja.tarjeta),
+                        oferta = MontoOfrecido(10_000, 0, null),
+                        ocupado = false,
+                        resultado = null,
+                        puedeReintentar = false,
+                        onPagar = { cobros += it },
+                        onReintentar = {},
+                        onCerrar = {},
+                        conectado = true,
+                        servidor = true,
+                        soloClicEnWindows = hoja.desdeMesa,
+                    )
+                }
+            }
+        }
+        val pagar = onNodeWithText(TextosDeTarjetas.PAGAR_CON_SALDO)
+        pagar.performSemanticsAction(SemanticsActions.RequestFocus)
+        pagar.performKeyInput {
+            pressKey(Key.Enter)
+            pressKey(Key.NumPadEnter)
+            pressKey(Key.Spacebar)
+        }
+        runOnIdle { assertTrue(cobros.isEmpty()) }
+        pagar.performClick()
+        runOnIdle {
+            assertEquals(listOf(10_000), cobros)
+            enWindows = false
+        }
+        pagar.performSemanticsAction(SemanticsActions.RequestFocus)
+        pagar.performKeyInput { pressKey(Key.Enter) }
+        runOnIdle {
+            assertEquals(listOf(10_000, 10_000), cobros)
+            enWindows = true
+            hoja = HojaDeSaldo().alIdentificar(tarjeta)
+        }
+        pagar.performSemanticsAction(SemanticsActions.RequestFocus)
+        pagar.performKeyInput { pressKey(Key.Enter) }
+        runOnIdle { assertEquals(listOf(10_000, 10_000, 10_000), cobros) }
     }
 }

@@ -1,48 +1,86 @@
 package com.avoqado.pos.escritorio
 
+import android.view.View
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.avoqado.escritorio.ContextoDeEscritorio
+import com.avoqado.escritorio.configuracionDeAndroid
+import com.avoqado.pos.designsystem.components.LocalEsEscritorio
+import com.avoqado.pos.designsystem.theme.AvoqadoTypography
+import com.avoqado.pos.payment.data.model.PaymentContext
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
+import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
+import com.avoqado.pos.payment.presentation.PagoMixtoVisible
 import com.avoqado.pos.payment.presentation.PagosDelCobro
+import com.avoqado.pos.payment.presentation.PaymentMethodSelectionScreen
+import com.avoqado.pos.payment.presentation.RevisionDelUltimoPagoDeMesa
+import com.avoqado.pos.payment.presentation.SaldoDeMesa
 import com.avoqado.pos.payment.presentation.VistaDelPagoMixto
+import java.nio.file.Files
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class PagoMixtoDisposicionTest {
+    private val carpeta = Files.createTempDirectory("pago-mixto-disposicion")
+    @AfterTest fun limpiar() { carpeta.toFile().deleteRecursively() }
+
     @Composable
     private fun EnContenidoDePago(ancho: Dp) {
         MaterialTheme {
             Box(Modifier.width(ancho)) {
                 VistaDelPagoMixto(
-                    cabecera = { Text("Dividir cuenta") },
+                    cabecera = { mostrarCuenta ->
+                        if (mostrarCuenta) Box(Modifier.testTag("ResumenPagoMixto")) { Text("Ver cuenta") }
+                        else Text("Dividir cuenta")
+                    },
                     cuenta = { Text("Pagos", Modifier.fillMaxWidth()) },
-                    cobro = { Text("Monto", Modifier.fillMaxWidth()) },
+                    saldo = {},
+                    cobro = { Column(it) { Text("Monto", Modifier.fillMaxWidth()) } },
+                    pie = {},
                 )
             }
         }
     }
 
-    @Test fun `la ventana ancha con un contenido de pago de 839 dp conserva una columna`() = runComposeUiTest {
-        setContent { EnContenidoDePago(839.dp) }
+    @Test fun `un contenido de pago de 700 dp conserva la cuenta compacta encima del editor`() = runComposeUiTest {
+        setContent { EnContenidoDePago(700.dp) }
         val resumen = onNodeWithTag("ResumenPagoMixto").getUnclippedBoundsInRoot()
         val monto = onNodeWithTag("EditorPagoMixto").getUnclippedBoundsInRoot()
         assertEquals(resumen.left, monto.left)
-        assertTrue(resumen.top >= monto.bottom)
+        assertTrue(resumen.bottom <= monto.top)
     }
 
     @Test fun `840 dp muestran total con propina una sola vez junto a cuenta pago y saldo`() = runComposeUiTest {
@@ -54,7 +92,9 @@ class PagoMixtoDisposicionTest {
                     VistaDelPagoMixto(
                         cabecera = { Text("Dividir cuenta") },
                         cuenta = { PagosDelCobro(cuenta, onPropina = {}, propinaPorCobrarCents = 10_000) },
-                        cobro = { Text("Monto") },
+                        saldo = { SaldoDeMesa(70_000, 40_000, true, null) },
+                        cobro = { Column(it) { Text("Monto") } },
+                        pie = {},
                     )
                 }
             }
@@ -65,14 +105,91 @@ class PagoMixtoDisposicionTest {
         onNodeWithText("$400.00").assertExists()
         onNodeWithText("$700.00").assertExists()
         onNodeWithText("Total").assertExists()
-        onNodeWithText("✓ Efectivo").assertExists()
+        onNodeWithText("Efectivo").assertExists()
+        onNodeWithContentDescription("Pago registrado").assertExists()
     }
 
-    @Test fun `840 dp en el contenido de pago colocan la cuenta a la izquierda del monto`() = runComposeUiTest {
-        setContent { EnContenidoDePago(840.dp) }
+    @Test fun `desde 701 dp la cuenta queda a la izquierda del monto`() = runComposeUiTest {
+        setContent { EnContenidoDePago(701.dp) }
         val resumen = onNodeWithTag("ResumenPagoMixto").getUnclippedBoundsInRoot()
         val monto = onNodeWithTag("EditorPagoMixto").getUnclippedBoundsInRoot()
         assertTrue(resumen.right <= monto.left)
         assertEquals(resumen.top, monto.top)
+    }
+
+    @Test fun `la revisión de efectivo y método manual deja que el resultado indique el estado de la cuenta`() = runComposeUiTest {
+        val pago = mutableStateOf(UltimoPagoDeMesa(10_000, "Efectivo", recibidoCents = 20_000))
+        setContent {
+            MaterialTheme { RevisionDelUltimoPagoDeMesa(pago.value, terminalDisponible = true, onCambiar = {}) }
+        }
+        repeat(2) { intento ->
+            onNodeWithText("Al finalizar, el POS procesará este pago y te mostrará el estado de la cuenta.").assertIsDisplayed()
+            onNodeWithText("se cerrará la cuenta", substring = true).assertDoesNotExist()
+            if (intento == 0) runOnIdle { pago.value = UltimoPagoDeMesa(10_000, "Transferencia") }
+        }
+    }
+
+    @Test fun `el saldo y su boton quedan visibles con los metodos al pie en CPad y en ancho`() = runComposeUiTest {
+        val ancho = mutableStateOf(673.dp)
+        val oscuro = mutableStateOf(false)
+        val revision = mutableStateOf<UltimoPagoDeMesa?>(null)
+        val cuenta = EstadoDeLaCuenta(
+            30_000, 20_000, 10_000, 0, false,
+            listOf(PagoDeLaCuenta("pago-transferencia", "Transferencia", 20_000, 0)),
+        )
+        val vista = View(ContextoDeEscritorio(carpeta))
+        setContent {
+            CompositionLocalProvider(
+                LocalEsEscritorio provides oscuro.value,
+                LocalConfiguration provides configuracionDeAndroid(ancho.value, 504.dp, 1f),
+                LocalView provides vista,
+            ) {
+                MaterialTheme(colorScheme = if (oscuro.value) darkColorScheme() else lightColorScheme(), typography = AvoqadoTypography) {
+                    Box(Modifier.size(ancho.value, 504.dp)) {
+                        PaymentMethodSelectionScreen(
+                            paymentContext = PaymentContext(subtotalCents = 10_000),
+                            onMethodSelected = {},
+                            onCancel = {},
+                            pagoMixto = PagoMixtoVisible(
+                                cuenta, "mesa", "Mesa 4 · Cuenta", null, emptyMap(), {},
+                                {}, { _, _ -> }, { _, _ -> }, {}, false, null, ultimoPago = revision.value,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        repeat(2) {
+            val falta = onNodeWithText("Por pagar").assertIsDisplayed().getUnclippedBoundsInRoot()
+            val pagado = onNodeWithText("Ya pagado", substring = true).assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+            val finalizar = onNodeWithText("Finalizar cobro").assertIsDisplayed().assertIsNotEnabled()
+                .getUnclippedBoundsInRoot()
+            val efectivo = onNodeWithText("Efectivo exacto").assertIsDisplayed().getUnclippedBoundsInRoot()
+            val teclado = onNodeWithText("0", useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+            onNodeWithText("Otro billete", substring = true).assertIsDisplayed()
+            onNodeWithText("Tarjeta").assertIsDisplayed()
+            onNodeWithText("Otro método", substring = true).assertIsDisplayed()
+            assertTrue(finalizar.top >= falta.bottom && finalizar.top >= pagado.bottom)
+            assertTrue(efectivo.top >= teclado.bottom)
+            if (it == 0) {
+                onNodeWithText("Mesa 4 · Cuenta").performClick()
+                onNodeWithText("Transferencia").assertIsDisplayed()
+                onNodeWithContentDescription("Pago registrado").assertIsDisplayed()
+                onNodeWithContentDescription("Cerrar").performClick()
+            } else {
+                onNodeWithText("Transferencia").assertIsDisplayed()
+            }
+            runOnIdle { revision.value = UltimoPagoDeMesa(10_000, "Efectivo", recibidoCents = 20_000, cambioCents = 10_000) }
+            onNodeWithText("Último pago por confirmar").assertIsDisplayed()
+            onNodeWithText("Cambio a devolver").assertIsDisplayed()
+            onAllNodesWithText("Finalizar cobro").assertCountEquals(1)
+            onAllNodesWithContentDescription("Pago registrado").assertCountEquals(if (it == 0) 0 else 1)
+            val habilitado = onNodeWithText("Finalizar cobro").assertIsEnabled().getUnclippedBoundsInRoot()
+            assertEquals(finalizar, habilitado)
+            runOnIdle { revision.value = null }
+            runOnIdle { ancho.value = 840.dp; oscuro.value = true }
+        }
     }
 }

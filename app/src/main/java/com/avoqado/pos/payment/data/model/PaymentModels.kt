@@ -1,5 +1,6 @@
 package com.avoqado.pos.payment.data.model
 
+import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
 import kotlinx.serialization.Serializable
 
 enum class PaymentMethod(val value: String, val displayName: String) {
@@ -72,7 +73,7 @@ enum class SincronizacionDelCobro {
 
 sealed class PaymentFlowState {
     data object Loading : PaymentFlowState()
-    data class SelectingPaymentMethod(val amount: Int) : PaymentFlowState()
+    data class SelectingPaymentMethod(val amount: Int, val ultimoPago: UltimoPagoDeMesa? = null) : PaymentFlowState()
     data class CollectingCashAmount(val total: Int) : PaymentFlowState()
     data class CollectingRating(val amount: Int) : PaymentFlowState()
     data class CollectingTip(val amount: Int, val rating: Int?) : PaymentFlowState()
@@ -86,8 +87,14 @@ sealed class PaymentFlowState {
      * @param efectivoEnVuelo 🔴 D2 v6 punto 5: es un cobro en EFECTIVO que viaja (crear la orden o el POST del pago). No se ofrece
      *   «Cancelar» ni el ViewModel lo acepta: borrar su apartado no detendría un cobro que puede llegar al servidor.
      */
-    data class Processing(val totalAmount: Int, val efectivoEnVuelo: Boolean = false) : PaymentFlowState()
-    data class SentToTerminal(val totalAmount: Int) : PaymentFlowState()
+    data class Processing(
+        val totalAmount: Int,
+        val efectivoEnVuelo: Boolean = false,
+        val ultimoPagoDeMesa: UltimoPagoDeMesa? = null,
+    ) : PaymentFlowState() {
+        val registrandoUltimoDeMesa: Boolean get() = ultimoPagoDeMesa != null
+    }
+    data class SentToTerminal(val totalAmount: Int, val registrandoUltimoDeMesa: Boolean = false) : PaymentFlowState()
     data class LeyendoLaCuenta(
         val paso: Paso = Paso.LEYENDO,
         val cambioCents: Int = 0,
