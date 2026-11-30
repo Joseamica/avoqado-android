@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.semantics
@@ -1335,7 +1336,7 @@ internal fun DetalleDelPagoDeMesa(
 }
 
 @Composable
-private fun LecturaDeCuentaDeMesa(
+internal fun LecturaDeCuentaDeMesa(
     lectura: PaymentFlowState.LeyendoLaCuenta,
     onRetry: () -> Unit,
     onClose: () -> Unit,
@@ -1350,10 +1351,15 @@ private fun LecturaDeCuentaDeMesa(
         paso == PaymentFlowState.LeyendoLaCuenta.Paso.CONTINUAR
     if (lectura.esperaReciboDeMesa) BarreraDeAtajos()
     val titulo = lectura.aviso ?: when (paso) {
-        PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA -> "Cobro guardado sin conexión: falta confirmar la cuenta"
+        PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA -> "Cobro guardado sin conexión"
         PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA -> "La cuenta ya no está abierta."
         else -> if (lectura.esperaReciboDeMesa) "Cobrando…" else "Leyendo la cuenta…"
     }
+    // hz:3642d917:D3 (founder 30-nov: «¿por qué el UI tan feo?»): en cola, decir que espere y que no lo cobre otra vez.
+    // Codex D3 r1 #1: con red, la fila puede quedar «por revisar» y seguir PENDING; por eso no promete «al volver la conexión».
+    val enCola = paso == PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA && lectura.aviso == null
+    val queHacer = "Se confirma solo al llegar al servidor; si tarda, revísalo en Pendientes. No lo vuelvas a cobrar."
+        .takeIf { enCola }
     Column(Modifier.fillMaxSize()) {
         AvoqadoFullscreenHeader(
             title = "Cobrar",
@@ -1363,20 +1369,38 @@ private fun LecturaDeCuentaDeMesa(
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(AvoqadoTheme.spacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.Center,
         ) {
-            // Codex v5 r3: el cambio lo dice un solo aviso (desde que se abre el cajón hasta «Listo»), no cada pantalla.
-            avisoDeCambio()
-            Text(titulo, style = MaterialTheme.typography.titleMedium)
-            if (enCurso) CircularProgressIndicator()
-            if (paso == PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR) {
-                PrimaryButton(text = "Reintentar", onClick = onRetry)
-            }
-            for (comprobante in comprobantes) {
-                BotonDeComprobanteDeTarjeta(comprobante.ultimos4, impresionHabilitada) { onImprimir(comprobante.paymentId) }
-            }
-            if (comprobantes.isNotEmpty()) {
-                mensajeDeImpresion?.let { mensaje -> Text(mensaje, style = MaterialTheme.typography.bodyMedium) }
+            // D3: todo al ancho del recibo, con el estado arriba y el aviso del cambio debajo (antes, de orilla a orilla).
+            Column(
+                modifier = Modifier.widthIn(max = ANCHO_DEL_RECIBO).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg),
+            ) {
+                if (enCurso || enCola) CircularProgressIndicator()
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
+                    Text(
+                        titulo, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    queHacer?.let {
+                        Text(
+                            it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                }
+                // Codex v5 r3: el cambio lo dice un solo aviso (desde que se abre el cajón hasta «Listo»), no cada pantalla.
+                avisoDeCambio()
+                if (paso == PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR) {
+                    PrimaryButton(text = "Reintentar", onClick = onRetry)
+                }
+                for (comprobante in comprobantes) {
+                    BotonDeComprobanteDeTarjeta(comprobante.ultimos4, impresionHabilitada) { onImprimir(comprobante.paymentId) }
+                }
+                if (comprobantes.isNotEmpty()) {
+                    mensajeDeImpresion?.let { mensaje -> Text(mensaje, style = MaterialTheme.typography.bodyMedium) }
+                }
             }
         }
     }
