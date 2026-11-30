@@ -362,6 +362,8 @@ fun PaymentFlowScreen(
             efectivoParaPreparar = { monto -> viewModel.efectivoParaPrepararDeMesa(monto).first },
             efectivoDeLaUltimaFila = { viewModel.efectivoDeLaUltimaFilaDeMesa() },
             efectivoAlEditarFila = { numero, monto -> viewModel.efectivoAlEditarFilaDeMesa(numero, monto) },
+            edicionValida = { numero, monto -> viewModel.edicionDeMesaValida(numero, monto) },
+            abiertaSinRed = viewModel.cobroDeMesaSinRed(),
             onVerRegistrado = { id ->
                 if (puedeEditarPreparacion(fase) && cuenta.pagos.any { it.paymentId == id }) idDelPagoAbierto = id
             },
@@ -606,6 +608,12 @@ fun PaymentFlowScreen(
                         },
                         impresionHabilitada = !sinRedEnElCobro && !imprimiendoMixto,
                         mensajeDeImpresion = mensajeDeImpresionMixta,
+                        avisoDeCambio = {
+                            if (cambiosDeMesa.isNotEmpty()) {
+                                val aLaVista = cambiosDeMesa
+                                CambioConfirmadoDeMesa(aLaVista) { viewModel.entenderCambiosDeMesa(aLaVista) }
+                            }
+                        },
                     )
                 }
             }
@@ -913,7 +921,14 @@ fun PaymentFlowScreen(
                             esDeLaMaquina -> cierreDeLaMaquina?.cambioCents ?: 0
                             else -> currentState.changeAmount
                         },
-                        cambiosDeMesa = if (resultadoDeMesa != null) cambiosDeMesa else emptyList(),
+                        avisoDeCambioDeMesa = if (resultadoDeMesa != null) {
+                            {
+                                if (cambiosDeMesa.isNotEmpty()) {
+                                    val aLaVista = cambiosDeMesa
+                                    CambioConfirmadoDeMesa(aLaVista) { viewModel.entenderCambiosDeMesa(aLaVista) }
+                                }
+                            }
+                        } else null,
                         lineaDeRedondeo = if (resultadoDeMesa == null) {
                             com.avoqado.pos.payment.domain.lineaDeVentaYRedondeo(currentState.saleCents, currentState.roundingCents)
                         } else null,
@@ -1326,6 +1341,7 @@ private fun LecturaDeCuentaDeMesa(
     onImprimir: (String) -> Unit,
     impresionHabilitada: Boolean,
     mensajeDeImpresion: String?,
+    avisoDeCambio: @Composable () -> Unit = {},
 ) {
     val paso = lectura.paso
     val enCurso = paso == PaymentFlowState.LeyendoLaCuenta.Paso.LEYENDO ||
@@ -1347,9 +1363,8 @@ private fun LecturaDeCuentaDeMesa(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg, Alignment.CenterVertically),
         ) {
-            if (lectura.cambioCents > 0) {
-                Text("Cambio: ${formatMoneyFromCents(lectura.cambioCents)}", style = MaterialTheme.typography.headlineMedium)
-            }
+            // Codex v5 r3: el cambio lo dice un solo aviso (desde que se abre el cajón hasta «Listo»), no cada pantalla.
+            avisoDeCambio()
             Text(titulo, style = MaterialTheme.typography.titleMedium)
             if (enCurso) CircularProgressIndicator()
             if (paso == PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR) {

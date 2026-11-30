@@ -554,6 +554,35 @@ class PagoMixtoAtajosTest {
         onAllNodesWithText("Conéctate para cobrar estos pagos. Quedan guardados en este aparato.").assertCountEquals(0)
     }
 
+    @Test fun `SIN RED una cuenta abierta sin internet no ofrece finalizar aunque vuelva la red`() = runComposeUiTest {
+        // Codex v5 r3 #8: el registro sigue las reglas sin red de la apertura; el selector dice lo mismo y no invita a F12.
+        val saldo = EstadoDeLaCuenta(10_000, 0, 10_000, 0, false, emptyList())
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    Box(Modifier.width(840.dp)) {
+                        PaymentMethodSelectionScreen(
+                            paymentContext = PaymentContext(subtotalCents = 10_000),
+                            onMethodSelected = {}, onCancel = {},
+                            sinRed = false,
+                            pagoMixto = PagoMixtoVisible(
+                                saldo, "mesa", "Mesa A3 · Cuenta", null, emptyMap(), {},
+                                {}, { _, _ -> }, { _, _ -> }, {}, false, null,
+                                preparacion = PreparacionDeMesa(pagos = listOf(
+                                    PagoPreparadoDeMesa(1L, 4_000, FormaPreparadaDeMesa.Efectivo(null)),
+                                    PagoPreparadoDeMesa(2L, 6_000, FormaPreparadaDeMesa.Efectivo(null)),
+                                )),
+                                abiertaSinRed = true,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        onAllNodesWithText("Esta cuenta se abrió sin internet. Vuelve a abrirla desde Mesas para cobrar estos pagos.").onFirst().assertExists()
+        runOnIdle { assertTrue(!AtajosDeTeclado.atender(Key.F12)) }
+    }
+
     @Test fun `TRES COLUMNAS con 1280 dp los métodos del negocio quedan a la vista y preparan su pago`() = runDesktopComposeUiTest(1400, 900) {
         val saldo = EstadoDeLaCuenta(10_000, 0, 10_000, 0, false, emptyList())
         val otros = mutableListOf<Pair<Int, ManualPaymentChoice>>()
@@ -1136,13 +1165,16 @@ class PagoMixtoAtajosTest {
                 }
             }
         }
+        // Antes de cobrar, la revisión enseña el cambio como vista previa.
+        onNodeWithText("Cambio a devolver").assertIsDisplayed()
         onNodeWithText("Finalizar cobro").assertIsEnabled().performClick()
         onNodeWithText("Cobrando…").assertIsDisplayed()
         onNodeWithText("Mesa 4 · Cuenta").assertIsDisplayed()
         onAllNodesWithContentDescription("Pago registrado").onFirst().assertIsDisplayed()
         onNodeWithText("Por pagar").assertIsDisplayed()
         onNodeWithText("Efectivo recibido").assertIsDisplayed()
-        onNodeWithText("Cambio a devolver").assertIsDisplayed()
+        // Codex v5 r3: mientras cobra, ya no; el cambio lo dice el aviso único cuando se abre el cajón.
+        onNodeWithText("Cambio a devolver").assertDoesNotExist()
         onNodeWithText("Cambiar último pago").assertDoesNotExist()
         onNodeWithContentDescription("Regresar").assertDoesNotExist()
         onNodeWithText("Finalizar cobro").assertIsNotEnabled()

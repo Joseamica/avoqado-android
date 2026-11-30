@@ -99,8 +99,11 @@ fun PaymentResultScreen(
      */
     methodLabel: String? = null,
     changeCents: Int = 0,
-    /** Mesas (opción B, 29-nov): el cambio de cada efectivo de este registro, aunque el último pago sea tarjeta. */
-    cambiosDeMesa: List<PaymentFlowViewModel.CambioDeMesa> = emptyList(),
+    /**
+     * Mesas (opción B y «un solo aviso», 29-nov): el aviso «Entrega el cambio» de cada efectivo hasta su «Listo». Con él, la
+     * pantalla no dice «Cambio:» por su cuenta (lo que ya se entregó no vuelve a salir).
+     */
+    avisoDeCambioDeMesa: (@Composable () -> Unit)? = null,
     /** Redondeo de efectivo: «Venta $39.92 · Redondeo +$0.08» en gris bajo lo cobrado ([totalCents]). null = sin redondeo. */
     lineaDeRedondeo: String? = null,
     isQueued: Boolean = false,
@@ -328,27 +331,16 @@ fun PaymentResultScreen(
                 }
             }
 
-            if (cambiosDeMesa.size > 1) {
+            if (avisoDeCambioDeMesa != null) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                Text("Cambio de cada pago", style = MaterialTheme.typography.titleMedium, color = Success)
-                for (cambio in cambiosDeMesa) {
-                    Text(
-                        text = "${formatMoney(cambio.cents / 100.0)} ${aQuienLeToca(cambio)}",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Success,
-                    )
-                }
-            } else {
-                val cambioCents = cambiosDeMesa.singleOrNull()?.cents
-                    ?: changeCents.takeIf { method == PaymentMethod.CASH && methodLabel == null }
-                if (cambioCents != null && cambioCents > 0) {
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                    Text(
-                        text = "Cambio: ${formatMoney(cambioCents / 100.0)}",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Success,
-                    )
-                }
+                Box(Modifier.widthIn(max = 520.dp)) { avisoDeCambioDeMesa() }
+            } else if (method == PaymentMethod.CASH && methodLabel == null && changeCents > 0) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+                Text(
+                    text = "Cambio: ${formatMoney(changeCents / 100.0)}",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Success,
+                )
             }
 
             avisoDeLaMaquina?.let { com.avoqado.pos.maquina.ui.AvisoDeLaDeuda(it) }

@@ -408,7 +408,8 @@ internal fun RevisionDelUltimoPagoDeMesa(
                 if (pago.redondeoCents != 0) {
                     RenglonDeImporte("Redondeo", com.avoqado.pos.payment.domain.importeDeRedondeo(pago.redondeoCents))
                 }
-                pago.cambioCents?.takeIf { it > 0 }?.let {
+                // Codex v5 r3: antes de cobrar es una vista previa; mientras se cobra o ya cobrado, lo dice el aviso «Entrega el cambio».
+                if (!registrando && !saldoPorConfirmar) pago.cambioCents?.takeIf { it > 0 }?.let {
                     AvisoDeCambioEnMesa("Cambio a devolver", formatMoneyFromCents(it))
                 }
                 if (saldoPorConfirmar) pago.urlDelReciboDelPago?.let { url ->
@@ -600,6 +601,8 @@ internal fun ModificarPagoPreparadoSheet(
     onDismiss: () -> Unit,
     /** Lo que se pediría en efectivo con ese monto (con redondeo); sólo importa si la fila trae lo recibido. */
     efectivoPara: (Int) -> Int = { it },
+    /** Si con ese monto los demás efectivos siguen alcanzando (otra fila puede pasar a liquidar y pedir redondeo). */
+    valida: (Int) -> Boolean = { true },
 ) {
     val foco = remember { FocusRequester() }
     val espacio = AvoqadoTheme.spacing
@@ -608,6 +611,7 @@ internal fun ModificarPagoPreparadoSheet(
     // Codex v5 #6 y r2: un efectivo con lo recibido capturado sólo se guarda si lo recibido alcanza (con su redondeo).
     val recibido = (pago.forma as? FormaPreparadaDeMesa.Efectivo)?.recibidoCents
     fun alcanza(cents: Int) = recibido == null || recibido >= efectivoPara(cents)
+    fun sePuedeGuardar(cents: Int) = cents in 1..maximoCents && alcanza(cents) && valida(cents)
     var inicial by rememberSaveable(pago.numero, pago.montoCents) { mutableStateOf(true) }
     fun editar(tecla: Char?, borrar: Boolean): Boolean {
         monto = montoConTecla(if (inicial && !borrar) 0 else monto, tecla, borrar) ?: return false
@@ -647,6 +651,8 @@ internal fun ModificarPagoPreparadoSheet(
             Text(
                 if (recibido != null && monto in 1..maximoCents && !alcanza(monto))
                     "Recibiste ${formatMoneyFromCents(recibido)}: no alcanza para ${formatMoneyFromCents(efectivoPara(monto))}. Quita este pago y captura otra vez lo recibido."
+                else if (monto in 1..maximoCents && !valida(monto))
+                    "Con este monto, otro pago en efectivo ya no alcanzaría con lo que te dieron. Corrige ese pago primero."
                 else "Puedes poner hasta ${formatMoneyFromCents(maximoCents)}.",
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -654,8 +660,8 @@ internal fun ModificarPagoPreparadoSheet(
             TecladoDePago(true, { it.forEach { digito -> editar(digito, false) } }, { editar(null, true) })
             PrimaryButton(
                 text = "Guardar monto",
-                onClick = { if (monto in 1..maximoCents && alcanza(monto)) onGuardar(monto) },
-                enabled = monto in 1..maximoCents && alcanza(monto),
+                onClick = { if (sePuedeGuardar(monto)) onGuardar(monto) },
+                enabled = sePuedeGuardar(monto),
                 fullWidth = true,
                 modifier = Modifier.sinTeclasDeClic(enWindows),
             )
@@ -991,6 +997,10 @@ class PagoMixtoVisible(
     val efectivoDeLaUltimaFila: () -> Int? = { null },
     /** Codex v5 r2: lo que se pediría en efectivo si la fila [numero] pasara a ese monto (con redondeo). */
     val efectivoAlEditarFila: (numero: Long, montoCents: Int) -> Int = { _, monto -> monto },
+    /** Codex v5 r3: si con ese monto todos los efectivos siguen alcanzando con lo recibido (otra fila puede pasar a liquidar). */
+    val edicionValida: (numero: Long, montoCents: Int) -> Boolean = { _, _ -> true },
+    /** Codex v5 r3: la cuenta se abrió desde la copia sin red; aunque vuelva internet, el registro sigue las reglas sin red. */
+    val abiertaSinRed: Boolean = false,
 ) {
     internal fun porPagarCon(propinaCents: Int): Int = cuenta.faltaCents + propinaCents
 }

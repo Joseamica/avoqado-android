@@ -745,7 +745,8 @@ class AtajosDelCobroEnLaEscenaTest {
             onNodeWithContentDescription("Cerrar").assertDoesNotExist()
             onNodeWithText("Cobrando…").assertExists()
             onNodeWithText("Por pagar").assertExists()
-            onNodeWithText("Cambio a devolver").assertExists()
+            // Codex v5 r3 («un solo aviso»): mientras cobra, el cambio no lo dice la revisión; lo dice «Entrega el cambio» al abrirse el cajón.
+            onNodeWithText("Cambio a devolver").assertDoesNotExist()
             runOnIdle {
                 assertFalse(AtajosDeTeclado.atender(Key.Escape))
                 assertFalse(AtajosDeTeclado.atender(Key.F12))
@@ -757,7 +758,7 @@ class AtajosDelCobroEnLaEscenaTest {
             onNodeWithText("Último saldo consultado").assertExists()
             onNodeWithText("Cobrando…").assertDoesNotExist()
             onNodeWithText("Finalizar cobro").assertDoesNotExist()
-            onNodeWithText("Cambio a devolver").assertExists()
+            onNodeWithText("Cambio a devolver").assertDoesNotExist()
             onNodeWithText("Volver a consultar").assertIsEnabled()
             onNodeWithContentDescription("Cerrar").assertDoesNotExist()
             runOnIdle { assertFalse(AtajosDeTeclado.atender(Key.Escape)) }

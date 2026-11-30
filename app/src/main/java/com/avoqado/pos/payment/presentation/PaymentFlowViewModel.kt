@@ -2607,8 +2607,21 @@ class PaymentFlowViewModel @Inject constructor(
         val fila = foto.pagos.singleOrNull { it.numero == numero } ?: return
         // Codex v5 r2: un efectivo con lo recibido capturado no crece más allá de lo que alcanza (con su redondeo).
         (fila.forma as? FormaPreparadaDeMesa.Efectivo)?.recibidoCents?.let { if (it < efectivoAlEditarFilaDeMesa(numero, montoCents)) return }
+        if (!edicionDeMesaValida(numero, montoCents)) return
         val editada = foto.sinAutorizacion().editar(numero, montoCents, fila.forma) ?: return
         guardarPreparacion(editada)
+    }
+
+    /**
+     * Codex v5 r3: al cambiar una fila, otra puede pasar a liquidar y pedir redondeo. La edición vale sólo si el reparto completo
+     * sigue alcanzando con lo recibido de cada efectivo (el mismo reparto que usa el registro).
+     */
+    fun edicionDeMesaValida(numero: Long, montoCents: Int): Boolean {
+        val cuenta = estadoDeLaCuenta.value ?: return true
+        val foto = preparacionDeMesa.value
+        val fila = foto.pagos.singleOrNull { it.numero == numero } ?: return true
+        val editada = foto.copy(numerosAutorizados = emptyList()).editar(numero, montoCents, fila.forma) ?: return false
+        return repartirPreparacion(editada, cuenta.faltaCents, modoDeRedondeoDelCobro ?: ModoDeRedondeo.OFF) is ResultadoPreparacionDeMesa.Valida
     }
 
     fun quitarPagoDeMesa(numero: Long) {
@@ -2982,24 +2995,21 @@ class PaymentFlowViewModel @Inject constructor(
     private val _cambiosDeMesa = MutableStateFlow<List<CambioDeMesa>>(emptyList())
     internal val cambiosDeMesa = _cambiosDeMesa.asStateFlow()
 
-    /** Lo que el cajero ya entregó (tocó «Listo» o lo vio en «Falta confirmar el saldo»): una relectura no lo vuelve a pedir. */
-    private val cambiosYaEntregados = mutableSetOf<String>()
+    /** Llave local de un cambio cuyo pago todavía no tiene id del SERVIDOR (efectivo en cola). */
+    private var aperturasDeCajonDeMesa = 0
 
-    /** «Listo»: el cajero ya entregó los cambios que estaban a la vista. */
-    internal fun entenderCambiosDeMesa(entregados: List<CambioDeMesa>) = quitarCambios(entregados.map { it.paymentId })
-
-    private fun quitarCambios(ids: Collection<String>) {
-        cambiosYaEntregados += ids
+    /** «Listo»: el cajero ya entregó los cambios que estaban a la vista. Es lo único que los quita. */
+    internal fun entenderCambiosDeMesa(entregados: List<CambioDeMesa>) {
+        val ids = entregados.map { it.paymentId }.toSet()
         _cambiosDeMesa.value = _cambiosDeMesa.value.filterNot { it.paymentId in ids }
     }
 
     private fun olvidarCambiosDeMesa() {
-        cambiosYaEntregados.clear()
         _cambiosDeMesa.value = emptyList()
     }
 
     private fun anotarCambioDeMesa(paymentId: String, cambioCents: Int, recibidoCents: Int) {
-        if (cambioCents <= 0 || paymentId in cambiosYaEntregados) return
+        if (cambioCents <= 0) return
         val cambio = CambioDeMesa(paymentId, cambioCents, recibidoCents - cambioCents, recibidoCents)
         val actual = _cambiosDeMesa.value
         _cambiosDeMesa.value = if (actual.any { it.paymentId == paymentId }) {
@@ -3555,13 +3565,18 @@ class PaymentFlowViewModel @Inject constructor(
 
         // Conservar la forma de esta parte antes de que la nueva apertura limpie el tender.
         abrirCajonSiCorresponde(exito.method, exito.totalAmount)
+        // Codex v5 r3 (dirección «un solo aviso»): el cambio se anota cuando se abre el cajón —con red o en cola— y sólo
+        // «Listo» lo quita. Ninguna relectura del SERVIDOR lo agrega ni lo borra, así no se pide dos veces ni se pierde.
+        if (efectivoRecibidoCents != null) {
+            val clave = exito.paymentId?.takeIf { it.isNotBlank() } ?: "cajon-${++aperturasDeCajonDeMesa}"
+            anotarCambioDeMesa(clave, exito.changeAmount, efectivoRecibidoCents)
+        }
         val ultimos4 = tarjeta?.cardLastFour?.takeIf { it.length == 4 && it.all { digito -> digito in '0'..'9' } }
         exito.paymentId?.takeIf { it.isNotBlank() }?.let { pago ->
             val etiquetaDelPago = etiqueta ?: ultimos4?.let { "Tarjeta ····$it" }
             if (etiquetaDelPago != null) etiquetasDeAbonosLocales[pago] = etiquetaDelPago
             if (efectivoRecibidoCents != null) {
                 efectivoDePartes[pago] = EfectivoDeAbonoConfirmado(efectivoRecibidoCents, exito.roundingCents)
-                if (!exito.isQueued) anotarCambioDeMesa(pago, exito.changeAmount, efectivoRecibidoCents)
             }
             if (tarjeta != null) guardarComprobanteDeTarjeta(pago, tarjeta, ultimos4, exito, intento)
         }
@@ -3699,10 +3714,6 @@ class PaymentFlowViewModel @Inject constructor(
                 // Si el servidor ya cerró la mesa, el recibo completo es comprobable aun sin asociar la fila local.
             }
             val falta = if (cuenta.pagada) 0 else cuenta.faltaCents
-            parte.exito.paymentId?.let { id -> cuenta.pagos.firstOrNull { it.paymentId == id } }?.let { pago ->
-                val recibido = pago.recibidoCents
-                if (recibido != null) anotarCambioDeMesa(pago.paymentId, pago.cambioCents ?: 0, recibido)
-            }
             val confirmada = parte.respaldo.copy(remainingBalanceCents = falta, saldoDelServidor = true, saldoConfirmado = true)
             completionMixta = confirmada
             ponerAlDiaLaCopia(confirmada, encolado = false, venue = parte.intento.apertura.venueId)
@@ -3742,8 +3753,6 @@ class PaymentFlowViewModel @Inject constructor(
         val lectura = _state.value as? LeyendoLaCuenta ?: return
         if (lectura.paso == Paso.CONTINUAR || lectura.paso == Paso.LEYENDO && lectura.esperaReciboDeMesa) return
         parteCobradaMixta?.let { parte ->
-            // Igual que «Reintentar»: esta pantalla ya enseñó «Cambio a devolver»; al volver a la mesa no se pide otra vez.
-            parte.exito.paymentId?.let { id -> quitarCambios(listOf(id)) }
             completionAlSalirMixto = parte.respaldo
             ponerAlDiaLaCopia(parte.respaldo, parte.exito.isQueued, parte.intento.apertura.venueId)
         }
@@ -7135,8 +7144,6 @@ class PaymentFlowViewModel @Inject constructor(
     fun retry() {
         (_state.value as? LeyendoLaCuenta)?.let { lectura ->
             if (lectura.paso == Paso.REINTENTAR) {
-                // Esa pantalla ya enseñó «Cambio a devolver» de este pago: al volver a consultar, el cajero ya lo entregó.
-                parteCobradaMixta?.exito?.paymentId?.let { id -> quitarCambios(listOf(id)) }
                 if (parteCobradaMixta != null) leerSaldoDeLaParteCobrada(lectura.aviso)
                 else lecturaMixtaPendiente?.let {
                     pedirLecturaDelPagoMixto(it.motivo, lectura.cambioCents, it.solicitudAprobada, it.faseAlReconectar)

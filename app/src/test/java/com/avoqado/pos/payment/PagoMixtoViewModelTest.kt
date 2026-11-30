@@ -1604,7 +1604,7 @@ class PagoMixtoViewModelTest {
     }
 
 
-    @Test fun `B el cambio que ya se vio en Falta confirmar el saldo no se vuelve a pedir al reintentar`() = runTest {
+    @Test fun `B el cambio sigue a la vista tras Reintentar hasta que el cajero toca Listo`() = runTest {
         val vm = modelo()
         abrir(vm, apertura = "primera-parte")
         runCurrent()
@@ -1620,32 +1620,45 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, lectura.paso)
         assertEquals(10_000, lectura.cambioCents)
 
-        // Esa pantalla ya dijo «Cambio a devolver $100»: al confirmar el saldo, el selector no lo vuelve a pedir.
+        assertEquals(listOf(10_000), vm.cambiosDeMesa.value.map { it.cents })
+        // Codex v5 r3 («un solo aviso»): reintentar la lectura ni lo borra ni lo duplica; sólo «Listo» lo quita.
         publicarSaldoTrasCobro(40_000, 60_000, listOf(abono("p-cash", 40_000)))
         vm.retry()
         runCurrent()
+        assertEquals(listOf(10_000), vm.cambiosDeMesa.value.map { it.cents })
+        vm.entenderCambiosDeMesa(vm.cambiosDeMesa.value)
         assertTrue(vm.cambiosDeMesa.value.isEmpty())
         coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
-    @Test fun `B salir de Falta confirmar el saldo tambien da por entregado su cambio`() = runTest {
+    @Test fun `B un efectivo en cola anota su cambio al abrir el cajon y la sincronizacion no lo repite`() = runTest {
+        val estadoCola = MutableStateFlow<String?>("PENDING")
+        every { dao.observarEstado(any()) } returns estadoCola
         val vm = modelo()
-        abrir(vm, apertura = "primera-parte")
+        abrir(vm, semilla = 60_000, detalle = cuenta(pagado = 40_000, falta = 60_000))
         runCurrent()
         coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
-            marcarConciliado(arg(5))
-            Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 40_000))
+            servidor.value = false
+            Result.failure(IOException("se perdió la respuesta del pago"))
         }
-        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.failure(IOException("sin respuesta"))
-        vm.elegirEfectivoMixto(40_000)
-        vm.confirmCashCustom(50_000)
+        vm.elegirEfectivoMixto(60_000)
+        vm.confirmCashCustom(100_000)
+        vm.finalizarUltimoPago(requireNotNull(vm.ultimoPagoDeMesa))
         runCurrent()
-        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
-        assertEquals(listOf(10_000), vm.cambiosDeMesa.value.map { it.cents })
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
+        // El cajón se abrió con el efectivo en cola: el aviso ya dice cuánto entregar.
+        assertEquals(listOf(40_000 to 100_000), vm.cambiosDeMesa.value.map { it.cents to it.recibidoCents })
 
-        vm.salirDeLaLecturaMixta()
-        assertTrue(vm.cambiosDeMesa.value.isEmpty())
+        val fila = reservas.values.single()
+        reservas[fila.id] = fila.copy(syncStatus = "SYNCED")
+        publicarSaldoTrasCobro(100_000, 0, listOf(abono("p-cola", 60_000)))
+        servidor.value = true
+        estadoCola.value = "SYNCED"
+        runCurrent()
+        // La sincronización no agrega otro: sigue siendo el mismo aviso hasta «Listo».
+        assertEquals(listOf(40_000), vm.cambiosDeMesa.value.map { it.cents })
     }
+
     @Test fun `P1 al reabrir se restaura el recibido del abono confirmado en esta caja y el ticket queda completo`() = runTest {
         val captura = com.avoqado.pos.payment.data.CapturaDelCobro(
             venueId = "venue-1", key = "captura-anterior", orderId = "orden-1", amountCents = 45_000,
@@ -2606,6 +2619,24 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) {
             ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
+    }
+
+    @Test fun `R3 el lapiz no deja corto otro efectivo que pasa a liquidar con redondeo`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        every { ajustes.cashRoundingMode } returns MutableStateFlow(com.avoqado.pos.payment.domain.ModoDeRedondeo.UP)
+        abrir(vm, semilla = 4_010, detalle = cuenta(total = 4_010, falta = 4_010), prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(1_500, FormaPreparadaDeMesa.Efectivo(5_000))
+        vm.prepararPagoDeMesa(2_010, FormaPreparadaDeMesa.Efectivo(2_010))
+        val primero = vm.preparacionDeMesa.value.pagos.first().numero
+        assertEquals(2, vm.preparacionDeMesa.value.pagos.size)
+
+        // Con $20 en la primera, la segunda liquida y pide $20.50 (hacia arriba): sus $20.10 recibidos ya no alcanzan.
+        assertFalse(vm.edicionDeMesaValida(primero, 2_000))
+        vm.modificarPagoDeMesa(primero, 2_000)
+        assertEquals(1_500, vm.preparacionDeMesa.value.pagos.first().montoCents)
+        assertTrue(vm.edicionDeMesaValida(primero, 1_900))
     }
 
     @Test fun `P1 efectivo tecleado por el saldo redondeado hacia arriba permite cobrar la cuenta`() = runTest {
