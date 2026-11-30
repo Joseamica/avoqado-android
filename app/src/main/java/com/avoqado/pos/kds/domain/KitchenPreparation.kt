@@ -126,7 +126,9 @@ data class PreparationCapabilities(val version: Int = 0, val enabled: Boolean = 
      * D17: el SERVIDOR saca del tablero lo que la cocina terminó, lo enseña en «Recientes» y lo regresa con «Deshacer».
      * Sólo con 1 la tablet lo esconde también sin red: contra un servidor viejo no habría cómo regresarla (Codex r1 #7).
      */
-    val kitchenDoneVersion: Int = 0)
+    val kitchenDoneVersion: Int = 0,
+    /** hz:6ee38407:D2: el SERVIDOR termina la comanda entera (`POST …/kds/orders/:id/finish`). Sin esto no se enseña «Terminar comanda». */
+    val finishVersion: Int = 0)
 @Serializable data class PreparationCapabilitiesResponse(val data: PreparationCapabilities)
 
 @Serializable
@@ -168,6 +170,21 @@ fun selectUrgentProducts(rows: List<PreparationLine>, keys: Set<String>): List<P
     require(selected.map { it.orderId }.distinct().size == 1) { "Selecciona productos de una misma cuenta" }
     return selected
 }
+/** Una fila como la contesta «Terminar comanda» (hz:6ee38407:D2): sólo su id, sus conteos y su revisión nueva. */
+@Serializable data class PreparationLineaDelServidor(val id: String, val preparation: PreparationCounts, val preparationRevision: Int)
+
+/**
+ * hz:6ee38407:D2 regla E: las filas que contestó «Terminar comanda», unidas por id a las que esta tablet ya conoce (conservan folio,
+ * renglón externo y estación). Sólo las de revisión más nueva y con conteos que cuadran; lo demás se queda como estaba.
+ */
+fun unirDevueltas(conocidas: List<PreparationLine>, devueltas: List<PreparationLineaDelServidor>): List<PreparationLine> {
+    val porId = devueltas.associateBy { it.id }
+    return conocidas.mapNotNull { fila ->
+        porId[fila.id]?.takeIf { it.preparationRevision > fila.preparationRevision && it.preparation.validFor(fila.quantity) }
+            ?.let { fila.copy(preparation = it.preparation, preparationRevision = it.preparationRevision) }
+    }
+}
+
 @Serializable data class PreparationPage(
     val version: Int, val items: List<PreparationLine>, val total: Int,
     val hasMore: Boolean, val nextCursor: String? = null, val limit: Int = 50,

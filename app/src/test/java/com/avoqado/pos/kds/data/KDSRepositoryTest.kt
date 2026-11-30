@@ -66,6 +66,23 @@ class KDSRepositoryTest {
         assertEquals("1", url.queryParameter("urgencyVersion")); assertEquals("100", url.queryParameter("offset"))
         // Pantalla nueva (D17): sin esto el servidor le manda lo que la cocina terminó y lo archivado al cerrar el día.
         assertEquals("1", url.queryParameter("kitchenDoneVersion"))
+        // hz:6ee38407:D2 #7: cambiar de página no pide los folios cerrados (cuestan al SERVIDOR); sólo la vuelta del sondeo.
+        assertNull(url.queryParameter("finishVersion"))
+        assertEquals(emptyList<String>(), page.cerradasRecientes)
+    }
+    @Test fun `D2 numero 7 la vuelta del sondeo pide los cerrados en cualquier pagina`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"data":[],"page":{"total":250,"offset":100,"limit":100,"nextOffset":null}}"""))
+        repo.fetchBoardPage("st-barra", 100, conCerradas = true).getOrThrow()
+        val url = server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!
+        // Regla D: sólo quien lo pide recibe los folios que la cocina cerró (las apps viejas no lo mandan).
+        assertEquals("1", url.queryParameter("finishVersion")); assertEquals("100", url.queryParameter("offset"))
+    }
+    @Test fun `D2 la lectura del tablero trae los folios cerrados en la ultima hora`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"data":[${comanda()}],"page":{"total":1,"offset":0,"limit":100,"nextOffset":null},""" +
+            """"cerradasRecientes":["round:a:st-barra","sale:b:st-barra"]}"""))
+        val page = repo.fetchBoardPage("st-barra").getOrThrow()
+        assertEquals(listOf("round:a:st-barra", "sale:b:st-barra"), page.cerradasRecientes)
+        assertEquals(1, page.items.size)
     }
     @Test fun `QA 3 el orden dentro de la tarjeta es el de la ronda, no el que devuelve la base`() = runTest {
         val dos = "{\"id\":\"k1\",\"orderNumber\":\"101\",\"orderType\":\"DINE_IN\",\"orderId\":\"o1\",\"status\":\"NEW\",\"createdAt\":\"2026-11-21T07:00:00.000Z\"," +
@@ -257,5 +274,99 @@ class KDSRepositoryTest {
         val fallo = repo.bumpOrder("k1").exceptionOrNull()
 
         assertTrue("fue $fallo", fallo is IOException)
+    }
+
+    // MARK: - hz:6ee38407:D2 «Terminar comanda»: llamada directa, nunca por la cola
+
+    private val vistas = listOf(FilaVista("i1", 3), FilaVista("i2", 0))
+
+    @Test fun `D2 terminar manda lo que vio la cocina y lee la respuesta del servidor`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"kdsOrderId":"k1","orderId":"o1","terminada":false,""" +
+            """"pendientesDeLiberar":["Flan"],"campoNuevo":1,"items":[{"id":"i1","preparation":{"HELD":1,"READY":1},"preparationRevision":4,"otro":true},""" +
+            """{"id":"i2","preparation":{"READY":2,"urgency":null},"preparationRevision":1}]}}"""))
+        val respuesta = repo.terminar("k1", vistas)
+        val pedido = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("POST", pedido.method)
+        assertEquals("/api/v1/mobile/venues/v1/kds/orders/k1/finish", pedido.path)
+        assertEquals("1", pedido.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
+        val enviadas = JSONObject(pedido.body.readUtf8()).getJSONArray("vistas")
+        assertEquals(listOf("i1" to 3, "i2" to 0), (0 until enviadas.length()).map {
+            enviadas.getJSONObject(it).let { v -> v.getString("id") to v.getInt("preparationRevision") } })
+        assertEquals(TerminarRespuesta.Confirmado(terminada = false, pendientesDeLiberar = listOf("Flan"), items = listOf(
+            com.avoqado.pos.kds.domain.PreparationLineaDelServidor("i1", com.avoqado.pos.kds.domain.PreparationCounts(HELD = 1, READY = 1), 4),
+            com.avoqado.pos.kds.domain.PreparationLineaDelServidor("i2", com.avoqado.pos.kds.domain.PreparationCounts(READY = 2), 1))), respuesta)
+    }
+
+    @Test fun `D2 regla G sin respuesta, cualquier 5xx o cuerpo ilegible es incierto`() = runTest {
+        // Sin red: el reintento único (conexión vieja) también falla.
+        repeat(2) { server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)) }
+        assertEquals("sin red", TerminarRespuesta.Incierto, repo.terminar("k1", vistas))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        assertEquals("sin respuesta (tiempo agotado)", TerminarRespuesta.Incierto, repo.terminar("k1", vistas))
+        // Cualquier 5xx: un 500 no prueba que no se escribió (pudo tronar después del COMMIT).
+        for (codigo in listOf(500, 501, 502, 503, 504, 505)) {
+            server.enqueue(MockResponse().setResponseCode(codigo).setBody("<html>Bad gateway</html>"))
+            assertEquals("servidor $codigo", TerminarRespuesta.Incierto, repo.terminar("k1", vistas))
+        }
+        server.enqueue(MockResponse().setBody("<html>no es json</html>"))
+        assertEquals("200 ilegible", TerminarRespuesta.Incierto, repo.terminar("k1", vistas))
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"items":[]}}"""))
+        assertEquals("200 sin terminada", TerminarRespuesta.Incierto, repo.terminar("k1", vistas))
+    }
+
+    @Test fun `D2 numero 9 un 503 con Retry-After 0 no se reenvia solo - una sola peticion y queda incierto`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"terminada":true,"pendientesDeLiberar":[],"items":[]}}"""))
+
+        assertEquals(TerminarRespuesta.Incierto, repo.terminar("k1", listOf(FilaVista("r1", 3))))
+        assertEquals("OkHttp no reenvió el POST", 1, server.requestCount)
+    }
+    private val terminadaOk = """{"success":true,"data":{"terminada":true,"pendientesDeLiberar":[],"items":[]}}"""
+
+    /** Aparato real (SAMSUNG): la primera conexión del pool estaba muerta y el POST nunca llegó; con el cuerpo de una sola vez OkHttp ya no reintenta. */
+    @Test fun `D2 conexion vieja - la conexion se cae sin respuesta y el unico reintento confirma`() = runTest {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        server.enqueue(MockResponse().setBody(terminadaOk))
+
+        assertEquals(TerminarRespuesta.Confirmado(true, emptyList(), emptyList()), repo.terminar("k1", listOf(FilaVista("r1", 3))))
+        assertEquals(2, server.requestCount)
+        // Mismo cuerpo y mismas vistas en los dos intentos.
+        val primero = server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()
+        assertEquals(primero, server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8())
+    }
+    @Test fun `D2 conexion vieja - dos caidas seguidas quedan inciertas con exactamente 2 peticiones`() = runTest {
+        repeat(2) { server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)) }
+        server.enqueue(MockResponse().setBody(terminadaOk))
+
+        assertEquals(TerminarRespuesta.Incierto, repo.terminar("k1", listOf(FilaVista("r1", 3))))
+        assertEquals(2, server.requestCount)
+    }
+    /** Codex r5 #7: el primer intento pudo terminarla; un «no» del segundo no dice qué hizo el primero. */
+    @Test fun `D2 conexion vieja - si el reintento no confirma es incierto, nunca su rechazo`() = runTest {
+        for (segundo in listOf(
+            MockResponse().setResponseCode(403).setBody("""{"code":"FORBIDDEN","message":"Tu rol no permite"}"""),
+            MockResponse().setResponseCode(409).setBody("""{"code":"KDS_FINISH_STALE","message":"La comanda cambió. Revisa el tablero."}"""),
+            MockResponse().setResponseCode(500),
+            MockResponse().setBody("<html>no es json</html>"),
+        )) {
+            val antes = server.requestCount
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            server.enqueue(segundo)
+            assertEquals(segundo.status, TerminarRespuesta.Incierto, repo.terminar("k1", listOf(FilaVista("r1", 3))))
+            assertEquals(segundo.status, 2, server.requestCount - antes)
+        }
+    }
+    @Test fun `D2 un tiempo agotado no se reintenta - incierto con 1 peticion`() = runTest {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        server.enqueue(MockResponse().setBody(terminadaOk))
+
+        assertEquals(TerminarRespuesta.Incierto, repo.terminar("k1", listOf(FilaVista("r1", 3))))
+        assertEquals(1, server.requestCount)
+    }
+    @Test fun `D2 regla G un no del servidor trae su mensaje y su codigo`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"La comanda cambió. Revisa el tablero.","code":"KDS_FINISH_STALE"}"""))
+        assertEquals(TerminarRespuesta.Rechazado("La comanda cambió. Revisa el tablero.", "KDS_FINISH_STALE"), repo.terminar("k1", vistas))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("{}"))
+        assertEquals(TerminarRespuesta.Rechazado("Error del servidor (403)", null), repo.terminar("k1", vistas))
     }
 }

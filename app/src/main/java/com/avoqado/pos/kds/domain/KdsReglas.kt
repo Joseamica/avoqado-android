@@ -107,6 +107,29 @@ fun terminadaEnCocina(comanda: KDSOrder): Boolean =
 fun sinTerminadasEnCocina(comandas: List<KDSOrder>, capacidades: PreparationCapabilities): List<KDSOrder> =
     if (capacidades.kitchenDoneVersion >= 1) comandas.filterNot(::terminadaEnCocina) else comandas
 
+// MARK: - hz:6ee38407:D2 «Terminar comanda» (sólo con internet)
+
+/** El botón es sólo este estado; el texto de cada gris lo pone la tarjeta. */
+enum class BotonTerminar { OCULTO, GRIS_SIN_RED, GRIS_PENDIENTE, HABILITADO }
+
+/**
+ * Se enseña en una comanda con tiempos del SERVIDOR (regla C: una `lan:` no tiene id que terminar), sin reparto por aceptar, con algo
+ * vigente sin terminar, a quien puede marcar listo y si el SERVIDOR lo sabe hacer. En gris sin red, o si algo de la comanda espera
+ * sincronizarse: así un avance encolado nunca se reproduce encima del «Terminar».
+ */
+fun botonTerminar(comanda: KDSOrder, capacidades: PreparationCapabilities, puedeMarcarListo: Boolean, sinConexion: Boolean): BotonTerminar {
+    val algoSinTerminar = comanda.items.any { it.removedAt == null && (it.preparation?.unfinished ?: 0) > 0 }
+    if (comanda.preparationVersion != 1 || esLocal(comanda.id) || comanda.needsAcceptance || !algoSinTerminar ||
+        !puedeMarcarListo || !capacidades.enabled || capacidades.finishVersion < 1) return BotonTerminar.OCULTO
+    if (sinConexion) return BotonTerminar.GRIS_SIN_RED
+    if (comanda.items.any { it.pendingPreparation }) return BotonTerminar.GRIS_PENDIENTE
+    return BotonTerminar.HABILITADO
+}
+
+/** Regla F: lo que «Terminar» no toca (retenido de un producto de varias estaciones: lo libera la caja en todas), por nombre. */
+fun porLiberarEnCaja(comanda: KDSOrder): List<String> = comanda.items
+    .filter { it.removedAt == null && (it.stationCount ?: 1) > 1 && (it.preparation?.HELD ?: 0) > 0 }.map { it.productName }.distinct()
+
 // MARK: - KDS 3.6: los tiempos de una mesa
 
 /** Los platillos de UN tiempo de la tarjeta. [tiempo] `null` = sin encabezado. */
@@ -164,6 +187,15 @@ fun juntarPorFolio(servidor: List<KDSOrder>, locales: List<KdsTicketLocal>): Lis
     val foliosDelServidor = servidor.mapNotNull { it.sourceKey }.toSet()
     val soloLocales = locales.filter { it.listaEnMillis == null && it.sourceKey !in foliosDelServidor }.map { it.aKDSOrder() }
     return (delServidor + soloLocales).sortedBy { it.createdAt }
+}
+
+/**
+ * hz:6ee38407:D2 regla D: los folios que sólo están en este aparato (llegaron por el WiFi, sin marcar LISTO) y que el SERVIDOR dice que
+ * la cocina ya cerró en la última hora (`cerradasRecientes`). Esas copias se retiran: otra pantalla terminó la comanda.
+ */
+fun foliosLocalesCerrados(locales: List<KdsTicketLocal>, cerradasRecientes: Collection<String>): Set<String> {
+    val cerradas = cerradasRecientes.toSet()
+    return locales.filter { it.listaEnMillis == null && it.sourceKey in cerradas }.mapTo(mutableSetOf()) { it.sourceKey }
 }
 
 // MARK: - Errores: sin red es un ESTADO, no un error rojo
@@ -239,6 +271,21 @@ object TextosDeCocina {
     const val APAGAR_SIN_IMPRESORA = "Las comandas dejan de llegar a la pantalla y vuelven a salir en la impresora de cocina de la caja."
     const val ENTENDIDO = "Entendido"
     const val CANCELAR = "Cancelar"
+    // hz:6ee38407:D2 «Terminar comanda»
+    const val TERMINAR_COMANDA = "Terminar comanda"
+    const val TERMINAR_SIN_RED = "Sin conexión: márcala producto por producto o espera a que regrese la red"
+    const val TERMINAR_PENDIENTE = "Espera a que se sincronice"
+    const val TERMINAR_DETALLE = "Todo lo que falta queda listo, también lo que espera su tiempo."
+    const val TERMINAR = "Terminar"
+    const val COMANDA_TERMINADA = "Comanda terminada"
+    const val TERMINAR_INCIERTO = "No se pudo confirmar. Revisa el tablero cuando vuelva la red."
+    const val TERMINAR_CAMBIO = "La comanda cambió. Revisa el tablero."
+    /** #6: un avance de una comanda cuyo «Terminar» va al SERVIDOR (también desde «Servicio y entregas» del mismo aparato). */
+    const val TERMINANDO = "Se está terminando esta comanda. Espera la respuesta."
+    /** La mesa si la tiene («Mesa 3», como la píldora de la tarjeta); si no, su folio como el encabezado («#123»). */
+    fun terminarTitulo(comanda: KDSOrder) =
+        "¿Terminar la comanda de ${comanda.orderType.takeIf { it.startsWith("Mesa ") } ?: "#${comanda.orderNumber}"}?"
+    fun cajaTieneQueLiberar(nombres: List<String>) = "La caja todavía tiene que liberar: ${nombres.joinToString(", ")}"
 
     fun sinPantalla(estacion: String) = "$estacion no tiene pantalla de cocina"
     fun prenderPara(estacion: String) = "Prender pantalla para $estacion"

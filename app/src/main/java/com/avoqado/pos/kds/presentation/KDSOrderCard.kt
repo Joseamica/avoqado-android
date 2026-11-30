@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.kds.domain.BotonTerminar
 import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderStatus
 import com.avoqado.pos.kds.domain.TextosDeCocina
@@ -63,6 +64,11 @@ fun KDSOrderCard(
     onDenyDelivery: () -> Unit = {},
     canPreparation: (com.avoqado.pos.kds.domain.PreparationAction) -> Boolean = { false },
     onPreparation: (com.avoqado.pos.kds.domain.KDSOrderItem, com.avoqado.pos.kds.domain.PreparationAction, Int, com.avoqado.pos.kds.domain.PreparationState?, String?) -> Unit = { _, _, _, _, _ -> },
+    /** hz:6ee38407:D2: «Terminar comanda» de una comanda con tiempos (la pantalla decide el estado y confirma antes). */
+    terminar: BotonTerminar = BotonTerminar.OCULTO,
+    /** Su «Terminar» va al SERVIDOR: el botón trabaja, no acepta otro toque y los avances de cada producto esperan. */
+    terminando: Boolean = false,
+    onTerminar: () -> Unit = {},
 ) {
     val isLate = (System.currentTimeMillis() - order.createdAt) > LATE_THRESHOLD_MS
             && order.status != KDSOrderStatus.READY
@@ -162,7 +168,7 @@ fun KDSOrderCard(
                                 listOf(com.avoqado.pos.kds.domain.PreparationAction.RELEASE, com.avoqado.pos.kds.domain.PreparationAction.START,
                                     com.avoqado.pos.kds.domain.PreparationAction.READY, com.avoqado.pos.kds.domain.PreparationAction.ACK_URGENT),
                                 // D17 (Codex r6 #1): liberar un producto de varias estaciones es de la caja (todas juntas, con su papel).
-                                can = { action -> canPreparation(action) &&
+                                can = { action -> !terminando && canPreparation(action) &&
                                     (action != com.avoqado.pos.kds.domain.PreparationAction.RELEASE ||
                                         (item.stationCount == 1 && !com.avoqado.pos.kds.domain.esLocal(order.id))) },
                                 onAction = { action, quantity, from, reason -> onPreparation(item, action, quantity, from, reason) })
@@ -222,6 +228,30 @@ fun KDSOrderCard(
                 fullWidth = true,
                 modifier = Modifier.testTag("kds-listo-${order.id}"),
             )
+
+            // hz:6ee38407:D2: con tiempos, toda la comanda de un toque (sólo con internet y sin avances por sincronizar).
+            if (order.preparationVersion == 1 && terminar != BotonTerminar.OCULTO) {
+                PrimaryButton(
+                    text = TextosDeCocina.TERMINAR_COMANDA,
+                    onClick = onTerminar,
+                    enabled = terminar == BotonTerminar.HABILITADO,
+                    isLoading = terminando,
+                    fullWidth = true,
+                    modifier = Modifier.testTag("kds-terminar-${order.id}"),
+                )
+                when (terminar) {
+                    BotonTerminar.GRIS_SIN_RED -> TextosDeCocina.TERMINAR_SIN_RED
+                    BotonTerminar.GRIS_PENDIENTE -> TextosDeCocina.TERMINAR_PENDIENTE
+                    else -> null
+                }?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = AvoqadoTheme.spacing.xs),
+                    )
+                }
+            }
         }
     }
 }

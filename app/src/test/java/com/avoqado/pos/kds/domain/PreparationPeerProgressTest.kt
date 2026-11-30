@@ -201,4 +201,21 @@ class PreparationPeerProgressTest {
         assertEquals("NONE", cocina.paperState)
         assertEquals(caja.commands.size, cocina.commands.size) // las otras pantallas se enteran igual por el WiFi
     }
+
+    /**
+     * hz:6ee38407:D2 «un solo jefe»: la caja encola dos «Liberar» y la cocina termina antes de que lleguen. El SERVIDOR acusa los DOS
+     * (un «Liberar» sobre una fila sin nada retenido es «ya estaba»), así que la pantalla por WiFi no queda con un hueco.
+     */
+    @Test fun `D2 dos liberar encolados de la caja que el SERVIDOR acusa los dos no dejan hueco`() {
+        val conPrimero = applyPreparationPeerProgress(PreparationLocalLine(row), item, command)
+        val item2 = item.copy(expectedRevision = 1, before = PreparationCounts(HELD = 2, PENDING = 1))
+        val segundo = command.copy(intentId = "dos", deliveryId = "dos:0", quantity = 2, items = listOf(item2))
+        val conAmbos = applyPreparationPeerProgress(conPrimero, item2, segundo)
+
+        val primeroAcusado = applyPreparationPeerProgress(conAmbos, item, command.copy(phase = "ACKED"))
+        val ambosAcusados = applyPreparationPeerProgress(primeroAcusado, item2, segundo.copy(phase = "ACKED"))
+
+        assertEquals(2, ambosAcusados.projected().preparationRevision)
+        assertEquals(PreparationCounts(PENDING = 3), ambosAcusados.projected().preparation)
+    }
 }

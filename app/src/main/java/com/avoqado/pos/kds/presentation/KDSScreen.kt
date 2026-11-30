@@ -149,6 +149,9 @@ fun KDSScreen(
     val config by viewModel.config.collectAsState()
     val paging by viewModel.boardPaging.collectAsState()
     val preparationCapabilities by viewModel.preparationCapabilities.collectAsState()
+    val terminando by viewModel.terminando.collectAsState()
+    // hz:6ee38407:D2: la comanda cuyo «Terminar» se está confirmando. `null` = sin diálogo.
+    var terminarDe by remember { mutableStateOf<KDSOrder?>(null) }
     // El permiso cambia después de cargar capacidades, aunque los productos sean iguales.
     val allowedPreparationActions = remember(preparationCapabilities, viewModel) {
         com.avoqado.pos.kds.domain.PreparationAction.entries.filter(viewModel::canPreparation).toSet()
@@ -245,6 +248,10 @@ fun KDSScreen(
                 onListo = viewModel::listo,
                 canPreparation = { it in allowedPreparationActions },
                 onPreparation = viewModel::progress,
+                terminar = { com.avoqado.pos.kds.domain.botonTerminar(it, preparationCapabilities,
+                    puedeMarcarListo = com.avoqado.pos.kds.domain.PreparationAction.READY in allowedPreparationActions, sinConexion = sinConexion) },
+                terminando = terminando,
+                onTerminar = { terminarDe = it },
                 onAcceptDelivery = viewModel::acceptDeliveryOrder,
                 onDenyDelivery = viewModel::denyDeliveryOrder,
                 onPausar = { pausando = it },
@@ -312,6 +319,36 @@ fun KDSScreen(
                 )
             }
         }
+    }
+
+    // MARK: - hz:6ee38407:D2 ¿Terminar la comanda? (WINDOWS sin `sinTeclasDeClic`: no es dinero)
+    // #5: si la comanda se fue del tablero con el diálogo abierto (otra pantalla la terminó), se cierra y se dice.
+    LaunchedEffect(terminarDe, comandas) {
+        val c = terminarDe ?: return@LaunchedEffect
+        if (comandas.none { it.id == c.id }) { terminarDe = null; viewModel.comandaDelDialogoSeFue() }
+    }
+    terminarDe?.let { c ->
+        val cerrar = { terminarDe = null }
+        val porLiberar = com.avoqado.pos.kds.domain.porLiberarEnCaja(c)
+        AvoqadoDialog(
+            title = TextosDeCocina.terminarTitulo(c),
+            onDismiss = cerrar,
+            description = TextosDeCocina.TERMINAR_DETALLE +
+                (if (porLiberar.isEmpty()) "" else "\n\n" + TextosDeCocina.cajaTieneQueLiberar(porLiberar)),
+            actionButton = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                    OutlinedButton(onClick = cerrar, modifier = Modifier.weight(1f).heightIn(min = AvoqadoTheme.dimensions.buttonLarge)) {
+                        Text(TextosDeCocina.CANCELAR)
+                    }
+                    PrimaryButton(
+                        text = TextosDeCocina.TERMINAR,
+                        onClick = { viewModel.terminarComanda(c); cerrar() },
+                        modifier = Modifier.weight(1f).testTag("kds-terminar-confirmar"),
+                    )
+                }
+            },
+            content = {},
+        )
     }
 
     // MARK: - ¿Cuánto frenar?
@@ -660,6 +697,9 @@ private fun TableroDeCocina(
     onListo: (String) -> Unit,
     canPreparation: (com.avoqado.pos.kds.domain.PreparationAction) -> Boolean,
     onPreparation: (String, com.avoqado.pos.kds.domain.KDSOrderItem, com.avoqado.pos.kds.domain.PreparationAction, Int, com.avoqado.pos.kds.domain.PreparationState?, String?) -> Unit,
+    terminar: (KDSOrder) -> com.avoqado.pos.kds.domain.BotonTerminar,
+    terminando: Set<String>,
+    onTerminar: (KDSOrder) -> Unit,
     onAcceptDelivery: (String) -> Unit,
     onDenyDelivery: (String) -> Unit,
     onPausar: (CanalReparto) -> Unit,
@@ -766,6 +806,9 @@ private fun TableroDeCocina(
                         onListo = { onListo(order.id) },
                         canPreparation = canPreparation,
                         onPreparation = { item, action, quantity, from, reason -> onPreparation(order.id, item, action, quantity, from, reason) },
+                        terminar = terminar(order),
+                        terminando = order.id in terminando,
+                        onTerminar = { onTerminar(order) },
                         onAcceptDelivery = { onAcceptDelivery(order.id) },
                         onDenyDelivery = { onDenyDelivery(order.id) },
                     )
