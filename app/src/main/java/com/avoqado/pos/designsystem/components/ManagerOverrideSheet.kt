@@ -59,6 +59,44 @@ fun ManagerOverrideSheet(
     var error by remember(prompt.id) { mutableStateOf<String?>(null) }
     var isLoading by remember(prompt.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    // hz:6ee38407:D3: lo mismo para el botón «Autorizar» y para Enter.
+    val autorizar: () -> Unit = autorizar@{
+        // 🔴 Se marca ANTES del `launch`: dos toques en el mismo cuadro (antes de que el botón se pinte deshabilitado)
+        // pedían dos autorizaciones con el mismo PIN.
+        if (isLoading || pin.length !in 4..10) return@autorizar
+        isLoading = true
+        scope.launch {
+            error = null
+            val result = onSubmit(pin)
+            isLoading = false
+            when (result) {
+                // El coordinator cierra el diálogo, pero el código
+                // se borra AQUÍ igual: si otra acción venía en la
+                // fila, su teclado reusa este mismo slot de
+                // composición y el `remember` conservaba el PIN del
+                // encargado ya tecleado, con "Autorizar" habilitado
+                // — el mesero podía aprobar solo una segunda acción
+                // que el encargado nunca vio.
+                is OverrideResult.Granted -> pin = ""
+                OverrideResult.WrongPin -> {
+                    error = "Código incorrecto"
+                    pin = ""
+                }
+                OverrideResult.Insufficient -> {
+                    error = "Ese código tampoco tiene este permiso"
+                    pin = ""
+                }
+                OverrideResult.TooManyAttempts -> {
+                    error = "Demasiados intentos. Espera 15 minutos."
+                    pin = ""
+                }
+                is OverrideResult.Failed -> {
+                    error = result.message
+                    pin = ""
+                }
+            }
+        }
+    }
 
     AvoqadoDialog(
         title = title,
@@ -70,43 +108,7 @@ fun ManagerOverrideSheet(
         actionButton = {
             PrimaryButton(
                 text = "Autorizar",
-                onClick = {
-                    // 🔴 Se marca ANTES del `launch`: dos toques en el mismo cuadro (antes de que el botón se pinte deshabilitado)
-                    // pedían dos autorizaciones con el mismo PIN.
-                    if (isLoading) return@PrimaryButton
-                    isLoading = true
-                    scope.launch {
-                        error = null
-                        val result = onSubmit(pin)
-                        isLoading = false
-                        when (result) {
-                            // El coordinator cierra el diálogo, pero el código
-                            // se borra AQUÍ igual: si otra acción venía en la
-                            // fila, su teclado reusa este mismo slot de
-                            // composición y el `remember` conservaba el PIN del
-                            // encargado ya tecleado, con "Autorizar" habilitado
-                            // — el mesero podía aprobar solo una segunda acción
-                            // que el encargado nunca vio.
-                            is OverrideResult.Granted -> pin = ""
-                            OverrideResult.WrongPin -> {
-                                error = "Código incorrecto"
-                                pin = ""
-                            }
-                            OverrideResult.Insufficient -> {
-                                error = "Ese código tampoco tiene este permiso"
-                                pin = ""
-                            }
-                            OverrideResult.TooManyAttempts -> {
-                                error = "Demasiados intentos. Espera 15 minutos."
-                                pin = ""
-                            }
-                            is OverrideResult.Failed -> {
-                                error = result.message
-                                pin = ""
-                            }
-                        }
-                    }
-                },
+                onClick = autorizar,
                 enabled = pin.length in 4..10 && !isLoading,
                 isLoading = isLoading,
                 fullWidth = true,
@@ -125,6 +127,7 @@ fun ManagerOverrideSheet(
         ) {
             PinPadView(
                 pin = pin,
+                leerPin = { pin },
                 onPinChange = {
                     pin = it
                     error = null
@@ -132,6 +135,7 @@ fun ManagerOverrideSheet(
                 maxLength = 10,
                 minLength = 4,
                 compact = true,
+                onConfirmar = autorizar,
                 aviso = error,
             )
         }

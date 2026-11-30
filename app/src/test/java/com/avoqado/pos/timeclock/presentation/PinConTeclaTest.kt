@@ -1,5 +1,6 @@
 package com.avoqado.pos.timeclock.presentation
 
+import androidx.compose.ui.input.key.Key
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -30,5 +31,18 @@ class PinConTeclaTest {
     fun `lo que no es digito no le toca al PIN`() {
         assertNull(pinConTecla("1", caracter = 'a', borrar = false, maxLength = 10))
         assertNull(pinConTecla("1", caracter = null, borrar = false, maxLength = 10))
+    }
+
+    // hz:6ee38407:D3 (WINDOWS): Enter confirmaba sólo si el foco estaba en el botón; con el foco en el PIN no hacía nada.
+    @Test
+    fun `Enter y el Enter del teclado numerico confirman con el PIN completo`() {
+        assertEquals(true, confirmaConTecla(Key.Enter, "1234", minLength = 4, maxLength = 10))
+        assertEquals(true, confirmaConTecla(Key.NumPadEnter, "1234567890", minLength = 4, maxLength = 10))
+    }
+
+    @Test
+    fun `Enter con el PIN corto no confirma pero se consume, y otra tecla no le toca`() {
+        assertEquals(false, confirmaConTecla(Key.Enter, "123", minLength = 4, maxLength = 10))
+        assertNull(confirmaConTecla(Key.Tab, "1234", minLength = 4, maxLength = 10))
     }
 }

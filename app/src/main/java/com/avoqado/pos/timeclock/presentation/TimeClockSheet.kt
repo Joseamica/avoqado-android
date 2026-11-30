@@ -208,12 +208,40 @@ fun TimeClockSheet(
 
                     Spacer(modifier = Modifier.height(if (compactSheetLayout) AvoqadoTheme.spacing.lg else AvoqadoTheme.spacing.xxl))
 
+                    // hz:6ee38407:D3: lo mismo para «Identificar» y para Enter; dos Enter seguidos no identifican dos veces. Tras
+                    // identificar, este teclado sigue vivo hasta el siguiente cuadro (con el PIN todavía escrito y `isLoading` ya
+                    // libre): por eso también se revisa que la pantalla siga siendo la del PIN.
+                    val identificar: () -> Unit = identificar@{
+                        if (isLoading || currentScreen != TimeClockScreen.PIN_ENTRY || pin.length !in 4..10) return@identificar
+                        isLoading = true
+                        scope.launch {
+                            error = null
+                            repository.identifyStaff(pin).fold(
+                                onSuccess = {
+                                    staffData = it
+                                    currentScreen = TimeClockScreen.IDENTIFIED
+                                },
+                                // hz:6ee38407:D3 (Codex r2): se borra como en «Cambiar usuario» y la autorización; si no, sostener
+                                // Enter repetía la identificación rechazada con el mismo PIN.
+                                onFailure = {
+                                    error = it.message ?: "PIN incorrecto"
+                                    pin = ""
+                                },
+                            )
+                            isLoading = false
+                        }
+                    }
+
                     PinPadView(
                         pin = pin,
-                        onPinChange = { pin = it },
+                        leerPin = { pin },
+                        // hz:6ee38407:D3 (Codex r3 #2): mientras identifica, el PIN no cambia (teclado ni dedo). Si cambiaba, salía
+                        // «Hola, Ana» y la Entrada se registraba con el PIN editado, de otra persona.
+                        onPinChange = { if (!isLoading) pin = it },
                         maxLength = 10,
                         minLength = 4,
                         compact = compactSheetLayout,
+                        onConfirmar = identificar,
                     )
 
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xs))
@@ -244,20 +272,7 @@ fun TimeClockSheet(
 
                     PrimaryButton(
                         text = "Identificar",
-                        onClick = {
-                            scope.launch {
-                                isLoading = true
-                                error = null
-                                repository.identifyStaff(pin).fold(
-                                    onSuccess = {
-                                        staffData = it
-                                        currentScreen = TimeClockScreen.IDENTIFIED
-                                    },
-                                    onFailure = { error = it.message ?: "PIN incorrecto" },
-                                )
-                                isLoading = false
-                            }
-                        },
+                        onClick = identificar,
                         enabled = pin.length in 4..10,
                         isLoading = isLoading,
                         fullWidth = true,

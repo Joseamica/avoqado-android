@@ -43,6 +43,24 @@ fun SwitchUserSheet(
     var error by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    // hz:6ee38407:D3: lo mismo para el botón y para Enter. Se marca ANTES del `launch` (como «Autorizar»): dos Enter seguidos no
+    // mandan el PIN dos veces.
+    val cambiar: () -> Unit = cambiar@{
+        if (isLoading || pin.length !in 4..10) return@cambiar
+        isLoading = true
+        scope.launch {
+            error = null
+            val result = onSubmit(pin)
+            isLoading = false
+            // El PIN se borra pase lo que pase: si el diálogo se reusa, el siguiente
+            // no puede encontrarse el código de la persona anterior ya escrito.
+            pin = ""
+            when (result) {
+                is SwitchUserResult.Success -> onSuccess(result)
+                is SwitchUserResult.Error -> error = result.message
+            }
+        }
+    }
 
     AvoqadoDialog(
         title = "Cambiar usuario",
@@ -54,21 +72,7 @@ fun SwitchUserSheet(
         actionButton = {
             PrimaryButton(
                 text = "Cambiar",
-                onClick = {
-                    scope.launch {
-                        isLoading = true
-                        error = null
-                        val result = onSubmit(pin)
-                        isLoading = false
-                        // El PIN se borra pase lo que pase: si el diálogo se reusa, el siguiente
-                        // no puede encontrarse el código de la persona anterior ya escrito.
-                        pin = ""
-                        when (result) {
-                            is SwitchUserResult.Success -> onSuccess(result)
-                            is SwitchUserResult.Error -> error = result.message
-                        }
-                    }
-                },
+                onClick = cambiar,
                 enabled = pin.length in 4..10 && !isLoading,
                 isLoading = isLoading,
                 fullWidth = true,
@@ -85,6 +89,7 @@ fun SwitchUserSheet(
         ) {
             PinPadView(
                 pin = pin,
+                leerPin = { pin },
                 onPinChange = {
                     pin = it
                     error = null
@@ -92,6 +97,7 @@ fun SwitchUserSheet(
                 maxLength = 10,
                 minLength = 4,
                 compact = true,
+                onConfirmar = cambiar,
                 aviso = error,
             )
         }
