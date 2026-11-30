@@ -200,6 +200,8 @@ internal fun RevisionDelUltimoPagoDeMesa(
     onCambiar: () -> Unit,
     modifier: Modifier = Modifier,
     registrando: Boolean = false,
+    sinRed: Boolean = false,
+    textoDelRegistro: String? = null,
 ) {
     val espacio = AvoqadoTheme.spacing
     Column(
@@ -214,6 +216,10 @@ internal fun RevisionDelUltimoPagoDeMesa(
                 liveRegion = LiveRegionMode.Polite
             },
         )
+        textoDelRegistro?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
@@ -242,6 +248,7 @@ internal fun RevisionDelUltimoPagoDeMesa(
         }
         if (!registrando) {
             val texto = when {
+                pago.nombreTerminal == null && sinRed -> "Al finalizar, el POS puede guardar el pago sin conexión y te mostrará el estado de la cuenta."
                 pago.nombreTerminal == null -> "Al finalizar, el POS procesará este pago y te mostrará el estado de la cuenta."
                 terminalDisponible -> "Al finalizar, se enviarán ${formatMoneyFromCents(pago.montoCents)} a la terminal ${pago.nombreTerminal}."
                 else -> "La terminal ${pago.nombreTerminal} se desconectó. Puedes cambiar el último pago."
@@ -332,6 +339,7 @@ internal fun EditorDeMontoMixto(
     modifier: Modifier = Modifier,
     onUsarSaldo: (() -> Unit)? = null,
     aviso: (@Composable () -> Unit)? = null,
+    sinRed: Boolean = false,
 ) {
     val espacio = AvoqadoTheme.spacing
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -383,6 +391,7 @@ internal fun EditorDeMontoMixto(
             }
             if (!compacto) valor()
             val instruccion = when {
+                sinRed -> "Sin conexión: cobra el saldo completo con una sola forma."
                 montoCents > porPagarCents -> "Puedes aplicar hasta ${formatMoneyFromCents(porPagarCents)} a la cuenta."
                 montoCents == porPagarCents -> "Elige el método del último pago para finalizar."
                 montoCents == 0 -> "Ingresa cuánto paga esta persona."

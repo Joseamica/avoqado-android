@@ -40,6 +40,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
@@ -56,6 +59,7 @@ private val BILLETES = listOf(2_000, 5_000, 10_000, 20_000, 50_000, 100_000)
 internal fun EfectivoRecibidoEnMesa(
     totalCents: Int,
     esUltimo: Boolean,
+    puedeConfirmar: Boolean,
     onConfirm: (Int) -> Unit,
     onDismiss: () -> Unit,
     recibidoInicialCents: Int?,
@@ -74,7 +78,7 @@ internal fun EfectivoRecibidoEnMesa(
         return true
     }
     fun confirmar() {
-        if (recibido >= totalCents && recibido > 0) onConfirm(recibido)
+        if (puedeConfirmar && recibido >= totalCents && recibido > 0) onConfirm(recibido)
     }
 
     AvoqadoModalBottomSheet(
@@ -91,7 +95,7 @@ internal fun EfectivoRecibidoEnMesa(
                         if (evento.type == KeyEventType.KeyDown) onDismiss()
                         return@onPreviewKeyEvent true
                     }
-                    if (!mostrarEditor) return@onPreviewKeyEvent false
+                    if (!puedeConfirmar || !mostrarEditor) return@onPreviewKeyEvent false
                     if (evento.key == Key.Enter || evento.key == Key.NumPadEnter) {
                         if (!enWindows && evento.type == KeyEventType.KeyDown && !conservaSugerencia) confirmar()
                         return@onPreviewKeyEvent true
@@ -121,7 +125,13 @@ internal fun EfectivoRecibidoEnMesa(
                 CloseButton(onClick = onDismiss)
             }
             RenglonDeImporte(if (esUltimo) "Último pago por confirmar" else "Abono a la mesa", formatMoneyFromCents(totalCents), true)
-            if (mostrarEditor) {
+            if (!puedeConfirmar) {
+                Text(
+                    PaymentFlowViewModel.ABONO_SIN_CONEXION,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            } else if (mostrarEditor) {
                 OutlinedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(espacio.md)) {
                         RenglonDeImporte("Efectivo recibido", formatMoneyFromCents(recibido), true, MaterialTheme.typography.displayMedium)

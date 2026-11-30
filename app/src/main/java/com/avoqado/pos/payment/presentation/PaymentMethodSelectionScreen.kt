@@ -131,6 +131,8 @@ fun PaymentMethodSelectionScreen(
     onAbrirPropina: (() -> Unit)? = null,
     pagoMixto: PagoMixtoVisible? = null,
     avisoDeCambio: (@Composable () -> Unit)? = null,
+    textoDelRegistro: String? = null,
+    accionDelRegistro: (@Composable () -> Unit)? = null,
     /**
      * Redondeo de efectivo: lo que se pide EN EFECTIVO, ya redondeado por el ViewModel (`efectivoACobrar`; esta pantalla no lo calcula).
      * Chips, F5 y «Personalizado» parten de aquí; el total grande sigue siendo la venta exacta. Sin ajuste = el total.
@@ -141,6 +143,8 @@ fun PaymentMethodSelectionScreen(
 ) {
     val conMaquina = maquina != null && LocalEsEscritorio.current
     val metodosVigentes by rememberUpdatedState(metodosHabilitados)
+    val sinRedVigente by rememberUpdatedState(sinRed)
+    val puedeConfirmarRecepcion by rememberUpdatedState(!sinRed || pagoMixto?.recepcionMixtaEsUltima == true)
     val gris = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
     val amountCents = paymentContext.totalCents
     val porPagarCents = pagoMixto?.porPagarCon(paymentContext.tipCents) ?: amountCents
@@ -160,22 +164,24 @@ fun PaymentMethodSelectionScreen(
     val registrando = pagoMixto?.registrando == true
     fun montoActual() = montoTecleado ?: porPagarCents
     fun editarMonto(tecla: Char?, borrar: Boolean): Boolean {
-        if (!montoEditable(metodosVigentes && !sinRed, montoActual(), porPagarCents)) return false
+        if (!montoEditable(metodosVigentes, montoActual(), porPagarCents)) return false
         montoTecleado = montoConTecla(montoTecleado ?: 0, tecla, borrar) ?: return false
         return true
     }
-    fun puedeCobrarMonto() = metodosVigentes && !sinRed && montoValidoParaCobrar(montoActual(), porPagarCents)
+    fun puedeCobrarMonto(monto: Int = montoActual()) =
+        metodosVigentes && montoValidoParaCobrar(monto, porPagarCents) && (!sinRedVigente || monto == porPagarCents)
+
     fun registrarOtroMetodo(method: com.avoqado.pos.payment.domain.ManualPaymentChoice) {
         val monto = montoDeOtraForma
-        if (monto == null) onManualMethodSelected?.invoke(method)
-        else pagoMixto?.onOtros?.invoke(method, monto)
+        if (pagoMixto == null) onManualMethodSelected?.invoke(method)
+        else if (monto != null && puedeCobrarMonto(monto)) pagoMixto.onOtros.invoke(method, monto)
     }
     // D57: la tarjeta elegida en «¿Cómo pagó el cliente?» que espera el «Fue otra terminal» del aviso.
     var tarjetaPorConfirmar by remember { mutableStateOf<com.avoqado.pos.payment.domain.ManualPaymentChoice?>(null) }
 
     // Teclas del POS de Windows (founder, 19-oct): hacen lo mismo que el clic en su botón. Con cualquiera de las
     // hojas de abajo abierta no responden (la hoja es barrera).
-    LaunchedEffect(metodosHabilitados, pagoMixto?.apertura, amountCents, porPagarCents) {
+    LaunchedEffect(metodosHabilitados, pagoMixto?.apertura, amountCents, porPagarCents, sinRed.takeIf { pagoMixto != null }) {
         if (!metodosHabilitados || montoDeOtraForma != null) {
             showCustomCashSheet = false
             showManualMethodSheet = false
@@ -191,7 +197,7 @@ fun PaymentMethodSelectionScreen(
     }
     AtajoDeTeclado(
         Key.F5,
-        activo = metodosHabilitados && !conMaquina && (pagoMixto == null || (!hayHojaMixta && ultimoPago == null)),
+        activo = metodosHabilitados && !conMaquina && (pagoMixto == null || puedeElegirMetodoMixto()),
     ) {
         if (!metodosVigentes) return@AtajoDeTeclado
         if (pagoMixto != null) {
@@ -205,7 +211,7 @@ fun PaymentMethodSelectionScreen(
     }
     // R2#1: con un intento de ESTA venta en la máquina, la tarjeta tampoco sale (el ViewModel lo vuelve a revisar en disco).
     val tarjetaBloqueada = conMaquina && maquina?.ventaEnDuda == true
-    val tarjetaDisponible = !terminalsUnavailable && !saldoSinActualizar && !tarjetaBloqueada
+    val tarjetaDisponible = !terminalsUnavailable && !saldoSinActualizar && !tarjetaBloqueada && (pagoMixto == null || !sinRed)
     fun elegirTarjeta() {
         if (!metodosVigentes || !tarjetaDisponible || enVentanaDeEfectivo) return
         if (pagoMixto == null) onMethodSelected(PaymentMethod.CARD)
@@ -213,7 +219,7 @@ fun PaymentMethodSelectionScreen(
     }
     AtajoDeTeclado(
         Key.F4,
-        activo = metodosHabilitados && tarjetaDisponible && (pagoMixto == null || (!hayHojaMixta && ultimoPago == null)),
+        activo = metodosHabilitados && tarjetaDisponible && (pagoMixto == null || puedeElegirMetodoMixto()),
     ) { elegirTarjeta() }
     val elegirOtroPago: () -> Unit = {
         if (ultimoPago != null) {
@@ -224,7 +230,7 @@ fun PaymentMethodSelectionScreen(
     val terminalDeRevisionDisponible = ultimoPago?.nombreTerminal == null ||
         (tarjetaDisponible && !sinRed && pagoMixto?.terminalDelUltimoPagoDisponible == true)
     val finalizar: (() -> Unit)? = ultimoPago
-        ?.takeIf { !registrando && metodosHabilitados && terminalDeRevisionDisponible && !hayHojaMixta && (!sinRed || it.recibidoCents != null) }
+        ?.takeIf { !registrando && metodosHabilitados && terminalDeRevisionDisponible && !hayHojaMixta }
         ?.let { pago -> { if (metodosVigentes) pagoMixto?.onFinalizar?.invoke(pago) } }
     AtajoDeTeclado(Key.Escape, activo = !registrando && (pagoMixto == null || !hayHojaMixta), accion = elegirOtroPago)
     AtajoDeTeclado(Key.F12, activo = finalizar != null) { finalizar?.invoke() }
@@ -288,15 +294,19 @@ fun PaymentMethodSelectionScreen(
                 saldo = { SaldoDeMesa(porPagarCents, pagoMixto.cuenta.pagadoCents, paymentContext.tipCents > 0, finalizar) },
                 cobro = { modifier ->
                     if (ultimoPago != null) {
-                        RevisionDelUltimoPagoDeMesa(ultimoPago, terminalDeRevisionDisponible, elegirOtroPago, modifier, registrando)
+                        RevisionDelUltimoPagoDeMesa(
+                            ultimoPago, terminalDeRevisionDisponible, elegirOtroPago, modifier,
+                            registrando = registrando, sinRed = sinRed, textoDelRegistro = textoDelRegistro,
+                        )
                     } else {
                         EditorDeMontoMixto(
                             montoActual(), porPagarCents,
-                            editable = montoEditable(metodosHabilitados && !sinRed && !hayHojaMixta, montoActual(), porPagarCents),
+                            editable = montoEditable(metodosHabilitados && !hayHojaMixta, montoActual(), porPagarCents),
                             onDigitos = { it.forEach { digito -> editarMonto(digito, false) } },
                             onBorrar = { editarMonto(null, true) },
                             modifier = modifier,
                             onUsarSaldo = { montoTecleado = null },
+                            sinRed = sinRed,
                             aviso = {
                                 avisoDeCambio?.invoke()
                                 motivoDeshabilitado?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -305,6 +315,7 @@ fun PaymentMethodSelectionScreen(
                     }
                 },
                 pie = {
+                    accionDelRegistro?.invoke()
                     if (ultimoPago == null) {
                         if (terminalsUnavailable && !sinRed) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -641,7 +652,9 @@ fun PaymentMethodSelectionScreen(
         }
     }
 
-    if (metodosHabilitados && showManualMethodSheet && (onManualMethodSelected != null || pagoMixto != null)) {
+    val permiteHojaManual = if (pagoMixto == null) onManualMethodSelected != null
+    else montoDeOtraForma?.let(::puedeCobrarMonto) == true
+    if (metodosHabilitados && showManualMethodSheet && permiteHojaManual) {
         val montoEnLaHoja = montoDeOtraForma ?: amountCents
         ManualMethodSheet(
             amountCents = montoEnLaHoja,
@@ -662,15 +675,19 @@ fun PaymentMethodSelectionScreen(
                     val saldoCompleto = montoEnLaHoja == porPagarCents
                     TextButton(
                         onClick = {
-                            if (metodosVigentes && puedeCobrarMonto() && saldoCompleto) {
+                            if (!sinRedVigente && puedeCobrarMonto(montoEnLaHoja) && saldoCompleto) {
                                 showManualMethodSheet = false
                                 onSaldoSelected()
                             }
                         },
-                        enabled = saldoCompleto && conductaDeSaldo.habilitada,
+                        enabled = !sinRed && saldoCompleto && conductaDeSaldo.habilitada,
                         modifier = Modifier.fillMaxWidth().sinTeclasDeClic(enWindows),
                     ) { Text(com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO) }
-                    val motivo = if (saldoCompleto) conductaDeSaldo.motivo else "Disponible al cobrar el saldo completo."
+                    val motivo = when {
+                        !saldoCompleto -> "Disponible al cobrar el saldo completo."
+                        sinRed -> "Conéctate para usar una tarjeta de regalo."
+                        else -> conductaDeSaldo.motivo
+                    }
                     motivo?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             } else null,
@@ -678,7 +695,7 @@ fun PaymentMethodSelectionScreen(
     }
 
     val tarjeta = tarjetaPorConfirmar
-    if (metodosHabilitados && tarjeta != null && (onManualMethodSelected != null || pagoMixto != null)) {
+    if (metodosHabilitados && tarjeta != null && permiteHojaManual) {
         AvisoDeTerminalDeAvoqadoDialog(
             amountCents = montoDeOtraForma ?: amountCents,
             revisarUltimoPago = pagoMixto != null && montoDeOtraForma == porPagarCents,
@@ -696,7 +713,8 @@ fun PaymentMethodSelectionScreen(
         EfectivoRecibidoEnMesa(
             totalCents = montoDeRecepcion,
             esUltimo = pagoMixto.recepcionMixtaEsUltima,
-            onConfirm = { if (metodosVigentes) onCashCustomSelected?.invoke(it) },
+            puedeConfirmar = puedeConfirmarRecepcion,
+            onConfirm = { if (metodosVigentes && puedeConfirmarRecepcion) onCashCustomSelected?.invoke(it) },
             onDismiss = pagoMixto.onCerrarRecepcion,
             recibidoInicialCents = pagoMixto.recibidoInicialCents,
         )

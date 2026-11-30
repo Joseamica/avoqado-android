@@ -697,6 +697,92 @@ class PagoMixtoAtajosTest {
         }
     }
 
+    @Test fun `si cae la red con un abono en Otro billete no se puede confirmar y se explica qué pasó`() = runComposeUiTest {
+        val saldo = EstadoDeLaCuenta(10_000, 0, 10_000, 0, false, emptyList())
+        var sinRed by mutableStateOf(false)
+        var recepcion by mutableStateOf<Int?>(null)
+        val registrados = mutableListOf<Int>()
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    PaymentMethodSelectionScreen(
+                        paymentContext = PaymentContext(subtotalCents = 5_000),
+                        onMethodSelected = {},
+                        onCancel = {},
+                        onCashCustomSelected = { registrados += it },
+                        sinRed = sinRed,
+                        pagoMixto = selector(saldo, recepcion, {}) { monto, _ -> recepcion = monto },
+                    )
+                }
+            }
+        }
+        onNodeWithText("Otro billete").performClick()
+        onNodeWithText("¿Cuánto recibiste?").assertIsDisplayed()
+        onNodeWithText("Escribir cuánto recibí").performClick()
+        onNode(isFocused()).performKeyInput {
+            pressKey(Key.One); pressKey(Key.Zero); pressKey(Key.Zero); pressKey(Key.Zero); pressKey(Key.Zero)
+        }
+        val registrar = onNodeWithText("Registrar $50.00 en efectivo")
+        registrar.assertIsEnabled()
+        runOnIdle { sinRed = true }
+        onNodeWithText("Se perdió la conexión. El abono no se registró.").assertIsDisplayed()
+        registrar.assertDoesNotExist()
+        runOnIdle {
+            assertTrue(!AtajosDeTeclado.atender(Key.F5))
+            assertTrue(registrados.isEmpty())
+            recepcion = null
+            sinRed = false
+        }
+        onNodeWithText("Otro billete").performClick()
+        onNodeWithText("Recibí $100").assertIsEnabled()
+        runOnIdle { sinRed = true }
+        onNodeWithText("Se perdió la conexión. El abono no se registró.").assertIsDisplayed()
+        onNodeWithText("Recibí $100").assertDoesNotExist()
+        runOnIdle { assertTrue(registrados.isEmpty()) }
+    }
+
+    @Test fun `sin red una forma manual por todo el saldo prepara la revisión y sólo F12 la finaliza`() = runComposeUiTest {
+        val saldo = EstadoDeLaCuenta(10_000, 0, 10_000, 0, false, emptyList())
+        val transferencia = ManualPaymentChoice.Fixed(ManualPaymentMethod.TRANSFER)
+        var propuesta by mutableStateOf<UltimoPagoDeMesa?>(null)
+        val elecciones = mutableListOf<Pair<ManualPaymentChoice, Int>>()
+        val finalizados = mutableListOf<UltimoPagoDeMesa>()
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    PaymentMethodSelectionScreen(
+                        paymentContext = PaymentContext(subtotalCents = 10_000),
+                        onMethodSelected = {},
+                        onCancel = {},
+                        sinRed = true,
+                        pagoMixto = PagoMixtoVisible(
+                            saldo, "mesa", "Mesa 4 · Cuenta", null, emptyMap(), {},
+                            {}, { _, _ -> },
+                            { metodo, monto ->
+                                elecciones += metodo to monto
+                                propuesta = UltimoPagoDeMesa(monto, transferencia.method.label)
+                            },
+                            {}, false, null,
+                            ultimoPago = propuesta,
+                            onFinalizar = { finalizados += it },
+                        ),
+                    )
+                }
+            }
+        }
+        onNodeWithText("Otro método").assertIsEnabled().performClick()
+        onNodeWithText(transferencia.method.label).performScrollTo().performClick()
+        onNodeWithText("Último pago por confirmar").assertIsDisplayed()
+        onNodeWithText("Al finalizar, el POS puede guardar el pago sin conexión y te mostrará el estado de la cuenta.").assertExists()
+        onNodeWithText("Finalizar cobro").assertIsEnabled()
+        runOnIdle {
+            assertEquals(transferencia to 10_000, elecciones.single())
+            assertTrue(finalizados.isEmpty())
+            assertTrue(AtajosDeTeclado.atender(Key.F12))
+            assertEquals(listOf(checkNotNull(propuesta)), finalizados)
+        }
+    }
+
     @Test fun `P1 al identificar una tarjeta de regalo de Mesas la confirmación en Windows sólo admite clic`() = runComposeUiTest {
         val tarjeta = TarjetaIdentificada(
             PruebaDeTarjeta.Codigo("fixture"),

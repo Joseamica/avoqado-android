@@ -248,13 +248,19 @@ fun PaymentFlowScreen(
 
     fun pagoMixtoVisible(fase: PaymentFlowState, montoRecibido: Int? = null): PagoMixtoVisible? {
         val cuenta = cuentaMixta ?: return null
-        val registroEnCurso = fase as? PaymentFlowState.Processing
         val ultimoPago = when (fase) {
             is PaymentFlowState.SelectingPaymentMethod -> fase.ultimoPago
             is PaymentFlowState.Processing -> fase.ultimoPagoDeMesa
+            is PaymentFlowState.SentToTerminal -> fase.ultimoPagoDeMesa
+            is PaymentFlowState.LeyendoLaCuenta -> fase.ultimoPagoDeMesa.takeIf { fase.esperaReciboDeMesa }
             else -> null
         }
-        if ((!pagoMixtoDisponible && montoRecibido == null && ultimoPago == null) || viewModel.maquina?.activa == true) return null
+        val registrando = ultimoPago != null && fase !is PaymentFlowState.SelectingPaymentMethod
+        val selectorSinRed = fase is PaymentFlowState.SelectingPaymentMethod && sinRedEnElCobro &&
+            cuenta.admitePagoMixto && cuenta.permiteCobrar && cuenta.faltaCents > 0
+        val necesitaVistaMixta = (pagoMixtoDisponible && !sinRedEnElCobro) || selectorSinRed ||
+            montoRecibido != null || ultimoPago != null
+        if (!registrando && (!necesitaVistaMixta || viewModel.maquina?.activa == true)) return null
         val deLaMesa = cartState.items.singleOrNull()?.name?.removePrefix("Cuenta ")
         return PagoMixtoVisible(
             cuenta = cuenta,
@@ -273,11 +279,51 @@ fun PaymentFlowScreen(
             mensajeDeImpresion = mensajeDeImpresionMixta,
             mesero = viewModel.meseroDelCobro,
             ultimoPago = ultimoPago,
-            registrando = registroEnCurso?.registrandoUltimoDeMesa == true,
+            registrando = registrando,
             terminalDelUltimoPagoDisponible = ultimoPago?.let { viewModel.terminalDelUltimoPagoDisponible(it, terminals) } != false,
             onFinalizar = { if (toqueDeLaFaseVigente(fase)) viewModel.finalizarUltimoPago(it) },
             onCambiarUltimo = { if (toqueDeLaFaseVigente(fase)) viewModel.cambiarUltimoPago(it) },
             onEfectivoExacto = { if (toqueDeLaFaseVigente(fase)) viewModel.elegirEfectivoExactoMixto(it) },
+        )
+    }
+
+    @Composable
+    fun RegistroDelUltimoPago(fase: PaymentFlowState, registro: PagoMixtoVisible) {
+        val lectura = fase as? PaymentFlowState.LeyendoLaCuenta
+        val reintentar = lectura?.paso == PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR
+        val enWindows = LocalEsEscritorio.current
+        PaymentMethodSelectionScreen(
+            paymentContext = paymentContext,
+            onMethodSelected = {},
+            onCancel = {},
+            metodosHabilitados = false,
+            sinRed = sinRedEnElCobro,
+            pagoMixto = registro,
+            textoDelRegistro = when {
+                fase is PaymentFlowState.SentToTerminal -> "Esperando respuesta de la terminal"
+                reintentar -> lectura?.aviso ?: "No se pudo confirmar el saldo de la cuenta."
+                lectura != null -> "Confirmando el saldo de la cuenta…"
+                else -> null
+            },
+            accionDelRegistro = when {
+                fase is PaymentFlowState.SentToTerminal -> @Composable {
+                    TextButton(
+                        onClick = {
+                            if (toqueDeLaFaseVigente(fase)) viewModel.cancelarUltimoEnTerminal(fase)
+                        },
+                        modifier = Modifier.sinTeclasDeClic(enWindows),
+                    ) {
+                        Text("Cancelar", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                reintentar -> @Composable {
+                    PrimaryButton(
+                        text = "Volver a consultar",
+                        onClick = { if (toqueDeLaFaseVigente(fase)) viewModel.retry() },
+                    )
+                }
+                else -> null
+            },
         )
     }
     var aperturaIniciada by remember(aperturaDelCobro) { mutableStateOf(false) }
@@ -423,18 +469,23 @@ fun PaymentFlowScreen(
                         }
                     }
                 }
-                val comprobantesDeLaLectura = comprobantesMixtos.keys.mapNotNull(viewModel::comprobanteDuranteLectura)
-                LecturaDeCuentaDeMesa(
-                    lectura = currentState,
-                    onRetry = { if (lecturaVigente()) viewModel.retry() },
-                    onClose = { if (lecturaVigente()) viewModel.salirDeLaLecturaMixta() },
-                    comprobantes = comprobantesDeLaLectura,
-                    onImprimir = { paymentId ->
-                        if (lecturaVigente()) viewModel.imprimirComprobanteDeTarjeta(paymentId)
-                    },
-                    impresionHabilitada = !sinRedEnElCobro && !imprimiendoMixto,
-                    mensajeDeImpresion = mensajeDeImpresionMixta,
-                )
+                val registro = pagoMixtoVisible(currentState)?.takeIf { it.registrando }
+                if (registro != null) {
+                    RegistroDelUltimoPago(currentState, registro)
+                } else {
+                    val comprobantesDeLaLectura = comprobantesMixtos.keys.mapNotNull(viewModel::comprobanteDuranteLectura)
+                    LecturaDeCuentaDeMesa(
+                        lectura = currentState,
+                        onRetry = { if (lecturaVigente()) viewModel.retry() },
+                        onClose = { if (lecturaVigente()) viewModel.salirDeLaLecturaMixta() },
+                        comprobantes = comprobantesDeLaLectura,
+                        onImprimir = { paymentId ->
+                            if (lecturaVigente()) viewModel.imprimirComprobanteDeTarjeta(paymentId)
+                        },
+                        impresionHabilitada = !sinRedEnElCobro && !imprimiendoMixto,
+                        mensajeDeImpresion = mensajeDeImpresionMixta,
+                    )
+                }
             }
             is PaymentFlowState.CollectingRating -> {
                 // 🔴 Con pantalla de cliente, las estrellas son SUYAS: el cajero
@@ -549,7 +600,7 @@ fun PaymentFlowScreen(
                     // Toque explícito del cajero: si el server dice que no, tiene que verse.
                     onRetryTerminals = { viewModel.probeTerminalAvailability(background = false) },
                     // D15: con $0 no hay nada que dividir.
-                    onSplitImporte = onSplitImporte.takeUnless { viewModel.ventaRapidaEnCero() }?.let { dividir ->
+                    onSplitImporte = onSplitImporte.takeUnless { viewModel.ventaRapidaEnCero() || (pagoMixto != null && sinRedEnElCobro) }?.let { dividir ->
                         abrirDividir@{
                             val saldoConfirmadoCents = if (habilitarPagoMixtoDeMesa) {
                                 if (!toqueDeLaFaseVigente(currentState)) return@abrirDividir
@@ -574,7 +625,7 @@ fun PaymentFlowScreen(
                     maquina = vistaDeLaMaquina,
                     onCobrarConMaquina = viewModel::cobrarConMaquina,
                     onImprimirTicketsDeLaMaquina = { viewModel.maquina?.imprimirTicketsPendientes() },
-                    onAbrirPropina = if (pagoMixto != null && recibiendo == null && pagoMixto.ultimoPago == null) {
+                    onAbrirPropina = if (pagoMixto != null && recibiendo == null && pagoMixto.ultimoPago == null && !sinRedEnElCobro) {
                         { if (toqueDeLaFaseVigente(currentState)) viewModel.abrirPropinaDesdeElCobro() }
                     } else null,
                     pagoMixto = pagoMixto,
@@ -612,27 +663,28 @@ fun PaymentFlowScreen(
                 )
             }
             is PaymentFlowState.Processing, is PaymentFlowState.SentToTerminal -> {
-                val registrandoUltimo = (currentState as? PaymentFlowState.Processing)?.registrandoUltimoDeMesa == true
-                val registro = if (registrandoUltimo) pagoMixtoVisible(currentState) else null
+                val registrandoUltimo = when (currentState) {
+                    is PaymentFlowState.Processing -> currentState.registrandoUltimoDeMesa
+                    is PaymentFlowState.SentToTerminal -> currentState.ultimoPagoDeMesa != null
+                    else -> false
+                }
+                val registro = pagoMixtoVisible(currentState)?.takeIf { it.registrando }
                 if (registro != null) {
-                    PaymentMethodSelectionScreen(
-                        paymentContext = paymentContext,
-                        onMethodSelected = {},
-                        onCancel = {},
-                        metodosHabilitados = false,
-                        sinRed = sinRedEnElCobro,
-                        pagoMixto = registro,
+                    RegistroDelUltimoPago(currentState, registro)
+                } else {
+                    if (registrandoUltimo) BarreraDeAtajos()
+                    PaymentProcessingView(
+                        esperandoTerminal = currentState is PaymentFlowState.SentToTerminal,
+                        title = "Registrando pago…".takeIf { registrandoUltimo },
+                        // La cancelación espera el desenlace. Nunca se ofrece mientras viaja el efectivo.
+                        onCancel = when {
+                            currentState is PaymentFlowState.SentToTerminal && registrandoUltimo ->
+                                ({ if (toqueDeLaFaseVigente(currentState)) viewModel.cancelarUltimoEnTerminal(currentState) })
+                            registrandoUltimo || (currentState as? PaymentFlowState.Processing)?.efectivoEnVuelo == true -> null
+                            else -> ({ viewModel.cancelarVenta() })
+                        },
                     )
-                } else PaymentProcessingView(
-                    esperandoTerminal = currentState is PaymentFlowState.SentToTerminal,
-                    title = "Registrando pago…".takeIf { registrandoUltimo },
-                    // 🔴 Ya NO se cierra la pantalla aquí: la cancelación tiene que esperar el
-                    // desenlace del cobro antes de cancelar la venta. El flujo se cierra cuando el
-                    // coordinador dice que terminó (ver `debeSalir`).
-                    // 🔴 D2 v6 punto 5: con el efectivo viajando no hay «Cancelar» (como iOS en `.processing`).
-                    onCancel = { viewModel.cancelarVenta() }
-                        .takeIf { !registrandoUltimo && (currentState as? PaymentFlowState.Processing)?.efectivoEnVuelo != true },
-                )
+                }
             }
             is PaymentFlowState.CancelandoCobro -> {
                 CancelandoCobroView(onSalir = { viewModel.salirDejandoPendiente() })
@@ -1088,16 +1140,17 @@ private fun LecturaDeCuentaDeMesa(
     val paso = lectura.paso
     val enCurso = paso == PaymentFlowState.LeyendoLaCuenta.Paso.LEYENDO ||
         paso == PaymentFlowState.LeyendoLaCuenta.Paso.CONTINUAR
+    if (lectura.esperaReciboDeMesa) BarreraDeAtajos()
     val titulo = when (paso) {
         PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA -> "Cobro guardado sin conexión: falta confirmar la cuenta"
         PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA -> lectura.aviso ?: "La cuenta ya no está abierta."
-        else -> "Leyendo la cuenta…"
+        else -> if (lectura.esperaReciboDeMesa) "Registrando pago…" else "Leyendo la cuenta…"
     }
     Column(Modifier.fillMaxSize()) {
         AvoqadoFullscreenHeader(
             title = "Cobrar",
             onNav = onClose,
-            navEnabled = paso != PaymentFlowState.LeyendoLaCuenta.Paso.CONTINUAR,
+            navEnabled = !lectura.esperaReciboDeMesa && paso != PaymentFlowState.LeyendoLaCuenta.Paso.CONTINUAR,
         )
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(AvoqadoTheme.spacing.lg),

@@ -94,14 +94,21 @@ sealed class PaymentFlowState {
     ) : PaymentFlowState() {
         val registrandoUltimoDeMesa: Boolean get() = ultimoPagoDeMesa != null
     }
-    data class SentToTerminal(val totalAmount: Int, val registrandoUltimoDeMesa: Boolean = false) : PaymentFlowState()
+    data class SentToTerminal(
+        val totalAmount: Int,
+        val ultimoPagoDeMesa: UltimoPagoDeMesa? = null,
+    ) : PaymentFlowState()
     data class LeyendoLaCuenta(
         val paso: Paso = Paso.LEYENDO,
         val cambioCents: Int = 0,
         val aviso: String? = null,
         // Si dos GET fallan con el mismo aviso, Compose debe recibir el estado con las acciones de la lectura nueva.
         private val identidadDeLaLectura: Any = Any(),
+        val ultimoPagoDeMesa: UltimoPagoDeMesa? = null,
     ) : PaymentFlowState() {
+        val esperaReciboDeMesa: Boolean get() =
+            ultimoPagoDeMesa != null && (paso == Paso.LEYENDO || paso == Paso.REINTENTAR)
+
         enum class Paso { LEYENDO, REINTENTAR, EN_COLA, CERRADA, CONTINUAR }
     }
     data class Success(
