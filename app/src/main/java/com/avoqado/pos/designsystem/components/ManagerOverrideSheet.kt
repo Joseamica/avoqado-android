@@ -65,9 +65,11 @@ fun ManagerOverrideSheet(
         // pedían dos autorizaciones con el mismo PIN.
         if (isLoading || pin.length !in 4..10) return@autorizar
         isLoading = true
+        // hz:6ee38407:D3 (Codex r4 #2): se manda el PIN que se confirmó, no el que haya cuando arranque la corrutina.
+        val confirmado = pin
         scope.launch {
             error = null
-            val result = onSubmit(pin)
+            val result = onSubmit(confirmado)
             isLoading = false
             when (result) {
                 // El coordinator cierra el diálogo, pero el código
@@ -128,9 +130,12 @@ fun ManagerOverrideSheet(
             PinPadView(
                 pin = pin,
                 leerPin = { pin },
+                // hz:6ee38407:D3: mientras se manda el PIN, no cambia (teclado ni dedo).
                 onPinChange = {
-                    pin = it
-                    error = null
+                    if (!isLoading) {
+                        pin = it
+                        error = null
+                    }
                 },
                 maxLength = 10,
                 minLength = 4,

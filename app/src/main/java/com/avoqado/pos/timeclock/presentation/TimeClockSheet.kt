@@ -214,9 +214,11 @@ fun TimeClockSheet(
                     val identificar: () -> Unit = identificar@{
                         if (isLoading || currentScreen != TimeClockScreen.PIN_ENTRY || pin.length !in 4..10) return@identificar
                         isLoading = true
+                        // hz:6ee38407:D3 (Codex r4): se identifica con el PIN que se confirmó.
+                        val confirmado = pin
                         scope.launch {
                             error = null
-                            repository.identifyStaff(pin).fold(
+                            repository.identifyStaff(confirmado).fold(
                                 onSuccess = {
                                     staffData = it
                                     currentScreen = TimeClockScreen.IDENTIFIED
@@ -235,9 +237,10 @@ fun TimeClockSheet(
                     PinPadView(
                         pin = pin,
                         leerPin = { pin },
-                        // hz:6ee38407:D3 (Codex r3 #2): mientras identifica, el PIN no cambia (teclado ni dedo). Si cambiaba, salía
-                        // «Hola, Ana» y la Entrada se registraba con el PIN editado, de otra persona.
-                        onPinChange = { if (!isLoading) pin = it },
+                        // hz:6ee38407:D3 (Codex r3 #2 y r4 #1): mientras identifica, y ya identificada la persona (este teclado vive
+                        // hasta el siguiente cuadro), el PIN no cambia (teclado ni dedo). Si cambiaba, salía «Hola, Ana» y la Entrada
+                        // se registraba con el PIN editado, de otra persona.
+                        onPinChange = { if (!isLoading && currentScreen == TimeClockScreen.PIN_ENTRY) pin = it },
                         maxLength = 10,
                         minLength = 4,
                         compact = compactSheetLayout,
