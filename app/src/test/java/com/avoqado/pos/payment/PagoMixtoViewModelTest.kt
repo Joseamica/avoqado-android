@@ -449,6 +449,111 @@ class PagoMixtoViewModelTest {
         assertEquals(emptyList<Long>(), vm.preparacionDeMesa.value.numerosAutorizados)
     }
 
+    // Codex D3 #1: la app murió entre borrar el apartado del efectivo rechazado y limpiar el intento de la mesa. Nada local puede ya
+    // mandar ese efectivo (su apartado no existe): al abrir, la mesa vuelve a cobrarse en vez de quedar en «Falta confirmar».
+    @Test fun `D3 un intento cuyo apartado ya se borro tras el rechazo deja la mesa cobrable al abrirla`() = runTest {
+        simularDiscoDePreparacion()
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, preparacionConIntento("k-rechazada"), 0L))
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+
+        assertNull(vm.preparacionDeMesa.value.intento)
+        assertEquals(emptyList<Long>(), vm.preparacionDeMesa.value.numerosAutorizados)
+        assertEquals(listOf(100_000), vm.preparacionDeMesa.value.pagos.map { it.montoCents })
+        assertTrue(vm.state.value.toString(), vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+        assertEquals("El pago anterior no se registró. Revisa la cuenta antes de cobrar.", vm.avisoPagoMixto.value)
+        coVerify(exactly = 0) {
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
+        }
+    }
+
+    // Control de lo anterior: si el apartado SIGUE en el aparato (la cola todavía puede mandarlo), la mesa espera como hoy.
+    @Test fun `D3 un intento cuyo apartado sigue en el aparato espera su confirmacion como hoy`() = runTest {
+        simularDiscoDePreparacion()
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, preparacionConIntento("k-viva"), 0L))
+        reservas["k-viva"] = PendingPaymentEntity(id = "k-viva", venueId = "venue-1", staffId = "staff-1", amountCents = 100_000,
+            tipCents = 0, method = "CASH", paymentType = "ORDER", orderId = "orden-1", syncStatus = "EN_VUELO")
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+
+        assertEquals("k-viva", vm.preparacionDeMesa.value.intento?.llave)
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
+    }
+
+    // Control: sin fila pero la cuenta trae un pago nuevo de SU importe (un cobro sin apartado que sí entró): no se suelta; espera.
+    @Test fun `D3 un intento sin fila cuya cuenta ya trae un pago de su importe espera su confirmacion`() = runTest {
+        simularDiscoDePreparacion()
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, preparacionConIntento("k-sin-apartado"), 0L))
+        val vm = modelo()
+        abrir(vm, prepararMedios = true, detalle = cuenta(total = 200_000, pagado = 100_000, falta = 100_000,
+            pagos = listOf(abono("p-quizas-mio", 100_000))))
+        runCurrent()
+
+        assertEquals("k-sin-apartado", vm.preparacionDeMesa.value.intento?.llave)
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
+    }
+
+    // Codex D3 #2: un método del negocio que cuenta como efectivo de cajón no lleva el saldo leído: su apartado no se borra tras un
+    // rechazo (sólo el efectivo puro), así que un 409 lo dejaría vivo para un «Sí se cobró». Conserva el comportamiento de antes.
+    @Test fun `D3 un metodo del negocio no manda lo que faltaba`() = runTest {
+        simularDiscoDePreparacion()
+        val vale = TenderTypeOption("vale", 1, "Vale", false, "OTHER", false, "MORE", 0, opensCashDrawer = true)
+        val vm = modelo(tiposDePago = listOf(vale))
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Otro(ManualPaymentChoice.Tender(vale)))
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            publicarSaldoTrasCobro(100_000, 0, listOf(abono("p-vale", 100_000).copy(method = "OTHER")))
+            Result.success(OrderRepository.CashPayResult("p-vale", null, recordedAmountCents = 100_000, remainingBalanceCents = 0,
+                orderPaymentStatus = "PAID"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        coVerify(exactly = 1) {
+            ordenes.recordCashPayment("orden-1", 100_000, any(), any(), any(), any(), null, vale, any(), any(), any(), any(), any(),
+                expectedRemainingCents = null)
+        }
+    }
+
+    // Codex D3 #3: otra caja LIQUIDÓ la mesa antes del envío. El SERVIDOR contesta «Order is already paid» (400, antes de D3): no se
+    // abre el cajón, no se anuncia cambio y se relee la cuenta, que ya no se ofrece para cobrar.
+    @Test fun `D3 si otra caja liquido la mesa no se abre el cajon y se relee la cuenta pagada`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(150_000))
+        val otraCaja = abono("p-otra-caja", 100_000)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            publicarSaldoTrasCobro(100_000, 0, listOf(otraCaja))
+            Result.failure(OrderRepository.ServerException(400, "Order is already paid"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        coVerify(exactly = 0) { impresora.openCashDrawer(any()) }
+        assertTrue(vm.cambiosDeMesa.value.isEmpty())
+        assertEquals(true, vm.estadoDeLaCuenta.value?.pagada)
+        assertEquals(PaymentFlowState.Error("Esta cuenta ya está pagada.", com.avoqado.pos.payment.data.model.PaymentErrorSource.SERVER),
+            vm.state.value)
+        assertNull(vm.preparacionDeMesa.value.intento)
+    }
+
+    private fun preparacionConIntento(llave: String): PreparacionDeMesa {
+        val conFila = PreparacionDeMesa().agregar(100_000, FormaPreparadaDeMesa.Efectivo(150_000))!!
+        val numero = conFila.pagos.single().numero
+        return conFila.copy(
+            numerosAutorizados = listOf(numero),
+            saldoBaseEsperadoCents = 100_000,
+            intento = com.avoqado.pos.payment.domain.IntentoDePagoPreparado(numero, llave, 100_000, 0, 100_000, operadorId = "staff-1"),
+        )
+    }
+
     // hz:52819893:D3: el cuerpo del `/pay` lleva lo que faltaba sólo en vivo (lo ya recibido nunca se rechaza) y el 409 trae su código.
     @Test fun `D3 el pay lleva lo que faltaba solo en vivo y el 409 trae su codigo`() = kotlinx.coroutines.runBlocking {
         val server = okhttp3.mockwebserver.MockWebServer().apply {
@@ -2091,6 +2196,7 @@ class PagoMixtoViewModelTest {
         cobrosLocalesDeSaldo: CobrosLocalesDeLaCuenta? = null,
         rolesDeSaldo: RoleManager? = null,
         avisosDeCambio: AvisosDeCambioDeMesa = AvisosDeCambioDeMesa(),
+        tiposDePago: List<TenderTypeOption> = emptyList(),
     ): PaymentFlowViewModel {
         every { ajustes.cashRoundingMode } returns MutableStateFlow(null)
         every { ajustes.getCurrentSettings() } returns TpvSettings(
@@ -2100,7 +2206,9 @@ class PagoMixtoViewModelTest {
         return PaymentFlowViewModel(
             orderRepository = ordenes,
             cashPaymentRepository = efectivo,
-            tenderTypeRepository = mockk(relaxed = true),
+            tenderTypeRepository = mockk<com.avoqado.pos.payment.data.TenderTypeRepository>(relaxed = true) {
+                every { tenderTypes } returns MutableStateFlow(tiposDePago)
+            },
             terminalPaymentService = terminal,
             tpvSettingsRepository = ajustes,
             paymentSyncService = mockk(relaxed = true),
