@@ -414,10 +414,11 @@ private fun PackCard(pack: KioskPack, selected: Boolean, alaVista: Boolean = fal
             if (apretado) {
                 // Apretado, el detalle y la vigencia en UN renglón (Codex r1 #19: una descripción larga se llevaba la altura).
                 // El detalle completo sigue en la cara grande y la vigencia va primero para que nunca se corte.
+                // Codex r3 #39: el paquete ELEGIDO enseña su detalle completo (dos paquetes iguales se distinguen por él).
                 Text(
                     listOfNotNull(vigenciaTexto(pack.validityDays), pack.detail).joinToString(" · "),
                     fontSize = 16.sp,
-                    maxLines = 1,
+                    maxLines = if (selected) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
