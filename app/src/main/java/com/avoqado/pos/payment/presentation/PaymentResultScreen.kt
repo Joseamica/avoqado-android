@@ -88,6 +88,9 @@ import com.avoqado.pos.designsystem.components.ManagerOverrideSheet
 import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.payment.domain.CardChargeDecision
 
+/** Un solo ancho para todo lo de esta pantalla (30-nov): antes cada bloque traía el suyo (400, 500 y 520) y nada alineaba. */
+private val ANCHO_DEL_RECIBO = 480.dp
+
 @Composable
 fun PaymentResultScreen(
     totalCents: Int,
@@ -273,6 +276,7 @@ fun PaymentResultScreen(
                     color = color.copy(alpha = 0.15f),
                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
                     modifier = Modifier
+                        .widthIn(max = ANCHO_DEL_RECIBO)
                         .fillMaxWidth()
                         .padding(bottom = AvoqadoTheme.spacing.lg),
                 ) {
@@ -313,12 +317,22 @@ fun PaymentResultScreen(
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            } else {
-                Column(Modifier.widthIn(max = 500.dp).fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.md)) {
+            }
+
+            // 30-nov (founder: «este UI está horrible»): lo urgente va primero. El cambio por entregar sale arriba de los pagos,
+            // y los pagos ya no repiten «Cambio $X» (lo dice el aviso).
+            if (avisoDeCambioDeMesa != null) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+                Box(Modifier.widthIn(max = ANCHO_DEL_RECIBO).fillMaxWidth()) { avisoDeCambioDeMesa() }
+            }
+
+            if (cuentaMixta != null) {
+                Column(Modifier.widthIn(max = ANCHO_DEL_RECIBO).fillMaxWidth().padding(top = AvoqadoTheme.spacing.lg, bottom = AvoqadoTheme.spacing.md)) {
                     FilasDePagos(
                         cuentaMixta, comprobantes, onImprimirComprobante,
                         habilitarImpresion = accionesDeRedHabilitadas && !isPrintingReceipt,
                         mostrarAjuste = true,
+                        conCambio = false,
                     )
                 }
             }
@@ -331,10 +345,7 @@ fun PaymentResultScreen(
                 }
             }
 
-            if (avisoDeCambioDeMesa != null) {
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                Box(Modifier.widthIn(max = 520.dp)) { avisoDeCambioDeMesa() }
-            } else if (method == PaymentMethod.CASH && methodLabel == null && changeCents > 0) {
+            if (avisoDeCambioDeMesa == null && method == PaymentMethod.CASH && methodLabel == null && changeCents > 0) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                 Text(
                     text = "Cambio: ${formatMoney(changeCents / 100.0)}",
@@ -350,7 +361,7 @@ fun PaymentResultScreen(
                 com.avoqado.pos.designsystem.components.PrimaryButton(
                     text = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.ENTREGAR_TARJETA,
                     onClick = onDone,
-                    modifier = Modifier.widthIn(max = 400.dp),
+                    modifier = Modifier.widthIn(max = ANCHO_DEL_RECIBO),
                     fullWidth = true,
                     tecla = "Esc",
                 )
@@ -363,7 +374,7 @@ fun PaymentResultScreen(
                     color = Success.copy(alpha = 0.15f),
                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
                     modifier = Modifier
-                        .widthIn(max = 400.dp)
+                        .widthIn(max = ANCHO_DEL_RECIBO)
                         .fillMaxWidth(),
                 ) {
                     Text(
@@ -390,7 +401,7 @@ fun PaymentResultScreen(
                     TarjetaDeSellos(
                         tarjeta = tarjeta,
                         modifier = Modifier
-                            .widthIn(max = 400.dp)
+                            .widthIn(max = ANCHO_DEL_RECIBO)
                             .fillMaxWidth(),
                     )
                 } else {
@@ -398,7 +409,7 @@ fun PaymentResultScreen(
                         color = if (renglonDelSello.positivo) Success.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
                         modifier = Modifier
-                            .widthIn(max = 400.dp)
+                            .widthIn(max = ANCHO_DEL_RECIBO)
                             .fillMaxWidth(),
                     ) {
                         Text(
@@ -415,7 +426,7 @@ fun PaymentResultScreen(
 
             Column(
                 modifier = Modifier
-                    .widthIn(max = 400.dp)
+                    .widthIn(max = ANCHO_DEL_RECIBO)
                     .fillMaxWidth(),
             ) {
                 // D39 (Flautas, 21-nov): con sólo el enlace «Venta nueva» la cajera creía que tenía que imprimir. «Sin

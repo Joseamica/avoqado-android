@@ -499,6 +499,8 @@ internal fun FilasDePagos(
     onVerRegistrado: ((String) -> Unit)? = null,
     /** Dentro de la tarjeta «Pagos» el título ya está arriba. */
     conTitulo: Boolean = true,
+    /** En el recibo el cambio ya lo dice el aviso «Entrega el cambio»: la fila no lo repite (30-nov). */
+    conCambio: Boolean = true,
 ) {
     val espacio = AvoqadoTheme.spacing
     Column(
@@ -532,7 +534,7 @@ internal fun FilasDePagos(
                         RenglonDeImporte("Redondeo", com.avoqado.pos.payment.domain.importeDeRedondeo(pago.redondeoCents))
                     }
                     pago.recibidoCents?.let { recibido ->
-                        val cambio = pago.cambioCents?.takeIf { it > 0 || onVerRegistrado != null }
+                        val cambio = pago.cambioCents?.takeIf { conCambio && (it > 0 || onVerRegistrado != null) }
                             ?.let { " · Cambio ${formatMoneyFromCents(it)}" }.orEmpty()
                         Text("Recibido ${formatMoneyFromCents(recibido)}$cambio", style = MaterialTheme.typography.bodySmall)
                     }

@@ -1377,31 +1377,49 @@ private fun LecturaDeCuentaDeMesa(
 internal fun CambioConfirmadoDeMesa(cambios: List<PaymentFlowViewModel.CambioDeMesa>, onEntendido: () -> Unit) {
     // v5 (29-nov): el cajón se abre al cobrar, así que aquí se vuelve a decir en grande cuánto entregar, como el «Change due» de Toast.
     // Opción B del founder: con varios efectivos, un cambio por pago y a quién le toca; nunca un total sumado.
+    // 30-nov (founder: «este UI está horrible»): cada cambio en su renglón (monto a la izquierda, a quién a la derecha),
+    // separados, y «Listo» es un botón ancho abajo, no un texto suelto a media tarjeta.
     val oscuro = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val verde = if (oscuro) com.avoqado.pos.designsystem.theme.Success else com.avoqado.pos.designsystem.theme.DiscountText
+    val espacio = AvoqadoTheme.spacing
     androidx.compose.material3.Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = androidx.compose.foundation.shape.RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
         color = com.avoqado.pos.designsystem.theme.Success.copy(alpha = 0.14f),
         contentColor = verde,
     ) {
-        Row(
-            Modifier.padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+        Column(Modifier.padding(espacio.md), verticalArrangement = Arrangement.spacedBy(espacio.md)) {
+            Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
                 Text(
                     if (cambios.size == 1) "Entrega el cambio" else "Entrega el cambio de cada pago",
                     style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
                 )
-                for (cambio in cambios) {
-                    Text(formatMoneyFromCents(cambio.cents), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                    if (cambios.size > 1) Text(aQuienLeToca(cambio), style = MaterialTheme.typography.bodyMedium)
+                for ((indice, cambio) in cambios.withIndex()) {
+                    if (indice > 0) androidx.compose.material3.HorizontalDivider(color = verde.copy(alpha = 0.3f))
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = espacio.xs),
+                        horizontalArrangement = Arrangement.spacedBy(espacio.md),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(formatMoneyFromCents(cambio.cents), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                        if (cambios.size > 1) {
+                            Text(
+                                aQuienLeToca(cambio), style = MaterialTheme.typography.bodyMedium,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
                 }
             }
-            TextButton(onClick = onEntendido, modifier = Modifier.sinTeclasDeClic(LocalEsEscritorio.current)) {
-                Text("Listo", color = verde)
-            }
+            androidx.compose.material3.Button(
+                onClick = onEntendido,
+                modifier = Modifier.fillMaxWidth().sinTeclasDeClic(LocalEsEscritorio.current),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = verde,
+                    contentColor = if (oscuro) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White,
+                ),
+            ) { Text("Listo", fontWeight = FontWeight.SemiBold) }
         }
     }
 }
