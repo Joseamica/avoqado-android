@@ -742,6 +742,11 @@ class KDSViewModel @Inject constructor(
                     .collect {
                         locales = it
                         publicar(desdeServidor = false, sonar = !primera)
+                        // hz:6ee38407:D4 (Codex r2 #2): si lo guardado llegó DESPUÉS de la primera lectura del tablero, esa lectura
+                        // no preguntó por estas copias: una lectura más, sólo si alguna no la devolvió el SERVIDOR (no bloquea nada).
+                        if (primera && estacionDelServidor == tablero.estacion.id && foliosPorPreguntar(it, delServidor).isNotEmpty()) {
+                            viewModelScope.launch { refrescarTablero(conCerradas = true) }
+                        }
                         primera = false
                     }
             }
@@ -785,7 +790,8 @@ class KDSViewModel @Inject constructor(
         delServidor = emptyList()
         estacionDelServidor = null
         sincronizarReceptor()
-        viewModelScope.launch { refrescarTablero() }
+        // Codex r2 #2 (D4): la primera lectura de la estación elegida también pide los cierres y pregunta por sus copias.
+        viewModelScope.launch { refrescarTablero(conCerradas = true) }
     }
 
     fun cambiarEstacion() {

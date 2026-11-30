@@ -1313,6 +1313,35 @@ class KDSViewModelTest {
         coVerify { repo.fetchBoardPage("st-barra", 0, true, listOf("round:viejo:st-barra")) }
     }
 
+    /** hz:6ee38407:D4 (Codex r2 #2): lo guardado llega DESPUÉS de la primera lectura: una lectura más pregunta por esas copias. */
+    @Test
+    fun `D4 si las copias guardadas llegan tarde se lee otra vez preguntando por ellas`() = runTest {
+        val guardadas = MutableSharedFlow<List<KdsTicketLocal>>()
+        every { ticketsLocales.deLaEstacion(any(), any()) } returns guardadas
+        val vm = armar(comandas = listOf(comanda("k2", 2_000)))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        coVerify(exactly = 0) { repo.fetchBoardPage("st-barra", 0, true, listOf("round:tarde:st-barra")) }
+
+        guardadas.emit(listOf(local("round:tarde:st-barra", 900)))
+        runCurrent()
+        coVerify(exactly = 1) { repo.fetchBoardPage("st-barra", 0, true, listOf("round:tarde:st-barra")) }
+        job.cancelAndJoin()
+    }
+
+    /** hz:6ee38407:D4 (Codex r2 #2): elegir la estación a mano también pregunta por sus copias en la primera lectura. */
+    @Test
+    fun `D4 al elegir la estacion a mano la primera lectura pide los cierres y pregunta por las copias`() = runTest {
+        config = PrintConfig(stations = listOf(barra, StationInfo(id = "st-cocina", name = "Cocina", hasKitchenDisplay = true)), version = "v1")
+        val vm = armar(comandas = listOf(comanda("k2", 2_000)))
+        backgroundScope.launch { vm.mientrasSeVe() } // sólo con la pantalla abierta se observan las copias guardadas
+        runCurrent()
+        locales.value = listOf(local("round:viejo:st-cocina", 900).copy(stationId = "st-cocina"))
+        vm.elegirEstacion("st-cocina")
+        runCurrent()
+        coVerify { repo.fetchBoardPage("st-cocina", 0, true, listOf("round:viejo:st-cocina")) }
+    }
+
     // MARK: - D14 (Flautas, 20-nov): la ventana minimizada de WINDOWS
 
     /**
