@@ -749,8 +749,12 @@ fun PaymentFlowScreen(
                     onRetryTerminals = { viewModel.probeTerminalAvailability(background = false) },
                     // D15: con $0 no hay nada que dividir.
                     onSplitImporte = onSplitImporte.takeUnless { viewModel.ventaRapidaEnCero() ||
-                        (pagoMixto != null && sinRedEnElCobro) || preparacion?.pagos?.isNotEmpty() == true }?.let { dividir ->
+                        (pagoMixto != null && sinRedEnElCobro) || preparacion?.pagos?.isNotEmpty() == true ||
+                        // Codex recibo r4: con un cambio por entregar a la vista, primero «Listo». El recibo de «Dividir cuenta» no
+                        // enseña el aviso de la mesa y el cliente del abono podía irse sin su cambio.
+                        cambiosDeMesa.isNotEmpty() }?.let { dividir ->
                         abrirDividir@{
+                            if (viewModel.cambiosDeMesa.value.isNotEmpty()) return@abrirDividir
                             val saldoConfirmadoCents = if (habilitarPagoMixtoDeMesa) {
                                 if (!toqueDeLaFaseVigente(currentState)) return@abrirDividir
                                 if (viewModel.preparacionDeMesa.value?.pagos?.isNotEmpty() == true) return@abrirDividir
