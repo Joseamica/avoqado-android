@@ -1785,6 +1785,51 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
     }
 
+    // hz:52819893:D4 (Codex d3-d4 #6): A registra $400 con $500 y, sin tocar «Listo», registra el siguiente abono. Empezar ese registro no
+    // borra los $100 por entregar: si el abono nuevo falla, el aviso sigue (aquí y tras el plano). Sólo «Listo» lo quita.
+    @Test fun `D4 el siguiente abono no borra el cambio pendiente aunque falle`() = runTest {
+        simularDiscoDePreparacion()
+        val avisos = AvisosDeCambioDeMesa()
+        val vm = modelo(avisosDeCambio = avisos)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(40_000, FormaPreparadaDeMesa.Efectivo(50_000))
+        vm.prepararPagoDeMesa(60_000, FormaPreparadaDeMesa.Efectivo(100_000))
+        val primero = abono("p-1", 40_000)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            publicarSaldoTrasCobro(40_000, 60_000, listOf(primero))
+            Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 60_000, orderPaymentStatus = "PARTIAL"))
+        }
+        val foto = vm.preparacionDeMesa.value
+        vm.registrarPreparadosDeMesa(foto, numeroDeAbono = foto.pagos.first().numero)
+        runCurrent()
+        assertEquals(listOf(10_000), vm.cambiosDeMesa.value.map { it.cents })
+        val completado = requireNotNull(vm.consumeCompletion())
+        val conAbono = cuenta(pagado = 40_000, falta = 60_000, pagos = listOf(primero))
+        abrir(vm, prepararMedios = true, semilla = completado.remainingBalanceCents, continuacion = true, detalle = conAbono)
+        runCurrent()
+        assertEquals(listOf(60_000), vm.preparacionDeMesa.value.pagos.map { it.montoCents })
+
+        val otraCaja = abono("p-otra-caja", 20_000)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            publicarSaldoTrasCobro(60_000, 40_000, listOf(primero, otraCaja))
+            Result.failure(OrderRepository.ServerException(409,
+                "La cuenta M-1 cambió mientras se cobraba: otra caja abonó y ahora falta \$400.00. No se registró este efectivo.",
+                codigo = "ORDER_BALANCE_CHANGED"))
+        }
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        coVerify(exactly = 2) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
+        assertEquals(listOf(10_000), vm.cambiosDeMesa.value.map { it.cents })
+        val trasElPlano = modelo(avisosDeCambio = avisos)
+        abrir(trasElPlano, semilla = 40_000, detalle = cuenta(pagado = 60_000, falta = 40_000, pagos = listOf(primero, otraCaja)),
+            apertura = "tras-el-plano")
+        runCurrent()
+        assertEquals(listOf(10_000), trasElPlano.cambiosDeMesa.value.map { it.cents })
+    }
+
     @Test fun `D4 un cambio de hace mas de 12 h ya no sale al volver a la mesa`() = runTest {
         var ahora = 1_000_000L
         val avisos = AvisosDeCambioDeMesa { ahora }
