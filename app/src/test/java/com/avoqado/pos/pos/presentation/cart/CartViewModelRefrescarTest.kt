@@ -1,0 +1,111 @@
+package com.avoqado.pos.pos.presentation.cart
+
+import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.areatickets.data.AreaTicketRepository
+import com.avoqado.pos.auth.data.AuthRepository
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
+import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.payment.data.OrderRepository
+import com.avoqado.pos.payment.data.PayLaterQueue
+import com.avoqado.pos.pos.data.ActiveCartState
+import com.avoqado.pos.pos.data.ClassCheckoutSeed
+import com.avoqado.pos.pos.data.DiscountsRepository
+import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.pos.data.SavedCartsRepository
+import com.avoqado.pos.pos.data.StaffRepository
+import com.avoqado.pos.pos.data.model.Discount
+import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.ProductCategory
+import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
+import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
+import com.avoqado.pos.tables.data.TableSession
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+
+/**
+ * hz:30fbc2d6:D1 · el ⟳ de «Cobrar» traía los productos pero NO los descuentos: un descuento por categoría creado en el panel
+ * (30-nov) no salía en la ficha del producto («Este artículo no tiene descuentos propios») hasta reabrir la app, porque el
+ * carrito sólo pide los descuentos al nacer y al cambiar de sucursal.
+ */
+class CartViewModelRefrescarTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private val productsRepository = mockk<ProductsRepository>(relaxed = true)
+    private val discountsRepository = mockk<DiscountsRepository>(relaxed = true)
+    private val authRepository = mockk<AuthRepository>(relaxed = true)
+    private val secureStorage = mockk<SecureStorage>(relaxed = true)
+    private val staffRepository = mockk<StaffRepository>(relaxed = true)
+    private val classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true)
+    private val monitor = mockk<ConnectivityMonitor>(relaxed = true)
+
+    @Before
+    fun setup() {
+        every { productsRepository.products } returns MutableStateFlow<List<Product>>(emptyList())
+        every { productsRepository.categories } returns MutableStateFlow<List<ProductCategory>>(emptyList())
+        every { productsRepository.isLoading } returns MutableStateFlow(false)
+        every { discountsRepository.discounts } returns MutableStateFlow<List<Discount>>(emptyList())
+        every { authRepository.venueSwitched } returns MutableSharedFlow(extraBufferCapacity = 1)
+        every { classCheckoutSeed.consume() } returns null
+        every { secureStorage.venueId } returns "venue-1"
+        every { secureStorage.userId } returns "user-1"
+        every { secureStorage.accessToken } returns "token"
+        every { secureStorage.giftCardRequestsJson } returns null
+        every { monitor.isConnected } returns MutableStateFlow(true)
+        every { monitor.isServerReachable } returns MutableStateFlow(true)
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
+    }
+
+    private fun carrito(): CartViewModel = CartViewModel(
+        productsRepository = productsRepository,
+        discountsRepository = discountsRepository,
+        savedCartsRepository = SavedCartsRepository(PrefsDeDosCapas().context),
+        authRepository = authRepository,
+        secureStorage = secureStorage,
+        activeCartState = mockk<ActiveCartState>(relaxed = true),
+        orderRepository = mockk<OrderRepository>(relaxed = true),
+        staffRepository = staffRepository,
+        classCheckoutSeed = classCheckoutSeed,
+        validateReferralUseCase = mockk<ValidateReferralUseCase>(relaxed = true),
+        captureReferralUseCase = mockk<CaptureReferralUseCase>(relaxed = true),
+        planManager = PlanManager(secureStorage),
+        tableSession = TableSession(),
+        customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
+        areaTicketRepository = mockk<AreaTicketRepository>(relaxed = true),
+        walletScanRepository = mockk(relaxed = true),
+        connectivityMonitor = monitor,
+        payLaterQueue = mockk<PayLaterQueue>(relaxed = true),
+        managerOverrideCoordinator = mockk<ManagerOverrideCoordinator>(relaxed = true),
+    )
+
+    @Test
+    fun `P2 el boton de refrescar de Cobrar tambien vuelve a pedir los descuentos`() {
+        val vm = carrito()
+        // Al nacer pide una vez cada lista (loadData).
+        coVerify(exactly = 1) { discountsRepository.fetchDiscounts(any()) }
+
+        vm.refreshProducts()
+
+        coVerify(exactly = 2) { discountsRepository.fetchDiscounts(any()) }
+    }
+
+    @Test
+    fun `P2 el boton de refrescar sigue trayendo los productos`() {
+        val vm = carrito()
+        coVerify(exactly = 1) { productsRepository.fetchProducts(any(), any()) }
+
+        vm.refreshProducts()
+
+        coVerify(exactly = 2) { productsRepository.fetchProducts(any(), any()) }
+    }
+}
