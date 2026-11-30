@@ -44,6 +44,7 @@ import com.avoqado.pos.payment.domain.DesenlaceDeCancelacion
 import com.avoqado.pos.payment.domain.RepartoDeParte
 import com.avoqado.pos.payment.domain.TenderTypeOption
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
+import com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.CartState
@@ -1656,6 +1657,66 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
+    // hz:52819893:D4 (Codex v5 r5 #6): el cajero sale al PLANO sin tocar «Listo»; el plano destruye la pantalla y su ViewModel.
+    @Test fun `D4 el cambio pendiente sobrevive a que el plano destruya la pantalla y vuelve en la misma mesa`() = runTest {
+        val avisos = AvisosDeCambioDeMesa()
+        val vm = modelo(avisosDeCambio = avisos)
+        abrir(vm, apertura = "primera-parte")
+        runCurrent()
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 40_000))
+        }
+        val conAbono = publicarSaldoTrasCobro(40_000, 60_000, listOf(abono("p-cash", 40_000)))
+        vm.elegirEfectivoMixto(40_000)
+        vm.confirmCashCustom(50_000)
+        runCurrent()
+        val cambio = vm.cambiosDeMesa.value.single()
+        assertEquals(10_000, cambio.cents)
+
+        // Otra mesa, en una pantalla nueva (la de antes se destruye): no ve el cambio de la primera.
+        val otraMesa = modelo(avisosDeCambio = avisos)
+        abrir(otraMesa, orderId = "orden-2", apertura = "otra-mesa")
+        runCurrent()
+        assertTrue(otraMesa.cambiosDeMesa.value.isEmpty())
+
+        // De vuelta a la primera mesa, otra pantalla nueva: el aviso sigue hasta «Listo».
+        val deVuelta = modelo(avisosDeCambio = avisos)
+        abrir(deVuelta, semilla = 60_000, detalle = conAbono, apertura = "de-vuelta")
+        runCurrent()
+        assertEquals(listOf(cambio), deVuelta.cambiosDeMesa.value)
+        deVuelta.entenderCambiosDeMesa(listOf(cambio))
+        assertTrue(deVuelta.cambiosDeMesa.value.isEmpty())
+
+        val trasListo = modelo(avisosDeCambio = avisos)
+        abrir(trasListo, semilla = 60_000, detalle = conAbono, apertura = "tras-listo")
+        runCurrent()
+        assertTrue(trasListo.cambiosDeMesa.value.isEmpty())
+        coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun `D4 un cambio de hace mas de 12 h ya no sale al volver a la mesa`() = runTest {
+        var ahora = 1_000_000L
+        val avisos = AvisosDeCambioDeMesa { ahora }
+        val vm = modelo(avisosDeCambio = avisos)
+        abrir(vm, apertura = "primera-parte")
+        runCurrent()
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 40_000))
+        }
+        val conAbono = publicarSaldoTrasCobro(40_000, 60_000, listOf(abono("p-cash", 40_000)))
+        vm.elegirEfectivoMixto(40_000)
+        vm.confirmCashCustom(50_000)
+        runCurrent()
+        assertEquals(listOf(10_000), vm.cambiosDeMesa.value.map { it.cents })
+
+        ahora += AvisosDeCambioDeMesa.VIGENCIA_MS
+        val deVuelta = modelo(avisosDeCambio = avisos)
+        abrir(deVuelta, semilla = 60_000, detalle = conAbono, apertura = "al-dia-siguiente")
+        runCurrent()
+        assertTrue(deVuelta.cambiosDeMesa.value.isEmpty())
+    }
 
     @Test fun `B el cambio sigue a la vista tras Reintentar hasta que el cajero toca Listo`() = runTest {
         val vm = modelo()
@@ -1894,6 +1955,7 @@ class PagoMixtoViewModelTest {
         cobroConSaldo: CobroConSaldoCoordinator? = null,
         cobrosLocalesDeSaldo: CobrosLocalesDeLaCuenta? = null,
         rolesDeSaldo: RoleManager? = null,
+        avisosDeCambio: AvisosDeCambioDeMesa = AvisosDeCambioDeMesa(),
     ): PaymentFlowViewModel {
         every { ajustes.cashRoundingMode } returns MutableStateFlow(null)
         every { ajustes.getCurrentSettings() } returns TpvSettings(
@@ -1927,6 +1989,7 @@ class PagoMixtoViewModelTest {
             cobroConSaldo = cobroConSaldo,
             cobrosLocalesDeSaldo = cobrosLocalesDeSaldo,
             rolesDeSaldo = rolesDeSaldo,
+            avisosDeCambio = avisosDeCambio,
         ).also { almacen.put("cobro", it) }
     }
 

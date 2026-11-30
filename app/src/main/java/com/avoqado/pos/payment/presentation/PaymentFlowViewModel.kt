@@ -327,6 +327,11 @@ class PaymentFlowViewModel @Inject constructor(
      * siempre el singleton; sin la casilla y la credencial ([com.avoqado.pos.maquina.MaquinaDeEfectivo.activa]) todo queda como hoy.
      */
     private val maquinaDeEfectivo: com.avoqado.pos.maquina.MaquinaDeEfectivo? = null,
+    /**
+     * hz:52819893:D4: los cambios por entregar, por cuenta y sólo en memoria: sobreviven a que el plano destruya esta pantalla. Hilt y
+     * Guice inyectan siempre el singleton; el default (uno propio) es para las pruebas que arman el VM a mano.
+     */
+    private val avisosDeCambio: AvisosDeCambioDeMesa = AvisosDeCambioDeMesa(),
 ) : ViewModel() {
     /**
      * C5: la máquina vista desde este cobro. Su `vista` es null sin la máquina activa en esta PC (todo como hoy); con ella, el punto
@@ -3002,29 +3007,30 @@ class PaymentFlowViewModel @Inject constructor(
      * Nunca se suma: dos personas que pagan en efectivo ven cada quien el suyo, y una interrupción no lo mezcla.
      */
     data class CambioDeMesa(val paymentId: String, val cents: Int, val pagadoCents: Int, val recibidoCents: Int)
+    /** Lo que se ve: la copia de [avisosDeCambio] para la cuenta abierta. La lista de verdad vive allá (D4: sobrevive al plano). */
     private val _cambiosDeMesa = MutableStateFlow<List<CambioDeMesa>>(emptyList())
     internal val cambiosDeMesa = _cambiosDeMesa.asStateFlow()
 
-    /** Llave local de un cambio cuyo pago todavía no tiene id del SERVIDOR (efectivo en cola). */
-    private var aperturasDeCajonDeMesa = 0
+    private fun mostrarCambiosDeMesa() {
+        _cambiosDeMesa.value = aperturaMixta?.let { avisosDeCambio.leer(it.venueId, it.orderId) }.orEmpty()
+    }
 
     /** «Listo»: el cajero ya entregó los cambios que estaban a la vista. Es lo único que los quita. */
     internal fun entenderCambiosDeMesa(entregados: List<CambioDeMesa>) {
         val ids = entregados.map { it.paymentId }.toSet()
+        aperturaMixta?.let { avisosDeCambio.quitar(it.venueId, it.orderId, ids) }
         _cambiosDeMesa.value = _cambiosDeMesa.value.filterNot { it.paymentId in ids }
     }
 
     private fun olvidarCambiosDeMesa() {
+        aperturaMixta?.let { avisosDeCambio.olvidar(it.venueId, it.orderId) }
         _cambiosDeMesa.value = emptyList()
     }
 
-    private fun anotarCambioDeMesa(paymentId: String, cambioCents: Int, recibidoCents: Int) {
+    private fun anotarCambioDeMesa(cuenta: AperturaMixta, paymentId: String, cambioCents: Int, recibidoCents: Int) {
         if (cambioCents <= 0) return
-        val cambio = CambioDeMesa(paymentId, cambioCents, recibidoCents - cambioCents, recibidoCents)
-        val actual = _cambiosDeMesa.value
-        _cambiosDeMesa.value = if (actual.any { it.paymentId == paymentId }) {
-            actual.map { if (it.paymentId == paymentId) cambio else it }
-        } else actual + cambio
+        avisosDeCambio.anotar(cuenta.venueId, cuenta.orderId, CambioDeMesa(paymentId, cambioCents, recibidoCents - cambioCents, recibidoCents))
+        mostrarCambiosDeMesa()
     }
     private val _comprobantesDeTarjeta = MutableStateFlow<Map<String, ComprobanteDeTarjeta>>(emptyMap())
     val comprobantesDeTarjeta: StateFlow<Map<String, ComprobanteDeTarjeta>> = _comprobantesDeTarjeta.asStateFlow()
@@ -3578,8 +3584,9 @@ class PaymentFlowViewModel @Inject constructor(
         // Codex v5 r3 (dirección «un solo aviso»): el cambio se anota cuando se abre el cajón —con red o en cola— y sólo
         // «Listo» lo quita. Ninguna relectura del SERVIDOR lo agrega ni lo borra, así no se pide dos veces ni se pierde.
         if (efectivoRecibidoCents != null) {
-            val clave = exito.paymentId?.takeIf { it.isNotBlank() } ?: "cajon-${++aperturasDeCajonDeMesa}"
-            anotarCambioDeMesa(clave, exito.changeAmount, efectivoRecibidoCents)
+            // Sin id del SERVIDOR (efectivo en cola), una llave única en toda la app: otra pantalla no puede pisar un aviso pendiente.
+            val clave = exito.paymentId?.takeIf { it.isNotBlank() } ?: "cajon-${java.util.UUID.randomUUID()}"
+            anotarCambioDeMesa(intento.apertura, clave, exito.changeAmount, efectivoRecibidoCents)
         }
         val ultimos4 = tarjeta?.cardLastFour?.takeIf { it.length == 4 && it.all { digito -> digito in '0'..'9' } }
         exito.paymentId?.takeIf { it.isNotBlank() }?.let { pago ->
@@ -4549,10 +4556,9 @@ class PaymentFlowViewModel @Inject constructor(
             _printResult.value = null
             _printSending.value = false
         }
-        // Codex v5 r4: el aviso del cambio sigue mientras sea la misma cuenta (también al salir y volver a «Pagar»), hasta «Listo».
-        val mismaCuenta = aperturaMixta != null && aperturaMixtaAnterior?.orderId == aperturaMixta?.orderId &&
-            aperturaMixtaAnterior?.venueId == aperturaMixta?.venueId
-        if (!mismaCuenta) olvidarCambiosDeMesa()
+        // Codex v5 r4 y hz:52819893:D4: el aviso del cambio es de la cuenta, hasta «Listo». Otra cuenta enseña los suyos sin borrar
+        // los de ésta, y volver a esta mesa (también en una pantalla nueva, tras el plano) los vuelve a enseñar.
+        mostrarCambiosDeMesa()
         if (!continuaMismaMesa) {
             etiquetasDeAbonosLocales.clear()
             efectivoDePartes.clear()
