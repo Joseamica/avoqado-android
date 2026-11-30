@@ -2,6 +2,8 @@ package com.avoqado.pos.escritorio
 
 import android.view.View
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -14,6 +16,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import com.avoqado.escritorio.ContextoDeEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -55,6 +58,7 @@ class ReciboDeMesaMixtaEnLaEscenaTest {
         oscuro: Boolean,
         laCuenta: EstadoDeLaCuenta = cuenta,
         enElAviso: List<CambioDeMesa> = cambios,
+        aviso: MutableState<List<CambioDeMesa>> = mutableStateOf(enElAviso),
     ) = setContent {
         CompositionLocalProvider(LocalContext provides contexto, LocalConfiguration provides contexto.resources.configuration,
             LocalView provides View(contexto)) {
@@ -63,9 +67,11 @@ class ReciboDeMesaMixtaEnLaEscenaTest {
                     totalCents = 10_000, method = PaymentMethod.CASH, paymentId = "p-2", cuentaMixta = laCuenta,
                     // Igual que la pantalla de cobro: el aviso no pinta nada si está vacío.
                     avisoDeCambioDeMesa = {
-                        if (enElAviso.isNotEmpty()) CambioConfirmadoDeMesa(enElAviso, pagosDeLaCuenta = laCuenta.pagos.size) {}
+                        if (aviso.value.isNotEmpty()) {
+                            CambioConfirmadoDeMesa(aviso.value, pagosDeLaCuenta = laCuenta.pagos.size) { aviso.value = emptyList() }
+                        }
                     },
-                    pagosConCambioEnElAviso = enElAviso.mapTo(HashSet()) { it.paymentId },
+                    cambiosDelAviso = aviso.value.map { it.recibidoCents to it.cents },
                     hayImpresoraDeRecibos = false, onConfigurarImpresora = {},
                     onSendWhatsApp = {}, onSendEmail = {}, onDone = {},
                 )
@@ -111,6 +117,22 @@ class ReciboDeMesaMixtaEnLaEscenaTest {
         onNodeWithText("Entrega el cambio").assertExists()
         onNodeWithText("a quien pagó $50.00 con $100.00").assertExists()
         onAllNodesWithText("Cambio", substring = true).assertCountEquals(0)
+    }
+
+    // Codex recibo r2 #1: el efectivo se cobró en cola y el aviso trae la llave del cajón, no el id del SERVIDOR. Igual no se repite.
+    @Test fun `el aviso de un efectivo en cola tampoco se repite en su fila`() = runDesktopComposeUiTest(760, 660) {
+        recibo(oscuro = false, enElAviso = listOf(CambioDeMesa("cajon-1", 4_000, 6_000, 10_000), CambioDeMesa("cajon-2", 1_000, 4_000, 5_000)))
+        onAllNodesWithText("Cambio", substring = true).assertCountEquals(0)
+    }
+
+    // Codex recibo r2 #2: tras «Listo» el cambio ya se entregó: no reaparece en la fila.
+    @Test fun `tras Listo el cambio no reaparece en las filas`() = runDesktopComposeUiTest(760, 660) {
+        recibo(oscuro = false)
+        onNodeWithText("Listo").performClick()
+        waitForIdle()
+        onAllNodesWithText("Entrega el cambio", substring = true).assertCountEquals(0)
+        onAllNodesWithText("Cambio", substring = true).assertCountEquals(0)
+        onNodeWithText("Recibido $100.00").assertExists()
     }
 
     private fun ComposeUiTest.capturar(nombre: String) {

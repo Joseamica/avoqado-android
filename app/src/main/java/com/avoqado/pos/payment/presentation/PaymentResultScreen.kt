@@ -42,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,8 +108,8 @@ fun PaymentResultScreen(
      * pantalla no dice «Cambio:» por su cuenta (lo que ya se entregó no vuelve a salir).
      */
     avisoDeCambioDeMesa: (@Composable () -> Unit)? = null,
-    /** Los pagos cuyo cambio dice ese aviso: sus filas no lo repiten. */
-    pagosConCambioEnElAviso: Set<String> = emptySet(),
+    /** (recibido, cambio) de lo que dice ese aviso ahora: sus filas no lo repiten. */
+    cambiosDelAviso: List<Pair<Int, Int>> = emptyList(),
     /** Redondeo de efectivo: «Venta $39.92 · Redondeo +$0.08» en gris bajo lo cobrado ([totalCents]). null = sin redondeo. */
     lineaDeRedondeo: String? = null,
     isQueued: Boolean = false,
@@ -328,13 +329,18 @@ fun PaymentResultScreen(
                 Box(Modifier.widthIn(max = ANCHO_DEL_RECIBO).fillMaxWidth()) { avisoDeCambioDeMesa() }
             }
 
+            // Codex recibo r2 #2: lo que el aviso ya dijo en esta pantalla, aunque «Listo» lo haya quitado. Tras entregarlo, el
+            // cambio no reaparece en la fila.
+            var avisados by remember { mutableStateOf(emptyList<Pair<Int, Int>>()) }
+            val yaAvisados = juntarAvisados(avisados, cambiosDelAviso)
+            SideEffect { avisados = yaAvisados }
             if (cuentaMixta != null) {
                 Column(Modifier.widthIn(max = ANCHO_DEL_RECIBO).fillMaxWidth().padding(top = AvoqadoTheme.spacing.lg, bottom = AvoqadoTheme.spacing.md)) {
                     FilasDePagos(
                         cuentaMixta, comprobantes, onImprimirComprobante,
                         habilitarImpresion = accionesDeRedHabilitadas && !isPrintingReceipt,
                         mostrarAjuste = true,
-                        cambioEnElAviso = pagosConCambioEnElAviso,
+                        cambiosYaAvisados = yaAvisados,
                     )
                 }
             }
@@ -1462,3 +1468,10 @@ fun PaymentLoadingView() {
 
 internal fun controlDeReciboDeTarjeta(cuenta: Boolean, conectado: Boolean, servidor: Boolean, disponible: Boolean): Boolean = disponible && (!cuenta || conectado && servidor)
 internal fun cerrarDialogoDeRecibo(peticionDespachada: Boolean): Boolean = peticionDespachada
+
+/** Junta dos listas de (recibido, cambio) sin duplicar: de cada importe, las veces que más se haya visto. */
+internal fun juntarAvisados(antes: List<Pair<Int, Int>>, ahora: List<Pair<Int, Int>>): List<Pair<Int, Int>> {
+    val a = antes.groupingBy { it }.eachCount()
+    val b = ahora.groupingBy { it }.eachCount()
+    return (a.keys + b.keys).flatMap { llave -> List(maxOf(a[llave] ?: 0, b[llave] ?: 0)) { llave } }
+}

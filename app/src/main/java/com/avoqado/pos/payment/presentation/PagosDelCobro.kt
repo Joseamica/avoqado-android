@@ -500,10 +500,12 @@ internal fun FilasDePagos(
     /** Dentro de la tarjeta «Pagos» el título ya está arriba. */
     conTitulo: Boolean = true,
     /**
-     * Pagos cuyo cambio ya dice el aviso «Entrega el cambio» de arriba: su fila no lo repite (30-nov). Los demás lo siguen
-     * diciendo, p. ej. un abono anterior cuyo aviso se perdió al reiniciar la app (Codex recibo r1 #1).
+     * (recibido, cambio) de los cambios que ya dijo el aviso «Entrega el cambio» en esta pantalla: esas filas no lo repiten
+     * (30-nov). Los demás lo siguen diciendo, p. ej. un abono anterior cuyo aviso se perdió al reiniciar la app (Codex recibo
+     * r1 #1). Por importe y no por id: un efectivo en cola se avisa con una llave del cajón y su fila llega con el id del
+     * SERVIDOR (r2 #1). Si algo no cuadra, la fila lo repite: repetir es seguro, esconder no.
      */
-    cambioEnElAviso: Set<String> = emptySet(),
+    cambiosYaAvisados: List<Pair<Int, Int>> = emptyList(),
 ) {
     val espacio = AvoqadoTheme.spacing
     Column(
@@ -514,6 +516,7 @@ internal fun FilasDePagos(
         if (cuenta.pagos.isEmpty() && preparados.isEmpty()) {
             Text("Aún no hay pagos.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        val porTachar = cambiosYaAvisados.groupingBy { it }.eachCount().toMutableMap()
         for ((indice, pago) in cuenta.pagos.withIndex()) {
             if (conTitulo || indice > 0) HorizontalDivider()
             Row(
@@ -537,7 +540,10 @@ internal fun FilasDePagos(
                         RenglonDeImporte("Redondeo", com.avoqado.pos.payment.domain.importeDeRedondeo(pago.redondeoCents))
                     }
                     pago.recibidoCents?.let { recibido ->
-                        val cambio = pago.cambioCents?.takeIf { pago.paymentId !in cambioEnElAviso && (it > 0 || onVerRegistrado != null) }
+                        val llave = recibido to (pago.cambioCents ?: 0)
+                        val yaAvisado = (porTachar[llave] ?: 0) > 0
+                        if (yaAvisado) porTachar[llave] = porTachar.getValue(llave) - 1
+                        val cambio = pago.cambioCents?.takeIf { !yaAvisado && (it > 0 || onVerRegistrado != null) }
                             ?.let { " · Cambio ${formatMoneyFromCents(it)}" }.orEmpty()
                         Text("Recibido ${formatMoneyFromCents(recibido)}$cambio", style = MaterialTheme.typography.bodySmall)
                     }

@@ -925,7 +925,7 @@ fun PaymentFlowScreen(
                             else -> currentState.changeAmount
                         },
                         avisoDeCambioDeMesa = avisoDelCambio.takeIf { resultadoDeMesa != null },
-                        pagosConCambioEnElAviso = if (resultadoDeMesa != null) cambiosDeMesa.mapTo(HashSet()) { it.paymentId } else emptySet(),
+                        cambiosDelAviso = if (resultadoDeMesa != null) cambiosDeMesa.map { it.recibidoCents to it.cents } else emptyList(),
                         lineaDeRedondeo = if (resultadoDeMesa == null) {
                             com.avoqado.pos.payment.domain.lineaDeVentaYRedondeo(currentState.saleCents, currentState.roundingCents)
                         } else null,
