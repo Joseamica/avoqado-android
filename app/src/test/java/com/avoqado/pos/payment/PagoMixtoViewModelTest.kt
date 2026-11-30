@@ -1753,7 +1753,7 @@ class PagoMixtoViewModelTest {
         val vm = modelo(avisosDeCambio = avisos)
         abrir(vm, apertura = "primera-parte")
         runCurrent()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 40_000))
         }
@@ -1782,7 +1782,7 @@ class PagoMixtoViewModelTest {
         abrir(trasListo, semilla = 60_000, detalle = conAbono, apertura = "tras-listo")
         runCurrent()
         assertTrue(trasListo.cambiosDeMesa.value.isEmpty())
-        coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
     }
 
     @Test fun `D4 un cambio de hace mas de 12 h ya no sale al volver a la mesa`() = runTest {
@@ -1791,7 +1791,7 @@ class PagoMixtoViewModelTest {
         val vm = modelo(avisosDeCambio = avisos)
         abrir(vm, apertura = "primera-parte")
         runCurrent()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 40_000))
         }
