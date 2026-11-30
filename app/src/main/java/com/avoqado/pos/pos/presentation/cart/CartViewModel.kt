@@ -1647,8 +1647,15 @@ class CartViewModel @Inject constructor(
         }
     }
 
+    /**
+     * El ⟳ de «Cobrar»: productos Y descuentos. Sólo con los productos, un descuento creado en el panel no salía en la ficha
+     * del producto («Este artículo no tiene descuentos propios») hasta reabrir la app (30-nov; hz:30fbc2d6:D1).
+     */
     fun refreshProducts() {
-        viewModelScope.launch { productsRepository.fetchProducts() }
+        viewModelScope.launch {
+            productsRepository.fetchProducts()
+            discountsRepository.fetchDiscounts()
+        }
     }
 
     fun selectCategory(categoryId: String?) {
