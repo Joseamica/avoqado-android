@@ -39,6 +39,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -46,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.avoqado.pos.customerdisplay.NumericPad
@@ -80,6 +83,13 @@ private val KDigits = 46.sp
 private val KSmall = 20.sp
 
 /**
+ * hz:5e806e4b:D3 — ¿el kiosco cabe apretado? La cara chica de la D3 (962×601 dp, menos el pie) da ~575 dp de alto: ahí la
+ * tienda enseñaba paquete y medio, porque los botones y las tarjetas medían lo mismo que en la grande (1280×720 dp). Mismo
+ * corte que ya usa la lista de la clase (`apretado` en [Roster]); las piezas compartidas y las pantallas de autoservicio lo leen.
+ */
+internal val LocalKioskApretado = staticCompositionLocalOf { false }
+
+/**
  * La cara del cliente trabajando como KIOSCO.
  *
  * Vive en la MISMA ventana que el espejo del mostrador y se turnan: quien
@@ -105,55 +115,57 @@ fun KioskScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when (val c = content) {
-                is KioskContent.Welcome -> Welcome(venueName, sinRed, notice) { state.onNoticeOk?.invoke() }
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            CompositionLocalProvider(LocalKioskApretado provides (maxHeight < 640.dp)) {
+                when (val c = content) {
+                    is KioskContent.Welcome -> Welcome(venueName, sinRed, notice) { state.onNoticeOk?.invoke() }
 
-                is KioskContent.Roster -> Roster(
-                    content = c,
-                    venueName = venueName,
-                    onTap = { state.onCheckIn?.invoke(it) },
-                    onSeePacks = state.onSeePacks?.let { cb -> { cb() } },
-                    onCodeDigit = { state.onCodeDigit?.invoke(it) },
-                    onCodeDelete = { state.onCodeDelete?.invoke() },
-                    onCodeResend = { state.onCodeResend?.invoke() },
-                    onCodeRetry = { state.onCodeRetry?.invoke() },
-                    onCodeCancel = { state.onCodeCancel?.invoke() },
-                    notice = notice,
-                    onNoticeOk = { state.onNoticeOk?.invoke() },
-                )
+                    is KioskContent.Roster -> Roster(
+                        content = c,
+                        venueName = venueName,
+                        onTap = { state.onCheckIn?.invoke(it) },
+                        onSeePacks = state.onSeePacks?.let { cb -> { cb() } },
+                        onCodeDigit = { state.onCodeDigit?.invoke(it) },
+                        onCodeDelete = { state.onCodeDelete?.invoke() },
+                        onCodeResend = { state.onCodeResend?.invoke() },
+                        onCodeRetry = { state.onCodeRetry?.invoke() },
+                        onCodeCancel = { state.onCodeCancel?.invoke() },
+                        notice = notice,
+                        onNoticeOk = { state.onNoticeOk?.invoke() },
+                    )
 
-                is KioskContent.Identify -> Identify(
-                    content = c,
-                    onDigit = { state.onDigit?.invoke(it) },
-                    onDelete = { state.onDelete?.invoke() },
-                    onSearch = { state.onSearch?.invoke() },
-                    onBack = { state.onRestart?.invoke() },
-                    onPickCountry = { state.onPickCountry?.invoke() },
-                    onCountry = { state.onCountry?.invoke(it) },
-                )
+                    is KioskContent.Identify -> Identify(
+                        content = c,
+                        onDigit = { state.onDigit?.invoke(it) },
+                        onDelete = { state.onDelete?.invoke() },
+                        onSearch = { state.onSearch?.invoke() },
+                        onBack = { state.onRestart?.invoke() },
+                        onPickCountry = { state.onPickCountry?.invoke() },
+                        onCountry = { state.onCountry?.invoke(it) },
+                    )
 
-                is KioskContent.Found -> Found(
-                    content = c,
-                    onCheckIn = { state.onCheckInSession?.invoke(it) },
-                    onSeePacks = { state.onSeePacks?.invoke() },
-                    onDone = { state.onRestart?.invoke() },
-                )
+                    is KioskContent.Found -> Found(
+                        content = c,
+                        onCheckIn = { state.onCheckInSession?.invoke(it) },
+                        onSeePacks = { state.onSeePacks?.invoke() },
+                        onDone = { state.onRestart?.invoke() },
+                    )
 
-                is KioskContent.CheckedIn -> CheckedIn(c)
+                    is KioskContent.CheckedIn -> CheckedIn(c)
 
-                is KioskContent.Offer -> Offer(
-                    content = c,
-                    onToggle = { state.onPackToggled?.invoke(it) },
-                    onBuy = { state.onBuy?.invoke() },
-                    onBack = { state.onRestart?.invoke() },
-                )
+                    is KioskContent.Offer -> Offer(
+                        content = c,
+                        onToggle = { state.onPackToggled?.invoke(it) },
+                        onBuy = { state.onBuy?.invoke() },
+                        onBack = { state.onRestart?.invoke() },
+                    )
 
-                is KioskContent.Paying -> Paying(c, onBack = { state.onRestart?.invoke() })
+                    is KioskContent.Paying -> Paying(c, onBack = { state.onRestart?.invoke() })
 
-                is KioskContent.Purchased -> Purchased(c)
+                    is KioskContent.Purchased -> Purchased(c)
 
-                is KioskContent.Trouble -> Trouble(c) { state.onRestart?.invoke() }
+                    is KioskContent.Trouble -> Trouble(c) { state.onRestart?.invoke() }
+                }
             }
         }
         // D2: al pie de TODAS las pantallas del kiosco, con el logo (founder, 29-nov); fuera del cuerpo, así no empuja la
@@ -677,7 +689,7 @@ internal fun Screen(
     val base = Modifier
         .fillMaxSize()
         .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-        .padding(AvoqadoTheme.spacing.xl)
+        .padding(if (LocalKioskApretado.current) AvoqadoTheme.spacing.lg else AvoqadoTheme.spacing.xl)
 
     Column(
         modifier = base,
@@ -691,7 +703,7 @@ internal fun Screen(
 internal fun Big(text: String) {
     Text(
         text = text,
-        fontSize = KTitle,
+        fontSize = if (LocalKioskApretado.current) 26.sp else KTitle,
         fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center,
         color = MaterialTheme.colorScheme.onSurface,
@@ -702,7 +714,7 @@ internal fun Big(text: String) {
 internal fun Sub(text: String) {
     Text(
         text = text,
-        fontSize = KBody,
+        fontSize = if (LocalKioskApretado.current) 18.sp else KBody,
         textAlign = TextAlign.Center,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -712,7 +724,7 @@ internal fun Sub(text: String) {
 internal fun Note(text: String) {
     Text(
         text = text,
-        fontSize = KBody,
+        fontSize = if (LocalKioskApretado.current) 18.sp else KBody,
         textAlign = TextAlign.Center,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.error,
@@ -720,11 +732,12 @@ internal fun Note(text: String) {
 }
 
 @Composable
-internal fun PrimaryAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun PrimaryAction(label: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val apretado = LocalKioskApretado.current
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .height(88.dp)
+            .height(if (apretado) 60.dp else 88.dp)
             .clip(RoundedCornerShape(50))
             .background(
                 if (enabled) MaterialTheme.colorScheme.primary
@@ -735,8 +748,10 @@ internal fun PrimaryAction(label: String, enabled: Boolean = true, onClick: () -
     ) {
         Text(
             text = label,
-            fontSize = KAction,
+            fontSize = if (apretado) 21.sp else KAction,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             color = if (enabled) MaterialTheme.colorScheme.onPrimary
             else MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -744,32 +759,34 @@ internal fun PrimaryAction(label: String, enabled: Boolean = true, onClick: () -
 }
 
 @Composable
-internal fun GhostAction(label: String, onClick: () -> Unit) {
+internal fun GhostAction(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val apretado = LocalKioskApretado.current
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .height(72.dp)
+            .height(if (apretado) 60.dp else 72.dp)
             .clip(RoundedCornerShape(50))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, fontSize = KBody, fontWeight = FontWeight.SemiBold)
+        Text(label, fontSize = if (apretado) 18.sp else KBody, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
 @Composable
 internal fun Checkmark() {
+    val apretado = LocalKioskApretado.current
     Box(
         modifier = Modifier
-            .size(120.dp)
+            .size(if (apretado) 84.dp else 120.dp)
             .clip(RoundedCornerShape(50))
             .background(MaterialTheme.colorScheme.primary),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = "✓",
-            fontSize = 64.sp,
+            fontSize = if (apretado) 44.sp else 64.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onPrimary,
         )

@@ -54,4 +54,14 @@ class KioskPantallaEnLaD3Test {
     fun `el panel compacto cabe sin deslizar`() {
         assertTrue("teclas de 72 dp en 601 dp de alto", "keyHeight = if (compact) 60.dp else null" in pantalla)
     }
+
+    @Test
+    fun `en la cara chica todo se encoge y la tienda deja ver varios paquetes`() {
+        // hz:5e806e4b:D3 — en la cara chica (962×601 dp) la tienda dejaba ver paquete y medio (founder, 30-nov).
+        assertTrue("el corte de apretado no llega a las pantallas", "CompositionLocalProvider(LocalKioskApretado provides (maxHeight < 640.dp))" in pantalla)
+        assertTrue("los botones no se encogen", ".height(if (apretado) 60.dp else 88.dp)" in pantalla)
+        assertTrue("el título no se encoge", "fontSize = if (LocalKioskApretado.current) 26.sp else KTitle" in pantalla)
+        assertTrue("comprar y cancelar siguen apilados en la cara chica", "GhostAction(\"Cancelar\", modifier = Modifier.weight(1f), onClick = onBack)" in tienda)
+        assertTrue("las tarjetas de paquete no se encogen", "listOfNotNull(pack.detail, vigenciaTexto(pack.validityDays)).joinToString(\" · \")" in tienda)
+    }
 }
