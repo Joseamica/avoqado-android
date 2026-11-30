@@ -29,6 +29,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -36,6 +37,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -86,6 +88,7 @@ class KioskCoachYCompraTest {
     private fun TestScope.arrancar() {
         KioskDriver(kiosk, dates, api, FakeReservationDao(), retrier, printer).apply {
             mono = { testScheduler.currentTime * 1_000_000 }
+            io = dispatcher
             attach()
         }
         kiosk.setEnabled(true)
@@ -284,6 +287,89 @@ class KioskCoachYCompraTest {
         assertEquals(KioskContent.Welcome, kiosk.content.value)
     }
 
+    /**
+     * Codex código r1 #1: tras «No supimos», la coach sigue la instrucción y vuelve a poner su PIN. Con un `actionId` nuevo el
+     * SERVIDOR decidía otra vez y la entrada que sí había quedado se volvía salida. Ahora reusa el pendiente (hasta 2 min).
+     */
+    @Test
+    fun `r1 1 - tras No supimos, volver a poner el PIN reusa el actionId pendiente`() = prueba {
+        val ids = mutableListOf<String>()
+        coEvery { api.coachClock(any(), capture(ids)) } returns Result.failure(SocketTimeoutException()) andThen
+            Result.failure(SocketTimeoutException()) andThen ok(CoachResultado.CLOCKED_IN) andThen ok(CoachResultado.CLOCKED_OUT)
+        arrancar()
+        invocar(kiosk.onCoach)
+        pin("1234")
+        invocar(kiosk.onCoachRegister)
+        assertEquals("No supimos si quedó. Vuelve a poner tu PIN y te decimos cómo quedó", textoDelCoach(coach().aviso!!))
+
+        advanceTimeBy(60_000)
+        invocar(kiosk.onCoach)
+        pin("1234")
+        invocar(kiosk.onCoachRegister)
+        assertEquals("el reintento a mano lleva el actionId pendiente", ids[0], ids[2])
+        assertEquals(CoachResultado.CLOCKED_IN, (coach().aviso as CoachAviso.Hecho).resultado)
+
+        // Con respuesta en la mano ya no hay pendiente: la siguiente checada es otra.
+        advanceTimeBy(6_001)
+        invocar(kiosk.onCoach)
+        pin("1234")
+        invocar(kiosk.onCoachRegister)
+        assertNotEquals(ids[0], ids[3])
+    }
+
+    @Test
+    fun `r1 1 - pasados 2 min el actionId pendiente se olvida`() = prueba {
+        val ids = mutableListOf<String>()
+        coEvery { api.coachClock(any(), capture(ids)) } returns Result.failure(SocketTimeoutException()) andThen
+            Result.failure(SocketTimeoutException()) andThen ok()
+        arrancar()
+        invocar(kiosk.onCoach)
+        pin("1234")
+        invocar(kiosk.onCoachRegister)
+
+        advanceTimeBy(120_001)
+        invocar(kiosk.onCoach)
+        pin("1234")
+        invocar(kiosk.onCoachRegister)
+        assertNotEquals(ids[0], ids[2])
+    }
+
+    /** Codex código r1 #17: «Compra confirmada» se pintaba hasta que la integrada contestara si existe. */
+    @Test
+    fun `r1 17 - Compra confirmada se pinta sin esperar a la integrada, aunque no conteste`() = prueba {
+        coEvery { printer.tieneIntegrada() } coAnswers { awaitCancellation() }
+        arrancar()
+        pagar(compra)
+
+        val p = kiosk.content.value as KioskContent.Purchased
+        assertFalse("sin saber si hay integrada no se ofrece Imprimir", p.canPrint)
+    }
+
+    @Test
+    fun `r1 17 - la pantalla vence a los 20 s aunque la integrada no termine`() = prueba {
+        coEvery { printer.printKioskPurchaseReceipt(any(), any()) } coAnswers { awaitCancellation() }
+        arrancar()
+        pagar(compra)
+        advanceTimeBy(5_000)
+        invocar(kiosk.onPrintReceipt)
+
+        advanceTimeBy(15_001)
+        assertEquals(KioskContent.Welcome, kiosk.content.value)
+    }
+
+    @Test
+    fun `r1 5 - entrada abierta de otro dia sin cierre automatico - al mostrador, sin escribir`() = prueba {
+        coEvery { api.coachClock(any(), any()) } returns ok(CoachResultado.STALE_OPEN)
+        arrancar()
+        invocar(kiosk.onCoach)
+        pin("1234")
+        invocar(kiosk.onCoachRegister)
+
+        assertEquals("Tienes una entrada abierta de otro día: ciérrala en el mostrador", textoDelCoach(coach().aviso!!))
+        advanceTimeBy(6_001)
+        assertEquals(KioskContent.Welcome, kiosk.content.value)
+    }
+
     @Test
     fun `el panel Coach no es del reloj, ni la compra confirmada`() {
         assertFalse(tickerOwnsScreen(KioskContent.Coach()))
@@ -392,6 +478,21 @@ class KioskCoachYCompraTest {
         termina.complete(PrintOutcome.Failed("La compra ya no está a la vista"))
         runCurrent()
         assertEquals(KioskContent.Welcome, kiosk.content.value)
+    }
+
+    /** Codex código r1 #14 y #15: la zona de la sucursal que cobró y el total de clases del SERVIDOR. */
+    @Test
+    fun `r1 14 15 - la vigencia va en la zona de la compra y el recibo lleva el total de clases`() = prueba {
+        var recibo: com.avoqado.pos.printing.data.ReciboDeCompraDelKiosco? = null
+        coEvery { printer.printKioskPurchaseReceipt(any(), any()) } coAnswers { recibo = firstArg(); PrintOutcome.Printed(1) }
+        arrancar()
+        pagar(compra.copy(timeZone = "America/Tijuana", expiresAt = "2026-12-02T06:30:00Z", totalClasses = 51, unlimited = false))
+
+        val p = kiosk.content.value as KioskContent.Purchased
+        assertTrue(p.vigencia, p.vigencia.startsWith("Vigencia: hasta el 1 de dic"))
+        invocar(kiosk.onPrintReceipt)
+        assertEquals("51 clases", recibo!!.renglones.last())
+        assertTrue(recibo!!.fecha, recibo!!.fecha.startsWith("30 de nov"))
     }
 
     @Test

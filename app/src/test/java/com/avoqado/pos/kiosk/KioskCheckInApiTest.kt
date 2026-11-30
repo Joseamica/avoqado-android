@@ -417,6 +417,12 @@ class KioskCheckInApiTest {
         )
         server.enqueue(MockResponse().setBody("""{"status":"PAID"}"""))
         server.enqueue(MockResponse().setBody("""{"status":"PAID","purchase":{"packName":"Sin folio","amountPaidCents":100}}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """{"status":"PAID","purchase":{"ref":"B","packName":"Todo","items":[],"amountPaidCents":100,"currency":"MXN",
+                "timeZone":"America/Tijuana","totalClasses":51,"unlimited":true}}""",
+            ),
+        )
 
         val conCompra = api().packCheckoutStatus("cs_1").getOrThrow()
         assertEquals(PackStatus.PAID, conCompra.status)
@@ -435,5 +441,18 @@ class KioskCheckInApiTest {
         )
         assertEquals(PackCheckoutStatus(PackStatus.PAID, null), api().packCheckoutStatus("cs_1").getOrThrow())
         assertEquals(PackCheckoutStatus(PackStatus.PAID, null), api().packCheckoutStatus("cs_1").getOrThrow())
+        // Codex código r1 #14 #15: zona y total de clases, opcionales.
+        val nueva = api().packCheckoutStatus("cs_1").getOrThrow().purchase!!
+        assertEquals("America/Tijuana", nueva.timeZone)
+        assertEquals(51, nueva.totalClasses)
+        assertEquals(true, nueva.unlimited)
+        assertEquals("Clases: Ilimitado", com.avoqado.pos.kiosk.domain.resumenDeClases(nueva))
+    }
+
+    @Test
+    fun `r1 5 - coachClock lee STALE_OPEN`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"result":"STALE_OPEN","firstName":"Ana","staleStartedAt":"2026-11-28T12:00:00.000Z"}"""))
+
+        assertEquals(CoachResultado.STALE_OPEN, api().coachClock("1234", "a").getOrThrow().result)
     }
 }

@@ -1374,26 +1374,30 @@ class PrinterService @Inject constructor(
      * integrada guardada, así espera turno con sus recibos y comandas en [turnoPorImpresora]; sin guardada, el mismo id del
      * respaldo automático de recibos.
      * - [sigueALaVista] se pregunta justo antes del primer byte ([GuardaDelPrimerByte]): si la pantalla ya cambió, no sale nada.
-     * - Todo cabe en [KIOSK_PRINT_TIMEOUT_MS]: al vencer se cancela (la fila se suelta) y no se reintenta.
+     * - Codex código r1 #17: las llamadas a Sunmi son síncronas y pueden trabarse. Todo el trabajo corre aparte ([fondo], IO) y
+     *   quien llama espera a lo más [KIOSK_PRINT_TIMEOUT_MS]: al vencer recibe la falla SIN esperar al hardware, el trabajo se
+     *   cancela (suelta la fila en cuanto el hardware regresa) y no se reintenta.
      */
     suspend fun printKioskPurchaseReceipt(recibo: ReciboDeCompraDelKiosco, sigueALaVista: () -> Boolean): PrintOutcome {
-        if (!tieneIntegrada()) return PrintOutcome.NoPrinter
-        val integrada = _savedPrinters.value.firstOrNull { it.connectionTypeEnum == PrinterConnectionType.INTERNAL }
-            ?: selectDefaultPrinter(PrinterRole.RECEIPT, emptyList(), integratedAvailable = true, integratedPaperWidthMm = innerPrinter.paperWidthMm)
-            ?: return PrintOutcome.NoPrinter
-        return try {
-            val salio = kotlinx.coroutines.withTimeoutOrNull(KIOSK_PRINT_TIMEOUT_MS) {
-                withContext(GuardaDelPrimerByte(sigueALaVista)) {
-                    sendData(escposFor(integrada).generateKioskPurchaseReceipt(recibo), integrada)
-                }
-                true
+        val trabajo = fondo.async {
+            if (!tieneIntegrada()) return@async PrintOutcome.NoPrinter
+            val integrada = _savedPrinters.value.firstOrNull { it.connectionTypeEnum == PrinterConnectionType.INTERNAL }
+                ?: selectDefaultPrinter(PrinterRole.RECEIPT, emptyList(), integratedAvailable = true, integratedPaperWidthMm = innerPrinter.paperWidthMm)
+                ?: return@async PrintOutcome.NoPrinter
+            withContext(GuardaDelPrimerByte(sigueALaVista)) {
+                sendData(escposFor(integrada).generateKioskPurchaseReceipt(recibo), integrada)
             }
-            if (salio == true) PrintOutcome.Printed(1) else PrintOutcome.Failed("La impresora integrada no contestó")
+            PrintOutcome.Printed(1)
+        }
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(KIOSK_PRINT_TIMEOUT_MS) { trabajo.await() }
+                ?: PrintOutcome.Failed("La impresora integrada no contestó").also { trabajo.cancel() }
         } catch (e: PermisoParaImprimirVencido) {
             PrintOutcome.Failed("La compra ya no está a la vista")
         } catch (e: PrinterException.OutOfPaper) {
             PrintOutcome.OutOfPaper
         } catch (e: kotlinx.coroutines.CancellationException) {
+            trabajo.cancel()
             throw e
         } catch (e: Exception) {
             PrintOutcome.Failed(e.message ?: "Error al imprimir")

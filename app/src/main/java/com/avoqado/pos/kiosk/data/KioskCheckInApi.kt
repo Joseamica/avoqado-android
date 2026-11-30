@@ -592,6 +592,9 @@ class KioskCheckInApi @Inject constructor(
             expiresAt = p.text("expiresAt"),
             purchasedAt = p.text("purchasedAt"),
             venueName = p.text("venueName"),
+            timeZone = p.text("timeZone"),
+            totalClasses = p.text("totalClasses")?.toIntOrNull(),
+            unlimited = (p["unlimited"] as? JsonPrimitive)?.booleanOrNull,
         )
     }.getOrNull()
 }

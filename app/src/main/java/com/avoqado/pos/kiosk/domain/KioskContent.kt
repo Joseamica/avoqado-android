@@ -296,12 +296,26 @@ data class KioskPurchase(
     val expiresAt: String?,
     val purchasedAt: String?,
     val venueName: String?,
+    /** Codex código r1 #14: la zona de la sucursal que cobró; sin ella, la del negocio de la sesión. */
+    val timeZone: String? = null,
+    /** Codex código r1 #15: el total de clases que calcula el SERVIDOR (todos los renglones, sin corte). */
+    val totalClasses: Int? = null,
+    /** Algún renglón es ilimitado: el total es «Ilimitado». */
+    val unlimited: Boolean? = null,
 )
 
 data class KioskPurchaseItem(val name: String, val qty: Int, val unlimited: Boolean)
 
 /** «20 x Clase de yoga» o «Clase de yoga · Ilimitado». El mismo renglón en la pantalla y en el papel. */
 fun renglonDeLaCompra(i: KioskPurchaseItem): String = if (i.unlimited) "${i.name} · Ilimitado" else "${i.qty} x ${i.name}"
+
+/** «Clases: Ilimitado» o «20 clases», con lo que calculó el SERVIDOR. Sin ese dato (SERVIDOR viejo), null. */
+fun resumenDeClases(p: KioskPurchase): String? = when {
+    p.unlimited == true -> "Clases: Ilimitado"
+    p.totalClasses == 1 -> "1 clase"
+    p.totalClasses != null -> "${p.totalClasses} clases"
+    else -> null
+}
 
 /** «$5,900.00 MXN»: con centavos y la moneda en que se cobró (r3 #27). */
 fun totalConMoneda(cents: Long, currency: String): String =

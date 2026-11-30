@@ -47,6 +47,7 @@ import com.avoqado.pos.kiosk.domain.KioskContent
 import com.avoqado.pos.kiosk.domain.KioskPrint
 import com.avoqado.pos.kiosk.domain.esGris
 import com.avoqado.pos.kiosk.domain.renglonDeLaCompra
+import com.avoqado.pos.kiosk.domain.resumenDeClases
 import com.avoqado.pos.kiosk.domain.textoDeImpresion
 import com.avoqado.pos.kiosk.domain.textoDelCoach
 import com.avoqado.pos.kiosk.domain.totalConMoneda
@@ -532,7 +533,9 @@ internal fun Purchased(content: KioskContent.Purchased, onPrint: (() -> Unit)?, 
         Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
         if (compra != null) {
             Sub("Folio ${compra.ref}")
-            if (compra.items.isNotEmpty()) Sub(compra.items.joinToString(" · ", transform = ::renglonDeLaCompra))
+            // El total del SERVIDOR (Codex código r1 #15); un SERVIDOR viejo no lo manda y se juntan los renglones.
+            (resumenDeClases(compra) ?: compra.items.takeIf { it.isNotEmpty() }?.joinToString(" · ", transform = ::renglonDeLaCompra))
+                ?.let { Sub(it) }
             Sub(content.vigencia)
             Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
             Text(

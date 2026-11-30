@@ -743,9 +743,12 @@ internal fun Screen(
 
 @Composable
 internal fun Big(text: String) {
+    val tam = if (LocalKioskApretado.current) 26.sp else KTitle
     Text(
         text = text,
         fontSize = if (LocalKioskApretado.current) 26.sp else KTitle,
+        // Sin esto hereda el alto de renglón del tema (24 sp) y dos renglones de 26-30 sp se enciman (D3, panel Coach, 30-nov).
+        lineHeight = tam * 1.2f,
         fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center,
         color = MaterialTheme.colorScheme.onSurface,

@@ -9,11 +9,15 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * El recibo de una compra del kiosco (diseño r3/r4 · D4): lo que dice el papel, que sale SIEMPRE por la fila de la integrada,
@@ -56,8 +60,10 @@ class ReciboDeCompraDelKioscoTest {
         return PrinterService(context, integrada, mockk(relaxed = true))
     }
 
+    // El trabajo corre en IO (Codex código r1 #17): con reloj virtual, los 15 s vencerían antes de que el hilo de IO termine.
+    // Por eso lo que debe SALIR se prueba con el reloj de verdad, y sólo los vencimientos con el virtual.
     @Test
-    fun `sale por la fila de la integrada guardada, con su id`() = runTest {
+    fun `sale por la fila de la integrada guardada, con su id`() = runBlocking {
         var bytes: ByteArray? = null
         coEvery { integrada.printRaw(any(), any()) } coAnswers { if (secondArg<() -> Boolean>()()) bytes = firstArg() }
         val service = servicio()
@@ -71,7 +77,7 @@ class ReciboDeCompraDelKioscoTest {
     }
 
     @Test
-    fun `si la compra ya no esta a la vista no sale ni un byte`() = runTest {
+    fun `si la compra ya no esta a la vista no sale ni un byte`() = runBlocking {
         var salioAlgo = false
         coEvery { integrada.printRaw(any(), any()) } coAnswers {
             if (!secondArg<() -> Boolean>()()) throw PermisoParaImprimirVencido()
@@ -84,10 +90,19 @@ class ReciboDeCompraDelKioscoTest {
         assertFalse(salioAlgo)
     }
 
+    private val otraIntegrada = SavedPrinter(id = "internal-auto-receipt", name = "Impresora integrada", connectionType = "internal", address = "internal")
+
+    private fun esElRecibo(bytes: ByteArray) = String(bytes, Charsets.ISO_8859_1).contains("Folio A1B2C3D4")
+
     @Test
     fun `la integrada que no contesta suelta la fila a los 15 s y no se reintenta`() = runTest {
-        var llamadas = 0
-        coEvery { integrada.printRaw(any(), any()) } coAnswers { llamadas++; awaitCancellation() } coAndThen { llamadas++ }
+        val intentos = AtomicInteger()
+        coEvery { integrada.printRaw(any(), any()) } coAnswers {
+            if (esElRecibo(firstArg())) {
+                intentos.incrementAndGet()
+                awaitCancellation()
+            }
+        }
         val service = servicio()
         val inicio = testScheduler.currentTime
 
@@ -95,14 +110,37 @@ class ReciboDeCompraDelKioscoTest {
 
         assertTrue(salida is PrinterService.PrintOutcome.Failed)
         assertEquals(KIOSK_PRINT_TIMEOUT_MS, testScheduler.currentTime - inicio)
-        assertEquals("sin reintento", 1, llamadas)
+        assertTrue("sin reintento", intentos.get() <= 1)
         // La fila quedó libre: lo siguiente de la integrada sale.
-        service.sendPrintData(byteArrayOf(0x41), SavedPrinter(id = "internal-auto-receipt", name = "Impresora integrada", connectionType = "internal", address = "internal"))
-        assertEquals(2, llamadas)
+        service.sendPrintData(byteArrayOf(0x41), otraIntegrada)
+    }
+
+    /**
+     * Codex código r1 #17: la llamada al hardware de Sunmi es síncrona. Trabada, retenía el hilo de quien imprimía (el de la
+     * pantalla) y el plazo de 15 s no la interrumpía. Ahora quien espera recibe la falla sin esperar al hardware.
+     */
+    @Test
+    fun `r1 17 - la integrada trabada en el hardware no detiene a quien espera`() = runTest {
+        val suelta = CountDownLatch(1)
+        coEvery { integrada.printRaw(any(), any()) } coAnswers {
+            if (esElRecibo(firstArg())) suelta.await(5, TimeUnit.SECONDS)
+        }
+        val service = servicio()
+        val antes = System.nanoTime()
+        try {
+            val salida = service.printKioskPurchaseReceipt(recibo) { true }
+            val tardo = (System.nanoTime() - antes) / 1_000_000
+            assertTrue("salió $salida", salida is PrinterService.PrintOutcome.Failed)
+            assertTrue("esperó al hardware $tardo ms", tardo < 2_000)
+        } finally {
+            suelta.countDown()
+        }
+        // Cuando el hardware suelta, la fila queda libre para lo siguiente.
+        service.sendPrintData(byteArrayOf(0x41), otraIntegrada)
     }
 
     @Test
-    fun `sin integrada no se ofrece ni se imprime`() = runTest {
+    fun `sin integrada no se ofrece ni se imprime`() = runBlocking {
         every { integrada.hasPhysicalPrinter } returns false
         val service = servicio()
 

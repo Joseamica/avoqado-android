@@ -6,7 +6,15 @@ package com.avoqado.pos.kiosk.domain
  */
 
 /** Lo que el SERVIDOR hizo con el PIN (`POST …/kiosk/coach-clock`, campo `result`). */
-enum class CoachResultado { CLOCKED_IN, CLOCKED_OUT, CLOCKED_OUT_FROM_BREAK, STALE_CLOSED }
+enum class CoachResultado {
+    CLOCKED_IN,
+    CLOCKED_OUT,
+    CLOCKED_OUT_FROM_BREAK,
+    STALE_CLOSED,
+
+    /** Codex código r1 #5: entrada abierta de otro día y el negocio NO cierra solas las olvidadas: no se escribió nada. */
+    STALE_OPEN,
+}
 
 /** Lo que se le dice a la coach: en grande con [Hecho]; debajo de los puntos con los demás. */
 sealed interface CoachAviso {
@@ -24,7 +32,10 @@ sealed interface CoachAviso {
     /** La petición no salió del aparato. Online-only a propósito: sin red no se guarda una checada sin el SERVIDOR. */
     data object SinConexion : CoachAviso
 
-    /** Se perdió la respuesta dos veces: pudo quedar o no. Con el PIN otra vez, el SERVIDOR dice cómo quedó. */
+    /**
+     * Se perdió la respuesta dos veces: pudo quedar o no. El siguiente «Registrar» (hasta 2 min) reusa el mismo `actionId`:
+     * si la checada llegó, el SERVIDOR contesta lo de la primera vez en vez de decidir otra.
+     */
     data object NoSupimos : CoachAviso
 }
 
@@ -38,12 +49,14 @@ fun textoDelCoach(a: CoachAviso): String = when (a) {
         CoachResultado.CLOCKED_OUT_FROM_BREAK -> "✅ Salida registrada · terminó tu descanso"
         CoachResultado.STALE_CLOSED ->
             "Tu entrada de ayer quedó cerrada como salida olvidada. Para entrar hoy, vuelve a poner tu PIN"
+        CoachResultado.STALE_OPEN -> "Tienes una entrada abierta de otro día: ciérrala en el mostrador"
     }
     CoachAviso.PinIncorrecto -> "PIN incorrecto"
     is CoachAviso.Espera -> (if (a.delServidor) "Demasiados intentos" else "PIN incorrecto") + ". Espera ${a.segundos} s"
     is CoachAviso.Rechazo -> a.mensaje
     CoachAviso.SinConexion -> "Sin conexión. Registra tu entrada en el mostrador cuando vuelva el internet"
-    CoachAviso.NoSupimos -> "No supimos si quedó: vuelve a poner tu PIN para ver tu estado"
+    // Codex código r1 #1: el siguiente «Registrar» lleva el mismo `actionId`, así que volver a ponerlo no invierte nada.
+    CoachAviso.NoSupimos -> "No supimos si quedó. Vuelve a poner tu PIN y te decimos cómo quedó"
 }
 
 /** Sin red, «no supimos» y la espera son estados, no errores: van en gris, nunca en el rojo de un PIN incorrecto. */

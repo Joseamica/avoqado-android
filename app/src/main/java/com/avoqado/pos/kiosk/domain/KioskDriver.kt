@@ -19,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import com.avoqado.pos.kiosk.data.KioskCheckInApi
 import com.avoqado.pos.kiosk.domain.KioskCodePanel.Note
 import com.avoqado.pos.kiosk.domain.KioskCodePanel.Stage
@@ -70,6 +71,9 @@ class KioskDriver @Inject constructor(
      * Guice no ven valores por default.
      */
     internal var mono: () -> Long = System::nanoTime
+
+    /** Donde se pregunta por la integrada, fuera del hilo de la pantalla (Codex código r1 #17). Las pruebas lo cambian. */
+    internal var io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var ticker: Job? = null
@@ -175,6 +179,7 @@ class KioskDriver @Inject constructor(
     }
 
     private fun start() {
+        averiguarIntegrada()
         if (ticker?.isActive == true) return
         ticker = scope.launch {
             while (isActive) {
@@ -518,8 +523,9 @@ class KioskDriver @Inject constructor(
             when (outcome) {
                 PackStatus.PAID -> {
                     val confirmada = compra
-                    val conPapel = confirmada != null && printer.tieneIntegrada()
-                    if (kiosk.content.value !is KioskContent.Paying) return@launch
+                    // Codex código r1 #17: se pinta YA; el botón sale si ya se sabe que hay integrada (se pregunta al prender).
+                    val conPapel = confirmada != null && hayIntegrada == true
+                    if (hayIntegrada == null) averiguarIntegrada()
                     kiosk.show(
                         KioskContent.Purchased(
                             pack = pack,
@@ -557,7 +563,31 @@ class KioskDriver @Inject constructor(
     private fun KioskCheckInApi.Pack.toKioskPack() = KioskPack(id, name, priceCents, detail, validityDays)
 
     private fun vigenciaDeLaCompra(c: KioskPurchase): String =
-        c.expiresAt?.let { "Vigencia: hasta el ${dates.formatDate(it)}" } ?: "Sin vencimiento"
+        c.expiresAt?.let { "Vigencia: hasta el ${enSuZona(it, c.timeZone, VenueDateTimeFormatter.DATE_PATTERN, dates::formatDate)}" }
+            ?: "Sin vencimiento"
+
+    /** Codex código r1 #14: en la zona de la sucursal que cobró si la compra la trae; si no, la del negocio de la sesión. */
+    private fun enSuZona(iso: String, zona: String?, patron: String, sinZona: (String) -> String): String {
+        val instante = VenueDateTimeFormatter.parseIso(iso)
+        if (zona == null || instante == null) return sinZona(iso)
+        return com.avoqado.pos.core.util.VenueTimeZone.at(instante, zona)
+            .format(java.time.format.DateTimeFormatter.ofPattern(patron, VenueDateTimeFormatter.SPANISH_MX))
+    }
+
+    /** ¿Trae integrada? null = todavía no se sabe (el botón no sale). Se pregunta una vez al prender el kiosco. */
+    @Volatile private var hayIntegrada: Boolean? = null
+    private var integradaJob: Job? = null
+
+    /**
+     * Codex código r1 #17: la pregunta a Sunmi es síncrona y puede trabarse. Va en [io], con su plazo, y nadie la espera: si no
+     * contesta a tiempo se queda sin saber y se vuelve a preguntar en la siguiente compra.
+     */
+    private fun averiguarIntegrada() {
+        if (hayIntegrada != null || integradaJob?.isActive == true) return
+        integradaJob = scope.launch(io) {
+            withTimeoutOrNull(INTEGRADA_PLAZO_MS) { printer.tieneIntegrada() }?.let { hayIntegrada = it }
+        }
+    }
 
     // MARK: - El recibo de la compra (diseño r3/r4 · D4)
 
@@ -578,10 +608,11 @@ class KioskDriver @Inject constructor(
         val recibo = ReciboDeCompraDelKiosco(
             negocio = compra.venueName,
             paquete = compra.packName,
-            renglones = compra.items.map(::renglonDeLaCompra),
+            renglones = compra.items.map(::renglonDeLaCompra) + listOfNotNull(resumenDeClases(compra)),
             total = totalConMoneda(compra.amountPaidCents, compra.currency),
             folio = compra.ref,
-            fecha = compra.purchasedAt?.let { dates.formatDateTime(it) } ?: dates.formatDateTime(System.currentTimeMillis()),
+            fecha = compra.purchasedAt?.let { enSuZona(it, compra.timeZone, VenueDateTimeFormatter.DATETIME_PATTERN, dates::formatDateTime) }
+                ?: dates.formatDateTime(System.currentTimeMillis()),
             vigencia = c.vigencia,
         )
         printJob = scope.launch {
@@ -606,6 +637,13 @@ class KioskDriver @Inject constructor(
 
     /** PIN malos seguidos en ESTE aparato; al 3.º, 30 s de espera (aparte del tope del SERVIDOR). */
     private var pinMalos = 0
+
+    /**
+     * Codex código r1 #1: el `actionId` de una checada que quedó en «No supimos» y cuándo (ms monótonos). El siguiente
+     * «Registrar» antes de [PENDIENTE_MS] lo reusa: si la primera llegó, el SERVIDOR devuelve su resultado y no invierte nada.
+     * Sólo en memoria. Se suelta con la primera respuesta del SERVIDOR.
+     */
+    private var pendiente: Pair<String, Long>? = null
 
     /** Hasta cuándo (ms monótonos) no se acepta otro PIN, y si la espera la puso el SERVIDOR (429). Sobrevive a cerrar el panel. */
     private var esperaHasta: Long? = null
@@ -649,7 +687,8 @@ class KioskDriver @Inject constructor(
         val c = coach() ?: return
         if (!c.canRegister) return
         val pin = c.pin
-        val actionId = UUID.randomUUID().toString()
+        val actionId = pendiente?.takeIf { nowMs() - it.second < PENDIENTE_MS }?.first ?: UUID.randomUUID().toString()
+        pendiente = null
         coachPinIdle?.cancel()
         kiosk.show(c.copy(pin = "", sending = true, aviso = null))
         coachSend = scope.launch {
@@ -662,12 +701,12 @@ class KioskDriver @Inject constructor(
                     pinMalos = 0
                     kiosk.show(KioskContent.Coach(aviso = CoachAviso.Hecho(r.result, r.firstName, horaDelCoach(r.at))))
                 },
-                onFailure = { e -> coachFailed(e, primera.exceptionOrNull()) },
+                onFailure = { e -> coachFailed(e, primera.exceptionOrNull(), actionId) },
             )
         }
     }
 
-    private fun coachFailed(e: Throwable, primera: Throwable?) {
+    private fun coachFailed(e: Throwable, primera: Throwable?, actionId: String) {
         val aviso = when (e) {
             is KioskCheckInApi.WrongPin -> {
                 if (++pinMalos >= COACH_PIN_TRIES) {
@@ -679,7 +718,13 @@ class KioskDriver @Inject constructor(
             is KioskCheckInApi.TooManyPins -> return waitCoach(e.retryAfterSeconds, delServidor = true)
             is KioskCheckInApi.PhotoRequired -> CoachAviso.Rechazo(e.message ?: COACH_MOSTRADOR)
             // Las dos veces se quedó en el aparato: al SERVIDOR no llegó nada. Si una pudo llegar, no se afirma ni lo uno ni lo otro.
-            is IOException -> if (nuncaSalio(e) && primera != null && nuncaSalio(primera)) CoachAviso.SinConexion else CoachAviso.NoSupimos
+            // Si pudo llegar, su `actionId` se guarda para el siguiente «Registrar» (Codex código r1 #1).
+            is IOException -> if (nuncaSalio(e) && primera != null && nuncaSalio(primera)) {
+                CoachAviso.SinConexion
+            } else {
+                pendiente = actionId to nowMs()
+                CoachAviso.NoSupimos
+            }
             is KioskCheckInApi.Rejected -> CoachAviso.Rechazo(e.message?.takeUnless { it.startsWith("HTTP ") } ?: COACH_MOSTRADOR)
             else -> CoachAviso.Rechazo(COACH_MOSTRADOR)
         }
@@ -1043,6 +1088,12 @@ class KioskDriver @Inject constructor(
     private companion object {
         /** Cada cuánto se pregunta "¿qué clase toca?". */
         const val POLL_MS = 15_000L
+
+        /** Coach: cuánto se guarda el `actionId` de un «No supimos» (Codex código r1 #1). */
+        const val PENDIENTE_MS = 120_000L
+
+        /** Lo más que se espera a saber si hay integrada al prender (Codex código r1 #17). */
+        const val INTEGRADA_PLAZO_MS = 5_000L
 
         /** Coach: el PIN a medio escribir se borra tras esto sin tocar el teclado. */
         const val COACH_PIN_IDLE_MS = 10_000L

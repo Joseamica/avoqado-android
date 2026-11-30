@@ -75,6 +75,8 @@ class KioskPantallaEnLaD3Test {
         assertTrue("sin la instrucción del PIN", "Escribe tu PIN para registrar tu entrada o tu salida" in tienda)
         assertTrue("el PIN se pinta con cifras", "\"●\".repeat(content.pin.length)" in tienda)
         assertTrue("el teclado del Coach no se encoge", "keyHeight = if (apretado) 60.dp else null" in tienda)
+        // Visto en la D3 (30-nov): el título de dos renglones se encimaba con el alto de renglón del tema.
+        assertTrue("el título grande no trae su alto de renglón", "lineHeight = tam * 1.2f" in pantalla)
     }
 
     @Test
