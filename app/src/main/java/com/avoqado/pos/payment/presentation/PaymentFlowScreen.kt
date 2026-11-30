@@ -198,7 +198,7 @@ fun PaymentFlowScreen(
     val avisoDelCambio: @Composable () -> Unit = {
         if (cambiosDeMesa.isNotEmpty()) {
             val aLaVista = cambiosDeMesa
-            CambioConfirmadoDeMesa(aLaVista) { viewModel.entenderCambiosDeMesa(aLaVista) }
+            CambioConfirmadoDeMesa(aLaVista, pagosDeLaCuenta = cuentaMixta?.pagos?.size ?: 0) { viewModel.entenderCambiosDeMesa(aLaVista) }
         }
     }
     val imprimiendoMixto by viewModel.printSending.collectAsState()
@@ -925,6 +925,7 @@ fun PaymentFlowScreen(
                             else -> currentState.changeAmount
                         },
                         avisoDeCambioDeMesa = avisoDelCambio.takeIf { resultadoDeMesa != null },
+                        pagosConCambioEnElAviso = if (resultadoDeMesa != null) cambiosDeMesa.mapTo(HashSet()) { it.paymentId } else emptySet(),
                         lineaDeRedondeo = if (resultadoDeMesa == null) {
                             com.avoqado.pos.payment.domain.lineaDeVentaYRedondeo(currentState.saleCents, currentState.roundingCents)
                         } else null,
@@ -1378,7 +1379,12 @@ private fun LecturaDeCuentaDeMesa(
 }
 
 @Composable
-internal fun CambioConfirmadoDeMesa(cambios: List<PaymentFlowViewModel.CambioDeMesa>, onEntendido: () -> Unit) {
+internal fun CambioConfirmadoDeMesa(
+    cambios: List<PaymentFlowViewModel.CambioDeMesa>,
+    /** Con más de un pago en la mesa, cada cambio dice a quién le toca aunque sea uno solo (Codex recibo r1 #2). */
+    pagosDeLaCuenta: Int = 0,
+    onEntendido: () -> Unit,
+) {
     // v5 (29-nov): el cajón se abre al cobrar, así que aquí se vuelve a decir en grande cuánto entregar, como el «Change due» de Toast.
     // Opción B del founder: con varios efectivos, un cambio por pago y a quién le toca; nunca un total sumado.
     // 30-nov (founder: «este UI está horrible»): cada cambio en su renglón (monto a la izquierda, a quién a la derecha),
@@ -1406,7 +1412,7 @@ internal fun CambioConfirmadoDeMesa(cambios: List<PaymentFlowViewModel.CambioDeM
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(formatMoneyFromCents(cambio.cents), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                        if (cambios.size > 1) {
+                        if (cambios.size > 1 || pagosDeLaCuenta > 1) {
                             Text(
                                 aQuienLeToca(cambio), style = MaterialTheme.typography.bodyMedium,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f),

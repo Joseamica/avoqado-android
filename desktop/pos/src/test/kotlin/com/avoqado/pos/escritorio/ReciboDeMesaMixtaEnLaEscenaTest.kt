@@ -51,13 +51,21 @@ class ReciboDeMesaMixtaEnLaEscenaTest {
     )
     private val cambios = listOf(CambioDeMesa("p-1", 4_000, 6_000, 10_000), CambioDeMesa("p-2", 1_000, 4_000, 5_000))
 
-    private fun ComposeUiTest.recibo(oscuro: Boolean) = setContent {
+    private fun ComposeUiTest.recibo(
+        oscuro: Boolean,
+        laCuenta: EstadoDeLaCuenta = cuenta,
+        enElAviso: List<CambioDeMesa> = cambios,
+    ) = setContent {
         CompositionLocalProvider(LocalContext provides contexto, LocalConfiguration provides contexto.resources.configuration,
             LocalView provides View(contexto)) {
             AvoqadoTheme(darkTheme = oscuro) {
                 PaymentResultScreen(
-                    totalCents = 10_000, method = PaymentMethod.CASH, paymentId = "p-2", cuentaMixta = cuenta,
-                    avisoDeCambioDeMesa = { CambioConfirmadoDeMesa(cambios) {} },
+                    totalCents = 10_000, method = PaymentMethod.CASH, paymentId = "p-2", cuentaMixta = laCuenta,
+                    // Igual que la pantalla de cobro: el aviso no pinta nada si está vacío.
+                    avisoDeCambioDeMesa = {
+                        if (enElAviso.isNotEmpty()) CambioConfirmadoDeMesa(enElAviso, pagosDeLaCuenta = laCuenta.pagos.size) {}
+                    },
+                    pagosConCambioEnElAviso = enElAviso.mapTo(HashSet()) { it.paymentId },
                     hayImpresoraDeRecibos = false, onConfigurarImpresora = {},
                     onSendWhatsApp = {}, onSendEmail = {}, onDone = {},
                 )
@@ -80,6 +88,29 @@ class ReciboDeMesaMixtaEnLaEscenaTest {
         recibo(oscuro = false)
         onNodeWithText("Listo").assertExists()
         capturar("claro-1280x800")
+    }
+
+    // Codex recibo r1 #1: la app se reinició antes de entregar el cambio del abono anterior (el aviso vive en memoria). Lo
+    // único que lo dice es la fila: no se puede esconder.
+    @Test fun `sin aviso la fila conserva su cambio`() = runDesktopComposeUiTest(760, 660) {
+        recibo(oscuro = false, enElAviso = emptyList())
+        onNodeWithText("Recibido $100.00 · Cambio $40.00").assertExists()
+        onNodeWithText("Recibido $50.00 · Cambio $10.00").assertExists()
+    }
+
+    // Codex recibo r1 #2: dos efectivos, uno exacto y otro con cambio. El aviso dice a quién le toca aunque sea un solo cambio.
+    @Test fun `dos efectivos y un solo cambio dicen a quien le toca`() = runDesktopComposeUiTest(760, 660) {
+        val exactoYConCambio = EstadoDeLaCuenta(
+            10_000, 10_000, 0, 0, true,
+            listOf(
+                PagoDeLaCuenta("p-1", "Efectivo", 5_000, 0, recibidoCents = 5_000, cambioCents = 0),
+                PagoDeLaCuenta("p-2", "Efectivo", 5_000, 0, recibidoCents = 10_000, cambioCents = 5_000),
+            ),
+        )
+        recibo(oscuro = false, laCuenta = exactoYConCambio, enElAviso = listOf(CambioDeMesa("p-2", 5_000, 5_000, 10_000)))
+        onNodeWithText("Entrega el cambio").assertExists()
+        onNodeWithText("a quien pagó $50.00 con $100.00").assertExists()
+        onAllNodesWithText("Cambio", substring = true).assertCountEquals(0)
     }
 
     private fun ComposeUiTest.capturar(nombre: String) {
