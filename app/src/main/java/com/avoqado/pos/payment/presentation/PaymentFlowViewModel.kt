@@ -2854,7 +2854,19 @@ class PaymentFlowViewModel @Inject constructor(
                 (desenlace?.outcome as? CardChargeOutcome.Charged)?.paymentId?.takeIf { comprobado }
             } else if (forma != null && forma !is FormaPreparadaDeMesa.Tarjeta) {
                 kotlinx.coroutines.withTimeoutOrNull(500) {
-                    cashPaymentRepository.pagoDelServidor(intento.llave) ?: syncOutbox.pagoDelServidor(intento.llave)
+                    val pago = (cashPaymentRepository.pagoDelServidor(intento.llave) ?: syncOutbox.pagoDelServidor(intento.llave))
+                        ?.takeIf { it.isNotBlank() }
+                    // Codex D3 #1: un rechazo (409 de D3, «ya está pagada») borra el apartado ANTES de limpiar el intento: así un reinicio
+                    // en medio nunca deja un apartado huérfano que la cola daría por cobrado. Si el intento de un efectivo quedó sin fila
+                    // en el aparato, nada puede ya mandar ese dinero; y si la cuenta fresca no trae un pago nuevo de su importe (un cobro
+                    // sin apartado que sí entró), el servidor tampoco lo registró: la mesa vuelve a cobrarse con la cuenta fresca.
+                    if (pago == null && forma is FormaPreparadaDeMesa.Efectivo &&
+                        !cashPaymentRepository.tieneLaFila(intento.llave) && !syncOutbox.tieneElIntento(intento.llave) &&
+                        (cuenta.pagada || cuenta.pagos.none { it.paymentId !in intento.pagosAntesIds && it.montoCents == intento.montoCents })
+                    ) {
+                        rechazado = PAGO_ANTERIOR_NO_REGISTRADO
+                    }
+                    pago
                 }
             } else null
         } catch (_: Exception) {
@@ -6929,8 +6941,9 @@ class PaymentFlowViewModel @Inject constructor(
             cashRoundingCents = redondeoCents,
             cashRoundingMode = modoDeRedondeo,
             // hz:52819893:D3: lo que faltaba al leer la cuenta para este pago (como la tarjeta del pago mixto). Si otra caja abonó en
-            // medio y ya no cabe, el SERVIDOR no lo recorta ni lo registra (409): abajo se relee la mesa sin abrir el cajón.
-            expectedRemainingCents = intentoMixto?.preparado?.saldoBaseEsperadoCents,
+            // medio y ya no cabe, el SERVIDOR no lo recorta ni lo registra (409): abajo se relee la mesa sin abrir el cajón. Sólo el
+            // efectivo de siempre (Codex D3 #2): el apartado de un método del negocio no se borra tras un rechazo y quedaría vivo.
+            expectedRemainingCents = intentoMixto?.preparado?.saldoBaseEsperadoCents?.takeIf { recibido != null },
         )
         payResult.fold(
             onSuccess = { result ->
@@ -7066,9 +7079,12 @@ class PaymentFlowViewModel @Inject constructor(
                             apartadosDeEstaVenta -= llave
                             if (apartadoDelIntento == llave) apartadoDelIntento = null
                             if (intentoMixto.sigueVigente()) {
-                                detenerPreparacion(mensajeDelCobroFallido(error))
-                                // D3: otra caja abonó en medio y no se registró nada: se relee la mesa, como con la tarjeta.
-                                if (error.codigo == CardChargeDecision.CODIGO_CUENTA_CAMBIO) refrescarPreparacionDeMesa()
+                                // D3: otra caja abonó o liquidó en medio y no se registró nada: se relee la mesa, como con la tarjeta.
+                                val otraCaja = otraCajaMovioLaCuenta(error)
+                                detenerPreparacion(
+                                    if (otraCaja && error.codigo == null) ServerErrorText.CUENTA_YA_PAGADA else mensajeDelCobroFallido(error),
+                                )
+                                if (otraCaja) refrescarPreparacionDeMesa()
                             }
                         } else if (intentoMixto.sigueVigente()) {
                             _state.value = PaymentFlowState.Error("El pago requiere revisión en Pendientes.", PaymentErrorSource.SERVER)
@@ -9763,6 +9779,16 @@ class PaymentFlowViewModel @Inject constructor(
 
         /** El 400 del SERVIDOR a un cobro nuevo en vivo sobre una cuenta cancelada (regla del founder del 3-oct; A3). */
         private const val CODIGO_CUENTA_CANCELADA = "ORDER_CANCELLED_NO_NEW_CHARGE"
+        /** Codex D3 #1: el intento de la mesa quedó sin su fila tras un rechazo (la app murió entre las dos escrituras). */
+        private const val PAGO_ANTERIOR_NO_REGISTRADO = "El pago anterior no se registró. Revisa la cuenta antes de cobrar."
+
+        /**
+         * Codex D3 #3: el SERVIDOR no registró este cobro porque otra caja ya liquidó la cuenta («Order is already paid», 400 sin código,
+         * D59) o la cambió (409 `ORDER_BALANCE_CHANGED`, D3). En los dos hay que releer la mesa.
+         */
+        private fun otraCajaMovioLaCuenta(error: OrderRepository.ServerException): Boolean =
+            error.codigo == CardChargeDecision.CODIGO_CUENTA_CAMBIO ||
+                (error.code == 400 && error.message.equals("Order is already paid", ignoreCase = true))
 
         /** D1: los `splitType` de la parte elegida al dividir; su cobro manda la copia del papel ([papelDeLaParte]). */
         private val PARTES_DE_UNA_VENTA_DIVIDIDA = setOf("BYPRODUCT", "EQUALPARTS", "CUSTOMAMOUNT")
