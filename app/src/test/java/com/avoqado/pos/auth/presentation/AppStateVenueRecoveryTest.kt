@@ -174,6 +174,21 @@ class AppStateVenueRecoveryTest {
         assertEquals(null, pantalla.venueLogoUrl.value)
     }
 
+    // hz:52819893:D4: el aviso del cambio vive en memoria mientras la app siga abierta; a quien entra después no se le pide.
+    @Test
+    fun `cerrar sesion olvida los cambios por entregar de las mesas`() = runTest {
+        val avisos = com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa().apply {
+            anotar("venue-atole", "orden-1", com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa("p-1", 1_000, 4_000, 5_000))
+        }
+        val appState = createAppState(true, {}, {}, {}, onOutboxStart = {}, avisosDeCambio = avisos)
+        advanceUntilIdle()
+
+        appState.onLogout()
+        advanceUntilIdle()
+
+        assertTrue(avisos.leer("venue-atole", "orden-1").isEmpty())
+    }
+
     @Test
     fun `logout detiene inventory sync sin bloquear por trabajo durable separado`() = runTest {
         val events = mutableListOf<String>()
@@ -987,6 +1002,7 @@ class AppStateVenueRecoveryTest {
         cobrosEnMaquina: Int = 0,
         /** D17: si viene, el arranque espera aquí (renovación del token) antes de pedir `/settings`. */
         reparacion: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
+        avisosDeCambio: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
     ): AppState {
         val secureStorage = storageReal ?: mockk<SecureStorage>(relaxed = true) {
             every { isLoggedIn } returns true
@@ -1075,6 +1091,7 @@ class AppStateVenueRecoveryTest {
             cobrosEnMaquinaDao = mockk<com.avoqado.pos.maquina.CobroEnMaquinaDao> {
                 coEvery { pendientes(any()) } returns cobrosEnMaquina
             },
+            avisosDeCambioDeMesa = avisosDeCambio,
         )
         if (resolverReal == null) return plantilla
         // La fábrica generada ejecuta también la inyección de miembros de Hilt.

@@ -596,6 +596,12 @@ class CashPaymentRepository @Inject constructor(
         return pendingPaymentDao.observarFila(venueId, id).map(::estadoDeParte)
     }
 
+    /** Codex D3 #1: ¿queda en este aparato la fila de [id] (apartado, cola o ya subida)? Sin sucursal se responde que sí (como hoy). */
+    suspend fun tieneLaFila(id: String): Boolean {
+        val venueId = secureStorage.venueId ?: return true
+        return pendingPaymentDao.findForVenue(venueId, id) != null
+    }
+
     /**
      * El id del pago que el SERVIDOR le dio a un cobro encolado que ya subió (Info-7, QA en la D3, 15-oct): con él
      * «Cobro exitoso» pregunta por el sello de esa venta y cambia «El sello se suma al sincronizar» por lo que pasó.

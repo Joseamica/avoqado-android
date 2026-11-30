@@ -16,13 +16,16 @@ import com.avoqado.pos.giftcards.domain.*
 
 @Composable fun MontoConSaldoSheet(tarjeta: TarjetaIdentificada, oferta: MontoOfrecido, ocupado: Boolean,
     resultado: DesenlaceDeCobro?, puedeReintentar: Boolean, onPagar: (Int) -> Unit,
-    onReintentar: () -> Unit, onCerrar: () -> Unit, conectado: Boolean, servidor: Boolean) {
+    onReintentar: () -> Unit, onCerrar: () -> Unit, conectado: Boolean, servidor: Boolean,
+    soloClicEnWindows: Boolean = false) {
     var texto by remember(tarjeta, oferta.montoCents) { mutableStateOf(java.math.BigDecimal.valueOf(oferta.montoCents.toLong(), 2).toPlainString()) }
     val cents = runCatching { texto.toBigDecimal().movePointRight(2).intValueExact() }.getOrNull()
     val comprobando = resultado is DesenlaceDeCobro.Incierto || resultado is DesenlaceDeCobro.Reintentable
+    val protegerTeclasDeCobro = soloClicEnWindows && LocalEsEscritorio.current
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         AvoqadoFullscreenHeader(title = TextosDeTarjetas.MONTO_CON_SALDO, onNav = { if (!ocupado) onCerrar() },
             primaryActionText = TextosDeTarjetas.PAGAR_CON_SALDO,
+            primaryActionModifier = Modifier.sinTeclasDeClic(protegerTeclasDeCobro),
             primaryActionEnabled = controlDeMontoConSaldo(conectado, servidor, !ocupado && !comprobando && cents != null && cents in 1..oferta.montoCents),
             primaryActionDisabledReason = if (!conectado || !servidor) TextosDeTarjetas.SIN_RED else null,
             onPrimaryAction = { cents?.takeIf { it in 1..oferta.montoCents }?.let(onPagar) })
@@ -45,7 +48,12 @@ import com.avoqado.pos.giftcards.domain.*
                 else -> Unit
             }
             if (comprobando) {
-                PrimaryButton(text = TextosDeTarjetas.REINTENTAR, enabled = controlDeMontoConSaldo(conectado, servidor, puedeReintentar && !ocupado), onClick = onReintentar)
+                PrimaryButton(
+                    text = TextosDeTarjetas.REINTENTAR,
+                    enabled = controlDeMontoConSaldo(conectado, servidor, puedeReintentar && !ocupado),
+                    onClick = onReintentar,
+                    modifier = Modifier.sinTeclasDeClic(protegerTeclasDeCobro),
+                )
                 TextButton(onClick = onCerrar, enabled = !ocupado) { Text(TextosDeTarjetas.LO_REVISO_DESPUES) }
             }
         }

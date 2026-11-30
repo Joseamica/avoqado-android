@@ -8,6 +8,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.foundation.layout.Column
@@ -26,8 +27,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -48,8 +51,17 @@ import com.avoqado.pos.escritorio.Inyector
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.payment.data.OnlineTerminal
+import com.avoqado.pos.payment.data.CancelacionesDeCobroStore
+import com.avoqado.pos.payment.data.IntentoDeCobroEnVuelo
+import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.data.model.PaymentContext
 import com.avoqado.pos.payment.data.model.PaymentMethod
+import com.avoqado.pos.payment.data.model.PaymentFlowState
+import com.avoqado.pos.payment.data.model.PaymentErrorSource
+import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
+import com.avoqado.pos.payment.domain.PagoDeLaCuenta
+import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
+import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.payment.presentation.PaymentMethodSelectionScreen
 import com.avoqado.pos.payment.presentation.PaymentErrorView
 import com.avoqado.pos.payment.presentation.PaymentProcessingView
@@ -617,6 +629,17 @@ class AtajosDelCobroEnLaEscenaTest {
         assertEquals(habilitados, observados, "El motor debe publicar el cambio de red de la cuenta")
     }
 
+    /** Publica únicamente la foto que consume la pantalla. Los writers y el folio se prueban en el módulo de cobro. */
+    @Suppress("UNCHECKED_CAST")
+    private fun escenaDeMesa(m: PaymentFlowViewModel, fase: PaymentFlowState, cuenta: EstadoDeLaCuenta) {
+        val foto = m.javaClass.getDeclaredField("_estadoDeLaCuenta").apply { isAccessible = true }
+            .get(m) as kotlinx.coroutines.flow.MutableStateFlow<EstadoDeLaCuenta?>
+        val estado = m.javaClass.getDeclaredField("_state").apply { isAccessible = true }
+            .get(m) as kotlinx.coroutines.flow.MutableStateFlow<PaymentFlowState>
+        foto.value = cuenta
+        estado.value = fase
+    }
+
     @Composable
     private fun PantallaR6(e: R6Entorno, m: com.avoqado.pos.payment.presentation.PaymentFlowViewModel, cobro: Cobro, tarjetas: Boolean = true) {
         CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides e.owner) {
@@ -647,6 +670,224 @@ class AtajosDelCobroEnLaEscenaTest {
             }
             assertEquals(listOf("c723456789012345678901234"), listas)
             assertEquals(1, e.peticiones.count { "/gift-cards/orders/" in it })
+        }
+    }
+
+    @Test fun `R3 sin red el desglose de la mesa conserva el total al volver del lector`() = runComposeUiTest {
+        R6Entorno().use { e ->
+            val m = e.modelo()
+            setContent { PantallaR6(e, m, Cobro(), tarjetas = false) }
+            onNodeWithText("Ya pagó de otra forma").assertExists()
+            runOnIdle {
+                e.ruta(false)
+                escenaDeMesa(m, PaymentFlowState.SelectingPaymentMethod(3_000),
+                    EstadoDeLaCuenta(10_000, 0, 10_000, 0, false, emptyList()))
+            }
+            val sinRed = kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(2000) { m.sinRedEnElCobro.first { it } }
+            }
+            assertEquals(true, sinRed)
+            onNodeWithText("Por pagar").assertExists()
+            assertTrue(onAllNodesWithText("$100.00").fetchSemanticsNodes().isNotEmpty())
+            onNodeWithText("$30.00").assertExists()
+            onNodeWithText("Sin conexión: cobra el saldo completo con una sola forma.").assertExists()
+            onNodeWithText("Efectivo exacto").assertIsNotEnabled()
+            onNodeWithText("Otro billete").assertIsNotEnabled()
+            onNodeWithText("Otro método").assertIsNotEnabled()
+            runOnIdle { assertFalse(AtajosDeTeclado.atender(Key.F5)) }
+            onNodeWithText("Todo lo que falta").assertIsEnabled().performClick()
+            onNodeWithText("Efectivo exacto").assertIsEnabled()
+            onNodeWithText("Otro billete").assertIsEnabled()
+            onNodeWithText("Otro método").assertIsEnabled()
+            onNodeWithText("Tarjeta").assertIsNotEnabled()
+            runOnIdle { assertFalse(AtajosDeTeclado.atender(Key.F4)) }
+            assertFalse(e.peticiones.any { it.startsWith("POST ") })
+        }
+    }
+
+    @Test fun `R3 al esperar respuesta del lector se conserva la cuenta y sólo Cancelar queda disponible`() = runComposeUiTest {
+        R6Entorno().use { e ->
+            val m = e.modelo()
+            val cobro = Cobro()
+            val saldo = EstadoDeLaCuenta(10_000, 5_000, 5_000, 0, false,
+                listOf(PagoDeLaCuenta("abono", "Efectivo", 5_000, 0)))
+            setContent { PantallaR6(e, m, cobro, tarjetas = false) }
+            onNodeWithText("Ya pagó de otra forma").assertExists()
+            val pago = UltimoPagoDeMesa(5_000, "Tarjeta", nombreTerminal = "Caja 1")
+            runOnIdle { escenaDeMesa(m, PaymentFlowState.SentToTerminal(5_000, ultimoPagoDeMesa = pago), saldo) }
+            onNodeWithText("Esperando respuesta de la terminal").assertExists()
+            onNodeWithText("Cobrando…").assertExists()
+            onNodeWithText("Por pagar").assertExists()
+            // v5: lo ya pagado se ve en la tarjeta «Pagos» (✓), no en una línea «Ya pagado».
+            onNodeWithContentDescription("Pago registrado").assertExists()
+            onNodeWithText("Caja 1").assertExists()
+            onNodeWithText("Cancelar").assertIsEnabled()
+            onNodeWithContentDescription("Regresar").assertDoesNotExist()
+            runOnIdle {
+                assertFalse(AtajosDeTeclado.atender(Key.Escape))
+                assertFalse(AtajosDeTeclado.atender(Key.F12))
+                assertEquals(0, cobro.cancelado)
+            }
+        }
+    }
+
+    @Test fun `R4 la lectura en curso bloquea la salida y su fallo permite regresar con el pago registrado`() = runComposeUiTest {
+        R6Entorno().use { e ->
+            val m = e.modelo()
+            val cobro = Cobro()
+            val saldo = EstadoDeLaCuenta(10_000, 5_000, 5_000, 0, false,
+                listOf(PagoDeLaCuenta("abono", "Transferencia", 5_000, 0)))
+            setContent { PantallaR6(e, m, cobro, tarjetas = false) }
+            onNodeWithText("Ya pagó de otra forma").assertExists()
+            val pago = UltimoPagoDeMesa(5_000, "Efectivo", recibidoCents = 7_000, cambioCents = 2_000)
+            val lectura = PaymentFlowState.LeyendoLaCuenta(cambioCents = 2_000, ultimoPagoDeMesa = pago)
+            runOnIdle { escenaDeMesa(m, lectura, saldo) }
+            onNodeWithContentDescription("Cerrar").assertDoesNotExist()
+            onNodeWithText("Cobrando…").assertExists()
+            onNodeWithText("Por pagar").assertExists()
+            // Codex v5 r3 («un solo aviso»): mientras cobra, el cambio no lo dice la revisión; lo dice «Entrega el cambio» al abrirse el cajón.
+            onNodeWithText("Cambio a devolver").assertDoesNotExist()
+            runOnIdle {
+                assertFalse(AtajosDeTeclado.atender(Key.Escape))
+                assertFalse(AtajosDeTeclado.atender(Key.F12))
+                assertEquals(0, cobro.cancelado)
+            }
+            runOnIdle { escenaDeMesa(m, lectura.copy(paso = PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR), saldo) }
+            onNodeWithText("Pago cobrado").assertExists()
+            onNodeWithText("Falta confirmar el saldo de la mesa").assertExists()
+            onNodeWithText("Último saldo consultado").assertExists()
+            onNodeWithText("Cobrando…").assertDoesNotExist()
+            onNodeWithText("Finalizar cobro").assertDoesNotExist()
+            onNodeWithText("Cambio a devolver").assertDoesNotExist()
+            onNodeWithText("Volver a consultar").assertIsEnabled()
+            onNodeWithContentDescription("Cerrar").assertDoesNotExist()
+            runOnIdle { assertFalse(AtajosDeTeclado.atender(Key.Escape)) }
+            onNodeWithText("Regresar a Mesas").assertIsEnabled().performClick()
+            runOnIdle { assertEquals(1, cobro.cancelado) }
+            assertFalse(e.peticiones.any { it.startsWith("POST ") })
+        }
+    }
+
+    @Test fun `R4 el rechazo definitivo del último pago sigue junto al saldo hasta tocar Entendido`() = runComposeUiTest {
+        R6Entorno().use { e ->
+            val m = e.modelo()
+            val cobro = Cobro()
+            val saldo = EstadoDeLaCuenta(10_000, 5_000, 5_000, 0, false,
+                listOf(PagoDeLaCuenta("abono", "Efectivo", 5_000, 0)))
+            val rechazo = "El banco rechazó la tarjeta."
+            setContent { PantallaR6(e, m, cobro, tarjetas = false) }
+            onNodeWithText("Ya pagó de otra forma").assertExists()
+            runOnIdle {
+                escenaDeMesa(
+                    m,
+                    PaymentFlowState.Error(
+                        rechazo, PaymentErrorSource.TERMINAL, volverAMetodosMixtos = true, rechazoDefinitivoUltimoPago = true,
+                    ),
+                    saldo,
+                )
+            }
+            onNodeWithText(rechazo).assertExists()
+            mainClock.advanceTimeBy(3_600)
+            onNodeWithText(rechazo).assertExists()
+            onNodeWithText("Por pagar").assertExists()
+            onNodeWithContentDescription("Pago registrado").assertExists()
+            onNodeWithText("Entendido").performClick()
+            onNodeWithText(rechazo).assertDoesNotExist()
+            onNodeWithText("Efectivo exacto").assertIsNotEnabled()
+            onNodeWithText("Todo lo que falta").performClick()
+            onNodeWithText("Efectivo exacto").assertIsEnabled()
+            onNodeWithContentDescription("Pago registrado").assertExists()
+            runOnIdle { assertEquals(0, cobro.cancelado) }
+            assertFalse(e.peticiones.any { it.startsWith("POST ") })
+        }
+    }
+
+    @Test fun `DETALLE el mesero consulta un abono de la cuenta sin abrir Ventas ni registrar dinero`() = runComposeUiTest {
+        R6Entorno().use { e ->
+            e.sesion()
+            e.storage.userRole = "WAITER"
+            var cerrados = 0
+            val abono = PagoDeLaCuenta("c823456789012345678901234", "Efectivo", 2_000, 0, 5_000, 3_000)
+            setContent {
+                CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides e.owner) {
+                    EnWindows {
+                        com.avoqado.pos.payment.presentation.DetalleDelPagoDeMesa(abono, onVolver = { cerrados++ })
+                    }
+                }
+            }
+            onNodeWithText("Pago cobrado").assertExists()
+            onNodeWithText("Efectivo").assertExists()
+            onNodeWithText("Recibido \$50.00").assertExists()
+            onNodeWithText("Cambio \$30.00").assertExists()
+            onNodeWithText("Emitir reembolso").assertDoesNotExist()
+            onNodeWithContentDescription("Volver al cobro de la mesa").performClick()
+            assertEquals(1, cerrados)
+            assertFalse(e.peticiones.any { "c823456789012345678901234" in it || it.startsWith("POST ") })
+        }
+    }
+
+    @Test fun `R5 el último saldo consultado excluye la propina de caja`() = runComposeUiTest {
+        R6Entorno().use { e ->
+            val m = e.modelo()
+            val saldo = EstadoDeLaCuenta(60_000, 20_000, 40_000, 0, false,
+                listOf(PagoDeLaCuenta("previo", "Transferencia", 20_000, 0)))
+            setContent { PantallaR6(e, m, Cobro(), tarjetas = false) }
+            onNodeWithText("Ya pagó de otra forma").assertExists()
+            val pago = UltimoPagoDeMesa(
+                49_800, "Efectivo", recibidoCents = 60_000, cambioCents = 10_200,
+                propinaRegistradaCents = 9_800, urlDelReciboDelPago = "https://recibos.example/prueba",
+            )
+            runOnIdle {
+                escenaDeMesa(m, PaymentFlowState.CollectingTip(40_000, null), saldo)
+                m.submitTip(10_000)
+                escenaDeMesa(m, PaymentFlowState.LeyendoLaCuenta(
+                    PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, cambioCents = 10_000, ultimoPagoDeMesa = pago,
+                ), saldo)
+            }
+            onNode(hasText("Último saldo consultado") and hasAnySibling(hasText("\$400.00"))).assertExists()
+            onNode(hasText("Propina registrada") and hasAnySibling(hasText("\$98.00"))).assertExists()
+            onNodeWithText("Ver recibo del pago").assertExists()
+        }
+    }
+
+    @Test fun `R4 Espacio en Cancelar con foco guarda la intención para el folio enviado`() = runComposeUiTest {
+        R6Entorno().use { e ->
+            val m = e.modelo()
+            val cobro = Cobro()
+            val saldo = EstadoDeLaCuenta(10_000, 5_000, 5_000, 0, false,
+                listOf(PagoDeLaCuenta("abono", "Efectivo", 5_000, 0)))
+            val pago = UltimoPagoDeMesa(5_000, "Tarjeta", nombreTerminal = "Caja 1")
+            val solicitud = "c923456789012345678901234"
+            val terminal = e.inyector.getInstance(TerminalPaymentService::class.java)
+            val cancelaciones = e.inyector.getInstance(CancelacionesDeCobroStore::class.java)
+            setContent { PantallaR6(e, m, cobro, tarjetas = false) }
+            onNodeWithText("Ya pagó de otra forma").assertExists()
+            runOnIdle {
+                e.ruta(false)
+                terminal.javaClass.getDeclaredField("intentoVivo").apply { isAccessible = true }
+                    .set(terminal, IntentoDeCobroEnVuelo(solicitud, "Caja 1", checkNotNull(e.storage.venueId)))
+                escenaDeMesa(m, PaymentFlowState.SentToTerminal(5_000, ultimoPagoDeMesa = pago), saldo)
+            }
+            val cancelar = onNodeWithText("Cancelar").assertIsEnabled()
+            cancelar.performSemanticsAction(SemanticsActions.RequestFocus)
+            cancelar.assertIsFocused()
+            cancelar.performKeyInput {
+                pressKey(Key.Enter)
+                pressKey(Key.NumPadEnter)
+            }
+            runOnIdle {
+                assertFalse(AtajosDeTeclado.atender(Key.Escape))
+                assertFalse(AtajosDeTeclado.atender(Key.F12))
+                assertTrue(cancelaciones.todas().isEmpty())
+                assertEquals(0, cobro.cancelado)
+            }
+            cancelar.performKeyInput { pressKey(Key.Spacebar) }
+            runOnIdle {
+                val intencion = cancelaciones.todas().single()
+                assertEquals(solicitud, intencion.requestId)
+                assertFalse(intencion.borrarOrden)
+                assertEquals(0, cobro.cancelado)
+            }
         }
     }
 

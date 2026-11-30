@@ -5,12 +5,16 @@ import android.util.Log
 import androidx.core.content.edit
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.payment.domain.TenderTypeOption
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -57,28 +61,36 @@ class TenderTypeRepository @Inject constructor(
      */
     private val prefs = context.getSharedPreferences("avoqado_tender_types", Context.MODE_PRIVATE)
 
-    /** Última lista buena del venue activo. Compose la observa; por eso es StateFlow. */
-    private val _tenderTypes = MutableStateFlow(loadFromDisk(secureStorage.venueId))
+    private data class SesionDelCatalogo(val sello: Long, val venueId: String?)
+
+    // Se consulta y se publica bajo el mismo candado que cambia la sesión en SecureStorage.
+    private var sesionPublicada: SesionDelCatalogo? = null
+    private val _tenderTypes = MutableStateFlow<List<TenderTypeOption>>(emptyList())
     val tenderTypes: StateFlow<List<TenderTypeOption>> = _tenderTypes.asStateFlow()
 
-    /**
-     * Refresca desde el server. Ante CUALQUIER fallo conserva lo que ya había —
-     * jamás publica una lista vacía que borre lo que el cajero ya podía usar.
-     */
-    suspend fun refresh(): List<TenderTypeOption> {
-        val venueId = secureStorage.venueId ?: return _tenderTypes.value
-        // Al cambiar de venue, lo primero es publicar lo que haya EN DISCO de ESE
-        // negocio: sin esto la hoja mostraría los tipos del venue anterior mientras
-        // llega la red — un cobro atribuido al tipo equivocado.
-        val enDisco = loadFromDisk(venueId)
-        if (_tenderTypes.value != enDisco && enDisco.isNotEmpty()) _tenderTypes.value = enDisco
+    init {
+        catalogoVigente()
+        CoroutineScope(Dispatchers.IO).launch {
+            secureStorage.generacionDeSesion.collect { catalogoVigente() }
+        }
+    }
 
-        val token = secureStorage.accessToken ?: return _tenderTypes.value
+    /** Refresca desde el server. Un fallo de red conserva el último catálogo de esta sucursal. */
+    suspend fun refresh(): List<TenderTypeOption> {
+        val (sesion, token) = synchronized(secureStorage) {
+            val (sello, access) = secureStorage.selloYAccess()
+            val actual = SesionDelCatalogo(sello, secureStorage.venueId)
+            cargarCacheSiCambio(actual)
+            actual to access
+        }
+        val venueId = sesion.venueId
+        if (venueId == null || token == null) return catalogoVigente()
 
         return try {
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/tender-types")
                 .header("Authorization", "Bearer $token")
+                .conSello(sesion.sello)
                 .get()
                 .build()
 
@@ -86,19 +98,40 @@ class TenderTypeRepository @Inject constructor(
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) null else response.body?.string()
                 }
-            } ?: return _tenderTypes.value
+            } ?: return catalogoVigente()
 
-            val array = JSONObject(body).optJSONArray("tenderTypes") ?: return _tenderTypes.value
+            val array = JSONObject(body).optJSONArray("tenderTypes") ?: return catalogoVigente()
             val parsed = (0 until array.length()).map { i -> parse(array.getJSONObject(i)) }
 
-            _tenderTypes.value = parsed
-            saveToDisk(venueId, body)
-            Log.d(TAG, "✅ ${parsed.size} tipos de pago para $venueId")
-            parsed
+            synchronized(secureStorage) {
+                val actual = sesionActual()
+                cargarCacheSiCambio(actual)
+                if (actual == sesion) {
+                    saveToDisk(venueId, body)
+                    _tenderTypes.value = parsed
+                    Log.d(TAG, "✅ ${parsed.size} tipos de pago para $venueId")
+                }
+                _tenderTypes.value
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "⚠️ No se pudo refrescar tipos de pago; se conserva la lista en caché", e)
-            _tenderTypes.value
+            catalogoVigente()
         }
+    }
+
+    private fun catalogoVigente(): List<TenderTypeOption> = synchronized(secureStorage) {
+        cargarCacheSiCambio(sesionActual())
+        _tenderTypes.value
+    }
+
+    private fun sesionActual() = SesionDelCatalogo(secureStorage.generacion, secureStorage.venueId)
+
+    private fun cargarCacheSiCambio(sesion: SesionDelCatalogo) {
+        if (sesionPublicada == sesion) return
+        sesionPublicada = sesion
+        _tenderTypes.value = loadFromDisk(sesion.venueId)
     }
 
     // MARK: - Persistencia

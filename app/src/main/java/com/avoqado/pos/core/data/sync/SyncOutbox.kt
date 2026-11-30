@@ -328,6 +328,12 @@ class SyncOutbox @Inject constructor(
     /** El estado en vivo de un intent (lo mira la pantalla de resultado de un cobro encolado). */
     fun observarEstado(id: String): kotlinx.coroutines.flow.Flow<String?> = dao.observarEstado(id)
 
+    /** Codex D3 #1: ¿queda en este aparato el intento [intentId]? Sin sucursal se responde que sí (como hoy). */
+    suspend fun tieneElIntento(intentId: String): Boolean {
+        val venueId = secureStorage.venueId ?: return true
+        return dao.findForVenue(venueId, intentId) != null
+    }
+
     /**
      * El id que el servidor le dio al pago de un `PAY_CASH` ya confirmado (ACKED) de ESTA sucursal: con él se liga el
      * cliente a SU venta. Sin él (no ha subido, rechazado, otra sucursal) es null y no se liga. Calca
