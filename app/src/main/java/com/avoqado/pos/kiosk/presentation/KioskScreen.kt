@@ -13,10 +13,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -238,10 +238,11 @@ private fun Roster(
     val listState = rememberLazyGridState()
     val ids = content.people.map { it.reservationId }
     val idsVistos = remember { arrayOf(ids) }
-    // 🔴 Medio segundo sin tomar toques de la lista después de que algo la mueve (cambian los nombres, abre o cierra el
-    // panel, aparece o se va el aviso): el dedo que ya venía no cae en el nombre de otra alumna (Codex r7 #4 y #5).
+    // 🔴 Un toque cuenta sólo si el dedo se APOYÓ medio segundo después de que algo movió la lista (cambian los nombres, abre
+    // o cierra el panel, aparece o se va el aviso): el dedo que ya venía no cae en el nombre de otra alumna. Se mide al
+    // apoyar, no al levantar: con el clic al levantar, un dedo apoyado justo antes del cambio pasaba (Codex r7 #4 #5, r8).
     val movidaEn = remember { longArrayOf(0L) }
-    val scope = rememberCoroutineScope()
+    val apoyoEn = remember { longArrayOf(0L) }
     if (idsVistos[0] != ids) {
         if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) listState.requestScrollToItem(0)
         idsVistos[0] = ids
@@ -295,7 +296,20 @@ private fun Roster(
                         if (notice != null) Notice(notice, onNoticeOk, Modifier.align(Alignment.BottomCenter))
                     }
                 } else {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            // Sólo mira cuándo se apoya el dedo; no se queda con el toque (Initial, sin consumir).
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val e = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (e.changes.any { it.changedToDown() }) apoyoEn[0] = android.os.SystemClock.uptimeMillis()
+                                    }
+                                }
+                            },
+                    ) {
                         // Dos columnas si la pantalla es más ancha que alta. Con el panel abierto, UNA: a dos columnas en el 60 %
                         // los nombres se cortaban («FULLTES…») y el de un grupo desaparecía detrás de sus camas (D3, F1).
                         val columnas = if (ancha && panel == null) 2 else 1
@@ -314,34 +328,39 @@ private fun Roster(
                                     porSubir = p.reservationId in content.porSubir,
                                     nameSize = tamNombre,
                                     rowPadding = altoFila,
-                                    onTap = { if (android.os.SystemClock.uptimeMillis() - movidaEn[0] >= QUIETO_MS) onTap(p) },
+                                    onTap = { if (apoyoEn[0] - movidaEn[0] >= QUIETO_MS) onTap(p) },
                                 )
                             }
                         }
-                        // Con 20 nombres en la pantalla normal no caben todos: que se vea que hay más (D3, F1). Se toca y baja la
-                        // lista; así el toque no cae en el nombre medio tapado de abajo (Codex r7 #6).
+                        // Un desvanecido delgado sobre la última fila dice que la lista sigue. Sin toque propio: la fila de abajo
+                        // responde igual y deslizar desde ahí mueve la lista.
                         if (listState.canScrollForward && notice == null) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .height(44.dp)
-                                    .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.surface)))
-                                    .clickable { scope.launch { listState.animateScrollBy(300f) } },
-                                contentAlignment = Alignment.BottomCenter,
-                            ) {
-                                Text(
-                                    "Desliza para ver más nombres",
-                                    fontSize = KSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                                    .height(28.dp)
+                                    .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.surface))),
+                            )
                         }
                         // 🔴 El aviso («¡Listo!», «Ya habías…») va ENCIMA del final de la lista, no en una franja apartada: esa franja
                         // vacía se comía dos filas de nombres casi siempre (founder, 29-nov). Encima tampoco mueve nada bajo el dedo
                         // de nadie, y se toca entero para cerrarlo, así que un toque no cae en el nombre de abajo.
                         if (notice != null) Notice(notice, onNoticeOk, Modifier.align(Alignment.BottomCenter))
+                    }
+                    // «Desliza para ver más nombres» en SU línea, debajo de la lista y no encima de un nombre (Codex r7 #6, r8):
+                    // no tapa a nadie ni se queda con el arrastre. La línea existe mientras la lista no quepa, haya o no
+                    // texto, para que la lista no cambie de alto al deslizar.
+                    if (listState.canScrollForward || listState.canScrollBackward) {
+                        Text(
+                            text = if (listState.canScrollForward) "Desliza para ver más nombres" else "",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            modifier = Modifier.fillMaxWidth().height(24.dp),
+                        )
                     }
                 }
 
@@ -443,7 +462,8 @@ private fun CodePanel(
             color = colorAviso,
         )
         // En el tope de entregas el SERVIDOR no dice cuántos intentos quedan: no se inventa un número (Codex r7 #2).
-        if (!sinSalida && panel.note == null && !panel.sinEntregas) {
+        // Mientras se pide el código tampoco: un panel nuevo trae 3 de fábrica y el SERVIDOR aún no contesta (Codex r8 #2).
+        if (!sinSalida && panel.note == null && !panel.sinEntregas && panel.stage != KioskCodePanel.Stage.Sending) {
             Spacer(Modifier.height(2.dp))
             Text(
                 text = if (panel.attemptsLeft == 1) "Te queda 1 intento" else "Te quedan ${panel.attemptsLeft} intentos",

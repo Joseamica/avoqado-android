@@ -179,6 +179,24 @@ class KioskCodigoDriverTest {
     }
 
     @Test
+    fun `Codex r8 1 - si cancela con la peticion en vuelo y llega el tope, no se guarda el teclado`() = prueba {
+        coEvery { api.requestCode("r1", any()) } coAnswers { Result.success(sent(attemptsLeft = 3)) } coAndThen {
+            delay(1_000); Result.success(CodeRequest.NotSent("SIN_ENTREGAS"))
+        } coAndThen { Result.success(CodeRequest.NotSent("CONTACTO_EDITADO")) }
+        arrancar()
+        tocar(ana)
+        advanceTimeBy(30_001)
+        invocar(kiosk.onCodeResend)
+        invocar(kiosk.onCodeCancel)
+        advanceTimeBy(1_001)
+
+        assertNull(roster().panels["r1"])
+        tocar(ana)
+        coVerify(exactly = 3) { api.requestCode("r1", any()) }
+        assertEquals(Stage.Mostrador, panel().stage)
+    }
+
+    @Test
     fun `Codex r7 1 - el panel del tope no se guarda al cancelar - volver a tocar el nombre le pregunta otra vez al SERVIDOR`() = prueba {
         // Si recepción corrige el contacto mientras tanto, el teclado guardado aceptaría un código que el SERVIDOR ya rechaza.
         coEvery { api.requestCode("r1", any()) } returnsMany listOf(

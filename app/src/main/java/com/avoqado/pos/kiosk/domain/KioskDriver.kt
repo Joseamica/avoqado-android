@@ -600,7 +600,8 @@ class KioskDriver @Inject constructor(
                     // Tope de entregas: el código que ya le llegó sigue valiendo, así que se queda tecleando, sin «Reenviar» y
                     // con los intentos que ya tenía (D3, 29-nov). Sin contacto, contacto cambiado o sin salir: al mostrador.
                     is KioskCheckInApi.CodeRequest.NotSent -> when (r.reason) {
-                        "SIN_ENTREGAS" -> editPanel(id) {
+                        // Si ya lo cerró (canceló con la petición en vuelo), no se guarda un teclado que nadie revisó (Codex r8 #1).
+                        "SIN_ENTREGAS" -> if (lista()?.openPanelId != id) dropPanel(id) else editPanel(id) {
                             it.copy(stage = Stage.Enter, digits = "", attemptId = null, note = null, canResend = false,
                                 reusedRetryInSeconds = null, sinEntregas = true)
                         }

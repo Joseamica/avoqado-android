@@ -26,8 +26,9 @@ class KioskPantallaEnLaD3Test {
         assertTrue("la lista no vuelve arriba al cambiar", "listState.requestScrollToItem(0)" in pantalla)
         assertTrue("la lista no usa el estado que vuelve arriba", "state = listState," in pantalla)
         assertTrue("sin pista de que hay más nombres", "Desliza para ver más nombres" in pantalla)
-        assertTrue("la pista deja pasar el toque al nombre tapado", ".clickable { scope.launch { listState.animateScrollBy(300f) } }" in pantalla)
-        assertTrue("la lista toma toques justo después de moverse", "android.os.SystemClock.uptimeMillis() - movidaEn[0] >= QUIETO_MS" in pantalla)
+        assertTrue("la pista volvió a ir encima de un nombre", "animateScrollBy" !in pantalla)
+        assertTrue("la pausa no se mide al apoyar el dedo", "onTap = { if (apoyoEn[0] - movidaEn[0] >= QUIETO_MS) onTap(p) }" in pantalla)
+        assertTrue("el apoyo se queda con el toque", "awaitPointerEvent(PointerEventPass.Initial)" in pantalla)
     }
 
     @Test
