@@ -31,6 +31,7 @@ import com.avoqado.pos.kds.domain.estacionesParaElegir
 import com.avoqado.pos.kds.domain.estadoDeCasilla
 import com.avoqado.pos.kds.domain.idsParaMarcarTodas
 import com.avoqado.pos.kds.domain.foliosLocalesCerrados
+import com.avoqado.pos.kds.domain.foliosPorPreguntar
 import com.avoqado.pos.kds.domain.juntarPorFolio
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.EstadoDeComanda
@@ -245,6 +246,8 @@ class KDSViewModel @Inject constructor(
     /** Codex 3.6 (#2): la estación de la que viene [delServidor] (lectura buena o foto del aparato); `null` = nada todavía. */
     private var estacionDelServidor: String? = null
     private var locales: List<KdsTicketLocal> = emptyList()
+    /** hz:6ee38407:D4 (Codex r1 #4): desde qué copia sigue la pregunta de folios en la próxima vuelta. */
+    private var inicioDeFolios = 0
     private var localesJob: Job? = null
     private var estacionObservada: String? = null
     /** Sólo mientras `mientrasSeVe()` corre: el receptor NO puede acusar con la pantalla cerrada (D8). */
@@ -384,7 +387,12 @@ class KDSViewModel @Inject constructor(
         }
         val requestedOffset = boardOffset
         _boardPaging.value = _boardPaging.value.copy(loading = true)
-        val lectura = kdsRepository.fetchBoardPage(tablero.estacion.id, requestedOffset, conCerradas)
+        // hz:6ee38407:D4: en la vuelta del sondeo pregunta por sus copias del WiFi que el SERVIDOR no le devolvió la última vez; en la
+        // primera lectura de la estación, por todas (Codex r1 #3). Va rotando por si son más de las que caben (r1 #4).
+        val devueltas = if (estacionDelServidor == tablero.estacion.id) delServidor else emptyList()
+        val folios = if (conCerradas) foliosPorPreguntar(locales, devueltas, inicioDeFolios) else emptyList()
+        inicioDeFolios += folios.size
+        val lectura = kdsRepository.fetchBoardPage(tablero.estacion.id, requestedOffset, conCerradas, folios)
         // Codex 3.6 (#7): si mientras tanto eligieron OTRA estación (o cambió la sucursal), esta respuesta es de la anterior:
         // no se pinta bajo el encabezado nuevo, ni se guarda como su foto, ni retira copias locales. La nueva trae la suya.
         val sigue = (_vista.value as? VistaDeCocina.Tablero)?.estacion?.id == tablero.estacion.id &&
@@ -443,15 +451,15 @@ class KDSViewModel @Inject constructor(
     }
 
     /**
-     * Codex 3.6 (#2): la foto del aparato = lo que la pantalla muestra del servidor: lo último que devolvió, menos los LISTO
-     * en vuelo o recién confirmados (M4). Una comanda terminada en línea que regresara de la foto al reabrir sin internet, la
-     * cocina la volvería a preparar. Se reescribe en cada lectura buena y al confirmar un LISTO.
+     * Codex 3.6 (#2) y hz:128dcac1:D1 «B» (founder, 29-nov): la foto del aparato para abrir sin internet es EXACTAMENTE lo último que
+     * devolvió el SERVIDOR, sin restar nada que la tablet crea terminado: se escribe sólo en cada lectura buena. Los botones no la
+     * tocan; tras su 200 se relee el tablero en seguida, y esa lectura la deja al día. Aceptado: si la tablet se reinicia sin red
+     * entre el 200 y esa lectura (~1 s), la comanda se vuelve a ver y la cocina la vuelve a marcar; nunca se pierde una.
      */
     private fun guardarFoto() {
         val estacion = estacionDelServidor ?: return
         val venueId = kdsRepository.venueIdActual() ?: return
-        val enVuelo = bumpsVigentes()
-        prefs.guardarFoto(venueId, estacion, delServidor.filterNot { it.id in enVuelo })
+        prefs.guardarFoto(venueId, estacion, delServidor)
     }
 
     /**
@@ -637,8 +645,7 @@ class KDSViewModel @Inject constructor(
                 when (val r = kdsRepository.terminar(id, filas.map { com.avoqado.pos.kds.data.FilaVista(it.id, it.preparationRevision) })) {
                     is com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado -> {
                         // Regla G: el 200 manda; si la caché o la relectura fallan, sigue confirmado. Codex código r6 #4: primero se
-                        // guarda en el aparato (la foto sin esta comanda y sus filas) y DESPUÉS se anuncia, como un «Listo» por
-                        // producto: si el proceso muere en medio, al reabrir sin red no regresa algo que ya se dijo terminado.
+                        // guardan sus filas y DESPUÉS se anuncia; la foto del aparato la deja al día la relectura (D1 «B»).
                         val terminada = r.pendientesDeLiberar.isEmpty() && r.terminada
                         if (terminada) {
                             // Como un LISTO (M4): un sondeo que salió antes no la regresa y la foto del aparato ya no la trae.
@@ -647,8 +654,6 @@ class KDSViewModel @Inject constructor(
                                 r.items.associate { it.id to it.preparationRevision }
                             // R3-4 / r4 #4: la proyección que un sondeo armó ANTES del 200 queda invalidada.
                             preparationEpoch++
-                            try { guardarFoto() }
-                            catch (e: Exception) { Log.w(TAG, "No se guardó la foto tras Terminar (la relectura la corrige): ${e.message}") }
                         }
                         try {
                             // Regla E: unidas por id a las filas conocidas, sólo si son más nuevas, en lotes de 100.
@@ -693,7 +698,7 @@ class KDSViewModel @Inject constructor(
 
     /** Si la relectura falla, el sondeo de cada 10 s vuelve a leer: nada de lo ya dicho cambia. */
     private suspend fun releerTrasTerminar() {
-        try { guardarFoto(); refrescarTablero() }
+        try { refrescarTablero() }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { Log.w(TAG, "No se releyó el tablero tras Terminar: ${e.message}") }
     }
@@ -737,6 +742,11 @@ class KDSViewModel @Inject constructor(
                     .collect {
                         locales = it
                         publicar(desdeServidor = false, sonar = !primera)
+                        // hz:6ee38407:D4 (Codex r2 #2): si lo guardado llegó DESPUÉS de la primera lectura del tablero, esa lectura
+                        // no preguntó por estas copias: una lectura más, sólo si alguna no la devolvió el SERVIDOR (no bloquea nada).
+                        if (primera && estacionDelServidor == tablero.estacion.id && foliosPorPreguntar(it, delServidor).isNotEmpty()) {
+                            viewModelScope.launch { refrescarTablero(conCerradas = true) }
+                        }
                         primera = false
                     }
             }
@@ -780,7 +790,8 @@ class KDSViewModel @Inject constructor(
         delServidor = emptyList()
         estacionDelServidor = null
         sincronizarReceptor()
-        viewModelScope.launch { refrescarTablero() }
+        // Codex r2 #2 (D4): la primera lectura de la estación elegida también pide los cierres y pregunta por sus copias.
+        viewModelScope.launch { refrescarTablero(conCerradas = true) }
     }
 
     fun cambiarEstacion() {
@@ -810,7 +821,8 @@ class KDSViewModel @Inject constructor(
         // M4: protege contra un sondeo que ya estaba en vuelo y todavía no sabe de este bump.
         bumpsRecientes[id] = System.currentTimeMillis()
         viewModelScope.launch {
-            kdsRepository.bumpOrder(id).onSuccess { guardarFoto() }.onFailure { e ->
+            // D1 «B»: tras el 200 se relee el tablero en seguida; esa lectura deja la foto al día (los botones no la tocan).
+            kdsRepository.bumpOrder(id).onSuccess { refrescarTablero() }.onFailure { e ->
                 bumpsRecientes.remove(id)
                 if (esSinRed(e) && comanda.sourceKey != null) {
                     // D10: sin red, con folio ⇒ marca BUMP por la cola + `listaEnMillis`. Sale de la pantalla y NO dice error.
@@ -880,10 +892,7 @@ class KDSViewModel @Inject constructor(
         delServidorIds.forEach { bumpsRecientes[it] = ahora }
         viewModelScope.launch {
             kdsRepository.bumpBatch(delServidorIds)
-                .onSuccess {
-                    guardarFoto()
-                    refrescarTablero()
-                }
+                .onSuccess { refrescarTablero() } // D1 «B»: la relectura deja la foto al día
                 .onFailure { e ->
                     // El lote no aplicó: se sueltan del blindaje también, o un sondeo real que SÍ las trae de
                     // vuelta (porque siguen pendientes de verdad) las escondería por hasta 15 s.

@@ -77,6 +77,15 @@ class KDSRepositoryTest {
         // Regla D: sólo quien lo pide recibe los folios que la cocina cerró (las apps viejas no lo mandan).
         assertEquals("1", url.queryParameter("finishVersion")); assertEquals("100", url.queryParameter("offset"))
     }
+    @Test fun `D4 la vuelta del sondeo pregunta por sus folios locales, y cambiar de pagina no`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"data":[],"page":{"total":0,"offset":0,"limit":100,"nextOffset":null}}"""))
+        repo.fetchBoardPage("st-barra", 0, conCerradas = true, folios = listOf("round:a:st-barra", "sale:b c:st-barra")).getOrThrow()
+        val url = server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!
+        assertEquals(listOf("round:a:st-barra", "sale:b c:st-barra"), url.queryParameterValues("folios"))
+        server.enqueue(MockResponse().setBody("""{"data":[],"page":{"total":0,"offset":0,"limit":100,"nextOffset":null}}"""))
+        repo.fetchBoardPage("st-barra", 100, conCerradas = false, folios = listOf("round:a:st-barra")).getOrThrow()
+        assertEquals(emptyList<String>(), server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!.queryParameterValues("folios"))
+    }
     @Test fun `D2 la lectura del tablero trae los folios cerrados en la ultima hora`() = runTest {
         server.enqueue(MockResponse().setBody("""{"data":[${comanda()}],"page":{"total":1,"offset":0,"limit":100,"nextOffset":null},""" +
             """"cerradasRecientes":["round:a:st-barra","sale:b:st-barra"]}"""))

@@ -149,9 +149,9 @@ fun CustomerDisplaySheet(
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     Text(
-                        text = "La pantalla del cliente muestra un QR para que cada quien registre " +
-                            "su llegada con su celular; quien no lo trae, teclea su teléfono. Ya no " +
-                            "enseña la lista de nombres. Se abre 20 minutos antes de la clase y se " +
+                        text = "La pantalla del cliente muestra los nombres de la clase: cada quien toca " +
+                            "el suyo y confirma su llegada con un código que le llega por WhatsApp y " +
+                            "correo. Se abre 20 minutos antes de la clase y se " +
                             "cierra pasada la tolerancia que pusiste en Ajustes de Reservaciones. " +
                             "Necesita que el cliente alcance la segunda pantalla.",
                         style = MaterialTheme.typography.bodySmall,

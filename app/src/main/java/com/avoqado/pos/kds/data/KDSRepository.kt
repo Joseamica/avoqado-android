@@ -99,12 +99,20 @@ class KDSRepository @Inject constructor(
         /** hz:6ee38407:D2 regla D: folios de esta estación que la cocina cerró en la última hora (sólo si se pidieron). */
         val cerradasRecientes: List<String> = emptyList())
     suspend fun fetchOrders(stationId: String? = null): Result<List<KDSOrder>> = fetchBoardPage(stationId).map { it.items }
-    suspend fun fetchBoardPage(stationId: String?, offset: Int = 0, conCerradas: Boolean = false): Result<BoardPage> {
+    /** @param folios hz:6ee38407:D4: copias locales por las que se pregunta (sólo con [conCerradas]); el SERVIDOR dice cuáles cerró. */
+    suspend fun fetchBoardPage(
+        stationId: String?,
+        offset: Int = 0,
+        conCerradas: Boolean = false,
+        folios: List<String> = emptyList(),
+    ): Result<BoardPage> {
         require(offset in 0..1_000_000)
         val (venueId, token) = sesion() ?: return sinSesion()
         // #7: los folios cerrados sólo en la vuelta del sondeo (en cualquier página); cambiar de página o releer tras una acción no.
-        val consulta = listOfNotNull("status=NEW,PREPARING,READY", conEstacion(stationId),
-            "urgencyVersion=1", "kitchenDoneVersion=1", "finishVersion=1".takeIf { conCerradas }, "offset=$offset", "limit=100").joinToString("&")
+        val preguntas = if (conCerradas) folios.take(100).map { "folios=" + URLEncoder.encode(it, "UTF-8") } else emptyList()
+        val consulta = (listOfNotNull("status=NEW,PREPARING,READY", conEstacion(stationId),
+            "urgencyVersion=1", "kitchenDoneVersion=1", "finishVersion=1".takeIf { conCerradas }, "offset=$offset", "limit=100") + preguntas)
+            .joinToString("&")
         val request = Request.Builder().url(ruta(venueId, "kds/orders?$consulta"))
             .header("Authorization", "Bearer $token").header(ForbiddenInterceptor.BACKGROUND_HEADER, "1").get().build()
         return ejecutar(request).mapCatching { body ->

@@ -38,6 +38,8 @@ import com.avoqado.pos.designsystem.components.Country
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.kiosk.domain.KioskContent
+import androidx.compose.ui.text.style.TextAlign
+import com.avoqado.pos.kiosk.domain.vigenciaTexto
 import com.avoqado.pos.kiosk.domain.KioskPack
 import com.avoqado.pos.kiosk.domain.KioskSession
 
@@ -310,6 +312,15 @@ internal fun Offer(
         Big("Paquetes")
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
         Sub("Elige uno y págalo con tu teléfono.")
+        if (content.changed) {
+            Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+            Text(
+                "El paquete cambió. Revisa el precio y la vigencia antes de pagar.",
+                fontSize = KBody,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
 
         // 🔴 Sólo la lista se desliza; «Comprar» y «Cancelar» siempre a la vista. En la cara del cliente de la D3
@@ -356,6 +367,8 @@ private fun PackCard(pack: KioskPack, selected: Boolean, onClick: () -> Unit) {
                 Spacer(Modifier.height(AvoqadoTheme.spacing.xxs))
                 Text(it, fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            Spacer(Modifier.height(AvoqadoTheme.spacing.xxs))
+            Text(vigenciaTexto(pack.validityDays), fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(AvoqadoTheme.spacing.md))
         Text(pesos(pack.priceCents), fontSize = KAction, fontWeight = FontWeight.Bold)
