@@ -2,7 +2,10 @@ package com.avoqado.pos.kiosk.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.kiosk.domain.CoachResultado
 import com.avoqado.pos.kiosk.domain.KioskPerson
+import com.avoqado.pos.kiosk.domain.KioskPurchase
+import com.avoqado.pos.kiosk.domain.KioskPurchaseItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -112,6 +115,18 @@ class KioskCheckInApi @Inject constructor(
 
     /** 409 `KIOSK_PACK_CHANGED`: el precio o la vigencia del paquete cambiaron desde que el kiosco los enseñó. */
     class PackChanged(message: String? = null) : Exception(message)
+
+    /** 422 `PIN_INCORRECTO` del Coach. Nunca 401: un 401 tumbaría la sesión de la D3 (contratos §1). */
+    class WrongPin : Exception("PIN incorrecto")
+
+    /** 429 `DEMASIADOS_INTENTOS`: el tope de PIN malos de la sucursal (todos sus aparatos). */
+    class TooManyPins(val retryAfterSeconds: Int) : Exception("Demasiados intentos")
+
+    /** 409 `PHOTO_REQUIRED`: el negocio pide foto al checar; se hace en el mostrador. */
+    class PhotoRequired(message: String) : Exception(message)
+
+    /** Lo que contestó `coach-clock` (contratos §1). */
+    data class CoachClock(val result: CoachResultado, val firstName: String, val at: String?, val staleStartedAt: String?)
 
     /** Respuesta de «pedir código». */
     sealed interface CodeRequest {
@@ -295,6 +310,54 @@ class KioskCheckInApi @Inject constructor(
                 }
             }
         }
+
+    /**
+     * El Coach de un paso (contratos §1): `POST …/kiosk/coach-clock {pin, actionId}`. El SERVIDOR decide entrar o salir y lo
+     * aplica en el mismo toque; el mismo [actionId] repetido devuelve la primera respuesta sin escribir otra vez, así que quien
+     * llama reintenta con el MISMO cuerpo si se pierde la respuesta.
+     *
+     * Por [codeClient]: el cuerpo lleva el PIN y no se registra. Como tarea de fondo: lo toca alguien en la pantalla de las
+     * alumnas, y un 403 no puede abrirle un diálogo al cajero. 422 ⇒ [WrongPin]; 429 ⇒ [TooManyPins]; 409 `PHOTO_REQUIRED` ⇒
+     * [PhotoRequired]; otro rechazo ⇒ [Rejected]; red ⇒ `IOException` tal cual.
+     */
+    suspend fun coachClock(pin: String, actionId: String): Result<CoachClock> = withContext(Dispatchers.IO) {
+        runCatching {
+            val venueId = secureStorage.venueId ?: error("No venue")
+            val payload = buildJsonObject {
+                put("pin", JsonPrimitive(pin))
+                put("actionId", JsonPrimitive(actionId))
+            }
+            val req = Request.Builder()
+                .url("${baseUrlProvider()}/mobile/venues/$venueId/kiosk/coach-clock")
+                .conCapacidad()
+                .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
+                .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(jsonMedia))
+                .build()
+            codeClient.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    val e = rejected(res.code, body)
+                    when {
+                        res.code == 422 && e.code == "PIN_INCORRECTO" -> throw WrongPin()
+                        res.code == 429 -> throw TooManyPins(
+                            runCatching { json.parseToJsonElement(body).jsonObject.text("retryAfterSeconds")?.toIntOrNull() }.getOrNull()
+                                ?: res.header("Retry-After")?.toIntOrNull()
+                                ?: 60,
+                        )
+                        res.code == 409 && e.code == "PHOTO_REQUIRED" -> throw PhotoRequired(e.message ?: "Hazlo en el mostrador")
+                        else -> throw e
+                    }
+                }
+                val root = json.parseToJsonElement(body).jsonObject
+                CoachClock(
+                    result = CoachResultado.entries.firstOrNull { it.name == root.text("result") } ?: error("Resultado desconocido"),
+                    firstName = root.text("firstName").orEmpty(),
+                    at = root.text("at"),
+                    staleStartedAt = root.text("staleStartedAt"),
+                )
+            }
+        }
+    }
 
     /**
      * Registra la llegada de [reservationId] en la sucursal [venueId] de la FILA (no la de la sesión: la llegada pudo
@@ -488,8 +551,11 @@ class KioskCheckInApi @Inject constructor(
         }
     }
 
-    /** ¿Ya se pagó? `PAID` sólo cuando las clases ya son suyas (el servidor ya entregó). */
-    suspend fun packCheckoutStatus(sessionId: String): Result<PackStatus> = withContext(Dispatchers.IO) {
+    /**
+     * ¿Ya se pagó? `PAID` sólo cuando las clases ya son suyas (el servidor ya entregó). Con `PAID` el SERVIDOR al día manda
+     * además `purchase` (contratos §2); si falta o no se entiende, es null y el pago sigue siendo `PAID`.
+     */
+    suspend fun packCheckoutStatus(sessionId: String): Result<PackCheckoutStatus> = withContext(Dispatchers.IO) {
         runCatching {
             val venueId = secureStorage.venueId ?: error("No venue")
             val req = Request.Builder()
@@ -499,11 +565,35 @@ class KioskCheckInApi @Inject constructor(
             client.newCall(req).execute().use { res ->
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) error("HTTP ${res.code}")
-                val status = json.parseToJsonElement(body).jsonObject["status"]?.jsonPrimitive?.contentOrNull
-                PackStatus.entries.firstOrNull { it.name == status } ?: error("Estado desconocido: $status")
+                val root = json.parseToJsonElement(body).jsonObject
+                val status = root["status"]?.jsonPrimitive?.contentOrNull
+                PackCheckoutStatus(
+                    PackStatus.entries.firstOrNull { it.name == status } ?: error("Estado desconocido: $status"),
+                    (root["purchase"] as? JsonObject)?.let(::compra),
+                )
             }
         }
     }
+
+    /** Un `purchase` incompleto (sin folio o sin monto) no se enseña: null, nunca una falla del pago. */
+    private fun compra(p: JsonObject): KioskPurchase? = runCatching {
+        KioskPurchase(
+            ref = p.text("ref") ?: return null,
+            packName = p.text("packName") ?: "Paquete",
+            items = (p["items"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { it as? JsonObject }.map { i ->
+                KioskPurchaseItem(
+                    name = i.text("name") ?: "Clases",
+                    qty = i.text("qty")?.toIntOrNull() ?: 0,
+                    unlimited = (i["unlimited"] as? JsonPrimitive)?.booleanOrNull == true,
+                )
+            },
+            amountPaidCents = p.text("amountPaidCents")?.toLongOrNull() ?: return null,
+            currency = p.text("currency") ?: "MXN",
+            expiresAt = p.text("expiresAt"),
+            purchasedAt = p.text("purchasedAt"),
+            venueName = p.text("venueName"),
+        )
+    }.getOrNull()
 }
 
 /**
@@ -529,3 +619,6 @@ data class PackCheckout(val url: String, val sessionId: String, val expiresAt: S
 
 /** Lo que dice el servidor del QR: sigue abierto, ya se entregó, o venció. */
 enum class PackStatus { OPEN, PAID, EXPIRED }
+
+/** El estado del QR y, con `PAID`, la compra confirmada (contratos §2). */
+data class PackCheckoutStatus(val status: PackStatus, val purchase: KioskPurchase? = null)

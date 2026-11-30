@@ -4,6 +4,10 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.kiosk.data.KioskCheckInApi
 import com.avoqado.pos.kiosk.data.KioskCheckInApi.CodeRequest
 import com.avoqado.pos.kiosk.data.PackCheckout
+import com.avoqado.pos.kiosk.data.PackCheckoutStatus
+import com.avoqado.pos.kiosk.domain.CoachResultado
+import com.avoqado.pos.kiosk.domain.KioskPurchase
+import com.avoqado.pos.kiosk.domain.KioskPurchaseItem
 import com.avoqado.pos.kiosk.data.PackStatus
 import com.avoqado.pos.kiosk.domain.KioskPerson
 import io.mockk.every
@@ -73,7 +77,7 @@ class KioskCheckInApiTest {
     fun `packCheckoutStatus lee PAID`() = runTest {
         server.enqueue(MockResponse().setBody("""{"status":"PAID"}"""))
 
-        assertEquals(PackStatus.PAID, api().packCheckoutStatus("cs_1").getOrThrow())
+        assertEquals(PackStatus.PAID, api().packCheckoutStatus("cs_1").getOrThrow().status)
         assertEquals("/api/v1/mobile/venues/v1/kiosk/pack-checkout/cs_1/status", server.takeRequest().path)
     }
 
@@ -362,5 +366,74 @@ class KioskCheckInApiTest {
         listOf("/code", "clase-1", "att-1", "93", "phoneHint", "KIOSK_CODE_WRONG").forEach { assertFalse(it, registro.contains(it)) }
         // Las demás rutas sí siguen con su cuerpo.
         assertTrue(registro, registro.contains("""{"packs":[]}"""))
+    }
+
+    // MARK: - Coach (contratos §1) y la compra confirmada (contratos §2)
+
+    @Test
+    fun `coachClock manda pin y actionId a su ruta y lee resultado, nombre y hora`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"result":"STALE_CLOSED","firstName":"Ana","at":"2026-11-30T12:02:00.000Z","staleStartedAt":"2026-11-29T12:00:00.000Z"}"""))
+
+        val r = api().coachClock("123456", "act-1").getOrThrow()
+
+        assertEquals(KioskCheckInApi.CoachClock(CoachResultado.STALE_CLOSED, "Ana", "2026-11-30T12:02:00.000Z", "2026-11-29T12:00:00.000Z"), r)
+        val req = server.takeRequest()
+        assertEquals("/api/v1/mobile/venues/v1/kiosk/coach-clock", req.path)
+        assertEquals("""{"pin":"123456","actionId":"act-1"}""", req.body.readUtf8())
+        // Lo toca alguien en la pantalla de las alumnas: un 403 no abre el diálogo del cajero.
+        assertEquals("1", req.getHeader(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER))
+    }
+
+    @Test
+    fun `coachClock 422 es WrongPin en UNA peticion - nunca el camino del 401 que cierra la sesion`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(422).setBody("""{"code":"PIN_INCORRECTO","message":"PIN incorrecto"}"""))
+
+        assertTrue(api().coachClock("1111", "a").exceptionOrNull() is KioskCheckInApi.WrongPin)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `coachClock 429 lee retryAfterSeconds, 409 PHOTO_REQUIRED trae su mensaje y sin red es IOException`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"code":"DEMASIADOS_INTENTOS","retryAfterSeconds":120}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"code":"PHOTO_REQUIRED","message":"Tu negocio pide foto al checar: hazlo en el mostrador"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"result":"OTRA_COSA","firstName":"Ana"}"""))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+
+        assertEquals(120, (api().coachClock("1111", "a").exceptionOrNull() as KioskCheckInApi.TooManyPins).retryAfterSeconds)
+        val foto = api().coachClock("1111", "a").exceptionOrNull() as KioskCheckInApi.PhotoRequired
+        assertEquals("Tu negocio pide foto al checar: hazlo en el mostrador", foto.message)
+        assertFalse(api().coachClock("1111", "a").exceptionOrNull() is IOException)
+        assertTrue(api().coachClock("1111", "a").exceptionOrNull() is IOException)
+    }
+
+    @Test
+    fun `packCheckoutStatus lee purchase con PAID, y sin purchase o incompleto sigue siendo PAID`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"status":"PAID","purchase":{"ref":"A1B2C3D4","packName":"Premium 20","items":[{"name":"Clase de yoga","qty":20,"unlimited":false},
+                {"name":"Spinning","qty":null,"unlimited":true}],"amountPaidCents":590000,"currency":"MXN","expiresAt":null,
+                "purchasedAt":"2026-11-30T18:02:00.000Z","venueName":"Estudio"}}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"status":"PAID"}"""))
+        server.enqueue(MockResponse().setBody("""{"status":"PAID","purchase":{"packName":"Sin folio","amountPaidCents":100}}"""))
+
+        val conCompra = api().packCheckoutStatus("cs_1").getOrThrow()
+        assertEquals(PackStatus.PAID, conCompra.status)
+        assertEquals(
+            KioskPurchase(
+                ref = "A1B2C3D4",
+                packName = "Premium 20",
+                items = listOf(KioskPurchaseItem("Clase de yoga", 20, false), KioskPurchaseItem("Spinning", 0, true)),
+                amountPaidCents = 590_000,
+                currency = "MXN",
+                expiresAt = null,
+                purchasedAt = "2026-11-30T18:02:00.000Z",
+                venueName = "Estudio",
+            ),
+            conCompra.purchase,
+        )
+        assertEquals(PackCheckoutStatus(PackStatus.PAID, null), api().packCheckoutStatus("cs_1").getOrThrow())
+        assertEquals(PackCheckoutStatus(PackStatus.PAID, null), api().packCheckoutStatus("cs_1").getOrThrow())
     }
 }

@@ -6,6 +6,8 @@ import com.avoqado.pos.kiosk.data.KioskPhone
 import com.avoqado.pos.kiosk.data.KioskRosterDto
 import com.avoqado.pos.kiosk.data.KioskTap
 import com.avoqado.pos.kiosk.data.PackStatus
+import com.avoqado.pos.printing.data.PrinterService
+import com.avoqado.pos.printing.data.ReciboDeCompraDelKiosco
 import com.avoqado.pos.reservations.data.PendingReservationActionDao
 import com.avoqado.pos.reservations.data.ReservationActionsRetrier
 import com.avoqado.pos.reservations.data.ReservationRepository
@@ -60,6 +62,7 @@ class KioskDriver @Inject constructor(
     private val kioskCheckIn: KioskCheckInApi,
     private val pendingDao: PendingReservationActionDao,
     private val retrier: ReservationActionsRetrier,
+    private val printer: PrinterService,
 ) {
 
     /**
@@ -157,6 +160,15 @@ class KioskDriver @Inject constructor(
         kiosk.onPackToggled = { id -> touched(); togglePack(id) }
         kiosk.onBuy = { touched(); buy() }
 
+        // Coach (contratos §1): su PIN en un solo paso. Online-only a propósito: sin red lo dice y no guarda nada.
+        kiosk.onCoach = { touched(); openCoach() }
+        kiosk.onCoachDigit = { d -> touched(); editCoachPin { if (it.length < COACH_PIN_MAX) it + d else it } }
+        kiosk.onCoachDelete = { touched(); editCoachPin { it.dropLast(1) } }
+        kiosk.onCoachRegister = { touched(); coachRegister() }
+        kiosk.onCoachCancel = { touched(); closeCoach() }
+        // «Imprimir recibo»: `touched` no alarga «Compra confirmada» (KioskState.keepAlive la deja en sus 20 s, r4 #40).
+        kiosk.onPrintReceipt = { touched(); printReceipt() }
+
         scope.launch {
             kiosk.enabled.collect { on -> if (on) start() else stop() }
         }
@@ -180,6 +192,7 @@ class KioskDriver @Inject constructor(
         codeJobs.values.forEach { it.cancel() }; codeJobs.clear()
         resendJobs.values.forEach { it.cancel() }; resendJobs.clear()
         panelIdle?.cancel(); noticeJob?.cancel()
+        coachPinIdle?.cancel(); coachSend?.cancel(); coachTick?.cancel(); printJob?.cancel()
     }
 
 
@@ -496,10 +509,26 @@ class KioskDriver @Inject constructor(
             val base = kiosk.content.value as? KioskContent.Paying ?: return@launch
             kiosk.show(base.copy(payUrl = checkout.url))
 
-            val outcome = waitForPackOutcome({ kioskCheckIn.packCheckoutStatus(checkout.sessionId) })
+            // La compra confirmada llega con el `PAID` (contratos §2); un SERVIDOR viejo no la manda y se enseña lo de antes.
+            var compra: KioskPurchase? = null
+            val outcome = waitForPackOutcome({
+                kioskCheckIn.packCheckoutStatus(checkout.sessionId).map { s -> compra = s.purchase ?: compra; s.status }
+            })
             if (kiosk.content.value !is KioskContent.Paying) return@launch
             when (outcome) {
-                PackStatus.PAID -> kiosk.show(KioskContent.Purchased(customerName = "", pack = pack))
+                PackStatus.PAID -> {
+                    val confirmada = compra
+                    val conPapel = confirmada != null && printer.tieneIntegrada()
+                    if (kiosk.content.value !is KioskContent.Paying) return@launch
+                    kiosk.show(
+                        KioskContent.Purchased(
+                            pack = pack,
+                            purchase = confirmada,
+                            vigencia = confirmada?.let { vigenciaDeLaCompra(it) } ?: vigenciaTexto(pack.validityDays),
+                            canPrint = conPapel,
+                        ),
+                    )
+                }
                 else -> kiosk.show(
                     KioskContent.Trouble(
                         title = "El pago venció",
@@ -526,6 +555,166 @@ class KioskDriver @Inject constructor(
     }
 
     private fun KioskCheckInApi.Pack.toKioskPack() = KioskPack(id, name, priceCents, detail, validityDays)
+
+    private fun vigenciaDeLaCompra(c: KioskPurchase): String =
+        c.expiresAt?.let { "Vigencia: hasta el ${dates.formatDate(it)}" } ?: "Sin vencimiento"
+
+    // MARK: - El recibo de la compra (diseño r3/r4 · D4)
+
+    private var printJob: Job? = null
+
+    /**
+     * [Imprimir recibo]: a la INTEGRADA, por su fila, sin nombre ni correo (r3 #16, r4 #31). Justo antes del primer byte se
+     * revisa que siga a la vista ESTA compra (su folio); si la pantalla ya cambió, no sale nada. «Se mandó a imprimir», nunca
+     * «Recibo impreso» (r3 #24). No alarga los 20 s de la pantalla (r4 #40): el aviso cambia sin tocar su reloj.
+     *
+     * Después de que la alumna deja la pantalla no se sigue nada de su compra: lo que pase con el papel ya no se enseña.
+     */
+    private fun printReceipt() {
+        val c = kiosk.content.value as? KioskContent.Purchased ?: return
+        val compra = c.purchase ?: return
+        if (!c.canPrint || c.printing == KioskPrint.Sending) return
+        kiosk.replaceQuietly(c.copy(printing = KioskPrint.Sending))
+        val recibo = ReciboDeCompraDelKiosco(
+            negocio = compra.venueName,
+            paquete = compra.packName,
+            renglones = compra.items.map(::renglonDeLaCompra),
+            total = totalConMoneda(compra.amountPaidCents, compra.currency),
+            folio = compra.ref,
+            fecha = compra.purchasedAt?.let { dates.formatDateTime(it) } ?: dates.formatDateTime(System.currentTimeMillis()),
+            vigencia = c.vigencia,
+        )
+        printJob = scope.launch {
+            val salida = printer.printKioskPurchaseReceipt(recibo) { aLaVista(compra.ref) != null }
+            val ahora = aLaVista(compra.ref) ?: return@launch
+            kiosk.replaceQuietly(
+                ahora.copy(printing = if (salida is PrinterService.PrintOutcome.Printed) KioskPrint.Sent else KioskPrint.Failed),
+            )
+        }
+    }
+
+    /** «Compra confirmada» de ESA compra, si es lo que se ve. */
+    private fun aLaVista(ref: String): KioskContent.Purchased? =
+        (kiosk.content.value as? KioskContent.Purchased)?.takeIf { it.purchase?.ref == ref }
+
+    // MARK: - Coach (contratos §1, diseño r4: un solo paso)
+
+    /** El PIN a medio escribir se borra a los 10 s; el envío; la cuenta regresiva de la espera. */
+    private var coachPinIdle: Job? = null
+    private var coachSend: Job? = null
+    private var coachTick: Job? = null
+
+    /** PIN malos seguidos en ESTE aparato; al 3.º, 30 s de espera (aparte del tope del SERVIDOR). */
+    private var pinMalos = 0
+
+    /** Hasta cuándo (ms monótonos) no se acepta otro PIN, y si la espera la puso el SERVIDOR (429). Sobrevive a cerrar el panel. */
+    private var esperaHasta: Long? = null
+    private var esperaDelServidor = false
+
+    private fun coach(): KioskContent.Coach? = kiosk.content.value as? KioskContent.Coach
+
+    private fun openCoach() {
+        // Como «Comprar paquete»: el panel del código que estaba abierto se cierra con su regla (lo que se restaura no lleva cifras).
+        lista()?.let { r -> r.openPanelId?.let { kiosk.show(r.cerrarPanel(it)) } }
+        coachPinIdle?.cancel()
+        kiosk.show(KioskContent.Coach(aviso = esperaVigente()))
+    }
+
+    /** «Cancelar»: vuelve a la lista y el PIN se va con el panel. Mientras se manda no hay salida: la respuesta tiene que verse. */
+    private fun closeCoach() {
+        if (coach()?.sending != false) return
+        coachPinIdle?.cancel()
+        kiosk.backToList()
+        refreshNow()
+    }
+
+    private fun editCoachPin(f: (String) -> String) {
+        val c = coach() ?: return
+        if (c.sending || c.aviso is CoachAviso.Hecho || c.aviso is CoachAviso.Espera) return
+        kiosk.show(c.copy(pin = f(c.pin), aviso = null))
+        // 10 s sin tocar ⇒ el PIN a medio escribir se borra, sin alargar el panel (no es un toque).
+        coachPinIdle?.cancel()
+        coachPinIdle = scope.launch {
+            delay(COACH_PIN_IDLE_MS)
+            coach()?.takeIf { it.pin.isNotEmpty() && !it.sending }?.let { kiosk.replaceQuietly(it.copy(pin = "")) }
+        }
+    }
+
+    /**
+     * [Registrar]: el PIN sale del estado ANTES de tocar la red (no queda uno escrito para que otra persona lo mande) y viaja
+     * con un `actionId` nuevo. Si se pierde la respuesta, UN reintento con el mismo cuerpo: el SERVIDOR contesta lo de la
+     * primera vez sin escribir otra.
+     */
+    private fun coachRegister() {
+        val c = coach() ?: return
+        if (!c.canRegister) return
+        val pin = c.pin
+        val actionId = UUID.randomUUID().toString()
+        coachPinIdle?.cancel()
+        kiosk.show(c.copy(pin = "", sending = true, aviso = null))
+        coachSend = scope.launch {
+            val primera = kioskCheckIn.coachClock(pin, actionId)
+            val res = if (primera.exceptionOrNull() is IOException) kioskCheckIn.coachClock(pin, actionId) else primera
+            // Se apagó el kiosco o cambió la sesión mientras tanto: ya no hay a quién decírselo.
+            if (coach()?.sending != true) return@launch
+            res.fold(
+                onSuccess = { r ->
+                    pinMalos = 0
+                    kiosk.show(KioskContent.Coach(aviso = CoachAviso.Hecho(r.result, r.firstName, horaDelCoach(r.at))))
+                },
+                onFailure = { e -> coachFailed(e, primera.exceptionOrNull()) },
+            )
+        }
+    }
+
+    private fun coachFailed(e: Throwable, primera: Throwable?) {
+        val aviso = when (e) {
+            is KioskCheckInApi.WrongPin -> {
+                if (++pinMalos >= COACH_PIN_TRIES) {
+                    pinMalos = 0
+                    return waitCoach(COACH_LOCAL_WAIT_S, delServidor = false)
+                }
+                CoachAviso.PinIncorrecto
+            }
+            is KioskCheckInApi.TooManyPins -> return waitCoach(e.retryAfterSeconds, delServidor = true)
+            is KioskCheckInApi.PhotoRequired -> CoachAviso.Rechazo(e.message ?: COACH_MOSTRADOR)
+            // Las dos veces se quedó en el aparato: al SERVIDOR no llegó nada. Si una pudo llegar, no se afirma ni lo uno ni lo otro.
+            is IOException -> if (nuncaSalio(e) && primera != null && nuncaSalio(primera)) CoachAviso.SinConexion else CoachAviso.NoSupimos
+            is KioskCheckInApi.Rejected -> CoachAviso.Rechazo(e.message?.takeUnless { it.startsWith("HTTP ") } ?: COACH_MOSTRADOR)
+            else -> CoachAviso.Rechazo(COACH_MOSTRADOR)
+        }
+        kiosk.show(KioskContent.Coach(aviso = aviso))
+    }
+
+    /** La espera (3 PIN malos aquí, o 429 del SERVIDOR) con su cuenta regresiva. Los segundos que pasan no son toques. */
+    private fun waitCoach(segundos: Int, delServidor: Boolean) {
+        val s = segundos.coerceAtLeast(1)
+        esperaHasta = nowMs() + s * 1_000L
+        esperaDelServidor = delServidor
+        kiosk.show(KioskContent.Coach(aviso = CoachAviso.Espera(s, delServidor)))
+        coachTick?.cancel()
+        coachTick = scope.launch {
+            while (true) {
+                delay(1_000)
+                val aviso = esperaVigente()
+                coach()?.takeIf { it.aviso is CoachAviso.Espera }?.let { kiosk.replaceQuietly(it.copy(aviso = aviso)) }
+                if (aviso == null) {
+                    esperaHasta = null
+                    return@launch
+                }
+            }
+        }
+    }
+
+    private fun esperaVigente(): CoachAviso.Espera? {
+        val resta = esperaHasta?.let { ((it - nowMs() + 999) / 1_000).toInt() } ?: return null
+        return if (resta > 0) CoachAviso.Espera(resta, esperaDelServidor) else null
+    }
+
+    /** «6:02», en hora del NEGOCIO. */
+    private fun horaDelCoach(at: String?): String? = runCatching {
+        dates.toZonedDateTime(at)?.format(java.time.format.DateTimeFormatter.ofPattern("h:mm", VenueDateTimeFormatter.SPANISH_MX))
+    }.getOrNull()
 
     // MARK: - Llegar con código (hz:d46b99a0)
 
@@ -855,10 +1044,26 @@ class KioskDriver @Inject constructor(
         /** Cada cuánto se pregunta "¿qué clase toca?". */
         const val POLL_MS = 15_000L
 
+        /** Coach: el PIN a medio escribir se borra tras esto sin tocar el teclado. */
+        const val COACH_PIN_IDLE_MS = 10_000L
+
+        /** Coach: PIN malos seguidos antes de la espera local, y cuánto dura. */
+        const val COACH_PIN_TRIES = 3
+        const val COACH_LOCAL_WAIT_S = 30
+
+        const val COACH_MOSTRADOR = "No pudimos registrarlo. Hazlo en el mostrador."
+
         /** Cuánto se respeta a quien acaba de tocar antes de volver a mandar el reloj. */
         const val INTERACTION_HOLD_MS = 25_000L
     }
 }
+
+/**
+ * La petición seguro NO llegó al SERVIDOR: sin red, sin DNS o nadie escuchando. Un tiempo agotado o un corte a media
+ * respuesta sí pudo llegar, y ahí no se afirma nada.
+ */
+internal fun nuncaSalio(e: Throwable): Boolean =
+    e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.NoRouteToHostException
 
 /**
  * Pregunta por el pago cada [intervalMs] hasta que el servidor diga `PAID` o `EXPIRED`.

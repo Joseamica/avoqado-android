@@ -67,4 +67,21 @@ class KioskPantallaEnLaD3Test {
         assertTrue("en la cara grande se corta el nombre del paquete", "maxLines = if (apretado) 2 else Int.MAX_VALUE" in pantalla)
         assertTrue("el precio pierde los centavos", "(cents % 100).toString().padStart(2, '0')" in tienda)
     }
+
+    @Test
+    fun `Coach va en la esquina solo en bienvenida y lista, y su panel se encoge en la cara chica`() {
+        assertTrue("Coach fuera de bienvenida y lista", "c is KioskContent.Welcome || (c is KioskContent.Roster && c.openPanelId == null)" in pantalla)
+        assertTrue("Coach no va arriba a la derecha", "CoachCorner(onClick = coach, modifier = Modifier.align(Alignment.TopEnd))" in pantalla)
+        assertTrue("sin la instrucción del PIN", "Escribe tu PIN para registrar tu entrada o tu salida" in tienda)
+        assertTrue("el PIN se pinta con cifras", "\"●\".repeat(content.pin.length)" in tienda)
+        assertTrue("el teclado del Coach no se encoge", "keyHeight = if (apretado) 60.dp else null" in tienda)
+    }
+
+    @Test
+    fun `la compra confirmada no promete papel ni ensena nombre`() {
+        assertTrue("«Recibo impreso» promete lo que no sabemos", "Recibo impreso" !in tienda)
+        assertTrue("sin «Compra confirmada»", "Big(\"Compra confirmada\")" in tienda)
+        assertTrue("Imprimir sin integrada", "onPrint?.takeIf { content.canPrint && compra != null }" in tienda)
+        assertTrue("la compra vuelve a enseñar un nombre", "customerName" !in tienda.substringAfter("internal fun Purchased(").substringBefore("// MARK: - 7. Coach"))
+    }
 }

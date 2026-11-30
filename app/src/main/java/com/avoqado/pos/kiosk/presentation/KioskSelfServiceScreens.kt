@@ -42,7 +42,14 @@ import com.avoqado.pos.customerdisplay.QrCode
 import com.avoqado.pos.designsystem.components.Country
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
+import com.avoqado.pos.kiosk.domain.CoachAviso
 import com.avoqado.pos.kiosk.domain.KioskContent
+import com.avoqado.pos.kiosk.domain.KioskPrint
+import com.avoqado.pos.kiosk.domain.esGris
+import com.avoqado.pos.kiosk.domain.renglonDeLaCompra
+import com.avoqado.pos.kiosk.domain.textoDeImpresion
+import com.avoqado.pos.kiosk.domain.textoDelCoach
+import com.avoqado.pos.kiosk.domain.totalConMoneda
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.avoqado.pos.kiosk.domain.vigenciaTexto
@@ -499,16 +506,143 @@ private fun PayingInfo(content: KioskContent.Paying) {
     Sub("Tus clases aparecen solas al terminar el pago.")
 }
 
+/**
+ * «Compra confirmada» (diseño r3/r4 · D4): paquete, folio, clases, vigencia y total con su moneda. 🔴 Sin nombre ni correo
+ * (r4 #31). [Imprimir recibo] sólo con impresora integrada; lo que pasa al imprimir se dice abajo, en gris.
+ */
 @Composable
-internal fun Purchased(content: KioskContent.Purchased) {
+internal fun Purchased(content: KioskContent.Purchased, onPrint: (() -> Unit)?, onDone: () -> Unit) {
+    val apretado = LocalKioskApretado.current
+    val compra = content.purchase
     Screen {
         Spacer(Modifier.weight(1f))
         Checkmark()
-        Spacer(Modifier.height(AvoqadoTheme.spacing.xl))
-        Big(if (content.customerName.isBlank()) "¡Listo!" else "Gracias, ${content.customerName}")
-        Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-        Sub("${content.pack.name} ya está en tu cuenta.")
+        Spacer(Modifier.height(if (apretado) AvoqadoTheme.spacing.md else AvoqadoTheme.spacing.xl))
+        Big("Compra confirmada")
+        Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
+        Text(
+            compra?.packName ?: content.pack.name,
+            fontSize = if (apretado) 22.sp else KAction,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
+        if (compra != null) {
+            Sub("Folio ${compra.ref}")
+            if (compra.items.isNotEmpty()) Sub(compra.items.joinToString(" · ", transform = ::renglonDeLaCompra))
+            Sub(content.vigencia)
+            Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+            Text(
+                totalConMoneda(compra.amountPaidCents, compra.currency),
+                fontSize = if (apretado) 30.sp else 40.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        } else {
+            // SERVIDOR viejo, sin `purchase`: lo que sí sabemos.
+            Sub(content.vigencia)
+            Sub("Tus clases ya están en tu cuenta.")
+        }
+        content.printing?.let {
+            Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+            Sub(textoDeImpresion(it))
+        }
         Spacer(Modifier.weight(1f))
+        // En un renglón en las dos caras: apilados, en la grande (720 dp) no cabían con un paquete de varias clases.
+        val imprimir = onPrint?.takeIf { content.canPrint && compra != null }
+        Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+            if (imprimir != null) {
+                GhostAction(
+                    if (content.printing == KioskPrint.Sending) "Mandando…" else "Imprimir recibo",
+                    modifier = Modifier.weight(1f),
+                    onClick = imprimir,
+                )
+            }
+            PrimaryAction("Listo", modifier = Modifier.weight(1f), onClick = onDone)
+        }
     }
 }
 
+// MARK: - 7. Coach (contratos §1, diseño r4: un solo paso)
+
+/**
+ * La coach escribe su PIN y toca [Registrar]: el SERVIDOR decide si es su entrada o su salida. El PIN se pinta como puntos y
+ * el teclado es el del kiosco (la ventana no recibe el del sistema). Sin red y «no supimos» van en gris, nunca en rojo.
+ */
+@Composable
+internal fun Coach(
+    content: KioskContent.Coach,
+    onDigit: (String) -> Unit,
+    onDelete: () -> Unit,
+    onRegister: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val aviso = content.aviso
+    if (aviso is CoachAviso.Hecho) {
+        // El resultado, en grande; se va solo a los 6 s.
+        Screen {
+            Spacer(Modifier.weight(1f))
+            Big(textoDelCoach(aviso))
+            Spacer(Modifier.weight(1f))
+        }
+        return
+    }
+    val apretado = LocalKioskApretado.current
+    val tecleando = !content.sending && aviso !is CoachAviso.Espera
+    val cabeza: @Composable () -> Unit = {
+        Big("Escribe tu PIN para registrar tu entrada o tu salida")
+        Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+        Text(
+            text = if (content.pin.isEmpty()) "—" else "●".repeat(content.pin.length),
+            fontSize = if (apretado) 34.sp else KDigits,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 4.sp,
+            maxLines = 1,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+        when {
+            content.sending -> Sub("Registrando…")
+            aviso != null -> if (aviso.esGris()) Sub(textoDelCoach(aviso)) else Note(textoDelCoach(aviso))
+        }
+    }
+    val botones: @Composable () -> Unit = {
+        PrimaryAction("Registrar", enabled = content.canRegister, onClick = onRegister)
+        Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+        // Mientras se manda no hay salida: la respuesta tiene que verse (el conductor también lo cuida).
+        GhostAction("Cancelar", onClick = { if (!content.sending) onCancel() })
+    }
+    val teclado: @Composable () -> Unit = {
+        NumericPad(
+            onKey = { if (tecleando) onDigit(it) },
+            onDelete = { if (tecleando) onDelete() },
+            compact = true,
+            keyHeight = if (apretado) 60.dp else null,
+        )
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth > maxHeight && maxHeight >= TWO_HALVES_MIN_HEIGHT) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(if (apretado) AvoqadoTheme.spacing.lg else AvoqadoTheme.spacing.xl),
+                horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xl),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    cabeza()
+                    Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
+                    botones()
+                }
+                Box(Modifier.weight(1f)) { teclado() }
+            }
+        } else {
+            Screen(scrollable = true) {
+                cabeza()
+                Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+                teclado()
+                Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
+                botones()
+            }
+        }
+    }
+}

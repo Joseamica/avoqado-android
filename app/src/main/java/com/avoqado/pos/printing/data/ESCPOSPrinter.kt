@@ -1042,6 +1042,31 @@ class ESCPOSPrinter(
         return getData()
     }
 
+    /** Recibo de una compra del kiosco (D4): negocio, paquete, folio, fecha, total y vigencia. Sin nombre ni correo (r4 #31). */
+    fun generateKioskPurchaseReceipt(r: ReciboDeCompraDelKiosco): ByteArray {
+        reset()
+        fun envuelto(text: String) = ReceiptText.wrap(ReceiptText.force(text), paperWidth.charsPerLine).forEach { printLine(it) }
+        setAlignment(TextAlignment.CENTER)
+        r.negocio?.let(::envuelto)
+        printTitle("Compra de paquete", bold = true)
+        envuelto("Folio ${r.folio}")
+        envuelto(r.fecha)
+        setAlignment(TextAlignment.LEFT)
+        printDoubleDivider()
+        setBold(true)
+        envuelto(r.paquete)
+        setBold(false)
+        r.renglones.forEach(::envuelto)
+        printDivider()
+        setBold(true)
+        envuelto("Total: ${r.total}")
+        setBold(false)
+        envuelto(r.vigencia)
+        printDoubleDivider()
+        cut()
+        return getData()
+    }
+
     fun generateGiftCardCertificate(c: CertificadoDeTarjeta): ByteArray {
         reset()
         fun printWrapped(text: String) {

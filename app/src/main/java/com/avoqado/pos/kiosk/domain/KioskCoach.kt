@@ -1,0 +1,50 @@
+package com.avoqado.pos.kiosk.domain
+
+/**
+ * El botón «Coach» del kiosco (diseño r4, contratos §1): quien da la clase marca SU entrada o SU salida con su PIN, en un
+ * solo paso. Sólo estado y textos; la red vive en `KioskCheckInApi` y los relojes en `KioskDriver`.
+ */
+
+/** Lo que el SERVIDOR hizo con el PIN (`POST …/kiosk/coach-clock`, campo `result`). */
+enum class CoachResultado { CLOCKED_IN, CLOCKED_OUT, CLOCKED_OUT_FROM_BREAK, STALE_CLOSED }
+
+/** Lo que se le dice a la coach: en grande con [Hecho]; debajo de los puntos con los demás. */
+sealed interface CoachAviso {
+    /** El SERVIDOR registró (o cerró la entrada vieja): se lee 6 s y se regresa a la lista. */
+    data class Hecho(val resultado: CoachResultado, val firstName: String, val hora: String?) : CoachAviso
+
+    data object PinIncorrecto : CoachAviso
+
+    /** 3 PIN malos seguidos aquí (30 s) o el tope del SERVIDOR (429): el teclado no acepta nada mientras corre. */
+    data class Espera(val segundos: Int, val delServidor: Boolean) : CoachAviso
+
+    /** El SERVIDOR dijo que no, con su motivo (409 `PHOTO_REQUIRED`, …). */
+    data class Rechazo(val mensaje: String) : CoachAviso
+
+    /** La petición no salió del aparato. Online-only a propósito: sin red no se guarda una checada sin el SERVIDOR. */
+    data object SinConexion : CoachAviso
+
+    /** Se perdió la respuesta dos veces: pudo quedar o no. Con el PIN otra vez, el SERVIDOR dice cómo quedó. */
+    data object NoSupimos : CoachAviso
+}
+
+const val COACH_PIN_MIN = 4
+const val COACH_PIN_MAX = 10
+
+fun textoDelCoach(a: CoachAviso): String = when (a) {
+    is CoachAviso.Hecho -> when (a.resultado) {
+        CoachResultado.CLOCKED_IN -> listOfNotNull("✅ Entrada registrada", a.firstName.ifBlank { null }, a.hora).joinToString(" · ")
+        CoachResultado.CLOCKED_OUT -> listOfNotNull("✅ Salida registrada", a.firstName.ifBlank { null }, a.hora).joinToString(" · ")
+        CoachResultado.CLOCKED_OUT_FROM_BREAK -> "✅ Salida registrada · terminó tu descanso"
+        CoachResultado.STALE_CLOSED ->
+            "Tu entrada de ayer quedó cerrada como salida olvidada. Para entrar hoy, vuelve a poner tu PIN"
+    }
+    CoachAviso.PinIncorrecto -> "PIN incorrecto"
+    is CoachAviso.Espera -> (if (a.delServidor) "Demasiados intentos" else "PIN incorrecto") + ". Espera ${a.segundos} s"
+    is CoachAviso.Rechazo -> a.mensaje
+    CoachAviso.SinConexion -> "Sin conexión. Registra tu entrada en el mostrador cuando vuelva el internet"
+    CoachAviso.NoSupimos -> "No supimos si quedó: vuelve a poner tu PIN para ver tu estado"
+}
+
+/** Sin red, «no supimos» y la espera son estados, no errores: van en gris, nunca en el rojo de un PIN incorrecto. */
+fun CoachAviso.esGris(): Boolean = this is CoachAviso.SinConexion || this is CoachAviso.NoSupimos || this is CoachAviso.Espera
