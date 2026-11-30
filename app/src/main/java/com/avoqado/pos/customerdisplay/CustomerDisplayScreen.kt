@@ -69,6 +69,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.avoqado.pos.designsystem.components.AvoqadoAuroraBackground
@@ -1142,14 +1143,21 @@ private fun DonePrompt(
     // el QR: el cliente lo hace en su teléfono. La detección de táctil es por
     // hardware (ver CustomerDisplayState.setTouchCapable).
     if (canInteract && url != null) {
-        DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive)
+        DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive, c.lineaDeRedondeo)
     } else {
-        DoneQrOnly(c.totalCents, url)
+        DoneQrOnly(c.totalCents, url, c.lineaDeRedondeo)
     }
 }
 
+/** Redondeo de efectivo: la línea gris bajo lo cobrado («Venta $39.92 · Redondeo +$0.08»). Nada sin redondeo. */
 @Composable
-private fun DoneQrOnly(totalCents: Int, url: String?) {
+private fun LineaDeRedondeo(texto: String?) {
+    if (texto == null) return
+    Text(text = texto, fontSize = CdBody, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+}
+
+@Composable
+private fun DoneQrOnly(totalCents: Int, url: String?, lineaDeRedondeo: String? = null) {
     Column(
         modifier = Modifier.fillMaxSize().padding(AvoqadoTheme.spacing.lg),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1169,6 +1177,7 @@ private fun DoneQrOnly(totalCents: Int, url: String?) {
             fontWeight = FontWeight.Bold,
             color = acento() ?: Color.Unspecified,
         )
+        LineaDeRedondeo(lineaDeRedondeo)
         url?.let { link ->
             Spacer(Modifier.height(AvoqadoTheme.spacing.md))
             Text(
@@ -1209,6 +1218,7 @@ private fun DoneInteractive(
     onWhatsApp: (String) -> Unit,
     onEmail: (String) -> Unit,
     onKeepAlive: () -> Unit,
+    lineaDeRedondeo: String? = null,
 ) {
     var mode by remember { mutableStateOf(DoneMode.Options) }
     var input by remember { mutableStateOf("") }
@@ -1230,6 +1240,7 @@ private fun DoneInteractive(
         DoneMode.Options -> DoneOptions(
             totalCents = totalCents,
             url = url,
+            lineaDeRedondeo = lineaDeRedondeo,
             onWhatsApp = { touched(); input = ""; mode = DoneMode.WhatsApp },
             onEmail = { touched(); input = ""; mode = DoneMode.Email },
         )
@@ -1301,6 +1312,7 @@ private fun DoneOptions(
     url: String,
     onWhatsApp: () -> Unit,
     onEmail: () -> Unit,
+    lineaDeRedondeo: String? = null,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().padding(AvoqadoTheme.spacing.lg),
@@ -1315,6 +1327,7 @@ private fun DoneOptions(
         )
         Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
         Text(text = money(totalCents), fontSize = 44.sp, fontWeight = FontWeight.Bold)
+        LineaDeRedondeo(lineaDeRedondeo)
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
         Text(
             text = "¿Cómo quieres tu recibo?",
@@ -1582,7 +1595,14 @@ internal fun CountryPicker(onPick: (Country) -> Unit, onClose: () -> Unit) {
 }
 
 @Composable
-internal fun NumericPad(onKey: (String) -> Unit, onDelete: () -> Unit, compact: Boolean = false) {
+internal fun NumericPad(
+    onKey: (String) -> Unit,
+    onDelete: () -> Unit,
+    compact: Boolean = false,
+    // El panel del código del kiosco (601 dp de alto) necesita teclas más bajas para que «Reenviar» y «Cancelar» quepan
+    // sin deslizar (visto en la D3, F1 del kiosco con código). Sin valor, el alto de siempre.
+    keyHeight: Dp? = null,
+) {
     // `compact` existe por la cara del cliente de la Sunmi D3: 800 px de alto. Con teclas
     // de 96 dp el teclado NO cabía y su última fila —el 0, el borrar y el botón de abajo—
     // quedaba fuera de la pantalla. Con 72 dp entra completo, que es lo que hace usable el
@@ -1591,13 +1611,13 @@ internal fun NumericPad(onKey: (String) -> Unit, onDelete: () -> Unit, compact: 
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-                row.forEach { k -> Key(k, Modifier.weight(1f), small = compact) { onKey(k) } }
+                row.forEach { k -> Key(k, Modifier.weight(1f), small = compact, height = keyHeight) { onKey(k) } }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
             Spacer(Modifier.weight(1f))
-            Key("0", Modifier.weight(1f), small = compact) { onKey("0") }
-            Key("⌫", Modifier.weight(1f), small = compact, onClick = onDelete)
+            Key("0", Modifier.weight(1f), small = compact, height = keyHeight) { onKey("0") }
+            Key("⌫", Modifier.weight(1f), small = compact, height = keyHeight, onClick = onDelete)
         }
     }
 }
@@ -1622,10 +1642,10 @@ private fun EmailPad(onKey: (String) -> Unit, onDelete: () -> Unit) {
 }
 
 @Composable
-internal fun Key(label: String, modifier: Modifier, small: Boolean = false, onClick: () -> Unit) {
+internal fun Key(label: String, modifier: Modifier, small: Boolean = false, height: Dp? = null, onClick: () -> Unit) {
     Box(
         modifier = modifier
-            .height(if (small) 72.dp else 96.dp)
+            .height(height ?: if (small) 72.dp else 96.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),

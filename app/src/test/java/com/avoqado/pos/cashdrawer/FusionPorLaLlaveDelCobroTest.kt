@@ -124,15 +124,24 @@ class FusionPorLaLlaveDelCobroTest {
     }
 
     @Test
-    fun `una venta cuyo pago no tiene llave (null) no se da por ajena - igual que hoy (Codex r2)`() = runTest {
-        // `null` no prueba que la venta sea de otro: un camino que no guardara la llave dejaría la copia sin dueño (doble conteo).
+    fun `una venta cuyo pago no tiene llave (null) no se lleva la copia de un cobro pendiente y la copia se va cuando el cobro sube`() = runTest {
+        // Redondeo de efectivo, Codex POS r2 #2 (reemplaza a D23 Codex r2): `null` = el SERVIDOR leyó el pago y no tiene llave (una
+        // liquidación del DASHBOARD). Mientras K siga en la cola, su copia se conserva: borrarla le quita al corte dinero que sí está en el
+        // cajón. Si de verdad fuera la misma venta (un camino que no guardara la llave), el doble conteo dura sólo hasta que K sube.
         val dao = caja(Triple(venta("K"), 30_000, null))
         val cajon = cajon(dao, listOf(cobro("K", 30_000)), ventaDelServidorSinLlave("srv-ev-dash", "300.00"))
 
         cajon.syncFromApi()
 
+        assertTrue(dao.events.containsKey(venta("K")))
+        assertEquals(FONDO_CENTS + 60_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
+
+        // K ya subió (no está en la cola): la copia deja de estar protegida y la siguiente lectura la quita.
+        val trasSubir = cajon(dao, emptyList(), ventaDelServidorSinLlave("srv-ev-dash", "300.00"))
+        trasSubir.syncFromApi()
+
         assertFalse(dao.events.containsKey(venta("K")))
-        assertEquals(FONDO_CENTS + 30_000, cajon.computeExpectedAmount("srv-1", FONDO_CENTS))
+        assertEquals(FONDO_CENTS + 30_000, trasSubir.computeExpectedAmount("srv-1", FONDO_CENTS))
     }
 
     @Test

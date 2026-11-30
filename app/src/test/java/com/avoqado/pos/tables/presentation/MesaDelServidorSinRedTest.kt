@@ -9,6 +9,7 @@ import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.network.PuertaDeLaFoto
 import com.avoqado.pos.core.data.sync.FilaDeLaOrden
+import com.avoqado.pos.core.data.sync.FotoDeMesa
 import com.avoqado.pos.core.data.sync.FotosDeMesas
 import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.core.data.sync.SyncOutbox
@@ -18,6 +19,7 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.giftcards.data.CobrosLocalesDeLaCuenta
 import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.EfectivoDelPedido
+import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -33,6 +35,7 @@ import com.avoqado.pos.tables.data.TableRoundDraftStore
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.data.UpdatedOrder
+import okhttp3.ResponseBody.Companion.toResponseBody
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -165,7 +168,7 @@ class MesaDelServidorSinRedTest {
         client = OkHttpClient.Builder().addInterceptor(PuertaDeLaFoto(fotos)).build()
         val repository = mockk<TableServiceRepository>(relaxed = true)
         repo = repository
-        coEvery { repository.mergeOrders(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         every { repository.tables } returns MutableStateFlow(emptyList())
         every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
         coEvery { repository.getOrderDetail(any(), any()) } answers {
@@ -276,6 +279,54 @@ class MesaDelServidorSinRedTest {
     }
 
     // MARK: - D19 + D17 (16-nov): el internet se cae con el mesero DENTRO de la mesa
+
+    @Test fun `P1 Venta nueva tras un abono de Dividir exige verificar la cuenta aunque haya foto del piloto`() = runTest {
+        val subject = mesaConFoto()
+        try {
+            assertNotNull(fotoEnDisco())
+            val hermana = FotoDeMesa(venue, "hermana", tableId = "table-F", detalle = cuenta.copy(id = "hermana"),
+                seq = 0, tomadaEn = System.currentTimeMillis())
+            val lecturaHermana = fotos.empezarLectura(hermana.ids, venue)
+            assertTrue(fotos.crearSi(hermana, lecturaHermana))
+            fotos.terminarLectura(lecturaHermana)
+            assertTrue(subject.preparePagar())
+            subject.registrarAbonoLegacy(PaymentCompletion("CUSTOMAMOUNT", 1500, orderId = "order-F"))
+            conInternet = false
+            subject.cerrarCobroDeMesa()
+            advanceUntilIdle()
+
+            assertFalse("el respaldo de $25 ya no se puede cobrar", subject.preparePagar())
+            assertFalse("tampoco se muestra como si fuera el saldo actual", subject.saldoDeMesaConocido)
+            assertEquals(TableSession.Mode.ORDERING, session.current()?.mode)
+            val discoTrasReinicio = FotosDeMesas(dirFotos)
+            assertNull(discoTrasReinicio.foto(venue, "order-F"))
+            assertEquals(hermana, discoTrasReinicio.foto(venue, "hermana"))
+
+            conInternet = true
+            cuenta = cuenta.copy(total = 30.0, payments = listOf(OrderDetailPayment("abono", 10.0, 0.0, "COMPLETED")),
+                preBillBalance = PreBillBalance(3000, 1000, 2000))
+            leer(subject)
+            assertTrue(subject.preparePagar())
+            assertEquals("la ronda nueva sí entra al saldo", 2000, session.current()?.totalCents)
+            assertEquals(hermana, FotosDeMesas(dirFotos).foto(venue, "hermana"))
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `D17 el POST borra la foto y confirmar el abono invalida tambien el saldo en pantalla`() = runTest {
+        val subject = mesaConFoto()
+        try {
+            assertNotNull(fotoEnDisco())
+            assertTrue(subject.preparePagar())
+            assertTrue(escribir("orders/order-F/pay", "{}").isSuccess)
+            assertNull("la foto no sobrevive si el proceso muere antes del recibo", fotoEnDisco())
+            subject.registrarAbonoLegacy(PaymentCompletion("CUSTOMAMOUNT", 1500, orderId = "order-F"))
+            conInternet = false
+            subject.cerrarCobroDeMesa()
+            advanceUntilIdle()
+            assertFalse(subject.saldoDeMesaConocido)
+            assertFalse(subject.preparePagar())
+        } finally { subject.viewModelScope.cancel() }
+    }
 
     /**
      * Acta de D9 (M6, $40 por $20) y paso 3b de D8 (M2 ocupada toda la caída): la cuenta se leyó con internet y nadie la volvió a leer al
@@ -522,11 +573,11 @@ class MesaDelServidorSinRedTest {
         // La cuenta A de la mesa tiene $50 en efectivo cuyo POST no llegó: su fila conserva orderId = A.
         efectivoDeOtraCuenta["order-A"] = EfectivoDelPedido.EN_COLA
         assertEquals(false to FUSIONAR_COBRO_SIN_SINCRONIZAR, fusionar(subject, "order-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
 
         efectivoDeOtraCuenta["order-A"] = EfectivoDelPedido.NINGUNO // ya subió: el SERVIDOR decide (con pagos rechaza la fusión)
         assertEquals(true, fusionar(subject, "order-A")?.first)
-        coVerify(exactly = 1) { repo.mergeOrders(venue, "order-F", "order-A") }
+        coVerify(exactly = 1) { repo.mergeOrders(venue, "order-F", "order-A", any()) }
         subject.viewModelScope.cancel()
     }
 
@@ -536,7 +587,7 @@ class MesaDelServidorSinRedTest {
         assertEquals(false to FUSIONAR_COBRO_POR_REVISAR, fusionar(subject, "order-A"))
         efectivoDeOtraCuenta["order-A"] = null // la lectura de la cola truena: falla CERRADO
         assertEquals(false to FUSIONAR_COBROS_SIN_LEER, fusionar(subject, "order-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
         subject.viewModelScope.cancel()
     }
 
@@ -548,7 +599,7 @@ class MesaDelServidorSinRedTest {
         efectivoDeOtraCuenta["local-A"] = EfectivoDelPedido.EN_COLA
         val subject = mesaDeCien()
         assertEquals(false to FUSIONAR_COBRO_SIN_SINCRONIZAR, fusionar(subject, "order-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
         subject.viewModelScope.cancel()
     }
 
@@ -558,7 +609,7 @@ class MesaDelServidorSinRedTest {
         efectivoDeOtraCuenta["local-A"] = EfectivoDelPedido.POR_REVISAR
         val subject = mesaDeCien()
         assertEquals(false to FUSIONAR_COBRO_POR_REVISAR, fusionar(subject, "order-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
         subject.viewModelScope.cancel()
     }
 
@@ -567,7 +618,40 @@ class MesaDelServidorSinRedTest {
         efectivoDeOtraCuenta["order-A"] = EfectivoDelPedido.EN_COLA
         val subject = mesaDeCien()
         assertEquals(false to FUSIONAR_COBRO_SIN_SINCRONIZAR, fusionar(subject, "local-A"))
-        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.mergeOrders(any(), any(), any(), any()) }
+        subject.viewModelScope.cancel()
+    }
+
+    /** Ola 5 (Codex r9 #2): la cuenta elegida de la mesa 2 lleva su mesa real; con 409 `ORDER_MOVED`, el aviso y el plano refrescado. */
+    @Test fun `r9-2 fusionar manda la mesa real del origen y con 409 avisa que cambio de lugar y refresca`() = runTest {
+        val subject = mesaDeCien()
+        val movida = retrofit2.HttpException(retrofit2.Response.error<Any>(409,
+            """{"code":"ORDER_MOVED","message":"cambió"}""".toResponseBody("application/json".toMediaType())))
+        coEvery { repo.mergeOrders(venue, "order-F", "order-A", any()) } returns Result.failure(movida)
+        io.mockk.clearMocks(repo, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+        var resultado: Pair<Boolean, String>? = null
+        subject.mergeFrom("order-A", "table-2") { ok, msg -> resultado = ok to msg }
+        advanceUntilIdle()
+        coVerify { repo.mergeOrders(venue, "order-F", "order-A", com.avoqado.pos.tables.data.EsperadoDeUnir(
+            com.avoqado.pos.tables.data.EsperadoDeAnular("table-F"), listOf(com.avoqado.pos.tables.data.OrigenEsperado("order-A", "table-2")))) }
+        assertEquals(false to com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR, resultado)
+        coVerify { repo.refresh(venue) }
+        assertNull("nunca «reversa su pago»", pistaDeFusionar(com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR))
+        assertTrue(pistaDeFusionar("La cuenta origen ya tiene pagos")!!.contains("reversa"))
+        subject.viewModelScope.cancel()
+    }
+
+    /** Ola 8 (r12 #3): una fusión que quedó en la cola no dice «Cuentas fusionadas»: «Se aplicará al sincronizar», en gris. */
+    @Test fun `r12-3 fusionar encolado dice se aplicara al sincronizar y no sale como exito`() = runTest {
+        val subject = mesaDeCien()
+        coEvery { repo.mergeOrders(venue, "order-F", "order-A", any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+        var resultado: Pair<Boolean, String>? = null
+        subject.mergeFrom("order-A", "table-F") { ok, msg -> resultado = ok to msg }
+        advanceUntilIdle()
+        assertEquals(true to com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, resultado)
+        subject.mostrarResultado(true, resultado!!.second)
+        assertFalse(subject.actionIsError.value)
+        assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, subject.mensajeSinRed.value)
         subject.viewModelScope.cancel()
     }
 

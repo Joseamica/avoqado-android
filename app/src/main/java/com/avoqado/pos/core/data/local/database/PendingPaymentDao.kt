@@ -198,6 +198,14 @@ interface PendingPaymentDao {
     @Query("SELECT * FROM pending_payments WHERE venueId = :venueId")
     suspend fun forVenue(venueId: String): List<PendingPaymentEntity>
 
+    @Query(
+        """SELECT * FROM pending_payments WHERE venueId = :venueId AND capturedOrderRef = :orderId
+            AND orderId = :orderId AND syncStatus = 'SYNCED' AND paymentType = 'ORDER'
+            AND method = 'CASH' AND tenderTypeId IS NULL AND cashTenderedCents IS NOT NULL
+            AND q15ResultJson IS NOT NULL AND id > :cursor ORDER BY id LIMIT 50""",
+    )
+    suspend fun efectivoConfirmadoParaRecibo(venueId: String, orderId: String, cursor: String): List<PendingPaymentEntity>
+
     @Query("UPDATE pending_payments SET syncStatus = :status WHERE id = :id")
     suspend fun updateStatus(id: String, status: String)
 
@@ -257,10 +265,14 @@ interface PendingPaymentDao {
      * `CashPaymentRepository.actualizarApartado` (pasa por `AdmisionDePrecioQ16.write`). La captura no se toca.
      */
     @Query(
-        "UPDATE pending_payments SET amountCents = :amountCents, orderId = :orderId, lineasDelTicketJson = :lineasDelTicketJson " +
+        "UPDATE pending_payments SET amountCents = :amountCents, orderId = :orderId, lineasDelTicketJson = :lineasDelTicketJson, " +
+            "cashRoundingCents = :cashRoundingCents, cashRoundingMode = :cashRoundingMode, changeCents = COALESCE(:changeCents, changeCents) " +
             "WHERE id = :id AND syncStatus = 'EN_VUELO'",
     )
-    suspend fun actualizarApartadoEnVuelo(id: String, amountCents: Int, orderId: String, lineasDelTicketJson: String? = null): Int
+    suspend fun actualizarApartadoEnVuelo(
+        id: String, amountCents: Int, orderId: String, lineasDelTicketJson: String? = null,
+        cashRoundingCents: Int = 0, cashRoundingMode: String? = null, changeCents: Int? = null,
+    ): Int
 
     /**
      * Agregado 5 y Codex r11 #2: una TANDA de los cobros de efectivo PURO que todavía pueden subir, de UN negocio y de las cajas

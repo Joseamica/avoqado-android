@@ -88,6 +88,15 @@ sealed class PaymentFlowState {
      */
     data class Processing(val totalAmount: Int, val efectivoEnVuelo: Boolean = false) : PaymentFlowState()
     data class SentToTerminal(val totalAmount: Int) : PaymentFlowState()
+    data class LeyendoLaCuenta(
+        val paso: Paso = Paso.LEYENDO,
+        val cambioCents: Int = 0,
+        val aviso: String? = null,
+        // Si dos GET fallan con el mismo aviso, Compose debe recibir el estado con las acciones de la lectura nueva.
+        private val identidadDeLaLectura: Any = Any(),
+    ) : PaymentFlowState() {
+        enum class Paso { LEYENDO, REINTENTAR, EN_COLA, CERRADA, CONTINUAR }
+    }
     data class Success(
         val totalAmount: Int,
         val method: PaymentMethod,
@@ -133,12 +142,28 @@ sealed class PaymentFlowState {
          * cajero tiene que enterarse antes de cobrarla otra vez por otro medio.
          */
         val cobroTrasCancelar: Boolean = false,
-    ) : PaymentFlowState()
+        /**
+         * Redondeo de efectivo (27-nov): el ajuste de caja de este cobro (con signo). [totalAmount] es lo COBRADO (lo que entró al
+         * cajón, venta + r); la venta exacta es [saleCents]. 0 = sin redondeo: las tres cifras son la misma, como hoy.
+         */
+        val roundingCents: Int = 0,
+    ) : PaymentFlowState() {
+        /** La venta exacta (con propina): lo que imprime el TOTAL del ticket. */
+        val saleCents: Int get() = totalAmount - roundingCents
+
+        /** Lo que se quedó en el cajón: lo que decide el pulso del cajón físico y el «Cobrado» de las pantallas. */
+        val retainedCents: Int get() = totalAmount
+    }
     /**
      * @param revisarCobroId C1 (22-oct): la terminal (o la venta) la ocupa OTRO cobro y éste es su id: la pantalla ofrece
      *   «Revisar ese cobro». `null` cuando no hay a quién preguntar (cualquier otro error, o el servidor mandó `"unknown"`).
      */
-    data class Error(val message: String, val source: PaymentErrorSource, val revisarCobroId: String? = null) : PaymentFlowState()
+    data class Error(
+        val message: String,
+        val source: PaymentErrorSource,
+        val revisarCobroId: String? = null,
+        val volverAMetodosMixtos: Boolean = false,
+    ) : PaymentFlowState()
 
     /**
      * 🔴 Tercer desenlace del cobro con tarjeta: **no se sabe si se cobró**.

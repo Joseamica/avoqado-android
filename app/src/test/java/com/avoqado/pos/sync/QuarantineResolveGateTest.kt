@@ -170,6 +170,14 @@ class QuarantineResolveGateTest {
         assertFalse(buildViewModel("WAITER", emptyList()).canResolve)
     }
 
+    /** Ola 4: Anular / Unir de la cola rechazados porque la cuenta ya no estaba donde se eligió. */
+    @Test
+    fun `ola4 anular o unir rechazados con ORDER_MOVED dicen que la cuenta cambio de lugar`() = runTest(scheduler) {
+        val vm = buildViewModel("MANAGER", PermisosRealesDelServer.MANAGER)
+        assertEquals("Esa cuenta cambió de lugar; vuelve a elegirla.", vm.resolutionHint("ORDER_MOVED", "CANCEL_ORDER"))
+        assertEquals("Esa cuenta cambió de lugar; vuelve a elegirla.", vm.resolutionHint("ORDER_MOVED", "MERGE_ORDERS"))
+    }
+
     /** D5 · B3 (C3): «Liberar mesa» que el servidor rechaza porque la cuenta debe (código genérico, texto en inglés): en español. */
     @Test
     fun `liberar mesa rechazada porque la cuenta debe se lee en espanol, lo demas igual`() = runTest(scheduler) {

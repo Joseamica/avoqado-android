@@ -894,6 +894,7 @@ class TerminalPaymentService @Inject constructor(
                             requestId = requestId,
                             noSeCreo = true,
                             cuentaCambio = true,
+                            remainingCents = rejectionDto.details?.remainingCents?.takeIf { it >= 0 },
                         )
                     }
                     // 🔴 Misma familia que el 409 de arriba y la MISMA garantía: la CORRELACIÓN.
@@ -906,7 +907,14 @@ class TerminalPaymentService @Inject constructor(
                     if (rechazoQueNoSeCreo != null) {
                         Log.w("💳", "🚫 Admisión rechazada (${rejectionDto?.code}) para $requestId: este cobro NO se envió")
                         clearMatching(requestId)
-                        return TerminalPaymentResult.Error(rechazoQueNoSeCreo, requestId = requestId, noSeCreo = true)
+                        return TerminalPaymentResult.Error(
+                            rechazoQueNoSeCreo, requestId = requestId, noSeCreo = true,
+                            cuentaNoCobrable = when (rejectionDto?.code) {
+                                "ORDER_ALREADY_PAID", "ORDER_CANCELLED_NO_NEW_CHARGE", "ORDER_NOT_FOUND" -> true
+                                else -> false
+                            },
+                            cuentaInexistente = rejectionDto?.code == "ORDER_NOT_FOUND",
+                        )
                     }
                     if (CardChargeDecision.mustReconcile(
                             ChargeWaitEnding.Http(responseCode),
@@ -1157,7 +1165,10 @@ class TerminalPaymentService @Inject constructor(
             // Consta que NO se cobró: reintentar es seguro.
             clearMatching(requestId)
             Log.d("💳", "🚫 Consta que no se cobró: $message")
-            TerminalPaymentResult.Error(message, requestId = requestId, sinCobroNiRechazo = sinCobroNiRechazo, cuentaCambio = cuentaCambio).also {
+            TerminalPaymentResult.Error(
+                message, requestId = requestId, sinCobroNiRechazo = sinCobroNiRechazo,
+                cuentaCambio = cuentaCambio, cuentaNoCobrable = cuentaNoCobrable, cuentaInexistente = cuentaInexistente,
+            ).also {
                 if (requestId in activePosts) recoveredPosts[requestId] = it
             }
         }
@@ -1526,6 +1537,9 @@ sealed class TerminalPaymentResult {
          * El flujo no pinta un error: relee los vales y vuelve al carrito con el saldo nuevo.
          */
         val cuentaCambio: Boolean = false,
+        val remainingCents: Int? = null,
+        val cuentaNoCobrable: Boolean = false,
+        val cuentaInexistente: Boolean = false,
     ) : TerminalPaymentResult()
 
     /**
@@ -1763,6 +1777,7 @@ data class RejectionDetailsDto(
      * Texto libre y opcional: un servidor viejo no lo manda.
      */
     val scope: String? = null,
+    val remainingCents: Int? = null,
 )
 
 @Serializable

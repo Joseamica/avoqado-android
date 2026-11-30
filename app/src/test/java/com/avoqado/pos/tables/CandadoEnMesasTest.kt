@@ -53,9 +53,9 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
         coEvery {repo.compItem(any(),any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.voidItem(any(),any(),any(),any())} answers {writes++;Result.success(2)}
         coEvery {repo.compWholeOrder(any(),any(),any())} answers {writes++;Result.success(Unit)}
-        coEvery {repo.cancelOrder(any(),any(),any())} answers {writes++;Result.success(Unit)}
+        coEvery {repo.cancelOrder(any(),any(),any(), any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.clearTable(any(),any(),any())} answers {writes++;Result.success(Unit)}
-        coEvery {repo.mergeOrders(any(),any(),any())} answers {writes++;Result.success(Unit)}
+        coEvery {repo.mergeOrders(any(),any(),any(), any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.splitOrderBySeat(any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.splitOrder(any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.applyOrderDiscount(any(),any(),any())} answers {writes++;Result.success(Unit)}
@@ -112,7 +112,8 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
             val allowed=action in setOf("sendRound","moveTable","assignWaiter","updateDetails","bulkMover","bulkAsignar")
             val pendingHere=mode in setOf("activa","posterior","offline") || mode=="origen" && action in setOf("mergeFrom","bulkUnir")
             val blocked=mode=="cambioSucursal" || !allowed && pendingHere
-            val ordinary=if(action in setOf("anularCuenta","floor.anularCuenta","bulkAnular")) 2 else 1
+            // Ola 8 (r12 #1): anular ya no libera la mesa aparte (el SERVIDOR la libera en la anulación): una sola escritura.
+            val ordinary=1
             assertEquals("$action/$mode",if(blocked) 0 else ordinary,writes)
             if(action!="sendRound") assertEquals("no intent for $action/$mode",0,intents)
             if(mode=="offline" && action in setOf("compSentItem","voidSentItem","removeDiscount","removeServiceCharge","redeemPoints"))

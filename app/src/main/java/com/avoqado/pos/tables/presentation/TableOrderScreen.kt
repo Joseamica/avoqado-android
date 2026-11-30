@@ -72,6 +72,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.launch
@@ -126,6 +127,35 @@ internal suspend fun prepararPagoDeMesa(viewModel: TableOrderViewModel, onReady:
     if (viewModel.preparePagar()) onReady()
 }
 
+internal fun continuarPagoMixtoDeMesa(
+    viewModel: TableOrderViewModel,
+    apertura: String?,
+    completion: com.avoqado.pos.payment.presentation.PaymentCompletion,
+) {
+    val cobro = viewModel.cobroDeLaMesa
+    val sesion = viewModel.tableSession
+    val contexto = sesion.contextoActual()
+    val orderId = completion.orderId ?: return
+    val paso = siguientePasoTrasCobrar(completion) as? PasoTrasCobrar.SiguienteParte ?: return
+    fun sigueVigente() = apertura != null && cobro.abierto && cobro.apertura == apertura &&
+        cobro.ultimoPago == completion && sesion.contextoActual() == contexto && sesion.current()?.orderId == orderId
+    if (!sigueVigente()) return
+
+    // D61: la autorización de la nueva apertura sigue en curso aunque se rehaga la composición.
+    viewModel.viewModelScope.launch {
+        if (!sigueVigente()) return@launch
+        val listo = viewModel.preparePagar(saldoConfirmadoCents = paso.saldoCents)
+        if (!sigueVigente()) return@launch
+        if (!listo) {
+            viewModel.cerrarCobroDeMesa()
+            return@launch
+        }
+        cobro.semillaCents = paso.saldoCents
+        cobro.ultimoPago = null
+        cobro.abrir(continuacion = true)
+    }
+}
+
 /**
  * D39 (ensayo 11 y 12-nov): «Ver productos» del cobro de una mesa decía «(1)» con 3 productos: el cobro lleva UN renglón «Cuenta
  * Mesa N» por el importe. Esto es SÓLO para la pantalla (`CartState.renglonesParaVer`, como los pedidos en línea); el ticket sigue en
@@ -149,6 +179,7 @@ fun TableOrderScreen(
     isTablet: Boolean,
     onExit: () -> Unit,
     onPagar: () -> Unit,
+    onRevisarCobro: () -> Unit,
     viewModel: TableOrderViewModel = hiltViewModel(),
     catalogViewModel: CartViewModel = hiltViewModel(),
     promotionsViewModel: com.avoqado.pos.pos.presentation.promotions.PromotionsPanelViewModel = hiltViewModel(),
@@ -167,6 +198,7 @@ fun TableOrderScreen(
     val splittableItems by viewModel.splittableItems.collectAsState()
     val isConnected by viewModel.isConnected.collectAsState()
     val blockedNotice by viewModel.blockedNotice.collectAsState()
+    val revisarCobro = onRevisarCobro.takeIf { blockedNotice == MESA_COBRO_POR_REVISAR }
     val isLoadingCheck by viewModel.isLoadingCheck.collectAsState()
     val cuentaCompletaAqui = chequeAlDia.let { viewModel.cuentaCompletaAqui }
     // Un cambio propio en curso (asignar, comensales…) baja `chequeAlDia` un momento: es «actualizando», no «no se puede leer».
@@ -321,7 +353,7 @@ fun TableOrderScreen(
     var showPayment by cobroDeLaMesa::abierto
     var paymentSeedCents by cobroDeLaMesa::semillaCents
     var pendingSplitConfig by cobroDeLaMesa::reparto
-    var restanteConfirmado by cobroDeLaMesa::restanteConfirmado
+    var ultimoPago by cobroDeLaMesa::ultimoPago
     var showSplitImporte by cobroDeLaMesa::dividiendo
     // I-1 (re-revisión): el «SÍ pasó» de la orden de esta mesa se pinta aquí y se reconoce; antes el flujo se cerraba callado.
     // D61: también sobrevive al giro: si se perdía, nadie lo reconocía.
@@ -336,7 +368,10 @@ fun TableOrderScreen(
     var compTarget by remember { mutableStateOf<OrderDetailItem?>(null) }
     var showPhoneCheck by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { viewModel.loadCheck(); cargaPedida = true }
+    LaunchedEffect(Unit) {
+        if (!cobroDeLaMesa.abierto) viewModel.loadCheck()
+        cargaPedida = true
+    }
     // TODOS los avisos de esta pantalla pasan por aquí: por qué no se puede mover
     // una cuenta, que un producto está agotado, que la cuenta no tiene cargos.
     //
@@ -392,7 +427,7 @@ fun TableOrderScreen(
     /** Read-only por propiedad de mesa: avisa y bloquea la acción de EDITAR. */
     fun blockIfReadOnly(): Boolean {
         if (!readOnlyCheck) return false
-        viewModel.showMessage("Mesa de ${lockOwnerName ?: "otro mesero"} — solo lectura")
+        viewModel.showError("Mesa de ${lockOwnerName ?: "otro mesero"} — solo lectura")
         return true
     }
 
@@ -407,7 +442,7 @@ fun TableOrderScreen(
      */
     fun blockIfCannotPay(): Boolean {
         if (!readOnlyForPayment) return false
-        viewModel.showMessage("Mesa de ${lockOwnerName ?: "otro mesero"} — pídele que la cobre él")
+        viewModel.showError("Mesa de ${lockOwnerName ?: "otro mesero"} — pídele que la cobre él")
         return true
     }
 
@@ -449,14 +484,7 @@ fun TableOrderScreen(
      */
     fun cerrarCobro() {
         if (!pantallaViva.get()) return
-        showPayment = false
-        showSplitImporte = false
-        pendingSplitConfig = com.avoqado.pos.payment.presentation.SplitConfig()
-        restanteConfirmado = null
-        viewModel.tableSession.current()?.let { s ->
-            viewModel.tableSession.start(s.copy(mode = com.avoqado.pos.tables.data.TableSession.Mode.ORDERING))
-        }
-        viewModel.loadCheck()
+        viewModel.cerrarCobroDeMesa()
     }
 
     fun firePagar() {
@@ -465,9 +493,10 @@ fun TableOrderScreen(
             paymentSeedCents = viewModel.tableSession.current()?.totalCents ?: 0
             if (paymentSeedCents <= 0) paymentSeedCents = viewModel.payableTotalCents
             pendingSplitConfig = com.avoqado.pos.payment.presentation.SplitConfig()
-            restanteConfirmado = null
+            ultimoPago = null
             // Al abrirse el cobro la cámara se cierra: no queda leyendo debajo del importe congelado.
             showBarcodeScanner = false
+            showPhoneCheck = false
             cobroDeLaMesa.abrir()
         }
         // El motivo lo pone `preparePagar()`, que es quien SABE por qué no se
@@ -592,6 +621,7 @@ fun TableOrderScreen(
                                 printBlockedReason = preCuentaBlockedReason,
                                 blockedNotice = blockedNotice,
                                 onDismissNotice = { viewModel.dismissBlockedNotice() },
+                                onReviewPayment = revisarCobro,
                                 onPagar = { firePagar() },
                                 onGuardar = { requestExit() },
                             )
@@ -616,6 +646,7 @@ fun TableOrderScreen(
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
                                 blockedNotice = blockedNotice,
                                 onDismissNotice = { viewModel.dismissBlockedNotice() },
+                                onReviewPayment = revisarCobro,
                                 onClearPending = { viewModel.clearPending(); panelTab = PanelTab.CUENTA },
                                 onAnular = { showAnularDialog = true },
                                 onPrintPreBill = { viewModel.printPreBill() },
@@ -624,7 +655,7 @@ fun TableOrderScreen(
                                 onCustomAmount = { showCustomAmount = true },
                                 onMover = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showMessage("Envía o borra los artículos pendientes antes de mover")
+                                        viewModel.showError("Envía o borra los artículos pendientes antes de mover")
                                     } else {
                                         showMoveDialog = true
                                     }
@@ -636,7 +667,7 @@ fun TableOrderScreen(
                                 onCompWhole = { showWholeCortesia = true },
                                 onDividir = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showMessage("Envía o borra los artículos pendientes antes de dividir")
+                                        viewModel.showError("Envía o borra los artículos pendientes antes de dividir")
                                     } else {
                                         showSplitModes = true
                                     }
@@ -787,7 +818,8 @@ fun TableOrderScreen(
                                 printBlockedReason = preCuentaBlockedReason,
                                 blockedNotice = blockedNotice,
                                 onDismissNotice = { viewModel.dismissBlockedNotice() },
-                                onPagar = { showPhoneCheck = false; firePagar() },
+                                onReviewPayment = revisarCobro,
+                                onPagar = { firePagar() },
                                 onGuardar = { showPhoneCheck = false; requestExit() },
                             )
                             PanelTab.ACCIONES -> TableActionsPanel(
@@ -811,6 +843,7 @@ fun TableOrderScreen(
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
                                 blockedNotice = blockedNotice,
                                 onDismissNotice = { viewModel.dismissBlockedNotice() },
+                                onReviewPayment = revisarCobro,
                                 onClearPending = { viewModel.clearPending(); panelTab = PanelTab.CUENTA },
                                 onAnular = { showAnularDialog = true },
                                 onPrintPreBill = { viewModel.printPreBill() },
@@ -819,7 +852,7 @@ fun TableOrderScreen(
                                 onCustomAmount = { showCustomAmount = true },
                                 onMover = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showMessage("Envía o borra los artículos pendientes antes de mover")
+                                        viewModel.showError("Envía o borra los artículos pendientes antes de mover")
                                     } else {
                                         showMoveDialog = true
                                     }
@@ -831,7 +864,7 @@ fun TableOrderScreen(
                                 onCompWhole = { showWholeCortesia = true },
                                 onDividir = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showMessage("Envía o borra los artículos pendientes antes de dividir")
+                                        viewModel.showError("Envía o borra los artículos pendientes antes de dividir")
                                     } else {
                                         showSplitModes = true
                                     }
@@ -929,14 +962,16 @@ fun TableOrderScreen(
     }
 
     if (showMoveDialog) {
-        val freeTables = floorTables.filter { it.isAvailable && it.id != active.tableId }.sortedWith(FloorLayoutBuilder.ordenNatural())
+        // Mover nunca ofrece fichas de barra (para eso está Unir).
+        val freeTables = com.avoqado.pos.tables.domain.destinosDeMover(floorTables, origen = active.tableId)
+            .sortedWith(FloorLayoutBuilder.ordenNatural()) // develop: orden natural (M2 antes que M10)
         MoveTableDialog(
             tables = freeTables,
             onDismiss = { showMoveDialog = false },
             onConfirm = { targetId ->
                 showMoveDialog = false
                 viewModel.moveTable(targetId) { ok, msg ->
-                    viewModel.showMessage(msg)
+                    viewModel.mostrarResultado(ok, msg)
                     if (ok) exitOnce()
                 }
             },
@@ -1120,7 +1155,7 @@ fun TableOrderScreen(
             items = listOf(
                 com.avoqado.pos.pos.data.model.CartItem(
                     type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
-                    name = "Cuenta ${etiquetaDeMesa(session?.tableNumber ?: "")}",
+                    name = "Cuenta ${session?.etiqueta ?: "Mesa"}",
                     unitPrice = paymentSeedCents,
                 ),
             ),
@@ -1129,13 +1164,14 @@ fun TableOrderScreen(
             onConfirm = { config ->
                 showSplitImporte = false
                 pendingSplitConfig = config
-                restanteConfirmado = null
+                ultimoPago = null
                 cobroDeLaMesa.abrir()
             },
         )
     }
 
     if (showPayment) {
+        val aperturaActiva = cobroDeLaMesa.apertura
         // 🔴 Semilla ESTABLE (auditoría): construir el CartState inline generaba
         // un id nuevo por recompose y PaymentFlowScreen (LaunchedEffect(cartState))
         // REINICIABA el flujo — hasta con un cargo en vuelo en la terminal.
@@ -1161,7 +1197,7 @@ fun TableOrderScreen(
                 items = listOf(
                     com.avoqado.pos.pos.data.model.CartItem(
                         type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
-                        name = "Cuenta ${etiquetaDeMesa(session?.tableNumber ?: "")}",
+                        name = "Cuenta ${session?.etiqueta ?: "Mesa"}",
                         unitPrice = subtotal,
                     ),
                 ),
@@ -1209,46 +1245,41 @@ fun TableOrderScreen(
                     splitConfig = pendingSplitConfig,
                     // D61: la apertura del ViewModel de la mesa: tras girar (también de teléfono a tableta) es la MISMA y el
                     // flujo sigue el cobro en vuelo en vez de arrancar otro.
-                    apertura = cobroDeLaMesa.apertura,
+                    apertura = aperturaActiva,
+                    habilitarPagoMixtoDeMesa = pendingSplitConfig.type == com.avoqado.pos.payment.presentation.SplitType.FULL_PAYMENT,
+                    continuacionDePagoMixto = cobroDeLaMesa.continuacionDePagoMixto,
+                    onSiguienteParte = { continuarPagoMixtoDeMesa(viewModel, aperturaActiva, it) },
                     // El cheque ya trae su cliente asignado; el recibo lo
                     // muestra en vez de pedirlo otra vez al cerrar la mesa.
                     preselectedCustomerId = check?.customerId,
                     preselectedCustomerName = check?.customerName,
-                    onSplitImporte = {
+                    onSplitImporte = dividir@{ saldoConfirmadoCents ->
+                        if (!pantallaViva.get() || !showPayment || cobroDeLaMesa.apertura != aperturaActiva) return@dividir
+                        saldoConfirmadoCents?.let { paymentSeedCents = it }
                         showPayment = false
                         showSplitImporte = true
                     },
-                    onPaymentCommitted = { completion ->
-                        restanteConfirmado = completion.remainingBalanceCents
-                        if (completion.remainingBalanceCents > 0) {
-                            // Pago parcial (split): la sesión ya debe SOLO el resto.
-                            // No cambiamos todavía el seed visible: hacerlo aquí
-                            // reiniciaría PaymentFlowScreen y ocultaría el recibo.
-                            tablesViewModel.updateTableSessionRemaining(completion.remainingBalanceCents)
-                        } else {
-                            // Pagada por completo: liberar la mesa de inmediato. La
-                            // pantalla de recibo sigue visible hasta que el operador
-                            // pulse "Venta nueva".
-                            tablesViewModel.finishTableAfterPayment(cobroEnCola = completion.parteEnCola != null)
+                    onPaymentCommitted = alConfirmar@{ completion ->
+                        if (completion.saldoConfirmado != null && (cobroDeLaMesa.apertura != aperturaActiva ||
+                                completion.orderId != viewModel.tableSession.current()?.orderId)
+                        ) return@alConfirmar
+                        ultimoPago = completion
+                        when {
+                            completion.liquidaLaMesa() ->
+                                tablesViewModel.finishTableAfterPayment(cobroEnCola = completion.parteEnCola != null)
+                            completion.saldoConfirmado == null && completion.remainingBalanceCents > 0 ->
+                                viewModel.registrarAbonoLegacy(completion)
                         }
                     },
                     onDone = {
-                        val salida = salidaTrasElRecibo(restanteConfirmado)
-                        restanteConfirmado = null
-                        when (salida) {
-                            SalidaTrasElRecibo.SALIR_AL_PLANO -> {
-                                showPayment = false
-                                pendingSplitConfig = com.avoqado.pos.payment.presentation.SplitConfig()
-                                // Square: efectivo exacto → después del recibo regresa
-                                // al plano; la mesa ya quedó libre al confirmar el pago.
-                                exitOnce()
-                            }
-                            // D17 (12-nov): tras cobrar una parte, «Venta nueva» regresa a la cuenta («Ya pagado / Por pagar») y
-                            // el resto se cobra con «Pagar», que revisa el saldo como cualquier cobro (también sin red). Re-sembrar
-                            // ESTE cobro no arrancaba otro: la pantalla conserva su apertura (29-sep), el recibo se quedaba y el
-                            // segundo toque lo cerraba con la mesa todavía en PAYING.
-                            // D61: sin cobro confirmado también sale por aquí (antes sólo bajaba la bandera y dejaba PAYING).
-                            SalidaTrasElRecibo.CERRAR_COBRO -> cerrarCobro()
+                        val pago = ultimoPago
+                        if (siguientePasoTrasCobrar(pago) == PasoTrasCobrar.Salir && pago?.liquidaLaMesa() == true) {
+                            ultimoPago = null
+                            showPayment = false
+                            pendingSplitConfig = com.avoqado.pos.payment.presentation.SplitConfig()
+                            exitOnce()
+                        } else {
+                            cerrarCobro()
                         }
                     },
                     onCancel = { cerrarCobro() },
@@ -1307,27 +1338,26 @@ fun TableOrderScreen(
         ) {}
     }
 
-    if (showMerge) {
-        val otras = floorTables.sortedWith(FloorLayoutBuilder.ordenNatural()).flatMap { t -> t.openOrders.map { t to it } }
-            .filter { (_, cuenta) -> cuenta.id != session?.orderId }
+    // La lista sale del VM: reconoce ESTA cuenta por todos sus ids (lee disco), no sólo por el de la sesión.
+    val otrasParaFusionar by produceState<List<Pair<com.avoqado.pos.tables.data.DiningTable, com.avoqado.pos.tables.data.OpenCheckSummary>>?>(
+        null, showMerge, floorTables, session?.orderId) { value = if (showMerge) viewModel.cuentasParaFusionar() else null }
+    val otras = otrasParaFusionar
+    if (showMerge && otras != null) {
         MergeOrdersDialog(
             otras = otras,
             onDismiss = { showMerge = false },
-            onPick = { sourceId ->
+            onPick = { sourceId, sourceTableId ->
                 showMerge = false
-                viewModel.mergeFrom(sourceId) { ok, msg ->
+                viewModel.mergeFrom(sourceId, sourceTableId) { ok, msg ->
                     if (ok) {
-                        viewModel.showMessage(msg)
+                        viewModel.mostrarResultado(true, msg) // Ola 8: lo encolado sale gris, no con la palomita
                     } else {
                         // El motivo lo da el server; el QUÉ HACER lo ponemos
                         // nosotros — un mesero con fila necesita su siguiente
                         // movimiento, no un diagnóstico. Con un cobro de tarjeta vivo el mensaje
                         // YA dice qué hacer (cancélalo o espera), así que no se le pega otra pista
                         // que apunta a lo contrario.
-                        val pista = "Cobra el resto de esa cuenta por separado, o reversa su pago antes de fusionarla."
-                            .takeIf { msg != com.avoqado.pos.payment.domain.CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA &&
-                                msg !in MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA }
-                        viewModel.showError(msg, pista)
+                        viewModel.showError(msg, pistaDeFusionar(msg))
                     }
                 }
                 panelTab = PanelTab.CUENTA
@@ -1342,7 +1372,7 @@ fun TableOrderScreen(
             onPorPuesto = {
                 showSplitModes = false
                 viewModel.splitBySeat { ok, msg ->
-                    viewModel.showMessage(msg)
+                    viewModel.mostrarResultado(ok, msg)
                     if (ok) exitOnce()
                 }
             },
@@ -1606,12 +1636,12 @@ fun TableOrderScreen(
                     exitOnce()
                 })
         } else AnularCuentaDialog(
-            tableNumber = active.tableNumber,
+            etiqueta = active.etiqueta,
             onDismiss = { showAnularDialog = false },
             onConfirm = { reason ->
                 showAnularDialog = false
                 viewModel.anularCuenta(reason) { ok, msg ->
-                    viewModel.showMessage(msg)
+                    viewModel.mostrarResultado(ok, msg)
                     if (ok) exitOnce()
                 }
             },
@@ -1739,6 +1769,7 @@ internal fun TableCheckPanel(
     printBlockedReason: String? = null,
     blockedNotice: String? = null,
     onDismissNotice: () -> Unit = {},
+    onReviewPayment: (() -> Unit)? = null,
     /** Ícono de impresora junto a Pagar/Guardar (Square) — imprime la pre-cuenta. */
     onPrintCuenta: () -> Unit = {},
     onPagar: () -> Unit,
@@ -1882,7 +1913,7 @@ internal fun TableCheckPanel(
         HorizontalDivider()
         if (blockedNotice != null) {
             Box(modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm)) {
-                BlockedNoticeCard(blockedNotice, onDismissNotice)
+                BlockedNoticeCard(blockedNotice, onDismissNotice, onReviewPayment)
             }
         }
         Row(
@@ -2303,7 +2334,7 @@ private fun ImmersiveDialogWindow() {
  * con más pasos. Persistente: se queda hasta que lo cierren.
  */
 @Composable
-private fun BlockedNoticeCard(motivo: String?, onDismiss: () -> Unit) {
+private fun BlockedNoticeCard(motivo: String?, onDismiss: () -> Unit, onReviewPayment: (() -> Unit)?) {
     motivo ?: return
     Row(
         modifier = Modifier
@@ -2321,11 +2352,15 @@ private fun BlockedNoticeCard(motivo: String?, onDismiss: () -> Unit) {
             color = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.weight(1f),
         )
-        Text(
-            text = "Entendido",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-        )
+        if (onReviewPayment != null) {
+            TextButton(onClick = onReviewPayment) { Text("Revisar") }
+        } else {
+            Text(
+                text = "Entendido",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
     }
 }
 
@@ -2593,6 +2628,7 @@ internal fun TableActionsPanel(
     /** Motivo del último botón gris tocado. Persiste hasta cerrarlo. */
     blockedNotice: String? = null,
     onDismissNotice: () -> Unit = {},
+    onReviewPayment: (() -> Unit)? = null,
     onClearPending: () -> Unit,
     onAnular: () -> Unit,
     onPrintPreBill: () -> Unit,
@@ -2635,7 +2671,7 @@ internal fun TableActionsPanel(
         // vista: la cajera creía que el toque no hizo nada. Como en «Cuenta», donde el aviso tampoco se desplaza.
         if (blockedNotice != null) {
             Box(modifier = Modifier.padding(start = AvoqadoTheme.spacing.md, end = AvoqadoTheme.spacing.md, top = AvoqadoTheme.spacing.md)) {
-                BlockedNoticeCard(blockedNotice, onDismissNotice)
+                BlockedNoticeCard(blockedNotice, onDismissNotice, onReviewPayment)
             }
         }
         Column(
@@ -3399,11 +3435,25 @@ private fun OrderDiscountsDialog(
 
 // MARK: - Fusionar cuentas (el inverso de dividir)
 
+/**
+ * Qué hacer cuando el SERVIDOR no fusiona. Con un cobro de tarjeta vivo, un abono en la cola o la cuenta que cambió de lugar (Ola 5,
+ * r9 #2) el mensaje ya dice qué hacer: no se le pega «reversa su pago», que apunta a lo contrario.
+ */
+internal fun pistaDeFusionar(msg: String): String? =
+    "Cobra el resto de esa cuenta por separado, o reversa su pago antes de fusionarla."
+        .takeIf { msg != com.avoqado.pos.payment.domain.CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA &&
+            msg !in MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA && msg != com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR &&
+            msg != FUSIONAR_CONSIGO_MISMA }
+
+/** El rechazo del SERVIDOR al elegir la misma cuenta (`targetOrderId === sourceOrderId`): no hay pago que cobrar ni reversar. */
+internal const val FUSIONAR_CONSIGO_MISMA = "No se puede fusionar una cuenta consigo misma"
+
 @Composable
 private fun MergeOrdersDialog(
     otras: List<Pair<com.avoqado.pos.tables.data.DiningTable, com.avoqado.pos.tables.data.OpenCheckSummary>>,
     onDismiss: () -> Unit,
-    onPick: (String) -> Unit,
+    /** La cuenta elegida y la mesa o ficha donde se mostró (Ola 5, r9 #2). */
+    onPick: (String, String) -> Unit,
 ) {
     AvoqadoDialog(
         title = "Fusionar cuentas",
@@ -3422,7 +3472,7 @@ private fun MergeOrdersDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onPick(cuenta.id) }
+                            .clickable { onPick(cuenta.id, mesa.id) }
                             .padding(vertical = AvoqadoTheme.spacing.sm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -3432,7 +3482,7 @@ private fun MergeOrdersDialog(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "${etiquetaDeMesa(mesa.number)} · ${cuenta.itemCount} artículo(s)",
+                                text = (if (mesa.isTabSlot) mesa.number else etiquetaDeMesa(mesa.number)) + " · ${cuenta.itemCount} artículo(s)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

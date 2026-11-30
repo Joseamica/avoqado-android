@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.setValue
@@ -49,8 +50,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.components.AtajoDeTeclado
+import com.avoqado.pos.designsystem.components.CloseButton
+import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.TeclaDeAtajo
 import com.avoqado.pos.designsystem.components.sinTeclasDeClic
@@ -115,28 +119,67 @@ fun PaymentMethodSelectionScreen(
     onCobrarConMaquina: () -> Unit = {},
     /** Codex código r1 #12: «Imprimir» los tickets de la máquina que no salieron. */
     onImprimirTicketsDeLaMaquina: () -> Unit = {},
+    onAbrirPropina: (() -> Unit)? = null,
+    pagoMixto: PagoMixtoVisible? = null,
+    avisoDeCambio: (@Composable () -> Unit)? = null,
+    /**
+     * Redondeo de efectivo: lo que se pide EN EFECTIVO, ya redondeado por el ViewModel (`efectivoACobrar`; esta pantalla no lo calcula).
+     * Chips, F5 y «Personalizado» parten de aquí; el total grande sigue siendo la venta exacta. Sin ajuste = el total.
+     */
+    efectivoCents: Int = paymentContext.totalCents,
+    /** La línea gris «Redondeo +$0.08 · al $0.50 más cercano» (`lineaDeRedondeo` del ViewModel); null = no se enseña. */
+    lineaDeRedondeo: String? = null,
 ) {
     val conMaquina = maquina != null && LocalEsEscritorio.current
     val metodosVigentes by rememberUpdatedState(metodosHabilitados)
     val gris = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
     val amountCents = paymentContext.totalCents
-    val suggestions = remember(amountCents) { calculateCashSuggestions(amountCents) }
+    val renglonesParaVer = pagoMixto?.cuenta?.renglones ?: paymentContext.items
+    val suggestions = remember(efectivoCents) { calculateCashSuggestions(efectivoCents) }
     var showCustomCashSheet by remember { mutableStateOf(false) }
     // F5 abre «Monto recibido» con el total ya puesto; el clic en «Personalizado», en cero como siempre.
     var efectivoConTotal by remember { mutableStateOf(false) }
-    var showItemsSheet by remember { mutableStateOf(false) }
+    // Si cae la red, «Ver cuenta» cierra antes de que el selector vuelva a sus renglones legados.
+    var showItemsSheet by remember(pagoMixto?.apertura) { mutableStateOf(false) }
     var showManualMethodSheet by remember { mutableStateOf(false) }
+    var montoDeOtraForma by remember { mutableStateOf<Int?>(null) }
+    var montoTecleado by rememberSaveable(pagoMixto?.apertura, amountCents) { mutableStateOf<Int?>(null) }
+    fun montoActual() = montoTecleado ?: amountCents
+    fun editarMonto(tecla: Char?, borrar: Boolean): Boolean {
+        if (!montoEditable(metodosVigentes && !sinRed, montoActual(), amountCents)) return false
+        montoTecleado = montoConTecla(montoTecleado ?: 0, tecla, borrar) ?: return false
+        return true
+    }
+    fun puedeCobrarMonto() = metodosVigentes && !sinRed && montoValidoParaCobrar(montoActual(), amountCents)
+    fun registrarOtroMetodo(method: com.avoqado.pos.payment.domain.ManualPaymentChoice) {
+        val monto = montoDeOtraForma
+        if (monto == null) onManualMethodSelected?.invoke(method)
+        else pagoMixto?.onOtros?.invoke(method, monto)
+    }
     // D57: la tarjeta elegida en «¿Cómo pagó el cliente?» que espera el «Fue otra terminal» del aviso.
     var tarjetaPorConfirmar by remember { mutableStateOf<com.avoqado.pos.payment.domain.ManualPaymentChoice?>(null) }
 
     // Teclas del POS de Windows (founder, 19-oct): hacen lo mismo que el clic en su botón. Con cualquiera de las
     // hojas de abajo abierta no responden (la hoja es barrera).
-    LaunchedEffect(metodosHabilitados) {
-        if (!metodosHabilitados) { showCustomCashSheet = false; showManualMethodSheet = false; tarjetaPorConfirmar = null }
+    LaunchedEffect(metodosHabilitados, pagoMixto?.apertura, amountCents) {
+        if (!metodosHabilitados || montoDeOtraForma != null) {
+            showCustomCashSheet = false
+            showManualMethodSheet = false
+            tarjetaPorConfirmar = null
+            montoDeOtraForma = null
+        }
     }
-    AtajoDeTeclado(Key.F5, activo = metodosHabilitados && !conMaquina) {
+    val enVentanaDeEfectivo = pagoMixto?.montoRecibido != null
+    fun puedeElegirEfectivoMixto() =
+        metodosVigentes && !sinRed && !enVentanaDeEfectivo && amountCents > 0 && montoActual() > 0
+    fun elegirEfectivoMixto() {
+        if (puedeElegirEfectivoMixto()) pagoMixto?.onEfectivo?.invoke(montoActual(), montoTecleado != null)
+    }
+    AtajoDeTeclado(Key.F5, activo = metodosHabilitados && !conMaquina && !enVentanaDeEfectivo) {
         if (!metodosVigentes) return@AtajoDeTeclado
-        if (onCashCustomSelected != null) {
+        if (pagoMixto != null) {
+            elegirEfectivoMixto()
+        } else if (onCashCustomSelected != null) {
             efectivoConTotal = true
             showCustomCashSheet = true
         } else {
@@ -145,11 +188,135 @@ fun PaymentMethodSelectionScreen(
     }
     // R2#1: con un intento de ESTA venta en la máquina, la tarjeta tampoco sale (el ViewModel lo vuelve a revisar en disco).
     val tarjetaBloqueada = conMaquina && maquina?.ventaEnDuda == true
-    AtajoDeTeclado(Key.F4, activo = metodosHabilitados && !terminalsUnavailable && !saldoSinActualizar && !tarjetaBloqueada) { if (metodosVigentes) onMethodSelected(PaymentMethod.CARD) }
+    val tarjetaDisponible = !terminalsUnavailable && !saldoSinActualizar && !tarjetaBloqueada
+    fun elegirTarjeta() {
+        if (!metodosVigentes || !tarjetaDisponible || enVentanaDeEfectivo) return
+        if (pagoMixto == null) onMethodSelected(PaymentMethod.CARD)
+        else if (puedeCobrarMonto()) pagoMixto.onTarjeta(montoActual())
+    }
+    AtajoDeTeclado(Key.F4, activo = metodosHabilitados && tarjetaDisponible && !enVentanaDeEfectivo) { elegirTarjeta() }
     AtajoDeTeclado(Key.Escape) { onCancel() }
     val enWindows = LocalEsEscritorio.current
 
-    Column(
+    if (pagoMixto != null) {
+        val foco = remember { androidx.compose.ui.focus.FocusRequester() }
+        LaunchedEffect(enVentanaDeEfectivo, showManualMethodSheet, tarjetaPorConfirmar) {
+            if (!enVentanaDeEfectivo && !showManualMethodSheet && tarjetaPorConfirmar == null) runCatching { foco.requestFocus() }
+        }
+        Box(
+            Modifier.fillMaxSize()
+                .focusRequester(foco)
+                .onPreviewKeyEvent { e ->
+                    !enVentanaDeEfectivo && !showManualMethodSheet && !showItemsSheet && tarjetaPorConfirmar == null &&
+                        e.type == KeyEventType.KeyDown && !e.isCtrlPressed && !e.isAltPressed &&
+                        !e.isMetaPressed && !e.isShiftPressed &&
+                        editarMonto(e.utf16CodePoint.takeIf { it > 0 }?.toChar(), e.key == Key.Backspace)
+                }
+                .focusable(),
+        ) {
+            VistaDelPagoMixto(
+                cabecera = {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (onSplitImporte != null) TextButton(onClick = onSplitImporte, enabled = metodosHabilitados) {
+                            Text("Dividir cuenta")
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TeclaDeAtajo("Esc", Modifier.padding(end = AvoqadoTheme.spacing.sm))
+                        CloseButton(onClick = onCancel)
+                    }
+                },
+                cuenta = { mostrarRenglones ->
+                    PagosDelCobro(
+                        cuenta = pagoMixto.cuenta,
+                        onPropina = onAbrirPropina,
+                        tituloCuenta = pagoMixto.titulo,
+                        items = if (mostrarRenglones) renglonesParaVer else emptyList(),
+                        propinaPorCobrarCents = paymentContext.tipCents,
+                        propinaHabilitada = metodosHabilitados,
+                        comprobantes = pagoMixto.comprobantes,
+                        onImprimirComprobante = pagoMixto.onImprimirComprobante,
+                        habilitarImpresion = !pagoMixto.imprimiendo && !sinRed,
+                        mesero = pagoMixto.mesero,
+                    )
+                    pagoMixto.mensajeDeImpresion?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    if (!mostrarRenglones && renglonesParaVer.isNotEmpty()) {
+                        TextButton(onClick = { showItemsSheet = true }) { Text("Ver cuenta") }
+                    }
+                },
+                cobro = { ancho ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                    ) {
+                        Text(
+                            if (paymentContext.tipCents > 0) "Por pagar (con propina)" else "Por pagar",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(formatMoneyFromCents(amountCents), style = MaterialTheme.typography.headlineLarge)
+                        avisoDeCambio?.invoke()
+                        motivoDeshabilitado?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                        EditorDeMontoMixto(
+                            montoActual(), amountCents,
+                            editable = montoEditable(metodosHabilitados && !sinRed && !enVentanaDeEfectivo, montoActual(), amountCents),
+                            onDigitos = { it.forEach { digito -> editarMonto(digito, false) } },
+                            onBorrar = { editarMonto(null, true) },
+                            liquidaEnEfectivo = montoActual() >= efectivoCents,
+                        )
+                        val habilitado = puedeCobrarMonto() && !enVentanaDeEfectivo
+                        val elegirOtra: () -> Unit = {
+                            if (puedeCobrarMonto() && !enVentanaDeEfectivo) {
+                                montoDeOtraForma = montoActual()
+                                showManualMethodSheet = true
+                            }
+                        }
+                        BotonesDePagoMixto(
+                            ancho = ancho,
+                            enWindows = enWindows,
+                            efectivoHabilitado = puedeElegirEfectivoMixto(),
+                            otrosHabilitados = habilitado,
+                            efectivo = { elegirEfectivoMixto() },
+                            tarjeta = { elegirTarjeta() },
+                            otraForma = elegirOtra,
+                            tarjetaDisponible = tarjetaDisponible,
+                        )
+                        if (montoActual() >= minOf(efectivoCents, amountCents) && lineaDeRedondeo != null) {
+                            Text(
+                                text = "Efectivo ${formatMoneyFromCents(efectivoCents)} · $lineaDeRedondeo",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (habilitado && montoActual() == amountCents && onCashPresetSelected != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Recibido", style = MaterialTheme.typography.bodyMedium)
+                                for (recibido in suggestions) {
+                                    TextButton(
+                                        modifier = Modifier.sinTeclasDeClic(enWindows),
+                                        onClick = {
+                                            if (puedeCobrarMonto() && montoActual() == amountCents && !enVentanaDeEfectivo) {
+                                                onCashPresetSelected(recibido)
+                                            }
+                                        },
+                                    ) { Text(formatCompactAmount(recibido)) }
+                                }
+                            }
+                        }
+                        if (conductaDeSaldo?.visible == true && onSaldoSelected != null) {
+                            TextButton(
+                                onClick = { if (puedeCobrarMonto() && montoActual() == amountCents) onSaldoSelected() },
+                                enabled = habilitado && montoActual() == amountCents && conductaDeSaldo.habilitada,
+                            ) { Text(com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO) }
+                            conductaDeSaldo.motivo?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        }
+                        if (terminalsUnavailable && !sinRed) {
+                            TextButton(onClick = onRetryTerminals) { Text("No hay terminales conectadas · Reintentar") }
+                        }
+                    }
+                },
+            )
+        }
+    } else Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -203,6 +370,7 @@ fun PaymentMethodSelectionScreen(
 
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
 
+        avisoDeCambio?.invoke()
         Text(
             text = subtituloDelCobro(terminalsUnavailable, metodosHabilitados, soloEfectivoSinRed, sinRed),
             style = MaterialTheme.typography.bodyMedium,
@@ -254,13 +422,28 @@ fun PaymentMethodSelectionScreen(
                     .padding(vertical = AvoqadoTheme.spacing.md),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Efectivo",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurface else gris,
-                    modifier = Modifier.semantics { if (!metodosHabilitados) disabled() },
-                )
+                Column(modifier = Modifier.semantics { if (!metodosHabilitados) disabled() }) {
+                    Text(
+                        text = "Efectivo",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurface else gris,
+                    )
+                    // Redondeo de efectivo: lo que se pide en efectivo y por qué (la venta, arriba, queda exacta).
+                    if (lineaDeRedondeo != null) {
+                        Text(
+                            text = formatMoney(efectivoCents / 100.0),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurface else gris,
+                        )
+                        Text(
+                            text = lineaDeRedondeo,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.weight(1f))
 
@@ -394,7 +577,12 @@ fun PaymentMethodSelectionScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = metodosHabilitados) { if (metodosVigentes) showManualMethodSheet = true }
+                        .clickable(enabled = metodosHabilitados) {
+                            if (metodosVigentes) {
+                                montoDeOtraForma = null
+                                showManualMethodSheet = true
+                            }
+                        }
                         .padding(vertical = AvoqadoTheme.spacing.md),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -425,14 +613,15 @@ fun PaymentMethodSelectionScreen(
 
     if (metodosHabilitados && showManualMethodSheet && onManualMethodSelected != null) {
         ManualMethodSheet(
-            amountCents = amountCents,
+            amountCents = montoDeOtraForma ?: amountCents,
+            esPagoMixto = pagoMixto != null,
             tenderTypes = tenderTypes,
             onSelect = { method ->
                 showManualMethodSheet = false
                 when {
                     !metodosVigentes -> Unit
                     com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado.aplica(method) -> tarjetaPorConfirmar = method
-                    else -> onManualMethodSelected(method)
+                    else -> registrarOtroMetodo(method)
                 }
             },
             onDismiss = { showManualMethodSheet = false },
@@ -442,19 +631,29 @@ fun PaymentMethodSelectionScreen(
     val tarjeta = tarjetaPorConfirmar
     if (metodosHabilitados && tarjeta != null && onManualMethodSelected != null) {
         AvisoDeTerminalDeAvoqadoDialog(
-            amountCents = amountCents,
+            amountCents = montoDeOtraForma ?: amountCents,
             onRegistrar = {
                 tarjetaPorConfirmar = null
-                if (metodosVigentes) onManualMethodSelected(tarjeta)
+                if (metodosVigentes) registrarOtroMetodo(tarjeta)
             },
             onNoRegistrar = { tarjetaPorConfirmar = null },
         )
     }
 
-    // Custom cash amount bottom sheet
-    if (metodosHabilitados && showCustomCashSheet) {
+    // La parte elegida queda en el VM para que cerrar o girar la ventana no cambie el mínimo.
+    val montoDeRecepcion = pagoMixto?.montoRecibido
+    if (pagoMixto != null && montoDeRecepcion != null && metodosHabilitados) {
         CustomCashSheet(
-            totalCents = amountCents,
+            totalCents = montoDeRecepcion,
+            conTotal = enWindows,
+            onConfirm = { if (metodosVigentes) onCashCustomSelected?.invoke(it) },
+            onDismiss = pagoMixto.onCerrarRecepcion,
+            mostrarSugerencias = true,
+            recibidoInicialCents = pagoMixto.recibidoInicialCents,
+        )
+    } else if (metodosHabilitados && showCustomCashSheet) {
+        CustomCashSheet(
+            totalCents = efectivoCents,
             conTotal = efectivoConTotal,
             onConfirm = { amount ->
                 showCustomCashSheet = false
@@ -466,7 +665,9 @@ fun PaymentMethodSelectionScreen(
 
     if (showItemsSheet) {
         PaymentItemsSheet(
-            paymentContext = paymentContext,
+            renglones = renglonesParaVer,
+            splitType = paymentContext.splitType,
+            mostrarNotaDelCobro = pagoMixto == null,
             onDismiss = { showItemsSheet = false },
         )
     }
@@ -528,6 +729,7 @@ private fun AvisoDeTerminalDeAvoqadoDialog(
 @Composable
 private fun ManualMethodSheet(
     amountCents: Int,
+    esPagoMixto: Boolean,
     tenderTypes: List<com.avoqado.pos.payment.domain.TenderTypeOption>,
     onSelect: (com.avoqado.pos.payment.domain.ManualPaymentChoice) -> Unit,
     onDismiss: () -> Unit,
@@ -547,8 +749,9 @@ private fun ManualMethodSheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
+            val registro = "Se registra ${formatAmount(amountCents)} como cobrado."
             Text(
-                text = "Se registra ${formatAmount(amountCents)} como cobrado. No entra al corte de efectivo.",
+                text = if (esPagoMixto) registro else "$registro No entra al corte de efectivo.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm),
@@ -640,10 +843,12 @@ private fun CustomCashSheet(
     conTotal: Boolean = false,
     onConfirm: (Int) -> Unit,
     onDismiss: () -> Unit,
+    mostrarSugerencias: Boolean = false,
+    recibidoInicialCents: Int? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var inputCents by remember { mutableIntStateOf(if (conTotal) totalCents else 0) }
-    var totalSugerido by remember { mutableStateOf(conTotal) }
+    var inputCents by remember { mutableIntStateOf(recibidoInicialCents ?: if (conTotal) totalCents else 0) }
+    var totalSugerido by remember { mutableStateOf(conTotal || recibidoInicialCents != null) }
     fun teclear(caracter: Char?, borrar: Boolean): Boolean {
         inputCents = montoConTecla(if (totalSugerido) 0 else inputCents, caracter, borrar) ?: return false
         totalSugerido = false
@@ -685,10 +890,8 @@ private fun CustomCashSheet(
                     }
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     if (enWindows && e.key == Key.F5 && !conModificador) {
-                        when {
-                            totalSugerido -> onConfirm(totalCents)
-                            alcanza -> onConfirm(inputCents)
-                        }
+                        if (totalSugerido && recibidoInicialCents == null) onConfirm(totalCents)
+                        else if (alcanza) onConfirm(inputCents)
                         return@onPreviewKeyEvent true
                     }
                     teclear(
@@ -748,7 +951,7 @@ private fun CustomCashSheet(
                     color = Success,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 )
-            } else if (totalSugerido) {
+            } else if (conTotal && totalSugerido) {
                 Text(
                     text = "F5 otra vez: exacto · o teclea lo que te dieron",
                     style = MaterialTheme.typography.bodyMedium,
@@ -765,6 +968,17 @@ private fun CustomCashSheet(
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+
+            if (mostrarSugerencias) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    calculateCashSuggestions(totalCents).forEach { sugerido ->
+                        TextButton(
+                            modifier = Modifier.sinTeclasDeClic(enWindows),
+                            onClick = { onConfirm(sugerido) },
+                        ) { Text(formatCompactAmount(sugerido)) }
+                    }
+                }
+            }
 
             // Keypad with decimal
             val buttons = listOf(
@@ -970,7 +1184,9 @@ private fun SummaryRow(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PaymentItemsSheet(
-    paymentContext: PaymentContext,
+    renglones: List<PaymentItem>,
+    splitType: String,
+    mostrarNotaDelCobro: Boolean,
     onDismiss: () -> Unit,
 ) {
     AvoqadoModalBottomSheet(
@@ -999,14 +1215,16 @@ private fun PaymentItemsSheet(
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text(
-                        text = when (paymentContext.splitType) {
-                            "CUSTOMAMOUNT", "EQUALPARTS" -> "Pago parcial: los productos se muestran como referencia."
-                            else -> "Detalle de lo que se va a cobrar."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (mostrarNotaDelCobro) {
+                        Text(
+                            text = when (splitType) {
+                                "CUSTOMAMOUNT", "EQUALPARTS" -> "Pago parcial: los productos se muestran como referencia."
+                                else -> "Detalle de lo que se va a cobrar."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 Box(
@@ -1035,7 +1253,7 @@ private fun PaymentItemsSheet(
                 ),
                 verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
             ) {
-                items(paymentContext.items) { item ->
+                items(renglones) { item ->
                     PaymentItemCard(item = item)
                 }
             }
@@ -1192,3 +1410,32 @@ internal fun subtituloDelCobro(
  * efectivo ya dice su motivo al tocarlo.
  */
 internal const val SUBTITULO_SIN_RED = "Sin conexión: el cobro con terminal necesita internet"
+
+@Composable
+private fun BotonesDePagoMixto(
+    ancho: Boolean,
+    enWindows: Boolean,
+    efectivoHabilitado: Boolean,
+    otrosHabilitados: Boolean,
+    efectivo: () -> Unit,
+    tarjeta: () -> Unit,
+    otraForma: () -> Unit,
+    tarjetaDisponible: Boolean,
+) {
+    val espacio = AvoqadoTheme.spacing
+    val botones: @Composable (Modifier) -> Unit = { modifier ->
+        val boton = modifier.sinTeclasDeClic(enWindows)
+        PrimaryButton(text = "Efectivo", onClick = efectivo, modifier = boton, enabled = efectivoHabilitado, tecla = "F5")
+        PrimaryButton(text = "Tarjeta", onClick = tarjeta, modifier = boton, enabled = otrosHabilitados && tarjetaDisponible, tecla = "F4")
+        PrimaryButton(text = "Otro método ▸", onClick = otraForma, modifier = boton, enabled = otrosHabilitados)
+    }
+    if (ancho) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(espacio.sm)) {
+            botones(Modifier.weight(1f))
+        }
+    } else {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(espacio.sm)) {
+            botones(Modifier.fillMaxWidth())
+        }
+    }
+}

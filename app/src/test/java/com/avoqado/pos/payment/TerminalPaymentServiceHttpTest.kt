@@ -115,6 +115,26 @@ class TerminalPaymentServiceHttpTest {
     private suspend fun charge() = service.sendPaymentToTerminal(terminalId = "t1", amountCents = 25)
 
     @Test
+    fun `P1 recupera la cuenta no cobrable desde el resultado de su misma solicitud`() = runBlocking {
+        pendientes = PendientesDeTarjeta.agregar(null, "pending", null, "{}")
+        enqueue(200, """{"status":"FAILED","inProgress":false,"failureCode":"REJECTED_ORDER_PAID","outcome":"NOT_CHARGED"}""")
+        val result = service.resolveOutcome("pending") as TerminalPaymentResult.Error
+        assertTrue(result.cuentaNoCobrable)
+        assertEquals("pending", result.requestId)
+        assertTrue(idsPendientes().isEmpty())
+    }
+
+    @Test
+    fun `P1 recupera la orden inexistente desde el rechazo de admision guardado`() = runBlocking {
+        pendientes = PendientesDeTarjeta.agregar(null, "pending", null, "{}")
+        enqueue(200, """{"status":"FAILED","inProgress":false,"failureCode":"REJECTED_ORDER_NOT_FOUND","outcome":"NOT_CHARGED"}""")
+        val result = service.resolveOutcome("pending") as TerminalPaymentResult.Error
+        assertTrue(result.cuentaNoCobrable)
+        assertTrue(result.cuentaInexistente)
+        assertTrue(idsPendientes().isEmpty())
+    }
+
+    @Test
     fun `legacy cancellation or rejected cancellation does not prove no charge`() = runBlocking {
         for (status in listOf("CANCELLED", "FAILED")) {
             pendientes = PendientesDeTarjeta.agregar(null, "pending", null, "{}")
@@ -816,6 +836,7 @@ class TerminalPaymentServiceHttpTest {
         val error = result as TerminalPaymentResult.Error
         assertTrue("el SERVIDOR no creó el cobro", error.noSeCreo)
         assertTrue("es la cuenta que cambió", error.cuentaCambio)
+        assertEquals("el 412 conserva el saldo numérico", 7950, error.remainingCents)
         assertTrue(error.message, error.message.startsWith("La cuenta AREA-80 cambió"))
         assertTrue("la llave se soltó", idsPendientes().isEmpty())
         assertEquals("no hay nada que consultar", 1, server.requestCount)
@@ -830,6 +851,7 @@ class TerminalPaymentServiceHttpTest {
         val error = result as TerminalPaymentResult.Error
         assertFalse("sin correlación no prueba nada de ésta", error.cuentaCambio)
         assertFalse(error.noSeCreo)
+        assertNull(error.remainingCents)
     }
 
     // MARK: - La sonda de terminales corre SOLA

@@ -99,6 +99,8 @@ fun PaymentResultScreen(
      */
     methodLabel: String? = null,
     changeCents: Int = 0,
+    /** Redondeo de efectivo: «Venta $39.92 · Redondeo +$0.08» en gris bajo lo cobrado ([totalCents]). null = sin redondeo. */
+    lineaDeRedondeo: String? = null,
     isQueued: Boolean = false,
     /**
      * Lo que la cola dice HOY de este cobro. Sin esto el aviso «Se sincronizará…» se quedaba pegado
@@ -154,6 +156,9 @@ fun PaymentResultScreen(
      * «Revisar en el panel»). Sin esto la pantalla sólo decía «$280.00 Efectivo» y, sin papel, el cliente se iba sin saberlo.
      */
     avisoDeLaMaquina: String? = null,
+    cuentaMixta: com.avoqado.pos.payment.domain.EstadoDeLaCuenta? = null,
+    comprobantes: Map<String, String> = emptyMap(),
+    onImprimirComprobante: ((String) -> Unit)? = null,
 ) {
     var showWhatsAppInput by remember { mutableStateOf(false) }
     var whatsAppPhoneDigits by remember { mutableStateOf("") }
@@ -294,11 +299,24 @@ fun PaymentResultScreen(
                 fontWeight = FontWeight.SemiBold,
             )
 
-            Text(
-                text = methodLabel ?: method.displayName,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (cuentaMixta == null) {
+                lineaDeRedondeo?.let {
+                    Text(text = it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(
+                    text = methodLabel ?: method.displayName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(Modifier.widthIn(max = 500.dp).fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.md)) {
+                    FilasDePagos(
+                        cuentaMixta, comprobantes, onImprimirComprobante,
+                        habilitarImpresion = accionesDeRedHabilitadas && !isPrintingReceipt,
+                        mostrarAjuste = true,
+                    )
+                }
+            }
 
             saldoPagado?.let { saldo ->
                 if (saldo.orderRemaining > 0) Text(com.avoqado.pos.giftcards.domain.TextosDeTarjetas.cobroConfirmadoFaltan(kotlin.math.round(saldo.orderRemaining * 100).toInt()))
@@ -430,7 +448,7 @@ fun PaymentResultScreen(
                 if (offerReceipt) {
                     ReceiptOptionRow(
                         icon = rememberVectorPainter(Icons.Filled.Email),
-                        title = "Enviar por correo",
+                        title = if (cuentaMixta == null) "Enviar por correo" else "Enviar último pago por correo",
                         enabled = accionesDeRedHabilitadas && canSendReceipt && onSendEmail != null,
                         onClick = {
                             onClearCustomerResult?.invoke()
@@ -444,7 +462,7 @@ fun PaymentResultScreen(
 
                     ReceiptOptionRow(
                         icon = painterResource(R.drawable.ic_whatsapp),
-                        title = "Enviar por WhatsApp",
+                        title = if (cuentaMixta == null) "Enviar por WhatsApp" else "Enviar último pago por WhatsApp",
                         enabled = accionesDeRedHabilitadas && canSendReceipt && onSendWhatsApp != null,
                         onClick = {
                             onClearCustomerResult?.invoke()
@@ -465,7 +483,7 @@ fun PaymentResultScreen(
     // WhatsApp phone input dialog
     if (showWhatsAppInput) {
         WhatsAppReceiptDialog(
-            title = "Enviar recibo por WhatsApp",
+            title = if (cuentaMixta == null) "Enviar recibo por WhatsApp" else "Enviar recibo del último pago",
             description = if (!accionesDeRedHabilitadas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED else "Selecciona el país y escribe el número del cliente",
             country = whatsAppCountry,
             onCountryChange = { whatsAppCountry = it },
@@ -488,7 +506,7 @@ fun PaymentResultScreen(
     // Email input dialog
     if (showEmailInput) {
         ReceiptInputDialog(
-            title = "Enviar recibo por correo",
+            title = if (cuentaMixta == null) "Enviar recibo por correo" else "Enviar recibo del último pago",
             description = if (!accionesDeRedHabilitadas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED else "Ingresa el correo electronico del cliente",
             placeholder = "cliente@ejemplo.com",
             value = emailAddress,

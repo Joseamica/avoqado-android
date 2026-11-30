@@ -358,6 +358,21 @@ object AvoqadoDatabaseMigrations {
         }
     }
 
+    /**
+     * v25 — redondeo de efectivo (27-nov): el ajuste de caja del cobro y su modo en `pending_payments`, y la parte de ajuste de cada
+     * movimiento del cajón. Nada que migrar: una fila vieja queda con 0/NULL y sube exactamente como hoy (sin redondeo). Codex POS r3
+     * #2: la llave del cobro de cada movimiento del cajón y si se sabe; una fila vieja queda «no se sabe» y se parea por importe.
+     */
+    val MIGRATION_24_25 = object : Migration(24, 25) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE pending_payments ADD COLUMN cashRoundingCents INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE pending_payments ADD COLUMN cashRoundingMode TEXT")
+            db.execSQL("ALTER TABLE cash_drawer_events ADD COLUMN roundingCents INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE cash_drawer_events ADD COLUMN paymentIdempotencyKey TEXT")
+            db.execSQL("ALTER TABLE cash_drawer_events ADD COLUMN paymentKeyKnown INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
     /** Identity-only legacy link, inside the migration transaction. Evidence and monetary fields stay NULL. */
     fun restaurarReferenciasQ15(db: SupportSQLiteDatabase) {
         fun tabla(nombre: String, venueCol: String, originalCol: String, payload: Boolean) {

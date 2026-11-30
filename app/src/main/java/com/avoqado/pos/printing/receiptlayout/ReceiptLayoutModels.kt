@@ -1,5 +1,6 @@
 package com.avoqado.pos.printing.receiptlayout
 
+import com.avoqado.pos.printing.data.model.PagoDelTicket
 import kotlinx.serialization.Serializable
 
 /*
@@ -107,6 +108,7 @@ data class ReceiptSale(
     val exchange: ReceiptExchange? = null,
     /** C7: un cobro de la máquina de efectivo (sólo de las apps; el SERVIDOR no lo manda). */
     val cashMachine: ReceiptCashMachine? = null,
+    val pagos: List<PagoDelTicket>? = null,
 )
 
 /** C7: el comprobante de la máquina de efectivo (lo que le debemos al cliente, con el folio de la máquina). Sólo de las apps. */
@@ -167,6 +169,11 @@ data class ReceiptTender(
     val merchantAccountId: String? = null,
     /** Sólo de las apps (el SERVIDOR no lo manda): la etiqueta del renglón; `null` = «Pago:». */
     val rowLabel: String? = null,
+    /**
+     * Redondeo de efectivo (27-nov, centavos con signo): lo que el cajón recibió de más o de menos para no dar centavos. Nunca es un
+     * descuento: el TOTAL es la venta exacta y aquí sale «Redondeo: +$0.08», antes de «Recibido» y «Cambio». null/0 = no sale.
+     */
+    val roundingCents: Long? = null,
 )
 
 /**
@@ -222,9 +229,11 @@ object ReceiptLabels {
     const val PROPINA = "Propina:"
     const val TOTAL = "TOTAL:"
     const val PAGO = "Pago:"
+    const val AJUSTES = "Ajustes:"
     const val TARJETA = "Tarjeta:"
     const val AUTORIZACION = "Autorización:"
     const val REFERENCIA = "Referencia:"
+    const val REDONDEO = "Redondeo:"
     const val RECIBIDO = "Recibido:"
     const val CAMBIO = "Cambio:"
     const val COBRADO_EN_LA_MAQUINA = "Cobrado en la máquina · Ref."
@@ -243,4 +252,6 @@ object ReceiptLabels {
     const val POWERED_BY = "Powered by Avoqado"
     const val QR_DEFAULT_CAPTION = "Escanea para tu recibo y factura"
     const val QR_SIN_FACTURA = "Escanea para tu recibo digital"
+    const val QR_ULTIMO_PAGO = "Recibo del último pago"
+    const val QR_ULTIMO_PAGO_Y_FACTURA = "Recibo del último pago y factura de la cuenta"
 }

@@ -10,6 +10,7 @@ import com.avoqado.pos.kds.domain.ImpresionReparto
 import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.KDSOrderStatus
+import com.avoqado.pos.kds.domain.PreparationLineaDelServidor
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -94,19 +95,26 @@ class KDSRepository @Inject constructor(
      * Las comandas pendientes de UNA estación (más las «Sin estación»), de la más vieja a la más nueva. El servidor topa
      * en 100. `stationId = null` = todas (sólo lo usan las apps viejas).
      */
-    data class BoardPage(val items: List<KDSOrder>, val total: Int? = null, val nextOffset: Int? = null)
+    data class BoardPage(val items: List<KDSOrder>, val total: Int? = null, val nextOffset: Int? = null,
+        /** hz:6ee38407:D2 regla D: folios de esta estación que la cocina cerró en la última hora (sólo si se pidieron). */
+        val cerradasRecientes: List<String> = emptyList())
     suspend fun fetchOrders(stationId: String? = null): Result<List<KDSOrder>> = fetchBoardPage(stationId).map { it.items }
-    suspend fun fetchBoardPage(stationId: String?, offset: Int = 0): Result<BoardPage> {
+    suspend fun fetchBoardPage(stationId: String?, offset: Int = 0, conCerradas: Boolean = false): Result<BoardPage> {
         require(offset in 0..1_000_000)
         val (venueId, token) = sesion() ?: return sinSesion()
+        // #7: los folios cerrados sólo en la vuelta del sondeo (en cualquier página); cambiar de página o releer tras una acción no.
         val consulta = listOfNotNull("status=NEW,PREPARING,READY", conEstacion(stationId),
-            "urgencyVersion=1", "kitchenDoneVersion=1", "offset=$offset", "limit=100").joinToString("&")
+            "urgencyVersion=1", "kitchenDoneVersion=1", "finishVersion=1".takeIf { conCerradas }, "offset=$offset", "limit=100").joinToString("&")
         val request = Request.Builder().url(ruta(venueId, "kds/orders?$consulta"))
             .header("Authorization", "Bearer $token").header(ForbiddenInterceptor.BACKGROUND_HEADER, "1").get().build()
         return ejecutar(request).mapCatching { body ->
-            val page = JSONObject(body).optJSONObject("page")
+            val json = JSONObject(body)
+            val page = json.optJSONObject("page")
+            // Aparte del arreglo de comandas: un campo raro aquí nunca tumba el tablero.
+            val cerradas = json.optJSONArray("cerradasRecientes")
             BoardPage(comandas(body), page?.optInt("total")?.takeIf { it >= 0 },
-                page?.let { if (it.isNull("nextOffset")) null else it.getInt("nextOffset") })
+                page?.let { if (it.isNull("nextOffset")) null else it.getInt("nextOffset") },
+                (0 until (cerradas?.length() ?: 0)).mapNotNull { i -> cerradas?.optString(i)?.takeIf { it.isNotBlank() && it != "null" } })
         }.onFailure { Log.d(TAG, "Tablero no leído: ${it.message}") }
     }
 
@@ -186,6 +194,50 @@ class KDSRepository @Inject constructor(
         val cuerpo = terminadaEnMillis?.let { JSONObject().put("expectedDoneAt", isoUtc(it)) }
         return ejecutar(accion(ruta(venueId, "kds/orders/$kdsId/recall"), token, "POST", cuerpo)).map { }
     }
+
+    /**
+     * hz:6ee38407:D2 «Terminar comanda»: todo lo que falta de la comanda con tiempos queda Listo, en UNA llamada directa al SERVIDOR.
+     * Sólo con internet y NUNCA por la cola: sin respuesta no se reenvía sola. [vistas] es la revisión que vio la cocina de cada fila
+     * (si algo cambió, 409 `KDS_FINISH_STALE`). Regla G: `200` legible = confirmado; sin respuesta, cualquier `5xx` (un 500 no prueba
+     * que no se escribió) o cuerpo ilegible = incierto (no se afirma que no se terminó); un `4xx` = su mensaje.
+     */
+    suspend fun terminar(kdsId: String, vistas: List<FilaVista>): TerminarRespuesta {
+        val (venueId, token) = sesion() ?: return TerminarRespuesta.Rechazado("Sin sesión o sin sucursal", null)
+        val cuerpo = JSONObject().put("vistas", JSONArray(vistas.map { JSONObject().put("id", it.id).put("preparationRevision", it.preparationRevision) }))
+        val peticion = accion(ruta(venueId, "kds/orders/$kdsId/finish"), token, "POST", cuerpo)
+        // #9: cuerpo de una sola vez: OkHttp no reenvía solo este POST (503 con `Retry-After: 0`, conexión caída a media escritura).
+        val unaVez = peticion.newBuilder().post(object : okhttp3.RequestBody() {
+            private val original = peticion.body!!
+            override fun contentType() = original.contentType()
+            override fun contentLength() = original.contentLength()
+            override fun writeTo(sink: okio.BufferedSink) = original.writeTo(sink)
+            override fun isOneShot() = true
+        }).build()
+        // Conexión vieja del pool («unexpected end of stream», visto en un aparato): con el cuerpo de una sola vez OkHttp ya no reintenta,
+        // así que UN reintento explícito, con el mismo cuerpo y las mismas vistas. Es seguro: el SERVIDOR contesta éxito si ya no queda
+        // nada por terminar y 409 KDS_FINISH_STALE si la deshicieron entre los dos. Un tiempo agotado no se reintenta. Nunca más de 2.
+        val primero = ejecutar(unaVez)
+        val falla = primero.exceptionOrNull()
+        val reintento = falla is java.io.IOException && falla !is java.io.InterruptedIOException
+        val resultado = if (reintento) ejecutar(unaVez) else primero
+        val respuesta = resultado.fold(
+            onSuccess = { body ->
+                runCatching { jsonTolerante.decodeFromString<TerminarCuerpo>(body).data }.getOrNull()
+                    ?.let { TerminarRespuesta.Confirmado(it.terminada, it.pendientesDeLiberar, it.items) }
+                    ?: TerminarRespuesta.Incierto
+            },
+            onFailure = { e ->
+                if (e is KdsHttpException && e.status < 500) TerminarRespuesta.Rechazado(e.message.orEmpty(), e.codigo)
+                else TerminarRespuesta.Incierto
+            },
+        )
+        // Codex r5 #7: el primer intento pudo terminarla y un «no» del segundo no dice qué hizo aquél. Del reintento sólo vale el
+        // «sí»; lo demás es «No se pudo confirmar» (y la pantalla relee).
+        return if (reintento && respuesta !is TerminarRespuesta.Confirmado) TerminarRespuesta.Incierto else respuesta
+    }
+
+    /** Sólo para la respuesta de «Terminar comanda»: lo nuevo del SERVIDOR se ignora (el lector de `preparation` sigue estricto). */
+    private val jsonTolerante = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
     private fun isoUtc(millis: Long): String =
         java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
@@ -290,18 +342,9 @@ class KDSRepository @Inject constructor(
 
             // KDS 3.6: la comanda de una mesa dice cuál («Mesa 8»), no «En tienda». Servidor viejo = sin el campo.
             val mesa = json.optString("tableNumber", "").takeIf { it.isNotBlank() && it != "null" }
-            val displayType = if (mesa != null) {
-                etiquetaDeMesa(mesa)
-            } else {
-                when (orderType) {
-                    "DINE_IN" -> "En tienda"
-                    "TAKEOUT" -> "Para llevar"
-                    "DELIVERY" -> "Delivery"
-                    // Pedido de la tienda web (1c): el cliente lo recoge, no es de una app de delivery.
-                    "PICKUP" -> "Para recoger"
-                    else -> orderType
-                }
-            }
+            // Cuenta con nombre: el SERVIDOR manda la etiqueta aditiva («Juan» en una ficha); uno viejo, sólo el número.
+            val etiqueta = json.optString("etiqueta", "").takeIf { it.isNotBlank() && it != "null" }
+            val displayType = tipoDeLaComanda(etiqueta, mesa, orderType)
 
             KDSOrder(
                 id = id,
@@ -630,5 +673,45 @@ data class KDSOrderItemRequest(
     val notes: String? = null,
 )
 
+/** hz:6ee38407:D2: lo que vio la cocina de una fila al tocar «Terminar comanda». */
+data class FilaVista(val id: String, val preparationRevision: Int)
+
+/** hz:6ee38407:D2 regla G: qué se sabe después de «Terminar comanda». */
+sealed interface TerminarRespuesta {
+    /** El SERVIDOR la terminó (o ya no quedaba nada). `terminada = false`: algo de varias estaciones lo tiene que liberar la caja. */
+    data class Confirmado(val terminada: Boolean, val pendientesDeLiberar: List<String>, val items: List<PreparationLineaDelServidor>) : TerminarRespuesta
+    /** No se sabe si se terminó: no se reenvía sola; se relee el tablero cuando vuelva la red. */
+    data object Incierto : TerminarRespuesta
+    /** Un `4xx`: el SERVIDOR dijo que no y no escribió nada. */
+    data class Rechazado(val mensaje: String, val codigo: String?) : TerminarRespuesta
+}
+
+@kotlinx.serialization.Serializable
+private data class TerminarCuerpo(val data: TerminarDatos)
+
+@kotlinx.serialization.Serializable
+private data class TerminarDatos(val terminada: Boolean, val pendientesDeLiberar: List<String> = emptyList(),
+    val items: List<PreparationLineaDelServidor>)
+
 /** Un «no» del servidor con su código (`{ message, code }` del manejador global). */
 class KdsHttpException(val status: Int, val codigo: String?, message: String) : Exception(message)
+
+/**
+ * Lo que la pantalla de cocina dice arriba de una comanda. Ola 9 (Codex r13 #4): el nombre de la cuenta del SERVIDOR (`etiqueta`) sólo
+ * cuando dice otra cosa que el número de la mesa (una ficha con nombre, «Juan»); una mesa se nombra con la regla del POS
+ * ([etiquetaDeMesa], hz:3a60856a:D4: «mesa-3» ⇒ «Mesa 3», «Table 2» ⇒ «Mesa 2», «Bar 1» tal cual), igual que el resto del POS. Sin mesa,
+ * el tipo de la orden.
+ */
+internal fun tipoDeLaComanda(etiqueta: String?, mesa: String?, orderType: String): String = when {
+    etiqueta != null && etiqueta != mesa -> etiqueta
+    mesa != null -> etiquetaDeMesa(mesa)
+    etiqueta != null -> etiqueta
+    else -> when (orderType) {
+        "DINE_IN" -> "En tienda"
+        "TAKEOUT" -> "Para llevar"
+        "DELIVERY" -> "Delivery"
+        // Pedido de la tienda web (1c): el cliente lo recoge, no es de una app de delivery.
+        "PICKUP" -> "Para recoger"
+        else -> orderType
+    }
+}

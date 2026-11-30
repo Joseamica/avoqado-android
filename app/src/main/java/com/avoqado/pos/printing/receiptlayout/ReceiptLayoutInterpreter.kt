@@ -223,6 +223,7 @@ object ReceiptLayoutInterpreter {
     }
 
     private fun payment(block: ReceiptBlock.Payment, input: ReceiptInput, width: Int): List<LogicalLine> {
+        if (input.sale.pagos != null) return pagosDeMesa(block, input.sale, width)
         val t = input.sale.tender ?: return emptyList()
         fun row(label: String, value: String, bold: Boolean = false) = T.twoColumnLines(label, value, width).map { text(it, bold = bold) }
         val lines = mutableListOf<LogicalLine>(feed())
@@ -235,11 +236,42 @@ object ReceiptLayoutInterpreter {
             if (t.referenceNumber.present()) lines += row(L.REFERENCIA, T.force(t.referenceNumber!!))
         }
         if (t.kind == "CASH") {
+            // Redondeo de efectivo: con su signo y en ASCII («+$0.08» / «-$0.42»), como los demás importes del papel.
+            t.roundingCents?.takeIf { it != 0L }?.let { lines += row(L.REDONDEO, (if (it > 0) "+" else "") + ReceiptFormat.money(it)) }
             t.tenderedCents?.let { lines += row(L.RECIBIDO, ReceiptFormat.money(it)) }
             if (block.showChange && (t.changeCents ?: 0L) > 0L) lines += row(L.CAMBIO, ReceiptFormat.money(t.changeCents!!), bold = true)
             input.sale.cashMachine?.let { lines += pagoEnLaMaquina(it, width) }
         }
         return lines
+    }
+
+    private fun pagosDeMesa(block: ReceiptBlock.Payment, sale: ReceiptSale, width: Int): List<LogicalLine> {
+        val pagos = requireNotNull(sale.pagos)
+        fun row(label: String, cents: Long) =
+            T.twoColumnLines(label, ReceiptFormat.money(cents), width).map { text(it) }
+        fun aux(label: String) = T.indentedLines(label, width).map { text(it) }
+
+        return buildList {
+            add(feed())
+            for (pago in pagos) {
+                addAll(row(T.force(pago.etiqueta), pago.montoCents.toLong()))
+                if (block.showCardLastFour) {
+                    pago.ultimos4?.takeIf { it.length == 4 && it.all { digito -> digito in '0'..'9' } }
+                        ?.let { addAll(aux("**** $it")) }
+                }
+                if (pago.redondeoCents != 0) {
+                    val signo = if (pago.redondeoCents > 0) "+" else ""
+                    addAll(aux("Redondeo $signo${ReceiptFormat.money(pago.redondeoCents.toLong())}"))
+                }
+                pago.recibidoCents?.let { addAll(aux("Recibió ${ReceiptFormat.money(it.toLong())}")) }
+                if (block.showChange) {
+                    pago.cambioCents?.takeIf { it > 0 }
+                        ?.let { addAll(aux("Cambio ${ReceiptFormat.money(it.toLong())}")) }
+                }
+            }
+            val ajuste = sale.totalCents - pagos.sumOf { it.montoCents.toLong() }
+            if (ajuste != 0L) addAll(row(L.AJUSTES, ajuste))
+        }
     }
 
     private fun areaDelivery(input: ReceiptInput, width: Int): List<LogicalLine> {
@@ -252,7 +284,13 @@ object ReceiptLayoutInterpreter {
     private fun qr(block: ReceiptBlock.Qr, input: ReceiptInput, width: Int): List<LogicalLine> {
         val url = input.sale.receiptUrl?.let(T::jsTrim)?.takeIf { it.isNotEmpty() } ?: return emptyList()
         // La leyenda POR DEFECTO no promete factura donde el negocio no la tiene; una propia se respeta.
-        val caption = if (block.caption == L.QR_DEFAULT_CAPTION && input.sale.autofacturaAvailable == false) L.QR_SIN_FACTURA else block.caption
+        val caption = when {
+            block.caption != L.QR_DEFAULT_CAPTION -> block.caption
+            input.sale.pagos != null && input.sale.autofacturaAvailable == true -> L.QR_ULTIMO_PAGO_Y_FACTURA
+            input.sale.pagos != null -> L.QR_ULTIMO_PAGO
+            input.sale.autofacturaAvailable == false -> L.QR_SIN_FACTURA
+            else -> block.caption
+        }
         return listOf(feed(), text(T.divider(width))) +
             T.wrap(T.force(caption), width).map { text(it, Align.CENTER) } +
             listOf(feed(), LogicalLine.Qr(url), feed())

@@ -290,11 +290,26 @@ class KitchenPreparationRepository @Inject constructor(
         val statuses = ids.chunked(200).flatMap { intents.preparationStatuses(venueId, it) }.associateBy { it.id }
         val rejected = statuses.values.filter { it.status == SyncIntentEntity.STATUS_REJECTED }.map { it.id }.toSet()
         if (rejected.isNotEmpty()) _notice.value = "Una acción no fue aceptada: ${(statuses[rejected.first()]?.message ?: "otro compañero cambió el producto").trimEnd().removeSuffix(".")}. Revisa su estado antes de repetirla."
-        val corrected = local.map { saved -> saved.copy(effects = saved.effects.filterNot { it.intentId in rejected }) }
+        // hz:6ee38407:D2: un avance ya confirmado cuya revisión de ACK (la del SERVIDOR) ya está en la línea base también sobra. Tras
+        // «Terminar comanda» en otra pantalla, los avances encolados aquí vuelven con `yaAplicada` y una revisión MENOR que la que esta
+        // tablet proyectó: sin esto se quedaban «pendientes» para siempre y su proyección tronaba.
+        val confirmadas = statuses.values.filter { it.status == SyncIntentEntity.STATUS_ACKED }
+            .associate { it.id to revisionesDelAck(it.resultJson) }
+        val corrected = local.map { saved -> saved.copy(effects = saved.effects.filterNot {
+            it.intentId in rejected || (confirmadas[it.intentId]?.get(saved.base.id) ?: Int.MAX_VALUE) <= saved.base.preparationRevision
+        }) }
         cache.upsertAll(corrected.map { cached(venueId, it) })
         corrected.map { it.projected() }
         }
     }
+
+    /** `resultJson.items` de un ACK de avance: id de la fila → su revisión en el SERVIDOR. Ilegible o sin renglones: vacío (nada se suelta). */
+    private fun revisionesDelAck(resultJson: String?): Map<String, Int> = runCatching {
+        json.parseToJsonElement(resultJson ?: return emptyMap()).jsonObject["items"]!!.jsonArray.mapNotNull { item ->
+            val o = item.jsonObject
+            o["id"]?.jsonPrimitive?.contentOrNull?.let { id -> o["preparationRevision"]?.jsonPrimitive?.intOrNull?.let { id to it } }
+        }.toMap()
+    }.getOrDefault(emptyMap())
 
     suspend fun pendingKeys(venueId: String, lines: List<PreparationLine>): Set<String> = lines.chunked(100).flatMap { rows ->
         cache.preparationSnapshots(venueId, rows.map { rowKey(venueId, it) }).mapNotNull { record ->
@@ -302,6 +317,25 @@ class KitchenPreparationRepository @Inject constructor(
                 ?.takeIf { it.effects.isNotEmpty() }?.base?.stableKey
         }
     }.toSet()
+
+    /**
+     * hz:6ee38407:D2 #6: filas cuyo «Terminar comanda» va al SERVIDOR. Vive aquí, en el repositorio de todo el aparato, para que
+     * ningún avance de esas filas se guarde mientras tanto, salga del tablero o de «Servicio y entregas» (se reproduciría encima).
+     * Por clave estable y por id: las dos pantallas arman la misma fila.
+     */
+    private val terminando: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private fun clavesDe(lines: List<PreparationLine>) = lines.flatMap { listOf(it.stableKey, it.id) }.toSet()
+
+    /** Bajo el mismo candado que [act]: o no hay avances por sincronizar ni otro «Terminar» y queda apartada, o `false`. */
+    suspend fun apartarParaTerminar(venueId: String, lines: List<PreparationLine>): Boolean = mutex.withLock {
+        val claves = clavesDe(lines)
+        if (claves.any { it in terminando } || pendingKeys(venueId, lines).isNotEmpty()) return@withLock false
+        terminando.addAll(claves)
+        true
+    }
+
+    /** Sin suspender: se llama en el `finally` de cada salida, también si cancelaron la corrutina. */
+    fun soltarTerminar(lines: List<PreparationLine>) { terminando.removeAll(clavesDe(lines)) }
 
     suspend fun pending(venueId: String, line: PreparationLine): Boolean {
         val saved = cache.get(rowKey(venueId, line)) ?: return false
@@ -327,6 +361,7 @@ class KitchenPreparationRepository @Inject constructor(
           atomic {
             checkOrigin()
             require(selected.size in 1..100 && selected.map { it.stableKey }.distinct().size == selected.size)
+            check(clavesDe(selected).none { it in terminando }) { TextosDeCocina.TERMINANDO }
             val orders = selected.map { it.orderId }.distinct()
             require(orders.size == 1) { "Selecciona productos de una misma cuenta" }
             val localOrderRefs = selected.mapNotNull { it.localOrderId }.distinct()

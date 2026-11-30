@@ -29,6 +29,11 @@ data class DiningTable(
     /** Tamaño propio (spec 2026-10-12), 0–1 de la cuadrícula de su área; null = automático. Servidores viejos no lo mandan. */
     val width: Double? = null,
     val height: Double? = null,
+    /**
+     * Ficha de barra (cuenta con nombre, 27-nov): una mesa real sin lugar en el plano («Barra N») donde vive una cuenta «Juan».
+     * No se dibuja en el plano ni en las pestañas: sus cuentas salen en «Sin mesa». Servidores viejos no lo mandan (= mesa).
+     */
+    val isTabSlot: Boolean = false,
 ) {
     /**
      * ¿Hay dinero vivo en esta mesa? Se mira la CUENTA, no el campo `status`.
@@ -272,8 +277,25 @@ data class UpdatedOrder(val id: String, val version: Int = 1, val total: Double?
 data class PayCashRequest(val amount: Int, val tip: Int = 0)
 
 /** DELETE /mobile/venues/:id/orders/:orderId body — "Anular cuenta" reason. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
-data class CancelOrderRequest(val reason: String)
+data class CancelOrderRequest(
+    val reason: String,
+    /** Ola 4: dónde estaba la cuenta cuando se eligió (el SERVIDOR contesta 409 `ORDER_MOVED` si cambió). Null = no viaja (como hoy). */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val esperado: EsperadoDeAnular? = null,
+)
+
+/** Ola 4 (el SERVIDOR como juez): la mesa o ficha donde estaba la cuenta en la foto; `tableId = null` = cuenta sin mesa. */
+@Serializable
+data class EsperadoDeAnular(val tableId: String?)
+
+/** Ola 4: dónde estaban el destino y cada origen de «Unir» en la foto. */
+@Serializable
+data class EsperadoDeUnir(val destino: EsperadoDeAnular, val origenes: List<OrigenEsperado>)
+
+@Serializable
+data class OrigenEsperado(val orderId: String, val tableId: String?)
 
 /** POST .../orders/:orderId/move body — "Mover" cuenta a otra mesa. */
 @Serializable
@@ -295,8 +317,19 @@ data class OrderDetailsRequest(
 )
 
 /** POST .../orders/:orderId/merge body — fusionar otra cuenta en esta. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
-data class MergeOrdersRequest(val sourceOrderId: String)
+data class MergeOrdersRequest(
+    val sourceOrderId: String,
+    /**
+     * Cuenta con nombre (Codex r5 #1): este POS une CUENTAS, no mesas enteras. El SERVIDOR rechaza la unión sin esta marca cuando el
+     * origen es una ficha con más de una cuenta viva (un POS viejo mandaba todas las de la mesa y juntaba a dos clientes). Opcional para él.
+     */
+    val porCuenta: Boolean,
+    /** Ola 4: dónde estaban el destino y el origen cuando se eligieron (409 `ORDER_MOVED` si cambiaron). Null = no viaja. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val esperado: EsperadoDeUnir? = null,
+)
 
 /** POST .../orders/:orderId/split body — separar artículos en cuenta nueva. */
 @Serializable
@@ -398,6 +431,7 @@ data class OrderDetail(
     val preBillBalance: PreBillBalance? = null,
     /** D39: «Pagar después» elegido a propósito (`Order.payLater`, aditivo del SERVIDOR); null = no se sabe (servidor viejo). */
     val payLater: Boolean? = null,
+    val source: String? = null,
 )
 
 @Serializable
@@ -693,6 +727,7 @@ data class OrderDetailPayment(
     /** La propina viaja aparte pero el server la mete al total: se resta también. */
     val tipAmount: Double = 0.0,
     val status: String = "",
+    val method: String? = null,
 )
 
 @Serializable

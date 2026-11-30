@@ -127,19 +127,6 @@ class SecureStorage @Inject constructor(
         get() = prefs.getString(KEY_VENUE_SLUG, null)
         set(value) = prefs.edit().putString(KEY_VENUE_SLUG, value).apply()
 
-    /**
-     * Asistencia verificada (16-nov-2026): la llave con la que el kiosco firma su QR de llegada, en JSON
-     * ([com.avoqado.pos.kiosk.data.KioskQr.Llave]). Cifrada como todo lo de aquí: es lo que permite pintar el QR sin red.
-     */
-    var kioskQrKey: String?
-        get() = prefs.getString(KEY_KIOSK_QR_KEY, null)
-        set(value) = prefs.edit().putString(KEY_KIOSK_QR_KEY, value).apply()
-
-    /** Identidad de ESTE aparato para su llave del QR: pedir otra llave revoca la anterior del mismo aparato. */
-    val kioskDeviceKey: String
-        get() = prefs.getString(KEY_KIOSK_DEVICE_KEY, null)
-            ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString(KEY_KIOSK_DEVICE_KEY, it).apply() }
-
     var venueTimezone: String?
         get() = prefs.getString(KEY_VENUE_TIMEZONE, null)
         set(value) {
@@ -345,6 +332,21 @@ class SecureStorage @Inject constructor(
     var storeCreditOnly: Boolean
         get() = prefs.getBoolean(KEY_STORE_CREDIT_ONLY, false)
         set(value) { prefs.edit().putBoolean(KEY_STORE_CREDIT_ONLY, value).apply() }
+    /**
+     * Codex POS r4 #2 y #3: el redondeo de efectivo vive en UNA sola llave por sucursal (`cash_rounding_mode_<venueId>`) y no hay copia
+     * global: al arrancar se lee sólo la de la sucursal activa, así que cambiar de sucursal no depende de borrar nada. Se escribe con
+     * `commit()`; con `false` la memoria de SharedPreferences ya trae el valor nuevo, así que quien llama lo publica igual y deja la
+     * huella sin aplicar para reescribirlo en el siguiente sondeo (Codex POS r5 #1 y #2). En la llave, `""` = no redondea.
+     */
+    fun guardarModoDeRedondeo(venueId: String, modo: String?): Boolean =
+        prefs.edit().putString(llaveDeRedondeo(venueId), modo ?: "").commit()
+
+    /** La llave de la sucursal: null = nunca se guardó; `""` = no redondea. Las dos, para el cobro, son «sin redondeo». */
+    fun modoDeRedondeoDeLaSucursal(venueId: String): String? = prefs.getString(llaveDeRedondeo(venueId), null)
+
+    fun olvidarModoDeRedondeoDeLaSucursal(venueId: String): Boolean = prefs.edit().remove(llaveDeRedondeo(venueId)).commit()
+
+    private fun llaveDeRedondeo(venueId: String) = "cash_rounding_mode_$venueId"
     /** `null` = el servidor no lo dijo (servidor anterior): la opción no aparece; `false` = sin llaves: sale en gris. */
     var storeCreditAvailable: Boolean?
         get() = if (prefs.contains(KEY_STORE_CREDIT_AVAILABLE)) prefs.getBoolean(KEY_STORE_CREDIT_AVAILABLE, false) else null
@@ -1026,8 +1028,6 @@ class SecureStorage @Inject constructor(
         private const val KEY_VENUE_ID = "venueId"
         private const val KEY_VENUE_NAME = "venueName"
         private const val KEY_VENUE_SLUG = "venueSlug"
-        private const val KEY_KIOSK_QR_KEY = "kioskQrKey"
-        private const val KEY_KIOSK_DEVICE_KEY = "kioskDeviceKey"
         private const val KEY_VENUE_TIMEZONE = "venueTimezone"
         private const val KEY_VENUE_MODE = "venueMode"
         /** La llave ÚNICA de antes del 25-sep y su contexto: sólo los lee [migrarLlaveUnica]. */

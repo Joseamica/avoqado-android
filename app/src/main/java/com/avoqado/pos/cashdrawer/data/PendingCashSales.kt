@@ -54,7 +54,27 @@ data class CobroSinReproducir(
  *   puede reclamarlas. `false` = sin llave (servidor de antes de D23, no pudo leer el pago, o el pago no tiene llave): se adivina como
  *   siempre. Un `null` no prueba nada: un camino que no guardara K dejaría la copia sin dueño (Codex r2).
  */
-data class VentaConfirmadaPorPrimeraVez(val orderId: String?, val totalCents: Int, val deOtroCobro: Boolean = false)
+data class VentaConfirmadaPorPrimeraVez(
+    val orderId: String?,
+    val totalCents: Int,
+    val deOtroCobro: Boolean = false,
+    /**
+     * Codex POS r2 #2: el SERVIDOR dijo que su pago NO tiene llave (`paymentIdempotencyKey: null`, una liquidación del DASHBOARD). No
+     * es la versión de ningún cobro de la cola: no reclama la copia de un cobro pendiente (por orden ni por importe). Campo ausente
+     * (servidor viejo) = false, como hoy.
+     */
+    val sinLlave: Boolean = false,
+) {
+    companion object {
+        /** Codex POS r3 #2: la venta del SERVIDOR leída de su fila, con la llave de su cobro tal como quedó en el cajón. */
+        fun de(venta: CashDrawerEventEntity) = VentaConfirmadaPorPrimeraVez(
+            orderId = venta.orderId,
+            totalCents = venta.amountCents,
+            deOtroCobro = venta.paymentIdempotencyKey != null,
+            sinLlave = venta.paymentKeyKnown && venta.paymentIdempotencyKey == null,
+        )
+    }
+}
 
 /**
  * Los cobros en efectivo que este aparato YA cobró y que el server TODAVÍA no ha
@@ -176,8 +196,8 @@ class PendingCashSales @Inject constructor(
                 CobroSinReproducir(
                     orderId = it.orderId?.takeIf(String::isNotBlank),
                     // El arqueo suma el total CON propina, así que el monto que parea
-                    // tiene que sumarla también o nunca coincidiría con la fila.
-                    totalCents = it.amountCents + it.tipCents,
+                    // tiene que sumarla también o nunca coincidiría con la fila. Y su redondeo de efectivo: al cajón entró $40.00.
+                    totalCents = it.amountCents + it.tipCents + it.cashRoundingCents,
                     llave = it.id,
                 )
             }
@@ -250,7 +270,8 @@ class PendingCashSales @Inject constructor(
                 // proteger una fila (mismo criterio que la otra cola).
                 if (obj["method"] != null) return@runCatching null
                 val total = (obj["amountCents"]?.jsonPrimitive?.intOrNull ?: 0) +
-                    (obj["tipCents"]?.jsonPrimitive?.intOrNull ?: 0)
+                    (obj["tipCents"]?.jsonPrimitive?.intOrNull ?: 0) +
+                    (obj["cashRoundingCents"]?.jsonPrimitive?.intOrNull ?: 0)
                 if (total <= 0) return@runCatching null
                 CobroSinReproducir(
                     // D5 · T: la mesa del servidor por la cola (B1) trae `orderId` en vez de `localOrderId`.
@@ -441,7 +462,10 @@ class PendingCashSales @Inject constructor(
             // sigue en la cola, tenga o no pareja exacta. Las filas que no son copia de un cobro (sin llave, de antes) y las ventas
             // sin llave siguen como siempre.
             fun puedeReclamar(confirmada: VentaConfirmadaPorPrimeraVez, copia: CashDrawerEventEntity) = copia.id !in reclamadas &&
-                !(confirmada.deOtroCobro && CashDrawerRepository.esCopiaDeUnCobro(copia.id))
+                !(confirmada.deOtroCobro && CashDrawerRepository.esCopiaDeUnCobro(copia.id)) &&
+                // Codex POS r2 #2: la protección por llave va ANTES de cualquier pareo: una venta sin llave no se lleva la copia de un
+                // cobro que sigue en la cola (su K vive en [paresExactos]).
+                !(confirmada.sinLlave && copia.id in paresExactos)
             val sinOrdenQueParear = mutableListOf<VentaConfirmadaPorPrimeraVez>()
             for (confirmada in ventasConfirmadasPorPrimeraVez) {
                 val orderId = confirmada.orderId?.takeIf(String::isNotBlank)
@@ -450,8 +474,12 @@ class PendingCashSales @Inject constructor(
                 }
                 if (porOrden != null) reclamadas += porOrden.id else sinOrdenQueParear += confirmada
             }
+            // 🔴 Redondeo de efectivo: por monto se reclama PRIMERO una copia sin pareja exacta y sólo después la de un cobro que sigue
+            // por subir (su llave la protege). Con el redondeo muchas ventas quedan en $40.00 justos: la de otra caja ya no se lleva la
+            // venta tecleada que espera en la cola si hay otra copia de ese importe que nadie protege.
+            val porLlaveAlFinal = compareBy<CashDrawerEventEntity> { it.id in paresExactos }
             for (confirmada in sinOrdenQueParear) {
-                val porMonto = deLaMasViejaHaciaAdelante.firstOrNull {
+                val porMonto = deLaMasViejaHaciaAdelante.sortedWith(porLlaveAlFinal).firstOrNull {
                     puedeReclamar(confirmada, it) && it.amountCents == confirmada.totalCents
                 }
                 if (porMonto != null) reclamadas += porMonto.id
