@@ -294,6 +294,11 @@ fun TableOrderScreen(
     val readOnlyCheck by viewModel.readOnlyCheck.collectAsState()
     val readOnlyForPayment by viewModel.readOnlyForPayment.collectAsState()
     val lockOwnerName by viewModel.lockOwnerName.collectAsState()
+    // hz:52819893:D7: el cambio que el cobro dejó sin «Listo» en esta cuenta.
+    val cambiosPorEntregar by viewModel.cambiosPorEntregar.collectAsState()
+    val avisoDelCambio: @Composable () -> Unit = {
+        AvisoDelCambioDeLaCuenta(cambiosPorEntregar, pagosDeLaCuenta = check?.payments?.size ?: 0) { viewModel.entregarCambios(it) }
+    }
 
     val context = LocalContext.current
     var selectedProduct by remember { mutableStateOf<Product?>(null) }
@@ -578,6 +583,7 @@ fun TableOrderScreen(
                             // hardware el 2026-07-28.
                             .windowInsetsPadding(WindowInsets.statusBars),
                     ) {
+                        avisoDelCambio()
                         PanelTabsRow(selected = panelTab, onSelect = { if (it == PanelTab.CUENTA || !blockIfReadOnly()) panelTab = it })
                         when (panelTab) {
                             PanelTab.CUENTA -> TableCheckPanel(
@@ -638,6 +644,7 @@ fun TableOrderScreen(
                                     "Necesitas al menos 2 artículos: uno se va a la cuenta nueva y otro se queda en esta."
                                 },
                                 isOffline = !isConnected,
+                                cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
                                 blockedNotice = blockedNotice,
                                 onDismissNotice = { viewModel.dismissBlockedNotice() },
@@ -661,7 +668,9 @@ fun TableOrderScreen(
                                 },
                                 onCompWhole = { showWholeCortesia = true },
                                 onDividir = {
-                                    if (pendingLines.isNotEmpty()) {
+                                    if (viewModel.cambiosPorEntregar.value.isNotEmpty()) {
+                                        viewModel.showBlockedReason(PRIMERO_ENTREGA_EL_CAMBIO)
+                                    } else if (pendingLines.isNotEmpty()) {
                                         viewModel.showError("Envía o borra los artículos pendientes antes de dividir")
                                     } else {
                                         showSplitModes = true
@@ -710,6 +719,7 @@ fun TableOrderScreen(
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
                 contextBar()
+                avisoDelCambio()
                 HorizontalDivider()
                 Row(modifier = Modifier.fillMaxWidth()) {
                     TextButton(onClick = { showCombos = false }) { Text("Productos") }
@@ -775,6 +785,7 @@ fun TableOrderScreen(
                             Spacer(modifier = Modifier.weight(1f))
                         }
                         HorizontalDivider()
+                        avisoDelCambio()
                         PanelTabsRow(selected = panelTab, onSelect = { if (it == PanelTab.CUENTA || !blockIfReadOnly()) panelTab = it })
                         when (panelTab) {
                             PanelTab.CUENTA -> TableCheckPanel(
@@ -835,6 +846,7 @@ fun TableOrderScreen(
                                     "Necesitas al menos 2 artículos: uno se va a la cuenta nueva y otro se queda en esta."
                                 },
                                 isOffline = !isConnected,
+                                cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
                                 blockedNotice = blockedNotice,
                                 onDismissNotice = { viewModel.dismissBlockedNotice() },
@@ -858,7 +870,9 @@ fun TableOrderScreen(
                                 },
                                 onCompWhole = { showWholeCortesia = true },
                                 onDividir = {
-                                    if (pendingLines.isNotEmpty()) {
+                                    if (viewModel.cambiosPorEntregar.value.isNotEmpty()) {
+                                        viewModel.showBlockedReason(PRIMERO_ENTREGA_EL_CAMBIO)
+                                    } else if (pendingLines.isNotEmpty()) {
                                         viewModel.showError("Envía o borra los artículos pendientes antes de dividir")
                                     } else {
                                         showSplitModes = true
@@ -2549,6 +2563,26 @@ internal fun PanelTabsRow(selected: PanelTab, onSelect: (PanelTab) -> Unit) {
     }
 }
 
+// MARK: - El cambio por entregar (hz:52819893:D7)
+
+internal const val PRIMERO_ENTREGA_EL_CAMBIO = "Primero entrega el cambio y toca «Listo»."
+
+/**
+ * hz:52819893:D7: el MISMO aviso del cobro («Entrega el cambio $10» y su «Listo») en la cuenta de la mesa, para el cambio que el
+ * cobro dejó sin «Listo» (p. ej. la cajera tocó «Volver a Mesas»). Va arriba, sin tapar la cuenta; sin cambios no pinta nada.
+ */
+@Composable
+internal fun AvisoDelCambioDeLaCuenta(
+    cambios: List<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa>,
+    pagosDeLaCuenta: Int,
+    onListo: (List<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa>) -> Unit,
+) {
+    if (cambios.isEmpty()) return
+    Box(Modifier.padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm)) {
+        com.avoqado.pos.payment.presentation.CambioConfirmadoDeMesa(cambios, pagosDeLaCuenta) { onListo(cambios) }
+    }
+}
+
 // MARK: - Acciones panel (level 1 — only actions that actually work today;
 // Mover/Asignar/Cortesía-de-cuenta land with their server endpoints)
 
@@ -2566,6 +2600,8 @@ internal fun TableActionsPanel(
     cuentaSinLeer: Boolean = false,
     /** Sin conexión: cambia el motivo del bloqueo y pinta el ícono de nube. */
     isOffline: Boolean = false,
+    /** hz:52819893:D7: hay un cambio por entregar a la vista: «Dividir la cuenta» espera a «Listo». */
+    cambioPorEntregar: Boolean = false,
     /** Se dispara al tocar un botón gris, con el motivo en lenguaje de mesero. */
     onBlocked: (String) -> Unit = {},
     /** Motivo del último botón gris tocado. Persiste hasta cerrarlo. */
@@ -2667,15 +2703,19 @@ internal fun TableActionsPanel(
                 )
                 ActionPill(
                     label = "Dividir la cuenta",
-                    enabled = hasSent,
-                    blockedReason = if (isOffline) {
+                    // hz:52819893:D7 (como Codex recibo r4 en el cobro): sus partes iguales cobraban el resto con un recibo sin el
+                    // aviso del cambio, y el cliente del abono podía irse sin su cambio. Gris con el motivo, como las demás.
+                    enabled = hasSent && !cambioPorEntregar,
+                    blockedReason = if (cambioPorEntregar) {
+                        PRIMERO_ENTREGA_EL_CAMBIO
+                    } else if (isOffline) {
                         "Dividir por puesto necesita internet. Se habilita solo cuando vuelva la señal."
                     } else if (cuentaSinLeer) {
                         CUENTA_SIN_LEER_ESPERA
                     } else {
                         "Primero envía la ronda a cocina."
                     },
-                    blockedByConnection = isOffline,
+                    blockedByConnection = isOffline && !cambioPorEntregar,
                     onBlocked = onBlocked,
                     onClick = onDividir,
                     modifier = Modifier.weight(1f),

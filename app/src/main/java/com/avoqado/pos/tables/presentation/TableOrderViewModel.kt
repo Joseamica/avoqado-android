@@ -254,10 +254,34 @@ class TableOrderViewModel @Inject constructor(
     private val efectivoEnColaDeCobros: com.avoqado.pos.payment.data.CashPaymentRepository? = null,
     private val paymentSyncService: PaymentSyncService? = null,
     private val database: AvoqadoDatabase? = null,
+    /**
+     * hz:52819893:D7: los cambios por entregar que anotó el cobro (MESAS → PAGAR). Hilt y Guice inyectan siempre el singleton; el
+     * default (uno propio) es para las pruebas que arman el VM a mano.
+     */
+    private val avisosDeCambio: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa =
+        com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa(),
 ) : ViewModel() {
 
     /** D61: el cobro de la mesa vive aquí y no en la pantalla: sobrevive a girar el aparato (ver [CobroDeLaMesa]). */
     internal val cobroDeLaMesa = CobroDeLaMesa()
+
+    /**
+     * hz:52819893:D7: el cambio que el cobro dejó sin «Listo» en ESTA cuenta (sucursal + orden, la misma llave del cobro). La cuenta
+     * enseña el mismo aviso y, mientras esté, «Dividir la cuenta» espera: sus partes iguales cobraban el resto con un recibo sin el
+     * aviso. Se relee con cada cambio del aviso (anotar, «Listo», relevo) y de la cuenta abierta. Sólo memoria: sale igual sin red.
+     */
+    val cambiosPorEntregar: StateFlow<List<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa>> =
+        combine(avisosDeCambio.version, tableSession.active) { _, activa ->
+            val v = venueId
+            if (v == null || activa == null) emptyList() else avisosDeCambio.leer(v, activa.orderId)
+        }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
+
+    /** «Listo» en la cuenta: quita sólo los que estaban a la vista, como el «Listo» del cobro (`entenderCambiosDeMesa`). */
+    fun entregarCambios(entregados: List<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa>) {
+        val v = venueId ?: return
+        val orden = tableSession.current()?.orderId ?: return
+        avisosDeCambio.quitar(v, orden, entregados.map { it.paymentId }.toSet())
+    }
 
     /** Json para serializar payloads de intents (mismas opciones que la red). */
     private val wireJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
