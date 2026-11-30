@@ -133,7 +133,7 @@ class KDSViewModelTest {
         every { roleManager.canManagePrinters } returns true
         every { planManager.hasFeature("KITCHEN_DISPLAY") } returns true
         coEvery { repo.fetchOrders(any()) } returns lectura
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } coAnswers {
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers {
             repo.fetchOrders(firstArg()).map { KDSRepository.BoardPage(it) }
         }
         coEvery { repo.fetchDeliveryChannels() } returns Result.success(emptyList())
@@ -162,16 +162,16 @@ class KDSViewModelTest {
 
     @Test fun `board pagination keeps server total and the last good page when the next request fails`() = runTest {
         val vm = armar(comandas = listOf(comanda("first", 1)))
-        coEvery { repo.fetchBoardPage("st-barra", 0, any()) } returns Result.success(
+        coEvery { repo.fetchBoardPage("st-barra", 0, any(), any()) } returns Result.success(
             KDSRepository.BoardPage(listOf(comanda("first", 1)), total = 205, nextOffset = 100))
         vm.refrescar()
         assertEquals(205, vm.boardPaging.value.total)
         assertEquals(100, vm.boardPaging.value.nextOffset)
-        coEvery { repo.fetchBoardPage("st-barra", 100, any()) } returns Result.failure(IOException("sin internet"))
+        coEvery { repo.fetchBoardPage("st-barra", 100, any(), any()) } returns Result.failure(IOException("sin internet"))
         vm.nextBoardPage(); runCurrent()
         assertEquals(0, vm.boardPaging.value.offset)
         assertEquals(listOf("first"), vm.comandas.value.map { it.id })
-        coEvery { repo.fetchBoardPage("st-barra", 100, any()) } returns Result.success(
+        coEvery { repo.fetchBoardPage("st-barra", 100, any(), any()) } returns Result.success(
             KDSRepository.BoardPage(listOf(comanda("second", 2)), total = 205, nextOffset = 200))
         vm.nextBoardPage(); runCurrent()
         assertEquals(100, vm.boardPaging.value.offset)
@@ -364,7 +364,7 @@ class KDSViewModelTest {
         every { roleManager.canManagePrinters } returns false
         every { planManager.hasFeature("KITCHEN_DISPLAY") } returns true
         coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(conTiempos))
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } coAnswers { repo.fetchOrders(firstArg()).map { KDSRepository.BoardPage(it) } }
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { repo.fetchOrders(firstArg()).map { KDSRepository.BoardPage(it) } }
         coEvery { repo.fetchDeliveryChannels() } returns Result.success(emptyList())
         val vm = KDSViewModel(
             repo, mockk(relaxed = true), mockk(relaxed = true), printConfig, Provider { cola },
@@ -401,7 +401,7 @@ class KDSViewModelTest {
         every { roleManager.role } returns "KITCHEN"
         every { roleManager.canManagePrinters } returns false
         every { planManager.hasFeature("KITCHEN_DISPLAY") } returns true
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } coAnswers { repo.fetchOrders(firstArg()).map { KDSRepository.BoardPage(it) } }
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { repo.fetchOrders(firstArg()).map { KDSRepository.BoardPage(it) } }
         coEvery { repo.fetchDeliveryChannels() } returns Result.success(emptyList())
         val vm = KDSViewModel(
             repo, mockk(relaxed = true), mockk(relaxed = true), printConfig, Provider { cola },
@@ -978,9 +978,13 @@ class KDSViewModelTest {
     /** Lo terminado EN LÍNEA no puede regresar de la foto al reabrir sin internet: la cocina lo volvería a preparar. */
     @Test
     fun `P1 lo marcado LISTO en linea no regresa de la foto al reabrir sin internet`() = runTest {
-        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
         val disco = prefsEnDisco()
         val antes = armar(kdsPrefs = disco)
+        // D1 «B»: tras el 200 se relee el tablero y esa lectura (ya sin k1) es la foto.
+        coEvery { repo.bumpOrder("k1") } coAnswers {
+            coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k2", 2_000)))
+            Result.success(Unit)
+        }
         antes.listo("k1")
         runCurrent()
 
@@ -1288,13 +1292,15 @@ class KDSViewModelTest {
         runCurrent()
         assertEquals(listOf("lan:round:r1:st-barra", "lan:round:r2:st-barra", "k2"), vm.comandas.value.map { it.id })
 
-        coEvery { repo.fetchBoardPage("st-barra", 0, any()) } returns Result.success(
+        coEvery { repo.fetchBoardPage("st-barra", 0, any(), any()) } returns Result.success(
             KDSRepository.BoardPage(listOf(comanda("k2", 2_000)), cerradasRecientes = listOf("round:r1:st-barra")))
         vm.refrescar()
         runCurrent()
 
         assertEquals(listOf("lan:round:r2:st-barra", "k2"), vm.comandas.value.map { it.id })
         coVerify { ticketsLocales.retirarPendientes(match { "round:r1:st-barra" in it && "round:r2:st-barra" !in it }) }
+        // hz:6ee38407:D4: la vuelta del sondeo pregunta por las dos copias que el SERVIDOR no le devolvió.
+        coVerify { repo.fetchBoardPage("st-barra", 0, true, listOf("round:r1:st-barra", "round:r2:st-barra")) }
     }
 
     // MARK: - D14 (Flautas, 20-nov): la ventana minimizada de WINDOWS
@@ -1483,7 +1489,7 @@ class KDSViewModelTest {
             com.avoqado.pos.kds.data.FilaVista("i-k7-0", 3), com.avoqado.pos.kds.data.FilaVista("i-k7-1", 3))) }
         coVerify(exactly = 0) { preparacion.act(any(), any(), any(), any(), any(), any(), any(), any()) }
 
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
         respuesta.complete(com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c)))
         advanceUntilIdle()
         assertTrue(terminarDe !in vm.terminando.value)
@@ -1495,7 +1501,7 @@ class KDSViewModelTest {
         advanceUntilIdle()
         coEvery { repo.terminar(terminarDe, any()) } returns
             com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
 
         vm.terminarComanda(c)
         advanceUntilIdle()
@@ -1513,8 +1519,30 @@ class KDSViewModelTest {
         assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
     }
 
-    /** Codex código r6 #4: si el proceso muere entre el 200 y lo guardado, no se anunció nada y la foto ya no la trae. */
-    @Test fun `D2 r6 4 la foto y las filas se guardan antes de decir Comanda terminada`() = runTest {
+    /** hz:128dcac1:D1 «B», hueco 1: la foto es lo que dijo el SERVIDOR; un «Listo» en vuelo (que luego falla) no la resta. */
+    @Test
+    fun `D1 B un Listo en vuelo no sale de la foto - si falla y la app muere, al reabrir sin red sigue`() = runTest {
+        val disco = prefsEnDisco()
+        val vm = armar(kdsPrefs = disco)
+        runCurrent()
+        val puerta = CompletableDeferred<Result<Unit>>()
+        coEvery { repo.bumpOrder("k1") } coAnswers { puerta.await() }
+        vm.listo("k1")
+        runCurrent()
+        vm.refrescar() // un sondeo con el «Listo» todavía en vuelo: el SERVIDOR todavía la manda
+        runCurrent()
+
+        val reabierta = armar(kdsPrefs = disco, lectura = sinInternet)
+        assertEquals(listOf("k1", "k2"), reabierta.comandas.value.map { it.id })
+        puerta.complete(Result.failure(IOException("se cayó")))
+        advanceUntilIdle()
+    }
+
+    /**
+     * Codex código r6 #4 con D1 «B»: las filas se guardan antes de decir «Comanda terminada»; la foto no la toca el botón: la deja al
+     * día la relectura que sigue al 200 (el SERVIDOR ya no la manda).
+     */
+    @Test fun `D2 r6 4 las filas se guardan antes de decir Comanda terminada y la relectura deja la foto al dia`() = runTest {
         val disco = prefsEnDisco()
         val c = conTiempos()
         val vm = armar(comandas = listOf(c, comanda("k1", 1_000)), kdsPrefs = disco, preparacion = preparacion)
@@ -1523,20 +1551,20 @@ class KDSViewModelTest {
         coEvery { preparacion.merge("v1", match { filas -> filas.all { it.preparationRevision == 4 } }, true) } coAnswers {
             guardando.await(); secondArg()
         }
-        coEvery { repo.terminar(terminarDe, any()) } returns
+        coEvery { repo.terminar(terminarDe, any()) } coAnswers {
+            coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k1", 1_000)))
             com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
+        }
 
         vm.terminarComanda(c)
         runCurrent()
-
         assertNull("todavía no se anuncia: las filas se están guardando", vm.exito.value)
-        val reabierta = armar(kdsPrefs = disco, lectura = sinInternet)
-        assertTrue("al reabrir sin red no regresa", reabierta.comandas.value.none { it.id == terminarDe })
 
         guardando.complete(Unit)
         advanceUntilIdle()
         assertEquals("Comanda terminada", vm.exito.value)
-        assertTrue(vm.comandas.value.none { it.id == terminarDe })
+        val reabierta = armar(kdsPrefs = disco, lectura = sinInternet)
+        assertTrue("tras la relectura, al reabrir sin red no regresa", reabierta.comandas.value.none { it.id == terminarDe })
     }
 
     @Test fun `D2 tras el 200 si fallan la cache y la relectura igual dice Comanda terminada y relee despues`() = runTest {
@@ -1546,7 +1574,7 @@ class KDSViewModelTest {
         coEvery { repo.terminar(terminarDe, any()) } returns
             com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
         coEvery { preparacion.merge("v1", match { filas -> filas.all { it.preparationRevision == 4 } }, true) } throws IllegalStateException("disco lleno")
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.failure(IOException("se fue la red"))
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.failure(IOException("se fue la red"))
 
         vm.terminarComanda(c)
         advanceUntilIdle()
@@ -1554,7 +1582,7 @@ class KDSViewModelTest {
         assertEquals("Comanda terminada", vm.exito.value)
         assertTrue("la comanda no se sigue viendo", vm.comandas.value.none { it.id == terminarDe })
 
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
         vm.refrescar()
         advanceUntilIdle()
         assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
@@ -1566,7 +1594,7 @@ class KDSViewModelTest {
         val vm = armarTerminar(c)
         advanceUntilIdle()
         val lecturas = mutableListOf<Int>()
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } answers { lecturas.add(0); Result.success(KDSRepository.BoardPage(listOf(c))) }
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } answers { lecturas.add(0); Result.success(KDSRepository.BoardPage(listOf(c))) }
         coEvery { repo.terminar(terminarDe, any()) } returns
             com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(false, listOf("Flan", "Pastel"), terminadas(c))
 
@@ -1583,7 +1611,7 @@ class KDSViewModelTest {
         val vm = armarTerminar(c)
         advanceUntilIdle()
         val lecturas = mutableListOf<Int>()
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } answers { lecturas.add(0); Result.success(KDSRepository.BoardPage(listOf(c))) }
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } answers { lecturas.add(0); Result.success(KDSRepository.BoardPage(listOf(c))) }
         coEvery { repo.terminar(terminarDe, any()) } returns
             com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(false, emptyList(), terminadas(c))
 
@@ -1600,7 +1628,7 @@ class KDSViewModelTest {
         val vm = armarTerminar(c)
         advanceUntilIdle()
         coEvery { repo.terminar(terminarDe, any()) } returns com.avoqado.pos.kds.data.TerminarRespuesta.Incierto
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.failure(IOException("sin red"))
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.failure(IOException("sin red"))
 
         vm.terminarComanda(c)
         advanceUntilIdle()
@@ -1611,7 +1639,7 @@ class KDSViewModelTest {
         assertTrue("sigue a la vista: no se afirma que se terminó", vm.comandas.value.any { it.id == terminarDe })
 
         // Vuelve la red: el SERVIDOR sí la había terminado y la lectura dice la verdad.
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
         vm.refrescar()
         advanceUntilIdle()
         vm.refrescar()
@@ -1625,7 +1653,7 @@ class KDSViewModelTest {
         val vm = armarTerminar(c)
         advanceUntilIdle()
         val lecturas = mutableListOf<Int>()
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } answers { lecturas.add(0); Result.success(KDSRepository.BoardPage(listOf(c))) }
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } answers { lecturas.add(0); Result.success(KDSRepository.BoardPage(listOf(c))) }
         coEvery { repo.terminar(terminarDe, any()) } returns
             com.avoqado.pos.kds.data.TerminarRespuesta.Rechazado("otro texto del servidor", "KDS_FINISH_STALE")
 
@@ -1647,7 +1675,7 @@ class KDSViewModelTest {
         val c = conTiempos()
         val vm = armarTerminar(c)
         advanceUntilIdle()
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.failure(IOException("sin red"))
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.failure(IOException("sin red"))
         vm.refrescar()
         advanceUntilIdle()
 
@@ -1667,7 +1695,7 @@ class KDSViewModelTest {
         val alAbrir = vm.comandas.value.first { it.id == terminarDe }
         // Con el diálogo abierto, otra cocina la terminó y la deshizo: el sondeo ya trae revisiones nuevas.
         val regresada = c.copy(items = c.items.map { it.copy(preparationRevision = 7) })
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(regresada, comanda("k1", 1_000))))
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(regresada, comanda("k1", 1_000))))
         vm.refrescar()
         advanceUntilIdle()
         coEvery { repo.terminar(terminarDe, any()) } returns
@@ -1685,7 +1713,7 @@ class KDSViewModelTest {
         val c = conTiempos()
         val vm = armarTerminar(c)
         advanceUntilIdle()
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
         vm.refrescar()
         advanceUntilIdle()
 
@@ -1720,7 +1748,7 @@ class KDSViewModelTest {
         coEvery { repo.terminar(terminarDe, any()) } returns com.avoqado.pos.kds.data.TerminarRespuesta.Incierto
         // El SERVIDOR sigue mudo: la relectura se queda colgada (hasta 30 s en un aparato).
         val colgada = CompletableDeferred<Result<KDSRepository.BoardPage>>()
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } coAnswers { colgada.await() }
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { colgada.await() }
 
         vm.terminarComanda(c)
         runCurrent()
@@ -1739,14 +1767,14 @@ class KDSViewModelTest {
 
     @Test fun `D2 numero 7 cada vuelta del sondeo pide los cerrados aunque la pantalla este en la pagina 2, y cambiar de pagina no`() = runTest {
         val vm = armar(comandas = listOf(comanda("first", 1)))
-        coEvery { repo.fetchBoardPage("st-barra", 0, any()) } returns Result.success(
+        coEvery { repo.fetchBoardPage("st-barra", 0, any(), any()) } returns Result.success(
             KDSRepository.BoardPage(listOf(comanda("first", 1)), total = 205, nextOffset = 100))
-        coEvery { repo.fetchBoardPage("st-barra", 100, any()) } returns Result.success(
+        coEvery { repo.fetchBoardPage("st-barra", 100, any(), any()) } returns Result.success(
             KDSRepository.BoardPage(listOf(comanda("second", 2)), total = 205, nextOffset = null))
         vm.refrescar()
         vm.nextBoardPage(); runCurrent()
         assertEquals(100, vm.boardPaging.value.offset)
-        coVerify(exactly = 1) { repo.fetchBoardPage("st-barra", 100, false) }
+        coVerify(exactly = 1) { repo.fetchBoardPage("st-barra", 100, false, any()) }
 
         val job = launch { vm.mientrasSeVe() }
         runCurrent()
@@ -1754,8 +1782,8 @@ class KDSViewModelTest {
         job.cancelAndJoin()
 
         // La apertura y una vuelta del sondeo: las dos en la página 2 y las dos con los cerrados.
-        coVerify(exactly = 2) { repo.fetchBoardPage("st-barra", 100, true) }
-        coVerify(exactly = 1) { repo.fetchBoardPage("st-barra", 100, false) }
+        coVerify(exactly = 2) { repo.fetchBoardPage("st-barra", 100, true, any()) }
+        coVerify(exactly = 1) { repo.fetchBoardPage("st-barra", 100, false, any()) }
     }
 
     @Test fun `D2 N6 un Deshacer de otra pantalla que llega en la primera relectura no queda escondido por la proteccion`() = runTest {
@@ -1765,7 +1793,7 @@ class KDSViewModelTest {
         coEvery { repo.terminar(terminarDe, any()) } returns
             com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
         // Una lectura que salió antes del 200 todavía la trae como estaba (revisión 3): la protección la sigue escondiendo.
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(c, comanda("k1", 1_000))))
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(c, comanda("k1", 1_000))))
 
         vm.terminarComanda(c)
         advanceUntilIdle()
@@ -1773,7 +1801,7 @@ class KDSViewModelTest {
 
         // Otra pantalla la deshizo: regresa con una revisión más nueva que la que dio «Terminar» (la 4).
         val regresada = c.copy(items = c.items.map { it.copy(preparation = com.avoqado.pos.kds.domain.PreparationCounts(PREPARING = 1), preparationRevision = 5) })
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(regresada, comanda("k1", 1_000))))
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(regresada, comanda("k1", 1_000))))
         vm.refrescar()
         advanceUntilIdle()
 
@@ -1793,7 +1821,7 @@ class KDSViewModelTest {
             com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
         // Tras el 200 se cae la red: la relectura se queda colgada.
         val colgada = CompletableDeferred<Result<KDSRepository.BoardPage>>()
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } coAnswers { colgada.await() }
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { colgada.await() }
 
         vm.terminarComanda(c)
         runCurrent()
@@ -1815,7 +1843,7 @@ class KDSViewModelTest {
             locales.value = locales.value.filterNot { it.listaEnMillis == null && it.sourceKey in folios }
         }
         val vm = armar(comandas = listOf(comanda("k2", 2_000)))
-        coEvery { repo.fetchBoardPage("st-barra", 0, any()) } returns Result.success(
+        coEvery { repo.fetchBoardPage("st-barra", 0, any(), any()) } returns Result.success(
             KDSRepository.BoardPage(listOf(comanda("k2", 2_000)), cerradasRecientes = listOf("round:r1:st-barra")))
         // El disco todavía no entrega las copias del WiFi cuando llega la lectura con los folios cerrados.
         backgroundScope.launch { vm.mientrasSeVe() }
@@ -1849,7 +1877,7 @@ class KDSViewModelTest {
         coEvery { repo.terminar(terminarDe, any()) } returns
             com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(a))
         val colgada = CompletableDeferred<Result<KDSRepository.BoardPage>>()
-        coEvery { repo.fetchBoardPage(any(), any(), any()) } coAnswers { colgada.await() }
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { colgada.await() }
 
         vm.terminarComanda(a)
         runCurrent()

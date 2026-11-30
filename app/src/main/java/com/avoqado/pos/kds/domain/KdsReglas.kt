@@ -198,6 +198,16 @@ fun foliosLocalesCerrados(locales: List<KdsTicketLocal>, cerradasRecientes: Coll
     return locales.filter { it.listaEnMillis == null && it.sourceKey in cerradas }.mapTo(mutableSetOf()) { it.sourceKey }
 }
 
+/**
+ * hz:6ee38407:D4: las copias del WiFi que se ven (sin `listaEnMillis`) cuyo folio el SERVIDOR no devolvió en la última lectura. La
+ * tablet pregunta por ellas en la vuelta del sondeo y el SERVIDOR contesta cuáles ya cerró, sin ventana de tiempo (la copia vive
+ * 12 h y el barrido de las 4 a. m. cierra cientos a la vez). Hasta [max]: el SERVIDOR no acepta más por pregunta.
+ */
+fun foliosPorPreguntar(locales: List<KdsTicketLocal>, delServidor: List<KDSOrder>, max: Int = 100): List<String> {
+    val devueltos = delServidor.mapNotNullTo(mutableSetOf()) { it.sourceKey }
+    return locales.filter { it.listaEnMillis == null && it.sourceKey !in devueltos }.map { it.sourceKey }.distinct().take(max)
+}
+
 // MARK: - Errores: sin red es un ESTADO, no un error rojo
 
 data class AvisoDeCocina(val texto: String, val esError: Boolean)
