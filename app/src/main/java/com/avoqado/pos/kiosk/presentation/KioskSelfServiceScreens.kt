@@ -44,6 +44,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.kiosk.domain.KioskContent
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import com.avoqado.pos.kiosk.domain.vigenciaTexto
 import com.avoqado.pos.kiosk.domain.KioskPack
 import com.avoqado.pos.kiosk.domain.KioskSession
@@ -229,35 +230,43 @@ internal fun Found(
         }
 
         Spacer(Modifier.weight(1f))
-        GhostAction("Ver paquetes", onClick = onSeePacks)
-        Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
-        GhostAction("Listo", onClick = onDone)
+        if (LocalKioskApretado.current) {
+            Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                GhostAction("Ver paquetes", modifier = Modifier.weight(1f), onClick = onSeePacks)
+                GhostAction("Listo", modifier = Modifier.weight(1f), onClick = onDone)
+            }
+        } else {
+            GhostAction("Ver paquetes", onClick = onSeePacks)
+            Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+            GhostAction("Listo", onClick = onDone)
+        }
     }
 }
 
 @Composable
 private fun SessionCard(session: KioskSession, onCheckIn: () -> Unit) {
+    val apretado = LocalKioskApretado.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(AvoqadoTheme.spacing.lg),
+            .padding(if (apretado) AvoqadoTheme.spacing.md else AvoqadoTheme.spacing.lg),
     ) {
-        Text(session.title, fontSize = KAction, fontWeight = FontWeight.Bold)
+        Text(session.title, fontSize = if (apretado) 22.sp else KAction, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(AvoqadoTheme.spacing.xxs))
         Text(
             text = listOfNotNull(session.timeLabel, session.staffLabel).joinToString(" · "),
-            fontSize = KBody,
+            fontSize = if (apretado) 18.sp else KBody,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+        Spacer(Modifier.height(if (apretado) AvoqadoTheme.spacing.sm else AvoqadoTheme.spacing.md))
         if (session.alreadyCheckedIn) {
             // Ya llegó: se lo confirmamos, no se lo volvemos a pedir. Un botón
             // que repite algo ya hecho invita a tocarlo dos veces.
             Text(
                 text = "Ya confirmaste tu llegada",
-                fontSize = KBody,
+                fontSize = if (apretado) 18.sp else KBody,
                 fontWeight = FontWeight.SemiBold,
                 color = Success,
             )
@@ -313,20 +322,21 @@ internal fun Offer(
     onBuy: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val apretado = LocalKioskApretado.current
     Screen {
         Big("Paquetes")
-        Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+        Spacer(Modifier.height(if (apretado) AvoqadoTheme.spacing.xs else AvoqadoTheme.spacing.md))
         Sub("Elige uno y págalo con tu teléfono.")
         if (content.changed) {
             Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
             Text(
                 "El paquete cambió. Revisa el precio y la vigencia antes de pagar.",
-                fontSize = KBody,
+                fontSize = if (apretado) 18.sp else KBody,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
+        Spacer(Modifier.height(if (apretado) AvoqadoTheme.spacing.sm else AvoqadoTheme.spacing.lg))
 
         // 🔴 Sólo la lista se desliza; «Comprar» y «Cancelar» siempre a la vista. En la cara del cliente de la D3
         // (800 px) tres paquetes empujaban «Cancelar» fuera de la pantalla y quien entró sin querer esperaba 45 s
@@ -343,13 +353,20 @@ internal fun Offer(
                 Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
             }
         }
-        PrimaryAction(
-            label = content.selected?.let { "Comprar ${it.name}" } ?: "Elige un paquete",
-            enabled = content.selected != null,
-            onClick = onBuy,
-        )
-        Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
-        GhostAction("Cancelar", onClick = onBack)
+        val comprar = content.selected?.let { "Comprar ${it.name}" } ?: "Elige un paquete"
+        if (LocalKioskApretado.current) {
+            // hz:5e806e4b:D3 — en la cara chica los dos botones van en un renglón: apilados se comían 168 de ~575 dp y de la
+            // lista quedaba paquete y medio (founder, 30-nov).
+            Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
+            Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                GhostAction("Cancelar", modifier = Modifier.weight(1f), onClick = onBack)
+                PrimaryAction(comprar, enabled = content.selected != null, modifier = Modifier.weight(2f), onClick = onBuy)
+            }
+        } else {
+            PrimaryAction(label = comprar, enabled = content.selected != null, onClick = onBuy)
+            Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+            GhostAction("Cancelar", onClick = onBack)
+        }
     }
 }
 
@@ -358,6 +375,7 @@ internal fun Offer(
 private fun PackCard(pack: KioskPack, selected: Boolean, alaVista: Boolean = false, onClick: () -> Unit) {
     // hz:5e806e4b:D1 — con «El paquete cambió» la lista vuelve arriba y, si el elegido no era el primero, su precio nuevo quedaba
     // fuera de la vista (D3, 1280×800: se ve paquete y medio). Se trae a la vista en cuanto la lista ya está pintada.
+    val apretado = LocalKioskApretado.current
     val aLaVista = remember { BringIntoViewRequester() }
     LaunchedEffect(alaVista) {
         if (alaVista) {
@@ -375,27 +393,48 @@ private fun PackCard(pack: KioskPack, selected: Boolean, alaVista: Boolean = fal
                 else MaterialTheme.colorScheme.surfaceContainerHigh,
             )
             .clickable(onClick = onClick)
-            .padding(AvoqadoTheme.spacing.lg),
+            .padding(if (apretado) AvoqadoTheme.spacing.md else AvoqadoTheme.spacing.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(pack.name, fontSize = KAction, fontWeight = FontWeight.Bold)
-            pack.detail?.let {
+            Text(
+                pack.name,
+                fontSize = if (apretado) 22.sp else KAction,
+                fontWeight = FontWeight.Bold,
+                maxLines = if (apretado) 2 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (apretado) {
+                // Apretado, el detalle y la vigencia en UN renglón (Codex r1 #19: una descripción larga se llevaba la altura).
+                // El detalle completo sigue en la cara grande y la vigencia va primero para que nunca se corte.
+                // Codex r3 #39: el paquete ELEGIDO enseña su detalle completo (dos paquetes iguales se distinguen por él).
+                Text(
+                    listOfNotNull(vigenciaTexto(pack.validityDays), pack.detail).joinToString(" · "),
+                    fontSize = 16.sp,
+                    maxLines = if (selected) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                pack.detail?.let {
+                    Spacer(Modifier.height(AvoqadoTheme.spacing.xxs))
+                    Text(it, fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Spacer(Modifier.height(AvoqadoTheme.spacing.xxs))
-                Text(it, fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(vigenciaTexto(pack.validityDays), fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Spacer(Modifier.height(AvoqadoTheme.spacing.xxs))
-            Text(vigenciaTexto(pack.validityDays), fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(AvoqadoTheme.spacing.md))
-        Text(pesos(pack.priceCents), fontSize = KAction, fontWeight = FontWeight.Bold)
+        Text(pesos(pack.priceCents), fontSize = if (apretado) 22.sp else KAction, fontWeight = FontWeight.Bold)
     }
 }
 
 /** Centavos -> "$1,800". El precio ya viene del catálogo; aquí sólo se pinta. */
 private fun pesos(cents: Int): String {
     val whole = cents / 100
-    return "$" + whole.toString().reversed().chunked(3).joinToString(",").reversed()
+    val miles = "$" + whole.toString().reversed().chunked(3).joinToString(",").reversed()
+    // Codex r1 #20 (30-nov): $199.50 salía «$199» y Stripe cobraba $199.50. Los centavos sólo si los hay.
+    return if (cents % 100 == 0) miles else miles + "." + (cents % 100).toString().padStart(2, '0')
 }
 
 // MARK: - 6. Pasa tu tarjeta
@@ -436,7 +475,7 @@ private fun PayingQr(content: KioskContent.Paying) {
     when {
         content.failed -> Note("No pudimos preparar el pago. Pide ayuda en el mostrador.")
         content.payUrl == null -> CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-        else -> QrCode(content = content.payUrl, size = 260.dp)
+        else -> QrCode(content = content.payUrl, size = if (LocalKioskApretado.current) 220.dp else 260.dp)
     }
 }
 
@@ -450,7 +489,7 @@ private fun PayingInfo(content: KioskContent.Paying) {
     Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
     Text(
         text = pesos(content.pack.priceCents),
-        fontSize = 56.sp,
+        fontSize = if (LocalKioskApretado.current) 40.sp else 56.sp,
         fontWeight = FontWeight.Bold,
     )
     Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
