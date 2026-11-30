@@ -6922,6 +6922,9 @@ class PaymentFlowViewModel @Inject constructor(
             cashDrawerSessionId = cajaParaElServidor,
             cashRoundingCents = redondeoCents,
             cashRoundingMode = modoDeRedondeo,
+            // hz:52819893:D3: lo que faltaba al leer la cuenta para este pago (como la tarjeta del pago mixto). Si otra caja abonó en
+            // medio y ya no cabe, el SERVIDOR no lo recorta ni lo registra (409): abajo se relee la mesa sin abrir el cajón.
+            expectedRemainingCents = intentoMixto?.preparado?.saldoBaseEsperadoCents,
         )
         payResult.fold(
             onSuccess = { result ->
@@ -7056,7 +7059,11 @@ class PaymentFlowViewModel @Inject constructor(
                         if (descartar(listOf(llave))) {
                             apartadosDeEstaVenta -= llave
                             if (apartadoDelIntento == llave) apartadoDelIntento = null
-                            if (intentoMixto.sigueVigente()) detenerPreparacion(mensajeDelCobroFallido(error))
+                            if (intentoMixto.sigueVigente()) {
+                                detenerPreparacion(mensajeDelCobroFallido(error))
+                                // D3: otra caja abonó en medio y no se registró nada: se relee la mesa, como con la tarjeta.
+                                if (error.codigo == CardChargeDecision.CODIGO_CUENTA_CAMBIO) refrescarPreparacionDeMesa()
+                            }
                         } else if (intentoMixto.sigueVigente()) {
                             _state.value = PaymentFlowState.Error("El pago requiere revisión en Pendientes.", PaymentErrorSource.SERVER)
                         }

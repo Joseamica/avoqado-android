@@ -152,7 +152,7 @@ class PagoMixtoViewModelTest {
         ), vm.preparacionDeMesa.value.pagos.map { it.forma })
         assertEquals(100_000, vm.estadoDeLaCuenta.value?.faltaCents)
         assertTrue(reservas.isEmpty())
-        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
         coVerify(exactly = 0) { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { impresora.openCashDrawer(any()) }
     }
@@ -166,7 +166,7 @@ class PagoMixtoViewModelTest {
         vm.submitTip(20_000)
         vm.prepararPagoDeMesa(20_000, FormaPreparadaDeMesa.Efectivo(null))
         val registrado = abono("p-efectivo", 20_000)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             assertEquals(20_000, arg<Int>(1))
             marcarConciliado(arg(5))
             publicarSaldoTrasCobro(20_000, 80_000, listOf(registrado))
@@ -182,7 +182,7 @@ class PagoMixtoViewModelTest {
         assertTrue(vm.preparacionDeMesa.value.pagos.isEmpty())
         assertEquals(20_000, vm.preparacionDeMesa.value.propinaPendienteCents)
         coVerify(exactly = 1) {
-            ordenes.recordCashPayment("orden-1", 20_000, any(), 0, any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment("orden-1", 20_000, any(), 0, any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -197,7 +197,7 @@ class PagoMixtoViewModelTest {
         val primero = abono("p-1", 40_000)
         val segundo = abono("p-2", 60_000)
         var llamadas = 0
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             llamadas++
             if (llamadas == 1) {
@@ -235,7 +235,7 @@ class PagoMixtoViewModelTest {
         vm.prepararPagoDeMesa(2_010, FormaPreparadaDeMesa.Efectivo(2_010))
         assertEquals(2, vm.preparacionDeMesa.value.pagos.size)
         val primero = abono("p-1", 2_000)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             publicarSaldoTrasCobro(2_000, 2_010, listOf(primero))
             Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 2_010, orderPaymentStatus = "PARTIAL"))
@@ -250,7 +250,7 @@ class PagoMixtoViewModelTest {
             detalle = cuenta(total = 4_010, pagado = 2_000, falta = 2_010, pagos = listOf(primero)))
         runCurrent()
 
-        coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
         val queda = vm.preparacionDeMesa.value
         assertEquals(listOf(2_010), queda.pagos.map { it.montoCents })
         assertEquals(emptyList<Long>(), queda.numerosAutorizados)
@@ -286,7 +286,7 @@ class PagoMixtoViewModelTest {
         vm.prepararPagoDeMesa(20_000, FormaPreparadaDeMesa.Efectivo(null))
         vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))
         val registrado = abono("p-efectivo", 20_000)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             assertEquals(20_000, arg<Int>(1))
             marcarConciliado(arg(5))
             publicarSaldoTrasCobro(20_000, 80_000, listOf(registrado))
@@ -305,7 +305,7 @@ class PagoMixtoViewModelTest {
         abrir(vm, prepararMedios = true, semilla = completado.remainingBalanceCents, continuacion = true,
             detalle = cuenta(pagado = 20_000, falta = 80_000, pagos = listOf(registrado)))
         runCurrent()
-        coVerify(exactly = 1) { ordenes.recordCashPayment("orden-1", 20_000, any(), 0, any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { ordenes.recordCashPayment("orden-1", 20_000, any(), 0, any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
         coVerify(exactly = 1) { terminal.sendPaymentToTerminal("terminal-1", 80_000, 20_000, any(), "orden-1", any(), any(), any(), any(), 80_000, any()) }
         assertEquals(listOf("p-efectivo"), vm.estadoDeLaCuenta.value?.pagos?.map { it.paymentId })
         assertEquals(20_000, vm.preparacionDeMesa.value.propinaPendienteCents)
@@ -322,7 +322,7 @@ class PagoMixtoViewModelTest {
         vm.prepararPagoDeMesa(30_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))
         val foto = vm.preparacionDeMesa.value
         val registrado = abono("p-efectivo", 20_000)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             publicarSaldoTrasCobro(20_000, 80_000, listOf(registrado))
             Result.success(OrderRepository.CashPayResult("p-efectivo", null, remainingBalanceCents = 80_000, orderPaymentStatus = "PARTIAL"))
@@ -339,7 +339,7 @@ class PagoMixtoViewModelTest {
         assertEquals(30_000, vm.preparacionDeMesa.value.pagos.single().montoCents)
         assertEquals(80_000, vm.consumeCompletion()?.remainingBalanceCents)
         coVerify(exactly = 1) {
-            ordenes.recordCashPayment("orden-1", 20_000, any(), 0, any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment("orden-1", 20_000, any(), 0, any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
         coVerify(exactly = 0) { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
@@ -359,7 +359,7 @@ class PagoMixtoViewModelTest {
         assertNull(vm.preparacionDeMesa.value.intento)
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
-        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
 
         servidor.value = true
         runCurrent()
@@ -385,7 +385,97 @@ class PagoMixtoViewModelTest {
         assertEquals(100_000, vm.preparacionDeMesa.value.pagos.single().montoCents)
         assertNull(vm.preparacionDeMesa.value.intento)
         assertTrue(reservas.isEmpty())
-        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
+    }
+
+    // hz:52819893:D3: el efectivo preparado viaja con lo que faltaba al leer la cuenta, igual que la tarjeta del pago mixto.
+    @Test fun `D3 el efectivo preparado manda lo que faltaba al leer la cuenta`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(150_000))
+        val registrado = abono("p-1", 100_000)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            publicarSaldoTrasCobro(100_000, 0, listOf(registrado))
+            Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        coVerify(exactly = 1) {
+            ordenes.recordCashPayment("orden-1", 100_000, any(), 0, any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                expectedRemainingCents = 100_000)
+        }
+        assertEquals(listOf(50_000), vm.cambiosDeMesa.value.map { it.cents })
+    }
+
+    // hz:52819893:D3: otra caja abonó entre la lectura y el cobro. El SERVIDOR no recortó ni registró (409): no se abre el cajón, no se
+    // anuncia cambio (el cajero todavía tiene el billete) y la mesa se relee con lo que de verdad falta.
+    @Test fun `D3 si otra caja abono en medio no se abre el cajon ni se anuncia cambio y se relee la mesa`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(150_000))
+        val otraCaja = abono("p-otra-caja", 20_000)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            publicarSaldoTrasCobro(20_000, 80_000, listOf(otraCaja))
+            Result.failure(OrderRepository.ServerException(409,
+                "La cuenta M-1 cambió mientras se cobraba: otra caja abonó y ahora falta \$800.00. No se registró este efectivo. " +
+                    "Vuelve a revisar la cuenta.", codigo = "ORDER_BALANCE_CHANGED"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        coVerify(exactly = 1) {
+            ordenes.recordCashPayment("orden-1", 100_000, any(), 0, any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                expectedRemainingCents = 100_000)
+        }
+        coVerify(exactly = 0) { impresora.openCashDrawer(any()) }
+        assertTrue(vm.cambiosDeMesa.value.isEmpty())
+        assertEquals(80_000, vm.estadoDeLaCuenta.value?.faltaCents)
+        assertEquals(listOf("p-otra-caja"), vm.estadoDeLaCuenta.value?.pagos?.map { it.paymentId })
+        val aviso = requireNotNull(vm.avisoPagoMixto.value)
+        assertTrue(aviso, aviso.startsWith("La cuenta cambió: ahora faltan") && aviso.contains("800"))
+        assertTrue(vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+        // La fila preparada sigue ahí para corregirla; nada quedó autorizado ni en vuelo.
+        assertEquals(100_000, vm.preparacionDeMesa.value.pagos.single().montoCents)
+        assertNull(vm.preparacionDeMesa.value.intento)
+        assertEquals(emptyList<Long>(), vm.preparacionDeMesa.value.numerosAutorizados)
+    }
+
+    // hz:52819893:D3: el cuerpo del `/pay` lleva lo que faltaba sólo en vivo (lo ya recibido nunca se rechaza) y el 409 trae su código.
+    @Test fun `D3 el pay lleva lo que faltaba solo en vivo y el 409 trae su codigo`() = kotlinx.coroutines.runBlocking {
+        val server = okhttp3.mockwebserver.MockWebServer().apply {
+            repeat(2) {
+                enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(409).setHeader("Content-Type", "application/json")
+                    .setBody("""{"message":"La cuenta cambió mientras se cobraba","code":"ORDER_BALANCE_CHANGED"}"""))
+            }
+            start()
+        }
+        try {
+            val client = okhttp3.OkHttpClient.Builder().addInterceptor { c ->
+                c.proceed(c.request().newBuilder().url(server.url(c.request().url.encodedPath)).build())
+            }.build()
+            val repo = OrderRepository(storage, client, dao)
+
+            val enVivo = repo.recordCashPayment("orden-1", 10_000, "staff-1", idempotencyKey = "k-vivo", capturedVenueId = "venue-1",
+                expectedRemainingCents = 10_000)
+            val cuerpo = server.takeRequest().body.readUtf8()
+            assertTrue(cuerpo, "\"expectedRemainingCents\":10000" in cuerpo)
+            assertEquals("ORDER_BALANCE_CHANGED", (enVivo.exceptionOrNull() as OrderRepository.ServerException).codigo)
+
+            repo.recordCashPayment("orden-1", 10_000, "staff-1", idempotencyKey = "k-previa", capturedVenueId = "venue-1",
+                capturaPrevia = true, expectedRemainingCents = 10_000)
+            val previa = server.takeRequest().body.readUtf8()
+            assertFalse(previa, "expectedRemainingCents" in previa)
+        } finally {
+            server.shutdown()
+        }
     }
 
     private fun simularDiscoDePreparacion() {
@@ -420,7 +510,7 @@ class PagoMixtoViewModelTest {
 
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
         coVerify(exactly = 0) { impresora.openCashDrawer(any()) }
         coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
@@ -466,7 +556,7 @@ class PagoMixtoViewModelTest {
 
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertEquals(60_000, vm.estadoDeLaCuenta.value?.faltaCents)
         val ultima = requireNotNull(vm.ultimoPagoDeMesa)
@@ -474,7 +564,7 @@ class PagoMixtoViewModelTest {
         assertNull(ultima.recibidoCents)
         coEvery {
             ordenes.recordCashPayment("orden-1", 60_000, "staff-1", 0, "CUSTOMAMOUNT", any(), null, vale,
-                "venue-1", any(), any(), any(), any())
+                "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         } returns Result.success(OrderRepository.CashPayResult("p-vale", null, recordedAmountCents = 60_000))
         publicarSaldoTrasCobro(100_000, 0, listOf(abono("p-vale", 60_000).copy(method = "OTHER")))
         vm.finalizarUltimoPago(ultima)
@@ -482,7 +572,7 @@ class PagoMixtoViewModelTest {
 
         coVerify(exactly = 1) {
             ordenes.recordCashPayment("orden-1", 60_000, "staff-1", 0, "CUSTOMAMOUNT", any(), null, vale,
-                "venue-1", any(), any(), any(), any())
+                "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -493,7 +583,7 @@ class PagoMixtoViewModelTest {
         abrir(vm, semilla = 10_000, detalle = cuenta(total = 30_000, pagado = 20_000, falta = 10_000, pagos = listOf(previo)),
             continuacion = true)
         runCurrent()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } returns
             Result.failure(IOException("sin respuesta"))
 
         try {
@@ -509,7 +599,7 @@ class PagoMixtoViewModelTest {
             runCurrent()
 
             coVerify(exactly = 0) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
             assertTrue(reservas.isEmpty())
             assertEquals(10_000, vm.estadoDeLaCuenta.value?.faltaCents)
@@ -526,7 +616,7 @@ class PagoMixtoViewModelTest {
         abrir(vm, semilla = 10_000, detalle = cuenta(total = 10_000, falta = 10_000))
         runCurrent()
         coEvery {
-            ordenes.recordCashPayment("orden-1", 5_000, any(), any(), any(), any(), null, null, any(), any(), any(), any(), any())
+            ordenes.recordCashPayment("orden-1", 5_000, any(), any(), any(), any(), null, null, any(), any(), any(), any(), any(), expectedRemainingCents = any())
         } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-abono", null, recordedAmountCents = 5_000))
@@ -545,7 +635,7 @@ class PagoMixtoViewModelTest {
         val reservasPrevias = reservas.toMap()
         coEvery {
             ordenes.recordCashPayment("orden-1", 5_000, any(), any(), any(), any(), ManualPaymentMethod.TRANSFER, null,
-                any(), any(), any(), any(), any())
+                any(), any(), any(), any(), any(), expectedRemainingCents = any())
         } returns Result.failure(IOException("sin conexión"))
 
         servidor.value = false
@@ -555,7 +645,7 @@ class PagoMixtoViewModelTest {
 
         coVerify(exactly = 0) {
             ordenes.recordCashPayment("orden-1", 5_000, any(), any(), any(), any(), ManualPaymentMethod.TRANSFER, null,
-                any(), any(), any(), any(), any())
+                any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertEquals(reservasPrevias, reservas)
         assertEquals(5_000, vm.estadoDeLaCuenta.value?.faltaCents)
@@ -575,7 +665,7 @@ class PagoMixtoViewModelTest {
         assertEquals(5_000, reservas.values.single { it.syncStatus == "PENDING" }.amountCents)
         coVerify(exactly = 1) {
             ordenes.recordCashPayment("orden-1", 5_000, any(), any(), any(), any(), ManualPaymentMethod.TRANSFER, null,
-                any(), any(), any(), any(), any())
+                any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -611,7 +701,7 @@ class PagoMixtoViewModelTest {
 
         coEvery {
             ordenes.recordCashPayment("orden-1", 20_000, "staff-1", 10_000, "CUSTOMAMOUNT", any(),
-                ManualPaymentMethod.CARD_EXTERNAL, null, "venue-1", any(), any(), any(), any())
+                ManualPaymentMethod.CARD_EXTERNAL, null, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-externo", null, recordedAmountCents = 20_000, recordedTipCents = 10_000))
@@ -642,7 +732,7 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowViewModel.ABONO_SIN_CONEXION, vm.avisoPagoMixto.value)
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
 
         vm.elegirEfectivoExactoMixto(10_000)
@@ -659,7 +749,7 @@ class PagoMixtoViewModelTest {
         vm.elegirEfectivoExactoMixto(100_000)
         runCurrent()
         val ultimo = requireNotNull(vm.ultimoPagoDeMesa)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-final", null, recordedAmountCents = 100_000))
         }
@@ -678,7 +768,7 @@ class PagoMixtoViewModelTest {
             runCurrent()
 
             coVerify(exactly = 1) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
             assertTrue((aplicando as? PaymentFlowState.Processing)?.efectivoEnVuelo == true)
             assertTrue((aplicando as PaymentFlowState.Processing).ultimoPagoDeMesa === ultimo)
@@ -698,7 +788,7 @@ class PagoMixtoViewModelTest {
         vm.elegirEfectivoExactoMixto(100_000)
         runCurrent()
         val ultimo = requireNotNull(vm.ultimoPagoDeMesa)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } returns
             Result.failure(IOException("sin respuesta"))
 
         try {
@@ -712,7 +802,7 @@ class PagoMixtoViewModelTest {
             runCurrent()
 
             coVerify(exactly = 0) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
             assertTrue(reservas.isEmpty())
             assertNull(vm.ultimoPagoDeMesa)
@@ -789,7 +879,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         coEvery {
             ordenes.recordCashPayment("orden-1", 6_000, "staff-1", 0, "CUSTOMAMOUNT", any(), null, null,
-                "venue-1", any(), any(), any(), any(), 0, null)
+                "venue-1", any(), any(), any(), any(), 0, null, expectedRemainingCents = any())
         } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 6_000))
@@ -1128,7 +1218,7 @@ class PagoMixtoViewModelTest {
         val bloqueo = CompletableDeferred<Unit>()
         coEvery {
             ordenes.recordCashPayment("orden-1", 10_008, "staff-1", 1_000, "CUSTOMAMOUNT", any(), null, null,
-                "venue-1", any(), any(), any(), any(), 42, "UP")
+                "venue-1", any(), any(), any(), any(), 42, "UP", expectedRemainingCents = any())
         } coAnswers {
             bloqueo.await()
             marcarConciliado(arg(5))
@@ -1150,7 +1240,7 @@ class PagoMixtoViewModelTest {
             runCurrent()
         }
         coVerify(exactly = 1) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -1202,7 +1292,7 @@ class PagoMixtoViewModelTest {
         val ultima = requireNotNull(vm.ultimoPagoDeMesa)
         assertEquals(10_000, ultima.cambioCents)
         assertTrue(reservas.isEmpty())
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             assertEquals("EN_VUELO", reservas.getValue(arg(5)).syncStatus)
             Result.failure(IOException("sin respuesta"))
         }
@@ -1265,15 +1355,15 @@ class PagoMixtoViewModelTest {
     private fun TestScope.cobrarUnaVezSinRespuesta(vm: PaymentFlowViewModel, ultimo: com.avoqado.pos.payment.domain.UltimoPagoDeMesa) {
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } returns
             Result.failure(IOException("sin respuesta"))
         vm.finalizarUltimoPago(ultimo)
         vm.finalizarUltimoPago(ultimo)
         runCurrent()
         coVerify(exactly = 1) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -1291,7 +1381,7 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.CollectingCashAmount(1_000), vm.state.value)
         coEvery {
             ordenes.recordCashPayment("orden-1", 1_000, "staff-1", 0, "CUSTOMAMOUNT", any(), null, null,
-                "venue-1", any(), any(), any(), any())
+                "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-abono", null, recordedAmountCents = 1_000))
@@ -1322,7 +1412,7 @@ class PagoMixtoViewModelTest {
         assertEquals(0, ultimo.cambioCents)
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -1346,7 +1436,7 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.SelectingPaymentMethod(5_000), reabierto.state.value)
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -1362,7 +1452,7 @@ class PagoMixtoViewModelTest {
 
         coEvery {
             ordenes.recordCashPayment("orden-1", 30_008, "staff-1", 0, "CUSTOMAMOUNT", any(), null, null,
-                "venue-1", any(), any(), any(), any(), 42, "UP")
+                "venue-1", any(), any(), any(), any(), 42, "UP", expectedRemainingCents = any())
         } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 25_000,
@@ -1392,7 +1482,7 @@ class PagoMixtoViewModelTest {
         assertEquals(8_950, ultimo.cambioCents)
         coEvery {
             ordenes.recordCashPayment("orden-1", 30_008, any(), 1_000, "CUSTOMAMOUNT", any(), null, null,
-                any(), any(), any(), any(), any(), 42, "UP")
+                any(), any(), any(), any(), any(), 42, "UP", expectedRemainingCents = any())
         } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult(
@@ -1417,7 +1507,7 @@ class PagoMixtoViewModelTest {
         assertNull(vm.consumeCompletion())
         coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
         coVerify(exactly = 1) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -1429,7 +1519,7 @@ class PagoMixtoViewModelTest {
         vm.submitTip(2_000)
         coEvery {
             ordenes.recordCashPayment("orden-1", 8_000, "staff-1", 2_000, "CUSTOMAMOUNT", any(), null, null,
-                "venue-1", any(), any(), any(), any())
+                "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-abono", null, recordedAmountCents = 8_000, recordedTipCents = 2_000))
@@ -1453,7 +1543,7 @@ class PagoMixtoViewModelTest {
         }
         coEvery {
             ordenes.recordCashPayment("orden-1", 10_000, "staff-1", 0, "CUSTOMAMOUNT", any(), null, null,
-                "venue-1", any(), any(), any(), any())
+                "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-a", null, recordedAmountCents = 10_000))
@@ -1484,7 +1574,7 @@ class PagoMixtoViewModelTest {
             assertEquals(2_000, reserva.changeCents)
             assertTrue(vm.ultimoPagoDeMesa === pagoB)
             coVerify(exactly = 1) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
         } finally {
             devolverCaja.complete(Unit)
@@ -1499,7 +1589,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         val caja = SavedPrinter(id = "caja", name = "Caja", connectionType = "internal", address = "internal")
         every { impresora.getDefaultPrinter(PrinterRole.RECEIPT) } returns caja
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-cash", null))
         }
@@ -1631,7 +1721,7 @@ class PagoMixtoViewModelTest {
         val vm = modelo()
         abrir(vm, apertura = "primera-parte")
         runCurrent()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 40_000))
         }
@@ -1653,7 +1743,7 @@ class PagoMixtoViewModelTest {
         abrir(vm, semilla = 60_000, detalle = conAbono, apertura = "otra-sesion")
         runCurrent()
         assertTrue(vm.cambiosDeMesa.value.isEmpty())
-        coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
     }
 
 
@@ -1661,7 +1751,7 @@ class PagoMixtoViewModelTest {
         val vm = modelo()
         abrir(vm, apertura = "primera-parte")
         runCurrent()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 40_000))
         }
@@ -1681,7 +1771,7 @@ class PagoMixtoViewModelTest {
         assertEquals(listOf(10_000), vm.cambiosDeMesa.value.map { it.cents })
         vm.entenderCambiosDeMesa(vm.cambiosDeMesa.value)
         assertTrue(vm.cambiosDeMesa.value.isEmpty())
-        coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
     }
 
     @Test fun `B un efectivo en cola anota su cambio al abrir el cajon y la sincronizacion no lo repite`() = runTest {
@@ -1690,7 +1780,7 @@ class PagoMixtoViewModelTest {
         val vm = modelo()
         abrir(vm, semilla = 60_000, detalle = cuenta(pagado = 40_000, falta = 60_000))
         runCurrent()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             servidor.value = false
             Result.failure(IOException("se perdió la respuesta del pago"))
         }
@@ -1734,7 +1824,7 @@ class PagoMixtoViewModelTest {
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(
             cuenta(pagado = 100_000, falta = 0, estado = "PAID", pagos = listOf(anterior, abono("p-cash", 60_000))),
         )
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 60_000))
         }
@@ -1747,7 +1837,7 @@ class PagoMixtoViewModelTest {
         val pago = requireNotNull(impreso.captured.pagos).single { it.montoCents == 40_000 }
         assertEquals(50_000, pago.recibidoCents)
         assertEquals(10_000, pago.cambioCents)
-        coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
     }
 
     @Test fun `P1 la evidencia local no disponible deja cobrar el saldo de la lectura`() = runTest {
@@ -1796,7 +1886,7 @@ class PagoMixtoViewModelTest {
             subtotal = 950.00, discountAmount = 30.00, serviceChargeAmount = 50.00, addedTaxAmount = 30.00,
         )
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(saldada)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-cash", "acceso-efectivo", "https://example.test/efectivo",
                 remainingBalanceCents = 0, orderPaymentStatus = "PAID", recordedAmountCents = 60_000))
@@ -1848,7 +1938,7 @@ class PagoMixtoViewModelTest {
         abrir(vm)
         runCurrent()
         vm.submitTip(10_000)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 5_000))
         }
@@ -1864,7 +1954,7 @@ class PagoMixtoViewModelTest {
         assertEquals(5_000, (vm.state.value as PaymentFlowState.CollectingCashAmount).total)
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
 
         publicarSaldoTrasCobro(5_000, 95_000, listOf(abono("p-cash", 5_000)))
@@ -1872,7 +1962,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         coVerify(exactly = 1) {
             ordenes.recordCashPayment("orden-1", 5_000, "staff-1", 0, "CUSTOMAMOUNT", any(),
-                null, null, "venue-1", any(), any(), any(), any())
+                null, null, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertEquals(1_000, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).cambioCents)
         coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
@@ -2031,7 +2121,7 @@ class PagoMixtoViewModelTest {
             assertEquals(2, lecturas)
             coVerify(exactly = 0) { terminal.reconocerCobro(solicitud) }
             coVerify(exactly = 0) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
             coVerify(exactly = 0) {
                 terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
@@ -2108,7 +2198,7 @@ class PagoMixtoViewModelTest {
             terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -2149,7 +2239,7 @@ class PagoMixtoViewModelTest {
             terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -2196,7 +2286,7 @@ class PagoMixtoViewModelTest {
             assertEquals(RepartoDeParte.Ok(saldo, 0, 0), vm.fijarMontoDeLaParte(saldo, true, forma == null))
         }
         coEvery {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         } returns Result.failure(IOException("sin conexión"))
 
         conectado.value = false
@@ -2228,7 +2318,7 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 1) {
             ordenes.recordCashPayment("orden-1", saldo, "staff-1", 0, "FULLPAYMENT", reserva.id,
                 (forma as? ManualPaymentChoice.Fixed)?.method, (forma as? ManualPaymentChoice.Tender)?.option,
-                "venue-1", any(), any(), any(), any())
+                "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         }
         coVerify(exactly = if (abrioSinRed) 0 else 1) { mesas.getOrderDetail("venue-1", "orden-1") }
         coVerify(exactly = 1) { impresora.autoPrintReceipt(any()) }
@@ -2241,7 +2331,7 @@ class PagoMixtoViewModelTest {
 
         val llaves = mutableListOf<String>()
         coEvery {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         } coAnswers {
             llaves += arg<String>(5)
             assertEquals("EN_VUELO", reservas.getValue(llaves.last()).syncStatus)
@@ -2271,7 +2361,7 @@ class PagoMixtoViewModelTest {
         assertEquals(llaves.first(), vm.consumeCompletion()?.parteEnCola)
         coVerify(exactly = 2) {
             ordenes.recordCashPayment("orden-1", 100_000, "staff-1", 0, "FULLPAYMENT", llaves.first(), null, null,
-                "venue-1", any(), any(), any(), any())
+                "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         }
         coVerify(exactly = 1) { mesas.getOrderDetail("venue-1", "orden-1") }
         coVerify(exactly = 1) { impresora.autoPrintReceipt(any()) }
@@ -2282,7 +2372,7 @@ class PagoMixtoViewModelTest {
         abrir(vm)
         runCurrent()
         val post = CompletableDeferred<Unit>()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             val reserva = reservas.getValue(arg<String>(5))
             assertEquals("EN_VUELO", reserva.syncStatus)
             assertEquals("orden-1", reserva.orderId)
@@ -2299,7 +2389,7 @@ class PagoMixtoViewModelTest {
             coVerify(exactly = 1) { mesas.getOrderDetail("venue-1", "orden-1") }
             coVerify(exactly = 1) {
                 ordenes.recordCashPayment("orden-1", 40_000, "staff-1", 0, "CUSTOMAMOUNT",
-                    reservas.values.single().id, null, null, "venue-1", any(), any(), any(), any())
+                    reservas.values.single().id, null, null, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
             }
         } finally { post.complete(Unit); runCurrent() }
     }
@@ -2371,7 +2461,7 @@ class PagoMixtoViewModelTest {
         servidor.value = true
         runCurrent()
         assertNull(vm.avisoPagoMixto.value)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-1", null))
         }
@@ -2382,7 +2472,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         coVerify(exactly = 1) {
             ordenes.recordCashPayment("orden-1", 100_000, "staff-1", 0, "CUSTOMAMOUNT",
-                any(), null, null, "venue-1", any(), any(), any(), any())
+                any(), null, null, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertEquals(0, (vm.state.value as PaymentFlowState.Success).changeAmount)
     }
@@ -2424,7 +2514,7 @@ class PagoMixtoViewModelTest {
         vm.confirmManualChoice(ManualPaymentChoice.Fixed(ManualPaymentMethod.TRANSFER))
         assertTrue(vm.state.value is PaymentFlowState.Undetermined)
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
 
         vm.recheckCardCharge()
@@ -2445,7 +2535,7 @@ class PagoMixtoViewModelTest {
         val vm = modelo()
         abrir(vm)
         runCurrent()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-1", null))
         }
@@ -2456,7 +2546,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         coVerify(exactly = 1) {
             ordenes.recordCashPayment("orden-1", 40_000, "staff-1", 0, "CUSTOMAMOUNT",
-                any(), null, null, "venue-1", any(), any(), any(), any())
+                any(), null, null, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertEquals(60_000, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).cambioCents)
     }
@@ -2542,7 +2632,7 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
         coVerify(exactly = 3) { mesas.getOrderDetail("venue-1", "orden-1") }
         coVerify(exactly = 1) { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
     }
 
     @Test fun `P1 cuenta inexistente conserva el comprobante aprobado en la misma sesion hasta salir`() = runTest {
@@ -2646,7 +2736,7 @@ class PagoMixtoViewModelTest {
         assertFalse(vm.pagoMixtoDisponible.value)
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -2673,7 +2763,7 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -2747,7 +2837,7 @@ class PagoMixtoViewModelTest {
             Result.success(cuenta(total = 10_021, pagado = 4_013, falta = 6_008, pagos = listOf(primerPago)))
         coEvery {
             ordenes.recordCashPayment("orden-1", 4_013, "staff-1", 0, "CUSTOMAMOUNT", any(), null, null,
-                "venue-1", any(), any(), any(), any(), 0, null)
+                "venue-1", any(), any(), any(), any(), 0, null, expectedRemainingCents = any())
         } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-abono", null, recordedAmountCents = 4_013))
@@ -2767,7 +2857,7 @@ class PagoMixtoViewModelTest {
         )
         coEvery {
             ordenes.recordCashPayment("orden-1", 6_008, "staff-1", 0, "CUSTOMAMOUNT", any(), null, null,
-                "venue-1", any(), any(), any(), any(), -8, "DOWN")
+                "venue-1", any(), any(), any(), any(), -8, "DOWN", expectedRemainingCents = any())
         } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-final", null, recordedAmountCents = 6_008,
@@ -2799,7 +2889,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns
             Result.success(cuenta(pagado = 100_000, falta = 0, estado = "PAID", pagos = listOf(abono("p-1", 100_000))))
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
         }
@@ -2808,7 +2898,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         coVerify(exactly = 1) {
             ordenes.recordCashPayment("orden-1", 100_000, "staff-1", 0, "CUSTOMAMOUNT",
-                any(), null, null, "venue-1", any(), any(), any(), any())
+                any(), null, null, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertEquals(0, (vm.state.value as PaymentFlowState.Success).changeAmount)
     }
@@ -2823,7 +2913,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertEquals(10_000, vm.buildPaymentContext().tipCents)
     }
@@ -2840,14 +2930,14 @@ class PagoMixtoViewModelTest {
         assertEquals("FULLPAYMENT", vm.splitType.value)
         assertTrue(reservas.isEmpty())
         vm.elegirOtraForma()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } returns
             Result.success(OrderRepository.CashPayResult("p-1", null))
         assertEquals(RepartoDeParte.Ok(60_000, 10_000, 0), vm.fijarMontoDeLaParte(70_000, true, true))
         vm.confirmCashPreset(70_000)
         runCurrent()
         coVerify(exactly = 1) {
             ordenes.recordCashPayment("orden-1", 60_000, "staff-1", 10_000, "CUSTOMAMOUNT",
-                any(), null, null, "venue-1", any(), any(), any(), any())
+                any(), null, null, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -2886,7 +2976,7 @@ class PagoMixtoViewModelTest {
         assertEquals(RepartoDeParte.PropinaDebeIrEnEstePago(10_000), vm.repartoDeParte.value)
 
         vm.elegirOtraForma()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-1", null))
         }
@@ -2898,7 +2988,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         coVerify(exactly = 1) {
             ordenes.recordCashPayment("orden-1", 100_000, "staff-1", 10_000, "CUSTOMAMOUNT",
-                any(), null, null, "venue-1", any(), any(), any(), any())
+                any(), null, null, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertEquals(0, (vm.state.value as PaymentFlowState.Success).changeAmount)
     }
@@ -3080,7 +3170,7 @@ class PagoMixtoViewModelTest {
             servidor.value = true
             coEvery {
                 ordenes.recordCashPayment("orden-1", 4_000, any(), 1_000, "CUSTOMAMOUNT", any(), null, null,
-                    any(), any(), any(), any(), any())
+                    any(), any(), any(), any(), any(), expectedRemainingCents = any())
             } coAnswers {
                 marcarConciliado(arg(5))
                 Result.success(OrderRepository.CashPayResult(
@@ -3094,7 +3184,7 @@ class PagoMixtoViewModelTest {
 
             assertEquals(5_000, (vm.state.value as? PaymentFlowState.Success)?.changeAmount)
             coVerify(exactly = 1) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
         } finally {
             lectura.continuar()
@@ -3114,7 +3204,7 @@ class PagoMixtoViewModelTest {
         conectado.value = false
         runCurrent()
         coEvery {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         } returns Result.failure(IOException("sin respuesta"))
 
         try {
@@ -3139,7 +3229,7 @@ class PagoMixtoViewModelTest {
                 assertEquals(10_000, ultimo.cambioCents)
                 assertTrue(reservas.isEmpty())
                 coVerify(exactly = 0) {
-                    ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                    ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
                 }
                 vm.finalizarUltimoPago(ultimo)
                 vm.finalizarUltimoPago(ultimo)
@@ -3149,7 +3239,7 @@ class PagoMixtoViewModelTest {
             val tipo = if (saldoLeido) "CUSTOMAMOUNT" else "FULLPAYMENT"
             coVerify(exactly = 1) {
                 ordenes.recordCashPayment("orden-1", saldo, "staff-1", 10_000, tipo, captura.id,
-                    null, null, "venue-1", any(), any(), any(), any())
+                    null, null, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
             }
             assertEquals("PENDING", captura.syncStatus)
             assertEquals(tipo, captura.splitType)
@@ -3188,7 +3278,7 @@ class PagoMixtoViewModelTest {
 
             assertTrue(reservas.isEmpty())
             coVerify(exactly = 0) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
         } finally {
             lectura.continuar()
@@ -3205,7 +3295,7 @@ class PagoMixtoViewModelTest {
         conectado.value = false
         runCurrent()
         coEvery {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         } returns Result.failure(IOException("sin respuesta"))
 
         try {
@@ -3220,7 +3310,7 @@ class PagoMixtoViewModelTest {
             runCurrent()
             assertTrue(reservas.isEmpty())
             coVerify(exactly = 0) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
         } finally {
             lectura.continuar()
@@ -3235,7 +3325,7 @@ class PagoMixtoViewModelTest {
 
         val responder = CompletableDeferred<Unit>()
         coEvery {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         } coAnswers {
             responder.await()
             Result.failure(IOException("sin respuesta"))
@@ -3300,7 +3390,7 @@ class PagoMixtoViewModelTest {
         assertTrue(vm.pagoMixtoDisponible.value)
         coVerify(exactly = 1) { mesas.getOrderDetail(any(), any()) }
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertTrue(reservas.isEmpty())
     }
@@ -3371,7 +3461,7 @@ class PagoMixtoViewModelTest {
         abrir(vm, detalle = detalle)
         runCurrent()
         val alAbrir = vm.state.value
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } returns
             Result.success(OrderRepository.CashPayResult("p-1", null))
         coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
             TerminalPaymentResult.Error("Prueba de la barrera antes del envío")
@@ -3390,7 +3480,7 @@ class PagoMixtoViewModelTest {
             terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -3400,7 +3490,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         assertFalse(vm.pagoMixtoDisponible.value)
         assertEquals(PaymentFlowState.SelectingPaymentMethod(0), vm.state.value)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-1", null))
         }
@@ -3408,7 +3498,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         coVerify(exactly = 1) {
             ordenes.recordCashPayment("orden-1", 0, "staff-1", 0, "FULLPAYMENT",
-                any(), null, null, "venue-1", any(), any(), any(), any())
+                any(), null, null, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -3436,7 +3526,7 @@ class PagoMixtoViewModelTest {
         assertTrue(vm.pagoMixtoDisponible.value)
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -3447,7 +3537,7 @@ class PagoMixtoViewModelTest {
 
         val lectura = CompletableDeferred<Result<OrderDetail>>()
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } coAnswers { lectura.await() }
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 60_000, orderPaymentStatus = "PARTIAL"))
         }
@@ -3468,7 +3558,7 @@ class PagoMixtoViewModelTest {
             assertFalse(vm.state.value is PaymentFlowState.Success)
             coVerify(exactly = 1) { dao.borrarSiEnVuelo(any()) }
             coVerify(exactly = 1) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
         } finally {
             lectura.complete(Result.failure(IOException("limpiar prueba")))
@@ -3481,7 +3571,7 @@ class PagoMixtoViewModelTest {
         abrir(vm)
         runCurrent()
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.failure(IOException("respuesta perdida"))
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
         }
@@ -3507,7 +3597,7 @@ class PagoMixtoViewModelTest {
         assertNull(vm.consumeCompletion())
         coVerify(exactly = 3) { mesas.getOrderDetail("venue-1", "orden-1") }
         coVerify(exactly = 1) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
         coVerify(exactly = 1) { impresora.autoPrintReceipt(any()) }
     }
@@ -3518,7 +3608,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         val lectura = CompletableDeferred<Result<OrderDetail>>()
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } coAnswers { lectura.await() }
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-final", null, recordedAmountCents = 5_000))
         }
@@ -3552,7 +3642,7 @@ class PagoMixtoViewModelTest {
 
             assertEquals("p-final", (vm.state.value as? PaymentFlowState.Success)?.paymentId)
             coVerify(exactly = 1) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
         } finally {
             lectura.complete(Result.failure(IOException("limpiar prueba")))
@@ -3566,7 +3656,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         val lectura = CompletableDeferred<Result<OrderDetail>>()
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } coAnswers { lectura.await() }
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-final", null,
                 remainingBalanceCents = 0, orderPaymentStatus = "PAID", recordedAmountCents = 5_000))
@@ -3595,7 +3685,7 @@ class PagoMixtoViewModelTest {
             assertNull(vm.consumirSalida())
             assertEquals("SYNCED", reservas.values.single().syncStatus)
             coVerify(exactly = 1) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
             coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
         } finally {
@@ -3610,7 +3700,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         val sinRespuesta = CompletableDeferred<Result<OrderDetail>>()
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } coAnswers { sinRespuesta.await() }
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-1", null))
         }
@@ -3629,7 +3719,7 @@ class PagoMixtoViewModelTest {
             assertEquals(10_000, lecturaFallida.cambioCents)
             assertNull(vm.consumeCompletion())
             coVerify(exactly = 1) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
         } finally {
             sinRespuesta.complete(Result.failure(IOException("limpiar prueba")))
@@ -3644,7 +3734,7 @@ class PagoMixtoViewModelTest {
         vm.submitRating(null)
         vm.submitTip(0)
         assertEquals(RepartoDeParte.Ok(40_000, 0, 0), vm.fijarMontoDeLaParte(40_000, true, true))
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             if (arg<Int>(1) == 40_000) {
                 Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 60_000, orderPaymentStatus = "PARTIAL"))
@@ -3688,7 +3778,7 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 1) { impresora.autoPrintReceipt(any()) }
         coVerify(exactly = 1) {
             ordenes.recordCashPayment("orden-1", 60_000, "staff-1", 0, "CUSTOMAMOUNT", any(),
-                null, null, "venue-1", any(), any(), any(), any())
+                null, null, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertEquals(listOf(40_000, 60_000), reservas.values.map { it.amountCents })
         assertTrue(reservas.values.all { it.syncStatus == "SYNCED" })
@@ -3698,7 +3788,7 @@ class PagoMixtoViewModelTest {
         val vm = modelo()
         abrir(vm, semilla = 60_000, detalle = cuenta(pagado = 40_000, falta = 60_000))
         runCurrent()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             assertEquals("EN_VUELO", reservas.getValue(arg<String>(5)).syncStatus)
             conectado.value = false
             Result.failure(IOException("se perdió la respuesta del pago"))
@@ -3719,7 +3809,7 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
         coVerify(exactly = 0) { ordenes.consultarSelloDeLaVenta(any()) }
         coVerify(exactly = 1) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -3751,7 +3841,7 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 2) { mesas.getOrderDetail("venue-1", "orden-1") }
         coVerify(exactly = 1) { impresora.autoPrintReceipt(any()) }
         coVerify(exactly = 1) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -3813,7 +3903,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         coVerify(exactly = 1) { mesas.getOrderDetail("venue-1", "orden-1") }
         coVerify(exactly = 1) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
         coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
     }
@@ -3823,7 +3913,7 @@ class PagoMixtoViewModelTest {
         every { dao.observarEstado(any()) } returns estadoCola
         abrir(vm)
         runCurrent()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             servidor.value = false
             Result.failure(IOException("se perdió la respuesta del pago"))
         }
@@ -3850,7 +3940,7 @@ class PagoMixtoViewModelTest {
         }
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns
             Result.success(cuenta(pagado = 100_000, falta = 0, estado = "PAID", pagos = listOf(abono("p-1", 100_000))))
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
         }
@@ -3874,7 +3964,7 @@ class PagoMixtoViewModelTest {
             assertEquals(true, vm.consumeCompletion()?.saldoConfirmado)
             coVerify(exactly = 1) { dao.borrarSiEnVuelo(any()) }
             coVerify(exactly = 1) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
         } finally {
             roomPuedeTerminar.complete(Unit)
@@ -3895,7 +3985,7 @@ class PagoMixtoViewModelTest {
         abrir(vm)
         runCurrent()
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(cierre)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 60_000, orderPaymentStatus = "PARTIAL"))
         }
@@ -3911,7 +4001,7 @@ class PagoMixtoViewModelTest {
         vm.confirmCashPreset(60_000)
         runCurrent()
         coVerify(exactly = 1) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
         coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
         assertEquals("SYNCED", reservas.values.single().syncStatus)
@@ -3970,7 +4060,7 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
         vm.confirmCashPreset(60_000)
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertTrue(reservas.isEmpty())
 
@@ -4216,7 +4306,7 @@ class PagoMixtoViewModelTest {
         val integrada = mockk<SavedPrinter> { every { autoOpenCashDrawer } returns true }
         every { impresora.getDefaultPrinter(PrinterRole.RECEIPT) } returns integrada
         val vale = TenderTypeOption("vale", 1, "Vale de prueba", false, "OTHER", false, "MORE", 0, opensCashDrawer = true)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-vale", null, remainingBalanceCents = 60_000, orderPaymentStatus = "PARTIAL"))
         }
@@ -4238,7 +4328,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         val conAbono = cuenta(pagado = 40_000, falta = 60_000, pagos = listOf(abono("p-efectivo", 40_000)))
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(conAbono)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-efectivo", null, remainingBalanceCents = 60_000, orderPaymentStatus = "PARTIAL"))
         }
@@ -4357,7 +4447,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
         vm.elegirOtraForma()
         assertNull(vm.avisoDePropina.value)
@@ -4370,7 +4460,7 @@ class PagoMixtoViewModelTest {
         abrir(vm, semilla = 25_000, detalle = cuenta(total = 25_000, falta = 25_000))
         runCurrent()
         vm.submitTip(10_000)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-vale", null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
         }
@@ -4385,7 +4475,7 @@ class PagoMixtoViewModelTest {
         assertEquals("Vale", ultimo.etiqueta)
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
         vm.finalizarUltimoPago(ultimo)
         runCurrent()
@@ -4393,7 +4483,7 @@ class PagoMixtoViewModelTest {
         assertNull(vm.avisoDePropina.value)
         coVerify(exactly = 1) {
             ordenes.recordCashPayment("orden-1", 25_000, "staff-1", 0, "CUSTOMAMOUNT",
-                any(), null, vale, "venue-1", any(), any(), any(), any())
+                any(), null, vale, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertEquals("p-vale", (vm.state.value as? PaymentFlowState.Success)?.paymentId)
     }
@@ -4410,7 +4500,7 @@ class PagoMixtoViewModelTest {
         assertEquals(10_000, vm.avisoDePropina.value?.propinaCents)
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
     }
 
@@ -4441,7 +4531,7 @@ class PagoMixtoViewModelTest {
         abrir(vm, apertura = "parte-1")
         runCurrent()
         assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } returns
             Result.failure(IllegalStateException("El toque anterior no debía llegar al pay"))
 
         try {
@@ -4464,10 +4554,10 @@ class PagoMixtoViewModelTest {
             assertEquals(esperada, vm.state.value)
             assertTrue(reservas.isEmpty())
             coVerify(exactly = 0) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
             if (terminarEdicion) {
-                coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+                coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
                     marcarConciliado(arg(5))
                     Result.success(OrderRepository.CashPayResult("p-actual", null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
                 }
@@ -4485,7 +4575,7 @@ class PagoMixtoViewModelTest {
 
                 coVerify(exactly = 1) {
                     ordenes.recordCashPayment("orden-1", 100_000, "staff-1", 10_000, "CUSTOMAMOUNT",
-                        any(), null, match { it?.id == "vale-con-propina" }, "venue-1", any(), any(), any(), any())
+                        any(), null, match { it?.id == "vale-con-propina" }, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
                 }
                 assertEquals("p-actual", (vm.state.value as? PaymentFlowState.Success)?.paymentId)
             }
@@ -4500,7 +4590,7 @@ class PagoMixtoViewModelTest {
         abrir(vm, semilla = 25_000, detalle = cuenta(total = 25_000, falta = 25_000))
         runCurrent()
         vm.submitTip(30_000)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-efectivo", null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
         }
@@ -4516,7 +4606,7 @@ class PagoMixtoViewModelTest {
 
         coVerify(exactly = 1) {
             ordenes.recordCashPayment("orden-1", 25_000, "staff-1", 0, "CUSTOMAMOUNT",
-                any(), null, null, "venue-1", any(), any(), any(), any())
+                any(), null, null, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertEquals(2_000, (vm.state.value as? PaymentFlowState.Success)?.changeAmount)
     }
@@ -4558,7 +4648,7 @@ class PagoMixtoViewModelTest {
         vm.confirmManualChoice(ManualPaymentChoice.Tender(vale))
         runCurrent()
         val aviso = requireNotNull(vm.avisoDePropina.value)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-vale", null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
         }
@@ -4583,7 +4673,7 @@ class PagoMixtoViewModelTest {
 
             if (cerrarCobro) {
                 coVerify(exactly = 0) {
-                    ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                    ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
                 }
                 assertTrue(reservas.isEmpty())
             } else {
@@ -4591,7 +4681,7 @@ class PagoMixtoViewModelTest {
                 runCurrent()
                 coVerify(exactly = 1) {
                     ordenes.recordCashPayment("orden-1", 100_000, "staff-1", 0, "CUSTOMAMOUNT",
-                        any(), null, vale, "venue-1", any(), any(), any(), any())
+                        any(), null, vale, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
                 }
                 assertEquals("p-vale", (vm.state.value as? PaymentFlowState.Success)?.paymentId)
             }
@@ -4748,7 +4838,7 @@ class PagoMixtoViewModelTest {
         val vm = modelo()
         abrir(vm, apertura = "parte-1")
         runCurrent()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } returns
             Result.failure(IllegalStateException("El toque entregado tras la X no debía llegar al pay"))
         assertTrue(vm.descartarApartadosDeEstaVenta())
         vm.alSalirSinCobrar()
@@ -4757,7 +4847,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
 
         coVerify(exactly = 0) {
-            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
         assertTrue(reservas.isEmpty())
     }
@@ -4767,7 +4857,7 @@ class PagoMixtoViewModelTest {
         abrir(vm, apertura = "parte-1")
         runCurrent()
         val respuesta = CompletableDeferred<Unit>()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             respuesta.await()
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-efectivo", null, remainingBalanceCents = 60_000, orderPaymentStatus = "PARTIAL"))
@@ -4788,7 +4878,7 @@ class PagoMixtoViewModelTest {
             assertEquals(60_000, completion.remainingBalanceCents)
             coVerify(exactly = 1) {
                 ordenes.recordCashPayment("orden-1", 40_000, "staff-1", 0, "CUSTOMAMOUNT",
-                    any(), null, null, "venue-1", any(), any(), any(), any())
+                    any(), null, null, "venue-1", any(), any(), any(), any(), expectedRemainingCents = any())
             }
         } finally {
             respuesta.complete(Unit)
@@ -4805,7 +4895,7 @@ class PagoMixtoViewModelTest {
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(saldada)
         val postEnVuelo = CompletableDeferred<Unit>()
         val devolverElPost = CompletableDeferred<Unit>()
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             postEnVuelo.complete(Unit)
             devolverElPost.await()
             marcarConciliado(arg(5))
@@ -4826,7 +4916,7 @@ class PagoMixtoViewModelTest {
             runCurrent()
 
             coVerify(exactly = 1) {
-                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
             }
             val pago = impreso.captured.pagos?.single { it.etiqueta == "Efectivo" }
             assertEquals(60_000, pago?.montoCents)
@@ -4854,7 +4944,7 @@ class PagoMixtoViewModelTest {
         abrir(vm, semilla = 60_000, detalle = detalleConAbono)
         runCurrent()
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(final)
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
             marcarConciliado(arg(5))
             Result.success(OrderRepository.CashPayResult("p-efectivo", null, recordedAmountCents = 60_000))
         }

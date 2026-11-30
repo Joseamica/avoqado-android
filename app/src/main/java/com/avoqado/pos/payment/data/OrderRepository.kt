@@ -1383,6 +1383,12 @@ class OrderRepository @Inject constructor(
         /** Redondeo de efectivo: el ajuste de caja y su modo, decididos por el POS (0/null = sin; el cuerpo queda como hoy). */
         cashRoundingCents: Int = 0,
         cashRoundingMode: String? = null,
+        /**
+         * hz:52819893:D3: lo que faltaba de la cuenta (centavos, sin propina) cuando la caja la leyó para armar ESTE cobro (pago mixto
+         * de Mesas). Si otra caja abonó en medio y el importe ya no cabe, el SERVIDOR no lo recorta: contesta 409
+         * `ORDER_BALANCE_CHANGED` sin registrar nada. Nunca con [capturaPrevia] (lo ya recibido no se rechaza). null = no viaja.
+         */
+        expectedRemainingCents: Int? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1415,6 +1421,7 @@ class OrderRepository @Inject constructor(
                 // dejaría el body inválido y el cobro rebotaría por una copia que es sólo texto del ticket: sin objeto, no viaja.
                 lineasDelTicket?.let { runCatching { Json.parseToJsonElement(it) as JsonObject }.getOrNull() }
                     ?.let { append("\"lineasDelTicket\":$it,") }
+                expectedRemainingCents?.takeIf { !capturaPrevia && it >= 0 }?.let { append("\"expectedRemainingCents\":$it,") }
                 append("\"idempotencyKey\":\"$idempotencyKey\"")
                 append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
                 append("}")
