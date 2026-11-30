@@ -499,13 +499,8 @@ internal fun FilasDePagos(
     onVerRegistrado: ((String) -> Unit)? = null,
     /** Dentro de la tarjeta «Pagos» el título ya está arriba. */
     conTitulo: Boolean = true,
-    /**
-     * (recibido, cambio) de los cambios que ya dijo el aviso «Entrega el cambio» en esta pantalla: esas filas no lo repiten
-     * (30-nov). Los demás lo siguen diciendo, p. ej. un abono anterior cuyo aviso se perdió al reiniciar la app (Codex recibo
-     * r1 #1). Por importe y no por id: un efectivo en cola se avisa con una llave del cajón y su fila llega con el id del
-     * SERVIDOR (r2 #1). Si algo no cuadra, la fila lo repite: repetir es seguro, esconder no.
-     */
-    cambiosYaAvisados: List<Pair<Int, Int>> = emptyList(),
+    /** Los cambios que ya dijo el aviso «Entrega el cambio» en esta pantalla: sus filas no lo repiten (30-nov). */
+    cambiosYaAvisados: List<PaymentFlowViewModel.CambioDeMesa> = emptyList(),
 ) {
     val espacio = AvoqadoTheme.spacing
     Column(
@@ -516,7 +511,7 @@ internal fun FilasDePagos(
         if (cuenta.pagos.isEmpty() && preparados.isEmpty()) {
             Text("Aún no hay pagos.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        val porTachar = cambiosYaAvisados.groupingBy { it }.eachCount().toMutableMap()
+        val sinRepetirCambio = filasConCambioYaAvisado(cuenta.pagos, cambiosYaAvisados)
         for ((indice, pago) in cuenta.pagos.withIndex()) {
             if (conTitulo || indice > 0) HorizontalDivider()
             Row(
@@ -540,10 +535,7 @@ internal fun FilasDePagos(
                         RenglonDeImporte("Redondeo", com.avoqado.pos.payment.domain.importeDeRedondeo(pago.redondeoCents))
                     }
                     pago.recibidoCents?.let { recibido ->
-                        val llave = recibido to (pago.cambioCents ?: 0)
-                        val yaAvisado = (porTachar[llave] ?: 0) > 0
-                        if (yaAvisado) porTachar[llave] = porTachar.getValue(llave) - 1
-                        val cambio = pago.cambioCents?.takeIf { !yaAvisado && (it > 0 || onVerRegistrado != null) }
+                        val cambio = pago.cambioCents?.takeIf { pago.paymentId !in sinRepetirCambio && (it > 0 || onVerRegistrado != null) }
                             ?.let { " · Cambio ${formatMoneyFromCents(it)}" }.orEmpty()
                         Text("Recibido ${formatMoneyFromCents(recibido)}$cambio", style = MaterialTheme.typography.bodySmall)
                     }
@@ -1017,4 +1009,23 @@ class PagoMixtoVisible(
     val abiertaSinRed: Boolean = false,
 ) {
     internal fun porPagarCon(propinaCents: Int): Int = cuenta.faltaCents + propinaCents
+}
+
+/**
+ * Qué filas del recibo no repiten su cambio porque el aviso ya lo dice. Por id del pago. Un efectivo cobrado en cola se avisa
+ * con una llave del cajón y su fila llega con el id del SERVIDOR (Codex recibo r2 #1): ése se empareja por (recibido, cambio)
+ * sólo si cuadran tantas filas como avisos; si dos clientes pagaron igual y no se sabe cuál es, las dos lo repiten (r3).
+ * Un abono cuyo aviso se perdió al reiniciar la app sigue diciendo su cambio en la fila (r1 #1). Repetir es seguro; esconder no.
+ */
+internal fun filasConCambioYaAvisado(
+    pagos: List<com.avoqado.pos.payment.domain.PagoDeLaCuenta>,
+    avisados: List<PaymentFlowViewModel.CambioDeMesa>,
+): Set<String> {
+    val ids = pagos.mapTo(HashSet()) { it.paymentId }
+    val porId = avisados.filter { it.paymentId in ids }.mapTo(HashSet()) { it.paymentId }
+    val porImporte = avisados.filter { it.paymentId !in ids }.groupBy { it.recibidoCents to it.cents }.flatMap { (llave, avisos) ->
+        val filas = pagos.filter { it.paymentId !in porId && it.recibidoCents == llave.first && (it.cambioCents ?: 0) == llave.second }
+        if (filas.size == avisos.size) filas.map { it.paymentId } else emptyList()
+    }
+    return porId + porImporte
 }

@@ -71,7 +71,7 @@ class ReciboDeMesaMixtaEnLaEscenaTest {
                             CambioConfirmadoDeMesa(aviso.value, pagosDeLaCuenta = laCuenta.pagos.size) { aviso.value = emptyList() }
                         }
                     },
-                    cambiosDelAviso = aviso.value.map { it.recibidoCents to it.cents },
+                    cambiosDelAviso = aviso.value,
                     hayImpresoraDeRecibos = false, onConfigurarImpresora = {},
                     onSendWhatsApp = {}, onSendEmail = {}, onDone = {},
                 )
@@ -133,6 +133,27 @@ class ReciboDeMesaMixtaEnLaEscenaTest {
         onAllNodesWithText("Entrega el cambio", substring = true).assertCountEquals(0)
         onAllNodesWithText("Cambio", substring = true).assertCountEquals(0)
         onNodeWithText("Recibido $100.00").assertExists()
+    }
+
+    // Codex recibo r3: dos clientes pagaron $50 con $100. El aviso de A se perdió al reiniciar; el de B sí está. La fila de A
+    // sigue diciendo su cambio y la de B no lo repite.
+    private val dosIguales = EstadoDeLaCuenta(
+        10_000, 10_000, 0, 0, true,
+        listOf(
+            PagoDeLaCuenta("p-a", "Efectivo", 5_000, 0, recibidoCents = 10_000, cambioCents = 5_000),
+            PagoDeLaCuenta("p-b", "Efectivo", 5_000, 0, recibidoCents = 10_000, cambioCents = 5_000),
+        ),
+    )
+
+    @Test fun `dos pagos iguales y un solo aviso esconden el cambio sólo de su fila`() = runDesktopComposeUiTest(760, 660) {
+        recibo(oscuro = false, laCuenta = dosIguales, enElAviso = listOf(CambioDeMesa("p-b", 5_000, 5_000, 10_000)))
+        onAllNodesWithText("Recibido $100.00 · Cambio $50.00").assertCountEquals(1)
+    }
+
+    // Igual, pero el aviso de B trae la llave del cajón (cobro en cola): no se sabe qué fila es, así que las dos lo repiten.
+    @Test fun `ante la duda las dos filas repiten el cambio`() = runDesktopComposeUiTest(760, 660) {
+        recibo(oscuro = false, laCuenta = dosIguales, enElAviso = listOf(CambioDeMesa("cajon-b", 5_000, 5_000, 10_000)))
+        onAllNodesWithText("Recibido $100.00 · Cambio $50.00").assertCountEquals(2)
     }
 
     private fun ComposeUiTest.capturar(nombre: String) {
