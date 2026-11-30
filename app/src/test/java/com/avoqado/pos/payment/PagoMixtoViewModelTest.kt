@@ -186,8 +186,8 @@ class PagoMixtoViewModelTest {
         }
     }
 
-    // Codex v5 #7: al finalizar dos efectivos juntos, «Entrega el cambio» suma los dos ($10 + $40), no sólo el último.
-    @Test fun `PREPARAR Finalizar con dos efectivos suma el cambio de los dos`() = runTest {
+    // Opción B (founder, 29-nov): al finalizar dos efectivos juntos, un cambio por pago («$100 a quien pagó $400 con $500»).
+    @Test fun `PREPARAR Finalizar con dos efectivos ensena el cambio de cada uno`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo()
         abrir(vm, prepararMedios = true)
@@ -211,14 +211,16 @@ class PagoMixtoViewModelTest {
 
         vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
         runCurrent()
-        assertEquals(10_000, vm.cambioDeMesa.value?.cents)
+        assertEquals(listOf(10_000), vm.cambiosDeMesa.value.map { it.cents })
         val completado = requireNotNull(vm.consumeCompletion())
         abrir(vm, prepararMedios = true, semilla = completado.remainingBalanceCents, continuacion = true,
             detalle = cuenta(pagado = 40_000, falta = 60_000, pagos = listOf(primero)))
         runCurrent()
 
         assertEquals(2, llamadas)
-        assertEquals(50_000, vm.cambioDeMesa.value?.cents)
+        // Opción B: uno por pago, nunca sumado («$100 a quien pagó $400 con $500» · «$400 a quien pagó $600 con $1,000»).
+        assertEquals(listOf(10_000, 40_000), vm.cambiosDeMesa.value.map { it.cents })
+        assertEquals(listOf(40_000 to 50_000, 60_000 to 100_000), vm.cambiosDeMesa.value.map { it.pagadoCents to it.recibidoCents })
     }
 
     @Test fun `PREPARAR Finalizar envia la propina solo al segundo pago autorizado`() = runTest {
@@ -1246,7 +1248,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
 
         assertNull(vm.ultimoPagoDeMesa)
-        assertEquals(1_000, vm.cambioDeMesa.value?.cents)
+        assertEquals(listOf(1_000), vm.cambiosDeMesa.value.map { it.cents })
         assertEquals(9_000, vm.consumeCompletion()?.remainingBalanceCents)
     }
 
@@ -1584,23 +1586,66 @@ class PagoMixtoViewModelTest {
         vm.elegirEfectivoMixto(40_000)
         vm.confirmCashCustom(50_000)
         runCurrent()
-        val cambio = requireNotNull(vm.cambioDeMesa.value)
+        val cambio = vm.cambiosDeMesa.value.single()
         assertEquals(10_000, cambio.cents)
         assertEquals(60_000, vm.consumeCompletion()?.remainingBalanceCents)
 
         abrir(vm, semilla = 60_000, detalle = conAbono, apertura = "segunda-parte", continuacion = true)
         runCurrent()
         assertEquals(PaymentFlowState.SelectingPaymentMethod(60_000), vm.state.value)
-        assertEquals(cambio, vm.cambioDeMesa.value)
-        vm.entenderCambioDeMesa(cambio)
-        assertNull(vm.cambioDeMesa.value)
+        assertEquals(listOf(cambio), vm.cambiosDeMesa.value)
+        vm.entenderCambiosDeMesa(listOf(cambio))
+        assertTrue(vm.cambiosDeMesa.value.isEmpty())
 
         abrir(vm, semilla = 60_000, detalle = conAbono, apertura = "otra-sesion")
         runCurrent()
-        assertNull(vm.cambioDeMesa.value)
+        assertTrue(vm.cambiosDeMesa.value.isEmpty())
         coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
+
+    @Test fun `B el cambio que ya se vio en Falta confirmar el saldo no se vuelve a pedir al reintentar`() = runTest {
+        val vm = modelo()
+        abrir(vm, apertura = "primera-parte")
+        runCurrent()
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 40_000))
+        }
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.failure(IOException("sin respuesta"))
+        vm.elegirEfectivoMixto(40_000)
+        vm.confirmCashCustom(50_000)
+        runCurrent()
+        val lectura = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, lectura.paso)
+        assertEquals(10_000, lectura.cambioCents)
+
+        // Esa pantalla ya dijo «Cambio a devolver $100»: al confirmar el saldo, el selector no lo vuelve a pedir.
+        publicarSaldoTrasCobro(40_000, 60_000, listOf(abono("p-cash", 40_000)))
+        vm.retry()
+        runCurrent()
+        assertTrue(vm.cambiosDeMesa.value.isEmpty())
+        coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun `B salir de Falta confirmar el saldo tambien da por entregado su cambio`() = runTest {
+        val vm = modelo()
+        abrir(vm, apertura = "primera-parte")
+        runCurrent()
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 40_000))
+        }
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.failure(IOException("sin respuesta"))
+        vm.elegirEfectivoMixto(40_000)
+        vm.confirmCashCustom(50_000)
+        runCurrent()
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
+        assertEquals(listOf(10_000), vm.cambiosDeMesa.value.map { it.cents })
+
+        vm.salirDeLaLecturaMixta()
+        assertTrue(vm.cambiosDeMesa.value.isEmpty())
+    }
     @Test fun `P1 al reabrir se restaura el recibido del abono confirmado en esta caja y el ticket queda completo`() = runTest {
         val captura = com.avoqado.pos.payment.data.CapturaDelCobro(
             venueId = "venue-1", key = "captura-anterior", orderId = "orden-1", amountCents = 45_000,
@@ -1619,7 +1664,7 @@ class PagoMixtoViewModelTest {
         val vm = modelo()
         abrir(vm, semilla = 60_000, detalle = cuenta(pagado = 40_000, falta = 60_000, pagos = listOf(anterior)))
         runCurrent()
-        assertNull(vm.cambioDeMesa.value)
+        assertTrue(vm.cambiosDeMesa.value.isEmpty())
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(
             cuenta(pagado = 100_000, falta = 0, estado = "PAID", pagos = listOf(anterior, abono("p-cash", 60_000))),
         )
@@ -1647,7 +1692,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         assertEquals(PaymentFlowState.SelectingPaymentMethod(60_000), vm.state.value)
         assertEquals(listOf("p-historico"), vm.estadoDeLaCuenta.value?.pagos?.map { it.paymentId })
-        assertNull(vm.cambioDeMesa.value)
+        assertTrue(vm.cambiosDeMesa.value.isEmpty())
     }
 
     @Test fun `P1 tarjeta y efectivo producen papel conjunto y conservan el comprobante de la tarjeta`() = runTest {
@@ -1719,10 +1764,10 @@ class PagoMixtoViewModelTest {
         assertEquals("https://example.test/tarjeta", parteImpresa.captured.receiptUrl)
         assertNull(parteImpresa.captured.pagos)
 
-        assertEquals(40_000, vm.cambioDeMesa.value?.cents)
+        assertEquals(listOf(40_000), vm.cambiosDeMesa.value.map { it.cents })
         abrir(vm, detalle = conAbono, apertura = "otra-sesion")
         runCurrent()
-        assertNull(vm.cambioDeMesa.value)
+        assertTrue(vm.cambiosDeMesa.value.isEmpty())
         assertEquals(listOf("p-card"), vm.estadoDeLaCuenta.value?.pagos?.map { it.paymentId })
         vm.imprimirComprobanteDeTarjeta("p-card")
         runCurrent()

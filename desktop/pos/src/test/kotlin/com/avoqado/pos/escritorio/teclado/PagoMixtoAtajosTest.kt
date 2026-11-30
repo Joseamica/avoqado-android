@@ -497,6 +497,63 @@ class PagoMixtoAtajosTest {
         runOnIdle { assertTrue(!AtajosDeTeclado.atender(Key.F12)) }
     }
 
+    @Test fun `RECIBI borrar con retroceso hasta cero quita también lo recibido`() = runComposeUiTest {
+        // Codex v5 r2 #3: con ⌫ hasta $0, el billete anterior no regresa al escribir otro monto.
+        val saldo = EstadoDeLaCuenta(10_000, 0, 10_000, 0, false, emptyList())
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    Box(Modifier.width(840.dp)) {
+                        PaymentMethodSelectionScreen(
+                            paymentContext = PaymentContext(subtotalCents = 10_000),
+                            onMethodSelected = {}, onCancel = {},
+                            pagoMixto = PagoMixtoVisible(
+                                saldo, "mesa", "Mesa A3 · Cuenta", null, emptyMap(), {},
+                                {}, { _, _ -> }, { _, _ -> }, {}, false, null,
+                                preparacion = PreparacionDeMesa(),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        onNode(isFocused()).performKeyInput { pressKey(Key.Two); repeat(3) { pressKey(Key.Zero) } }
+        onNodeWithContentDescription("Recibí $100").performClick()
+        onNodeWithTag("CasillaRecibi").assertTextContains("Devuelve").assertTextContains("$80.00")
+        onNode(isFocused()).performKeyInput { repeat(4) { pressKey(Key.Backspace) } }
+        onNode(isFocused()).performKeyInput { pressKey(Key.Three); repeat(3) { pressKey(Key.Zero) } }
+        onNodeWithTag("CasillaRecibi").assertTextContains("Recibí en efectivo")
+    }
+
+    @Test fun `SIN RED sólo un efectivo que liquida deja finalizar y lo demás dice por qué no`() = runComposeUiTest {
+        // Codex v5 r2 #8: una transferencia sin red no deja F12 activo, y el texto ya no invita a «Finalizar cobro».
+        val saldo = EstadoDeLaCuenta(10_000, 0, 10_000, 0, false, emptyList())
+        val transferencia = FormaPreparadaDeMesa.Otro(ManualPaymentChoice.Fixed(ManualPaymentMethod.TRANSFER))
+        var forma by mutableStateOf<FormaPreparadaDeMesa>(transferencia)
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    Box(Modifier.width(840.dp)) {
+                        PaymentMethodSelectionScreen(
+                            paymentContext = PaymentContext(subtotalCents = 10_000),
+                            onMethodSelected = {}, onCancel = {},
+                            sinRed = true,
+                            pagoMixto = PagoMixtoVisible(
+                                saldo, "mesa", "Mesa A3 · Cuenta", null, emptyMap(), {},
+                                {}, { _, _ -> }, { _, _ -> }, {}, false, null,
+                                preparacion = PreparacionDeMesa(pagos = listOf(PagoPreparadoDeMesa(1L, 10_000, forma))),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        onAllNodesWithText("Conéctate para cobrar estos pagos. Quedan guardados en este aparato.").onFirst().assertExists()
+        runOnIdle { assertTrue(!AtajosDeTeclado.atender(Key.F12)) }
+        runOnIdle { forma = FormaPreparadaDeMesa.Efectivo(null) }
+        onAllNodesWithText("Conéctate para cobrar estos pagos. Quedan guardados en este aparato.").assertCountEquals(0)
+    }
+
     @Test fun `TRES COLUMNAS con 1280 dp los métodos del negocio quedan a la vista y preparan su pago`() = runDesktopComposeUiTest(1400, 900) {
         val saldo = EstadoDeLaCuenta(10_000, 0, 10_000, 0, false, emptyList())
         val otros = mutableListOf<Pair<Int, ManualPaymentChoice>>()

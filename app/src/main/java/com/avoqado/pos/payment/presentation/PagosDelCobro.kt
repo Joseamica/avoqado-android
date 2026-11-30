@@ -598,14 +598,16 @@ internal fun ModificarPagoPreparadoSheet(
     onGuardar: (Int) -> Unit,
     onQuitar: () -> Unit,
     onDismiss: () -> Unit,
+    /** Lo que se pediría en efectivo con ese monto (con redondeo); sólo importa si la fila trae lo recibido. */
+    efectivoPara: (Int) -> Int = { it },
 ) {
     val foco = remember { FocusRequester() }
     val espacio = AvoqadoTheme.spacing
     val enWindows = LocalEsEscritorio.current
     var monto by rememberSaveable(pago.numero, pago.montoCents) { mutableIntStateOf(pago.montoCents) }
-    // Codex v5 #6: un efectivo con lo recibido capturado no puede crecer más allá de lo que dio el cliente.
+    // Codex v5 #6 y r2: un efectivo con lo recibido capturado sólo se guarda si lo recibido alcanza (con su redondeo).
     val recibido = (pago.forma as? FormaPreparadaDeMesa.Efectivo)?.recibidoCents
-    val tope = recibido?.let { minOf(maximoCents, it) } ?: maximoCents
+    fun alcanza(cents: Int) = recibido == null || recibido >= efectivoPara(cents)
     var inicial by rememberSaveable(pago.numero, pago.montoCents) { mutableStateOf(true) }
     fun editar(tecla: Char?, borrar: Boolean): Boolean {
         monto = montoConTecla(if (inicial && !borrar) 0 else monto, tecla, borrar) ?: return false
@@ -643,7 +645,8 @@ internal fun ModificarPagoPreparadoSheet(
             Text(pago.forma.etiquetaDePreparado(), style = MaterialTheme.typography.bodyMedium)
             RenglonDeImporte("Monto de este pago", formatMoneyFromCents(monto), true, MaterialTheme.typography.displayMedium)
             Text(
-                if (recibido != null && recibido < maximoCents) "Recibiste ${formatMoneyFromCents(recibido)}: para cobrar más en efectivo, quita este pago y captura otra vez lo recibido."
+                if (recibido != null && monto in 1..maximoCents && !alcanza(monto))
+                    "Recibiste ${formatMoneyFromCents(recibido)}: no alcanza para ${formatMoneyFromCents(efectivoPara(monto))}. Quita este pago y captura otra vez lo recibido."
                 else "Puedes poner hasta ${formatMoneyFromCents(maximoCents)}.",
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -651,8 +654,8 @@ internal fun ModificarPagoPreparadoSheet(
             TecladoDePago(true, { it.forEach { digito -> editar(digito, false) } }, { editar(null, true) })
             PrimaryButton(
                 text = "Guardar monto",
-                onClick = { if (monto in 1..tope) onGuardar(monto) },
-                enabled = monto in 1..tope,
+                onClick = { if (monto in 1..maximoCents && alcanza(monto)) onGuardar(monto) },
+                enabled = monto in 1..maximoCents && alcanza(monto),
                 fullWidth = true,
                 modifier = Modifier.sinTeclasDeClic(enWindows),
             )
@@ -683,6 +686,8 @@ internal fun EditorDeMontoMixto(
     recibido: (@Composable () -> Unit)? = null,
     /** Codex v5 #8: los pagos listos suman más de lo que debe la mesa (otra caja cobró): hay que corregir antes. */
     sobreasignado: Boolean = false,
+    /** Codex v5 r2: por qué todavía no se puede finalizar aunque ya esté todo repartido (p. ej. sin red). */
+    motivoSinFinalizar: String? = null,
 ) {
     val espacio = AvoqadoTheme.spacing
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -744,6 +749,7 @@ internal fun EditorDeMontoMixto(
             } else recibido?.invoke()
             val instruccion = when {
                 prepararEnLista && sobreasignado -> "Los pagos listos suman más de lo que debe la mesa. Corrige o quita uno."
+                prepararEnLista && porPagarCents == 0 && motivoSinFinalizar != null -> motivoSinFinalizar
                 prepararEnLista && porPagarCents == 0 -> "Ya elegiste cómo se paga todo. Toca «Finalizar cobro»."
                 prepararEnLista && montoCents > porPagarCents -> "Puedes poner hasta ${formatMoneyFromCents(porPagarCents)}."
                 prepararEnLista && montoCents == 0 -> "Ingresa un monto y elige cómo se pagará."
@@ -983,6 +989,8 @@ class PagoMixtoVisible(
     val efectivoParaPreparar: (Int) -> Int = { it },
     /** Codex v5 #5: lo que se pide en efectivo para la última fila ya preparada, con el reparto del registro. */
     val efectivoDeLaUltimaFila: () -> Int? = { null },
+    /** Codex v5 r2: lo que se pediría en efectivo si la fila [numero] pasara a ese monto (con redondeo). */
+    val efectivoAlEditarFila: (numero: Long, montoCents: Int) -> Int = { _, monto -> monto },
 ) {
     internal fun porPagarCon(propinaCents: Int): Int = cuenta.faltaCents + propinaCents
 }

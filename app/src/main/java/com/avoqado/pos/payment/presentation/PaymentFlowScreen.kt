@@ -193,7 +193,7 @@ fun PaymentFlowScreen(
     val preparacionActual by viewModel.preparacionDeMesa.collectAsState()
     val preparacion = preparacionActual.takeIf { habilitarPagoMixtoDeMesa }
     val comprobantesMixtos by viewModel.comprobantesDeTarjeta.collectAsState()
-    val cambioDeMesa by viewModel.cambioDeMesa.collectAsState()
+    val cambiosDeMesa by viewModel.cambiosDeMesa.collectAsState()
     val imprimiendoMixto by viewModel.printSending.collectAsState()
     val resultadoDeImpresionMixta by viewModel.printResult.collectAsState()
     val mensajeDeImpresionMixta = if (imprimiendoMixto) "Imprimiendo…" else resultadoDeImpresionMixta
@@ -361,6 +361,7 @@ fun PaymentFlowScreen(
             },
             efectivoParaPreparar = { monto -> viewModel.efectivoParaPrepararDeMesa(monto).first },
             efectivoDeLaUltimaFila = { viewModel.efectivoDeLaUltimaFilaDeMesa() },
+            efectivoAlEditarFila = { numero, monto -> viewModel.efectivoAlEditarFilaDeMesa(numero, monto) },
             onVerRegistrado = { id ->
                 if (puedeEditarPreparacion(fase) && cuenta.pagos.any { it.paymentId == id }) idDelPagoAbierto = id
             },
@@ -770,7 +771,10 @@ fun PaymentFlowScreen(
                                 if (toqueDeLaFaseVigente(eligiendo)) viewModel.reconocerRechazoDefinitivoDelUltimoPago(eligiendo)
                             }
                         }
-                        cambioDeMesa?.let { cambio -> CambioConfirmadoDeMesa(cambio.cents) { viewModel.entenderCambioDeMesa(cambio) } }
+                        if (cambiosDeMesa.isNotEmpty()) {
+                            val aLaVista = cambiosDeMesa
+                            CambioConfirmadoDeMesa(aLaVista) { viewModel.entenderCambiosDeMesa(aLaVista) }
+                        }
                     },
                 )
             }
@@ -907,10 +911,9 @@ fun PaymentFlowScreen(
                         method = currentState.method,
                         changeCents = when {
                             esDeLaMaquina -> cierreDeLaMaquina?.cambioCents ?: 0
-                            resultadoDeMesa != null -> cambioDeMesa?.cents ?: currentState.changeAmount
                             else -> currentState.changeAmount
                         },
-                        cambioDeVariosPagos = resultadoDeMesa != null && cambioDeMesa != null,
+                        cambiosDeMesa = if (resultadoDeMesa != null) cambiosDeMesa else emptyList(),
                         lineaDeRedondeo = if (resultadoDeMesa == null) {
                             com.avoqado.pos.payment.domain.lineaDeVentaYRedondeo(currentState.saleCents, currentState.roundingCents)
                         } else null,
@@ -1363,8 +1366,9 @@ private fun LecturaDeCuentaDeMesa(
 }
 
 @Composable
-internal fun CambioConfirmadoDeMesa(cents: Int, onEntendido: () -> Unit) {
+internal fun CambioConfirmadoDeMesa(cambios: List<PaymentFlowViewModel.CambioDeMesa>, onEntendido: () -> Unit) {
     // v5 (29-nov): el cajón se abre al cobrar, así que aquí se vuelve a decir en grande cuánto entregar, como el «Change due» de Toast.
+    // Opción B del founder: con varios efectivos, un cambio por pago y a quién le toca; nunca un total sumado.
     val oscuro = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val verde = if (oscuro) com.avoqado.pos.designsystem.theme.Success else com.avoqado.pos.designsystem.theme.DiscountText
     androidx.compose.material3.Surface(
@@ -1378,8 +1382,14 @@ internal fun CambioConfirmadoDeMesa(cents: Int, onEntendido: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
-                Text("Entrega el cambio", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Text(formatMoneyFromCents(cents), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    if (cambios.size == 1) "Entrega el cambio" else "Entrega el cambio de cada pago",
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                )
+                for (cambio in cambios) {
+                    Text(formatMoneyFromCents(cambio.cents), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                    if (cambios.size > 1) Text(aQuienLeToca(cambio), style = MaterialTheme.typography.bodyMedium)
+                }
             }
             TextButton(onClick = onEntendido, modifier = Modifier.sinTeclasDeClic(LocalEsEscritorio.current)) {
                 Text("Listo", color = verde)
@@ -1387,6 +1397,10 @@ internal fun CambioConfirmadoDeMesa(cents: Int, onEntendido: () -> Unit) {
         }
     }
 }
+
+/** «a quien pagó $40.00 con $50.00»: con varios efectivos, el cajero sabe a quién le toca cada cambio. */
+internal fun aQuienLeToca(cambio: PaymentFlowViewModel.CambioDeMesa): String =
+    "a quien pagó ${formatMoneyFromCents(cambio.pagadoCents)} con ${formatMoneyFromCents(cambio.recibidoCents)}"
 
 private fun SplitType.toApiSplitType(): String {
     return when (this) {

@@ -40,7 +40,9 @@ import com.avoqado.pos.payment.data.model.PaymentContext
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
 import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
+import com.avoqado.pos.payment.presentation.CambioConfirmadoDeMesa
 import com.avoqado.pos.payment.presentation.PagoMixtoVisible
+import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.payment.presentation.PagosDelCobro
 import com.avoqado.pos.payment.presentation.PaymentMethodSelectionScreen
 import com.avoqado.pos.payment.presentation.RevisionDelUltimoPagoDeMesa
@@ -107,6 +109,32 @@ class PagoMixtoDisposicionTest {
         onNodeWithText("Total").assertExists()
         onNodeWithText("Efectivo").assertExists()
         onNodeWithContentDescription("Pago registrado").assertExists()
+    }
+
+    @Test fun `B dos efectivos enseñan un cambio por pago con a quién le toca`() = runComposeUiTest {
+        var listo = false
+        setContent {
+            MaterialTheme {
+                CambioConfirmadoDeMesa(listOf(
+                    PaymentFlowViewModel.CambioDeMesa("p-1", 1_000, 4_000, 5_000),
+                    PaymentFlowViewModel.CambioDeMesa("p-2", 2_000, 8_000, 10_000),
+                )) { listo = true }
+            }
+        }
+        onNodeWithText("Entrega el cambio de cada pago").assertExists()
+        onNodeWithText("$10.00").assertExists()
+        onNodeWithText("a quien pagó $40.00 con $50.00").assertExists()
+        onNodeWithText("$20.00").assertExists()
+        onNodeWithText("a quien pagó $80.00 con $100.00").assertExists()
+        onNodeWithText("Listo").performClick()
+        assertTrue(listo)
+    }
+
+    @Test fun `B un solo efectivo dice Entrega el cambio sin a quién`() = runComposeUiTest {
+        setContent { MaterialTheme { CambioConfirmadoDeMesa(listOf(PaymentFlowViewModel.CambioDeMesa("p-1", 3_000, 2_000, 5_000))) {} } }
+        onNodeWithText("Entrega el cambio").assertExists()
+        onNodeWithText("$30.00").assertExists()
+        onAllNodesWithText("a quien pagó", substring = true).assertCountEquals(0)
     }
 
     @Test fun `desde 701 dp la cuenta queda a la izquierda del monto`() = runComposeUiTest {

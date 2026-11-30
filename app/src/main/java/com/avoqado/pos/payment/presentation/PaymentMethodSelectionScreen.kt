@@ -192,7 +192,7 @@ fun PaymentMethodSelectionScreen(
     // Sin red sólo se registra UN efectivo que liquida (el motor lo exige): con varias filas, se espera la red.
     val precisaRedParaRegistrar = hayPreparados && sinRed &&
         (faltaRepartir > 0 || (preparacion?.pagos?.size ?: 0) > 1 ||
-            preparacion?.pagos?.any { it.forma is FormaPreparadaDeMesa.Tarjeta } == true)
+            preparacion?.pagos?.any { it.forma !is FormaPreparadaDeMesa.Efectivo } == true)
     val editarPreparado: ((Long) -> Unit)? = if (preparando && metodosHabilitados && !registrando) {
         { numero -> showItemsSheet = false; numeroEnEdicion = numero }
     } else null
@@ -213,6 +213,7 @@ fun PaymentMethodSelectionScreen(
         if (!montoEditable(metodosVigentes && (preparacion == null || preparando), montoActual(), faltaRepartir)) return false
         montoTecleado = montoConTecla(if (borrar) montoActual() else montoTecleado ?: 0, tecla, borrar) ?: return false
         usoTodoElSaldo = false
+        if (montoActual() == 0) billeteEnRevision = null
         return true
     }
     fun puedeCobrarMonto(monto: Int = montoActual()) =
@@ -472,6 +473,7 @@ fun PaymentMethodSelectionScreen(
                             onLimpiarMonto = { if (limpiarMonto()) foco.requestFocus() },
                             prepararEnLista = preparacion != null,
                             sobreasignado = sobreasignado,
+                            motivoSinFinalizar = "Conéctate para cobrar estos pagos. Quedan guardados en este aparato.".takeIf { precisaRedParaRegistrar },
                             billetes = if (preparando && puedeCobrarMonto()) billetesSugeridosParaMesa(efectivoNecesario()) else emptyList(),
                             billeteElegido = billeteEnRevision,
                             onBillete = {
@@ -961,7 +963,8 @@ fun PaymentMethodSelectionScreen(
     if (pagoMixto != null && pagoEnEdicion != null && metodosHabilitados && preparando && !registrando) {
         ModificarPagoPreparadoSheet(
             pago = pagoEnEdicion,
-            maximoCents = faltaRepartir + pagoEnEdicion.montoCents,
+            maximoCents = (porPagarCents - (importePreparado - pagoEnEdicion.montoCents)).coerceAtLeast(0),
+            efectivoPara = { monto -> pagoMixto.efectivoAlEditarFila(pagoEnEdicion.numero, monto) },
             onGuardar = {
                 numeroEnEdicion = null
                 if (metodosVigentes) pagoMixto.onModificarPreparado(pagoEnEdicion.numero, it)

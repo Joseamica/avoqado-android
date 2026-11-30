@@ -112,7 +112,9 @@ class CobroDeMesaAlGirarTest {
     fun `un Dividir de antes del giro no cierra la apertura restaurada`() {
         val flujo = sinComentarios(leerFuente(FLUJO))
         val dividir = flujo.substringAfter("abrirDividir@{").substringBefore("dividir(saldoConfirmadoCents)")
-        val guarda = dividir.indexOf("if (!toqueDelCobroVigente()) return@abrirDividir")
+        // 175d80ef: el guardia también exige la misma fase del cobro (`toqueDeLaFaseVigente` incluye `toqueDelCobroVigente`).
+        val guarda = listOf("if (!toqueDelCobroVigente()) return@abrirDividir", "if (!toqueDeLaFaseVigente(currentState)) return@abrirDividir")
+            .map { dividir.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: -1
         assertTrue("El toque debe verificar su pantalla y apertura antes de cerrar el selector",
             guarda >= 0 && guarda < dividir.indexOf("cerrarEntradaDePagoMixto("))
     }
