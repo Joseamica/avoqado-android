@@ -159,6 +159,7 @@ fun TransactionDetailPanel(
     viewModel: TransactionsViewModel,
     showBackButton: Boolean = false,
     modifier: Modifier = Modifier,
+    permiteCambioDeProductos: Boolean = true,
 ) {
     val transaction by viewModel.selectedTransaction.collectAsState()
     val isLoadingDetail by viewModel.isLoadingDetail.collectAsState()
@@ -185,6 +186,7 @@ fun TransactionDetailPanel(
                         showBackButton = showBackButton,
                         onBack = { viewModel.clearSelection() },
                         viewModel = viewModel,
+                        permiteCambioDeProductos = permiteCambioDeProductos,
                     )
                 }
                 else -> {
@@ -248,6 +250,7 @@ private fun LoadedDetailView(
     showBackButton: Boolean,
     onBack: () -> Unit,
     viewModel: TransactionsViewModel,
+    permiteCambioDeProductos: Boolean,
 ) {
     // Receipt dialog states
     var showReceiptMethodDialog by remember { mutableStateOf(false) }
@@ -351,9 +354,11 @@ private fun LoadedDetailView(
             val connected by viewModel.customerConnection.collectAsState()
             val reachable by viewModel.customerServerReachable.collectAsState()
             val canRefund = viewModel.roleManager.canIssueRefund
-            val exchangeEntry = ExchangeEntry.decide(transaction, exchangesEnabled, connected && reachable, canRefund, overrideEnabled)
-            com.avoqado.pos.transactions.presentation.exchange.ExchangeRecoveryNotice(transaction) {
-                viewModel.resumePendingExchange(transaction)
+            val exchangeEntry = ExchangeEntry.decide(transaction, exchangesEnabled && permiteCambioDeProductos, connected && reachable, canRefund, overrideEnabled)
+            if (permiteCambioDeProductos) {
+                com.avoqado.pos.transactions.presentation.exchange.ExchangeRecoveryNotice(transaction) {
+                    viewModel.resumePendingExchange(transaction)
+                }
             }
             // Reembolso a saldo a favor sin confirmar (A3): sólo «Confirmar estado» lo reenvía (Opción A); mientras siga, no se empieza otro.
             val reembolsoBloqueado by viewModel.reembolsoBloqueado.collectAsState()

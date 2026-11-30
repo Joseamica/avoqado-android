@@ -34,6 +34,8 @@ import com.avoqado.pos.payment.data.ContextoDeCobro
 import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
+import com.avoqado.pos.payment.domain.FormaPreparadaDeMesa
+import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.domain.ManualPaymentChoice
 import com.avoqado.pos.payment.domain.ManualPaymentMethod
 import com.avoqado.pos.payment.domain.CardChargeOutcome
@@ -132,6 +134,224 @@ class PagoMixtoViewModelTest {
         val reserva = reservas.getValue(llave)
         assertEquals("EN_VUELO", reserva.syncStatus)
         reservas[llave] = reserva.copy(syncStatus = "SYNCED")
+    }
+
+    @Test fun `PREPARAR efectivo parcial y elegir terminal no inicia un cobro`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+
+        vm.prepararPagoDeMesa(20_000, FormaPreparadaDeMesa.Efectivo(null))
+        vm.prepararPagoDeMesa(80_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))
+        runCurrent()
+
+        assertEquals(listOf(
+            FormaPreparadaDeMesa.Efectivo(null),
+            FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"),
+        ), vm.preparacionDeMesa.value.pagos.map { it.forma })
+        assertEquals(100_000, vm.estadoDeLaCuenta.value?.faltaCents)
+        assertTrue(reservas.isEmpty())
+        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { impresora.openCashDrawer(any()) }
+    }
+
+    @Test fun `PREPARAR Registrar abono cobra una vez y conserva la propina de la mesa`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.abrirPropinaDesdeElCobro()
+        vm.submitTip(20_000)
+        vm.prepararPagoDeMesa(20_000, FormaPreparadaDeMesa.Efectivo(null))
+        val registrado = abono("p-efectivo", 20_000)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            assertEquals(20_000, arg<Int>(1))
+            marcarConciliado(arg(5))
+            publicarSaldoTrasCobro(20_000, 80_000, listOf(registrado))
+            Result.success(OrderRepository.CashPayResult("p-efectivo", null, remainingBalanceCents = 80_000, orderPaymentStatus = "PARTIAL"))
+        }
+
+        val foto = vm.preparacionDeMesa.value
+        vm.registrarPreparadosDeMesa(foto)
+        vm.registrarPreparadosDeMesa(foto)
+        runCurrent()
+
+        assertEquals(80_000, vm.estadoDeLaCuenta.value?.faltaCents)
+        assertTrue(vm.preparacionDeMesa.value.pagos.isEmpty())
+        assertEquals(20_000, vm.preparacionDeMesa.value.propinaPendienteCents)
+        coVerify(exactly = 1) {
+            ordenes.recordCashPayment("orden-1", 20_000, any(), 0, any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+    }
+
+    // Codex v5 #7: al finalizar dos efectivos juntos, «Entrega el cambio» suma los dos ($10 + $40), no sólo el último.
+    @Test fun `PREPARAR Finalizar con dos efectivos suma el cambio de los dos`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(40_000, FormaPreparadaDeMesa.Efectivo(50_000))
+        vm.prepararPagoDeMesa(60_000, FormaPreparadaDeMesa.Efectivo(100_000))
+        val primero = abono("p-1", 40_000)
+        val segundo = abono("p-2", 60_000)
+        var llamadas = 0
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            marcarConciliado(arg(5))
+            llamadas++
+            if (llamadas == 1) {
+                publicarSaldoTrasCobro(40_000, 60_000, listOf(primero))
+                Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 60_000, orderPaymentStatus = "PARTIAL"))
+            } else {
+                publicarSaldoTrasCobro(100_000, 0, listOf(primero, segundo))
+                Result.success(OrderRepository.CashPayResult("p-2", null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
+            }
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertEquals(10_000, vm.cambioDeMesa.value?.cents)
+        val completado = requireNotNull(vm.consumeCompletion())
+        abrir(vm, prepararMedios = true, semilla = completado.remainingBalanceCents, continuacion = true,
+            detalle = cuenta(pagado = 40_000, falta = 60_000, pagos = listOf(primero)))
+        runCurrent()
+
+        assertEquals(2, llamadas)
+        assertEquals(50_000, vm.cambioDeMesa.value?.cents)
+    }
+
+    @Test fun `PREPARAR Finalizar envia la propina solo al segundo pago autorizado`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.abrirPropinaDesdeElCobro()
+        vm.submitTip(20_000)
+        vm.prepararPagoDeMesa(20_000, FormaPreparadaDeMesa.Efectivo(null))
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))
+        val registrado = abono("p-efectivo", 20_000)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            assertEquals(20_000, arg<Int>(1))
+            marcarConciliado(arg(5))
+            publicarSaldoTrasCobro(20_000, 80_000, listOf(registrado))
+            Result.success(OrderRepository.CashPayResult("p-efectivo", null, remainingBalanceCents = 80_000, orderPaymentStatus = "PARTIAL"))
+        }
+        val entregarLlave = seguirLlavesDeTerminal()
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            entregarLlave(arg(10))
+            TerminalPaymentResult.Error("Rechazada", requestId = arg(10))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        val completado = requireNotNull(vm.consumeCompletion())
+        abrir(vm, prepararMedios = true, semilla = completado.remainingBalanceCents, continuacion = true,
+            detalle = cuenta(pagado = 20_000, falta = 80_000, pagos = listOf(registrado)))
+        runCurrent()
+        coVerify(exactly = 1) { ordenes.recordCashPayment("orden-1", 20_000, any(), 0, any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { terminal.sendPaymentToTerminal("terminal-1", 80_000, 20_000, any(), "orden-1", any(), any(), any(), any(), 80_000, any()) }
+        assertEquals(listOf("p-efectivo"), vm.estadoDeLaCuenta.value?.pagos?.map { it.paymentId })
+        assertEquals(20_000, vm.preparacionDeMesa.value.propinaPendienteCents)
+        assertEquals(listOf(100_000), vm.preparacionDeMesa.value.pagos.map { it.montoCents })
+        assertNull(vm.preparacionDeMesa.value.intento)
+    }
+
+    @Test fun `PREPARAR dos abonos incompletos requieren elegir cuál registrar`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(20_000, FormaPreparadaDeMesa.Efectivo(null))
+        vm.prepararPagoDeMesa(30_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))
+        val foto = vm.preparacionDeMesa.value
+        val registrado = abono("p-efectivo", 20_000)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            marcarConciliado(arg(5))
+            publicarSaldoTrasCobro(20_000, 80_000, listOf(registrado))
+            Result.success(OrderRepository.CashPayResult("p-efectivo", null, remainingBalanceCents = 80_000, orderPaymentStatus = "PARTIAL"))
+        }
+
+        vm.registrarPreparadosDeMesa(foto)
+        runCurrent()
+        assertEquals(foto, vm.preparacionDeMesa.value)
+        assertTrue(reservas.isEmpty())
+
+        vm.registrarPreparadosDeMesa(foto, numeroDeAbono = foto.pagos.first().numero)
+        runCurrent()
+
+        assertEquals(30_000, vm.preparacionDeMesa.value.pagos.single().montoCents)
+        assertEquals(80_000, vm.consumeCompletion()?.remainingBalanceCents)
+        coVerify(exactly = 1) {
+            ordenes.recordCashPayment("orden-1", 20_000, any(), 0, any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        coVerify(exactly = 0) { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun `PREPARAR mesa conocida abierta sin red guarda la parte pero no la registra`() = runTest {
+        simularDiscoDePreparacion()
+        servidor.value = false
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(20_000, FormaPreparadaDeMesa.Efectivo(null))
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        assertEquals(100_000, vm.estadoDeLaCuenta.value?.faltaCents)
+        assertEquals(20_000, vm.preparacionDeMesa.value.pagos.single().montoCents)
+        assertNull(vm.preparacionDeMesa.value.intento)
+        assertTrue(reservas.isEmpty())
+        coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
+        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        servidor.value = true
+        runCurrent()
+        assertEquals(20_000, vm.preparacionDeMesa.value.pagos.single().montoCents)
+        coVerify(exactly = 1) { mesas.getOrderDetail("venue-1", "orden-1") }
+        assertTrue(reservas.isEmpty())
+    }
+
+    @Test fun `PREPARAR un pago de otra caja detiene el registro aun si su saldo coincide`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(null))
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(
+            cuenta(total = 110_000, pagado = 10_000, falta = 100_000, pagos = listOf(abono("p-otra-caja", 10_000)))
+        )
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        assertEquals(listOf("p-otra-caja"), vm.estadoDeLaCuenta.value?.pagos?.map { it.paymentId })
+        assertEquals(100_000, vm.preparacionDeMesa.value.pagos.single().montoCents)
+        assertNull(vm.preparacionDeMesa.value.intento)
+        assertTrue(reservas.isEmpty())
+        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    private fun simularDiscoDePreparacion() {
+        val porCuenta = mutableMapOf<Pair<String, String>, PreparacionDeMesa>()
+        every { storage.leerPreparacionDeMesa(any(), any()) } answers {
+            porCuenta[firstArg<String>() to secondArg<String>()]
+        }
+        every { storage.guardarPreparacionDeMesa(any(), any(), any(), any(), any()) } answers {
+            val cuenta = firstArg<String>() to secondArg<String>()
+            val version = arg<Long?>(2)
+            if (porCuenta[cuenta]?.revision != version) false
+            else {
+                porCuenta[cuenta] = arg<PreparacionDeMesa>(3).copy(revision = (version ?: 0L) + 1)
+                true
+            }
+        }
+        every { storage.retirarPreparacionDeMesa(any(), any(), any()) } answers {
+            val cuenta = firstArg<String>() to secondArg<String>()
+            if (porCuenta[cuenta]?.revision != arg<Long>(2)) false
+            else porCuenta.remove(cuenta) != null
+        }
     }
 
     @Test fun `P1 preparar el efectivo final de una mesa deja el dinero intacto`() = runTest {
@@ -1104,6 +1324,48 @@ class PagoMixtoViewModelTest {
         assertEquals(0, vm.consumeCompletion()?.remainingBalanceCents)
     }
 
+    @Test fun `R5 la consulta fallida del ultimo pago en efectivo muestra el cambio registrado`() = runTest {
+        val vm = modelo()
+        every { ajustes.cashRoundingMode } returns MutableStateFlow(com.avoqado.pos.payment.domain.ModoDeRedondeo.UP)
+        abrir(vm, semilla = 30_008, detalle = cuenta(total = 30_008, falta = 30_008))
+        runCurrent()
+        vm.abrirPropinaDesdeElCobro()
+        vm.submitTip(1_000)
+        vm.elegirEfectivoMixto(31_008)
+        vm.confirmCashCustom(40_000)
+        val ultimo = requireNotNull(vm.ultimoPagoDeMesa)
+        assertEquals(8_950, ultimo.cambioCents)
+        coEvery {
+            ordenes.recordCashPayment("orden-1", 30_008, any(), 1_000, "CUSTOMAMOUNT", any(), null, null,
+                any(), any(), any(), any(), any(), 42, "UP")
+        } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult(
+                paymentId = "p-confirmado", receiptAccessKey = null, receiptUrl = "https://recibos.example/prueba",
+                remainingBalanceCents = 0, orderPaymentStatus = "PAID",
+                recordedAmountCents = 24_700, recordedTipCents = 300, cashRetainedCents = 25_000, cashRoundingCents = 0,
+            ))
+        }
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.failure(IOException("sin respuesta"))
+
+        vm.finalizarUltimoPago(ultimo)
+        runCurrent()
+        val lectura = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, lectura.paso)
+        val registrado = requireNotNull(lectura.ultimoPagoDeMesa)
+        assertEquals(15_000, registrado.cambioCents)
+        assertEquals(25_000, registrado.montoCents)
+        assertEquals(40_000, registrado.recibidoCents)
+        assertEquals(0, registrado.redondeoCents)
+        assertEquals(300, registrado.propinaRegistradaCents)
+        assertEquals("https://recibos.example/prueba", registrado.urlDelReciboDelPago)
+        assertNull(vm.consumeCompletion())
+        coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
+        coVerify(exactly = 1) {
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+    }
+
     @Test fun `P1 cien de efectivo con veinte de propina abona ochenta sin preparar el final`() = runTest {
         val vm = modelo()
         abrir(vm, semilla = 10_000, detalle = cuenta(total = 10_000, falta = 10_000))
@@ -1587,6 +1849,7 @@ class PagoMixtoViewModelTest {
         orderId: String = "orden-1",
         provisional: Boolean = false,
         cobroSinRed: Boolean = false,
+        prepararMedios: Boolean = false,
         obtenerDetalle: suspend () -> Result<OrderDetail> = { Result.success(detalle.copy(id = orderId)) },
     ) {
         coEvery { mesas.getOrderDetail("venue-1", orderId) } coAnswers { obtenerDetalle() }
@@ -1609,6 +1872,7 @@ class PagoMixtoViewModelTest {
             apertura = apertura,
             habilitarPagoMixtoDeMesa = desdeMesa,
             continuacionDePagoMixto = continuacion,
+            prepararMediosDeMesa = prepararMedios,
         )
     }
 
@@ -2654,6 +2918,58 @@ class PagoMixtoViewModelTest {
         comprobarEfectivoSinRedMientrasRevisaDisco(saldoLeido = true)
     }
 
+    @Test fun `R5 el primer billete confirmado en linea permanece si cae red al revisar ajustes`() = runTest {
+        val lectura = LecturaDeLaMaquina()
+        val vm = modelo(maquinaDeEfectivo = lectura.maquina)
+        abrir(vm, semilla = 4_000, detalle = cuenta(total = 4_000, falta = 4_000))
+        runCurrent()
+        vm.abrirPropinaDesdeElCobro()
+        vm.submitTip(1_000)
+        vm.elegirEfectivoMixto(5_000)
+        runCurrent()
+        try {
+            lectura.pausar()
+            vm.confirmCashCustom(10_000)
+            runCurrent()
+            assertTrue(lectura.empezo)
+            servidor.value = false
+            vm.confirmCashCustom(20_000)
+            runCurrent()
+            assertTrue(reservas.isEmpty())
+            lectura.continuar()
+            runCurrent()
+
+            val ultimo = requireNotNull(vm.ultimoPagoDeMesa)
+            assertEquals(5_000, ultimo.montoCents)
+            assertEquals(10_000, ultimo.recibidoCents)
+            assertEquals(5_000, ultimo.cambioCents)
+            assertTrue(reservas.isEmpty())
+
+            servidor.value = true
+            coEvery {
+                ordenes.recordCashPayment("orden-1", 4_000, any(), 1_000, "CUSTOMAMOUNT", any(), null, null,
+                    any(), any(), any(), any(), any())
+            } coAnswers {
+                marcarConciliado(arg(5))
+                Result.success(OrderRepository.CashPayResult(
+                    paymentId = "p-primero", receiptAccessKey = null, recordedAmountCents = 4_000, recordedTipCents = 1_000,
+                ))
+            }
+            publicarSaldoTrasCobro(5_000, 0, listOf(abono("p-primero", 4_000).copy(tipAmount = 10.0)), propina = 1_000)
+            vm.finalizarUltimoPago(ultimo)
+            vm.finalizarUltimoPago(ultimo)
+            runCurrent()
+
+            assertEquals(5_000, (vm.state.value as? PaymentFlowState.Success)?.changeAmount)
+            coVerify(exactly = 1) {
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+        } finally {
+            lectura.continuar()
+            runCurrent()
+        }
+    }
+
     private fun TestScope.comprobarEfectivoSinRedMientrasRevisaDisco(saldoLeido: Boolean) {
         conectado.value = saldoLeido
         val saldo = if (saldoLeido) 40_000 else 60_000
@@ -3082,7 +3398,8 @@ class PagoMixtoViewModelTest {
             runCurrent()
             val leyendo = vm.state.value as PaymentFlowState.LeyendoLaCuenta
             assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.LEYENDO, leyendo.paso)
-            assertTrue(leyendo.ultimoPagoDeMesa === ultimo)
+            assertEquals(ultimo.montoCents, leyendo.ultimoPagoDeMesa?.montoCents)
+            assertEquals(ultimo.recibidoCents, leyendo.ultimoPagoDeMesa?.recibidoCents)
             vm.cancelarVenta()
             vm.salirDeLaLecturaMixta()
             runCurrent()
@@ -3094,7 +3411,7 @@ class PagoMixtoViewModelTest {
             val reintento = vm.state.value as PaymentFlowState.LeyendoLaCuenta
             assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, reintento.paso)
             assertTrue(reintento.esperaReciboDeMesa)
-            assertTrue(reintento.ultimoPagoDeMesa === ultimo)
+            assertTrue(reintento.ultimoPagoDeMesa === leyendo.ultimoPagoDeMesa)
             vm.cancelarVenta()
             assertFalse(vm.debeSalir.value)
             publicarSaldoTrasCobro(5_000, 0, listOf(abono("p-final", 5_000)))
@@ -3272,6 +3589,118 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 1) {
             ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
+    }
+
+    @Test fun `COLA al confirmar el ultimo pago relee la misma cuenta y muestra un solo recibo`() = runTest {
+        val vm = modelo()
+        val estadoCola = prepararUltimoEfectivoEnCola(vm)
+        val yaCobrada = cuenta(pagado = 100_000, falta = 0, estado = "PAID", pagos = listOf(
+            abono("p-primero", 20_000), abono("p-siguiente", 80_000),
+        ))
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(yaCobrada)
+        // El acuse no incluyó id. Los pagos del GET tampoco demuestran cuál fue el de esta caja.
+        val fila = reservas.values.single()
+        reservas[fila.id] = fila.copy(syncStatus = "SYNCED")
+
+        servidor.value = true
+        estadoCola.value = "SYNCED"
+        runCurrent()
+
+        val exito = vm.state.value as PaymentFlowState.Success
+        assertFalse(exito.isQueued)
+        assertNull(exito.paymentId)
+        val cierre = requireNotNull(vm.consumeCompletion())
+        assertEquals("orden-1", cierre.orderId)
+        assertEquals(0, cierre.remainingBalanceCents)
+        assertEquals(true, cierre.saldoConfirmado)
+        assertNull(cierre.parteEnCola)
+        assertNull(vm.consumeCompletion())
+        assertEquals(0, estadoCola.subscriptionCount.value)
+        coVerify(exactly = 2) { mesas.getOrderDetail("venue-1", "orden-1") }
+        coVerify(exactly = 1) { impresora.autoPrintReceipt(any()) }
+        coVerify(exactly = 1) {
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+    }
+
+    @Test fun `COLA permite continuar si la cuenta sincronizada conserva deuda confirmada`() = runTest {
+        val vm = modelo()
+        val estadoCola = prepararUltimoEfectivoEnCola(vm)
+        val fila = reservas.values.single()
+        reservas[fila.id] = fila.copy(syncStatus = "SYNCED")
+        publicarSaldoTrasCobro(90_000, 10_000, listOf(abono("p-registrado", 90_000)))
+
+        servidor.value = true
+        estadoCola.value = "SYNCED"
+        runCurrent()
+
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CONTINUAR, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
+        assertEquals(10_000, vm.estadoDeLaCuenta.value?.faltaCents)
+        val abono = requireNotNull(vm.consumeCompletion())
+        assertEquals(true, abono.saldoConfirmado)
+        assertEquals(10_000, abono.remainingBalanceCents)
+        assertNull(abono.parteEnCola)
+        coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
+    }
+
+    @Test fun `COLA al salir deja de escuchar y una confirmacion vieja no modifica otra mesa`() = runTest {
+        val vm = modelo()
+        val estadoCola = prepararUltimoEfectivoEnCola(vm)
+        assertEquals(1, estadoCola.subscriptionCount.value)
+
+        vm.salirDeLaLecturaMixta()
+        runCurrent()
+        assertTrue(vm.debeSalir.value)
+        assertEquals(0, estadoCola.subscriptionCount.value)
+        assertTrue(vm.consumirSalida()?.parteEnCola != null)
+
+        servidor.value = true
+        abrir(vm, semilla = 35_000, detalle = cuenta(total = 35_000, falta = 35_000),
+            apertura = "otra-mesa", orderId = "orden-2")
+        runCurrent()
+        estadoCola.value = "SYNCED"
+        runCurrent()
+
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(35_000), vm.state.value)
+        coVerify(exactly = 1) { mesas.getOrderDetail("venue-1", "orden-1") }
+        coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
+    }
+
+    @Test fun `COLA avisa si no pudo sincronizar sin confirmar un rechazo de banco ni reenviar`() = runTest {
+        val vm = modelo()
+        val estadoCola = prepararUltimoEfectivoEnCola(vm)
+        val fila = reservas.values.single()
+        reservas[fila.id] = fila.copy(syncStatus = "FAILED", lastError = "Respuesta perdida")
+        estadoCola.value = "FAILED"
+        runCurrent()
+
+        val estado = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals("No se pudo sincronizar este cobro. Revísalo en Pendientes.", estado.aviso)
+        assertNull(vm.consumeCompletion())
+        vm.retry()
+        runCurrent()
+        coVerify(exactly = 1) { mesas.getOrderDetail("venue-1", "orden-1") }
+        coVerify(exactly = 1) {
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
+    }
+
+    private fun TestScope.prepararUltimoEfectivoEnCola(vm: PaymentFlowViewModel): MutableStateFlow<String?> {
+        val estadoCola = MutableStateFlow<String?>("PENDING")
+        every { dao.observarEstado(any()) } returns estadoCola
+        abrir(vm)
+        runCurrent()
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            servidor.value = false
+            Result.failure(IOException("se perdió la respuesta del pago"))
+        }
+        vm.elegirEfectivoExactoMixto(100_000)
+        vm.finalizarUltimoPago(requireNotNull(vm.ultimoPagoDeMesa))
+        runCurrent()
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
+        assertEquals("PENDING", reservas.values.single().syncStatus)
+        return estadoCola
     }
 
     @Test fun `P1 un acuse de efectivo no habilita avanzar antes de soltar la reserva del flujo`() = runTest {

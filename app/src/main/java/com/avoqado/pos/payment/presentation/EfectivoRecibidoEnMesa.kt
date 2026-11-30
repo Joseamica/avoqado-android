@@ -63,12 +63,13 @@ internal fun EfectivoRecibidoEnMesa(
     onConfirm: (Int) -> Unit,
     onDismiss: () -> Unit,
     recibidoInicialCents: Int?,
+    preparando: Boolean = false,
 ) {
     val espacio = AvoqadoTheme.spacing
     val enWindows = LocalEsEscritorio.current
     val foco = remember { FocusRequester() }
-    var mostrarEditor by rememberSaveable(totalCents, recibidoInicialCents) {
-        mutableStateOf(recibidoInicialCents != null)
+    var mostrarEditor by rememberSaveable(totalCents, recibidoInicialCents, preparando) {
+        mutableStateOf(preparando || recibidoInicialCents != null)
     }
     var recibido by rememberSaveable(totalCents, recibidoInicialCents) { mutableIntStateOf(recibidoInicialCents ?: 0) }
     var conservaSugerencia by rememberSaveable(totalCents, recibidoInicialCents) { mutableStateOf(recibidoInicialCents != null) }
@@ -79,6 +80,10 @@ internal fun EfectivoRecibidoEnMesa(
     }
     fun confirmar() {
         if (puedeConfirmar && recibido >= totalCents && recibido > 0) onConfirm(recibido)
+    }
+    fun borrarRecibido() {
+        recibido = 0
+        conservaSugerencia = false
     }
 
     AvoqadoModalBottomSheet(
@@ -108,6 +113,10 @@ internal fun EfectivoRecibidoEnMesa(
                         confirmar()
                         return@onPreviewKeyEvent true
                     }
+                    if (preparando && evento.key == Key.C) {
+                        borrarRecibido()
+                        return@onPreviewKeyEvent true
+                    }
                     teclear(evento.utf16CodePoint.takeIf { it > 0 }?.toChar(), evento.key == Key.Backspace)
                 }
                 .focusable()
@@ -124,7 +133,12 @@ internal fun EfectivoRecibidoEnMesa(
                 )
                 CloseButton(onClick = onDismiss)
             }
-            RenglonDeImporte(if (esUltimo) "Último pago por confirmar" else "Abono a la mesa", formatMoneyFromCents(totalCents), true)
+            val etiqueta = when {
+                preparando -> "Monto de este pago"
+                esUltimo -> "Último pago por confirmar"
+                else -> "Abono a la mesa"
+            }
+            RenglonDeImporte(etiqueta, formatMoneyFromCents(totalCents), true)
             if (!puedeConfirmar) {
                 Text(
                     PaymentFlowViewModel.ABONO_SIN_CONEXION,
@@ -135,6 +149,7 @@ internal fun EfectivoRecibidoEnMesa(
                 OutlinedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(espacio.md)) {
                         RenglonDeImporte("Efectivo recibido", formatMoneyFromCents(recibido), true, MaterialTheme.typography.displayMedium)
+                        if (preparando) BorrarMonto(recibido != 0, ::borrarRecibido)
                     }
                 }
                 TecladoDePago(true, { it.forEach { digito -> teclear(digito, false) } }, { teclear(null, true) })
@@ -144,7 +159,11 @@ internal fun EfectivoRecibidoEnMesa(
                     else -> AvisoDeCambioEnMesa("Cambio a devolver", formatMoneyFromCents(recibido - totalCents))
                 }
                 PrimaryButton(
-                    text = if (esUltimo) "Revisar último pago" else "Registrar ${formatMoneyFromCents(totalCents)} en efectivo",
+                    text = when {
+                        preparando -> "Preparar efectivo"
+                        esUltimo -> "Revisar último pago"
+                        else -> "Registrar ${formatMoneyFromCents(totalCents)} en efectivo"
+                    },
                     onClick = ::confirmar,
                     enabled = recibido >= totalCents && recibido > 0,
                     modifier = Modifier.sinTeclasDeClic(enWindows),
@@ -153,7 +172,11 @@ internal fun EfectivoRecibidoEnMesa(
                 )
             } else {
                 Text(
-                    if (esUltimo) "Elige cuánto recibiste para revisar el último pago." else "Toca el billete recibido para registrar el pago.",
+                    when {
+                        preparando -> "Elige cuánto recibiste para agregar el efectivo a los pagos por registrar."
+                        esUltimo -> "Elige cuánto recibiste para revisar el último pago."
+                        else -> "Toca el billete recibido para registrar el pago."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -9,6 +9,8 @@ import com.avoqado.pos.areatickets.data.IntentoDeVale
 import com.avoqado.pos.areatickets.data.IssueAreaTicketLineRequest
 import com.avoqado.pos.areatickets.data.ValeSinConfirmar
 import com.avoqado.pos.payment.domain.PendientesDeTarjeta
+import com.avoqado.pos.payment.domain.PersistenciaPreparacionDeMesa
+import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.transactions.data.model.PendingCustomerAssignment
 import com.avoqado.pos.core.domain.PlanSnapshot
 import com.avoqado.pos.core.domain.retainNewestPlan
@@ -453,6 +455,86 @@ class SecureStorage @Inject constructor(
 
     fun guardarAjustesDeTarjetas(venueId: String, json: String?) {
         plainPrefs.edit().putString("giftCardSettings.$venueId", json ?: "null").apply()
+    }
+
+    // SharedPreferences puede cambiar en memoria incluso si commit() falla. Ese valor no autoriza un cobro.
+    private var preparacionesDeMesaInciertas: MutableSet<String>? = null
+
+    @Synchronized
+    fun leerPreparacionDeMesa(venueId: String, orderId: String): PreparacionDeMesa? {
+        val operador = checkNotNull(operadorDePreparacion(venueId, orderId, generacion)) { "Cambió la sesión de la mesa" }
+        val planes = leerPreparacionesDeMesa(llaveDePreparacion(venueId, orderId))
+        check(planes.none { (id, plan) -> id != operador && plan.intento != null }) {
+            "Esta cuenta tiene un cobro pendiente de otro operador"
+        }
+        return planes[operador]
+    }
+
+    /**
+     * Compara la revisión durable antes de guardar. Crear requiere [revisionEsperada] nula.
+     * Un intento se guarda con el sello de quien lo autorizó, antes de pedir dinero al motor.
+     */
+    @Synchronized
+    fun guardarPreparacionDeMesa(
+        venueId: String,
+        orderId: String,
+        revisionEsperada: Long?,
+        preparacion: PreparacionDeMesa,
+        selloEsperado: Long = generacion,
+    ): Boolean {
+        val operador = operadorDePreparacion(venueId, orderId, selloEsperado) ?: return false
+        val llave = llaveDePreparacion(venueId, orderId)
+        val planes = runCatching { leerPreparacionesDeMesa(llave) }.getOrNull() ?: return false
+        val anterior = planes[operador]
+        if (anterior?.revision != revisionEsperada || revisionEsperada == Long.MAX_VALUE) return false
+        if (planes.any { (id, plan) -> id != operador && plan.intento != null }) return false
+        val intentoAnterior = anterior?.intento
+        if (intentoAnterior != null && preparacion.intento != null) return false
+
+        val siguiente = preparacion.copy(revision = (revisionEsperada ?: 0) + 1)
+        if (!PersistenciaPreparacionDeMesa.esValido(operador, siguiente)) return false
+        return confirmarPreparacionesDeMesa(llave, planes + (operador to siguiente))
+    }
+
+    @Synchronized
+    fun retirarPreparacionDeMesa(
+        venueId: String,
+        orderId: String,
+        revisionEsperada: Long,
+        selloEsperado: Long = generacion,
+    ): Boolean {
+        val operador = operadorDePreparacion(venueId, orderId, selloEsperado) ?: return false
+        val llave = llaveDePreparacion(venueId, orderId)
+        val planes = runCatching { leerPreparacionesDeMesa(llave) }.getOrNull() ?: return false
+        val anterior = planes[operador] ?: return false
+        if (anterior.revision != revisionEsperada || anterior.revision == Long.MAX_VALUE ||
+            anterior.intento != null || anterior.numerosAutorizados.isNotEmpty()
+        ) return false
+        // Quitamos su contenido y conservamos una revisión vacía para vetar escrituras de una pantalla vieja.
+        val retirada = PreparacionDeMesa(revision = anterior.revision + 1, siguienteNumero = anterior.siguienteNumero)
+        return confirmarPreparacionesDeMesa(llave, planes + (operador to retirada))
+    }
+
+    private fun operadorDePreparacion(venueId: String, orderId: String, sello: Long): String? =
+        userId?.takeIf { it.isNotBlank() && generacion == sello && this.venueId == venueId && orderId.isNotBlank() }
+
+    private fun llaveDePreparacion(venueId: String, orderId: String) = "preparacionMesa.${venueId.length}.$venueId.$orderId"
+
+    private fun leerPreparacionesDeMesa(llave: String): Map<String, PreparacionDeMesa> {
+        check(preparacionesDeMesaInciertas?.contains(llave) != true) { "No consta la escritura del plan de cobro" }
+        return PersistenciaPreparacionDeMesa.leer(prefs.getString(llave, null))
+    }
+
+    private fun confirmarPreparacionesDeMesa(llave: String, planes: Map<String, PreparacionDeMesa>): Boolean {
+        val guardado = runCatching {
+            val editor = prefs.edit()
+            editor.putString(llave, PersistenciaPreparacionDeMesa.escribir(planes)).commit()
+        }.getOrDefault(false)
+        if (!guardado) {
+            val inciertas = preparacionesDeMesaInciertas ?: mutableSetOf<String>().also { preparacionesDeMesaInciertas = it }
+            inciertas.add(llave)
+        }
+        return guardado
     }
 
     var accessToken: String?

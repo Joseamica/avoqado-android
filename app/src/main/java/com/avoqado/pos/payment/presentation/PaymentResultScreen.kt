@@ -99,6 +99,8 @@ fun PaymentResultScreen(
      */
     methodLabel: String? = null,
     changeCents: Int = 0,
+    /** Codex v5 #7: el cambio sumado de un registro de Mesas (varios efectivos, o uno antes de una tarjeta). */
+    cambioDeVariosPagos: Boolean = false,
     /** Redondeo de efectivo: «Venta $39.92 · Redondeo +$0.08» en gris bajo lo cobrado ([totalCents]). null = sin redondeo. */
     lineaDeRedondeo: String? = null,
     isQueued: Boolean = false,
@@ -326,7 +328,7 @@ fun PaymentResultScreen(
                 }
             }
 
-            if (method == PaymentMethod.CASH && methodLabel == null && changeCents > 0) {
+            if ((method == PaymentMethod.CASH && methodLabel == null || cambioDeVariosPagos) && changeCents > 0) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                 Text(
                     text = "Cambio: ${formatMoney(changeCents / 100.0)}",

@@ -22,6 +22,8 @@ class UltimoPagoDeMesa(
     val recibidoCents: Int? = null,
     val cambioCents: Int? = null,
     val redondeoCents: Int = 0,
+    val propinaRegistradaCents: Int? = null,
+    val urlDelReciboDelPago: String? = null,
 )
 
 data class EstadoDeLaCuenta(

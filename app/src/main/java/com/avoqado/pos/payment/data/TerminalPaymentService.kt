@@ -685,6 +685,7 @@ class TerminalPaymentService @Inject constructor(
          * entró en medio, contesta 412 `ORDER_BALANCE_CHANGED` sin tocar la terminal. null = cualquier otro cobro (el cuerpo sale igual).
          */
         expectedRemainingCents: Int? = null,
+        requestIdPreparado: String? = null,
     ): TerminalPaymentResult {
         val antesDeEnviar = antesDelProximoEnvio
         antesDelProximoEnvio = null
@@ -694,7 +695,7 @@ class TerminalPaymentService @Inject constructor(
         val venueId = secureStorage.venueId ?: return TerminalPaymentResult.Error("No venue selected")
         val token = secureStorage.accessToken ?: return TerminalPaymentResult.Error("Not authenticated")
 
-        val requestId = UUID.randomUUID().toString()
+        val requestId = requestIdPreparado ?: UUID.randomUUID().toString()
         // Desde este instante la tarjeta PUEDE cobrarse. Hasta que el desenlace conste,
         // este id es lo único que permite preguntar "¿cómo quedó?" en vez de cobrar de nuevo.
         val context = JSONObject().put("requestId", requestId).put("venueId", venueId)

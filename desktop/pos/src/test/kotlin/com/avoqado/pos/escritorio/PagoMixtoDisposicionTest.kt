@@ -92,7 +92,7 @@ class PagoMixtoDisposicionTest {
                     VistaDelPagoMixto(
                         cabecera = { Text("Dividir cuenta") },
                         cuenta = { PagosDelCobro(cuenta, onPropina = {}, propinaPorCobrarCents = 10_000) },
-                        saldo = { SaldoDeMesa(70_000, 40_000, true, null) },
+                        saldo = { SaldoDeMesa(70_000, null) },
                         cobro = { Column(it) { Text("Monto") } },
                         pie = {},
                     )
@@ -115,6 +115,49 @@ class PagoMixtoDisposicionTest {
         val monto = onNodeWithTag("EditorPagoMixto").getUnclippedBoundsInRoot()
         assertTrue(resumen.right <= monto.left)
         assertEquals(resumen.top, monto.top)
+    }
+
+    @Test fun `PANTALLA COMPLETA Volver a Mesas está arriba a la izquierda y durante el registro no sale`() = runComposeUiTest {
+        val procesando = mutableStateOf(false)
+        var cancelaciones = 0
+        val saldo = EstadoDeLaCuenta(10_000, 0, 10_000, 0, false, emptyList())
+        setContent {
+            CompositionLocalProvider(
+                LocalEsEscritorio provides true,
+                LocalConfiguration provides configuracionDeAndroid(840.dp, 504.dp, 1f),
+            ) {
+                MaterialTheme {
+                    Box(Modifier.size(840.dp, 504.dp)) {
+                        PaymentMethodSelectionScreen(
+                            paymentContext = PaymentContext(subtotalCents = 10_000),
+                            onMethodSelected = {},
+                            onCancel = { cancelaciones++ },
+                            pagoMixto = PagoMixtoVisible(
+                                saldo, "mesa", "Mesa 4 · Cuenta", null, emptyMap(), {},
+                                {}, { _, _ -> }, { _, _ -> }, {}, false, null,
+                                ultimoPago = UltimoPagoDeMesa(10_000, "Transferencia").takeIf { procesando.value },
+                                registrando = procesando.value,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        val volver = onNodeWithText("Volver a Mesas").assertIsDisplayed().assertIsEnabled()
+        val caja = volver.getUnclippedBoundsInRoot()
+        val panelCuenta = onNodeWithTag("ResumenPagoMixto").getUnclippedBoundsInRoot()
+        val panelEditor = onNodeWithTag("EditorPagoMixto").getUnclippedBoundsInRoot()
+        assertTrue(caja.bottom - caja.top >= 44.dp)
+        assertTrue(caja.bottom <= panelCuenta.top && caja.bottom <= panelEditor.top)
+        assertTrue(caja.left < panelEditor.left)
+        volver.performClick()
+        runOnIdle {
+            assertEquals(1, cancelaciones)
+            procesando.value = true
+        }
+        volver.assertDoesNotExist()
+        onNodeWithText("Cobrando…").assertIsDisplayed()
+        runOnIdle { assertEquals(1, cancelaciones) }
     }
 
     @Test fun `la revisión de efectivo y método manual deja que el resultado indique el estado de la cuenta`() = runComposeUiTest {
@@ -162,8 +205,6 @@ class PagoMixtoDisposicionTest {
 
         repeat(2) {
             val falta = onNodeWithText("Por pagar").assertIsDisplayed().getUnclippedBoundsInRoot()
-            val pagado = onNodeWithText("Ya pagado", substring = true).assertIsDisplayed()
-                .getUnclippedBoundsInRoot()
             val finalizar = onNodeWithText("Finalizar cobro").assertIsDisplayed().assertIsNotEnabled()
                 .getUnclippedBoundsInRoot()
             val efectivo = onNodeWithText("Efectivo exacto").assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -171,7 +212,7 @@ class PagoMixtoDisposicionTest {
             onNodeWithText("Otro billete", substring = true).assertIsDisplayed()
             onNodeWithText("Tarjeta").assertIsDisplayed()
             onNodeWithText("Otro método", substring = true).assertIsDisplayed()
-            assertTrue(finalizar.top >= falta.bottom && finalizar.top >= pagado.bottom)
+            assertTrue(finalizar.top >= falta.bottom)
             assertTrue(efectivo.top >= teclado.bottom)
             if (it == 0) {
                 onNodeWithText("Mesa 4 · Cuenta").performClick()

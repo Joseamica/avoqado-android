@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -23,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandMore
@@ -47,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,7 +63,6 @@ import androidx.compose.ui.unit.sp
 import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
-import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.AtajoDeTeclado
 import com.avoqado.pos.designsystem.components.BarreraDeAtajos
 import com.avoqado.pos.designsystem.components.CloseButton
@@ -72,6 +75,7 @@ import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.payment.data.model.PaymentContext
 import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.payment.data.model.PaymentMethod
+import com.avoqado.pos.payment.domain.FormaPreparadaDeMesa
 import kotlin.math.ceil
 import com.avoqado.pos.core.util.aCentavos
 import androidx.compose.runtime.LaunchedEffect
@@ -145,10 +149,17 @@ fun PaymentMethodSelectionScreen(
     val conMaquina = maquina != null && LocalEsEscritorio.current
     val metodosVigentes by rememberUpdatedState(metodosHabilitados)
     val sinRedVigente by rememberUpdatedState(sinRed)
-    val puedeConfirmarRecepcion by rememberUpdatedState(!sinRed || pagoMixto?.recepcionMixtaEsUltima == true)
     val gris = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
     val amountCents = paymentContext.totalCents
-    val porPagarCents = pagoMixto?.porPagarCon(paymentContext.tipCents) ?: amountCents
+    val preparacion = pagoMixto?.preparacion
+    val puedeConfirmarRecepcion by rememberUpdatedState(
+        !sinRed || pagoMixto?.recepcionMixtaEsUltima == true ||
+            preparacion?.let { it.intento == null && it.numerosAutorizados.isEmpty() } == true,
+    )
+    val propinaPendiente = preparacion?.propinaPendienteCents ?: paymentContext.tipCents
+    val porPagarCents = pagoMixto?.porPagarCon(propinaPendiente) ?: amountCents
+    val importePreparado = preparacion?.pagos?.sumOf { it.montoCents } ?: 0
+    val faltaRepartir = (porPagarCents - importePreparado).coerceAtLeast(0)
     val renglonesParaVer = pagoMixto?.cuenta?.renglones ?: paymentContext.items
     val suggestions = remember(efectivoCents) { calculateCashSuggestions(efectivoCents) }
     var showCustomCashSheet by remember { mutableStateOf(false) }
@@ -158,24 +169,63 @@ fun PaymentMethodSelectionScreen(
     var showItemsSheet by remember(pagoMixto?.apertura) { mutableStateOf(false) }
     var showManualMethodSheet by remember { mutableStateOf(false) }
     var montoDeOtraForma by remember { mutableStateOf<Int?>(null) }
-    var montoTecleado by rememberSaveable(pagoMixto?.apertura, amountCents, porPagarCents) {
-        mutableStateOf(amountCents.takeIf { it != porPagarCents })
+    val montoDeParte = amountCents.takeIf { preparacion == null && (it != porPagarCents || paymentContext.splitType == "CUSTOMAMOUNT") }
+    var montoTecleado by rememberSaveable(pagoMixto?.apertura, montoDeParte, faltaRepartir, preparacion?.pagos) {
+        mutableStateOf(montoDeParte)
     }
+    var usoTodoElSaldo by rememberSaveable(pagoMixto?.apertura, montoDeParte, faltaRepartir, preparacion?.pagos) { mutableStateOf(false) }
+    var numeroEnEdicion by rememberSaveable(pagoMixto?.apertura) { mutableStateOf<Long?>(null) }
+    // Casilla «Recibí» (v5): lo que dio el cliente, por billete o tecleado; se olvida al cambiar los pagos de la lista.
+    var billeteEnRevision by rememberSaveable(pagoMixto?.apertura, faltaRepartir, preparacion?.pagos) { mutableStateOf<Int?>(null) }
+    var escribiendoRecibido by rememberSaveable(pagoMixto?.apertura, faltaRepartir, preparacion?.pagos) { mutableStateOf(false) }
+    val pagoEnEdicion = preparacion?.pagos?.firstOrNull { it.numero == numeroEnEdicion }
     val ultimoPago = pagoMixto?.ultimoPago
-    val registrando = pagoMixto?.registrando == true
-    fun montoActual() = montoTecleado ?: porPagarCents
+    val preparando = preparacion != null && preparacion.intento == null && preparacion.numerosAutorizados.isEmpty()
+    val registrando = pagoMixto?.registrando == true || (preparacion != null && !preparando)
+    val hayPreparados = preparacion?.pagos?.isNotEmpty() == true
+    val abonoARegistrar = preparacion?.pagos?.firstOrNull()?.takeIf { faltaRepartir > 0 }
+    val efectivoDelUltimoPreparado = preparacion?.pagos?.lastOrNull()
+        ?.takeIf { faltaRepartir == 0 && it.forma is FormaPreparadaDeMesa.Efectivo }
+        ?.let { pagoMixto?.efectivoDeLaUltimaFila?.invoke() ?: it.montoCents }
+    // Codex v5 #8: otra caja pudo cobrar y dejar los pagos listos por encima de lo que se debe: no se finaliza así.
+    val sobreasignado = hayPreparados && importePreparado > porPagarCents
+    // Sin red sólo se registra UN efectivo que liquida (el motor lo exige): con varias filas, se espera la red.
+    val precisaRedParaRegistrar = hayPreparados && sinRed &&
+        (faltaRepartir > 0 || (preparacion?.pagos?.size ?: 0) > 1 ||
+            preparacion?.pagos?.any { it.forma is FormaPreparadaDeMesa.Tarjeta } == true)
+    val editarPreparado: ((Long) -> Unit)? = if (preparando && metodosHabilitados && !registrando) {
+        { numero -> showItemsSheet = false; numeroEnEdicion = numero }
+    } else null
+    val verRegistrado: ((String) -> Unit)? = if (pagoMixto != null && preparacion != null && !registrando) {
+        { id -> showItemsSheet = false; pagoMixto.onVerRegistrado(id) }
+    } else null
+    fun montoActual() = montoTecleado ?: if (usoTodoElSaldo || (preparacion == null && sinRedVigente)) faltaRepartir else 0
+    fun efectivoNecesario(): Int = if (preparando && montoActual() == faltaRepartir) {
+        pagoMixto?.efectivoParaPreparar?.invoke(montoActual()) ?: montoActual()
+    } else montoActual()
     fun editarMonto(tecla: Char?, borrar: Boolean): Boolean {
-        if (!montoEditable(metodosVigentes, montoActual(), porPagarCents)) return false
-        montoTecleado = montoConTecla(montoTecleado ?: 0, tecla, borrar) ?: return false
+        if (escribiendoRecibido) {
+            if (!metodosVigentes || !preparando) return false
+            val nuevo = montoConTecla(billeteEnRevision ?: 0, tecla, borrar) ?: return false
+            billeteEnRevision = nuevo.takeIf { it > 0 }
+            return true
+        }
+        if (!montoEditable(metodosVigentes && (preparacion == null || preparando), montoActual(), faltaRepartir)) return false
+        montoTecleado = montoConTecla(if (borrar) montoActual() else montoTecleado ?: 0, tecla, borrar) ?: return false
+        usoTodoElSaldo = false
         return true
     }
     fun puedeCobrarMonto(monto: Int = montoActual()) =
-        metodosVigentes && montoValidoParaCobrar(monto, porPagarCents) && (!sinRedVigente || monto == porPagarCents)
+        metodosVigentes && montoValidoParaCobrar(monto, faltaRepartir) &&
+            (preparando || preparacion == null && (!sinRedVigente || monto == porPagarCents))
 
     fun registrarOtroMetodo(method: com.avoqado.pos.payment.domain.ManualPaymentChoice) {
         val monto = montoDeOtraForma
         if (pagoMixto == null) onManualMethodSelected?.invoke(method)
-        else if (monto != null && puedeCobrarMonto(monto)) pagoMixto.onOtros.invoke(method, monto)
+        else if (monto != null && puedeCobrarMonto(monto)) {
+            if (preparando) pagoMixto.onPrepararOtro(monto, method)
+            else pagoMixto.onOtros(method, monto)
+        }
     }
     // D57: la tarjeta elegida en «¿Cómo pagó el cliente?» que espera el «Fue otra terminal» del aviso.
     var tarjetaPorConfirmar by remember { mutableStateOf<com.avoqado.pos.payment.domain.ManualPaymentChoice?>(null) }
@@ -191,10 +241,38 @@ fun PaymentMethodSelectionScreen(
         }
     }
     val enVentanaDeEfectivo = pagoMixto?.montoRecibido != null
-    val hayHojaMixta = enVentanaDeEfectivo || showManualMethodSheet || showItemsSheet || tarjetaPorConfirmar != null
+    // El billete elegido ya no es una hoja (v5): los métodos siguen a la vista y Efectivo lo usa.
+    val hayHojaMixta = enVentanaDeEfectivo || showManualMethodSheet || showItemsSheet ||
+        tarjetaPorConfirmar != null || pagoEnEdicion != null
+    fun limpiarMonto(): Boolean {
+        if (escribiendoRecibido && !hayHojaMixta) {
+            billeteEnRevision = null
+            escribiendoRecibido = false
+            return true
+        }
+        if (hayHojaMixta || ultimoPago != null || registrando || !metodosVigentes ||
+            (preparacion != null && !preparando) || montoActual() == 0
+        ) return false
+        montoTecleado = 0
+        usoTodoElSaldo = false
+        billeteEnRevision = null
+        return true
+    }
     fun puedeElegirMetodoMixto() = !hayHojaMixta && ultimoPago == null && puedeCobrarMonto()
+    // Codex v5 #2: «Recibí» abierta y vacía es $0 recibidos, no «exacto».
+    fun recibidoParaCobrar(): Int? = if (escribiendoRecibido) billeteEnRevision ?: 0 else billeteEnRevision
     fun elegirEfectivoMixto() {
-        if (puedeElegirMetodoMixto()) pagoMixto?.onEfectivoExacto?.invoke(montoActual())
+        if (pagoMixto != null && puedeElegirMetodoMixto()) {
+            if (preparando) {
+                // Con «Recibí» lleno (o abierta, aunque vacía), se compara contra el efectivo que se pide (ya redondeado).
+                // Codex v5 #1: lo capturado SIEMPRE viaja con la fila, aunque hoy sea exacto: si otra fila cambia, el motor revisa.
+                val recibido = recibidoParaCobrar()
+                if (!efectivoAlcanza(efectivoNecesario(), recibido)) return
+                billeteEnRevision = null
+                escribiendoRecibido = false
+                pagoMixto.onPrepararEfectivo(montoActual(), recibido)
+            } else pagoMixto.onEfectivoExacto(montoActual())
+        }
     }
     AtajoDeTeclado(
         Key.F5,
@@ -216,7 +294,10 @@ fun PaymentMethodSelectionScreen(
     fun elegirTarjeta() {
         if (!metodosVigentes || !tarjetaDisponible || enVentanaDeEfectivo) return
         if (pagoMixto == null) onMethodSelected(PaymentMethod.CARD)
-        else if (puedeElegirMetodoMixto()) pagoMixto.onTarjeta(montoActual())
+        else if (puedeElegirMetodoMixto()) {
+            if (preparando) pagoMixto.onPrepararTarjeta(montoActual())
+            else pagoMixto.onTarjeta(montoActual())
+        }
     }
     AtajoDeTeclado(
         Key.F4,
@@ -225,21 +306,60 @@ fun PaymentMethodSelectionScreen(
     val elegirOtroPago: () -> Unit = {
         if (ultimoPago != null) {
             montoTecleado = null
+            usoTodoElSaldo = false
             pagoMixto?.onCambiarUltimo?.invoke(ultimoPago)
         } else onCancel()
     }
     val terminalDeRevisionDisponible = ultimoPago?.nombreTerminal == null ||
         (tarjetaDisponible && !sinRed && pagoMixto?.terminalDelUltimoPagoDisponible == true)
-    val finalizar: (() -> Unit)? = ultimoPago
+    val finalizarUltimo: (() -> Unit)? = ultimoPago
         ?.takeIf { !registrando && metodosHabilitados && terminalDeRevisionDisponible && !hayHojaMixta }
         ?.let { pago -> { if (metodosVigentes) pagoMixto?.onFinalizar?.invoke(pago) } }
-    AtajoDeTeclado(Key.Escape, activo = !registrando && (pagoMixto == null || !hayHojaMixta), accion = elegirOtroPago)
+    val finalizar = if (preparacion == null) finalizarUltimo else preparacion
+        .takeIf { preparando && !registrando && metodosHabilitados && !hayHojaMixta && hayPreparados && !precisaRedParaRegistrar && !sobreasignado }
+        ?.let { foto ->
+            {
+                if (metodosVigentes) {
+                    if (abonoARegistrar != null) pagoMixto?.onRegistrarAbono?.invoke(foto, abonoARegistrar.numero)
+                    else pagoMixto?.onRegistrarPreparados?.invoke(foto)
+                }
+            }
+        }
+    AtajoDeTeclado(Key.Escape, activo = !registrando && (pagoMixto == null || !hayHojaMixta)) {
+        if (billeteEnRevision != null || escribiendoRecibido) {
+            billeteEnRevision = null
+            escribiendoRecibido = false
+        } else elegirOtroPago()
+    }
     AtajoDeTeclado(Key.F12, activo = finalizar != null) { finalizar?.invoke() }
     if (registrando) BarreraDeAtajos()
     val enWindows = LocalEsEscritorio.current
 
     if (pagoMixto != null) {
         val foco = remember { androidx.compose.ui.focus.FocusRequester() }
+        // Botón Efectivo (v5): dice si es exacto, cuánto devolver o cuánto falta recibir, según la casilla «Recibí».
+        val recibidoEnCasilla = billeteEnRevision
+        val estadoDelRecibido = recibidoContra(efectivoNecesario(), recibidoEnCasilla)
+        val subEfectivo: String? = if (!preparando) null else if (!puedeCobrarMonto()) "Escribe el monto primero" else when (estadoDelRecibido) {
+            is Recibido.Devuelve -> if (estadoDelRecibido.cents > 0) "Devuelve ${formatMoneyFromCents(estadoDelRecibido.cents)}"
+                else "Exacto ${formatMoneyFromCents(efectivoNecesario())}"
+            is Recibido.Falta -> "Falta recibir ${formatMoneyFromCents(estadoDelRecibido.cents)}"
+            Recibido.SinDato -> if (escribiendoRecibido) "Escribe lo que te dieron" else "Exacto ${formatMoneyFromCents(efectivoNecesario())}"
+        }
+        val efectivoConCambio = preparando && puedeCobrarMonto() && (estadoDelRecibido as? Recibido.Devuelve)?.cents?.let { it > 0 } == true
+        val efectivoHabilitado = puedeElegirMetodoMixto() && (!preparando || efectivoAlcanza(efectivoNecesario(), recibidoParaCobrar()))
+        val elegirMetodoDelNegocio: (com.avoqado.pos.payment.domain.TenderTypeOption) -> Unit = { tender ->
+            if (metodosVigentes && puedeElegirMetodoMixto()) {
+                val opcion = com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender(tender)
+                montoDeOtraForma = montoActual()
+                if (com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado.aplica(opcion)) tarjetaPorConfirmar = opcion
+                else {
+                    registrarOtroMetodo(opcion)
+                    montoDeOtraForma = null
+                    runCatching { foco.requestFocus() }
+                }
+            }
+        }
         LaunchedEffect(hayHojaMixta, ultimoPago) {
             if (!hayHojaMixta) runCatching { foco.requestFocus() }
         }
@@ -250,29 +370,37 @@ fun PaymentMethodSelectionScreen(
                     !hayHojaMixta && ultimoPago == null &&
                         e.type == KeyEventType.KeyDown && !e.isCtrlPressed && !e.isAltPressed &&
                         !e.isMetaPressed && !e.isShiftPressed &&
-                        editarMonto(e.utf16CodePoint.takeIf { it > 0 }?.toChar(), e.key == Key.Backspace)
+                        if (e.key == Key.C) limpiarMonto()
+                        else editarMonto(e.utf16CodePoint.takeIf { it > 0 }?.toChar(), e.key == Key.Backspace)
                 }
                 .focusable(),
         ) {
             VistaDelPagoMixto(
-                cabecera = { mostrarCuenta ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                cabecera = {},
+                cabeceraGlobal = { mostrarCuenta ->
+                    if (mostrarCuenta || !registrando) Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = AvoqadoTheme.spacing.lg),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs),
                     ) {
-                        if (!registrando) CircleBackButton(onClick = elegirOtroPago)
+                        if (!registrando && ultimoPago == null) {
+                            // 48 dp de alto también en WINDOWS (allá Material no agranda el área de toque sola): en la CPad se toca con el dedo.
+                            TextButton(onClick = onCancel, enabled = !hayHojaMixta, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                                Spacer(Modifier.size(AvoqadoTheme.spacing.xs))
+                                Text("Volver a Mesas")
+                                TeclaDeAtajo("Esc", Modifier.padding(start = AvoqadoTheme.spacing.xs))
+                            }
+                        }
                         if (mostrarCuenta) {
                             TextButton(onClick = { showItemsSheet = true }, modifier = Modifier.weight(1f)) {
                                 Text(pagoMixto.titulo, style = MaterialTheme.typography.titleSmall)
                                 Icon(Icons.Filled.ExpandMore, contentDescription = "Ver cuenta", modifier = Modifier.size(18.dp))
                             }
                         } else {
-                            Text("Mesas", style = MaterialTheme.typography.titleSmall)
-                            if (!registrando) TeclaDeAtajo("Esc")
                             Spacer(Modifier.weight(1f))
                         }
-                        if (onSplitImporte != null && ultimoPago == null) TextButton(onClick = onSplitImporte, enabled = metodosHabilitados) {
+                        if (onSplitImporte != null && ultimoPago == null && !hayPreparados) TextButton(onClick = onSplitImporte, enabled = metodosHabilitados) {
                             Text("Dividir cuenta")
                         }
                     }
@@ -280,22 +408,40 @@ fun PaymentMethodSelectionScreen(
                 cuenta = {
                     PagosDelCobro(
                         cuenta = pagoMixto.cuenta,
-                        onPropina = onAbrirPropina.takeIf { ultimoPago == null },
+                        onPropina = onAbrirPropina.takeIf { ultimoPago == null && !hayPreparados },
                         tituloCuenta = pagoMixto.titulo,
                         items = renglonesParaVer,
-                        propinaPorCobrarCents = paymentContext.tipCents,
+                        propinaPorCobrarCents = propinaPendiente,
                         propinaHabilitada = metodosHabilitados,
                         comprobantes = pagoMixto.comprobantes,
                         onImprimirComprobante = pagoMixto.onImprimirComprobante,
                         habilitarImpresion = !registrando && !pagoMixto.imprimiendo && !sinRed,
                         mesero = pagoMixto.mesero,
+                        preparados = preparacion?.pagos.orEmpty(),
+                        efectivoDelUltimoPreparado = efectivoDelUltimoPreparado,
+                        onEditarPreparado = editarPreparado,
+                        onVerRegistrado = verRegistrado,
+                        acotada = true,
+                        modifier = Modifier.weight(1f),
                     )
                     pagoMixto.mensajeDeImpresion?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 },
                 saldo = {
+                    // «Por pagar» = lo que aún no tiene forma de pago; «Saldo de la mesa» = lo que se debe (founder, 29-nov).
                     SaldoDeMesa(
-                        porPagarCents, pagoMixto.cuenta.pagadoCents, paymentContext.tipCents > 0, finalizar,
+                        porPagarCents = if (saldoPorConfirmar) pagoMixto.cuenta.faltaCents else faltaRepartir,
+                        finalizar = finalizar,
                         saldoPorConfirmar = saldoPorConfirmar,
+                        saldoDeLaMesaCents = porPagarCents.takeIf { hayPreparados && !saldoPorConfirmar },
+                        textoAccion = abonoARegistrar?.let { abono ->
+                            "Cobrar abono de ${formatMoneyFromCents(abono.montoCents)}" +
+                                if ((preparacion?.pagos?.size ?: 0) > 1) " · ${abono.forma.etiquetaDePreparado()}" else ""
+                        } ?: "Finalizar cobro",
+                        avisoDeRegistro = when {
+                            sobreasignado -> "Los pagos listos suman más de lo que debe la mesa. Corrige o quita uno."
+                            precisaRedParaRegistrar -> "Conéctate para cobrar estos pagos."
+                            else -> null
+                        },
                     )
                 },
                 cobro = { modifier ->
@@ -307,13 +453,49 @@ fun PaymentMethodSelectionScreen(
                         )
                     } else {
                         EditorDeMontoMixto(
-                            montoActual(), porPagarCents,
-                            editable = montoEditable(metodosHabilitados && !hayHojaMixta, montoActual(), porPagarCents),
+                            montoActual(), faltaRepartir,
+                            editable = montoEditable(
+                                metodosHabilitados && !hayHojaMixta && (preparacion == null || preparando),
+                                montoActual(), faltaRepartir,
+                            ),
                             onDigitos = { it.forEach { digito -> editarMonto(digito, false) } },
                             onBorrar = { editarMonto(null, true) },
                             modifier = modifier,
-                            onUsarSaldo = { montoTecleado = null },
+                            onUsarSaldo = {
+                                montoTecleado = null
+                                usoTodoElSaldo = true
+                                billeteEnRevision = null
+                                escribiendoRecibido = false
+                                foco.requestFocus()
+                            },
                             sinRed = sinRed,
+                            onLimpiarMonto = { if (limpiarMonto()) foco.requestFocus() },
+                            prepararEnLista = preparacion != null,
+                            sobreasignado = sobreasignado,
+                            billetes = if (preparando && puedeCobrarMonto()) billetesSugeridosParaMesa(efectivoNecesario()) else emptyList(),
+                            billeteElegido = billeteEnRevision,
+                            onBillete = {
+                                if (puedeElegirMetodoMixto()) {
+                                    billeteEnRevision = it
+                                    escribiendoRecibido = false
+                                    // En WINDOWS el clic se lleva el foco: el teclado de la PC debe seguir escribiendo aquí.
+                                    runCatching { foco.requestFocus() }
+                                }
+                            },
+                            recibido = if (preparando && puedeCobrarMonto()) {
+                                {
+                                    CasillaRecibido(
+                                        efectivoCents = efectivoNecesario(),
+                                        recibidoCents = billeteEnRevision,
+                                        escribiendo = escribiendoRecibido,
+                                        habilitada = puedeElegirMetodoMixto(),
+                                        onClick = {
+                                            escribiendoRecibido = !escribiendoRecibido
+                                            runCatching { foco.requestFocus() }
+                                        },
+                                    )
+                                }
+                            } else null,
                             aviso = {
                                 avisosDeMesa?.invoke()
                                 motivoDeshabilitado?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -321,7 +503,7 @@ fun PaymentMethodSelectionScreen(
                         )
                     }
                 },
-                pie = {
+                pie = { metodosAlLado ->
                     accionDelRegistro?.invoke()
                     if (ultimoPago == null) {
                         if (terminalsUnavailable && !sinRed) {
@@ -344,7 +526,7 @@ fun PaymentMethodSelectionScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        BotonesDePagoMixto(
+                        if (!metodosAlLado) BotonesDePagoMixto(
                             enWindows = enWindows,
                             metodosHabilitados = puedeElegirMetodoMixto(),
                             efectivo = { elegirEfectivoMixto() },
@@ -359,9 +541,44 @@ fun PaymentMethodSelectionScreen(
                                 }
                             },
                             tarjetaDisponible = tarjetaDisponible && !sinRed,
+                            subEfectivo = subEfectivo,
+                            efectivoConCambio = efectivoConCambio,
+                            efectivoHabilitado = efectivoHabilitado,
                         )
                     }
                 },
+                // Tercera columna (v5): sólo al preparar pagos; la máquina de efectivo sigue con su cobro de siempre.
+                metodos = if (preparacion != null) {
+                    { modifier ->
+                        ColumnaDeMetodosDeMesa(
+                            modifier = modifier,
+                            enWindows = enWindows,
+                            habilitados = puedeElegirMetodoMixto(),
+                            subEfectivo = subEfectivo,
+                            efectivoConCambio = efectivoConCambio,
+                            efectivoHabilitado = efectivoHabilitado,
+                            onEfectivo = {
+                                elegirEfectivoMixto()
+                                runCatching { foco.requestFocus() }
+                            },
+                            tarjetaDisponible = tarjetaDisponible && !sinRed,
+                            subTarjeta = when {
+                                sinRed -> "Necesita internet"
+                                terminalsUnavailable -> "Sin terminal conectada"
+                                else -> "Terminal de Avoqado"
+                            },
+                            onTarjeta = { elegirTarjeta() },
+                            metodosDelNegocio = metodosDelNegocioEnColumna(tenderTypes),
+                            onMetodoDelNegocio = elegirMetodoDelNegocio,
+                            onOtroMetodo = {
+                                if (puedeElegirMetodoMixto()) {
+                                    montoDeOtraForma = montoActual()
+                                    showManualMethodSheet = true
+                                }
+                            },
+                        )
+                    }
+                } else null,
             )
         }
     } else Column(
@@ -667,7 +884,8 @@ fun PaymentMethodSelectionScreen(
             amountCents = montoEnLaHoja,
             esPagoMixto = pagoMixto != null,
             esUltimo = pagoMixto != null && montoEnLaHoja == porPagarCents,
-            tenderTypes = tenderTypes,
+            preparando = preparacion != null,
+            tenderTypes = if (preparacion != null) tenderTypes.filter { it.baseMethod != "CASH" } else tenderTypes,
             onSelect = { method ->
                 showManualMethodSheet = false
                 when {
@@ -691,6 +909,7 @@ fun PaymentMethodSelectionScreen(
                         modifier = Modifier.fillMaxWidth().sinTeclasDeClic(enWindows),
                     ) { Text(com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO) }
                     val motivo = when {
+                        hayPreparados -> "Quita los pagos preparados para usar una tarjeta de regalo."
                         !saldoCompleto -> "Disponible al cobrar el saldo completo."
                         sinRed -> "Conéctate para usar una tarjeta de regalo."
                         else -> conductaDeSaldo.motivo
@@ -706,6 +925,7 @@ fun PaymentMethodSelectionScreen(
         AvisoDeTerminalDeAvoqadoDialog(
             amountCents = montoDeOtraForma ?: amountCents,
             revisarUltimoPago = pagoMixto != null && montoDeOtraForma == porPagarCents,
+            preparando = preparacion != null,
             onRegistrar = {
                 tarjetaPorConfirmar = null
                 if (metodosVigentes) registrarOtroMetodo(tarjeta)
@@ -724,6 +944,7 @@ fun PaymentMethodSelectionScreen(
             onConfirm = { if (metodosVigentes && puedeConfirmarRecepcion) onCashCustomSelected?.invoke(it) },
             onDismiss = pagoMixto.onCerrarRecepcion,
             recibidoInicialCents = pagoMixto.recibidoInicialCents,
+            preparando = preparacion != null,
         )
     } else if (metodosHabilitados && showCustomCashSheet) {
         CustomCashSheet(
@@ -737,6 +958,22 @@ fun PaymentMethodSelectionScreen(
         )
     }
 
+    if (pagoMixto != null && pagoEnEdicion != null && metodosHabilitados && preparando && !registrando) {
+        ModificarPagoPreparadoSheet(
+            pago = pagoEnEdicion,
+            maximoCents = faltaRepartir + pagoEnEdicion.montoCents,
+            onGuardar = {
+                numeroEnEdicion = null
+                if (metodosVigentes) pagoMixto.onModificarPreparado(pagoEnEdicion.numero, it)
+            },
+            onQuitar = {
+                numeroEnEdicion = null
+                if (metodosVigentes) pagoMixto.onQuitarPreparado(pagoEnEdicion.numero)
+            },
+            onDismiss = { numeroEnEdicion = null },
+        )
+    }
+
     if (showItemsSheet && pagoMixto != null) {
         AvoqadoModalBottomSheet(onDismissRequest = { showItemsSheet = false }, dragHandle = null, conXPropia = true) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(AvoqadoTheme.spacing.lg)) {
@@ -745,7 +982,7 @@ fun PaymentMethodSelectionScreen(
                 }
                 PagosDelCobro(
                     cuenta = pagoMixto.cuenta,
-                    onPropina = onAbrirPropina?.takeIf { ultimoPago == null }?.let { abrir ->
+                    onPropina = onAbrirPropina?.takeIf { ultimoPago == null && !hayPreparados }?.let { abrir ->
                         {
                             showItemsSheet = false
                             abrir()
@@ -753,12 +990,16 @@ fun PaymentMethodSelectionScreen(
                     },
                     tituloCuenta = pagoMixto.titulo,
                     items = renglonesParaVer,
-                    propinaPorCobrarCents = paymentContext.tipCents,
+                    propinaPorCobrarCents = propinaPendiente,
                     propinaHabilitada = metodosHabilitados,
                     comprobantes = pagoMixto.comprobantes,
                     onImprimirComprobante = pagoMixto.onImprimirComprobante,
                     habilitarImpresion = !registrando && !pagoMixto.imprimiendo && !sinRed,
                     mesero = pagoMixto.mesero,
+                    preparados = preparacion?.pagos.orEmpty(),
+                    efectivoDelUltimoPreparado = efectivoDelUltimoPreparado,
+                    onEditarPreparado = editarPreparado,
+                    onVerRegistrado = verRegistrado,
                 )
                 pagoMixto.mensajeDeImpresion?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             }
@@ -784,6 +1025,7 @@ private fun AvisoDeTerminalDeAvoqadoDialog(
     revisarUltimoPago: Boolean,
     onRegistrar: () -> Unit,
     onNoRegistrar: () -> Unit,
+    preparando: Boolean = false,
 ) {
     val aviso = com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado
     val enWindows = LocalEsEscritorio.current
@@ -804,7 +1046,11 @@ private fun AvisoDeTerminalDeAvoqadoDialog(
                 )
                 TextButton(onClick = onRegistrar, modifier = Modifier.sinTeclasDeClic(enWindows)) {
                     Text(
-                        if (revisarUltimoPago) "Fue otra terminal · Revisar último pago" else aviso.registrar(formatAmount(amountCents)),
+                        when {
+                            preparando -> "Fue otra terminal · Preparar pago"
+                            revisarUltimoPago -> "Fue otra terminal · Revisar último pago"
+                            else -> aviso.registrar(formatAmount(amountCents))
+                        },
                         style = MaterialTheme.typography.titleSmall,
                     )
                 }
@@ -839,6 +1085,7 @@ private fun ManualMethodSheet(
     onSelect: (com.avoqado.pos.payment.domain.ManualPaymentChoice) -> Unit,
     onDismiss: () -> Unit,
     tarjetaDeRegalo: (@Composable () -> Unit)?,
+    preparando: Boolean = false,
 ) {
     val enWindows = LocalEsEscritorio.current
     AvoqadoModalBottomSheet(
@@ -866,6 +1113,7 @@ private fun ManualMethodSheet(
                 if (esPagoMixto) CloseButton(onDismiss)
             }
             val registro = when {
+                preparando -> "Este pago · ${formatAmount(amountCents)}"
                 esUltimo -> "Último pago por confirmar · ${formatAmount(amountCents)}"
                 esPagoMixto -> "Abono a la mesa · ${formatAmount(amountCents)}"
                 else -> "Se registra ${formatAmount(amountCents)} como cobrado. No entra al corte de efectivo."
@@ -1527,31 +1775,42 @@ private fun BotonesDePagoMixto(
     tarjeta: () -> Unit,
     otraForma: () -> Unit,
     tarjetaDisponible: Boolean,
+    /** Al preparar pagos (v5): un solo «Efectivo» con su renglón (exacto, devuelve o falta) y sin «Otro billete». */
+    subEfectivo: String? = null,
+    efectivoConCambio: Boolean = false,
+    efectivoHabilitado: Boolean = metodosHabilitados,
 ) {
     val espacio = AvoqadoTheme.spacing
     val forma = RoundedCornerShape(50)
     val efectivoDividido: @Composable (Modifier) -> Unit = { modifier ->
-        val color = MaterialTheme.colorScheme
-        Surface(
-            modifier = modifier,
-            shape = forma,
-            color = if (metodosHabilitados) color.primary else color.onSurface.copy(alpha = 0.12f),
-            contentColor = if (metodosHabilitados) color.onPrimary else color.onSurface.copy(alpha = 0.38f),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BotonDeMetodoDeMesa(
-                    "Efectivo exacto",
-                    efectivo,
-                    metodosHabilitados,
-                    enWindows,
-                    Modifier.weight(1.15f),
-                    tecla = "F5",
-                )
-                Box(Modifier.size(width = 1.dp, height = 24.dp).background(LocalContentColor.current.copy(alpha = 0.38f)))
-                BotonDeMetodoDeMesa(
-                    "Otro billete", otroBillete, metodosHabilitados, enWindows, Modifier.weight(1f),
-                    icono = Icons.Filled.ExpandMore,
-                )
+        if (subEfectivo != null) {
+            TeclaDeMetodoDeMesa(
+                "Efectivo", subEfectivo, efectivoHabilitado, enWindows, efectivo, modifier, tecla = "F5",
+                estilo = if (efectivoConCambio) EstiloDeMetodo.VERDE else EstiloDeMetodo.SOLIDO, alto = 56.dp, forma = forma,
+            )
+        } else {
+            val color = MaterialTheme.colorScheme
+            Surface(
+                modifier = modifier,
+                shape = forma,
+                color = if (metodosHabilitados) color.primary else color.onSurface.copy(alpha = 0.12f),
+                contentColor = if (metodosHabilitados) color.onPrimary else color.onSurface.copy(alpha = 0.38f),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BotonDeMetodoDeMesa(
+                        "Efectivo exacto",
+                        efectivo,
+                        metodosHabilitados,
+                        enWindows,
+                        Modifier.weight(1.15f),
+                        tecla = "F5",
+                    )
+                    Box(Modifier.size(width = 1.dp, height = 24.dp).background(LocalContentColor.current.copy(alpha = 0.38f)))
+                    BotonDeMetodoDeMesa(
+                        "Otro billete", otroBillete, metodosHabilitados, enWindows, Modifier.weight(1f),
+                        icono = Icons.Filled.ExpandMore,
+                    )
+                }
             }
         }
     }
@@ -1591,6 +1850,130 @@ private fun BotonesDePagoMixto(
                         botones(Modifier.weight(1f))
                     }
                 }
+            }
+        }
+    }
+}
+
+private enum class EstiloDeMetodo { SOLIDO, VERDE, CONTORNO }
+
+/**
+ * Un método de pago grande (v5, 29-nov): nombre, su tecla de WINDOWS y un renglón chico («Exacto $20.00», «Devuelve $30.00»).
+ * [llenar]: en la columna «¿Cómo paga?» ocupa todo su espacio; en el pie mide [alto].
+ */
+@Composable
+private fun TeclaDeMetodoDeMesa(
+    texto: String,
+    sub: String?,
+    habilitado: Boolean,
+    enWindows: Boolean,
+    accion: () -> Unit,
+    modifier: Modifier = Modifier,
+    tecla: String? = null,
+    estilo: EstiloDeMetodo = EstiloDeMetodo.CONTORNO,
+    alto: androidx.compose.ui.unit.Dp = 56.dp,
+    forma: androidx.compose.ui.graphics.Shape = RoundedCornerShape(16.dp),
+    alineacion: Alignment.Horizontal = Alignment.CenterHorizontally,
+    llenar: Boolean = false,
+) {
+    val color = MaterialTheme.colorScheme
+    val espacio = AvoqadoTheme.spacing
+    val apagado = color.onSurface.copy(alpha = 0.38f)
+    val fondo = when {
+        !habilitado && estilo != EstiloDeMetodo.CONTORNO -> color.onSurface.copy(alpha = 0.12f)
+        estilo == EstiloDeMetodo.VERDE -> com.avoqado.pos.designsystem.theme.DiscountText
+        estilo == EstiloDeMetodo.SOLIDO -> color.primary
+        else -> color.surface
+    }
+    val contenido = when {
+        !habilitado -> apagado
+        estilo == EstiloDeMetodo.VERDE -> androidx.compose.ui.graphics.Color.White
+        estilo == EstiloDeMetodo.SOLIDO -> color.onPrimary
+        else -> color.onSurface
+    }
+    Surface(
+        modifier = modifier,
+        shape = forma,
+        color = fondo,
+        contentColor = contenido,
+        border = if (estilo == EstiloDeMetodo.CONTORNO) androidx.compose.foundation.BorderStroke(1.dp, color.outlineVariant) else null,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().then(if (llenar) Modifier.fillMaxSize() else Modifier.heightIn(min = alto))
+                .sinTeclasDeClic(enWindows)
+                .clickable(enabled = habilitado, role = Role.Button, onClick = accion)
+                .padding(horizontal = espacio.md, vertical = espacio.xs),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = alineacion,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(texto, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (tecla != null) TeclaDeAtajo(tecla, Modifier.padding(start = espacio.xs), color = LocalContentColor.current)
+            }
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/**
+ * La columna «¿Cómo paga?» (v5, 29-nov, como Toast): Efectivo y Tarjeta grandes, los métodos del negocio a la vista de dos en
+ * dos y «Otro método» al final (fijos y tarjeta de regalo). Llena todo el alto; si no caben, se desliza.
+ */
+@Composable
+private fun ColumnaDeMetodosDeMesa(
+    modifier: Modifier,
+    enWindows: Boolean,
+    habilitados: Boolean,
+    subEfectivo: String?,
+    efectivoConCambio: Boolean,
+    efectivoHabilitado: Boolean,
+    onEfectivo: () -> Unit,
+    tarjetaDisponible: Boolean,
+    subTarjeta: String,
+    onTarjeta: () -> Unit,
+    metodosDelNegocio: List<com.avoqado.pos.payment.domain.TenderTypeOption>,
+    onMetodoDelNegocio: (com.avoqado.pos.payment.domain.TenderTypeOption) -> Unit,
+    onOtroMetodo: () -> Unit,
+) {
+    val espacio = AvoqadoTheme.spacing
+    val hueco = 10.dp
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(espacio.sm)) {
+        Text(
+            "¿CÓMO PAGA?", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
+        )
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val pares = metodosDelNegocio.chunked(2)
+            val filas = 3 + pares.size
+            val caben = (maxHeight - hueco * (filas - 1)) / filas >= 52.dp
+            Column(
+                Modifier.fillMaxSize().then(if (caben) Modifier else Modifier.verticalScroll(rememberScrollState())),
+                verticalArrangement = Arrangement.spacedBy(hueco),
+            ) {
+                val renglon = if (caben) Modifier.weight(1f).heightIn(max = 150.dp) else Modifier.height(56.dp)
+                TeclaDeMetodoDeMesa(
+                    "Efectivo", subEfectivo, efectivoHabilitado, enWindows, onEfectivo, renglon.fillMaxWidth(), tecla = "F5",
+                    estilo = if (efectivoConCambio) EstiloDeMetodo.VERDE else EstiloDeMetodo.SOLIDO, llenar = true,
+                )
+                TeclaDeMetodoDeMesa(
+                    "Tarjeta", subTarjeta, habilitados && tarjetaDisponible, enWindows, onTarjeta,
+                    renglon.fillMaxWidth(), tecla = "F4", estilo = EstiloDeMetodo.SOLIDO, llenar = true,
+                )
+                for (par in pares) {
+                    Row(renglon.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(hueco)) {
+                        for (metodo in par) {
+                            TeclaDeMetodoDeMesa(
+                                metodo.name, null, habilitados, enWindows, { onMetodoDelNegocio(metodo) },
+                                Modifier.weight(1f).fillMaxHeight(), alineacion = Alignment.Start, llenar = true,
+                            )
+                        }
+                        if (par.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                TeclaDeMetodoDeMesa(
+                    "Otro método", null, habilitados, enWindows, onOtroMetodo, renglon.fillMaxWidth(), llenar = true,
+                )
             }
         }
     }
