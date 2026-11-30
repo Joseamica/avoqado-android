@@ -73,7 +73,11 @@ enum class SincronizacionDelCobro {
 
 sealed class PaymentFlowState {
     data object Loading : PaymentFlowState()
-    data class SelectingPaymentMethod(val amount: Int, val ultimoPago: UltimoPagoDeMesa? = null) : PaymentFlowState()
+    data class SelectingPaymentMethod(
+        val amount: Int,
+        val ultimoPago: UltimoPagoDeMesa? = null,
+        val rechazoDefinitivoUltimoPago: String? = null,
+    ) : PaymentFlowState()
     data class CollectingCashAmount(val total: Int) : PaymentFlowState()
     data class CollectingRating(val amount: Int) : PaymentFlowState()
     data class CollectingTip(val amount: Int, val rating: Int?) : PaymentFlowState()
@@ -177,6 +181,7 @@ sealed class PaymentFlowState {
         val source: PaymentErrorSource,
         val revisarCobroId: String? = null,
         val volverAMetodosMixtos: Boolean = false,
+        val rechazoDefinitivoUltimoPago: Boolean = false,
     ) : PaymentFlowState()
 
     /**

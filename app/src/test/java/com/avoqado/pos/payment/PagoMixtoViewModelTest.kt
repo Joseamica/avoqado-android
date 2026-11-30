@@ -738,6 +738,70 @@ class PagoMixtoViewModelTest {
         }
     }
 
+    @Test fun `R4 el motivo del rechazo del ultimo pago se mantiene con la cuenta hasta reconocerlo`() = runTest {
+        val vm = modelo()
+        abrir(vm, semilla = 5_000, detalle = cuenta(total = 5_000, falta = 5_000))
+        runCurrent()
+        val mensaje = "La terminal rechazó la tarjeta"
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error(mensaje, requestId = "solicitud-rechazada")
+
+        vm.selectPaymentMethod(PaymentMethod.CARD, 5_000)
+        runCurrent()
+        vm.selectTerminalAndPay("terminal-1")
+        vm.finalizarUltimoPago(requireNotNull(vm.ultimoPagoDeMesa))
+        runCurrent()
+        vm.volverAMetodosTrasRechazoMixto()
+        runCurrent()
+
+        assertEquals(5_000, vm.estadoDeLaCuenta.value?.faltaCents)
+        val conRechazo = vm.state.value as PaymentFlowState.SelectingPaymentMethod
+        assertEquals(mensaje, conRechazo.rechazoDefinitivoUltimoPago)
+        assertNull(vm.avisoPagoMixto.value)
+        vm.descartarAvisoPagoMixto()
+        advanceTimeBy(2_601)
+        runCurrent()
+        assertTrue(vm.state.value === conRechazo)
+        vm.reconocerRechazoDefinitivoDelUltimoPago(conRechazo)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(5_000), vm.state.value)
+        coVerify(exactly = 1) {
+            terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        assertTrue(reservas.isEmpty())
+    }
+
+    @Test fun `R4 perder la red no muestra rechazo hasta confirmar el folio del ultimo lector`() = runTest {
+        val vm = modelo()
+        abrir(vm)
+        runCurrent()
+        val solicitud = "solicitud-final"
+        val entregarLlave = seguirLlavesDeTerminal()
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            entregarLlave(solicitud)
+            TerminalPaymentResult.Undetermined("Sin respuesta", solicitud, sinRed = true)
+        }
+        vm.selectPaymentMethod(PaymentMethod.CARD, 100_000)
+        runCurrent()
+        vm.selectTerminalAndPay("terminal-1")
+        vm.finalizarUltimoPago(requireNotNull(vm.ultimoPagoDeMesa))
+        runCurrent()
+        assertTrue(vm.state.value is PaymentFlowState.Undetermined)
+        assertNull(vm.avisoPagoMixto.value)
+
+        coEvery { terminal.resolveOutcome(solicitud, any(), any()) } returns
+            TerminalPaymentResult.Error("Tarjeta declinada", requestId = solicitud)
+        vm.recheckCardCharge()
+        runCurrent()
+        vm.volverAMetodosTrasRechazoMixto()
+        runCurrent()
+
+        assertEquals("Tarjeta declinada", (vm.state.value as? PaymentFlowState.SelectingPaymentMethod)?.rechazoDefinitivoUltimoPago)
+        assertEquals(100_000, vm.estadoDeLaCuenta.value?.faltaCents)
+        coVerify(exactly = 1) {
+            terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+    }
+
     @Test fun `P1 un error en la lectura de terminal mantiene el borrador y permite reintentar`() = runTest {
         val vm = modelo()
         abrir(vm)
@@ -2620,15 +2684,37 @@ class PagoMixtoViewModelTest {
             lectura.continuar()
             runCurrent()
 
+            if (saldoLeido) {
+                val ultimo = requireNotNull(vm.ultimoPagoDeMesa)
+                assertEquals(saldo + 10_000, ultimo.montoCents)
+                assertEquals(saldo + 20_000, ultimo.recibidoCents)
+                assertEquals(10_000, ultimo.cambioCents)
+                assertTrue(reservas.isEmpty())
+                coVerify(exactly = 0) {
+                    ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                }
+                vm.finalizarUltimoPago(ultimo)
+                vm.finalizarUltimoPago(ultimo)
+                runCurrent()
+            }
             val captura = reservas.values.single()
+            val tipo = if (saldoLeido) "CUSTOMAMOUNT" else "FULLPAYMENT"
             coVerify(exactly = 1) {
-                ordenes.recordCashPayment("orden-1", saldo, "staff-1", 10_000, "FULLPAYMENT", captura.id,
+                ordenes.recordCashPayment("orden-1", saldo, "staff-1", 10_000, tipo, captura.id,
                     null, null, "venue-1", any(), any(), any(), any())
             }
             assertEquals("PENDING", captura.syncStatus)
-            assertEquals("FULLPAYMENT", captura.splitType)
-            assertEquals(10_000, (vm.state.value as PaymentFlowState.Success).changeAmount)
-            assertNull(vm.consumeCompletion()?.saldoConfirmado)
+            assertEquals(tipo, captura.splitType)
+            if (saldoLeido) {
+                val pendiente = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+                assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA, pendiente.paso)
+                assertEquals(10_000, pendiente.cambioCents)
+                vm.salirDeLaLecturaMixta()
+                assertEquals(false, vm.consumirSalida()?.saldoConfirmado)
+            } else {
+                assertEquals(10_000, (vm.state.value as PaymentFlowState.Success).changeAmount)
+                assertNull(vm.consumeCompletion()?.saldoConfirmado)
+            }
         } finally {
             lectura.continuar()
         }
@@ -3019,6 +3105,50 @@ class PagoMixtoViewModelTest {
             coVerify(exactly = 1) {
                 ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
             }
+        } finally {
+            lectura.complete(Result.failure(IOException("limpiar prueba")))
+            runCurrent()
+        }
+    }
+
+    @Test fun `R4 si el GET final falla la caja puede volver a Mesas conservando el pago confirmado`() = runTest {
+        val vm = modelo()
+        abrir(vm, semilla = 5_000, detalle = cuenta(total = 5_000, falta = 5_000))
+        runCurrent()
+        val lectura = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } coAnswers { lectura.await() }
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-final", null,
+                remainingBalanceCents = 0, orderPaymentStatus = "PAID", recordedAmountCents = 5_000))
+        }
+
+        try {
+            vm.elegirEfectivoExactoMixto(5_000)
+            vm.finalizarUltimoPago(requireNotNull(vm.ultimoPagoDeMesa))
+            runCurrent()
+            vm.salirDeLaLecturaMixta()
+            assertFalse(vm.debeSalir.value)
+            assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.LEYENDO, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
+
+            lectura.complete(Result.failure(IOException("sin respuesta")))
+            runCurrent()
+            assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
+            vm.salirDeLaLecturaMixta()
+
+            assertTrue(vm.debeSalir.value)
+            val registrado = requireNotNull(vm.consumirSalida())
+            assertEquals("orden-1", registrado.orderId)
+            assertEquals(false, registrado.saldoConfirmado)
+            assertEquals(0, registrado.remainingBalanceCents)
+            assertTrue(registrado.saldoDelServidor)
+            assertEquals("orden-1", sesion.current()?.orderId)
+            assertNull(vm.consumirSalida())
+            assertEquals("SYNCED", reservas.values.single().syncStatus)
+            coVerify(exactly = 1) {
+                ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            }
+            coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
         } finally {
             lectura.complete(Result.failure(IOException("limpiar prueba")))
             runCurrent()

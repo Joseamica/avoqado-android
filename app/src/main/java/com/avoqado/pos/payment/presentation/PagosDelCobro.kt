@@ -163,12 +163,17 @@ internal fun SaldoDeMesa(
     pagadoCents: Int,
     incluyePropina: Boolean,
     finalizar: (() -> Unit)?,
+    saldoPorConfirmar: Boolean = false,
 ) {
     val espacio = AvoqadoTheme.spacing
     Column(Modifier.fillMaxWidth().padding(bottom = espacio.sm), verticalArrangement = Arrangement.spacedBy(espacio.xxs)) {
         HorizontalDivider()
         RenglonDeImporte(
-            if (incluyePropina) "Por pagar (con propina)" else "Por pagar",
+            when {
+                saldoPorConfirmar -> "Último saldo consultado"
+                incluyePropina -> "Por pagar (con propina)"
+                else -> "Por pagar"
+            },
             formatMoneyFromCents(porPagarCents),
             destacado = true,
             estiloMonto = MaterialTheme.typography.displaySmall,
@@ -180,7 +185,7 @@ internal fun SaldoDeMesa(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Button(
+        if (!saldoPorConfirmar) Button(
             onClick = { finalizar?.invoke() },
             enabled = finalizar != null,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).sinTeclasDeClic(LocalEsEscritorio.current),
@@ -202,6 +207,7 @@ internal fun RevisionDelUltimoPagoDeMesa(
     registrando: Boolean = false,
     sinRed: Boolean = false,
     textoDelRegistro: String? = null,
+    saldoPorConfirmar: Boolean = false,
 ) {
     val espacio = AvoqadoTheme.spacing
     Column(
@@ -209,7 +215,11 @@ internal fun RevisionDelUltimoPagoDeMesa(
         verticalArrangement = Arrangement.spacedBy(espacio.md),
     ) {
         Text(
-            if (registrando) "Registrando pago…" else "Último pago por confirmar",
+            when {
+                saldoPorConfirmar -> "Pago registrado"
+                registrando -> "Registrando pago…"
+                else -> "Último pago por confirmar"
+            },
             style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.semantics {
                 heading()
@@ -254,6 +264,36 @@ internal fun RevisionDelUltimoPagoDeMesa(
                 else -> "La terminal ${pago.nombreTerminal} se desconectó. Puedes cambiar el último pago."
             }
             Text(texto, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+internal fun AvisoDeRechazoDelUltimoPago(
+    motivo: String,
+    onEntendido: () -> Unit,
+) {
+    val espacio = AvoqadoTheme.spacing
+    val colores = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
+        color = colores.errorContainer,
+        contentColor = colores.onErrorContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = espacio.md, end = espacio.xs),
+            horizontalArrangement = Arrangement.spacedBy(espacio.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                motivo,
+                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = onEntendido) {
+                Text("Entendido", color = colores.onErrorContainer)
+            }
         }
     }
 }

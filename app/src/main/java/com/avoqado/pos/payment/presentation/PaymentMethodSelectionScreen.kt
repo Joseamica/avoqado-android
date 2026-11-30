@@ -130,9 +130,10 @@ fun PaymentMethodSelectionScreen(
     onImprimirTicketsDeLaMaquina: () -> Unit = {},
     onAbrirPropina: (() -> Unit)? = null,
     pagoMixto: PagoMixtoVisible? = null,
-    avisoDeCambio: (@Composable () -> Unit)? = null,
+    avisosDeMesa: (@Composable () -> Unit)? = null,
     textoDelRegistro: String? = null,
     accionDelRegistro: (@Composable () -> Unit)? = null,
+    saldoPorConfirmar: Boolean = false,
     /**
      * Redondeo de efectivo: lo que se pide EN EFECTIVO, ya redondeado por el ViewModel (`efectivoACobrar`; esta pantalla no lo calcula).
      * Chips, F5 y «Personalizado» parten de aquí; el total grande sigue siendo la venta exacta. Sin ajuste = el total.
@@ -291,12 +292,18 @@ fun PaymentMethodSelectionScreen(
                     )
                     pagoMixto.mensajeDeImpresion?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 },
-                saldo = { SaldoDeMesa(porPagarCents, pagoMixto.cuenta.pagadoCents, paymentContext.tipCents > 0, finalizar) },
+                saldo = {
+                    SaldoDeMesa(
+                        porPagarCents, pagoMixto.cuenta.pagadoCents, paymentContext.tipCents > 0, finalizar,
+                        saldoPorConfirmar = saldoPorConfirmar,
+                    )
+                },
                 cobro = { modifier ->
                     if (ultimoPago != null) {
                         RevisionDelUltimoPagoDeMesa(
                             ultimoPago, terminalDeRevisionDisponible, elegirOtroPago, modifier,
                             registrando = registrando, sinRed = sinRed, textoDelRegistro = textoDelRegistro,
+                            saldoPorConfirmar = saldoPorConfirmar,
                         )
                     } else {
                         EditorDeMontoMixto(
@@ -308,7 +315,7 @@ fun PaymentMethodSelectionScreen(
                             onUsarSaldo = { montoTecleado = null },
                             sinRed = sinRed,
                             aviso = {
-                                avisoDeCambio?.invoke()
+                                avisosDeMesa?.invoke()
                                 motivoDeshabilitado?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                             },
                         )
@@ -411,7 +418,7 @@ fun PaymentMethodSelectionScreen(
 
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
 
-        avisoDeCambio?.invoke()
+        avisosDeMesa?.invoke()
         Text(
             text = subtituloDelCobro(terminalsUnavailable, metodosHabilitados, soloEfectivoSinRed, sinRed),
             style = MaterialTheme.typography.bodyMedium,

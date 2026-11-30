@@ -17,6 +17,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.runtime.*
 import kotlinx.coroutines.launch
 import com.avoqado.pos.giftcards.data.*
@@ -290,7 +293,7 @@ fun PaymentFlowScreen(
     @Composable
     fun RegistroDelUltimoPago(fase: PaymentFlowState, registro: PagoMixtoVisible) {
         val lectura = fase as? PaymentFlowState.LeyendoLaCuenta
-        val reintentar = lectura?.paso == PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR
+        val saldoPorConfirmar = lectura?.paso == PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR
         val enWindows = LocalEsEscritorio.current
         PaymentMethodSelectionScreen(
             paymentContext = paymentContext,
@@ -299,9 +302,10 @@ fun PaymentFlowScreen(
             metodosHabilitados = false,
             sinRed = sinRedEnElCobro,
             pagoMixto = registro,
+            saldoPorConfirmar = saldoPorConfirmar,
             textoDelRegistro = when {
                 fase is PaymentFlowState.SentToTerminal -> "Esperando respuesta de la terminal"
-                reintentar -> lectura?.aviso ?: "No se pudo confirmar el saldo de la cuenta."
+                saldoPorConfirmar -> "Falta confirmar el saldo de la mesa"
                 lectura != null -> "Confirmando el saldo de la cuenta…"
                 else -> null
             },
@@ -311,15 +315,25 @@ fun PaymentFlowScreen(
                         onClick = {
                             if (toqueDeLaFaseVigente(fase)) viewModel.cancelarUltimoEnTerminal(fase)
                         },
-                        modifier = Modifier.sinTeclasDeClic(enWindows),
+                        modifier = if (enWindows) Modifier.onPreviewKeyEvent {
+                            it.key == Key.Enter || it.key == Key.NumPadEnter
+                        } else Modifier,
                     ) {
                         Text("Cancelar", color = MaterialTheme.colorScheme.error)
                     }
-                } else if (reintentar) {
-                    PrimaryButton(
-                        text = "Volver a consultar",
-                        onClick = { if (toqueDeLaFaseVigente(fase)) viewModel.retry() },
-                    )
+                } else if (saldoPorConfirmar) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = { if (toqueDeLaFaseVigente(fase)) viewModel.salirDeLaLecturaMixta() }) {
+                            Text("Regresar a Mesas")
+                        }
+                        PrimaryButton(
+                            text = "Volver a consultar",
+                            onClick = { if (toqueDeLaFaseVigente(fase)) viewModel.retry() },
+                        )
+                    }
                 }
             },
         )
@@ -558,6 +572,8 @@ fun PaymentFlowScreen(
                 }
             }
             is PaymentFlowState.SelectingPaymentMethod, is PaymentFlowState.CollectingCashAmount -> {
+                val eligiendo = currentState as? PaymentFlowState.SelectingPaymentMethod
+                val rechazo = eligiendo?.rechazoDefinitivoUltimoPago
                 val recibiendo = currentState as? PaymentFlowState.CollectingCashAmount
                 val pagoMixto = pagoMixtoVisible(currentState, recibiendo?.total?.takeIf { viewModel.recepcionMixtaPreparada() }
                     ?.let { viewModel.efectivoACobrar(it).first })
@@ -627,8 +643,13 @@ fun PaymentFlowScreen(
                         { if (toqueDeLaFaseVigente(currentState)) viewModel.abrirPropinaDesdeElCobro() }
                     } else null,
                     pagoMixto = pagoMixto,
-                    avisoDeCambio = cambioDeMesa?.let { cambio ->
-                        @Composable { CambioConfirmadoDeMesa(cambio.cents) { viewModel.entenderCambioDeMesa(cambio) } }
+                    avisosDeMesa = {
+                        if (eligiendo != null && rechazo != null) {
+                            AvisoDeRechazoDelUltimoPago(rechazo) {
+                                if (toqueDeLaFaseVigente(eligiendo)) viewModel.reconocerRechazoDefinitivoDelUltimoPago(eligiendo)
+                            }
+                        }
+                        cambioDeMesa?.let { cambio -> CambioConfirmadoDeMesa(cambio.cents) { viewModel.entenderCambioDeMesa(cambio) } }
                     },
                 )
             }
@@ -980,7 +1001,8 @@ fun PaymentFlowScreen(
 
     val avisoMixto by viewModel.avisoPagoMixto.collectAsState()
     var descartoAvisoDeConexion by rememberSaveable(aperturaDelCobro, sinRedEnElCobro) { mutableStateOf(false) }
-    if (state is PaymentFlowState.SelectingPaymentMethod) {
+    val eligiendoFormulario = state as? PaymentFlowState.SelectingPaymentMethod
+    if (eligiendoFormulario != null && eligiendoFormulario.rechazoDefinitivoUltimoPago == null) {
         avisoMixto?.let { aviso ->
             val esDeConexion = aviso == PaymentFlowViewModel.PAGO_MIXTO_SIN_CONEXION
             if (!esDeConexion || !descartoAvisoDeConexion) {

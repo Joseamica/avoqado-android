@@ -697,7 +697,7 @@ class PagoMixtoAtajosTest {
         }
     }
 
-    @Test fun `si cae la red con un abono en Otro billete no se puede confirmar y se explica qué pasó`() = runComposeUiTest {
+    @Test fun `R4 si cae la red con un abono en Otro billete no se puede confirmar y se explica qué pasó`() = runComposeUiTest {
         val saldo = EstadoDeLaCuenta(10_000, 0, 10_000, 0, false, emptyList())
         var sinRed by mutableStateOf(false)
         var recepcion by mutableStateOf<Int?>(null)
@@ -727,6 +727,7 @@ class PagoMixtoAtajosTest {
         runOnIdle { sinRed = true }
         onNodeWithText("Se perdió la conexión. El abono no se registró.").assertIsDisplayed()
         registrar.assertDoesNotExist()
+        onNode(isFocused()).performKeyInput { pressKey(Key.F5) }
         runOnIdle {
             assertTrue(!AtajosDeTeclado.atender(Key.F5))
             assertTrue(registrados.isEmpty())

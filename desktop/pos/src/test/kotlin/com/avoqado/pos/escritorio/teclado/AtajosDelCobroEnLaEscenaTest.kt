@@ -49,9 +49,13 @@ import com.avoqado.pos.escritorio.Inyector
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.payment.data.OnlineTerminal
+import com.avoqado.pos.payment.data.CancelacionesDeCobroStore
+import com.avoqado.pos.payment.data.IntentoDeCobroEnVuelo
+import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.data.model.PaymentContext
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.data.model.PaymentFlowState
+import com.avoqado.pos.payment.data.model.PaymentErrorSource
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
 import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
@@ -724,7 +728,7 @@ class AtajosDelCobroEnLaEscenaTest {
         }
     }
 
-    @Test fun `R3 al releer el saldo antes del recibo siguen la cuenta y el cambio sin salida`() = runComposeUiTest {
+    @Test fun `R4 la lectura en curso bloquea la salida y su fallo permite regresar con el pago registrado`() = runComposeUiTest {
         R6Entorno().use { e ->
             val m = e.modelo()
             val cobro = Cobro()
@@ -745,10 +749,91 @@ class AtajosDelCobroEnLaEscenaTest {
                 assertEquals(0, cobro.cancelado)
             }
             runOnIdle { escenaDeMesa(m, lectura.copy(paso = PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR), saldo) }
-            onNodeWithText("No se pudo confirmar el saldo de la cuenta.").assertExists()
+            onNodeWithText("Pago registrado").assertExists()
+            onNodeWithText("Falta confirmar el saldo de la mesa").assertExists()
+            onNodeWithText("Último saldo consultado").assertExists()
+            onNodeWithText("Registrando pago…").assertDoesNotExist()
+            onNodeWithText("Finalizar cobro").assertDoesNotExist()
+            onNodeWithText("Cambio a devolver").assertExists()
             onNodeWithText("Volver a consultar").assertIsEnabled()
             onNodeWithContentDescription("Cerrar").assertDoesNotExist()
             runOnIdle { assertFalse(AtajosDeTeclado.atender(Key.Escape)) }
+            onNodeWithText("Regresar a Mesas").assertIsEnabled().performClick()
+            runOnIdle { assertEquals(1, cobro.cancelado) }
+            assertFalse(e.peticiones.any { it.startsWith("POST ") })
+        }
+    }
+
+    @Test fun `R4 el rechazo definitivo del último pago sigue junto al saldo hasta tocar Entendido`() = runComposeUiTest {
+        R6Entorno().use { e ->
+            val m = e.modelo()
+            val cobro = Cobro()
+            val saldo = EstadoDeLaCuenta(10_000, 5_000, 5_000, 0, false,
+                listOf(PagoDeLaCuenta("abono", "Efectivo", 5_000, 0)))
+            val rechazo = "El banco rechazó la tarjeta."
+            setContent { PantallaR6(e, m, cobro, tarjetas = false) }
+            onNodeWithText("Ya pagó de otra forma").assertExists()
+            runOnIdle {
+                escenaDeMesa(
+                    m,
+                    PaymentFlowState.Error(
+                        rechazo, PaymentErrorSource.TERMINAL, volverAMetodosMixtos = true, rechazoDefinitivoUltimoPago = true,
+                    ),
+                    saldo,
+                )
+            }
+            onNodeWithText(rechazo).assertExists()
+            mainClock.advanceTimeBy(3_600)
+            onNodeWithText(rechazo).assertExists()
+            onNodeWithText("Por pagar").assertExists()
+            onNodeWithText("Ya pagado $50.00").assertExists()
+            onNodeWithText("Entendido").performClick()
+            onNodeWithText(rechazo).assertDoesNotExist()
+            onNodeWithText("Efectivo exacto").assertIsEnabled()
+            onNodeWithText("Ya pagado $50.00").assertExists()
+            runOnIdle { assertEquals(0, cobro.cancelado) }
+            assertFalse(e.peticiones.any { it.startsWith("POST ") })
+        }
+    }
+
+    @Test fun `R4 Espacio en Cancelar con foco guarda la intención para el folio enviado`() = runComposeUiTest {
+        R6Entorno().use { e ->
+            val m = e.modelo()
+            val cobro = Cobro()
+            val saldo = EstadoDeLaCuenta(10_000, 5_000, 5_000, 0, false,
+                listOf(PagoDeLaCuenta("abono", "Efectivo", 5_000, 0)))
+            val pago = UltimoPagoDeMesa(5_000, "Tarjeta", nombreTerminal = "Caja 1")
+            val solicitud = "c923456789012345678901234"
+            val terminal = e.inyector.getInstance(TerminalPaymentService::class.java)
+            val cancelaciones = e.inyector.getInstance(CancelacionesDeCobroStore::class.java)
+            setContent { PantallaR6(e, m, cobro, tarjetas = false) }
+            onNodeWithText("Ya pagó de otra forma").assertExists()
+            runOnIdle {
+                e.ruta(false)
+                terminal.javaClass.getDeclaredField("intentoVivo").apply { isAccessible = true }
+                    .set(terminal, IntentoDeCobroEnVuelo(solicitud, "Caja 1", checkNotNull(e.storage.venueId)))
+                escenaDeMesa(m, PaymentFlowState.SentToTerminal(5_000, ultimoPagoDeMesa = pago), saldo)
+            }
+            val cancelar = onNodeWithText("Cancelar").assertIsEnabled()
+            cancelar.performSemanticsAction(SemanticsActions.RequestFocus)
+            cancelar.assertIsFocused()
+            cancelar.performKeyInput {
+                pressKey(Key.Enter)
+                pressKey(Key.NumPadEnter)
+            }
+            runOnIdle {
+                assertFalse(AtajosDeTeclado.atender(Key.Escape))
+                assertFalse(AtajosDeTeclado.atender(Key.F12))
+                assertTrue(cancelaciones.todas().isEmpty())
+                assertEquals(0, cobro.cancelado)
+            }
+            cancelar.performKeyInput { pressKey(Key.Spacebar) }
+            runOnIdle {
+                val intencion = cancelaciones.todas().single()
+                assertEquals(solicitud, intencion.requestId)
+                assertFalse(intencion.borrarOrden)
+                assertEquals(0, cobro.cancelado)
+            }
         }
     }
 
