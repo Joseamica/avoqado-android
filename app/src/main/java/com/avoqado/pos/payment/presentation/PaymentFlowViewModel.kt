@@ -2670,7 +2670,10 @@ class PaymentFlowViewModel @Inject constructor(
         val lote = if (autorizadas.isEmpty()) foto else foto.copy(pagos = foto.pagos.filter { it.numero in autorizadas })
         val reparto = repartirPreparacion(lote, cuenta.faltaCents, modo, cuenta.pagos.map { it.paymentId }.toSet())
         if (reparto !is ResultadoPreparacionDeMesa.Valida || reparto.partes.isEmpty()) {
-            _avisoPagoMixto.value = "Revisa los importes, la propina y el efectivo recibido de los pagos preparados."
+            // hz:52819893:D1: ya autorizado, lo recibido sólo deja de alcanzar si al abrir la siguiente parte cambió el redondeo.
+            _avisoPagoMixto.value = if (autorizadas.isNotEmpty() && reparto.dejaUnEfectivoCorto()) {
+                "Cambió el redondeo: revisa lo recibido de este efectivo."
+            } else "Revisa los importes, la propina y el efectivo recibido de los pagos preparados."
             return null
         }
         if ((sinConexionDePagoMixto() || cobroDeMesaSinRed()) && (!reparto.alcanzaParaFinalizar || reparto.partes.size != 1 ||
@@ -2686,8 +2689,13 @@ class PaymentFlowViewModel @Inject constructor(
         val apertura = aperturaMixta ?: return
         val foto = preparacionDeMesa.value
         if (foto.intento != null || foto.numerosAutorizados.isEmpty()) return
-        val reparto = validarPreparados(foto, cuenta) ?: return
-        val primera = reparto.partes.firstOrNull { it.numero == foto.numerosAutorizados.first() } ?: return
+        val primera = validarPreparados(foto, cuenta)?.partes?.firstOrNull { it.numero == foto.numerosAutorizados.first() }
+        if (primera == null) {
+            // hz:52819893:D1: nada reanuda este registro (quien llama baja `registroEnEstaMesa` enseguida); si la autorización
+            // se quedara, el selector dejaría las filas que faltan sin lápiz ni Finalizar. Vuelven a ser editables, con su aviso.
+            guardarPreparacion(foto.sinAutorizacion())
+            return
+        }
         val fase = PaymentFlowState.Processing(primera.montoCents, ultimoPagoDeMesa = resumenPreparado(primera))
         val generacion = paymentGeneration
         val contexto = contextoDeLaMesaDelCobro

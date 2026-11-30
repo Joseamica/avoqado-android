@@ -223,6 +223,45 @@ class PagoMixtoViewModelTest {
         assertEquals(listOf(40_000 to 50_000, 60_000 to 100_000), vm.cambiosDeMesa.value.map { it.pagadoCents to it.recibidoCents })
     }
 
+    // hz:52819893:D1: el dueño cambia el redondeo entre una parte y la siguiente; lo recibido del efectivo ya no alcanza.
+    @Test fun `PREPARAR si el redondeo cambia a media mesa las filas que faltan vuelven a editarse`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        val redondeo = MutableStateFlow<com.avoqado.pos.payment.domain.ModoDeRedondeo?>(com.avoqado.pos.payment.domain.ModoDeRedondeo.DOWN)
+        every { ajustes.cashRoundingMode } returns redondeo
+        abrir(vm, semilla = 4_010, detalle = cuenta(total = 4_010, falta = 4_010), prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(2_000, FormaPreparadaDeMesa.Efectivo(null))
+        vm.prepararPagoDeMesa(2_010, FormaPreparadaDeMesa.Efectivo(2_010))
+        assertEquals(2, vm.preparacionDeMesa.value.pagos.size)
+        val primero = abono("p-1", 2_000)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            marcarConciliado(arg(5))
+            publicarSaldoTrasCobro(2_000, 2_010, listOf(primero))
+            Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 2_010, orderPaymentStatus = "PARTIAL"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        val completado = requireNotNull(vm.consumeCompletion())
+        // La segunda parte vuelve a leer el modo al abrirse: ahora el efectivo pide $20.50 y sólo se recibieron $20.10.
+        redondeo.value = com.avoqado.pos.payment.domain.ModoDeRedondeo.UP
+        abrir(vm, prepararMedios = true, semilla = completado.remainingBalanceCents, continuacion = true,
+            detalle = cuenta(total = 4_010, pagado = 2_000, falta = 2_010, pagos = listOf(primero)))
+        runCurrent()
+
+        coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        val queda = vm.preparacionDeMesa.value
+        assertEquals(listOf(2_010), queda.pagos.map { it.montoCents })
+        assertEquals(emptyList<Long>(), queda.numerosAutorizados)
+        assertNull(queda.intento)
+        assertEquals("Cambió el redondeo: revisa lo recibido de este efectivo.", vm.avisoPagoMixto.value)
+        assertTrue(vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+        // Ya no queda trabada: la fila se puede quitar (y con el lápiz, editar) para corregirla.
+        vm.quitarPagoDeMesa(queda.pagos.single().numero)
+        assertTrue(vm.preparacionDeMesa.value.pagos.isEmpty())
+    }
+
     @Test fun `PREPARAR Finalizar envia la propina solo al segundo pago autorizado`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo()
