@@ -15,6 +15,18 @@ class KioskPantallaEnLaD3Test {
         File("app/src/main/java/com/avoqado/pos/kiosk/presentation/KioskScreen.kt"),
     ).first { it.exists() }.readText()
 
+    private val tienda: String = listOf(
+        File("src/main/java/com/avoqado/pos/kiosk/presentation/KioskSelfServiceScreens.kt"),
+        File("app/src/main/java/com/avoqado/pos/kiosk/presentation/KioskSelfServiceScreens.kt"),
+    ).first { it.exists() }.readText()
+
+    /** hz:5e806e4b:D1 (29-nov): con «El paquete cambió» la lista volvía arriba y el precio nuevo del elegido quedaba abajo. */
+    @Test
+    fun `con el paquete cambiado el elegido se trae a la vista`() {
+        assertTrue("el elegido no se marca para verse", "alaVista = content.changed && elegido" in tienda)
+        assertTrue("la tarjeta no se trae a la vista", ".bringIntoViewRequester(aLaVista)" in tienda)
+    }
+
     @Test
     fun `con el panel abierto la lista va a una columna y la cama no saca el nombre`() {
         assertTrue("dos columnas con el panel abierto", "val columnas = if (ancha && panel == null) 2 else 1" in pantalla)

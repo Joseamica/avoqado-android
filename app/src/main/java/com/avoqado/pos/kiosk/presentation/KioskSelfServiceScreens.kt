@@ -1,5 +1,6 @@
 package com.avoqado.pos.kiosk.presentation
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,16 +15,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -333,7 +338,8 @@ internal fun Offer(
                 .verticalScroll(rememberScrollState()),
         ) {
             content.packs.forEach { p ->
-                PackCard(p, selected = p.id == content.selectedId) { onToggle(p.id) }
+                val elegido = p.id == content.selectedId
+                PackCard(p, selected = elegido, alaVista = content.changed && elegido) { onToggle(p.id) }
                 Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
             }
         }
@@ -347,10 +353,21 @@ internal fun Offer(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PackCard(pack: KioskPack, selected: Boolean, onClick: () -> Unit) {
+private fun PackCard(pack: KioskPack, selected: Boolean, alaVista: Boolean = false, onClick: () -> Unit) {
+    // hz:5e806e4b:D1 — con «El paquete cambió» la lista vuelve arriba y, si el elegido no era el primero, su precio nuevo quedaba
+    // fuera de la vista (D3, 1280×800: se ve paquete y medio). Se trae a la vista en cuanto la lista ya está pintada.
+    val aLaVista = remember { BringIntoViewRequester() }
+    LaunchedEffect(alaVista) {
+        if (alaVista) {
+            withFrameNanos { }
+            aLaVista.bringIntoView()
+        }
+    }
     Row(
         modifier = Modifier
+            .bringIntoViewRequester(aLaVista)
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(
