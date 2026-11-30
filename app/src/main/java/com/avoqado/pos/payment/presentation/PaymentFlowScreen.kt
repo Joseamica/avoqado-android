@@ -305,8 +305,8 @@ fun PaymentFlowScreen(
                 lectura != null -> "Confirmando el saldo de la cuenta…"
                 else -> null
             },
-            accionDelRegistro = when {
-                fase is PaymentFlowState.SentToTerminal -> @Composable {
+            accionDelRegistro = {
+                if (fase is PaymentFlowState.SentToTerminal) {
                     TextButton(
                         onClick = {
                             if (toqueDeLaFaseVigente(fase)) viewModel.cancelarUltimoEnTerminal(fase)
@@ -315,14 +315,12 @@ fun PaymentFlowScreen(
                     ) {
                         Text("Cancelar", color = MaterialTheme.colorScheme.error)
                     }
-                }
-                reintentar -> @Composable {
+                } else if (reintentar) {
                     PrimaryButton(
                         text = "Volver a consultar",
                         onClick = { if (toqueDeLaFaseVigente(fase)) viewModel.retry() },
                     )
                 }
-                else -> null
             },
         )
     }
