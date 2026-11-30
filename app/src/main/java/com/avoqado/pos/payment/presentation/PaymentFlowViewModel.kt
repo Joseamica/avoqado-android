@@ -2977,8 +2977,6 @@ class PaymentFlowViewModel @Inject constructor(
         val respaldo: PaymentCompletion,
         val cierreDeReserva: kotlinx.coroutines.Job?,
         val ultimoPagoRegistrado: UltimoPagoDeMesa?,
-        /** Llave del aviso «Entrega el cambio» que nació al abrir el cajón por esta parte (null si no hubo cambio). */
-        val claveDelCambio: String? = null,
     )
 
     private var aperturaMixta: AperturaMixta? = null
@@ -3002,42 +3000,19 @@ class PaymentFlowViewModel @Inject constructor(
     /** Llave local de un cambio cuyo pago todavía no tiene id del SERVIDOR (efectivo en cola). */
     private var aperturasDeCajonDeMesa = 0
 
-    /** Lo que ya se entregó con «Listo», por llave: si el SERVIDOR confirma más cambio, se pide sólo la diferencia. */
-    private val cambiosEntregados = mutableMapOf<String, Int>()
-
     /** «Listo»: el cajero ya entregó los cambios que estaban a la vista. Es lo único que los quita. */
     internal fun entenderCambiosDeMesa(entregados: List<CambioDeMesa>) {
-        entregados.forEach { cambiosEntregados[it.paymentId] = (cambiosEntregados[it.paymentId] ?: 0) + it.cents }
         val ids = entregados.map { it.paymentId }.toSet()
         _cambiosDeMesa.value = _cambiosDeMesa.value.filterNot { it.paymentId in ids }
     }
 
     private fun olvidarCambiosDeMesa() {
-        cambiosEntregados.clear()
         _cambiosDeMesa.value = emptyList()
     }
 
-    /** El SERVIDOR confirmó [cambioCents] para el efectivo cuyo aviso es [clave]: corrige el pendiente o pide lo que falta. */
-    @androidx.annotation.VisibleForTesting
-    internal fun corregirCambioDeMesa(clave: String, cambioCents: Int, recibidoCents: Int) {
-        val pendiente = _cambiosDeMesa.value.firstOrNull { it.paymentId == clave }
-        if (pendiente != null) {
-            val porEntregar = cambioCents - (cambiosEntregados[clave] ?: 0)
-            if (pendiente.cents == porEntregar) return
-            if (porEntregar <= 0) _cambiosDeMesa.value = _cambiosDeMesa.value.filterNot { it.paymentId == clave }
-            else anotarCambioDeMesa(clave, porEntregar, recibidoCents, pagadoCents = recibidoCents - cambioCents)
-            return
-        }
-        val entregado = cambiosEntregados[clave] ?: return
-        if (cambioCents > entregado) anotarCambioDeMesa(clave, cambioCents - entregado, recibidoCents, pagadoCents = recibidoCents - cambioCents)
-    }
-
-    @androidx.annotation.VisibleForTesting
-    internal fun anotarCambioDeMesa(
-        paymentId: String, cambioCents: Int, recibidoCents: Int, pagadoCents: Int = recibidoCents - cambioCents,
-    ) {
+    private fun anotarCambioDeMesa(paymentId: String, cambioCents: Int, recibidoCents: Int) {
         if (cambioCents <= 0) return
-        val cambio = CambioDeMesa(paymentId, cambioCents, pagadoCents, recibidoCents)
+        val cambio = CambioDeMesa(paymentId, cambioCents, recibidoCents - cambioCents, recibidoCents)
         val actual = _cambiosDeMesa.value
         _cambiosDeMesa.value = if (actual.any { it.paymentId == paymentId }) {
             actual.map { if (it.paymentId == paymentId) cambio else it }
@@ -3594,11 +3569,10 @@ class PaymentFlowViewModel @Inject constructor(
         abrirCajonSiCorresponde(exito.method, exito.totalAmount)
         // Codex v5 r3 (dirección «un solo aviso»): el cambio se anota cuando se abre el cajón —con red o en cola— y sólo
         // «Listo» lo quita. Ninguna relectura del SERVIDOR lo agrega ni lo borra, así no se pide dos veces ni se pierde.
-        val claveDelCambio = if (efectivoRecibidoCents != null) {
+        if (efectivoRecibidoCents != null) {
             val clave = exito.paymentId?.takeIf { it.isNotBlank() } ?: "cajon-${++aperturasDeCajonDeMesa}"
             anotarCambioDeMesa(clave, exito.changeAmount, efectivoRecibidoCents)
-            clave
-        } else null
+        }
         val ultimos4 = tarjeta?.cardLastFour?.takeIf { it.length == 4 && it.all { digito -> digito in '0'..'9' } }
         exito.paymentId?.takeIf { it.isNotBlank() }?.let { pago ->
             val etiquetaDelPago = etiqueta ?: ultimos4?.let { "Tarjeta ····$it" }
@@ -3620,7 +3594,7 @@ class PaymentFlowViewModel @Inject constructor(
                 urlDelReciboDelPago = com.avoqado.pos.core.data.network.resolveReceiptUrl(exito.receiptUrl, exito.receiptAccessKey),
             )
         }
-        parteCobradaMixta = ParteCobradaMixta(intento, exito, respaldo, cierre, ultimoPagoRegistrado, claveDelCambio)
+        parteCobradaMixta = ParteCobradaMixta(intento, exito, respaldo, cierre, ultimoPagoRegistrado)
         if (exito.isQueued) {
             if (intento.preparado != null) registroEnEstaMesa = false
             val espera = LeyendoLaCuenta(Paso.EN_COLA, exito.changeAmount)
@@ -3742,15 +3716,8 @@ class PaymentFlowViewModel @Inject constructor(
                 // Si el servidor ya cerró la mesa, el recibo completo es comprobable aun sin asociar la fila local.
             }
             val falta = if (cuenta.pagada) 0 else cuenta.faltaCents
-            // Codex v5 r4: con la respuesta perdida, el aviso salió del cálculo local. Si el SERVIDOR aplicó otro importe (otra
-            // caja abonó en medio), el pago confirmado corrige ese mismo aviso, o pide lo que falte si ya se tocó «Listo».
-            if (avisoDeCola != null) parte.claveDelCambio?.let { clave ->
-                parte.exito.paymentId?.let { id -> cuenta.pagos.firstOrNull { it.paymentId == id } }?.let { pago ->
-                    val recibido = pago.recibidoCents
-                    val cambio = pago.cambioCents
-                    if (recibido != null && cambio != null) corregirCambioDeMesa(clave, cambio, recibido)
-                }
-            }
+            // Codex v5 r5 (parada): el aviso no se corrige con la relectura; corregir una instrucción que el cajero quizá ya siguió
+            // crea dobles entregas. El cruce raro (otra caja cobra en el mismo segundo + respuesta perdida) queda en el pizarrón.
             val confirmada = parte.respaldo.copy(remainingBalanceCents = falta, saldoDelServidor = true, saldoConfirmado = true)
             completionMixta = confirmada
             ponerAlDiaLaCopia(confirmada, encolado = false, venue = parte.intento.apertura.venueId)

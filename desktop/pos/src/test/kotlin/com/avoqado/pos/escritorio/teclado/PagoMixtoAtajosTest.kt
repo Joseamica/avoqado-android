@@ -1137,6 +1137,36 @@ class PagoMixtoAtajosTest {
         onNodeWithText("Fue otra terminal · Revisar último pago").assertIsDisplayed()
     }
 
+    @Test fun `R4 mientras se registra el ultimo pago tambien sale el aviso del cambio`() = runComposeUiTest {
+        // Codex v5 r4 #1: en «Cobrando…» y «Falta confirmar el saldo» la revisión no dice el cambio; lo dice el aviso único.
+        val saldo = EstadoDeLaCuenta(30_000, 20_000, 10_000, 0, false,
+            listOf(PagoDeLaCuenta("abono", "Transferencia", 20_000, 0)))
+        val pago = UltimoPagoDeMesa(10_000, "Efectivo", recibidoCents = 15_000, cambioCents = 5_000)
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    Box(Modifier.width(840.dp)) {
+                        PaymentMethodSelectionScreen(
+                            paymentContext = PaymentContext(subtotalCents = 10_000),
+                            onMethodSelected = {}, onCancel = {},
+                            metodosHabilitados = false,
+                            saldoPorConfirmar = true,
+                            avisosDeMesa = { Text("Entrega el cambio · aviso único") },
+                            pagoMixto = PagoMixtoVisible(
+                                saldo, "mesa", "Mesa 4 · Cuenta", null, emptyMap(), {},
+                                {}, { _, _ -> }, { _, _ -> }, {}, false, null,
+                                ultimoPago = pago,
+                                registrando = true,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        onNodeWithText("Entrega el cambio · aviso único").assertExists()
+        onNodeWithText("Cambio a devolver").assertDoesNotExist()
+    }
+
     @Test fun `P1 durante el registro final siguen a la vista la cuenta el saldo y el importe recibido`() = runComposeUiTest {
         val saldo = EstadoDeLaCuenta(30_000, 20_000, 10_000, 0, false,
             listOf(PagoDeLaCuenta("abono", "Transferencia", 20_000, 0)))
