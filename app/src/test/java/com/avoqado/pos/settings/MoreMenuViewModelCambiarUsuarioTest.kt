@@ -236,6 +236,28 @@ class MoreMenuViewModelCambiarUsuarioTest {
         }
     }
 
+    /**
+     * hz:52819893:D4 (Codex d3-d4 #7): A entrega el cambio, vuelve al plano sin tocar «Listo» y cambia de usuario. B no debe recibir
+     * la instrucción de entregarlo otra vez: el relevo por PIN olvida los avisos como cerrar sesión. Con el PIN mal, A sigue y su aviso también.
+     */
+    @Test
+    fun `D4 el relevo por PIN olvida los cambios por entregar de las mesas`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            val avisos = com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa().apply {
+                anotar(venue, "orden-1", com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa("p-1", 1_000, 4_000, 5_000))
+            }
+            val vm = construir(cola(), f.service, avisos = avisos)
+
+            vm.switchUser("0000")
+            assertEquals(1, avisos.leer(venue, "orden-1").size)
+
+            coEvery { auth.switchUser("1234") } returns SwitchUserResult.Success("mesero-b", "B", "WAITER")
+            vm.switchUser("1234")
+            assertTrue(avisos.leer(venue, "orden-1").isEmpty())
+        }
+    }
+
     /** Sin nada rechazado, el texto de siempre. */
     @Test
     fun `cambiar de sucursal con solo una ronda sin enviar conserva su aviso`() = runTest {
@@ -252,7 +274,12 @@ class MoreMenuViewModelCambiarUsuarioTest {
         }
     }
 
-    private fun construir(syncOutbox: SyncOutbox, pagos: PaymentSyncService, puedeResolver: Boolean = false): MoreMenuViewModel {
+    private fun construir(
+        syncOutbox: SyncOutbox,
+        pagos: PaymentSyncService,
+        puedeResolver: Boolean = false,
+        avisos: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+    ): MoreMenuViewModel {
         val tpv = mockk<TpvSettingsRepository>(relaxed = true) {
             every { terminalNavigation } returns MutableStateFlow(TerminalNavigationSettings.DEFAULT)
         }
@@ -284,6 +311,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             pedidosEnLineaRepository = mockk(relaxed = true) { coEvery { porCobrarGuardado() } returns null },
             pendingReservationDao = mockk { coEvery { all() } returns emptyList() },
             cashDrawerRepository = null,
+            avisosDeCambioDeMesa = avisos,
         )
     }
 }

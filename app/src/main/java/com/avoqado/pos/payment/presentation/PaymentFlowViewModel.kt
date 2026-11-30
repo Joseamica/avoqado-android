@@ -2664,8 +2664,8 @@ class PaymentFlowViewModel @Inject constructor(
             numerosAutorizados = reparto.partes.map { it.numero },
         )
         if (!guardarPreparacion(autorizada)) return
-        // Un registro nuevo empieza sin cambios a la vista (los de antes ya se entregaron o se vieron en su momento).
-        olvidarCambiosDeMesa()
+        // Codex d3-d4 #6: empezar un registro NO borra los cambios por entregar (antes, si este abono fallaba, el anterior ya se
+        // había borrado). Sólo «Listo» los quita.
         registrarSiguientePreparado(cuenta)
     }
 
@@ -3020,11 +3020,6 @@ class PaymentFlowViewModel @Inject constructor(
         val ids = entregados.map { it.paymentId }.toSet()
         aperturaMixta?.let { avisosDeCambio.quitar(it.venueId, it.orderId, ids) }
         _cambiosDeMesa.value = _cambiosDeMesa.value.filterNot { it.paymentId in ids }
-    }
-
-    private fun olvidarCambiosDeMesa() {
-        aperturaMixta?.let { avisosDeCambio.olvidar(it.venueId, it.orderId) }
-        _cambiosDeMesa.value = emptyList()
     }
 
     private fun anotarCambioDeMesa(cuenta: AperturaMixta, paymentId: String, cambioCents: Int, recibidoCents: Int) {

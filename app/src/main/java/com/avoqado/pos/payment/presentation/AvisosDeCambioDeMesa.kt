@@ -44,11 +44,7 @@ class AvisosDeCambioDeMesa internal constructor(private val reloj: () -> Long) {
         if (quedan.isEmpty()) porCuenta.remove(cuenta) else porCuenta[cuenta] = quedan
     }
 
-    @Synchronized fun olvidar(venueId: String, orderId: String) {
-        porCuenta.remove(venueId to orderId)
-    }
-
-    /** Al cerrar la sesión: lo de quien se fue no se le pide a quien entra. */
+    /** Al cerrar la sesión o al relevo por PIN: lo de quien se fue no se le pide a quien entra. */
     @Synchronized fun vaciar() = porCuenta.clear()
 
     companion object {

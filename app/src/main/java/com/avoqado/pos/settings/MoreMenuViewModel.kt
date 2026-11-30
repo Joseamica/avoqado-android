@@ -63,6 +63,8 @@ class MoreMenuViewModel @Inject constructor(
     private val cashDrawerRepository: com.avoqado.pos.cashdrawer.data.CashDrawerRepository? = null,
     /** R5#2: los cobros de la máquina sin subir o en duda frenan el cambio de sucursal. Default para las pruebas que lo construyen a mano. */
     private val cobrosEnMaquinaDao: com.avoqado.pos.maquina.CobroEnMaquinaDao? = null,
+    /** hz:52819893:D4: el relevo por PIN olvida los cambios por entregar de las mesas. Default para las pruebas que lo construyen a mano. */
+    private val avisosDeCambioDeMesa: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
 ) : ViewModel() {
 
     // MARK: - Pedidos en línea (A3)
@@ -367,6 +369,8 @@ class MoreMenuViewModel @Inject constructor(
             _venueRole.value = result.role ?: _venueRole.value
             posModeManager.reloadForCurrentVenue()
             addonsManager.reloadForCurrentVenue()
+            // hz:52819893:D4 (Codex d3-d4 #7): el cambio que la persona anterior ya entregó no se le pide a quien entra.
+            avisosDeCambioDeMesa?.vaciar()
             Log.d("🔐", "✅ Cambio de usuario completo: ${result.firstName} (${result.role})")
         }
         return result
