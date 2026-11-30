@@ -338,6 +338,40 @@ class KioskCoachYCompraTest {
         assertEquals(listOf(ids[0], ids[0], ids[0]), listOf(ids[2], ids[3], ids[4]))
     }
 
+    /**
+     * Codex código r3 #25: COACH A pierde su respuesta → vuelve y recibe su entrada guardada (`replayed`) → quiere su salida
+     * dentro de los 2 min. Con la llave todavía puesta, el SERVIDOR le contestaba otra vez la entrada. Ya supo cómo terminó:
+     * se suelta la llave. Una respuesta NUEVA (de otra persona) no la suelta.
+     */
+    @Test
+    fun `r3 25 - una respuesta replayed suelta el actionId pendiente, una nueva no`() = prueba {
+        val ids = mutableListOf<String>()
+        coEvery { api.coachClock(any(), capture(ids)) } returns Result.failure(SocketTimeoutException()) andThen
+            Result.failure(SocketTimeoutException()) andThen ok() andThen
+            Result.success(CoachClock(CoachResultado.CLOCKED_IN, "Ana", "2026-11-30T12:02:00.000Z", null, replayed = true)) andThen
+            ok(CoachResultado.CLOCKED_OUT)
+        arrancar()
+        invocar(kiosk.onCoach)
+        pin("1111")
+        invocar(kiosk.onCoachRegister) // A: «No supimos» (ids 0 y 1)
+
+        advanceTimeBy(20_000)
+        invocar(kiosk.onCoach)
+        pin("2222")
+        invocar(kiosk.onCoachRegister) // B: respuesta nueva (id 2): la llave sigue
+        advanceTimeBy(6_001)
+        invocar(kiosk.onCoach)
+        pin("1111")
+        invocar(kiosk.onCoachRegister) // A: su entrada guardada, replayed (id 3)
+        advanceTimeBy(6_001)
+        invocar(kiosk.onCoach)
+        pin("1111")
+        invocar(kiosk.onCoachRegister) // A: su salida (id 4)
+
+        assertEquals(listOf(ids[0], ids[0]), listOf(ids[2], ids[3]))
+        assertNotEquals("ya supo cómo terminó: su siguiente toque es otro", ids[0], ids[4])
+    }
+
     @Test
     fun `r2 1 - un segundo No supimos no reemplaza ni alarga el pendiente`() = prueba {
         val ids = mutableListOf<String>()
@@ -402,6 +436,29 @@ class KioskCoachYCompraTest {
         assertTrue("ya se sabe: sale Imprimir", (kiosk.content.value as KioskContent.Purchased).canPrint)
         advanceTimeBy(17_000)
         assertEquals("los 20 s no se alargan", KioskContent.Welcome, kiosk.content.value)
+    }
+
+    /**
+     * Codex código r3 #17: el kiosco arrancó con el servicio de Sunmi lento y la primera pregunta dijo que no (o no contestó).
+     * Ese «no» se guardaba para siempre y la compra salía sin [Imprimir recibo]. Ahora cada compra vuelve a preguntar.
+     */
+    @Test
+    fun `r3 17 - si al prender dijo que no, la compra vuelve a preguntar y aparece Imprimir`() = prueba {
+        coEvery { printer.tieneIntegrada() } returnsMany listOf(false, true)
+        arrancar()
+        pagar(compra)
+
+        assertTrue((kiosk.content.value as KioskContent.Purchased).canPrint)
+    }
+
+    @Test
+    fun `r3 17 - si al prender no contesto, la compra vuelve a preguntar y aparece Imprimir`() = prueba {
+        coEvery { printer.tieneIntegrada() } coAnswers { awaitCancellation() } coAndThen { true }
+        arrancar()
+        advanceTimeBy(6_000)
+        pagar(compra)
+
+        assertTrue((kiosk.content.value as KioskContent.Purchased).canPrint)
     }
 
     @Test

@@ -525,8 +525,8 @@ class KioskDriver @Inject constructor(
                 PackStatus.PAID -> {
                     val confirmada = compra
                     // Codex código r1 #17: se pinta YA; el botón sale si ya se sabe que hay integrada (se pregunta al prender).
-                    val conPapel = confirmada != null && hayIntegrada == true
-                    if (hayIntegrada == null) averiguarIntegrada()
+                    val conPapel = confirmada != null && hayIntegrada
+                    if (!hayIntegrada) averiguarIntegrada()
                     kiosk.show(
                         KioskContent.Purchased(
                             pack = pack,
@@ -575,8 +575,11 @@ class KioskDriver @Inject constructor(
             .format(java.time.format.DateTimeFormatter.ofPattern(patron, VenueDateTimeFormatter.SPANISH_MX))
     }
 
-    /** ¿Trae integrada? null = todavía no se sabe (el botón no sale). Se pregunta una vez al prender el kiosco. */
-    @Volatile private var hayIntegrada: Boolean? = null
+    /**
+     * ¿Trae integrada? Sólo el «sí» se guarda. Un «no» o un silencio no son definitivos (Codex código r3 #17: el servicio de
+     * Sunmi puede conectarse tarde): se vuelve a preguntar al prender el kiosco y al pintar cada «Compra confirmada».
+     */
+    @Volatile private var hayIntegrada = false
     private var integradaJob: Job? = null
 
     /**
@@ -584,13 +587,13 @@ class KioskDriver @Inject constructor(
      * contesta a tiempo se queda sin saber y se vuelve a preguntar en la siguiente compra.
      */
     private fun averiguarIntegrada() {
-        if (hayIntegrada != null || integradaJob?.isActive == true) return
+        if (hayIntegrada || integradaJob?.isActive == true) return
         integradaJob = scope.launch(io) {
-            val hay = withTimeoutOrNull(INTEGRADA_PLAZO_MS) { printer.tieneIntegrada() } ?: return@launch
-            hayIntegrada = hay
+            if (withTimeoutOrNull(INTEGRADA_PLAZO_MS) { printer.tieneIntegrada() } != true) return@launch
+            hayIntegrada = true
             // Codex código r2 #17: se supo con «Compra confirmada» ya a la vista: el botón aparece sin alargar sus 20 s. La
-            // pantalla se toca sólo desde su hilo, y sólo si hay algo que cambiar.
-            if (hay) withContext(Dispatchers.Main.immediate) {
+            // pantalla se toca sólo desde su hilo.
+            withContext(Dispatchers.Main.immediate) {
                 val c = kiosk.content.value as? KioskContent.Purchased
                 if (c != null && c.purchase != null && !c.canPrint) kiosk.replaceQuietly(c.copy(canPrint = true))
             }
@@ -649,8 +652,8 @@ class KioskDriver @Inject constructor(
     /**
      * Codex código r1 #1 y r2 #1: el `actionId` de una checada que quedó en «No supimos» y cuándo (ms monótonos). TODO
      * «Registrar» durante [PENDIENTE_MS] lo lleva, sea de esa coach o de otra, con su PIN bien o mal: el SERVIDOR separa por
-     * persona (la misma recibe su resultado guardado y otra se registra normal). Sólo lo borra el vencimiento; otro «No
-     * supimos» no lo reemplaza ni lo alarga. Sólo en memoria.
+     * persona (la misma recibe su resultado guardado y otra se registra normal). Lo borran el vencimiento y una respuesta
+     * `replayed` (r3 #25: esa persona ya supo cómo terminó); otro «No supimos» no lo reemplaza ni lo alarga. Sólo en memoria.
      */
     private var pendiente: Pair<String, Long>? = null
 
@@ -714,6 +717,9 @@ class KioskDriver @Inject constructor(
             res.fold(
                 onSuccess = { r ->
                     pinMalos = 0
+                    // Codex código r3 #25: contestó desde lo guardado de esa persona: ya supo cómo terminó su toque y la
+                    // llave se suelta. Una respuesta NUEVA (de otra persona) no la suelta.
+                    if (r.replayed && pendienteVigente() == actionId) pendiente = null
                     kiosk.show(KioskContent.Coach(aviso = CoachAviso.Hecho(r.result, r.firstName, horaDelCoach(r.at))))
                 },
                 onFailure = { e -> coachFailed(e, primera.exceptionOrNull(), actionId) },
