@@ -69,6 +69,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.avoqado.pos.designsystem.components.AvoqadoAuroraBackground
@@ -1594,7 +1595,14 @@ internal fun CountryPicker(onPick: (Country) -> Unit, onClose: () -> Unit) {
 }
 
 @Composable
-internal fun NumericPad(onKey: (String) -> Unit, onDelete: () -> Unit, compact: Boolean = false) {
+internal fun NumericPad(
+    onKey: (String) -> Unit,
+    onDelete: () -> Unit,
+    compact: Boolean = false,
+    // El panel del código del kiosco (601 dp de alto) necesita teclas más bajas para que «Reenviar» y «Cancelar» quepan
+    // sin deslizar (visto en la D3, F1 del kiosco con código). Sin valor, el alto de siempre.
+    keyHeight: Dp? = null,
+) {
     // `compact` existe por la cara del cliente de la Sunmi D3: 800 px de alto. Con teclas
     // de 96 dp el teclado NO cabía y su última fila —el 0, el borrar y el botón de abajo—
     // quedaba fuera de la pantalla. Con 72 dp entra completo, que es lo que hace usable el
@@ -1603,13 +1611,13 @@ internal fun NumericPad(onKey: (String) -> Unit, onDelete: () -> Unit, compact: 
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-                row.forEach { k -> Key(k, Modifier.weight(1f), small = compact) { onKey(k) } }
+                row.forEach { k -> Key(k, Modifier.weight(1f), small = compact, height = keyHeight) { onKey(k) } }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
             Spacer(Modifier.weight(1f))
-            Key("0", Modifier.weight(1f), small = compact) { onKey("0") }
-            Key("⌫", Modifier.weight(1f), small = compact, onClick = onDelete)
+            Key("0", Modifier.weight(1f), small = compact, height = keyHeight) { onKey("0") }
+            Key("⌫", Modifier.weight(1f), small = compact, height = keyHeight, onClick = onDelete)
         }
     }
 }
@@ -1634,10 +1642,10 @@ private fun EmailPad(onKey: (String) -> Unit, onDelete: () -> Unit) {
 }
 
 @Composable
-internal fun Key(label: String, modifier: Modifier, small: Boolean = false, onClick: () -> Unit) {
+internal fun Key(label: String, modifier: Modifier, small: Boolean = false, height: Dp? = null, onClick: () -> Unit) {
     Box(
         modifier = modifier
-            .height(if (small) 72.dp else 96.dp)
+            .height(height ?: if (small) 72.dp else 96.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),

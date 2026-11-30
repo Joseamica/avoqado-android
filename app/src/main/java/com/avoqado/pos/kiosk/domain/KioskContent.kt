@@ -74,6 +74,13 @@ sealed interface KioskContent {
          */
         val arrivedCount: Int = 0,
         val expectedCount: Int = 0,
+        /** Paneles del código abiertos, por reserva; [openPanelId] es el que se ve. */
+        val panels: Map<String, KioskCodePanel> = emptyMap(),
+        val openPanelId: String? = null,
+        /** La clase listada: el código se pide y se confirma para ESTA (Codex r4 #3). */
+        val classSessionId: String? = null,
+        /** Llegadas viejas de la cola que el SERVIDOR todavía no tiene: se rotulan «por subir» y no suman al contador. */
+        val porSubir: Set<String> = emptySet(),
     ) : KioskContent
 
     /**
@@ -144,6 +151,8 @@ sealed interface KioskContent {
         val customerName: String,
         val packs: List<KioskPack>,
         val selectedId: String? = null,
+        /** El paquete cambió en el servidor ("El paquete cambió"): se enseña el nuevo antes de cobrar. */
+        val changed: Boolean = false,
     ) : KioskContent {
         val selected: KioskPack? get() = packs.firstOrNull { it.id == selectedId }
     }
@@ -194,6 +203,12 @@ sealed interface KioskContent {
     ) : KioskContent
 }
 
+/** Aviso de arriba de la lista tras confirmar con código. */
+sealed interface KioskNotice {
+    data class Arrived(val firstName: String, val spotLabel: String?) : KioskNotice
+    data object AlreadyArrived : KioskNotice
+}
+
 /**
  * Cuántos dígitos nacionales lleva un teléfono según su lada.
  *
@@ -236,6 +251,8 @@ data class KioskPack(
     val priceCents: Int,
     /** "Vence en 3 meses", o null. */
     val detail: String?,
+    /** Vigencia que enseñó el kiosco; se manda al comprar para el cotejo «El paquete cambió». */
+    val validityDays: Int? = null,
 )
 
 /**
@@ -255,6 +272,14 @@ data class KioskPerson(
      * normal, así que la pantalla NO puede darlo por hecho.
      */
     val spotLabel: String? = null,
+    /** Lugares de la reserva (un grupo llega junto). */
+    val partySize: Int = 1,
+    /** Últimos 2 dígitos del teléfono, para distinguir homónimas. */
+    val phoneHint: String? = null,
+    /** «an•••@gmail.com». */
+    val emailHint: String? = null,
+    /** La clase del renglón PINTADO: el toque la lleva y el código se pide para ésa (Codex r5 #3). */
+    val classSessionId: String? = null,
 )
 
 /**
