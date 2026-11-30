@@ -1356,10 +1356,10 @@ internal fun LecturaDeCuentaDeMesa(
         else -> if (lectura.esperaReciboDeMesa) "Cobrando…" else "Leyendo la cuenta…"
     }
     // hz:3642d917:D3 (founder 30-nov: «¿por qué el UI tan feo?»): en cola, decir que espere y que no lo cobre otra vez.
-    // Codex D3 r1 #1: con red, la fila puede quedar «por revisar» y seguir PENDING; por eso no promete «al volver la conexión».
+    // Codex D3 r1-r2: la fila puede quedar «por revisar» y seguir PENDING aun con red, y «Pendientes» no lo ve una cajera:
+    // no se promete cuándo se confirma ni se manda a una pestaña que quizá no tiene.
     val enCola = paso == PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA && lectura.aviso == null
-    val queHacer = "Se confirma solo al llegar al servidor; si tarda, revísalo en Pendientes. No lo vuelvas a cobrar."
-        .takeIf { enCola }
+    val queHacer = "No lo vuelvas a cobrar. Si tarda mucho, avisa a un gerente.".takeIf { enCola }
     Column(Modifier.fillMaxSize()) {
         AvoqadoFullscreenHeader(
             title = "Cobrar",

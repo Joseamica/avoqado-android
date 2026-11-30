@@ -93,7 +93,7 @@ class EsperaDelCobroEnColaEnLaEscenaTest {
     }
 
     private companion object {
-        const val QUE_HACER = "Se confirma solo al llegar al servidor; si tarda, revísalo en Pendientes. No lo vuelvas a cobrar."
+        const val QUE_HACER = "No lo vuelvas a cobrar. Si tarda mucho, avisa a un gerente."
     }
 
     private fun ComposeUiTest.capturar(nombre: String) {
