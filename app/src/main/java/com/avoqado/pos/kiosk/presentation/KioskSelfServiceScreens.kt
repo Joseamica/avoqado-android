@@ -44,6 +44,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.kiosk.domain.KioskContent
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import com.avoqado.pos.kiosk.domain.vigenciaTexto
 import com.avoqado.pos.kiosk.domain.KioskPack
 import com.avoqado.pos.kiosk.domain.KioskSession
@@ -396,12 +397,21 @@ private fun PackCard(pack: KioskPack, selected: Boolean, alaVista: Boolean = fal
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(pack.name, fontSize = if (apretado) 22.sp else KAction, fontWeight = FontWeight.Bold)
+            Text(
+                pack.name,
+                fontSize = if (apretado) 22.sp else KAction,
+                fontWeight = FontWeight.Bold,
+                maxLines = if (apretado) 2 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (apretado) {
-                // Apretado, el detalle y la vigencia en un solo renglón: así caben ~4 paquetes en vez de uno y medio.
+                // Apretado, el detalle y la vigencia en UN renglón (Codex r1 #19: una descripción larga se llevaba la altura).
+                // El detalle completo sigue en la cara grande y la vigencia va primero para que nunca se corte.
                 Text(
-                    listOfNotNull(pack.detail, vigenciaTexto(pack.validityDays)).joinToString(" · "),
+                    listOfNotNull(vigenciaTexto(pack.validityDays), pack.detail).joinToString(" · "),
                     fontSize = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
@@ -421,7 +431,9 @@ private fun PackCard(pack: KioskPack, selected: Boolean, alaVista: Boolean = fal
 /** Centavos -> "$1,800". El precio ya viene del catálogo; aquí sólo se pinta. */
 private fun pesos(cents: Int): String {
     val whole = cents / 100
-    return "$" + whole.toString().reversed().chunked(3).joinToString(",").reversed()
+    val miles = "$" + whole.toString().reversed().chunked(3).joinToString(",").reversed()
+    // Codex r1 #20 (30-nov): $199.50 salía «$199» y Stripe cobraba $199.50. Los centavos sólo si los hay.
+    return if (cents % 100 == 0) miles else miles + "." + (cents % 100).toString().padStart(2, '0')
 }
 
 // MARK: - 6. Pasa tu tarjeta

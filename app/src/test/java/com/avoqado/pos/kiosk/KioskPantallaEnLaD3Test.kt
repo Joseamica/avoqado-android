@@ -62,6 +62,9 @@ class KioskPantallaEnLaD3Test {
         assertTrue("los botones no se encogen", ".height(if (apretado) 60.dp else 88.dp)" in pantalla)
         assertTrue("el título no se encoge", "fontSize = if (LocalKioskApretado.current) 26.sp else KTitle" in pantalla)
         assertTrue("comprar y cancelar siguen apilados en la cara chica", "GhostAction(\"Cancelar\", modifier = Modifier.weight(1f), onClick = onBack)" in tienda)
-        assertTrue("las tarjetas de paquete no se encogen", "listOfNotNull(pack.detail, vigenciaTexto(pack.validityDays)).joinToString(\" · \")" in tienda)
+        assertTrue("las tarjetas de paquete no se encogen", "listOfNotNull(vigenciaTexto(pack.validityDays), pack.detail).joinToString(\" · \")" in tienda)
+        assertTrue("el detalle largo se lleva la altura", "maxLines = 1,\n                    overflow = TextOverflow.Ellipsis," in tienda)
+        assertTrue("en la cara grande se corta el nombre del paquete", "maxLines = if (apretado) 2 else Int.MAX_VALUE" in pantalla)
+        assertTrue("el precio pierde los centavos", "(cents % 100).toString().padStart(2, '0')" in tienda)
     }
 }

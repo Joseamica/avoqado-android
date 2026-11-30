@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
 import com.avoqado.pos.customerdisplay.NumericPad
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
@@ -748,10 +749,13 @@ internal fun PrimaryAction(label: String, enabled: Boolean = true, modifier: Mod
     ) {
         Text(
             text = label,
-            fontSize = if (apretado) 21.sp else KAction,
+            fontSize = if (apretado) 20.sp else KAction,
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
+            // Codex r1 #18: el recorte sólo en la cara chica; en la grande el nombre largo del paquete sigue completo.
+            maxLines = if (apretado) 2 else Int.MAX_VALUE,
             overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            lineHeight = if (apretado) 22.sp else TextUnit.Unspecified,
             color = if (enabled) MaterialTheme.colorScheme.onPrimary
             else MaterialTheme.colorScheme.onSurfaceVariant,
         )
