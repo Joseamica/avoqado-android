@@ -277,6 +277,138 @@ class PagoMixtoViewModelTest {
         assertEquals(listOf(4_000), vm.preparacionDeMesa.value.pagos.map { it.montoCents })
     }
 
+    // hz:3642d917:D1 (full testing D5, W7): $60 con $100 + $40 con $50; la respuesta del primero se pierde, se sube por la cola
+    // y al volver «Finalizar cobro» no mandaba el segundo efectivo (ni avisaba) hasta editar la fila.
+    @Test fun `D1 tras una respuesta perdida Finalizar cobra el siguiente efectivo preparado`() = runTest {
+        simularDiscoDePreparacion()
+        val estadoCola = MutableStateFlow<String?>("PENDING")
+        every { dao.observarEstado(any()) } returns estadoCola
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(60_000, FormaPreparadaDeMesa.Efectivo(100_000))
+        vm.prepararPagoDeMesa(40_000, FormaPreparadaDeMesa.Efectivo(50_000))
+        val primero = abono("p-cola", 60_000)
+        var llamadas = 0
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            llamadas++
+            if (llamadas == 1) {
+                servidor.value = false
+                Result.failure(IOException("se perdió la respuesta del pago"))
+            } else {
+                marcarConciliado(arg(5))
+                publicarSaldoTrasCobro(100_000, 0, listOf(primero, abono("p-2", 40_000)))
+                Result.success(OrderRepository.CashPayResult("p-2", null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
+            }
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertEquals("en cola: ${vm.state.value}", PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA,
+            (vm.state.value as? PaymentFlowState.LeyendoLaCuenta)?.paso)
+
+        // La cola sube el primero (el servidor ya lo tenía) y la mesa se vuelve a abrir para lo que falta.
+        val fila = reservas.values.single()
+        reservas[fila.id] = fila.copy(syncStatus = "SYNCED", q15ResultJson = """{"paymentId":"p-cola","orderId":"orden-1","amountCents":60000}""")
+        publicarSaldoTrasCobro(60_000, 40_000, listOf(primero))
+        servidor.value = true
+        estadoCola.value = "SYNCED"
+        runCurrent()
+        // Lo que la pantalla tiene en ese momento (Compose guarda el valor y descarta uno IGUAL que llegue después).
+        val enPantalla = vm.preparacionDeMesa.value
+        vm.consumeCompletion()?.let { completado ->
+            abrir(vm, prepararMedios = true, semilla = completado.remainingBalanceCents, continuacion = true,
+                detalle = cuenta(pagado = 60_000, falta = 40_000, pagos = listOf(primero)))
+            runCurrent()
+        }
+        val queda = vm.preparacionDeMesa.value
+        assertEquals("filas: $queda", listOf(40_000), queda.pagos.map { it.montoCents })
+        assertNull("intento: $queda", queda.intento)
+        assertTrue("estado: ${vm.state.value}", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+
+        // La causa medida en la CPad: al volver a abrir, la caja lee del disco una copia IGUAL pero no la MISMA; la pantalla
+        // sigue con la de antes y el registro exigía la misma copia (misma=false igual=true), así que no hacía nada.
+        assertEquals(enPantalla, queda)
+        assertFalse(enPantalla === queda)
+        vm.registrarPreparadosDeMesa(enPantalla)
+        runCurrent()
+
+        assertEquals("cobros; estado: ${vm.state.value}; aviso: ${vm.avisoPagoMixto.value}; prep: ${vm.preparacionDeMesa.value}",
+            2, llamadas)
+    }
+
+    // hz:3642d917:D2 (full testing D5, PAX): la terminal rechaza la tarjeta preparada (caja cerrada en la PAX) y el motivo se
+    // pintaba en un aviso que se borra solo a los 2.6 s: el cajero, mirando la terminal, nunca sabía por qué no cobró.
+    @Test fun `D2 el motivo del rechazo de la terminal en una tarjeta preparada se queda hasta Entendido`() = runTest {
+        simularDiscoDePreparacion()
+        coEvery { terminal.fetchOnlineTerminals(any()) } returns
+            TerminalListResult.Success(listOf(OnlineTerminal("terminal-1", "Barra")))
+        val vm = modelo()
+        abrir(vm, semilla = 5_000, detalle = cuenta(total = 5_000, falta = 5_000), prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(1_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))
+        vm.prepararPagoDeMesa(4_000, FormaPreparadaDeMesa.Efectivo(5_000))
+        assertEquals(2, vm.preparacionDeMesa.value.pagos.size)
+        val mensaje = "En la terminal: Abre la caja antes de iniciar otra venta."
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            TerminalPaymentResult.Error(mensaje, requestId = arg(10), sinCobroNiRechazo = true)
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        val conRechazo = vm.state.value as PaymentFlowState.SelectingPaymentMethod
+        assertEquals(mensaje, conRechazo.rechazoDefinitivoUltimoPago)
+        assertNull(vm.avisoPagoMixto.value)
+        advanceTimeBy(2_601)
+        runCurrent()
+        assertTrue(vm.state.value === conRechazo)
+        // Nada se cobró: las dos filas siguen y se pueden corregir o volver a cobrar.
+        val queda = vm.preparacionDeMesa.value
+        assertEquals(listOf(1_000, 4_000), queda.pagos.map { it.montoCents })
+        assertNull(queda.intento)
+        assertTrue(queda.numerosAutorizados.isEmpty())
+        coVerify(exactly = 0) {
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
+        }
+        vm.reconocerRechazoDefinitivoDelUltimoPago(conRechazo)
+        assertNull((vm.state.value as PaymentFlowState.SelectingPaymentMethod).rechazoDefinitivoUltimoPago)
+    }
+
+    private fun TestScope.mesaConTarjetaYEfectivoPreparados(): PaymentFlowViewModel {
+        simularDiscoDePreparacion()
+        coEvery { terminal.fetchOnlineTerminals(any()) } returns
+            TerminalListResult.Success(listOf(OnlineTerminal("terminal-1", "Barra")))
+        val vm = modelo()
+        abrir(vm, semilla = 5_000, detalle = cuenta(total = 5_000, falta = 5_000), prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(1_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))
+        vm.prepararPagoDeMesa(4_000, FormaPreparadaDeMesa.Efectivo(5_000))
+        return vm
+    }
+
+    // Codex r3: una regla para todo lo que diga la terminal de la tarjeta preparada; también «ocupada» se queda hasta «Entendido».
+    // Sólo la cuenta que cambió va aparte (relee la mesa con su aviso).
+    @Test fun `D2 terminal ocupada tambien se queda y la cuenta que cambio no`() = runTest {
+        val vm = mesaConTarjetaYEfectivoPreparados()
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("La terminal tiene otro cobro en curso: este cobro NO se inició.", noSeCreo = true)
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        val ocupada = vm.state.value as PaymentFlowState.SelectingPaymentMethod
+        assertEquals("La terminal tiene otro cobro en curso: este cobro NO se inició.", ocupada.rechazoDefinitivoUltimoPago)
+        assertNull(vm.avisoPagoMixto.value)
+        vm.reconocerRechazoDefinitivoDelUltimoPago(ocupada)
+
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("La cuenta cambió", noSeCreo = true, cuentaCambio = true)
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertNull((vm.state.value as? PaymentFlowState.SelectingPaymentMethod)?.rechazoDefinitivoUltimoPago)
+    }
+
     @Test fun `PREPARAR Finalizar envia la propina solo al segundo pago autorizado`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo()

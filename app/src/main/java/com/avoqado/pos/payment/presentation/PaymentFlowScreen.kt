@@ -272,9 +272,12 @@ fun PaymentFlowScreen(
     fun toqueDeLaFaseVigente(fase: PaymentFlowState): Boolean =
         !habilitarPagoMixtoDeMesa || toqueDelCobroVigente() && viewModel.state.value === fase
 
+    // hz:3642d917:D1 (Codex r1 #1): fase y preparación por contenido. Compose descarta un valor IGUAL al que ya tiene, así que
+    // tras releer la mesa la pantalla puede conservar una copia igual a la del ViewModel; exigir la misma copia callaba el toque.
     fun puedeEditarPreparacion(fase: PaymentFlowState): Boolean =
         fase is PaymentFlowState.SelectingPaymentMethod && fase.ultimoPago == null &&
-            preparacion != null && viewModel.preparacionDeMesa.value == preparacion && toqueDeLaFaseVigente(fase)
+            preparacion != null && viewModel.preparacionDeMesa.value == preparacion &&
+            toqueDelCobroVigente() && viewModel.state.value == fase
 
     fun imprimirComprobanteDelCobro(paymentId: String) {
         if (toqueDelCobroVigente()) viewModel.imprimirComprobanteDeTarjeta(paymentId)
@@ -1139,8 +1142,9 @@ fun PaymentFlowScreen(
     val avisoMixto by viewModel.avisoPagoMixto.collectAsState()
     var descartoAvisoDeConexion by rememberSaveable(aperturaDelCobro, sinRedEnElCobro) { mutableStateOf(false) }
     val eligiendoFormulario = state as? PaymentFlowState.SelectingPaymentMethod
-    if (eligiendoFormulario != null && eligiendoFormulario.rechazoDefinitivoUltimoPago == null) {
-        avisoMixto?.let { aviso ->
+    // hz:3642d917:D2 (Codex r1 #4): el rechazo fijo no tapa un aviso NUEVO (p. ej. la validación del siguiente toque).
+    if (eligiendoFormulario != null) {
+        avisoMixto?.takeIf { it != eligiendoFormulario.rechazoDefinitivoUltimoPago }?.let { aviso ->
             val esDeConexion = aviso == PaymentFlowViewModel.PAGO_MIXTO_SIN_CONEXION
             if (!esDeConexion || !descartoAvisoDeConexion) {
                 AvoqadoWarningToast(message = aviso, onDismiss = {
