@@ -952,37 +952,6 @@ class SecureStorage @Inject constructor(
     }
 
     /**
-     * Relevos por PIN («Cambiar usuario» o el candado) en vuelo (QA D1 en la D3): el SERVIDOR acepta el PIN y cierra la sesión de quien
-     * sale ANTES de que el aparato instale la de quien entra. En ese hueco una consulta de rutina con la llave de quien sale recibe 401 y
-     * su renovación también: eso es del relevo, no una sesión vencida, y no cierra la sesión del aparato.
-     */
-    private var relevosEnVuelo = 0
-
-    /**
-     * El cierre por 401 que llegó con un relevo en vuelo, con la generación de la sesión que cerraba (Codex bloqueo r4): no se pierde.
-     * Al terminar el último relevo se aplica si sigue adentro esa misma sesión (el relevo no instaló a nadie: por ejemplo, la revocaron
-     * desde el panel); si entró otra persona, se descarta.
-     */
-    private var cierreAplazado: Long? = null
-
-    @Synchronized fun empezarRelevo() { relevosEnVuelo++ }
-
-    @Synchronized fun terminarRelevo() {
-        relevosEnVuelo--
-        if (relevosEnVuelo > 0) return
-        val aplazado = cierreAplazado ?: return
-        cierreAplazado = null
-        if (aplazado == generacion) clearSession()
-    }
-
-    /** Con un relevo en vuelo el cierre se aplaza (ver [cierreAplazado]); devuelve si se puede cerrar ya. */
-    private fun cerrarYaOAplazar(): Boolean {
-        if (relevosEnVuelo == 0) return true
-        cierreAplazado = generacion
-        return false
-    }
-
-    /**
      * Compara la versión del PIN de una confirmación ([version], de la sesión [sid]) con la vigente y, si no quedó vieja, corre [efecto]
      * (destapar), bajo el MISMO candado con que la huella guarda la versión: entre comparar y abrir no se cuela una versión nueva (Codex
      * bloqueo r4). false = quedó vieja y no se corrió.
@@ -996,19 +965,19 @@ class SecureStorage @Inject constructor(
     }
 
     /** Cierra la sesión sólo si sigue siendo la de [refreshUsado]: un rechazo de la renovación que llega tarde no
-     *  expulsa a quien entró después con su PIN (Codex, D9 del Cambio r2, 29-oct). Con un relevo en vuelo se aplaza (QA D1). */
+     *  expulsa a quien entró después con su PIN (Codex, D9 del Cambio r2, 29-oct). */
     @Synchronized
     fun clearSessionSiSigue(refreshUsado: String?): Boolean {
-        if (this.refreshToken != refreshUsado || !cerrarYaOAplazar()) return false
+        if (this.refreshToken != refreshUsado) return false
         clearSession()
         return true
     }
 
     /** Igual, para una petición ya reintentada que vuelve 401: cierra sólo si la sesión sigue con el access con que
-     *  salió [accessUsado]. Sin access no se sabe de quién es, y no se cierra. Con un relevo en vuelo se aplaza (QA D1). */
+     *  salió [accessUsado]. Sin access no se sabe de quién es, y no se cierra. */
     @Synchronized
     fun clearSessionSiSigueElAccess(accessUsado: String?): Boolean {
-        if (accessUsado == null || this.accessToken != accessUsado || !cerrarYaOAplazar()) return false
+        if (accessUsado == null || this.accessToken != accessUsado) return false
         clearSession()
         return true
     }

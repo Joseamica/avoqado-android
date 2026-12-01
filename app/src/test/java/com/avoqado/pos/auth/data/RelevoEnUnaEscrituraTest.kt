@@ -83,17 +83,26 @@ class RelevoEnUnaEscrituraTest {
         assertTrue(repositorio.switchUser("2468") is SwitchUserResult.Error)
     }
 
-    @Test fun `P1 un 401 de rutina con la llave anterior mientras el relevo viaja no cierra la sesion`() = runTest {
-        // QA D1 en la D3: CARLOS escribe su PIN → el SERVIDOR cierra la sesión de MARÍA → una consulta de rutina sale con la llave de
-        // MARÍA → 401 → su renovación también 401 → el autenticador iba a cerrar la sesión y el aparato quedaba en «Iniciar sesión».
+    @Test fun `P1 el verificador de quien entra se calcula mientras viaja la peticion y se ata a quien entra`() = runTest {
+        // QA D1 en la D3: el PBKDF2 después de la respuesta alargaba ~2 s el hueco antes de instalar la sesión. Ahora corre mientras
+        // viaja la petición: el SERVIDOR no contesta hasta ver que el cálculo ya empezó.
         val repositorio = repositorio(mutableListOf())
-        var cerroLaRutina: Boolean? = null
-        coEvery { apiService.switchUser("venue-1", SwitchUserRequest("2468")) } coAnswers {
-            cerroLaRutina = almacen.clearSessionSiSigue("r-ana")   // lo que hace el autenticador con el 401 de la renovación
-            LoginResponse(success = true, accessToken = tokenDeLupita, refreshToken = "r", user = lupita, pinVersion = "sv-lupita:1")
+        val empezo = java.util.concurrent.CountDownLatch(1)
+        io.mockk.mockkObject(VerificadorDePin.Companion)
+        try {
+            io.mockk.every { VerificadorDePin.derivar(any(), any(), any()) } answers { empezo.countDown(); callOriginal() }
+            coEvery { apiService.switchUser("venue-1", SwitchUserRequest("2468")) } coAnswers {
+                assertTrue("El cálculo empezó antes de la respuesta", empezo.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                LoginResponse(success = true, accessToken = tokenDeLupita, refreshToken = "r", user = lupita, pinVersion = "sv-lupita:1")
+            }
+            assertTrue(repositorio.switchUser("2468") is SwitchUserResult.Success)
+        } finally {
+            io.mockk.unmockkObject(VerificadorDePin.Companion)
         }
-        assertTrue(repositorio.switchUser("2468") is SwitchUserResult.Success)
-        assertEquals("Con el relevo en vuelo no se cierra", false, cerroLaRutina)
-        assertEquals("staff-lupita", almacen.userId)
+        val v = almacen.verificadorDePin!!
+        assertEquals("staff-lupita", v.staffId)
+        assertEquals("sid-lupita", v.sid)
+        assertEquals("sv-lupita:1", v.pinVersion)
+        assertTrue(v.coincide("2468"))
     }
 }

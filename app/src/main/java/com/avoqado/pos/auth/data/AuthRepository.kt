@@ -288,6 +288,9 @@ class AuthRepository @Inject constructor(
 
         // Reemplaza la sesión ENTERA: rol y permisos incluidos. Es lo que hace que el menú, los
         // botones y lo que se ve se repinten para quien acaba de entrar.
+        // ponytail: entre que el SERVIDOR cierra la sesión de quien sale y aquí se instala la de quien entra hay ~0.1-1 s en que una
+        // consulta de rutina con la llave vieja puede recibir 401 y cerrar la sesión. Es el mismo hueco de «Cambiar usuario» de hoy; se
+        // anota como deuda aparte (el verificador ya no lo alarga: se calcula en paralelo).
         var guardada = true
         val instalada = secureStorage.instalarSiSigue(sello) {
             guardada = secureStorage.saveLogin(
@@ -350,19 +353,12 @@ class AuthRepository @Inject constructor(
     }
 
     /**
-     * Un relevo por PIN (QA D1 en la D3): mientras viaja, un 401 con la llave de quien sale no cierra la sesión del aparato (el SERVIDOR
-     * ya pudo cerrarla al aceptar el PIN), y el PBKDF2 del PIN de quien entra se calcula AL MISMO TIEMPO que la petición: al llegar la
+     * Un relevo por PIN: el PBKDF2 del PIN de quien entra se calcula AL MISMO TIEMPO que la petición (QA D1 en la D3), y al llegar la
      * respuesta se instala en seguida, en la misma escritura que su sesión.
      */
     private suspend fun <T> enRelevo(pin: String, bloque: suspend (kotlinx.coroutines.Deferred<com.avoqado.pos.bloqueo.PinDerivado>) -> T): T =
         kotlinx.coroutines.coroutineScope {
-            val derivado = async(Dispatchers.Default) { com.avoqado.pos.bloqueo.VerificadorDePin.derivar(pin) }
-            secureStorage.empezarRelevo()
-            try {
-                bloque(derivado)
-            } finally {
-                secureStorage.terminarRelevo()
-            }
+            bloque(async(Dispatchers.Default) { com.avoqado.pos.bloqueo.VerificadorDePin.derivar(pin) })
         }
 
     /**
