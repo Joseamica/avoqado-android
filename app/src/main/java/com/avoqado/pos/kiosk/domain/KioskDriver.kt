@@ -672,11 +672,12 @@ class KioskDriver @Inject constructor(
         coachPinIdle?.cancel()
         kiosk.show(c.copy(pin = "", sending = true, aviso = null))
         coachSend = scope.launch {
-            val primera = kioskCheckIn.coachClock(pin, actionId, sello.second)
+            val primera = kioskCheckIn.coachClock(pin, actionId, sello)
             // Correcciones r5 #35: el reintento sale sólo con la MISMA sesión y sucursal del toque. Si cambiaron, no se reintenta
-            // («No supimos si quedó…»): saldría con la sesión de otra persona, o a otra sucursal.
+            // («No supimos si quedó…»): saldría con la sesión de otra persona, o a otra sucursal. Y si cambian entre esta
+            // comprobación y el envío (r6 #35), la petición lleva la generación del toque y `AuthInterceptor` no la deja salir.
             val mismaSesion = kioskCheckIn.sesion() == sello
-            val res = if (perdida(primera.exceptionOrNull()) && mismaSesion) kioskCheckIn.coachClock(pin, actionId, sello.second) else primera
+            val res = if (perdida(primera.exceptionOrNull()) && mismaSesion) kioskCheckIn.coachClock(pin, actionId, sello) else primera
             // Se apagó el kiosco o cambió la sesión mientras tanto: ya no hay a quién decírselo.
             if (coach()?.sending != true) return@launch
             res.fold(

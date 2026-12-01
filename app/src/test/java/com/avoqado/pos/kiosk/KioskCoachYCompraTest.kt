@@ -163,6 +163,8 @@ class KioskCoachYCompraTest {
         assertEquals(listOf("1234", "1234"), pines)
         assertEquals(2, ids.size)
         assertEquals(ids[0], ids[1])
+        // Codex código r6 #35: las dos con la sesión del toque.
+        coVerify(exactly = 2) { api.coachClock("1234", any(), 1L to "v1") }
         assertEquals("✅ Salida registrada · Ana · 6:02", textoDelCoach(coach().aviso!!))
     }
 
@@ -339,8 +341,8 @@ class KioskCoachYCompraTest {
         pin("1234")
         invocar(kiosk.onCoachRegister)
 
-        coVerify(exactly = 1) { api.coachClock("1234", any(), "v1") }
-        coVerify(exactly = 0) { api.coachClock(any(), any(), "v2") }
+        coVerify(exactly = 1) { api.coachClock("1234", any(), 1L to "v1") }
+        coVerify(exactly = 0) { api.coachClock(any(), any(), 2L to "v2") }
         assertEquals(CoachAviso.NoSupimos, coach().aviso)
     }
 

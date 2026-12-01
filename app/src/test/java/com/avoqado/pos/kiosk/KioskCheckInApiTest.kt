@@ -374,7 +374,7 @@ class KioskCheckInApiTest {
     fun `coachClock manda pin y actionId a su ruta y lee resultado, nombre y hora`() = runTest {
         server.enqueue(MockResponse().setBody("""{"result":"STALE_CLOSED","firstName":"Ana","at":"2026-11-30T12:02:00.000Z","staleStartedAt":"2026-11-29T12:00:00.000Z"}"""))
 
-        val r = api().coachClock("123456", "act-1", "v1").getOrThrow()
+        val r = api().coachClock("123456", "act-1", 1L to "v1").getOrThrow()
 
         assertEquals(KioskCheckInApi.CoachClock(CoachResultado.STALE_CLOSED, "Ana", "2026-11-30T12:02:00.000Z", "2026-11-29T12:00:00.000Z"), r)
         val req = server.takeRequest()
@@ -388,7 +388,7 @@ class KioskCheckInApiTest {
     fun `coachClock 422 es WrongPin en UNA peticion - nunca el camino del 401 que cierra la sesion`() = runTest {
         server.enqueue(MockResponse().setResponseCode(422).setBody("""{"code":"PIN_INCORRECTO","message":"PIN incorrecto"}"""))
 
-        assertTrue(api().coachClock("1111", "a", "v1").exceptionOrNull() is KioskCheckInApi.WrongPin)
+        assertTrue(api().coachClock("1111", "a", 1L to "v1").exceptionOrNull() is KioskCheckInApi.WrongPin)
         assertEquals(1, server.requestCount)
     }
 
@@ -399,11 +399,11 @@ class KioskCheckInApiTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"result":"OTRA_COSA","firstName":"Ana"}"""))
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
 
-        assertEquals(120, (api().coachClock("1111", "a", "v1").exceptionOrNull() as KioskCheckInApi.TooManyPins).retryAfterSeconds)
-        val foto = api().coachClock("1111", "a", "v1").exceptionOrNull() as KioskCheckInApi.PhotoRequired
+        assertEquals(120, (api().coachClock("1111", "a", 1L to "v1").exceptionOrNull() as KioskCheckInApi.TooManyPins).retryAfterSeconds)
+        val foto = api().coachClock("1111", "a", 1L to "v1").exceptionOrNull() as KioskCheckInApi.PhotoRequired
         assertEquals("Tu negocio pide foto al checar: hazlo en el mostrador", foto.message)
-        assertFalse(api().coachClock("1111", "a", "v1").exceptionOrNull() is IOException)
-        assertTrue(api().coachClock("1111", "a", "v1").exceptionOrNull() is IOException)
+        assertFalse(api().coachClock("1111", "a", 1L to "v1").exceptionOrNull() is IOException)
+        assertTrue(api().coachClock("1111", "a", 1L to "v1").exceptionOrNull() is IOException)
     }
 
     @Test
@@ -449,10 +449,30 @@ class KioskCheckInApiTest {
         assertEquals("Clases: Ilimitado", com.avoqado.pos.kiosk.domain.resumenDeClases(nueva))
     }
 
+    /**
+     * Codex código r6 #35: COACH toca «Registrar» → el primer envío recibe 503 → la D3 comprueba que la sesión sigue igual →
+     * GERENTE termina «Cambiar usuario» justo antes del reintento. La petición lleva la generación del toque y el interceptor
+     * de siempre ([AuthInterceptor]) no la deja salir con la sesión de otra persona.
+     */
+    @Test
+    fun `r6 35 - si Cambiar usuario termina justo antes del reintento, no sale con la sesion nueva`() = runTest {
+        val storage = mockk<SecureStorage> {
+            every { venueId } returns "v1"
+            every { selloYAccess() } returns (2L to "token-del-gerente") // ya terminó «Cambiar usuario»
+        }
+        val conInterceptor = OkHttpClient.Builder().addInterceptor(com.avoqado.pos.core.data.network.AuthInterceptor(storage)).build()
+        val api = KioskCheckInApi(storage, conInterceptor) { server.url("/api/v1").toString().trimEnd('/') }
+
+        val e = api.coachClock("1234", "a", 1L to "v1").exceptionOrNull()
+
+        assertTrue("salió con la sesión nueva: $e", e is com.avoqado.pos.core.data.network.SesionCambiada)
+        assertEquals("ni un byte al SERVIDOR", 0, server.requestCount)
+    }
+
     @Test
     fun `r1 5 - coachClock lee STALE_OPEN`() = runTest {
         server.enqueue(MockResponse().setBody("""{"result":"STALE_OPEN","firstName":"Ana","staleStartedAt":"2026-11-28T12:00:00.000Z"}"""))
 
-        assertEquals(CoachResultado.STALE_OPEN, api().coachClock("1234", "a", "v1").getOrThrow().result)
+        assertEquals(CoachResultado.STALE_OPEN, api().coachClock("1234", "a", 1L to "v1").getOrThrow().result)
     }
 }

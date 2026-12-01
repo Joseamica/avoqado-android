@@ -2,6 +2,7 @@ package com.avoqado.pos.kiosk.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.kiosk.domain.CoachResultado
 import com.avoqado.pos.kiosk.domain.KioskPerson
 import com.avoqado.pos.kiosk.domain.KioskPurchase
@@ -316,15 +317,15 @@ class KioskCheckInApi @Inject constructor(
      * aplica en el mismo toque; el mismo [actionId] repetido devuelve la primera respuesta sin escribir otra vez, así que quien
      * llama reintenta con el MISMO cuerpo si se pierde la respuesta.
      *
-     * [venueId] es la sucursal de la sesión al tocar «Registrar» ([sesion]): el reintento va a la misma (correcciones r5 #35).
+     * [sesion] es la de [KioskCheckInApi.sesion] al tocar «Registrar»: las dos peticiones van a SU sucursal (correcciones r5 #35).
      *
      * Por [codeClient]: el cuerpo lleva el PIN y no se registra. Como tarea de fondo: lo toca alguien en la pantalla de las
      * alumnas, y un 403 no puede abrirle un diálogo al cajero. 422 ⇒ [WrongPin]; 429 ⇒ [TooManyPins]; 409 `PHOTO_REQUIRED` ⇒
      * [PhotoRequired]; otro rechazo ⇒ [Rejected]; red ⇒ `IOException` tal cual.
      */
-    suspend fun coachClock(pin: String, actionId: String, venueId: String?): Result<CoachClock> = withContext(Dispatchers.IO) {
+    suspend fun coachClock(pin: String, actionId: String, sesion: Pair<Long, String?>): Result<CoachClock> = withContext(Dispatchers.IO) {
         runCatching {
-            venueId ?: error("No venue")
+            val venueId = sesion.second ?: error("No venue")
             val payload = buildJsonObject {
                 put("pin", JsonPrimitive(pin))
                 put("actionId", JsonPrimitive(actionId))
@@ -333,6 +334,9 @@ class KioskCheckInApi @Inject constructor(
                 .url("${baseUrlProvider()}/mobile/venues/$venueId/kiosk/coach-clock")
                 .conCapacidad()
                 .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
+                // Codex código r6 #35: con la generación del toque. Si mientras tanto alguien entró o salió («Cambiar usuario»),
+                // `AuthInterceptor` no la deja salir con la sesión de otra persona (`SesionCambiada`, que aquí es «No supimos»).
+                .conSello(sesion.first)
                 .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(jsonMedia))
                 .build()
             codeClient.newCall(req).execute().use { res ->
