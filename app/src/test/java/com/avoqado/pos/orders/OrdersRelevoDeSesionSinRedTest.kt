@@ -14,6 +14,7 @@ import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.model.OrderPage
 import com.avoqado.pos.orders.data.model.OrderSummary
 import com.avoqado.pos.orders.presentation.OrdersViewModel
+import com.avoqado.pos.payment.domain.TextosDeCuentaSinRed
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -36,10 +37,8 @@ import org.junit.Test
 import java.net.UnknownHostException
 
 /**
- * Relevo de sesión sin red (Codex código r4 #1). La copia sin red es de la sucursal y sólo trae pendientes, así que quien entra la
- * ve con las MISMAS reglas que sin relevo. Esta prueba fija el recorrido tal como lo hace develop (comprobado corriéndola contra
- * develop): la GERENTE deja «Completados» → la MESERA entra, abre «Todos» y toca «Completados» antes de la primera respuesta
- * (el gate la une a la de «Todos») → se cae internet.
+ * Relevo de sesión sin red. La copia sin red es de la sucursal y sólo trae pendientes, así que quien entra la ve con las MISMAS
+ * reglas que sin relevo. Lo que el servidor dice de cada cuenta llega a la copia aunque la sesión cambie a media petición.
  */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class OrdersRelevoDeSesionSinRedTest {
@@ -95,7 +94,7 @@ class OrdersRelevoDeSesionSinRedTest {
 
     private fun ids() = repository.orders.value.map { it.id }
 
-    @Test fun `Todos y luego Completados antes de la primera respuesta - sin red se ve igual que en develop`() = runTest {
+    @Test fun `Todos y luego Completados antes de la primera respuesta - sin red no salen pendientes bajo Completados`() = runTest {
         repository.loadOrders(page = 1, search = null, status = null) // la gerente en «Todos»: A1 pendiente queda en la copia
         retener = true
         val gerente = vm()
@@ -112,8 +111,10 @@ class OrdersRelevoDeSesionSinRedTest {
         retenida.complete(Unit) // la consulta de «Todos» falla sin red
         runCurrent()
 
-        assertEquals("al caer la red: la copia de la sucursal, como en develop", listOf("A1"), alCaer)
-        assertEquals("al fallar la consulta: la copia, como en develop", listOf("A1"), ids())
+        // D6: desde el toque, lo que se ve es «Completados»: sin red, su aviso y ninguna pendiente de la copia.
+        assertEquals("al caer la red", emptyList<String>(), alCaer)
+        assertEquals("al fallar «Todos» sigue igual", emptyList<String>(), ids())
+        assertEquals(TextosDeCuentaSinRed.BUSQUEDA_SIN_RED, repository.avisoDeLaLista.value)
     }
 
     @Test fun `la pagina siguiente en vuelo durante el relevo retira la cuenta pagada y avisa el cierre`() = runTest {

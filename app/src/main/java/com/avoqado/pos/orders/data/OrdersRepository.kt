@@ -113,6 +113,12 @@ class OrdersRepository @Inject constructor(
     private var listaConBusqueda = false
 
     /**
+     * D6: las filas a la vista contestan el filtro y la búsqueda vigentes. Se apaga cuando el usuario los cambia ([alCambiarLaConsulta]) y
+     * se prende cuando se pinta su respuesta: mientras tanto, sin red no se dejan «como estaban» (no son su resultado).
+     */
+    private var listaContestaLaConsulta = true
+
+    /**
      * Final fix ronda 2 (R2-3): cada lectura de la página 1 (otra búsqueda, otro filtro o una recarga) abre una consulta nueva; «Cargar
      * más» sigue la que estaba. Una respuesta cuya consulta ya no es la vigente sólo pone la copia al día: no pinta filas, ni aviso, ni
      * «Cargar más» (un «Cargar más» viejo ya no pisa una búsqueda nueva con toda la copia).
@@ -346,6 +352,7 @@ class OrdersRepository @Inject constructor(
                     listaVistaA = llegoEn
                     _lecturaDelServidorEn.value = listaVistaA
                     listaConBusqueda = conBusqueda
+                    listaContestaLaConsulta = true
                 }
                 venueDeLaLista = venueId
                 _currentPage.value = pageData.page
@@ -365,17 +372,7 @@ class OrdersRepository @Inject constructor(
                 ensenarLaCopia(actual) { sigueVigente(consulta) }
                 if (!sigueVigente(consulta)) return result.map { } // relevo mientras se leía el disco: nada de lo de quien entró se toca
             } else if (actual != null && sinRed && conBusqueda && !append) {
-                // T12b: sin red, una búsqueda o un filtro no se contesta. Nunca la copia entera ni la lista de otra consulta como su
-                // resultado: la lista se vacía y lo dice.
-                _orders.value = emptyList()
-                venueDeLaLista = actual
-                listaVistaA = null
-                _lecturaDelServidorEn.value = null
-                listaConBusqueda = true
-                _currentPage.value = 1
-                _hasMore.value = false
-                listaDeLas(null, sinRed = true)
-                _avisoDeLaLista.value = TextosDeCuentaSinRed.BUSQUEDA_SIN_RED
+                buscarSinRed(actual)
             } else if (actual != null && sinRed && append) {
                 // Final fix (F1): «Cargar más» de una búsqueda sin red no se puede contestar: lo que se ve se queda «como estaba» y el
                 // botón se va hasta que vuelva la red (nunca un toque que no hace nada).
@@ -413,6 +410,39 @@ class OrdersRepository @Inject constructor(
         return result.map { }
     }
 
+    /**
+     * T12b: sin red, una búsqueda o un filtro no se contesta. Nunca la copia entera ni la lista de otra consulta como su resultado: la
+     * lista se vacía y lo dice.
+     */
+    private fun buscarSinRed(actual: String) {
+        _orders.value = emptyList()
+        venueDeLaLista = actual
+        listaVistaA = null
+        _lecturaDelServidorEn.value = null
+        listaConBusqueda = true
+        listaContestaLaConsulta = true
+        _currentPage.value = 1
+        _hasMore.value = false
+        listaDeLas(null, sinRed = true)
+        _avisoDeLaLista.value = TextosDeCuentaSinRed.BUSQUEDA_SIN_RED
+    }
+
+    /**
+     * D6: el usuario cambió el filtro o la búsqueda. Desde este toque, no desde que sale su petición, lo que se ve es de la consulta
+     * nueva: la respuesta o el fallo de la anterior ya no se pinta (sus hechos sí llegan a la copia) y sin red se decide con el filtro
+     * nuevo: «Todos» o «Abiertas», la copia; otro filtro o una búsqueda, su aviso sin filas. Si la lista ya estaba sin red, al instante.
+     */
+    suspend fun alCambiarLaConsulta(search: String?, status: String?) {
+        val sesion = secureStorage.generacion
+        alCambiarLaSesion(sesion)
+        consultaVigente++
+        listaConBusqueda = lecturaDe(1, false, search, status, hasMore = false) == Lectura.SUELTA
+        listaContestaLaConsulta = false
+        val actual = secureStorage.venueId ?: return
+        venueDeLaLista = actual
+        if (listaEsperaLaRed) listaSinRed(actual, sesion)
+    }
+
     /** Final fix (F1, Codex #5): sin red y sin búsqueda ni filtro, la lista es la copia VIGENTE de la sucursal, con su hora. */
     private suspend fun ensenarLaCopia(venueId: String, sigue: () -> Boolean) {
         val guardadas = copia?.cuentas(venueId).orEmpty()
@@ -420,6 +450,7 @@ class OrdersRepository @Inject constructor(
         _orders.value = guardadas.map { it.cuenta }
         venueDeLaLista = venueId
         listaConBusqueda = false
+        listaContestaLaConsulta = true
         listaVistaA = guardadas.minOfOrNull { it.vistaEn }
         _lecturaDelServidorEn.value = null // la copia no es una lectura del SERVIDOR
         listaDeLas(listaVistaA, sinRed = true)
@@ -439,16 +470,22 @@ class OrdersRepository @Inject constructor(
         val sesion = secureStorage.generacion
         alCambiarLaSesion(sesion) // relevo: lo que veía otra persona no se queda «como estaba»
         val actual = secureStorage.venueId ?: return
-        if (venueDeLaLista == actual) {
-            if (!listaConBusqueda && copia != null) {
-                ensenarLaCopia(actual) { sigueLaSesion(sesion) }
-            } else if (_orders.value.isNotEmpty() && _avisoDeLaLista.value == null) {
-                // T12b: un aviso que ya está (la búsqueda sin red) no se pisa, llegue esto antes o después de la lectura.
-                _hasMore.value = false
-                listaDeLas(listaVistaA, sinRed = true)
-            }
-        }
+        listaSinRed(actual, sesion)
         respaldarConLaCopia(principal, actual, sesion)
+    }
+
+    /** La parte de la lista de [alPerderLaRed] (y de un cambio de filtro con la lista ya sin red). */
+    private suspend fun listaSinRed(actual: String, sesion: Long) {
+        if (venueDeLaLista != actual) return
+        if (!listaConBusqueda && copia != null) {
+            ensenarLaCopia(actual) { sigueLaSesion(sesion) }
+        } else if (!listaContestaLaConsulta) {
+            buscarSinRed(actual) // D6: lo que se ve no es la respuesta del filtro o la búsqueda que se pidió
+        } else if (_orders.value.isNotEmpty() && _avisoDeLaLista.value == null) {
+            // T12b: un aviso que ya está (la búsqueda sin red) no se pisa, llegue esto antes o después de la lectura.
+            _hasMore.value = false
+            listaDeLas(listaVistaA, sinRed = true)
+        }
     }
 
     // MARK: - El detalle a la vista (D39 C1: una libreta por pantalla)
