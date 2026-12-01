@@ -15,6 +15,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.avoqado.escritorio.ContextoDeEscritorio
@@ -44,12 +45,12 @@ class CambioPorEntregarEnLaMesaEnLaEscenaTest {
 
     /** La cuenta de la mesa: el aviso arriba y «Acciones» debajo, cableados como en `TableOrderScreen`. */
     @Composable
-    private fun Cuenta(cambios: MutableState<List<CambioDeMesa>>, aviso: MutableState<String?>, alDividir: () -> Unit) {
+    private fun Cuenta(cambios: MutableState<List<CambioDeMesa>>, aviso: MutableState<String?>, alto: Int = 700, alDividir: () -> Unit) {
         CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides context.resources.configuration,
             LocalView provides View(context)) {
             AvoqadoTheme {
-                Column(Modifier.size(width = 520.dp, height = 700.dp)) {
-                    AvisoDelCambioDeLaCuenta(cambios.value, pagosDeLaCuenta = 1) { entregados ->
+                Column(Modifier.size(width = 520.dp, height = alto.dp)) {
+                    AvisoDelCambioDeLaCuenta(cambios.value) { entregados ->
                         cambios.value = cambios.value.filterNot { it in entregados }
                     }
                     TableActionsPanel(
@@ -77,6 +78,8 @@ class CambioPorEntregarEnLaMesaEnLaEscenaTest {
         setContent { Cuenta(mutableStateOf(listOf(abono)), aviso) { dividio++ } }
         onNodeWithText("Entrega el cambio").assertIsDisplayed()
         onNodeWithText("$10.00").assertIsDisplayed()
+        // Codex D7 r1 #1: fuera del cobro siempre dice a quién (sin red, la cuenta leída puede no traer los abonos).
+        onNodeWithText("a quien pagó $40.00 con $50.00").assertIsDisplayed()
         onNodeWithText("Dividir la cuenta").performClick()
         waitForIdle()
         assertEquals(0, dividio)
@@ -90,6 +93,21 @@ class CambioPorEntregarEnLaMesaEnLaEscenaTest {
         onNodeWithText("Listo").performClick()
         waitForIdle()
         onNodeWithText("Entrega el cambio").assertDoesNotExist()
+        onNodeWithText("Dividir la cuenta").performClick()
+        waitForIdle()
+        assertEquals(1, dividio)
+    }
+
+    // Codex D7 r1 #2: varios cambios en una pantalla baja (la N86 en horizontal): el aviso no se come la cuenta y «Listo» se alcanza.
+    @Test fun `d - varios cambios en pantalla baja - la cuenta sigue a la vista y Listo se alcanza`() = runComposeUiTest {
+        var dividio = 0
+        val aviso = mutableStateOf<String?>(null)
+        val cuatro = (1..4).map { CambioDeMesa("p-$it", 1_000, 4_000, 5_000) }
+        setContent { Cuenta(mutableStateOf(cuatro), aviso, alto = 400) { dividio++ } }
+        onNodeWithText("Dividir la cuenta").assertIsDisplayed()
+        onNodeWithText("Listo").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText("Entrega el cambio de cada pago").assertDoesNotExist()
         onNodeWithText("Dividir la cuenta").performClick()
         waitForIdle()
         assertEquals(1, dividio)

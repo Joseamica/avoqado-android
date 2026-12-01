@@ -296,9 +296,7 @@ fun TableOrderScreen(
     val lockOwnerName by viewModel.lockOwnerName.collectAsState()
     // hz:52819893:D7: el cambio que el cobro dejó sin «Listo» en esta cuenta.
     val cambiosPorEntregar by viewModel.cambiosPorEntregar.collectAsState()
-    val avisoDelCambio: @Composable () -> Unit = {
-        AvisoDelCambioDeLaCuenta(cambiosPorEntregar, pagosDeLaCuenta = check?.payments?.size ?: 0) { viewModel.entregarCambios(it) }
-    }
+    val avisoDelCambio: @Composable () -> Unit = { AvisoDelCambioDeLaCuenta(cambiosPorEntregar) { viewModel.entregarCambios(it) } }
 
     val context = LocalContext.current
     var selectedProduct by remember { mutableStateOf<Product?>(null) }
@@ -2570,16 +2568,25 @@ internal const val PRIMERO_ENTREGA_EL_CAMBIO = "Primero entrega el cambio y toca
 /**
  * hz:52819893:D7: el MISMO aviso del cobro («Entrega el cambio $10» y su «Listo») en la cuenta de la mesa, para el cambio que el
  * cobro dejó sin «Listo» (p. ej. la cajera tocó «Volver a Mesas»). Va arriba, sin tapar la cuenta; sin cambios no pinta nada.
+ *
+ * Codex D7 r1: aquí SIEMPRE dice a quién le toca (#1): fuera del cobro la cajera ya no tiene el pago enfrente, y sin red la cuenta
+ * leída puede no traer los abonos. Y nunca pasa de la mitad del alto disponible, con desplazamiento (#2): en una pantalla baja
+ * (la N86 en horizontal) varios cambios se comían la cuenta; así «Listo», las pestañas y la cuenta siempre se alcanzan.
  */
 @Composable
 internal fun AvisoDelCambioDeLaCuenta(
     cambios: List<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa>,
-    pagosDeLaCuenta: Int,
     onListo: (List<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa>) -> Unit,
 ) {
     if (cambios.isEmpty()) return
-    Box(Modifier.padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm)) {
-        com.avoqado.pos.payment.presentation.CambioConfirmadoDeMesa(cambios, pagosDeLaCuenta) { onListo(cambios) }
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        Modifier.padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm),
+    ) {
+        val tope = if (maxHeight == androidx.compose.ui.unit.Dp.Infinity) Modifier
+            else Modifier.heightIn(max = maxHeight / 2).verticalScroll(rememberScrollState())
+        Box(tope) {
+            com.avoqado.pos.payment.presentation.CambioConfirmadoDeMesa(cambios, pagosDeLaCuenta = Int.MAX_VALUE) { onListo(cambios) }
+        }
     }
 }
 

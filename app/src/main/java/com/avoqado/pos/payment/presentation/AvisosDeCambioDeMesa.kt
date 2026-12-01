@@ -23,14 +23,17 @@ class AvisosDeCambioDeMesa internal constructor(private val reloj: () -> Long) {
     private val porCuenta = mutableMapOf<Pair<String, String>, List<Anotado>>()
 
     private val _version = MutableStateFlow(0L)
-    /** hz:52819893:D7: sube con cada anotar, quitar y vaciar; la cuenta de la mesa lo observa para releer. `leer` no la sube. */
+    /** hz:52819893:D7: sube con cada anotar, quitar y vaciar (y si `leer` descarta lo vencido); la cuenta de la mesa la observa. */
     val version: StateFlow<Long> = _version.asStateFlow()
 
     /** Lo pendiente de la cuenta. Lo de más de [VIGENCIA_MS] ya no sale y se descarta aquí. */
     @Synchronized fun leer(venueId: String, orderId: String): List<PaymentFlowViewModel.CambioDeMesa> {
         val cuenta = venueId to orderId
-        val vivos = porCuenta[cuenta].orEmpty().filter { reloj() - it.anotadoEnMs < VIGENCIA_MS }
+        val antes = porCuenta[cuenta].orEmpty()
+        val vivos = antes.filter { reloj() - it.anotadoEnMs < VIGENCIA_MS }
         if (vivos.isEmpty()) porCuenta.remove(cuenta) else porCuenta[cuenta] = vivos
+        // Codex D7 r1 #3: lo vencido que descarta una lectura (p. ej. «Pagar») tampoco se queda en la cuenta abierta.
+        if (vivos.size != antes.size) _version.value++
         return vivos.map { it.cambio }
     }
 

@@ -35,7 +35,8 @@ class CambioPorEntregarEnLaMesaTest {
     private val repository = mockk<TableServiceRepository>(relaxed = true)
     private val syncOutbox = mockk<SyncOutbox>(relaxed = true)
     private val tableSession = TableSession()
-    private val avisos = AvisosDeCambioDeMesa()
+    private var ahora = 1_000_000L
+    private val avisos = AvisosDeCambioDeMesa { ahora }
     private val abono = CambioDeMesa("p-abono", cents = 1_000, pagadoCents = 4_000, recibidoCents = 5_000)
 
     private fun cuenta(orderId: String) = TableSession.Active(
@@ -107,6 +108,15 @@ class CambioPorEntregarEnLaMesaTest {
         avisos.anotar("venue-1", "o1", abono)
         val mesa = vm(); advanceUntilIdle()
         avisos.vaciar(); advanceUntilIdle()
+        assertTrue(mesa.cambiosPorEntregar.value.isEmpty())
+    }
+
+    // Codex D7 r1 #3: lo vencido (12 h) que descarta otra lectura (p. ej. «Pagar») tampoco se queda en la cuenta.
+    @Test fun `lo vencido que descarta el cobro se va tambien de la cuenta`() = runTest {
+        avisos.anotar("venue-1", "o1", abono)
+        val mesa = vm(); advanceUntilIdle()
+        ahora += AvisosDeCambioDeMesa.VIGENCIA_MS
+        assertTrue(avisos.leer("venue-1", "o1").isEmpty()); advanceUntilIdle()
         assertTrue(mesa.cambiosPorEntregar.value.isEmpty())
     }
 
