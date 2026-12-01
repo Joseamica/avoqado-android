@@ -125,26 +125,38 @@ class RoleManager @Inject constructor(
         get() = role in setOf("CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
 
     /**
-     * «Crear producto» desde el cobro — espejo EXACTO de `tpv-products:write`, el permiso que el SERVIDOR pide en
-     * `POST /mobile/venues/:venueId/products` (`mobile.routes.ts`). Respaldo MANAGER+, el default del server.
+     * «Crear producto» desde el cobro: piso gerencial (MANAGER+) Y `tpv-products:write`, el permiso que el SERVIDOR pide en
+     * `POST /mobile/venues/:venueId/products` (`mobile.routes.ts`).
      *
-     * hz:5fad4f26:D3 (La Galeterie, 1-dic-2026): decidía por PUESTO, así que un gerente al que el dueño le apagó el
-     * permiso en «Roles y permisos» seguía viendo el mosaico. Con la lista de fábrica no cambia nada: sólo MANAGER,
-     * ADMIN, OWNER y SUPERADMIN lo traen (`ArticulosPorPermisoTest`).
+     * hz:5fad4f26:D3 (1-dic-2026): decidía sólo por PUESTO, así que un gerente al que el dueño le apagó el permiso en
+     * «Roles y permisos» seguía viendo el mosaico. El permiso sólo QUITA: el piso por puesto se conserva a propósito
+     * (Codex r1): abrirle esto a un cajero con un conjunto a la medida lo deja ante un formulario que pide categorías
+     * (`menu:read`) y ante listas que dejó en memoria quien salió con «Cambiar usuario». Con la lista de fábrica la
+     * tabla por puesto queda igual (`ArticulosPorPermisoTest`).
      */
     val canCreateProducts: Boolean
-        get() = hasVenuePermission("tpv-products:write", fallbackRoles = MANAGER_UP)
+        get() = role in MANAGER_UP && tieneAlgunoVigente(listOf("tpv-products:write"))
 
     /**
-     * La fila «Artículos» de «Más»: sale si la persona puede cambiar ALGO del catálogo desde el POS — crear
-     * (`tpv-products:write`), editar (`menu:update`), borrar (`menu:delete`) o crear categorías (`menu:create`), los
-     * mismos permisos que el SERVIDOR pide en `/mobile/venues/:venueId/products` y `/categories`. Leer (`menu:read`)
-     * no basta: lo trae hasta la cocina y «Artículos» es una pantalla de edición. Respaldo MANAGER+.
+     * La fila «Artículos» de «Más»: piso gerencial (MANAGER+) Y poder cambiar ALGO de lo que vive ahí dentro — los
+     * mismos permisos que el SERVIDOR pide en `/mobile/venues/:venueId/…` para productos, categorías, modificadores,
+     * descuentos, cupones y paquetes de créditos ([PERMISOS_DE_ARTICULOS]). Leer no basta: es una pantalla de edición.
      *
-     * Antes colgaba de `canCreateProducts` (por puesto). Con la lista de fábrica la tabla por puesto queda igual.
+     * Antes colgaba de `canCreateProducts` (sólo por puesto). El permiso sólo QUITA; no le abre la fila a nadie nuevo.
      */
     val canAccessArticles: Boolean
-        get() = PERMISOS_DE_ARTICULOS.any { hasVenuePermission(it, fallbackRoles = MANAGER_UP) }
+        get() = role in MANAGER_UP && tieneAlgunoVigente(PERMISOS_DE_ARTICULOS)
+
+    /**
+     * ¿Trae alguno de [permisos]? Sin lista (sesión anterior al campo) devuelve `true`: quien llama ya aplicó su piso
+     * por puesto, que es el respaldo de siempre. Una lista VIGENTE y vacía —el rol quedó sin permisos— sí es un «no».
+     */
+    private fun tieneAlgunoVigente(permisos: List<String>): Boolean =
+        if (secureStorage.venuePermissions.isEmpty() && !secureStorage.listaDePermisosVigente) {
+            true
+        } else {
+            permisos.any { hasVenuePermission(it) }
+        }
 
     /**
      * Los atajos al panel web marcados «sólo para quien administra» (`EnElPanelWeb.soloAdministradores`): suscripción,
@@ -484,8 +496,13 @@ class RoleManager @Inject constructor(
         /** El respaldo histórico de todo lo administrativo. */
         val MANAGER_UP = setOf("MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
 
-        /** Lo que deja cambiar algo del catálogo desde el POS (ver [canAccessArticles]). */
-        val PERMISOS_DE_ARTICULOS = listOf("tpv-products:write", "menu:update", "menu:delete", "menu:create")
+        /** Lo que deja cambiar algo desde «Artículos» (ver [canAccessArticles]). */
+        val PERMISOS_DE_ARTICULOS = listOf(
+            "tpv-products:write", "menu:create", "menu:update", "menu:delete",
+            "discounts:create", "discounts:update", "discounts:delete",
+            "coupons:create", "coupons:update", "coupons:delete",
+            "creditPacks:create", "creditPacks:update", "creditPacks:delete",
+        )
         val ADMIN_UP = setOf("ADMIN", "OWNER", "SUPERADMIN")
         /** Quien trae `discounts:apply` de fábrica en el SERVIDOR (`permissions.ts`). */
         val PISO_DE_DESCUENTOS = setOf("WAITER", "CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
