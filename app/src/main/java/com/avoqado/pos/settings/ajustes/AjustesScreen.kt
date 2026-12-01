@@ -362,8 +362,14 @@ private fun Derecha(
         is Columna.RenglonesDe -> columna.seccion.titulo
         is Columna.Pagina -> acciones.estado.tituloDe(columna.id) ?: porId[columna.id]?.titulo.orEmpty()
     }
-    // En angosta, todo nivel menos la raíz dice a dónde regresa (F5); en ancha, «←» sólo en una página.
-    val anterior = if (ancha) null else acciones.estado.pila.dropLast(1).lastOrNull()?.let(::tituloDelNivel)
+    // En angosta, todo nivel menos la raíz dice a dónde regresa (F5); en ancha, «←» sólo en una página. Con un nivel interno
+    // abierto (la página puso su `ConTitulo`), «←» lo cierra y regresa a la página misma: dice el título de su entrada.
+    val nivelInterno = (columna as? Columna.Pagina)?.id?.takeIf { acciones.estado.tituloDe(it) != null }
+    val anterior = when {
+        ancha -> null
+        nivelInterno != null -> porId[nivelInterno]?.titulo
+        else -> acciones.estado.pila.dropLast(1).lastOrNull()?.let(::tituloDelNivel)
+    }
     Column(modifier.fillMaxHeight().testTag("ajustes-derecha")) {
         Cabecera(
             titulo = titulo,

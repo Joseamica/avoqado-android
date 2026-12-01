@@ -297,6 +297,19 @@ class AjustesScreenTest {
         titulo().assertTextEquals("Hardware y aparatos")
     }
 
+    @Test fun `en 400 el regresar de un nivel interno dice el titulo de su pagina`() = runComposeUiTest {
+        montar(400.dp)
+        onNodeWithText("Hardware y aparatos").performClick()
+        onNodeWithTag("ajuste:impresoras").performClick()
+        onNodeWithText("Configurar").performClick()
+        titulo().assertTextEquals("CONFIG 1")
+        onNodeWithContentDescription("Regresar").assert(hasText("Impresoras y cajón"))   // regresa a la página, no a la sección
+        regresar()
+        onNodeWithText("LISTA DE IMPRESORAS").assertExists()
+        titulo().assertTextEquals("Impresoras y cajón")
+        onNodeWithContentDescription("Regresar").assert(hasText("Hardware y aparatos"))
+    }
+
     // MARK: - Buscador
 
     @Test fun `escribir en el buscador no quita la pagina`() = runComposeUiTest {
