@@ -35,6 +35,8 @@ class CandadoDePantallaTest {
         var cobros = 0
         var maquina = false
         var sinEnviar = 0
+        /** Lo que pasa afuera mientras el candado lee el disco para el aviso del relevo (justo antes de tapar). */
+        var alLeerElRelevo: () -> Unit = {}
         var respuesta: RespuestaDelServidor = RespuestaDelServidor.SinRespuesta
         val llamadas = mutableListOf<Pair<String, Boolean>>()
         var preparaciones = 0
@@ -56,7 +58,10 @@ class CandadoDePantallaTest {
         override fun guardarIntentos(i: IntentosDelCandado) { intentos = i }
         override suspend fun cobrosSinDesenlace() = cobros
         override suspend fun maquinaCobrando() = maquina
-        override suspend fun sinEnviarParaElRelevo() = sinEnviar
+        override suspend fun sinEnviarParaElRelevo(): Int {
+            alLeerElRelevo()
+            return sinEnviar
+        }
         override suspend fun prepararRelevo() { preparaciones++ }
         override suspend fun destapar(pin: String, puedeRelevo: Boolean): RespuestaDelServidor {
             llamadas += pin to puedeRelevo
@@ -169,6 +174,13 @@ class CandadoDePantallaTest {
 
     @Test fun `P1 la maquina de efectivo cobrando no es reposo`() = runTest {
         fuente.maquina = true
+        assertFalse(tapada())
+    }
+
+    @Test fun `P1 si la maquina empieza a cobrar mientras se decide tapar no se tapa`() = runTest {
+        // Codex bloqueo r1 #2: la CAJERA vuelve justo al vencer el reloj e inicia «Efectivo en la máquina» mientras el candado lee el
+        // disco para su aviso. La decisión se vuelve a comprobar justo antes de tapar.
+        fuente.alLeerElRelevo = { fuente.maquina = true }
         assertFalse(tapada())
     }
 

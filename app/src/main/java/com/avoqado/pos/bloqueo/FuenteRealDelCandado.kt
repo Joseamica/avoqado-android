@@ -59,8 +59,13 @@ class FuenteRealDelCandado @Inject constructor(
         return conTarjeta + conSaldo + paymentSyncService.sinConfirmarPorRevisar()
     }
 
+    /**
+     * Un folio abierto (`EN_CURSO`) o sin desenlace (`ESPERANDO`: también el que la recuperación dejó al reiniciar), o la máquina
+     * cobrando ahora. Lo de memoria al final: es lo que cambia primero cuando la cajera inicia el cobro (Codex bloqueo r1 #2).
+     */
     override suspend fun maquinaCobrando(): Boolean =
-        maquina.cobrandoAhora() || cobrosEnMaquinaDao.puedenFrenar().any { it.estado == EstadoDelIntento.EN_CURSO }
+        cobrosEnMaquinaDao.puedenFrenar().any { it.estado == EstadoDelIntento.EN_CURSO || it.estado == EstadoDelIntento.ESPERANDO } ||
+            maquina.cobrandoAhora()
 
     override suspend fun sinEnviarParaElRelevo() =
         com.avoqado.pos.settings.sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository)

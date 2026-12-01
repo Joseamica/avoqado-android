@@ -135,7 +135,8 @@ class CandadoDePantalla internal constructor(
         _estado.update { it.copy(cubriendoArranque = true) }
         try {
             delay(ESPERA_DEL_ARRANQUE_MS)
-            if (armadoAhora(fuente.sesion()) == Armado.ARMADO && enReposo(senales())) tapar()
+            val listo = suspend { armadoAhora(fuente.sesion()) == Armado.ARMADO && enReposo(senales()) }
+            if (listo()) tapar(listo)
         } finally {
             _estado.update { it.copy(cubriendoArranque = false) }
         }
@@ -169,7 +170,9 @@ class CandadoDePantalla internal constructor(
             return
         }
         _estado.update { it.copy(armado = a, nombre = nombre) }
-        if (reposo.tic(enReposo(senales()), fuente.ajuste().minutos)) tapar()
+        val minutos = fuente.ajuste().minutos
+        val listo = suspend { reposo.tic(enReposo(senales()), minutos) }
+        if (listo()) tapar(listo)
     }
 
     /** «Entrar» en el teclado del candado. Una petición por envío; mientras va, el teclado espera. */
@@ -249,20 +252,31 @@ class CandadoDePantalla internal constructor(
 
     private fun versionDe(sesion: SesionDelCandado): String? = fuente.pinDeLaSesion()?.takeIf { it.sid == sesion.sid }?.version
 
-    private suspend fun senales() = SenalesDeReposo(
-        enRaizDePestana = PantallaDelPos.enRaiz.value,
-        ventanasAbiertas = PantallaDelPos.ventanasAbiertas.value,
-        cobroAbierto = PantallaDelPos.cobroAbierto.value || PaymentOverlayState.isPaying.value,
-        carritoConAbono = PantallaDelPos.carritoConAbono.value,
-        cobrosSinDesenlace = fuente.cobrosSinDesenlace(),
-        maquinaCobrando = fuente.maquinaCobrando(),
-    )
+    /** Lo del disco primero y lo de la pantalla al final: lo último que se lee es lo más reciente (Codex bloqueo r1 #2). */
+    private suspend fun senales(): SenalesDeReposo {
+        val cobros = fuente.cobrosSinDesenlace()
+        val maquina = fuente.maquinaCobrando()
+        return SenalesDeReposo(
+            enRaizDePestana = PantallaDelPos.enRaiz.value,
+            ventanasAbiertas = PantallaDelPos.ventanasAbiertas.value,
+            cobroAbierto = PantallaDelPos.cobroAbierto.value || PaymentOverlayState.isPaying.value,
+            carritoConAbono = PantallaDelPos.carritoConAbono.value,
+            cobrosSinDesenlace = cobros,
+            maquinaCobrando = maquina,
+        )
+    }
 
     private suspend fun avisoDelRelevo(nombre: String) =
         textoDelRelevo(nombre, fuente.sinEnviarParaElRelevo() + fuente.cobrosSinDesenlace())
 
-    private suspend fun tapar() {
+    /**
+     * Tapa sólo si la decisión ([sigue]) se vuelve a cumplir JUSTO antes (Codex bloqueo r1 #2): el aviso del relevo lee el disco y en ese
+     * rato la cajera pudo volver (un toque reinicia el reloj) o la máquina de efectivo empezar a cobrar. Entre esa última lectura y tapar
+     * no hay otra espera.
+     */
+    private suspend fun tapar(sigue: suspend () -> Boolean) {
         val aviso = avisoDelRelevo(fuente.nombre())
+        if (!sigue()) return
         _estado.update { it.copy(tapada = true, error = null, avisoDelRelevo = aviso, nombre = fuente.nombre()) }
         PantallaDelPos.marcarTapada(true)
     }
