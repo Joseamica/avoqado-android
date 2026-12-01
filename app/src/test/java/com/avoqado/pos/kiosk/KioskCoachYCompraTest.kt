@@ -434,6 +434,26 @@ class KioskCoachYCompraTest {
         assertFalse(com.avoqado.pos.kiosk.domain.conListo(CoachResultado.STALE_CLOSED))
     }
 
+    /**
+     * Founder (1-dic): «Comprar paquete» no enseñaba nada mientras cargaba y cada toque de más cancelaba y volvía a pedir (en la
+     * demo, 9 pedidos en el mismo segundo). Al primer toque «Cargando paquetes…»; los demás no hacen nada.
+     */
+    @Test
+    fun `cinco toques a Comprar paquete piden los paquetes una sola vez`() = prueba {
+        val lista = CompletableDeferred<Result<List<KioskCheckInApi.Pack>>>()
+        coEvery { api.packs() } coAnswers { lista.await() }
+        arrancar()
+        repeat(5) { invocar(kiosk.onSeePacks) }
+
+        coVerify(exactly = 1) { api.packs() }
+        assertEquals(true, (kiosk.content.value as KioskContent.Offer).loading)
+        lista.complete(Result.success(listOf(KioskCheckInApi.Pack("p1", "Premium 20", 590_000, null, 120))))
+        runCurrent()
+        val oferta = kiosk.content.value as KioskContent.Offer
+        assertFalse(oferta.loading)
+        assertEquals(listOf("Premium 20"), oferta.packs.map { it.name })
+    }
+
     @Test
     fun `el panel Coach no es del reloj, ni la compra confirmada`() {
         assertFalse(tickerOwnsScreen(KioskContent.Coach()))

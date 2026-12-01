@@ -436,11 +436,19 @@ class KioskDriver @Inject constructor(
     // MARK: - Comprar un paquete
 
     private fun showPacks() {
+        // Founder (1-dic): en la demo salieron 9 pedidos en el mismo segundo: cada toque de más cancelaba y volvía a pedir.
+        // Mientras carga, otro «Comprar paquete» no hace nada.
+        if ((kiosk.content.value as? KioskContent.Offer)?.loading == true) return
         // Codex r5/r6 #5: la lista que «Cancelar» restaura no se lleva cifras (tampoco con una confirmación en vuelo).
         lista()?.let { r -> r.openPanelId?.let { kiosk.show(r.cerrarPanel(it)) } }
         work?.cancel()
+        // Al primer toque se ve algo: «Cargando paquetes…» (antes la pantalla no cambiaba en 2-5 s).
+        kiosk.show(KioskContent.Offer(customerName = "", packs = emptyList(), loading = true))
         work = scope.launch {
-            kioskCheckIn.packs().fold(
+            val respuesta = kioskCheckIn.packs()
+            // Ya se fue de la carga («Cancelar», o se venció): lo que llegue no tapa otra pantalla.
+            if ((kiosk.content.value as? KioskContent.Offer)?.loading != true) return@launch
+            respuesta.fold(
                 onSuccess = { list ->
                     if (list.isEmpty()) {
                         // Sin paquetes configurados no se enseña una pantalla vacía: se
