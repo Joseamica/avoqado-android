@@ -52,7 +52,7 @@ class OrdersViewModelTest {
             repository,
             refreshGateFactory,
             mockk<ComandaDispatcher>(relaxed = true),
-            mockk<SecureStorage>(relaxed = true),
+            mockk<SecureStorage>(relaxed = true) { every { generacionDeSesion } returns kotlinx.coroutines.flow.MutableStateFlow(0L) },
             mockk<ProductsRepository>(relaxed = true),
         )
     }
@@ -327,7 +327,7 @@ class OrdersViewModelTest {
         val refreshGateFactory = mockk<com.avoqado.pos.core.domain.refresh.RefreshGateFactory>()
         every { refreshGateFactory.create(any(), any()) } returns
             com.avoqado.pos.core.domain.refresh.RefreshGate(clock = { kotlin.time.Duration.ZERO })
-        val viewModel = OrdersViewModel(repository, refreshGateFactory, mockk(relaxed = true), mockk(relaxed = true),
+        val viewModel = OrdersViewModel(repository, refreshGateFactory, mockk(relaxed = true), mockk<SecureStorage>(relaxed = true) { every { generacionDeSesion } returns kotlinx.coroutines.flow.MutableStateFlow(0L) },
             mockk(relaxed = true), red)
 
         backgroundScope.launch { viewModel.copiaAlPerderLaRed() }

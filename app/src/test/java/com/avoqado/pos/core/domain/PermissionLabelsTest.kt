@@ -21,6 +21,7 @@ class PermissionLabelsTest {
         assertEquals("anular artículos", PermissionLabels.of("orders:void"))
         assertEquals("modificar la cuenta", PermissionLabels.of("orders:update"))
         assertEquals("aplicar un descuento", PermissionLabels.of("discounts:apply"))
+        assertEquals("ver el historial de ventas de todo el equipo", PermissionLabels.of("orders:read-all"))
     }
 
     @Test
@@ -97,7 +98,7 @@ class PermissionLabelsTest {
                 "payments:routing-read", "payments:routing-manage",
             ),
             "orders" to listOf(
-                "orders:read", "orders:create", "orders:update",
+                "orders:read", "orders:read-all", "orders:create", "orders:update",
                 "orders:cancel", "orders:cancel-unpaid", "orders:comp", "orders:void", "orders:merge",
             ),
             "tables" to listOf("tables:read", "tables:update", "tables:manage-all", "tables:pay-any"),

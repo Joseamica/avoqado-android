@@ -1,0 +1,209 @@
+package com.avoqado.pos.orders
+
+import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.core.data.local.PayloadCache
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.domain.refresh.RefreshGate
+import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.orders.data.CopiaDeCuentas
+import com.avoqado.pos.orders.data.OrdersRepository
+import com.avoqado.pos.orders.data.model.OrderDetail
+import com.avoqado.pos.orders.data.model.OrderPage
+import com.avoqado.pos.orders.data.model.OrderSummary
+import com.avoqado.pos.orders.presentation.OrdersViewModel
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * Relevo de sesión (`orders:read-all`): en una PC compartida la GERENTE abre «Pedidos» (ve el historial de todo el equipo) y luego
+ * la MESERA entra con su PIN y abre «Pedidos» (sólo debe ver lo suyo). Nada de la sesión anterior se queda a la vista, y una
+ * respuesta que salió con la sesión anterior no se pinta ni se guarda en la copia sin red, aunque llegue después del cambio.
+ */
+class OrdersRelevoDeSesionTest {
+    private val disco = mutableMapOf<String, PayloadCache.Cached>()
+    private val cache = mockk<PayloadCache> {
+        coEvery { loadDurable(any(), any()) } answers { disco["${firstArg<String>()}|${secondArg<String>()}"] }
+        coEvery { saveDurable(any(), any(), any()) } answers {
+            disco["${firstArg<String>()}|${secondArg<String>()}"] = PayloadCache.Cached(thirdArg(), 0)
+        }
+    }
+    private val copia = CopiaDeCuentas(cache).also { it.ahora = { 1_000_000_000L }; it.io = Dispatchers.Unconfined }
+
+    /** La generación de sesión: sube cada vez que entra o sale alguien (también si vuelve la misma persona). */
+    private var gen = 1L
+    private val storage = mockk<SecureStorage>(relaxed = true).also {
+        every { it.venueId } returns "v1"
+        every { it.generacion } answers { gen }
+    }
+    private fun entra() { gen++ }
+
+    private var lista: (Interceptor.Chain) -> Response = { http(it, 200, pagina(fila("A1"))) }
+    private var detalle: (Interceptor.Chain) -> Response = { http(it, 200, """{"order":{"id":"A1"}}""") }
+    private fun repo() = OrdersRepository(storage, OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+        if (chain.request().url.encodedPath.endsWith("/orders")) lista(chain) else detalle(chain)
+    }).build(), copia)
+
+    private fun fila(id: String) =
+        """{"id":"$id","status":"PENDING","paymentStatus":"PENDING","source":"AVOQADO_ANDROID","esDeMesa":false,""" +
+            """"createdAt":"2026-11-10T18:00:00Z","pagosCompletados":0,"saldoPendienteCents":6000}"""
+    private fun pagina(vararg filas: String) =
+        """{"data":[${filas.joinToString(",")}],"meta":{"total":${filas.size},"page":1,"pageCount":1}}"""
+    private fun http(chain: Interceptor.Chain, codigo: Int, cuerpo: String) = Response.Builder()
+        .request(chain.request()).protocol(Protocol.HTTP_1_1).code(codigo).message("x")
+        .body(cuerpo.toResponseBody()).build()
+    private fun ids(r: OrdersRepository) = r.orders.value.map { it.id }
+    private fun hayCopiaEnDisco() = disco.keys.any { it.startsWith(PayloadCache.TYPE_COPIA_DE_PEDIDOS) }
+
+    @Test fun `A, B y otra vez A - lo que salio con otra generacion no se pinta ni se guarda en la copia`() = runTest {
+        val entroLista = CompletableDeferred<Unit>()
+        val entroDetalle = CompletableDeferred<Unit>()
+        val soltar = CountDownLatch(1)
+        lista = { entroLista.complete(Unit); soltar.await(5, TimeUnit.SECONDS); http(it, 200, pagina(fila("A1"))) }
+        detalle = { entroDetalle.complete(Unit); soltar.await(5, TimeUnit.SECONDS); http(it, 200, """{"order":{"id":"A1"}}""") }
+        val r = repo()
+
+        val pagina = launch { r.loadOrders(page = 1, search = null, status = null) }
+        val abierto = launch { r.loadOrderDetail("A1") }
+        entroLista.await(); entroDetalle.await()
+        entra() // la mesera
+        entra() // y vuelve la gerente: es otra sesión, aunque sea la misma persona
+        soltar.countDown()
+        pagina.join(); abierto.join()
+
+        assertEquals("la página que salió con la sesión anterior no se pinta", emptyList<String>(), ids(r))
+        assertNull("el detalle que salió con la sesión anterior no se pinta", r.selectedOrder.value)
+        assertFalse("ni se guarda en la copia sin red", hayCopiaEnDisco())
+        assertEquals(emptyList<String>(), copia.cuentas("v1").map { it.cuenta.id })
+
+        // Con la sesión de ahora, la misma respuesta sí se pinta y se guarda: la prueba no pasa en vacío.
+        r.loadOrders(page = 1, search = null, status = null)
+        r.loadOrderDetail("A1")
+        assertEquals(listOf("A1"), ids(r))
+        assertEquals("A1", r.selectedOrder.value?.id)
+        assertEquals(listOf("A1"), copia.cuentas("v1").map { it.cuenta.id })
+    }
+
+    @Test fun `al cambiar la generacion la lista y el detalle de la sesion anterior se vacian`() = runTest {
+        val r = repo()
+        r.loadOrders(page = 1, search = null, status = null)
+        r.loadOrderDetail("A1")
+        assertEquals(listOf("A1"), ids(r))
+        assertEquals("A1", r.selectedOrder.value?.id)
+
+        entra()
+        r.alCambiarLaSesion(gen)
+
+        assertEquals(emptyList<String>(), ids(r))
+        assertNull(r.selectedOrder.value)
+        assertNull(r.errorMessage.value)
+        assertEquals(1, r.currentPage.value)
+        assertFalse(r.hasMore.value)
+        assertNull(r.lecturaDelServidorEn.value)
+        assertNull(r.avisoDeLaLista.value)
+    }
+
+    @Test fun `la primera lectura de la sesion nueva no deja a la vista la lista de la anterior aunque falle`() = runTest {
+        val r = repo()
+        r.loadOrders(page = 1, search = null, status = null)
+        assertEquals(listOf("A1"), ids(r))
+
+        entra()
+        lista = { http(it, 500, "{}") } // antes, un 5xx conservaba las filas de la gerente para la mesera
+        r.loadOrders(page = 1, search = null, status = null)
+
+        assertEquals(emptyList<String>(), ids(r))
+    }
+}
+
+/** El ViewModel de «Pedidos» ante el relevo: búsqueda, página y selección vacías; también si se abre uno nuevo después. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class OrdersViewModelRelevoDeSesionTest {
+    @get:Rule val main = MainDispatcherRule()
+
+    private var gen = 1L
+    private val flujo = MutableStateFlow(gen)
+    private val storage = mockk<SecureStorage>(relaxed = true).also {
+        every { it.venueId } returns "v1"
+        every { it.generacion } answers { gen }
+        every { it.generacionDeSesion } returns flujo
+    }
+    private fun entra() { gen++; flujo.value = gen }
+
+    /** La gerente ve A1 y A2 (dos páginas); la mesera, sólo B1. */
+    private val repository = spyk(OrdersRepository(storage, OkHttpClient())).also { r ->
+        coEvery { r.fetchOrders(any(), any(), any(), any()) } answers {
+            val page = firstArg<Int>()
+            Result.success(
+                if (gen == 1L) OrderPage(listOf(OrderSummary("A$page")), total = 2, page = page, pageCount = 2)
+                else OrderPage(listOf(OrderSummary("B1")), total = 1, page = 1, pageCount = 1),
+            )
+        }
+        coEvery { r.fetchOrderDetail(any()) } answers { OrderDetail(firstArg()) }
+    }
+    private val vms = mutableListOf<OrdersViewModel>()
+    private fun vm(): OrdersViewModel {
+        val factory = mockk<RefreshGateFactory>()
+        every { factory.create(any(), any()) } returns RefreshGate(clock = { kotlin.time.Duration.ZERO })
+        return OrdersViewModel(repository, factory, mockk(relaxed = true), storage, mockk(relaxed = true)).also { vms += it }
+    }
+
+    @After fun cerrar() { vms.forEach { it.viewModelScope.cancel() } }
+
+    private fun ids() = repository.orders.value.map { it.id }
+
+    @Test fun `con Pedidos abierto al entrar otra persona se vacian busqueda, pagina y seleccion`() = runTest {
+        val vm = vm()
+        vm.autoRefresh()
+        vm.loadMore()
+        assertEquals(listOf("A1", "A2"), ids())
+        assertEquals(2, repository.currentPage.value)
+        vm.updateSearch("mesa 4")
+        vm.selectOrder("A1")
+        assertEquals("A1", vm.selectedOrder.value?.id)
+
+        entra()
+
+        assertEquals("", vm.searchText.value)
+        assertNull(vm.selectedOrderId.value)
+        assertNull(vm.selectedOrder.value)
+        assertEquals("la lista vuelve a pedirse con la sesión nueva", listOf("B1"), ids())
+        assertEquals(1, repository.currentPage.value)
+    }
+
+    @Test fun `Pedidos abierto con un ViewModel nuevo despues del cambio no ensena lo de la sesion anterior`() = runTest {
+        repository.loadOrders(page = 1, search = null, status = null)
+        repository.loadOrderDetail("A1")
+        assertEquals(listOf("A1"), ids())
+
+        entra() // nadie tenía «Pedidos» abierto
+
+        val vm = vm()
+        assertEquals(emptyList<String>(), ids())
+        assertNull(vm.selectedOrder.value)
+        assertEquals(1, repository.currentPage.value)
+        assertEquals("", vm.searchText.value)
+        assertNull(vm.selectedOrderId.value)
+    }
+}

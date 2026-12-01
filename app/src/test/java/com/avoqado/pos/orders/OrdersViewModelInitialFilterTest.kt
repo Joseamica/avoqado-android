@@ -54,7 +54,7 @@ class OrdersViewModelInitialFilterTest {
             repository,
             refreshGateFactory,
             mockk<ComandaDispatcher>(relaxed = true),
-            mockk<SecureStorage>(relaxed = true),
+            mockk<SecureStorage>(relaxed = true) { every { generacionDeSesion } returns kotlinx.coroutines.flow.MutableStateFlow(0L) },
             mockk<ProductsRepository>(relaxed = true),
         )
     }

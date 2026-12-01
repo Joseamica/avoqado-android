@@ -123,6 +123,29 @@ class OrdersViewModel @Inject constructor(
     init {
         // La carga inicial la dispara la UI vía el gate (autoRefresh).
         observeSearch()
+        observarLaSesion()
+    }
+
+    /**
+     * Relevo de sesión (orders:read-all): en una PC compartida entra otra persona con su PIN. Lo de la anterior se vacía (búsqueda,
+     * página, selección, lista y detalle), también si «Pedidos» se abre con un ViewModel nuevo después del cambio (la primera emisión
+     * se lo dice al repositorio). Si este sigue vivo, la lista se vuelve a pedir con la sesión nueva: si no, se quedaría vacía hasta
+     * que venciera el reloj del gate.
+     */
+    private fun observarLaSesion() {
+        viewModelScope.launch {
+            var vista: Long? = null
+            secureStorage.generacionDeSesion.collect { generacion ->
+                repository.alCambiarLaSesion(generacion)
+                val antes = vista
+                vista = generacion
+                if (antes == null || generacion <= antes) return@collect
+                cargandoMas?.cancel()
+                _searchText.value = ""
+                clearSelection()
+                invalidateAndRefresh()
+            }
+        }
     }
 
     // MARK: - Public Methods

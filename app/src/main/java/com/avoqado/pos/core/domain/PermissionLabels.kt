@@ -80,6 +80,8 @@ object PermissionLabels {
 
         // MARK: - Cuentas
         "orders:read" to "ver las cuentas",
+        // Sin él, el historial de «Pedidos» trae sólo las ventas propias (lo pendiente de todos sí se ve).
+        "orders:read-all" to "ver el historial de ventas de todo el equipo",
         "orders:create" to "abrir una cuenta",
         "orders:update" to "modificar la cuenta",
         "orders:attach-customer" to "asignar un cliente a una venta cobrada",

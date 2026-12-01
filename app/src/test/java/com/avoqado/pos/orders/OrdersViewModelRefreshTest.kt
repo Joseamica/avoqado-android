@@ -38,7 +38,7 @@ class OrdersViewModelRefreshTest {
             repository = repository,
             refreshGateFactory = factory,
             comandaDispatcher = mockk(relaxed = true),
-            secureStorage = mockk(relaxed = true),
+            secureStorage = mockk(relaxed = true) { every { generacionDeSesion } returns kotlinx.coroutines.flow.MutableStateFlow(0L) },
             productsRepository = mockk(relaxed = true),
         )
     }

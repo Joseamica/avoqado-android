@@ -913,7 +913,7 @@ class PedidoSinRedTest {
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class PedidoSeAbreAlVolverLaRedTest {
     @get:org.junit.Rule val main = com.avoqado.pos.MainDispatcherRule()
-    private val storage = mockk<SecureStorage>(relaxed = true)
+    private val storage = mockk<SecureStorage>(relaxed = true) { every { generacionDeSesion } returns kotlinx.coroutines.flow.MutableStateFlow(0L) }
     private val repository = io.mockk.spyk(OrdersRepository(storage, OkHttpClient()))
     private val conectado = kotlinx.coroutines.flow.MutableStateFlow(true)
     private val alcanzable = kotlinx.coroutines.flow.MutableStateFlow(true)

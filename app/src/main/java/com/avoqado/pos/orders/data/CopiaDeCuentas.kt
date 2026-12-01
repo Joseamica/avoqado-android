@@ -124,9 +124,18 @@ class CopiaDeCuentas @Inject constructor(
     /** Turno MONÓTONO del proceso: se toma cuando la petición SALE. */
     fun abrirLectura(): Long = ultimoTurno.incrementAndGet()
 
-    suspend fun alLeer(venueId: String, cuentas: List<OrderSummary>, lectura: Lectura, turno: Long = abrirLectura()) {
-        val vista = ahora()
-        anotar(venueId, Anotada(turno, esLista = lectura != Lectura.SUELTA) { filas, ultimaLista, gana ->
+    suspend fun alLeer(venueId: String, cuentas: List<OrderSummary>, lectura: Lectura, turno: Long = abrirLectura()) =
+        anotar(venueId, deLista(cuentas, lectura, turno, ahora()))
+
+    /**
+     * Relevo de sesión: [alLeer] sin suspender. Sólo la anota (la aplica la siguiente lectura o [aplicarAnotado]), para que quien leyó
+     * la anote bajo el candado de la sesión con que salió la petición: lo que salió con otra persona no entra.
+     */
+    fun anotarLecturaYa(venueId: String, cuentas: List<OrderSummary>, lectura: Lectura, turno: Long) =
+        anotarEnMemoria(venueId, deLista(cuentas, lectura, turno, ahora()))
+
+    private fun deLista(cuentas: List<OrderSummary>, lectura: Lectura, turno: Long, vista: Long) =
+        Anotada(turno, esLista = lectura != Lectura.SUELTA) { filas, ultimaLista, gana ->
             // Revisión T4 #1: una lista más nueva ya se aplicó y no trajo esta cuenta (quizá ya se cobró). Una respuesta más vieja
             // no mete cuentas NUEVAS a la copia: lo peor es que falte hasta la siguiente lectura, nunca que se cobre de más.
             // ponytail: también frena las que la lista nueva no podía ver (más viejas que su página); bastaría con su ventana.
@@ -148,8 +157,7 @@ class CopiaDeCuentas @Inject constructor(
                 }
             }
             for (g in ausentes) if (gana(g.cuenta.id)) filas.remove(g.cuenta.id)
-        })
-    }
+        }
 
     /** Un detalle bueno (o un cobro de este aparato) actualiza o retira la fila que ya está; nunca agrega una (la lista trae origen y fecha). */
     suspend fun alLeerDetalle(venueId: String, orderId: String, evidencia: EvidenciaDelDetalle, turno: Long = abrirLectura()) =
