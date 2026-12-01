@@ -13,8 +13,8 @@ import com.avoqado.pos.settings.ajustes.AlSalir
 import com.avoqado.pos.settings.ajustes.ControlDePagina
 
 /**
- * «Máquina de efectivo» como página de Ajustes: lo mismo que [MaquinaDeEfectivoSheet], sin su cabecera. Mientras empareja
- * no se puede salir (se pregunta en el momento de cada intento, como el `cerrar` de la hoja).
+ * «Máquina de efectivo» como página de Ajustes: [ContenidoDeLaMaquina] sin su cabecera. Mientras empareja no se puede
+ * salir (se pregunta en el momento de cada intento).
  */
 @Composable
 fun PaginaDeLaMaquina(control: ControlDePagina, viewModel: MaquinaDeEfectivoViewModel = hiltViewModel()) {

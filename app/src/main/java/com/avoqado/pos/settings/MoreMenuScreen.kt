@@ -110,6 +110,7 @@ import com.avoqado.pos.settings.ajustes.ContextoDeAjustes
 import com.avoqado.pos.settings.ajustes.DestinoDeAjuste
 import com.avoqado.pos.settings.ajustes.FUENTES_DE_AJUSTES
 import com.avoqado.pos.settings.ajustes.IdsDeAjustes
+import com.avoqado.pos.settings.ajustes.SeccionDeAjustes
 import com.avoqado.pos.settings.ajustes.VentanaDeAjustes
 import com.avoqado.pos.settings.ajustes.anchaPara
 import com.avoqado.pos.settings.ajustes.catalogoDelPos
@@ -569,9 +570,10 @@ fun MoreMenuScreen(
 
         Spacer(modifier = Modifier.height(sectionGap))
 
-        // Los dos ajustes del aparato que se buscan a media jornada: abren «Ajustes» directo en su página.
+        // Los dos ajustes del aparato que se buscan a media jornada: abren «Ajustes» directo en su página. El título es el de
+        // su sección en Ajustes, donde viven los dos («Este aparato» allá es Modo, Personalizar menú y Esconder barras).
         MenuSection(
-            title = "Este aparato",
+            title = SeccionDeAjustes.HARDWARE.titulo,
             dense = denseMenu,
             entries = listOf(
                 MenuEntry(
@@ -608,8 +610,9 @@ fun MoreMenuScreen(
         //     en las preferencias del aparato que ningún otro archivo lee, sin consultar el
         //     plan ni el servidor. El sistema real de activación es Module/VenueModule.
         //   · `Personalizar menú` guardaba 11 preferencias que tampoco consume nadie.
-        // El módulo `addons/` y `CustomizeMenuSheet` siguen en el repo: sólo se les quitó la
-        // puerta, para no borrar trabajo que quizá se conecte después.
+        // El módulo `addons/` sigue en el repo: sólo se le quitó la puerta, para no borrar trabajo
+        // que quizá se conecte después. «Personalizar menú» volvió como página de Ajustes
+        // (`CustomizeMenuContent`), ya leída por `PreferenciasDelMenu`.
         //
         // El orden y los nombres de grupo se espejan en iOS (`MainTabView.swift`).
         val ventasYClientes = buildList {

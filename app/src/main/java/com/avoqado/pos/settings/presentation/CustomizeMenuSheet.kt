@@ -9,12 +9,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -25,7 +23,6 @@ import androidx.compose.ui.text.font.FontWeight
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.settings.domain.PreferenciasDelMenu
-import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 // MARK: - Menu Item Definition
 
@@ -43,22 +40,9 @@ private val menuItems: List<MenuItemConfig> =
 
 private const val PREFS_NAME = PreferenciasDelMenu.PREFS
 
-// MARK: - Customize Menu Sheet
+// MARK: - Personalizar menú
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun CustomizeMenuSheet(
-    onDismiss: () -> Unit,
-) {
-    AvoqadoModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        CustomizeMenuContent(onGuardado = onDismiss)
-    }
-}
-
-/** El cuerpo de [CustomizeMenuSheet]: «Guardar» guarda y llama `onGuardado`. */
+/** «Personalizar menú» (página de Ajustes): «Guardar» guarda y llama `onGuardado`. */
 @Composable
 fun CustomizeMenuContent(
     onGuardado: () -> Unit,

@@ -13,12 +13,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,7 +32,6 @@ import com.avoqado.pos.customerdisplay.DisplayModePrefs
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
-import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 /**
  * Ajustes de la pantalla de cara al cliente (POS de doble pantalla).
@@ -43,37 +40,8 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
  * la alcance. Si el negocio no confirma que sí, propina y calificación se
  * siguen capturando del lado del cajero — nunca dejamos el cobro esperando un
  * toque que nadie va a dar.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun CustomerDisplaySheet(
-    prefs: CustomerDisplayPrefs,
-    displayState: CustomerDisplayState,
-    displayModePrefs: DisplayModePrefs,
-    kioskPrefs: com.avoqado.pos.kiosk.domain.KioskPrefs,
-    ventaEnCurso: Boolean,
-    onInvertedChange: (Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AvoqadoModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        CustomerDisplayContent(
-            prefs = prefs,
-            displayState = displayState,
-            displayModePrefs = displayModePrefs,
-            kioskPrefs = kioskPrefs,
-            ventaEnCurso = ventaEnCurso,
-            onInvertedChange = onInvertedChange,
-            // En la hoja la cierra quien llama, dentro de `onInvertedChange` (igual que antes).
-            onCerrar = {},
-        )
-    }
-}
-
-/**
- * El cuerpo de [CustomerDisplaySheet] con su diálogo «Invertir pantallas». `onCerrar` corre después de
+ *
+ * Es la página «Pantalla del cliente» de Ajustes, con su diálogo «Invertir pantallas». `onCerrar` corre después de
  * `onInvertedChange`, al confirmar.
  */
 @Composable

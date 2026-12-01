@@ -24,6 +24,7 @@ import com.avoqado.pos.escritorio.BancoDeEscritorio
 import com.avoqado.pos.escritorio.RaizDeEscritorio
 import com.avoqado.pos.settings.MoreMenuScreen
 import com.avoqado.pos.settings.ajustes.IdsDeAjustes
+import com.avoqado.pos.settings.ajustes.SeccionDeAjustes
 import kotlin.test.AfterTest
 import kotlin.test.Test
 
@@ -63,6 +64,8 @@ class AjustesDesdeMasTest {
 
     @Test fun `el acceso de impresoras abre directo en Impresoras`() = runComposeUiTest {
         mas()
+        // Los accesos van bajo el título de su sección en Ajustes; «Este aparato» allá es otra cosa (Modo, Personalizar menú…).
+        onNodeWithText(SeccionDeAjustes.HARDWARE.titulo).performScrollTo().assertExists()
         tocarEnMas("Impresoras y cajón")
         onNodeWithTag("ajustes-titulo").assertTextEquals("Impresoras y cajón")
         izquierda(hasTestTag("ajuste:${IdsDeAjustes.IMPRESORAS}")).assertExists()   // los vecinos de Hardware a la izquierda

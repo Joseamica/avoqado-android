@@ -8,11 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,7 +21,6 @@ import androidx.compose.ui.text.font.FontWeight
 import com.avoqado.pos.core.util.findActivity
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.settings.domain.ScreenPinningManager
-import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 /**
  * Esconder las barras de Android + la salida explícita.
@@ -40,22 +37,9 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
  * a esta pantalla. Son cosas distintas: aquí se decide si se puede salir de la
  * app; allá, quién la opera. Un mostrador con personal también puede querer
  * esconder las barras.
+ *
+ * Es la página «Esconder barras de Android» de Ajustes.
  */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ScreenPinningSheet(
-    screenPinning: ScreenPinningManager,
-    onDismiss: () -> Unit,
-) {
-    AvoqadoModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        ScreenPinningContent(screenPinning = screenPinning)
-    }
-}
-
-/** El cuerpo de [ScreenPinningSheet]. */
 @Composable
 fun ScreenPinningContent(
     screenPinning: ScreenPinningManager,

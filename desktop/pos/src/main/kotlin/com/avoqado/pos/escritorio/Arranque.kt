@@ -56,7 +56,7 @@ object Arranque {
         actividad.resources.configuration.copiarDe(
             configuracionDeAndroid(TAMANO_INICIAL.width, TAMANO_INICIAL.height, densidadDeLaPantalla()),
         )
-        val inyector = Inyector.crear(actividad)   // la actividad, no un Context suelto: findActivity() la busca (ScreenPinningSheet)
+        val inyector = Inyector.crear(actividad)   // la actividad, no un Context suelto: findActivity() la busca (ScreenPinningContent)
         // Room abre la base hasta la primera consulta. Se abre aquí (y migra, con respaldo previo) para que una migración
         // que falle truene DENTRO del arranque, con aviso, y no en una corrutina a media venta.
         runBlocking { inyector.getInstance(AvoqadoDatabase::class.java).useReaderConnection { it.usePrepared("SELECT 1") { s -> s.step() } } }

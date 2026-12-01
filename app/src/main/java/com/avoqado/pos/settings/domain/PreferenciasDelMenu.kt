@@ -5,8 +5,8 @@ import android.content.Context
 /**
  * Qué entradas del menú «Más» decidió esconder este aparato.
  *
- * 🔴 Existía desde antes, pero NADIE la leía: `CustomizeMenuSheet` guardaba once preferencias en
- * `avoqado_menu_prefs` y ningún otro archivo del repo las consultaba. O sea que «Personalizar
+ * 🔴 Existía desde antes, pero NADIE la leía: «Personalizar menú» (hoy `CustomizeMenuContent`) guardaba once
+ * preferencias en `avoqado_menu_prefs` y ningún otro archivo del repo las consultaba. O sea que «Personalizar
  * menú» era un botón que decía haber hecho algo y no hacía nada — el mismo defecto de
  * «Complementos». Se conectó el 2026-09-18.
  *
