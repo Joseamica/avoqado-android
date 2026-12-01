@@ -19,8 +19,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import com.avoqado.pos.kiosk.data.KioskCheckInApi
 import com.avoqado.pos.kiosk.domain.KioskCodePanel.Note
 import com.avoqado.pos.kiosk.domain.KioskCodePanel.Stage
@@ -73,8 +71,9 @@ class KioskDriver @Inject constructor(
      */
     internal var mono: () -> Long = System::nanoTime
 
-    /** Donde se pregunta por la integrada, fuera del hilo de la pantalla (Codex código r1 #17). Las pruebas lo cambian. */
-    internal var io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
+    /** ¿Este aparato trae impresora integrada? (correcciones r5 #17). Las pruebas lo cambian. */
+    internal var conIntegrada: () -> Boolean = { traeImpresoraIntegrada(android.os.Build.MANUFACTURER, android.os.Build.MODEL) }
+
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var ticker: Job? = null
@@ -180,7 +179,6 @@ class KioskDriver @Inject constructor(
     }
 
     private fun start() {
-        averiguarIntegrada()
         if (ticker?.isActive == true) return
         ticker = scope.launch {
             while (isActive) {
@@ -199,7 +197,6 @@ class KioskDriver @Inject constructor(
         resendJobs.values.forEach { it.cancel() }; resendJobs.clear()
         panelIdle?.cancel(); noticeJob?.cancel()
         coachPinIdle?.cancel(); coachSend?.cancel(); coachTick?.cancel(); printJob?.cancel()
-        consultasDeIntegrada.children.forEach { it.cancel() }
     }
 
 
@@ -525,9 +522,9 @@ class KioskDriver @Inject constructor(
             when (outcome) {
                 PackStatus.PAID -> {
                     val confirmada = compra
-                    // Codex código r1 #17: se pinta YA; el botón sale si ya se sabe que hay integrada (se pregunta al prender).
-                    val conPapel = confirmada != null && hayIntegrada
-                    if (!hayIntegrada) averiguarIntegrada()
+                    // Correcciones r5 #17: [Imprimir recibo] por el modelo del aparato, sin preguntarle al servicio de la
+                    // impresora; si al imprimir no responde o falla, «No se pudo imprimir. Tu recibo está en tu celular».
+                    val conPapel = confirmada != null && conIntegrada()
                     kiosk.show(
                         KioskContent.Purchased(
                             pack = pack,
@@ -574,34 +571,6 @@ class KioskDriver @Inject constructor(
         if (zona == null || instante == null) return sinZona(iso)
         return com.avoqado.pos.core.util.VenueTimeZone.at(instante, zona)
             .format(java.time.format.DateTimeFormatter.ofPattern(patron, VenueDateTimeFormatter.SPANISH_MX))
-    }
-
-    /**
-     * ¿Trae integrada? Sólo el «sí» se guarda. Un «no» o un silencio no son definitivos (Codex código r3 #17: el servicio de
-     * Sunmi puede conectarse tarde): se vuelve a preguntar al prender el kiosco y al pintar cada «Compra confirmada».
-     */
-    @Volatile private var hayIntegrada = false
-
-    /** Las consultas a la integrada en curso; [stop] las cancela. */
-    private val consultasDeIntegrada = SupervisorJob()
-
-    /**
-     * Codex código r1 #17 y r4 #17: la pregunta a Sunmi es síncrona y puede trabarse. Va en [io], con su plazo, y nadie la
-     * espera. Cada compra lanza la SUYA aunque otra siga colgada (una llamada trabada no se interrumpe), a lo más
-     * [CONSULTAS_DE_INTEGRADA] a la vez.
-     */
-    private fun averiguarIntegrada() {
-        if (hayIntegrada || consultasDeIntegrada.children.count() >= CONSULTAS_DE_INTEGRADA) return
-        scope.launch(io + consultasDeIntegrada) {
-            if (withTimeoutOrNull(INTEGRADA_PLAZO_MS) { printer.tieneIntegrada() } != true) return@launch
-            hayIntegrada = true
-            // Codex código r2 #17: se supo con «Compra confirmada» ya a la vista: el botón aparece sin alargar sus 20 s. La
-            // pantalla se toca sólo desde su hilo.
-            withContext(Dispatchers.Main.immediate) {
-                val c = kiosk.content.value as? KioskContent.Purchased
-                if (c != null && c.purchase != null && !c.canPrint) kiosk.replaceQuietly(c.copy(canPrint = true))
-            }
-        }
     }
 
     // MARK: - El recibo de la compra (diseño r3/r4 · D4)
@@ -692,18 +661,22 @@ class KioskDriver @Inject constructor(
      * de la primera vez sin escribir otra.
      *
      * Correcciones r4 (dirección nueva): la D3 no guarda llaves entre toques. Que volver a poner el PIN tras «No supimos» no
-     * invierta la checada lo cuida el SERVIDOR: una checada repetida de esa persona en 2 min contesta lo que ya quedó.
+     * invierta la checada lo cuida el SERVIDOR: una checada repetida de esa persona en 5 min contesta lo que ya quedó.
      */
     private fun coachRegister() {
         val c = coach() ?: return
         if (!c.canRegister) return
         val pin = c.pin
         val actionId = UUID.randomUUID().toString()
+        val sello = kioskCheckIn.sesion()
         coachPinIdle?.cancel()
         kiosk.show(c.copy(pin = "", sending = true, aviso = null))
         coachSend = scope.launch {
-            val primera = kioskCheckIn.coachClock(pin, actionId)
-            val res = if (perdida(primera.exceptionOrNull())) kioskCheckIn.coachClock(pin, actionId) else primera
+            val primera = kioskCheckIn.coachClock(pin, actionId, sello.second)
+            // Correcciones r5 #35: el reintento sale sólo con la MISMA sesión y sucursal del toque. Si cambiaron, no se reintenta
+            // («No supimos si quedó…»): saldría con la sesión de otra persona, o a otra sucursal.
+            val mismaSesion = kioskCheckIn.sesion() == sello
+            val res = if (perdida(primera.exceptionOrNull()) && mismaSesion) kioskCheckIn.coachClock(pin, actionId, sello.second) else primera
             // Se apagó el kiosco o cambió la sesión mientras tanto: ya no hay a quién decírselo.
             if (coach()?.sending != true) return@launch
             res.fold(
@@ -1104,12 +1077,6 @@ class KioskDriver @Inject constructor(
         /** Cada cuánto se pregunta "¿qué clase toca?". */
         const val POLL_MS = 15_000L
 
-        /** Lo más que espera cada consulta de la integrada: lo que dura «Compra confirmada» (Codex código r4 #17). */
-        const val INTEGRADA_PLAZO_MS = 20_000L
-
-        /** Consultas de la integrada a la vez (r4 #17): las trabadas ocupan su lugar hasta que el hardware regresa. */
-        const val CONSULTAS_DE_INTEGRADA = 3
-
         /** Coach: el PIN a medio escribir se borra tras esto sin tocar el teclado. */
         const val COACH_PIN_IDLE_MS = 10_000L
 
@@ -1123,6 +1090,16 @@ class KioskDriver @Inject constructor(
         const val INTERACTION_HOLD_MS = 25_000L
     }
 }
+
+/**
+ * ¿El aparato es de los que traen impresora integrada? Por su fabricante y modelo, sin preguntarle al servicio de la
+ * impresora (correcciones r5 #17). Medido: la Sunmi D3 contesta `Build.MODEL` «D3».
+ * ponytail: sólo los modelos medidos; otro con cabezal se agrega al medirlo (sin él, la compra no ofrece papel).
+ */
+internal fun traeImpresoraIntegrada(fabricante: String?, modelo: String?): Boolean =
+    fabricante.equals("SUNMI", ignoreCase = true) && modelo?.trim()?.uppercase() in MODELOS_CON_INTEGRADA
+
+private val MODELOS_CON_INTEGRADA = setOf("D3")
 
 /**
  * La petición seguro NO llegó al SERVIDOR: sin red, sin DNS o nadie escuchando. Un tiempo agotado o un corte a media

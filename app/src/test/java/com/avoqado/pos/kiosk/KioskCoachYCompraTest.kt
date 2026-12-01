@@ -62,6 +62,7 @@ class KioskCoachYCompraTest {
 
     private val api = mockk<KioskCheckInApi>().also {
         coEvery { it.roster() } returns Result.success(null)
+        every { it.sesion() } returns (1L to "v1")
     }
     private val dates = mockk<VenueDateTimeFormatter>(relaxed = true).also {
         every { it.toZonedDateTime(any<String>()) } returns ZonedDateTime.of(2026, 11, 30, 6, 2, 0, 0, ZoneId.of("America/Mexico_City"))
@@ -76,6 +77,9 @@ class KioskCoachYCompraTest {
     // Perezoso: KioskState toma Dispatchers.Main al construirse, y la regla lo cambia hasta que empieza la prueba.
     private val kiosk by lazy { KioskState() }
 
+    /** El aparato es de los que traen impresora integrada (por su modelo). */
+    private var modeloConIntegrada = true
+
     private fun prueba(cuerpo: suspend TestScope.() -> Unit) = runTest(dispatcher) {
         try {
             cuerpo()
@@ -88,7 +92,7 @@ class KioskCoachYCompraTest {
     private fun TestScope.arrancar() {
         KioskDriver(kiosk, dates, api, FakeReservationDao(), retrier, printer).apply {
             mono = { testScheduler.currentTime * 1_000_000 }
-            io = dispatcher
+            conIntegrada = { modeloConIntegrada }
             attach()
         }
         kiosk.setEnabled(true)
@@ -115,7 +119,7 @@ class KioskCoachYCompraTest {
     @Test
     fun `Registrar borra el PIN del estado antes de que conteste el SERVIDOR`() = prueba {
         val respuesta = CompletableDeferred<Result<CoachClock>>()
-        coEvery { api.coachClock(any(), any()) } coAnswers { respuesta.await() }
+        coEvery { api.coachClock(any(), any(), any()) } coAnswers { respuesta.await() }
         arrancar()
         invocar(kiosk.onCoach)
         pin("1234")
@@ -134,13 +138,13 @@ class KioskCoachYCompraTest {
 
     @Test
     fun `con 3 digitos no se puede registrar y el PIN no pasa de 10`() = prueba {
-        coEvery { api.coachClock(any(), any()) } returns ok()
+        coEvery { api.coachClock(any(), any(), any()) } returns ok()
         arrancar()
         invocar(kiosk.onCoach)
         pin("123")
         assertFalse(coach().canRegister)
         invocar(kiosk.onCoachRegister)
-        coVerify(exactly = 0) { api.coachClock(any(), any()) }
+        coVerify(exactly = 0) { api.coachClock(any(), any(), any()) }
 
         pin("456789012345")
         assertEquals("1234567890", coach().pin)
@@ -150,7 +154,7 @@ class KioskCoachYCompraTest {
     fun `respuesta perdida - UN reintento con el mismo PIN y el mismo actionId`() = prueba {
         val ids = mutableListOf<String>()
         val pines = mutableListOf<String>()
-        coEvery { api.coachClock(capture(pines), capture(ids)) } returns Result.failure(SocketTimeoutException()) andThen ok(CoachResultado.CLOCKED_OUT)
+        coEvery { api.coachClock(capture(pines), capture(ids), any()) } returns Result.failure(SocketTimeoutException()) andThen ok(CoachResultado.CLOCKED_OUT)
         arrancar()
         invocar(kiosk.onCoach)
         pin("1234")
@@ -164,13 +168,13 @@ class KioskCoachYCompraTest {
 
     @Test
     fun `dos respuestas perdidas - No supimos si quedo, en gris y sin tercer intento`() = prueba {
-        coEvery { api.coachClock(any(), any()) } returns Result.failure(SocketTimeoutException())
+        coEvery { api.coachClock(any(), any(), any()) } returns Result.failure(SocketTimeoutException())
         arrancar()
         invocar(kiosk.onCoach)
         pin("1234")
         invocar(kiosk.onCoachRegister)
 
-        coVerify(exactly = 2) { api.coachClock(any(), any()) }
+        coVerify(exactly = 2) { api.coachClock(any(), any(), any()) }
         assertEquals(CoachAviso.NoSupimos, coach().aviso)
         assertTrue(coach().aviso!!.esGris())
         assertFalse(coach().sending)
@@ -178,7 +182,7 @@ class KioskCoachYCompraTest {
 
     @Test
     fun `sin red - Sin conexion en gris, nunca rojo`() = prueba {
-        coEvery { api.coachClock(any(), any()) } returns Result.failure(ConnectException())
+        coEvery { api.coachClock(any(), any(), any()) } returns Result.failure(ConnectException())
         arrancar()
         invocar(kiosk.onCoach)
         pin("1234")
@@ -194,7 +198,7 @@ class KioskCoachYCompraTest {
 
     @Test
     fun `tres PIN malos seguidos - 30 s de espera con cuenta regresiva, el teclado no acepta nada`() = prueba {
-        coEvery { api.coachClock(any(), any()) } returns Result.failure(KioskCheckInApi.WrongPin())
+        coEvery { api.coachClock(any(), any(), any()) } returns Result.failure(KioskCheckInApi.WrongPin())
         arrancar()
         invocar(kiosk.onCoach)
         repeat(2) {
@@ -222,12 +226,12 @@ class KioskCoachYCompraTest {
         assertNull(coach().aviso)
         pin("2")
         assertEquals("2", coach().pin)
-        coVerify(exactly = 3) { api.coachClock(any(), any()) }
+        coVerify(exactly = 3) { api.coachClock(any(), any(), any()) }
     }
 
     @Test
     fun `429 - Demasiados intentos con los segundos del SERVIDOR, y PHOTO_REQUIRED con su mensaje`() = prueba {
-        coEvery { api.coachClock(any(), any()) } returns Result.failure(KioskCheckInApi.TooManyPins(45)) andThen
+        coEvery { api.coachClock(any(), any(), any()) } returns Result.failure(KioskCheckInApi.TooManyPins(45)) andThen
             Result.failure(KioskCheckInApi.PhotoRequired("Tu negocio pide foto al checar: hazlo en el mostrador"))
         arrancar()
         invocar(kiosk.onCoach)
@@ -267,7 +271,7 @@ class KioskCoachYCompraTest {
 
     @Test
     fun `el resultado se ve 6 s y regresa a la lista - Cancelar tambien regresa`() = prueba {
-        coEvery { api.coachClock(any(), any()) } returns ok(CoachResultado.STALE_CLOSED)
+        coEvery { api.coachClock(any(), any(), any()) } returns ok(CoachResultado.STALE_CLOSED)
         arrancar()
         invocar(kiosk.onCoach)
         pin("1234")
@@ -290,18 +294,18 @@ class KioskCoachYCompraTest {
     /**
      * Dirección nueva (correcciones r4): la D3 ya no guarda un `actionId` pendiente. Cada «Registrar» lleva el suyo (sólo el
      * reintento automático del mismo toque lo repite); que volver a poner el PIN no invierta nada lo cuida el SERVIDOR (checada
-     * repetida en 2 min ⇒ contesta lo que ya quedó).
+     * repetida en 5 min ⇒ contesta lo que ya quedó).
      */
     @Test
     fun `r4 - tras No supimos, volver a poner el PIN es un toque nuevo con su propio actionId`() = prueba {
         val ids = mutableListOf<String>()
-        coEvery { api.coachClock(any(), capture(ids)) } returns Result.failure(SocketTimeoutException()) andThen
+        coEvery { api.coachClock(any(), capture(ids), any()) } returns Result.failure(SocketTimeoutException()) andThen
             Result.failure(SocketTimeoutException()) andThen ok()
         arrancar()
         invocar(kiosk.onCoach)
         pin("1234")
         invocar(kiosk.onCoachRegister)
-        assertEquals("No supimos si quedó. Vuelve a poner tu PIN y te decimos cómo quedó", textoDelCoach(coach().aviso!!))
+        assertEquals("No supimos si quedó. Vuelve a poner tu PIN ahora y te decimos cómo quedó", textoDelCoach(coach().aviso!!))
         assertEquals("el reintento automático repite el suyo", ids[0], ids[1])
 
         pin("1234")
@@ -312,7 +316,7 @@ class KioskCoachYCompraTest {
     /** Codex código r4 #30: un 502/503/504 no dice que no: la checada pudo quedar. */
     @Test
     fun `r4 30 - 502 503 504 son No supimos, no un rechazo`() = prueba {
-        coEvery { api.coachClock(any(), any()) } returns Result.failure(KioskCheckInApi.Rejected(503, "HTTP 503"))
+        coEvery { api.coachClock(any(), any(), any()) } returns Result.failure(KioskCheckInApi.Rejected(503, "HTTP 503"))
         arrancar()
         invocar(kiosk.onCoach)
         pin("1234")
@@ -322,85 +326,51 @@ class KioskCoachYCompraTest {
         assertTrue(coach().aviso!!.esGris())
     }
 
-    /** Codex código r4 #17: una consulta colgada no deja a la compra siguiente sin preguntar (hasta 3 a la vez). */
-    @Test
-    fun `r4 17 - cada compra pregunta por la integrada aunque otra consulta siga colgada`() = prueba {
-        coEvery { printer.tieneIntegrada() } coAnswers { awaitCancellation() } coAndThen { true }
-        arrancar()
-        advanceTimeBy(1_000)
-        pagar(compra)
-
-        assertTrue((kiosk.content.value as KioskContent.Purchased).canPrint)
-    }
-
-    @Test
-    fun `r4 17 - a lo mas 3 consultas de la integrada a la vez`() = prueba {
-        coEvery { printer.tieneIntegrada() } coAnswers { awaitCancellation() }
-        arrancar()
-        repeat(4) {
-            pagar(compra)
-            advanceTimeBy(1_000)
-        }
-
-        coVerify(exactly = 3) { printer.tieneIntegrada() }
-    }
-
-    @Test
-    fun `r4 17 - si la integrada dice que si dentro de los 20 s de la compra, aparece Imprimir`() = prueba {
-        coEvery { printer.tieneIntegrada() } coAnswers { kotlinx.coroutines.delay(8_000); true }
-        arrancar()
-        pagar(compra)
-
-        advanceTimeBy(8_001)
-        assertTrue((kiosk.content.value as KioskContent.Purchased).canPrint)
-    }
-
-    /** Codex código r1 #17: «Compra confirmada» se pintaba hasta que la integrada contestara si existe. */
-    @Test
-    fun `r1 17 - Compra confirmada se pinta sin esperar a la integrada, aunque no conteste`() = prueba {
-        coEvery { printer.tieneIntegrada() } coAnswers { awaitCancellation() }
-        arrancar()
-        pagar(compra)
-
-        val p = kiosk.content.value as KioskContent.Purchased
-        assertFalse("sin saber si hay integrada no se ofrece Imprimir", p.canPrint)
-    }
-
-    /** Codex código r2 #17: si se sabe que hay integrada DESPUÉS de pintar la compra, el botón aparece sin alargar los 20 s. */
-    @Test
-    fun `r2 17 - si la integrada se confirma despues de pintar la compra, aparece Imprimir`() = prueba {
-        coEvery { printer.tieneIntegrada() } coAnswers { kotlinx.coroutines.delay(3_000); true }
-        arrancar()
-        pagar(compra)
-        assertFalse((kiosk.content.value as KioskContent.Purchased).canPrint)
-
-        advanceTimeBy(3_001)
-        assertTrue("ya se sabe: sale Imprimir", (kiosk.content.value as KioskContent.Purchased).canPrint)
-        advanceTimeBy(17_000)
-        assertEquals("los 20 s no se alargan", KioskContent.Welcome, kiosk.content.value)
-    }
-
     /**
-     * Codex código r3 #17: el kiosco arrancó con el servicio de Sunmi lento y la primera pregunta dijo que no (o no contestó).
-     * Ese «no» se guardaba para siempre y la compra salía sin [Imprimir recibo]. Ahora cada compra vuelve a preguntar.
+     * Correcciones r5 #35: COACH toca «Registrar» → se pierde la respuesta → mientras tanto la D3 cambió de sesión o de
+     * sucursal. El reintento automático saldría con la sesión nueva: no se reintenta y se dice «No supimos si quedó…».
      */
     @Test
-    fun `r3 17 - si al prender dijo que no, la compra vuelve a preguntar y aparece Imprimir`() = prueba {
-        coEvery { printer.tieneIntegrada() } returnsMany listOf(false, true)
+    fun `r5 35 - si la sesion o la sucursal cambiaron, no se reintenta y se dice No supimos`() = prueba {
+        every { api.sesion() } returns (1L to "v1") andThen (2L to "v2")
+        coEvery { api.coachClock(any(), any(), any()) } returns Result.failure(SocketTimeoutException())
+        arrancar()
+        invocar(kiosk.onCoach)
+        pin("1234")
+        invocar(kiosk.onCoachRegister)
+
+        coVerify(exactly = 1) { api.coachClock("1234", any(), "v1") }
+        coVerify(exactly = 0) { api.coachClock(any(), any(), "v2") }
+        assertEquals(CoachAviso.NoSupimos, coach().aviso)
+    }
+
+    /** Correcciones r5 #17: [Imprimir recibo] sale por el modelo del aparato, sin preguntarle al servicio de la impresora. */
+    @Test
+    fun `r5 17 - Imprimir sale por el modelo, sin preguntarle al servicio de la impresora`() = prueba {
+        coEvery { printer.tieneIntegrada() } coAnswers { awaitCancellation() }
         arrancar()
         pagar(compra)
 
         assertTrue((kiosk.content.value as KioskContent.Purchased).canPrint)
+        coVerify(exactly = 0) { printer.tieneIntegrada() }
     }
 
     @Test
-    fun `r3 17 - si al prender no contesto, la compra vuelve a preguntar y aparece Imprimir`() = prueba {
-        coEvery { printer.tieneIntegrada() } coAnswers { awaitCancellation() } coAndThen { true }
+    fun `r5 17 - un aparato sin integrada no ofrece Imprimir`() = prueba {
+        modeloConIntegrada = false
         arrancar()
-        advanceTimeBy(6_000)
         pagar(compra)
 
-        assertTrue((kiosk.content.value as KioskContent.Purchased).canPrint)
+        assertFalse((kiosk.content.value as KioskContent.Purchased).canPrint)
+    }
+
+    @Test
+    fun `r5 17 - que aparatos traen integrada`() {
+        assertTrue(com.avoqado.pos.kiosk.domain.traeImpresoraIntegrada("SUNMI", "D3"))
+        assertTrue(com.avoqado.pos.kiosk.domain.traeImpresoraIntegrada("sunmi", " d3 "))
+        assertFalse("la T3 Pro no trae cabezal", com.avoqado.pos.kiosk.domain.traeImpresoraIntegrada("SUNMI", "T3 PRO"))
+        assertFalse("WINDOWS", com.avoqado.pos.kiosk.domain.traeImpresoraIntegrada("Avoqado", "Windows 11"))
+        assertFalse(com.avoqado.pos.kiosk.domain.traeImpresoraIntegrada(null, null))
     }
 
     @Test
@@ -417,7 +387,7 @@ class KioskCoachYCompraTest {
 
     @Test
     fun `r1 5 - entrada abierta de otro dia sin cierre automatico - al mostrador, sin escribir`() = prueba {
-        coEvery { api.coachClock(any(), any()) } returns ok(CoachResultado.STALE_OPEN)
+        coEvery { api.coachClock(any(), any(), any()) } returns ok(CoachResultado.STALE_OPEN)
         arrancar()
         invocar(kiosk.onCoach)
         pin("1234")

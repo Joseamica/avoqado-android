@@ -316,13 +316,15 @@ class KioskCheckInApi @Inject constructor(
      * aplica en el mismo toque; el mismo [actionId] repetido devuelve la primera respuesta sin escribir otra vez, así que quien
      * llama reintenta con el MISMO cuerpo si se pierde la respuesta.
      *
+     * [venueId] es la sucursal de la sesión al tocar «Registrar» ([sesion]): el reintento va a la misma (correcciones r5 #35).
+     *
      * Por [codeClient]: el cuerpo lleva el PIN y no se registra. Como tarea de fondo: lo toca alguien en la pantalla de las
      * alumnas, y un 403 no puede abrirle un diálogo al cajero. 422 ⇒ [WrongPin]; 429 ⇒ [TooManyPins]; 409 `PHOTO_REQUIRED` ⇒
      * [PhotoRequired]; otro rechazo ⇒ [Rejected]; red ⇒ `IOException` tal cual.
      */
-    suspend fun coachClock(pin: String, actionId: String): Result<CoachClock> = withContext(Dispatchers.IO) {
+    suspend fun coachClock(pin: String, actionId: String, venueId: String?): Result<CoachClock> = withContext(Dispatchers.IO) {
         runCatching {
-            val venueId = secureStorage.venueId ?: error("No venue")
+            venueId ?: error("No venue")
             val payload = buildJsonObject {
                 put("pin", JsonPrimitive(pin))
                 put("actionId", JsonPrimitive(actionId))
@@ -358,6 +360,9 @@ class KioskCheckInApi @Inject constructor(
             }
         }
     }
+
+    /** Con qué sesión sale un toque: su generación (sube al entrar, salir o cambiar de sucursal) y su sucursal. */
+    fun sesion(): Pair<Long, String?> = secureStorage.generacion to secureStorage.venueId
 
     /**
      * Registra la llegada de [reservationId] en la sucursal [venueId] de la FILA (no la de la sesión: la llegada pudo

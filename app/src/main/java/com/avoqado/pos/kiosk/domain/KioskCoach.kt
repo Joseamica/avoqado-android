@@ -33,8 +33,9 @@ sealed interface CoachAviso {
     data object SinConexion : CoachAviso
 
     /**
-     * Se perdió la respuesta dos veces (o llegó un 502/503/504): pudo quedar o no. Volver a poner el PIN no invierte nada: una
-     * checada repetida de esa persona en 2 min, el SERVIDOR la contesta con lo que ya quedó (correcciones r4).
+     * Se perdió la respuesta dos veces (o llegó un 502/503/504, o cambió la sesión antes del reintento): pudo quedar o no.
+     * Volver a poner el PIN no invierte nada: una checada repetida de esa persona en 5 min, el SERVIDOR la contesta con lo
+     * que ya quedó (correcciones r4 y r5).
      */
     data object NoSupimos : CoachAviso
 }
@@ -55,8 +56,8 @@ fun textoDelCoach(a: CoachAviso): String = when (a) {
     is CoachAviso.Espera -> (if (a.delServidor) "Demasiados intentos" else "PIN incorrecto") + ". Espera ${a.segundos} s"
     is CoachAviso.Rechazo -> a.mensaje
     CoachAviso.SinConexion -> "Sin conexión. Registra tu entrada en el mostrador cuando vuelva el internet"
-    // Volver a ponerlo no invierte nada: el SERVIDOR contesta una checada repetida en 2 min con lo que ya quedó (correcciones r4).
-    CoachAviso.NoSupimos -> "No supimos si quedó. Vuelve a poner tu PIN y te decimos cómo quedó"
+    // Volver a ponerlo no invierte nada: el SERVIDOR contesta una checada repetida en 5 min con lo que ya quedó (correcciones r5).
+    CoachAviso.NoSupimos -> "No supimos si quedó. Vuelve a poner tu PIN ahora y te decimos cómo quedó"
 }
 
 /** Sin red, «no supimos» y la espera son estados, no errores: van en gris, nunca en el rojo de un PIN incorrecto. */
