@@ -204,8 +204,12 @@ class CandadoDePantalla internal constructor(
             // PBKDF2 una sola vez por envío: lo usan el paso 1 (vigente) y el 3 (viejo, sin respuesta).
             val esDeLaTitular = v != null && v.esDe(sesion) && withContext(pesado) { v.coincide(pin) }
             // 1. El verificador vigente abre sin red: el PIN de la titular nunca sale del aparato.
+            // Abrir va en un solo paso con quien guarda la versión: si la huella acaba de traer una nueva, ya no abre aquí y se pregunta
+            // al SERVIDOR (Codex bloqueo r5).
             if (esDeLaTitular && estadoDelVerificador(v, sesion, versionDe(sesion)) == EstadoDelVerificador.VIGENTE) {
-                return abrir(sesion)
+                var abierta: ResultadoDelDestape? = null
+                fuente.siLaVersionSigue(sesion.sid, v!!.pinVersion) { abierta = abrir(sesion) }
+                abierta?.let { return it }
             }
             // 2. El SERVIDOR, con la MISMA preparación de «Cambiar usuario» antes de un posible relevo.
             val pendientes = fuente.sinEnviarParaElRelevo() + fuente.cobrosSinDesenlace()

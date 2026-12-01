@@ -57,7 +57,10 @@ class CandadoDePantallaTest {
             pin = PinDeLaSesion(v.sid, v.pinVersion, true)
             return true
         }
+        /** Lo que guarda la huella en el mismo instante en que el candado va a comparar la versión. */
+        var antesDeComparar: () -> Unit = {}
         override fun siLaVersionSigue(sid: String, version: String, efecto: () -> Unit): Boolean {
+            antesDeComparar()
             if (versionMasNueva(pin?.takeIf { it.sid == sid }?.version, version) != version) return false
             efecto()
             return true
@@ -316,6 +319,16 @@ class CandadoDePantallaTest {
         assertEquals(ResultadoDelDestape.ABIERTA, candado.destapar("1234"))
         assertFalse(candado.estado.value.tapada)
         assertTrue("Destapar con el PIN propio NO llama al SERVIDOR", fuente.llamadas.isEmpty())
+    }
+
+    @Test fun `P1 si la huella guarda una version nueva al destapar con el PIN guardado no abre sin preguntar`() = runTest {
+        // Codex bloqueo r5: el PIN coincide con el verificador vigente → en ese instante la huella guarda la versión nueva (cambiaron el
+        // PIN) → el destape local va en el mismo paso que la versión; si quedó viejo, se pregunta al SERVIDOR como cualquier otro.
+        assertTrue(tapada())
+        fuente.antesDeComparar = { fuente.pin = PinDeLaSesion("sid-1", "sv-ana:4", true) }
+        fuente.respuesta = RespuestaDelServidor.Incorrecto
+        assertEquals(ResultadoDelDestape.SIGUE_TAPADA, candado.destapar("1234"))
+        assertEquals("Se preguntó al SERVIDOR", 1, fuente.llamadas.size)
     }
 
     @Test fun `P1 el verificador viejo abre solo sin respuesta del servidor`() = runTest {
