@@ -1,6 +1,9 @@
 package com.avoqado.pos.settings.presentation
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -66,6 +69,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 @Composable
 fun SetupWizardScreen(
     onDismiss: () -> Unit,
+    mostrarEncabezado: Boolean = true,
     viewModel: SetupWizardViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settings.collectAsState()
@@ -79,26 +83,28 @@ fun SetupWizardScreen(
             .background(MaterialTheme.colorScheme.surface),
     ) {
         // Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = AvoqadoTheme.spacing.lg,
-                    vertical = AvoqadoTheme.spacing.md,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CircleBackButton(onClick = onDismiss)
-            Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
-            Text(
-                text = "Propinas",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
+        if (mostrarEncabezado) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = AvoqadoTheme.spacing.lg,
+                        vertical = AvoqadoTheme.spacing.md,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircleBackButton(onClick = onDismiss)
+                Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
+                Text(
+                    text = "Propinas",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
 
         Column(
             modifier = Modifier
@@ -298,6 +304,7 @@ private fun AjusteDelCobroRow(
  * aquí crearía una segunda versión que se desfasa de la del dashboard; lo único que se impide
  * localmente es quedarse sin ninguno, porque eso deja al cliente sin un solo botón que tocar.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PorcentajesSugeridosCard(
     editable: Boolean,
@@ -327,7 +334,8 @@ private fun PorcentajesSugeridosCard(
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // FlowRow: con seis porcentajes en una columna angosta (Ajustes en dos columnas) se pasan al renglón de abajo.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
                 porcentajes.forEach { porcentaje ->
                     AssistChip(
                         onClick = {
@@ -345,7 +353,6 @@ private fun PorcentajesSugeridosCard(
                             null
                         },
                     )
-                    Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xs))
                 }
             }
 

@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,26 @@ fun PrinterConfigSheet(
     printer: SavedPrinter,
     printerService: PrinterService,
     onDismiss: () -> Unit,
+) {
+    AvoqadoModalBottomSheet(
+        // Guardar al cerrar lo hace el contenido al salir (su `DisposableEffect`).
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        PrinterConfigContent(printer = printer, printerService = printerService, onListo = onDismiss)
+    }
+}
+
+/**
+ * «Configurar impresora»: el cuerpo de la hoja con su diálogo «Eliminar impresora». `onListo` = la impresora se borró.
+ * Al salir guarda lo que hay en pantalla y cuelga las conexiones (hoja o página de Ajustes, igual).
+ */
+@Composable
+fun PrinterConfigContent(
+    printer: SavedPrinter,
+    printerService: PrinterService,
+    onListo: () -> Unit,
+    mostrarEncabezado: Boolean = true,
 ) {
     val statuses by printerService.printerStatuses.collectAsState()
     val status = statuses[printer.id] ?: PrinterStatus.Disconnected
@@ -135,22 +156,23 @@ fun PrinterConfigSheet(
         printerService.updatePrinter(printerEditado())
     }
 
-    AvoqadoModalBottomSheet(
-        onDismissRequest = {
-            saveChanges()
-            onDismiss()
-        },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    // Lo que hacía el `onDismissRequest` de la hoja: guardar al salir. Tras «Eliminar» no revive nada: `updatePrinter`
+    // ignora una impresora que ya no está.
+    val guardarAlSalir by rememberUpdatedState { saveChanges() }
+    DisposableEffect(Unit) {
+        onDispose { guardarAlSalir() }
+    }
+
+    com.avoqado.pos.designsystem.components.ImmersiveWindow()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AvoqadoTheme.spacing.lg)
+            .padding(bottom = AvoqadoTheme.spacing.xxxl)
+            .verticalScroll(rememberScrollState()),
     ) {
-        com.avoqado.pos.designsystem.components.ImmersiveWindow()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = AvoqadoTheme.spacing.lg)
-                .padding(bottom = AvoqadoTheme.spacing.xxxl)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            // Header
+        // Header
+        if (mostrarEncabezado) {
             Text(
                 text = "Configurar impresora",
                 style = MaterialTheme.typography.headlineSmall,
@@ -158,402 +180,402 @@ fun PrinterConfigSheet(
             )
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+        }
 
-            // Status card
+        // Status card
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.lg))
+                .background(
+                    if (status.isConnected) Success.copy(alpha = 0.1f)
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                )
+                .padding(AvoqadoTheme.spacing.lg),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                when (printer.connectionTypeEnum) {
+                    PrinterConnectionType.WIFI -> Icons.Filled.Wifi
+                    PrinterConnectionType.BLUETOOTH -> Icons.Filled.Bluetooth
+                    PrinterConnectionType.USB -> Icons.Filled.Usb
+                    PrinterConnectionType.INTERNAL -> Icons.Filled.Print
+                },
+                contentDescription = null,
+                tint = if (status.isConnected) Success else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(28.dp),
+            )
+            Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(printer.displayAddress, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    status.displayName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (status.isConnected) Success else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(onClick = {
+                scope.launch {
+                    if (status.isConnected) {
+                        printerService.disconnect(printer)
+                    } else {
+                        try { printerService.connect(printerEditado()) } catch (_: Exception) {}
+                    }
+                }
+            }) {
+                Text(if (status.isConnected) "Desconectar" else "Conectar")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
+
+        // -- FUNCIONES (Roles) --
+        SectionHeader("Funciones")
+        Text(
+            "Selecciona para qué tipo de impresiones usar esta impresora.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+
+        rolesConfigurables(selectedRoles).forEach { role ->
+            val isSelected = selectedRoles.contains(role.value)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.lg))
-                    .background(
-                        if (status.isConnected) Success.copy(alpha = 0.1f)
-                        else MaterialTheme.colorScheme.surfaceVariant,
-                    )
-                    .padding(AvoqadoTheme.spacing.lg),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    when (printer.connectionTypeEnum) {
-                        PrinterConnectionType.WIFI -> Icons.Filled.Wifi
-                        PrinterConnectionType.BLUETOOTH -> Icons.Filled.Bluetooth
-                        PrinterConnectionType.USB -> Icons.Filled.Usb
-                        PrinterConnectionType.INTERNAL -> Icons.Filled.Print
-                    },
-                    contentDescription = null,
-                    tint = if (status.isConnected) Success else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(28.dp),
-                )
-                Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(printer.displayAddress, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        status.displayName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (status.isConnected) Success else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TextButton(onClick = {
-                    scope.launch {
-                        if (status.isConnected) {
-                            printerService.disconnect(printer)
+                    .clickable {
+                        selectedRoles = if (isSelected) {
+                            selectedRoles - role.value
                         } else {
-                            try { printerService.connect(printerEditado()) } catch (_: Exception) {}
+                            selectedRoles + role.value
                         }
+                        saveChanges()
                     }
-                }) {
-                    Text(if (status.isConnected) "Desconectar" else "Conectar")
+                    .padding(vertical = AvoqadoTheme.spacing.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = role.displayName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = isSelected,
+                    onCheckedChange = null, // Click handled by parent Row
+                )
+            }
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm))
+
+        // -- PAPEL --
+        SectionHeader("Ancho de papel")
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            PaperWidth.entries.forEachIndexed { index, width ->
+                SegmentedButton(
+                    selected = paperWidthMm == width.mm,
+                    onClick = {
+                        paperWidthMm = width.mm
+                        // Hereda el corrimiento que YA calibró otra impresora
+                        // del local con este mismo ancho. En una flota de
+                        // impresoras iguales con adaptadores iguales el número
+                        // es el mismo, así que se mide una vez por sucursal y
+                        // no una vez por aparato.
+                        //
+                        // Sólo cuando esta impresora sigue en 0 (nadie la ha
+                        // tocado): pisar un valor que alguien ajustó a mano
+                        // sería peor que no ayudar. Y se ve en el stepper de
+                        // abajo, no se aplica a escondidas.
+                        if (leftMarginChars == 0) {
+                            margenHeredado(
+                                guardadas = printerService.savedPrinters.value,
+                                exceptoId = printer.id,
+                                anchoMm = width.mm,
+                                destino = printer.connectionTypeEnum,
+                            )?.let { leftMarginChars = it }
+                        }
+                        saveChanges()
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(
+                        index = index,
+                        count = PaperWidth.entries.size,
+                    ),
+                ) {
+                    Text(width.displayName)
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
 
-            // -- FUNCIONES (Roles) --
-            SectionHeader("Funciones")
+        // Corrimiento a la derecha. Sólo hace falta cuando el rollo NO empieza
+        // donde la impresora cree que empieza — típicamente un rollo angosto
+        // montado con adaptadores en un cabezal más ancho. No se puede
+        // detectar: estas impresoras no traen sensor de ancho ni de posición.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = AvoqadoTheme.spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Recorrer a la derecha", modifier = Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
+            ) {
+                TextButton(
+                    onClick = {
+                        if (leftMarginChars > 0) {
+                            leftMarginChars--
+                            saveChanges()
+                        }
+                    },
+                    enabled = leftMarginChars > 0,
+                ) { Text("-") }
+
+                Text(
+                    "$leftMarginChars",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+
+                TextButton(
+                    onClick = {
+                        if (leftMarginChars < ESCPOSPrinter.MAX_LEFT_MARGIN_CHARS) {
+                            leftMarginChars++
+                            saveChanges()
+                        }
+                    },
+                    enabled = leftMarginChars < ESCPOSPrinter.MAX_LEFT_MARGIN_CHARS,
+                ) { Text("+") }
+            }
+        }
+
+        Text(
+            "Déjalo en 0 salvo que el ticket salga mocho de la izquierda. " +
+                "Eso pasa con un rollo angosto puesto con adaptadores en una " +
+                "impresora más ancha. Imprime la página de prueba, cuenta el " +
+                "primer número de la regla que alcances a ver y ponlo aquí.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+
+        // -- ACENTOS -- (La Galeterie, 5-oct: hay impresoras que ignoran la tabla de siempre y sacan «CAFETER═A»)
+        SectionHeader("Tabla de acentos")
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            TablaDeAcentos.entries.forEachIndexed { index, tabla ->
+                SegmentedButton(
+                    selected = tablaDeAcentos == tabla,
+                    onClick = {
+                        tablaDeAcentos = tabla
+                        saveChanges()
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = TablaDeAcentos.entries.size),
+                ) { Text(tabla.etiqueta) }
+            }
+        }
+        Text(
+            "Déjala en Normal salvo que los acentos salgan como símbolos (CAFETER═A). " +
+                "Imprime la página de prueba: trae una línea con acentos por cada tabla. " +
+                "Elige aquí la que salga bien.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.md))
+
+        // -- AUTO PRINT --
+        SectionHeader("Impresión automática")
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = AvoqadoTheme.spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Imprimir recibos automáticamente", modifier = Modifier.weight(1f))
+            Switch(
+                checked = autoPrintReceipts,
+                onCheckedChange = {
+                    autoPrintReceipts = it
+                    saveChanges()
+                },
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = AvoqadoTheme.spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Imprimir comandas automáticamente", modifier = Modifier.weight(1f))
+            Switch(
+                checked = autoPrintKitchenTickets,
+                onCheckedChange = {
+                    autoPrintKitchenTickets = it
+                    saveChanges()
+                },
+            )
+        }
+
+        // Cajón de dinero: solo tiene sentido en la impresora de recibos (por
+        // ahí va el pulso al cajón). Conducta estándar de POS: al cobrar en
+        // efectivo, el cajón se abre solo.
+        if (selectedRoles.contains("receipt")) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = AvoqadoTheme.spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Abrir cajón en ventas de efectivo", modifier = Modifier.weight(1f))
+                Switch(
+                    checked = autoOpenCashDrawer,
+                    onCheckedChange = {
+                        autoOpenCashDrawer = it
+                        saveChanges()
+                    },
+                )
+            }
+
+            // Conector del cajón. El 2 sirve para casi todos; el 5 es para el cajón que
+            // no abre con el 2. Se prueba con «Abrir cajón de dinero», más abajo.
+            Text("Conector del cajón", modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm))
             Text(
-                "Selecciona para qué tipo de impresiones usar esta impresora.",
+                "Elige el conector que indica el cable de tu cajón; el 2 es el más común. " +
+                    "Si eliges el equivocado, el cajón no abre o puede abrirse otro cajón conectado. " +
+                    "Pruébalo con «Abrir cajón de dinero».",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-
-            rolesConfigurables(selectedRoles).forEach { role ->
-                val isSelected = selectedRoles.contains(role.value)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            selectedRoles = if (isSelected) {
-                                selectedRoles - role.value
-                            } else {
-                                selectedRoles + role.value
-                            }
-                            saveChanges()
-                        }
-                        .padding(vertical = AvoqadoTheme.spacing.md),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = role.displayName,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(
-                        checked = isSelected,
-                        onCheckedChange = null, // Click handled by parent Row
-                    )
-                }
-            }
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm))
-
-            // -- PAPEL --
-            SectionHeader("Ancho de papel")
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-
+            val pines = listOf(2 to "2 (normal)", 5 to "5")
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                PaperWidth.entries.forEachIndexed { index, width ->
+                pines.forEachIndexed { index, (pin, etiqueta) ->
                     SegmentedButton(
-                        selected = paperWidthMm == width.mm,
+                        selected = if (pin == 5) cashDrawerPin == 5 else cashDrawerPin != 5,
                         onClick = {
-                            paperWidthMm = width.mm
-                            // Hereda el corrimiento que YA calibró otra impresora
-                            // del local con este mismo ancho. En una flota de
-                            // impresoras iguales con adaptadores iguales el número
-                            // es el mismo, así que se mide una vez por sucursal y
-                            // no una vez por aparato.
-                            //
-                            // Sólo cuando esta impresora sigue en 0 (nadie la ha
-                            // tocado): pisar un valor que alguien ajustó a mano
-                            // sería peor que no ayudar. Y se ve en el stepper de
-                            // abajo, no se aplica a escondidas.
-                            if (leftMarginChars == 0) {
-                                margenHeredado(
-                                    guardadas = printerService.savedPrinters.value,
-                                    exceptoId = printer.id,
-                                    anchoMm = width.mm,
-                                    destino = printer.connectionTypeEnum,
-                                )?.let { leftMarginChars = it }
-                            }
+                            cashDrawerPin = pin
                             saveChanges()
                         },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = index,
-                            count = PaperWidth.entries.size,
-                        ),
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = pines.size),
                     ) {
-                        Text(width.displayName)
+                        Text(etiqueta)
                     }
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-
-            // Corrimiento a la derecha. Sólo hace falta cuando el rollo NO empieza
-            // donde la impresora cree que empieza — típicamente un rollo angosto
-            // montado con adaptadores en un cabezal más ancho. No se puede
-            // detectar: estas impresoras no traen sensor de ancho ni de posición.
+        // Copies
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = AvoqadoTheme.spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Copias", modifier = Modifier.weight(1f))
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = AvoqadoTheme.spacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
             ) {
-                Text("Recorrer a la derecha", modifier = Modifier.weight(1f))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
-                ) {
-                    TextButton(
-                        onClick = {
-                            if (leftMarginChars > 0) {
-                                leftMarginChars--
-                                saveChanges()
-                            }
-                        },
-                        enabled = leftMarginChars > 0,
-                    ) { Text("-") }
-
-                    Text(
-                        "$leftMarginChars",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-
-                    TextButton(
-                        onClick = {
-                            if (leftMarginChars < ESCPOSPrinter.MAX_LEFT_MARGIN_CHARS) {
-                                leftMarginChars++
-                                saveChanges()
-                            }
-                        },
-                        enabled = leftMarginChars < ESCPOSPrinter.MAX_LEFT_MARGIN_CHARS,
-                    ) { Text("+") }
-                }
-            }
-
-            Text(
-                "Déjalo en 0 salvo que el ticket salga mocho de la izquierda. " +
-                    "Eso pasa con un rollo angosto puesto con adaptadores en una " +
-                    "impresora más ancha. Imprime la página de prueba, cuenta el " +
-                    "primer número de la regla que alcances a ver y ponlo aquí.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-
-            // -- ACENTOS -- (La Galeterie, 5-oct: hay impresoras que ignoran la tabla de siempre y sacan «CAFETER═A»)
-            SectionHeader("Tabla de acentos")
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                TablaDeAcentos.entries.forEachIndexed { index, tabla ->
-                    SegmentedButton(
-                        selected = tablaDeAcentos == tabla,
-                        onClick = {
-                            tablaDeAcentos = tabla
+                TextButton(
+                    onClick = {
+                        if (numberOfCopies > 1) {
+                            numberOfCopies--
                             saveChanges()
-                        },
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = TablaDeAcentos.entries.size),
-                    ) { Text(tabla.etiqueta) }
-                }
-            }
-            Text(
-                "Déjala en Normal salvo que los acentos salgan como símbolos (CAFETER═A). " +
-                    "Imprime la página de prueba: trae una línea con acentos por cada tabla. " +
-                    "Elige aquí la que salga bien.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.md))
-
-            // -- AUTO PRINT --
-            SectionHeader("Impresión automática")
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = AvoqadoTheme.spacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Imprimir recibos automáticamente", modifier = Modifier.weight(1f))
-                Switch(
-                    checked = autoPrintReceipts,
-                    onCheckedChange = {
-                        autoPrintReceipts = it
-                        saveChanges()
+                        }
                     },
-                )
-            }
+                    enabled = numberOfCopies > 1,
+                ) { Text("-") }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = AvoqadoTheme.spacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Imprimir comandas automáticamente", modifier = Modifier.weight(1f))
-                Switch(
-                    checked = autoPrintKitchenTickets,
-                    onCheckedChange = {
-                        autoPrintKitchenTickets = it
-                        saveChanges()
-                    },
+                Text(
+                    "$numberOfCopies",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                 )
-            }
 
-            // Cajón de dinero: solo tiene sentido en la impresora de recibos (por
-            // ahí va el pulso al cajón). Conducta estándar de POS: al cobrar en
-            // efectivo, el cajón se abre solo.
-            if (selectedRoles.contains("receipt")) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = AvoqadoTheme.spacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Abrir cajón en ventas de efectivo", modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = autoOpenCashDrawer,
-                        onCheckedChange = {
-                            autoOpenCashDrawer = it
+                TextButton(
+                    onClick = {
+                        if (numberOfCopies < 5) {
+                            numberOfCopies++
                             saveChanges()
-                        },
-                    )
-                }
-
-                // Conector del cajón. El 2 sirve para casi todos; el 5 es para el cajón que
-                // no abre con el 2. Se prueba con «Abrir cajón de dinero», más abajo.
-                Text("Conector del cajón", modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm))
-                Text(
-                    "Elige el conector que indica el cable de tu cajón; el 2 es el más común. " +
-                        "Si eliges el equivocado, el cajón no abre o puede abrirse otro cajón conectado. " +
-                        "Pruébalo con «Abrir cajón de dinero».",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                val pines = listOf(2 to "2 (normal)", 5 to "5")
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    pines.forEachIndexed { index, (pin, etiqueta) ->
-                        SegmentedButton(
-                            selected = if (pin == 5) cashDrawerPin == 5 else cashDrawerPin != 5,
-                            onClick = {
-                                cashDrawerPin = pin
-                                saveChanges()
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = pines.size),
-                        ) {
-                            Text(etiqueta)
                         }
+                    },
+                    enabled = numberOfCopies < 5,
+                ) { Text("+") }
+            }
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.md))
+
+        // -- TEST PRINT --
+        PrimaryButton(
+            text = if (isPrinting) "Imprimiendo..." else "Imprimir página de prueba",
+            onClick = {
+                isPrinting = true
+                scope.launch {
+                    try {
+                        printerService.printTestPage(printerEditado())
+                        feedbackMessage = "Página de prueba enviada"
+                    } catch (e: Exception) {
+                        feedbackMessage = "Error: ${e.message}"
+                    }
+                    isPrinting = false
+                }
+            },
+            isLoading = isPrinting,
+        )
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+
+        // Open cash drawer
+        TextButton(
+            onClick = {
+                scope.launch {
+                    try {
+                        printerService.openCashDrawer(printerEditado())
+                        feedbackMessage = "Orden enviada al cajón"
+                    } catch (e: Exception) {
+                        feedbackMessage = "Error: ${e.message}"
                     }
                 }
-            }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xs))
+            Text("Abrir cajón de dinero")
+        }
 
-            // Copies
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = AvoqadoTheme.spacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Copias", modifier = Modifier.weight(1f))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
-                ) {
-                    TextButton(
-                        onClick = {
-                            if (numberOfCopies > 1) {
-                                numberOfCopies--
-                                saveChanges()
-                            }
-                        },
-                        enabled = numberOfCopies > 1,
-                    ) { Text("-") }
-
-                    Text(
-                        "$numberOfCopies",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-
-                    TextButton(
-                        onClick = {
-                            if (numberOfCopies < 5) {
-                                numberOfCopies++
-                                saveChanges()
-                            }
-                        },
-                        enabled = numberOfCopies < 5,
-                    ) { Text("+") }
-                }
-            }
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.md))
-
-            // -- TEST PRINT --
-            PrimaryButton(
-                text = if (isPrinting) "Imprimiendo..." else "Imprimir página de prueba",
-                onClick = {
-                    isPrinting = true
-                    scope.launch {
-                        try {
-                            printerService.printTestPage(printerEditado())
-                            feedbackMessage = "Página de prueba enviada"
-                        } catch (e: Exception) {
-                            feedbackMessage = "Error: ${e.message}"
-                        }
-                        isPrinting = false
-                    }
-                },
-                isLoading = isPrinting,
-            )
-
+        // Feedback message
+        feedbackMessage?.let { msg ->
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-
-            // Open cash drawer
-            TextButton(
-                onClick = {
-                    scope.launch {
-                        try {
-                            printerService.openCashDrawer(printerEditado())
-                            feedbackMessage = "Orden enviada al cajón"
-                        } catch (e: Exception) {
-                            feedbackMessage = "Error: ${e.message}"
-                        }
-                    }
-                },
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (msg.startsWith("Error")) MaterialTheme.colorScheme.error else Success,
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xs))
-                Text("Abrir cajón de dinero")
-            }
+            )
+        }
 
-            // Feedback message
-            feedbackMessage?.let { msg ->
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (msg.startsWith("Error")) MaterialTheme.colorScheme.error else Success,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
 
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
-
-            // Delete
-            TextButton(
-                onClick = { showDeleteConfirm = true },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    "Eliminar impresora",
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
+        // Delete
+        TextButton(
+            onClick = { showDeleteConfirm = true },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                "Eliminar impresora",
+                color = MaterialTheme.colorScheme.error,
+            )
         }
     }
 
@@ -567,7 +589,7 @@ fun PrinterConfigSheet(
                 TextButton(onClick = {
                     printerService.deletePrinter(printer)
                     showDeleteConfirm = false
-                    onDismiss()
+                    onListo()
                 }) {
                     Text("Eliminar", color = MaterialTheme.colorScheme.error)
                 }

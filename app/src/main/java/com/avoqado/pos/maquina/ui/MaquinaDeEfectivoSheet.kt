@@ -82,15 +82,19 @@ internal fun ContenidoDeLaMaquina(
     onImprimirComprobante: (String) -> Unit = {},
     onVerMasComprobantes: () -> Unit = {},
     onImprimirTickets: () -> Unit = {},
+    /** false en la página de Ajustes: el título y «←» los pone Ajustes. */
+    mostrarEncabezado: Boolean = true,
 ) {
     Column(Modifier.fillMaxSize()) {
-        AvoqadoFullscreenHeader(
-            title = "Máquina de efectivo",
-            onNav = onCerrar,
-            navStyle = FullscreenHeaderNav.CLOSE,
-            navEnabled = !estado.ocupado,
-            showDivider = true,
-        )
+        if (mostrarEncabezado) {
+            AvoqadoFullscreenHeader(
+                title = "Máquina de efectivo",
+                onNav = onCerrar,
+                navStyle = FullscreenHeaderNav.CLOSE,
+                navEnabled = !estado.ocupado,
+                showDivider = true,
+            )
+        }
         Column(
             modifier = Modifier
                 .weight(1f)
