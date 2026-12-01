@@ -676,6 +676,152 @@ class PagoMixtoViewModelTest {
         assertNull(vm.preparacionDeMesa.value.intento)
     }
 
+    // hz:52819893:D6 #1 (Codex D3 r2 #3): B liquidó la mesa, a A le llega el 400 «ya está pagada» y la red se cae antes de releer. Antes la
+    // pantalla seguía en «Por pagar $1,000» y otro «Finalizar» mandaba otra llave a la cola, que el SERVIDOR registra sobre la cuenta
+    // cerrada (lo ya capturado nunca se rechaza): la misma deuda pagada dos veces. Ahora espera a releer la cuenta.
+    @Test fun `D6 tras ya esta pagada sin red no se vuelve a cobrar con el saldo viejo`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(150_000))
+        var envios = 0
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            envios++
+            if (envios == 1) {
+                servidor.value = false
+                Result.failure(OrderRepository.ServerException(400, "Order is already paid"))
+            } else Result.failure(IOException("sin red"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        val espera = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, espera.paso)
+        assertEquals(com.avoqado.pos.core.data.network.ServerErrorText.CUENTA_YA_PAGADA, espera.aviso)
+        assertNull(vm.estadoDeLaCuenta.value)
+        coVerify(exactly = 0) { impresora.openCashDrawer(any()) }
+
+        // El segundo toque no tiene con qué cobrar.
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertEquals(1, envios)
+
+        // Vuelve la red y «Reintentar» relee: la cuenta ya está pagada, como cuando la relectura alcanzaba.
+        servidor.value = true
+        publicarSaldoTrasCobro(100_000, 0, listOf(abono("p-otra-caja", 100_000)))
+        vm.retry()
+        runCurrent()
+        assertEquals(PaymentFlowState.Error("Esta cuenta ya está pagada.", com.avoqado.pos.payment.data.model.PaymentErrorSource.SERVER),
+            vm.state.value)
+        assertEquals(1, envios)
+    }
+
+    // D6 #1, la misma familia con el 409 de D3: otra caja abonó, la red se cae antes de releer. El saldo de la pantalla ya es viejo.
+    @Test fun `D6 tras la cuenta cambio sin red se espera a releer y luego se cobra lo que de verdad falta`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(150_000))
+        var envios = 0
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            envios++
+            servidor.value = false
+            Result.failure(OrderRepository.ServerException(409, "La cuenta M-1 cambió mientras se cobraba: otra caja abonó y ahora falta " +
+                "\$800.00. No se registró este efectivo. Vuelve a revisar la cuenta.", codigo = "ORDER_BALANCE_CHANGED"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        val espera = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, espera.paso)
+        assertTrue(espera.aviso.orEmpty(), espera.aviso.orEmpty().contains("No se registró este efectivo"))
+        assertNull(vm.estadoDeLaCuenta.value)
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertEquals(1, envios)
+
+        servidor.value = true
+        publicarSaldoTrasCobro(20_000, 80_000, listOf(abono("p-otra-caja", 20_000)))
+        vm.retry()
+        runCurrent()
+        assertEquals(80_000, vm.estadoDeLaCuenta.value?.faltaCents)
+        assertTrue(vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+        // La fila preparada sigue ahí para corregirla.
+        assertEquals(100_000, vm.preparacionDeMesa.value.pagos.single().montoCents)
+        assertNull(vm.preparacionDeMesa.value.intento)
+    }
+
+    // D6 #1: la tarjeta preparada vuelve con «la cuenta cambió» y la red se cae. Sin relectura se podía cambiar la fila a efectivo y
+    // cobrar sin red el saldo viejo. Tampoco: espera a releer.
+    @Test fun `D6 la tarjeta preparada con la cuenta cambio sin red tambien espera a releer`() = runTest {
+        val vm = mesaConTarjetaYEfectivoPreparados()
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            servidor.value = false
+            TerminalPaymentResult.Error("La cuenta cambió", noSeCreo = true, cuentaCambio = true)
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        val espera = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, espera.paso)
+        assertEquals("La cuenta cambió", espera.aviso)
+        assertNull(vm.estadoDeLaCuenta.value)
+    }
+
+    // hz:52819893:D6 #2 (Codex D3 r2 #1): cuenta de $1,000; A abona $600 en efectivo y B registra $600 con TARJETA. A recibe el 409 y la
+    // app muere entre borrar su apartado y limpiar el intento. Al reabrir, la tarjeta de B coincidía por importe y A se quedaba en
+    // «Falta confirmar el pago anterior» sin poder cobrar los $400. Una tarjeta no puede ser el efectivo de A.
+    @Test fun `D6 un efectivo rechazado no se confunde con la tarjeta de otra caja del mismo importe`() = runTest {
+        simularDiscoDePreparacion()
+        val conFila = PreparacionDeMesa().agregar(60_000, FormaPreparadaDeMesa.Efectivo(60_000))!!
+        val numero = conFila.pagos.single().numero
+        val trabada = conFila.copy(
+            numerosAutorizados = listOf(numero),
+            saldoBaseEsperadoCents = 100_000,
+            intento = com.avoqado.pos.payment.domain.IntentoDePagoPreparado(numero, "k-rechazada-409", 60_000, 0, 100_000, operadorId = "staff-1"),
+        )
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, trabada, 0L))
+        val vm = modelo()
+        abrir(vm, prepararMedios = true, detalle = cuenta(total = 100_000, pagado = 60_000, falta = 40_000,
+            pagos = listOf(abono("p-tarjeta-b", 60_000).copy(method = "CREDIT_CARD"))))
+        runCurrent()
+
+        assertNull(vm.preparacionDeMesa.value.intento)
+        assertTrue(vm.state.value.toString(), vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+        assertEquals(40_000, vm.estadoDeLaCuenta.value?.faltaCents)
+        assertEquals("El pago anterior no se registró. Revisa la cuenta antes de cobrar.", vm.avisoPagoMixto.value)
+    }
+
+    // hz:52819893:D6 #3 (Codex D3 r2 #2+#3): un método del negocio (un vale que abre el cajón) recibe el 400 «ya está pagada». Su apartado
+    // no se borra (pudo entrar por otro lado), pero se retiene con su motivo: «Sí se cobró» y el barrido ya no lo mandan sobre la cuenta
+    // pagada. La SQL la prueba `CuentaYaPagadaSqlTest`.
+    @Test fun `D6 un metodo del negocio rechazado por ya esta pagada se retiene con su motivo`() = runTest {
+        simularDiscoDePreparacion()
+        val vale = TenderTypeOption("vale", 1, "Vale", false, "OTHER", false, "MORE", 0, opensCashDrawer = true)
+        val vm = modelo(tiposDePago = listOf(vale))
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Otro(ManualPaymentChoice.Tender(vale)))
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            publicarSaldoTrasCobro(100_000, 0, listOf(abono("p-otra-caja", 100_000)))
+            Result.failure(OrderRepository.ServerException(400, "Order is already paid"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        val llave = reservas.keys.single()
+        coVerify(exactly = 1) {
+            dao.descartarPorCuentaYaPagada(llave, com.avoqado.pos.payment.data.ConciliacionDelCobro.CUENTA_YA_PAGADA, any())
+        }
+        coVerify(exactly = 0) { dao.descartarReservaRechazada(llave) }
+        coVerify(exactly = 0) { impresora.openCashDrawer(any()) }
+    }
+
     private fun preparacionConIntento(llave: String): PreparacionDeMesa {
         val conFila = PreparacionDeMesa().agregar(100_000, FormaPreparadaDeMesa.Efectivo(150_000))!!
         val numero = conFila.pagos.single().numero

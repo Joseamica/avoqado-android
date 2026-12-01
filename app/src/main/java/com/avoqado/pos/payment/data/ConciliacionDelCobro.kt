@@ -55,6 +55,11 @@ object ConciliacionDelCobro {
     const val RESULTADO_NO_COMPROBADO = "RESULTADO_NO_COMPROBADO"
     const val CAPTURA_SIN_EVIDENCIA = "CAPTURA_SIN_EVIDENCIA"
     const val PRICE_PROOF_PENDING = "PRICE_PROOF_PENDING"
+    /**
+     * hz:52819893:D6 #3: el SERVIDOR contestó «Order is already paid» a un pago de «otra forma» (método manual o del catálogo): no lo
+     * registró. No se borra (el cliente pudo pagar por otro lado), pero queda retenido: «Sí se cobró» y el barrido no lo mandan.
+     */
+    const val CUENTA_YA_PAGADA = "CUENTA_YA_PAGADA"
 
     fun guardarCaptura(c: CapturaDelCobro): String {
         require(c.version == 1 && c.venueId.isNotBlank() && c.key.isNotBlank()) { "No se pudo guardar la captura del cobro" }

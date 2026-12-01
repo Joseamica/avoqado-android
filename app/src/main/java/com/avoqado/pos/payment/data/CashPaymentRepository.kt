@@ -319,6 +319,16 @@ class CashPaymentRepository @Inject constructor(
     }
 
     /**
+     * hz:52819893:D6 #3: lo mismo tras el 400 «ya está pagada», pero «ya pagó de otra forma» no se queda para un «Sí se cobró»: se retiene
+     * con su motivo ([PendingPaymentDao.descartarPorCuentaYaPagada]) y pasa a «Cobros por revisar». Si el disco falla, lanza.
+     */
+    suspend fun descartarPorCuentaYaPagada(id: String) {
+        pendingPaymentDao.descartarPorCuentaYaPagada(id, ConciliacionDelCobro.CUENTA_YA_PAGADA, System.currentTimeMillis())
+        reservasDeEsteProceso -= id
+        salida?.olvidarCajero(id)
+    }
+
+    /**
      * Agregado 2 de la ronda corta: quién cobra este apartado (la sesión al confirmar el cobro). La venta que el flujo saca de
      * `EN_VUELO` (2xx, encolar, respaldo del 2xx) se anota a su nombre, como antes la anotaba `recordCashSale`.
      */
