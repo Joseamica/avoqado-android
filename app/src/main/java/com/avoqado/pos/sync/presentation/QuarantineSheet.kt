@@ -221,8 +221,10 @@ fun QuarantineSheet(
                             if (historial.puedeMarcar(row)) {
                                 AccionDeRevision(text = "Marcar revisado", onClick = { historial.marcarRevisado(row) }, principal = true)
                             } else if (row.q15ReviewedAt == null) {
-                                Text("El pago se conserva hasta comprobar su resultado. No vuelvas a cobrar.", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                if (viewModel.canResolve && row.origen == "PAYMENT" && (row.estado == "FAILED" || consultarRetenidoCero)) {
+                                // hz:52819893:D9: lo que el SERVIDOR ya rechazó no tiene resultado por comprobar ni intento que consultar.
+                                val rechazado = historial.rechazadoPorElServidor(row)
+                                if (!rechazado) Text("El pago se conserva hasta comprobar su resultado. No vuelvas a cobrar.", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                if (!rechazado && viewModel.canResolve && row.origen == "PAYMENT" && (row.estado == "FAILED" || consultarRetenidoCero)) {
                                     AccionDeRevision(text = "Consultar intento", onClick = { viewModel.retryPayment(row.id) }, enabled = retryingPaymentId == null, isLoading = retryingPaymentId == row.id)
                                 }
                                 // D63: la salida de gerente, con rastro; el cobro se queda aquí.

@@ -510,6 +510,8 @@ class CashPaymentRepository @Inject constructor(
      *   - `FAILED`: el servidor lo rechazó O se agotaron los reintentos de red (`handleNetworkError`); el dinero se recibió y
      *     el gerente lo reintenta ahí (PR #53).
      *   Si hay de los dos tipos, gana éste: es el que necesita a una persona.
+     *   Excepción (hz:52819893:D9): la fila retenida porque el SERVIDOR afirmó que no registró ese pago (`CUENTA_YA_PAGADA`,
+     *   `CUENTA_CAMBIO`) no cuenta: ya no sale del aparato y la cuenta se cobra con el saldo fresco. Ver [estadoDe].
      * - [EfectivoDelPedido.NINGUNO]: sólo `SYNCED` (ya está en el saldo del servidor).
      *
      * El SQL sólo acota por local; la decisión vive aquí, en Kotlin, donde las pruebas la fijan (como `PendingCashSales`).
@@ -531,10 +533,18 @@ class CashPaymentRepository @Inject constructor(
             .mapValues { (_, filas) -> filas.filter { estadoDe(it) == EfectivoDelPedido.EN_COLA }.sumOf { it.amountCents.toLong() } }
     }
 
-    private fun estadoDe(fila: PendingPaymentEntity): EfectivoDelPedido = when (fila.syncStatus) {
-        PaymentSyncStatus.SYNCING.name -> EfectivoDelPedido.EN_COLA
-        PaymentSyncStatus.PENDING.name -> if (fila.q15Reason == null) EfectivoDelPedido.EN_COLA else EfectivoDelPedido.POR_REVISAR
-        PaymentSyncStatus.EN_VUELO.name, PaymentSyncStatus.FAILED.name -> EfectivoDelPedido.POR_REVISAR
+    private fun estadoDe(fila: PendingPaymentEntity): EfectivoDelPedido = when {
+        // hz:52819893:D9 (Codex r2 #1): el SERVIDOR afirmó que NO registró este pago y la fila quedó retenida con su motivo: ya no sale
+        // del aparato (`retryFailed`, «Sí se cobró» y el barrido exigen `q15Reason IS NULL`). No es un cobro que la cuenta tenga que
+        // esperar: sin esto «Pagar» decía «Esta mesa tiene un cobro por revisar…» y nada lo quitaba (reintentarlo da el mismo rechazo,
+        // «Dejar para soporte» sólo guarda una nota). Es lo mismo que pasa en vivo tras el rechazo: se relee la cuenta y se cobra lo
+        // que falta. La fila sigue en «Cobros por revisar».
+        fila.syncStatus != PaymentSyncStatus.SYNCED.name &&
+            ConciliacionDelCobro.avisoDeRechazoDelServidor(fila.q15Reason) != null -> EfectivoDelPedido.NINGUNO
+        fila.syncStatus == PaymentSyncStatus.SYNCING.name -> EfectivoDelPedido.EN_COLA
+        fila.syncStatus == PaymentSyncStatus.PENDING.name ->
+            if (fila.q15Reason == null) EfectivoDelPedido.EN_COLA else EfectivoDelPedido.POR_REVISAR
+        fila.syncStatus == PaymentSyncStatus.EN_VUELO.name || fila.syncStatus == PaymentSyncStatus.FAILED.name -> EfectivoDelPedido.POR_REVISAR
         else -> EfectivoDelPedido.NINGUNO
     }
 

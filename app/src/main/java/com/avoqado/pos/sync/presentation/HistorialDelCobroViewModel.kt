@@ -119,6 +119,11 @@ class HistorialDelCobroViewModel @Inject constructor(
             catch(e:Exception) { if(vigente(snapshot)) _resumenSinPermiso.value="No se pudo leer lo que está por revisar. Avísale a un gerente." }
         }
     }
+    /**
+     * hz:52819893:D9 (Codex r2 #2): el SERVIDOR ya afirmó que este pago no se registró (`CUENTA_YA_PAGADA`, `CUENTA_CAMBIO`). No hay
+     * resultado por comprobar ni intento que consultar: la revisión sólo dice el motivo y ofrece «Dejar para soporte».
+     */
+    fun rechazadoPorElServidor(row:RevisionDelCobroRecord)=ConciliacionDelCobro.avisoDeRechazoDelServidor(row.q15Reason)!=null
     fun puedeMarcar(row:RevisionDelCobroRecord)=canRead && row.venueId==contexto.venue && row.q15ReviewedAt==null &&
         row.estado in setOf("SYNCED","ACKED") && row.q15Reason !in setOf(ConciliacionDelCobro.PRICE_PROOF_PENDING,ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA)
     fun marcarRevisado(row:RevisionDelCobroRecord) {

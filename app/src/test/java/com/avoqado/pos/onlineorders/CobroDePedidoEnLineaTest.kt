@@ -330,6 +330,15 @@ class CobroDePedidoEnLineaTest {
         filas = listOf(fila("web-1", "EN_VUELO", q15Reason = "RESULTADO_NO_COMPROBADO"))
         assertEquals(EfectivoDelPedido.POR_REVISAR, cola.efectivoDelPedido("web-1"))
 
+        // hz:52819893:D9: el SERVIDOR afirmó que no registró ese pago y la fila quedó retenida (no sale más del aparato): la cuenta no
+        // la espera. Sin esto «Pagar» quedaba bloqueado sin salida. Otra fila por revisar de la misma cuenta sigue frenando.
+        for (estado in listOf("FAILED", "EN_VUELO")) for (motivo in listOf("CUENTA_CAMBIO", "CUENTA_YA_PAGADA")) {
+            filas = listOf(fila("web-1", estado, q15Reason = motivo))
+            assertEquals("$estado $motivo", EfectivoDelPedido.NINGUNO, cola.efectivoDelPedido("web-1"))
+        }
+        filas = listOf(fila("web-1", "FAILED", q15Reason = "CUENTA_CAMBIO"), fila("web-1", "FAILED"))
+        assertEquals(EfectivoDelPedido.POR_REVISAR, cola.efectivoDelPedido("web-1"))
+
         filas = listOf(fila("web-1", "PENDING"))
         assertEquals(EfectivoDelPedido.EN_COLA, cola.efectivoDelPedido("web-1"))
         filas = listOf(fila("web-1", "SYNCING"))
