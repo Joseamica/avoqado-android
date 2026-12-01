@@ -36,7 +36,8 @@ data class VerificadorDePin(
     val pinVersion: String,
     val sal: String,
     val hash: String,
-    val vueltas: Int = VUELTAS,
+    /** Sin el campo vale [VUELTAS_SIN_CAMPO]: antes se omitía al ser el valor por defecto (Codex bloqueo r4). */
+    val vueltas: Int = VUELTAS_SIN_CAMPO,
 ) {
     fun esDe(sesion: SesionDelCandado?): Boolean =
         sesion != null && staffId == sesion.staffId && venueId == sesion.venueId && sid == sesion.sid
@@ -53,7 +54,11 @@ data class VerificadorDePin(
          * llave del aparato y el teclado frena a 3 PIN rechazados. Cada verificador guarda sus vueltas: los de 120 000 siguen abriendo.
          */
         const val VUELTAS = 15_000
-        private val JSON = Json { ignoreUnknownKeys = true }
+        /** Lo que valía un verificador guardado sin `vueltas` (antes de ef888f75 120 000 era el valor por defecto y no se escribía). */
+        const val VUELTAS_SIN_CAMPO = 120_000
+
+        /** `encodeDefaults`: las vueltas se escriben SIEMPRE, para que cambiar el valor de fábrica nunca cambie cómo se lee uno guardado. */
+        private val JSON = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
         fun crear(
             pin: String,

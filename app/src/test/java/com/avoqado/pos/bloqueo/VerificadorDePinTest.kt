@@ -45,6 +45,23 @@ class VerificadorDePinTest {
     }
 
     @Test
+    fun `P1 un verificador guardado antes del cambio sin el campo vueltas vale 120000 y sigue abriendo`() {
+        // Codex bloqueo r4: antes 120 000 era el valor por defecto y no se escribía. Un registro armado a mano, como el que quedó en
+        // los aparatos, sin `vueltas`.
+        val conCampo = VerificadorDePin.escribir(VerificadorDePin.crear("1234", ana, "sv-ana:3", vueltas = 120_000))
+        val sinCampo = conCampo.replace(Regex(""",?"vueltas":120000"""), "")
+        assertFalse("El registro de prueba no trae el campo", sinCampo.contains("vueltas"))
+        val leido = VerificadorDePin.leer(sinCampo)!!
+        assertEquals(120_000, leido.vueltas)
+        assertTrue("Sin red, el PIN correcto sigue abriendo", leido.coincide("1234"))
+    }
+
+    @Test
+    fun `P1 al escribir siempre se guardan las vueltas`() {
+        assertTrue(VerificadorDePin.escribir(VerificadorDePin.crear("1234", ana, "sv-ana:3")).contains("\"vueltas\":15000"))
+    }
+
+    @Test
     fun `P1 un verificador guardado con 120000 vueltas sigue abriendo`() {
         // Los que ya están en los aparatos guardan sus vueltas: siguen sirviendo hasta que se vuelvan a aprender.
         val viejo = VerificadorDePin.crear("1234", ana, "sv-ana:3", vueltas = 120_000)
