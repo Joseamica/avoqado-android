@@ -160,7 +160,7 @@ class HistorialDelCobroViewModel @Inject constructor(
         ConciliacionDelCobro.DIFERENCIA->"El registro del pago cambió al sincronizar."
         ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA->"Falta la evidencia original de este pago."
         ConciliacionDelCobro.PRICE_PROOF_PENDING->"El pago espera comprobar el precio original."
-        ConciliacionDelCobro.CUENTA_YA_PAGADA->"La cuenta ya estaba pagada: este pago no se registró. Si el cliente sí pagó, devuélveselo."
+        ConciliacionDelCobro.CUENTA_YA_PAGADA->ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA
         else->"Todavía no podemos comprobar el resultado de este pago."
     }
     fun detalle(row:RevisionDelCobroRecord):List<String> {

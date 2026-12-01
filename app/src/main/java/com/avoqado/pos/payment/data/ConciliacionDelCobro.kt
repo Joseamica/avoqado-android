@@ -60,6 +60,8 @@ object ConciliacionDelCobro {
      * registró. No se borra (el cliente pudo pagar por otro lado), pero queda retenido: «Sí se cobró» y el barrido no lo mandan.
      */
     const val CUENTA_YA_PAGADA = "CUENTA_YA_PAGADA"
+    /** Lo que dicen de esa fila «Cobros por revisar», «Ventas › Pendientes» y su detalle: el mismo texto en los tres. */
+    const val AVISO_CUENTA_YA_PAGADA = "La cuenta ya estaba pagada: este pago no se registró. Si el cliente sí pagó, devuélveselo."
 
     fun guardarCaptura(c: CapturaDelCobro): String {
         require(c.version == 1 && c.venueId.isNotBlank() && c.key.isNotBlank()) { "No se pudo guardar la captura del cobro" }

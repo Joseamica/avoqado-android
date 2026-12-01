@@ -671,8 +671,11 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) { impresora.openCashDrawer(any()) }
         assertTrue(vm.cambiosDeMesa.value.isEmpty())
         assertEquals(true, vm.estadoDeLaCuenta.value?.pagada)
-        assertEquals(PaymentFlowState.Error("Esta cuenta ya está pagada.", com.avoqado.pos.payment.data.model.PaymentErrorSource.SERVER),
-            vm.state.value)
+        // D6 (CPad, WARN 1): la cuenta pagada se dice con el texto largo y su única salida es «Volver a Mesas» (CERRADA), sin el
+        // «Reintentar» del error rojo, que no hacía nada.
+        val cerrada = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA, cerrada.paso)
+        assertEquals(com.avoqado.pos.core.data.network.ServerErrorText.CUENTA_YA_PAGADA, cerrada.aviso)
         assertNull(vm.preparacionDeMesa.value.intento)
     }
 
@@ -721,8 +724,9 @@ class PagoMixtoViewModelTest {
         publicarSaldoTrasCobro(100_000, 0, listOf(abono("p-otra-caja", 100_000)))
         vm.retry()
         runCurrent()
-        assertEquals(PaymentFlowState.Error("Esta cuenta ya está pagada.", com.avoqado.pos.payment.data.model.PaymentErrorSource.SERVER),
-            vm.state.value)
+        val cerrada = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA, cerrada.paso)
+        assertEquals(com.avoqado.pos.core.data.network.ServerErrorText.CUENTA_YA_PAGADA, cerrada.aviso)
         assertEquals(1, envios)
     }
 

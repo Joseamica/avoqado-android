@@ -1395,6 +1395,10 @@ internal fun LecturaDeCuentaDeMesa(
                 if (paso == PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR) {
                     PrimaryButton(text = "Reintentar", onClick = onRetry)
                 }
+                // D6 (CPad, WARN 1): una cuenta cerrada no tiene nada que reintentar; su salida se ve, además de la X de arriba.
+                if (paso == PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA) {
+                    PrimaryButton(text = "Volver a Mesas", onClick = onClose)
+                }
                 for (comprobante in comprobantes) {
                     BotonDeComprobanteDeTarjeta(comprobante.ultimos4, impresionHabilitada) { onImprimir(comprobante.paymentId) }
                 }
