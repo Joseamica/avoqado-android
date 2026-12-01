@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -229,5 +230,72 @@ class OrdersRelevoDeSesionSinRedTest {
         pedidos.autoRefresh() // la mesera abre «Pedidos», que sigue en «Completados»
         runCurrent()
         assertEquals(listOf("C1"), ids())
+    }
+
+    // Codex código r8 #1: vaciar la búsqueda por el relevo tampoco pide nada (el modelo anterior sigue vivo sin pantalla).
+
+    private var pedidasDeLista = 0
+    private fun contarLista(filas: () -> List<OrderSummary> = { listOf(cuenta("X")) }) {
+        coEvery { repository.fetchOrders(any(), any(), any(), any()) } answers {
+            pedidasDeLista++
+            Result.success(OrderPage(filas(), total = 1, page = 1, pageCount = 1))
+        }
+    }
+
+    @Test fun `con texto en la busqueda el PIN no pide la lista y el Pagado tardio retira la cuenta`() = runTest {
+        contarLista()
+        val gerente = vm()
+        gerente.autoRefresh()
+        gerente.updateSearch("X")
+        advanceTimeBy(401); runCurrent()
+        assertEquals(listOf("X"), enLaCopia())
+        val respuesta = CompletableDeferred<Unit>()
+        coEvery { repository.fetchOrderDetail("X") } coAnswers {
+            respuesta.await() // otra caja ya la cobró
+            OrderDetail("X", status = "COMPLETED", paymentStatus = "PAID")
+        }
+        gerente.selectOrder("X")
+        val antes = pedidasDeLista
+
+        entra() // la mesera entra por PIN con «Pedidos» cerrado
+        runCurrent()
+        advanceTimeBy(1_000); runCurrent()
+        assertEquals("ni a los 400 ms se pide la lista", antes, pedidasDeLista)
+
+        respuesta.complete(Unit)
+        runCurrent()
+        assertEquals("la copia ya no ofrece X", emptyList<String>(), enLaCopia())
+        coVerify(exactly = 1) { dueno.alSaberCerradas("v1", match { "X" in it }, any(), any(), any()) }
+    }
+
+    @Test fun `tras el relevo escribir en la busqueda si pide a los 400 ms`() = runTest {
+        contarLista { emptyList() }
+        val pedidos = vm()
+        pedidos.updateSearch("a")
+        advanceTimeBy(401); runCurrent()
+        entra()
+        runCurrent()
+        advanceTimeBy(1_000); runCurrent()
+        val antes = pedidasDeLista
+
+        pedidos.updateSearch("mesa")
+        advanceTimeBy(399); runCurrent()
+        assertEquals(antes, pedidasDeLista)
+        advanceTimeBy(2); runCurrent()
+        assertEquals("el observador de la búsqueda sigue vivo", antes + 1, pedidasDeLista)
+    }
+
+    @Test fun `un texto escrito menos de 400 ms antes del PIN no se pide`() = runTest {
+        contarLista { emptyList() }
+        val pedidos = vm()
+        pedidos.updateSearch("mesa")
+        advanceTimeBy(200); runCurrent()
+        val antes = pedidasDeLista
+
+        entra()
+        runCurrent()
+        advanceTimeBy(1_000); runCurrent()
+
+        assertEquals(antes, pedidasDeLista)
     }
 }
