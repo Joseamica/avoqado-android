@@ -64,7 +64,32 @@ class PaquetesDelKioscoEnLaEscenaTest {
 
     private fun sinDesplazar(ancho: Int, alto: Int, n: Int, nombresDe: List<String> = nombres) = runDesktopComposeUiTest(ancho, alto) {
         // El elegido enseña su detalle completo (Codex r3 #39): el caso más alto.
-        val oferta = KioskContent.Offer(customerName = "", packs = paquetes(n, nombresDe), selectedId = "p1")
+        escena(ancho, alto, KioskContent.Offer(customerName = "", packs = paquetes(n, nombresDe), selectedId = "p1"))
+        val lista = onNodeWithTag(PAQUETES_DEL_KIOSCO).fetchSemanticsNode()
+        val desplazable = lista.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)?.maxValue?.invoke() ?: 0f
+        assertEquals(0f, desplazable, "en ${ancho}×$alto con $n paquetes hay que desplazarse")
+        // Cada nombre se lee ENTERO (Codex r7 #40): a la vista y sin «…» ni renglones de más escondidos.
+        paquetes(n, nombresDe).forEach { completo(it.name) }
+        botones(ancho, alto, "Comprar ${nombresDe[1]}")
+    }
+
+    /**
+     * Codex r8 (#40): el SERVIDOR no limita el largo del nombre. Con ~200 letras, «Comprar …» conserva su alto (2 renglones
+     * con «…»), el nombre entero se lee en su tarjeta y la lista sigue a la vista; si no cabe, se desliza.
+     */
+    private fun nombreLarguisimo(ancho: Int, alto: Int) = runDesktopComposeUiTest(ancho, alto) {
+        val nombre = "Paquete mensual ilimitado de yoga, lagree, pesas, spinning y barre en todas las sedes, con regaderas, " +
+            "toallas, casillero propio, invitada gratis el primer sábado del mes y clase privada de bienvenida"
+        val conLargo = nombres.toMutableList().also { it[1] = nombre }
+        escena(ancho, alto, KioskContent.Offer(customerName = "", packs = paquetes(4, conLargo), selectedId = "p1"))
+        completo(nombre)
+        val comprar = botones(ancho, alto, "Comprar $nombre")
+        assertEquals(60f, comprar.bottom.value - comprar.top.value, 0.5f, "«Comprar …» creció en ${ancho}×$alto")
+        val lista = onNodeWithTag(PAQUETES_DEL_KIOSCO).getUnclippedBoundsInRoot()
+        assertTrue(lista.bottom.value - lista.top.value >= alto / 2f, "la lista se quedó sin espacio en ${ancho}×$alto")
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.escena(ancho: Int, alto: Int, oferta: KioskContent.Offer) {
         setContent {
             // Como las superficies reales (PantallaDelClienteEnLaEscenaTest): el tema lee el contexto de Android.
             CompositionLocalProvider(
@@ -85,18 +110,14 @@ class PaquetesDelKioscoEnLaEscenaTest {
                 }
             }
         }
-        val lista = onNodeWithTag(PAQUETES_DEL_KIOSCO).fetchSemanticsNode()
-        val desplazable = lista.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)?.maxValue?.invoke() ?: 0f
-        assertEquals(0f, desplazable, "en ${ancho}×$alto con $n paquetes hay que desplazarse")
-        // Cada nombre se lee ENTERO (Codex r7 #40): a la vista y sin «…» ni renglones de más escondidos.
-        paquetes(n, nombresDe).forEach { completo(it.name) }
-        val elegido = "Comprar ${nombresDe[1]}"
-        completo(elegido)
+    }
 
+    /** «Cancelar» y «Comprar …» a la vista, en un renglón centrado de no más de 900 dp. Devuelve el de comprar. */
+    private fun androidx.compose.ui.test.ComposeUiTest.botones(ancho: Int, alto: Int, elegido: String): androidx.compose.ui.unit.DpRect {
         val cancelar = onNodeWithText("Cancelar").assertIsDisplayed().getUnclippedBoundsInRoot()
         val comprar = onNodeWithText(elegido).assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue(cancelar.bottom.value <= alto - 20 && comprar.bottom.value <= alto - 20, "los botones quedan fuera en ${ancho}×$alto")
-        // En el mismo renglón: «Comprar …» puede crecer para enseñar un nombre largo entero, centrado con «Cancelar».
+        // En el mismo renglón que «Cancelar», centrado.
         val mitad = { r: androidx.compose.ui.unit.DpRect -> (r.top.value + r.bottom.value) / 2 }
         assertTrue(abs(mitad(cancelar) - mitad(comprar)) <= 1f, "«Cancelar» y «Comprar» no van en el mismo renglón en ${ancho}×$alto")
         assertTrue(cancelar.right <= comprar.left, "«Cancelar» no va a la izquierda en ${ancho}×$alto")
@@ -105,6 +126,7 @@ class PaquetesDelKioscoEnLaEscenaTest {
         assertTrue(renglon <= 900f, "el renglón mide $renglon dp en ${ancho}×$alto")
         val centro = (cancelar.left.value + comprar.right.value) / 2
         assertTrue(abs(centro - ancho / 2f) <= 2f, "el renglón no va centrado en ${ancho}×$alto")
+        return comprar
     }
 
     /**
@@ -133,4 +155,8 @@ class PaquetesDelKioscoEnLaEscenaTest {
     @Test fun `cara grande de la D3 - 4 nombres largos enteros sin desplazar`() = sinDesplazar(1280, 720, 4, largos)
     @Test fun `cara grande de la D3 - 6 nombres largos enteros sin desplazar`() = sinDesplazar(1280, 720, 6, largos)
     @Test fun `pantalla de 1920x1080 - 6 nombres largos enteros sin desplazar`() = sinDesplazar(1920, 1080, 6, largos)
+
+    // Codex r8 (#40): un nombre de ~200 letras no se come la lista ni los botones.
+    @Test fun `cara chica de la D3 - nombre de 200 letras`() = nombreLarguisimo(962, 601)
+    @Test fun `cara grande de la D3 - nombre de 200 letras`() = nombreLarguisimo(1280, 720)
 }

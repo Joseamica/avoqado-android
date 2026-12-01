@@ -782,34 +782,31 @@ internal fun PrimaryAction(
     label: String,
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
-    /** Codex código r7 #40: el texto se lee entero (el nombre del paquete en «Comprar …»): el botón crece en vez de cortarlo. */
-    completo: Boolean = false,
     onClick: () -> Unit,
 ) {
     val apretado = LocalKioskApretado.current
+    // Alto fijo (Codex r8 #40): el SERVIDOR no limita el largo del nombre del paquete, y un «Comprar …» que crece se comía la
+    // lista. El nombre entero se lee en su tarjeta.
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .then(
-                if (completo) Modifier.heightIn(min = if (apretado) 60.dp else 88.dp)
-                else Modifier.height(if (apretado) 60.dp else 88.dp),
-            )
+            .height(if (apretado) 60.dp else 88.dp)
             .clip(RoundedCornerShape(50))
             .background(
                 if (enabled) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.surfaceContainerHighest,
             )
             .clickable(enabled = enabled, onClick = onClick)
-            .then(if (completo) Modifier.padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.xs) else Modifier),
+            // Que un texto largo no llegue a las orillas redondas, donde se recorta.
+            .padding(horizontal = AvoqadoTheme.spacing.lg),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             fontSize = if (apretado) 20.sp else KAction,
             fontWeight = FontWeight.Bold,
-            // Codex r1 #18: el recorte sólo en la cara chica; en la grande el nombre largo del paquete sigue completo. Con
-            // [completo], nunca.
-            maxLines = if (apretado && !completo) 2 else Int.MAX_VALUE,
+            // Codex r1 #18: el recorte sólo en la cara chica; en la grande el nombre largo del paquete sigue completo.
+            maxLines = if (apretado) 2 else Int.MAX_VALUE,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             lineHeight = if (apretado) 22.sp else TextUnit.Unspecified,

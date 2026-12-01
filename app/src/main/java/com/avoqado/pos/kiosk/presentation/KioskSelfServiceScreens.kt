@@ -408,7 +408,7 @@ internal fun Offer(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     GhostAction("Cancelar", modifier = Modifier.weight(1f), onClick = onBack)
-                    PrimaryAction(comprar, enabled = content.selected != null, modifier = Modifier.weight(2f), completo = true, onClick = onBuy)
+                    PrimaryAction(comprar, enabled = content.selected != null, modifier = Modifier.weight(2f), onClick = onBuy)
                 }
             }
         }
