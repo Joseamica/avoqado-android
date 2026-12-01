@@ -60,8 +60,12 @@ object ConciliacionDelCobro {
      * registró. No se borra (el cliente pudo pagar por otro lado), pero queda retenido: «Sí se cobró» y el barrido no lo mandan.
      */
     const val CUENTA_YA_PAGADA = "CUENTA_YA_PAGADA"
-    /** Lo que dicen de esa fila «Cobros por revisar», «Ventas › Pendientes» y su detalle: el mismo texto en los tres. */
-    const val AVISO_CUENTA_YA_PAGADA = "La cuenta ya estaba pagada: este pago no se registró. Si el cliente sí pagó, devuélveselo."
+    /**
+     * Lo que dicen de esa fila «Cobros por revisar», «Ventas › Pendientes» y su detalle: el mismo texto en los tres. No dice «devuélveselo»
+     * (decisión de la conversación dueña, 30-nov): lo común es que dos cajas registren la MISMA transferencia, y devolver sería quitar el
+     * único pago bueno.
+     */
+    const val AVISO_CUENTA_YA_PAGADA = "La cuenta ya estaba pagada: este pago no se registró. Revisa si el cliente pagó dos veces antes de devolverle algo."
 
     fun guardarCaptura(c: CapturaDelCobro): String {
         require(c.version == 1 && c.venueId.isNotBlank() && c.key.isNotBlank()) { "No se pudo guardar la captura del cobro" }
