@@ -312,6 +312,7 @@ class OrdersRepository @Inject constructor(
         append: Boolean = false,
     ): Result<Unit> {
         alCambiarLaSesion() // relevo: la consulta sale ya como de quien está adentro
+        val sesion = secureStorage.generacion
         val consulta = if (append) consultaVigente else ++consultaVigente
         if (append) {
             _isLoadingMore.value = true
@@ -362,8 +363,9 @@ class OrdersRepository @Inject constructor(
             if (actual != null && sinRed && !conBusqueda && copia != null) {
                 // Final fix (F1, Codex #5): sin red, la lista ES la copia vigente entera, también con filas a la vista o al pedir «más»:
                 // una cuenta guardada de la página 2 no se queda fuera porque en memoria sólo estaba la página 1.
-                ensenarLaCopia(actual) { sigueVigente(consulta) }
-                if (!sigueVigente(consulta)) return result.map { } // relevo mientras se leía el disco: nada de lo de quien entró se toca
+                // Tras leer el disco sólo se mira la sesión (Codex código r7 #3): sin PIN queda como en develop.
+                ensenarLaCopia(actual) { sigueLaSesion(sesion) }
+                if (!sigueLaSesion(sesion)) return result.map { } // relevo mientras se leía el disco: nada de lo de quien entró se toca
             } else if (actual != null && sinRed && conBusqueda && !append) {
                 // T12b: sin red, una búsqueda o un filtro no se contesta. Nunca la copia entera ni la lista de otra consulta como su
                 // resultado: la lista se vacía y lo dice.

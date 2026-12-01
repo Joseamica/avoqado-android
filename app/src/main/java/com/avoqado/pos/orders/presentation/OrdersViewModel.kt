@@ -8,7 +8,6 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.core.domain.refresh.Necesidad
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
-import com.avoqado.pos.core.domain.refresh.RefreshOutcome
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.model.OrderSummary
@@ -133,8 +132,9 @@ class OrdersViewModel @Inject constructor(
     /**
      * Relevo de sesión (orders:read-all): en una PC compartida entra otra persona con su PIN. Lo de la anterior se vacía (búsqueda,
      * página, selección, lista y detalle), también si «Pedidos» se abre con un ViewModel nuevo después del cambio (la primera emisión
-     * se lo dice al repositorio). Si este sigue vivo, la lista se vuelve a pedir con la sesión nueva: si no, se quedaría vacía hasta
-     * que venciera el reloj del gate.
+     * se lo dice al repositorio). El PIN no pide nada (Codex código r7: una recarga aquí podía guardar como pendiente una cuenta que
+     * ya se pagó, y la del atajo «Usar puntos» pintaba pendientes bajo otro filtro): la lista se pide al ABRIR «Pedidos», y para que
+     * esa petición salga aunque el reloj de la compuerta siga fresco o en espera tras un fallo de la sesión anterior, aquí se limpia.
      */
     private fun observarLaSesion() {
         viewModelScope.launch {
@@ -149,21 +149,9 @@ class OrdersViewModel @Inject constructor(
                 cargandoMas = null
                 _searchText.value = ""
                 clearSelection()
-                recargarConLaSesion(generacion)
+                gate.invalidate()
+                gate.resetCooldown()
             }
-        }
-    }
-
-    /**
-     * La lista se pide con la sesión vigente. Si había una recarga en vuelo de la anterior, el gate une a ésta con aquélla y su
-     * respuesta se descarta (sello): al terminar se pide otra. Va como manual: ni el reloj ni la espera tras fallos de la sesión
-     * anterior la frenan.
-     */
-    private fun recargarConLaSesion(generacion: Long) {
-        gate.invalidate()
-        viewModelScope.launch {
-            while (gate.run(workInProgress = { false }, manual = true, block = ::refreshNow) == RefreshOutcome.Joined &&
-                secureStorage.generacion == generacion) gate.invalidate()
         }
     }
 
