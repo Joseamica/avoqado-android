@@ -452,7 +452,7 @@ class KioskCheckInApiTest {
     }
 
     @Test
-    fun `packCheckoutStatus lee el telefono y el correo del purchase cuando vienen`() = runTest {
+    fun `packCheckoutStatus lee el correo del purchase y nunca el telefono, aunque venga`() = runTest {
         server.enqueue(
             MockResponse().setBody(
                 """{"status":"PAID","purchase":{"ref":"B","packName":"Todo","items":[],"amountPaidCents":100,"currency":"MXN",
@@ -460,7 +460,8 @@ class KioskCheckInApiTest {
             ),
         )
         val c = api().packCheckoutStatus("cs_1").getOrThrow().purchase!!
-        assertEquals("+525512345678", c.phone)
+        // Codex contacto r2 #3: el teléfono del papel lo pone el kiosco (el tecleado), no el SERVIDOR.
+        assertEquals(null, c.phone)
         assertEquals("a***@example.com", c.email)
     }
 

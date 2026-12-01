@@ -539,7 +539,9 @@ class KioskDriver @Inject constructor(
             if (kiosk.content.value !is KioskContent.Paying) return@launch
             when (outcome) {
                 PackStatus.PAID -> {
-                    val confirmada = compra
+                    // Codex contacto r2 #3: el teléfono del papel es el que la persona TECLEÓ aquí, no el de la ficha
+                    // (que recepción pudo cambiar con el QR abierto). El SERVIDOR ya no lo manda.
+                    val confirmada = compra?.copy(phone = phone)
                     // Correcciones r5 #17: [Imprimir recibo] por el modelo del aparato, sin preguntarle al servicio de la
                     // impresora; si al imprimir no responde o falla, «No se pudo imprimir. Tu recibo está en tu celular».
                     val conPapel = confirmada != null && conIntegrada()

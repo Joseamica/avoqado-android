@@ -286,7 +286,8 @@ data class KioskPack(
 
 /**
  * La compra que confirmó el SERVIDOR para la D3 (contratos §2). Sin nombre de la alumna, a propósito: la D3 la puede ver quien
- * sigue en la fila. [phone] y [email] (éste TAPADO por el SERVIDOR) sólo viajan al papel: nunca se pintan en la pantalla.
+ * sigue en la fila. [phone] (el que la persona tecleó en este kiosco: lo pone el aparato, no el SERVIDOR) y [email] (TAPADO por el
+ * SERVIDOR) sólo viajan al papel: nunca se pintan en la pantalla.
  */
 data class KioskPurchase(
     /** El folio («A1B2C3D4»): con él la impresión revisa que siga a la vista ESTA compra. */
