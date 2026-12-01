@@ -113,6 +113,12 @@ object PantallaDelPos {
     /** La ruta actual es la raíz de una pestaña visible. */
     val enRaiz = MutableStateFlow(false)
 
+    /**
+     * La caja ya compuso la ruta restaurada (y lo de dentro de su pestaña) y publicó [enRaiz]: el arranque en frío decide con ella
+     * (Codex bloqueo r1 #3). Una vez por proceso.
+     */
+    val rutaConocida = MutableStateFlow(false)
+
     /** Ventanas del personal, paneles y capturas abiertos: las mismas que ya frenan los atajos (`BarreraDeAtajos`, `HojaConAtajo`). */
     val ventanasAbiertas = MutableStateFlow(0)
 

@@ -380,7 +380,13 @@ private fun MainScaffold(
 
     // Bloqueo de pantalla (hz:5e806e4b): reposo empieza en la raíz de cualquier pestaña que `MainTabsPolicy` muestra para este aparato.
     val enRaizDePestana = graphVisibleTabs.any { it.route == currentDestination?.route }
-    LaunchedEffect(enRaizDePestana) { com.avoqado.pos.bloqueo.PantallaDelPos.enRaiz.value = enRaizDePestana }
+    // El destino ya está compuesto (con lo que se restauró dentro) cuando `currentDestination` deja de ser null: hasta entonces la ruta
+    // del arranque en frío no se conoce (Codex bloqueo r1 #3).
+    val rutaConocida = currentDestination != null
+    LaunchedEffect(enRaizDePestana, rutaConocida) {
+        com.avoqado.pos.bloqueo.PantallaDelPos.enRaiz.value = enRaizDePestana
+        if (rutaConocida) com.avoqado.pos.bloqueo.PantallaDelPos.rutaConocida.value = true
+    }
     DisposableEffect(Unit) { onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.enRaiz.value = false } }
     val tapada by com.avoqado.pos.bloqueo.PantallaDelPos.tapada.collectAsState()
 

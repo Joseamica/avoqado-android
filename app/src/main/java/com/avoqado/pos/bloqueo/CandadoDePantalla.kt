@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -123,8 +125,10 @@ class CandadoDePantalla internal constructor(
     }
 
     /**
-     * Arranque en frío con el candado armado: la pantalla de arranque se queda mientras Android restaura la ruta, lo de dentro de la
-     * pestaña, el saldo del carrito y los cobros en disco. Si todo es reposo, arranca tapada; si no, normal y el reloj espera.
+     * Arranque en frío con el candado armado: la pantalla de arranque se queda hasta que se conoce la ruta restaurada (Codex bloqueo r1
+     * #3: sin tiempo fijo). La caja la publica cuando ya compuso la pestaña restaurada, y con ella lo de dentro (ventanas, paneles,
+     * capturas y el cobro abierto se componen antes); el carrito vive en memoria y no sobrevive al proceso, así que su saldo ya se
+     * conoce, y los cobros en disco se leen aquí. Si todo es reposo, arranca tapada; si no, normal y el reloj espera.
      */
     internal suspend fun decidirArranque() {
         if (arranqueDecidido) return
@@ -134,7 +138,9 @@ class CandadoDePantalla internal constructor(
         if (armadoAhora(sesion) != Armado.ARMADO) return
         _estado.update { it.copy(cubriendoArranque = true) }
         try {
-            delay(ESPERA_DEL_ARRANQUE_MS)
+            // ponytail: tope de seguridad para no dejar la pantalla de arranque para siempre si la caja nunca se compone; pasado el
+            // tope arranca normal y el reloj espera al reposo.
+            withTimeoutOrNull(TOPE_DEL_ARRANQUE_MS) { PantallaDelPos.rutaConocida.first { it } } ?: return
             val listo = suspend { armadoAhora(fuente.sesion()) == Armado.ARMADO && enReposo(senales()) }
             if (listo()) tapar(listo)
         } finally {
@@ -310,7 +316,7 @@ class CandadoDePantalla internal constructor(
     }
 
     companion object {
-        /** Lo que tarda Android en restaurar la pestaña, el carrito y lo de disco tras un arranque en frío (la marca ya dura 1.35 s). */
-        const val ESPERA_DEL_ARRANQUE_MS = 1_500L
+        /** Lo más que la pantalla de arranque espera a conocer la ruta restaurada (sólo si la caja nunca se compone). */
+        const val TOPE_DEL_ARRANQUE_MS = 15_000L
     }
 }

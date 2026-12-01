@@ -84,6 +84,7 @@ class CandadoDePantallaTest {
         PantallaDelPos.ventanasAbiertas.value = 0
         PantallaDelPos.cobroAbierto.value = false
         PantallaDelPos.carritoConAbono.value = false
+        PantallaDelPos.rutaConocida.value = true
         PaymentOverlayState.setPaying(false)
     }
 
@@ -91,6 +92,7 @@ class CandadoDePantallaTest {
 
     @After fun soltar() {
         PantallaDelPos.enRaiz.value = false
+        PantallaDelPos.rutaConocida.value = false
         PantallaDelPos.soltarTapada()
     }
 
@@ -223,25 +225,52 @@ class CandadoDePantallaTest {
     // MARK: - Arranque en frío
 
     @Test fun `P1 el arranque espera a lo restaurado y arranca tapada si todo es reposo`() = runTest {
+        PantallaDelPos.rutaConocida.value = false
         val vigila = launch { candado.decidirArranque() }
         runCurrent()
         assertTrue("Mantiene la pantalla de arranque mientras restaura", candado.estado.value.cubriendoArranque)
         assertFalse(candado.estado.value.tapada)
-        advanceTimeBy(CandadoDePantalla.ESPERA_DEL_ARRANQUE_MS + 1)
+        PantallaDelPos.rutaConocida.value = true
         vigila.join()
         assertFalse(candado.estado.value.cubriendoArranque)
         assertTrue(candado.estado.value.tapada)
     }
 
-    @Test fun `P1 el arranque decide con lo que se restauro durante la espera`() = runTest {
+    @Test fun `P1 el arranque decide con lo que se restauro dentro de la pestana`() = runTest {
+        PantallaDelPos.rutaConocida.value = false
         val vigila = launch { candado.decidirArranque() }
         runCurrent()
-        // Android restaura la pantalla de cobro DESPUÉS de la primera composición.
+        // La pantalla de cobro restaurada se compone con su pestaña, antes de que la ruta se publique.
         PantallaDelPos.cobroAbierto.value = true
-        advanceTimeBy(CandadoDePantalla.ESPERA_DEL_ARRANQUE_MS + 1)
+        PantallaDelPos.rutaConocida.value = true
         vigila.join()
         assertFalse("Algo a medias: arranca normal y el reloj espera", candado.estado.value.tapada)
         assertFalse(candado.estado.value.cubriendoArranque)
+    }
+
+    @Test fun `P1 si la ruta tarda en restaurarse el arranque sigue esperando y luego arranca tapada`() = runTest {
+        // Codex bloqueo r1 #3: la pestaña tarda más de 1.5 s en restaurarse. El arranque no decide con un tiempo fijo: espera a
+        // conocer la ruta, lo de dentro de la pestaña y el saldo.
+        PantallaDelPos.rutaConocida.value = false
+        PantallaDelPos.enRaiz.value = false
+        val vigila = launch { candado.decidirArranque() }
+        runCurrent()
+        advanceTimeBy(5_000)
+        assertTrue("Sigue la pantalla de arranque: la ruta todavía no se conoce", candado.estado.value.cubriendoArranque)
+        assertFalse(candado.estado.value.tapada)
+        PantallaDelPos.enRaiz.value = true
+        PantallaDelPos.rutaConocida.value = true
+        vigila.join()
+        assertTrue("La ruta restaurada es la raíz de una pestaña: arranca tapada", candado.estado.value.tapada)
+    }
+
+    @Test fun `P1 si la caja nunca se compone el arranque no se queda cubierto para siempre`() = runTest {
+        PantallaDelPos.rutaConocida.value = false
+        val vigila = launch { candado.decidirArranque() }
+        advanceTimeBy(CandadoDePantalla.TOPE_DEL_ARRANQUE_MS + 1)
+        vigila.join()
+        assertFalse(candado.estado.value.cubriendoArranque)
+        assertFalse("Sin saber la ruta arranca normal y el reloj espera", candado.estado.value.tapada)
     }
 
     @Test fun `P1 sin el candado armado el arranque no cubre nada`() = runTest {
