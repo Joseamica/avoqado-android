@@ -53,7 +53,10 @@ fun textoDelCoach(a: CoachAviso): String = when (a) {
         CoachResultado.STALE_OPEN -> "Tienes una entrada abierta de otro día: ciérrala en el mostrador"
     }
     CoachAviso.PinIncorrecto -> "PIN incorrecto"
-    is CoachAviso.Espera -> (if (a.delServidor) "Demasiados intentos" else "PIN incorrecto") + ". Espera ${a.segundos} s"
+    // Codex r7 #30, founder «A»: el tope de la SUCURSAL no lleva cuenta regresiva. Si la coach espera y vuelve con su PIN pasados
+    // los 5 min de la checada repetida, el SERVIDOR registraría una salida.
+    is CoachAviso.Espera ->
+        if (a.delServidor) "Demasiados intentos. Revisa tu checada en el mostrador" else "PIN incorrecto. Espera ${a.segundos} s"
     is CoachAviso.Rechazo -> a.mensaje
     CoachAviso.SinConexion -> "Sin conexión. Registra tu entrada en el mostrador cuando vuelva el internet"
     // Volver a ponerlo no invierte nada: el SERVIDOR contesta una checada repetida en 5 min con lo que ya quedó (correcciones r5).

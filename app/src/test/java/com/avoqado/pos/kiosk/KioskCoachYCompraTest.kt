@@ -232,14 +232,15 @@ class KioskCoachYCompraTest {
     }
 
     @Test
-    fun `429 - Demasiados intentos con los segundos del SERVIDOR, y PHOTO_REQUIRED con su mensaje`() = prueba {
+    fun `429 - Demasiados intentos manda al mostrador sin cuenta regresiva, y PHOTO_REQUIRED con su mensaje`() = prueba {
         coEvery { api.coachClock(any(), any(), any()) } returns Result.failure(KioskCheckInApi.TooManyPins(45)) andThen
             Result.failure(KioskCheckInApi.PhotoRequired("Tu negocio pide foto al checar: hazlo en el mostrador"))
         arrancar()
         invocar(kiosk.onCoach)
         pin("1234")
         invocar(kiosk.onCoachRegister)
-        assertEquals("Demasiados intentos. Espera 45 s", textoDelCoach(coach().aviso!!))
+        // Codex r7 #30, founder «A»: sin cuenta regresiva, para que la coach no vuelva con su PIN a los 5 min y registre una salida.
+        assertEquals("Demasiados intentos. Revisa tu checada en el mostrador", textoDelCoach(coach().aviso!!))
 
         advanceTimeBy(30_001)
         // Una espera larga del SERVIDOR no tapa la lista de las alumnas: el panel se cierra a los 30 s.
