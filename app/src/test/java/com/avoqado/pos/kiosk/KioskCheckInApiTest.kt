@@ -352,14 +352,16 @@ class KioskCheckInApiTest {
         server.enqueue(MockResponse().setBody("""{"packs":[]}"""))
 
         conRegistro.requestCode("r1", "clase-1")
-        conRegistro.confirmCode("r1", "93", "att-1", "clase-1")
+        // El código lleva letras a propósito: el registro de /packs trae el puerto al azar del servidor de prueba y el tiempo
+        // en ms, y un código de puros dígitos («93») chocaba con ellos de vez en cuando (hz:28af0659:D4).
+        conRegistro.confirmCode("r1", "cod-93", "att-1", "clase-1")
         conRegistro.packs()
 
         assertEquals("""{"classSessionId":"clase-1"}""", server.takeRequest().body.readUtf8())
-        assertEquals("""{"attemptId":"att-1","code":"93","classSessionId":"clase-1"}""", server.takeRequest().body.readUtf8())
+        assertEquals("""{"attemptId":"att-1","code":"cod-93","classSessionId":"clase-1"}""", server.takeRequest().body.readUtf8())
         val registro = lineas.joinToString("\n")
         // Ni el cuerpo de ida ni el de vuelta de las dos rutas (ni la ruta misma).
-        listOf("/code", "clase-1", "att-1", "93", "phoneHint", "KIOSK_CODE_WRONG").forEach { assertFalse(it, registro.contains(it)) }
+        listOf("/code", "clase-1", "att-1", "cod-93", "phoneHint", "KIOSK_CODE_WRONG").forEach { assertFalse(it, registro.contains(it)) }
         // Las demás rutas sí siguen con su cuerpo.
         assertTrue(registro, registro.contains("""{"packs":[]}"""))
     }
