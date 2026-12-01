@@ -211,6 +211,30 @@ class VerificadorDePinTest {
         assertEquals(EstadoDelVerificador.VIGENTE, estadoDelVerificador(s.verificadorDePin, s.sesionDelCandado, s.pinDeLaSesion?.version))
     }
 
+    // Codex bloqueo r4: el cierre por 401 que llega con un relevo en vuelo se aplaza, no se pierde.
+
+    @Test
+    fun `P1 un cierre aplazado por el relevo se aplica si el relevo no instalo a nadie`() {
+        val (s, values) = almacen()
+        conSesion(s, values)
+        s.empezarRelevo()
+        assertFalse(s.clearSessionSiSigue("r1"))
+        assertEquals("Mientras viaja el relevo, no se cierra", "ana", s.userId)
+        s.terminarRelevo()
+        assertNull("Al terminar sin otra persona adentro, se cierra", s.userId)
+    }
+
+    @Test
+    fun `P1 un cierre aplazado se descarta si el relevo instalo a otra persona`() {
+        val (s, values) = almacen()
+        conSesion(s, values)
+        s.empezarRelevo()
+        assertFalse(s.clearSessionSiSigueElAccess(values["accessToken"]))
+        s.saveLogin("lupita", "l@x", "Lupita", null, "v1", "Local", null, "CASHIER", jwt("""{"sub":"lupita","sid":"sid-9"}"""), "r9")
+        s.terminarRelevo()
+        assertEquals("lupita", s.userId)
+    }
+
     /** Un [SecureStorage] sin Android: sus preferencias cifradas son un mapa en memoria (patrón de `SolicitudesDeTarjetaTest`). */
     object AlmacenDePrueba {
         /**
