@@ -42,7 +42,7 @@ class BienvenidaDelKioscoConLogoEnLaEscenaTest {
         return archivo.toURI().toString()
     }
 
-    private fun ComposeUiTest.escena(logoUrl: String?) = setContent {
+    private fun ComposeUiTest.escena(logoUrl: String?, reintentoMs: Long = 30_000) = setContent {
         CompositionLocalProvider(
             LocalContext provides context,
             LocalConfiguration provides context.resources.configuration,
@@ -50,7 +50,7 @@ class BienvenidaDelKioscoConLogoEnLaEscenaTest {
             LocalDensity provides Density(1f),
         ) {
             AvoqadoTheme(darkTheme = false) {
-                Column(Modifier.size(1280.dp, 720.dp)) { Welcome(venueName = "Estudio", logoUrl = logoUrl) }
+                Column(Modifier.size(1280.dp, 720.dp)) { Welcome(venueName = "Estudio", logoUrl = logoUrl, reintentoDelLogoMs = reintentoMs) }
             }
         }
     }
@@ -70,7 +70,8 @@ class BienvenidaDelKioscoConLogoEnLaEscenaTest {
     }
 
     @Test fun `si el logo no se pudo cargar queda el nombre y ningun hueco`() = runDesktopComposeUiTest(1280, 720) {
-        escena(folder.resolve("no-existe.png").toUri().toString())
+        // Sin reintento (el reloj de la prueba es virtual: un reintento cada 30 s la dejaría girando para siempre).
+        escena(folder.resolve("no-existe.png").toUri().toString(), reintentoMs = Long.MAX_VALUE)
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagCount() == 0 }
         onNodeWithText("ESTUDIO").assertExists()
         onNodeWithTag(LOGO_DE_BIENVENIDA).assertDoesNotExist()

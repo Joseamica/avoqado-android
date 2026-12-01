@@ -93,9 +93,10 @@ class KioskPantallaEnLaD3Test {
     @Test
     fun `la bienvenida pinta el logo del negocio con el mismo logo de la pantalla del cliente y sin red nueva`() {
         assertTrue("el kiosco no recibe la liga del logo", "logoUrl: String? = null" in pantalla)
-        assertTrue("la bienvenida no pinta el logo", "LogoDeBienvenida(logoUrl, venueName)" in pantalla)
+        assertTrue("la bienvenida no pinta el logo", "LogoDeBienvenida(logoUrl, venueName, reintentoDelLogoMs)" in pantalla)
         assertTrue("el logo no pasa por Coil como el letrero", "coil.compose.AsyncImage(" in pantalla)
         assertTrue("sin logo cargado no debe quedar hueco", "if (cargado)" in pantalla && "onError = { fallo = true }" in pantalla)
+        assertTrue("el logo que falló no se reintenta", "delay(reintentoMs)" in pantalla && "intento++" in pantalla)
         assertTrue("alto del logo fuera de 96-120 dp", "heightIn(max = 112.dp)" in pantalla)
         val activity = File("src/main/java/com/avoqado/pos/customerdisplay/CustomerDisplayActivity.kt").takeIf { it.exists() }
             ?: File("app/src/main/java/com/avoqado/pos/customerdisplay/CustomerDisplayActivity.kt")
