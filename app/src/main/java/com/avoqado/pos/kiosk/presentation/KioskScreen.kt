@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -39,6 +40,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -46,8 +49,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
 import com.avoqado.pos.customerdisplay.NumericPad
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
@@ -80,6 +85,13 @@ private val KDigits = 46.sp
 private val KSmall = 20.sp
 
 /**
+ * hz:5e806e4b:D3 — ¿el kiosco cabe apretado? La cara chica de la D3 (962×601 dp, menos el pie) da ~575 dp de alto: ahí la
+ * tienda enseñaba paquete y medio, porque los botones y las tarjetas medían lo mismo que en la grande (1280×720 dp). Mismo
+ * corte que ya usa la lista de la clase (`apretado` en [Roster]); las piezas compartidas y las pantallas de autoservicio lo leen.
+ */
+internal val LocalKioskApretado = staticCompositionLocalOf { false }
+
+/**
  * La cara del cliente trabajando como KIOSCO.
  *
  * Vive en la MISMA ventana que el espejo del mostrador y se turnan: quien
@@ -105,55 +117,77 @@ fun KioskScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when (val c = content) {
-                is KioskContent.Welcome -> Welcome(venueName, sinRed, notice) { state.onNoticeOk?.invoke() }
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            CompositionLocalProvider(LocalKioskApretado provides (maxHeight < 640.dp)) {
+                when (val c = content) {
+                    is KioskContent.Welcome -> Welcome(venueName, sinRed, notice) { state.onNoticeOk?.invoke() }
 
-                is KioskContent.Roster -> Roster(
-                    content = c,
-                    venueName = venueName,
-                    onTap = { state.onCheckIn?.invoke(it) },
-                    onSeePacks = state.onSeePacks?.let { cb -> { cb() } },
-                    onCodeDigit = { state.onCodeDigit?.invoke(it) },
-                    onCodeDelete = { state.onCodeDelete?.invoke() },
-                    onCodeResend = { state.onCodeResend?.invoke() },
-                    onCodeRetry = { state.onCodeRetry?.invoke() },
-                    onCodeCancel = { state.onCodeCancel?.invoke() },
-                    notice = notice,
-                    onNoticeOk = { state.onNoticeOk?.invoke() },
-                )
+                    is KioskContent.Roster -> Roster(
+                        content = c,
+                        venueName = venueName,
+                        onTap = { state.onCheckIn?.invoke(it) },
+                        onSeePacks = state.onSeePacks?.let { cb -> { cb() } },
+                        onCodeDigit = { state.onCodeDigit?.invoke(it) },
+                        onCodeDelete = { state.onCodeDelete?.invoke() },
+                        onCodeResend = { state.onCodeResend?.invoke() },
+                        onCodeRetry = { state.onCodeRetry?.invoke() },
+                        onCodeCancel = { state.onCodeCancel?.invoke() },
+                        notice = notice,
+                        onNoticeOk = { state.onNoticeOk?.invoke() },
+                    )
 
-                is KioskContent.Identify -> Identify(
-                    content = c,
-                    onDigit = { state.onDigit?.invoke(it) },
-                    onDelete = { state.onDelete?.invoke() },
-                    onSearch = { state.onSearch?.invoke() },
-                    onBack = { state.onRestart?.invoke() },
-                    onPickCountry = { state.onPickCountry?.invoke() },
-                    onCountry = { state.onCountry?.invoke(it) },
-                )
+                    is KioskContent.Identify -> Identify(
+                        content = c,
+                        onDigit = { state.onDigit?.invoke(it) },
+                        onDelete = { state.onDelete?.invoke() },
+                        onSearch = { state.onSearch?.invoke() },
+                        onBack = { state.onRestart?.invoke() },
+                        onPickCountry = { state.onPickCountry?.invoke() },
+                        onCountry = { state.onCountry?.invoke(it) },
+                    )
 
-                is KioskContent.Found -> Found(
-                    content = c,
-                    onCheckIn = { state.onCheckInSession?.invoke(it) },
-                    onSeePacks = { state.onSeePacks?.invoke() },
-                    onDone = { state.onRestart?.invoke() },
-                )
+                    is KioskContent.Found -> Found(
+                        content = c,
+                        onCheckIn = { state.onCheckInSession?.invoke(it) },
+                        onSeePacks = { state.onSeePacks?.invoke() },
+                        onDone = { state.onRestart?.invoke() },
+                    )
 
-                is KioskContent.CheckedIn -> CheckedIn(c)
+                    is KioskContent.CheckedIn -> CheckedIn(c)
 
-                is KioskContent.Offer -> Offer(
-                    content = c,
-                    onToggle = { state.onPackToggled?.invoke(it) },
-                    onBuy = { state.onBuy?.invoke() },
-                    onBack = { state.onRestart?.invoke() },
-                )
+                    is KioskContent.Offer -> Offer(
+                        content = c,
+                        onToggle = { state.onPackToggled?.invoke(it) },
+                        onBuy = { state.onBuy?.invoke() },
+                        onBack = { state.onRestart?.invoke() },
+                    )
 
-                is KioskContent.Paying -> Paying(c, onBack = { state.onRestart?.invoke() })
+                    is KioskContent.Paying -> Paying(c, onBack = { state.onRestart?.invoke() })
 
-                is KioskContent.Purchased -> Purchased(c)
+                    is KioskContent.Purchased -> Purchased(
+                        content = c,
+                        onPrint = state.onPrintReceipt?.let { cb -> { cb() } },
+                        onDone = { state.onRestart?.invoke() },
+                    )
 
-                is KioskContent.Trouble -> Trouble(c) { state.onRestart?.invoke() }
+                    is KioskContent.Coach -> Coach(
+                        content = c,
+                        onDigit = { state.onCoachDigit?.invoke(it) },
+                        onDelete = { state.onCoachDelete?.invoke() },
+                        onRegister = { state.onCoachRegister?.invoke() },
+                        onCancel = { state.onCoachCancel?.invoke() },
+                        onDone = { state.onCoachDone?.invoke() },
+                    )
+
+                    is KioskContent.Trouble -> Trouble(c) { state.onRestart?.invoke() }
+                }
+                // Coach (contratos §1): discreto, arriba a la derecha, sólo en las pantallas del reloj y sin el panel del código
+                // de una alumna abierto (ahí taparía su nombre). Sin callback no se pinta.
+                val coach = state.onCoach
+                val c = content
+                if (coach != null && (c is KioskContent.Welcome || (c is KioskContent.Roster && c.openPanelId == null))) {
+                    CoachCorner(onClick = coach, modifier = Modifier.align(Alignment.TopEnd))
+                }
             }
         }
         // D2: al pie de TODAS las pantallas del kiosco, con el logo (founder, 29-nov); fuera del cuerpo, así no empuja la
@@ -185,7 +219,7 @@ fun KioskScreen(
  * lista de check-in la abre el reloj sola cuando se acerca la clase.
  */
 @Composable
-private fun Welcome(venueName: String?, sinRed: Boolean = false, notice: KioskNotice? = null, onNoticeOk: () -> Unit = {}) {
+private fun Welcome(venueName: String?, sinRed: Boolean? = false, notice: KioskNotice? = null, onNoticeOk: () -> Unit = {}) {
     Screen {
         Spacer(Modifier.weight(1f))
         venueName?.let {
@@ -568,6 +602,27 @@ private fun Notice(notice: KioskNotice?, onOk: () -> Unit, modifier: Modifier = 
     }
 }
 
+/** «Coach» de la esquina: texto chico, sin fondo; lo encuentra quien lo busca y las alumnas no lo confunden con su lista. */
+@Composable
+private fun CoachCorner(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .padding(AvoqadoTheme.spacing.xs)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = AvoqadoTheme.spacing.md),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "Coach",
+            fontSize = if (LocalKioskApretado.current) 14.sp else 16.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 /** Acción discreta del pie: el kiosco es para llegar, comprar es lo secundario. */
 @Composable
 private fun FooterAction(label: String, onClick: () -> Unit) {
@@ -677,7 +732,7 @@ internal fun Screen(
     val base = Modifier
         .fillMaxSize()
         .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-        .padding(AvoqadoTheme.spacing.xl)
+        .padding(if (LocalKioskApretado.current) AvoqadoTheme.spacing.lg else AvoqadoTheme.spacing.xl)
 
     Column(
         modifier = base,
@@ -689,9 +744,12 @@ internal fun Screen(
 
 @Composable
 internal fun Big(text: String) {
+    val tam = if (LocalKioskApretado.current) 26.sp else KTitle
     Text(
         text = text,
-        fontSize = KTitle,
+        fontSize = if (LocalKioskApretado.current) 26.sp else KTitle,
+        // Sin esto hereda el alto de renglón del tema (24 sp) y dos renglones de 26-30 sp se enciman (D3, panel Coach, 30-nov).
+        lineHeight = tam * 1.2f,
         fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center,
         color = MaterialTheme.colorScheme.onSurface,
@@ -702,7 +760,7 @@ internal fun Big(text: String) {
 internal fun Sub(text: String) {
     Text(
         text = text,
-        fontSize = KBody,
+        fontSize = if (LocalKioskApretado.current) 18.sp else KBody,
         textAlign = TextAlign.Center,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -712,7 +770,7 @@ internal fun Sub(text: String) {
 internal fun Note(text: String) {
     Text(
         text = text,
-        fontSize = KBody,
+        fontSize = if (LocalKioskApretado.current) 18.sp else KBody,
         textAlign = TextAlign.Center,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.error,
@@ -720,23 +778,38 @@ internal fun Note(text: String) {
 }
 
 @Composable
-internal fun PrimaryAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun PrimaryAction(
+    label: String,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val apretado = LocalKioskApretado.current
+    // Alto fijo (Codex r8 #40): el SERVIDOR no limita el largo del nombre del paquete, y un «Comprar …» que crece se comía la
+    // lista. El nombre entero se lee en su tarjeta.
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .height(88.dp)
+            .height(if (apretado) 60.dp else 88.dp)
             .clip(RoundedCornerShape(50))
             .background(
                 if (enabled) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.surfaceContainerHighest,
             )
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick)
+            // Que un texto largo no llegue a las orillas redondas, donde se recorta.
+            .padding(horizontal = AvoqadoTheme.spacing.lg),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            fontSize = KAction,
+            fontSize = if (apretado) 20.sp else KAction,
             fontWeight = FontWeight.Bold,
+            // Codex r1 #18: el recorte sólo en la cara chica; en la grande el nombre largo del paquete sigue completo.
+            maxLines = if (apretado) 2 else Int.MAX_VALUE,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            lineHeight = if (apretado) 22.sp else TextUnit.Unspecified,
             color = if (enabled) MaterialTheme.colorScheme.onPrimary
             else MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -744,32 +817,34 @@ internal fun PrimaryAction(label: String, enabled: Boolean = true, onClick: () -
 }
 
 @Composable
-internal fun GhostAction(label: String, onClick: () -> Unit) {
+internal fun GhostAction(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val apretado = LocalKioskApretado.current
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .height(72.dp)
+            .height(if (apretado) 60.dp else 72.dp)
             .clip(RoundedCornerShape(50))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, fontSize = KBody, fontWeight = FontWeight.SemiBold)
+        Text(label, fontSize = if (apretado) 18.sp else KBody, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
 @Composable
 internal fun Checkmark() {
+    val apretado = LocalKioskApretado.current
     Box(
         modifier = Modifier
-            .size(120.dp)
+            .size(if (apretado) 84.dp else 120.dp)
             .clip(RoundedCornerShape(50))
             .background(MaterialTheme.colorScheme.primary),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = "✓",
-            fontSize = 64.sp,
+            fontSize = if (apretado) 44.sp else 64.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onPrimary,
         )

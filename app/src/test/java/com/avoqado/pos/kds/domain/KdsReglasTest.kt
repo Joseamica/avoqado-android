@@ -299,6 +299,26 @@ class KdsReglasTest {
         assertEquals(emptySet<String>(), foliosLocalesCerrados(locales, emptyList()))
     }
 
+    /** hz:6ee38407:D4: la tablet pregunta por sus copias del WiFi que el SERVIDOR no le devolvió (las marcadas listas aquí no). */
+    @Test fun `D4 folios por preguntar son las copias sin listaEnMillis que el servidor no devolvio, sin repetir y hasta 100`() {
+        fun local(folio: String, lista: Long? = null) = KdsTicketLocal(folio, "v1", "st-barra", "7", "Mesa 1", emptyList(), 0L, lista)
+        fun servidor(folio: String) = KDSOrder(id = "k-$folio", orderId = "o", orderNumber = "1", orderType = "Mesa", needsAcceptance = false,
+            needsPrint = false, items = emptyList(), createdAt = 0L, status = KDSOrderStatus.NEW, sourceKey = folio, printStationId = "st-barra")
+        val locales = listOf(local("round:a:st-barra"), local("round:b:st-barra"), local("round:c:st-barra", lista = 5L), local("round:a:st-barra"))
+        assertEquals(listOf("round:a:st-barra"), foliosPorPreguntar(locales, listOf(servidor("round:b:st-barra"))))
+        assertEquals(emptyList<String>(), foliosPorPreguntar(emptyList(), listOf(servidor("round:b:st-barra"))))
+        val muchas = (1..150).map { local("round:$it:st-barra") }
+        assertEquals(100, foliosPorPreguntar(muchas, emptyList()).size)
+        // Codex r1 #4: rota; la vuelta siguiente empieza donde se quedó (y da la vuelta al final).
+        assertEquals("round:101:st-barra", foliosPorPreguntar(muchas, emptyList(), inicio = 100).first())
+        assertEquals(listOf("round:150:st-barra", "round:1:st-barra"), foliosPorPreguntar(muchas, emptyList(), inicio = 149).take(2))
+        // Codex r1 #5: no más de ~6,000 caracteres de folios en la URL (el SERVIDOR rechaza más de 16 KB de encabezado).
+        val largas = (1..100).map { local("round:" + "x".repeat(190) + it) }
+        val pedidas = foliosPorPreguntar(largas, emptyList())
+        assertTrue(pedidas.isNotEmpty() && pedidas.size < 100)
+        assertTrue(pedidas.sumOf { java.net.URLEncoder.encode(it, "UTF-8").length + 8 } <= 6_000)
+    }
+
     @Test fun `D2 el dialogo nombra la mesa o, sin mesa, el folio, y avisa lo que la caja tiene que liberar`() {
         val viva = conTiempos(PreparationCounts(HELD = 1), PreparationCounts(HELD = 2), PreparationCounts(PENDING = 1), PreparationCounts(HELD = 1))
         assertEquals("¿Terminar la comanda de Mesa 3?", TextosDeCocina.terminarTitulo(viva.copy(orderType = "Mesa 3")))

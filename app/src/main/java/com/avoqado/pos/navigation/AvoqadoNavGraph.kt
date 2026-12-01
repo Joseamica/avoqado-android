@@ -601,7 +601,7 @@ private fun MainScaffold(
                     composable(MainTab.TRANSACTIONS.route) {
                         TransactionsScreen(isTablet = true, openPendingsRequest = pendingSalesRequest, reviewCourtesyPaymentId = pendingCourtesyId, onCourtesyNavigationConsumed = { pendingCourtesyId=null }, onOpenExchange = { navController.navigate(EXCHANGE_ROUTE) { launchSingleTop = true } })
                     }
-                    composable(EXCHANGE_ROUTE) { ExchangeDestination(navController) }
+                    composable(EXCHANGE_ROUTE) { ExchangeDestination(navController, it) }
                 }
                 composable(MainTab.NOTIFICATIONS.route) {
                     NotificationsScreen(
@@ -936,7 +936,7 @@ private fun MainScaffold(
                     composable(MainTab.TRANSACTIONS.route) {
                         TransactionsScreen(openPendingsRequest = pendingSalesRequest, reviewCourtesyPaymentId = pendingCourtesyId, onCourtesyNavigationConsumed = { pendingCourtesyId=null }, onOpenExchange = { navController.navigate(EXCHANGE_ROUTE) { launchSingleTop = true } })
                     }
-                    composable(EXCHANGE_ROUTE) { ExchangeDestination(navController) }
+                    composable(EXCHANGE_ROUTE) { ExchangeDestination(navController, it) }
                 }
                 composable(MainTab.NOTIFICATIONS.route) {
                     NotificationsScreen(
@@ -1343,8 +1343,9 @@ private fun EtiquetaDePestana(texto: String) {
 private const val EXCHANGE_ROUTE = "exchange"
 
 @Composable
-private fun ExchangeDestination(navController: androidx.navigation.NavHostController) {
-    val parent = remember(navController) { navController.getBackStackEntry(MainTab.TRANSACTIONS.route) }
+private fun ExchangeDestination(navController: androidx.navigation.NavHostController, entry: androidx.navigation.NavBackStackEntry) {
+    // Atado a la entrada de ESTA pantalla, como «calendar/settings»: así lo pide el lint de navigation-compose.
+    val parent = remember(entry) { navController.getBackStackEntry(MainTab.TRANSACTIONS.route) }
     val transactions: TransactionsViewModel = hiltViewModel(parent)
     val exchange: ExchangeViewModel = hiltViewModel()
     val exchangePayments: com.avoqado.pos.transactions.presentation.exchange.ExchangePaymentViewModel = hiltViewModel()

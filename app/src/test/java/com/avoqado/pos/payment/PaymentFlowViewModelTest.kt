@@ -6378,6 +6378,46 @@ class PaymentFlowViewModelTest {
         assertEquals(listOf(5), viewModel.settings.tipSuggestions)
     }
 
+    // ── D2 (30-nov, D3): un «Cobrar» nuevo por el mismo importe vuelve a pintar la pantalla del cliente ──────
+    //
+    // La X del cobro (`alSalirSinCobrar`) no toca el estado del ViewModel, que sobrevive en la pestaña. El carrito repinta
+    // «Tu compra» al cerrar el cobro. El siguiente «Cobrar» por el mismo importe escribía el MISMO estado, el StateFlow no
+    // emitía y el espejo no volvía a poner las estrellas: la caja decía «El cliente está calificando» y el cliente veía
+    // «Tu compra».
+
+    /** La X tal como la hace `CheckoutScreen.onCancel`: el cobro se cierra sin cobrar y el carrito repinta la venta. */
+    private fun salirConLaX(cart: CartState) {
+        viewModel.alSalirSinCobrar()
+        customerDisplay.showCart(cart)
+    }
+
+    @Test
+    fun `D2 un Cobrar nuevo por el mismo importe vuelve a poner las estrellas en la pantalla del cliente`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = true, showTipScreen = true)
+        viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = "apertura-1")
+        assertTrue("montaje: el cliente ve las estrellas", customerDisplay.content.value is CustomerContent.Rating)
+        salirConLaX(cartConImporteTecleado())
+
+        viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = "apertura-2")
+
+        assertTrue(viewModel.state.value is PaymentFlowState.CollectingRating)
+        val visto = customerDisplay.content.value
+        assertTrue("la caja espera la calificación del cliente: él ve las estrellas, vio $visto", visto is CustomerContent.Rating)
+    }
+
+    @Test
+    fun `D2 lo mismo con la propina cuando el cobro empieza en ella`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
+        viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = "apertura-1")
+        salirConLaX(cartConImporteTecleado())
+
+        viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = "apertura-2")
+
+        assertTrue(viewModel.state.value is PaymentFlowState.CollectingTip)
+        val visto = customerDisplay.content.value
+        assertTrue("la caja espera la propina del cliente: él ve las opciones, vio $visto", visto is CustomerContent.Tip)
+    }
+
     // ── «Ofrecer recibo» sale de la copia del cobro (pantalla del cliente F2, Task 4.4) ──────
 
     @Test

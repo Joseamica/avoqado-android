@@ -57,6 +57,7 @@ fun AvoqadoFullscreenHeader(
     showDivider: Boolean = false,
     backContentDescription: String = "Regresar",
     navEnabled: Boolean = true,
+    primaryActionModifier: Modifier = Modifier,
 ) {
     val compact = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact ||
         AvoqadoTheme.adaptive.isAggressiveCompact
@@ -100,6 +101,7 @@ fun AvoqadoFullscreenHeader(
                         primaryActionText != null && onPrimaryAction != null -> {
                             Button(
                                 onClick = onPrimaryAction,
+                                modifier = primaryActionModifier,
                                 enabled = primaryActionEnabled,
                                 shape = RoundedCornerShape(50),
                                 colors = ButtonDefaults.buttonColors(
@@ -119,6 +121,7 @@ fun AvoqadoFullscreenHeader(
                         primaryActionIcon != null && onPrimaryAction != null -> {
                             CircularIconButton(
                                 onClick = onPrimaryAction,
+                                modifier = primaryActionModifier,
                                 icon = primaryActionIcon,
                                 contentDescription = "Acción",
                             )

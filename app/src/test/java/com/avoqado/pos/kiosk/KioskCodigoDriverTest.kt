@@ -23,6 +23,7 @@ import com.avoqado.pos.reservations.data.ReservationActionsRetrier
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -39,6 +40,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.IOException
+import java.io.InterruptedIOException
 
 /**
  * La llegada con código en el kiosco (hz:d46b99a0): la alumna toca su nombre, le llega un código y lo teclea en SU panel.
@@ -112,7 +114,7 @@ class KioskCodigoDriverTest {
     }
 
     private fun TestScope.arrancar() {
-        KioskDriver(kiosk, mockk(relaxed = true), api, dao, retrier).apply {
+        KioskDriver(kiosk, mockk(relaxed = true), api, dao, retrier, mockk(relaxed = true)).apply {
             mono = { testScheduler.currentTime * 1_000_000 }
             attach()
         }
@@ -1068,28 +1070,119 @@ class KioskCodigoDriverTest {
 
     @Test
     fun `r4 8 - arrancar sin internet dice Sin conexion, no que el registro se abre antes`() = prueba {
-        coEvery { api.roster() } returnsMany listOf(Result.failure(IOException()), Result.success(lista()))
+        // La primera consulta que falla se repite al instante (D3, 30-nov); sin red fallan las dos.
+        coEvery { api.roster() } returnsMany listOf(Result.failure(IOException()), Result.failure(IOException()), Result.success(lista()))
         arrancar()
 
         assertEquals(KioskContent.Welcome, kiosk.content.value)
-        assertTrue(kiosk.sinRed.value)
+        assertEquals(true, kiosk.sinRed.value)
         assertEquals("Sin conexión. Pide que te registren en el mostrador", textoDeBienvenida(kiosk.sinRed.value))
 
         advanceTimeBy(15_001)
-        assertFalse(kiosk.sinRed.value)
+        assertEquals(false, kiosk.sinRed.value)
         assertTrue(kiosk.content.value is KioskContent.Roster)
+    }
+
+    /**
+     * D3 (30-nov): al abrir la app la pantalla decía «Sin conexión…» con el SERVIDOR contestando. Antes de la primera
+     * respuesta no se sabe nada: ni que no hay red ni que el registro «se abre antes de cada clase».
+     */
+    @Test
+    fun `antes de la primera respuesta dice Cargando, y al apagar el kiosco vuelve a no saber`() = prueba {
+        val respuesta = CompletableDeferred<Result<KioskRosterDto?>>()
+        coEvery { api.roster() } coAnswers { respuesta.await() }
+        arrancar()
+
+        assertEquals(KioskContent.Welcome, kiosk.content.value)
+        assertNull(kiosk.sinRed.value)
+        assertEquals("Cargando…", textoDeBienvenida(kiosk.sinRed.value))
+
+        respuesta.complete(Result.success(lista()))
+        runCurrent()
+        assertEquals(false, kiosk.sinRed.value)
+        assertTrue(kiosk.content.value is KioskContent.Roster)
+
+        kiosk.setEnabled(false)
+        assertNull(kiosk.sinRed.value)
+    }
+
+    /**
+     * D3 (30-nov), log del SERVIDOR: la primera lista recibió 401 (sesión vencida), la renovación tardó 8.6 s y la lista se
+     * cortó a los 10 s del kiosco. La siguiente salió 15 s después: «Sin conexión» con el SERVIDOR contestando.
+     */
+    @Test
+    fun `la primera lista cortada se pide otra vez al instante, sin decir Sin conexion`() = prueba {
+        coEvery { api.roster() } returnsMany listOf(Result.failure(InterruptedIOException("timeout")), Result.success(lista()))
+        arrancar()
+
+        assertEquals(false, kiosk.sinRed.value)
+        assertTrue(kiosk.content.value is KioskContent.Roster)
+        coVerify(exactly = 2) { api.roster() }
+    }
+
+    /**
+     * Codex r8: el reintento recibía un 503 y la bienvenida decía «El registro se abre antes de cada clase», como si no
+     * hubiera clase. Una respuesta que no es una lista válida cuenta como falla, igual que la red. Antes del reintento ya
+     * pasaba lo mismo con un 503 en la primera petición.
+     */
+    @Test
+    fun `Codex r8 - un 503 en el reintento al abrir dice el aviso de falla, no que el registro se abre antes`() = prueba {
+        coEvery { api.roster() } returnsMany listOf(
+            Result.failure(InterruptedIOException("timeout")),
+            Result.failure(KioskCheckInApi.Rejected(503, "HTTP 503")),
+            Result.success(lista()),
+        )
+        arrancar()
+
+        assertEquals(true, kiosk.sinRed.value)
+        assertEquals("Sin conexión. Pide que te registren en el mostrador", textoDeBienvenida(kiosk.sinRed.value))
+
+        advanceTimeBy(15_001)
+        assertEquals(false, kiosk.sinRed.value)
+        assertTrue(kiosk.content.value is KioskContent.Roster)
+    }
+
+    @Test
+    fun `Codex r8 - un 503 en la primera peticion tambien se pide otra vez al instante`() = prueba {
+        coEvery { api.roster() } returnsMany listOf(Result.failure(KioskCheckInApi.Rejected(503, "HTTP 503")), Result.success(lista()))
+        arrancar()
+
+        assertEquals(false, kiosk.sinRed.value)
+        assertTrue(kiosk.content.value is KioskContent.Roster)
+        coVerify(exactly = 2) { api.roster() }
+    }
+
+    @Test
+    fun `Codex r8 - con la lista caducada, un 503 dice el aviso de falla`() = prueba {
+        coEvery { api.roster() } returnsMany listOf(Result.success(lista().copy(closesInMs = 20_000)), Result.failure(KioskCheckInApi.Rejected(503, "HTTP 503")))
+        arrancar()
+
+        advanceTimeBy(20_001)
+
+        assertEquals(KioskContent.Welcome, kiosk.content.value)
+        assertEquals(true, kiosk.sinRed.value)
+    }
+
+    @Test
+    fun `con una respuesta ya recibida, la consulta sin red no se repite al instante`() = prueba {
+        coEvery { api.roster() } returnsMany listOf(Result.success(lista()), Result.failure(IOException()), Result.success(lista()))
+        arrancar()
+
+        advanceTimeBy(15_001)
+        assertEquals(true, kiosk.sinRed.value)
+        coVerify(exactly = 2) { api.roster() }
     }
 
     @Test
     fun `r4 8 - la lista caducada sin red deja Sin conexion`() = prueba {
         coEvery { api.roster() } returnsMany listOf(Result.success(lista().copy(closesInMs = 20_000)), Result.failure(IOException()))
         arrancar()
-        assertFalse(kiosk.sinRed.value)
+        assertEquals(false, kiosk.sinRed.value)
 
         advanceTimeBy(20_001)
 
         assertEquals(KioskContent.Welcome, kiosk.content.value)
-        assertTrue(kiosk.sinRed.value)
+        assertEquals(true, kiosk.sinRed.value)
     }
 
     @Test

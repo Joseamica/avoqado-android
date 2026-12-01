@@ -13,11 +13,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -299,6 +294,9 @@ fun TableOrderScreen(
     val readOnlyCheck by viewModel.readOnlyCheck.collectAsState()
     val readOnlyForPayment by viewModel.readOnlyForPayment.collectAsState()
     val lockOwnerName by viewModel.lockOwnerName.collectAsState()
+    // hz:52819893:D7: el cambio que el cobro dejó sin «Listo» en esta cuenta.
+    val cambiosPorEntregar by viewModel.cambiosPorEntregar.collectAsState()
+    val avisoDelCambio: @Composable () -> Unit = { AvisoDelCambioDeLaCuenta(cambiosPorEntregar) { viewModel.entregarCambios(it) } }
 
     val context = LocalContext.current
     var selectedProduct by remember { mutableStateOf<Product?>(null) }
@@ -419,7 +417,7 @@ fun TableOrderScreen(
             if (viewModel.exitToFloor()) exitOnce()
         }
     }
-    BackHandler { requestExit() }
+    BackHandler { if (!showPayment) requestExit() }
     // B3 (visto 1): su cobro y su liberación subieron con la pantalla abierta (fuera del cobro): se dice y «atrás» regresa al plano.
     val activa by viewModel.tableSession.active.collectAsState()
     LaunchedEffect(activa == null, showPayment) { if (activa == null && !showPayment) viewModel.showBlockedReason(CUENTA_CERRADA) }
@@ -508,7 +506,7 @@ fun TableOrderScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    if (!showPayment) Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         // Square: el header (regresar + mesa + comensales) vive en la COLUMNA
         // IZQUIERDA — el panel del cheque gana toda la altura en tablet.
         val contextBar: @Composable () -> Unit = {
@@ -583,6 +581,7 @@ fun TableOrderScreen(
                             // hardware el 2026-07-28.
                             .windowInsetsPadding(WindowInsets.statusBars),
                     ) {
+                        avisoDelCambio()
                         PanelTabsRow(selected = panelTab, onSelect = { if (it == PanelTab.CUENTA || !blockIfReadOnly()) panelTab = it })
                         when (panelTab) {
                             PanelTab.CUENTA -> TableCheckPanel(
@@ -643,6 +642,7 @@ fun TableOrderScreen(
                                     "Necesitas al menos 2 artículos: uno se va a la cuenta nueva y otro se queda en esta."
                                 },
                                 isOffline = !isConnected,
+                                cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
                                 blockedNotice = blockedNotice,
                                 onDismissNotice = { viewModel.dismissBlockedNotice() },
@@ -666,7 +666,9 @@ fun TableOrderScreen(
                                 },
                                 onCompWhole = { showWholeCortesia = true },
                                 onDividir = {
-                                    if (pendingLines.isNotEmpty()) {
+                                    if (viewModel.cambiosPorEntregar.value.isNotEmpty()) {
+                                        viewModel.showBlockedReason(PRIMERO_ENTREGA_EL_CAMBIO)
+                                    } else if (pendingLines.isNotEmpty()) {
                                         viewModel.showError("Envía o borra los artículos pendientes antes de dividir")
                                     } else {
                                         showSplitModes = true
@@ -715,6 +717,7 @@ fun TableOrderScreen(
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
                 contextBar()
+                avisoDelCambio()
                 HorizontalDivider()
                 Row(modifier = Modifier.fillMaxWidth()) {
                     TextButton(onClick = { showCombos = false }) { Text("Productos") }
@@ -780,6 +783,7 @@ fun TableOrderScreen(
                             Spacer(modifier = Modifier.weight(1f))
                         }
                         HorizontalDivider()
+                        avisoDelCambio()
                         PanelTabsRow(selected = panelTab, onSelect = { if (it == PanelTab.CUENTA || !blockIfReadOnly()) panelTab = it })
                         when (panelTab) {
                             PanelTab.CUENTA -> TableCheckPanel(
@@ -840,6 +844,7 @@ fun TableOrderScreen(
                                     "Necesitas al menos 2 artículos: uno se va a la cuenta nueva y otro se queda en esta."
                                 },
                                 isOffline = !isConnected,
+                                cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
                                 blockedNotice = blockedNotice,
                                 onDismissNotice = { viewModel.dismissBlockedNotice() },
@@ -863,7 +868,9 @@ fun TableOrderScreen(
                                 },
                                 onCompWhole = { showWholeCortesia = true },
                                 onDividir = {
-                                    if (pendingLines.isNotEmpty()) {
+                                    if (viewModel.cambiosPorEntregar.value.isNotEmpty()) {
+                                        viewModel.showBlockedReason(PRIMERO_ENTREGA_EL_CAMBIO)
+                                    } else if (pendingLines.isNotEmpty()) {
                                         viewModel.showError("Envía o borra los artículos pendientes antes de dividir")
                                     } else {
                                         showSplitModes = true
@@ -902,7 +909,7 @@ fun TableOrderScreen(
         }
     }
 
-        actionMessage?.let { mensaje ->
+        if (!showPayment) actionMessage?.let { mensaje ->
             if (actionIsError) {
                 AvoqadoErrorToast(
                     message = mensaje,
@@ -929,7 +936,6 @@ fun TableOrderScreen(
         orderId = active.orderId, onDismiss = { showPreparation = false })
     if (showUrgentPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
         orderId = active.orderId, onDismiss = { showUrgentPreparation = false }, urgentSelection = true)
-    }
 
     // Nota de una línea pendiente («sin aceite»): la misma hoja que el carrito de Mostrador.
     // Si la línea ya se envió mientras la hoja estaba abierta, simplemente no se pinta.
@@ -1215,81 +1221,63 @@ fun TableOrderScreen(
                 },
             )
         }
-        androidx.compose.ui.window.Dialog(
-            onDismissRequest = { /* la X del flujo cierra; el back no lo tumba a medias */ },
-            properties = androidx.compose.ui.window.DialogProperties(
-                usePlatformDefaultWidth = false,
-                dismissOnBackPress = false,
-                dismissOnClickOutside = false,
-            ),
-        ) {
-            // 🔴 Un Dialog de Compose abre su PROPIA ventana, y esa ventana NO
-            // hereda el modo inmersivo de la Activity: la barra de navegación
-            // de Android reaparecía justo durante el COBRO, encimada con el tab
-            // bar de la app. Además la ventana se encogía (1920x972 en vez de
-            // 1080) para dejarle sitio, recortando el contenido.
-            ImmersiveDialogWindow()
-            // Oculta el tab bar de la app mientras dura el cobro: asomaba por
-            // debajo del diálogo y era tocable a media transacción.
-            DisposableEffect(Unit) {
-                com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(true)
-                onDispose { com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(false) }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surface),
-            ) {
-                com.avoqado.pos.payment.presentation.PaymentFlowScreen(
-                    cartState = paymentCart,
-                    splitConfig = pendingSplitConfig,
-                    // D61: la apertura del ViewModel de la mesa: tras girar (también de teléfono a tableta) es la MISMA y el
-                    // flujo sigue el cobro en vuelo en vez de arrancar otro.
-                    apertura = aperturaActiva,
-                    habilitarPagoMixtoDeMesa = pendingSplitConfig.type == com.avoqado.pos.payment.presentation.SplitType.FULL_PAYMENT,
-                    continuacionDePagoMixto = cobroDeLaMesa.continuacionDePagoMixto,
-                    onSiguienteParte = { continuarPagoMixtoDeMesa(viewModel, aperturaActiva, it) },
-                    // El cheque ya trae su cliente asignado; el recibo lo
-                    // muestra en vez de pedirlo otra vez al cerrar la mesa.
-                    preselectedCustomerId = check?.customerId,
-                    preselectedCustomerName = check?.customerName,
-                    onSplitImporte = dividir@{ saldoConfirmadoCents ->
-                        if (!pantallaViva.get() || !showPayment || cobroDeLaMesa.apertura != aperturaActiva) return@dividir
-                        saldoConfirmadoCents?.let { paymentSeedCents = it }
-                        showPayment = false
-                        showSplitImporte = true
-                    },
-                    onPaymentCommitted = alConfirmar@{ completion ->
-                        if (completion.saldoConfirmado != null && (cobroDeLaMesa.apertura != aperturaActiva ||
-                                completion.orderId != viewModel.tableSession.current()?.orderId)
-                        ) return@alConfirmar
-                        ultimoPago = completion
-                        when {
-                            completion.liquidaLaMesa() ->
-                                tablesViewModel.finishTableAfterPayment(cobroEnCola = completion.parteEnCola != null)
-                            completion.saldoConfirmado == null && completion.remainingBalanceCents > 0 ->
-                                viewModel.registrarAbonoLegacy(completion)
-                        }
-                    },
-                    onDone = {
-                        val pago = ultimoPago
-                        if (siguientePasoTrasCobrar(pago) == PasoTrasCobrar.Salir && pago?.liquidaLaMesa() == true) {
-                            ultimoPago = null
-                            showPayment = false
-                            pendingSplitConfig = com.avoqado.pos.payment.presentation.SplitConfig()
-                            exitOnce()
-                        } else {
-                            cerrarCobro()
-                        }
-                    },
-                    onCancel = { cerrarCobro() },
-                    onPreviousChargeResolved = { message ->
-                        cerrarCobro()
-                        previousChargeNotice = message
-                    },
-                )
-            }
+        // El cobro ocupa el mismo destino y hereda la ventana inmersiva del POS.
+        DisposableEffect(Unit) {
+            com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(true)
+            onDispose { com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(false) }
         }
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+            com.avoqado.pos.payment.presentation.PaymentFlowScreen(
+                cartState = paymentCart,
+                splitConfig = pendingSplitConfig,
+                // D61: la apertura del ViewModel de la mesa: tras girar (también de teléfono a tableta) es la MISMA y el
+                // flujo sigue el cobro en vuelo en vez de arrancar otro.
+                apertura = aperturaActiva,
+                cobroDesdeMesa = true,
+                habilitarPagoMixtoDeMesa = pendingSplitConfig.type == com.avoqado.pos.payment.presentation.SplitType.FULL_PAYMENT,
+                continuacionDePagoMixto = cobroDeLaMesa.continuacionDePagoMixto,
+                onSiguienteParte = { continuarPagoMixtoDeMesa(viewModel, aperturaActiva, it) },
+                // El cheque ya trae su cliente asignado; el recibo lo
+                // muestra en vez de pedirlo otra vez al cerrar la mesa.
+                preselectedCustomerId = check?.customerId,
+                preselectedCustomerName = check?.customerName,
+                onSplitImporte = dividir@{ saldoConfirmadoCents ->
+                    if (!pantallaViva.get() || !showPayment || cobroDeLaMesa.apertura != aperturaActiva) return@dividir
+                    saldoConfirmadoCents?.let { paymentSeedCents = it }
+                    showPayment = false
+                    showSplitImporte = true
+                },
+                onPaymentCommitted = alConfirmar@{ completion ->
+                    if (completion.saldoConfirmado != null && (cobroDeLaMesa.apertura != aperturaActiva ||
+                            completion.orderId != viewModel.tableSession.current()?.orderId)
+                    ) return@alConfirmar
+                    ultimoPago = completion
+                    when {
+                        completion.liquidaLaMesa() ->
+                            tablesViewModel.finishTableAfterPayment(cobroEnCola = completion.parteEnCola != null)
+                        completion.saldoConfirmado == null && completion.remainingBalanceCents > 0 ->
+                            viewModel.registrarAbonoLegacy(completion)
+                    }
+                },
+                onDone = {
+                    val pago = ultimoPago
+                    if (siguientePasoTrasCobrar(pago) == PasoTrasCobrar.Salir && pago?.liquidaLaMesa() == true) {
+                        ultimoPago = null
+                        showPayment = false
+                        pendingSplitConfig = com.avoqado.pos.payment.presentation.SplitConfig()
+                        exitOnce()
+                    } else {
+                        cerrarCobro()
+                    }
+                },
+                onCancel = { cerrarCobro() },
+                onPreviousChargeResolved = { message ->
+                    cerrarCobro()
+                    previousChargeNotice = message
+                },
+            )
+        }
+    }
     }
 
     // Mismo diálogo que el checkout: dinero de un cobro que el cajero creía sin confirmar. Cerrarlo —con la X o con
@@ -2295,39 +2283,6 @@ private fun TableSearchBar(onSearchTap: () -> Unit) {
 // MARK: - Helpers
 
 /**
- * Aplica el modo inmersivo a la ventana del Dialog que la contiene.
- *
- * Los Dialog de Compose crean una ventana aparte que arranca con las system
- * bars visibles, sin importar lo que haga la Activity. En un POS eso significa
- * que el cliente ve —y puede tocar— los botones de Android en plena pantalla de
- * cobro.
- *
- * ⚠️ LÍMITE CONOCIDO: esto quita la barra de Android, pero la ventana del
- * Dialog sigue naciendo con 1920x972 en la Sunmi (reserva el sitio de las
- * barras aunque estén ocultas), así que por esos 108px de abajo todavía asoma
- * el tab bar de la app. Probados SIN éxito: `setLayout(MATCH_PARENT)` y
- * `FLAG_LAYOUT_NO_LIMITS` — ninguno cambió el tamaño. Lo que probablemente lo
- * cierra es dejar de presentar el cobro como Dialog y hacerlo una ruta/pantalla
- * normal, que es refactor mayor.
- */
-@Composable
-private fun ImmersiveDialogWindow() {
-    val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-    LaunchedEffect(dialogWindow) {
-        val window = dialogWindow ?: return@LaunchedEffect
-        // La ventana del Dialog nace ENCOGIDA (1920x972 en la Sunmi) porque
-        // reserva sitio para las system bars. Sin esto, por debajo del cobro
-        // asomaba el tab bar de la app y el mesero podía tocar "Inventario" a
-        // media transacción.
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.navigationBars())
-        }
-    }
-}
-
-/**
  * El "por qué está gris". Se renderiza en AMBAS pestañas (Cuenta y Acciones):
  * vivía solo en Acciones, así que tocar un CTA bloqueado desde la Cuenta
  * escribía el motivo en un sitio que el mesero nunca veía — un toque mudo
@@ -2606,6 +2561,35 @@ internal fun PanelTabsRow(selected: PanelTab, onSelect: (PanelTab) -> Unit) {
     }
 }
 
+// MARK: - El cambio por entregar (hz:52819893:D7)
+
+internal const val PRIMERO_ENTREGA_EL_CAMBIO = "Primero entrega el cambio y toca «Listo»."
+
+/**
+ * hz:52819893:D7: el MISMO aviso del cobro («Entrega el cambio $10» y su «Listo») en la cuenta de la mesa, para el cambio que el
+ * cobro dejó sin «Listo» (p. ej. la cajera tocó «Volver a Mesas»). Va arriba, sin tapar la cuenta; sin cambios no pinta nada.
+ *
+ * Codex D7 r1: aquí SIEMPRE dice a quién le toca (#1): fuera del cobro la cajera ya no tiene el pago enfrente, y sin red la cuenta
+ * leída puede no traer los abonos. Y nunca pasa de la mitad del alto disponible, con desplazamiento (#2): en una pantalla baja
+ * (la N86 en horizontal) varios cambios se comían la cuenta; así «Listo», las pestañas y la cuenta siempre se alcanzan.
+ */
+@Composable
+internal fun AvisoDelCambioDeLaCuenta(
+    cambios: List<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa>,
+    onListo: (List<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa>) -> Unit,
+) {
+    if (cambios.isEmpty()) return
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        Modifier.padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm),
+    ) {
+        val tope = if (maxHeight == androidx.compose.ui.unit.Dp.Infinity) Modifier
+            else Modifier.heightIn(max = maxHeight / 2).verticalScroll(rememberScrollState())
+        Box(tope) {
+            com.avoqado.pos.payment.presentation.CambioConfirmadoDeMesa(cambios, pagosDeLaCuenta = Int.MAX_VALUE) { onListo(cambios) }
+        }
+    }
+}
+
 // MARK: - Acciones panel (level 1 — only actions that actually work today;
 // Mover/Asignar/Cortesía-de-cuenta land with their server endpoints)
 
@@ -2623,6 +2607,8 @@ internal fun TableActionsPanel(
     cuentaSinLeer: Boolean = false,
     /** Sin conexión: cambia el motivo del bloqueo y pinta el ícono de nube. */
     isOffline: Boolean = false,
+    /** hz:52819893:D7: hay un cambio por entregar a la vista: «Dividir la cuenta» espera a «Listo». */
+    cambioPorEntregar: Boolean = false,
     /** Se dispara al tocar un botón gris, con el motivo en lenguaje de mesero. */
     onBlocked: (String) -> Unit = {},
     /** Motivo del último botón gris tocado. Persiste hasta cerrarlo. */
@@ -2724,15 +2710,19 @@ internal fun TableActionsPanel(
                 )
                 ActionPill(
                     label = "Dividir la cuenta",
-                    enabled = hasSent,
-                    blockedReason = if (isOffline) {
+                    // hz:52819893:D7 (como Codex recibo r4 en el cobro): sus partes iguales cobraban el resto con un recibo sin el
+                    // aviso del cambio, y el cliente del abono podía irse sin su cambio. Gris con el motivo, como las demás.
+                    enabled = hasSent && !cambioPorEntregar,
+                    blockedReason = if (cambioPorEntregar) {
+                        PRIMERO_ENTREGA_EL_CAMBIO
+                    } else if (isOffline) {
                         "Dividir por puesto necesita internet. Se habilita solo cuando vuelva la señal."
                     } else if (cuentaSinLeer) {
                         CUENTA_SIN_LEER_ESPERA
                     } else {
                         "Primero envía la ronda a cocina."
                     },
-                    blockedByConnection = isOffline,
+                    blockedByConnection = isOffline && !cambioPorEntregar,
                     onBlocked = onBlocked,
                     onClick = onDividir,
                     modifier = Modifier.weight(1f),
