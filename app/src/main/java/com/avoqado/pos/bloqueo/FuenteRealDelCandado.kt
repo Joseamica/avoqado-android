@@ -8,8 +8,11 @@ import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.giftcards.data.SolicitudesDeTarjetaStore
 import com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator
 import com.avoqado.pos.maquina.CobroEnMaquinaDao
+import com.avoqado.pos.maquina.CobroEnMaquinaEntity
 import com.avoqado.pos.maquina.EstadoDelIntento
 import com.avoqado.pos.maquina.MaquinaDeEfectivo
+import com.avoqado.pos.maquina.esDeOtraPc
+import com.avoqado.pos.maquina.esIncidenciaSinDuda
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.domain.PendientesDeTarjeta
 import com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa
@@ -60,12 +63,20 @@ class FuenteRealDelCandado @Inject constructor(
     }
 
     /**
-     * Un folio abierto (`EN_CURSO`) o sin desenlace (`ESPERANDO`: también el que la recuperación dejó al reiniciar), o la máquina
-     * cobrando ahora. Lo de memoria al final: es lo que cambia primero cuando la cajera inicia el cobro (Codex bloqueo r1 #2).
+     * Un folio abierto (`EN_CURSO`) o una duda (`ESPERANDO`: también la que la recuperación dejó al reiniciar) cuya resolución todavía
+     * puede llegar a esta PC, o la máquina cobrando ahora. Lo de memoria al final: es lo que cambia primero cuando la cajera inicia el
+     * cobro (Codex bloqueo r1 #2).
      */
     override suspend fun maquinaCobrando(): Boolean =
-        cobrosEnMaquinaDao.puedenFrenar().any { it.estado == EstadoDelIntento.EN_CURSO || it.estado == EstadoDelIntento.ESPERANDO } ||
-            maquina.cobrandoAhora()
+        cobrosEnMaquinaDao.puedenFrenar().any {
+            it.estado == EstadoDelIntento.EN_CURSO || (it.estado == EstadoDelIntento.ESPERANDO && esperaSuResolucion(it))
+        } || maquina.cobrandoAhora()
+
+    /**
+     * La misma regla con que la PC sigue preguntando por una duda (`SubidaDeLaMaquina.consultable`): una de OTRA PC o que el SERVIDOR
+     * guardó sólo como incidencia ya no espera nada aquí, y no deja la caja sin taparse para siempre (Codex bloqueo r2).
+     */
+    private fun esperaSuResolucion(fila: CobroEnMaquinaEntity) = !fila.esDeOtraPc() && !fila.esIncidenciaSinDuda()
 
     override suspend fun sinEnviarParaElRelevo() =
         com.avoqado.pos.settings.sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository)

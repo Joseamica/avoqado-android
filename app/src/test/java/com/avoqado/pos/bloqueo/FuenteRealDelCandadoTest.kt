@@ -16,9 +16,10 @@ import org.junit.Test
  */
 class FuenteRealDelCandadoTest {
 
-    private fun folio(estado: String) = CobroEnMaquinaEntity(
+    private fun folio(estado: String, conflicto: String? = null, respuestaServidor: String? = null) = CobroEnMaquinaEntity(
         referenceCC = "AQ000000000001", venueId = "v1", llaveDeVenta = "venta-1", pedidoJson = "{}",
         saleCents = 10_000, tipCents = 0, dueCents = 10_000, saleShiftId = null, quoteId = null, creadoEn = 0, estado = estado,
+        conflicto = conflicto, respuestaServidor = respuestaServidor,
     )
 
     private fun fuente(vararg folios: CobroEnMaquinaEntity) = FuenteRealDelCandado(
@@ -42,5 +43,14 @@ class FuenteRealDelCandadoTest {
         assertTrue(fuente(folio(EstadoDelIntento.EN_CURSO)).maquinaCobrando())
         assertFalse("Pagado: el dinero ya tiene desenlace", fuente(folio(EstadoDelIntento.PAGADO)).maquinaCobrando())
         assertFalse(fuente().maquinaCobrando())
+    }
+
+    @Test fun `P1 una duda que ya no espera resolucion en esta PC no deja la caja sin taparse para siempre`() = runTest {
+        // Codex bloqueo r2 (regresión de 1f17f59c): el SERVIDOR la guardó sólo como incidencia, o es de OTRA PC. La PC ya no pregunta
+        // por ella (`SubidaDeLaMaquina.consultable`): no hay resolución que vaya a llegar aquí.
+        val incidencia = folio(EstadoDelIntento.ESPERANDO, "Guardado como incidencia", """{"code":"CASH_MACHINE_CLOSE_IMPOSSIBLE"}""")
+        assertFalse(fuente(incidencia).maquinaCobrando())
+        val deOtraPc = folio(EstadoDelIntento.ESPERANDO, "De otra PC", """{"details":{"motivo":"OTRA_PC"}}""")
+        assertFalse(fuente(deOtraPc).maquinaCobrando())
     }
 }
