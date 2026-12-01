@@ -631,6 +631,9 @@ class KioskDriver @Inject constructor(
     /** PIN malos seguidos en ESTE aparato; al 3.º, 30 s de espera (aparte del tope del SERVIDOR). */
     private var pinMalos = 0
 
+    /** El `actionId` del toque cuya respuesta espera el panel (Codex código r7 #39). */
+    private var toqueEsperado: String? = null
+
     /** Hasta cuándo (ms monótonos) no se acepta otro PIN, y si la espera la puso el SERVIDOR (429). Sobrevive a cerrar el panel. */
     private var esperaHasta: Long? = null
     private var esperaDelServidor = false
@@ -689,6 +692,9 @@ class KioskDriver @Inject constructor(
         val actionId = UUID.randomUUID().toString()
         val sello = kioskCheckIn.sesion()
         coachPinIdle?.cancel()
+        // Codex código r7 #39: el panel espera ESTE toque. Una respuesta de un toque anterior (otra coach, antes de un cambio de
+        // sucursal) ya no se enseña aquí.
+        toqueEsperado = actionId
         kiosk.show(c.copy(pin = "", sending = true, aviso = null))
         coachSend = scope.launch {
             val primera = kioskCheckIn.coachClock(pin, actionId, sello)
@@ -697,8 +703,10 @@ class KioskDriver @Inject constructor(
             // comprobación y el envío (r6 #35), la petición lleva la generación del toque y `AuthInterceptor` no la deja salir.
             val mismaSesion = kioskCheckIn.sesion() == sello
             val res = if (perdida(primera.exceptionOrNull()) && mismaSesion) kioskCheckIn.coachClock(pin, actionId, sello) else primera
-            // Se apagó el kiosco o cambió la sesión mientras tanto: ya no hay a quién decírselo.
-            if (coach()?.sending != true) return@launch
+            // Se apagó el kiosco o cambió la sesión mientras tanto, o el panel ya espera el toque de otra persona: ya no hay a
+            // quién decírselo.
+            if (toqueEsperado != actionId || coach()?.sending != true) return@launch
+            toqueEsperado = null
             res.fold(
                 onSuccess = { r ->
                     pinMalos = 0

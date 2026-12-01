@@ -401,6 +401,35 @@ class KioskCoachYCompraTest {
     }
 
     /**
+     * Codex código r7 #39: COACH A toca «Registrar» → la D3 cambia de sucursal y vuelve a la bienvenida → COACH B toca
+     * «Registrar» → llega primero la respuesta de A. Tapaba el panel de B (y la de B se descartaba). Cada respuesta sólo se
+     * enseña si es del toque que el panel sigue esperando.
+     */
+    @Test
+    fun `r7 39 - la respuesta vieja de otra coach no ocupa el panel de la que sigue esperando`() = prueba {
+        val deA = CompletableDeferred<Result<CoachClock>>()
+        val deB = CompletableDeferred<Result<CoachClock>>()
+        coEvery { api.coachClock(any(), any(), any()) } coAnswers { if (firstArg<String>() == "1111") deA.await() else deB.await() }
+        arrancar()
+        invocar(kiosk.onCoach)
+        pin("1111")
+        invocar(kiosk.onCoachRegister) // A
+        kiosk.forgetRoster() // cambió la sucursal: la D3 vuelve a la bienvenida
+        runCurrent()
+        invocar(kiosk.onCoach)
+        pin("2222")
+        invocar(kiosk.onCoachRegister) // B
+
+        deA.complete(Result.success(CoachClock(CoachResultado.CLOCKED_IN, "Ana", "2026-11-30T12:02:00.000Z", null)))
+        runCurrent()
+        assertTrue("la respuesta de A tapó el panel de B", coach().sending)
+
+        deB.complete(Result.success(CoachClock(CoachResultado.CLOCKED_OUT, "Bea", "2026-11-30T12:02:00.000Z", null)))
+        runCurrent()
+        assertEquals(CoachAviso.Hecho(CoachResultado.CLOCKED_OUT, "Bea", "6:02"), coach().aviso)
+    }
+
+    /**
      * Founder (1-dic): el aviso de éxito del Coach («✅ Entrada registrada · …») trae «Listo», que regresa a la lista al
      * instante. No cancela nada pendiente: aquí, el código de una alumna que sigue en camino.
      */
