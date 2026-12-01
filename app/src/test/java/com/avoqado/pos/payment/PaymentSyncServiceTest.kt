@@ -307,6 +307,22 @@ class PaymentSyncServiceTest {
     // así que el reloj de pared casi no avanza y el bucle gira sin fin. En producción no
     // se nota; en test cuelga la suite entera (medido: 673s en un solo caso).
 
+    // hz:52819893:D9 (Codex r4 #2 y r5): «Reintentar» sobre una fila fallida vieja recibe el rechazo que el SERVIDOR recuerda y la cola
+    // la retiene con su motivo. El desenlace dice ESE motivo y se arma fuera del tope de espera.
+    @Test
+    fun `D9 el reintento que la cola retiene devuelve el aviso de su motivo`() =
+        runTest(timeout = 15.seconds) {
+            val fallida = conCaptura(pendingPayment()).copy(syncStatus = PaymentSyncStatus.FAILED.name, lastError = "Error del servidor (503)")
+            val retenida = fallida.copy(q15Reason = ConciliacionDelCobro.CUENTA_CAMBIO, lastError = "Error 409: {}")
+            coEvery { dao.findForVenue("venue-123", "local-pay-1") } returnsMany listOf(fallida, retenida)
+            coEvery { dao.syncStatusOf("local-pay-1") } returns PaymentSyncStatus.FAILED.name
+            coEvery { dao.lastErrorOf("local-pay-1") } returns "Error 409: {}"
+
+            val outcome = service.retryFailedPayment("local-pay-1")
+
+            assertEquals(PaymentSyncService.RetryOutcome.Rejected(ConciliacionDelCobro.AVISO_CUENTA_CAMBIO), outcome)
+        }
+
     @Test
     fun `retryFailedPayment deja de esperar en vez de girar cuando la fila sigue pendiente`() =
         runTest(timeout = 15.seconds) {

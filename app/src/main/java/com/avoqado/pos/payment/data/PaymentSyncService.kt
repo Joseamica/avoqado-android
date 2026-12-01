@@ -1268,27 +1268,33 @@ class PaymentSyncService @Inject constructor(
         // colgaba la suite — bajo runTest delay() es tiempo virtual y vuelve al
         // instante, así que el reloj de pared no avanzaba y el bucle giraba sin fin
         // hasta agotar el heap.
-        return withTimeoutOrNull(12_000) {
-            var outcome: RetryOutcome? = null
-            while (outcome == null) {
-                outcome = when (dao.syncStatusOf(id)) {
-                    // La fila desaparece si otra pasada ya la limpió: se aplicó.
-                    PaymentSyncStatus.SYNCED.name -> RetryOutcome.Applied
-                    null -> RetryOutcome.StillQueued
-                    // hz:52819893:D9 (Codex r4 #2): si este reintento recibió el rechazo que el SERVIDOR recuerda, la fila quedó RETENIDA con
-                    // su motivo: el gerente lee ESE motivo, no «reintenta cuando el servidor esté disponible» (esa llave ya no sale).
-                    PaymentSyncStatus.FAILED.name -> RetryOutcome.Rejected(rechazoDelReintento(dao.findForVenue(venue, id)?.q15Reason, dao.lastErrorOf(id)))
-                    else -> {
-                        delay(400)
-                        null
+        // hz:52819893:D9 (Codex r5): dentro del tope sólo se ESPERA a que la fila termine. El desenlace se arma afuera: antes, las
+        // lecturas del error (y ahora del motivo) corrían dentro del tope y, si vencía entre ellas, un rechazo ya guardado salía como
+        // «sigue en cola».
+        val estado = withTimeoutOrNull(12_000) {
+            var visto: String? = null
+            var terminada = false
+            while (!terminada) {
+                when (val ahora = dao.syncStatusOf(id)) {
+                    // La fila desaparece (null) si otra pasada ya la limpió.
+                    null, PaymentSyncStatus.SYNCED.name, PaymentSyncStatus.FAILED.name -> {
+                        visto = ahora ?: SIN_FILA
+                        terminada = true
                     }
+                    else -> delay(400)
                 }
             }
-            outcome
+            visto
         }
-        // Tope alcanzado sin resolución: genuinamente en cola (sin red o server
-        // lento). No es éxito ni rechazo.
-            ?: RetryOutcome.StillQueued
+        return when (estado) {
+            PaymentSyncStatus.SYNCED.name -> RetryOutcome.Applied
+            // Si este reintento recibió el rechazo que el SERVIDOR recuerda, la fila quedó RETENIDA con su motivo: el gerente lee ESE
+            // motivo, no «reintenta cuando el servidor esté disponible» (esa llave ya no sale; Codex r4 #2).
+            PaymentSyncStatus.FAILED.name ->
+                RetryOutcome.Rejected(rechazoDelReintento(dao.findForVenue(venue, id)?.q15Reason, dao.lastErrorOf(id)))
+            // Sin fila, o tope alcanzado sin resolución: genuinamente en cola (sin red o server lento). No es éxito ni rechazo.
+            else -> RetryOutcome.StillQueued
+        }
     }
 
     /**
@@ -1761,6 +1767,9 @@ class PaymentSyncService @Inject constructor(
         }
     }
 }
+
+/** [PaymentSyncService.retryFailedPayment]: la fila ya no está (distinto de «venció el tope», que es null). */
+private const val SIN_FILA = ""
 
 /** Lo que se le dice al gerente tras un reintento rechazado: el aviso del motivo con que la cola retuvo la fila, o el error crudo. PURA. */
 internal fun rechazoDelReintento(motivo: String?, lastError: String?): String? =
