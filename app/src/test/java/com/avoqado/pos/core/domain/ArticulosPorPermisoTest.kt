@@ -32,8 +32,12 @@ class ArticulosPorPermisoTest {
     private val permisosDelCatalogo = setOf("menu:create", "menu:update", "menu:delete", "tpv-products:write")
 
     /** Todo lo que deja escribir algo dentro de «Artículos», con sus comodines de fábrica. */
-    private val todoLoDeArticulos = RoleManager.PERMISOS_DE_ARTICULOS.toSet() +
-        setOf("discounts:*", "coupons:*", "creditPacks:*", "menu:*")
+    private val todoLoDeArticulos = setOf(
+        "tpv-products:write", "menu:create", "menu:update", "menu:delete", "menu:*",
+        "discounts:create", "discounts:update", "discounts:delete", "discounts:*",
+        "coupons:create", "coupons:update", "coupons:delete", "coupons:*",
+        "creditPacks:create", "creditPacks:update", "creditPacks:delete", "creditPacks:*",
+    )
 
     /** La lista de fábrica de Gerente, sin lo que el dueño apagó. */
     private fun gerenteSin(vararg apagados: String) = PermisosRealesDelServer.MANAGER - apagados.toSet()
