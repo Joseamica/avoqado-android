@@ -166,6 +166,9 @@ class OrdersViewModel @Inject constructor(
 
     // MARK: - Init
 
+    /** El observador de la búsqueda ([observeSearch]): el relevo lo apaga para vaciar el texto sin que eso pida la lista. */
+    private var observadorDeBusqueda: kotlinx.coroutines.Job? = null
+
     init {
         // La carga inicial la dispara la UI vía el gate (autoRefresh).
         observeSearch()
@@ -190,7 +193,11 @@ class OrdersViewModel @Inject constructor(
                 // La página en vuelo de la sesión anterior NO se corta (ni aquí ni en `refreshNow`): su respuesta pone la copia al
                 // día y avisa los cierres, como sin relevo; no se pinta porque ya no es la consulta vigente.
                 cargandoMas = null
+                // Codex código r8 #1: vaciar la búsqueda NO pide nada (este modelo puede seguir vivo sin pantalla). El observador se
+                // apaga antes (con lo que tuviera pendiente) y vuelve a arrancar limpio: su drop(1) descarta el texto vacío.
+                observadorDeBusqueda?.cancel()
                 _searchText.value = ""
+                observeSearch()
                 clearSelection()
                 gate.invalidate()
                 gate.resetCooldown()
@@ -486,7 +493,7 @@ class OrdersViewModel @Inject constructor(
 
     @OptIn(FlowPreview::class)
     private fun observeSearch() {
-        viewModelScope.launch {
+        observadorDeBusqueda = viewModelScope.launch {
             _searchText
                 // drop(1) ANTES del debounce: la emisión inicial cruda no es una
                 // búsqueda del usuario (la lección del fix de Transacciones — con
