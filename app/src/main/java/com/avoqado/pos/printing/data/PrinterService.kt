@@ -65,6 +65,9 @@ private const val PAPER_STATUS_TIMEOUT_MS = 1500
 /** Connection timeout in milliseconds */
 private const val CONNECTION_TIMEOUT_MS = 10_000L
 
+/** Kiosco (r4 #40): lo más que espera el recibo de una compra, fila incluida. Al vencer suelta la fila y no reintenta. */
+internal const val KIOSK_PRINT_TIMEOUT_MS = 15_000L
+
 /**
  * Ventana CORTA para "¿esta impresora responde?" — usada sólo por
  * [PrinterService.probarTodas] al abrir Ajustes › Impresoras. Deliberadamente
@@ -1361,6 +1364,58 @@ class PrinterService @Inject constructor(
 
     suspend fun printGiftCardCertificate(c: CertificadoDeTarjeta): PrintOutcome =
         imprimirEnRecibos { it.generateGiftCardCertificate(c) }
+
+    /** El plazo del recibo del kiosco ([KIOSK_PRINT_TIMEOUT_MS]); las pruebas lo acortan para usar el reloj de verdad. */
+    internal var kioskPrintTimeoutMs = KIOSK_PRINT_TIMEOUT_MS
+
+    /** ¿Este aparato trae impresora integrada con cabezal? Sin ella (T3 Pro, WINDOWS) el kiosco no ofrece [Imprimir recibo]. */
+    suspend fun tieneIntegrada(): Boolean =
+        runCatching { innerPrinter.ensureBound() && innerPrinter.hasPhysicalPrinter }.getOrDefault(false)
+
+    /**
+     * Kiosco (diseño r3 #16, r4 #40): el recibo de una compra, SIEMPRE en la integrada y por SU fila: con el `id` de la
+     * integrada guardada, así espera turno con sus recibos y comandas en [turnoPorImpresora]; sin guardada, el mismo id del
+     * respaldo automático de recibos.
+     * - [sigueALaVista] se pregunta justo antes del primer byte ([GuardaDelPrimerByte]): si la pantalla ya cambió, no sale nada.
+     * - Codex código r1 #17: las llamadas a Sunmi son síncronas y pueden trabarse. Todo el trabajo corre aparte ([fondo], IO) y
+     *   quien llama espera a lo más [KIOSK_PRINT_TIMEOUT_MS]: al vencer recibe la falla SIN esperar al hardware, el trabajo se
+     *   cancela (suelta la fila en cuanto el hardware regresa) y no se reintenta.
+     * - Codex código r2 #17: si el hardware regresa DESPUÉS de vencido el plazo, la guarda del primer byte ya dice que no: un
+     *   trabajo vencido nunca manda bytes, aunque el folio siga a la vista.
+     */
+    suspend fun printKioskPurchaseReceipt(recibo: ReciboDeCompraDelKiosco, sigueALaVista: () -> Boolean): PrintOutcome {
+        val vencido = java.util.concurrent.atomic.AtomicBoolean(false)
+        // Codex código r7 #42: la guarda compara contra el plazo con el reloj de verdad. La marca [vencido] la prende quien
+        // espera al procesar el vencimiento, y su hilo (el de la pantalla) puede estar ocupado justo entonces.
+        val limite = System.nanoTime() + kioskPrintTimeoutMs * 1_000_000
+        val trabajo = fondo.async {
+            if (!tieneIntegrada()) return@async PrintOutcome.NoPrinter
+            val integrada = _savedPrinters.value.firstOrNull { it.connectionTypeEnum == PrinterConnectionType.INTERNAL }
+                ?: selectDefaultPrinter(PrinterRole.RECEIPT, emptyList(), integratedAvailable = true, integratedPaperWidthMm = innerPrinter.paperWidthMm)
+                ?: return@async PrintOutcome.NoPrinter
+            withContext(GuardaDelPrimerByte { !vencido.get() && System.nanoTime() < limite && sigueALaVista() }) {
+                sendData(escposFor(integrada).generateKioskPurchaseReceipt(recibo), integrada)
+            }
+            PrintOutcome.Printed(1)
+        }
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(kioskPrintTimeoutMs) { trabajo.await() } ?: run {
+                vencido.set(true)
+                trabajo.cancel()
+                PrintOutcome.Failed("La impresora integrada no contestó")
+            }
+        } catch (e: PermisoParaImprimirVencido) {
+            PrintOutcome.Failed("La compra ya no está a la vista")
+        } catch (e: PrinterException.OutOfPaper) {
+            PrintOutcome.OutOfPaper
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            vencido.set(true)
+            trabajo.cancel()
+            throw e
+        } catch (e: Exception) {
+            PrintOutcome.Failed(e.message ?: "Error al imprimir")
+        }
+    }
 
     private suspend fun imprimirEnRecibos(armar: (ESCPOSPrinter) -> ByteArray): PrintOutcome {
         val printer = getDefaultPrinterWithHardwareFallback(PrinterRole.RECEIPT)

@@ -9,6 +9,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +36,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import com.avoqado.pos.designsystem.components.AtajoDeTeclado
+import com.avoqado.pos.designsystem.components.EstrellaRedonda
 import com.avoqado.pos.designsystem.components.EstrellasDeCalificacion
 import com.avoqado.pos.designsystem.components.textoDeLaCalificacion
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -107,25 +113,48 @@ fun RatingScreen(
             colorVacio = MaterialTheme.colorScheme.outlineVariant,
         )
 
-        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
 
-        Text(
-            text = textoDeLaCalificacion(rating),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = if (rating > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        // La palabra es de las estrellas, no un botón más (founder, 1-dic: «Muy buena», «Continuar» y «Omitir» eran tres
+        // renglones negros iguales y se confundían). Va pegada a las estrellas, como etiqueta ámbar con su estrellita; los
+        // botones quedan aparte, más abajo: «Continuar» ancho y «Omitir» en gris.
+        val fondoDeLaPalabra by animateColorAsState(
+            if (rating > 0) Warning.copy(alpha = 0.16f) else Color.Transparent,
+            label = "fondo-de-la-palabra",
         )
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(fondoDeLaPalabra)
+                .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (rating > 0) {
+                Icon(EstrellaRedonda, contentDescription = null, tint = Warning, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xs))
+            }
+            Text(
+                text = textoDeLaCalificacion(rating),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (rating > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
-        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl + AvoqadoTheme.spacing.sm))
 
         PrimaryButton(
             text = "Continuar",
             onClick = { onRatingSubmitted(rating) },
             enabled = rating > 0,
+            modifier = Modifier.widthIn(min = 280.dp),
         )
 
-        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
 
-        TextButton(onClick = onSkip) {
+        TextButton(
+            onClick = onSkip,
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+        ) {
             Text("Omitir")
             TeclaDeAtajo("F12", Modifier.padding(start = AvoqadoTheme.spacing.sm))
         }

@@ -88,7 +88,7 @@ class KioskCheckInSinRedTest {
     }
 
     private fun TestScope.arrancar() {
-        KioskDriver(kiosk, mockk(relaxed = true), api, dao, retrier).apply {
+        KioskDriver(kiosk, mockk(relaxed = true), api, dao, retrier, mockk(relaxed = true)).apply {
             mono = { (monoMs ?: testScheduler.currentTime) * 1_000_000 }
             attach()
         }

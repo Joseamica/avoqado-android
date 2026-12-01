@@ -46,5 +46,6 @@ internal const val DASHBOARD_URL = "https://dashboard.avoqado.io"
 internal fun ligaDeImpresorasDelPanel(venueSlug: String?, puedeEditar: Boolean): String? {
     if (!puedeEditar) return null
     val slug = venueSlug?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    return "$DASHBOARD_URL/venues/${URLEncoder.encode(slug, "UTF-8")}/print-stations"
+    // La ruta sale del directorio de enlaces: escrita a mano aquí apuntaba a /print-stations, que no existe (hz:24296dac:D1).
+    return "$DASHBOARD_URL/venues/${URLEncoder.encode(slug, "UTF-8")}/${com.avoqado.pos.settings.domain.EnElPanelWeb.ESTACIONES_DE_IMPRESION.ruta}"
 }
