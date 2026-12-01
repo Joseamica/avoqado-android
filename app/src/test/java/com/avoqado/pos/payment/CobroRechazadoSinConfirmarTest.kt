@@ -1153,7 +1153,8 @@ class CobroRechazadoSinConfirmarTest {
         assertFalse("una pantalla del cobro cierra sin borrar los apartados", codigo.contains("onCancel=onCancel,"))
         assertTrue(codigo.contains("if(viewModel.descartarApartadosDeEstaVenta())salirSinCobrar()"))
         assertTrue(codigo.contains("valsalirSinCobrar:()->Unit={viewModel.alSalirSinCobrar();onCancel()}"))
-        assertTrue(codigo.contains("onCancel={viewModel.cancelarVenta()}.takeIf{(currentStateas?PaymentFlowState.Processing)?.efectivoEnVuelo!=true}"))
+        // Con el efectivo en vuelo (o registrando el último pago) no se ofrece «Cancelar»; si no, cancela la venta.
+        assertTrue(codigo.contains("registrandoUltimo||(currentStateas?PaymentFlowState.Processing)?.efectivoEnVuelo==true->nullelse->({viewModel.cancelarVenta()})"))
     }
 
     private fun leerFuente(rutaRelativa: String): String {

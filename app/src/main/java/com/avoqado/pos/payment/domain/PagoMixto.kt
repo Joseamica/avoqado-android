@@ -14,6 +14,18 @@ data class PagoDeLaCuenta(
 
 enum class CierreDeLaCuenta { CANCELADA, CERRADA }
 
+/** Cada instancia distingue un último pago preparado, incluso si otro tiene los mismos importes. */
+class UltimoPagoDeMesa(
+    val montoCents: Int,
+    val etiqueta: String,
+    val nombreTerminal: String? = null,
+    val recibidoCents: Int? = null,
+    val cambioCents: Int? = null,
+    val redondeoCents: Int = 0,
+    val propinaRegistradaCents: Int? = null,
+    val urlDelReciboDelPago: String? = null,
+)
+
 data class EstadoDeLaCuenta(
     val totalCents: Int,
     val pagadoCents: Int,
