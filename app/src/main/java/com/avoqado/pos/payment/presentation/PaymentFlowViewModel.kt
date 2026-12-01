@@ -4642,6 +4642,11 @@ class PaymentFlowViewModel @Inject constructor(
                 _state.value = LeyendoLaCuenta(Paso.CERRADA, aviso = "La cuenta ya no está abierta.")
             else -> enterInitialState(amount)
         }
+        // 🔴 D2 (30-nov): un «Cobrar» nuevo repinta la pantalla del cliente aunque el estado no cambie. La X (`alSalirSinCobrar`)
+        // deja el estado como estaba y el carrito pinta «Tu compra»; el siguiente cobro por el mismo importe escribía el MISMO
+        // `CollectingRating`, el StateFlow no emitía y el cliente nunca veía las estrellas mientras la caja decía «El cliente está
+        // calificando». El espejo sólo traduce el estado: repetirlo no toca nada más.
+        mirrorToCustomerDisplay(_state.value)
     }
 
     /** Primer paso del cobro según la configuración de la TPV (calificación → propina → método). */
