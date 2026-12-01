@@ -29,7 +29,7 @@ import java.io.IOException
 
 /**
  * Bloqueo de pantalla con PIN (hz:5e806e4b): `screen-unlock` y `switch-user`. Un `SWITCHED` se instala con el MISMO código de
- * «Cambiar usuario» y el verificador de quien entra va en el MISMO bloque que instala su sesión. Sin respuesta o 5xx ⇒ sin respuesta;
+ * «Cambiar usuario» y el verificador de quien entra va en la MISMA escritura que su sesión. Sin respuesta o 5xx ⇒ sin respuesta;
  * cualquier otra respuesta se respeta.
  */
 class AuthRepositoryDestapeTest {
@@ -70,18 +70,17 @@ class AuthRepositoryDestapeTest {
         assertEquals(RespuestaDelServidor.Abierto("sv-ana:4"), repository.destaparPantalla("1234", puedeRelevo = true))
     }
 
-    @Test fun `P1 SWITCHED se instala como Cambiar usuario con el verificador de quien entra en el mismo bloque`() = runTest {
+    @Test fun `P1 SWITCHED se instala como Cambiar usuario con el verificador de quien entra en la misma escritura`() = runTest {
         coEvery { apiService.screenUnlock("venue-1", ScreenUnlockRequest("2468", true)) } returns ScreenUnlockResponse(
             result = "SWITCHED", pinVersion = "sv-lupita:1", accessToken = tokenDeLupita, refreshToken = "r", user = lupita,
         )
         val guardado = slot<VerificadorDePin>()
-        every { secureStorage.escribirVerificadorDePin(capture(guardado)) } returns true
+        every { secureStorage.saveLogin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), capture(guardado)) } returns true
 
         assertEquals(RespuestaDelServidor.Entro("Lupita"), repository.destaparPantalla("2468", puedeRelevo = true))
         verifyOrder {
             secureStorage.instalarSiSigue(any(), any())
-            secureStorage.saveLogin("staff-lupita", "lupita@x.com", "Lupita", null, "venue-1", "Local", null, "CASHIER", tokenDeLupita, "r", any(), any(), any())
-            secureStorage.escribirVerificadorDePin(any())
+            secureStorage.saveLogin("staff-lupita", "lupita@x.com", "Lupita", null, "venue-1", "Local", null, "CASHIER", tokenDeLupita, "r", any(), any(), any(), any())
         }
         assertEquals("sid-lupita", guardado.captured.sid)
         assertEquals("sv-lupita:1", guardado.captured.pinVersion)
@@ -93,7 +92,7 @@ class AuthRepositoryDestapeTest {
             success = true, accessToken = tokenDeLupita, refreshToken = "r", user = lupita, pinVersion = "sv-lupita:1",
         )
         val guardado = slot<VerificadorDePin>()
-        every { secureStorage.escribirVerificadorDePin(capture(guardado)) } returns true
+        every { secureStorage.saveLogin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), capture(guardado)) } returns true
 
         assertTrue(repository.switchUser("2468") is SwitchUserResult.Success)
         assertEquals("staff-lupita", guardado.captured.staffId)

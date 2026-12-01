@@ -266,8 +266,9 @@ class AuthRepository @Inject constructor(
      * «Cambiar usuario» de hoy, tal cual: instala la sesión de quien entró con su PIN. Lo usan Más (`switch-user`) y el candado de la
      * pantalla (`screen-unlock` con `SWITCHED`), con el MISMO código (bloqueo de pantalla, hz:5e806e4b).
      *
-     * 🔴 El verificador local del PIN de quien entra se guarda en el MISMO bloque que instala su sesión (si el SERVIDOR mandó su
-     * `pinVersion`): nunca queda una sesión de B con el verificador de A. Se calcula ANTES (PBKDF2 tarda) y fuera del candado.
+     * 🔴 El verificador local del PIN de quien entra se guarda en la MISMA escritura que su sesión (si el SERVIDOR mandó su
+     * `pinVersion`): nunca queda en disco una sesión de B sin su verificador ni con el de A. Se calcula ANTES (PBKDF2 tarda) y fuera
+     * del candado.
      */
     private suspend fun instalarRelevo(response: com.avoqado.pos.auth.data.model.LoginResponse, sello: Long, pin: String): SwitchUserResult {
         val user = response.user
@@ -280,8 +281,9 @@ class AuthRepository @Inject constructor(
 
         // Reemplaza la sesión ENTERA: rol y permisos incluidos. Es lo que hace que el menú, los
         // botones y lo que se ve se repinten para quien acaba de entrar.
+        var guardada = true
         val instalada = secureStorage.instalarSiSigue(sello) {
-            secureStorage.saveLogin(
+            guardada = secureStorage.saveLogin(
                 userId = user.id,
                 email = user.email,
                 firstName = user.firstName,
@@ -295,6 +297,8 @@ class AuthRepository @Inject constructor(
                 venueTimezone = venue.timezone,
                 venuePermissions = venue.permissions,
                 permisosVigentes = venue.permisosVigentes,
+                // El verificador del PIN de quien entra va en la MISMA escritura que su sesión (Codex bloqueo r1 #4).
+                verificadorDePin = verificador,
             )
 
             // 🔴 `venuesList` TAMBIÉN se reemplaza. Se descubrió en el simulador de iPad, donde la
@@ -309,11 +313,17 @@ class AuthRepository @Inject constructor(
             // siguen saliendo a nombre del anterior. El cajero puede cambiarlo enseguida desde
             // Cobrar, sin PIN — eso no se toca.
             venderComoQuienEntra(user.id, user.firstName, user.lastName, user.email)
-            verificador?.let { secureStorage.escribirVerificadorDePin(it) }
         }
         if (instalada == null) {
             Log.w("🔐", "PIN tardío: ya entró otra persona en este aparato, no se instala")
             return SwitchUserResult.Error(OTRA_PERSONA_ENTRO)
+        }
+        if (verificador != null && !guardada) {
+            // El disco no aceptó la sesión de quien entró (con su verificador se espera al disco): no se dice «listo» con una sesión
+            // que se perdería al reiniciar. Se cierra (como una sesión vencida) y se vuelve a entrar con contraseña.
+            Log.e("🔐", "El relevo no se pudo guardar en el aparato: se cierra la sesión")
+            secureStorage.clearSessionSiSigueLaGeneracion(instalada)
+            return SwitchUserResult.Error("No se pudo guardar el cambio de usuario en este aparato. Vuelve a iniciar sesión.")
         }
 
         Log.d("🔐", "✅ Cambio de usuario: ${user.email} (${venue.role})")

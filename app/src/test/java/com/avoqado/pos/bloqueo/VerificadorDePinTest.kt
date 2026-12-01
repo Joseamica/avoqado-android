@@ -185,7 +185,14 @@ class VerificadorDePinTest {
 
     /** Un [SecureStorage] sin Android: sus preferencias cifradas son un mapa en memoria (patrón de `SolicitudesDeTarjetaTest`). */
     object AlmacenDePrueba {
-        fun nuevo(): Pair<SecureStorage, MutableMap<String, String?>> {
+        /**
+         * [escrituras]: cada escritura que llegaría al disco, en orden (un corte de corriente deja cualquiera de ellas). [fallaElCommit]: el
+         * disco no aceptó un `commit` (devuelve false).
+         */
+        fun nuevo(
+            escrituras: MutableList<Map<String, String?>>? = null,
+            fallaElCommit: () -> Boolean = { false },
+        ): Pair<SecureStorage, MutableMap<String, String?>> {
             val values = mutableMapOf<String, String?>()
             fun preferencias(): SharedPreferences {
                 val prefs = mockk<SharedPreferences>()
@@ -198,8 +205,13 @@ class VerificadorDePinTest {
                     every { editor.putString(any(), any()) } answers { cambios[firstArg()] = secondArg(); editor }
                     every { editor.putBoolean(any(), any()) } answers { cambios[firstArg()] = secondArg<Boolean>().toString(); editor }
                     every { editor.remove(any()) } answers { cambios[firstArg()] = null; editor }
-                    every { editor.commit() } answers { values.putAll(cambios); values.entries.removeIf { it.value == null }; true }
-                    every { editor.apply() } answers { values.putAll(cambios); values.entries.removeIf { it.value == null } }
+                    every { editor.commit() } answers {
+                        if (fallaElCommit()) return@answers false
+                        values.putAll(cambios); values.entries.removeIf { it.value == null }; escrituras?.add(values.toMap()); true
+                    }
+                    every { editor.apply() } answers {
+                        values.putAll(cambios); values.entries.removeIf { it.value == null }; escrituras?.add(values.toMap())
+                    }
                     editor
                 }
                 return prefs

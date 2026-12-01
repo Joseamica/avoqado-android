@@ -851,27 +851,44 @@ class SecureStorage @Inject constructor(
         venueTimezone: String? = null,
         venuePermissions: List<String> = emptyList(),
         permisosVigentes: Boolean = false,
-    ) {
-        this.userId = userId
-        this.userEmail = email
-        this.userFirstName = firstName
-        this.userLastName = lastName
-        this.venueId = venueId
-        this.venueName = venueName
-        this.venueSlug = venueSlug
-        this.venueTimezone = venueTimezone
-        this.userRole = role
-        this.accessToken = accessToken
-        this.refreshToken = refreshToken
-        // La marca se apaga ANTES de escribir la lista nueva y se prende después (si el servidor la dio por vigente, H3):
-        // nunca conviven una lista nueva y un `true` viejo.
-        this.listaDePermisosVigente = false
-        this.venuePermissions = venuePermissions
-        this.listaDePermisosVigente = permisosVigentes
-        // Bloqueo de pantalla (hz:5e806e4b): una sesión nueva no hereda el verificador de la anterior. Quien instala un relevo por PIN
-        // escribe el de quien entra DESPUÉS, en el mismo bloque (`AuthRepository.instalarRelevo`).
-        olvidarDelCandado()
+        verificadorDePin: com.avoqado.pos.bloqueo.VerificadorDePin? = null,
+    ): Boolean {
+        // UNA escritura (Codex bloqueo r1 #4): en disco queda la sesión anterior completa o la nueva completa, con su lista de permisos
+        // y su marca (H3), y con el verificador del PIN de quien entra (relevo por PIN, [verificadorDePin]) o sin ninguno: una sesión
+        // nueva nunca hereda el verificador de la anterior.
+        val editor = prefs.edit()
+            .putString(KEY_USER_ID, userId)
+            .putString(KEY_USER_EMAIL, email)
+            .putString(KEY_USER_FIRST_NAME, firstName)
+            .putString(KEY_USER_LAST_NAME, lastName)
+            .putString(KEY_VENUE_ID, venueId)
+            .putString(KEY_VENUE_NAME, venueName)
+            .putString(KEY_VENUE_SLUG, venueSlug)
+            .putString(KEY_VENUE_TIMEZONE, venueTimezone)
+            .putString(KEY_USER_ROLE, role)
+            .putString(KEY_ACCESS_TOKEN, accessToken)
+            .putString(KEY_REFRESH_TOKEN, refreshToken)
+            .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(venuePermissions))
+            .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, permisosVigentes)
+            .remove(KEY_VERIFICADOR_DE_PIN)
+            .remove(KEY_PIN_DE_LA_SESION)
+        val sesion = com.avoqado.pos.bloqueo.sidDelToken(accessToken)?.let { com.avoqado.pos.bloqueo.SesionDelCandado(userId, venueId, it) }
+        val verificador = verificadorDePin?.takeIf { it.esDe(sesion) }
+        verificador?.let {
+            editor.putString(KEY_VERIFICADOR_DE_PIN, com.avoqado.pos.bloqueo.VerificadorDePin.escribir(it))
+                .putString(
+                    KEY_PIN_DE_LA_SESION,
+                    JSON_DEL_CANDADO.encodeToString(
+                        com.avoqado.pos.bloqueo.PinDeLaSesion.serializer(),
+                        com.avoqado.pos.bloqueo.PinDeLaSesion(it.sid, it.pinVersion, tienePin = true),
+                    ),
+                )
+        }
+        // Con verificador se espera al disco: quien instala el relevo sabe si quedó guardado. Sin él, como siempre.
+        val guardada = if (verificador != null) editor.commit() else editor.apply().let { true }
+        com.avoqado.pos.core.util.VenueTimeZone.set(venueTimezone)
         generacion++
+        return guardada
     }
 
     /** La generación y el access, leídos juntos: con qué sesión sale una petición. */
@@ -1093,11 +1110,10 @@ class SecureStorage @Inject constructor(
         generacion == sello && escribirVerificadorDePin(v)
 
     /**
-     * Escribe [v] y su versión como la última de su sesión, en UN commit. Sin revisar el sello: lo llama quien ya instala la sesión
-     * bajo este candado (el relevo por PIN, `AuthRepository.instalarRelevo`), en el mismo bloque que instala la sesión.
+     * Escribe [v] y su versión como la última de su sesión, en UN commit. El relevo por PIN no pasa por aquí: su verificador va en la
+     * misma escritura que su sesión ([saveLogin]).
      */
-    @Synchronized
-    fun escribirVerificadorDePin(v: com.avoqado.pos.bloqueo.VerificadorDePin): Boolean {
+    private fun escribirVerificadorDePin(v: com.avoqado.pos.bloqueo.VerificadorDePin): Boolean {
         if (!v.esDe(sesionDelCandado)) return false
         // Codex bloqueo r1 #1: si ya se conoce una versión MÁS NUEVA (la huella trajo el PIN cambiado o quitado), se queda con lo suyo
         // y este verificador queda «viejo»: una confirmación tardía no regresa la versión ni revive un PIN quitado.
