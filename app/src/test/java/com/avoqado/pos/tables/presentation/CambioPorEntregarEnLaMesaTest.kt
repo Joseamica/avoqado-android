@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -118,6 +119,23 @@ class CambioPorEntregarEnLaMesaTest {
         ahora += AvisosDeCambioDeMesa.VIGENCIA_MS
         assertTrue(avisos.leer("venue-1", "o1").isEmpty()); advanceUntilIdle()
         assertTrue(mesa.cambiosPorEntregar.value.isEmpty())
+    }
+
+    // Codex D7 r2 #2: tras «Listo», «Primero entrega el cambio…» ya no es cierto: se va. Otro motivo no se toca.
+    @Test fun `al irse el aviso se va tambien el motivo de Dividir`() = runTest {
+        avisos.anotar("venue-1", "o1", abono)
+        val mesa = vm(); advanceUntilIdle()
+        mesa.showBlockedReason(PRIMERO_ENTREGA_EL_CAMBIO)
+        mesa.entregarCambios(mesa.cambiosPorEntregar.value); advanceUntilIdle()
+        assertNull(mesa.blockedNotice.value)
+    }
+
+    @Test fun `al irse el aviso otro motivo se queda`() = runTest {
+        avisos.anotar("venue-1", "o1", abono)
+        val mesa = vm(); advanceUntilIdle()
+        mesa.showBlockedReason("Primero envía la ronda a cocina.")
+        mesa.entregarCambios(mesa.cambiosPorEntregar.value); advanceUntilIdle()
+        assertEquals("Primero envía la ronda a cocina.", mesa.blockedNotice.value)
     }
 
     @Test fun `al cambiar de cuenta se lee la nueva`() = runTest {
