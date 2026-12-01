@@ -1120,6 +1120,49 @@ class KioskCodigoDriverTest {
         coVerify(exactly = 2) { api.roster() }
     }
 
+    /**
+     * Codex r8: el reintento recibía un 503 y la bienvenida decía «El registro se abre antes de cada clase», como si no
+     * hubiera clase. Una respuesta que no es una lista válida cuenta como falla, igual que la red. Antes del reintento ya
+     * pasaba lo mismo con un 503 en la primera petición.
+     */
+    @Test
+    fun `Codex r8 - un 503 en el reintento al abrir dice el aviso de falla, no que el registro se abre antes`() = prueba {
+        coEvery { api.roster() } returnsMany listOf(
+            Result.failure(InterruptedIOException("timeout")),
+            Result.failure(KioskCheckInApi.Rejected(503, "HTTP 503")),
+            Result.success(lista()),
+        )
+        arrancar()
+
+        assertEquals(true, kiosk.sinRed.value)
+        assertEquals("Sin conexión. Pide que te registren en el mostrador", textoDeBienvenida(kiosk.sinRed.value))
+
+        advanceTimeBy(15_001)
+        assertEquals(false, kiosk.sinRed.value)
+        assertTrue(kiosk.content.value is KioskContent.Roster)
+    }
+
+    @Test
+    fun `Codex r8 - un 503 en la primera peticion tambien se pide otra vez al instante`() = prueba {
+        coEvery { api.roster() } returnsMany listOf(Result.failure(KioskCheckInApi.Rejected(503, "HTTP 503")), Result.success(lista()))
+        arrancar()
+
+        assertEquals(false, kiosk.sinRed.value)
+        assertTrue(kiosk.content.value is KioskContent.Roster)
+        coVerify(exactly = 2) { api.roster() }
+    }
+
+    @Test
+    fun `Codex r8 - con la lista caducada, un 503 dice el aviso de falla`() = prueba {
+        coEvery { api.roster() } returnsMany listOf(Result.success(lista().copy(closesInMs = 20_000)), Result.failure(KioskCheckInApi.Rejected(503, "HTTP 503")))
+        arrancar()
+
+        advanceTimeBy(20_001)
+
+        assertEquals(KioskContent.Welcome, kiosk.content.value)
+        assertEquals(true, kiosk.sinRed.value)
+    }
+
     @Test
     fun `con una respuesta ya recibida, la consulta sin red no se repite al instante`() = prueba {
         coEvery { api.roster() } returnsMany listOf(Result.success(lista()), Result.failure(IOException()), Result.success(lista()))

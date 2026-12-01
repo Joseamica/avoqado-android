@@ -55,7 +55,8 @@ class KioskState @Inject constructor() {
     private val _sinRed = MutableStateFlow<Boolean?>(null)
 
     /**
-     * true ⇒ la última consulta de la lista no llegó por red: el reposo dice «Sin conexión…» y no «se abre antes…».
+     * true ⇒ la última consulta de la lista falló (sin red, o el SERVIDOR no dio una lista válida, Codex r8): el reposo dice
+     * «Sin conexión…» y no «se abre antes…».
      * null ⇒ todavía no contesta la primera (D3, 30-nov): el reposo dice «Cargando…».
      */
     val sinRed: StateFlow<Boolean?> = _sinRed.asStateFlow()

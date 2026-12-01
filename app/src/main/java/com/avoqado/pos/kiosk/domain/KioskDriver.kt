@@ -261,14 +261,16 @@ class KioskDriver @Inject constructor(
         var respuesta = kioskCheckIn.roster()
         // D3 (30-nov): al abrir la app la sesión vencida tardó 8.6 s en renovarse y la primera lista se cortó a los 10 s; la
         // siguiente salía 15 s después y mientras tanto decía «Sin conexión» con el SERVIDOR contestando. Antes de la primera
-        // respuesta, una falla de red se pide otra vez al instante: «Sin conexión» sólo si falla también.
-        if (respuesta.exceptionOrNull() is IOException && kiosk.sinRed.value == null && turno == refreshGen && epoca == kiosk.epoch) {
+        // respuesta, una falla se pide otra vez al instante: el aviso de falla sólo si falla también.
+        if (respuesta.isFailure && kiosk.sinRed.value == null && turno == refreshGen && epoca == kiosk.epoch) {
             pedidaAt = mono()
             respuesta = kioskCheckIn.roster()
         }
-        // Codex r4 #8: el reposo dice «Sin conexión…» si la última consulta no llegó por red (arranque sin red o lista caducada).
-        if (turno == refreshGen && epoca == kiosk.epoch) kiosk.setSinRed(respuesta.exceptionOrNull() is IOException)
-        val roster = respuesta.getOrElse { return } // Sin red: deja lo que ya estaba, no parpadea.
+        // Codex r4 #8: el reposo dice «Sin conexión…» si la última consulta falló (arranque sin red o lista caducada). Codex r8:
+        // cualquier falla, no sólo la de red: con un 503 decía «El registro se abre antes de cada clase», como si no hubiera
+        // clase. Ya pasaba antes del reintento con un 503 en la primera petición.
+        if (turno == refreshGen && epoca == kiosk.epoch) kiosk.setSinRed(respuesta.isFailure)
+        val roster = respuesta.getOrElse { return } // Sin lista: deja lo que ya estaba, no parpadea.
 
         pintar(roster, pedidaAt, turno, epoca)
 
