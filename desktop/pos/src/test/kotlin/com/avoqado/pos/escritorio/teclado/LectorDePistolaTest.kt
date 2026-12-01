@@ -288,6 +288,16 @@ class LectorDePistolaTest {
         assertTrue(reenviadas.isEmpty())
     }
 
+    @Test fun `P1 con la caja tapada lo retenido se vacia sin entregarlo`() {
+        // Bloqueo de pantalla (hz:5e806e4b): media ráfaga retenida cuando se tapa la caja no llega a la caja ni como código.
+        mandar(pistola("750105531").dropLast(3))
+        lector.vaciarSinEntregar()
+        vencenLosTemporizadores()
+
+        assertTrue(reenviadas.isEmpty())
+        assertTrue(codigos.isEmpty())
+    }
+
     @Test fun `Tab tambien cierra un codigo`() {
         mandar(pistola("7501055310838", fin = '\t'))
 
