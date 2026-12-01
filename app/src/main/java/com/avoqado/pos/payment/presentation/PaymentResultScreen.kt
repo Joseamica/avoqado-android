@@ -90,7 +90,7 @@ import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.payment.domain.CardChargeDecision
 
 /** Un solo ancho para todo lo de esta pantalla (30-nov): antes cada bloque traía el suyo (400, 500 y 520) y nada alineaba. */
-private val ANCHO_DEL_RECIBO = 480.dp
+internal val ANCHO_DEL_RECIBO = 480.dp
 
 @Composable
 fun PaymentResultScreen(
