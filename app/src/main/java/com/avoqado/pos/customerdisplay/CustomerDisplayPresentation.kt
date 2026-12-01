@@ -75,9 +75,11 @@ class CustomerDisplayPresentation(
                     val kioskOn by kioskState.enabled.collectAsState()
                     if (kioskOn) {
                         val venueName by state.venueName.collectAsState()
+                        val logoUrl by state.venueLogoUrl.collectAsState()
                         com.avoqado.pos.kiosk.presentation.KioskScreen(
                             state = kioskState,
                             venueName = venueName,
+                            logoUrl = logoUrl,
                         )
                         return@AvoqadoTheme
                     }

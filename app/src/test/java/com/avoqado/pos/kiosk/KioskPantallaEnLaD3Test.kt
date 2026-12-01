@@ -88,4 +88,26 @@ class KioskPantallaEnLaD3Test {
         assertTrue("Imprimir sin integrada", "onPrint?.takeIf { content.canPrint && compra != null }" in tienda)
         assertTrue("la compra vuelve a enseñar un nombre", "customerName" !in tienda.substringAfter("internal fun Purchased(").substringBefore("// MARK: - 7. Coach"))
     }
+
+    /** Founder, 1-dic: «Bienvenida» enseña el logo del negocio si lo tiene; sin logo o si no baja, el nombre de siempre. */
+    @Test
+    fun `la bienvenida pinta el logo del negocio con el mismo logo de la pantalla del cliente y sin red nueva`() {
+        assertTrue("el kiosco no recibe la liga del logo", "logoUrl: String? = null" in pantalla)
+        assertTrue("la bienvenida no pinta el logo", "LogoDeBienvenida(logoUrl, venueName)" in pantalla)
+        assertTrue("el logo no pasa por Coil como el letrero", "coil.compose.AsyncImage(" in pantalla)
+        assertTrue("sin logo cargado no debe quedar hueco", "if (cargado)" in pantalla && "onError = { fallo = true }" in pantalla)
+        assertTrue("alto del logo fuera de 96-120 dp", "heightIn(max = 112.dp)" in pantalla)
+        val activity = File("src/main/java/com/avoqado/pos/customerdisplay/CustomerDisplayActivity.kt").takeIf { it.exists() }
+            ?: File("app/src/main/java/com/avoqado/pos/customerdisplay/CustomerDisplayActivity.kt")
+        assertTrue("la ventana del kiosco no le pasa el logo", "logoUrl = logoUrl" in activity.readText())
+    }
+
+    /** El teléfono y el correo de quien compró van sólo al papel: ninguna pantalla del kiosco los pinta. */
+    @Test
+    fun `ninguna pantalla del kiosco pinta el telefono ni el correo de la compra`() {
+        listOf(pantalla, tienda).forEach {
+            assertTrue("una pantalla lee el teléfono de la compra", ".phone" !in it && "purchase?.phone" !in it)
+            assertTrue("una pantalla lee el correo de la compra", ".email" !in it && "purchase?.email" !in it)
+        }
+    }
 }
