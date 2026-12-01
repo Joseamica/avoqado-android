@@ -159,5 +159,20 @@ class CatalogoDelPosTest {
         trae("mesas", IdsDeAjustes.MODO)
         trae("fijar", IdsDeAjustes.ESCONDER_BARRAS)
         trae("menú", IdsDeAjustes.PERSONALIZAR_MENU)
+
+        // los títulos reales de adentro de cada página (revisión de Task 2)
+        trae("automáticamente", IdsDeAjustes.IMPRESORAS)
+        trae("imprimir recibos automáticamente", IdsDeAjustes.IMPRESORAS)
+        trae("copias", IdsDeAjustes.IMPRESORAS)
+        trae("conector del cajón", IdsDeAjustes.IMPRESORAS)
+        trae("recorrer a la derecha", IdsDeAjustes.IMPRESORAS)
+        trae("bluetooth", IdsDeAjustes.IMPRESORAS)
+        trae("usb", IdsDeAjustes.IMPRESORAS)
+        trae("puerto", IdsDeAjustes.IMPRESORAS)
+        trae("cómo se calcula", IdsDeAjustes.PROPINAS)
+        trae("elige propina", IdsDeAjustes.PANTALLA_DEL_CLIENTE)
+        trae("kiosco", IdsDeAjustes.PANTALLA_DEL_CLIENTE)
+        trae("les debe a clientes", IdsDeAjustes.MAQUINA_DE_EFECTIVO)
+        trae("salir de la app", IdsDeAjustes.ESCONDER_BARRAS)
     }
 }

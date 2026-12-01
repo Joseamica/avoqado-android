@@ -72,7 +72,7 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             destino = contenidos.propinas,
             palabras = listOf(
                 "propina", "calificación", "estrellas", "pedir calificación", "pedir propina",
-                "porcentajes sugeridos", "pantallas del cobro",
+                "porcentajes sugeridos", "pantallas del cobro", "cómo se calcula",
             ),
         ),
         EntradaDeAjuste(
@@ -84,9 +84,14 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             icono = Icons.Outlined.Print,
             destino = contenidos.impresoras,
             valor = valorDeImpresoras(ctx.impresorasGuardadas),
+            // Los títulos de lo que hay DENTRO de «Impresoras» y de «Configurar impresora»: funciones, ancho de papel, copias,
+            // margen, acentos, impresión automática, conector del cajón, y cómo se conecta (bluetooth, usb, red, puerto).
             palabras = listOf(
-                "impresora", "cajón", "comanda", "ticket", "recibo", "imprimir prueba", "ancho de papel",
-                "impresión automática", "acentos", "dirección ip",
+                "impresora", "cajón", "comanda", "ticket", "cocina", "etiquetas",
+                "imprimir recibos automáticamente", "imprimir comandas automáticamente",
+                "abrir cajón en ventas de efectivo", "conector del cajón", "copias", "ancho de papel",
+                "recorrer a la derecha", "tabla de acentos", "página de prueba", "imprimir prueba",
+                "bluetooth", "usb", "puerto", "dirección ip", "buscar de nuevo", "agregar impresora",
             ),
         ),
         EntradaDeAjuste(
@@ -97,7 +102,10 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             icono = Icons.Outlined.Monitor,
             destino = contenidos.pantallaDelCliente,
             valor = if (ctx.pantallaDelClienteDetectada) "Detectada" else "No detectada",
-            palabras = listOf("segunda pantalla", "invertir", "invertir pantallas", "kiosco", "check-in", "monitor"),
+            palabras = listOf(
+                "segunda pantalla", "monitor", "invertir pantallas", "kiosco de check-in",
+                "el cliente elige propina y calificación",
+            ),
         ),
         EntradaDeAjuste(
             id = IdsDeAjustes.MODO,
@@ -107,7 +115,9 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             icono = Icons.Outlined.Tune,
             destino = contenidos.modo,
             valor = ctx.modoActual,
-            palabras = listOf("mesas", "mostrador", "citas", "punto de venta", "giro", "operación"),
+            palabras = listOf(
+                "mesas", "mostrador", "citas", "punto de venta", "giro", "operación", "dispositivo", "agenda", "clases",
+            ),
         ),
         EntradaDeAjuste(
             id = IdsDeAjustes.PERSONALIZAR_MENU,
@@ -126,7 +136,7 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             icono = Icons.Outlined.Lock,
             destino = contenidos.esconderBarras,
             valor = if (ctx.barrasEscondidas) "Activado" else "Desactivado",
-            palabras = listOf("fijar", "fijar en pantalla", "kiosco", "salir de la app", "barras"),
+            palabras = listOf("fijar", "fijar avoqado en pantalla", "salir de la app", "barras"),
         ),
         // La QuickPay sólo se conecta a la PC (WINDOWS). Sin permiso se ve en gris y dice cómo entrar.
         EntradaDeAjuste(
@@ -136,7 +146,10 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             descripcion = "QuickPay Mini: IP y emparejar esta PC",
             icono = Icons.Outlined.LocalAtm,
             destino = contenidos.maquinaDeEfectivo,
-            palabras = listOf("quickpay", "emparejar", "desemparejar", "probar conexión", "imprimir comprobante"),
+            palabras = listOf(
+                "quickpay", "emparejar", "desemparejar", "sin emparejar", "probar conexión", "imprimir comprobante",
+                "lo que la máquina les debe a clientes", "deuda", "folio", "retiro de caja",
+            ),
             razonNoDisponible = if (ctx.puedeConfigurarMaquina) null else TEXTO_SIN_PERMISO,
         ).takeIf { ctx.esEscritorio },
     )
