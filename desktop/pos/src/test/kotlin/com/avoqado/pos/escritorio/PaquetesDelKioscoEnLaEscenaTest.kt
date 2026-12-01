@@ -55,11 +55,16 @@ class PaquetesDelKioscoEnLaEscenaTest {
     private val vigencias = listOf(60, 30, 90, 120, 3, 365)
     private val detalle = "Clases en grupo de cualquier disciplina, de lunes a domingo, con tapete incluido y regaderas"
 
-    private fun paquetes(n: Int) = List(n) { i -> KioskPack("p$i", nombres[i], precios[i], detalle, vigencias[i]) }
+    /** Codex código r7 #40: nombres largos que sólo se distinguen al final (el recorte escondía justo eso). */
+    private val largos = listOf("Norte", "Sur", "Centro", "Poniente", "Oriente", "Aeropuerto").map {
+        "Paquete mensual ilimitado de yoga, lagree y pesas en la sede $it"
+    }
 
-    private fun sinDesplazar(ancho: Int, alto: Int, n: Int) = runDesktopComposeUiTest(ancho, alto) {
+    private fun paquetes(n: Int, nombresDe: List<String> = nombres) = List(n) { i -> KioskPack("p$i", nombresDe[i], precios[i], detalle, vigencias[i]) }
+
+    private fun sinDesplazar(ancho: Int, alto: Int, n: Int, nombresDe: List<String> = nombres) = runDesktopComposeUiTest(ancho, alto) {
         // El elegido enseña su detalle completo (Codex r3 #39): el caso más alto.
-        val oferta = KioskContent.Offer(customerName = "", packs = paquetes(n), selectedId = "p1")
+        val oferta = KioskContent.Offer(customerName = "", packs = paquetes(n, nombresDe), selectedId = "p1")
         setContent {
             // Como las superficies reales (PantallaDelClienteEnLaEscenaTest): el tema lee el contexto de Android.
             CompositionLocalProvider(
@@ -83,12 +88,17 @@ class PaquetesDelKioscoEnLaEscenaTest {
         val lista = onNodeWithTag(PAQUETES_DEL_KIOSCO).fetchSemanticsNode()
         val desplazable = lista.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)?.maxValue?.invoke() ?: 0f
         assertEquals(0f, desplazable, "en ${ancho}×$alto con $n paquetes hay que desplazarse")
-        paquetes(n).forEach { onNodeWithText(it.name).assertIsDisplayed() }
+        // Cada nombre se lee ENTERO (Codex r7 #40): a la vista y sin «…» ni renglones de más escondidos.
+        paquetes(n, nombresDe).forEach { completo(it.name) }
+        val elegido = "Comprar ${nombresDe[1]}"
+        completo(elegido)
 
         val cancelar = onNodeWithText("Cancelar").assertIsDisplayed().getUnclippedBoundsInRoot()
-        val comprar = onNodeWithText("Comprar Mensual ilimitado").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val comprar = onNodeWithText(elegido).assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue(cancelar.bottom.value <= alto - 20 && comprar.bottom.value <= alto - 20, "los botones quedan fuera en ${ancho}×$alto")
-        assertEquals(cancelar.top, comprar.top, "«Cancelar» y «Comprar» no van en el mismo renglón en ${ancho}×$alto")
+        // En el mismo renglón: «Comprar …» puede crecer para enseñar un nombre largo entero, centrado con «Cancelar».
+        val mitad = { r: androidx.compose.ui.unit.DpRect -> (r.top.value + r.bottom.value) / 2 }
+        assertTrue(abs(mitad(cancelar) - mitad(comprar)) <= 1f, "«Cancelar» y «Comprar» no van en el mismo renglón en ${ancho}×$alto")
         assertTrue(cancelar.right <= comprar.left, "«Cancelar» no va a la izquierda en ${ancho}×$alto")
         assertTrue(comprar.right - comprar.left > cancelar.right - cancelar.left, "«Comprar» no es el principal en ${ancho}×$alto")
         val renglon = comprar.right.value - cancelar.left.value
@@ -97,10 +107,30 @@ class PaquetesDelKioscoEnLaEscenaTest {
         assertTrue(abs(centro - ancho / 2f) <= 2f, "el renglón no va centrado en ${ancho}×$alto")
     }
 
+    /**
+     * El texto de [texto] (el nodo de texto, no su tarjeta) está a la vista, no termina en «…» y cabe a lo alto (con un punto de
+     * tolerancia). El ancho no se revisa: con anchos fraccionarios (2/3 de un renglón) Compose lo marca desbordado sin estarlo.
+     */
+    private fun androidx.compose.ui.test.ComposeUiTest.completo(texto: String) {
+        val nodo = onNodeWithText(texto, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+        val dibujos = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        nodo.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(dibujos)
+        val dibujo = dibujos.single()
+        assertTrue(!dibujo.isLineEllipsized(dibujo.lineCount - 1), "«$texto» termina en «…»")
+        assertTrue(dibujo.multiParagraph.height - dibujo.size.height <= 1f, "«$texto» se corta a lo alto")
+    }
+
     @Test fun `cara chica de la D3 962x601 - 4 paquetes sin desplazar`() = sinDesplazar(962, 601, 4)
     @Test fun `cara chica de la D3 962x601 - 6 paquetes sin desplazar`() = sinDesplazar(962, 601, 6)
     @Test fun `cara grande de la D3 1280x720 - 4 paquetes sin desplazar`() = sinDesplazar(1280, 720, 4)
     @Test fun `cara grande de la D3 1280x720 - 6 paquetes sin desplazar`() = sinDesplazar(1280, 720, 6)
     @Test fun `pantalla de 1920x1080 - 4 paquetes sin desplazar`() = sinDesplazar(1920, 1080, 4)
     @Test fun `pantalla de 1920x1080 - 6 paquetes sin desplazar`() = sinDesplazar(1920, 1080, 6)
+
+    // Codex código r7 #40: nombres largos que sólo se distinguen al final, enteros en las dos caras y en «Comprar …».
+    @Test fun `cara chica de la D3 - 4 nombres largos enteros sin desplazar`() = sinDesplazar(962, 601, 4, largos)
+    @Test fun `cara chica de la D3 - 6 nombres largos enteros sin desplazar`() = sinDesplazar(962, 601, 6, largos)
+    @Test fun `cara grande de la D3 - 4 nombres largos enteros sin desplazar`() = sinDesplazar(1280, 720, 4, largos)
+    @Test fun `cara grande de la D3 - 6 nombres largos enteros sin desplazar`() = sinDesplazar(1280, 720, 6, largos)
+    @Test fun `pantalla de 1920x1080 - 6 nombres largos enteros sin desplazar`() = sinDesplazar(1920, 1080, 6, largos)
 }

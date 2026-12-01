@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -385,10 +383,12 @@ internal fun Offer(
                     }
                 }
                 content.packs.chunked(columnas).forEach { fila ->
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(hueco)) {
+                    // Cada tarjeta con su alto natural: igualarlas con el alto intrínseco las medía con otro ancho y cortaba el
+                    // texto (Codex código r7 #40).
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(hueco), verticalAlignment = Alignment.Top) {
                         fila.forEach { p ->
                             val elegido = p.id == content.selectedId
-                            PackCard(p, selected = elegido, alaVista = content.changed && elegido, k = k, modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            PackCard(p, selected = elegido, alaVista = content.changed && elegido, k = k, modifier = Modifier.weight(1f)) {
                                 onToggle(p.id)
                             }
                         }
@@ -408,7 +408,7 @@ internal fun Offer(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     GhostAction("Cancelar", modifier = Modifier.weight(1f), onClick = onBack)
-                    PrimaryAction(comprar, enabled = content.selected != null, modifier = Modifier.weight(2f), onClick = onBuy)
+                    PrimaryAction(comprar, enabled = content.selected != null, modifier = Modifier.weight(2f), completo = true, onClick = onBuy)
                 }
             }
         }
@@ -455,13 +455,12 @@ private fun PackCard(
             .padding((12 * k).dp),
     ) {
         Row(verticalAlignment = Alignment.Top) {
+            // Codex código r7 #40: el nombre ENTERO, en las dos caras (dos paquetes pueden distinguirse sólo al final).
             Text(
                 pack.name,
                 fontSize = nombre,
                 lineHeight = nombre * 1.15f,
                 fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width((8 * k).dp))

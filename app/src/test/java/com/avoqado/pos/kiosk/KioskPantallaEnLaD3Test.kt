@@ -66,7 +66,7 @@ class KioskPantallaEnLaD3Test {
         // Founder (1-dic): en la cuadrícula proporcionada el detalle cabe en 2 renglones (el elegido, completo); que todo quepa sin
         // desplazarse lo mide PaquetesDelKioscoEnLaEscenaTest en las caras de la D3 y en 1920×1080.
         assertTrue("el detalle largo se lleva la altura", "maxLines = if (selected) Int.MAX_VALUE else 2," in tienda)
-        assertTrue("en la cara grande se corta el nombre del paquete", "maxLines = if (apretado) 2 else Int.MAX_VALUE" in pantalla)
+        assertTrue("en la cara grande se corta el nombre del paquete", "maxLines = if (apretado && !completo) 2 else Int.MAX_VALUE" in pantalla)
         assertTrue("el precio pierde los centavos", "(cents % 100).toString().padStart(2, '0')" in tienda)
     }
 

@@ -778,26 +778,38 @@ internal fun Note(text: String) {
 }
 
 @Composable
-internal fun PrimaryAction(label: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun PrimaryAction(
+    label: String,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    /** Codex código r7 #40: el texto se lee entero (el nombre del paquete en «Comprar …»): el botón crece en vez de cortarlo. */
+    completo: Boolean = false,
+    onClick: () -> Unit,
+) {
     val apretado = LocalKioskApretado.current
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(if (apretado) 60.dp else 88.dp)
+            .then(
+                if (completo) Modifier.heightIn(min = if (apretado) 60.dp else 88.dp)
+                else Modifier.height(if (apretado) 60.dp else 88.dp),
+            )
             .clip(RoundedCornerShape(50))
             .background(
                 if (enabled) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.surfaceContainerHighest,
             )
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick)
+            .then(if (completo) Modifier.padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.xs) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             fontSize = if (apretado) 20.sp else KAction,
             fontWeight = FontWeight.Bold,
-            // Codex r1 #18: el recorte sólo en la cara chica; en la grande el nombre largo del paquete sigue completo.
-            maxLines = if (apretado) 2 else Int.MAX_VALUE,
+            // Codex r1 #18: el recorte sólo en la cara chica; en la grande el nombre largo del paquete sigue completo. Con
+            // [completo], nunca.
+            maxLines = if (apretado && !completo) 2 else Int.MAX_VALUE,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             lineHeight = if (apretado) 22.sp else TextUnit.Unspecified,
