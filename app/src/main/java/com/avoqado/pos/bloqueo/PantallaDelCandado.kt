@@ -65,7 +65,8 @@ fun PantallaDelCandado(
     var pin by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val enEspera = estado.esperaSegundos > 0
-    val puedeEntrar = pin.length in 4..10 && !estado.enviando && !enEspera
+    // Con la espera de 3 PIN malos se sigue escribiendo: la titular entra con el suyo (Codex bloqueo r1 #5); otro PIN espera.
+    val puedeEntrar = pin.length in 4..10 && !estado.enviando
     val entrar: () -> Unit = entrar@{
         if (!puedeEntrar) return@entrar
         // Se manda el PIN que se confirmó y se borra de la pantalla en el mismo toque (como «Cambiar usuario»).
@@ -119,7 +120,7 @@ fun PantallaDelCandado(
                 PinPadView(
                     pin = pin,
                     leerPin = { pin },
-                    onPinChange = { if (!estado.enviando && !enEspera) pin = it },
+                    onPinChange = { if (!estado.enviando) pin = it },
                     maxLength = 10,
                     minLength = 4,
                     compact = true,

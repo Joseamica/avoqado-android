@@ -186,11 +186,6 @@ class CandadoDePantalla internal constructor(
         val actual = _estado.value
         if (!actual.tapada || actual.enviando) return ResultadoDelDestape.SIGUE_TAPADA
         val sesion = fuente.sesion() ?: return ResultadoDelDestape.SIGUE_TAPADA
-        val segundos = esperaRestante(sesion)
-        if (segundos > 0) {
-            _estado.update { it.copy(error = textoDeEspera(segundos), esperaSegundos = segundos) }
-            return ResultadoDelDestape.SIGUE_TAPADA
-        }
         val sello = fuente.sello()
         _estado.update { it.copy(enviando = true, error = null) }
         try {
@@ -200,6 +195,12 @@ class CandadoDePantalla internal constructor(
             // 1. El verificador vigente abre sin red: el PIN de la titular nunca sale del aparato.
             if (esDeLaTitular && estadoDelVerificador(v, sesion, versionDe(sesion)) == EstadoDelVerificador.VIGENTE) {
                 return abrir(sesion)
+            }
+            // La espera de 3 PIN rechazados frena los demás PIN (no llegan al SERVIDOR), nunca el de la titular (Codex bloqueo r1 #5).
+            val segundos = esperaRestante(sesion)
+            if (segundos > 0 && !esDeLaTitular) {
+                _estado.update { it.copy(error = textoDeEspera(segundos), esperaSegundos = segundos) }
+                return ResultadoDelDestape.SIGUE_TAPADA
             }
             // 2. El SERVIDOR, con la MISMA preparación de «Cambiar usuario» antes de un posible relevo.
             val pendientes = fuente.sinEnviarParaElRelevo() + fuente.cobrosSinDesenlace()
@@ -224,9 +225,12 @@ class CandadoDePantalla internal constructor(
                     _estado.update { it.copy(error = r.texto) }
                     ResultadoDelDestape.SIGUE_TAPADA
                 }
-                // 3. Sin respuesta (o 5xx): el verificador viejo de la titular SÍ abre.
-                RespuestaDelServidor.SinRespuesta ->
-                    if (esDeLaTitular) abrir(sesion) else fallo(sesion, textoSinConexion(fuente.nombre()))
+                // 3. Sin respuesta (o 5xx): el verificador viejo de la titular SÍ abre. Otro PIN no cuenta como equivocado: no se sabe
+                // (Codex bloqueo r1 #5).
+                RespuestaDelServidor.SinRespuesta -> if (esDeLaTitular) abrir(sesion) else {
+                    _estado.update { it.copy(error = textoSinConexion(fuente.nombre())) }
+                    ResultadoDelDestape.SIGUE_TAPADA
+                }
             }
         } finally {
             _estado.update { it.copy(enviando = false) }

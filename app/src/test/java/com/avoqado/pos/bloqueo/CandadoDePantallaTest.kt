@@ -362,10 +362,35 @@ class CandadoDePantallaTest {
         val otro = CandadoDePantalla(fuente, reloj = { ahora }, pared = { pared }, pesado = Dispatchers.Unconfined)
         otro.tic()
         otro.decidirArranque()
-        assertEquals(ResultadoDelDestape.SIGUE_TAPADA, otro.destapar("1234"))
-        assertEquals("Con la espera, ni el PIN propio se revisa", 3, fuente.llamadas.size)
+        assertEquals(ResultadoDelDestape.SIGUE_TAPADA, otro.destapar("2468"))
+        assertEquals("Con la espera, otro PIN no llega al SERVIDOR", 3, fuente.llamadas.size)
+        assertTrue(otro.estado.value.error!!.startsWith("3 PIN equivocados: espera"))
         pared += 31_000
-        assertEquals(ResultadoDelDestape.ABIERTA, otro.destapar("1234"))
+        otro.destapar("2468")
+        assertEquals("Pasada la espera, sí", 4, fuente.llamadas.size)
+    }
+
+    // Codex bloqueo r1 #5: la falta de respuesta del SERVIDOR no es un PIN equivocado, y la espera nunca bloquea el PIN de la titular.
+
+    @Test fun `P1 sin respuesta del servidor no cuenta como PIN equivocado`() = runTest {
+        // CAJERA B escribe su PIN correcto tres veces con el SERVIDOR colgado.
+        assertTrue(tapada())
+        fuente.respuesta = RespuestaDelServidor.SinRespuesta
+        repeat(3) { candado.destapar("2468") }
+        candado.tic()
+        assertEquals("Sin espera: no fueron PIN rechazados", 0, candado.estado.value.esperaSegundos)
+        assertEquals("Sin conexión · por ahora sólo entra Ana López", candado.estado.value.error)
+        assertEquals(ResultadoDelDestape.ABIERTA, candado.destapar("1234"))
+    }
+
+    @Test fun `P1 la espera de 30 segundos nunca bloquea el PIN propio`() = runTest {
+        assertTrue(tapada())
+        fuente.respuesta = RespuestaDelServidor.Incorrecto
+        repeat(3) { candado.destapar("0000") }
+        candado.tic()
+        assertTrue(candado.estado.value.esperaSegundos > 0)
+        assertEquals("La titular entra con su PIN aunque corra la espera", ResultadoDelDestape.ABIERTA, candado.destapar("1234"))
+        assertEquals("Sin llamar al SERVIDOR", 3, fuente.llamadas.size)
     }
 
     @Test fun `P1 otra sesion destapa y reinicia`() = runTest {
