@@ -689,56 +689,78 @@ fun PaymentMethodSelectionScreen(
                     onClick = { if (metodosVigentes) onCobrarConMaquina() },
                 )
                 com.avoqado.pos.maquina.ui.TicketsSinImprimirDeLaMaquina(maquina.ticketsSinImprimir, onImprimirTicketsDeLaMaquina)
-            } else
-            // Efectivo row: label + suggested amounts + Personalizado
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = AvoqadoTheme.spacing.md),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.semantics { if (!metodosHabilitados) disabled() }) {
-                    Text(
-                        text = "Efectivo",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurface else gris,
-                    )
-                    // Redondeo de efectivo: lo que se pide en efectivo y por qué (la venta, arriba, queda exacta).
-                    if (lineaDeRedondeo != null) {
+            } else {
+                // Efectivo row: label + suggested amounts + Personalizado
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = AvoqadoTheme.spacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.semantics { if (!metodosHabilitados) disabled() }) {
                         Text(
-                            text = formatMoney(efectivoCents / 100.0),
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "Efectivo",
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Medium,
                             color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurface else gris,
                         )
-                        Text(
-                            text = lineaDeRedondeo,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        // Redondeo de efectivo: lo que se pide en efectivo y por qué (la venta, arriba, queda exacta).
+                        if (lineaDeRedondeo != null) {
+                            Text(
+                                text = formatMoney(efectivoCents / 100.0),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurface else gris,
+                            )
+                            Text(
+                                text = lineaDeRedondeo,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                }
 
-                Spacer(modifier = Modifier.weight(1f))
+                    Spacer(modifier = Modifier.weight(1f))
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    suggestions.forEach { amountSuggestion ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        suggestions.forEach { amountSuggestion ->
+                            Text(
+                                text = formatCompactAmount(amountSuggestion),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = if (metodosHabilitados) MaterialTheme.colorScheme.primary else gris,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
+                                    .sinTeclasDeClic(enWindows)
+                                    .clickable(enabled = metodosHabilitados) {
+                                        if (!metodosVigentes) return@clickable
+                                        if (onCashPresetSelected != null) {
+                                            onCashPresetSelected(amountSuggestion)
+                                        } else {
+                                            onMethodSelected(PaymentMethod.CASH)
+                                        }
+                                    }
+                                    .padding(
+                                        horizontal = AvoqadoTheme.spacing.sm,
+                                        vertical = AvoqadoTheme.spacing.xs,
+                                    ),
+                            )
+                        }
+
                         Text(
-                            text = formatCompactAmount(amountSuggestion),
+                            text = "Personalizado",
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = if (metodosHabilitados) MaterialTheme.colorScheme.primary else gris,
+                            color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurfaceVariant else gris,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
-                                .sinTeclasDeClic(enWindows)
                                 .clickable(enabled = metodosHabilitados) {
                                     if (!metodosVigentes) return@clickable
-                                    if (onCashPresetSelected != null) {
-                                        onCashPresetSelected(amountSuggestion)
+                                    if (onCashCustomSelected != null) {
+                                        efectivoConTotal = false
+                                        showCustomCashSheet = true
                                     } else {
                                         onMethodSelected(PaymentMethod.CASH)
                                     }
@@ -748,29 +770,8 @@ fun PaymentMethodSelectionScreen(
                                     vertical = AvoqadoTheme.spacing.xs,
                                 ),
                         )
+                        TeclaDeAtajo("F5", color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurfaceVariant else gris)
                     }
-
-                    Text(
-                        text = "Personalizado",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurfaceVariant else gris,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
-                            .clickable(enabled = metodosHabilitados) {
-                                if (!metodosVigentes) return@clickable
-                                if (onCashCustomSelected != null) {
-                                    efectivoConTotal = false
-                                    showCustomCashSheet = true
-                                } else {
-                                    onMethodSelected(PaymentMethod.CASH)
-                                }
-                            }
-                            .padding(
-                                horizontal = AvoqadoTheme.spacing.sm,
-                                vertical = AvoqadoTheme.spacing.xs,
-                            ),
-                    )
-                    TeclaDeAtajo("F5", color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurfaceVariant else gris)
                 }
             }
 
