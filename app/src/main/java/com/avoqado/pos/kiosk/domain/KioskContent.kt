@@ -285,8 +285,8 @@ data class KioskPack(
 )
 
 /**
- * La compra que confirmó el SERVIDOR para la D3 (contratos §2). Sin nombre ni correo de la alumna, a propósito: la D3 y su
- * papel los puede ver quien sigue en la fila.
+ * La compra que confirmó el SERVIDOR para la D3 (contratos §2). Sin nombre de la alumna, a propósito: la D3 la puede ver quien
+ * sigue en la fila. [phone] y [email] sólo viajan al papel: nunca se pintan en la pantalla.
  */
 data class KioskPurchase(
     /** El folio («A1B2C3D4»): con él la impresión revisa que siga a la vista ESTA compra. */
@@ -304,6 +304,8 @@ data class KioskPurchase(
     val totalClasses: Int? = null,
     /** Algún renglón es ilimitado: el total es «Ilimitado». */
     val unlimited: Boolean? = null,
+    val phone: String? = null,
+    val email: String? = null,
 )
 
 data class KioskPurchaseItem(val name: String, val qty: Int, val unlimited: Boolean)

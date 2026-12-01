@@ -447,6 +447,21 @@ class KioskCheckInApiTest {
         assertEquals(51, nueva.totalClasses)
         assertEquals(true, nueva.unlimited)
         assertEquals("Clases: Ilimitado", com.avoqado.pos.kiosk.domain.resumenDeClases(nueva))
+        assertEquals(null, nueva.phone)
+        assertEquals(null, nueva.email)
+    }
+
+    @Test
+    fun `packCheckoutStatus lee el telefono y el correo del purchase cuando vienen`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"status":"PAID","purchase":{"ref":"B","packName":"Todo","items":[],"amountPaidCents":100,"currency":"MXN",
+                "phone":"+525512345678","email":"ana@example.com"}}""",
+            ),
+        )
+        val c = api().packCheckoutStatus("cs_1").getOrThrow().purchase!!
+        assertEquals("+525512345678", c.phone)
+        assertEquals("ana@example.com", c.email)
     }
 
     /**
