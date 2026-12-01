@@ -150,6 +150,9 @@ class OrdersRepository @Inject constructor(
      */
     private var sesionDeLoVisto: Long? = null
 
+    /** El filtro («status») de la última consulta de la página 1: el relevo borra la búsqueda pero el filtro de «Pedidos» se queda. */
+    private var statusDeLaConsulta: String? = null
+
     /**
      * Si entró otra persona desde lo que se ve ([generacion] más nueva: sólo sube), vacía la lista, el detalle de Pedidos y lo que
      * estaba en vuelo (una página o una búsqueda de la sesión anterior deja de ser la consulta vigente). Lo llaman cada carga, antes
@@ -168,8 +171,10 @@ class OrdersRepository @Inject constructor(
         _lecturaDelServidorEn.value = null
         _avisoDeLaLista.value = null
         listaEsperaLaRed = false
-        listaConBusqueda = false
-        venueDeLaLista = null
+        // La copia es de la sucursal y sólo trae pendientes: también es de quien entró. Con la sucursal vigente y el filtro que se
+        // queda, una caída confirmada la enseña en «Todos» o «Abiertas» sin esperar a que falle otra lectura.
+        listaConBusqueda = lecturaDe(1, false, null, statusDeLaConsulta, hasMore = false) == Lectura.SUELTA
+        venueDeLaLista = secureStorage.venueId
         listaVistaA = null
         limpiar(principal)
         principal._errorMessage.value = null
@@ -327,6 +332,7 @@ class OrdersRepository @Inject constructor(
         val sello = secureStorage.generacion
         alCambiarLaSesion(sello)
         val consulta = if (append) consultaVigente else ++consultaVigente
+        if (!append) statusDeLaConsulta = status
         if (append) {
             _isLoadingMore.value = true
         } else {

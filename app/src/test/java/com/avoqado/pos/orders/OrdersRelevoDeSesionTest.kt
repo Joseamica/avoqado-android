@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -31,6 +32,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
@@ -135,6 +137,30 @@ class OrdersRelevoDeSesionTest {
 
         assertEquals(emptyList<String>(), ids(r))
     }
+
+    @Test fun `sin red justo despues del relevo la copia de la sucursal se ve sin esperar otra lectura`() = runTest {
+        val r = repo()
+        r.loadOrders(page = 1, search = null, status = null) // la gerente: A1 pendiente queda en la copia de la sucursal
+        entra()
+        r.alCambiarLaSesion(gen) // entra la mesera
+        assertEquals(emptyList<String>(), ids(r))
+
+        r.alPerderLaRed() // se cae internet antes de que «Pedidos» vuelva a leer
+
+        assertEquals("la copia (sólo pendientes) se ve de inmediato", listOf("A1"), ids(r))
+        assertTrue(r.listaEsperaLaRed)
+    }
+
+    @Test fun `con otro filtro la caida tras el relevo no ensena la copia`() = runTest {
+        val r = repo()
+        r.loadOrders(page = 1, search = null, status = "COMPLETED")
+        entra()
+        r.alCambiarLaSesion(gen)
+
+        r.alPerderLaRed()
+
+        assertEquals("la copia no es la respuesta de otro filtro", emptyList<String>(), ids(r))
+    }
 }
 
 /** El ViewModel de «Pedidos» ante el relevo: búsqueda, página y selección vacías; también si se abre uno nuevo después. */
@@ -190,6 +216,26 @@ class OrdersViewModelRelevoDeSesionTest {
         assertNull(vm.selectedOrder.value)
         assertEquals("la lista vuelve a pedirse con la sesión nueva", listOf("B1"), ids())
         assertEquals(1, repository.currentPage.value)
+    }
+
+    @Test fun `la recarga del relevo no se queda con la respuesta retenida de la sesion anterior`() = runTest {
+        val retenida = CompletableDeferred<Unit>()
+        coEvery { repository.fetchOrders(any(), any(), any(), any()) } coAnswers {
+            if (gen == 1L) {
+                retenida.await() // la respuesta de la gerente tarda
+                Result.success(OrderPage(listOf(OrderSummary("A1")), total = 1, page = 1, pageCount = 1))
+            } else {
+                Result.success(OrderPage(listOf(OrderSummary("B1")), total = 1, page = 1, pageCount = 1))
+            }
+        }
+        val vm = vm()
+        vm.autoRefresh() // en vuelo con la sesión de la gerente
+
+        entra() // la mesera: su recarga no puede quedarse esperando la de la gerente
+        retenida.complete(Unit)
+        runCurrent()
+
+        assertEquals("la lista es la que se pidió con la sesión de la mesera", listOf("B1"), ids())
     }
 
     @Test fun `Pedidos abierto con un ViewModel nuevo despues del cambio no ensena lo de la sesion anterior`() = runTest {

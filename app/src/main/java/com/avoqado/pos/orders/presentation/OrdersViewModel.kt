@@ -8,6 +8,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.core.domain.refresh.Necesidad
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.core.domain.refresh.RefreshOutcome
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.model.OrderSummary
@@ -143,8 +144,21 @@ class OrdersViewModel @Inject constructor(
                 cargandoMas?.cancel()
                 _searchText.value = ""
                 clearSelection()
-                invalidateAndRefresh()
+                recargarConLaSesion(generacion)
             }
+        }
+    }
+
+    /**
+     * La lista se pide con la sesión vigente. Si había una recarga en vuelo de la anterior, el gate une a ésta con aquélla y su
+     * respuesta se descarta (sello): al terminar se pide otra. Va como manual: ni el reloj ni la espera tras fallos de la sesión
+     * anterior la frenan.
+     */
+    private fun recargarConLaSesion(generacion: Long) {
+        gate.invalidate()
+        viewModelScope.launch {
+            while (gate.run(workInProgress = { false }, manual = true, block = ::refreshNow) == RefreshOutcome.Joined &&
+                secureStorage.generacion == generacion) gate.invalidate()
         }
     }
 
