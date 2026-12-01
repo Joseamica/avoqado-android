@@ -1,0 +1,302 @@
+package com.avoqado.pos.bloqueo
+
+import android.os.SystemClock
+import com.avoqado.pos.payment.domain.PaymentOverlayState
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** Lo que contestó el SERVIDOR a `screen-unlock` o a `screen-lock/learn`. */
+sealed interface RespuestaDelServidor {
+    /** `UNLOCKED` (o 200 de `learn`): es el PIN de quien tiene la sesión. */
+    data class Abierto(val pinVersion: String?) : RespuestaDelServidor
+    /** `SWITCHED`: entró otra persona; su sesión y su verificador YA quedaron instalados con el código de «Cambiar usuario». */
+    data class Entro(val nombre: String?) : RespuestaDelServidor
+    /** 422 `PIN_INCORRECTO`. */
+    data object Incorrecto : RespuestaDelServidor
+    /** 429, 403 y cualquier otra respuesta: se dice tal cual y el verificador viejo NO abre. */
+    data class Mensaje(val texto: String) : RespuestaDelServidor
+    /** Sin red, DNS, plazo vencido o 5xx: el verificador viejo de la titular sí abre. */
+    data object SinRespuesta : RespuestaDelServidor
+}
+
+/** Lo que el candado lee y pide afuera: el disco, la sesión y el SERVIDOR. La real es [FuenteRealDelCandado]. */
+interface FuenteDelCandado {
+    fun ajuste(): AjusteDelBloqueo
+    fun sesion(): SesionDelCandado?
+    /** La generación de la sesión en memoria: una respuesta que salió con otra ya no escribe. */
+    fun sello(): Long
+    fun nombre(): String
+    fun pinDeLaSesion(): PinDeLaSesion?
+    fun verificador(): VerificadorDePin?
+    /** Guarda [v] (y su versión como la última de la sesión) sólo si la sesión sigue siendo la de [sello]. */
+    fun guardarVerificador(sello: Long, v: VerificadorDePin): Boolean
+    fun intentos(): IntentosDelCandado?
+    fun guardarIntentos(i: IntentosDelCandado)
+    /** Intentos con la terminal, cobros con saldo y efectivo interrumpido sin desenlace en disco. */
+    suspend fun cobrosSinDesenlace(): Int
+    /** La máquina de efectivo con una venta apartada, un folio en curso o diciendo que cobra. Se detecta SIEMPRE. */
+    suspend fun maquinaCobrando(): Boolean
+    /** El contador de «Cambiar usuario» de hoy. */
+    suspend fun sinEnviarParaElRelevo(): Int
+    /** La preparación de «Cambiar usuario» de hoy (subir la merma con la sesión actual). */
+    suspend fun prepararRelevo()
+    suspend fun destapar(pin: String, puedeRelevo: Boolean): RespuestaDelServidor
+    suspend fun aprender(pin: String): RespuestaDelServidor
+    /** Lo que hace «Cambiar usuario» de hoy al entrar otra persona (modo, complementos, avisos de mesa). */
+    suspend fun alEntrarOtraPersona()
+}
+
+data class EstadoDelCandado(
+    val armado: Armado = Armado.APAGADO,
+    val tapada: Boolean = false,
+    /** Arranque en frío con el candado armado: la pantalla de arranque sigue hasta saber si todo es reposo. */
+    val cubriendoArranque: Boolean = false,
+    /** Quien tiene la sesión («Ahora está a nombre de …»). */
+    val nombre: String = "",
+    /** «Por ahora sólo entra {nombre}: hay N operaciones sin enviar». */
+    val avisoDelRelevo: String? = null,
+    val error: String? = null,
+    val enviando: Boolean = false,
+    val esperaSegundos: Int = 0,
+)
+
+enum class ResultadoDelDestape { ABIERTA, ENTRO_OTRA_PERSONA, SIGUE_TAPADA }
+
+/**
+ * Bloqueo de pantalla con PIN (hz:5e806e4b, bloqueo-final.md). Tapa la ventana del POS del personal tras N minutos en reposo sin que
+ * nadie la toque; la titular destapa con su PIN al instante (con o sin red) y otra persona entra con el «Cambiar usuario» de hoy.
+ * El candado no guarda operaciones: si muere el proceso, al reabrir decide otra vez ([decidirArranque]).
+ */
+@Singleton
+class CandadoDePantalla internal constructor(
+    private val fuente: FuenteDelCandado,
+    /** Monotónico (cuenta el tiempo en segundo plano y con la pantalla apagada). */
+    private val reloj: () -> Long,
+    /** La hora de pared: la espera de 30 s se guarda en disco y sobrevive a reiniciar. */
+    private val pared: () -> Long,
+    /** PBKDF2 fuera del hilo principal. */
+    private val pesado: CoroutineDispatcher = Dispatchers.Default,
+) {
+    @Inject constructor(fuente: FuenteRealDelCandado) : this(fuente, SystemClock::elapsedRealtime, System::currentTimeMillis)
+
+    private val _estado = MutableStateFlow(EstadoDelCandado())
+    val estado: StateFlow<EstadoDelCandado> = _estado.asStateFlow()
+
+    private val reposo = RelojDelReposo(reloj)
+    private var arranqueDecidido = false
+    @Volatile private var sidVisto: String? = null
+
+    /** Alguien tocó la ventana del POS o tecleó: el reloj vuelve a empezar. */
+    fun actividad() = reposo.actividad()
+
+    private var vigilando: Job? = null
+
+    /**
+     * Empieza a vigilar, una sola vez por proceso, en su propio alcance (no en la composición: un ciclo infinito ahí no deja que la
+     * pantalla quede «quieta» en las pruebas, y girar la tablet lo reiniciaría). Lo llama la raíz de la app al componerse.
+     */
+    @Synchronized
+    fun arrancar() {
+        if (vigilando != null) return
+        vigilando = CoroutineScope(SupervisorJob() + Dispatchers.Default).launch { vigilar() }
+    }
+
+    /** Decide el arranque (una vez por proceso) y luego revisa cada segundo. */
+    suspend fun vigilar() {
+        decidirArranque()
+        while (true) {
+            tic()
+            delay(1_000)
+        }
+    }
+
+    /**
+     * Arranque en frío con el candado armado: la pantalla de arranque se queda mientras Android restaura la ruta, lo de dentro de la
+     * pestaña, el saldo del carrito y los cobros en disco. Si todo es reposo, arranca tapada; si no, normal y el reloj espera.
+     */
+    internal suspend fun decidirArranque() {
+        if (arranqueDecidido) return
+        arranqueDecidido = true
+        val sesion = fuente.sesion()
+        sidVisto = sesion?.sid
+        if (armadoAhora(sesion) != Armado.ARMADO) return
+        _estado.update { it.copy(cubriendoArranque = true) }
+        try {
+            delay(ESPERA_DEL_ARRANQUE_MS)
+            if (armadoAhora(fuente.sesion()) == Armado.ARMADO && enReposo(senales())) tapar()
+        } finally {
+            _estado.update { it.copy(cubriendoArranque = false) }
+        }
+    }
+
+    internal suspend fun tic() {
+        val sesion = fuente.sesion()
+        if (sesion?.sid != sidVisto) {
+            // Otra sesión (entró otra persona, se cerró, cambió de sucursal): lo de la anterior no tapa a la nueva.
+            sidVisto = sesion?.sid
+            quitar()
+            reposo.actividad()
+        }
+        val a = armadoAhora(sesion)
+        val nombre = fuente.nombre()
+        if (a != Armado.ARMADO) {
+            // Se quita solo: el ajuste se apagó o la persona ya no tiene PIN (llegan por la huella).
+            if (_estado.value.tapada) quitar()
+            reposo.actividad()
+            _estado.update { it.copy(armado = a, nombre = nombre) }
+            return
+        }
+        if (_estado.value.tapada) {
+            val aviso = avisoDelRelevo(nombre)
+            val segundos = esperaRestante(sesion)
+            _estado.update {
+                // Al terminar la espera se quita su aviso: el teclado vuelve a estar listo.
+                val error = if (it.esperaSegundos > 0 && segundos == 0) null else it.error
+                it.copy(armado = a, nombre = nombre, avisoDelRelevo = aviso, esperaSegundos = segundos, error = error)
+            }
+            return
+        }
+        _estado.update { it.copy(armado = a, nombre = nombre) }
+        if (reposo.tic(enReposo(senales()), fuente.ajuste().minutos)) tapar()
+    }
+
+    /** «Entrar» en el teclado del candado. Una petición por envío; mientras va, el teclado espera. */
+    suspend fun destapar(pin: String): ResultadoDelDestape {
+        val actual = _estado.value
+        if (!actual.tapada || actual.enviando) return ResultadoDelDestape.SIGUE_TAPADA
+        val sesion = fuente.sesion() ?: return ResultadoDelDestape.SIGUE_TAPADA
+        val segundos = esperaRestante(sesion)
+        if (segundos > 0) {
+            _estado.update { it.copy(error = textoDeEspera(segundos), esperaSegundos = segundos) }
+            return ResultadoDelDestape.SIGUE_TAPADA
+        }
+        val sello = fuente.sello()
+        _estado.update { it.copy(enviando = true, error = null) }
+        try {
+            val v = fuente.verificador()
+            // PBKDF2 una sola vez por envío: lo usan el paso 1 (vigente) y el 3 (viejo, sin respuesta).
+            val esDeLaTitular = v != null && v.esDe(sesion) && withContext(pesado) { v.coincide(pin) }
+            // 1. El verificador vigente abre sin red: el PIN de la titular nunca sale del aparato.
+            if (esDeLaTitular && estadoDelVerificador(v, sesion, versionDe(sesion)) == EstadoDelVerificador.VIGENTE) {
+                return abrir(sesion)
+            }
+            // 2. El SERVIDOR, con la MISMA preparación de «Cambiar usuario» antes de un posible relevo.
+            val pendientes = fuente.sinEnviarParaElRelevo() + fuente.cobrosSinDesenlace()
+            val puedeRelevo = pendientes == 0
+            if (puedeRelevo) fuente.prepararRelevo()
+            return when (val r = fuente.destapar(pin, puedeRelevo)) {
+                is RespuestaDelServidor.Abierto -> {
+                    r.pinVersion?.let { version ->
+                        fuente.guardarVerificador(sello, withContext(pesado) { VerificadorDePin.crear(pin, sesion, version) })
+                    }
+                    abrir(sesion)
+                }
+                is RespuestaDelServidor.Entro -> {
+                    fuente.alEntrarOtraPersona()
+                    sidVisto = fuente.sesion()?.sid
+                    reposo.actividad()
+                    quitar()
+                    ResultadoDelDestape.ENTRO_OTRA_PERSONA
+                }
+                RespuestaDelServidor.Incorrecto -> fallo(sesion, PIN_INCORRECTO)
+                is RespuestaDelServidor.Mensaje -> {
+                    _estado.update { it.copy(error = r.texto) }
+                    ResultadoDelDestape.SIGUE_TAPADA
+                }
+                // 3. Sin respuesta (o 5xx): el verificador viejo de la titular SÍ abre.
+                RespuestaDelServidor.SinRespuesta ->
+                    if (esDeLaTitular) abrir(sesion) else fallo(sesion, textoSinConexion(fuente.nombre()))
+            }
+        } finally {
+            _estado.update { it.copy(enviando = false) }
+        }
+    }
+
+    /** La franja: aprende el PIN de quien tiene la sesión. null = quedó armado; si no, lo que se dice. */
+    suspend fun aprender(pin: String): String? {
+        val sesion = fuente.sesion() ?: return textoDeLaFranja(Armado.SIN_SESION)
+        if (pin.length !in 4..10) return "El PIN es de 4 a 10 dígitos."
+        val sello = fuente.sello()
+        return when (val r = fuente.aprender(pin)) {
+            is RespuestaDelServidor.Abierto -> {
+                val version = r.pinVersion ?: return "No se pudo activar el bloqueo. Inténtalo de nuevo."
+                val v = withContext(pesado) { VerificadorDePin.crear(pin, sesion, version) }
+                if (fuente.guardarVerificador(sello, v)) null else "Ya entró otra persona en este aparato."
+            }
+            RespuestaDelServidor.Incorrecto -> PIN_INCORRECTO
+            is RespuestaDelServidor.Mensaje -> r.texto
+            RespuestaDelServidor.SinRespuesta -> "Sin conexión: para activar el bloqueo se necesita internet."
+            is RespuestaDelServidor.Entro -> null
+        }
+    }
+
+    private fun armadoAhora(sesion: SesionDelCandado?): Armado {
+        val pin = fuente.pinDeLaSesion()?.takeIf { it.sid == sesion?.sid }
+        return armado(fuente.ajuste(), sesion, pin?.tienePin, estadoDelVerificador(fuente.verificador(), sesion, pin?.version))
+    }
+
+    private fun versionDe(sesion: SesionDelCandado): String? = fuente.pinDeLaSesion()?.takeIf { it.sid == sesion.sid }?.version
+
+    private suspend fun senales() = SenalesDeReposo(
+        enRaizDePestana = PantallaDelPos.enRaiz.value,
+        ventanasAbiertas = PantallaDelPos.ventanasAbiertas.value,
+        cobroAbierto = PantallaDelPos.cobroAbierto.value || PaymentOverlayState.isPaying.value,
+        carritoConAbono = PantallaDelPos.carritoConAbono.value,
+        cobrosSinDesenlace = fuente.cobrosSinDesenlace(),
+        maquinaCobrando = fuente.maquinaCobrando(),
+    )
+
+    private suspend fun avisoDelRelevo(nombre: String) =
+        textoDelRelevo(nombre, fuente.sinEnviarParaElRelevo() + fuente.cobrosSinDesenlace())
+
+    private suspend fun tapar() {
+        val aviso = avisoDelRelevo(fuente.nombre())
+        _estado.update { it.copy(tapada = true, error = null, avisoDelRelevo = aviso, nombre = fuente.nombre()) }
+        PantallaDelPos.marcarTapada(true)
+    }
+
+    private fun quitar() {
+        _estado.update { it.copy(tapada = false, error = null, avisoDelRelevo = null, esperaSegundos = 0) }
+        PantallaDelPos.marcarTapada(false)
+    }
+
+    private fun abrir(sesion: SesionDelCandado): ResultadoDelDestape {
+        fuente.guardarIntentos(IntentosDelCandado(sesion.sid))
+        reposo.actividad()
+        quitar()
+        return ResultadoDelDestape.ABIERTA
+    }
+
+    private fun fallo(sesion: SesionDelCandado, texto: String): ResultadoDelDestape {
+        val siguiente = trasUnFallo(intentosDe(sesion), pared())
+        fuente.guardarIntentos(siguiente)
+        val segundos = esperaRestante(sesion)
+        _estado.update { it.copy(error = if (segundos > 0) textoDeEspera(segundos) else texto, esperaSegundos = segundos) }
+        return ResultadoDelDestape.SIGUE_TAPADA
+    }
+
+    private fun intentosDe(sesion: SesionDelCandado) =
+        fuente.intentos()?.takeIf { it.sid == sesion.sid } ?: IntentosDelCandado(sesion.sid)
+
+    private fun esperaRestante(sesion: SesionDelCandado?): Int {
+        val hasta = sesion?.let { intentosDe(it).esperaHasta } ?: return 0
+        return ((hasta - pared() + 999) / 1_000).toInt().coerceAtLeast(0)
+    }
+
+    companion object {
+        /** Lo que tarda Android en restaurar la pestaña, el carrito y lo de disco tras un arranque en frío (la marca ya dura 1.35 s). */
+        const val ESPERA_DEL_ARRANQUE_MS = 1_500L
+    }
+}

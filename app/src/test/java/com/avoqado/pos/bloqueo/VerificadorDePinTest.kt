@@ -1,0 +1,186 @@
+package com.avoqado.pos.bloqueo
+
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.StoredVenue
+import android.content.SharedPreferences
+import io.mockk.every
+import io.mockk.mockk
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Base64
+
+/**
+ * Bloqueo de pantalla con PIN (hz:5e806e4b, bloqueo-final.md · «Verificador local»). El verificador se ata a la persona, la sucursal
+ * y el `sid` GUARDADO de la sesión (no a la generación en memoria) y a su `pinVersion`; «vigente» = su versión es la última que el
+ * SERVIDOR dijo para ESA sesión.
+ */
+class VerificadorDePinTest {
+
+    private val ana = SesionDelCandado(staffId = "ana", venueId = "v1", sid = "sid-1")
+
+    /** Pocas vueltas en las pruebas de reglas: lo que se prueba aquí es a quién se ata, no el costo. */
+    private fun verificador(pin: String = "1234", sesion: SesionDelCandado = ana, version: String = "sv-ana:3") =
+        VerificadorDePin.crear(pin, sesion, version, vueltas = 1_000)
+
+    @Test
+    fun `P1 el PIN aprendido abre y otro PIN no`() {
+        val v = verificador()
+        assertTrue(v.coincide("1234"))
+        assertFalse(v.coincide("4321"))
+        assertFalse("El PIN nunca se guarda en claro", VerificadorDePin.escribir(v).contains("1234"))
+    }
+
+    @Test
+    fun `P1 el de fabrica usa PBKDF2 con 120000 vueltas y sal aleatoria`() {
+        val a = VerificadorDePin.crear("1234", ana, "sv-ana:3")
+        val b = VerificadorDePin.crear("1234", ana, "sv-ana:3")
+        assertEquals(120_000, a.vueltas)
+        assertTrue(a.coincide("1234"))
+        assertTrue("Cada verificador lleva su propia sal", a.sal != b.sal && a.hash != b.hash)
+    }
+
+    @Test
+    fun `P1 version igual a la ultima de la sesion es vigente y una version nueva lo deja viejo`() {
+        val v = verificador(version = "sv-ana:3")
+        assertEquals(EstadoDelVerificador.VIGENTE, estadoDelVerificador(v, ana, "sv-ana:3"))
+        assertEquals(EstadoDelVerificador.VIEJO, estadoDelVerificador(v, ana, "sv-ana:4"))
+        // Borrar y volver a dar de alta a la persona cambia la fila aunque el contador empiece igual.
+        assertEquals(EstadoDelVerificador.VIEJO, estadoDelVerificador(v, ana, "sv-ana-nueva:3"))
+        // Si el SERVIDOR todavía no dijo nada para esta sesión, vale la versión con que se aprendió.
+        assertEquals(EstadoDelVerificador.VIGENTE, estadoDelVerificador(v, ana, null))
+    }
+
+    @Test
+    fun `P1 el verificador de otra sesion otra persona u otra sucursal no cuenta`() {
+        val v = verificador()
+        assertEquals(EstadoDelVerificador.NINGUNO, estadoDelVerificador(v, ana.copy(sid = "sid-2"), "sv-ana:3"))
+        assertEquals(EstadoDelVerificador.NINGUNO, estadoDelVerificador(v, ana.copy(staffId = "lupita"), "sv-ana:3"))
+        assertEquals(EstadoDelVerificador.NINGUNO, estadoDelVerificador(v, ana.copy(venueId = "v2"), "sv-ana:3"))
+        assertEquals(EstadoDelVerificador.NINGUNO, estadoDelVerificador(null, ana, "sv-ana:3"))
+        assertEquals(EstadoDelVerificador.NINGUNO, estadoDelVerificador(v, null, "sv-ana:3"))
+    }
+
+    @Test
+    fun `P1 el sid sale del token y la renovacion lo conserva`() {
+        val token = jwt("""{"sub":"ana","sid":"sid-1","v":1}""")
+        val renovado = jwt("""{"sub":"ana","sid":"sid-1","v":1,"iat":999}""")
+        assertEquals("sid-1", sidDelToken(token))
+        assertEquals(sidDelToken(token), sidDelToken(renovado))
+        assertNull("Un token legacy sin sid no arma el candado", sidDelToken(jwt("""{"sub":"ana"}""")))
+        assertNull(sidDelToken("basura"))
+        assertNull(sidDelToken(null))
+    }
+
+    // MARK: - En el almacén (SecureStorage)
+
+    private fun almacen(): Pair<SecureStorage, MutableMap<String, String?>> = AlmacenDePrueba.nuevo()
+
+    private fun conSesion(s: SecureStorage, values: MutableMap<String, String?>, sid: String = "sid-1") {
+        values["userId"] = "ana"
+        values["venueId"] = "v1"
+        values["accessToken"] = jwt("""{"sub":"ana","sid":"$sid"}""")
+        values["refreshToken"] = "r1"
+        assertEquals(ana.copy(sid = sid), s.sesionDelCandado)
+    }
+
+    @Test
+    fun `P1 la renovacion de llaves no borra el verificador`() {
+        val (s, values) = almacen()
+        conSesion(s, values)
+        assertTrue(s.guardarVerificadorDePinSi(s.generacion, verificador()))
+        s.updateTokens(jwt("""{"sub":"ana","sid":"sid-1","iat":2}"""), "r2")
+        val sesion = s.sesionDelCandado
+        assertEquals(EstadoDelVerificador.VIGENTE, estadoDelVerificador(s.verificadorDePin, sesion, s.pinDeLaSesion?.version))
+    }
+
+    @Test
+    fun `P1 cerrar sesion y cambiar de sucursal borran el verificador`() {
+        val (s, values) = almacen()
+        conSesion(s, values)
+        assertTrue(s.guardarVerificadorDePinSi(s.generacion, verificador()))
+        s.clearSession()
+        assertNull(s.verificadorDePin)
+
+        conSesion(s, values)
+        assertTrue(s.guardarVerificadorDePinSi(s.generacion, verificador()))
+        s.switchVenue(StoredVenue(id = "v2", name = "Otra"))
+        assertNull(s.verificadorDePin)
+    }
+
+    @Test
+    fun `P1 aprender guarda tambien la version de la sesion y una respuesta de otra sesion no escribe`() {
+        val (s, values) = almacen()
+        conSesion(s, values)
+        val sello = s.generacion
+        assertTrue(s.guardarVerificadorDePinSi(sello, verificador(version = "sv-ana:3")))
+        assertEquals("sv-ana:3", s.pinDeLaSesion?.version)
+        assertEquals(true, s.pinDeLaSesion?.tienePin)
+
+        // Entra otra persona: lo que salió con la sesión anterior ya no escribe nada.
+        s.saveLogin("lupita", "l@x", "Lupita", null, "v1", "Local", null, "CASHIER", jwt("""{"sub":"lupita","sid":"sid-9"}"""), "r9")
+        assertFalse(s.guardarVerificadorDePinSi(sello, verificador(version = "sv-ana:3")))
+        assertFalse(s.guardarPinDeLaSesionSi(sello, "sv-ana:5", true))
+        assertNull("El de la persona anterior no sobrevive al relevo", s.verificadorDePin)
+    }
+
+    @Test
+    fun `P1 la huella de la sesion de hoy pone la version y otra sesion no la toca`() {
+        val (s, values) = almacen()
+        conSesion(s, values)
+        val sello = s.generacion
+        assertTrue(s.guardarVerificadorDePinSi(sello, verificador(version = "sv-ana:3")))
+
+        assertTrue(s.guardarPinDeLaSesionSi(sello, "sv-ana:4", null))
+        assertEquals("sv-ana:4", s.pinDeLaSesion?.version)
+        assertEquals("Omitido = se conserva", true, s.pinDeLaSesion?.tienePin)
+        assertEquals(EstadoDelVerificador.VIEJO, estadoDelVerificador(s.verificadorDePin, s.sesionDelCandado, s.pinDeLaSesion?.version))
+        assertNotNull("Una versión nueva no borra el verificador: queda viejo", s.verificadorDePin)
+
+        assertFalse("Una respuesta que salió con otro sello no escribe", s.guardarPinDeLaSesionSi(sello - 1, "sv-ana:9", false))
+        assertEquals("sv-ana:4", s.pinDeLaSesion?.version)
+    }
+
+    /** Un [SecureStorage] sin Android: sus preferencias cifradas son un mapa en memoria (patrón de `SolicitudesDeTarjetaTest`). */
+    object AlmacenDePrueba {
+        fun nuevo(): Pair<SecureStorage, MutableMap<String, String?>> {
+            val values = mutableMapOf<String, String?>()
+            fun preferencias(): SharedPreferences {
+                val prefs = mockk<SharedPreferences>()
+                every { prefs.getString(any(), any()) } answers { values[firstArg()] ?: secondArg() }
+                every { prefs.getBoolean(any(), any()) } answers { values[firstArg()]?.toBooleanStrictOrNull() ?: secondArg() }
+                every { prefs.contains(any()) } answers { values.containsKey(firstArg()) }
+                every { prefs.edit() } answers {
+                    val cambios = mutableMapOf<String, String?>()
+                    val editor = mockk<SharedPreferences.Editor>(relaxed = true)
+                    every { editor.putString(any(), any()) } answers { cambios[firstArg()] = secondArg(); editor }
+                    every { editor.putBoolean(any(), any()) } answers { cambios[firstArg()] = secondArg<Boolean>().toString(); editor }
+                    every { editor.remove(any()) } answers { cambios[firstArg()] = null; editor }
+                    every { editor.commit() } answers { values.putAll(cambios); values.entries.removeIf { it.value == null }; true }
+                    every { editor.apply() } answers { values.putAll(cambios); values.entries.removeIf { it.value == null } }
+                    editor
+                }
+                return prefs
+            }
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val s = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, SecureStorage::class.java) as SecureStorage
+            fun campo(nombre: String, valor: Any) { SecureStorage::class.java.getDeclaredField(nombre).apply { isAccessible = true }.set(s, valor) }
+            campo("prefs", preferencias())
+            campo("plainPrefs", mockk<SharedPreferences>(relaxed = true))
+            campo("json", kotlinx.serialization.json.Json { ignoreUnknownKeys = true })
+            campo("_sessionInvalidated", kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 1))
+            return s to values
+        }
+    }
+
+    companion object {
+        fun jwt(payload: String): String {
+            val enc = Base64.getUrlEncoder().withoutPadding()
+            return enc.encodeToString("""{"alg":"HS256"}""".toByteArray()) + "." + enc.encodeToString(payload.toByteArray()) + ".firma"
+        }
+    }
+}

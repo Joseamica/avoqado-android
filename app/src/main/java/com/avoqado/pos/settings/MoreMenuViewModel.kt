@@ -111,6 +111,17 @@ class MoreMenuViewModel @Inject constructor(
     val pedidosEnLineaTierLabel: String
         get() = planManager.requiredTierLabel("ONLINE_ORDERING") ?: "Pro"
 
+    // MARK: - Bloqueo de pantalla con PIN (hz:5e806e4b)
+
+    val bloqueoDePantalla: StateFlow<com.avoqado.pos.bloqueo.AjusteDelBloqueo> = tpvSettingsRepository.bloqueoDePantalla
+
+    val puedeCambiarBloqueo: Boolean
+        get() = roleManager.canChangeScreenLock
+
+    /** null = guardado; si no, lo que se le dice a la persona (un 403 con su mensaje). */
+    suspend fun guardarBloqueoDePantalla(prendido: Boolean?, minutos: Int?): String? =
+        tpvSettingsRepository.guardarBloqueoDePantalla(prendido, minutos)
+
     /** Cómo se llama este aparato en el panel, para la pantalla «Impresoras y cajón». null = no se sabe. */
     val nombreDeEsteAparato: StateFlow<String?> = tpvSettingsRepository.terminalNavigation
         .map { it.terminalName }
@@ -341,13 +352,7 @@ class MoreMenuViewModel @Inject constructor(
      * entrar. Su reintento manda al autor original. Cerrar sesión y cambiar de sucursal sí lo cuentan.
      */
     suspend fun switchUser(pin: String): SwitchUserResult {
-        val currentVenueId = secureStorage.venueId
-        // D53: los cobros que esperan a una persona («Ya pagó de otra forma» a medias) no frenan: no salen solos y el gerente entra a resolverlos.
-        val blocking = paymentSyncService.sinEnviarParaElRelevo() +
-            (currentVenueId?.let { syncOutbox.sinEnviarCount(it) } ?: 0) +
-            secureStorage.areaTicketRecoveryCount(currentVenueId) +
-            // Codex r3 #12: el replay del cajón usa la sesión vigente; con un retiro sin subir, saldría a nombre de quien entra.
-            (currentVenueId?.let { cashDrawerRepository?.movimientosSinSubir(it) } ?: 0)
+        val blocking = sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository)
         if (blocking > 0) {
             return SwitchUserResult.Error(
                 if (blocking == 1) {
@@ -364,16 +369,44 @@ class MoreMenuViewModel @Inject constructor(
         wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
         val result = authRepository.switchUser(pin)
         if (result is SwitchUserResult.Success) {
-            // Lo mismo que hace `switchVenue`: sin recargar estos dos, la app seguiría pintando el
-            // modo y los complementos con los que entró la persona anterior.
             _venueRole.value = result.role ?: _venueRole.value
-            posModeManager.reloadForCurrentVenue()
-            addonsManager.reloadForCurrentVenue()
-            // hz:52819893:D4 (Codex d3-d4 #7): el cambio que la persona anterior ya entregó no se le pide a quien entra.
-            avisosDeCambioDeMesa?.vaciar()
+            alEntrarConPin(posModeManager, addonsManager, avisosDeCambioDeMesa)
             Log.d("🔐", "✅ Cambio de usuario completo: ${result.firstName} (${result.role})")
         }
         return result
     }
 
+}
+
+/**
+ * El contador de «Cambiar usuario» de hoy: lo que frena relevar a otra persona por PIN. Lo usan Más y el candado de la pantalla
+ * (`bloqueo/FuenteRealDelCandado`), con el MISMO código.
+ * D53: los cobros que esperan a una persona («Ya pagó de otra forma» a medias) no frenan: no salen solos y el gerente entra a resolverlos.
+ */
+internal suspend fun sinEnviarParaElRelevo(
+    pagos: PaymentSyncService,
+    cola: SyncOutbox,
+    almacen: SecureStorage,
+    cajon: com.avoqado.pos.cashdrawer.data.CashDrawerRepository?,
+): Int {
+    val venueId = almacen.venueId
+    return pagos.sinEnviarParaElRelevo() +
+        (venueId?.let { cola.sinEnviarCount(it) } ?: 0) +
+        almacen.areaTicketRecoveryCount(venueId) +
+        // Codex r3 #12: el replay del cajón usa la sesión vigente; con un retiro sin subir, saldría a nombre de quien entra.
+        (venueId?.let { cajon?.movimientosSinSubir(it) } ?: 0)
+}
+
+/** Lo que hace la app cuando entra otra persona con su PIN (Más y el candado de la pantalla), con el MISMO código. */
+internal fun alEntrarConPin(
+    modo: PosModeManager,
+    complementos: AddonsManager,
+    avisos: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa?,
+) {
+    // Lo mismo que hace `switchVenue`: sin recargar estos dos, la app seguiría pintando el modo y los complementos con los que entró
+    // la persona anterior.
+    modo.reloadForCurrentVenue()
+    complementos.reloadForCurrentVenue()
+    // hz:52819893:D4 (Codex d3-d4 #7): el cambio que la persona anterior ya entregó no se le pide a quien entra.
+    avisos?.vaciar()
 }

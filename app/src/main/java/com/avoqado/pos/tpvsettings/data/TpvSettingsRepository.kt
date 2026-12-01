@@ -445,6 +445,24 @@ class TpvSettingsRepository internal constructor(
     private val _storeCreditAvailable = MutableStateFlow(secureStorage.storeCreditAvailable)
     val storeCreditAvailable: StateFlow<Boolean?> = _storeCreditAvailable.asStateFlow()
 
+    /**
+     * Bloqueo de pantalla con PIN (hz:5e806e4b): el ajuste de ESTE aparato (`Terminal.screenLockEnabled/Minutes`). Se guarda por
+     * sucursal para armar el candado sin red; llega por la huella de ajustes (~15 s) y lo cambia [guardarBloqueoDePantalla].
+     */
+    private val _bloqueoDePantalla = MutableStateFlow(
+        secureStorage.venueId?.let { leerBloqueoDePantalla(it) } ?: com.avoqado.pos.bloqueo.AjusteDelBloqueo(),
+    )
+    val bloqueoDePantalla: StateFlow<com.avoqado.pos.bloqueo.AjusteDelBloqueo> = _bloqueoDePantalla.asStateFlow()
+
+    private fun leerBloqueoDePantalla(venueId: String): com.avoqado.pos.bloqueo.AjusteDelBloqueo =
+        runCatching {
+            json.decodeFromString(com.avoqado.pos.bloqueo.AjusteDelBloqueo.serializer(), secureStorage.bloqueoDePantallaJson(venueId)!!)
+        }.getOrNull() ?: com.avoqado.pos.bloqueo.AjusteDelBloqueo()
+
+    private fun guardarBloqueoEnDisco(venueId: String, ajuste: com.avoqado.pos.bloqueo.AjusteDelBloqueo) {
+        runCatching { secureStorage.guardarBloqueoDePantallaJson(venueId, json.encodeToString(com.avoqado.pos.bloqueo.AjusteDelBloqueo.serializer(), ajuste)) }
+    }
+
     /** La sucursal cuyos ajustes hay en memoria. `@Volatile`: el poll refresca desde otro hilo (Task 4.1). */
     @Volatile private var loadedVenueId: String? = null
 
@@ -534,8 +552,10 @@ class TpvSettingsRepository internal constructor(
                 // Codex POS r2 #3 y r4 #3: el modo de redondeo de ESTA sucursal, de su única llave (volver a ella sin red no lo apaga;
                 // sin llave propia no se redondea, nunca se hereda el de otra).
                 val cachedRounding = secureStorage.modoDeRedondeoDeLaSucursal(venueId)
+                val cachedBloqueo = leerBloqueoDePantalla(venueId)
                 val selected = whileCurrent {
                     loadedVenueId = venueId
+                    _bloqueoDePantalla.value = cachedBloqueo
                     _settings.value = applyIncludeTaxOverride(cachedSettings ?: TpvSettings.DEFAULT, localIncludeTaxOverride)
                     _terminalNavigation.value = cachedNavigation ?: TerminalNavigationSettings.DEFAULT
                     _cashRoundingMode.value = com.avoqado.pos.payment.domain.modoDeRedondeoDe(cachedRounding)
@@ -606,6 +626,15 @@ class TpvSettingsRepository internal constructor(
             // La lista vigente de permisos (r3 #4): sin el campo (servidor viejo) no se toca nada. Bajo el boleto (H4): una respuesta
             // más vieja que la vigente no repone un permiso que la nueva ya quitó; el sello y la sucursal los mira SecureStorage.
             result.data.permisosDeLaSesion?.let { lista -> whileCurrent { secureStorage.guardarPermisosDeLaSesionSi(sello, venueId, lista) } }
+
+            // Bloqueo de pantalla (hz:5e806e4b): la versión del PIN y si tiene PIN son de la SESIÓN que pidió (el sello, como la lista
+            // de permisos): una respuesta de otra sesión no toca el verificador. Omitidos (el SERVIDOR no pudo leerlos) = se conserva.
+            if (result.data.sessionPinVersion != null || result.data.sessionHasPin != null) {
+                whileCurrent { secureStorage.guardarPinDeLaSesionSi(sello, result.data.sessionPinVersion?.content, result.data.sessionHasPin) }
+            }
+            result.data.bloqueoDelAparato()?.let { bloqueo ->
+                if (whileCurrent { _bloqueoDePantalla.value = bloqueo }) guardarBloqueoEnDisco(venueId, bloqueo)
+            }
 
             val terminalNavigation = result.data.toTerminalNavigationSettings()
             // ec5b28 (founder «A», 21-nov): con venta a medias, lo que entra en la llave de la navegación se queda como estaba
@@ -713,7 +742,7 @@ class TpvSettingsRepository internal constructor(
 
                 // La huella sólo cuenta como aplicada si NINGÚN componente falló: si no, el siguiente poll reintenta.
                 val fingerprint = result.data?.fingerprints?.settings
-                if (fingerprint == null || status?.anyFailed == true || navegacionEnEspera || redondeoSinDisco) {
+                if (fingerprint == null || status?.anyFailed == true || algunComponenteFallo(body) || navegacionEnEspera || redondeoSinDisco) {
                     appliedFingerprints.remove(venueId)
                 } else {
                     appliedFingerprints[venueId] = fingerprint
@@ -979,6 +1008,58 @@ class TpvSettingsRepository internal constructor(
         return AjusteGuardado.Ok
     }
 
+    /**
+     * Bloqueo de pantalla con PIN (hz:5e806e4b): prende, apaga o cambia los minutos en la ficha de ESTE aparato. Sólo con red y sólo
+     * OWNER/ADMIN/SUPERADMIN (lo decide el SERVIDOR). Devuelve null si quedó guardado; si no, lo que se le dice a la persona (un 403 con
+     * su mensaje) y el interruptor se queda como estaba.
+     */
+    suspend fun guardarBloqueoDePantalla(prendido: Boolean? = null, minutos: Int? = null): String? {
+        val venueId = secureStorage.venueId ?: return SIN_FICHA
+        val terminalId = _terminalNavigation.value.terminalId ?: return SIN_FICHA
+        val token = secureStorage.accessToken ?: return "Vuelve a iniciar sesión para continuar."
+        val cuerpo = buildList {
+            prendido?.let { add("\"screenLockEnabled\":$it") }
+            minutos?.let { add("\"screenLockMinutes\":$it") }
+        }.joinToString(",", "{", "}")
+        val request = Request.Builder()
+            .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/terminals/$terminalId/settings")
+            .header("Authorization", "Bearer $token")
+            // El 403 lo dice esta pantalla, con su mensaje: no el aviso global de permisos.
+            .header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
+            .patch(cuerpo.toRequestBody("application/json".toMediaType()))
+            .build()
+        val response = try {
+            withContext(Dispatchers.IO) { client.newCall(request).execute() }
+        } catch (error: IOException) {
+            Log.w("📦", "Sin red al guardar el bloqueo de pantalla: ${error.message}")
+            return "Sin conexión: este ajuste se cambia con internet."
+        }
+        response.use {
+            if (!it.isSuccessful) {
+                val mensaje = runCatching {
+                    org.json.JSONObject(it.body?.string().orEmpty()).optString("message").takeIf { m -> m.isNotBlank() }
+                }.getOrNull()
+                return when (it.code) {
+                    403 -> mensaje ?: "Sólo un administrador o propietario puede cambiar el bloqueo de pantalla"
+                    else -> mensaje ?: "No se pudo guardar (error ${it.code}). Intenta de nuevo."
+                }
+            }
+        }
+        var guardado: com.avoqado.pos.bloqueo.AjusteDelBloqueo? = null
+        synchronized(ticketLock) {
+            if (secureStorage.venueId == venueId) {
+                refreshTicket.incrementAndGet()
+                _isLoading.value = false
+                guardado = _bloqueoDePantalla.updateAndGet { a ->
+                    a.copy(prendido = prendido ?: a.prendido, minutos = minutos ?: a.minutos, soportado = true)
+                }
+                appliedFingerprints.remove(venueId)
+            }
+        }
+        guardado?.let { guardarBloqueoEnDisco(venueId, it) }
+        return null
+    }
+
     fun clearCache() {
         synchronized(ticketLock) {
             // Vence todo refresco en vuelo: su respuesta es de la sesión que se está soltando.
@@ -988,6 +1069,8 @@ class TpvSettingsRepository internal constructor(
             appliedFingerprints.clear()
             _settings.value = TpvSettings.DEFAULT
             _terminalNavigation.value = TerminalNavigationSettings.DEFAULT
+            // El del bloqueo de pantalla vuelve del disco de la sucursal que se cargue (hz:5e806e4b).
+            _bloqueoDePantalla.value = com.avoqado.pos.bloqueo.AjusteDelBloqueo()
             // El switch es por venue: al soltar el cache no puede quedarse encendido el de la sucursal anterior. Tampoco
             // el GUARDADO, que es una sola llave para todo el aparato: la siguiente sucursal sin red lo heredaría.
             _managerPinOverrideEnabled.value = false
@@ -1079,6 +1162,7 @@ class TpvSettingsRepository internal constructor(
         private const val KEY_RECEIPT_INFO_PREFIX = "receipt_info"
         private const val KEY_RECEIPT_TICKET_PREFIX = "receipt_ticket"
         private const val GLOBAL_VENUE_KEY = "global"
+        private const val SIN_FICHA = "Este aparato aún no termina de sincronizar. Intenta en un momento."
     }
 }
 
@@ -1136,7 +1220,35 @@ internal data class VenueSettingsData(
     val componentsStatus: ComponentsStatusDto? = null,
     /** La huella de estos ajustes, leída por el servidor ANTES del cuerpo; la compara la del poll. */
     val fingerprints: SettingsFingerprintsDto? = null,
-)
+    /** Bloqueo de pantalla con PIN (hz:5e806e4b), SÓLO para este aparato. Ausente (servidor viejo) ⇒ no se ofrece. */
+    val screenLockEnabled: Boolean? = null,
+    val screenLockMinutes: Int? = null,
+    /**
+     * `"<id de StaffVenue>:<pinVersion>"` de quien tiene la sesión. Se lee como primitivo para que un número no tumbe el parseo de
+     * TODOS los ajustes. Ausente = el SERVIDOR no pudo leerlo: se conserva lo guardado.
+     */
+    val sessionPinVersion: kotlinx.serialization.json.JsonPrimitive? = null,
+    val sessionHasPin: Boolean? = null,
+) {
+    /** El ajuste del bloqueo de ESTE aparato, venga en `deviceTerminal` o al lado. null = el SERVIDOR no lo mandó. */
+    fun bloqueoDelAparato(): com.avoqado.pos.bloqueo.AjusteDelBloqueo? {
+        val prendido = deviceTerminal?.screenLockEnabled ?: screenLockEnabled ?: return null
+        val minutos = (deviceTerminal?.screenLockMinutes ?: screenLockMinutes)
+            ?.takeIf { it in com.avoqado.pos.bloqueo.AjusteDelBloqueo.MINUTOS }
+            ?: com.avoqado.pos.bloqueo.AjusteDelBloqueo.MINUTOS_DE_FABRICA
+        return com.avoqado.pos.bloqueo.AjusteDelBloqueo(prendido, minutos, soportado = true)
+    }
+}
+
+/**
+ * Bloqueo de pantalla (hz:5e806e4b): cualquier componente `"failed"` —también uno que esta versión no conoce, como la lectura de la
+ * versión del PIN— deja la huella SIN aplicar, para que el sondeo la vuelva a pedir. PURA.
+ */
+internal fun algunComponenteFallo(body: String): Boolean = runCatching {
+    val data = (Json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonObject)?.get("data") as? kotlinx.serialization.json.JsonObject
+    val status = data?.get("componentsStatus") as? kotlinx.serialization.json.JsonObject
+    status?.values?.any { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == ComponentsStatusDto.FAILED } == true
+}.getOrDefault(false)
 
 /** Espejo de `componentsStatus` del servidor (spec §5.7.4): `"ok"`, `"failed"` o `"not_applicable"` por componente. */
 @Serializable
@@ -1193,6 +1305,9 @@ internal data class DeviceTerminalSettingsDto(
     val configurableSettings: List<String> = emptyList(),
     val visibleCategoryIds: List<String>? = null,
     val visibleMenuIds: List<String>? = null,
+    /** Bloqueo de pantalla con PIN (hz:5e806e4b). */
+    val screenLockEnabled: Boolean? = null,
+    val screenLockMinutes: Int? = null,
 )
 
 @Serializable

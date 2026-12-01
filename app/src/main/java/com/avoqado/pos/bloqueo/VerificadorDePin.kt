@@ -1,0 +1,103 @@
+package com.avoqado.pos.bloqueo
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+
+/*
+ * Bloqueo de pantalla con PIN (hz:5e806e4b, docs/audit/2026-11-30-kiosco-lo-que-falto/bloqueo-final.md · «Verificador local»).
+ * Con esto la titular destapa al instante, con o sin internet, sin que su PIN salga del aparato. Lo que se guarda no es el PIN:
+ * es PBKDF2-HMAC-SHA256 con sal aleatoria y 120 000 vueltas (cuatro dígitos se prueban rápido; las vueltas y la espera de 30 s
+ * cada 3 fallos lo hacen caro).
+ */
+
+/**
+ * Quién tiene el aparato: la persona, la sucursal y la sesión del SERVIDOR (`sid` del token guardado). El `sid` sobrevive a
+ * reiniciar la app y a renovar las llaves; la generación en memoria de `SecureStorage` no (vuelve a 0 en cada proceso).
+ */
+data class SesionDelCandado(val staffId: String, val venueId: String, val sid: String)
+
+/** Lo que el SERVIDOR dijo del PIN de la sesión [sid]: su versión (`"<id de StaffVenue>:<contador>"`) y si tiene PIN. null = no lo dijo. */
+@Serializable
+data class PinDeLaSesion(val sid: String, val version: String? = null, val tienePin: Boolean? = null)
+
+@Serializable
+data class VerificadorDePin(
+    val staffId: String,
+    val venueId: String,
+    val sid: String,
+    /** La versión del PIN que el SERVIDOR comparó al aprenderlo. Sólo se compara por igualdad. */
+    val pinVersion: String,
+    val sal: String,
+    val hash: String,
+    val vueltas: Int = VUELTAS,
+) {
+    fun esDe(sesion: SesionDelCandado?): Boolean =
+        sesion != null && staffId == sesion.staffId && venueId == sesion.venueId && sid == sesion.sid
+
+    /** Comparación de tiempo constante. Cuesta ~100-300 ms en una D3: se llama fuera del hilo principal. */
+    fun coincide(pin: String): Boolean = runCatching {
+        MessageDigest.isEqual(derivar(pin, decodificar(sal), vueltas), decodificar(hash))
+    }.getOrDefault(false)
+
+    companion object {
+        const val VUELTAS = 120_000
+        private val JSON = Json { ignoreUnknownKeys = true }
+
+        fun crear(
+            pin: String,
+            sesion: SesionDelCandado,
+            pinVersion: String,
+            aleatorio: SecureRandom = SecureRandom(),
+            vueltas: Int = VUELTAS,
+        ): VerificadorDePin {
+            val sal = ByteArray(16).also(aleatorio::nextBytes)
+            return VerificadorDePin(
+                sesion.staffId, sesion.venueId, sesion.sid, pinVersion,
+                codificar(sal), codificar(derivar(pin, sal, vueltas)), vueltas,
+            )
+        }
+
+        fun leer(crudo: String?): VerificadorDePin? =
+            crudo?.takeIf { it.isNotBlank() }?.let { runCatching { JSON.decodeFromString(serializer(), it) }.getOrNull() }
+
+        fun escribir(v: VerificadorDePin): String = JSON.encodeToString(serializer(), v)
+
+        private fun derivar(pin: String, sal: ByteArray, vueltas: Int): ByteArray {
+            val spec = PBEKeySpec(pin.toCharArray(), sal, vueltas, 256)
+            try {
+                return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            } finally {
+                spec.clearPassword()
+            }
+        }
+
+        private fun codificar(b: ByteArray): String = Base64.getEncoder().encodeToString(b)
+        private fun decodificar(s: String): ByteArray = Base64.getDecoder().decode(s)
+    }
+}
+
+enum class EstadoDelVerificador { VIGENTE, VIEJO, NINGUNO }
+
+/**
+ * «Vigente» = de ESTA sesión y con la última versión que el SERVIDOR dijo para ella ([ultimaVersion]; si todavía no dijo nada,
+ * vale la versión con que se aprendió). «Viejo» = de esta sesión pero el PIN cambió: abre sólo si el SERVIDOR no contesta.
+ */
+fun estadoDelVerificador(v: VerificadorDePin?, sesion: SesionDelCandado?, ultimaVersion: String?): EstadoDelVerificador = when {
+    v == null || !v.esDe(sesion) -> EstadoDelVerificador.NINGUNO
+    ultimaVersion == null || v.pinVersion == ultimaVersion -> EstadoDelVerificador.VIGENTE
+    else -> EstadoDelVerificador.VIEJO
+}
+
+/** El `sid` del token (sin verificar la firma: sólo dice a qué sesión pertenece lo guardado). null = token legacy o ilegible. */
+fun sidDelToken(token: String?): String? = runCatching {
+    val cuerpo = token?.split('.')?.getOrNull(1) ?: return null
+    val json = String(Base64.getUrlDecoder().decode(cuerpo.trimEnd('=')), Charsets.UTF_8)
+    ((Json.parseToJsonElement(json) as? JsonObject)?.get("sid") as? JsonPrimitive)?.takeIf { it.isString }?.content
+}.getOrNull()?.takeIf { it.isNotBlank() }

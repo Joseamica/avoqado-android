@@ -235,52 +235,7 @@ class AuthRepository @Inject constructor(
 
         return try {
             val response = apiService.switchUser(venueId, SwitchUserRequest(pin))
-            val user = response.user
-            val venue = user?.venues?.firstOrNull()
-
-            if (!response.success || response.accessToken == null || user == null || venue == null) {
-                return SwitchUserResult.Error(response.message ?: "No se pudo cambiar de usuario.")
-            }
-
-            // Reemplaza la sesión ENTERA: rol y permisos incluidos. Es lo que hace que el menú, los
-            // botones y lo que se ve se repinten para quien acaba de entrar.
-            val instalada = secureStorage.instalarSiSigue(sello) {
-                secureStorage.saveLogin(
-                    userId = user.id,
-                    email = user.email,
-                    firstName = user.firstName,
-                    lastName = user.lastName,
-                    venueId = venue.id,
-                    venueName = venue.name,
-                    venueSlug = venue.slug,
-                    role = venue.role,
-                    accessToken = response.accessToken,
-                    refreshToken = response.refreshToken ?: "",
-                    venueTimezone = venue.timezone,
-                    venuePermissions = venue.permissions,
-                    permisosVigentes = venue.permisosVigentes,
-                )
-
-                // 🔴 `venuesList` TAMBIÉN se reemplaza. Se descubrió en el simulador de iPad, donde la
-                // tarjeta de identidad saca el rol de esta lista y no de `saveLogin`: con sólo
-                // `saveLogin`, el nombre cambiaba a la persona nueva y la píldora seguía diciendo
-                // «Propietario». Un rol que miente sobre lo que alguien puede hacer es peor que no
-                // mostrarlo. Se arregla en las DOS apps aunque el síntoma se viera en una: la lista
-                // la leen varias pantallas y el dato quedaba viejo igual.
-                secureStorage.venuesList = listOf(venue.toStoredVenue())
-
-                // 🔴 La venta se atribuye a quien acaba de entrar. Sin esto, entra Ana y las ventas
-                // siguen saliendo a nombre del anterior. El cajero puede cambiarlo enseguida desde
-                // Cobrar, sin PIN — eso no se toca.
-                venderComoQuienEntra(user.id, user.firstName, user.lastName, user.email)
-            }
-            if (instalada == null) {
-                Log.w("🔐", "PIN tardío: ya entró otra persona en este aparato, no se instala")
-                return SwitchUserResult.Error(OTRA_PERSONA_ENTRO)
-            }
-
-            Log.d("🔐", "✅ Cambio de usuario: ${user.email} (${venue.role})")
-            SwitchUserResult.Success(userId = user.id, firstName = user.firstName, role = venue.role)
+            instalarRelevo(response, sello, pin)
         } catch (e: retrofit2.HttpException) {
             // 401 es el rechazo esperado del PIN; el resto se nombra sin adornos.
             val message = when (e.code()) {
@@ -305,6 +260,131 @@ class AuthRepository @Inject constructor(
             Log.e("🔐", "❌ switchUser: ${e.message}")
             SwitchUserResult.Error("Sin conexión. Para cambiar de usuario necesitas internet.")
         }
+    }
+
+    /**
+     * «Cambiar usuario» de hoy, tal cual: instala la sesión de quien entró con su PIN. Lo usan Más (`switch-user`) y el candado de la
+     * pantalla (`screen-unlock` con `SWITCHED`), con el MISMO código (bloqueo de pantalla, hz:5e806e4b).
+     *
+     * 🔴 El verificador local del PIN de quien entra se guarda en el MISMO bloque que instala su sesión (si el SERVIDOR mandó su
+     * `pinVersion`): nunca queda una sesión de B con el verificador de A. Se calcula ANTES (PBKDF2 tarda) y fuera del candado.
+     */
+    private suspend fun instalarRelevo(response: com.avoqado.pos.auth.data.model.LoginResponse, sello: Long, pin: String): SwitchUserResult {
+        val user = response.user
+        val venue = user?.venues?.firstOrNull()
+
+        if (!response.success || response.accessToken == null || user == null || venue == null) {
+            return SwitchUserResult.Error(response.message ?: "No se pudo cambiar de usuario.")
+        }
+        val verificador = verificadorDeQuienEntra(pin, user.id, venue.id, response.accessToken, response.pinVersion)
+
+        // Reemplaza la sesión ENTERA: rol y permisos incluidos. Es lo que hace que el menú, los
+        // botones y lo que se ve se repinten para quien acaba de entrar.
+        val instalada = secureStorage.instalarSiSigue(sello) {
+            secureStorage.saveLogin(
+                userId = user.id,
+                email = user.email,
+                firstName = user.firstName,
+                lastName = user.lastName,
+                venueId = venue.id,
+                venueName = venue.name,
+                venueSlug = venue.slug,
+                role = venue.role,
+                accessToken = response.accessToken,
+                refreshToken = response.refreshToken ?: "",
+                venueTimezone = venue.timezone,
+                venuePermissions = venue.permissions,
+                permisosVigentes = venue.permisosVigentes,
+            )
+
+            // 🔴 `venuesList` TAMBIÉN se reemplaza. Se descubrió en el simulador de iPad, donde la
+            // tarjeta de identidad saca el rol de esta lista y no de `saveLogin`: con sólo
+            // `saveLogin`, el nombre cambiaba a la persona nueva y la píldora seguía diciendo
+            // «Propietario». Un rol que miente sobre lo que alguien puede hacer es peor que no
+            // mostrarlo. Se arregla en las DOS apps aunque el síntoma se viera en una: la lista
+            // la leen varias pantallas y el dato quedaba viejo igual.
+            secureStorage.venuesList = listOf(venue.toStoredVenue())
+
+            // 🔴 La venta se atribuye a quien acaba de entrar. Sin esto, entra Ana y las ventas
+            // siguen saliendo a nombre del anterior. El cajero puede cambiarlo enseguida desde
+            // Cobrar, sin PIN — eso no se toca.
+            venderComoQuienEntra(user.id, user.firstName, user.lastName, user.email)
+            verificador?.let { secureStorage.escribirVerificadorDePin(it) }
+        }
+        if (instalada == null) {
+            Log.w("🔐", "PIN tardío: ya entró otra persona en este aparato, no se instala")
+            return SwitchUserResult.Error(OTRA_PERSONA_ENTRO)
+        }
+
+        Log.d("🔐", "✅ Cambio de usuario: ${user.email} (${venue.role})")
+        return SwitchUserResult.Success(userId = user.id, firstName = user.firstName, role = venue.role)
+    }
+
+    private suspend fun verificadorDeQuienEntra(
+        pin: String,
+        staffId: String,
+        venueId: String,
+        token: String,
+        pinVersion: String?,
+    ): com.avoqado.pos.bloqueo.VerificadorDePin? {
+        val version = pinVersion ?: return null
+        val sid = com.avoqado.pos.bloqueo.sidDelToken(token) ?: return null
+        return withContext(Dispatchers.Default) {
+            com.avoqado.pos.bloqueo.VerificadorDePin.crear(pin, com.avoqado.pos.bloqueo.SesionDelCandado(staffId, venueId, sid), version)
+        }
+    }
+
+    /**
+     * Bloqueo de pantalla con PIN (hz:5e806e4b): `screen-unlock`. Con [puedeRelevo] y el PIN de otra persona, el SERVIDOR corre el
+     * «Cambiar usuario» de hoy y aquí se instala con [instalarRelevo]. Sin respuesta (sin red, DNS, plazo vencido) o con 5xx ⇒
+     * [com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta]; cualquier otra respuesta se respeta.
+     */
+    suspend fun destaparPantalla(pin: String, puedeRelevo: Boolean): com.avoqado.pos.bloqueo.RespuestaDelServidor {
+        val venueId = secureStorage.venueId
+            ?: return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("Vuelve a iniciar sesión para continuar.")
+        val sello = secureStorage.generacion
+        return try {
+            val r = apiService.screenUnlock(venueId, com.avoqado.pos.auth.data.model.ScreenUnlockRequest(pin, puedeRelevo))
+            when (r.result) {
+                "UNLOCKED" -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(r.pinVersion)
+                "SWITCHED" -> when (val entro = instalarRelevo(r.comoLogin(), sello, pin)) {
+                    is SwitchUserResult.Success -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Entro(entro.firstName)
+                    is SwitchUserResult.Error -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(entro.message)
+                }
+                else -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("No se pudo abrir la caja. Inténtalo de nuevo.")
+            }
+        } catch (e: retrofit2.HttpException) {
+            Log.w("🔒", "screen-unlock HTTP ${e.code()}")
+            respuestaDelCandado(e)
+        } catch (e: java.io.IOException) {
+            Log.w("🔒", "screen-unlock sin respuesta: ${e.javaClass.simpleName}")
+            com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta
+        }
+    }
+
+    /** Bloqueo de pantalla (hz:5e806e4b): `screen-lock/learn`. 200 ⇒ su `pinVersion`; 422 ⇒ no es el PIN de quien tiene la sesión. */
+    suspend fun aprenderPinDelCandado(pin: String): com.avoqado.pos.bloqueo.RespuestaDelServidor {
+        val venueId = secureStorage.venueId
+            ?: return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("Vuelve a iniciar sesión para continuar.")
+        return try {
+            com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(
+                apiService.screenLockLearn(venueId, com.avoqado.pos.auth.data.model.AprenderPinRequest(pin)).pinVersion,
+            )
+        } catch (e: retrofit2.HttpException) {
+            Log.w("🔒", "screen-lock/learn HTTP ${e.code()}")
+            respuestaDelCandado(e)
+        } catch (e: java.io.IOException) {
+            com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta
+        }
+    }
+
+    private fun respuestaDelCandado(e: retrofit2.HttpException): com.avoqado.pos.bloqueo.RespuestaDelServidor = when {
+        e.code() == 422 -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Incorrecto
+        e.code() >= 500 -> com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta
+        e.code() == 429 -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(
+            mensajeDelServidor(e) ?: "Demasiados intentos. Espera unos minutos.",
+        )
+        else -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(mensajeDelServidor(e) ?: "Error del servidor (${e.code()})")
     }
 
     /**

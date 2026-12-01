@@ -290,6 +290,12 @@ class RoleManager @Inject constructor(
     val canEnableGiftCards: Boolean get() = hasVenuePermission("giftCards:enable") || role in ADMIN_UP
 
     /**
+     * Bloqueo de pantalla con PIN (hz:5e806e4b): sólo OWNER/ADMIN/SUPERADMIN lo cambian (la misma regla que el SERVIDOR aplica en las
+     * tres puertas). Los demás lo ven en gris. El SERVIDOR decide de todos modos: un 403 se dice con su mensaje.
+     */
+    val canChangeScreenLock: Boolean get() = role in ADMIN_UP
+
+    /**
      * Resolver la CUARENTENA de sincronización: MANAGER, ADMIN, OWNER, SUPERADMIN
      *
      * ⚠️ DIVERGE, y **NO hay permiso que espejar — ni lo habrá mientras estas

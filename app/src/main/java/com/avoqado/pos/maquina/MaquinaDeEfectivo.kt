@@ -525,6 +525,12 @@ class MaquinaDeEfectivo internal constructor(
     /** Síncrono: lo revisa la tarjeta DESPUÉS de leer el disco, en el mismo paso en que sale. */
     fun apartada(llaveDeVenta: String): Boolean = apartadas.containsKey(llaveDeVenta)
 
+    /**
+     * Bloqueo de pantalla (hz:5e806e4b): hay una venta apartada para la máquina o la máquina dice que cobra (también «¿Sigues ahí?» y
+     * la cancelación en curso). El candado no tapa la caja mientras tanto; el folio `EN_CURSO` en disco lo revisa él aparte.
+     */
+    fun cobrandoAhora(): Boolean = apartadas.isNotEmpty() || _ahora.value.ocupada
+
     /** R2#1: mientras esta venta esté apartada o tenga un intento abierto, en duda, pagado o resuelto, no se cobra por otro medio. */
     suspend fun ventaBloqueada(llaveDeVenta: String): Boolean = apartada(llaveDeVenta) || dao.bloqueanLaVenta(llaveDeVenta) > 0
 

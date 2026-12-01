@@ -184,6 +184,8 @@ fun MoreMenuScreen(
     var showCustomerDisplay by remember { mutableStateOf(false) }
     var showAreaTicketDelivery by remember { mutableStateOf(false) }
     var showScreenPinning by remember { mutableStateOf(false) }
+    var showScreenLock by remember { mutableStateOf(false) }
+    val bloqueoDePantalla by viewModel.bloqueoDePantalla.collectAsState()
     var showSettingsHub by remember { mutableStateOf(false) }
     var showCustomizeMenu by remember { mutableStateOf(false) }
     var showCashMachine by remember { mutableStateOf(false) }
@@ -219,6 +221,7 @@ fun MoreMenuScreen(
         showPreparationService = false
         showCustomerDisplay = false
         showScreenPinning = false
+        showScreenLock = false
         showCashMachine = false
     }
 
@@ -1160,6 +1163,11 @@ fun MoreMenuScreen(
                 showSettingsHub = false
                 showScreenPinning = true
             },
+            bloqueoDePantalla = bloqueoDePantalla,
+            onOpenScreenLock = {
+                showSettingsHub = false
+                showScreenLock = true
+            },
             onOpenCustomizeMenu = {
                 showSettingsHub = false
                 showCustomizeMenu = true
@@ -1283,6 +1291,17 @@ fun MoreMenuScreen(
     // Máquina de efectivo (sólo WINDOWS; la fila ya pidió el permiso de la sesión)
     if (showCashMachine) {
         com.avoqado.pos.maquina.ui.MaquinaDeEfectivoSheet(onDismiss = { showCashMachine = false })
+    }
+
+    // Bloqueo de pantalla con PIN (hz:5e806e4b): editable con ADMIN_UP; los demás lo ven en gris.
+    if (showScreenLock) {
+        com.avoqado.pos.bloqueo.BloqueoDePantallaSheet(
+            ajuste = bloqueoDePantalla,
+            puedeCambiar = viewModel.puedeCambiarBloqueo,
+            nombreDeLaSesion = viewModel.userDisplayName,
+            onGuardar = viewModel::guardarBloqueoDePantalla,
+            onDismiss = { showScreenLock = false },
+        )
     }
 
     // Esconder barras de Android (fijar la app + salida explícita)
@@ -1917,6 +1936,8 @@ private fun SettingsHubSheet(
     onOpenPrinter: () -> Unit,
     onOpenCustomerDisplay: () -> Unit,
     onOpenScreenPinning: () -> Unit,
+    bloqueoDePantalla: com.avoqado.pos.bloqueo.AjusteDelBloqueo,
+    onOpenScreenLock: () -> Unit,
     onOpenCustomizeMenu: () -> Unit,
     puedeConfigurarMaquina: Boolean,
     onOpenCashMachine: () -> Unit,
@@ -2032,6 +2053,14 @@ private fun SettingsHubSheet(
                         },
                         onClick = onOpenScreenPinning,
                     ),
+                ) + listOfNotNull(
+                    // Bloqueo de pantalla con PIN (hz:5e806e4b): sólo si el SERVIDOR ya lo manda para este aparato.
+                    MenuEntry(
+                        icon = Icons.Outlined.Lock,
+                        label = "Bloqueo de pantalla",
+                        subtitle = com.avoqado.pos.bloqueo.subtituloDelBloqueo(bloqueoDePantalla),
+                        onClick = onOpenScreenLock,
+                    ).takeIf { bloqueoDePantalla.soportado },
                 ) + listOfNotNull(
                     // C6: la QuickPay sólo se conecta a la PC (WINDOWS). Sin `cash-machine:configure` en la sesión se ve en gris y dice
                     // cómo entrar; no se ofrece el PIN de gerente aquí (R5#10). Las dudas se resuelven en el panel (recorte R2).

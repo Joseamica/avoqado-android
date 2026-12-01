@@ -868,6 +868,9 @@ class SecureStorage @Inject constructor(
         this.listaDePermisosVigente = false
         this.venuePermissions = venuePermissions
         this.listaDePermisosVigente = permisosVigentes
+        // Bloqueo de pantalla (hz:5e806e4b): una sesión nueva no hereda el verificador de la anterior. Quien instala un relevo por PIN
+        // escribe el de quien entra DESPUÉS, en el mismo bloque (`AuthRepository.instalarRelevo`).
+        olvidarDelCandado()
         generacion++
     }
 
@@ -964,6 +967,8 @@ class SecureStorage @Inject constructor(
         this.listaDePermisosVigente = false
         this.venuePermissions = venue.permissions
         this.listaDePermisosVigente = venue.permisosVigentes
+        // Bloqueo de pantalla (hz:5e806e4b): el verificador es de (persona, sucursal, sesión); en otra sucursal se vuelve a aprender.
+        olvidarDelCandado()
         generacion++
         // Plan is per-venue: clear stale plan from the previous venue so we
         // fail OPEN until the new venue's settings (with plan) are fetched.
@@ -1056,7 +1061,87 @@ class SecureStorage @Inject constructor(
             .remove(KEY_ACCESS_TOKEN)
             .remove(KEY_REFRESH_TOKEN)
             .remove(KEY_TERMINAL_ID)
+            // Bloqueo de pantalla (hz:5e806e4b): al cerrar sesión se borra el verificador. Los intentos fallidos se quedan: van ligados
+            // a su `sid` y una sesión nueva no los lee.
+            .remove(KEY_VERIFICADOR_DE_PIN)
+            .remove(KEY_PIN_DE_LA_SESION)
             .apply()
+    }
+
+    // MARK: - Bloqueo de pantalla con PIN (hz:5e806e4b, bloqueo-final.md)
+
+    /** Quién tiene el aparato, con el `sid` del token GUARDADO. null = sin sesión o token legacy sin `sid`. */
+    val sesionDelCandado: com.avoqado.pos.bloqueo.SesionDelCandado?
+        @Synchronized get() {
+            val staff = userId ?: return null
+            val venue = venueId ?: return null
+            val sid = com.avoqado.pos.bloqueo.sidDelToken(accessToken) ?: return null
+            return com.avoqado.pos.bloqueo.SesionDelCandado(staff, venue, sid)
+        }
+
+    /** El verificador local del PIN (nunca el PIN). Ver [com.avoqado.pos.bloqueo.VerificadorDePin]. */
+    val verificadorDePin: com.avoqado.pos.bloqueo.VerificadorDePin?
+        get() = com.avoqado.pos.bloqueo.VerificadorDePin.leer(prefs.getString(KEY_VERIFICADOR_DE_PIN, null))
+
+    /** Lo último que el SERVIDOR dijo del PIN de la sesión guardada (versión y si tiene PIN). */
+    val pinDeLaSesion: com.avoqado.pos.bloqueo.PinDeLaSesion?
+        get() = leerDelCandado(KEY_PIN_DE_LA_SESION, com.avoqado.pos.bloqueo.PinDeLaSesion.serializer())
+
+    /** Guarda [v] sólo si la sesión sigue siendo la de [sello] y [v] es de ella (una respuesta tardía no escribe). */
+    @Synchronized
+    fun guardarVerificadorDePinSi(sello: Long, v: com.avoqado.pos.bloqueo.VerificadorDePin): Boolean =
+        generacion == sello && escribirVerificadorDePin(v)
+
+    /**
+     * Escribe [v] y su versión como la última de su sesión, en UN commit. Sin revisar el sello: lo llama quien ya instala la sesión
+     * bajo este candado (el relevo por PIN, `AuthRepository.instalarRelevo`), en el mismo bloque que instala la sesión.
+     */
+    @Synchronized
+    fun escribirVerificadorDePin(v: com.avoqado.pos.bloqueo.VerificadorDePin): Boolean {
+        if (!v.esDe(sesionDelCandado)) return false
+        val pin = com.avoqado.pos.bloqueo.PinDeLaSesion(v.sid, v.pinVersion, tienePin = true)
+        return prefs.edit()
+            .putString(KEY_VERIFICADOR_DE_PIN, com.avoqado.pos.bloqueo.VerificadorDePin.escribir(v))
+            .putString(KEY_PIN_DE_LA_SESION, JSON_DEL_CANDADO.encodeToString(com.avoqado.pos.bloqueo.PinDeLaSesion.serializer(), pin))
+            .commit()
+    }
+
+    /**
+     * La huella de ajustes dice la versión del PIN y si tiene PIN: se aplica sólo si su sesión sigue siendo la de hoy ([sello]), igual
+     * que la lista de permisos. Un campo null (el SERVIDOR no pudo leerlo) conserva lo que había.
+     */
+    @Synchronized
+    fun guardarPinDeLaSesionSi(sello: Long, version: String?, tienePin: Boolean?): Boolean {
+        if (generacion != sello) return false
+        val sid = com.avoqado.pos.bloqueo.sidDelToken(accessToken) ?: return false
+        val previo = pinDeLaSesion?.takeIf { it.sid == sid }
+        val nuevo = com.avoqado.pos.bloqueo.PinDeLaSesion(sid, version ?: previo?.version, tienePin ?: previo?.tienePin)
+        if (nuevo == previo) return true
+        return prefs.edit()
+            .putString(KEY_PIN_DE_LA_SESION, JSON_DEL_CANDADO.encodeToString(com.avoqado.pos.bloqueo.PinDeLaSesion.serializer(), nuevo))
+            .commit()
+    }
+
+    val intentosDelCandado: com.avoqado.pos.bloqueo.IntentosDelCandado?
+        get() = leerDelCandado(KEY_INTENTOS_DEL_CANDADO, com.avoqado.pos.bloqueo.IntentosDelCandado.serializer())
+
+    fun guardarIntentosDelCandado(i: com.avoqado.pos.bloqueo.IntentosDelCandado) {
+        prefs.edit()
+            .putString(KEY_INTENTOS_DEL_CANDADO, JSON_DEL_CANDADO.encodeToString(com.avoqado.pos.bloqueo.IntentosDelCandado.serializer(), i))
+            .commit()
+    }
+
+    /** El ajuste del bloqueo de ESTE aparato en [venueId], en texto (lo lee y escribe `TpvSettingsRepository`). */
+    fun bloqueoDePantallaJson(venueId: String): String? = prefs.getString("$KEY_BLOQUEO_DE_PANTALLA_PREFIX.$venueId", null)
+
+    fun guardarBloqueoDePantallaJson(venueId: String, json: String): Boolean =
+        prefs.edit().putString("$KEY_BLOQUEO_DE_PANTALLA_PREFIX.$venueId", json).commit()
+
+    private fun <T> leerDelCandado(llave: String, serializer: kotlinx.serialization.KSerializer<T>): T? =
+        prefs.getString(llave, null)?.takeIf { it.isNotBlank() }?.let { runCatching { JSON_DEL_CANDADO.decodeFromString(serializer, it) }.getOrNull() }
+
+    private fun olvidarDelCandado() {
+        prefs.edit().remove(KEY_VERIFICADOR_DE_PIN).remove(KEY_PIN_DE_LA_SESION).apply()
     }
 
     /** Borra la huella sólo si su llave sigue siendo la que mandó el intento que falló: un error que llega tarde no
@@ -1160,6 +1245,11 @@ class SecureStorage @Inject constructor(
         private const val KEY_SHOW_CLASS_SESSIONS_PREFIX = "showClassSessions"
         private const val KEY_FLOOR_AREA_TAB_PREFIX = "floorAreaTab"
         private const val KEY_PROGRAMA_DE_SELLOS_PREFIX = "programaDeSellos"
+        // Bloqueo de pantalla con PIN (hz:5e806e4b)
+        private const val KEY_VERIFICADOR_DE_PIN = "verificadorDePin"
+        private const val KEY_PIN_DE_LA_SESION = "pinDeLaSesion"
+        private const val KEY_INTENTOS_DEL_CANDADO = "intentosDelCandado"
+        private const val KEY_BLOQUEO_DE_PANTALLA_PREFIX = "bloqueoDePantalla"
     }
 
     private fun selectedStaffIdKey(currentVenueId: String? = venueId): String {
@@ -1178,6 +1268,9 @@ class SecureStorage @Inject constructor(
         return "${KEY_SHOW_CLASS_SESSIONS_PREFIX}_${currentVenueId ?: "global"}"
     }
 }
+
+/** El del bloqueo de pantalla: de archivo y no del objeto, para que las pruebas que arman el almacén sin constructor lo tengan. */
+private val JSON_DEL_CANDADO = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
 @kotlinx.serialization.Serializable
 data class StoredVenue(
