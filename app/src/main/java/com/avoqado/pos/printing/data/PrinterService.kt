@@ -1385,12 +1385,15 @@ class PrinterService @Inject constructor(
      */
     suspend fun printKioskPurchaseReceipt(recibo: ReciboDeCompraDelKiosco, sigueALaVista: () -> Boolean): PrintOutcome {
         val vencido = java.util.concurrent.atomic.AtomicBoolean(false)
+        // Codex código r7 #42: la guarda compara contra el plazo con el reloj de verdad. La marca [vencido] la prende quien
+        // espera al procesar el vencimiento, y su hilo (el de la pantalla) puede estar ocupado justo entonces.
+        val limite = System.nanoTime() + kioskPrintTimeoutMs * 1_000_000
         val trabajo = fondo.async {
             if (!tieneIntegrada()) return@async PrintOutcome.NoPrinter
             val integrada = _savedPrinters.value.firstOrNull { it.connectionTypeEnum == PrinterConnectionType.INTERNAL }
                 ?: selectDefaultPrinter(PrinterRole.RECEIPT, emptyList(), integratedAvailable = true, integratedPaperWidthMm = innerPrinter.paperWidthMm)
                 ?: return@async PrintOutcome.NoPrinter
-            withContext(GuardaDelPrimerByte { !vencido.get() && sigueALaVista() }) {
+            withContext(GuardaDelPrimerByte { !vencido.get() && System.nanoTime() < limite && sigueALaVista() }) {
                 sendData(escposFor(integrada).generateKioskPurchaseReceipt(recibo), integrada)
             }
             PrintOutcome.Printed(1)

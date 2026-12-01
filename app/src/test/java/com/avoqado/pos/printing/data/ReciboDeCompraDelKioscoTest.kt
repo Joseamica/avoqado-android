@@ -9,7 +9,11 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -164,6 +168,34 @@ class ReciboDeCompraDelKioscoTest {
         // La fila de la integrada se suelta cuando el trabajo vencido termina: después de esto ya terminó.
         service.sendPrintData(byteArrayOf(0x41), otraIntegrada)
         assertFalse("mandó los bytes de un trabajo vencido", mandoBytes)
+    }
+
+    /**
+     * Codex código r7 #42: ALUMNA toca «Imprimir recibo» → la integrada tarda más que el plazo → el hilo de quien espera (el de
+     * la pantalla) está ocupado justo entonces y no procesa el vencimiento. La guarda leía esa marca y dejaba salir los bytes;
+     * ahora compara contra el plazo con el reloj de verdad.
+     */
+    @Test
+    fun `r7 42 - pasado el plazo no sale ni un byte aunque el hilo de quien espera siga ocupado`() = runBlocking {
+        val hilo = java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        var mandoBytes = false
+        coEvery { integrada.printRaw(any(), any()) } coAnswers {
+            if (esElRecibo(firstArg())) {
+                Thread.sleep(1_500) // la integrada tarda más que el plazo
+                if (secondArg<() -> Boolean>()()) mandoBytes = true else throw PermisoParaImprimirVencido()
+            }
+        }
+        val service = servicio().also { it.kioskPrintTimeoutMs = 1_000 }
+        try {
+            val impresion = async(hilo) { service.printKioskPurchaseReceipt(recibo) { true } }
+            delay(100)
+            withContext(hilo) { Thread.sleep(2_500) } // el hilo de quien espera se ocupa justo cuando vence el plazo
+            val salida = impresion.await()
+            assertTrue("salió $salida", salida is PrinterService.PrintOutcome.Failed)
+            assertFalse("mandó los bytes después del plazo", mandoBytes)
+        } finally {
+            hilo.close()
+        }
     }
 
     @Test
