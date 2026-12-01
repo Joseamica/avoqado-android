@@ -47,7 +47,7 @@ fun textoDelCoach(a: CoachAviso): String = when (a) {
     is CoachAviso.Hecho -> when (a.resultado) {
         CoachResultado.CLOCKED_IN -> listOfNotNull("✅ Entrada registrada", a.firstName.ifBlank { null }, a.hora).joinToString(" · ")
         CoachResultado.CLOCKED_OUT -> listOfNotNull("✅ Salida registrada", a.firstName.ifBlank { null }, a.hora).joinToString(" · ")
-        CoachResultado.CLOCKED_OUT_FROM_BREAK -> "✅ Salida registrada · terminó tu descanso"
+        CoachResultado.CLOCKED_OUT_FROM_BREAK -> listOfNotNull("✅ Salida registrada · terminó tu descanso", a.hora).joinToString(" · ")
         CoachResultado.STALE_CLOSED ->
             "Tu entrada de ayer quedó cerrada como salida olvidada. Para entrar hoy, vuelve a poner tu PIN"
         CoachResultado.STALE_OPEN -> "Tienes una entrada abierta de otro día: ciérrala en el mostrador"

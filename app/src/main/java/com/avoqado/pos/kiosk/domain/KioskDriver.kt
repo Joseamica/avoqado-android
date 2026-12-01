@@ -772,9 +772,12 @@ class KioskDriver @Inject constructor(
         return if (resta > 0) CoachAviso.Espera(resta, esperaDelServidor) else null
     }
 
-    /** «6:02», en hora del NEGOCIO. */
+    /**
+     * «11:44 p. m.», en hora del NEGOCIO y como se dice en México. D3 (30-nov): «11:44» a las 23:44 no decía si era de día
+     * o de noche. Armada a mano y no con el patrón «a»: el texto de «a» cambia entre el JDK y el Android del aparato.
+     */
     private fun horaDelCoach(at: String?): String? = runCatching {
-        dates.toZonedDateTime(at)?.format(java.time.format.DateTimeFormatter.ofPattern("h:mm", VenueDateTimeFormatter.SPANISH_MX))
+        dates.toZonedDateTime(at)?.let { "${(it.hour + 11) % 12 + 1}:${it.minute.toString().padStart(2, '0')} ${if (it.hour < 12) "a. m." else "p. m."}" }
     }.getOrNull()
 
     // MARK: - Llegar con código (hz:d46b99a0)

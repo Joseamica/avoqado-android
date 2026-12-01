@@ -132,8 +132,23 @@ class KioskCoachYCompraTest {
         assertTrue(coach().sending)
         respuesta.complete(ok())
         runCurrent()
-        assertEquals(CoachAviso.Hecho(CoachResultado.CLOCKED_IN, "Ana", "6:02"), coach().aviso)
-        assertEquals("✅ Entrada registrada · Ana · 6:02", textoDelCoach(coach().aviso!!))
+        assertEquals(CoachAviso.Hecho(CoachResultado.CLOCKED_IN, "Ana", "6:02 a. m."), coach().aviso)
+        assertEquals("✅ Entrada registrada · Ana · 6:02 a. m.", textoDelCoach(coach().aviso!!))
+    }
+
+    /** D3 (30-nov): a las 23:44 el aviso decía «11:44» y no se sabía si era de día o de noche. */
+    @Test
+    fun `la hora del aviso dice am o pm, en la hora del negocio`() = prueba {
+        coEvery { api.coachClock(any(), any(), any()) } returns ok()
+        arrancar()
+        for ((h, m, esperada) in listOf(Triple(23, 44, "11:44 p. m."), Triple(0, 5, "12:05 a. m."), Triple(12, 0, "12:00 p. m."))) {
+            every { dates.toZonedDateTime(any<String>()) } returns ZonedDateTime.of(2026, 11, 30, h, m, 0, 0, ZoneId.of("America/Mexico_City"))
+            invocar(kiosk.onCoach)
+            pin("1234")
+            invocar(kiosk.onCoachRegister)
+            assertEquals("✅ Entrada registrada · Ana · $esperada", textoDelCoach(coach().aviso!!))
+            invocar(kiosk.onCoachDone)
+        }
     }
 
     @Test
@@ -165,7 +180,7 @@ class KioskCoachYCompraTest {
         assertEquals(ids[0], ids[1])
         // Codex código r6 #35: las dos con la sesión del toque.
         coVerify(exactly = 2) { api.coachClock("1234", any(), 1L to "v1") }
-        assertEquals("✅ Salida registrada · Ana · 6:02", textoDelCoach(coach().aviso!!))
+        assertEquals("✅ Salida registrada · Ana · 6:02 a. m.", textoDelCoach(coach().aviso!!))
     }
 
     @Test
@@ -427,7 +442,7 @@ class KioskCoachYCompraTest {
 
         deB.complete(Result.success(CoachClock(CoachResultado.CLOCKED_OUT, "Bea", "2026-11-30T12:02:00.000Z", null)))
         runCurrent()
-        assertEquals(CoachAviso.Hecho(CoachResultado.CLOCKED_OUT, "Bea", "6:02"), coach().aviso)
+        assertEquals(CoachAviso.Hecho(CoachResultado.CLOCKED_OUT, "Bea", "6:02 a. m."), coach().aviso)
     }
 
     /**
@@ -489,8 +504,8 @@ class KioskCoachYCompraTest {
         assertFalse(tickerOwnsScreen(KioskContent.Coach()))
         assertFalse(tickerOwnsScreen(KioskContent.Purchased(pack)))
         assertEquals(
-            "✅ Salida registrada · terminó tu descanso",
-            textoDelCoach(CoachAviso.Hecho(CoachResultado.CLOCKED_OUT_FROM_BREAK, "Ana", "6:02")),
+            "✅ Salida registrada · terminó tu descanso · 6:02 a. m.",
+            textoDelCoach(CoachAviso.Hecho(CoachResultado.CLOCKED_OUT_FROM_BREAK, "Ana", "6:02 a. m.")),
         )
     }
 
