@@ -54,11 +54,12 @@ class Q15QuarantineOutcomeTest {
   val subject=vm();subject.retryPayment("held");advanceUntilIdle()
   assertEquals(CortesiaPersistida.AVISO,subject.errorMessage.value);assertNull(subject.successMessage.value)
  }
- // hz:52819893:D9: una fila fallida vieja con «ya está pagada» dice lo mismo que «Cobros por revisar» (D6), sin mandar a un folio.
- @Test fun d9_ya_pagada_dice_que_no_se_registro_sin_hablar_de_folio() {
+ // hz:52819893:D9 (Codex r3 #4): una fila fallida VIEJA, sin motivo, con el texto «already paid» no afirma «no se registró»: hay un
+ // caso real en que el primer cobro sí entró con otra llave. Sigue mandando a comprobarlo. La fila que la cola retiene lleva su
+ // motivo y su texto sale por `HistorialDelCobroViewModel.motivo`, no por aquí.
+ @Test fun d9_una_fila_vieja_ya_pagada_sin_motivo_no_afirma_que_no_se_registro() {
   val pagada=vm().detalleRechazo("Error 400: {\"message\":\"Order is already paid\"}")
-  assertEquals(com.avoqado.pos.payment.data.ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA,pagada)
-  assertEquals(false,pagada.contains("folio",ignoreCase=true))
+  assertEquals("El servidor informa que la cuenta está pagada. Comprueba este pago por su folio; no vuelvas a cobrar.",pagada)
  }
  @Test fun errores_locales_desconocidos_o_avisos_alterados_no_se_imprimen_crudos() {
   val fallback="El cobro no logró confirmarse. Conserva el efectivo registrado y reintenta cuando el servidor esté disponible."

@@ -202,6 +202,12 @@ class HistorialDelCobroViewModel @Inject constructor(
                 cents("cobradoDeMasCents")?.let { lines.add("Se cobró de más: ${money(it)}") }
             }
         }
+        // hz:52819893:D9 (Codex r3 #3): lo que el SERVIDOR rechazó no tiene un resultado «sin confirmar»: no se registró (mismo texto que
+        // «Ventas › Pendientes», `salesNoticeServerMoney`).
+        if(rechazadoPorElServidor(row) && row.q15InitialResultJson==null && row.q15ResultJson==null) {
+            lines.add("Importe del servidor: no se registró")
+            return lines
+        }
         result("Primer resultado",row.q15InitialResultJson)
         if(row.q15ResultJson!=row.q15InitialResultJson) result("Último resultado",row.q15ResultJson)
         return lines

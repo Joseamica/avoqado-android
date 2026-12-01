@@ -837,51 +837,16 @@ class PagoMixtoViewModelTest {
         assertEquals("El pago anterior no se registró. Revisa la cuenta antes de cobrar.", vm.avisoPagoMixto.value)
     }
 
-    // hz:52819893:D9: la app murió entre el rechazo en vivo y limpiar el intento de la mesa. Si el apartado quedó, el barrido lo dio por
-    // cobrado, la cola lo reenvió y el SERVIDOR repitió el rechazo que recuerda por llave: la fila quedó RETENIDA con su motivo (no sale
-    // más del aparato). La mesa ya no se queda en «Falta confirmar el pago anterior» hasta que un gerente la resuelva: relee la cuenta
-    // (otra caja la movió) y se cobra lo que falta. La fila sigue en revisión.
-    @Test fun `D9 la fila retenida por el rechazo del SERVIDOR no traba la mesa y la cuenta se relee`() = runTest {
-        for ((estado, motivo) in listOf(
-            "FAILED" to com.avoqado.pos.payment.data.ConciliacionDelCobro.CUENTA_CAMBIO,
-            "FAILED" to com.avoqado.pos.payment.data.ConciliacionDelCobro.CUENTA_YA_PAGADA,
-            // D6 en vivo: «otra forma» retenida y la app murió antes de limpiar el intento.
-            "EN_VUELO" to com.avoqado.pos.payment.data.ConciliacionDelCobro.CUENTA_YA_PAGADA,
+    // hz:52819893:D9 (parada tras Codex r3): la cola RETIENE el rechazo que el SERVIDOR repite (`CUENTA_CAMBIO`, `CUENTA_YA_PAGADA`), pero
+    // esta caja NO destraba sola la mesa: los lectores de la cola (la guarda de «Pagar», la puerta del efectivo, pedidos en línea, el
+    // saldo sin red…) siguen tratando esa fila como un cobro por revisar. Con o sin motivo, el intento anterior sigue pidiendo confirmarse.
+    @Test fun `D9 una fila fallida, con o sin motivo de rechazo, sigue pidiendo confirmar el pago anterior`() = runTest {
+        for ((error, motivo) in listOf(
+            "Error del servidor (503)" to null,
+            """Error 400: {"message":"Order is already paid"}""" to null,
+            "Error 409: {}" to com.avoqado.pos.payment.data.ConciliacionDelCobro.CUENTA_CAMBIO,
+            """Error 400: {"message":"Order is already paid"}""" to com.avoqado.pos.payment.data.ConciliacionDelCobro.CUENTA_YA_PAGADA,
         )) {
-            reservas.clear()
-            simularDiscoDePreparacion()
-            val conFila = PreparacionDeMesa().agregar(60_000, FormaPreparadaDeMesa.Efectivo(60_000))!!
-            val numero = conFila.pagos.single().numero
-            val trabada = conFila.copy(
-                numerosAutorizados = listOf(numero),
-                saldoBaseEsperadoCents = 100_000,
-                intento = com.avoqado.pos.payment.domain.IntentoDePagoPreparado(numero, "k-recordada", 60_000, 0, 100_000, operadorId = "staff-1"),
-            )
-            assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, trabada, 0L))
-            reservas["k-recordada"] = PendingPaymentEntity(id = "k-recordada", venueId = "venue-1", staffId = "staff-1", amountCents = 60_000,
-                tipCents = 0, method = "CASH", paymentType = "ORDER", orderId = "orden-1", syncStatus = estado, q15Reason = motivo,
-                lastError = "Error 409: {}")
-            // La primera lectura todavía trae el saldo viejo; la relectura, lo que otra caja abonó (Codex D9 r1 #3).
-            var lecturas = 0
-            val viejo = cuenta(total = 100_000, pagado = 0, falta = 100_000)
-            val fresco = cuenta(total = 100_000, pagado = 60_000, falta = 40_000, pagos = listOf(abono("p-otra-caja", 60_000)))
-            val vm = modelo()
-            abrir(vm, prepararMedios = true, obtenerDetalle = { Result.success(if (lecturas++ == 0) viejo else fresco) })
-            runCurrent()
-
-            assertNull("$estado $motivo", vm.preparacionDeMesa.value.intento)
-            assertTrue(vm.state.value.toString(), vm.state.value is PaymentFlowState.SelectingPaymentMethod)
-            assertEquals("la mesa se cobra con la cuenta releída", 40_000, vm.estadoDeLaCuenta.value?.faltaCents)
-            assertEquals("El pago anterior no se registró. Revisa la cuenta antes de cobrar.", vm.avisoPagoMixto.value)
-            // La fila sigue en revisión para el gerente: no se borra en silencio.
-            assertEquals(estado, reservas["k-recordada"]?.syncStatus)
-        }
-    }
-
-    // Una fila fallida SIN ese motivo (red, 500, una fila vieja con el texto «already paid») sigue esperando: nadie afirmó el rechazo
-    // de forma que la llave ya no pueda salir (Codex D9 r1 #1).
-    @Test fun `D9 una fila fallida sin motivo de rechazo sigue pidiendo confirmar el pago anterior`() = runTest {
-        for (error in listOf("Error del servidor (503)", """Error 400: {"message":"Order is already paid"}""")) {
             reservas.clear()
             simularDiscoDePreparacion()
             val conFila = PreparacionDeMesa().agregar(60_000, FormaPreparadaDeMesa.Efectivo(60_000))!!
@@ -893,7 +858,7 @@ class PagoMixtoViewModelTest {
             )
             assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, trabada, 0L))
             reservas["k-duda"] = PendingPaymentEntity(id = "k-duda", venueId = "venue-1", staffId = "staff-1", amountCents = 60_000,
-                tipCents = 0, method = "CASH", paymentType = "ORDER", orderId = "orden-1", syncStatus = "FAILED", lastError = error)
+                tipCents = 0, method = "CASH", paymentType = "ORDER", orderId = "orden-1", syncStatus = "FAILED", lastError = error, q15Reason = motivo)
             val vm = modelo()
             abrir(vm, prepararMedios = true, detalle = cuenta(total = 100_000, pagado = 0, falta = 100_000))
             runCurrent()

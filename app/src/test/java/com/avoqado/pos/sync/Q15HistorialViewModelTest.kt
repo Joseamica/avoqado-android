@@ -73,6 +73,18 @@ class Q15HistorialViewModelTest {
         first.complete(listOf(row("vieja")));advanceUntilIdle()
         assertEquals(listOf("actual"),subject.filas.value.map { it.id })
     }
+    // hz:52819893:D9 (Codex r3 #3): lo que el SERVIDOR rechazó (la cola lo retuvo con su motivo) no tiene resultado «Sin confirmar».
+    @Test fun d9_el_detalle_de_un_cobro_rechazado_por_el_servidor_dice_que_no_se_registro() {
+        for(motivo in listOf(com.avoqado.pos.payment.data.ConciliacionDelCobro.CUENTA_CAMBIO,com.avoqado.pos.payment.data.ConciliacionDelCobro.CUENTA_YA_PAGADA)) {
+            val detail=vm().detalle(row("p1",reason=motivo,state="FAILED"))
+            assertTrue(motivo,detail.contains("Importe del servidor: no se registró"))
+            assertFalse(motivo,detail.any {it.startsWith("Primer resultado")})
+            assertTrue(vm().rechazadoPorElServidor(row("p1",reason=motivo,state="FAILED")))
+        }
+        // Cualquier otro motivo conserva su «Primer resultado».
+        assertTrue(vm().detalle(row("p1",state="FAILED")).any {it.startsWith("Primer resultado")})
+        assertFalse(vm().rechazadoPorElServidor(row("p1",state="FAILED")))
+    }
     @Test fun detalle_usa_evidencia_original_y_resultado_no_saldo_o_change() {
         val capture=com.avoqado.pos.payment.data.ConciliacionDelCobro.guardarCaptura(com.avoqado.pos.payment.data.CapturaDelCobro("FULLTEST-A","p1","o1",10005,500,changeCents=12345))
         val r=row("p1").copy(q15CaptureJson=capture,q15InitialResultJson="""{"paymentId":"sp1","amountCents":9505,"tipCents":1000}""",q15ResultJson="""{"paymentId":"sp1","amountCents":9505,"tipCents":1000}""")

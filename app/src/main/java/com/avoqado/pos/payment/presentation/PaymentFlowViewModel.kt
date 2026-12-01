@@ -2894,13 +2894,6 @@ class PaymentFlowViewModel @Inject constructor(
                     ) {
                         rechazado = PAGO_ANTERIOR_NO_REGISTRADO
                     }
-                    // hz:52819893:D9: el SERVIDOR afirmó que no registró este intento (en vivo, o al repetírselo a la cola tras morir la
-                    // app) y su fila quedó RETENIDA: esa llave ya no sale del aparato. La mesa no espera a que un gerente la resuelva
-                    // (sigue en «Cobros por revisar»), pero el rechazo fue porque otra caja movió la cuenta: se relee antes de cobrar.
-                    if (pago == null && rechazado == null && cashPaymentRepository.rechazadaPorElServidor(intento.llave)) {
-                        rechazado = PAGO_ANTERIOR_NO_REGISTRADO
-                        releerLaCuenta = true
-                    }
                     pago
                 }
             } else null

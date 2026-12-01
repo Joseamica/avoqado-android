@@ -7,7 +7,6 @@ import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.domain.RoleManager
-import com.avoqado.pos.payment.data.ConciliacionDelCobro
 import com.avoqado.pos.payment.data.CortesiaPersistida
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.kiosk.data.KioskTap
@@ -662,8 +661,8 @@ class QuarantineViewModel @Inject constructor(
             "El empleado no tenía permiso para registrar este cobro. Un gerente debe revisar el rol y reintentarlo."
         code == 404 ->
             "La orden vinculada ya no existe. Verifica caja y ventas antes de volver a cobrar."
-        // hz:52819893:D9: el mismo texto que «Cobros por revisar» (D6), sin mandar a un folio que esta fila no tiene.
-        error.contains("already paid", ignoreCase = true) -> ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA
+        error.contains("already paid", ignoreCase = true) ->
+            "El servidor informa que la cuenta está pagada. Comprueba este pago por su folio; no vuelvas a cobrar."
         code == 400 -> {
             val fallback = "El servidor rechazó los datos. Verifica la orden y la caja antes de reintentar."
             val start = error.indexOf('{')
