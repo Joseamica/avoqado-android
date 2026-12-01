@@ -145,12 +145,15 @@ internal class RegistroDeRed(private val alPasar: (okhttp3.Interceptor.Chain) ->
 internal fun esRegistroDeRed(i: okhttp3.Interceptor): Boolean = i is HttpLoggingInterceptor || i is RegistroDeRed
 
 /**
- * Las rutas de entrar (`/mobile/auth/`) llevan contraseña, el pase de Google o los tokens en el cuerpo, de ida o de vuelta:
+ * Las rutas de entrar (`/mobile/auth/`) y las del pago de paquetes del kiosco (`/kiosk/pack-checkout`) llevan contraseña, el pase de Google o los tokens en el cuerpo, de ida o de vuelta:
  * ni en depuración se registra. (hz:6bfcd3a1:D1) PURA.
  */
 internal fun nivelDeRegistro(ruta: String, debug: Boolean): HttpLoggingInterceptor.Level = when {
     !debug -> HttpLoggingInterceptor.Level.NONE
     "/mobile/auth/" in ruta -> HttpLoggingInterceptor.Level.HEADERS
+    // Kiosco: el teléfono que tecleó la clienta (ida) y su teléfono y correo en el recibo (vuelta) no se registran
+    // (Codex contacto r1 #3).
+    "/kiosk/pack-checkout" in ruta -> HttpLoggingInterceptor.Level.HEADERS
     else -> HttpLoggingInterceptor.Level.BODY
 }
 
