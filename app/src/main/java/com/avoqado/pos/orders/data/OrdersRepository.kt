@@ -105,9 +105,16 @@ class OrdersRepository @Inject constructor(
     /** T12b: el aviso gris de la lista cuando no es la respuesta del servidor a lo que se pidió (null = sí lo es). */
     val avisoDeLaLista: StateFlow<String?> = _avisoDeLaLista.asStateFlow()
 
+    private val _listaSinRed = MutableStateFlow(false)
+    /** D6: lo mismo que [listaEsperaLaRed], como flujo de sólo lectura (la regla de lo que se pinta sólo aplica sin red). */
+    val listaSinRed: StateFlow<Boolean> = _listaSinRed.asStateFlow()
+
     /** T12b: la lista enseña algo SIN RED (la copia, la última lectura o «buscar necesita internet»): al volver la red se pide otra vez. */
     var listaEsperaLaRed = false
-        private set
+        private set(value) {
+            field = value
+            _listaSinRed.value = value
+        }
 
     /** Final fix (F1): la lista a la vista contesta una búsqueda o un filtro (no «Todos»/«Abiertas»): sin red nunca se cambia por la copia. */
     private var listaConBusqueda = false
@@ -339,6 +346,12 @@ class OrdersRepository @Inject constructor(
                 copia.alLeer(venueId, pageData.orders, lecturaDe(page, append, search, status, pageData.hasMore), turno)
             }
             if (!sigueVigente(consulta)) return result.map { } // R2-3: otra consulta (u otra persona) manda; la copia ya se puso al día
+            // D6 (Codex código r8 #2): una página («Cargar más») que llega cuando la lista ya pasó a las guardadas no se pega a ellas
+            // ni les borra el aviso. La copia ya se puso al día arriba.
+            if (append && _copiaVistaA.value != null && _lecturaDelServidorEn.value == null) {
+                _isLoadingMore.value = false
+                return result.map { }
+            }
             if (secureStorage.venueId == venueId) {
                 if (append) {
                     _orders.value = _orders.value + pageData.orders

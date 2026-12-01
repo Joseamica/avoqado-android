@@ -53,18 +53,20 @@ data class ListaDePedidos(val filas: List<OrderSummary>, val aviso: String?)
 
 /**
  * D6 (hz:e255fb63:D6): sin red, las cuentas guardadas sólo contestan «Todos» o «Abiertas» sin búsqueda. Si las filas a la vista son las
- * guardadas ([copiaVistaA] sin lectura del servidor) y lo elegido AHORA es otro filtro o hay texto, se pinta la lista vacía con su aviso,
- * aunque la consulta de antes siga en vuelo, se haya unido a otra o la compuerta se la salte. En cualquier otro caso, tal cual.
+ * guardadas ([copiaVistaA] sin lectura del servidor), la lista está SIN RED ([sinRed]; un servidor que contestó mal no lo es) y lo elegido
+ * AHORA es otro filtro o hay texto, se pinta la lista vacía con su aviso, aunque la consulta de antes siga en vuelo, se haya unido a otra
+ * o la compuerta se la salte. En cualquier otro caso, tal cual.
  */
 internal fun listaQueSePinta(
     filas: List<OrderSummary>,
     aviso: String?,
     copiaVistaA: Long?,
     lecturaDelServidorEn: Long?,
+    sinRed: Boolean,
     texto: String,
     filtro: String?,
 ): ListaDePedidos =
-    if (copiaVistaA != null && lecturaDelServidorEn == null &&
+    if (copiaVistaA != null && lecturaDelServidorEn == null && sinRed &&
         lecturaDe(1, false, texto.takeIf { it.isNotBlank() }, filtro, hasMore = false) == Lectura.SUELTA
     ) {
         ListaDePedidos(emptyList(), TextosDeCuentaSinRed.BUSQUEDA_SIN_RED)
@@ -110,16 +112,15 @@ class OrdersViewModel @Inject constructor(
     val lista: StateFlow<ListaDePedidos> = combine(
         repository.orders,
         repository.avisoDeLaLista,
-        repository.copiaVistaA,
-        repository.lecturaDelServidorEn,
+        combine(repository.copiaVistaA, repository.lecturaDelServidorEn, repository.listaSinRed, ::Triple),
         combine(_searchText, _statusFilter, ::Pair),
-    ) { filas, aviso, copia, lectura, (texto, filtro) -> listaQueSePinta(filas, aviso, copia, lectura, texto, filtro) }
+    ) { filas, aviso, (copia, lectura, sinRed), (texto, filtro) -> listaQueSePinta(filas, aviso, copia, lectura, sinRed, texto, filtro) }
         .stateIn(
             viewModelScope,
             SharingStarted.Eagerly,
             listaQueSePinta(
                 repository.orders.value, repository.avisoDeLaLista.value, repository.copiaVistaA.value,
-                repository.lecturaDelServidorEn.value, _searchText.value, _statusFilter.value,
+                repository.lecturaDelServidorEn.value, repository.listaSinRed.value, _searchText.value, _statusFilter.value,
             ),
         )
 

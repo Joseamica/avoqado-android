@@ -305,14 +305,80 @@ class OrdersFiltroSinRedTest {
         coVerify(exactly = 1) { dueno.alSaberCerradas("v1", match { "X" in it }, any(), any(), any()) }
     }
 
+    // Codex código r8 #2: una segunda página que ya viajaba no se pega a las guardadas.
+    private suspend fun kotlinx.coroutines.test.TestScope.segundaPaginaTrasLaCaida(pagina2: OrderPage, inicial: List<OrderSummary>): OrdersViewModel {
+        contesta = { _, _, _ -> Result.success(OrderPage(inicial, total = inicial.size + 1, page = 1, pageCount = 2)) }
+        val pedidos = vm()
+        pedidos.autoRefresh() // «Todos» con más páginas
+        runCurrent()
+        val primera = CompletableDeferred<Result<OrderPage>>()
+        val segunda = CompletableDeferred<Result<OrderPage>>()
+        contesta = { page, _, _ -> if (page == 1) primera.await() else segunda.await() }
+        pedidos.manualRefresh() // se actualiza «Todos»…
+        pedidos.loadMore() // …y ya viaja la segunda página
+        pedidos.setStatusFilter("COMPLETED")
+        primera.complete(sinRed) // la actualización falla sin red: la lista pasa a las guardadas
+        runCurrent()
+        assertEquals(tapada, pedidos.lista.value)
+        segunda.complete(Result.success(pagina2)) // llega bien la segunda página
+        runCurrent()
+        return pedidos
+    }
+
+    @Test fun `la segunda pagina que llega tras la caida no se pega a las guardadas`() = runTest {
+        val pedidos = segundaPaginaTrasLaCaida(
+            OrderPage(listOf(cuenta("P2")), total = 2, page = 2, pageCount = 2),
+            inicial = listOf(cuenta("A1")),
+        )
+        assertEquals("bajo «Completados» sigue el aviso", tapada, pedidos.lista.value)
+
+        pedidos.setStatusFilter(null) // de regreso a «Todos» (la consulta se salta en su espera tras el fallo)
+        runCurrent()
+        assertEquals("las guardadas, sin filas de la página", listOf("A1"), pedidos.pintadas())
+        assertEquals(TextosDeCuentaSinRed.copiaDeLas(horaDeLaCopia(1_000_000_000L, storage.venueTimezone)), pedidos.lista.value.aviso)
+    }
+
+    @Test fun `la segunda pagina tardia si retira de la copia la cuenta pagada`() = runTest {
+        segundaPaginaTrasLaCaida(
+            OrderPage(listOf(cuenta("X", "COMPLETED", "PAID")), total = 2, page = 2, pageCount = 2), // otra caja ya la liquidó
+            inicial = listOf(cuenta("A1"), cuenta("X")),
+        )
+        assertFalse("la copia ya no ofrece X", "X" in enLaCopia())
+        coVerify(exactly = 1) { dueno.alSaberCerradas("v1", match { "X" in it }, any(), any(), any()) }
+    }
+
+    // Codex código r8 #4: la regla sólo aplica SIN RED; un 500 enseña lo de develop.
+    @Test fun `vuelve la red y el servidor contesta 500 bajo Completados - como estaba, como en develop`() = runTest {
+        conPendienteEnLaCopia()
+        val pedidos = vm()
+        backgroundScope.launch { pedidos.copiaAlPerderLaRed() }
+        runCurrent()
+        pedidos.autoRefresh() // sin red: las guardadas en «Todos»
+        runCurrent()
+        assertEquals(listOf("A1"), pedidos.pintadas())
+        pedidos.setStatusFilter("COMPLETED") // la consulta se salta en su espera
+        runCurrent()
+        assertEquals(tapada, pedidos.lista.value)
+
+        conectado.value = false
+        runCurrent()
+        contesta = { _, _, _ -> Result.failure(Exception("Orders HTTP 500")) }
+        conectado.value = true // vuelve la red: se vuelve a pedir y el servidor contesta mal
+        runCurrent()
+
+        assertEquals(listOf("A1"), pedidos.pintadas())
+        assertEquals(TextosDeCuentaSinRed.noSeCargaronDeLas(horaDeLaCopia(1_000_000_000L, storage.venueTimezone)), pedidos.lista.value.aviso)
+        assertEquals(ListaDePedidos(repository.orders.value, repository.avisoDeLaLista.value), pedidos.lista.value)
+    }
+
     // l
     @Test fun `la regla de lo que se pinta`() {
         val filas = listOf(cuenta("A1"))
         val aviso = "Sin conexión · como estaba"
-        fun pinta(copiaVistaA: Long?, lectura: Long?, texto: String, filtro: String?) =
-            listaQueSePinta(filas, aviso, copiaVistaA, lectura, texto, filtro)
+        fun pinta(copiaVistaA: Long?, lectura: Long?, texto: String, filtro: String?, sinRed: Boolean = true) =
+            listaQueSePinta(filas, aviso, copiaVistaA, lectura, sinRed, texto, filtro)
         val tal = ListaDePedidos(filas, aviso)
-        // Guardadas a la vista (copia sin lectura del servidor):
+        // Guardadas a la vista (copia sin lectura del servidor) y sin red:
         assertEquals("Todos", tal, pinta(1L, null, "", null))
         assertEquals("Abiertas", tal, pinta(1L, null, "", OPEN_ORDERS_STATUS_FILTER))
         assertEquals("texto en blanco no es búsqueda", tal, pinta(1L, null, "   ", null))
@@ -323,5 +389,8 @@ class OrdersFiltroSinRedTest {
         assertEquals("como estaba de una búsqueda", tal, pinta(1L, 2L, "mesa", "COMPLETED"))
         assertEquals("al día", tal, pinta(null, 2L, "mesa", "COMPLETED"))
         assertEquals("sin nada", tal, pinta(null, null, "mesa", "COMPLETED"))
+        // El servidor contestó mal (500) con las guardadas a la vista: no es «sin red», se pinta lo de develop (r8 #4).
+        assertEquals("500 con otro filtro", tal, pinta(1L, null, "", "COMPLETED", sinRed = false))
+        assertEquals("500 con búsqueda", tal, pinta(1L, null, "mesa", null, sinRed = false))
     }
 }
