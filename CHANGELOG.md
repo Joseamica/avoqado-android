@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+- **Estrellas de la calificación redondas y con su palabra (ANDROID y WINDOWS).** En «¿Cómo fue tu experiencia?» las 5 estrellas
+  salen rellenas en gris suave y con las puntas redondeadas (antes: contorno delgado y picudas). Al tocar una se pintan en ámbar
+  hasta esa, con un brinquito, y abajo dice qué significa: «Mala», «Regular», «Buena», «Muy buena» o «¡Excelente!» («Toca una
+  estrella» mientras no hay). En la pantalla del cliente ya no salen las 5 pintadas (parecía un 5 de 5): salen en gris y se pintan
+  hasta la que el cliente aprieta, con el color del negocio si tiene. «Continuar», «Omitir» y lo que se manda no cambian.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+
 ### Added
 - **Entrar con Google en el POS (ANDROID y WINDOWS, tarjeta hz:6bfcd3a1:D1).** En la pantalla «Iniciar sesión», debajo de «Siguiente», hay una «o»
   y el botón «Continuar con Google». En ANDROID se abre Google en una pestaña de incógnito de Chrome

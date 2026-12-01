@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,7 +28,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import com.avoqado.pos.designsystem.components.AtajoDeTeclado
+import com.avoqado.pos.designsystem.components.EstrellasDeCalificacion
+import com.avoqado.pos.designsystem.components.textoDeLaCalificacion
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.TeclaDeAtajo
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -90,24 +92,30 @@ fun RatingScreen(
         Text(
             text = "¿Cómo fue tu experiencia?",
             style = MaterialTheme.typography.headlineLarge,
+            textAlign = TextAlign.Center,
         )
 
-        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-            (1..5).forEach { star ->
-                Icon(
-                    imageVector = if (star <= rating) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                    contentDescription = "$star estrellas",
-                    tint = if (star <= rating) Warning else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clickable { rating = star },
-                )
-            }
-        }
+        // Estrellas redondas y rellenas (founder, 30-nov): vacías en gris suave, elegidas en ámbar, y abajo qué significa.
+        EstrellasDeCalificacion(
+            seleccion = rating,
+            onToque = { rating = it },
+            tamano = 60.dp,
+            separacion = AvoqadoTheme.spacing.md,
+            colorLleno = Warning,
+            colorVacio = MaterialTheme.colorScheme.outlineVariant,
+        )
 
-        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+
+        Text(
+            text = textoDeLaCalificacion(rating),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = if (rating > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
         PrimaryButton(
             text = "Continuar",
