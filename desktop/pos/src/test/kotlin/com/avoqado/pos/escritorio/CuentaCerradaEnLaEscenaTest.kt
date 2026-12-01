@@ -23,7 +23,7 @@ import kotlin.test.assertEquals
 
 /**
  * hz:52819893:D6 (CPad, WARN 1): tras el 400 «ya está pagada», la relectura confirmaba la cuenta pagada en un error rojo con un
- * «Reintentar» que no hacía nada. Ahora la cuenta cerrada dice el texto largo y su salida se ve: «Volver a Mesas», sin «Reintentar».
+ * «Reintentar» que no hacía nada. Ahora la cuenta cerrada dice el texto largo y su salida se ve: «Volver a la cuenta» (su destino real), sin «Reintentar».
  */
 @OptIn(ExperimentalTestApi::class)
 class CuentaCerradaEnLaEscenaTest {
@@ -31,7 +31,7 @@ class CuentaCerradaEnLaEscenaTest {
     private val contexto = ContextoDeEscritorio(carpeta)
     @AfterTest fun limpiar() { carpeta.toFile().deleteRecursively() }
 
-    @Test fun `la cuenta ya pagada dice el texto largo y Volver a Mesas sale del cobro`() = runDesktopComposeUiTest(1280, 800) {
+    @Test fun `la cuenta ya pagada dice el texto largo y Volver a la cuenta sale del cobro`() = runDesktopComposeUiTest(1280, 800) {
         var salidas = 0
         setContent {
             CompositionLocalProvider(LocalContext provides contexto, LocalConfiguration provides contexto.resources.configuration,
@@ -47,7 +47,7 @@ class CuentaCerradaEnLaEscenaTest {
         }
         onNodeWithText(ServerErrorText.CUENTA_YA_PAGADA).assertExists()
         onAllNodesWithText("Reintentar").assertCountEquals(0)
-        onNodeWithText("Volver a Mesas").performClick()
+        onNodeWithText("Volver a la cuenta").performClick()
         assertEquals(1, salidas)
     }
 }

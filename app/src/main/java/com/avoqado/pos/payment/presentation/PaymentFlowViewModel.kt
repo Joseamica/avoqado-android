@@ -3223,7 +3223,7 @@ class PaymentFlowViewModel @Inject constructor(
             lecturaMixtaPendiente = null
             cuenta.motivoParaNoCobrar()?.let { mensaje ->
                 // D6 (CPad, WARN 1): la relectura tras un rechazo de otra caja (trae [aviso]) dice la cuenta cerrada con el texto largo y
-                // su salida («Volver a Mesas»); el error rojo dejaba un «Reintentar» que no hacía nada. Ese cobro no se registró.
+                // su salida («Volver a la cuenta»); el error rojo dejaba un «Reintentar» que no hacía nada. Ese cobro no se registró.
                 _state.value = if (motivo == LecturaMixta.RECONEXION || motivo == LecturaMixta.CUENTA_NO_COBRABLE || aviso != null)
                     leyendo.copy(paso = Paso.CERRADA, aviso = if (aviso != null && cuenta.pagada) ServerErrorText.CUENTA_YA_PAGADA else mensaje)
                 else PaymentFlowState.Error(mensaje, PaymentErrorSource.SERVER)

@@ -201,7 +201,9 @@ internal fun salesNoticeChange(row:SalesNoticeSnapshot):String? {
 }
 internal fun salesNoticeAcknowledged(row:SalesNoticeSnapshot)=if(row.registeredResult()!=null) "Aviso entendido · datos conservados" else "Aviso entendido · sigue pendiente"
 internal fun salesNoticeServerMoney(row:SalesNoticeSnapshot):String {
-    val result=row.registeredResult() ?: return "Importe del servidor: Sin confirmar"
+    // D6 (Codex r4 #2): el SERVIDOR rechazó este pago por «ya está pagada»: su importe no está «sin confirmar», no se registró.
+    val result=row.registeredResult() ?: return if(row.reason==ConciliacionDelCobro.CUENTA_YA_PAGADA) "Importe del servidor: no se registró"
+        else "Importe del servidor: Sin confirmar"
     val retenido = (result["cashRetainedCents"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { it >= 0 }
     return "Importe registrado: ${salesNoticeMoney(result["amountCents"]?.jsonPrimitive?.intOrNull)} · propina: ${salesNoticeMoney(result["tipCents"]?.jsonPrimitive?.intOrNull)}" +
         (retenido?.let { " · efectivo retenido: ${salesNoticeMoney(it)}" } ?: "")

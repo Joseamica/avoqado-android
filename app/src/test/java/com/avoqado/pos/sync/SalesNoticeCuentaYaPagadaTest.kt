@@ -3,6 +3,7 @@ package com.avoqado.pos.sync
 import com.avoqado.pos.payment.data.CapturaDelCobro
 import com.avoqado.pos.payment.data.ConciliacionDelCobro
 import com.avoqado.pos.sync.presentation.salesNoticeReason
+import com.avoqado.pos.sync.presentation.salesNoticeServerMoney
 import com.avoqado.pos.sync.presentation.salesNoticeStatus
 import com.avoqado.pos.sync.presentation.salesNoticeTitle
 import kotlinx.coroutines.runBlocking
@@ -28,6 +29,8 @@ class SalesNoticeCuentaYaPagadaTest {
             assertEquals("Pago no registrado", salesNoticeTitle(fila))
             assertEquals("No se registró", salesNoticeStatus(fila))
             assertEquals(ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA, salesNoticeReason(fila))
+            // Codex r4 #2: el importe tampoco queda «sin confirmar».
+            assertEquals("Importe del servidor: no se registró", salesNoticeServerMoney(fila))
         }
     }
 }
