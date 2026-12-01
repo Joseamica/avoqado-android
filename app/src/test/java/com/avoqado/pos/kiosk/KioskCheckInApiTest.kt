@@ -450,15 +450,6 @@ class KioskCheckInApiTest {
     }
 
     @Test
-    fun `r3 25 - coachClock lee replayed, y sin el campo es false`() = runTest {
-        server.enqueue(MockResponse().setBody("""{"result":"CLOCKED_IN","firstName":"Ana","at":"2026-11-30T12:02:00.000Z","replayed":true}"""))
-        server.enqueue(MockResponse().setBody("""{"result":"CLOCKED_IN","firstName":"Ana","at":"2026-11-30T12:02:00.000Z"}"""))
-
-        assertTrue(api().coachClock("1234", "a").getOrThrow().replayed)
-        assertFalse(api().coachClock("1234", "a").getOrThrow().replayed)
-    }
-
-    @Test
     fun `r1 5 - coachClock lee STALE_OPEN`() = runTest {
         server.enqueue(MockResponse().setBody("""{"result":"STALE_OPEN","firstName":"Ana","staleStartedAt":"2026-11-28T12:00:00.000Z"}"""))
 

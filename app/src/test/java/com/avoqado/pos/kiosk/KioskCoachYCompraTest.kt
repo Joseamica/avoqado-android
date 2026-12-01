@@ -288,129 +288,71 @@ class KioskCoachYCompraTest {
     }
 
     /**
-     * Codex código r1 #1: tras «No supimos», la coach sigue la instrucción y vuelve a poner su PIN. Con un `actionId` nuevo el
-     * SERVIDOR decidía otra vez y la entrada que sí había quedado se volvía salida. Ahora reusa el pendiente (hasta 2 min).
+     * Dirección nueva (correcciones r4): la D3 ya no guarda un `actionId` pendiente. Cada «Registrar» lleva el suyo (sólo el
+     * reintento automático del mismo toque lo repite); que volver a poner el PIN no invierta nada lo cuida el SERVIDOR (checada
+     * repetida en 2 min ⇒ contesta lo que ya quedó).
      */
     @Test
-    fun `r1 1 - tras No supimos, volver a poner el PIN reusa el actionId pendiente`() = prueba {
+    fun `r4 - tras No supimos, volver a poner el PIN es un toque nuevo con su propio actionId`() = prueba {
         val ids = mutableListOf<String>()
         coEvery { api.coachClock(any(), capture(ids)) } returns Result.failure(SocketTimeoutException()) andThen
-            Result.failure(SocketTimeoutException()) andThen ok(CoachResultado.CLOCKED_IN) andThen ok(CoachResultado.CLOCKED_OUT)
+            Result.failure(SocketTimeoutException()) andThen ok()
         arrancar()
         invocar(kiosk.onCoach)
         pin("1234")
         invocar(kiosk.onCoachRegister)
         assertEquals("No supimos si quedó. Vuelve a poner tu PIN y te decimos cómo quedó", textoDelCoach(coach().aviso!!))
+        assertEquals("el reintento automático repite el suyo", ids[0], ids[1])
 
-        advanceTimeBy(60_000)
-        invocar(kiosk.onCoach)
-        pin("1234")
-        invocar(kiosk.onCoachRegister)
-        assertEquals("el reintento a mano lleva el actionId pendiente", ids[0], ids[2])
-        assertEquals(CoachResultado.CLOCKED_IN, (coach().aviso as CoachAviso.Hecho).resultado)
-    }
-
-    /**
-     * Codex código r2 #1: COACH A pierde su respuesta → COACH B checa en la misma D3 → COACH A vuelve antes de 2 min. Si el
-     * pendiente se borraba con el toque de B (o con un PIN mal tecleado), A registraba su salida. Vive los 2 min completos.
-     */
-    @Test
-    fun `r2 1 - el actionId pendiente vive los 2 min completos - otra coach o un PIN malo no lo borran`() = prueba {
-        val ids = mutableListOf<String>()
-        coEvery { api.coachClock(any(), capture(ids)) } returns Result.failure(SocketTimeoutException()) andThen
-            Result.failure(SocketTimeoutException()) andThen ok() andThen Result.failure(KioskCheckInApi.WrongPin()) andThen ok()
-        arrancar()
-        invocar(kiosk.onCoach)
-        pin("1111")
-        invocar(kiosk.onCoachRegister) // A: «No supimos» (ids 0 y 1)
-
-        advanceTimeBy(20_000)
-        invocar(kiosk.onCoach)
-        pin("2222")
-        invocar(kiosk.onCoachRegister) // B: entra (id 2)
-        advanceTimeBy(6_001)
-        invocar(kiosk.onCoach)
-        pin("9999")
-        invocar(kiosk.onCoachRegister) // PIN malo (id 3)
-        pin("1111")
-        invocar(kiosk.onCoachRegister) // A otra vez (id 4)
-
-        assertEquals(listOf(ids[0], ids[0], ids[0]), listOf(ids[2], ids[3], ids[4]))
-    }
-
-    /**
-     * Codex código r3 #25: COACH A pierde su respuesta → vuelve y recibe su entrada guardada (`replayed`) → quiere su salida
-     * dentro de los 2 min. Con la llave todavía puesta, el SERVIDOR le contestaba otra vez la entrada. Ya supo cómo terminó:
-     * se suelta la llave. Una respuesta NUEVA (de otra persona) no la suelta.
-     */
-    @Test
-    fun `r3 25 - una respuesta replayed suelta el actionId pendiente, una nueva no`() = prueba {
-        val ids = mutableListOf<String>()
-        coEvery { api.coachClock(any(), capture(ids)) } returns Result.failure(SocketTimeoutException()) andThen
-            Result.failure(SocketTimeoutException()) andThen ok() andThen
-            Result.success(CoachClock(CoachResultado.CLOCKED_IN, "Ana", "2026-11-30T12:02:00.000Z", null, replayed = true)) andThen
-            ok(CoachResultado.CLOCKED_OUT)
-        arrancar()
-        invocar(kiosk.onCoach)
-        pin("1111")
-        invocar(kiosk.onCoachRegister) // A: «No supimos» (ids 0 y 1)
-
-        advanceTimeBy(20_000)
-        invocar(kiosk.onCoach)
-        pin("2222")
-        invocar(kiosk.onCoachRegister) // B: respuesta nueva (id 2): la llave sigue
-        advanceTimeBy(6_001)
-        invocar(kiosk.onCoach)
-        pin("1111")
-        invocar(kiosk.onCoachRegister) // A: su entrada guardada, replayed (id 3)
-        advanceTimeBy(6_001)
-        invocar(kiosk.onCoach)
-        pin("1111")
-        invocar(kiosk.onCoachRegister) // A: su salida (id 4)
-
-        assertEquals(listOf(ids[0], ids[0]), listOf(ids[2], ids[3]))
-        assertNotEquals("ya supo cómo terminó: su siguiente toque es otro", ids[0], ids[4])
-    }
-
-    @Test
-    fun `r2 1 - un segundo No supimos no reemplaza ni alarga el pendiente`() = prueba {
-        val ids = mutableListOf<String>()
-        coEvery { api.coachClock(any(), capture(ids)) } returns Result.failure(SocketTimeoutException()) andThen
-            Result.failure(SocketTimeoutException()) andThen Result.failure(SocketTimeoutException()) andThen
-            Result.failure(SocketTimeoutException()) andThen ok()
-        arrancar()
-        invocar(kiosk.onCoach)
-        pin("1111")
-        invocar(kiosk.onCoachRegister) // t = 0: «No supimos» (ids 0 y 1)
-
-        advanceTimeBy(90_000)
-        invocar(kiosk.onCoach)
-        pin("1111")
-        invocar(kiosk.onCoachRegister) // t = 90 s: otro «No supimos» con el mismo (ids 2 y 3)
-        assertEquals(ids[0], ids[2])
-
-        advanceTimeBy(40_000)
-        invocar(kiosk.onCoach)
-        pin("1111")
-        invocar(kiosk.onCoachRegister) // t = 130 s: vencido desde el primero ⇒ uno nuevo (id 4)
-        assertNotEquals(ids[0], ids[4])
-    }
-
-    @Test
-    fun `r1 1 - pasados 2 min el actionId pendiente se olvida`() = prueba {
-        val ids = mutableListOf<String>()
-        coEvery { api.coachClock(any(), capture(ids)) } returns Result.failure(SocketTimeoutException()) andThen
-            Result.failure(SocketTimeoutException()) andThen ok()
-        arrancar()
-        invocar(kiosk.onCoach)
-        pin("1234")
-        invocar(kiosk.onCoachRegister)
-
-        advanceTimeBy(120_001)
-        invocar(kiosk.onCoach)
         pin("1234")
         invocar(kiosk.onCoachRegister)
         assertNotEquals(ids[0], ids[2])
+    }
+
+    /** Codex código r4 #30: un 502/503/504 no dice que no: la checada pudo quedar. */
+    @Test
+    fun `r4 30 - 502 503 504 son No supimos, no un rechazo`() = prueba {
+        coEvery { api.coachClock(any(), any()) } returns Result.failure(KioskCheckInApi.Rejected(503, "HTTP 503"))
+        arrancar()
+        invocar(kiosk.onCoach)
+        pin("1234")
+        invocar(kiosk.onCoachRegister)
+
+        assertEquals(CoachAviso.NoSupimos, coach().aviso)
+        assertTrue(coach().aviso!!.esGris())
+    }
+
+    /** Codex código r4 #17: una consulta colgada no deja a la compra siguiente sin preguntar (hasta 3 a la vez). */
+    @Test
+    fun `r4 17 - cada compra pregunta por la integrada aunque otra consulta siga colgada`() = prueba {
+        coEvery { printer.tieneIntegrada() } coAnswers { awaitCancellation() } coAndThen { true }
+        arrancar()
+        advanceTimeBy(1_000)
+        pagar(compra)
+
+        assertTrue((kiosk.content.value as KioskContent.Purchased).canPrint)
+    }
+
+    @Test
+    fun `r4 17 - a lo mas 3 consultas de la integrada a la vez`() = prueba {
+        coEvery { printer.tieneIntegrada() } coAnswers { awaitCancellation() }
+        arrancar()
+        repeat(4) {
+            pagar(compra)
+            advanceTimeBy(1_000)
+        }
+
+        coVerify(exactly = 3) { printer.tieneIntegrada() }
+    }
+
+    @Test
+    fun `r4 17 - si la integrada dice que si dentro de los 20 s de la compra, aparece Imprimir`() = prueba {
+        coEvery { printer.tieneIntegrada() } coAnswers { kotlinx.coroutines.delay(8_000); true }
+        arrancar()
+        pagar(compra)
+
+        advanceTimeBy(8_001)
+        assertTrue((kiosk.content.value as KioskContent.Purchased).canPrint)
     }
 
     /** Codex código r1 #17: «Compra confirmada» se pintaba hasta que la integrada contestara si existe. */

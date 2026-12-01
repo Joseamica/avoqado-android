@@ -126,14 +126,7 @@ class KioskCheckInApi @Inject constructor(
     class PhotoRequired(message: String) : Exception(message)
 
     /** Lo que contestó `coach-clock` (contratos §1). */
-    data class CoachClock(
-        val result: CoachResultado,
-        val firstName: String,
-        val at: String?,
-        val staleStartedAt: String?,
-        /** Codex código r3 #25: el SERVIDOR contestó desde lo ya guardado para (`actionId`, persona). Opcional. */
-        val replayed: Boolean = false,
-    )
+    data class CoachClock(val result: CoachResultado, val firstName: String, val at: String?, val staleStartedAt: String?)
 
     /** Respuesta de «pedir código». */
     sealed interface CodeRequest {
@@ -361,7 +354,6 @@ class KioskCheckInApi @Inject constructor(
                     firstName = root.text("firstName").orEmpty(),
                     at = root.text("at"),
                     staleStartedAt = root.text("staleStartedAt"),
-                    replayed = (root["replayed"] as? JsonPrimitive)?.booleanOrNull == true,
                 )
             }
         }

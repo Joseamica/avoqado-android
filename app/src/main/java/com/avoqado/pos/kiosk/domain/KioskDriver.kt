@@ -198,7 +198,8 @@ class KioskDriver @Inject constructor(
         codeJobs.values.forEach { it.cancel() }; codeJobs.clear()
         resendJobs.values.forEach { it.cancel() }; resendJobs.clear()
         panelIdle?.cancel(); noticeJob?.cancel()
-        coachPinIdle?.cancel(); coachSend?.cancel(); coachTick?.cancel(); printJob?.cancel(); integradaJob?.cancel()
+        coachPinIdle?.cancel(); coachSend?.cancel(); coachTick?.cancel(); printJob?.cancel()
+        consultasDeIntegrada.children.forEach { it.cancel() }
     }
 
 
@@ -580,15 +581,18 @@ class KioskDriver @Inject constructor(
      * Sunmi puede conectarse tarde): se vuelve a preguntar al prender el kiosco y al pintar cada «Compra confirmada».
      */
     @Volatile private var hayIntegrada = false
-    private var integradaJob: Job? = null
+
+    /** Las consultas a la integrada en curso; [stop] las cancela. */
+    private val consultasDeIntegrada = SupervisorJob()
 
     /**
-     * Codex código r1 #17: la pregunta a Sunmi es síncrona y puede trabarse. Va en [io], con su plazo, y nadie la espera: si no
-     * contesta a tiempo se queda sin saber y se vuelve a preguntar en la siguiente compra.
+     * Codex código r1 #17 y r4 #17: la pregunta a Sunmi es síncrona y puede trabarse. Va en [io], con su plazo, y nadie la
+     * espera. Cada compra lanza la SUYA aunque otra siga colgada (una llamada trabada no se interrumpe), a lo más
+     * [CONSULTAS_DE_INTEGRADA] a la vez.
      */
     private fun averiguarIntegrada() {
-        if (hayIntegrada || integradaJob?.isActive == true) return
-        integradaJob = scope.launch(io) {
+        if (hayIntegrada || consultasDeIntegrada.children.count() >= CONSULTAS_DE_INTEGRADA) return
+        scope.launch(io + consultasDeIntegrada) {
             if (withTimeoutOrNull(INTEGRADA_PLAZO_MS) { printer.tieneIntegrada() } != true) return@launch
             hayIntegrada = true
             // Codex código r2 #17: se supo con «Compra confirmada» ya a la vista: el botón aparece sin alargar sus 20 s. La
@@ -649,21 +653,6 @@ class KioskDriver @Inject constructor(
     /** PIN malos seguidos en ESTE aparato; al 3.º, 30 s de espera (aparte del tope del SERVIDOR). */
     private var pinMalos = 0
 
-    /**
-     * Codex código r1 #1 y r2 #1: el `actionId` de una checada que quedó en «No supimos» y cuándo (ms monótonos). TODO
-     * «Registrar» durante [PENDIENTE_MS] lo lleva, sea de esa coach o de otra, con su PIN bien o mal: el SERVIDOR separa por
-     * persona (la misma recibe su resultado guardado y otra se registra normal). Lo borran el vencimiento y una respuesta
-     * `replayed` (r3 #25: esa persona ya supo cómo terminó); otro «No supimos» no lo reemplaza ni lo alarga. Sólo en memoria.
-     */
-    private var pendiente: Pair<String, Long>? = null
-
-    private fun pendienteVigente(): String? {
-        val p = pendiente ?: return null
-        if (nowMs() - p.second < PENDIENTE_MS) return p.first
-        pendiente = null
-        return null
-    }
-
     /** Hasta cuándo (ms monótonos) no se acepta otro PIN, y si la espera la puso el SERVIDOR (429). Sobrevive a cerrar el panel. */
     private var esperaHasta: Long? = null
     private var esperaDelServidor = false
@@ -699,35 +688,41 @@ class KioskDriver @Inject constructor(
 
     /**
      * [Registrar]: el PIN sale del estado ANTES de tocar la red (no queda uno escrito para que otra persona lo mande) y viaja
-     * con un `actionId` nuevo. Si se pierde la respuesta, UN reintento con el mismo cuerpo: el SERVIDOR contesta lo de la
-     * primera vez sin escribir otra.
+     * con un `actionId` nuevo. Si se pierde la respuesta ([perdida]), UN reintento con el mismo cuerpo: el SERVIDOR contesta lo
+     * de la primera vez sin escribir otra.
+     *
+     * Correcciones r4 (dirección nueva): la D3 no guarda llaves entre toques. Que volver a poner el PIN tras «No supimos» no
+     * invierta la checada lo cuida el SERVIDOR: una checada repetida de esa persona en 2 min contesta lo que ya quedó.
      */
     private fun coachRegister() {
         val c = coach() ?: return
         if (!c.canRegister) return
         val pin = c.pin
-        val actionId = pendienteVigente() ?: UUID.randomUUID().toString()
+        val actionId = UUID.randomUUID().toString()
         coachPinIdle?.cancel()
         kiosk.show(c.copy(pin = "", sending = true, aviso = null))
         coachSend = scope.launch {
             val primera = kioskCheckIn.coachClock(pin, actionId)
-            val res = if (primera.exceptionOrNull() is IOException) kioskCheckIn.coachClock(pin, actionId) else primera
+            val res = if (perdida(primera.exceptionOrNull())) kioskCheckIn.coachClock(pin, actionId) else primera
             // Se apagó el kiosco o cambió la sesión mientras tanto: ya no hay a quién decírselo.
             if (coach()?.sending != true) return@launch
             res.fold(
                 onSuccess = { r ->
                     pinMalos = 0
-                    // Codex código r3 #25: contestó desde lo guardado de esa persona: ya supo cómo terminó su toque y la
-                    // llave se suelta. Una respuesta NUEVA (de otra persona) no la suelta.
-                    if (r.replayed && pendienteVigente() == actionId) pendiente = null
                     kiosk.show(KioskContent.Coach(aviso = CoachAviso.Hecho(r.result, r.firstName, horaDelCoach(r.at))))
                 },
-                onFailure = { e -> coachFailed(e, primera.exceptionOrNull(), actionId) },
+                onFailure = { e -> coachFailed(e, primera.exceptionOrNull()) },
             )
         }
     }
 
-    private fun coachFailed(e: Throwable, primera: Throwable?, actionId: String) {
+    /**
+     * La respuesta se perdió: sin respuesta (red, tiempo agotado) o un 502/503/504 de en medio (Codex código r4 #30). La checada
+     * pudo quedar; nunca es un «no» del SERVIDOR.
+     */
+    private fun perdida(e: Throwable?): Boolean = e is IOException || (e is KioskCheckInApi.Rejected && e.status in 502..504)
+
+    private fun coachFailed(e: Throwable, primera: Throwable?) {
         val aviso = when (e) {
             is KioskCheckInApi.WrongPin -> {
                 if (++pinMalos >= COACH_PIN_TRIES) {
@@ -739,14 +734,13 @@ class KioskDriver @Inject constructor(
             is KioskCheckInApi.TooManyPins -> return waitCoach(e.retryAfterSeconds, delServidor = true)
             is KioskCheckInApi.PhotoRequired -> CoachAviso.Rechazo(e.message ?: COACH_MOSTRADOR)
             // Las dos veces se quedó en el aparato: al SERVIDOR no llegó nada. Si una pudo llegar, no se afirma ni lo uno ni lo otro.
-            // Si pudo llegar, su `actionId` se guarda para el siguiente «Registrar» (Codex código r1 #1).
-            is IOException -> if (nuncaSalio(e) && primera != null && nuncaSalio(primera)) {
-                CoachAviso.SinConexion
-            } else {
-                if (pendienteVigente() == null) pendiente = actionId to nowMs()
+            is IOException -> if (nuncaSalio(e) && primera != null && nuncaSalio(primera)) CoachAviso.SinConexion else CoachAviso.NoSupimos
+            // Un 502/503/504 no es un «no» del SERVIDOR (Codex código r4 #30): la checada pudo quedar.
+            is KioskCheckInApi.Rejected -> if (perdida(e)) {
                 CoachAviso.NoSupimos
+            } else {
+                CoachAviso.Rechazo(e.message?.takeUnless { it.startsWith("HTTP ") } ?: COACH_MOSTRADOR)
             }
-            is KioskCheckInApi.Rejected -> CoachAviso.Rechazo(e.message?.takeUnless { it.startsWith("HTTP ") } ?: COACH_MOSTRADOR)
             else -> CoachAviso.Rechazo(COACH_MOSTRADOR)
         }
         kiosk.show(KioskContent.Coach(aviso = aviso))
@@ -1110,11 +1104,11 @@ class KioskDriver @Inject constructor(
         /** Cada cuánto se pregunta "¿qué clase toca?". */
         const val POLL_MS = 15_000L
 
-        /** Coach: cuánto se guarda el `actionId` de un «No supimos» (Codex código r1 #1). */
-        const val PENDIENTE_MS = 120_000L
+        /** Lo más que espera cada consulta de la integrada: lo que dura «Compra confirmada» (Codex código r4 #17). */
+        const val INTEGRADA_PLAZO_MS = 20_000L
 
-        /** Lo más que se espera a saber si hay integrada al prender (Codex código r1 #17). */
-        const val INTEGRADA_PLAZO_MS = 5_000L
+        /** Consultas de la integrada a la vez (r4 #17): las trabadas ocupan su lugar hasta que el hardware regresa. */
+        const val CONSULTAS_DE_INTEGRADA = 3
 
         /** Coach: el PIN a medio escribir se borra tras esto sin tocar el teclado. */
         const val COACH_PIN_IDLE_MS = 10_000L
