@@ -2,7 +2,10 @@ package com.avoqado.pos.bloqueo
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -52,9 +55,13 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
         position = WindowPosition(inicial.x.dp, inicial.y.dp),
         size = DpSize(inicial.width.dp, inicial.height.dp),
     )
+    // La caja minimizada: el candado se esconde con ella, también si ya lo estaba al taparse (Codex bloqueo r1 #8); siempre encima
+    // taparía el programa que la cajera usa. Vuelve a aparecer cuando ella regresa a la caja.
+    var visible by remember(caja) { mutableStateOf(caja.extendedState and Frame.ICONIFIED == 0) }
     Window(
         onCloseRequest = {},
         state = estado,
+        visible = visible,
         title = "Avoqado POS — Pantalla bloqueada",
         undecorated = true,
         resizable = false,
@@ -71,8 +78,7 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
                 override fun componentMoved(e: ComponentEvent?) = seguir()
                 override fun componentResized(e: ComponentEvent?) = seguir()
             }
-            // La caja minimizada: el candado se esconde con ella (siempre encima taparía el escritorio).
-            val alMinimizar = WindowStateListener { candado.isVisible = caja.extendedState and Frame.ICONIFIED == 0 }
+            val alMinimizar = WindowStateListener { visible = caja.extendedState and Frame.ICONIFIED == 0 }
             // Al volver a la app (clic en la caja o en la barra de tareas), el foco va al candado.
             val alEnfocar = object : WindowAdapter() {
                 override fun windowGainedFocus(e: WindowEvent?) {
