@@ -804,6 +804,7 @@ class CashDrawerViewModel @Inject constructor(
         viewModelScope.launch {
             _isPrintingCorte.value = true
             try {
+                val valesSinCobrar = valesSinCobrarParaElCorte(session)
                 val data = CorteTicketBuilder.build(
                     session = session,
                     events = events,
@@ -818,6 +819,7 @@ class CashDrawerViewModel @Inject constructor(
                         printer.connectionTypeEnum == com.avoqado.pos.printing.data.model.PrinterConnectionType.INTERNAL,
                     tablaDeAcentos = com.avoqado.pos.printing.data.model.TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
                     sinConfirmar = sinConfirmar,
+                    valesSinCobrar = valesSinCobrar,
                 )
                 printerService.sendPrintData(data, printer)
                 _printCorteResult.value = PrintCorteResult.Success(isPartial)
@@ -831,6 +833,20 @@ class CashDrawerViewModel @Inject constructor(
                 _isPrintingCorte.value = false
             }
         }
+    }
+
+    /**
+     * Los vales por área sin cobrar que van en el papel de este corte (hz:ddfcd1d0:D2). Salen del «Cierre del día» del
+     * servidor (los emitidos HOY en todo el negocio), se piden frescos al imprimir y sólo van en el corte de una caja de hoy
+     * ([com.avoqado.pos.cashdrawer.data.EndOfDaySummary.valesParaElCorte]).
+     *
+     * `null` = la sección no sale: el negocio no usa vales, el corte es de otro día o no hay conexión. Sin conexión ni se
+     * intenta: imprimir el corte no puede esperar a que venza una consulta.
+     */
+    private suspend fun valesSinCobrarParaElCorte(session: CashDrawerSessionEntity): com.avoqado.pos.cashdrawer.data.UnpaidAreaTickets? {
+        if (!conectividad.isConnected.value || !conectividad.isServerReachable.value) return null
+        return runCatching { repository.getEndOfDay() }.getOrNull()
+            ?.valesParaElCorte(session.closedAt ?: System.currentTimeMillis())
     }
 
     /**

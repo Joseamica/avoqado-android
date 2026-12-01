@@ -2,6 +2,8 @@ package com.avoqado.pos.cashdrawer
 
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
+import com.avoqado.pos.cashdrawer.data.UnpaidAreaTicket
+import com.avoqado.pos.cashdrawer.data.UnpaidAreaTickets
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
@@ -71,16 +73,19 @@ class CorteTicketBuilderTest {
         events: List<CashDrawerEventEntity> = eventos,
         showExpected: Boolean = true,
         sinConfirmar: Boolean = false,
+        valesSinCobrar: UnpaidAreaTickets? = null,
+        paperWidth: PaperWidth = PaperWidth.MM80,
     ): String = String(
         CorteTicketBuilder.build(
             session = session,
             events = events,
             tenders = tenders,
             venueName = "Restaurante El Atole",
-            paperWidth = PaperWidth.MM80,
+            paperWidth = paperWidth,
             isPartial = isPartial,
             showExpected = showExpected,
             sinConfirmar = sinConfirmar,
+            valesSinCobrar = valesSinCobrar,
         ),
         Charsets.ISO_8859_1,
     )
@@ -583,5 +588,116 @@ class CorteTicketBuilderTest {
 
         val conPermiso = CorteTicketBuilder.movimientosALaVista(eventos, puedeVerEsperado = true)
         assertEquals(eventos.size, conPermiso.size)
+    }
+
+    // MARK: - Vales sin cobrar (hz:ddfcd1d0:D2)
+
+    private fun vale(
+        code: String,
+        area: String,
+        cents: Int,
+        // 15:04 UTC = 09:04 en la zona por defecto de las pruebas (America/Mexico_City).
+        issuedAt: String = "2026-12-01T15:04:00.000Z",
+        quien: String? = "Rosa Pérez",
+        aparato: String? = "PC Cremería",
+        status: String = "ISSUED",
+    ) = UnpaidAreaTicket(code, area, cents, issuedAt, quien, aparato, status)
+
+    private val tresVales = UnpaidAreaTickets(
+        count = 3,
+        totalCents = 41_060,
+        tickets = listOf(
+            vale("9100000017", "Cremería", 18_550),
+            vale("9100000024", "Cremería", 4_010, issuedAt = "2026-12-01T16:30:00.000Z", quien = null, status = "EXPIRED"),
+            vale("9200000031", "Panadería", 18_500, quien = "Luis", status = "CLAIMED"),
+        ),
+    )
+
+    /** Los renglones de la sección de vales, del título al final del papel, sin los comandos de la impresora (negritas, corte). */
+    private fun seccionDeVales(t: String): List<String> =
+        t.substring(t.indexOf("VALES SIN COBRAR"))
+            .replace(Regex("[\\u001b\\u001d][EaVd!][\\u0000-\\u00ff]"), "")
+            .lines().map { it.trimEnd() }.filter { it.isNotBlank() }
+
+    /**
+     * Sin el dato (negocio sin vales por área, sin conexión, o el corte de una caja de otro día) la sección NO sale: un
+     * «Sin vales por cobrar» que nadie consultó sería una prueba falsa en el papel que se archiva.
+     */
+    @Test
+    fun `P1 sin el dato de vales el corte no trae la seccion`() {
+        assertFalse(papel().contains("VALES SIN COBRAR"))
+        assertFalse(papel(session = abierta, isPartial = true).contains("VALES SIN COBRAR"))
+    }
+
+    @Test
+    fun `un negocio con vales y ninguno pendiente lo dice en el papel`() {
+        val t = papel(valesSinCobrar = UnpaidAreaTickets())
+        assertTrue(t.contains("VALES SIN COBRAR (HOY)"))
+        assertTrue(t.contains("Sin vales por cobrar."))
+        assertFalse("sin pendientes no hay a dónde mandar al gerente", t.contains("Revisa en cada"))
+    }
+
+    @Test
+    fun `P1 el corte lista cada vale sin cobrar por area, con hora, codigo, total y quien lo emitio`() {
+        val s = seccionDeVales(papel(valesSinCobrar = tresVales))
+        assertEquals("VALES SIN COBRAR (HOY)", s[0])
+        assertEquals("3 vales sin cobrar", s[1])
+        assertTrue("la suma de lo que no se cobró", s[2].startsWith("Total") && s[2].endsWith("\$410.60"))
+        // Un área, sus vales; luego la siguiente: el gerente camina área por área.
+        assertEquals("Cremería", s[3])
+        assertTrue(s[4].startsWith("09:04 9100000017") && s[4].endsWith("\$185.50"))
+        assertEquals("  Rosa Pérez", s[5])
+        assertTrue(s[6].startsWith("10:30 9100000024") && s[6].endsWith("\$40.10"))
+        assertEquals("sin empleado se nombra el aparato; vencido se dice", "  PC Cremería (vencido)", s[7])
+        assertEquals("Panadería", s[8])
+        assertTrue(s[9].startsWith("09:04 9200000031") && s[9].endsWith("\$185.00"))
+        assertEquals("  Luis (en cobro)", s[10])
+        assertTrue("y qué hacer con la lista", s.drop(11).joinToString(" ").contains("Revisa en cada área si el producto sigue ahí."))
+    }
+
+    @Test
+    fun `P1 el corte parcial tambien lleva los vales sin cobrar`() {
+        val t = papel(session = abierta, isPartial = true, valesSinCobrar = tresVales)
+        assertTrue(t.contains("VALES SIN COBRAR (HOY)"))
+        assertTrue(t.contains("9100000017"))
+    }
+
+    @Test
+    fun `P1 si el servidor acoto la lista el papel dice cuantos no se detallan`() {
+        val t = papel(valesSinCobrar = tresVales.copy(count = 140, totalCents = 2_100_000))
+        assertTrue(t.contains("140 vales sin cobrar"))
+        assertTrue(t.contains("\$21,000.00"))
+        assertTrue(t.contains("y 137 más sin detallar"))
+    }
+
+    @Test
+    fun `un solo vale va en singular y sin empleado ni aparato no inventa a nadie`() {
+        val uno = UnpaidAreaTickets(1, 18_550, listOf(vale("9100000017", "Cremería", 18_550, quien = null, aparato = null)))
+        val s = seccionDeVales(papel(valesSinCobrar = uno))
+        assertEquals("1 vale sin cobrar", s[1])
+        assertTrue(s[4].startsWith("09:04 9100000017"))
+        assertTrue("sin renglón de «quién»: lo que sigue ya es la instrucción", s[5].startsWith("Revisa"))
+    }
+
+    /** El papel de 58 mm no parte renglones: lo que pasa de 32 caracteres se corta o se encima según la impresora. */
+    @Test
+    fun `P1 en papel de 58 mm ningun renglon de la seccion de vales pasa de 32 caracteres`() {
+        val largos = UnpaidAreaTickets(
+            count = 1_240,
+            totalCents = 123_456_789,
+            tickets = listOf(
+                vale(
+                    "9100000017",
+                    "Cremería y quesos finos de la casa del centro",
+                    99_999_999,
+                    quien = "María de los Ángeles Fernández de la Garza",
+                    status = "EXPIRED",
+                ),
+            ),
+        )
+        val s = seccionDeVales(papel(valesSinCobrar = largos, paperWidth = PaperWidth.MM58))
+        assertTrue("la sección salió", s.size > 5)
+        s.forEach { assertTrue("«$it» mide ${it.length}", it.length <= 32) }
+        assertTrue("el vencido no se pierde por un nombre largo", s.any { it.endsWith("(vencido)") })
     }
 }
