@@ -4,6 +4,7 @@ import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.UnpaidAreaTicket
 import com.avoqado.pos.cashdrawer.data.UnpaidAreaTickets
+import com.avoqado.pos.cashdrawer.data.ValesDelDia
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
@@ -75,6 +76,8 @@ class CorteTicketBuilderTest {
         sinConfirmar: Boolean = false,
         valesSinCobrar: UnpaidAreaTickets? = null,
         paperWidth: PaperWidth = PaperWidth.MM80,
+        // El día de los vales: 1-dic-2026 en la zona por defecto de las pruebas (America/Mexico_City empieza a las 06:00 UTC).
+        diaDeLosVales: String = "2026-12-01T06:00:00.000Z",
     ): String = String(
         CorteTicketBuilder.build(
             session = session,
@@ -85,7 +88,7 @@ class CorteTicketBuilderTest {
             isPartial = isPartial,
             showExpected = showExpected,
             sinConfirmar = sinConfirmar,
-            valesSinCobrar = valesSinCobrar,
+            valesSinCobrar = valesSinCobrar?.let { ValesDelDia(it, diaDeLosVales) },
         ),
         Charsets.ISO_8859_1,
     )
@@ -632,7 +635,7 @@ class CorteTicketBuilderTest {
     @Test
     fun `un negocio con vales y ninguno pendiente lo dice en el papel`() {
         val t = papel(valesSinCobrar = UnpaidAreaTickets())
-        assertTrue(t.contains("VALES SIN COBRAR (HOY)"))
+        assertTrue(t.contains("VALES SIN COBRAR (01/12/2026)"))
         assertTrue(t.contains("Sin vales por cobrar."))
         assertFalse("sin pendientes no hay a dónde mandar al gerente", t.contains("Revisa en cada"))
     }
@@ -640,7 +643,7 @@ class CorteTicketBuilderTest {
     @Test
     fun `P1 el corte lista cada vale sin cobrar por area, con hora, codigo, total y quien lo emitio`() {
         val s = seccionDeVales(papel(valesSinCobrar = tresVales))
-        assertEquals("VALES SIN COBRAR (HOY)", s[0])
+        assertEquals("VALES SIN COBRAR (01/12/2026)", s[0])
         assertEquals("3 vales sin cobrar", s[1])
         assertTrue("la suma de lo que no se cobró", s[2].startsWith("Total") && s[2].endsWith("\$410.60"))
         // Un área, sus vales; luego la siguiente: el gerente camina área por área.
@@ -651,15 +654,61 @@ class CorteTicketBuilderTest {
         assertEquals("sin empleado se nombra el aparato; vencido se dice", "  PC Cremería (vencido)", s[7])
         assertEquals("Panadería", s[8])
         assertTrue(s[9].startsWith("09:04 9200000031") && s[9].endsWith("\$185.00"))
-        assertEquals("  Luis (en cobro)", s[10])
+        assertEquals("una caja lo tiene a medio cobro: se va a la caja, no al área", "  Luis (en cobro en caja)", s[10])
         assertTrue("y qué hacer con la lista", s.drop(11).joinToString(" ").contains("Revisa en cada área si el producto sigue ahí."))
     }
 
     @Test
     fun `P1 el corte parcial tambien lleva los vales sin cobrar`() {
         val t = papel(session = abierta, isPartial = true, valesSinCobrar = tresVales)
-        assertTrue(t.contains("VALES SIN COBRAR (HOY)"))
+        assertTrue(t.contains("VALES SIN COBRAR (01/12/2026)"))
         assertTrue(t.contains("9100000017"))
+    }
+
+    /**
+     * Una caja que abrió el lunes y cierra el martes a las 00:05 lleva en el encabezado la fecha del lunes, y sus vales son
+     * los del martes. «(HOY)» en un papel que se archiva no dice cuál de los dos: el título lleva la fecha de los vales.
+     */
+    @Test
+    fun `P1 el titulo de la seccion lleva la fecha del dia de los vales, no la palabra hoy`() {
+        val lunesEnLaNoche = java.time.Instant.parse("2026-12-01T04:00:00.000Z").toEpochMilli() // lunes 30-nov, 22:00 local
+        val martesDeMadrugada = java.time.Instant.parse("2026-12-01T06:05:00.000Z").toEpochMilli() // martes 1-dic, 00:05 local
+        val cruzaMedianoche = cerrada.copy(openedAt = lunesEnLaNoche, closedAt = martesDeMadrugada)
+
+        for (parcial in listOf(false, true)) {
+            val t = papel(
+                session = if (parcial) cruzaMedianoche.copy(closedAt = null, actualAmountCents = null) else cruzaMedianoche,
+                isPartial = parcial,
+                valesSinCobrar = tresVales,
+                diaDeLosVales = "2026-12-01T06:00:00.000Z",
+            )
+            assertTrue("el encabezado es del día en que abrió la caja", t.contains("30 nov"))
+            assertTrue("los vales dicen de qué día son", t.contains("VALES SIN COBRAR (01/12/2026)"))
+            assertFalse(t.contains("(HOY)"))
+        }
+    }
+
+    @Test
+    fun `el titulo con fecha cabe en el papel de 58 mm y una fecha ilegible deja el titulo sin fecha`() {
+        val s = seccionDeVales(papel(valesSinCobrar = tresVales, paperWidth = PaperWidth.MM58))
+        assertEquals("VALES SIN COBRAR (01/12/2026)", s[0])
+        assertTrue(s[0].length <= 32)
+        assertEquals("VALES SIN COBRAR", seccionDeVales(papel(valesSinCobrar = tresVales, diaDeLosVales = "no-es-fecha"))[0])
+    }
+
+    /** «En cobro en caja» no se pierde ni se corta: si no cabe con el nombre entero se usa la forma corta. */
+    @Test
+    fun `P1 en 58 mm un vale en cobro con nombre largo dice en caja, y con nombre corto en cobro en caja`() {
+        fun quienDe(nombre: String?) = seccionDeVales(
+            papel(
+                valesSinCobrar = UnpaidAreaTickets(1, 100, listOf(vale("9100000017", "Cremería", 100, quien = nombre, aparato = null, status = "CLAIMED"))),
+                paperWidth = PaperWidth.MM58,
+            ),
+        )[5]
+        assertEquals("  Rosa Pérez (en cobro en caja)", quienDe("Rosa Pérez"))
+        assertEquals("  María Fernanda López (en caja)", quienDe("María Fernanda López"))
+        assertEquals("  María de los Ángeles (en caja)", quienDe("María de los Ángeles Fernández de la Garza"))
+        assertEquals("  (en cobro en caja)", quienDe(null))
     }
 
     @Test

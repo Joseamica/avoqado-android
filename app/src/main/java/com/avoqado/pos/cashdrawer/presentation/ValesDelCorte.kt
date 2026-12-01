@@ -1,7 +1,8 @@
 package com.avoqado.pos.cashdrawer.presentation
 
 import com.avoqado.pos.cashdrawer.data.EndOfDaySummary
-import com.avoqado.pos.cashdrawer.data.UnpaidAreaTickets
+import com.avoqado.pos.cashdrawer.data.ValesDelDia
+import com.avoqado.pos.core.util.VenueTimeZone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -15,30 +16,46 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 const val TOPE_VALES_DEL_CORTE_MS = 3_000L
 
+/** ¿El corte cerró (o se imprime ahora, si es parcial) en el día de HOY del negocio? Los vales que se consultan son los de hoy. */
+internal fun corteDeHoy(cierreMillis: Long, ahoraMillis: Long): Boolean =
+    VenueTimeZone.at(java.time.Instant.ofEpochMilli(cierreMillis)).toLocalDate() ==
+        VenueTimeZone.at(java.time.Instant.ofEpochMilli(ahoraMillis)).toLocalDate()
+
 /**
  * Los vales por área sin cobrar que van en el papel de un corte que cerró (o se imprime, si es parcial) en [cierreMillis],
  * SIN frenar la impresión. `null` = la sección no sale.
  *
- * - Sin red ([enLinea] falso) ni se pregunta.
- * - La consulta corre aparte, en [alcance], y quien imprime espera su resultado a lo más [topeMs]. Vencido el tope, o si
- *   la consulta falla, el corte sale sin la sección; la respuesta que llegue después se tira.
- * - 🔴 Poner la consulta DENTRO del `withTimeoutOrNull` no sirve: la llamada es un `execute()` bloqueante dentro de
- *   `withContext(Dispatchers.IO)`, y una corrutina cancelada espera a que ese bloque termine. Por eso se lanza con `async`
- *   y sólo se espera el `await`, que sí se suelta al vencer.
+ * Cuándo NI SE PREGUNTA (el corte sale al instante):
+ * - sin red ([enLinea] falso);
+ * - el aparato ya sabe que esa sucursal tiene los vales por área apagados ([usaVales] falso; null = no se sabe, se pregunta);
+ * - el corte no es de hoy (reimprimir el de otro día): los vales que da el servidor son los de hoy y no irían;
+ * - la sucursal activa ya no es la de la caja del corte.
  *
- * Los vales son los de HOY: sólo van en el corte de una caja de hoy ([EndOfDaySummary.valesParaElCorte]).
+ * Cuando sí se pregunta:
+ * - se pregunta por la sucursal DE LA CAJA ([sucursalDelCorte]), nunca por «la activa»: si el usuario cambia de sucursal
+ *   mientras se espera, la respuesta se tira y el papel de una sucursal nunca lleva vales de otra;
+ * - la consulta corre aparte, en [alcance], y quien imprime espera su resultado a lo más [topeMs]. Vencido el tope, o si la
+ *   consulta falla, el corte sale sin la sección; la consulta se cancela y la respuesta que llegue después se tira.
+ * - 🔴 Poner la consulta DENTRO del `withTimeoutOrNull` no basta si quien consulta bloquea su hilo: una corrutina cancelada
+ *   espera a que ese bloque termine. Por eso se lanza con `async` y sólo se espera el `await`, que sí se suelta al vencer.
  */
 internal suspend fun valesSinCobrarDelCorte(
     alcance: CoroutineScope,
     enLinea: Boolean,
     cierreMillis: Long,
+    sucursalDelCorte: String,
+    sucursalActiva: () -> String?,
+    usaVales: Boolean? = null,
+    ahoraMillis: Long = System.currentTimeMillis(),
     topeMs: Long = TOPE_VALES_DEL_CORTE_MS,
-    consultar: suspend () -> EndOfDaySummary?,
-): UnpaidAreaTickets? {
-    if (!enLinea) return null
+    consultar: suspend (sucursal: String) -> EndOfDaySummary?,
+): ValesDelDia? {
+    if (!enLinea || usaVales == false) return null
+    if (!corteDeHoy(cierreMillis, ahoraMillis)) return null
+    if (sucursalDelCorte.isBlank() || sucursalActiva() != sucursalDelCorte) return null
     val consulta = alcance.async {
         try {
-            consultar()
+            consultar(sucursalDelCorte)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -46,7 +63,9 @@ internal suspend fun valesSinCobrarDelCorte(
         }
     }
     val resumen = withTimeoutOrNull(topeMs) { consulta.await() }
-    // Vencida o no, ya no se usa: que no se quede esperando en el alcance de la pantalla.
+    // Vencida o no, ya no se usa: se cancela para que suelte su conexión y no se quede en el alcance de la pantalla.
     if (!consulta.isCompleted) consulta.cancel()
+    // El usuario cambió de sucursal mientras se esperaba: lo que llegó ya no es de la pantalla que imprime.
+    if (sucursalActiva() != sucursalDelCorte) return null
     return resumen?.valesParaElCorte(cierreMillis)
 }

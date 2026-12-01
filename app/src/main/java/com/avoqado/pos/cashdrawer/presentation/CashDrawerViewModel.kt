@@ -66,6 +66,11 @@ class CashDrawerViewModel @Inject constructor(
     private val permissionOverrideRepository: PermissionOverrideRepository,
     private val comprobantes: ComprobantesDeRetiroPorImprimir,
     private val secureStorage: SecureStorage,
+    /**
+     * Para saber, sin preguntarle al servidor, si la sucursal tiene los vales por área apagados (y entonces el corte ni
+     * consulta los vales sin cobrar). null sólo en pruebas que no lo miran; Hilt, y Guice en Windows, inyectan siempre el real.
+     */
+    private val vales: com.avoqado.pos.areatickets.data.AreaTicketRepository? = null,
 ) : ViewModel() {
 
     /**
@@ -840,15 +845,23 @@ class CashDrawerViewModel @Inject constructor(
      * servidor (los emitidos HOY en todo el negocio), se piden frescos al imprimir y sólo van en el corte de una caja de hoy
      * ([com.avoqado.pos.cashdrawer.data.EndOfDaySummary.valesParaElCorte]).
      *
-     * `null` = la sección no sale: el negocio no usa vales, el corte es de otro día o no hay conexión. Sin conexión ni se
-     * intenta: imprimir el corte no puede esperar a que venza una consulta.
+     * `null` = la sección no sale: el negocio no usa vales, el corte es de otro día, no hay conexión, el servidor no contestó
+     * en [TOPE_VALES_DEL_CORTE_MS] o el usuario cambió de sucursal mientras se esperaba. Las reglas, en [valesSinCobrarDelCorte].
+     *
+     * Se pregunta por la sucursal de la CAJA del corte ([CashDrawerSessionEntity.venueId]), no por la activa.
      */
-    private suspend fun valesSinCobrarParaElCorte(session: CashDrawerSessionEntity): com.avoqado.pos.cashdrawer.data.UnpaidAreaTickets? =
-        valesSinCobrarDelCorte(
+    private suspend fun valesSinCobrarParaElCorte(session: CashDrawerSessionEntity): com.avoqado.pos.cashdrawer.data.ValesDelDia? {
+        val sucursal = session.venueId.ifBlank { secureStorage.venueId.orEmpty() }
+        return valesSinCobrarDelCorte(
             alcance = viewModelScope,
             enLinea = conectividad.isConnected.value && conectividad.isServerReachable.value,
             cierreMillis = session.closedAt ?: System.currentTimeMillis(),
-        ) { repository.getEndOfDay() }
+            sucursalDelCorte = sucursal,
+            sucursalActiva = { secureStorage.venueId },
+            // Lo último que dijo el servidor de los vales de esa sucursal en esta sesión de la app; null = no se sabe.
+            usaVales = vales?.ajustesGuardados(sucursal)?.areaTickets?.enabled,
+        ) { repository.getEndOfDayDe(it) }
+    }
 
     /**
      * Corte PARCIAL de la caja en curso: lo que el operador saca a media jornada

@@ -198,11 +198,11 @@ object CorteTicketBuilder {
          */
         sinConfirmar: Boolean = false,
         /**
-         * Vales por área emitidos hoy que nadie cobró (hz:ddfcd1d0:D2). `null` = no hay dato (el negocio no usa vales, no hubo
-         * conexión para consultarlos, o el corte es de otro día): la sección NO sale. Con dato y cero pendientes sí sale, y lo
-         * dice: el papel se archiva y «no se consultó» no puede leerse como «no hubo».
+         * Vales por área de UN día que nadie cobró, con la fecha de ese día (hz:ddfcd1d0:D2). `null` = no hay dato (el negocio
+         * no usa vales, no hubo conexión para consultarlos, o el corte es de otro día): la sección NO sale. Con dato y cero
+         * pendientes sí sale, y lo dice: el papel se archiva y «no se consultó» no puede leerse como «no hubo».
          */
-        valesSinCobrar: UnpaidAreaTickets? = null,
+        valesSinCobrar: ValesDelDia? = null,
     ): ByteArray {
         val fecha = java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy", java.util.Locale("es", "MX"))
         val hora = java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale("es", "MX"))

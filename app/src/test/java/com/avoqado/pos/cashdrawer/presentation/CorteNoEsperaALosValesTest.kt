@@ -1,7 +1,10 @@
 package com.avoqado.pos.cashdrawer.presentation
 
 import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.areatickets.data.AreaTicketRepository
+import com.avoqado.pos.areatickets.data.AreaTicketSettingsData
 import com.avoqado.pos.cashdrawer.VENUE_ID
+import com.avoqado.pos.cashdrawer.cashDrawerRepo
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.ComprobantesDeRetiroPorImprimir
 import com.avoqado.pos.cashdrawer.data.EndOfDaySummary
@@ -41,6 +44,9 @@ import org.junit.Rule
 import org.junit.Test
 import java.io.IOException
 import java.util.Collections
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Imprimir el corte NO puede depender del servidor (hz:ddfcd1d0:D2).
@@ -51,7 +57,11 @@ import java.util.Collections
  * corte sale sin la sección.
  *
  * El ViewModel es el de verdad; el repositorio y la impresora son falsos. El tope se mide con el reloj de la prueba (no se
- * espera de verdad) y, aparte, con una consulta que BLOQUEA su hilo como lo hace la llamada HTTP real.
+ * espera de verdad) y, aparte, con una consulta que BLOQUEA su hilo y con el repositorio de verdad sobre un servidor que no
+ * contesta (ahí se comprueba que la llamada HTTP se cancela).
+ *
+ * También vive aquí lo que encontró la auditoría: el papel de una sucursal nunca lleva vales de otra, y cuándo ni se pregunta
+ * (corte de otro día, sucursal con los vales apagados).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CorteNoEsperaALosValesTest {
@@ -100,7 +110,18 @@ class CorteNoEsperaALosValesTest {
     }
 
     private val repo = mockk<CashDrawerRepository>(relaxed = true).also { every { it.venueName } returns "Un negocio" }
-    private val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns VENUE_ID }
+
+    /** La sucursal en la que está el usuario AHORA; una prueba la cambia a media espera. */
+    private var sucursalActiva: String? = VENUE_ID
+    private val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } answers { sucursalActiva } }
+
+    /** Lo que el aparato sabe de los vales de la sucursal: null = no lo ha preguntado en esta sesión. */
+    private var valesPrendidos: Boolean? = null
+    private val ajustesDeVales = mockk<AreaTicketRepository>(relaxed = true).also {
+        every { it.ajustesGuardados(any()) } answers {
+            valesPrendidos?.let { prendidos -> mockk<AreaTicketSettingsData>(relaxed = true) { every { areaTickets.enabled } returns prendidos } }
+        }
+    }
     private val roles = mockk<RoleManager>(relaxed = true).also { every { it.hasVenuePermission(any(), any()) } returns true }
 
     private val pantallas = mutableListOf<CashDrawerViewModel>()
@@ -114,10 +135,11 @@ class CorteNoEsperaALosValesTest {
     private fun vm() = CashDrawerViewModel(
         repo, printer, roles, mockk<TpvSettingsRepository>(relaxed = true), red, mockk<PermissionOverrideRepository>(),
         mockk<ComprobantesDeRetiroPorImprimir>(relaxed = true).also { coEvery { it.pendientes(any()) } returns emptyList() }, storage,
+        ajustesDeVales,
     ).also { pantallas += it }
 
-    private fun imprimir(vm: CashDrawerViewModel) =
-        vm.printCorte(session = cerrada, events = emptyList(), tenders = emptyList(), venueName = "Un negocio")
+    private fun imprimir(vm: CashDrawerViewModel, caja: CashDrawerSessionEntity = cerrada) =
+        vm.printCorte(session = caja, events = emptyList(), tenders = emptyList(), venueName = "Un negocio")
 
     /** Deja correr el reloj de la prueba [ms] milisegundos (nadie espera de verdad). */
     private fun pasan(ms: Long) {
@@ -129,13 +151,13 @@ class CorteNoEsperaALosValesTest {
 
     @Test
     fun `P1 con el servidor contestando el corte sale con la seccion de vales, sin esperar el tope`() {
-        coEvery { repo.getEndOfDay() } returns hoy
+        coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
         val vm = vm()
 
         imprimir(vm)
 
         assertEquals("salió un papel sin que pasara el tiempo", 1, papeles.size)
-        assertTrue(papeles[0].contains("VALES SIN COBRAR (HOY)"))
+        assertTrue(papeles[0].contains("VALES SIN COBRAR ("))
         assertTrue(papeles[0].contains("9100000017"))
         assertEquals(CashDrawerViewModel.PrintCorteResult.Success(wasPartial = false), vm.printCorteResult.value)
     }
@@ -145,18 +167,19 @@ class CorteNoEsperaALosValesTest {
     @Test
     fun `P1 con el servidor colgado el corte sale al vencer el tope, completo y sin la seccion de vales`() {
         val nuncaContesta = CompletableDeferred<EndOfDaySummary?>()
-        coEvery { repo.getEndOfDay() } coAnswers { nuncaContesta.await() }
+        coEvery { repo.getEndOfDayDe(VENUE_ID) } coAnswers { nuncaContesta.await() }
         val vm = vm()
 
         imprimir(vm)
         assertTrue("mientras se pregunta por los vales todavía no hay papel", papeles.isEmpty())
         assertTrue(vm.isPrintingCorte.value)
 
-        pasan(TOPE_VALES_DEL_CORTE_MS - 1)
-        assertTrue("un milisegundo antes del tope se sigue esperando", papeles.isEmpty())
+        // El número va ESCRITO (no la constante): si alguien sube el tope a 5 s, esta prueba se pone roja.
+        pasan(2_999)
+        assertTrue("un milisegundo antes de los 3 s se sigue esperando", papeles.isEmpty())
 
         pasan(1)
-        assertEquals("al vencer el tope el corte sale", 1, papeles.size)
+        assertEquals("a los 3 s el corte sale", 1, papeles.size)
         assertTrue("el corte va completo", papeles[0].contains("CORTE DE CAJA") && papeles[0].contains("Conteo real"))
         assertFalse("sin la sección: no se consultó, no se afirma nada", papeles[0].contains("VALES SIN COBRAR"))
         assertEquals(CashDrawerViewModel.PrintCorteResult.Success(wasPartial = false), vm.printCorteResult.value)
@@ -164,18 +187,18 @@ class CorteNoEsperaALosValesTest {
     }
 
     @Test
-    fun `el tope es corto, de unos segundos, y no el del cliente HTTP`() {
-        assertTrue("el cajero no espera el papel más de 5 s por una consulta opcional", TOPE_VALES_DEL_CORTE_MS in 1_000L..5_000L)
+    fun `P1 el tope es de 3 segundos exactos, no el del cliente HTTP`() {
+        assertEquals("el cajero no espera el papel más de 3 s por una consulta opcional", 3_000L, TOPE_VALES_DEL_CORTE_MS)
     }
 
     @Test
     fun `una respuesta que llega despues del tope ya no cambia nada ni imprime otro papel`() {
         val tarde = CompletableDeferred<EndOfDaySummary?>()
-        coEvery { repo.getEndOfDay() } coAnswers { tarde.await() }
+        coEvery { repo.getEndOfDayDe(VENUE_ID) } coAnswers { tarde.await() }
         val vm = vm()
 
         imprimir(vm)
-        pasan(TOPE_VALES_DEL_CORTE_MS)
+        pasan(3_000)
         tarde.complete(hoy)
         pasan(60_000)
 
@@ -185,7 +208,7 @@ class CorteNoEsperaALosValesTest {
 
     @Test
     fun `si la consulta truena el corte sale igual, sin la seccion`() {
-        coEvery { repo.getEndOfDay() } throws IOException("se cayó la conexión")
+        coEvery { repo.getEndOfDayDe(VENUE_ID) } throws IOException("se cayó la conexión")
         val vm = vm()
 
         imprimir(vm)
@@ -203,7 +226,7 @@ class CorteNoEsperaALosValesTest {
 
         assertEquals(1, papeles.size)
         assertFalse(papeles[0].contains("VALES SIN COBRAR"))
-        coVerify(exactly = 0) { repo.getEndOfDay() }
+        coVerify(exactly = 0) { repo.getEndOfDayDe(any()) }
     }
 
     // MARK: - La consulta que BLOQUEA su hilo (como la llamada HTTP de verdad)
@@ -217,7 +240,9 @@ class CorteNoEsperaALosValesTest {
     fun `P1 una consulta que bloquea su hilo tampoco frena a quien imprime`() = runBlocking {
         val empezo = System.nanoTime()
 
-        val vales = valesSinCobrarDelCorte(alcance = aparte, enLinea = true, cierreMillis = ahora, topeMs = 150) {
+        val vales = valesSinCobrarDelCorte(
+            alcance = aparte, enLinea = true, cierreMillis = ahora, sucursalDelCorte = VENUE_ID, sucursalActiva = { VENUE_ID }, topeMs = 150,
+        ) {
             withContext(Dispatchers.IO) {
                 Thread.sleep(3_000)
                 hoy
@@ -226,13 +251,149 @@ class CorteNoEsperaALosValesTest {
 
         val tardoMs = (System.nanoTime() - empezo) / 1_000_000
         assertNull("vencido el tope no hay vales que imprimir", vales)
-        assertTrue("regresó en $tardoMs ms: no esperó los 3 s de la consulta", tardoMs < 1_500)
+        assertTrue("regresó en $tardoMs ms: no esperó los 3 s de la consulta", tardoMs < 1_000)
     }
 
     @Test
-    fun `la consulta que contesta a tiempo entrega los vales de hoy, y los de otro dia no van`() = runBlocking {
-        assertNotNull(valesSinCobrarDelCorte(alcance = aparte, enLinea = true, cierreMillis = ahora, topeMs = 5_000) { hoy })
-        assertNull(valesSinCobrarDelCorte(alcance = aparte, enLinea = true, cierreMillis = ahora - 86_400_000, topeMs = 5_000) { hoy })
-        assertNull(valesSinCobrarDelCorte(alcance = aparte, enLinea = false, cierreMillis = ahora, topeMs = 5_000) { hoy })
+    fun `la consulta que contesta a tiempo entrega los vales de hoy con su dia`() = runBlocking {
+        val delDia = valesSinCobrarDelCorte(
+            alcance = aparte, enLinea = true, cierreMillis = ahora, sucursalDelCorte = VENUE_ID, sucursalActiva = { VENUE_ID }, topeMs = 5_000,
+        ) { hoy }
+        assertNotNull(delDia)
+        assertEquals(hoy.from, delDia!!.desde)
+        assertEquals(hoy.unpaidAreaTickets, delDia.vales)
+    }
+
+    // MARK: - El papel de una sucursal nunca lleva vales de otra
+
+    @Test
+    fun `P1 se pregunta por la sucursal de la caja del corte, no por la que este activa en el repositorio`() {
+        coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
+        val vm = vm()
+
+        imprimir(vm)
+
+        coVerify(exactly = 1) { repo.getEndOfDayDe(VENUE_ID) }
+        coVerify(exactly = 0) { repo.getEndOfDay() }
+    }
+
+    @Test
+    fun `P1 si el usuario cambia de sucursal mientras se espera, la respuesta se tira y el corte sale sin vales`() {
+        val respuesta = CompletableDeferred<EndOfDaySummary?>()
+        coEvery { repo.getEndOfDayDe(any()) } coAnswers { respuesta.await() }
+        val vm = vm()
+
+        imprimir(vm)
+        assertTrue(papeles.isEmpty())
+        sucursalActiva = "venue-B"
+        // Llega una respuesta con vales (de quien sea): ya no es de la sucursal que está en pantalla.
+        respuesta.complete(hoy)
+        despachador.scheduler.runCurrent()
+
+        assertEquals(1, papeles.size)
+        assertTrue(papeles[0].contains("CORTE DE CAJA"))
+        assertFalse("el papel de una sucursal nunca lleva vales de otra", papeles[0].contains("VALES SIN COBRAR"))
+        coVerify(exactly = 0) { repo.getEndOfDayDe("venue-B") }
+    }
+
+    @Test
+    fun `P1 el corte de una caja de otra sucursal que la activa ni pregunta`() {
+        val vm = vm()
+
+        imprimir(vm, cerrada.copy(venueId = "venue-B"))
+
+        assertEquals(1, papeles.size)
+        assertFalse(papeles[0].contains("VALES SIN COBRAR"))
+        coVerify(exactly = 0) { repo.getEndOfDayDe(any()) }
+    }
+
+    // MARK: - Cuándo ni se pregunta (el corte sale al instante aunque el servidor esté colgado)
+
+    @Test
+    fun `P1 reimprimir el corte de otro dia no pregunta por los vales`() {
+        val nuncaContesta = CompletableDeferred<EndOfDaySummary?>()
+        coEvery { repo.getEndOfDayDe(any()) } coAnswers { nuncaContesta.await() }
+        val vm = vm()
+
+        imprimir(vm, cerrada.copy(openedAt = ahora - 3 * 86_400_000L - 1_800_000, closedAt = ahora - 3 * 86_400_000L))
+
+        assertEquals("salió sin esperar ni un milisegundo", 1, papeles.size)
+        assertFalse(papeles[0].contains("VALES SIN COBRAR"))
+        coVerify(exactly = 0) { repo.getEndOfDayDe(any()) }
+    }
+
+    @Test
+    fun `P1 una sucursal que el aparato sabe sin vales por area no pregunta`() {
+        val nuncaContesta = CompletableDeferred<EndOfDaySummary?>()
+        coEvery { repo.getEndOfDayDe(any()) } coAnswers { nuncaContesta.await() }
+        valesPrendidos = false
+        val vm = vm()
+
+        imprimir(vm)
+
+        assertEquals("salió sin esperar ni un milisegundo", 1, papeles.size)
+        assertFalse(papeles[0].contains("VALES SIN COBRAR"))
+        coVerify(exactly = 0) { repo.getEndOfDayDe(any()) }
+    }
+
+    @Test
+    fun `con los vales prendidos, o si el aparato todavia no lo sabe, si se pregunta`() {
+        coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
+        for (sabe in listOf(true, null)) {
+            valesPrendidos = sabe
+            papeles.clear()
+
+            imprimir(vm())
+
+            assertEquals(1, papeles.size)
+            assertTrue("valesPrendidos=$sabe", papeles[0].contains("VALES SIN COBRAR ("))
+        }
+    }
+
+    @Test
+    fun `el dia de hoy se mide en la hora del negocio`() {
+        // Zona por defecto de las pruebas: America/Mexico_City (UTC-6). 05:59 UTC es todavía el día anterior allá.
+        val medianoche = java.time.Instant.parse("2026-12-02T06:00:00.000Z").toEpochMilli()
+        assertTrue(corteDeHoy(cierreMillis = medianoche, ahoraMillis = medianoche + 3_600_000))
+        assertFalse(corteDeHoy(cierreMillis = medianoche - 60_000, ahoraMillis = medianoche + 60_000))
+        assertTrue(corteDeHoy(cierreMillis = medianoche - 3_600_000, ahoraMillis = medianoche - 60_000))
+    }
+
+    // MARK: - Al vencer el tope, la llamada HTTP se cancela de verdad
+
+    /**
+     * El repositorio de verdad sobre un servidor que acepta la petición y no contesta. Antes, vencido el tope el papel salía
+     * pero la llamada seguía viva hasta que se rendía el cliente HTTP (30 s); ahora se cancela en ese momento.
+     */
+    @Test
+    fun `P1 al vencer el tope la llamada al servidor se cancela, no se queda colgada`() = runBlocking {
+        val enVuelo = CompletableFuture<okhttp3.Call>()
+        val suelta = CountDownLatch(1)
+        val servidorQueNoContesta = okhttp3.OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                enVuelo.complete(chain.call())
+                suelta.await(10, TimeUnit.SECONDS)
+                throw IOException("nadie contestó")
+            }
+            .build()
+        val repositorio = cashDrawerRepo(dao = mockk(relaxed = true), client = servidorQueNoContesta)
+        try {
+            val empezo = System.nanoTime()
+
+            val vales = valesSinCobrarDelCorte(
+                alcance = aparte, enLinea = true, cierreMillis = ahora, sucursalDelCorte = VENUE_ID, sucursalActiva = { VENUE_ID }, topeMs = 200,
+            ) { repositorio.getEndOfDayDe(it) }
+
+            val tardoMs = (System.nanoTime() - empezo) / 1_000_000
+            assertNull(vales)
+            assertTrue("regresó en $tardoMs ms", tardoMs < 1_000)
+            val llamada = enVuelo.get(2, TimeUnit.SECONDS)
+            assertTrue("la petición era a la sucursal de la caja", llamada.request().url.encodedPath.endsWith("/mobile/venues/$VENUE_ID/end-of-day"))
+            val limite = System.currentTimeMillis() + 2_000
+            while (!llamada.isCanceled() && System.currentTimeMillis() < limite) Thread.sleep(10)
+            assertTrue("la llamada HTTP quedó cancelada al vencer el tope", llamada.isCanceled())
+        } finally {
+            suelta.countDown()
+        }
     }
 }

@@ -29,8 +29,17 @@ object ValesSinCobrar {
         "está, se entregó sin cobrar.",
     )
 
-    /** El papel dice de cuándo son: los emitidos hoy. */
-    const val TITULO_TICKET = "VALES SIN COBRAR (HOY)"
+    const val TITULO_TICKET = "VALES SIN COBRAR"
+
+    /**
+     * El título del papel dice DE QUÉ DÍA son los vales, con la fecha y no con «hoy»: «VALES SIN COBRAR (02/12/2026)». Una caja
+     * que abrió el lunes y cierra el martes a las 00:05 lleva la fecha del lunes en el encabezado del corte y los vales del
+     * martes; «hoy» en un papel que se archiva no dice cuál de los dos. [desde] es el inicio del día de los vales (instante
+     * ISO), leído en la hora del negocio. Cabe en los 32 caracteres del papel de 58 mm.
+     */
+    fun tituloDelTicket(desde: String): String = runCatching {
+        VenueTimeZone.at(java.time.Instant.parse(desde)).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+    }.getOrNull()?.let { "$TITULO_TICKET ($it)" } ?: TITULO_TICKET
 
     fun resuelto(vales: UnpaidAreaTickets): Boolean = vales.count == 0
 
@@ -52,11 +61,21 @@ object ValesSinCobrar {
     fun quien(vale: UnpaidAreaTicket): String? =
         vale.issuedByName?.trim()?.ifEmpty { null } ?: vale.terminalName?.trim()?.ifEmpty { null }
 
-    /** Lo que hay que saber del estado; «emitido» es lo normal y no se dice. */
+    /**
+     * Lo que hay que saber del estado; «emitido» es lo normal y no se dice. `CLAIMED` = una caja lo tiene a medio cobro (puede
+     * llevar ya un abono): por ese vale el gerente va a la CAJA, no al área.
+     */
     fun estado(status: String): String? = when (status) {
         "EXPIRED" -> "vencido"
-        "CLAIMED" -> "en cobro"
+        "CLAIMED" -> "en cobro en caja"
         else -> null
+    }
+
+    /** El estado en el papel, de la forma más larga a la más corta: se usa la primera que quepa junto al nombre. */
+    internal fun estadoEnPapel(status: String): List<String> = when (status) {
+        "EXPIRED" -> listOf("(vencido)")
+        "CLAIMED" -> listOf("(en cobro en caja)", "(en caja)")
+        else -> emptyList()
     }
 
     /** Un vale en pantalla: «Cremería · 9100000017 · $185.50 · 09:04 · Rosa Pérez». */
@@ -89,9 +108,10 @@ object ValesSinCobrar {
      * La sección del papel del corte. Va agrupada por área, en el orden en que llegan (el servidor ordena por área y hora):
      * el gerente camina área por área. Cada vale ocupa un renglón (hora, código, total) y, debajo, quién lo emitió.
      */
-    fun imprimir(p: ESCPOSPrinter, vales: UnpaidAreaTickets, ancho: Int) {
+    fun imprimir(p: ESCPOSPrinter, delDia: ValesDelDia, ancho: Int) {
+        val vales = delDia.vales
         p.setBold(true)
-        p.printLine(TITULO_TICKET)
+        p.printLine(tituloDelTicket(delDia.desde))
         p.setBold(false)
         if (resuelto(vales)) {
             p.printLine("$TEXTO_RESUELTO.")
@@ -114,14 +134,19 @@ object ValesSinCobrar {
         QUE_HACER_TICKET.forEach(p::printLine)
     }
 
-    /** «  Rosa Pérez (vencido)»: el nombre se recorta para que el estado nunca se pierda al final del renglón. */
+    /**
+     * «  Rosa Pérez (vencido)» · «  Luis (en cobro en caja)». El estado nunca se pierde al final del renglón: si no cabe junto
+     * al nombre se usa su forma corta («(en caja)») y, si aun así no cabe, se recorta el nombre.
+     */
     internal fun renglonDeQuien(vale: UnpaidAreaTicket, ancho: Int): String? {
         val nombre = quien(vale)
-        val sufijo = estado(vale.status)?.let { "($it)" }
-        if (nombre == null && sufijo == null) return null
+        val sufijos = estadoEnPapel(vale.status)
+        if (nombre == null && sufijos.isEmpty()) return null
         val sangria = "  "
-        if (nombre == null) return sangria + sufijo
-        if (sufijo == null) return sangria + nombre.take(ancho - sangria.length)
-        return sangria + nombre.take((ancho - sangria.length - sufijo.length - 1).coerceAtLeast(0)).trimEnd() + " " + sufijo
+        if (sufijos.isEmpty()) return sangria + nombre.orEmpty().take(ancho - sangria.length)
+        if (nombre == null) return sangria + sufijos.first()
+        val libre = ancho - sangria.length - 1
+        val sufijo = sufijos.firstOrNull { nombre.length + it.length <= libre } ?: sufijos.last()
+        return sangria + nombre.take((libre - sufijo.length).coerceAtLeast(0)).trimEnd() + " " + sufijo
     }
 }

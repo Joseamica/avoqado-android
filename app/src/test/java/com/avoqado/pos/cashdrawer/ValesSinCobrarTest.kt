@@ -48,6 +48,15 @@ class ValesSinCobrarTest {
         assertTrue(s.readyToClose)
     }
 
+    /** El servidor omite el campo cuando el negocio no usa vales y también cuando su lectura falló: en los dos casos no hay renglón. */
+    @Test
+    fun `P1 el campo ausente y el campo en null se leen igual, sin renglon de vales`() {
+        val ausente = """{"success":true,"data":{"readyToClose":true}}"""
+        val enNull = """{"success":true,"data":{"readyToClose":true,"unpaidAreaTickets":null}}"""
+        assertNull(json.decodeFromString(EndOfDayResponse.serializer(), ausente).data!!.unpaidAreaTickets)
+        assertNull(json.decodeFromString(EndOfDayResponse.serializer(), enNull).data!!.unpaidAreaTickets)
+    }
+
     @Test
     fun `se leen la cuenta, la suma y cada vale, y un vale sin empleado ni aparato no truena`() {
         val cuerpo = """
@@ -106,7 +115,8 @@ class ValesSinCobrarTest {
     @Test
     fun `un vale vencido o que se esta cobrando lo dice, y un estado que no conozco no agrega nada`() {
         assertTrue(ValesSinCobrar.renglon(vale(status = "EXPIRED")).endsWith(" · vencido"))
-        assertTrue(ValesSinCobrar.renglon(vale(status = "CLAIMED")).endsWith(" · en cobro"))
+        // Una caja lo tiene a medio cobro (puede llevar un abono): por ese vale se va a la caja, no al área.
+        assertTrue(ValesSinCobrar.renglon(vale(status = "CLAIMED")).endsWith(" · en cobro en caja"))
         assertTrue(ValesSinCobrar.renglon(vale(status = "ALGO_NUEVO")).endsWith("Rosa Pérez"))
     }
 
@@ -156,6 +166,14 @@ class ValesSinCobrarTest {
         assertNull(hoy.valesParaElCorte(millis("2026-12-01T05:59:59.000Z")))
         assertNull(hoy.valesParaElCorte(millis("2026-11-24T20:00:00.000Z")))
         assertNull(hoy.valesParaElCorte(millis("2026-12-02T06:00:00.000Z")))
+    }
+
+    @Test
+    fun `los vales del corte viajan con el inicio de su dia, para que el papel imprima esa fecha`() {
+        val delDia = hoy.valesParaElCorte(millis("2026-12-01T23:10:00.000Z"))!!
+        assertEquals("2026-12-01T06:00:00.000Z", delDia.desde)
+        assertEquals(hoy.unpaidAreaTickets, delDia.vales)
+        assertEquals("VALES SIN COBRAR (01/12/2026)", ValesSinCobrar.tituloDelTicket(delDia.desde))
     }
 
     @Test

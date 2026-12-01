@@ -37,13 +37,20 @@ data class EndOfDaySummary(
      * Son los de HOY: sólo van en el corte de una caja de hoy. Reimprimir el corte de otro día con los vales de hoy dejaría
      * archivado un papel falso, así que ahí no sale la sección.
      */
-    fun valesParaElCorte(cierreMillis: Long): UnpaidAreaTickets? {
+    fun valesParaElCorte(cierreMillis: Long): ValesDelDia? {
         val vales = unpaidAreaTickets ?: return null
         val desde = runCatching { java.time.Instant.parse(from).toEpochMilli() }.getOrNull() ?: return null
         val hasta = runCatching { java.time.Instant.parse(to).toEpochMilli() }.getOrNull() ?: return null
-        return vales.takeIf { cierreMillis in desde..hasta }
+        return ValesDelDia(vales, from).takeIf { cierreMillis in desde..hasta }
     }
 }
+
+/**
+ * Los vales sin cobrar de UN día del negocio, listos para el papel de un corte. [desde] es el inicio de ese día (instante
+ * ISO, el `from` del resumen): el papel imprime esa fecha, porque una caja que abrió ayer y cierra hoy a las 00:05 lleva en el
+ * encabezado la fecha de ayer y sus vales son los de hoy.
+ */
+data class ValesDelDia(val vales: UnpaidAreaTickets, val desde: String)
 
 /** Vales por área sin cobrar. [count] y [totalCents] son de TODOS; [tickets] puede venir acotada por el servidor. */
 @Serializable

@@ -1179,6 +1179,47 @@ class CashDrawerRepository @Inject constructor(
         }
     }
 
+    /**
+     * El «Cierre del día» de UNA sucursal dicha por quien llama, no de la sucursal activa (hz:ddfcd1d0:D2). Lo usa el papel del
+     * corte: la consulta se hace para la sucursal de la CAJA que se imprime, aunque el usuario cambie de sucursal mientras tanto.
+     *
+     * A diferencia de [getEndOfDay], esta llamada se cancela DE VERDAD: si quien la espera se rinde (el tope del corte), la
+     * conexión se suelta en ese momento en vez de quedarse hasta que venza el cliente HTTP. Null si falla.
+     */
+    suspend fun getEndOfDayDe(sucursal: String): EndOfDaySummary? {
+        if (sucursal.isEmpty()) return null
+        return try {
+            val request = Request.Builder().url("${ApiConstants.BASE_URL}/mobile/venues/$sucursal/end-of-day").get().build()
+            val (code, body) = client.newCall(request).respuestaCancelable()
+            if (code !in 200..299 || body.isEmpty()) {
+                Log.e(TAG, "❌ end-of-day (corte) failed: $code")
+                return null
+            }
+            json.decodeFromString(EndOfDayResponse.serializer(), body).data
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ end-of-day (corte) error: ${e.message}")
+            null
+        }
+    }
+
+    /** Código y cuerpo de la respuesta. Cancelar la corrutina cancela la llamada HTTP ([okhttp3.Call.cancel]). */
+    private suspend fun okhttp3.Call.respuestaCancelable(): Pair<Int, String> =
+        kotlinx.coroutines.suspendCancellableCoroutine { espera ->
+            espera.invokeOnCancellation { cancel() }
+            enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                    if (espera.isActive) espera.resumeWith(Result.failure(e))
+                }
+
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    val leido = runCatching { response.use { it.code to (it.body?.string() ?: "") } }
+                    if (espera.isActive) espera.resumeWith(leido)
+                }
+            })
+        }
+
     // MARK: - Sync from API
 
     /**
