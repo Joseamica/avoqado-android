@@ -295,9 +295,11 @@ class CandadoDePantalla internal constructor(
      */
     private suspend fun tapar(sigue: suspend () -> Boolean) {
         val aviso = avisoDelRelevo(fuente.nombre())
+        val maquinaAntes = PantallaDelPos.cambiosDeLaMaquina()
         if (!sigue()) return
+        // La guarda común con la máquina (Codex bloqueo r2 #2): si apartó o soltó una venta durante la revisión, no se tapa.
+        if (!PantallaDelPos.taparSi(maquinaAntes)) return
         _estado.update { it.copy(tapada = true, error = null, avisoDelRelevo = aviso, nombre = fuente.nombre()) }
-        PantallaDelPos.marcarTapada(true)
     }
 
     private fun quitar() {

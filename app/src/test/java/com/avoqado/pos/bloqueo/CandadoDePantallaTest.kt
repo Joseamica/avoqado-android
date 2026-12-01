@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -37,6 +38,8 @@ class CandadoDePantallaTest {
         var sinEnviar = 0
         /** Lo que pasa afuera mientras el candado lee el disco para el aviso del relevo (justo antes de tapar). */
         var alLeerElRelevo: () -> Unit = {}
+        /** Lo que pasa afuera justo DESPUÉS de que el candado lee la máquina. */
+        var alLeerLaMaquina: () -> Unit = {}
         var respuesta: RespuestaDelServidor = RespuestaDelServidor.SinRespuesta
         val llamadas = mutableListOf<Pair<String, Boolean>>()
         var preparaciones = 0
@@ -57,7 +60,11 @@ class CandadoDePantallaTest {
         override fun intentos() = intentos
         override fun guardarIntentos(i: IntentosDelCandado) { intentos = i }
         override suspend fun cobrosSinDesenlace() = cobros
-        override suspend fun maquinaCobrando() = maquina
+        override suspend fun maquinaCobrando(): Boolean {
+            val cobrando = maquina
+            alLeerLaMaquina()
+            return cobrando
+        }
         override suspend fun sinEnviarParaElRelevo(): Int {
             alLeerElRelevo()
             return sinEnviar
@@ -184,6 +191,23 @@ class CandadoDePantallaTest {
         // disco para su aviso. La decisión se vuelve a comprobar justo antes de tapar.
         fuente.alLeerElRelevo = { fuente.maquina = true }
         assertFalse(tapada())
+    }
+
+    @Test fun `P1 si la maquina aparta la venta entre la ultima revision y tapar no se tapa`() = runTest {
+        // Codex bloqueo r2 #2, en su orden: el candado hace su última revisión (la máquina libre) → la CAJERA toca «Efectivo en la
+        // máquina» y la máquina aparta la venta → el candado iba a publicar «Pantalla bloqueada».
+        var ultima = false
+        fuente.alLeerElRelevo = { ultima = true }   // lo que sigue al aviso es la última revisión, justo antes de tapar
+        fuente.alLeerLaMaquina = {
+            if (ultima) {
+                ultima = false
+                assertNotNull(PantallaDelPos.siNoEstaTapada { Any() })
+                fuente.maquina = true
+            }
+        }
+        assertFalse(tapada())
+        pasan(5_000)
+        assertFalse("Con la máquina cobrando tampoco después", candado.estado.value.tapada)
     }
 
     @Test fun `P1 apagado sin PIN o sin verificador no se tapa y la franja lo dice`() = runTest {

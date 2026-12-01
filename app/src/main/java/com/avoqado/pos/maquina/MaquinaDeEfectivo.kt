@@ -515,11 +515,13 @@ class MaquinaDeEfectivo internal constructor(
      * `paycash` salió ya frena su fila; si no, nada quedó en la máquina. Devuelve la ficha del apartado (con ella se suelta, para que
      * soltar uno viejo nunca suelte el de otra apertura), o null si ya estaba apartada.
      */
-    fun apartar(llaveDeVenta: String): Any? = Any().takeIf { apartadas.putIfAbsent(llaveDeVenta, it) == null }
+    fun apartar(llaveDeVenta: String): Any? =
+        // Bloqueo de pantalla (hz:5e806e4b, Codex bloqueo r2 #2): con la caja tapada no se aparta; guarda común con el candado.
+        com.avoqado.pos.bloqueo.PantallaDelPos.siNoEstaTapada { Any().takeIf { apartadas.putIfAbsent(llaveDeVenta, it) == null } }
 
     /** Suelta el apartado [ficha] de [llaveDeVenta] (sólo si sigue siendo ése). */
     fun soltar(llaveDeVenta: String, ficha: Any) {
-        apartadas.remove(llaveDeVenta, ficha)
+        com.avoqado.pos.bloqueo.PantallaDelPos.alSoltarLaMaquina { apartadas.remove(llaveDeVenta, ficha) }
     }
 
     /** Síncrono: lo revisa la tarjeta DESPUÉS de leer el disco, en el mismo paso en que sale. */

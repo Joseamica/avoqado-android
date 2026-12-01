@@ -128,6 +128,35 @@ object PantallaDelPos {
     /** El carrito ligado a una venta con un abono («Saldo pendiente»). */
     val carritoConAbono = MutableStateFlow(false)
 
+    /*
+     * La máquina de efectivo contra el candado (Codex bloqueo r2 #2): UNA guarda común. Si la máquina apartó o soltó una venta desde
+     * que el candado empezó su última revisión, no se tapa; si ya se tapó, «Efectivo en la máquina» no aparta la venta hasta destapar
+     * (ese toque, además, ya pega en el candado).
+     */
+    private val guarda = Any()
+    private var cambiosDeLaMaquina = 0L
+
+    /** Lo lee el candado ANTES de su última revisión. */
+    internal fun cambiosDeLaMaquina(): Long = synchronized(guarda) { cambiosDeLaMaquina }
+
+    /** La máquina aparta una venta ([apartar]) sólo con la caja destapada. null = tapada, o lo que devolvió [apartar]. */
+    fun <T : Any> siNoEstaTapada(apartar: () -> T?): T? = synchronized(guarda) {
+        if (_tapada.value) null else apartar()?.also { cambiosDeLaMaquina++ }
+    }
+
+    /** La máquina suelta una venta: siempre se suelta, y cuenta como cambio (lo que el candado leyó del disco antes ya no vale). */
+    fun alSoltarLaMaquina(soltar: () -> Unit) = synchronized(guarda) {
+        soltar()
+        cambiosDeLaMaquina++
+    }
+
+    /** Tapa sólo si la máquina no apartó ni soltó nada desde [visto]. */
+    internal fun taparSi(visto: Long): Boolean = synchronized(guarda) {
+        if (cambiosDeLaMaquina != visto) return false
+        _tapada.value = true
+        true
+    }
+
     internal fun marcarTapada(si: Boolean) { _tapada.value = si }
     internal fun soltarTapada() = marcarTapada(false)
 }
