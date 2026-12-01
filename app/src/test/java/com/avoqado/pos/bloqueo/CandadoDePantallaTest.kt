@@ -330,6 +330,20 @@ class CandadoDePantallaTest {
         assertEquals(EstadoDelVerificador.VIGENTE, estadoDelVerificador(fuente.verificador, ana, fuente.pin?.version))
     }
 
+    @Test fun `P1 un UNLOCKED calculado con el PIN anterior no destapa y no suma a la espera`() = runTest {
+        // Codex bloqueo r2: la CAJERA manda su PIN anterior → la ADMINISTRADORA lo cambia → la huella ya trajo la versión nueva → llega
+        // el UNLOCKED que el SERVIDOR calculó con el PIN anterior.
+        fuente.pin = PinDeLaSesion("sid-1", "sv-ana:4", true)
+        assertTrue(tapada())
+        val antes = fuente.verificador
+        fuente.respuesta = RespuestaDelServidor.Abierto(pinVersion = "sv-ana:3")
+        assertEquals(ResultadoDelDestape.SIGUE_TAPADA, candado.destapar("5678"))
+        assertTrue(candado.estado.value.tapada)
+        assertEquals("PIN incorrecto", candado.estado.value.error)
+        assertEquals("No suma a la espera", 0, fuente.intentos?.fallos ?: 0)
+        assertEquals("No se aprende el PIN anterior", antes, fuente.verificador)
+    }
+
     @Test fun `P1 otra persona entra con la preparacion de Cambiar usuario antes de mandar`() = runTest {
         assertTrue(tapada())
         fuente.respuesta = RespuestaDelServidor.Entro("Lupita")
