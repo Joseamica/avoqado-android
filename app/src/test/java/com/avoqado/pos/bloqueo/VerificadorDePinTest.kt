@@ -35,12 +35,23 @@ class VerificadorDePinTest {
     }
 
     @Test
-    fun `P1 el de fabrica usa PBKDF2 con 120000 vueltas y sal aleatoria`() {
+    fun `P1 el de fabrica usa PBKDF2 con 15000 vueltas y sal aleatoria`() {
+        // QA D2 en la D3: 120 000 vueltas tardaban ~1.5-2 s por intento (160 ms en una Mac); 15 000 ≈ 0.2 s en la D3.
         val a = VerificadorDePin.crear("1234", ana, "sv-ana:3")
         val b = VerificadorDePin.crear("1234", ana, "sv-ana:3")
-        assertEquals(120_000, a.vueltas)
+        assertEquals(15_000, a.vueltas)
         assertTrue(a.coincide("1234"))
         assertTrue("Cada verificador lleva su propia sal", a.sal != b.sal && a.hash != b.hash)
+    }
+
+    @Test
+    fun `P1 un verificador guardado con 120000 vueltas sigue abriendo`() {
+        // Los que ya están en los aparatos guardan sus vueltas: siguen sirviendo hasta que se vuelvan a aprender.
+        val viejo = VerificadorDePin.crear("1234", ana, "sv-ana:3", vueltas = 120_000)
+        val leido = VerificadorDePin.leer(VerificadorDePin.escribir(viejo))!!
+        assertEquals(120_000, leido.vueltas)
+        assertTrue(leido.coincide("1234"))
+        assertFalse(leido.coincide("4321"))
     }
 
     @Test

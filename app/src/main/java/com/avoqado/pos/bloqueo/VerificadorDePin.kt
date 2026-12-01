@@ -13,8 +13,8 @@ import javax.crypto.spec.PBEKeySpec
 /*
  * Bloqueo de pantalla con PIN (hz:5e806e4b, docs/audit/2026-11-30-kiosco-lo-que-falto/bloqueo-final.md · «Verificador local»).
  * Con esto la titular destapa al instante, con o sin internet, sin que su PIN salga del aparato. Lo que se guarda no es el PIN:
- * es PBKDF2-HMAC-SHA256 con sal aleatoria y 120 000 vueltas (cuatro dígitos se prueban rápido; las vueltas y la espera de 30 s
- * cada 3 fallos lo hacen caro).
+ * es PBKDF2-HMAC-SHA256 con sal aleatoria y [VerificadorDePin.VUELTAS] vueltas, cifrado con la llave del aparato; la espera de 30 s
+ * cada 3 PIN rechazados frena al teclado.
  */
 
 /**
@@ -41,13 +41,18 @@ data class VerificadorDePin(
     fun esDe(sesion: SesionDelCandado?): Boolean =
         sesion != null && staffId == sesion.staffId && venueId == sesion.venueId && sid == sesion.sid
 
-    /** Comparación de tiempo constante. Cuesta ~100-300 ms en una D3: se llama fuera del hilo principal. */
+    /** Comparación de tiempo constante. Cuesta ~0.2 s en una D3 con [VUELTAS]: se llama fuera del hilo principal. */
     fun coincide(pin: String): Boolean = runCatching {
         MessageDigest.isEqual(derivar(pin, decodificar(sal), vueltas), decodificar(hash))
     }.getOrDefault(false)
 
     companion object {
-        const val VUELTAS = 120_000
+        /**
+         * QA D2 en la D3 (1-dic): 120 000 vueltas costaban ~1.5-2 s por intento en una D3 (160 ms en una Mac), y «Entrar» con otro PIN
+         * tardaba ~3 s. Con 15 000, ~0.2 s en la D3. Un PIN de 4-10 dígitos no gana mucho con más: el verificador vive cifrado con la
+         * llave del aparato y el teclado frena a 3 PIN rechazados. Cada verificador guarda sus vueltas: los de 120 000 siguen abriendo.
+         */
+        const val VUELTAS = 15_000
         private val JSON = Json { ignoreUnknownKeys = true }
 
         fun crear(
