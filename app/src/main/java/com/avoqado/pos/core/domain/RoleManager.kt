@@ -125,16 +125,34 @@ class RoleManager @Inject constructor(
         get() = role in setOf("CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
 
     /**
-     * Create products: MANAGER, ADMIN, OWNER, SUPERADMIN
+     * «Crear producto» desde el cobro — espejo EXACTO de `tpv-products:write`, el permiso que el SERVIDOR pide en
+     * `POST /mobile/venues/:venueId/products` (`mobile.routes.ts`). Respaldo MANAGER+, el default del server.
      *
-     * ⚠️ DIVERGE (decisión de producto pendiente): hay DOS permisos candidatos y
-     * significan cosas distintas — `menu:create` (alta de catálogo, MANAGER+) y
-     * `tpv-products:write` (crear al vuelo desde el POS, también MANAGER+ hoy).
-     * Cuál gobierna el mosaico "Crear producto" del cobro es una decisión, no una
-     * traducción.
+     * hz:5fad4f26:D3 (La Galeterie, 1-dic-2026): decidía por PUESTO, así que un gerente al que el dueño le apagó el
+     * permiso en «Roles y permisos» seguía viendo el mosaico. Con la lista de fábrica no cambia nada: sólo MANAGER,
+     * ADMIN, OWNER y SUPERADMIN lo traen (`ArticulosPorPermisoTest`).
      */
     val canCreateProducts: Boolean
-        get() = role in setOf("MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
+        get() = hasVenuePermission("tpv-products:write", fallbackRoles = MANAGER_UP)
+
+    /**
+     * La fila «Artículos» de «Más»: sale si la persona puede cambiar ALGO del catálogo desde el POS — crear
+     * (`tpv-products:write`), editar (`menu:update`), borrar (`menu:delete`) o crear categorías (`menu:create`), los
+     * mismos permisos que el SERVIDOR pide en `/mobile/venues/:venueId/products` y `/categories`. Leer (`menu:read`)
+     * no basta: lo trae hasta la cocina y «Artículos» es una pantalla de edición. Respaldo MANAGER+.
+     *
+     * Antes colgaba de `canCreateProducts` (por puesto). Con la lista de fábrica la tabla por puesto queda igual.
+     */
+    val canAccessArticles: Boolean
+        get() = PERMISOS_DE_ARTICULOS.any { hasVenuePermission(it, fallbackRoles = MANAGER_UP) }
+
+    /**
+     * Los atajos al panel web marcados «sólo para quien administra» (`EnElPanelWeb.soloAdministradores`): suscripción,
+     * datos fiscales… Siguen por PUESTO a propósito: no son catálogo y el panel web tiene sus propios candados. Antes
+     * reusaban `canCreateProducts`; se separó para que espejar aquel permiso no los moviera de paso.
+     */
+    val seesAdminPanelLinks: Boolean
+        get() = role in MANAGER_UP
 
     /**
      * Manage customers (create/edit): MANAGER, ADMIN, OWNER, SUPERADMIN
@@ -465,6 +483,9 @@ class RoleManager @Inject constructor(
         val GIFT_CARDS_PISO = setOf("CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
         /** El respaldo histórico de todo lo administrativo. */
         val MANAGER_UP = setOf("MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
+
+        /** Lo que deja cambiar algo del catálogo desde el POS (ver [canAccessArticles]). */
+        val PERMISOS_DE_ARTICULOS = listOf("tpv-products:write", "menu:update", "menu:delete", "menu:create")
         val ADMIN_UP = setOf("ADMIN", "OWNER", "SUPERADMIN")
         /** Quien trae `discounts:apply` de fábrica en el SERVIDOR (`permissions.ts`). */
         val PISO_DE_DESCUENTOS = setOf("WAITER", "CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
