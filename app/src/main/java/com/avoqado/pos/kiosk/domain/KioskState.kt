@@ -45,15 +45,20 @@ class KioskState @Inject constructor() {
         if (!value) {
             restart()
             _notice.value = null
+            // Al prenderlo otra vez todavía no ha contestado nadie: «Cargando…», no lo de la vez anterior (D3, 30-nov).
+            _sinRed.value = null
         }
     }
 
     // MARK: - ¿La última lista falló por red? (Codex r4 #8)
 
-    private val _sinRed = MutableStateFlow(false)
+    private val _sinRed = MutableStateFlow<Boolean?>(null)
 
-    /** true ⇒ la última consulta de la lista no llegó por red: el reposo dice «Sin conexión…» y no «se abre antes…». */
-    val sinRed: StateFlow<Boolean> = _sinRed.asStateFlow()
+    /**
+     * true ⇒ la última consulta de la lista no llegó por red: el reposo dice «Sin conexión…» y no «se abre antes…».
+     * null ⇒ todavía no contesta la primera (D3, 30-nov): el reposo dice «Cargando…».
+     */
+    val sinRed: StateFlow<Boolean?> = _sinRed.asStateFlow()
 
     fun setSinRed(value: Boolean) {
         _sinRed.value = value

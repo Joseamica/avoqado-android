@@ -219,7 +219,7 @@ fun KioskScreen(
  * lista de check-in la abre el reloj sola cuando se acerca la clase.
  */
 @Composable
-private fun Welcome(venueName: String?, sinRed: Boolean = false, notice: KioskNotice? = null, onNoticeOk: () -> Unit = {}) {
+private fun Welcome(venueName: String?, sinRed: Boolean? = false, notice: KioskNotice? = null, onNoticeOk: () -> Unit = {}) {
     Screen {
         Spacer(Modifier.weight(1f))
         venueName?.let {

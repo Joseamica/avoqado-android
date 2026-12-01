@@ -257,8 +257,15 @@ class KioskDriver @Inject constructor(
         val epoca = kiosk.epoch
         // Justo ANTES de pedirla: contar desde aquí hace que la demora de la red sólo pueda cerrar la lista antes, nunca
         // después (Codex 0.e r3 #1).
-        val pedidaAt = mono()
-        val respuesta = kioskCheckIn.roster()
+        var pedidaAt = mono()
+        var respuesta = kioskCheckIn.roster()
+        // D3 (30-nov): al abrir la app la sesión vencida tardó 8.6 s en renovarse y la primera lista se cortó a los 10 s; la
+        // siguiente salía 15 s después y mientras tanto decía «Sin conexión» con el SERVIDOR contestando. Antes de la primera
+        // respuesta, una falla de red se pide otra vez al instante: «Sin conexión» sólo si falla también.
+        if (respuesta.exceptionOrNull() is IOException && kiosk.sinRed.value == null && turno == refreshGen && epoca == kiosk.epoch) {
+            pedidaAt = mono()
+            respuesta = kioskCheckIn.roster()
+        }
         // Codex r4 #8: el reposo dice «Sin conexión…» si la última consulta no llegó por red (arranque sin red o lista caducada).
         if (turno == refreshGen && epoca == kiosk.epoch) kiosk.setSinRed(respuesta.exceptionOrNull() is IOException)
         val roster = respuesta.getOrElse { return } // Sin red: deja lo que ya estaba, no parpadea.
