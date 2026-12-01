@@ -9,6 +9,10 @@
   estrella» mientras no hay). En la pantalla del cliente ya no salen las 5 pintadas (parecía un 5 de 5): salen en gris y se pintan
   hasta la que el cliente aprieta, con el color del negocio si tiene. «Continuar», «Omitir» y lo que se manda no cambian.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **La palabra de la calificación ya no parece un botón (ANDROID y WINDOWS).** En «¿Cómo fue tu experiencia?», «Muy buena» (o la
+  que toque) sale pegada a las estrellas, como etiqueta ámbar con una estrellita; «Continuar» es más ancho y queda más abajo, y
+  «Omitir» sale en gris. Antes eran tres renglones negros iguales y se confundían. Textos, teclas (F12, Esc) y lo que se manda no
+  cambian. iOS: va en la misma ficha de las estrellas.
 
 ### Added
 - **Entrar con Google en el POS (ANDROID y WINDOWS, tarjeta hz:6bfcd3a1:D1).** En la pantalla «Iniciar sesión», debajo de «Siguiente», hay una «o»
