@@ -2661,7 +2661,7 @@ class PaymentFlowViewModel @Inject constructor(
     private fun releerTrasCambioDeOtraCaja(aviso: String) {
         if (!sinConexionDePagoMixto()) return refrescarPreparacionDeMesa()
         if (registroEnEstaMesa || isProcessingPayment || aperturaMixta == null || _state.value !is PaymentFlowState.SelectingPaymentMethod) return
-        lecturaMixtaPendiente = LecturaMixtaPendiente(LecturaMixta.SALDO_CAMBIO, null, null)
+        lecturaMixtaPendiente = LecturaMixtaPendiente(LecturaMixta.SALDO_CAMBIO, null, null, aviso)
         _estadoDeLaCuenta.value = null
         saldoQueVioLaPantalla = null
         _avisoPagoMixto.value = null
@@ -2981,6 +2981,8 @@ class PaymentFlowViewModel @Inject constructor(
         val motivo: LecturaMixta,
         val solicitudAprobada: String?,
         val faseAlReconectar: PaymentFlowState?,
+        /** D6 (Codex r1 #3): el motivo de una relectura que espera (p. ej. «Este cobro no se registró»), hasta que alguna lectura conteste. */
+        val aviso: String? = null,
     )
     private class PagoMixtoSinConexion : IllegalStateException()
 
@@ -3152,12 +3154,13 @@ class PaymentFlowViewModel @Inject constructor(
         cambioAnteriorCents: Int = 0,
         solicitudAprobada: String? = null,
         faseAlReconectar: PaymentFlowState? = null,
+        aviso: String? = null,
     ) {
         val apertura = aperturaMixta ?: return
         val generacion = paymentGeneration
         val contexto = contextoDeLaMesaDelCobro
         val aprobadaAntesDelGet = solicitudAprobada ?: solicitudAprobadaDeLaCuenta(apertura)
-        lecturaMixtaPendiente = LecturaMixtaPendiente(motivo, aprobadaAntesDelGet, faseAlReconectar)
+        lecturaMixtaPendiente = LecturaMixtaPendiente(motivo, aprobadaAntesDelGet, faseAlReconectar, aviso)
         _estadoDeLaCuenta.value = null
         saldoQueVioLaPantalla = null
         limpiarMontoDeParte()
@@ -3168,7 +3171,7 @@ class PaymentFlowViewModel @Inject constructor(
             _state.value = LeyendoLaCuenta(Paso.CERRADA, aviso = CancelacionDeCobro.RECHAZO_CUENTA_INEXISTENTE)
             return
         }
-        val leyendo = LeyendoLaCuenta(cambioCents = cambioAnteriorCents)
+        val leyendo = LeyendoLaCuenta(cambioCents = cambioAnteriorCents, aviso = aviso)
         _state.value = leyendo
         viewModelScope.launch {
             var cuenta = tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)
@@ -3177,7 +3180,7 @@ class PaymentFlowViewModel @Inject constructor(
                 ?.takeUnless { recuperarPreparacionDeMesa && it == preparacionDeMesa.value.intento?.llave }
             if (aprobada != null) {
                 // La aprobación puede llegar mientras el GET trae una foto que aún no la incluye.
-                lecturaMixtaPendiente = LecturaMixtaPendiente(motivo, aprobada, faseAlReconectar)
+                lecturaMixtaPendiente = LecturaMixtaPendiente(motivo, aprobada, faseAlReconectar, aviso)
                 val contextoDelCobro = terminalPaymentService.contextoDe(aprobada)
                 val contextoIncompatible = contextoDelCobro != null && (
                     contextoDelCobro.requestId != aprobada ||
@@ -7228,7 +7231,7 @@ class PaymentFlowViewModel @Inject constructor(
             if (lectura.paso == Paso.REINTENTAR) {
                 if (parteCobradaMixta != null) leerSaldoDeLaParteCobrada(lectura.aviso)
                 else lecturaMixtaPendiente?.let {
-                    pedirLecturaDelPagoMixto(it.motivo, lectura.cambioCents, it.solicitudAprobada, it.faseAlReconectar)
+                    pedirLecturaDelPagoMixto(it.motivo, lectura.cambioCents, it.solicitudAprobada, it.faseAlReconectar, it.aviso)
                 }
             }
             return

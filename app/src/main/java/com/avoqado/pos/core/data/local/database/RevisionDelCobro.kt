@@ -84,8 +84,12 @@ internal object RevisionCanceladoCero {
         row.q15ReviewRole?.let(::esGerente) == true &&
         ordenAcreditada(row, row.q15ResultJson) != null
 
-    /** A retained FAILED with no pending Q15 card must remain visible in quarantine. */
-    fun mostrarFallido(row: PendingPaymentEntity) = !revisado(row) && (row.q15Reason == null || row.q15ReviewedAt != null)
+    /**
+     * A retained FAILED with no pending Q15 card must remain visible in quarantine. D6 (Codex r1 #2): lo que el SERVIDOR rechazó por
+     * «ya está pagada» nunca vuelve a «Cobros interrumpidos» (su «Sí se cobró» no tiene sentido), tampoco después de revisarlo.
+     */
+    fun mostrarFallido(row: PendingPaymentEntity) = !revisado(row) && row.q15Reason != ConciliacionDelCobro.CUENTA_YA_PAGADA &&
+        (row.q15Reason == null || row.q15ReviewedAt != null)
 }
 
 const val Q15_CANCELLED_ZERO_PAYMENT_REVIEW_SQL = """UPDATE pending_payments SET q15ResultJson=:resultadoJson,
@@ -128,7 +132,8 @@ const val Q15_POR_REVISAR_SQL = "SELECT q15Reason, COALESCE(q15ResultJson,'') AS
 /** Una fila de [Q15_POR_REVISAR_SQL]. */
 data class PorRevisarQ15(val q15Reason: String, val resultado: String)
 
-const val Q15_PAYMENT_REVIEW_SQL = "UPDATE pending_payments SET q15ReviewedAt=:ahora,q15ReviewedBy=:actor,q15ReviewRole=:rol WHERE venueId=:venueId AND id=:id AND syncStatus='SYNCED' AND q15Reason IS NOT NULL AND q15ReviewedAt IS NULL AND :actor!='' AND UPPER(:rol) IN ('MANAGER','ADMIN','OWNER','SUPERADMIN') AND q15Reason NOT IN ('PRICE_PROOF_PENDING','CAPTURA_SIN_EVIDENCIA')"
+/** D6 (Codex r1 #2): también lo retenido por «ya está pagada» (el SERVIDOR probó que no lo registró): el gerente lo cierra con rastro. */
+const val Q15_PAYMENT_REVIEW_SQL = "UPDATE pending_payments SET q15ReviewedAt=:ahora,q15ReviewedBy=:actor,q15ReviewRole=:rol WHERE venueId=:venueId AND id=:id AND (syncStatus='SYNCED' OR (syncStatus='EN_VUELO' AND q15Reason='CUENTA_YA_PAGADA')) AND q15Reason IS NOT NULL AND q15ReviewedAt IS NULL AND :actor!='' AND UPPER(:rol) IN ('MANAGER','ADMIN','OWNER','SUPERADMIN') AND q15Reason NOT IN ('PRICE_PROOF_PENDING','CAPTURA_SIN_EVIDENCIA')"
 const val Q15_INTENT_REVIEW_SQL = "UPDATE pos_sync_intents SET q15ReviewedAt=:ahora,q15ReviewedBy=:actor,q15ReviewRole=:rol WHERE venue_id=:venueId AND id=:id AND status='ACKED' AND q15Reason IS NOT NULL AND q15ReviewedAt IS NULL AND :actor!='' AND UPPER(:rol) IN ('MANAGER','ADMIN','OWNER','SUPERADMIN') AND q15Reason NOT IN ('PRICE_PROOF_PENDING','CAPTURA_SIN_EVIDENCIA')"
 const val Q15_PAYMENT_HOLD_SQL = "UPDATE pending_payments SET q15Reason=COALESCE(q15Reason,:motivo),q15DetectedAt=COALESCE(q15DetectedAt,:ahora) WHERE venueId=:venueId AND id=:id AND syncStatus!='SYNCED'"
 /** Q16 (19-oct, como `Q16_RELEASE_SALE_SQL` de mostrador): quita SÓLO la espera de precio de una ronda/apertura que el

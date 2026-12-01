@@ -708,6 +708,15 @@ class PagoMixtoViewModelTest {
         runCurrent()
         assertEquals(1, envios)
 
+        // Codex r1 #3: «Reintentar» todavía sin red no se lleva la explicación.
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.failure(IOException("sin red"))
+        vm.retry()
+        runCurrent()
+        val otraVez = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, otraVez.paso)
+        assertEquals(com.avoqado.pos.core.data.network.ServerErrorText.CUENTA_YA_PAGADA, otraVez.aviso)
+        assertNull(vm.estadoDeLaCuenta.value)
+
         // Vuelve la red y «Reintentar» relee: la cuenta ya está pagada, como cuando la relectura alcanzaba.
         servidor.value = true
         publicarSaldoTrasCobro(100_000, 0, listOf(abono("p-otra-caja", 100_000)))
