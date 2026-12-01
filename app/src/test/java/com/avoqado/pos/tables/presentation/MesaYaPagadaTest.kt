@@ -32,7 +32,7 @@ class MesaYaPagadaTest {
     fun `D8 sin el saldo confirmado el aviso dice que revisar y que hacer`() {
         val pendiente = OrderDetail(id = "o1", orderNumber = "ORD-1", paymentStatus = "PENDING", items = emptyList())
         assertEquals(
-            "No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y toca «Pagar» para reintentar.",
+            "No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y vuelve a intentarlo.",
             motivoParaNoCobrarLaMesa(false, pendiente, "o1", false, false, false, sinTrabajo),
         )
         // Lo demás manda sobre ese aviso: ya pagada en el servidor, y con la cuenta al día no hay aviso.

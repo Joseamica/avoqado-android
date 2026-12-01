@@ -232,13 +232,13 @@ class TableOrderCuentaGarantizadaTest {
             advanceUntilIdle()
             assertFalse(subject.chequeAlDia.value); assertTrue(subject.vioCambios)
             assertFalse(subject.preparePagar())
-            assertEquals("No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y toca «Pagar» para reintentar.", subject.blockedNotice.value)
+            assertEquals("No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y vuelve a intentarlo.", subject.blockedNotice.value)
         } finally { subject.viewModelScope.cancel() }
     }
 
     // D3 (20-oct): volvió la red con la mesa abierta y Pagar seguía bloqueado — nada volvía a pedir la cuenta. El aviso dice
-    // «toca «Pagar» para reintentar» (D8; antes «intenta de nuevo en un momento»): el toque bloqueado la vuelve a pedir, y el
-    // siguiente toque ya cobra.
+    // «vuelve a intentarlo» (D8; antes «intenta de nuevo en un momento»): el toque bloqueado la vuelve a pedir, y el siguiente
+    // toque ya cobra.
     @Test fun `sin saldo fresco tocar Pagar vuelve a pedir la cuenta y el siguiente toque cobra`() = runTest {
         val subject = vm()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())

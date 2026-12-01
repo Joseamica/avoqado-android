@@ -128,14 +128,15 @@ internal fun saldoDelCheque(check: OrderDetail): TableOrderViewModel.SaldoDeMesa
 /**
  * D8 (hz:3642d917:D8): «Pagar» de una mesa sin el saldo confirmado. UN solo texto, cierto pase lo que pase (sin WiFi, servidor mudo,
  * error del servidor, lectura todavía en vuelo): dice qué revisar y qué hacer, sin afirmar la causa ni prometer el cobro. Lo que se
- * descartó, para que nadie lo vuelva a poner (Codex r1–r3):
+ * descartó, para que nadie lo vuelva a poner (Codex r1–r4):
  *  - «Sin conexión»: obligaba a recordar cómo falló la última lectura, y ese recuerdo se quedaba viejo.
  *  - «cóbrala en la terminal»: con un abono guardado en ESTE aparato y sin subir, la terminal cobraría la cuenta completa.
  *  - «se cobra en cuanto se confirme»: al confirmarse hay que tocar «Pagar» otra vez, y otra caja pudo haberla cobrado.
  *  - quitar el aviso al leer la cuenta: con un abono todavía sin subir dejaba la pantalla callada con un saldo que no lo incluye.
+ *  - nombrar el botón («toca «Pagar»»): el mismo aviso sale al dividir «En partes iguales», que también pasa por `preparePagar`.
  */
 internal const val MESA_SALDO_SIN_CONFIRMAR =
-    "No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y toca «Pagar» para reintentar."
+    "No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y vuelve a intentarlo."
 
 internal fun motivoParaNoCobrarLaMesa(provisional: Boolean, cheque: OrderDetail?, orderId: String,
     chequeAlDia: Boolean, enVuelo: Boolean, vioCambios: Boolean, trabajo: TrabajoSinResolver?): String? = when {
@@ -3151,7 +3152,7 @@ class TableOrderViewModel @Inject constructor(
                     !vigente -> CUENTA_SE_ACTUALIZA
                     else -> CUENTA_COBRADA_AQUI
                 })
-                // «Toca «Pagar» para reintentar» tiene que ser cierto: sin saldo fresco, el toque vuelve a pedir la cuenta.
+                // «Vuelve a intentarlo» tiene que ser cierto: sin saldo fresco, el toque vuelve a pedir la cuenta.
                 if (!session.isProvisional && !cuentaAlDiaAqui && !hayMutacionEnVuelo) loadCheck()
                 return false
             }
