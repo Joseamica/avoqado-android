@@ -640,4 +640,28 @@ class KioskCoachYCompraTest {
         assertEquals("30 de nov, 2026, 18:02", r.fecha)
         assertEquals("Vigencia: hasta el 30 de dic, 2026", r.vigencia)
     }
+
+    @Test
+    fun `el recibo lleva el telefono con formato y el correo`() = prueba {
+        var recibo: com.avoqado.pos.printing.data.ReciboDeCompraDelKiosco? = null
+        coEvery { printer.printKioskPurchaseReceipt(any(), any()) } coAnswers { recibo = firstArg(); PrintOutcome.Printed(1) }
+        arrancar()
+        pagar(compra.copy(phone = "+525512345678", email = "ana@example.com"))
+        invocar(kiosk.onPrintReceipt)
+
+        assertEquals("55 1234 5678", recibo!!.telefono)
+        assertEquals("ana@example.com", recibo!!.correo)
+    }
+
+    @Test
+    fun `sin telefono ni correo en la compra el recibo no los lleva`() = prueba {
+        var recibo: com.avoqado.pos.printing.data.ReciboDeCompraDelKiosco? = null
+        coEvery { printer.printKioskPurchaseReceipt(any(), any()) } coAnswers { recibo = firstArg(); PrintOutcome.Printed(1) }
+        arrancar()
+        pagar(compra)
+        invocar(kiosk.onPrintReceipt)
+
+        assertEquals(null, recibo!!.telefono)
+        assertEquals(null, recibo!!.correo)
+    }
 }

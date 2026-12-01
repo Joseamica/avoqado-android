@@ -579,6 +579,12 @@ class KioskDriver @Inject constructor(
 
     private fun KioskCheckInApi.Pack.toKioskPack() = KioskPack(id, name, priceCents, detail, validityDays)
 
+    /** «+525512345678» → «55 1234 5678»; si no son 10 dígitos de México, tal cual. */
+    private fun telefonoParaElPapel(tel: String): String {
+        val d = com.avoqado.pos.core.util.digitosNacionales(tel)
+        return if (d.length == 10) "${d.substring(0, 2)} ${d.substring(2, 6)} ${d.substring(6)}" else tel
+    }
+
     private fun vigenciaDeLaCompra(c: KioskPurchase): String =
         c.expiresAt?.let { "Vigencia: hasta el ${enSuZona(it, c.timeZone, VenueDateTimeFormatter.DATE_PATTERN, dates::formatDate)}" }
             ?: "Sin vencimiento"
@@ -616,6 +622,8 @@ class KioskDriver @Inject constructor(
             fecha = compra.purchasedAt?.let { enSuZona(it, compra.timeZone, VenueDateTimeFormatter.DATETIME_PATTERN, dates::formatDateTime) }
                 ?: dates.formatDateTime(System.currentTimeMillis()),
             vigencia = c.vigencia,
+            telefono = compra.phone?.takeIf { it.isNotBlank() }?.let(::telefonoParaElPapel),
+            correo = compra.email?.takeIf { it.isNotBlank() },
         )
         printJob = scope.launch {
             val salida = printer.printKioskPurchaseReceipt(recibo) { aLaVista(compra.ref) != null }
