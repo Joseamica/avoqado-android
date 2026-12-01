@@ -2,14 +2,10 @@ package com.avoqado.pos.payment
 
 import com.avoqado.pos.core.data.local.database.DESCARTAR_RESERVA_RECHAZADA_SQL
 import com.avoqado.pos.core.data.local.database.EN_VUELO_A_PENDIENTE_SQL
-import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
-import com.avoqado.pos.core.data.local.database.Q15_PAYMENT_REVIEW_SQL
 import com.avoqado.pos.core.data.local.database.RETENER_OTRA_FORMA_POR_CUENTA_PAGADA_SQL
-import com.avoqado.pos.core.data.local.database.RevisionCanceladoCero
 import com.avoqado.pos.payment.data.ConciliacionDelCobro
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.sql.DriverManager
@@ -73,26 +69,6 @@ class CuentaYaPagadaSqlTest {
         assertEquals(0, ejecutar(EN_VUELO_A_PENDIENTE_SQL, "id" to "k-vale"))
         assertEquals(0, ejecutar(EN_VUELO_A_PENDIENTE_SQL, "id" to "k-transferencia"))
         assertEquals("EN_VUELO", estado("k-vale"))
-    }
-
-    // Codex r1 #2: el gerente cierra la revisión («Marcar revisado») sin registrar nada; lo que espera otro resultado, no.
-    @Test fun `el gerente cierra lo retenido por ya esta pagada y no vuelve a Cobros interrumpidos`() {
-        fila("k-vale", "CASH", "vale")
-        fila("k-dudosa", "CASH", "vale", motivo = ConciliacionDelCobro.RESULTADO_NO_COMPROBADO)
-        descartarPorCuentaYaPagada("k-vale")
-        fun revisar(id: String) = ejecutar(Q15_PAYMENT_REVIEW_SQL, "venueId" to "venue-1", "id" to id, "actor" to "gerente-1",
-            "rol" to "MANAGER", "ahora" to 2_000L)
-
-        assertEquals(1, revisar("k-vale"))
-        assertEquals(0, revisar("k-dudosa"))
-        assertEquals("EN_VUELO", estado("k-vale"))
-        assertEquals(0, ejecutar(EN_VUELO_A_PENDIENTE_SQL, "id" to "k-vale"))
-
-        val revisada = PendingPaymentEntity(id = "k-vale", venueId = "venue-1", staffId = "staff-1", amountCents = 100_000, tipCents = 0,
-            method = "CASH", paymentType = "ORDER", orderId = "orden-1", syncStatus = "EN_VUELO", tenderTypeId = "vale",
-            q15Reason = ConciliacionDelCobro.CUENTA_YA_PAGADA, q15ReviewedAt = 2_000L, q15ReviewedBy = "gerente-1", q15ReviewRole = "MANAGER")
-        assertFalse(RevisionCanceladoCero.mostrarFallido(revisada))
-        assertFalse(RevisionCanceladoCero.mostrarFallido(revisada.copy(q15ReviewedAt = null, q15ReviewedBy = null, q15ReviewRole = null)))
     }
 
     @Test fun `no toca lo que ya salio de vuelo ni pisa otro motivo`() {

@@ -2653,19 +2653,14 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /**
-     * hz:52819893:D6 #1: el SERVIDOR acaba de rechazar un pago de esta mesa porque otra caja la liquidó o la cambió. Con red se relee como
-     * siempre. Sin red, el saldo de la pantalla ya es viejo y no se cobra con él: otro «Finalizar» creaba otra llave, se encolaba y el
-     * SERVIDOR la registra sobre la cuenta (lo ya capturado nunca se rechaza): la misma deuda pagada dos veces. La cuenta se suelta y la
-     * mesa queda en «Reintentar» con [aviso] a la vista, como una lectura que no se pudo hacer.
+     * hz:52819893:D6 #1: el SERVIDOR acaba de rechazar un pago de esta mesa porque otra caja la liquidó o la cambió: la mesa se relee
+     * SIEMPRE, también sin red. Antes la relectura se omitía sin red y el saldo viejo seguía a la vista: otro «Finalizar» creaba otra llave,
+     * se encolaba y el SERVIDOR la registra sobre la cuenta (lo ya capturado nunca se rechaza): la misma deuda pagada dos veces. La lectura
+     * suelta el saldo antes del GET; si no contesta, la mesa queda en «Reintentar». [aviso] se ve mientras tanto (Codex r1 #3, r2 #1).
      */
     private fun releerTrasCambioDeOtraCaja(aviso: String) {
-        if (!sinConexionDePagoMixto()) return refrescarPreparacionDeMesa()
         if (registroEnEstaMesa || isProcessingPayment || aperturaMixta == null || _state.value !is PaymentFlowState.SelectingPaymentMethod) return
-        lecturaMixtaPendiente = LecturaMixtaPendiente(LecturaMixta.SALDO_CAMBIO, null, null, aviso)
-        _estadoDeLaCuenta.value = null
-        saldoQueVioLaPantalla = null
-        _avisoPagoMixto.value = null
-        _state.value = LeyendoLaCuenta(Paso.REINTENTAR, aviso = aviso)
+        pedirLecturaDelPagoMixto(LecturaMixta.SALDO_CAMBIO, aviso = aviso)
     }
 
     fun registrarPreparadosDeMesa(foto: PreparacionDeMesa, numeroDeAbono: Long? = null) {

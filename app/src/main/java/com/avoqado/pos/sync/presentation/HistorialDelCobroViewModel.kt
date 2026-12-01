@@ -120,9 +120,7 @@ class HistorialDelCobroViewModel @Inject constructor(
         }
     }
     fun puedeMarcar(row:RevisionDelCobroRecord)=canRead && row.venueId==contexto.venue && row.q15ReviewedAt==null &&
-        // D6 (Codex r1 #2): lo retenido por «ya está pagada» se cierra aunque siga EN_VUELO (el SERVIDOR probó que no lo registró).
-        (row.estado in setOf("SYNCED","ACKED") || row.estado=="EN_VUELO" && row.q15Reason==ConciliacionDelCobro.CUENTA_YA_PAGADA) &&
-        row.q15Reason !in setOf(ConciliacionDelCobro.PRICE_PROOF_PENDING,ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA)
+        row.estado in setOf("SYNCED","ACKED") && row.q15Reason !in setOf(ConciliacionDelCobro.PRICE_PROOF_PENDING,ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA)
     fun marcarRevisado(row:RevisionDelCobroRecord) {
         if(!puedeMarcar(row) || _filas.value.none { it.origen==row.origen && it.id==row.id }) {
             _mensaje.value="El pago se conserva hasta comprobar su resultado. No vuelvas a cobrar.";return

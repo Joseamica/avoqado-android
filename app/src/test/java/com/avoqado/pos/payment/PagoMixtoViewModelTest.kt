@@ -682,7 +682,7 @@ class PagoMixtoViewModelTest {
     @Test fun `D6 tras ya esta pagada sin red no se vuelve a cobrar con el saldo viejo`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo()
-        abrir(vm, prepararMedios = true)
+        abrir(vm, prepararMedios = true, obtenerDetalle = soloConRed(cuenta()))
         runCurrent()
         vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(150_000))
         var envios = 0
@@ -709,7 +709,6 @@ class PagoMixtoViewModelTest {
         assertEquals(1, envios)
 
         // Codex r1 #3: «Reintentar» todavía sin red no se lleva la explicación.
-        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.failure(IOException("sin red"))
         vm.retry()
         runCurrent()
         val otraVez = vm.state.value as PaymentFlowState.LeyendoLaCuenta
@@ -731,7 +730,7 @@ class PagoMixtoViewModelTest {
     @Test fun `D6 tras la cuenta cambio sin red se espera a releer y luego se cobra lo que de verdad falta`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo()
-        abrir(vm, prepararMedios = true)
+        abrir(vm, prepararMedios = true, obtenerDetalle = soloConRed(cuenta()))
         runCurrent()
         vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(150_000))
         var envios = 0
@@ -767,6 +766,7 @@ class PagoMixtoViewModelTest {
     // cobrar sin red el saldo viejo. Tampoco: espera a releer.
     @Test fun `D6 la tarjeta preparada con la cuenta cambio sin red tambien espera a releer`() = runTest {
         val vm = mesaConTarjetaYEfectivoPreparados()
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } coAnswers { soloConRed(cuenta(total = 5_000, falta = 5_000))() }
         coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
             servidor.value = false
             TerminalPaymentResult.Error("La cuenta cambió", noSeCreo = true, cuentaCambio = true)
@@ -830,6 +830,10 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) { dao.descartarReservaRechazada(llave) }
         coVerify(exactly = 0) { impresora.openCashDrawer(any()) }
     }
+
+    /** D6: el GET de la cuenta contesta sólo con red, como en el aparato (sin red la relectura falla y la mesa queda en «Reintentar»). */
+    private fun soloConRed(detalle: OrderDetail): suspend () -> Result<OrderDetail> =
+        { if (servidor.value) Result.success(detalle) else Result.failure(IOException("sin red")) }
 
     private fun preparacionConIntento(llave: String): PreparacionDeMesa {
         val conFila = PreparacionDeMesa().agregar(100_000, FormaPreparadaDeMesa.Efectivo(150_000))!!
