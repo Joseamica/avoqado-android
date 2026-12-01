@@ -138,6 +138,22 @@ class MaquinaDeEfectivoTest {
         assertNotNull(m.apartar("venta-1"))
     }
 
+    @Test
+    fun `con la caja tapada cobrar sin ficha previa no toca la maquina`() = runTest {
+        // Codex bloqueo r3 (regresión de aaade510): la guarda rechaza el apartado y cobrar() seguía hacia la máquina.
+        coEvery { api.cotizar(any(), any()) } returns cotizacion(18_000, 750)
+        val m = maquina()
+        com.avoqado.pos.bloqueo.PantallaDelPos.marcarTapada(true)
+        try {
+            assertTrue(m.cobrar(venta()) is InicioEnLaMaquina.NoSeCobra)
+        } finally {
+            com.avoqado.pos.bloqueo.PantallaDelPos.soltarTapada()
+        }
+        assertNull("No salió el paycash", canal.paycash())
+        coVerify(exactly = 0) { api.cotizar(any(), any()) }
+        assertFalse("No quedó apartada", m.apartada("venta-1"))
+    }
+
     // MARK: - ¿Está activa?
 
     @Test

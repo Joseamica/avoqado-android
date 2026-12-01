@@ -542,12 +542,14 @@ class MaquinaDeEfectivo internal constructor(
      * la venta (si no, se aparta aquí).
      */
     suspend fun cobrar(v: VentaPorCobrar, puerta: PuertaDelCobro = PuertaDelCobro.SIEMPRE, apartado: Any? = null): InicioEnLaMaquina {
-        val ficha = apartado ?: apartar(v.llaveDeVenta)
+        // Sin ficha previa se aparta aquí; si no se puede (la caja está tapada, o ya la apartó otro toque), no se toca la máquina
+        // (Codex bloqueo r3: la guarda rechazaba el apartado y esto seguía hacia la máquina).
+        val ficha = apartado ?: apartar(v.llaveDeVenta) ?: return InicioEnLaMaquina.NoSeCobra(TEXTO_OCUPADA)
         // Iniciado: su fila ya frena la venta. Cualquier otro final: no quedó nada en la máquina y la tarjeta vuelve a poder.
         try {
             return cotizarYCobrar(v, puerta)
         } finally {
-            ficha?.let { soltar(v.llaveDeVenta, it) }
+            soltar(v.llaveDeVenta, ficha)
         }
     }
 
