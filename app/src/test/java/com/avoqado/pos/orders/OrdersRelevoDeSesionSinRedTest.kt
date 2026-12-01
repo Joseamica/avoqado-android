@@ -6,18 +6,23 @@ import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.refresh.RefreshGate
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.core.data.lan.DuenoDeCuentas
+import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.orders.data.CopiaDeCuentas
+import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.model.OrderPage
 import com.avoqado.pos.orders.data.model.OrderSummary
 import com.avoqado.pos.orders.presentation.OrdersViewModel
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -25,6 +30,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import java.net.UnknownHostException
@@ -46,7 +52,9 @@ class OrdersRelevoDeSesionSinRedTest {
             disco["${firstArg<String>()}|${secondArg<String>()}"] = PayloadCache.Cached(thirdArg(), 0)
         }
     }
-    private val copia = CopiaDeCuentas(cache).also { it.ahora = { 1_000_000_000L }; it.io = Dispatchers.Unconfined }
+    private val dueno = mockk<DuenoDeCuentas>(relaxed = true)
+    private val copia = CopiaDeCuentas(cache, null, javax.inject.Provider { dueno })
+        .also { it.ahora = { 1_000_000_000L }; it.io = Dispatchers.Unconfined }
 
     private var gen = 1L
     private val flujo = MutableStateFlow(gen)
@@ -57,10 +65,12 @@ class OrdersRelevoDeSesionSinRedTest {
     }
     private fun entra() { gen++; flujo.value = gen }
 
-    private val pendiente = Json { ignoreUnknownKeys = true }.decodeFromString<OrderSummary>(
-        """{"id":"A1","status":"PENDING","paymentStatus":"PENDING","source":"AVOQADO_ANDROID","esDeMesa":false,""" +
-            """"createdAt":"2026-11-10T18:00:00Z","pagosCompletados":0,"saldoPendienteCents":6000}""",
-    )
+    private fun cuenta(id: String, status: String = "PENDING", pago: String = "PENDING") = Json { ignoreUnknownKeys = true }
+        .decodeFromString<OrderSummary>(
+            """{"id":"$id","status":"$status","paymentStatus":"$pago","source":"AVOQADO_ANDROID","esDeMesa":false,""" +
+                """"createdAt":"2026-11-10T18:00:00Z","pagosCompletados":0,"saldoPendienteCents":6000}""",
+        )
+    private val pendiente = cuenta("A1")
     private var retener = false
     private val retenida = CompletableDeferred<Unit>()
     private val repository = spyk(OrdersRepository(storage, OkHttpClient(), copia)).also { r ->
@@ -74,11 +84,12 @@ class OrdersRelevoDeSesionSinRedTest {
         }
     }
     private val vms = mutableListOf<OrdersViewModel>()
-    private fun vm(): OrdersViewModel {
+    private fun vm(red: ConnectivityMonitor? = null): OrdersViewModel {
         val factory = mockk<RefreshGateFactory>()
         every { factory.create(any(), any()) } returns RefreshGate(clock = { kotlin.time.Duration.ZERO })
-        return OrdersViewModel(repository, factory, mockk(relaxed = true), storage, mockk(relaxed = true)).also { vms += it }
+        return OrdersViewModel(repository, factory, mockk(relaxed = true), storage, mockk(relaxed = true), red).also { vms += it }
     }
+    private suspend fun enLaCopia() = copia.cuentas("v1").map { it.cuenta.id }
 
     @After fun cerrar() { vms.forEach { it.viewModelScope.cancel() } }
 
@@ -103,5 +114,66 @@ class OrdersRelevoDeSesionSinRedTest {
 
         assertEquals("al caer la red: la copia de la sucursal, como en develop", listOf("A1"), alCaer)
         assertEquals("al fallar la consulta: la copia, como en develop", listOf("A1"), ids())
+    }
+
+    @Test fun `la pagina siguiente en vuelo durante el relevo retira la cuenta pagada y avisa el cierre`() = runTest {
+        val pagina2 = CompletableDeferred<Unit>()
+        coEvery { repository.fetchOrders(any(), any(), any(), any()) } coAnswers {
+            val page = firstArg<Int>()
+            when {
+                gen != 1L -> Result.failure(Exception("Orders HTTP 500")) // la mesera: su lista no toca la copia
+                page == 1 -> Result.success(OrderPage(listOf(cuenta("X")), total = 2, page = 1, pageCount = 2))
+                else -> {
+                    pagina2.await() // otra caja ya la liquidó: la segunda página la trae pagada
+                    Result.success(OrderPage(listOf(cuenta("X", "COMPLETED", "PAID")), total = 2, page = 2, pageCount = 2))
+                }
+            }
+        }
+        val gerente = vm()
+        gerente.autoRefresh()
+        assertEquals(listOf("X"), enLaCopia())
+        gerente.loadMore() // baja hasta el final: se pide la segunda página
+
+        entra() // la mesera entra mientras viaja la respuesta
+        pagina2.complete(Unit)
+        runCurrent()
+
+        assertEquals("la segunda página no se pinta para la mesera", emptyList<String>(), ids())
+        assertEquals("la copia ya no ofrece X", emptyList<String>(), enLaCopia())
+        coVerify(exactly = 1) { dueno.alSaberCerradas("v1", match { "X" in it }, any(), any(), any()) }
+    }
+
+    @Test fun `el detalle que se reintenta durante el relevo pone la copia al dia`() = runTest {
+        coEvery { repository.fetchOrders(any(), any(), any(), any()) } answers {
+            if (gen == 1L) Result.success(OrderPage(listOf(cuenta("X")), total = 1, page = 1, pageCount = 1))
+            else Result.failure(Exception("Orders HTTP 500"))
+        }
+        val conectado = MutableStateFlow(false)
+        val red = mockk<ConnectivityMonitor> {
+            every { isConnected } returns conectado
+            every { isServerReachable } returns MutableStateFlow(true)
+            every { sinRespuesta } returns MutableStateFlow(false)
+        }
+        val gerente = vm(red)
+        backgroundScope.launch { gerente.reabrirAlVolverLaRed() }
+        gerente.autoRefresh()
+        coEvery { repository.fetchOrderDetail("X") } throws UnknownHostException("sin red")
+        gerente.selectOrder("X") // sin red: se reabre solo al volver la conexión
+        runCurrent()
+        val respuesta = CompletableDeferred<Unit>()
+        coEvery { repository.fetchOrderDetail("X") } coAnswers {
+            respuesta.await() // la reapertura viaja: otra caja ya la liquidó
+            OrderDetail("X", status = "COMPLETED", paymentStatus = "PAID")
+        }
+        conectado.value = true
+        runCurrent()
+
+        entra() // la mesera entra mientras viaja la reapertura
+        runCurrent() // el relevo cambia la selección antes de que conteste el servidor
+        respuesta.complete(Unit)
+        runCurrent()
+
+        assertNull("el detalle de la gerente no se pinta", repository.selectedOrder.value)
+        assertEquals("la copia ya no ofrece X", emptyList<String>(), enLaCopia())
     }
 }

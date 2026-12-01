@@ -174,6 +174,12 @@ class OrdersRepository @Inject constructor(
         return consulta == consultaVigente
     }
 
+    /** Tras leer el disco: si entró otra persona, lo suyo ya se vació (relevo) y lo leído no se pinta. */
+    private fun sigueLaSesion(sesion: Long): Boolean {
+        alCambiarLaSesion()
+        return secureStorage.generacion == sesion
+    }
+
     // MARK: - Helpers
 
     private fun baseUrl(): String? {
@@ -356,7 +362,8 @@ class OrdersRepository @Inject constructor(
             if (actual != null && sinRed && !conBusqueda && copia != null) {
                 // Final fix (F1, Codex #5): sin red, la lista ES la copia vigente entera, también con filas a la vista o al pedir «más»:
                 // una cuenta guardada de la página 2 no se queda fuera porque en memoria sólo estaba la página 1.
-                ensenarLaCopia(actual)
+                ensenarLaCopia(actual) { sigueVigente(consulta) }
+                if (!sigueVigente(consulta)) return result.map { } // relevo mientras se leía el disco: nada de lo de quien entró se toca
             } else if (actual != null && sinRed && conBusqueda && !append) {
                 // T12b: sin red, una búsqueda o un filtro no se contesta. Nunca la copia entera ni la lista de otra consulta como su
                 // resultado: la lista se vacía y lo dice.
@@ -407,9 +414,9 @@ class OrdersRepository @Inject constructor(
     }
 
     /** Final fix (F1, Codex #5): sin red y sin búsqueda ni filtro, la lista es la copia VIGENTE de la sucursal, con su hora. */
-    private suspend fun ensenarLaCopia(venueId: String) {
+    private suspend fun ensenarLaCopia(venueId: String, sigue: () -> Boolean) {
         val guardadas = copia?.cuentas(venueId).orEmpty()
-        if (secureStorage.venueId != venueId) return
+        if (secureStorage.venueId != venueId || !sigue()) return // relevo: leer el disco suspende
         _orders.value = guardadas.map { it.cuenta }
         venueDeLaLista = venueId
         listaConBusqueda = false
@@ -429,18 +436,19 @@ class OrdersRepository @Inject constructor(
      * VIGENTE de la sucursal ACTUAL (con su hora en el aviso). Copia vencida, ausente o de otra sucursal: el detalle no cambia.
      */
     suspend fun alPerderLaRed() {
-        alCambiarLaSesion() // relevo: lo que veía otra persona no se queda «como estaba»
+        val sesion = secureStorage.generacion
+        alCambiarLaSesion(sesion) // relevo: lo que veía otra persona no se queda «como estaba»
         val actual = secureStorage.venueId ?: return
         if (venueDeLaLista == actual) {
             if (!listaConBusqueda && copia != null) {
-                ensenarLaCopia(actual)
+                ensenarLaCopia(actual) { sigueLaSesion(sesion) }
             } else if (_orders.value.isNotEmpty() && _avisoDeLaLista.value == null) {
                 // T12b: un aviso que ya está (la búsqueda sin red) no se pisa, llegue esto antes o después de la lectura.
                 _hasMore.value = false
                 listaDeLas(listaVistaA, sinRed = true)
             }
         }
-        respaldarConLaCopia(principal, actual)
+        respaldarConLaCopia(principal, actual, sesion)
     }
 
     // MARK: - El detalle a la vista (D39 C1: una libreta por pantalla)
@@ -555,14 +563,14 @@ class OrdersRepository @Inject constructor(
     }
 
     /** La parte del detalle de [alPerderLaRed]: si el detalle a la vista vino del servidor, se respalda con la copia. */
-    internal suspend fun respaldarConLaCopia(l: LectorDeCuenta, actual: String) {
+    internal suspend fun respaldarConLaCopia(l: LectorDeCuenta, actual: String, sesion: Long = secureStorage.generacion) {
         val visto = l._selectedOrder.value ?: return
         // Ya está sin red (lo dejó su lectura): nada que hacer. Un pedido respaldado que dejó de estarlo (final fix F3: el servidor
         // contestó mal al volver) sí vuelve a estar sin red.
         if (copia == null || l._detalleSinRed.value == visto.id) return
         val solicitud = l.detalleSolicitado
         val guardada = copia.cuenta(actual, visto.id) ?: return
-        if (l.detalleSolicitado !== solicitud || l._selectedOrder.value !== visto || secureStorage.venueId != actual) return
+        if (!sigueLaSesion(sesion) || l.detalleSolicitado !== solicitud || l._selectedOrder.value !== visto || secureStorage.venueId != actual) return
         l._detalleDeLaCopia.value = guardada
         l._errorMessage.value = avisoDeLaCopia(guardada)
         l._detalleSinRed.value = visto.id // al volver la red, la reapertura de D22 lo pide y quita el aviso

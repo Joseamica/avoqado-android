@@ -17,7 +17,10 @@ import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.routing.RoutableItem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -141,7 +144,9 @@ class OrdersViewModel @Inject constructor(
                 val antes = vista
                 vista = generacion
                 if (antes == null || generacion <= antes) return@collect
-                cargandoMas?.cancel()
+                // La página en vuelo de la sesión anterior NO se corta (ni aquí ni en `refreshNow`): su respuesta pone la copia al
+                // día y avisa los cierres, como sin relevo; no se pinta porque ya no es la consulta vigente.
+                cargandoMas = null
                 _searchText.value = ""
                 clearSelection()
                 recargarConLaSesion(generacion)
@@ -397,7 +402,16 @@ class OrdersViewModel @Inject constructor(
                 delay(Necesidad.esperaTras(intentos++))
                 // Dentro de este bloque: una sola consulta a la vez, y otra selección, irse la red o cerrar «Pedidos» la
                 // cortan con su llamada; como es un reintento, lo que se veía se queda (Codex r2 #3, r3 #2 y #3).
-                cargarDetalle(id, reintento = true)
+                // Relevo de sesión: si lo que la corta es que entró otra persona, la consulta sigue: su respuesta pone la copia al
+                // día (no se pinta). Por eso corre aparte y se corta a mano.
+                val sesion = secureStorage.generacion
+                val intento = viewModelScope.launch { cargarDetalle(id, reintento = true) }
+                try {
+                    intento.join()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    if (secureStorage.generacion == sesion) withContext(NonCancellable) { intento.cancelAndJoin() }
+                    throw e
+                }
             }
         }
     }

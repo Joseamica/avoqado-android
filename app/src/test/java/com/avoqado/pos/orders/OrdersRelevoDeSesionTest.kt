@@ -37,6 +37,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import com.avoqado.pos.payment.domain.TextosDeCuentaSinRed
+import java.net.UnknownHostException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -48,8 +50,13 @@ import java.util.concurrent.TimeUnit
  */
 class OrdersRelevoDeSesionTest {
     private val disco = mutableMapOf<String, PayloadCache.Cached>()
+    /** (entró, soltar): detiene la SIGUIENTE lectura del disco de la copia, para que algo pase mientras tanto. */
+    @Volatile private var retenerLectura: Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>? = null
     private val cache = mockk<PayloadCache> {
-        coEvery { loadDurable(any(), any()) } answers { disco["${firstArg<String>()}|${secondArg<String>()}"] }
+        coEvery { loadDurable(any(), any()) } coAnswers {
+            retenerLectura?.let { (entro, soltar) -> retenerLectura = null; entro.complete(Unit); soltar.await() }
+            disco["${firstArg<String>()}|${secondArg<String>()}"]
+        }
         coEvery { saveDurable(any(), any(), any()) } answers {
             disco["${firstArg<String>()}|${secondArg<String>()}"] = PayloadCache.Cached(thirdArg(), 0)
         }
@@ -148,6 +155,65 @@ class OrdersRelevoDeSesionTest {
 
         assertNull("el detalle de la gerente no se pinta para la mesera", r.selectedOrder.value)
         assertEquals("la copia sabe que X ya no está abierta", emptyList<String>(), enLaCopia())
+    }
+
+    private suspend fun kotlinx.coroutines.test.TestScope.falloConElDiscoRetenido(relevos: Int) {
+        val r = repo()
+        r.loadOrders(page = 1, search = null, status = null) // la gerente en «Todos»: A1 en la copia
+        lista = { throw UnknownHostException("sin red") }
+        val entro = CompletableDeferred<Unit>()
+        val soltar = CompletableDeferred<Unit>()
+        retenerLectura = entro to soltar
+        val vieja = launch { r.loadOrders(page = 1, search = null, status = null) } // falla sin red y espera el disco
+        entro.await()
+        repeat(relevos) { entra() }
+        r.alCambiarLaSesion(gen)
+        r.loadOrders(page = 1, search = null, status = "COMPLETED") // quien entró filtra sin red
+        assertEquals(TextosDeCuentaSinRed.BUSQUEDA_SIN_RED, r.avisoDeLaLista.value)
+
+        soltar.complete(Unit)
+        vieja.join()
+
+        assertEquals("la copia de la consulta vieja no se pinta encima", emptyList<String>(), ids(r))
+        assertEquals("el aviso de quien entró se queda", TextosDeCuentaSinRed.BUSQUEDA_SIN_RED, r.avisoDeLaLista.value)
+    }
+
+    @Test fun `el fallo de la sesion anterior que espera el disco no pinta sobre quien entro`() = runTest { falloConElDiscoRetenido(1) }
+
+    @Test fun `el fallo que espera el disco tampoco pinta con A, B y otra vez A`() = runTest { falloConElDiscoRetenido(2) }
+
+    @Test fun `la caida que espera el disco no pinta la copia sobre quien entro`() = runTest {
+        val r = repo()
+        r.loadOrders(page = 1, search = null, status = null)
+        val entro = CompletableDeferred<Unit>()
+        val soltar = CompletableDeferred<Unit>()
+        retenerLectura = entro to soltar
+        val caida = launch { r.alPerderLaRed() }
+        entro.await()
+        entra() // la mesera entra mientras se lee el disco
+        soltar.complete(Unit)
+        caida.join()
+
+        assertEquals(emptyList<String>(), ids(r))
+        assertNull(r.avisoDeLaLista.value)
+    }
+
+    @Test fun `el respaldo del detalle que espera el disco no se pinta tras el relevo`() = runTest {
+        val r = repo()
+        r.loadOrders(page = 1, search = null, status = null)
+        val propio = r.lectorPropio() // la cuenta del atajo encima de Cobrar
+        propio.loadOrderDetail("A1")
+        val entro = CompletableDeferred<Unit>()
+        val soltar = CompletableDeferred<Unit>()
+        retenerLectura = entro to soltar
+        val caida = launch { propio.alPerderLaRed("v1") }
+        entro.await()
+        entra()
+        soltar.complete(Unit)
+        caida.join()
+
+        assertNull("el respaldo de la copia no se pinta para quien entró", propio.detalleDeLaCopia.value)
+        assertNull(propio.errorMessage.value)
     }
 
     @Test fun `al cambiar la generacion la lista y el detalle de la sesion anterior se vacian`() = runTest {
