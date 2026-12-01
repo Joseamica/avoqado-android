@@ -18,6 +18,7 @@ import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import com.avoqado.escritorio.ContextoDeEscritorio
 import com.avoqado.escritorio.configuracionDeAndroid
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
@@ -84,4 +85,13 @@ class PantallaDelCandadoChicaTest {
     @Test fun `en 1280x800 cabe entero`() = enPantalla(1280, 800)
 
     @Test fun `en 800x1280 cabe entero`() = enPantalla(800, 1280)
+
+    @Test fun `en una ventana apaisada baja y angosta las teclas caben completas`() = runDesktopComposeUiTest(400, 300) {
+        // Codex bloqueo r4: con dos columnas el teclado recibía media ventana y la tercera tecla se encogía. Sin ancho para el teclado,
+        // una columna que se desplaza, como antes.
+        candado(400.dp, 300.dp)
+        val tres = onNodeWithText("3").getBoundsInRoot()
+        assertTrue(tres.width >= 55.dp, "La tecla 3 completa: ${tres.width}")
+        assertTrue(tres.right <= 400.dp, "La tecla 3 dentro de la ventana: ${tres.right}")
+    }
 }

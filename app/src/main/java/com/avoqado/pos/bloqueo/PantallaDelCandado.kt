@@ -161,7 +161,9 @@ fun PantallaDelCandado(
             BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 // QA D3 (1-dic): en la HDMI de la D3 (1280×800 px ≈ 853×533 dp) una columna no cabía: «Entrar» salía cortado y «Ahora
                 // está a nombre de…» quedaba escondido. Apaisada y baja ⇒ dos columnas: lo que dice a la izquierda, el teclado a la derecha.
-                val dosColumnas = maxWidth > maxHeight && maxHeight < ALTO_PARA_UNA_COLUMNA
+                // Dos columnas sólo si a cada una le alcanza para el teclado completo; si no, una que se desplaza (Codex bloqueo r4).
+                val anchoDeColumna = (maxWidth - AvoqadoTheme.spacing.lg * 2 - AvoqadoTheme.spacing.xl) / 2
+                val dosColumnas = maxWidth > maxHeight && maxHeight < ALTO_PARA_UNA_COLUMNA && anchoDeColumna >= ANCHO_DEL_TECLADO
                 val separacion = Arrangement.spacedBy(AvoqadoTheme.spacing.md, Alignment.CenterVertically)
                 if (dosColumnas) {
                     Row(
@@ -377,3 +379,6 @@ fun subtituloDelBloqueo(a: AjusteDelBloqueo): String =
 
 /** Más bajo que esto y apaisada, el candado va en dos columnas (QA D3: la HDMI de la D3 mide ~533 dp de alto). */
 private val ALTO_PARA_UNA_COLUMNA = 640.dp
+
+/** Lo menos que necesita el teclado compacto: tres teclas de 56 dp en el 82 % del ancho (≈ 205 dp) y «Entrar» con aire. */
+private val ANCHO_DEL_TECLADO = 240.dp
