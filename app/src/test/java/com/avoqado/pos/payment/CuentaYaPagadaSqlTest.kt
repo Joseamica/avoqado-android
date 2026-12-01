@@ -19,7 +19,7 @@ class CuentaYaPagadaSqlTest {
         createStatement().use {
             it.executeUpdate("CREATE TABLE pending_payments(id TEXT PRIMARY KEY, syncStatus TEXT NOT NULL, method TEXT NOT NULL, " +
                 "tenderTypeId TEXT, q15CaptureJson TEXT, q15Reason TEXT, q15DetectedAt INTEGER, venueId TEXT NOT NULL DEFAULT 'venue-1', " +
-                "q15ReviewedAt INTEGER, q15ReviewedBy TEXT, q15ReviewRole TEXT)")
+                "q15ReviewedAt INTEGER, q15ReviewedBy TEXT, q15ReviewRole TEXT, lastError TEXT)")
         }
     }
 
@@ -80,5 +80,26 @@ class CuentaYaPagadaSqlTest {
         assertEquals("", motivo("k-cola"))
         assertEquals("PENDING", estado("k-cola"))
         assertEquals(ConciliacionDelCobro.RESULTADO_NO_COMPROBADO, motivo("k-dudosa"))
+    }
+
+    // hz:52819893:D9: la cola recibió del SERVIDOR el rechazo que recuerda por llave. La fila queda FAILED y retenida con su motivo, y lo
+    // que ya no está en la cola (sincronizada, en vuelo) no se toca.
+    @Test fun `D9 el rechazo recordado deja la fila de la cola fallida y retenida`() {
+        fila("k-cola", "CASH", null, estado = "SYNCING")
+        fila("k-espera", "CASH", null, estado = "PENDING", motivo = ConciliacionDelCobro.PRICE_PROOF_PENDING)
+        fila("k-subida", "CASH", null, estado = "SYNCED")
+        fila("k-vuelo", "CASH", null, estado = "EN_VUELO")
+        fun retener(id: String) = ejecutar(com.avoqado.pos.core.data.local.database.RETENER_RECHAZO_DEL_SERVIDOR_SQL,
+            "id" to id, "error" to "Error 409: {}", "motivo" to ConciliacionDelCobro.CUENTA_CAMBIO, "ahora" to 1_000L)
+
+        assertEquals(1, retener("k-cola"))
+        assertEquals(1, retener("k-espera"))
+        assertEquals(0, retener("k-subida"))
+        assertEquals(0, retener("k-vuelo"))
+        assertEquals("FAILED", estado("k-cola"))
+        assertEquals(ConciliacionDelCobro.CUENTA_CAMBIO, motivo("k-cola"))
+        assertEquals(ConciliacionDelCobro.CUENTA_CAMBIO, motivo("k-espera"))
+        assertEquals("SYNCED", estado("k-subida"))
+        assertEquals("", motivo("k-vuelo"))
     }
 }

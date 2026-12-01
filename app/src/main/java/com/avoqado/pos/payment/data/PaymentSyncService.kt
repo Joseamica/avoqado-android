@@ -1630,6 +1630,18 @@ class PaymentSyncService @Inject constructor(
                 dao.updateStatus(payment.id, PaymentSyncStatus.PENDING.name)
                 true
             }
+            // hz:52819893:D9: el 409 `ORDER_BALANCE_CHANGED` de un REENVÍO es el rechazo en vivo que el SERVIDOR recuerda por llave
+            // (avoqado-server #697): lo ya capturado nunca recibe ese código por su cuenta (S1/S2), así que no es pasajero.
+            // Reintentarlo 10 veces frenaba la fila ~3 min para acabar igual. Queda retenido en «Cobros por revisar» y la fila
+            // sigue con lo que viene detrás.
+            code == 409 && codigoDelCuerpo(body) == ConciliacionDelCobro.CODIGO_CUENTA_CAMBIO ->
+                retenerRechazoDelServidor(payment, code, body, ConciliacionDelCobro.CUENTA_CAMBIO)
+            // hz:52819893:D9: lo mismo con el 400 «Order is already paid» de un cobro con importe: la cola moderna con dinero ya
+            // capturado se registra aunque la cuenta esté pagada (S1), así que este 400 es el rechazo recordado. El $0 (una
+            // cortesía vieja) sigue como hoy: su reintento exige `q15Reason IS NULL`.
+            code == 400 && payment.amountCents + payment.tipCents > 0 && esCuentaYaPagada(body) &&
+                !OrderRepository.isTransient4xx(code, contentType, ngrokError, body) ->
+                retenerRechazoDelServidor(payment, code, body, ConciliacionDelCobro.CUENTA_YA_PAGADA)
             code == 409 -> {
                 // 🔴 Un 409 NO afirma que el cobro haya quedado registrado.
                 //
@@ -1684,6 +1696,27 @@ class PaymentSyncService @Inject constructor(
         val reason = value?.get("code") ?: (value?.get("error") as? kotlinx.serialization.json.JsonObject)?.get("code")
         (reason as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
     }.getOrNull()
+
+    /** El 400 sin código con que el SERVIDOR dice «Order is already paid» (D59). Se lee el campo `message`, no el texto suelto. */
+    private fun esCuentaYaPagada(body: String): Boolean = codigoDelCuerpo(body) == null && runCatching {
+        val value = json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonObject
+        (value?.get("message") as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+    }.getOrNull().equals("Order is already paid", ignoreCase = true)
+
+    /**
+     * hz:52819893:D9: el SERVIDOR afirmó que este pago no se registró y a esta llave se lo va a repetir. La fila queda FAILED y retenida
+     * con [motivo] (no reenviable). Si el disco no la retuvo, queda FAILED visible como antes. false = la fila sigue con lo demás.
+     */
+    private suspend fun retenerRechazoDelServidor(payment: PendingPaymentEntity, code: Int, body: String, motivo: String): Boolean {
+        Log.e(TAG, "❌ Payment ${payment.id}: el servidor afirma que no lo registró ($motivo): $code - $body")
+        val error = "Error $code: $body"
+        val retenida = try {
+            dao.retenerRechazoDelServidor(payment.id, error, motivo, System.currentTimeMillis()) == 1
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (e: Exception) { Log.e(TAG, "No se pudo retener el rechazo de ${payment.id}", e); false }
+        if (!retenida) dao.updateStatusWithError(payment.id, PaymentSyncStatus.FAILED.name, error)
+        return false
+    }
 
     private suspend fun handleNetworkError(payment: PendingPaymentEntity, error: String) {
         if (payment.retryCount >= MAX_RETRIES) {

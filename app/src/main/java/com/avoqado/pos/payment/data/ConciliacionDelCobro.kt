@@ -66,6 +66,29 @@ object ConciliacionDelCobro {
      * único pago bueno.
      */
     const val AVISO_CUENTA_YA_PAGADA = "La cuenta ya estaba pagada: este pago no se registró. Revisa si el cliente pagó dos veces antes de devolverle algo."
+    /**
+     * hz:52819893:D9: lo que ve el gerente cuando el SERVIDOR le repite a la cola el rechazo «la cuenta cambió» que recuerda por llave
+     * (409 `ORDER_BALANCE_CHANGED`): otra caja abonó o liquidó mientras se cobraba y este pago no entró.
+     */
+    const val AVISO_CUENTA_CAMBIO = "La cuenta cambió mientras se cobraba: este pago no se registró. Revisa la cuenta antes de cobrar o devolver algo."
+    /** El código del 409 con que el SERVIDOR dice «la cuenta cambió mientras se cobraba» (D3). */
+    const val CODIGO_CUENTA_CAMBIO = "ORDER_BALANCE_CHANGED"
+    /**
+     * hz:52819893:D9: el SERVIDOR le repitió a la COLA el 409 `ORDER_BALANCE_CHANGED` que recuerda por llave (avoqado-server #697): otra
+     * caja abonó mientras se cobraba y este pago no entró. La fila queda retenida con este motivo, igual que [CUENTA_YA_PAGADA].
+     */
+    const val CUENTA_CAMBIO = "CUENTA_CAMBIO"
+
+    /**
+     * hz:52819893:D9: el texto para el gerente de un pago que el SERVIDOR afirmó NO registrar ([CUENTA_YA_PAGADA], [CUENTA_CAMBIO]), o
+     * null si el motivo es otro. Una fila con uno de estos motivos ya no sale del aparato: «Reintentar», «Sí se cobró» y el barrido
+     * exigen `q15Reason IS NULL`. Por eso la mesa puede seguir cobrando sin esperar a que alguien la resuelva.
+     */
+    fun avisoDeRechazoDelServidor(motivo: String?): String? = when (motivo) {
+        CUENTA_YA_PAGADA -> AVISO_CUENTA_YA_PAGADA
+        CUENTA_CAMBIO -> AVISO_CUENTA_CAMBIO
+        else -> null
+    }
 
     fun guardarCaptura(c: CapturaDelCobro): String {
         require(c.version == 1 && c.venueId.isNotBlank() && c.key.isNotBlank()) { "No se pudo guardar la captura del cobro" }

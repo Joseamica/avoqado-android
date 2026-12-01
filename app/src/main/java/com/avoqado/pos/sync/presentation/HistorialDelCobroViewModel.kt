@@ -161,6 +161,7 @@ class HistorialDelCobroViewModel @Inject constructor(
         ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA->"Falta la evidencia original de este pago."
         ConciliacionDelCobro.PRICE_PROOF_PENDING->"El pago espera comprobar el precio original."
         ConciliacionDelCobro.CUENTA_YA_PAGADA->ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA
+        ConciliacionDelCobro.CUENTA_CAMBIO->ConciliacionDelCobro.AVISO_CUENTA_CAMBIO
         else->"Todavía no podemos comprobar el resultado de este pago."
     }
     fun detalle(row:RevisionDelCobroRecord):List<String> {

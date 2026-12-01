@@ -613,6 +613,17 @@ class CashPaymentRepository @Inject constructor(
     }
 
     /**
+     * hz:52819893:D9: ¿la fila de [id] quedó RETENIDA porque el SERVIDOR afirmó que no registró ese pago («ya está pagada» o «la cuenta
+     * cambió»), en vivo (D6) o al repetírselo a la cola? Una fila así ya no sale del aparato, así que la mesa no espera al gerente para
+     * seguir; la fila se queda en «Cobros por revisar». Sin sucursal, de otro negocio, sincronizada o con otro motivo: false.
+     */
+    suspend fun rechazadaPorElServidor(id: String): Boolean {
+        val venueId = secureStorage.venueId ?: return false
+        val fila = pendingPaymentDao.findForVenue(venueId, id) ?: return false
+        return fila.syncStatus != PaymentSyncStatus.SYNCED.name && ConciliacionDelCobro.avisoDeRechazoDelServidor(fila.q15Reason) != null
+    }
+
+    /**
      * El id del pago que el SERVIDOR le dio a un cobro encolado que ya subió (Info-7, QA en la D3, 15-oct): con él
      * «Cobro exitoso» pregunta por el sello de esa venta y cambia «El sello se suma al sincronizar» por lo que pasó.
      * La cola lo deja en `q15ResultJson` en la misma escritura que marca la fila SYNCED (`ConciliacionDelCobro.evaluar`).

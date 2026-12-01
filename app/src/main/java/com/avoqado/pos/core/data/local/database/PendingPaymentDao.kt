@@ -259,6 +259,14 @@ interface PendingPaymentDao {
     @Query(DESCARTAR_RESERVA_RECHAZADA_SQL)
     suspend fun descartarReservaRechazada(id: String): Int
 
+    /**
+     * hz:52819893:D9: el SERVIDOR le repitió a la cola el rechazo que recuerda por llave («ya está pagada» o «la cuenta cambió»): no
+     * registró este pago ni lo va a registrar. La fila queda FAILED y RETENIDA con [motivo]: [retryFailed], «Sí se cobró» y el barrido
+     * exigen `q15Reason IS NULL`, así que esta llave ya no vuelve a salir del aparato. Nunca se borra: queda en «Cobros por revisar».
+     */
+    @Query(RETENER_RECHAZO_DEL_SERVIDOR_SQL)
+    suspend fun retenerRechazoDelServidor(id: String, error: String, motivo: String, ahora: Long): Int
+
     @Query(RETENER_OTRA_FORMA_POR_CUENTA_PAGADA_SQL)
     suspend fun retenerOtraFormaPorCuentaPagada(id: String, motivo: String, ahora: Long): Int
 
@@ -420,6 +428,11 @@ const val EN_VUELO_A_PENDIENTE_SQL =
 const val DESCARTAR_RESERVA_RECHAZADA_SQL =
     "DELETE FROM pending_payments WHERE id = :id AND syncStatus = 'EN_VUELO' AND q15CaptureJson IS NOT NULL AND q15Reason IS NULL " +
         "AND method = 'CASH' AND tenderTypeId IS NULL"
+
+/** Ver [PendingPaymentDao.retenerRechazoDelServidor]: lo que la cola estaba mandando (nunca lo ya sincronizado). */
+const val RETENER_RECHAZO_DEL_SERVIDOR_SQL =
+    "UPDATE pending_payments SET syncStatus = 'FAILED', lastError = :error, q15Reason = :motivo, " +
+        "q15DetectedAt = COALESCE(q15DetectedAt, :ahora) WHERE id = :id AND syncStatus IN ('PENDING', 'SYNCING')"
 
 /** Ver [PendingPaymentDao.descartarPorCuentaYaPagada]: sólo lo que NO es efectivo puro y sigue `EN_VUELO`; no pisa otro motivo. */
 const val RETENER_OTRA_FORMA_POR_CUENTA_PAGADA_SQL =

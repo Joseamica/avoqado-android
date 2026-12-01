@@ -33,4 +33,31 @@ class SalesNoticeCuentaYaPagadaTest {
             assertEquals("Importe del servidor: no se registró", salesNoticeServerMoney(fila))
         }
     }
+
+    // hz:52819893:D9: la app murió tras el rechazo y fue la cola la que recibió del SERVIDOR el rechazo recordado: la fila queda FAILED y
+    // retenida con su motivo, y «Ventas › Pendientes» dice lo mismo que la revisión.
+    @Test fun `la fila que la cola dejo retenida por el rechazo recordado tampoco queda sin confirmar`() = runBlocking {
+        SalesNoticeSqlTest.Fixture().use { f ->
+            for ((llave, motivo, aviso) in listOf(
+                Triple("K-pagada", ConciliacionDelCobro.CUENTA_YA_PAGADA, ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA),
+                Triple("K-cambio", ConciliacionDelCobro.CUENTA_CAMBIO, ConciliacionDelCobro.AVISO_CUENTA_CAMBIO),
+            )) {
+                val captura = ConciliacionDelCobro.guardarCaptura(CapturaDelCobro("venue-A", llave, orderId = "order-1", amountCents = 10_000,
+                    tipCents = 0, method = "CASH", daPorCobradaAlAbandonar = true))
+                f.payment(llave, changes = mapOf("q15CaptureJson" to captura, "amountCents" to 10_000, "orderId" to "order-1",
+                    "paymentType" to "ORDER", "method" to "CASH", "syncStatus" to "FAILED", "lastError" to "Error 409: {}",
+                    "q15Reason" to motivo, "q15DetectedAt" to 2_000L))
+
+                val fila = f.dao.page("venue-A", "", null, emptySet()).rows.single { it.id == llave }
+                assertEquals("No se registró", salesNoticeStatus(fila))
+                assertEquals(aviso, salesNoticeReason(fila))
+                assertEquals("Importe del servidor: no se registró", salesNoticeServerMoney(fila))
+            }
+            // Una fila fallida sin motivo (red, o una vieja con el texto del 400) sigue «sin confirmar».
+            f.payment("K-red", changes = mapOf("amountCents" to 10_000, "orderId" to "order-1", "paymentType" to "ORDER", "method" to "CASH",
+                "syncStatus" to "FAILED", "lastError" to """Error 400: {"message":"Order is already paid"}"""))
+            val otra = f.dao.page("venue-A", "", null, emptySet()).rows.single { it.id == "K-red" }
+            assertEquals("Sin confirmar", salesNoticeStatus(otra))
+        }
+    }
 }

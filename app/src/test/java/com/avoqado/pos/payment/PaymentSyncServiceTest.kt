@@ -190,6 +190,47 @@ class PaymentSyncServiceTest {
         coVerify(exactly = 0) { dao.updateStatus("local-pay-1", PaymentSyncStatus.SYNCED.name) }
     }
 
+    // hz:52819893:D9: el SERVIDOR recuerda por llave el rechazo en vivo y se lo repite al reenvío de la cola (lo ya capturado nunca
+    // recibe ese 409 ni ese 400 por su cuenta). No es pasajero: 10 reintentos frenaban la fila ~3 min para acabar igual, y como FAILED
+    // a secas el gerente podía reenviar la misma llave. Queda RETENIDO con su motivo (no reenviable) y la fila sigue.
+    @Test
+    fun `D9 el 409 ORDER_BALANCE_CHANGED de un reenvio queda retenido de inmediato y no frena la fila`() = runTest {
+        coEvery { dao.retenerRechazoDelServidor(any(), any(), any(), any()) } returns 1
+        val stop = service.handleSyncResult(pendingPayment(), 409,
+            """{"message":"La cuenta cambió mientras se cobraba","code":"ORDER_BALANCE_CHANGED"}""")
+
+        assertTrue("el rechazo recordado es definitivo: la fila sigue con lo que viene detrás", !stop)
+        coVerify(exactly = 1) {
+            dao.retenerRechazoDelServidor("local-pay-1", match { it.startsWith("Error 409") }, ConciliacionDelCobro.CUENTA_CAMBIO, any())
+        }
+        coVerify(exactly = 0) { dao.incrementRetry(any(), any()) }
+        coVerify(exactly = 0) { dao.updateStatusWithError(any(), any(), any()) }
+    }
+
+    @Test
+    fun `D9 el 400 ya esta pagada de un reenvio con importe queda retenido y el de cero sigue como antes`() = runTest {
+        coEvery { dao.retenerRechazoDelServidor(any(), any(), any(), any()) } returns 1
+        val conImporte = service.handleSyncResult(pendingPayment(), 400, """{"message":"Order is already paid"}""")
+        val enCero = service.handleSyncResult(pendingPayment().copy(id = "local-pay-0", amountCents = 0), 400,
+            """{"message":"Order is already paid"}""")
+
+        assertTrue(!conImporte && !enCero)
+        coVerify(exactly = 1) {
+            dao.retenerRechazoDelServidor("local-pay-1", match { it.startsWith("Error 400") }, ConciliacionDelCobro.CUENTA_YA_PAGADA, any())
+        }
+        coVerify(exactly = 0) { dao.retenerRechazoDelServidor("local-pay-0", any(), any(), any()) }
+        coVerify(exactly = 1) { dao.updateStatusWithError("local-pay-0", PaymentSyncStatus.FAILED.name, any()) }
+    }
+
+    @Test
+    fun `D9 si el disco no retiene el rechazo la fila queda fallida a la vista, nunca se pierde`() = runTest {
+        coEvery { dao.retenerRechazoDelServidor(any(), any(), any(), any()) } returns 0
+        service.handleSyncResult(pendingPayment(), 409, """{"code":"ORDER_BALANCE_CHANGED"}""")
+
+        coVerify(exactly = 1) { dao.updateStatusWithError("local-pay-1", PaymentSyncStatus.FAILED.name, match { it.startsWith("Error 409") }) }
+        coVerify(exactly = 0) { dao.updateStatus("local-pay-1", PaymentSyncStatus.SYNCED.name) }
+    }
+
     @Test
     fun `200 si marca el pago como sincronizado (no rompimos el camino feliz)`() = runTest {
         val original = conCaptura(pendingPayment())

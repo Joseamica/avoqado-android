@@ -54,6 +54,12 @@ class Q15QuarantineOutcomeTest {
   val subject=vm();subject.retryPayment("held");advanceUntilIdle()
   assertEquals(CortesiaPersistida.AVISO,subject.errorMessage.value);assertNull(subject.successMessage.value)
  }
+ // hz:52819893:D9: una fila fallida vieja con «ya está pagada» dice lo mismo que «Cobros por revisar» (D6), sin mandar a un folio.
+ @Test fun d9_ya_pagada_dice_que_no_se_registro_sin_hablar_de_folio() {
+  val pagada=vm().detalleRechazo("Error 400: {\"message\":\"Order is already paid\"}")
+  assertEquals(com.avoqado.pos.payment.data.ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA,pagada)
+  assertEquals(false,pagada.contains("folio",ignoreCase=true))
+ }
  @Test fun errores_locales_desconocidos_o_avisos_alterados_no_se_imprimen_crudos() {
   val fallback="El cobro no logró confirmarse. Conserva el efectivo registrado y reintenta cuando el servidor esté disponible."
   for(error in listOf("<b>privado</b>\u0000",CortesiaPersistida.AVISO+" privado","prefijo "+CortesiaPersistida.AVISO,
