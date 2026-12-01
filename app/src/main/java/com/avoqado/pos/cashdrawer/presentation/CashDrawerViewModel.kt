@@ -843,11 +843,12 @@ class CashDrawerViewModel @Inject constructor(
      * `null` = la sección no sale: el negocio no usa vales, el corte es de otro día o no hay conexión. Sin conexión ni se
      * intenta: imprimir el corte no puede esperar a que venza una consulta.
      */
-    private suspend fun valesSinCobrarParaElCorte(session: CashDrawerSessionEntity): com.avoqado.pos.cashdrawer.data.UnpaidAreaTickets? {
-        if (!conectividad.isConnected.value || !conectividad.isServerReachable.value) return null
-        return runCatching { repository.getEndOfDay() }.getOrNull()
-            ?.valesParaElCorte(session.closedAt ?: System.currentTimeMillis())
-    }
+    private suspend fun valesSinCobrarParaElCorte(session: CashDrawerSessionEntity): com.avoqado.pos.cashdrawer.data.UnpaidAreaTickets? =
+        valesSinCobrarDelCorte(
+            alcance = viewModelScope,
+            enLinea = conectividad.isConnected.value && conectividad.isServerReachable.value,
+            cierreMillis = session.closedAt ?: System.currentTimeMillis(),
+        ) { repository.getEndOfDay() }
 
     /**
      * Corte PARCIAL de la caja en curso: lo que el operador saca a media jornada
