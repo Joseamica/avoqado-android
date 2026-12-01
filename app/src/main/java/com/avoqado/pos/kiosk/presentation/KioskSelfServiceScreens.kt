@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -33,6 +38,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -332,60 +338,101 @@ internal fun Offer(
     onBuy: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val apretado = LocalKioskApretado.current
-    Screen {
-        Big("Paquetes")
-        Spacer(Modifier.height(if (apretado) AvoqadoTheme.spacing.xs else AvoqadoTheme.spacing.md))
-        Sub("Elige uno y págalo con tu teléfono.")
-        if (content.changed) {
-            Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+    // Founder (1-dic): «se ve enorme en pantalla grande o chica… tienen que scrollear para ver los paquetes». Todo se mide con
+    // el ANCHO de la cara ([k]: 1 en la grande de la D3, 1280 dp): letra, aire y tarjetas proporcionados, y en horizontal los
+    // paquetes van en cuadrícula (2 columnas; 3 con más de 4). Con 4-6 paquetes caben sin desplazarse en las dos caras.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val k = (maxWidth / 1280.dp).coerceIn(0.75f, 1.2f)
+        val columnas = when {
+            maxWidth <= maxHeight -> 1
+            content.packs.size > 4 && maxWidth >= 900.dp -> 3
+            else -> 2
+        }.coerceAtMost(content.packs.size.coerceAtLeast(1))
+        val hueco = (10 * k).dp
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = (20 * k).dp, vertical = (14 * k).dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val titulo = (28 * k).sp
+            Text("Paquetes", fontSize = titulo, lineHeight = titulo * 1.2f, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Text(
-                "El paquete cambió. Revisa el precio y la vigencia antes de pagar.",
-                fontSize = if (apretado) 18.sp else KBody,
+                if (content.changed) "El paquete cambió. Revisa el precio y la vigencia antes de pagar." else "Elige uno y págalo con tu teléfono.",
+                fontSize = (17 * k).coerceAtLeast(15f).sp,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        Spacer(Modifier.height(if (apretado) AvoqadoTheme.spacing.sm else AvoqadoTheme.spacing.lg))
+            Spacer(Modifier.height(hueco))
 
-        // 🔴 Sólo la lista se desliza; «Comprar» y «Cancelar» siempre a la vista. En la cara del cliente de la D3
-        // (800 px) tres paquetes empujaban «Cancelar» fuera de la pantalla y quien entró sin querer esperaba 45 s
-        // (D3 de la oficina, 28-oct). Mismo molde que la lista de la clase: encabezado y pie fijos.
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            content.packs.forEach { p ->
-                val elegido = p.id == content.selectedId
-                PackCard(p, selected = elegido, alaVista = content.changed && elegido) { onToggle(p.id) }
-                Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+            // 🔴 Sólo la lista se desliza (si de verdad no caben); «Comprar» y «Cancelar» siempre a la vista. En la cara del
+            // cliente de la D3 (800 px) tres paquetes empujaban «Cancelar» fuera de la pantalla (D3 de la oficina, 28-oct).
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag(PAQUETES_DEL_KIOSCO)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(hueco),
+            ) {
+                if (content.loading) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = (24 * k).dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(Modifier.size((28 * k).dp), color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(AvoqadoTheme.spacing.md))
+                        Text("Cargando paquetes…", fontSize = (18 * k).coerceAtLeast(15f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                content.packs.chunked(columnas).forEach { fila ->
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(hueco)) {
+                        fila.forEach { p ->
+                            val elegido = p.id == content.selectedId
+                            PackCard(p, selected = elegido, alaVista = content.changed && elegido, k = k, modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                onToggle(p.id)
+                            }
+                        }
+                        repeat(columnas - fila.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
             }
-        }
-        val comprar = content.selected?.let { "Comprar ${it.name}" } ?: "Elige un paquete"
-        if (LocalKioskApretado.current) {
-            // hz:5e806e4b:D3 — en la cara chica los dos botones van en un renglón: apilados se comían 168 de ~575 dp y de la
-            // lista quedaba paquete y medio (founder, 30-nov).
-            Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
-            Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-                GhostAction("Cancelar", modifier = Modifier.weight(1f), onClick = onBack)
-                PrimaryAction(comprar, enabled = content.selected != null, modifier = Modifier.weight(2f), onClick = onBuy)
+            Spacer(Modifier.height(hueco))
+
+            // Founder (1-dic): «los botones de elige paquete y cancelar mejor posicionados». En las DOS caras, un renglón fijo,
+            // compacto y centrado con tope de ancho: «Cancelar» secundario a la izquierda, comprar principal y más ancho.
+            val comprar = content.selected?.let { "Comprar ${it.name}" } ?: "Elige un paquete"
+            CompositionLocalProvider(LocalKioskApretado provides true) {
+                Row(
+                    modifier = Modifier.widthIn(max = BOTONES_DE_LA_TIENDA_MAX).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GhostAction("Cancelar", modifier = Modifier.weight(1f), onClick = onBack)
+                    PrimaryAction(comprar, enabled = content.selected != null, modifier = Modifier.weight(2f), onClick = onBuy)
+                }
             }
-        } else {
-            PrimaryAction(label = comprar, enabled = content.selected != null, onClick = onBuy)
-            Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
-            GhostAction("Cancelar", onClick = onBack)
         }
     }
 }
 
+/** Lo más ancho que llega el renglón «Cancelar | Comprar …» de la tienda (en 1920 px no va de orilla a orilla). */
+private val BOTONES_DE_LA_TIENDA_MAX = 820.dp
+
+/** La lista de paquetes de la tienda del kiosco (las pruebas miden si cabe sin desplazarse). */
+internal const val PAQUETES_DEL_KIOSCO = "PaquetesDelKiosco"
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PackCard(pack: KioskPack, selected: Boolean, alaVista: Boolean = false, onClick: () -> Unit) {
+private fun PackCard(
+    pack: KioskPack,
+    selected: Boolean,
+    alaVista: Boolean = false,
+    k: Float,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     // hz:5e806e4b:D1 — con «El paquete cambió» la lista vuelve arriba y, si el elegido no era el primero, su precio nuevo quedaba
     // fuera de la vista (D3, 1280×800: se ve paquete y medio). Se trae a la vista en cuanto la lista ya está pintada.
-    val apretado = LocalKioskApretado.current
     val aLaVista = remember { BringIntoViewRequester() }
     LaunchedEffect(alaVista) {
         if (alaVista) {
@@ -393,49 +440,44 @@ private fun PackCard(pack: KioskPack, selected: Boolean, alaVista: Boolean = fal
             aLaVista.bringIntoView()
         }
     }
-    Row(
-        modifier = Modifier
+    val nombre = (22 * k).coerceAtLeast(18f).sp
+    val letraDetalle = (15 * k).coerceAtLeast(14f).sp
+    Column(
+        modifier = modifier
             .bringIntoViewRequester(aLaVista)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(
                 if (selected) MaterialTheme.colorScheme.surfaceVariant
                 else MaterialTheme.colorScheme.surfaceContainerHigh,
             )
             .clickable(onClick = onClick)
-            .padding(if (apretado) AvoqadoTheme.spacing.md else AvoqadoTheme.spacing.lg),
-        verticalAlignment = Alignment.CenterVertically,
+            .heightIn(min = 48.dp)
+            .padding((12 * k).dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Row(verticalAlignment = Alignment.Top) {
             Text(
                 pack.name,
-                fontSize = if (apretado) 22.sp else KAction,
+                fontSize = nombre,
+                lineHeight = nombre * 1.15f,
                 fontWeight = FontWeight.Bold,
-                maxLines = if (apretado) 2 else Int.MAX_VALUE,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            if (apretado) {
-                // Apretado, el detalle y la vigencia en UN renglón (Codex r1 #19: una descripción larga se llevaba la altura).
-                // El detalle completo sigue en la cara grande y la vigencia va primero para que nunca se corte.
-                // Codex r3 #39: el paquete ELEGIDO enseña su detalle completo (dos paquetes iguales se distinguen por él).
-                Text(
-                    listOfNotNull(vigenciaTexto(pack.validityDays), pack.detail).joinToString(" · "),
-                    fontSize = 16.sp,
-                    maxLines = if (selected) Int.MAX_VALUE else 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                pack.detail?.let {
-                    Spacer(Modifier.height(AvoqadoTheme.spacing.xxs))
-                    Text(it, fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.height(AvoqadoTheme.spacing.xxs))
-                Text(vigenciaTexto(pack.validityDays), fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Spacer(Modifier.width((8 * k).dp))
+            Text(pesos(pack.priceCents), fontSize = nombre, lineHeight = nombre * 1.15f, fontWeight = FontWeight.Bold, maxLines = 1)
         }
-        Spacer(Modifier.width(AvoqadoTheme.spacing.md))
-        Text(pesos(pack.priceCents), fontSize = if (apretado) 22.sp else KAction, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height((4 * k).dp))
+        // La vigencia va primero para que nunca se corte; el detalle, a lo más 2 renglones (Codex r1 #19: una descripción larga
+        // se llevaba la altura). Codex r3 #39: el paquete ELEGIDO enseña su detalle completo (dos iguales se distinguen por él).
+        Text(
+            listOfNotNull(vigenciaTexto(pack.validityDays), pack.detail).joinToString(" · "),
+            fontSize = letraDetalle,
+            lineHeight = letraDetalle * 1.25f,
+            maxLines = if (selected) Int.MAX_VALUE else 2,
+            overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

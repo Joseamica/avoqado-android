@@ -153,6 +153,8 @@ sealed interface KioskContent {
         val selectedId: String? = null,
         /** El paquete cambió en el servidor ("El paquete cambió"): se enseña el nuevo antes de cobrar. */
         val changed: Boolean = false,
+        /** Se están pidiendo los paquetes: «Cargando paquetes…», y otro «Comprar paquete» no hace nada. */
+        val loading: Boolean = false,
     ) : KioskContent {
         val selected: KioskPack? get() = packs.firstOrNull { it.id == selectedId }
     }
