@@ -10,8 +10,11 @@ import com.avoqado.pos.core.domain.refresh.Necesidad
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import com.avoqado.pos.core.domain.refresh.RefreshOutcome
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.orders.data.Lectura
 import com.avoqado.pos.orders.data.OrdersRepository
+import com.avoqado.pos.orders.data.lecturaDe
 import com.avoqado.pos.orders.data.model.OrderSummary
+import com.avoqado.pos.payment.domain.TextosDeCuentaSinRed
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.routing.RoutableItem
@@ -46,6 +49,30 @@ internal const val MENSAJE_COMANDA_REIMPRESA = "Comanda reimpresa"
  */
 internal val FUENTES_DEL_POS = setOf("AVOQADO_ANDROID", "AVOQADO_IOS", "TPV")
 
+/** D6: las filas y el aviso que pinta «Pedidos». */
+data class ListaDePedidos(val filas: List<OrderSummary>, val aviso: String?)
+
+/**
+ * D6 (hz:e255fb63:D6): sin red, las cuentas guardadas sólo contestan «Todos» o «Abiertas» sin búsqueda. Si las filas a la vista son las
+ * guardadas ([copiaVistaA] sin lectura del servidor) y lo elegido AHORA es otro filtro o hay texto, se pinta la lista vacía con su aviso,
+ * aunque la consulta de antes siga en vuelo, se haya unido a otra o la compuerta se la salte. En cualquier otro caso, tal cual.
+ */
+internal fun listaQueSePinta(
+    filas: List<OrderSummary>,
+    aviso: String?,
+    copiaVistaA: Long?,
+    lecturaDelServidorEn: Long?,
+    texto: String,
+    filtro: String?,
+): ListaDePedidos =
+    if (copiaVistaA != null && lecturaDelServidorEn == null &&
+        lecturaDe(1, false, texto.takeIf { it.isNotBlank() }, filtro, hasMore = false) == Lectura.SUELTA
+    ) {
+        ListaDePedidos(emptyList(), TextosDeCuentaSinRed.BUSQUEDA_SIN_RED)
+    } else {
+        ListaDePedidos(filas, aviso)
+    }
+
 @HiltViewModel
 class OrdersViewModel @Inject constructor(
     private val repository: OrdersRepository,
@@ -70,7 +97,32 @@ class OrdersViewModel @Inject constructor(
 
     // MARK: - Repository-backed State
 
-    val orders = repository.orders
+    // Lo que se eligió (búsqueda y filtro). Van antes de [lista], que los lee al crearse.
+    private val _searchText = MutableStateFlow("")
+    val searchText: StateFlow<String> = _searchText.asStateFlow()
+
+    private val _statusFilter = MutableStateFlow<String?>(null)
+    val statusFilter: StateFlow<String?> = _statusFilter.asStateFlow()
+
+    /**
+     * D6 (hz:e255fb63:D6): lo que se pinta de la lista. Es la ÚNICA lectura de las filas y del aviso para la pantalla: pasa siempre por
+     * [listaQueSePinta] con lo elegido AHORA, así las cuentas guardadas no se pintan bajo un filtro o una búsqueda que no contestan.
+     */
+    val lista: StateFlow<ListaDePedidos> = combine(
+        repository.orders,
+        repository.avisoDeLaLista,
+        repository.copiaVistaA,
+        repository.lecturaDelServidorEn,
+        combine(_searchText, _statusFilter, ::Pair),
+    ) { filas, aviso, copia, lectura, (texto, filtro) -> listaQueSePinta(filas, aviso, copia, lectura, texto, filtro) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            listaQueSePinta(
+                repository.orders.value, repository.avisoDeLaLista.value, repository.copiaVistaA.value,
+                repository.lecturaDelServidorEn.value, _searchText.value, _statusFilter.value,
+            ),
+        )
 
     /**
      * D39 C1 (founder, «memoria propia»): la libreta del detalle. Pedidos usa la del repositorio; la cuenta del atajo encima de Cobrar pide
@@ -105,19 +157,10 @@ class OrdersViewModel @Inject constructor(
     /** Final fix (F3): el pedido que está SIN RED (la copia sólo cobra mientras lo esté: `copiaParaCobrar`). */
     val detalleSinRed: StateFlow<String?> get() = libretaPropia?.detalleSinRed ?: repository.detalleSinRed
 
-    /** T12b: el aviso gris de la lista (la copia, la búsqueda sin red o el servidor que contestó mal); null = al día. */
-    val avisoDeLaLista = repository.avisoDeLaLista
-
     fun lecturaDe(page: Int, append: Boolean, search: String?, status: String?, hasMore: Boolean) =
         com.avoqado.pos.orders.data.lecturaDe(page, append, search, status, hasMore)
 
     // MARK: - Local State
-
-    private val _searchText = MutableStateFlow("")
-    val searchText: StateFlow<String> = _searchText.asStateFlow()
-
-    private val _statusFilter = MutableStateFlow<String?>(null)
-    val statusFilter: StateFlow<String?> = _statusFilter.asStateFlow()
 
     private val _selectedOrderId = MutableStateFlow<String?>(null)
     val selectedOrderId: StateFlow<String?> = _selectedOrderId.asStateFlow()

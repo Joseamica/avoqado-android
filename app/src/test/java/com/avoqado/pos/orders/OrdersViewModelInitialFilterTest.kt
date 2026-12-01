@@ -37,6 +37,9 @@ class OrdersViewModelInitialFilterTest {
     @Before
     fun setup() {
         every { repository.orders } returns MutableStateFlow(emptyList())
+        every { repository.avisoDeLaLista } returns kotlinx.coroutines.flow.MutableStateFlow<String?>(null) // D6: la lista que se pinta los combina
+        every { repository.copiaVistaA } returns kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+        every { repository.lecturaDelServidorEn } returns kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
         every { repository.selectedOrder } returns MutableStateFlow(null)
         every { repository.isLoading } returns MutableStateFlow(false)
         every { repository.isLoadingMore } returns MutableStateFlow(false)

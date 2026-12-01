@@ -13,7 +13,9 @@ import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.model.OrderPage
 import com.avoqado.pos.orders.data.model.OrderSummary
+import com.avoqado.pos.orders.presentation.ListaDePedidos
 import com.avoqado.pos.orders.presentation.OrdersViewModel
+import com.avoqado.pos.payment.domain.TextosDeCuentaSinRed
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -95,7 +97,7 @@ class OrdersRelevoDeSesionSinRedTest {
 
     private fun ids() = repository.orders.value.map { it.id }
 
-    @Test fun `Todos y luego Completados antes de la primera respuesta - sin red se ve igual que en develop`() = runTest {
+    @Test fun `Todos y luego Completados antes de la primera respuesta - sin red no se pintan las guardadas`() = runTest {
         repository.loadOrders(page = 1, search = null, status = null) // la gerente en «Todos»: A1 pendiente queda en la copia
         retener = true
         val gerente = vm()
@@ -108,12 +110,18 @@ class OrdersRelevoDeSesionSinRedTest {
         mesera.setStatusFilter("COMPLETED") // y toca «Completados» antes de la primera respuesta
 
         repository.alPerderLaRed() // se cae internet
+        runCurrent()
         val alCaer = ids()
+        val pintadoAlCaer = mesera.lista.value
         retenida.complete(Unit) // la consulta de «Todos» falla sin red
         runCurrent()
 
-        assertEquals("al caer la red: la copia de la sucursal, como en develop", listOf("A1"), alCaer)
-        assertEquals("al fallar la consulta: la copia, como en develop", listOf("A1"), ids())
+        // El repositorio y la copia, como en develop; lo PINTADO bajo «Completados» no son las guardadas (D6).
+        assertEquals("al caer la red: el repositorio enseña la copia, como en develop", listOf("A1"), alCaer)
+        assertEquals("al fallar la consulta: igual", listOf("A1"), ids())
+        val tapada = ListaDePedidos(emptyList(), TextosDeCuentaSinRed.BUSQUEDA_SIN_RED)
+        assertEquals("al caer la red no se pintan", tapada, pintadoAlCaer)
+        assertEquals("al fallar «Todos» tampoco", tapada, mesera.lista.value)
     }
 
     @Test fun `la pagina siguiente en vuelo durante el relevo retira la cuenta pagada y avisa el cierre`() = runTest {
