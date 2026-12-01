@@ -9,6 +9,7 @@ import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import com.avoqado.pos.core.data.lan.DuenoDeCuentas
 import com.avoqado.pos.orders.data.CopiaDeCuentas
 import com.avoqado.pos.orders.data.OrdersRepository
+import com.avoqado.pos.orders.data.horaDeLaCopia
 import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.model.OrderPage
 import com.avoqado.pos.orders.data.model.OrderSummary
@@ -216,6 +217,26 @@ class OrdersRelevoDeSesionTest {
         assertNull(propio.errorMessage.value)
     }
 
+    @Test fun `sin PIN, la lectura del disco que termina tras otro filtro deja el repositorio como en develop`() = runTest {
+        val r = repo()
+        r.loadOrders(page = 1, search = null, status = null) // A1 en la copia
+        lista = { throw UnknownHostException("sin red") }
+        val entro = CompletableDeferred<Unit>()
+        val soltar = CompletableDeferred<Unit>()
+        retenerLectura = entro to soltar
+        val todos = launch { r.loadOrders(page = 1, search = null, status = null) } // falla sin red y queda leyendo el disco
+        entro.await()
+        r.loadOrders(page = 1, search = null, status = "COMPLETED") // otro modelo toca «Completados» sin red
+        assertEquals(TextosDeCuentaSinRed.BUSQUEDA_SIN_RED, r.avisoDeLaLista.value)
+
+        soltar.complete(Unit)
+        todos.join()
+
+        // develop: al terminar la lectura el repositorio enseña la copia de la sucursal con su hora (la pantalla aplica su regla aparte).
+        assertEquals(listOf("A1"), ids(r))
+        assertEquals(TextosDeCuentaSinRed.copiaDeLas(horaDeLaCopia(1_000_000_000L, storage.venueTimezone)), r.avisoDeLaLista.value)
+    }
+
     @Test fun `al cambiar la generacion la lista y el detalle de la sesion anterior se vacian`() = runTest {
         val r = repo()
         r.loadOrders(page = 1, search = null, status = null)
@@ -331,11 +352,14 @@ class OrdersViewModelRelevoDeSesionTest {
         assertEquals("", vm.searchText.value)
         assertNull(vm.selectedOrderId.value)
         assertNull(vm.selectedOrder.value)
-        assertEquals("la lista vuelve a pedirse con la sesión nueva", listOf("B1"), ids())
+        assertEquals("la lista queda vacía: el PIN no pide nada", emptyList<String>(), ids())
         assertEquals(1, repository.currentPage.value)
+
+        vm.autoRefresh() // lo que hace la pantalla al abrir «Pedidos»
+        assertEquals("al abrir se pide con la sesión nueva", listOf("B1"), ids())
     }
 
-    @Test fun `la recarga del relevo no se queda con la respuesta retenida de la sesion anterior`() = runTest {
+    @Test fun `la respuesta retenida de la sesion anterior no se pinta y al abrir se pide con la nueva`() = runTest {
         val retenida = CompletableDeferred<Unit>()
         coEvery { repository.fetchOrders(any(), any(), any(), any()) } coAnswers {
             if (gen == 1L) {
@@ -348,11 +372,60 @@ class OrdersViewModelRelevoDeSesionTest {
         val vm = vm()
         vm.autoRefresh() // en vuelo con la sesión de la gerente
 
-        entra() // la mesera: su recarga no puede quedarse esperando la de la gerente
+        entra() // la mesera
         retenida.complete(Unit)
         runCurrent()
+        assertEquals("la respuesta de la gerente no se pinta", emptyList<String>(), ids())
 
+        vm.autoRefresh() // la mesera abre «Pedidos»
+        runCurrent()
         assertEquals("la lista es la que se pidió con la sesión de la mesera", listOf("B1"), ids())
+    }
+
+    @Test fun `tras el PIN la lista queda vacia y al abrir se pide aunque el reloj estuviera fresco`() = runTest {
+        var pedidas = 0
+        coEvery { repository.fetchOrders(any(), any(), any(), any()) } answers {
+            pedidas++
+            Result.success(OrderPage(listOf(OrderSummary(if (gen == 1L) "A1" else "B1")), total = 1, page = 1, pageCount = 1))
+        }
+        val vm = vm()
+        vm.autoRefresh() // el reloj de la compuerta queda fresco
+        assertEquals(listOf("A1"), ids())
+        val antes = pedidas
+
+        entra()
+        runCurrent()
+        assertEquals("el PIN no pide nada", antes, pedidas)
+        assertEquals(emptyList<String>(), ids())
+        assertNull(repository.avisoDeLaLista.value)
+
+        vm.autoRefresh()
+        runCurrent()
+        assertEquals("al abrir sí sale, con la sesión nueva", antes + 1, pedidas)
+        assertEquals(listOf("B1"), ids())
+    }
+
+    @Test fun `tras el PIN al abrir se pide aunque la compuerta estuviera en espera tras un fallo`() = runTest {
+        var pedidas = 0
+        coEvery { repository.fetchOrders(any(), any(), any(), any()) } answers {
+            pedidas++
+            if (gen == 1L) Result.failure(Exception("Orders HTTP 500"))
+            else Result.success(OrderPage(listOf(OrderSummary("B1")), total = 1, page = 1, pageCount = 1))
+        }
+        val vm = vm()
+        vm.autoRefresh() // falla: la compuerta entra en su espera
+        val antes = pedidas
+
+        entra()
+        runCurrent()
+        assertEquals("el PIN no pide nada", antes, pedidas)
+        assertEquals(emptyList<String>(), ids())
+        assertNull(repository.avisoDeLaLista.value)
+
+        vm.autoRefresh()
+        runCurrent()
+        assertEquals("al abrir sí sale", antes + 1, pedidas)
+        assertEquals(listOf("B1"), ids())
     }
 
     @Test fun `Pedidos abierto con un ViewModel nuevo despues del cambio no ensena lo de la sesion anterior`() = runTest {

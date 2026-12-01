@@ -184,4 +184,58 @@ class OrdersRelevoDeSesionSinRedTest {
         assertNull("el detalle de la gerente no se pinta", repository.selectedOrder.value)
         assertEquals("la copia ya no ofrece X", emptyList<String>(), enLaCopia())
     }
+
+    // Dirección B (Codex código r7): el cambio de usuario no pide nada; la lista se pide al abrir «Pedidos».
+
+    @Test fun `el PIN no pide la lista y el detalle tardio con Pagado retira la cuenta y avisa el cierre`() = runTest {
+        var pedidasDeLista = 0
+        coEvery { repository.fetchOrders(any(), any(), any(), any()) } answers {
+            pedidasDeLista++
+            Result.success(OrderPage(listOf(cuenta("X")), total = 1, page = 1, pageCount = 1))
+        }
+        val gerente = vm()
+        gerente.autoRefresh()
+        assertEquals(listOf("X"), enLaCopia())
+        val respuesta = CompletableDeferred<Unit>()
+        coEvery { repository.fetchOrderDetail("X") } coAnswers {
+            respuesta.await() // el detalle que pidió la gerente tarda; otra caja ya la cobró
+            OrderDetail("X", status = "COMPLETED", paymentStatus = "PAID")
+        }
+        gerente.selectOrder("X")
+        val antes = pedidasDeLista
+
+        entra() // la mesera entra por PIN con el detalle en vuelo
+        runCurrent()
+        assertEquals("el PIN no pide la lista", antes, pedidasDeLista)
+
+        respuesta.complete(Unit)
+        runCurrent()
+        assertEquals("la copia ya no ofrece X", emptyList<String>(), enLaCopia())
+        coVerify(exactly = 1) { dueno.alSaberCerradas("v1", match { "X" in it }, any(), any(), any()) }
+    }
+
+    @Test fun `con el modelo del atajo vivo el PIN no pide nada y Completados se queda`() = runTest {
+        var pedidas = 0
+        coEvery { repository.fetchOrders(any(), any(), any(), any()) } answers {
+            pedidas++
+            val completados = arg<String?>(3) == "COMPLETED"
+            Result.success(OrderPage(listOf(if (completados) cuenta("C1", "COMPLETED", "PAID") else cuenta("A1")), total = 1, page = 1, pageCount = 1))
+        }
+        val pedidos = vm()
+        pedidos.setStatusFilter("COMPLETED")
+        runCurrent()
+        assertEquals(listOf("C1"), ids())
+        val atajo = vm()
+        atajo.usarLibretaPropia() // «Usar puntos» encima de Cobrar
+        val antes = pedidas
+
+        entra()
+        runCurrent()
+        assertEquals("ningún modelo pide nada por el PIN", antes, pedidas)
+        assertEquals("no salen pendientes de «Todos»", emptyList<String>(), ids())
+
+        pedidos.autoRefresh() // la mesera abre «Pedidos», que sigue en «Completados»
+        runCurrent()
+        assertEquals(listOf("C1"), ids())
+    }
 }
