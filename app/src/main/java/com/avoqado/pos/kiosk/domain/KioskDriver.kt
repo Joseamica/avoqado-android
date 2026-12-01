@@ -170,6 +170,7 @@ class KioskDriver @Inject constructor(
         kiosk.onCoachDelete = { touched(); editCoachPin { it.dropLast(1) } }
         kiosk.onCoachRegister = { touched(); coachRegister() }
         kiosk.onCoachCancel = { touched(); closeCoach() }
+        kiosk.onCoachDone = { touched(); doneCoach() }
         // «Imprimir recibo»: `touched` no alarga «Compra confirmada» (KioskState.keepAlive la deja en sus 20 s, r4 #40).
         kiosk.onPrintReceipt = { touched(); printReceipt() }
 
@@ -641,6 +642,16 @@ class KioskDriver @Inject constructor(
         coachPinIdle?.cancel()
         kiosk.backToList()
         refreshNow()
+    }
+
+    /**
+     * Founder (1-dic): «Listo» del aviso de éxito regresa a la lista sin esperar los 6 s. Sólo trae la lista al día: no cancela
+     * nada pendiente (el código de una alumna en camino, una compra, la espera del PIN).
+     */
+    private fun doneCoach() {
+        if (coach()?.aviso !is CoachAviso.Hecho) return
+        kiosk.backToList()
+        pedirListaYa()
     }
 
     private fun editCoachPin(f: (String) -> String) {

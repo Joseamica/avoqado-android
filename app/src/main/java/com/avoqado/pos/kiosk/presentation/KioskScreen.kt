@@ -176,6 +176,7 @@ fun KioskScreen(
                         onDelete = { state.onCoachDelete?.invoke() },
                         onRegister = { state.onCoachRegister?.invoke() },
                         onCancel = { state.onCoachCancel?.invoke() },
+                        onDone = { state.onCoachDone?.invoke() },
                     )
 
                     is KioskContent.Trouble -> Trouble(c) { state.onRestart?.invoke() }

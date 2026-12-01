@@ -400,6 +400,40 @@ class KioskCoachYCompraTest {
         assertEquals(KioskContent.Welcome, kiosk.content.value)
     }
 
+    /**
+     * Founder (1-dic): el aviso de éxito del Coach («✅ Entrada registrada · …») trae «Listo», que regresa a la lista al
+     * instante. No cancela nada pendiente: aquí, el código de una alumna que sigue en camino.
+     */
+    @Test
+    fun `Listo del aviso de exito regresa a la lista al instante y no cancela lo pendiente`() = prueba {
+        val ana = com.avoqado.pos.kiosk.domain.KioskPerson("r1", "Ana Ruiz", false)
+        coEvery { api.roster() } returns Result.success(
+            com.avoqado.pos.kiosk.data.KioskRosterDto("Yoga", "2026-11-30T19:00:00.000Z", "María", listOf(ana), "2026-11-30T19:20:00.000Z", 1_200_000, 0, 1, "c1"),
+        )
+        val codigo = CompletableDeferred<Result<KioskCheckInApi.CodeRequest>>()
+        coEvery { api.requestCode("r1", any()) } coAnswers { codigo.await() }
+        coEvery { api.coachClock(any(), any(), any()) } returns ok(CoachResultado.CLOCKED_IN)
+        arrancar()
+        kiosk.onCheckIn?.invoke(ana.copy(classSessionId = "c1"))
+        runCurrent()
+
+        invocar(kiosk.onCoach)
+        pin("1234")
+        invocar(kiosk.onCoachRegister)
+        assertTrue(coach().aviso is CoachAviso.Hecho)
+        invocar(kiosk.onCoachDone)
+
+        assertTrue("Listo no regresó a la lista", kiosk.content.value is KioskContent.Roster)
+        codigo.complete(Result.success(KioskCheckInApi.CodeRequest.Sent("34", null, true, false, 3, 2, 30_000, false)))
+        runCurrent()
+        val r = kiosk.content.value as KioskContent.Roster
+        assertEquals("el código de la alumna se canceló", com.avoqado.pos.kiosk.domain.KioskCodePanel.Stage.Enter, r.panels.getValue("r1").stage)
+        assertTrue(listOf(CoachResultado.CLOCKED_IN, CoachResultado.CLOCKED_OUT, CoachResultado.CLOCKED_OUT_FROM_BREAK).all {
+            com.avoqado.pos.kiosk.domain.conListo(it)
+        })
+        assertFalse(com.avoqado.pos.kiosk.domain.conListo(CoachResultado.STALE_CLOSED))
+    }
+
     @Test
     fun `el panel Coach no es del reloj, ni la compra confirmada`() {
         assertFalse(tickerOwnsScreen(KioskContent.Coach()))

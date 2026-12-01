@@ -60,5 +60,12 @@ fun textoDelCoach(a: CoachAviso): String = when (a) {
     CoachAviso.NoSupimos -> "No supimos si quedó. Vuelve a poner tu PIN ahora y te decimos cómo quedó"
 }
 
+/**
+ * Founder (1-dic): las salidas de éxito (entrada, salida y salida de descanso, también la repetida que el SERVIDOR contesta con
+ * lo que ya quedó) traen «Listo» para regresar a la lista sin esperar los 6 s. Las de entrada vieja no: piden otra acción.
+ */
+fun conListo(r: CoachResultado): Boolean =
+    r == CoachResultado.CLOCKED_IN || r == CoachResultado.CLOCKED_OUT || r == CoachResultado.CLOCKED_OUT_FROM_BREAK
+
 /** Sin red, «no supimos» y la espera son estados, no errores: van en gris, nunca en el rojo de un PIN incorrecto. */
 fun CoachAviso.esGris(): Boolean = this is CoachAviso.SinConexion || this is CoachAviso.NoSupimos || this is CoachAviso.Espera

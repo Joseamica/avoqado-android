@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -45,6 +46,7 @@ import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.kiosk.domain.CoachAviso
 import com.avoqado.pos.kiosk.domain.KioskContent
 import com.avoqado.pos.kiosk.domain.KioskPrint
+import com.avoqado.pos.kiosk.domain.conListo
 import com.avoqado.pos.kiosk.domain.esGris
 import com.avoqado.pos.kiosk.domain.renglonDeLaCompra
 import com.avoqado.pos.kiosk.domain.resumenDeClases
@@ -581,14 +583,18 @@ internal fun Coach(
     onDelete: () -> Unit,
     onRegister: () -> Unit,
     onCancel: () -> Unit,
+    onDone: () -> Unit = {},
 ) {
     val aviso = content.aviso
     if (aviso is CoachAviso.Hecho) {
-        // El resultado, en grande; se va solo a los 6 s.
+        // El resultado, en grande; se va solo a los 6 s. Founder (1-dic): el de éxito trae «Listo» para no esperarlos.
         Screen {
             Spacer(Modifier.weight(1f))
             Big(textoDelCoach(aviso))
             Spacer(Modifier.weight(1f))
+            if (conListo(aviso.resultado)) {
+                PrimaryAction("Listo", modifier = Modifier.widthIn(max = 420.dp), onClick = onDone)
+            }
         }
         return
     }

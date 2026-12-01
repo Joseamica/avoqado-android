@@ -329,6 +329,9 @@ class KioskState @Inject constructor() {
     var onCoachRegister: (() -> Unit)? = null
     var onCoachCancel: (() -> Unit)? = null
 
+    /** «Listo» del resultado del Coach: a la lista sin esperar los 6 s. */
+    var onCoachDone: (() -> Unit)? = null
+
     /** [Imprimir recibo] de «Compra confirmada». */
     var onPrintReceipt: (() -> Unit)? = null
 
@@ -358,6 +361,7 @@ class KioskState @Inject constructor() {
         onCoachDelete = null
         onCoachRegister = null
         onCoachCancel = null
+        onCoachDone = null
         onPrintReceipt = null
     }
 
