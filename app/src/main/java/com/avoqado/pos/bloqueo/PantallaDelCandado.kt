@@ -77,91 +77,96 @@ fun PantallaDelCandado(
         scope.launch { onEntrar(confirmado) }
     }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(AvoqadoTheme.spacing.xl),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md, Alignment.CenterVertically),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Lock,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(32.dp),
-            )
-            Text(
-                text = encabezado,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = "Escribe tu PIN",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = "Entra quien lo escriba, con su nombre y sus permisos.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            // Si otra persona no puede entrar, se dice ANTES de escribir.
-            estado.avisoDelRelevo?.let {
+        Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(AvoqadoTheme.spacing.xl),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md, Alignment.CenterVertically),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(32.dp),
+                )
                 Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = encabezado,
+                    style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
-            }
-            Column(modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                // La cuenta regresiva se lee completa; los dígitos, en gris, no hacen nada mientras corre.
-                if (enEspera) {
+                Text(
+                    text = "Escribe tu PIN",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Entra quien lo escriba, con su nombre y sus permisos.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                // Si otra persona no puede entrar, se dice ANTES de escribir.
+                estado.avisoDelRelevo?.let {
                     Text(
-                        text = textoDeEspera(estado.esperaSegundos),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
                 }
-                Box(modifier = Modifier.alpha(if (enEspera) 0.38f else 1f)) {
-                    PinPadView(
-                        pin = pin,
-                        leerPin = { pin },
-                        onPinChange = { if (!estado.enviando && !enEspera) pin = it },
-                        maxLength = 10,
-                        minLength = 4,
-                        compact = true,
-                        onConfirmar = entrar,
-                        aviso = if (enEspera) null else estado.error,
+                Column(modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    // La cuenta regresiva se lee completa; los dígitos, en gris, no hacen nada mientras corre.
+                    if (enEspera) {
+                        Text(
+                            text = textoDeEspera(estado.esperaSegundos),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    Box(modifier = Modifier.alpha(if (enEspera) 0.38f else 1f)) {
+                        PinPadView(
+                            pin = pin,
+                            leerPin = { pin },
+                            onPinChange = { if (!estado.enviando && !enEspera) pin = it },
+                            maxLength = 10,
+                            minLength = 4,
+                            compact = true,
+                            onConfirmar = entrar,
+                            aviso = if (enEspera) null else estado.error,
+                        )
+                    }
+                    Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+                    PrimaryButton(
+                        text = "Entrar",
+                        onClick = entrar,
+                        enabled = puedeEntrar,
+                        isLoading = estado.enviando,
+                        fullWidth = true,
                     )
                 }
-                Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-                PrimaryButton(
-                    text = "Entrar",
-                    onClick = entrar,
-                    enabled = puedeEntrar,
-                    isLoading = estado.enviando,
-                    fullWidth = true,
-                )
+                if (estado.nombre.isNotBlank()) {
+                    Text(
+                        text = "Ahora está a nombre de ${estado.nombre}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
-            if (estado.nombre.isNotBlank()) {
-                Text(
-                    text = "Ahora está a nombre de ${estado.nombre}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
+            // «Cerrar sesión» y el aviso de su freno, fijos abajo y fuera de lo que se desplaza: siempre a la vista, también en una ventana
+            // chica de WINDOWS (Codex bloqueo r2; founder, «A, en reposo»).
             avisoDeSesion?.let { aviso ->
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
-                    modifier = Modifier.widthIn(max = 420.dp),
+                    modifier = Modifier.widthIn(max = 420.dp).padding(horizontal = AvoqadoTheme.spacing.md),
                 ) {
                     Column(modifier = Modifier.padding(AvoqadoTheme.spacing.md), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(aviso, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -169,7 +174,7 @@ fun PantallaDelCandado(
                     }
                 }
             }
-            TextButton(onClick = onCerrarSesion) { Text("Cerrar sesión") }
+            TextButton(onClick = onCerrarSesion, modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm)) { Text("Cerrar sesión") }
         }
     }
 }
