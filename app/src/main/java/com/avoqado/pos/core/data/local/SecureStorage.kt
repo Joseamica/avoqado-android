@@ -1099,7 +1099,11 @@ class SecureStorage @Inject constructor(
     @Synchronized
     fun escribirVerificadorDePin(v: com.avoqado.pos.bloqueo.VerificadorDePin): Boolean {
         if (!v.esDe(sesionDelCandado)) return false
-        val pin = com.avoqado.pos.bloqueo.PinDeLaSesion(v.sid, v.pinVersion, tienePin = true)
+        // Codex bloqueo r1 #1: si ya se conoce una versión MÁS NUEVA (la huella trajo el PIN cambiado o quitado), se queda con lo suyo
+        // y este verificador queda «viejo»: una confirmación tardía no regresa la versión ni revive un PIN quitado.
+        val previo = pinDeLaSesion?.takeIf { it.sid == v.sid }
+        val pin = previo?.takeIf { com.avoqado.pos.bloqueo.versionMasNueva(it.version, v.pinVersion) != v.pinVersion }
+            ?: com.avoqado.pos.bloqueo.PinDeLaSesion(v.sid, v.pinVersion, tienePin = true)
         return prefs.edit()
             .putString(KEY_VERIFICADOR_DE_PIN, com.avoqado.pos.bloqueo.VerificadorDePin.escribir(v))
             .putString(KEY_PIN_DE_LA_SESION, JSON_DEL_CANDADO.encodeToString(com.avoqado.pos.bloqueo.PinDeLaSesion.serializer(), pin))
@@ -1115,6 +1119,8 @@ class SecureStorage @Inject constructor(
         if (generacion != sello) return false
         val sid = com.avoqado.pos.bloqueo.sidDelToken(accessToken) ?: return false
         val previo = pinDeLaSesion?.takeIf { it.sid == sid }
+        // Codex bloqueo r1 #1: una huella que salió antes de un cambio ya conocido (versión más vieja) no toca nada.
+        if (previo != null && version != null && com.avoqado.pos.bloqueo.versionMasNueva(previo.version, version) != version) return true
         val nuevo = com.avoqado.pos.bloqueo.PinDeLaSesion(sid, version ?: previo?.version, tienePin ?: previo?.tienePin)
         if (nuevo == previo) return true
         return prefs.edit()

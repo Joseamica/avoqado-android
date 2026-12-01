@@ -144,6 +144,45 @@ class VerificadorDePinTest {
         assertEquals("sv-ana:4", s.pinDeLaSesion?.version)
     }
 
+    // Codex bloqueo r1 #1: manda la versión MÁS NUEVA conocida; lo que llega tarde con una más vieja no la regresa.
+
+    @Test
+    fun `P1 un Entrar confirmado con el PIN anterior que llega tarde no regresa la version`() {
+        val (s, values) = almacen()
+        conSesion(s, values)
+        val sello = s.generacion
+        assertTrue(s.guardarVerificadorDePinSi(sello, verificador(version = "sv-ana:3")))
+        // La ADMINISTRADORA cambia el PIN: la huella trae la versión nueva.
+        assertTrue(s.guardarPinDeLaSesionSi(sello, "sv-ana:4", true))
+        // Llega tarde la confirmación de «Entrar» que el SERVIDOR dio con el PIN anterior.
+        s.guardarVerificadorDePinSi(sello, verificador(version = "sv-ana:3"))
+        assertEquals("sv-ana:4", s.pinDeLaSesion?.version)
+        assertEquals(EstadoDelVerificador.VIEJO, estadoDelVerificador(s.verificadorDePin, s.sesionDelCandado, s.pinDeLaSesion?.version))
+    }
+
+    @Test
+    fun `P1 un PIN quitado no revive con una confirmacion tardia`() {
+        val (s, values) = almacen()
+        conSesion(s, values)
+        val sello = s.generacion
+        assertTrue(s.guardarVerificadorDePinSi(sello, verificador(version = "sv-ana:3")))
+        assertTrue(s.guardarPinDeLaSesionSi(sello, "sv-ana:4", false))
+        s.guardarVerificadorDePinSi(sello, verificador(version = "sv-ana:3"))
+        assertEquals("sv-ana:4", s.pinDeLaSesion?.version)
+        assertEquals("Sigue sin PIN: el candado no se arma con el anterior", false, s.pinDeLaSesion?.tienePin)
+    }
+
+    @Test
+    fun `P1 una huella tardia no regresa la version que ya se aprendio y el contador se compara como numero`() {
+        val (s, values) = almacen()
+        conSesion(s, values)
+        val sello = s.generacion
+        assertTrue(s.guardarVerificadorDePinSi(sello, verificador(version = "sv-ana:10")))
+        s.guardarPinDeLaSesionSi(sello, "sv-ana:9", true)
+        assertEquals("sv-ana:10", s.pinDeLaSesion?.version)
+        assertEquals(EstadoDelVerificador.VIGENTE, estadoDelVerificador(s.verificadorDePin, s.sesionDelCandado, s.pinDeLaSesion?.version))
+    }
+
     /** Un [SecureStorage] sin Android: sus preferencias cifradas son un mapa en memoria (patrón de `SolicitudesDeTarjetaTest`). */
     object AlmacenDePrueba {
         fun nuevo(): Pair<SecureStorage, MutableMap<String, String?>> {

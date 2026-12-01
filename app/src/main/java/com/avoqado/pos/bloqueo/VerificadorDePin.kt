@@ -95,6 +95,20 @@ fun estadoDelVerificador(v: VerificadorDePin?, sesion: SesionDelCandado?, ultima
     else -> EstadoDelVerificador.VIEJO
 }
 
+/**
+ * La versión del PIN que manda entre la que ya se conoce y la que [llega] (Codex bloqueo r1 #1): la MÁS NUEVA, no la última que se
+ * escribió. Una confirmación que el SERVIDOR dio con el PIN anterior y llega después de la huella nueva no regresa la versión. Del
+ * mismo `"<id de StaffVenue>:<contador>"` gana el contador mayor (como número); si no se pueden comparar (otra fila de StaffVenue o
+ * forma rara), gana la que llega, como antes. null = no se dijo nada.
+ */
+fun versionMasNueva(conocida: String?, llega: String?): String? {
+    if (conocida == null || llega == null) return llega ?: conocida
+    val c = conocida.substringAfterLast(':').toIntOrNull()
+    val l = llega.substringAfterLast(':').toIntOrNull()
+    val mismaFila = conocida.substringBeforeLast(':', "") == llega.substringBeforeLast(':', "")
+    return if (mismaFila && c != null && l != null && c > l) conocida else llega
+}
+
 /** El `sid` del token (sin verificar la firma: sólo dice a qué sesión pertenece lo guardado). null = token legacy o ilegible. */
 fun sidDelToken(token: String?): String? = runCatching {
     val cuerpo = token?.split('.')?.getOrNull(1) ?: return null
