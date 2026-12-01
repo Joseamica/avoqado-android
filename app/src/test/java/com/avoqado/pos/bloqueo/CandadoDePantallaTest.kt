@@ -383,14 +383,17 @@ class CandadoDePantallaTest {
         assertEquals(ResultadoDelDestape.ABIERTA, candado.destapar("1234"))
     }
 
-    @Test fun `P1 la espera de 30 segundos nunca bloquea el PIN propio`() = runTest {
+    @Test fun `P1 tras 3 PIN rechazados la titular tambien espera los 30 segundos`() = runTest {
+        // Como un celular: nadie puede adivinar el verificador a velocidad de dedo, ni la titular se salta la espera.
         assertTrue(tapada())
         fuente.respuesta = RespuestaDelServidor.Incorrecto
         repeat(3) { candado.destapar("0000") }
         candado.tic()
         assertTrue(candado.estado.value.esperaSegundos > 0)
-        assertEquals("La titular entra con su PIN aunque corra la espera", ResultadoDelDestape.ABIERTA, candado.destapar("1234"))
-        assertEquals("Sin llamar al SERVIDOR", 3, fuente.llamadas.size)
+        assertEquals(ResultadoDelDestape.SIGUE_TAPADA, candado.destapar("1234"))
+        assertEquals("Con la espera no se revisa ningún PIN", 3, fuente.llamadas.size)
+        pared += 31_000
+        assertEquals(ResultadoDelDestape.ABIERTA, candado.destapar("1234"))
     }
 
     @Test fun `P1 otra sesion destapa y reinicia`() = runTest {

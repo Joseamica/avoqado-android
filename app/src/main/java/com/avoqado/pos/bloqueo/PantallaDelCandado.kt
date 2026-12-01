@@ -1,6 +1,7 @@
 package com.avoqado.pos.bloqueo
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -65,8 +67,8 @@ fun PantallaDelCandado(
     var pin by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val enEspera = estado.esperaSegundos > 0
-    // Con la espera de 3 PIN malos se sigue escribiendo: la titular entra con el suyo (Codex bloqueo r1 #5); otro PIN espera.
-    val puedeEntrar = pin.length in 4..10 && !estado.enviando
+    // Con la espera de 3 PIN rechazados, dígitos y «Entrar» en gris con la cuenta regresiva; «Cerrar sesión» siempre activo.
+    val puedeEntrar = pin.length in 4..10 && !estado.enviando && !enEspera
     val entrar: () -> Unit = entrar@{
         if (!puedeEntrar) return@entrar
         // Se manda el PIN que se confirmó y se borra de la pantalla en el mismo toque (como «Cambiar usuario»).
@@ -117,16 +119,27 @@ fun PantallaDelCandado(
                 )
             }
             Column(modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                PinPadView(
-                    pin = pin,
-                    leerPin = { pin },
-                    onPinChange = { if (!estado.enviando) pin = it },
-                    maxLength = 10,
-                    minLength = 4,
-                    compact = true,
-                    onConfirmar = entrar,
-                    aviso = if (enEspera) textoDeEspera(estado.esperaSegundos) else estado.error,
-                )
+                // La cuenta regresiva se lee completa; los dígitos, en gris, no hacen nada mientras corre.
+                if (enEspera) {
+                    Text(
+                        text = textoDeEspera(estado.esperaSegundos),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                Box(modifier = Modifier.alpha(if (enEspera) 0.38f else 1f)) {
+                    PinPadView(
+                        pin = pin,
+                        leerPin = { pin },
+                        onPinChange = { if (!estado.enviando && !enEspera) pin = it },
+                        maxLength = 10,
+                        minLength = 4,
+                        compact = true,
+                        onConfirmar = entrar,
+                        aviso = if (enEspera) null else estado.error,
+                    )
+                }
                 Spacer(Modifier.height(AvoqadoTheme.spacing.md))
                 PrimaryButton(
                     text = "Entrar",
