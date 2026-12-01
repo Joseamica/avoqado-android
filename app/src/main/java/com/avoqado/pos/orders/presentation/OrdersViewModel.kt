@@ -16,10 +16,7 @@ import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.routing.RoutableItem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,6 +56,11 @@ class OrdersViewModel @Inject constructor(
      */
     private val red: ConnectivityMonitor? = null,
 ) : ViewModel() {
+
+    // Relevo de sesión (orders:read-all): un modelo nuevo nunca arranca con la lista ni el detalle de la persona anterior. Va PRIMERO,
+    // antes de cualquier propiedad que lea los flujos del repositorio. La generación va explícita: el valor por defecto lo calcula el
+    // repositorio con su propio campo.
+    init { repository.alCambiarLaSesion(secureStorage.generacion) }
 
     // MARK: - Refresco (spec estrategia-de-refresco)
 
@@ -123,9 +125,6 @@ class OrdersViewModel @Inject constructor(
 
     // MARK: - Init
 
-    /** El observador de la búsqueda ([observeSearch]): el relevo lo apaga para vaciar el texto sin que eso pida la lista. */
-    private var observadorDeBusqueda: kotlinx.coroutines.Job? = null
-
     init {
         // La carga inicial la dispara la UI vía el gate (autoRefresh).
         observeSearch()
@@ -133,33 +132,12 @@ class OrdersViewModel @Inject constructor(
     }
 
     /**
-     * Relevo de sesión (orders:read-all): en una PC compartida entra otra persona con su PIN. Lo de la anterior se vacía (búsqueda,
-     * página, selección, lista y detalle), también si «Pedidos» se abre con un ViewModel nuevo después del cambio (la primera emisión
-     * se lo dice al repositorio). El PIN no pide nada (Codex código r7: una recarga aquí podía guardar como pendiente una cuenta que
-     * ya se pagó, y la del atajo «Usar puntos» pintaba pendientes bajo otro filtro): la lista se pide al ABRIR «Pedidos», y para que
-     * esa petición salga aunque el reloj de la compuerta siga fresco o en espera tras un fallo de la sesión anterior, aquí se limpia.
+     * Relevo de sesión (orders:read-all): quien entra por PIN estrena «Pedidos» (la navegación se rehace con `contentKey`) y este modelo,
+     * si sigue vivo, se queda sin pantalla. Por eso sólo le avisa al repositorio, que deja de pintar lo de la persona anterior: frente a
+     * develop no cambia cuándo sale, se une, se salta o se corta ninguna petición (Codex código r7, r8 y r9).
      */
     private fun observarLaSesion() {
-        viewModelScope.launch {
-            var vista: Long? = null
-            secureStorage.generacionDeSesion.collect { generacion ->
-                repository.alCambiarLaSesion(generacion)
-                val antes = vista
-                vista = generacion
-                if (antes == null || generacion <= antes) return@collect
-                // La página en vuelo de la sesión anterior NO se corta (ni aquí ni en `refreshNow`): su respuesta pone la copia al
-                // día y avisa los cierres, como sin relevo; no se pinta porque ya no es la consulta vigente.
-                cargandoMas = null
-                // Codex código r8 #1: vaciar la búsqueda NO pide nada (este modelo puede seguir vivo sin pantalla). El observador se
-                // apaga antes (con lo que tuviera pendiente) y vuelve a arrancar limpio: su drop(1) descarta el texto vacío.
-                observadorDeBusqueda?.cancel()
-                _searchText.value = ""
-                observeSearch()
-                clearSelection()
-                gate.invalidate()
-                gate.resetCooldown()
-            }
-        }
+        viewModelScope.launch { secureStorage.generacionDeSesion.collect { repository.alCambiarLaSesion(it) } }
     }
 
     // MARK: - Public Methods
@@ -397,16 +375,7 @@ class OrdersViewModel @Inject constructor(
                 delay(Necesidad.esperaTras(intentos++))
                 // Dentro de este bloque: una sola consulta a la vez, y otra selección, irse la red o cerrar «Pedidos» la
                 // cortan con su llamada; como es un reintento, lo que se veía se queda (Codex r2 #3, r3 #2 y #3).
-                // Relevo de sesión: si lo que la corta es que entró otra persona, la consulta sigue: su respuesta pone la copia al
-                // día (no se pinta). Por eso corre aparte y se corta a mano.
-                val sesion = secureStorage.generacion
-                val intento = viewModelScope.launch { cargarDetalle(id, reintento = true) }
-                try {
-                    intento.join()
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    if (secureStorage.generacion == sesion) withContext(NonCancellable) { intento.cancelAndJoin() }
-                    throw e
-                }
+                cargarDetalle(id, reintento = true)
             }
         }
     }
@@ -450,7 +419,7 @@ class OrdersViewModel @Inject constructor(
 
     @OptIn(FlowPreview::class)
     private fun observeSearch() {
-        observadorDeBusqueda = viewModelScope.launch {
+        viewModelScope.launch {
             _searchText
                 // drop(1) ANTES del debounce: la emisión inicial cruda no es una
                 // búsqueda del usuario (la lección del fix de Transacciones — con
