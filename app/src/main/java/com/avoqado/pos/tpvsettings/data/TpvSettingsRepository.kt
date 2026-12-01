@@ -1230,9 +1230,15 @@ internal data class VenueSettingsData(
     val sessionPinVersion: kotlinx.serialization.json.JsonPrimitive? = null,
     val sessionHasPin: Boolean? = null,
 ) {
-    /** El ajuste del bloqueo de ESTE aparato, venga en `deviceTerminal` o al lado. null = el SERVIDOR no lo mandó. */
+    /**
+     * El ajuste del bloqueo de ESTE aparato, venga en `deviceTerminal` o al lado. null = se conserva lo que había: el SERVIDOR no lo
+     * pudo leer (`screenLock: failed`) o no reconoció al aparato en esta petición (`not_applicable`; también pasa si no viajó su
+     * identidad). Sin el campo y sin `componentsStatus.screenLock` es un SERVIDOR viejo, que no conoce el candado ni su ruta de destape:
+     * el candado se apaga y se quita solo, como en una instalación nueva con ese servidor (Codex bloqueo r1 #7).
+     */
     fun bloqueoDelAparato(): com.avoqado.pos.bloqueo.AjusteDelBloqueo? {
-        val prendido = deviceTerminal?.screenLockEnabled ?: screenLockEnabled ?: return null
+        val prendido = deviceTerminal?.screenLockEnabled ?: screenLockEnabled
+            ?: return if (componentsStatus?.screenLock == null) com.avoqado.pos.bloqueo.AjusteDelBloqueo() else null
         val minutos = (deviceTerminal?.screenLockMinutes ?: screenLockMinutes)
             ?.takeIf { it in com.avoqado.pos.bloqueo.AjusteDelBloqueo.MINUTOS }
             ?: com.avoqado.pos.bloqueo.AjusteDelBloqueo.MINUTOS_DE_FABRICA
@@ -1258,6 +1264,8 @@ internal data class ComponentsStatusDto(
     /** Cubre la fila entera de `VenueSettings`: el panel de promociones Y `managerPinOverrideEnabled`. */
     val promotionsPanel: String? = null,
     val customerDisplay: String? = null,
+    /** Bloqueo de pantalla (hz:5e806e4b): `failed` = conserva el ajuste; ausente (SERVIDOR viejo) o `not_applicable` = no aplica. */
+    val screenLock: String? = null,
 ) {
     val anyFailed: Boolean
         get() = listOf(receipt, plan, promotionsPanel, customerDisplay).any { it == FAILED }

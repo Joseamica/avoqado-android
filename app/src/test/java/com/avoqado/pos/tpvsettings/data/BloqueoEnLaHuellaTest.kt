@@ -23,9 +23,19 @@ class BloqueoEnLaHuellaTest {
         assertEquals(AjusteDelBloqueo(prendido = false, minutos = 10, soportado = true), alLado.bloqueoDelAparato())
     }
 
-    @Test fun `P1 un servidor viejo no lo manda y unos minutos raros caen a los de fabrica`() {
-        assertNull(datos("""{"data":{}}""").bloqueoDelAparato())
+    @Test fun `P1 unos minutos raros caen a los de fabrica`() {
         assertEquals(2, datos("""{"data":{"screenLockEnabled":true,"screenLockMinutes":7}}""").bloqueoDelAparato()?.minutos)
+    }
+
+    @Test fun `P1 con un servidor viejo el candado se apaga y si no se pudo leer o no reconocio al aparato se conserva`() {
+        // Codex bloqueo r1 #7: el SERVIDOR vuelve a la versión anterior. Su respuesta no trae el bloqueo ni `componentsStatus.screenLock`:
+        // el candado se apaga y se quita (como una instalación nueva con ese servidor); nadie se queda fuera con una ruta que ya no existe.
+        val apagado = AjusteDelBloqueo()
+        assertEquals(apagado, datos("""{"data":{}}""").bloqueoDelAparato())
+        assertEquals(apagado, datos("""{"data":{"componentsStatus":{"receipt":"ok"}}}""").bloqueoDelAparato())
+        // «failed» = no pudo leerlo, y «not_applicable» = no reconoció al aparato en ESTA petición (p. ej. sin su identidad): se conserva.
+        assertNull(datos("""{"data":{"componentsStatus":{"screenLock":"failed"}}}""").bloqueoDelAparato())
+        assertNull(datos("""{"data":{"componentsStatus":{"screenLock":"not_applicable"}}}""").bloqueoDelAparato())
     }
 
     @Test fun `P1 la version del PIN se lee como texto aunque venga como numero`() {
