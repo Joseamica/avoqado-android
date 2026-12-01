@@ -128,8 +128,6 @@ class OrdersViewModel @Inject constructor(
         // La carga inicial la dispara la UI vía el gate (autoRefresh).
         observeSearch()
         observarLaSesion()
-        // D6: «Pedidos» abre en «Todos» y sin búsqueda: ésa es la consulta que se ve, no la que otra pantalla dejó a medias.
-        viewModelScope.launch { repository.alCambiarLaConsulta(null, null) }
     }
 
     /**
@@ -157,30 +155,15 @@ class OrdersViewModel @Inject constructor(
     }
 
     /**
-     * La lista se pide con la sesión vigente. Va como manual: ni el reloj ni la espera tras fallos de la sesión anterior la frenan.
+     * La lista se pide con la sesión vigente. Si había una recarga en vuelo de la anterior, el gate une a ésta con aquélla y su
+     * respuesta se descarta (sello): al terminar se pide otra. Va como manual: ni el reloj ni la espera tras fallos de la sesión
+     * anterior la frenan.
      */
     private fun recargarConLaSesion(generacion: Long) {
-        viewModelScope.launch { recargarMientras(manual = true) { secureStorage.generacion == generacion } }
-    }
-
-    /**
-     * Pide la lista de lo que se ve. Si el gate la une a una consulta en vuelo de otra identidad (otra persona, otro filtro u otra
-     * búsqueda), la respuesta de aquélla no se pinta: al terminar se pide otra mientras [sigue] siendo lo que se ve.
-     */
-    private suspend fun recargarMientras(manual: Boolean, sigue: () -> Boolean) {
         gate.invalidate()
-        while (gate.run(workInProgress = { false }, manual = manual, block = ::refreshNow) == RefreshOutcome.Joined && sigue()) {
-            gate.invalidate()
-        }
-    }
-
-    /** D6: otro filtro u otra búsqueda es otra consulta desde el toque, no desde que sale su petición. */
-    private fun alCambiarLaConsulta() {
-        val search = _searchText.value.takeIf { it.isNotBlank() }
-        val status = _statusFilter.value
         viewModelScope.launch {
-            repository.alCambiarLaConsulta(search, status)
-            recargarMientras(manual = false) { _searchText.value.takeIf { it.isNotBlank() } == search && _statusFilter.value == status }
+            while (gate.run(workInProgress = { false }, manual = true, block = ::refreshNow) == RefreshOutcome.Joined &&
+                secureStorage.generacion == generacion) gate.invalidate()
         }
     }
 
@@ -193,7 +176,7 @@ class OrdersViewModel @Inject constructor(
     fun setStatusFilter(status: String?) {
         _statusFilter.value = status
         // Otro filtro = otra identidad (spec §4.4): invalida el TTL y re-pide.
-        alCambiarLaConsulta()
+        invalidateAndRefresh()
     }
 
     /** Final fix ronda 2 (R2-3): el «Cargar más» en vuelo; una lectura nueva de la página 1 lo corta. */
@@ -481,7 +464,7 @@ class OrdersViewModel @Inject constructor(
                 .drop(1)
                 .debounce(400)
                 .distinctUntilChanged()
-                .collect { alCambiarLaConsulta() }
+                .collect { invalidateAndRefresh() }
         }
     }
 }
