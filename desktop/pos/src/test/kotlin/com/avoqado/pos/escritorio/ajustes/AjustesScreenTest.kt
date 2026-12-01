@@ -46,8 +46,11 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.escritorio.BancoDeEscritorio
 import com.avoqado.pos.settings.ajustes.AjustesScreen
 import com.avoqado.pos.settings.ajustes.AlRegresar
+import com.avoqado.pos.maquina.TEXTO_SIN_PERMISO
 import com.avoqado.pos.settings.ajustes.AlSalir
 import com.avoqado.pos.settings.ajustes.ConTitulo
+import com.avoqado.pos.settings.ajustes.ContenidosDelPos
+import com.avoqado.pos.settings.ajustes.ContextoDeAjustes
 import com.avoqado.pos.settings.ajustes.DestinoDeAjuste
 import com.avoqado.pos.settings.ajustes.EntradaDeAjuste
 import com.avoqado.pos.settings.ajustes.FuenteDeAjuste
@@ -55,6 +58,7 @@ import com.avoqado.pos.settings.ajustes.IdsDeAjustes
 import com.avoqado.pos.settings.ajustes.SeccionDeAjustes
 import com.avoqado.pos.settings.ajustes.VentanaDeAjustes
 import com.avoqado.pos.settings.ajustes.anchaPara
+import com.avoqado.pos.settings.ajustes.catalogoDelPos
 import com.avoqado.pos.settings.ajustes.combinar
 import com.avoqado.pos.settings.ajustes.entradasDe
 import com.avoqado.pos.settings.ajustes.rememberEstadoDeAjustes
@@ -140,10 +144,10 @@ class AjustesScreenTest {
         ancho: Dp = 1280.dp,
         idInicial: String? = null,
         fuentes: List<FuenteDeAjuste> = emptyList(),
+        base: List<EntradaDeAjuste> = catalogo(),
     ): MutableState<Dp> {
         banco.preparar()
         val anchoActual = mutableStateOf(ancho)
-        val base = catalogo()
         setContent {
             ConfiguracionDeAndroid(anchoActual.value, 800.dp) {
                 AvoqadoTheme(darkTheme = false) {
@@ -417,6 +421,57 @@ class AjustesScreenTest {
         izquierda(hasTestTag("ajuste:panelx")).performClick()
         assertEquals(listOf("https://x", "https://x"), enlaces)
         onNodeWithText("LISTA DE IMPRESORAS").assertExists()
+    }
+
+    @Test fun `con la pagina ocupada una liga no abre el navegador ni desde el buscador ni desde los vecinos`() = runComposeUiTest {
+        // «Bloqueada» no tiene ligas vecinas: para los vecinos, una página que veta igual, en Hardware junto a «Panel X».
+        val fuente = object : FuenteDeAjuste {
+            @Composable override fun entradas() = listOf(
+                entrada("ocupada", SeccionDeAjustes.HARDWARE, "Ocupada", "Veta la salida",
+                    DestinoDeAjuste.Pagina(contenido = { control -> control.AlSalir { !ocupado }; Text("PÁGINA OCUPADA") })),
+            )
+        }
+        montar(fuentes = listOf(fuente))
+        abrirBloqueada()
+        ocupado = true
+        buscar("Panel")
+        izquierda(hasTestTag("ajuste:panelx")).performClick()   // resultado del buscador
+        assertEquals(emptyList<String>(), enlaces)
+        onNodeWithText("PÁGINA BLOQUEADA").assertExists()
+
+        onNodeWithTag("ajustes-buscador").performTextClearance()
+        ocupado = false
+        izquierda(hasText("Este aparato")).performClick()
+        izquierda(hasText("Hardware y aparatos")).performClick()
+        derecha(hasTestTag("ajuste:ocupada")).performClick()
+        ocupado = true
+        izquierda(hasTestTag("ajuste:panelx")).performClick()   // vecino
+        assertEquals(emptyList<String>(), enlaces)
+        onNodeWithText("PÁGINA OCUPADA").assertExists()
+
+        ocupado = false   // sin recomponer: se pregunta en el momento del toque
+        izquierda(hasTestTag("ajuste:panelx")).performClick()
+        assertEquals(listOf("https://x"), enlaces)
+    }
+
+    @Test fun `lo gris dice por que tambien en la lista de vecinos`() = runComposeUiTest {
+        montar()
+        izquierda(hasText("Este aparato")).performClick()
+        derecha(hasTestTag("ajuste:modo")).performClick()
+        onNodeWithText("PÁGINA MODO").assertExists()
+        izquierda(hasText("Pide a un gerente")).assertExists()
+    }
+
+    @Test fun `un cajero de WINDOWS que busca quickpay ve por que esta en gris`() = runComposeUiTest {
+        val pagina = DestinoDeAjuste.Pagina({})
+        val ctx = ContextoDeAjustes(
+            esEscritorio = true, esAdministrador = false, puedeConfigurarMaquina = false, venueSlug = "x",
+            impresorasGuardadas = 0, pantallaDelClienteDetectada = false, barrasEscondidas = false, modoActual = "Mostrador",
+        )
+        montar(base = catalogoDelPos(ctx, ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina)))
+        buscar("quickpay")
+        izquierda(hasTestTag("ajuste:${IdsDeAjustes.MAQUINA_DE_EFECTIVO}")).assertIsNotEnabled()
+        izquierda(hasText(TEXTO_SIN_PERMISO)).assertExists()
     }
 
     @Test fun `una fuente nueva aparece sin tocar nada mas`() = runComposeUiTest {

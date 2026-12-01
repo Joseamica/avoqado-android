@@ -174,5 +174,13 @@ class CatalogoDelPosTest {
         trae("kiosco", IdsDeAjustes.PANTALLA_DEL_CLIENTE)
         trae("les debe a clientes", IdsDeAjustes.MAQUINA_DE_EFECTIVO)
         trae("salir de la app", IdsDeAjustes.ESCONDER_BARRAS)
+
+        // los botones de «Configurar impresora» por su nombre exacto, y con palabras sueltas (Codex código r1 #5)
+        trae("Imprimir página de prueba", IdsDeAjustes.IMPRESORAS)
+        trae("Abrir cajón de dinero", IdsDeAjustes.IMPRESORAS)
+        trae("impresión", IdsDeAjustes.IMPRESORAS)
+        trae("cajon impresora", IdsDeAjustes.IMPRESORAS)
+        trae("impresora cajon", IdsDeAjustes.IMPRESORAS)
+        assertTrue(buscar(c, "cajon zzzz").isEmpty())
     }
 }

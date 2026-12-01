@@ -90,7 +90,7 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
                 "impresora", "cajón", "comanda", "ticket", "cocina", "etiquetas",
                 "imprimir recibos automáticamente", "imprimir comandas automáticamente",
                 "abrir cajón en ventas de efectivo", "conector del cajón", "copias", "ancho de papel",
-                "recorrer a la derecha", "tabla de acentos", "página de prueba", "imprimir prueba",
+                "recorrer a la derecha", "tabla de acentos", "página de prueba", "imprimir prueba", "abrir cajón", "impresión",
                 "bluetooth", "usb", "puerto", "dirección ip", "buscar de nuevo", "agregar impresora",
             ),
         ),

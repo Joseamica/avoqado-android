@@ -44,6 +44,18 @@ class BuscadorDeAjustesTest {
     }
 
     @Test
+    fun `varias palabras encuentran si cada una esta en algun texto, en cualquier orden`() {
+        assertEquals(1, buscar(listOf(imp), "cajon impresora").size)
+        assertEquals(1, buscar(listOf(imp), "impresora  cajón").size)
+        assertEquals(1, buscar(listOf(imp), "comanda hardware").size)
+    }
+
+    @Test
+    fun `una palabra que no esta en ningun texto deja vacio`() {
+        assertTrue(buscar(listOf(imp), "cajon xyz").isEmpty())
+    }
+
+    @Test
     fun `conserva el orden del catalogo`() {
         val a = entrada("a", "Cajón de efectivo")
         val b = entrada("b", "Zeta")

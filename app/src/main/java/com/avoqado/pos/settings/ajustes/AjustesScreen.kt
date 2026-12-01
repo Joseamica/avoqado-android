@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -189,7 +190,8 @@ fun VentanaDeAjustes(
  * «Ajustes» como Square: dos columnas desde 840 dp, una en pantallas angostas. Un solo árbol para cualquier ancho (F4): la
  * página abierta está siempre en el mismo lugar con `key(id)`, así cruzar los 840 dp no borra lo escrito.
  *
- * Toda salida (✕, «←», un vecino, un resultado del buscador, la tarjeta del modo) pregunta antes a la página (F1) y todo
+ * Toda salida (✕, «←», un vecino, un resultado del buscador, la tarjeta del modo, una liga al panel) pregunta antes a la
+ * página (F1) y todo
  * toque pasa por [accionAlTocar] (F7). El buscador nunca tapa la página: en ancha sus resultados van en la izquierda y en
  * angosta sólo existe en la raíz.
  */
@@ -213,7 +215,8 @@ fun AjustesScreen(
         tocar = { entrada, deVecinos ->
             when (val accion = accionAlTocar(entrada, estado.pila, deVecinos)) {
                 is AccionDeAjuste.Navegar -> estado.ir(accion.pila)
-                is AccionDeAjuste.AbrirEnlace -> { abrirEnlace(accion.url); false }
+                // Abrir el navegador también es salir: lo veta la página abierta, desde la lista, los vecinos o el buscador.
+                is AccionDeAjuste.AbrirEnlace -> { if (estado.puedeSalir()) abrirEnlace(accion.url); false }
                 AccionDeAjuste.Nada -> false
             }
         },
@@ -401,7 +404,7 @@ private fun Derecha(
                 is Columna.Pagina -> key(columna.id) {
                     val destino = porId[columna.id]?.destino as? DestinoDeAjuste.Pagina
                     val control = remember { ControlDeLaPagina(columna.id, acciones.estado, alCerrar) }
-                    Box(Modifier.fillMaxSize()) { destino?.contenido?.invoke(control) }
+                    Box(Modifier.fillMaxSize().imePadding()) { destino?.contenido?.invoke(control) }
                 }
             }
         }
@@ -555,7 +558,8 @@ private fun Resultados(entradas: List<EntradaDeAjuste>, acciones: Acciones) {
 
 /**
  * Un ajuste: ícono, título, descripción (o por qué no está disponible), su valor a la derecha y «>» (o «↗» si abre el panel
- * web). Sin disponibilidad se ve en gris y no hace nada. [compacto] = la lista de la izquierda (sólo título).
+ * web). Sin disponibilidad se ve en gris, dice por qué y no hace nada. [compacto] = la lista de la izquierda (título y, si
+ * está en gris, su razón).
  */
 @Composable
 private fun Renglon(
@@ -590,6 +594,8 @@ private fun Renglon(
             )
             if (!compacto) {
                 Text(entrada.razonNoDisponible ?: entrada.descripcion, style = MaterialTheme.typography.bodySmall, color = apagado)
+            } else if (!disponible) {
+                Text(entrada.razonNoDisponible.orEmpty(), style = MaterialTheme.typography.labelSmall, color = apagado)
             }
             if (conSeccion) Text(entrada.seccion.titulo, style = MaterialTheme.typography.labelSmall, color = apagado)
         }

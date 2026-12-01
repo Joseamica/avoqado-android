@@ -193,4 +193,57 @@ class PrinterConfigEdicionesTest {
         assertEquals("p1", editada.id)
         assertEquals("192.168.1.50", editada.address)
     }
+
+    // MARK: - Guardar sobre la impresora vigente (Codex código r1 #2)
+
+    @Test
+    fun `al guardar se conserva la IP que el servicio corrigio y entra el nombre nuevo`() {
+        val original = base()                                                   // la hoja se abrió con .50
+        val vigente = original.copy(address = "192.168.1.77", port = 9101)      // la página de prueba la encontró en .77
+        val editado = original.copy(name = "Barra")                             // el usuario sólo cambió el nombre
+
+        val guardada = aplicarCambiosDelUsuario(vigente, original, editado)!!
+
+        assertEquals("192.168.1.77", guardada.address)
+        assertEquals(9101, guardada.port)
+        assertEquals("Barra", guardada.name)
+    }
+
+    @Test
+    fun `si el usuario cambio la IP gana la suya`() {
+        val original = base()
+        val vigente = original.copy(address = "192.168.1.77")
+        val editado = original.copy(address = "192.168.1.90")
+
+        assertEquals("192.168.1.90", aplicarCambiosDelUsuario(vigente, original, editado)!!.address)
+    }
+
+    @Test
+    fun `lo que el servicio cambio y el usuario no toco no se pisa`() {
+        val original = base().copy(name = "Impresora 192.168.1.50")
+        val vigente = original.copy(address = "192.168.1.77", name = "Impresora 192.168.1.77", lastConnected = 5L)
+        val editado = original.copy(paperWidthMm = 58)
+
+        val guardada = aplicarCambiosDelUsuario(vigente, original, editado)!!
+
+        assertEquals(vigente.copy(paperWidthMm = 58), guardada)
+    }
+
+    @Test
+    fun `regresar un valor al de antes tambien se guarda`() {
+        val ultimaGuardada = base().copy(paperWidthMm = 58)   // ya había guardado 58
+        val vigente = ultimaGuardada.copy(address = "192.168.1.77")
+        val editado = ultimaGuardada.copy(paperWidthMm = 80)    // y la regresa a 80, el ancho con que se abrió
+
+        val guardada = aplicarCambiosDelUsuario(vigente, ultimaGuardada, editado)!!
+
+        assertEquals(80, guardada.paperWidthMm)
+        assertEquals("192.168.1.77", guardada.address)
+    }
+
+    @Test
+    fun `si la impresora ya se borro no se guarda nada`() {
+        val original = base()
+        assertEquals(null, aplicarCambiosDelUsuario(null, original, original.copy(name = "Barra")))
+    }
 }
