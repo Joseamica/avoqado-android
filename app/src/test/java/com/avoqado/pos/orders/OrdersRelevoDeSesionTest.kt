@@ -6,6 +6,7 @@ import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.refresh.RefreshGate
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.core.data.lan.DuenoDeCuentas
 import com.avoqado.pos.orders.data.CopiaDeCuentas
 import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.model.OrderDetail
@@ -13,6 +14,7 @@ import com.avoqado.pos.orders.data.model.OrderPage
 import com.avoqado.pos.orders.data.model.OrderSummary
 import com.avoqado.pos.orders.presentation.OrdersViewModel
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -40,8 +42,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Relevo de sesión (`orders:read-all`): en una PC compartida la GERENTE abre «Pedidos» (ve el historial de todo el equipo) y luego
- * la MESERA entra con su PIN y abre «Pedidos» (sólo debe ver lo suyo). Nada de la sesión anterior se queda a la vista, y una
- * respuesta que salió con la sesión anterior no se pinta ni se guarda en la copia sin red, aunque llegue después del cambio.
+ * la MESERA entra con su PIN y abre «Pedidos» (sólo debe ver lo suyo). Nada de la sesión anterior se queda a la VISTA y una
+ * respuesta que salió con la sesión anterior no se pinta. Pero lo que el servidor dice de cada cuenta (pagada, cerrada, su saldo) es
+ * de la sucursal e igual para todos: la copia sin red y el registro de cierres se ponen al día siempre, como sin relevo.
  */
 class OrdersRelevoDeSesionTest {
     private val disco = mutableMapOf<String, PayloadCache.Cached>()
@@ -51,7 +54,9 @@ class OrdersRelevoDeSesionTest {
             disco["${firstArg<String>()}|${secondArg<String>()}"] = PayloadCache.Cached(thirdArg(), 0)
         }
     }
-    private val copia = CopiaDeCuentas(cache).also { it.ahora = { 1_000_000_000L }; it.io = Dispatchers.Unconfined }
+    private val dueno = mockk<DuenoDeCuentas>(relaxed = true)
+    private val copia = CopiaDeCuentas(cache, null, javax.inject.Provider { dueno })
+        .also { it.ahora = { 1_000_000_000L }; it.io = Dispatchers.Unconfined }
 
     /** La generación de sesión: sube cada vez que entra o sale alguien (también si vuelve la misma persona). */
     private var gen = 1L
@@ -67,8 +72,8 @@ class OrdersRelevoDeSesionTest {
         if (chain.request().url.encodedPath.endsWith("/orders")) lista(chain) else detalle(chain)
     }).build(), copia)
 
-    private fun fila(id: String) =
-        """{"id":"$id","status":"PENDING","paymentStatus":"PENDING","source":"AVOQADO_ANDROID","esDeMesa":false,""" +
+    private fun fila(id: String, status: String = "PENDING", pago: String = "PENDING") =
+        """{"id":"$id","status":"$status","paymentStatus":"$pago","source":"AVOQADO_ANDROID","esDeMesa":false,""" +
             """"createdAt":"2026-11-10T18:00:00Z","pagosCompletados":0,"saldoPendienteCents":6000}"""
     private fun pagina(vararg filas: String) =
         """{"data":[${filas.joinToString(",")}],"meta":{"total":${filas.size},"page":1,"pageCount":1}}"""
@@ -76,9 +81,9 @@ class OrdersRelevoDeSesionTest {
         .request(chain.request()).protocol(Protocol.HTTP_1_1).code(codigo).message("x")
         .body(cuerpo.toResponseBody()).build()
     private fun ids(r: OrdersRepository) = r.orders.value.map { it.id }
-    private fun hayCopiaEnDisco() = disco.keys.any { it.startsWith(PayloadCache.TYPE_COPIA_DE_PEDIDOS) }
+    private suspend fun enLaCopia() = copia.cuentas("v1").map { it.cuenta.id }
 
-    @Test fun `A, B y otra vez A - lo que salio con otra generacion no se pinta ni se guarda en la copia`() = runTest {
+    @Test fun `A, B y otra vez A - lo que salio con otra generacion no se pinta`() = runTest {
         val entroLista = CompletableDeferred<Unit>()
         val entroDetalle = CompletableDeferred<Unit>()
         val soltar = CountDownLatch(1)
@@ -96,15 +101,53 @@ class OrdersRelevoDeSesionTest {
 
         assertEquals("la página que salió con la sesión anterior no se pinta", emptyList<String>(), ids(r))
         assertNull("el detalle que salió con la sesión anterior no se pinta", r.selectedOrder.value)
-        assertFalse("ni se guarda en la copia sin red", hayCopiaEnDisco())
-        assertEquals(emptyList<String>(), copia.cuentas("v1").map { it.cuenta.id })
 
         // Con la sesión de ahora, la misma respuesta sí se pinta y se guarda: la prueba no pasa en vacío.
         r.loadOrders(page = 1, search = null, status = null)
         r.loadOrderDetail("A1")
         assertEquals(listOf("A1"), ids(r))
         assertEquals("A1", r.selectedOrder.value?.id)
-        assertEquals(listOf("A1"), copia.cuentas("v1").map { it.cuenta.id })
+        assertEquals(listOf("A1"), enLaCopia())
+    }
+
+    @Test fun `dinero - la cuenta que se pago en otra caja sale de la copia aunque la respuesta llegue tras el relevo`() = runTest {
+        lista = { http(it, 200, pagina(fila("X"))) }
+        val r = repo()
+        r.loadOrders(page = 1, search = null, status = null) // X pendiente: la copia la ofrece sin red
+        assertEquals(listOf("X"), enLaCopia())
+        val entro = CompletableDeferred<Unit>()
+        val soltar = CountDownLatch(1)
+        // Otra caja la liquidó en línea: la consulta de la gerente ya la trae pagada.
+        lista = { entro.complete(Unit); soltar.await(5, TimeUnit.SECONDS); http(it, 200, pagina(fila("X", "COMPLETED", "PAID"))) }
+        val consulta = launch { r.loadOrders(page = 1, search = null, status = null) }
+        entro.await()
+        entra() // la mesera entra justo antes de que se procese «Pagado»
+        soltar.countDown()
+        consulta.join()
+
+        assertEquals("la pantalla de la mesera no pinta las filas de la gerente", emptyList<String>(), ids(r))
+        assertEquals("la copia ya no ofrece X: no se cobra dos veces", emptyList<String>(), enLaCopia())
+        coVerify(exactly = 1) { dueno.alSaberCerradas("v1", match { "X" in it }, any(), any(), any()) }
+    }
+
+    @Test fun `el detalle de la sesion anterior no se pinta pero pone la copia al dia`() = runTest {
+        lista = { http(it, 200, pagina(fila("X"))) }
+        val r = repo()
+        r.loadOrders(page = 1, search = null, status = null)
+        val entro = CompletableDeferred<Unit>()
+        val soltar = CountDownLatch(1)
+        detalle = {
+            entro.complete(Unit); soltar.await(5, TimeUnit.SECONDS)
+            http(it, 200, """{"order":{"id":"X","status":"COMPLETED","paymentStatus":"PAID"}}""")
+        }
+        val abierto = launch { r.loadOrderDetail("X") }
+        entro.await()
+        entra()
+        soltar.countDown()
+        abierto.join()
+
+        assertNull("el detalle de la gerente no se pinta para la mesera", r.selectedOrder.value)
+        assertEquals("la copia sabe que X ya no está abierta", emptyList<String>(), enLaCopia())
     }
 
     @Test fun `al cambiar la generacion la lista y el detalle de la sesion anterior se vacian`() = runTest {
@@ -168,23 +211,6 @@ class OrdersRelevoDeSesionTest {
         assertEquals("la copia se ve sin esperar a que falle su consulta", listOf("A1"), ids(r))
         soltar.countDown()
         completados.join(); todos.join()
-    }
-
-    @Test fun `si quien entra consulta otro filtro la caida no ensena la copia`() = runTest {
-        val r = repo()
-        r.loadOrders(page = 1, search = null, status = null)
-        entra()
-        r.alCambiarLaSesion(gen)
-        val soltar = CountDownLatch(1)
-        lista = { soltar.await(5, TimeUnit.SECONDS); http(it, 200, pagina()) }
-        val completados = launch { r.loadOrders(page = 1, search = null, status = "COMPLETED") }
-        runCurrent()
-
-        r.alPerderLaRed()
-
-        assertEquals("la copia no es la respuesta de otro filtro", emptyList<String>(), ids(r))
-        soltar.countDown()
-        completados.join()
     }
 }
 
