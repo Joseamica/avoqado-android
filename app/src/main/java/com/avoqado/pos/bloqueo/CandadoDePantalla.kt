@@ -211,15 +211,15 @@ class CandadoDePantalla internal constructor(
             if (puedeRelevo) fuente.prepararRelevo()
             return when (val r = fuente.destapar(pin, puedeRelevo)) {
                 is RespuestaDelServidor.Abierto -> {
-                    // Calculado con un PIN más viejo que el que ya trajo la huella (lo cambiaron mientras viajaba): no destapa. Se dice
-                    // «PIN incorrecto» sin sumar a la espera, porque el SERVIDOR no lo rechazó (Codex bloqueo r2).
+                    val nuevo = r.pinVersion?.let { version -> withContext(pesado) { VerificadorDePin.crear(pin, sesion, version) } }
+                    // Calculado con un PIN más viejo que el que ya trajo la huella (lo cambiaron mientras viajaba o mientras se calculaba
+                    // el verificador): no destapa. Se compara DESPUÉS del cálculo, justo antes de abrir, sin otra espera en medio. Se dice
+                    // «PIN incorrecto» sin sumar a la espera, porque el SERVIDOR no lo rechazó (Codex bloqueo r2 y r3).
                     if (r.pinVersion != null && versionMasNueva(versionDe(sesion), r.pinVersion) != r.pinVersion) {
                         _estado.update { it.copy(error = PIN_INCORRECTO) }
                         return ResultadoDelDestape.SIGUE_TAPADA
                     }
-                    r.pinVersion?.let { version ->
-                        fuente.guardarVerificador(sello, withContext(pesado) { VerificadorDePin.crear(pin, sesion, version) })
-                    }
+                    nuevo?.let { fuente.guardarVerificador(sello, it) }
                     abrir(sesion)
                 }
                 is RespuestaDelServidor.Entro -> {

@@ -368,6 +368,27 @@ class CandadoDePantallaTest {
         assertEquals("No se aprende el PIN anterior", antes, fuente.verificador)
     }
 
+    @Test fun `P1 si la version cambia mientras se calcula el verificador no destapa`() = runTest {
+        // Codex bloqueo r3: llega el UNLOCKED del PIN anterior con su versión vigente → mientras se calcula el verificador, la huella
+        // trae la versión nueva (la ADMINISTRADORA cambió el PIN) → se vuelve a comparar justo antes de abrir.
+        var calculos = 0
+        val alCalcular = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                // 1º: el PIN contra el verificador de la titular; 2º: el verificador nuevo con la versión de la respuesta.
+                if (++calculos == 2) fuente.pin = PinDeLaSesion("sid-1", "sv-ana:4", true)
+                block.run()
+            }
+        }
+        val c = CandadoDePantalla(fuente, reloj = { ahora }, pared = { pared }, pesado = alCalcular)
+        c.tic()
+        repeat(120) { ahora += 1_000; pared += 1_000; c.tic() }
+        assertTrue(c.estado.value.tapada)
+        fuente.respuesta = RespuestaDelServidor.Abierto(pinVersion = "sv-ana:3")
+        assertEquals(ResultadoDelDestape.SIGUE_TAPADA, c.destapar("5678"))
+        assertEquals("PIN incorrecto", c.estado.value.error)
+        assertEquals("No suma a la espera", 0, fuente.intentos?.fallos ?: 0)
+    }
+
     @Test fun `P1 otra persona entra con la preparacion de Cambiar usuario antes de mandar`() = runTest {
         assertTrue(tapada())
         fuente.respuesta = RespuestaDelServidor.Entro("Lupita")
