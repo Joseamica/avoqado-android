@@ -51,10 +51,11 @@ class ImpresorasDeEstaCajaTest {
     }
 
     @Test fun `P1 la liga al panel solo para quien puede editar impresoras`() {
-        assertEquals("https://dashboard.avoqado.io/venues/la-galeterie/print-stations", ligaDeImpresorasDelPanel("la-galeterie", puedeEditar = true))
-        assertNull(ligaDeImpresorasDelPanel("la-galeterie", puedeEditar = false))
+        // La pantalla vive en /settings/print-stations del panel; /print-stations no existe (hz:24296dac:D1).
+        assertEquals("https://dashboard.avoqado.io/venues/mi-negocio/settings/print-stations", ligaDeImpresorasDelPanel("mi-negocio", puedeEditar = true))
+        assertNull(ligaDeImpresorasDelPanel("mi-negocio", puedeEditar = false))
         assertNull(ligaDeImpresorasDelPanel("  ", puedeEditar = true))
         assertNull(ligaDeImpresorasDelPanel(null, puedeEditar = true))
-        assertEquals("https://dashboard.avoqado.io/venues/caf%C3%A9+norte/print-stations", ligaDeImpresorasDelPanel("café norte", puedeEditar = true))
+        assertEquals("https://dashboard.avoqado.io/venues/caf%C3%A9+norte/settings/print-stations", ligaDeImpresorasDelPanel("café norte", puedeEditar = true))
     }
 }
