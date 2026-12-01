@@ -150,8 +150,11 @@ class OrdersRepository @Inject constructor(
      */
     private var sesionDeLoVisto: Long? = null
 
-    /** El filtro («status») de la última consulta de la página 1: el relevo borra la búsqueda pero el filtro de «Pedidos» se queda. */
-    private var statusDeLaConsulta: String? = null
+    /**
+     * Tras el relevo la lista está vacía hasta la primera consulta de quien entró: esa consulta (su filtro y su búsqueda, no los de
+     * quien salió) decide si una caída enseña la copia.
+     */
+    private var sinConsultaTrasElRelevo = false
 
     /**
      * Si entró otra persona desde lo que se ve ([generacion] más nueva: sólo sube), vacía la lista, el detalle de Pedidos y lo que
@@ -171,9 +174,10 @@ class OrdersRepository @Inject constructor(
         _lecturaDelServidorEn.value = null
         _avisoDeLaLista.value = null
         listaEsperaLaRed = false
-        // La copia es de la sucursal y sólo trae pendientes: también es de quien entró. Con la sucursal vigente y el filtro que se
-        // queda, una caída confirmada la enseña en «Todos» o «Abiertas» sin esperar a que falle otra lectura.
-        listaConBusqueda = lecturaDe(1, false, null, statusDeLaConsulta, hasMore = false) == Lectura.SUELTA
+        // La copia es de la sucursal y sólo trae pendientes: también es de quien entró. Con la sucursal vigente, una caída confirmada
+        // la enseña en «Todos» o «Abiertas» sin esperar a que falle otra lectura; la primera consulta de quien entró fija el filtro.
+        listaConBusqueda = false
+        sinConsultaTrasElRelevo = true
         venueDeLaLista = secureStorage.venueId
         listaVistaA = null
         limpiar(principal)
@@ -332,7 +336,6 @@ class OrdersRepository @Inject constructor(
         val sello = secureStorage.generacion
         alCambiarLaSesion(sello)
         val consulta = if (append) consultaVigente else ++consultaVigente
-        if (!append) statusDeLaConsulta = status
         if (append) {
             _isLoadingMore.value = true
         } else {
@@ -348,6 +351,10 @@ class OrdersRepository @Inject constructor(
         val turno = copia?.abrirLectura()
         // Revisión r1: la copia sólo sin búsqueda ni otro filtro (no es el resultado de lo que se buscó).
         val conBusqueda = lecturaDe(1, false, search, status, hasMore = false) == Lectura.SUELTA
+        if (!append && sinConsultaTrasElRelevo) { // relevo: la lista vacía ya contesta ESTA consulta, no la de quien salió
+            listaConBusqueda = conBusqueda
+            sinConsultaTrasElRelevo = false
+        }
         val result = fetchOrders(page = page, search = search, status = status)
         // Codex r6 #2: la lectura lleva la hora en que LLEGÓ la respuesta, no la de después de guardar la copia (su candado y su disco): un
         // «cobrada» que la dueña supo mientras tanto es más nuevo que esta lista.

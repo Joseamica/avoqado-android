@@ -151,15 +151,40 @@ class OrdersRelevoDeSesionTest {
         assertTrue(r.listaEsperaLaRed)
     }
 
-    @Test fun `con otro filtro la caida tras el relevo no ensena la copia`() = runTest {
+    @Test fun `el filtro de quien salio no retrasa la copia de quien entra`() = runTest {
         val r = repo()
-        r.loadOrders(page = 1, search = null, status = "COMPLETED")
+        r.loadOrders(page = 1, search = null, status = null) // la gerente en «Todos»: A1 pendiente queda en la copia
+        val soltar = CountDownLatch(1)
+        lista = { soltar.await(5, TimeUnit.SECONDS); http(it, 200, pagina(fila("A1"))) }
+        val completados = launch { r.loadOrders(page = 1, search = null, status = "COMPLETED") } // toca «Completados» y cierra
+        runCurrent()
+        entra()
+        r.alCambiarLaSesion(gen) // la mesera abre «Pedidos»
+        val todos = launch { r.loadOrders(page = 1, search = null, status = null) } // en «Todos», sin respuesta todavía
+        runCurrent()
+
+        r.alPerderLaRed() // se cae internet
+
+        assertEquals("la copia se ve sin esperar a que falle su consulta", listOf("A1"), ids(r))
+        soltar.countDown()
+        completados.join(); todos.join()
+    }
+
+    @Test fun `si quien entra consulta otro filtro la caida no ensena la copia`() = runTest {
+        val r = repo()
+        r.loadOrders(page = 1, search = null, status = null)
         entra()
         r.alCambiarLaSesion(gen)
+        val soltar = CountDownLatch(1)
+        lista = { soltar.await(5, TimeUnit.SECONDS); http(it, 200, pagina()) }
+        val completados = launch { r.loadOrders(page = 1, search = null, status = "COMPLETED") }
+        runCurrent()
 
         r.alPerderLaRed()
 
         assertEquals("la copia no es la respuesta de otro filtro", emptyList<String>(), ids(r))
+        soltar.countDown()
+        completados.join()
     }
 }
 
