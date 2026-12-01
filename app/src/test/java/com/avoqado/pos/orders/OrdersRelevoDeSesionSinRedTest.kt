@@ -152,40 +152,6 @@ class OrdersRelevoDeSesionSinRedTest {
         coVerify(exactly = 1) { dueno.alSaberCerradas("v1", match { "X" in it }, any(), any(), any()) }
     }
 
-    @Test fun `el detalle que se reintenta durante el relevo pone la copia al dia`() = runTest {
-        coEvery { repository.fetchOrders(any(), any(), any(), any()) } answers {
-            if (gen == 1L) Result.success(OrderPage(listOf(cuenta("X")), total = 1, page = 1, pageCount = 1))
-            else Result.failure(Exception("Orders HTTP 500"))
-        }
-        val conectado = MutableStateFlow(false)
-        val red = mockk<ConnectivityMonitor> {
-            every { isConnected } returns conectado
-            every { isServerReachable } returns MutableStateFlow(true)
-            every { sinRespuesta } returns MutableStateFlow(false)
-        }
-        val gerente = vm(red)
-        backgroundScope.launch { gerente.reabrirAlVolverLaRed() }
-        gerente.autoRefresh()
-        coEvery { repository.fetchOrderDetail("X") } throws UnknownHostException("sin red")
-        gerente.selectOrder("X") // sin red: se reabre solo al volver la conexión
-        runCurrent()
-        val respuesta = CompletableDeferred<Unit>()
-        coEvery { repository.fetchOrderDetail("X") } coAnswers {
-            respuesta.await() // la reapertura viaja: otra caja ya la liquidó
-            OrderDetail("X", status = "COMPLETED", paymentStatus = "PAID")
-        }
-        conectado.value = true
-        runCurrent()
-
-        entra() // la mesera entra mientras viaja la reapertura
-        runCurrent() // el relevo cambia la selección antes de que conteste el servidor
-        respuesta.complete(Unit)
-        runCurrent()
-
-        assertNull("el detalle de la gerente no se pinta", repository.selectedOrder.value)
-        assertEquals("la copia ya no ofrece X", emptyList<String>(), enLaCopia())
-    }
-
     // Dirección B (Codex código r7): el cambio de usuario no pide nada; la lista se pide al abrir «Pedidos».
 
     @Test fun `el PIN no pide la lista y el detalle tardio con Pagado retira la cuenta y avisa el cierre`() = runTest {
@@ -235,12 +201,13 @@ class OrdersRelevoDeSesionSinRedTest {
         assertEquals("ningún modelo pide nada por el PIN", antes, pedidas)
         assertEquals("no salen pendientes de «Todos»", emptyList<String>(), ids())
 
-        pedidos.autoRefresh() // la mesera abre «Pedidos», que sigue en «Completados»
+        val nuevo = vm() // la mesera abre «Pedidos»: la navegación se rehizo, estrena modelo
+        nuevo.setStatusFilter("COMPLETED")
         runCurrent()
         assertEquals(listOf("C1"), ids())
     }
 
-    // Codex código r8 #1: vaciar la búsqueda por el relevo tampoco pide nada (el modelo anterior sigue vivo sin pantalla).
+    // Codex código r9 #2: el modelo anterior no reacciona al relevo; lo que ya iba a salir, sale como en develop.
 
     private var pedidasDeLista = 0
     private fun contarLista(filas: () -> List<OrderSummary> = { listOf(cuenta("X")) }) {
@@ -250,60 +217,17 @@ class OrdersRelevoDeSesionSinRedTest {
         }
     }
 
-    @Test fun `con texto en la busqueda el PIN no pide la lista y el Pagado tardio retira la cuenta`() = runTest {
-        contarLista()
-        val gerente = vm()
-        gerente.autoRefresh()
-        gerente.updateSearch("X")
-        advanceTimeBy(401); runCurrent()
-        assertEquals(listOf("X"), enLaCopia())
-        val respuesta = CompletableDeferred<Unit>()
-        coEvery { repository.fetchOrderDetail("X") } coAnswers {
-            respuesta.await() // otra caja ya la cobró
-            OrderDetail("X", status = "COMPLETED", paymentStatus = "PAID")
-        }
-        gerente.selectOrder("X")
-        val antes = pedidasDeLista
-
-        entra() // la mesera entra por PIN con «Pedidos» cerrado
-        runCurrent()
-        advanceTimeBy(1_000); runCurrent()
-        assertEquals("ni a los 400 ms se pide la lista", antes, pedidasDeLista)
-
-        respuesta.complete(Unit)
-        runCurrent()
-        assertEquals("la copia ya no ofrece X", emptyList<String>(), enLaCopia())
-        coVerify(exactly = 1) { dueno.alSaberCerradas("v1", match { "X" in it }, any(), any(), any()) }
-    }
-
-    @Test fun `tras el relevo escribir en la busqueda si pide a los 400 ms`() = runTest {
-        contarLista { emptyList() }
-        val pedidos = vm()
-        pedidos.updateSearch("a")
-        advanceTimeBy(401); runCurrent()
-        entra()
-        runCurrent()
-        advanceTimeBy(1_000); runCurrent()
-        val antes = pedidasDeLista
-
-        pedidos.updateSearch("mesa")
-        advanceTimeBy(399); runCurrent()
-        assertEquals(antes, pedidasDeLista)
-        advanceTimeBy(2); runCurrent()
-        assertEquals("el observador de la búsqueda sigue vivo", antes + 1, pedidasDeLista)
-    }
-
-    @Test fun `un texto escrito menos de 400 ms antes del PIN no se pide`() = runTest {
+    @Test fun `un texto escrito menos de 400 ms antes del PIN sale como en develop`() = runTest {
         contarLista { emptyList() }
         val pedidos = vm()
         pedidos.updateSearch("mesa")
         advanceTimeBy(200); runCurrent()
         val antes = pedidasDeLista
 
-        entra()
+        entra() // el modelo anterior no reacciona: su búsqueda pendiente sale (Codex código r9 #2)
         runCurrent()
         advanceTimeBy(1_000); runCurrent()
 
-        assertEquals(antes, pedidasDeLista)
+        assertEquals(antes + 1, pedidasDeLista)
     }
 }
