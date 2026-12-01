@@ -232,12 +232,13 @@ class TableOrderCuentaGarantizadaTest {
             advanceUntilIdle()
             assertFalse(subject.chequeAlDia.value); assertTrue(subject.vioCambios)
             assertFalse(subject.preparePagar())
-            assertEquals("No se pudo confirmar el saldo actual de esta cuenta: intenta de nuevo en un momento.", subject.blockedNotice.value)
+            assertEquals("No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y toca «Pagar» para reintentar.", subject.blockedNotice.value)
         } finally { subject.viewModelScope.cancel() }
     }
 
     // D3 (20-oct): volvió la red con la mesa abierta y Pagar seguía bloqueado — nada volvía a pedir la cuenta. El aviso dice
-    // «intenta de nuevo en un momento»: el toque bloqueado la vuelve a pedir, y el siguiente toque ya cobra.
+    // «toca «Pagar» para reintentar» (D8; antes «intenta de nuevo en un momento»): el toque bloqueado la vuelve a pedir, y el
+    // siguiente toque ya cobra.
     @Test fun `sin saldo fresco tocar Pagar vuelve a pedir la cuenta y el siguiente toque cobra`() = runTest {
         val subject = vm()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
@@ -249,10 +250,28 @@ class TableOrderCuentaGarantizadaTest {
             assertFalse(subject.chequeAlDia.value)
             coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
             assertFalse(subject.preparePagar())
-            assertEquals("No se pudo confirmar el saldo actual de esta cuenta: intenta de nuevo en un momento.", subject.blockedNotice.value)
+            assertEquals(MESA_SALDO_SIN_CONFIRMAR, subject.blockedNotice.value)
             advanceUntilIdle()
             assertTrue("El toque bloqueado volvió a pedir la cuenta", subject.chequeAlDia.value)
             assertTrue(subject.preparePagar())
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    // D8: el aviso no afirma la causa. Con un error del SERVIDOR (un 500 de verdad) dice lo mismo que sin red, y el toque bloqueado
+    // vuelve a pedir la cuenta, como promete.
+    @Test fun `D8 el aviso es el mismo si el servidor contesta con un error y el toque vuelve a pedir la cuenta`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(
+                retrofit2.HttpException(retrofit2.Response.error<Any>(500, """{"message":"Internal Server Error"}""".toResponseBody())))
+            subject.loadCheck(); advanceUntilIdle()
+            assertFalse(subject.chequeAlDia.value)
+            assertFalse(subject.preparePagar())
+            assertEquals(MESA_SALDO_SIN_CONFIRMAR, subject.blockedNotice.value)
+            advanceUntilIdle() // el toque bloqueado volvió a pedir la cuenta y el servidor contestó otro 500
+            coVerify(atLeast = 3) { repository.getOrderDetail(any(), any()) }
         } finally { subject.viewModelScope.cancel() }
     }
 

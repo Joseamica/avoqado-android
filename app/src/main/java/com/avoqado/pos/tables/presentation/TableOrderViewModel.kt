@@ -125,6 +125,18 @@ internal fun saldoDelCheque(check: OrderDetail): TableOrderViewModel.SaldoDeMesa
             confirmado = check.payments.none { it.status == "COMPLETED" })
     }
 
+/**
+ * D8 (hz:3642d917:D8): «Pagar» de una mesa sin el saldo confirmado. UN solo texto, cierto pase lo que pase (sin WiFi, servidor mudo,
+ * error del servidor, lectura todavía en vuelo): dice qué revisar y qué hacer, sin afirmar la causa ni prometer el cobro. Lo que se
+ * descartó, para que nadie lo vuelva a poner (Codex r1–r3):
+ *  - «Sin conexión»: obligaba a recordar cómo falló la última lectura, y ese recuerdo se quedaba viejo.
+ *  - «cóbrala en la terminal»: con un abono guardado en ESTE aparato y sin subir, la terminal cobraría la cuenta completa.
+ *  - «se cobra en cuanto se confirme»: al confirmarse hay que tocar «Pagar» otra vez, y otra caja pudo haberla cobrado.
+ *  - quitar el aviso al leer la cuenta: con un abono todavía sin subir dejaba la pantalla callada con un saldo que no lo incluye.
+ */
+internal const val MESA_SALDO_SIN_CONFIRMAR =
+    "No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y toca «Pagar» para reintentar."
+
 internal fun motivoParaNoCobrarLaMesa(provisional: Boolean, cheque: OrderDetail?, orderId: String,
     chequeAlDia: Boolean, enVuelo: Boolean, vioCambios: Boolean, trabajo: TrabajoSinResolver?): String? = when {
     trabajo == null -> "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."
@@ -136,7 +148,7 @@ internal fun motivoParaNoCobrarLaMesa(provisional: Boolean, cheque: OrderDetail?
     // D59: el SERVIDOR ya la marcó pagada (la cobraron en la terminal con esta pantalla abierta): «Pagar $0.00» no se ofrece.
     cheque?.id == orderId && cheque.paymentStatus.equals("PAID", ignoreCase = true) -> MESA_YA_PAGADA
     // Sin lectura fresca del servidor no se sabe si cambió: se dice lo cierto (no se pudo confirmar), no «cambió».
-    !chequeAlDia && (cheque?.id == orderId || vioCambios) -> "No se pudo confirmar el saldo actual de esta cuenta: intenta de nuevo en un momento."
+    !chequeAlDia && (cheque?.id == orderId || vioCambios) -> MESA_SALDO_SIN_CONFIRMAR
     else -> null
 }
 
@@ -3139,7 +3151,7 @@ class TableOrderViewModel @Inject constructor(
                     !vigente -> CUENTA_SE_ACTUALIZA
                     else -> CUENTA_COBRADA_AQUI
                 })
-                // «Intenta de nuevo en un momento» tiene que ser cierto: sin saldo fresco, el toque vuelve a pedir la cuenta.
+                // «Toca «Pagar» para reintentar» tiene que ser cierto: sin saldo fresco, el toque vuelve a pedir la cuenta.
                 if (!session.isProvisional && !cuentaAlDiaAqui && !hayMutacionEnVuelo) loadCheck()
                 return false
             }
