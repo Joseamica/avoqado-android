@@ -52,6 +52,8 @@ class FuenteRealDelCandado @Inject constructor(
     override fun pinDeLaSesion() = secureStorage.pinDeLaSesion
     override fun verificador() = secureStorage.verificadorDePin
     override fun guardarVerificador(sello: Long, v: VerificadorDePin) = secureStorage.guardarVerificadorDePinSi(sello, v)
+    override fun siLaVersionSigue(sid: String, version: String, efecto: () -> Unit) =
+        secureStorage.siLaVersionDelPinSigue(sid, version, efecto)
     override fun intentos() = secureStorage.intentosDelCandado
     override fun guardarIntentos(i: IntentosDelCandado) = secureStorage.guardarIntentosDelCandado(i)
 

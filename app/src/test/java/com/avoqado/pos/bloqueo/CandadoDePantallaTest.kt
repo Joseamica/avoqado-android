@@ -57,6 +57,11 @@ class CandadoDePantallaTest {
             pin = PinDeLaSesion(v.sid, v.pinVersion, true)
             return true
         }
+        override fun siLaVersionSigue(sid: String, version: String, efecto: () -> Unit): Boolean {
+            if (versionMasNueva(pin?.takeIf { it.sid == sid }?.version, version) != version) return false
+            efecto()
+            return true
+        }
         override fun intentos() = intentos
         override fun guardarIntentos(i: IntentosDelCandado) { intentos = i }
         override suspend fun cobrosSinDesenlace() = cobros

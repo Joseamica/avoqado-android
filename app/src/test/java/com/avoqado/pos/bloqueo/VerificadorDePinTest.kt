@@ -235,6 +235,28 @@ class VerificadorDePinTest {
         assertEquals("lupita", s.userId)
     }
 
+    // Codex bloqueo r4: comparar la versión del PIN y abrir, dentro del mismo candado con que se guarda la versión.
+
+    @Test
+    fun `P1 con una version mas nueva guardada no se abre y comparar y abrir excluyen a quien guarda la version`() {
+        val (s, values) = almacen()
+        conSesion(s, values)
+        val sello = s.generacion
+        assertTrue(s.guardarPinDeLaSesionSi(sello, "sv-ana:4", true))
+        var abrio = false
+        assertFalse(s.siLaVersionDelPinSigue("sid-1", "sv-ana:3") { abrio = true })
+        assertFalse(abrio)
+
+        var huellaTermino = false
+        assertTrue(
+            s.siLaVersionDelPinSigue("sid-1", "sv-ana:4") {
+                val huella = Thread { s.guardarPinDeLaSesionSi(sello, "sv-ana:5", true); huellaTermino = true }.apply { start() }
+                huella.join(200)
+                assertFalse("La huella espera a que se termine de abrir", huellaTermino)
+            },
+        )
+    }
+
     /** Un [SecureStorage] sin Android: sus preferencias cifradas son un mapa en memoria (patrón de `SolicitudesDeTarjetaTest`). */
     object AlmacenDePrueba {
         /**

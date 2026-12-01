@@ -982,6 +982,18 @@ class SecureStorage @Inject constructor(
         return false
     }
 
+    /**
+     * Compara la versión del PIN de una confirmación ([version], de la sesión [sid]) con la vigente y, si no quedó vieja, corre [efecto]
+     * (destapar), bajo el MISMO candado con que la huella guarda la versión: entre comparar y abrir no se cuela una versión nueva (Codex
+     * bloqueo r4). false = quedó vieja y no se corrió.
+     */
+    @Synchronized
+    fun siLaVersionDelPinSigue(sid: String, version: String, efecto: () -> Unit): Boolean {
+        val vigente = pinDeLaSesion?.takeIf { it.sid == sid }?.version
+        if (com.avoqado.pos.bloqueo.versionMasNueva(vigente, version) != version) return false
+        efecto()
+        return true
+    }
 
     /** Cierra la sesión sólo si sigue siendo la de [refreshUsado]: un rechazo de la renovación que llega tarde no
      *  expulsa a quien entró después con su PIN (Codex, D9 del Cambio r2, 29-oct). Con un relevo en vuelo se aplaza (QA D1). */

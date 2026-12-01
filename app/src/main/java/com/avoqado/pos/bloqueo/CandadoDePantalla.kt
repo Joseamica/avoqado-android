@@ -44,6 +44,8 @@ interface FuenteDelCandado {
     fun verificador(): VerificadorDePin?
     /** Guarda [v] (y su versión como la última de la sesión) sólo si la sesión sigue siendo la de [sello]. */
     fun guardarVerificador(sello: Long, v: VerificadorDePin): Boolean
+    /** Corre [efecto] sólo si [version] no es más vieja que la vigente de [sid], en un solo paso con quien guarda la versión. */
+    fun siLaVersionSigue(sid: String, version: String, efecto: () -> Unit): Boolean
     fun intentos(): IntentosDelCandado?
     fun guardarIntentos(i: IntentosDelCandado)
     /** Intentos con la terminal, cobros con saldo y efectivo interrumpido sin desenlace en disco. */
@@ -213,14 +215,16 @@ class CandadoDePantalla internal constructor(
                 is RespuestaDelServidor.Abierto -> {
                     val nuevo = r.pinVersion?.let { version -> withContext(pesado) { VerificadorDePin.crear(pin, sesion, version) } }
                     // Calculado con un PIN más viejo que el que ya trajo la huella (lo cambiaron mientras viajaba o mientras se calculaba
-                    // el verificador): no destapa. Se compara DESPUÉS del cálculo, justo antes de abrir, sin otra espera en medio. Se dice
-                    // «PIN incorrecto» sin sumar a la espera, porque el SERVIDOR no lo rechazó (Codex bloqueo r2 y r3).
-                    if (r.pinVersion != null && versionMasNueva(versionDe(sesion), r.pinVersion) != r.pinVersion) {
-                        _estado.update { it.copy(error = PIN_INCORRECTO) }
-                        return ResultadoDelDestape.SIGUE_TAPADA
+                    // el verificador): no destapa. Comparar y abrir van en un solo paso con quien guarda la versión (Codex bloqueo r2, r3 y
+                    // r4). Se dice «PIN incorrecto» sin sumar a la espera, porque el SERVIDOR no lo rechazó.
+                    val version = r.pinVersion ?: return abrir(sesion)
+                    var resultado = ResultadoDelDestape.SIGUE_TAPADA
+                    val sigue = fuente.siLaVersionSigue(sesion.sid, version) {
+                        nuevo?.let { fuente.guardarVerificador(sello, it) }
+                        resultado = abrir(sesion)
                     }
-                    nuevo?.let { fuente.guardarVerificador(sello, it) }
-                    abrir(sesion)
+                    if (!sigue) _estado.update { it.copy(error = PIN_INCORRECTO) }
+                    resultado
                 }
                 is RespuestaDelServidor.Entro -> {
                     fuente.alEntrarOtraPersona()
