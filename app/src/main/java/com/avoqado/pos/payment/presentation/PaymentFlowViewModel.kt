@@ -794,8 +794,12 @@ class PaymentFlowViewModel @Inject constructor(
      * Borra, y ESPERA a que quede escrito, cada apartado de [llaves] (sólo los `EN_VUELO` con captura). false = el disco falló:
      * los que no se pudieron borrar siguen siendo del flujo.
      */
-    private suspend fun descartar(llaves: Collection<String>): Boolean = try {
-        withContext(kotlinx.coroutines.NonCancellable) { llaves.forEach { cashPaymentRepository.descartarReservaRechazada(it) } }
+    private suspend fun descartar(llaves: Collection<String>, porCuentaYaPagada: Boolean = false): Boolean = try {
+        withContext(kotlinx.coroutines.NonCancellable) {
+            llaves.forEach {
+                if (porCuentaYaPagada) cashPaymentRepository.descartarPorCuentaYaPagada(it) else cashPaymentRepository.descartarReservaRechazada(it)
+            }
+        }
         true
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
@@ -2648,6 +2652,17 @@ class PaymentFlowViewModel @Inject constructor(
         pedirLecturaDelPagoMixto(LecturaMixta.SALDO_CAMBIO)
     }
 
+    /**
+     * hz:52819893:D6 #1: el SERVIDOR acaba de rechazar un pago de esta mesa porque otra caja la liquidó o la cambió: la mesa se relee
+     * SIEMPRE, también sin red. Antes la relectura se omitía sin red y el saldo viejo seguía a la vista: otro «Finalizar» creaba otra llave,
+     * se encolaba y el SERVIDOR la registra sobre la cuenta (lo ya capturado nunca se rechaza): la misma deuda pagada dos veces. La lectura
+     * suelta el saldo antes del GET; si no contesta, la mesa queda en «Reintentar». [aviso] se ve mientras tanto (Codex r1 #3, r2 #1).
+     */
+    private fun releerTrasCambioDeOtraCaja(aviso: String, motivo: LecturaMixta = LecturaMixta.SALDO_CAMBIO) {
+        if (registroEnEstaMesa || isProcessingPayment || aperturaMixta == null || _state.value !is PaymentFlowState.SelectingPaymentMethod) return
+        pedirLecturaDelPagoMixto(motivo, aviso = aviso)
+    }
+
     fun registrarPreparadosDeMesa(foto: PreparacionDeMesa, numeroDeAbono: Long? = null) {
         val cuenta = cuentaParaEditarPreparacion() ?: return
         // hz:3642d917:D1: por contenido, no por copia. Al volver a abrir la mesa la caja lee del disco una preparación IGUAL a la
@@ -2846,6 +2861,8 @@ class PaymentFlowViewModel @Inject constructor(
         fun sigue(): Boolean = _state.value === leyendo && preparacionDeMesa.value === foto &&
             secureStorage.generacion == sesion && sigueLaAperturaMixta(apertura, generacion, contexto)
         var rechazado: String? = null
+        // D6 (Codex r3): el «no se cobró» de la tarjeta llega DESPUÉS de leer la cuenta; esa lectura ya no sirve para cobrar.
+        var releerLaCuenta = false
         val id = try {
             if (forma is FormaPreparadaDeMesa.Tarjeta && !sinConexionDePagoMixto()) {
                 val estado = kotlinx.coroutines.withTimeoutOrNull(5_000) {
@@ -2857,6 +2874,7 @@ class PaymentFlowViewModel @Inject constructor(
                     estado.terminalId?.let { it == forma.terminalId } != false
                 if (comprobado && desenlace?.outcome is CardChargeOutcome.NotCharged) {
                     rechazado = (desenlace.outcome as CardChargeOutcome.NotCharged).message
+                    releerLaCuenta = true
                 }
                 (desenlace?.outcome as? CardChargeOutcome.Charged)?.paymentId?.takeIf { comprobado }
             } else if (forma != null && forma !is FormaPreparadaDeMesa.Tarjeta) {
@@ -2867,9 +2885,12 @@ class PaymentFlowViewModel @Inject constructor(
                     // en medio nunca deja un apartado huérfano que la cola daría por cobrado. Si el intento de un efectivo quedó sin fila
                     // en el aparato, nada puede ya mandar ese dinero; y si la cuenta fresca no trae un pago nuevo de su importe (un cobro
                     // sin apartado que sí entró), el servidor tampoco lo registró: la mesa vuelve a cobrarse con la cuenta fresca.
+                    // D6 #2: «suyo» sólo puede ser un EFECTIVO de su importe; la tarjeta de otra caja por lo mismo ya no lo traba.
                     if (pago == null && forma is FormaPreparadaDeMesa.Efectivo &&
                         !cashPaymentRepository.tieneLaFila(intento.llave) && !syncOutbox.tieneElIntento(intento.llave) &&
-                        (cuenta.pagada || cuenta.pagos.none { it.paymentId !in intento.pagosAntesIds && it.montoCents == intento.montoCents })
+                        (cuenta.pagada || cuenta.pagos.none {
+                            it.paymentId !in intento.pagosAntesIds && it.montoCents == intento.montoCents && it.etiqueta == "Efectivo"
+                        })
                     ) {
                         rechazado = PAGO_ANTERIOR_NO_REGISTRADO
                     }
@@ -2885,6 +2906,7 @@ class PaymentFlowViewModel @Inject constructor(
             recuperarPreparacionDeMesa = false
             lecturaMixtaPendiente = null
             detenerPreparacion(rechazado)
+            if (releerLaCuenta) releerTrasCambioDeOtraCaja(rechazado, LecturaMixta.RECONEXION)
             return true
         }
         if (id != null && asentarPreparado(intento, cuenta, id)) {
@@ -2958,6 +2980,8 @@ class PaymentFlowViewModel @Inject constructor(
         val motivo: LecturaMixta,
         val solicitudAprobada: String?,
         val faseAlReconectar: PaymentFlowState?,
+        /** D6 (Codex r1 #3): el motivo de una relectura que espera (p. ej. «Este cobro no se registró»), hasta que alguna lectura conteste. */
+        val aviso: String? = null,
     )
     private class PagoMixtoSinConexion : IllegalStateException()
 
@@ -3129,12 +3153,13 @@ class PaymentFlowViewModel @Inject constructor(
         cambioAnteriorCents: Int = 0,
         solicitudAprobada: String? = null,
         faseAlReconectar: PaymentFlowState? = null,
+        aviso: String? = null,
     ) {
         val apertura = aperturaMixta ?: return
         val generacion = paymentGeneration
         val contexto = contextoDeLaMesaDelCobro
         val aprobadaAntesDelGet = solicitudAprobada ?: solicitudAprobadaDeLaCuenta(apertura)
-        lecturaMixtaPendiente = LecturaMixtaPendiente(motivo, aprobadaAntesDelGet, faseAlReconectar)
+        lecturaMixtaPendiente = LecturaMixtaPendiente(motivo, aprobadaAntesDelGet, faseAlReconectar, aviso)
         _estadoDeLaCuenta.value = null
         saldoQueVioLaPantalla = null
         limpiarMontoDeParte()
@@ -3145,7 +3170,7 @@ class PaymentFlowViewModel @Inject constructor(
             _state.value = LeyendoLaCuenta(Paso.CERRADA, aviso = CancelacionDeCobro.RECHAZO_CUENTA_INEXISTENTE)
             return
         }
-        val leyendo = LeyendoLaCuenta(cambioCents = cambioAnteriorCents)
+        val leyendo = LeyendoLaCuenta(cambioCents = cambioAnteriorCents, aviso = aviso)
         _state.value = leyendo
         viewModelScope.launch {
             var cuenta = tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)
@@ -3154,7 +3179,7 @@ class PaymentFlowViewModel @Inject constructor(
                 ?.takeUnless { recuperarPreparacionDeMesa && it == preparacionDeMesa.value.intento?.llave }
             if (aprobada != null) {
                 // La aprobación puede llegar mientras el GET trae una foto que aún no la incluye.
-                lecturaMixtaPendiente = LecturaMixtaPendiente(motivo, aprobada, faseAlReconectar)
+                lecturaMixtaPendiente = LecturaMixtaPendiente(motivo, aprobada, faseAlReconectar, aviso)
                 val contextoDelCobro = terminalPaymentService.contextoDe(aprobada)
                 val contextoIncompatible = contextoDelCobro != null && (
                     contextoDelCobro.requestId != aprobada ||
@@ -3197,8 +3222,10 @@ class PaymentFlowViewModel @Inject constructor(
             if (recuperarPreparacionDeMesa && resolverPreparadoAnterior(apertura, cuentaConDatosLocales, leyendo)) return@launch
             lecturaMixtaPendiente = null
             cuenta.motivoParaNoCobrar()?.let { mensaje ->
-                _state.value = if (motivo == LecturaMixta.RECONEXION || motivo == LecturaMixta.CUENTA_NO_COBRABLE)
-                    leyendo.copy(paso = Paso.CERRADA, aviso = mensaje)
+                // D6 (CPad, WARN 1): la relectura tras un rechazo de otra caja (trae [aviso]) dice la cuenta cerrada con el texto largo y
+                // su salida («Volver a la cuenta»); el error rojo dejaba un «Reintentar» que no hacía nada. Ese cobro no se registró.
+                _state.value = if (motivo == LecturaMixta.RECONEXION || motivo == LecturaMixta.CUENTA_NO_COBRABLE || aviso != null)
+                    leyendo.copy(paso = Paso.CERRADA, aviso = if (aviso != null && cuenta.pagada) ServerErrorText.CUENTA_YA_PAGADA else mensaje)
                 else PaymentFlowState.Error(mensaje, PaymentErrorSource.SERVER)
                 return@launch
             }
@@ -5813,7 +5840,7 @@ class PaymentFlowViewModel @Inject constructor(
                         val preparado = intentoMixto?.preparado
                         if (preparado != null && (terminalResult.requestId == preparado.llave || terminalResult.noSeCreo)) {
                             detenerPreparacion(terminalResult.message, rechazoDeTerminal = seQuedaElRechazo(terminalResult))
-                            if (terminalResult.cuentaCambio || terminalResult.cuentaNoCobrable) refrescarPreparacionDeMesa()
+                            if (terminalResult.cuentaCambio || terminalResult.cuentaNoCobrable) releerTrasCambioDeOtraCaja(terminalResult.message)
                             return
                         }
                         if (releerPagoMixtoPorCambio(terminalResult)) return
@@ -7085,16 +7112,17 @@ class PaymentFlowViewModel @Inject constructor(
                         error.code in 400..499 && !OrderRepository.isQueueableHttpCode(error.code)
                     ) {
                         val llave = intentoMixto.preparado.llave
-                        if (descartar(listOf(llave))) {
+                        val otraCaja = otraCajaMovioLaCuenta(error)
+                        val yaPagada = otraCaja && error.codigo == null
+                        // D6 #3: con «ya está pagada», «otra forma» se retiene con su motivo en vez de quedar para un «Sí se cobró».
+                        if (descartar(listOf(llave), porCuentaYaPagada = yaPagada)) {
                             apartadosDeEstaVenta -= llave
                             if (apartadoDelIntento == llave) apartadoDelIntento = null
                             if (intentoMixto.sigueVigente()) {
                                 // D3: otra caja abonó o liquidó en medio y no se registró nada: se relee la mesa, como con la tarjeta.
-                                val otraCaja = otraCajaMovioLaCuenta(error)
-                                detenerPreparacion(
-                                    if (otraCaja && error.codigo == null) ServerErrorText.CUENTA_YA_PAGADA else mensajeDelCobroFallido(error),
-                                )
-                                if (otraCaja) refrescarPreparacionDeMesa()
+                                val aviso = if (yaPagada) ServerErrorText.CUENTA_YA_PAGADA else mensajeDelCobroFallido(error)
+                                detenerPreparacion(aviso)
+                                if (otraCaja) releerTrasCambioDeOtraCaja(aviso)
                             }
                         } else if (intentoMixto.sigueVigente()) {
                             _state.value = PaymentFlowState.Error("El pago requiere revisión en Pendientes.", PaymentErrorSource.SERVER)
@@ -7204,7 +7232,7 @@ class PaymentFlowViewModel @Inject constructor(
             if (lectura.paso == Paso.REINTENTAR) {
                 if (parteCobradaMixta != null) leerSaldoDeLaParteCobrada(lectura.aviso)
                 else lecturaMixtaPendiente?.let {
-                    pedirLecturaDelPagoMixto(it.motivo, lectura.cambioCents, it.solicitudAprobada, it.faseAlReconectar)
+                    pedirLecturaDelPagoMixto(it.motivo, lectura.cambioCents, it.solicitudAprobada, it.faseAlReconectar, it.aviso)
                 }
             }
             return
@@ -7506,7 +7534,7 @@ class PaymentFlowViewModel @Inject constructor(
                     undeterminedRequestId = null
                     if (!fromPreviousSale && intentoMixto?.preparado?.llave == requestId) {
                         detenerPreparacion(outcome.message)
-                        if (outcome.cuentaCambio || outcome.cuentaNoCobrable) refrescarPreparacionDeMesa()
+                        if (outcome.cuentaCambio || outcome.cuentaNoCobrable) releerTrasCambioDeOtraCaja(outcome.message)
                     } else if (fromPreviousSale) {
                         resolverCobroAnterior("El cobro anterior no se realizó")
                     } else if (releerPagoMixtoPorCambio(outcome)) {

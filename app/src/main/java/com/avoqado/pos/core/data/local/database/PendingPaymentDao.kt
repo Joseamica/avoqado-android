@@ -259,6 +259,20 @@ interface PendingPaymentDao {
     @Query(DESCARTAR_RESERVA_RECHAZADA_SQL)
     suspend fun descartarReservaRechazada(id: String): Int
 
+    @Query(RETENER_OTRA_FORMA_POR_CUENTA_PAGADA_SQL)
+    suspend fun retenerOtraFormaPorCuentaPagada(id: String, motivo: String, ahora: Long): Int
+
+    /**
+     * hz:52819893:D6 #3: el SERVIDOR contestó «ya está pagada» (400: no registró nada). El efectivo puro se borra como en
+     * [descartarReservaRechazada]; «ya pagó de otra forma» no se borra (pudo entrar por otro lado) pero queda retenido con [motivo]:
+     * «Sí se cobró» ([EN_VUELO_A_PENDIENTE_SQL]) y el barrido exigen `q15Reason IS NULL`. Una transacción: no hay hueco entre las dos.
+     */
+    @androidx.room.Transaction
+    suspend fun descartarPorCuentaYaPagada(id: String, motivo: String, ahora: Long) {
+        retenerOtraFormaPorCuentaPagada(id, motivo, ahora)
+        descartarReservaRechazada(id)
+    }
+
     /**
      * Codex r10 #1 y agregado 1 de la ronda corta: el importe que de verdad se cobra (precio aceptado, total adoptado) y la orden que
      * acaba de nacer, en el apartado que sigue `EN_VUELO`, en UNA escritura antes del `/pay`. Sólo vía
@@ -406,6 +420,11 @@ const val EN_VUELO_A_PENDIENTE_SQL =
 const val DESCARTAR_RESERVA_RECHAZADA_SQL =
     "DELETE FROM pending_payments WHERE id = :id AND syncStatus = 'EN_VUELO' AND q15CaptureJson IS NOT NULL AND q15Reason IS NULL " +
         "AND method = 'CASH' AND tenderTypeId IS NULL"
+
+/** Ver [PendingPaymentDao.descartarPorCuentaYaPagada]: sólo lo que NO es efectivo puro y sigue `EN_VUELO`; no pisa otro motivo. */
+const val RETENER_OTRA_FORMA_POR_CUENTA_PAGADA_SQL =
+    "UPDATE pending_payments SET q15Reason = COALESCE(q15Reason, :motivo), q15DetectedAt = COALESCE(q15DetectedAt, :ahora) " +
+        "WHERE id = :id AND syncStatus = 'EN_VUELO' AND NOT (method = 'CASH' AND tenderTypeId IS NULL)"
 
 /** Ver [PendingPaymentDao.cobrosDeEfectivoVivos]: el mismo criterio que `PendingCashSales.todaviaPuedeSubir`, más efectivo puro. */
 const val COBROS_DE_EFECTIVO_VIVOS_SQL =

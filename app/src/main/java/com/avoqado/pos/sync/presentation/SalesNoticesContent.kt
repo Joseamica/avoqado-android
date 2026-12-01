@@ -163,14 +163,17 @@ private fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mob
 }
 
 private fun salesNoticeCourtesy(row:SalesNoticeSnapshot)=row.originalAmountCents==0 && row.originalMethod=="CASH"
-private fun salesNoticeTitle(row:SalesNoticeSnapshot)=if(salesNoticeCourtesy(row)) "Intento de cortesía" else
-    row.originalMethod?.let { com.avoqado.pos.transactions.data.model.PaymentMethodDisplay.label(it) } ?: "Cobro sin confirmar"
+internal fun salesNoticeTitle(row:SalesNoticeSnapshot)=if(salesNoticeCourtesy(row)) "Intento de cortesía" else
+    row.originalMethod?.let { com.avoqado.pos.transactions.data.model.PaymentMethodDisplay.label(it) }
+        // D6 (CPad, WARN 2): el SERVIDOR rechazó este pago por «ya está pagada»: no está «sin confirmar».
+        ?: if(row.reason==ConciliacionDelCobro.CUENTA_YA_PAGADA) "Pago no registrado" else "Cobro sin confirmar"
 internal fun salesNoticeStatus(row:SalesNoticeSnapshot)=when {
     row.registeredResult()!=null -> if ((row.registeredResult()?.get("camposDiferentes") as? JsonArray)?.isNotEmpty()==true)
         "Pago registrado · revisa las diferencias" else "Pago registrado"
     row.state in setOf("PENDING","SYNCING","HELD") && row.reason==null && row.originalMethod=="CASH" &&
         row.tenderTypeId==null && row.tenderRevision==null -> "Por sincronizar"
     salesNoticeCourtesy(row) -> "Cortesía no registrada"
+    row.reason==ConciliacionDelCobro.CUENTA_YA_PAGADA -> "No se registró"
     else -> "Sin confirmar"
 }
 internal fun salesNoticeReason(row:SalesNoticeSnapshot)=when {
@@ -182,6 +185,7 @@ internal fun salesNoticeReason(row:SalesNoticeSnapshot)=when {
     row.reason==ConciliacionDelCobro.DIFERENCIA -> "El registro del pago cambió al sincronizar."
     row.reason==ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA -> "Falta la evidencia original de este pago."
     row.reason==ConciliacionDelCobro.PRICE_PROOF_PENDING -> "El pago espera comprobar el precio original."
+    row.reason==ConciliacionDelCobro.CUENTA_YA_PAGADA -> ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA
     else -> "Todavía no podemos comprobar el resultado de este pago. Sus datos siguen guardados."
 }
 /**
@@ -197,7 +201,9 @@ internal fun salesNoticeChange(row:SalesNoticeSnapshot):String? {
 }
 internal fun salesNoticeAcknowledged(row:SalesNoticeSnapshot)=if(row.registeredResult()!=null) "Aviso entendido · datos conservados" else "Aviso entendido · sigue pendiente"
 internal fun salesNoticeServerMoney(row:SalesNoticeSnapshot):String {
-    val result=row.registeredResult() ?: return "Importe del servidor: Sin confirmar"
+    // D6 (Codex r4 #2): el SERVIDOR rechazó este pago por «ya está pagada»: su importe no está «sin confirmar», no se registró.
+    val result=row.registeredResult() ?: return if(row.reason==ConciliacionDelCobro.CUENTA_YA_PAGADA) "Importe del servidor: no se registró"
+        else "Importe del servidor: Sin confirmar"
     val retenido = (result["cashRetainedCents"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { it >= 0 }
     return "Importe registrado: ${salesNoticeMoney(result["amountCents"]?.jsonPrimitive?.intOrNull)} · propina: ${salesNoticeMoney(result["tipCents"]?.jsonPrimitive?.intOrNull)}" +
         (retenido?.let { " · efectivo retenido: ${salesNoticeMoney(it)}" } ?: "")
