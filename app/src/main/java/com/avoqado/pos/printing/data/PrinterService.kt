@@ -470,7 +470,7 @@ class PrinterService @Inject constructor(
                     // así que el silencio parecería "impreso". Mejor gritar.
                     if (isSunmiInner(printer.name) && !innerPrinter.hasPhysicalPrinter) {
                         throw PrinterException.ConnectionFailed(
-                            "Este equipo no tiene impresora integrada. Elige otra impresora en Ajustes › Impresora.",
+                            "Este equipo no tiene impresora integrada. Elige otra impresora en Más › Impresoras y cajón.",
                         )
                     }
                     connectBluetooth(printer)
@@ -489,7 +489,7 @@ class PrinterService @Inject constructor(
                     // cocina no se entera y sólo se descubre al servir.
                     if (!innerPrinter.hasPhysicalPrinter) {
                         throw PrinterException.ConnectionFailed(
-                            "Este equipo no tiene impresora integrada. Elige otra impresora en Ajustes › Impresora.",
+                            "Este equipo no tiene impresora integrada. Elige otra impresora en Más › Impresoras y cajón.",
                         )
                     }
                 }
