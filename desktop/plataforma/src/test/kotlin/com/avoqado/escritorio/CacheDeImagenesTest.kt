@@ -32,30 +32,4 @@ class CacheDeImagenesTest {
     @Test fun `una url rota devuelve null, no truena`() {
         assertNull(CacheDeImagenes.cargar("http://127.0.0.1:9/no-existe.png"))
     }
-
-    private fun png(ancho: Int, alto: Int) =
-        ByteArrayOutputStream().also { ImageIO.write(BufferedImage(ancho, alto, BufferedImage.TYPE_INT_ARGB), "png", it) }.toByteArray()
-
-    private fun archivo(bytes: ByteArray) = java.io.File.createTempFile("logo", ".png").apply { writeBytes(bytes); deleteOnExit() }.toURI().toString()
-
-    @Test fun `r1 5 - con tope, un archivo que pasa de los bytes permitidos es sin logo y no se guarda`() {
-        val url = archivo(png(300, 300))
-        assertNull(CacheDeImagenes.cargarConTope(url, maxBytes = 100))
-        assertNull(CacheDeImagenes.enMemoria(url))
-    }
-
-    @Test fun `r1 5 - con tope, un logo normal carga y uno enorme en pixeles se rechaza`() {
-        assertEquals(40, assertNotNull(CacheDeImagenes.cargarConTope(archivo(png(40, 20)))).width)
-        assertNull(CacheDeImagenes.cargarConTope(archivo(png(6000, 6000)), maxBytes = Int.MAX_VALUE))
-    }
-
-    @Test fun `r1 5 - con tope, un logo grande permitido se decodifica reducido`() {
-        val reducido = assertNotNull(CacheDeImagenes.cargarConTope(archivo(png(3000, 1500))))
-        assertEquals(1024, reducido.width)
-        assertEquals(512, reducido.height)
-    }
-
-    @Test fun `r1 5 - cargar sin tope sigue igual para las demas pantallas`() {
-        assertEquals(2000, assertNotNull(CacheDeImagenes.cargar(archivo(png(2000, 10)))).width)
-    }
 }

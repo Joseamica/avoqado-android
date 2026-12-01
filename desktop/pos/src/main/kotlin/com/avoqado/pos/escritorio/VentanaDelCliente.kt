@@ -9,10 +9,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.produceState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -223,7 +219,7 @@ private fun ContenidoDelCliente(
             if (kioskOn) {
                 val venueName by estado.venueName.collectAsState()
                 val logoUrl by estado.venueLogoUrl.collectAsState()
-                KioskScreen(state = kiosco, venueName = venueName, logoUrl = logoConTope(logoUrl))
+                KioskScreen(state = kiosco, venueName = venueName, logoUrl = logoUrl)
                 return@ConModoLigero
             }
             CustomerDisplayScreen(
@@ -240,20 +236,4 @@ private fun ContenidoDelCliente(
         withFrameNanos { }   // …y ya se dibujó (el lienzo nativo ya existe)
         alPrimerCuadro()
     }
-}
-
-/**
- * El logo del kiosco con tope (Codex contacto r1 #5): se baja con límite de bytes y píxeles ANTES de dárselo a la pantalla; si
- * pasa del tope o no baja, es `null` («sin logo»: sale el nombre). Ya cargado, queda en la caché que lee `AsyncImage`.
- */
-@Composable
-private fun logoConTope(url: String?): String? {
-    val valido by produceState<String?>(null, url) {
-        // Sin red o con error se vuelve a intentar cada 30 s (Codex contacto r1 #4), sin tocar lo que ya se ve.
-        while (url != null && url.isNotBlank() && value == null) {
-            if (withContext(Dispatchers.IO) { com.avoqado.escritorio.CacheDeImagenes.cargarConTope(url) != null }) value = url
-            else delay(com.avoqado.pos.kiosk.presentation.REINTENTO_DEL_LOGO_MS)
-        }
-    }
-    return valido
 }
