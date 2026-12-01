@@ -61,6 +61,21 @@ class Q15QuarantineOutcomeTest {
   val pagada=vm().detalleRechazo("Error 400: {\"message\":\"Order is already paid\"}")
   assertEquals("El servidor informa que la cuenta está pagada. Comprueba este pago por su folio; no vuelvas a cobrar.",pagada)
  }
+ // hz:52819893:D9 (Codex r4 #2): «Reintentar» sobre una fila fallida vieja recibe el rechazo que el SERVIDOR recuerda y la cola la retiene:
+ // el gerente lee el motivo de la retención, no «reintenta cuando el servidor esté disponible».
+ @Test fun d9_reintento_que_queda_retenido_dice_su_motivo()=runTest {
+  for(aviso in listOf(com.avoqado.pos.payment.data.ConciliacionDelCobro.AVISO_CUENTA_CAMBIO,com.avoqado.pos.payment.data.ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA)) {
+   coEvery {sync.retryFailedPayment("held")} returns PaymentSyncService.RetryOutcome.Rejected(aviso)
+   val subject=vm();subject.retryPayment("held");advanceUntilIdle()
+   assertEquals(aviso,subject.errorMessage.value);assertNull(subject.successMessage.value)
+  }
+  assertEquals(com.avoqado.pos.payment.data.ConciliacionDelCobro.AVISO_CUENTA_CAMBIO,
+   com.avoqado.pos.payment.data.rechazoDelReintento(com.avoqado.pos.payment.data.ConciliacionDelCobro.CUENTA_CAMBIO,"Error 409: {}"))
+  assertEquals(com.avoqado.pos.payment.data.ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA,
+   com.avoqado.pos.payment.data.rechazoDelReintento(com.avoqado.pos.payment.data.ConciliacionDelCobro.CUENTA_YA_PAGADA,"Error 400: {}"))
+  assertEquals("Error 500: x",com.avoqado.pos.payment.data.rechazoDelReintento(null,"Error 500: x"))
+  assertEquals("Error 500: x",com.avoqado.pos.payment.data.rechazoDelReintento("DIFERENCIA_DE_COBRO","Error 500: x"))
+ }
  @Test fun errores_locales_desconocidos_o_avisos_alterados_no_se_imprimen_crudos() {
   val fallback="El cobro no logró confirmarse. Conserva el efectivo registrado y reintenta cuando el servidor esté disponible."
   for(error in listOf("<b>privado</b>\u0000",CortesiaPersistida.AVISO+" privado","prefijo "+CortesiaPersistida.AVISO,

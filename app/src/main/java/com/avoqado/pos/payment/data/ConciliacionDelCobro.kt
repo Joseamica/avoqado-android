@@ -70,10 +70,11 @@ object ConciliacionDelCobro {
      * hz:52819893:D9: lo que ve el gerente cuando el SERVIDOR le repite a la cola el rechazo «la cuenta cambió» que recuerda por llave
      * (409 `ORDER_BALANCE_CHANGED`): otra caja abonó o liquidó mientras se cobraba y este pago no entró. La última frase es a propósito
      * (parada tras Codex r3): esta caja sigue contando la fila como «cobro por revisar» de la cuenta y «Pagar» no abre aquí, así que
-     * el gerente lee dónde se cobra lo que falte. Si un día esta caja la deja de contar, la frase se va.
+     * el gerente lee primero el hecho (esta caja ya no la cobra) y después por dónde sí (Codex r4 #3: sin prometer que haya otro aparato
+     * a la mano). Cómo se libera en esta caja es la decisión hz:52819893:D10; cuando se decida, la frase cambia.
      */
     const val AVISO_CUENTA_CAMBIO = "La cuenta cambió mientras se cobraba: este pago no se registró. Revisa la cuenta antes de cobrar o devolver algo. " +
-        "Lo que falte se cobra desde otra caja o desde la terminal."
+        "Esta caja ya no puede cobrar esa cuenta: lo que falte cóbralo en otra caja o en la terminal."
     /** El código del 409 con que el SERVIDOR dice «la cuenta cambió mientras se cobraba» (D3). */
     const val CODIGO_CUENTA_CAMBIO = "ORDER_BALANCE_CHANGED"
     /**

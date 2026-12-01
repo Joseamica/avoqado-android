@@ -1275,7 +1275,9 @@ class PaymentSyncService @Inject constructor(
                     // La fila desaparece si otra pasada ya la limpió: se aplicó.
                     PaymentSyncStatus.SYNCED.name -> RetryOutcome.Applied
                     null -> RetryOutcome.StillQueued
-                    PaymentSyncStatus.FAILED.name -> RetryOutcome.Rejected(dao.lastErrorOf(id))
+                    // hz:52819893:D9 (Codex r4 #2): si este reintento recibió el rechazo que el SERVIDOR recuerda, la fila quedó RETENIDA con
+                    // su motivo: el gerente lee ESE motivo, no «reintenta cuando el servidor esté disponible» (esa llave ya no sale).
+                    PaymentSyncStatus.FAILED.name -> RetryOutcome.Rejected(rechazoDelReintento(dao.findForVenue(venue, id)?.q15Reason, dao.lastErrorOf(id)))
                     else -> {
                         delay(400)
                         null
@@ -1759,3 +1761,7 @@ class PaymentSyncService @Inject constructor(
         }
     }
 }
+
+/** Lo que se le dice al gerente tras un reintento rechazado: el aviso del motivo con que la cola retuvo la fila, o el error crudo. PURA. */
+internal fun rechazoDelReintento(motivo: String?, lastError: String?): String? =
+    ConciliacionDelCobro.avisoDeRechazoDelServidor(motivo) ?: lastError

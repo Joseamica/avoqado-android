@@ -7,6 +7,7 @@ import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.domain.RoleManager
+import com.avoqado.pos.payment.data.ConciliacionDelCobro
 import com.avoqado.pos.payment.data.CortesiaPersistida
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.kiosk.data.KioskTap
@@ -648,6 +649,8 @@ class QuarantineViewModel @Inject constructor(
      */
     fun detalleRechazo(error: String): String {
         if (error == CortesiaPersistida.AVISO) return CortesiaPersistida.AVISO
+        // hz:52819893:D9 (Codex r4 #2): el reintento quedó retenido por el rechazo que el SERVIDOR recuerda; su aviso sale tal cual.
+        if (error == ConciliacionDelCobro.AVISO_CUENTA_CAMBIO || error == ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA) return error
         // These are the two persisted HTTP formats from PaymentSyncService. Body amounts and folios are not codes.
         val prefix = error.trimStart()
         val code = Regex("""^(?:Error|HTTP)\s+([1-5]\d{2})(?=$|[\s:])""",RegexOption.IGNORE_CASE)
