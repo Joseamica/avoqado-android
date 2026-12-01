@@ -951,20 +951,31 @@ class SecureStorage @Inject constructor(
         return true
     }
 
+    /**
+     * Relevos por PIN («Cambiar usuario» o el candado) en vuelo (QA D1 en la D3): el SERVIDOR acepta el PIN y cierra la sesión de quien
+     * sale ANTES de que el aparato instale la de quien entra. En ese hueco una consulta de rutina con la llave de quien sale recibe 401 y
+     * su renovación también: eso es del relevo, no una sesión vencida, y no cierra la sesión del aparato.
+     */
+    private var relevosEnVuelo = 0
+
+    @Synchronized fun empezarRelevo() { relevosEnVuelo++ }
+
+    @Synchronized fun terminarRelevo() { relevosEnVuelo-- }
+
     /** Cierra la sesión sólo si sigue siendo la de [refreshUsado]: un rechazo de la renovación que llega tarde no
-     *  expulsa a quien entró después con su PIN (Codex, D9 del Cambio r2, 29-oct). */
+     *  expulsa a quien entró después con su PIN (Codex, D9 del Cambio r2, 29-oct). Con un relevo en vuelo, nunca (QA D1). */
     @Synchronized
     fun clearSessionSiSigue(refreshUsado: String?): Boolean {
-        if (this.refreshToken != refreshUsado) return false
+        if (relevosEnVuelo > 0 || this.refreshToken != refreshUsado) return false
         clearSession()
         return true
     }
 
     /** Igual, para una petición ya reintentada que vuelve 401: cierra sólo si la sesión sigue con el access con que
-     *  salió [accessUsado]. Sin access no se sabe de quién es, y no se cierra. */
+     *  salió [accessUsado]. Sin access no se sabe de quién es, y no se cierra. Con un relevo en vuelo, nunca (QA D1). */
     @Synchronized
     fun clearSessionSiSigueElAccess(accessUsado: String?): Boolean {
-        if (accessUsado == null || this.accessToken != accessUsado) return false
+        if (relevosEnVuelo > 0 || accessUsado == null || this.accessToken != accessUsado) return false
         clearSession()
         return true
     }

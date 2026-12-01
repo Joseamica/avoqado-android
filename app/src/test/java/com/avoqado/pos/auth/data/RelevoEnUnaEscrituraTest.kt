@@ -37,12 +37,16 @@ class RelevoEnUnaEscrituraTest {
         )
     }
 
+    private lateinit var almacen: com.avoqado.pos.core.data.local.SecureStorage
+
     private fun repositorio(escrituras: MutableList<Map<String, String?>>, fallaElCommit: () -> Boolean = { false }): AuthRepository {
         val (almacen, values) = VerificadorDePinTest.AlmacenDePrueba.nuevo(escrituras, fallaElCommit)
+        this.almacen = almacen
         // Ana tiene la caja, con su verificador.
         values["userId"] = "staff-ana"
         values["venueId"] = "venue-1"
         values["accessToken"] = tokenDeAna
+        values["refreshToken"] = "r-ana"
         assertTrue(almacen.guardarVerificadorDePinSi(almacen.generacion, VerificadorDePin.crear("1234", almacen.sesionDelCandado!!, "sv-ana:3", vueltas = 1_000)))
         escrituras.clear()
         return AuthRepository(
@@ -77,5 +81,19 @@ class RelevoEnUnaEscrituraTest {
         val repositorio = repositorio(mutableListOf(), fallaElCommit = { discoLleno })
         discoLleno = true
         assertTrue(repositorio.switchUser("2468") is SwitchUserResult.Error)
+    }
+
+    @Test fun `P1 un 401 de rutina con la llave anterior mientras el relevo viaja no cierra la sesion`() = runTest {
+        // QA D1 en la D3: CARLOS escribe su PIN → el SERVIDOR cierra la sesión de MARÍA → una consulta de rutina sale con la llave de
+        // MARÍA → 401 → su renovación también 401 → el autenticador iba a cerrar la sesión y el aparato quedaba en «Iniciar sesión».
+        val repositorio = repositorio(mutableListOf())
+        var cerroLaRutina: Boolean? = null
+        coEvery { apiService.switchUser("venue-1", SwitchUserRequest("2468")) } coAnswers {
+            cerroLaRutina = almacen.clearSessionSiSigue("r-ana")   // lo que hace el autenticador con el 401 de la renovación
+            LoginResponse(success = true, accessToken = tokenDeLupita, refreshToken = "r", user = lupita, pinVersion = "sv-lupita:1")
+        }
+        assertTrue(repositorio.switchUser("2468") is SwitchUserResult.Success)
+        assertEquals("Con el relevo en vuelo no se cierra", false, cerroLaRutina)
+        assertEquals("staff-lupita", almacen.userId)
     }
 }

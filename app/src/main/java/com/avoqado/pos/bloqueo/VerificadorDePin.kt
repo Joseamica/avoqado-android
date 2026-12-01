@@ -61,12 +61,15 @@ data class VerificadorDePin(
             pinVersion: String,
             aleatorio: SecureRandom = SecureRandom(),
             vueltas: Int = VUELTAS,
-        ): VerificadorDePin {
+        ): VerificadorDePin = derivar(pin, aleatorio, vueltas).para(sesion, pinVersion)
+
+        /**
+         * Lo caro (PBKDF2) sin atarlo todavía a una sesión: el relevo por PIN lo calcula MIENTRAS viaja su petición y lo ata a la
+         * sesión de quien entra en cuanto llega la respuesta (QA D1 en la D3).
+         */
+        fun derivar(pin: String, aleatorio: SecureRandom = SecureRandom(), vueltas: Int = VUELTAS): PinDerivado {
             val sal = ByteArray(16).also(aleatorio::nextBytes)
-            return VerificadorDePin(
-                sesion.staffId, sesion.venueId, sesion.sid, pinVersion,
-                codificar(sal), codificar(derivar(pin, sal, vueltas)), vueltas,
-            )
+            return PinDerivado(codificar(sal), codificar(derivar(pin, sal, vueltas)), vueltas)
         }
 
         fun leer(crudo: String?): VerificadorDePin? =
@@ -86,6 +89,12 @@ data class VerificadorDePin(
         private fun codificar(b: ByteArray): String = Base64.getEncoder().encodeToString(b)
         private fun decodificar(s: String): ByteArray = Base64.getDecoder().decode(s)
     }
+}
+
+/** El PBKDF2 de un PIN ([VerificadorDePin.derivar]), listo para atarse a una sesión y a su versión. */
+class PinDerivado internal constructor(private val sal: String, private val hash: String, private val vueltas: Int) {
+    fun para(sesion: SesionDelCandado, pinVersion: String) =
+        VerificadorDePin(sesion.staffId, sesion.venueId, sesion.sid, pinVersion, sal, hash, vueltas)
 }
 
 enum class EstadoDelVerificador { VIGENTE, VIEJO, NINGUNO }

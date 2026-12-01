@@ -25,6 +25,7 @@ import com.avoqado.pos.pos.data.SavedCartsRepository
 import com.avoqado.pos.transactions.data.TransactionRepository
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -234,8 +235,10 @@ class AuthRepository @Inject constructor(
         val sello = secureStorage.generacion
 
         return try {
-            val response = apiService.switchUser(venueId, SwitchUserRequest(pin))
-            instalarRelevo(response, sello, pin)
+            enRelevo(pin) { derivado ->
+                val response = apiService.switchUser(venueId, SwitchUserRequest(pin))
+                instalarRelevo(response, sello, derivado)
+            }
         } catch (e: retrofit2.HttpException) {
             // 401 es el rechazo esperado del PIN; el resto se nombra sin adornos.
             val message = when (e.code()) {
@@ -270,14 +273,18 @@ class AuthRepository @Inject constructor(
      * `pinVersion`): nunca queda en disco una sesión de B sin su verificador ni con el de A. Se calcula ANTES (PBKDF2 tarda) y fuera
      * del candado.
      */
-    private suspend fun instalarRelevo(response: com.avoqado.pos.auth.data.model.LoginResponse, sello: Long, pin: String): SwitchUserResult {
+    private suspend fun instalarRelevo(
+        response: com.avoqado.pos.auth.data.model.LoginResponse,
+        sello: Long,
+        derivado: kotlinx.coroutines.Deferred<com.avoqado.pos.bloqueo.PinDerivado>,
+    ): SwitchUserResult {
         val user = response.user
         val venue = user?.venues?.firstOrNull()
 
         if (!response.success || response.accessToken == null || user == null || venue == null) {
             return SwitchUserResult.Error(response.message ?: "No se pudo cambiar de usuario.")
         }
-        val verificador = verificadorDeQuienEntra(pin, user.id, venue.id, response.accessToken, response.pinVersion)
+        val verificador = verificadorDeQuienEntra(derivado, user.id, venue.id, response.accessToken, response.pinVersion)
 
         // Reemplaza la sesión ENTERA: rol y permisos incluidos. Es lo que hace que el menú, los
         // botones y lo que se ve se repinten para quien acaba de entrar.
@@ -331,7 +338,7 @@ class AuthRepository @Inject constructor(
     }
 
     private suspend fun verificadorDeQuienEntra(
-        pin: String,
+        derivado: kotlinx.coroutines.Deferred<com.avoqado.pos.bloqueo.PinDerivado>,
         staffId: String,
         venueId: String,
         token: String,
@@ -339,10 +346,24 @@ class AuthRepository @Inject constructor(
     ): com.avoqado.pos.bloqueo.VerificadorDePin? {
         val version = pinVersion ?: return null
         val sid = com.avoqado.pos.bloqueo.sidDelToken(token) ?: return null
-        return withContext(Dispatchers.Default) {
-            com.avoqado.pos.bloqueo.VerificadorDePin.crear(pin, com.avoqado.pos.bloqueo.SesionDelCandado(staffId, venueId, sid), version)
-        }
+        return derivado.await().para(com.avoqado.pos.bloqueo.SesionDelCandado(staffId, venueId, sid), version)
     }
+
+    /**
+     * Un relevo por PIN (QA D1 en la D3): mientras viaja, un 401 con la llave de quien sale no cierra la sesión del aparato (el SERVIDOR
+     * ya pudo cerrarla al aceptar el PIN), y el PBKDF2 del PIN de quien entra se calcula AL MISMO TIEMPO que la petición: al llegar la
+     * respuesta se instala en seguida, en la misma escritura que su sesión.
+     */
+    private suspend fun <T> enRelevo(pin: String, bloque: suspend (kotlinx.coroutines.Deferred<com.avoqado.pos.bloqueo.PinDerivado>) -> T): T =
+        kotlinx.coroutines.coroutineScope {
+            val derivado = async(Dispatchers.Default) { com.avoqado.pos.bloqueo.VerificadorDePin.derivar(pin) }
+            secureStorage.empezarRelevo()
+            try {
+                bloque(derivado)
+            } finally {
+                secureStorage.terminarRelevo()
+            }
+        }
 
     /**
      * Bloqueo de pantalla con PIN (hz:5e806e4b): `screen-unlock`. Con [puedeRelevo] y el PIN de otra persona, el SERVIDOR corre el
@@ -354,14 +375,16 @@ class AuthRepository @Inject constructor(
             ?: return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("Vuelve a iniciar sesión para continuar.")
         val sello = secureStorage.generacion
         return try {
-            val r = apiService.screenUnlock(venueId, com.avoqado.pos.auth.data.model.ScreenUnlockRequest(pin, puedeRelevo))
-            when (r.result) {
-                "UNLOCKED" -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(r.pinVersion)
-                "SWITCHED" -> when (val entro = instalarRelevo(r.comoLogin(), sello, pin)) {
-                    is SwitchUserResult.Success -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Entro(entro.firstName)
-                    is SwitchUserResult.Error -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(entro.message)
+            enRelevo(pin) { derivado ->
+                val r = apiService.screenUnlock(venueId, com.avoqado.pos.auth.data.model.ScreenUnlockRequest(pin, puedeRelevo))
+                when (r.result) {
+                    "UNLOCKED" -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(r.pinVersion)
+                    "SWITCHED" -> when (val entro = instalarRelevo(r.comoLogin(), sello, derivado)) {
+                        is SwitchUserResult.Success -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Entro(entro.firstName)
+                        is SwitchUserResult.Error -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(entro.message)
+                    }
+                    else -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("No se pudo abrir la caja. Inténtalo de nuevo.")
                 }
-                else -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("No se pudo abrir la caja. Inténtalo de nuevo.")
             }
         } catch (e: retrofit2.HttpException) {
             Log.w("🔒", "screen-unlock HTTP ${e.code()}")
