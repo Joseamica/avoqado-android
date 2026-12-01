@@ -2658,9 +2658,9 @@ class PaymentFlowViewModel @Inject constructor(
      * se encolaba y el SERVIDOR la registra sobre la cuenta (lo ya capturado nunca se rechaza): la misma deuda pagada dos veces. La lectura
      * suelta el saldo antes del GET; si no contesta, la mesa queda en «Reintentar». [aviso] se ve mientras tanto (Codex r1 #3, r2 #1).
      */
-    private fun releerTrasCambioDeOtraCaja(aviso: String) {
+    private fun releerTrasCambioDeOtraCaja(aviso: String, motivo: LecturaMixta = LecturaMixta.SALDO_CAMBIO) {
         if (registroEnEstaMesa || isProcessingPayment || aperturaMixta == null || _state.value !is PaymentFlowState.SelectingPaymentMethod) return
-        pedirLecturaDelPagoMixto(LecturaMixta.SALDO_CAMBIO, aviso = aviso)
+        pedirLecturaDelPagoMixto(motivo, aviso = aviso)
     }
 
     fun registrarPreparadosDeMesa(foto: PreparacionDeMesa, numeroDeAbono: Long? = null) {
@@ -2861,6 +2861,8 @@ class PaymentFlowViewModel @Inject constructor(
         fun sigue(): Boolean = _state.value === leyendo && preparacionDeMesa.value === foto &&
             secureStorage.generacion == sesion && sigueLaAperturaMixta(apertura, generacion, contexto)
         var rechazado: String? = null
+        // D6 (Codex r3): el «no se cobró» de la tarjeta llega DESPUÉS de leer la cuenta; esa lectura ya no sirve para cobrar.
+        var releerLaCuenta = false
         val id = try {
             if (forma is FormaPreparadaDeMesa.Tarjeta && !sinConexionDePagoMixto()) {
                 val estado = kotlinx.coroutines.withTimeoutOrNull(5_000) {
@@ -2872,6 +2874,7 @@ class PaymentFlowViewModel @Inject constructor(
                     estado.terminalId?.let { it == forma.terminalId } != false
                 if (comprobado && desenlace?.outcome is CardChargeOutcome.NotCharged) {
                     rechazado = (desenlace.outcome as CardChargeOutcome.NotCharged).message
+                    releerLaCuenta = true
                 }
                 (desenlace?.outcome as? CardChargeOutcome.Charged)?.paymentId?.takeIf { comprobado }
             } else if (forma != null && forma !is FormaPreparadaDeMesa.Tarjeta) {
@@ -2903,6 +2906,7 @@ class PaymentFlowViewModel @Inject constructor(
             recuperarPreparacionDeMesa = false
             lecturaMixtaPendiente = null
             detenerPreparacion(rechazado)
+            if (releerLaCuenta) releerTrasCambioDeOtraCaja(rechazado, LecturaMixta.RECONEXION)
             return true
         }
         if (id != null && asentarPreparado(intento, cuenta, id)) {

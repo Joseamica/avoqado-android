@@ -781,6 +781,34 @@ class PagoMixtoViewModelTest {
         assertNull(vm.estadoDeLaCuenta.value)
     }
 
+    // D6 (Codex r3): A reabre la mesa con su tarjeta en duda. El POS lee la cuenta («Por pagar $1,000»), B abona, y la consulta de la
+    // tarjeta contesta «no se cobró» justo cuando se cae la red. Antes se volvía al selector con la lectura de ANTES y se podía cobrar el
+    // total en efectivo sin red. Ahora esa lectura no sirve: se relee y, sin red, queda en «Reintentar» con el motivo.
+    @Test fun `D6 al reabrir una tarjeta que no se cobro se relee la cuenta antes de cobrar`() = runTest {
+        simularDiscoDePreparacion()
+        val conFila = PreparacionDeMesa().agregar(100_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))!!
+        val numero = conFila.pagos.single().numero
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, conFila.copy(
+            numerosAutorizados = listOf(numero),
+            saldoBaseEsperadoCents = 100_000,
+            intento = com.avoqado.pos.payment.domain.IntentoDePagoPreparado(numero, "k-tarjeta", 100_000, 0, 100_000, operadorId = "staff-1"),
+        ), 0L))
+        coEvery { terminal.consultarEstado("k-tarjeta", "venue-1", any()) } coAnswers {
+            servidor.value = false
+            ConsultaDeEstado(ChargeStatusProbe.Known("FAILED", inProgress = false, orderId = "orden-1", terminalId = "terminal-1"),
+                sinRespuesta = false)
+        }
+        val vm = modelo()
+        abrir(vm, prepararMedios = true, obtenerDetalle = soloConRed(cuenta()))
+        runCurrent()
+
+        assertNull(vm.preparacionDeMesa.value.intento)
+        val espera = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, espera.paso)
+        assertEquals("El cobro fue rechazado. No se cobró la tarjeta.", espera.aviso)
+        assertNull(vm.estadoDeLaCuenta.value)
+    }
+
     // hz:52819893:D6 #2 (Codex D3 r2 #1): cuenta de $1,000; A abona $600 en efectivo y B registra $600 con TARJETA. A recibe el 409 y la
     // app muere entre borrar su apartado y limpiar el intento. Al reabrir, la tarjeta de B coincidía por importe y A se quedaba en
     // «Falta confirmar el pago anterior» sin poder cobrar los $400. Una tarjeta no puede ser el efectivo de A.
