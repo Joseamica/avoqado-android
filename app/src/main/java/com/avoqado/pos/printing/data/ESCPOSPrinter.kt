@@ -1042,7 +1042,7 @@ class ESCPOSPrinter(
         return getData()
     }
 
-    /** Recibo de una compra del kiosco (D4): negocio, paquete, folio, fecha, teléfono y correo de quien compró (si los hay), total y vigencia. Sin nombre (r4 #31). */
+    /** Recibo de una compra del kiosco (D4): negocio, paquete, folio, fecha, teléfono y correo TAPADO («a***@dominio», lo manda así el SERVIDOR) de quien compró (si los hay), total y vigencia. Sin nombre (r4 #31). */
     fun generateKioskPurchaseReceipt(r: ReciboDeCompraDelKiosco): ByteArray {
         reset()
         fun envuelto(text: String) = ReceiptText.wrap(ReceiptText.force(text), paperWidth.charsPerLine).forEach { printLine(it) }

@@ -456,12 +456,12 @@ class KioskCheckInApiTest {
         server.enqueue(
             MockResponse().setBody(
                 """{"status":"PAID","purchase":{"ref":"B","packName":"Todo","items":[],"amountPaidCents":100,"currency":"MXN",
-                "phone":"+525512345678","email":"ana@example.com"}}""",
+                "phone":"+525512345678","email":"a***@example.com"}}""",
             ),
         )
         val c = api().packCheckoutStatus("cs_1").getOrThrow().purchase!!
         assertEquals("+525512345678", c.phone)
-        assertEquals("ana@example.com", c.email)
+        assertEquals("a***@example.com", c.email)
     }
 
     /**

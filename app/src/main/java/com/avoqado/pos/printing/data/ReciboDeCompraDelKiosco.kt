@@ -17,5 +17,6 @@ data class ReciboDeCompraDelKiosco(
     val vigencia: String,
     /** El teléfono con el que compró, ya formateado. Opcional. */
     val telefono: String? = null,
+    /** El correo TAPADO como lo manda el SERVIDOR («a***@gmail.com»): se imprime tal cual, nunca completo. */
     val correo: String? = null,
 )

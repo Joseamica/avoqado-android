@@ -54,9 +54,9 @@ class ReciboDeCompraDelKioscoTest {
 
     @Test
     fun `con telefono y correo el papel los lleva despues de la fecha`() {
-        val t = papel(recibo.copy(telefono = "55 1234 5678", correo = "ana@example.com"))
+        val t = papel(recibo.copy(telefono = "55 1234 5678", correo = "a***@example.com"))
         assertTrue(t.contains("Tel: 55 1234 5678"))
-        assertTrue(t.contains("Correo: ana@example.com"))
+        assertTrue(t.contains("Correo: a***@example.com"))
         assertTrue(t.indexOf("18:02") < t.indexOf("Tel: "))
         assertTrue(t.indexOf("Tel: ") < t.indexOf("Correo: "))
     }
@@ -66,8 +66,8 @@ class ReciboDeCompraDelKioscoTest {
         val soloTel = papel(recibo.copy(telefono = "55 1234 5678"))
         assertTrue(soloTel.contains("Tel: 55 1234 5678"))
         assertFalse(soloTel.contains("Correo:"))
-        val soloCorreo = papel(recibo.copy(correo = "ana@example.com"))
-        assertTrue(soloCorreo.contains("Correo: ana@example.com"))
+        val soloCorreo = papel(recibo.copy(correo = "a***@example.com"))
+        assertTrue(soloCorreo.contains("Correo: a***@example.com"))
         assertFalse(soloCorreo.contains("Tel:"))
         val ninguno = papel(recibo)
         assertFalse(ninguno.contains("Tel:") || ninguno.contains("Correo:"))

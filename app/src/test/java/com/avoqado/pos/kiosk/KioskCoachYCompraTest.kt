@@ -646,11 +646,11 @@ class KioskCoachYCompraTest {
         var recibo: com.avoqado.pos.printing.data.ReciboDeCompraDelKiosco? = null
         coEvery { printer.printKioskPurchaseReceipt(any(), any()) } coAnswers { recibo = firstArg(); PrintOutcome.Printed(1) }
         arrancar()
-        pagar(compra.copy(phone = "+525512345678", email = "ana@example.com"))
+        pagar(compra.copy(phone = "+525512345678", email = "a***@example.com"))
         invocar(kiosk.onPrintReceipt)
 
         assertEquals("55 1234 5678", recibo!!.telefono)
-        assertEquals("ana@example.com", recibo!!.correo)
+        assertEquals("a***@example.com", recibo!!.correo)
     }
 
     @Test
