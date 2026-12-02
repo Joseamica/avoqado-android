@@ -1778,6 +1778,7 @@ fun CheckoutScreen(
                 productsRepository = cartViewModel.productsRepository,
                 initialName = createProductInitialName,
                 initialGtin = createProductInitialGtin,
+                puedeCrear = { roleManager?.canCreateProducts != false },
                 onProductCreated = { product ->
                     showCreateProduct = false
                     createProductInitialName = ""

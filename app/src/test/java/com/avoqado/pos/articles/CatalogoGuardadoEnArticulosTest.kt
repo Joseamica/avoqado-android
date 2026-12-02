@@ -85,6 +85,31 @@ class CatalogoGuardadoEnArticulosTest {
     }
 
     @Test
+    fun `un 403 no es sin red - a quien el servidor le niega la lista no se le ensena el catalogo guardado`() = runTest {
+        // hz:5fad4f26:D4 (Codex r1): con `tpv-products:write` y sin `menu:read` la lectura contesta 403; antes la pantalla
+        // sacaba del disco el catálogo que guardó otra persona y lo presentaba como «sin conexión».
+        val disco = disco()
+        guardarCatalogo(disco, Product(id = "p1", name = "GRN TURISMO 2 KG", priceValue = 520.0))
+        val negado = mockk<OkHttpClient> {
+            every { newCall(any()) } returns mockk<Call> {
+                every { execute() } answers {
+                    Response.Builder()
+                        .request(Request.Builder().url("http://localhost/").build())
+                        .protocol(Protocol.HTTP_1_1).code(403).message("")
+                        .body("{}".toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+            }
+        }
+        val repo = ArticlesRepository(secureStorage, negado, PayloadCache(disco))
+
+        repo.fetchProducts()
+
+        assertTrue(repo.products.value.isEmpty())
+        assertFalse(repo.vistaSinConexion.value)
+    }
+
+    @Test
     fun `sin red y sin catalogo guardado - el error de siempre`() = runTest {
         val repo = ArticlesRepository(secureStorage, sinRed, PayloadCache(disco()))
         repo.fetchProducts()

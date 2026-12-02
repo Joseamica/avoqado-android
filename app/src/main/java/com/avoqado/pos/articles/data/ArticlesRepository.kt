@@ -148,6 +148,19 @@ class ArticlesRepository @Inject constructor(
         return true
     }
 
+    /** El sello con el que sale una carga: primero tira lo de quien salió. */
+    @Synchronized
+    private fun selloDeEstaCarga(): Long {
+        vaciarSiCambioLaSesion()
+        return secureStorage.generacion
+    }
+
+    /**
+     * ¿Sigue adentro quien pidió esta carga? Una respuesta que llega cuando ya entró otra persona NO se publica: volvería a
+     * llenar la lista que se acababa de vaciar (Codex r1 de D4).
+     */
+    private fun sigue(sello: Long): Boolean = secureStorage.generacion == sello
+
     // MARK: - Helpers
 
     private fun baseUrl(): String? {
@@ -193,7 +206,7 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Products
 
     suspend fun fetchProducts(): Result<Unit> {
-        vaciarSiCambioLaSesion()
+        val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _products.value.isEmpty()
@@ -207,6 +220,7 @@ class ArticlesRepository @Inject constructor(
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, ArticleProduct.serializer())
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _products.value = list
                 _vistaSinConexion.value = false
                 Log.d(TAG, "✅ Loaded ${list.size} products")
@@ -215,7 +229,9 @@ class ArticlesRepository @Inject constructor(
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchProducts error: HTTP $code")
                 val e = Exception("Products HTTP $code")
-                if (_products.value.isEmpty() && hidratarDelCatalogoGuardado()) return Result.failure(e)
+                // Un 401/403 no es «sin red»: a quien el servidor le niega la lista no se le enseña la copia guardada (Codex r1 de D4).
+                val negado = code == 401 || code == 403
+                if (!negado && sigue(sello) && _products.value.isEmpty() && hidratarDelCatalogoGuardado()) return Result.failure(e)
                 if (_products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
                 Result.failure(e)
             }
@@ -223,7 +239,7 @@ class ArticlesRepository @Inject constructor(
             Log.e(TAG, "❌ fetchProducts exception: ${e.message}", e)
             // Sin red (IVA por producto, plan 7, spec §10): sin lista, se enseña el catálogo que ya guardó el cobro, con su IVA.
             // Es lectura: crear o editar sigue necesitando red. Nunca pisa una lista buena.
-            if (_products.value.isEmpty() && hidratarDelCatalogoGuardado()) return Result.failure(e)
+            if (sigue(sello) && _products.value.isEmpty() && hidratarDelCatalogoGuardado()) return Result.failure(e)
             if (_products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
             Result.failure(e)
         } finally {
@@ -325,7 +341,7 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Categories
 
     suspend fun fetchCategories(): Result<Unit> {
-        vaciarSiCambioLaSesion()
+        val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _categories.value.isEmpty()
@@ -339,6 +355,7 @@ class ArticlesRepository @Inject constructor(
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, ArticleCategory.serializer())
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _categories.value = list
                 Log.d(TAG, "✅ Loaded ${list.size} categories")
                 Result.success(Unit)
@@ -438,7 +455,7 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Modifier Groups
 
     suspend fun fetchModifierGroups(): Result<Unit> {
-        vaciarSiCambioLaSesion()
+        val sello = selloDeEstaCarga()
         val url = modifierBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _modifierGroups.value.isEmpty()
@@ -452,6 +469,7 @@ class ArticlesRepository @Inject constructor(
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, ModifierGroup.serializer())
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _modifierGroups.value = list
                 Log.d(TAG, "✅ Loaded ${list.size} modifier groups")
                 Result.success(Unit)
@@ -621,7 +639,7 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Discounts
 
     suspend fun fetchDiscounts(): Result<Unit> {
-        vaciarSiCambioLaSesion()
+        val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _discounts.value.isEmpty()
@@ -635,6 +653,7 @@ class ArticlesRepository @Inject constructor(
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, AdminDiscount.serializer())
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _discounts.value = list
                 Log.d(TAG, "✅ Loaded ${list.size} discounts")
                 Result.success(Unit)
@@ -733,7 +752,7 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Coupons
 
     suspend fun fetchCoupons(): Result<Unit> {
-        vaciarSiCambioLaSesion()
+        val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _coupons.value.isEmpty()
@@ -747,6 +766,7 @@ class ArticlesRepository @Inject constructor(
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, AdminCoupon.serializer())
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _coupons.value = list
                 Log.d(TAG, "✅ Loaded ${list.size} coupons")
                 Result.success(Unit)
@@ -850,7 +870,7 @@ class ArticlesRepository @Inject constructor(
      * las usan). Su 403 no puede interrumpir una venta en curso.
      */
     suspend fun fetchCreditPacks(background: Boolean = false): Result<Unit> {
-        vaciarSiCambioLaSesion()
+        val sello = selloDeEstaCarga()
         val url = creditPackBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _creditPacks.value.isEmpty()
@@ -865,6 +885,7 @@ class ArticlesRepository @Inject constructor(
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, CreditPack.serializer())
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _creditPacks.value = list
                 Log.d(TAG, "✅ Loaded ${list.size} credit packs")
                 Result.success(Unit)
@@ -1106,7 +1127,7 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Product Options
 
     suspend fun fetchProductOptions(): Result<Unit> {
-        vaciarSiCambioLaSesion()
+        val sello = selloDeEstaCarga()
         val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val url = "${ApiConstants.BASE_URL}/mobile/venues/$venueId/product-options"
         _isLoading.value = _productOptions.value.isEmpty()
@@ -1121,6 +1142,7 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val wrapper = json.decodeFromString<ProductOptionsListResponse>(body)
                 val list = wrapper.data
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _productOptions.value = list
                 Log.d(TAG, "✅ Loaded ${list.size} product options")
                 Result.success(Unit)

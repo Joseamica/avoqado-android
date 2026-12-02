@@ -179,8 +179,13 @@ fun ModifierGroupFormSheet(
                 )
             }
         },
-        primaryActionEnabled = groupName.isNotBlank() && !isSaving,
-        primaryActionDisabledReason = if (isSaving) null else "Ponle nombre al grupo de modificadores",
+        // Una opción sin nombre la rechaza el servidor DESPUÉS de guardar el nombre del grupo: se pide antes (Codex r1 de D4).
+        primaryActionEnabled = groupName.isNotBlank() && !isSaving && modifiers.none { !it.isDeleted && it.name.isBlank() },
+        primaryActionDisabledReason = when {
+            isSaving -> null
+            groupName.isBlank() -> "Ponle nombre al grupo de modificadores"
+            else -> "Ponle nombre a cada opción o quítala"
+        },
     ) {
         Column(
             modifier = Modifier

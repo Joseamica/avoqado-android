@@ -89,6 +89,7 @@ class ArticulosBotonesPorPermisoTest {
         mapOf(
             "MANAGER" to PermisosRealesDelServer.MANAGER,
             "ADMIN" to PermisosRealesDelServer.ADMIN,
+            "OWNER" to PermisosRealesDelServer.OWNER,
         ).forEach { (rol, permisos) ->
             sesion(rol, permisos)
             assertEquals("$rol pierde un botón con la lista de fábrica", emptyList<AccionDeArticulos>(), AccionDeArticulos.entries.filterNot(::puede))
@@ -272,6 +273,32 @@ class ArticulosBotonesPorPermisoTest {
     }
 
     @Test
+    fun `una respuesta que llega cuando ya entro otra persona no vuelve a llenar la lista`() = runTest {
+        // La consulta de quien sale sigue en vuelo cuando entra otra persona con su PIN: su respuesta llega después.
+        var generacion = 7L
+        val storage = mockk<SecureStorage>(relaxed = true) {
+            every { venueId } returns "venue-1"
+            every { this@mockk.generacion } answers { generacion }
+        }
+        val cliente = mockk<OkHttpClient> {
+            every { newCall(any()) } answers {
+                mockk<Call> {
+                    every { execute() } answers {
+                        generacion = 8L // «Cambiar usuario» ocurre mientras la respuesta viaja
+                        respuesta(200, """{"success":true,"data":[{"id":"q1","name":"10 clases"}]}""")
+                    }
+                }
+            }
+        }
+        val repo = ArticlesRepository(storage, cliente, mockk(relaxed = true))
+
+        val resultado = repo.fetchCreditPacks()
+
+        assertTrue(resultado.isFailure)
+        assertEquals(emptyList<String>(), repo.creditPacks.value.map { it.name })
+    }
+
+    @Test
     fun `la misma persona no pierde sus listas entre una carga y otra`() = runTest {
         val storage = mockk<SecureStorage>(relaxed = true) {
             every { venueId } returns "venue-1"
@@ -293,7 +320,7 @@ class ArticulosBotonesPorPermisoTest {
     // ── El escáner del cobro ─────────────────────────────────────────────────────────────────
 
     @Test
-    fun `el aviso de codigo desconocido solo invita a crear a quien puede`() {
+    fun `el texto del aviso de codigo desconocido solo invita a crear a quien puede`() {
         assertTrue(textoDeCodigoDesconocido("750100", puedeCrear = true).endsWith("¿Quieres crear uno nuevo?"))
         assertFalse(textoDeCodigoDesconocido("750100", puedeCrear = false).contains("crear"))
         assertTrue(textoDeCodigoDesconocido("750100", puedeCrear = false).startsWith("No existe un producto con el código 750100."))

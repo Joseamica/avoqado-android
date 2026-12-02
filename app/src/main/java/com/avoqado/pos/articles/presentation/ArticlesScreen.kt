@@ -92,6 +92,10 @@ private fun TabletArticlesLayout(
     val snackbarHostState = remember { SnackbarHostState() }
     // hz:5fad4f26:D4: sólo las secciones donde a quien está adentro le queda algo que hacer (`AccionDeArticulos`).
     val visibleSections = viewModel.seccionesVisibles()
+    // Si el permiso cambió con la pantalla abierta, no se queda enseñando una sección que ya no se lista (Codex r1 de D4).
+    LaunchedEffect(visibleSections, selectedSection) {
+        if (selectedSection !in visibleSections) visibleSections.firstOrNull()?.let(viewModel::selectSection)
+    }
 
     LaunchedEffect(errorMessage) {
         errorMessage?.let {
@@ -186,6 +190,8 @@ private fun PhoneArticlesLayout(
     }
 
     var showingSection by remember { mutableStateOf<ArticleSection?>(null) }
+    // Si el permiso cambió con la pantalla abierta, no se queda dentro de una sección que ya no se lista (Codex r1 de D4).
+    LaunchedEffect(visibleSections) { if (showingSection != null && showingSection !in visibleSections) showingSection = null }
 
     Box(modifier = Modifier.fillMaxSize()) {
     if (showingSection != null) {

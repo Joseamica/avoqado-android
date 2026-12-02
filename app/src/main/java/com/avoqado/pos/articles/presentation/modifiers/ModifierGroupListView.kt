@@ -270,7 +270,7 @@ private fun ModifierGroupCard(
                 shape = RoundedCornerShape(cornerRadius.md),
             )
             .clicDerecho { showMenu = hayMenu }   // mouse: clic derecho = mantener presionado (D9, 20-nov)
-            .pointerInput(Unit) {
+            .pointerInput(hayMenu) {
                 detectTapGestures(onLongPress = { showMenu = hayMenu })
             },
         shape = RoundedCornerShape(cornerRadius.md),

@@ -1,6 +1,7 @@
 package com.avoqado.pos.pos.presentation.product
 
 import android.util.Log
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.background
@@ -65,6 +66,8 @@ fun CreateProductView(
     initialSku: String? = null,
     initialGtin: String = "",
     productType: String = "FOOD_AND_BEV",
+    /** Se vuelve a preguntar al guardar: el permiso pudo cambiar con el formulario abierto (Codex r1 de D4). */
+    puedeCrear: () -> Boolean = { true },
     onProductCreated: (Product) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -79,19 +82,23 @@ fun CreateProductView(
     var isSaving by remember { mutableStateOf(false) }
     var showCategoryPicker by remember { mutableStateOf(false) }
     var menuCategories by remember { mutableStateOf<List<ProductCategory>>(emptyList()) }
+    // La categoría es opcional SÓLO cuando ya se supo que no hay lista que ofrecer (el negocio no tiene, o quien crea no
+    // puede leerlas): mientras carga sigue siendo obligatoria, para no dar de alta en la categoría por omisión a quien
+    // todavía iba a elegir una (Codex r1 de D4). El servidor acepta el alta sin categoría.
+    var categoriasListas by remember { mutableStateOf(false) }
+    val categoriaOpcional = categoriasListas && menuCategories.isEmpty()
 
     val coroutineScope = rememberCoroutineScope()
     val canSave = name.isNotBlank() &&
         price.isNotBlank() &&
-        // D4: sin lista de categorías (el negocio no tiene, o quien crea no puede leerlas: `menu:read`) no se exige una;
-        // el servidor acepta el alta sin categoría.
-        (selectedCategory != null || menuCategories.isEmpty()) &&
+        (selectedCategory != null || categoriaOpcional) &&
         (productType != "CLASS" || (durationMinutes.toIntOrNull() ?: 0) > 0) &&
         (productType != "CLASS" || (maxParticipants.toIntOrNull() ?: 0) > 0)
 
     // Fetch menu categories on appear
     LaunchedEffect(Unit) {
         menuCategories = productsRepository.fetchMenuCategories()
+        categoriasListas = true
     }
 
     if (createError != null) {
@@ -138,6 +145,10 @@ fun CreateProductView(
 
                 Button(
                     onClick = {
+                        if (!puedeCrear()) {
+                            createError = AccionDeArticulos.CREAR_PRODUCTO.motivo
+                            return@Button
+                        }
                         val priceDouble = price.toDoubleOrNull() ?: return@Button
                         isSaving = true
                         coroutineScope.launch {
@@ -245,7 +256,7 @@ fun CreateProductView(
                         }
                     } else {
                         Text(
-                            text = "Categoría *",
+                            text = if (categoriaOpcional) "Categoría" else "Categoría *",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

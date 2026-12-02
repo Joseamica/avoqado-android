@@ -211,6 +211,8 @@ class ProductsRepository @Inject constructor(
         return try {
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venue/categories")
+                // Es la lista de un selector opcional: su 403 (`menu:read`) no abre el aviso de permisos encima del alta.
+                .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
                 .build()
 
             val (code, body) = withContext(Dispatchers.IO) {
