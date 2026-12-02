@@ -10,6 +10,7 @@ import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshGate
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.articles.presentation.motivoDeGrupoInvalido
 import com.avoqado.pos.articles.presentation.motivoDeOpcionInvalida
 import com.avoqado.pos.pos.data.CategoriasDelAlta
 import com.avoqado.pos.pos.data.categoriaEsOpcional
@@ -410,4 +411,32 @@ class ArticulosBotonesPorPermisoTest {
         "coupons:create", "coupons:update", "coupons:delete", "coupons:*",
         "creditPacks:create", "creditPacks:update", "creditPacks:delete", "creditPacks:*",
     )
+
+    @Test
+    fun `un grupo con maximo menor al minimo no toca ninguna opcion`() = runTest {
+        // Codex r4: las opciones se guardan antes que el grupo; si el servidor rechazaba el grupo, el precio ya había cambiado.
+        assertEquals("El máximo de selecciones debe ser mayor o igual al mínimo.", motivoDeGrupoInvalido("Leches", true, 2, 1))
+        assertNull(motivoDeGrupoInvalido("Leches", false, 2, 1))
+        assertNull(motivoDeGrupoInvalido("Leches", true, 1, null))
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER)
+        val vm = modelo()
+        var respuesta: Boolean? = null
+
+        vm.updateModifierGroup(
+            groupId = "g1",
+            name = "Leches",
+            required = true,
+            allowMultiple = true,
+            minSelections = 2,
+            maxSelections = 1,
+            originalModifiers = emptyList(),
+            currentModifiers = listOf(ArticlesViewModel.InlineModifier(id = "m1", name = "Avena", price = 15.0)),
+            onResult = { respuesta = it },
+        )
+        advanceUntilIdle()
+
+        assertEquals(false, respuesta)
+        coVerify(exactly = 0) { repository.updateModifier(any(), any(), any()) }
+        coVerify(exactly = 0) { repository.updateModifierGroup(any(), any()) }
+    }
 }

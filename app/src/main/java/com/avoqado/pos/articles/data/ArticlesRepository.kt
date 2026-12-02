@@ -263,7 +263,8 @@ class ArticlesRepository @Inject constructor(
                 val negado = code == 401 || (code == 403 && RespuestaProhibida.esDenegacionPropia(body))
                 if (negado && sigue(sello)) {
                     productosNegados = true
-                    turnoNegado = turno
+                    // El mayor: un «no» de una consulta más vieja no le reabre la puerta a otra intermedia (Codex r4 de D4).
+                    turnoNegado = maxOf(turnoNegado, turno)
                     _products.value = emptyList()
                     _vistaSinConexion.value = false
                 }
@@ -293,7 +294,7 @@ class ArticlesRepository @Inject constructor(
         }.getOrNull().orEmpty()
         if (productos.isEmpty()) return false
         // Leer el disco suspende: si en medio entró otra persona o cambió la sucursal, esto ya no es de quien está adentro.
-        if (productosNegados || !sigue(sello)) return false
+        if (productosNegados || !sigue(sello) || !puedeLeerElMenu()) return false
         _products.value = productos.map { it.aArticuloDeLectura() }
         _vistaSinConexion.value = true
         Log.w(TAG, "📴 Sin red: Artículos enseña el catálogo guardado (${productos.size} productos, hace ${guardado.ageMinutes} min)")

@@ -475,6 +475,8 @@ class ArticlesViewModel @Inject constructor(
         if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
         // Lo que el SERVIDOR rechazaría de una opción se revisa ANTES del primer envío: el grupo no queda a medias (Codex r2 de D4).
         motivoDeOpcionInvalida(currentModifiers)?.let { repository.setError(it); onResult(false); return }
+        // Y lo que rechazaría del grupo: las opciones ya se guardan antes que él (Codex r4 de D4).
+        motivoDeGrupoInvalido(name, allowMultiple, minSelections, maxSelections)?.let { repository.setError(it); onResult(false); return }
         // Una opción nueva es otra llamada con otro permiso (`menu:create`): se revisa antes de tocar nada, para no dejar el
         // nombre del grupo guardado y la opción rechazada (guardado a medias, Codex r1 de D3).
         if (currentModifiers.any { it.id == null && !it.isDeleted } && sinPermiso(AccionDeArticulos.CREAR_MODIFICADORES, onResult)) return
@@ -1011,6 +1013,16 @@ internal fun motivoDeOpcionInvalida(opciones: List<ArticlesViewModel.InlineModif
         mala.price < 0 -> "El precio de «${mala.name.trim()}» no puede ser negativo."
         else -> "El precio de «${mala.name.trim()}» lleva máximo dos decimales."
     }
+}
+
+/**
+ * Lo que el SERVIDOR rechazaría del grupo (`UpdateModifierGroupSchema`): nombre y máximo ≥ mínimo con selección múltiple. Se
+ * revisa antes del primer envío porque las opciones se guardan antes que el grupo (Codex r4 de D4). PURA.
+ */
+internal fun motivoDeGrupoInvalido(nombre: String, multiple: Boolean, minimo: Int?, maximo: Int?): String? = when {
+    nombre.isBlank() -> "Ponle nombre al grupo de modificadores."
+    multiple && minimo != null && maximo != null && maximo < minimo -> "El máximo de selecciones debe ser mayor o igual al mínimo."
+    else -> null
 }
 
 /** El tope del SERVIDOR para el nombre de una opción (`CreateModifierSchema`). */
