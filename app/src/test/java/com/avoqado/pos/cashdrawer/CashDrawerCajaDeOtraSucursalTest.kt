@@ -194,9 +194,13 @@ class CashDrawerCajaDeOtraSucursalTest {
      */
     @Test
     fun `P1 en cualquier instante que el usuario cambie de sucursal, la caja de A que llega no toca la caja abierta de B`() = runTest {
-        llegaLaCajaDeAConCambioEn(Int.MAX_VALUE)
+        // Sin cambio de sucursal la caja de A SÍ se adopta (como de A) y la de B ni se entera: el barrido de abajo no pasa «porque
+        // A se descarta siempre» (Codex r4).
+        val sinCambio = llegaLaCajaDeAConCambioEn(Int.MAX_VALUE)
         val total = lecturas
         assertTrue("la adopción lee la sucursal activa varias veces: $total", total >= 3)
+        assertEquals("sin cambio, la caja de A queda abierta en A", "srv-A9", sinCambio.getOpenSession(a)?.id)
+        assertEquals("y la de B sigue abierta en B", "local-B1", sinCambio.getOpenSession(b)?.id)
 
         for (k in 1..total + 1) {
             val dao = llegaLaCajaDeAConCambioEn(k)
