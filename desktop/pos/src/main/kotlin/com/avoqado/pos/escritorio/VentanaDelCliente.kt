@@ -218,7 +218,8 @@ private fun ContenidoDelCliente(
             val kioskOn by kiosco.enabled.collectAsState()
             if (kioskOn) {
                 val venueName by estado.venueName.collectAsState()
-                KioskScreen(state = kiosco, venueName = venueName)
+                val logoUrl by estado.venueLogoUrl.collectAsState()
+                KioskScreen(state = kiosco, venueName = venueName, logoUrl = logoUrl)
                 return@ConModoLigero
             }
             CustomerDisplayScreen(

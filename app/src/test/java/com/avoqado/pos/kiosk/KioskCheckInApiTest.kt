@@ -449,6 +449,21 @@ class KioskCheckInApiTest {
         assertEquals(51, nueva.totalClasses)
         assertEquals(true, nueva.unlimited)
         assertEquals("Clases: Ilimitado", com.avoqado.pos.kiosk.domain.resumenDeClases(nueva))
+        assertEquals(null, nueva.phone)
+    }
+
+    @Test
+    fun `packCheckoutStatus nunca toma telefono ni correo de la respuesta, aunque vengan`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"status":"PAID","purchase":{"ref":"B","packName":"Todo","items":[],"amountPaidCents":100,"currency":"MXN",
+                "phone":"+525512345678","email":"a***@example.com"}}""",
+            ),
+        )
+        val c = api().packCheckoutStatus("cs_1").getOrThrow().purchase!!
+        // Codex contacto r2 #3: el teléfono del papel lo pone el kiosco (el tecleado), no el SERVIDOR.
+        assertEquals(null, c.phone)
+        assertEquals("B", c.ref)
     }
 
     /**

@@ -651,7 +651,7 @@ fun MoreMenuScreen(
                 )
                 com.avoqado.pos.onlineorders.presentation.EntradaPedidosEnLinea.OCULTA -> Unit
             }
-            if (viewModel.canCreateProducts && visible(PreferenciasDelMenu.ARTICULOS)) {
+            if (viewModel.canAccessArticles && visible(PreferenciasDelMenu.ARTICULOS)) {
                 add(
                     MenuEntry(
                         icon = Icons.Outlined.LocalOffer,
@@ -1153,7 +1153,8 @@ fun MoreMenuScreen(
         val configDeImpresion by viewModel.printConfigRepository.config.collectAsState()
         val contexto = ContextoDeAjustes(
             esEscritorio = com.avoqado.pos.designsystem.components.LocalEsEscritorio.current,
-            esAdministrador = viewModel.canCreateProducts,
+            // Las ligas «sólo para quien administra» siguen por puesto (hz:5fad4f26:D3 separó este candado del de crear productos).
+            esAdministrador = viewModel.seesAdminPanelLinks,
             puedeConfigurarMaquina = viewModel.puedeConfigurarMaquina,
             venueSlug = viewModel.venueSlug,
             impresorasGuardadas = impresorasGuardadas.size,

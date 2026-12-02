@@ -49,6 +49,18 @@ class ReciboDeCompraDelKioscoTest {
         ).forEach { assertTrue(it, t.contains(it)) }
     }
 
+    private fun papel(r: ReciboDeCompraDelKiosco) =
+        ESCPOSPrinter(PaperWidth.MM80).generateKioskPurchaseReceipt(r).toString(Charsets.ISO_8859_1)
+
+    @Test
+    fun `con telefono el papel lo lleva despues de la fecha, y nunca un correo`() {
+        val t = papel(recibo.copy(telefono = "55 1234 5678"))
+        assertTrue(t.contains("Tel: 55 1234 5678"))
+        assertTrue(t.indexOf("18:02") < t.indexOf("Tel: "))
+        assertFalse(t.contains("Correo:"))
+        assertFalse(papel(recibo).contains("Tel:"))
+    }
+
     private val integrada = mockk<SunmiInnerPrinter>(relaxed = true).also {
         every { it.isAvailable } returns true
         every { it.hasPhysicalPrinter } returns true
