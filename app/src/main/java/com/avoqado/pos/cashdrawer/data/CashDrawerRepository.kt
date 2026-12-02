@@ -1347,7 +1347,13 @@ class CashDrawerRepository @Inject constructor(
                     return@withLock CajaDelServidor.NoSeSupo
                 }
                 ultimaConsultaAplicada[sucursal] = numero
-                leerCajaDelServidor(body, opDeLaApertura, fotoDeAntes)
+                // 🔴 hz:ddfcd1d0:D2: la respuesta es de la sucursal que se PIDIÓ. Si el usuario ya cambió de sucursal, no se guarda
+                // nada de ella: una caja de A adoptada estando en B quedaba como caja de B.
+                if (venueId != sucursal) {
+                    Log.w(TAG, "⏭️ La caja llegó cuando la sucursal activa ya era otra: no se adopta")
+                    return@withLock CajaDelServidor.NoSeSupo
+                }
+                leerCajaDelServidor(body, opDeLaApertura, fotoDeAntes, sucursal)
             }
         } catch (e: FusionDescartada) {
             // 🔴 Codex r17: la respuesta alcanzó cajas que la foto no leyó y no se aplicó nada. Se reconsulta UNA vez con esas cajas en la
@@ -1362,12 +1368,21 @@ class CashDrawerRepository @Inject constructor(
         }
     }
 
-    private suspend fun leerCajaDelServidor(body: String, opDeLaApertura: PendingDrawerOp?, fotoDeAntes: FotoDeLasCopias): CajaDelServidor {
+    private suspend fun leerCajaDelServidor(
+        body: String,
+        opDeLaApertura: PendingDrawerOp?,
+        fotoDeAntes: FotoDeLasCopias,
+        /** La sucursal para la que se pidió la caja (hz:ddfcd1d0:D2). */
+        sucursal: String = venueId,
+    ): CajaDelServidor {
         return try {
             val root = json.decodeFromString<JsonObject>(body)
             val sessionObj = parseSessionEnvelope(root)
             if (sessionObj == null) {
                 CajaDelServidor.NoHayNinguna
+            } else if (!esDeLaSucursal(sessionObj, sucursal)) {
+                Log.w(TAG, "⏭️ La caja que llegó dice ser de otra sucursal que la pedida: no se adopta")
+                CajaDelServidor.NoSeSupo
             } else {
                 // 🔴 LA IDENTIDAD SE DECIDE ANTES DE TOCAR NADA. La llave del eco ya se leía aquí,
                 // pero DESPUÉS de adoptar — y para entonces los eventos y la cola ya se habían
@@ -1381,11 +1396,11 @@ class CashDrawerRepository @Inject constructor(
                 val apertura = opDeLaApertura
                     ?: llave?.let { eco -> pendientes().firstOrNull { it.kind == "OPEN" && it.localId == eco } }
                 val esLaPropia = apertura == null ||
-                    esMiPropiaCaja(parseSessionFromApi(sessionObj), apertura, deviceName, staffId, llave)
+                    esMiPropiaCaja(parseSessionFromApi(sessionObj, sucursal), apertura, deviceName, staffId, llave)
                 // Por GET nadie creó nada con mi POST: el alias sólo con la llave igual.
                 val mismaApertura = apertura != null && esLaMismaApertura(apertura, llave, creadaPorMiPOST = false)
                 // Events live inside the session payload (fallback: top-level).
-                val session = adoptServerSession(sessionObj, root["events"]?.jsonArray, apertura?.sessionId, esLaPropia, mismaApertura, llave, fotoDeAntes)
+                val session = adoptServerSession(sessionObj, root["events"]?.jsonArray, apertura?.sessionId, esLaPropia, mismaApertura, llave, fotoDeAntes, sucursal)
                 Log.d(TAG, "✅ Caja del server sincronizada: ${session.id} (¿es mi apertura? $esLaPropia)")
                 CajaDelServidor.Adoptada(session, llave, esLaPropia)
             }
@@ -1489,13 +1504,15 @@ class CashDrawerRepository @Inject constructor(
         llaveDelServidor: String? = null,
         /** Codex r13 #1 y r14 A1: [fotoDeLasCopias] tomada justo antes de pedir esta respuesta. */
         fotoDeAntes: FotoDeLasCopias = FotoDeLasCopias.VACIA,
+        /** hz:ddfcd1d0:D2: la sucursal para la que se pidió esta caja; es la que lleva si el servidor no manda la suya. */
+        sucursalPedida: String = venueId,
     ): CashDrawerSessionEntity = enTransaccion {
         // 🔴 Codex final #1: una lectura con `paymentKeysUnavailable` no se adopta (ni la sesión ni sus movimientos), antes de escribir nada.
         if (traeLlavesNoDisponibles(sessionObj)) throw LecturaSinLlaves(sessionObj["id"]?.jsonPrimitive?.contentOrNull)
         // 🔴 Codex r14 A2: la fusión completa de la caja (promover, insertar, retirar) es UNA transacción: otra escritura (la salida de
         // un apartado, un cobro) espera a que termine, así que el borrado no alcanza una venta que no evaluó, la promoción no deja una
         // venta en una caja borrada, y si la app muere a la mitad no quedan la fila del servidor y su copia a la vez.
-        val parsed = parseSessionFromApi(sessionObj)
+        val parsed = parseSessionFromApi(sessionObj, sucursalPedida)
         // 🔴 Codex r17: si esta fusión alcanza una caja que la foto NO leyó (cerrada al pedir, readoptada mientras viajaba la respuesta) y
         // en esa caja hay una venta local que la respuesta no confirma, no se sabe si esa venta ya estaba o nació durante la petición: la
         // fusión se DESCARTA entera, antes de escribir nada, y quien pidió reconsulta con una foto que sí la lea
@@ -1619,7 +1636,7 @@ class CashDrawerRepository @Inject constructor(
         var servidorConfirmaCierre = false
         val confirmedIds = eventsArray.orEmpty().map { eventJson ->
             val obj = eventJson.jsonObject
-            val event = parseEventFromApi(obj, server.id)
+            val event = parseEventFromApi(obj, server.id, server.venueId)
             // 🔴 Se pregunta ANTES de tocar Room: después de insertar, TODA fila
             // "ya estaba". Es justo la diferencia entre la venta que el server acaba de
             // confirmar y la que trae en cada payload desde hace tres syncs.
@@ -1821,8 +1838,12 @@ class CashDrawerRepository @Inject constructor(
     }
 
     private suspend fun syncHistory() {
+        // 🔴 hz:ddfcd1d0:D2: la sucursal se fija al PEDIR. El historial tarda en llegar, y si el usuario cambia de A a B mientras
+        // tanto, una caja de A quedaba guardada como de B (el parser le ponía la sucursal activa al parsear). Impresa después
+        // desde B, su corte mezclaba los importes de A con los vales sin cobrar de B.
+        val sucursal = venueId
         val request = Request.Builder()
-            .url("$baseUrl/history")
+            .url("${baseUrlDe(sucursal)}/history")
             .get()
             .build()
 
@@ -1832,6 +1853,11 @@ class CashDrawerRepository @Inject constructor(
         }
 
         if (code in 200..299 && body.isNotEmpty()) {
+            // La sucursal activa ya es otra: de esta respuesta no se guarda nada.
+            if (venueId != sucursal) {
+                Log.w(TAG, "⏭️ El historial llegó cuando la sucursal activa ya era otra: no se guarda")
+                return
+            }
             try {
                 val root = json.decodeFromString<JsonObject>(body)
                 val sessionsArray = root["sessions"]?.jsonArray
@@ -1839,7 +1865,9 @@ class CashDrawerRepository @Inject constructor(
                     val obj = sessionJson.jsonObject
                     // Codex final #1: una caja sin las llaves de sus cobros no se adopta ([LecturaSinLlaves]); las demás, sí.
                     if (traeLlavesNoDisponibles(obj)) return@forEach
-                    val session = parseSessionFromApi(obj)
+                    // Una caja que el servidor dice de OTRA sucursal que la pedida no entra a este historial.
+                    if (!esDeLaSucursal(obj, sucursal)) return@forEach
+                    val session = parseSessionFromApi(obj, sucursal)
                     // 🔴 El historial SÍ trae los movimientos de cada caja cerrada, y antes se tiraban:
                     // el corte de una caja cerrada se recalculaba con la copia local —incompleta si un
                     // reembolso o una venta los escribió el servidor, VACÍA si la caja se abrió en otro
@@ -1850,7 +1878,7 @@ class CashDrawerRepository @Inject constructor(
                         .toSet()
                     val idsLocales = dao.getSessionEvents(session.id).map { it.id }.toSet()
                     if (idsDelServidor.isNotEmpty() && idsDelServidor != idsLocales) {
-                        adoptServerSession(obj)
+                        adoptServerSession(obj, sucursalPedida = sucursal)
                     } else {
                         dao.insertSession(session)
                     }
@@ -3406,7 +3434,18 @@ class CashDrawerRepository @Inject constructor(
      * y `jsonPrimitive.content` los convierte en la CADENA "null" — que luego se
      * pinta tal cual en pantalla. Pasó con la nota de cierre en el historial.
      */
-    internal fun parseSessionFromApi(obj: JsonObject): CashDrawerSessionEntity {
+    /** La sucursal que el servidor dice de esta caja; null si no la manda (servidor de antes). */
+    private fun sucursalDe(obj: JsonObject): String? = obj["venueId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+
+    /** ¿La caja es de [sucursal]? Sin el dato del servidor se da por buena: es la respuesta a lo que se pidió para esa sucursal. */
+    private fun esDeLaSucursal(obj: JsonObject, sucursal: String): Boolean = sucursalDe(obj).let { it == null || it == sucursal }
+
+    /**
+     * [sucursalPedida]: la sucursal para la que se pidió esta caja. 🔴 La caja se guarda con la sucursal que dice el SERVIDOR
+     * y, si no la manda, con la pedida — nunca con «la activa al parsear», que puede haber cambiado mientras llegaba la
+     * respuesta (hz:ddfcd1d0:D2).
+     */
+    internal fun parseSessionFromApi(obj: JsonObject, sucursalPedida: String = venueId): CashDrawerSessionEntity {
         val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: UUID.randomUUID().toString()
         // 🔴 `doubleOrNull`, NUNCA `double`.
         //
@@ -3424,7 +3463,7 @@ class CashDrawerRepository @Inject constructor(
 
         return CashDrawerSessionEntity(
             id = id,
-            venueId = venueId,
+            venueId = sucursalDe(obj) ?: sucursalPedida,
             deviceName = obj["deviceName"]?.jsonPrimitive?.contentOrNull,
             openedByStaffId = obj["openedByStaffId"]?.jsonPrimitive?.contentOrNull ?: "",
             openedByName = obj["openedByName"]?.jsonPrimitive?.contentOrNull ?: "",
@@ -3440,13 +3479,14 @@ class CashDrawerRepository @Inject constructor(
         )
     }
 
-    private fun parseEventFromApi(obj: JsonObject, sessionId: String): CashDrawerEventEntity {
+    /** [sucursal]: la de la caja del movimiento (un movimiento es de la sucursal de su caja, no de la activa al parsear). */
+    private fun parseEventFromApi(obj: JsonObject, sessionId: String, sucursal: String = venueId): CashDrawerEventEntity {
         val amountDollars = obj["amount"]?.jsonPrimitive?.doubleOrNull ?: 0.0
 
         return CashDrawerEventEntity(
             id = obj["id"]?.jsonPrimitive?.contentOrNull ?: UUID.randomUUID().toString(),
             sessionId = sessionId,
-            venueId = venueId,
+            venueId = sucursal,
             type = obj["type"]?.jsonPrimitive?.contentOrNull ?: "",
             amountCents = (amountDollars * 100).roundToInt(),
             note = obj["note"]?.jsonPrimitive?.contentOrNull,
