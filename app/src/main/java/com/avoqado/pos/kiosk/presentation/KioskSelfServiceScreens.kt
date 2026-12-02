@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -32,6 +36,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,7 +47,16 @@ import com.avoqado.pos.customerdisplay.QrCode
 import com.avoqado.pos.designsystem.components.Country
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
+import com.avoqado.pos.kiosk.domain.CoachAviso
 import com.avoqado.pos.kiosk.domain.KioskContent
+import com.avoqado.pos.kiosk.domain.KioskPrint
+import com.avoqado.pos.kiosk.domain.conListo
+import com.avoqado.pos.kiosk.domain.esGris
+import com.avoqado.pos.kiosk.domain.renglonDeLaCompra
+import com.avoqado.pos.kiosk.domain.resumenDeClases
+import com.avoqado.pos.kiosk.domain.textoDeImpresion
+import com.avoqado.pos.kiosk.domain.textoDelCoach
+import com.avoqado.pos.kiosk.domain.totalConMoneda
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.avoqado.pos.kiosk.domain.vigenciaTexto
@@ -322,60 +336,103 @@ internal fun Offer(
     onBuy: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val apretado = LocalKioskApretado.current
-    Screen {
-        Big("Paquetes")
-        Spacer(Modifier.height(if (apretado) AvoqadoTheme.spacing.xs else AvoqadoTheme.spacing.md))
-        Sub("Elige uno y págalo con tu teléfono.")
-        if (content.changed) {
-            Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+    // Founder (1-dic): «se ve enorme en pantalla grande o chica… tienen que scrollear para ver los paquetes». Todo se mide con
+    // el ANCHO de la cara ([k]: 1 en la grande de la D3, 1280 dp): letra, aire y tarjetas proporcionados, y en horizontal los
+    // paquetes van en cuadrícula (2 columnas; 3 con más de 4). Con 4-6 paquetes caben sin desplazarse en las dos caras.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val k = (maxWidth / 1280.dp).coerceIn(0.75f, 1.2f)
+        val columnas = when {
+            maxWidth <= maxHeight -> 1
+            content.packs.size > 4 && maxWidth >= 900.dp -> 3
+            else -> 2
+        }.coerceAtMost(content.packs.size.coerceAtLeast(1))
+        val hueco = (10 * k).dp
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = (20 * k).dp, vertical = (14 * k).dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val titulo = (28 * k).sp
+            Text("Paquetes", fontSize = titulo, lineHeight = titulo * 1.2f, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Text(
-                "El paquete cambió. Revisa el precio y la vigencia antes de pagar.",
-                fontSize = if (apretado) 18.sp else KBody,
+                if (content.changed) "El paquete cambió. Revisa el precio y la vigencia antes de pagar." else "Elige uno y págalo con tu teléfono.",
+                fontSize = (17 * k).coerceAtLeast(15f).sp,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        Spacer(Modifier.height(if (apretado) AvoqadoTheme.spacing.sm else AvoqadoTheme.spacing.lg))
+            Spacer(Modifier.height(hueco))
 
-        // 🔴 Sólo la lista se desliza; «Comprar» y «Cancelar» siempre a la vista. En la cara del cliente de la D3
-        // (800 px) tres paquetes empujaban «Cancelar» fuera de la pantalla y quien entró sin querer esperaba 45 s
-        // (D3 de la oficina, 28-oct). Mismo molde que la lista de la clase: encabezado y pie fijos.
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            content.packs.forEach { p ->
-                val elegido = p.id == content.selectedId
-                PackCard(p, selected = elegido, alaVista = content.changed && elegido) { onToggle(p.id) }
-                Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+            // 🔴 Sólo la lista se desliza (si de verdad no caben); «Comprar» y «Cancelar» siempre a la vista. En la cara del
+            // cliente de la D3 (800 px) tres paquetes empujaban «Cancelar» fuera de la pantalla (D3 de la oficina, 28-oct).
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag(PAQUETES_DEL_KIOSCO)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(hueco),
+            ) {
+                if (content.loading) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = (24 * k).dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(Modifier.size((28 * k).dp), color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(AvoqadoTheme.spacing.md))
+                        Text("Cargando paquetes…", fontSize = (18 * k).coerceAtLeast(15f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                content.packs.chunked(columnas).forEach { fila ->
+                    // Cada tarjeta con su alto natural: igualarlas con el alto intrínseco las medía con otro ancho y cortaba el
+                    // texto (Codex código r7 #40).
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(hueco), verticalAlignment = Alignment.Top) {
+                        fila.forEach { p ->
+                            val elegido = p.id == content.selectedId
+                            PackCard(p, selected = elegido, alaVista = content.changed && elegido, k = k, modifier = Modifier.weight(1f)) {
+                                onToggle(p.id)
+                            }
+                        }
+                        repeat(columnas - fila.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
             }
-        }
-        val comprar = content.selected?.let { "Comprar ${it.name}" } ?: "Elige un paquete"
-        if (LocalKioskApretado.current) {
-            // hz:5e806e4b:D3 — en la cara chica los dos botones van en un renglón: apilados se comían 168 de ~575 dp y de la
-            // lista quedaba paquete y medio (founder, 30-nov).
-            Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
-            Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-                GhostAction("Cancelar", modifier = Modifier.weight(1f), onClick = onBack)
-                PrimaryAction(comprar, enabled = content.selected != null, modifier = Modifier.weight(2f), onClick = onBuy)
+            Spacer(Modifier.height(hueco))
+
+            // Founder (1-dic): «los botones de elige paquete y cancelar mejor posicionados». En las DOS caras, un renglón fijo,
+            // compacto y centrado con tope de ancho: «Cancelar» secundario a la izquierda, comprar principal y más ancho.
+            val comprar = content.selected?.let { "Comprar ${it.name}" } ?: "Elige un paquete"
+            CompositionLocalProvider(LocalKioskApretado provides true) {
+                Row(
+                    modifier = Modifier.widthIn(max = BOTONES_DE_LA_TIENDA_MAX).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GhostAction("Cancelar", modifier = Modifier.weight(1f), onClick = onBack)
+                    PrimaryAction(comprar, enabled = content.selected != null, modifier = Modifier.weight(2f), onClick = onBuy)
+                }
             }
-        } else {
-            PrimaryAction(label = comprar, enabled = content.selected != null, onClick = onBuy)
-            Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
-            GhostAction("Cancelar", onClick = onBack)
         }
     }
 }
 
+/** Lo más ancho que llega el renglón «Cancelar | Comprar …» de la tienda (en 1920 px no va de orilla a orilla). */
+private val BOTONES_DE_LA_TIENDA_MAX = 820.dp
+
+/** La lista de paquetes de la tienda del kiosco (las pruebas miden si cabe sin desplazarse). */
+internal const val PAQUETES_DEL_KIOSCO = "PaquetesDelKiosco"
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PackCard(pack: KioskPack, selected: Boolean, alaVista: Boolean = false, onClick: () -> Unit) {
+private fun PackCard(
+    pack: KioskPack,
+    selected: Boolean,
+    alaVista: Boolean = false,
+    k: Float,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     // hz:5e806e4b:D1 — con «El paquete cambió» la lista vuelve arriba y, si el elegido no era el primero, su precio nuevo quedaba
     // fuera de la vista (D3, 1280×800: se ve paquete y medio). Se trae a la vista en cuanto la lista ya está pintada.
-    val apretado = LocalKioskApretado.current
     val aLaVista = remember { BringIntoViewRequester() }
     LaunchedEffect(alaVista) {
         if (alaVista) {
@@ -383,49 +440,43 @@ private fun PackCard(pack: KioskPack, selected: Boolean, alaVista: Boolean = fal
             aLaVista.bringIntoView()
         }
     }
-    Row(
-        modifier = Modifier
+    val nombre = (22 * k).coerceAtLeast(18f).sp
+    val letraDetalle = (15 * k).coerceAtLeast(14f).sp
+    Column(
+        modifier = modifier
             .bringIntoViewRequester(aLaVista)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(
                 if (selected) MaterialTheme.colorScheme.surfaceVariant
                 else MaterialTheme.colorScheme.surfaceContainerHigh,
             )
             .clickable(onClick = onClick)
-            .padding(if (apretado) AvoqadoTheme.spacing.md else AvoqadoTheme.spacing.lg),
-        verticalAlignment = Alignment.CenterVertically,
+            .heightIn(min = 48.dp)
+            .padding((12 * k).dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Row(verticalAlignment = Alignment.Top) {
+            // Codex código r7 #40: el nombre ENTERO, en las dos caras (dos paquetes pueden distinguirse sólo al final).
             Text(
                 pack.name,
-                fontSize = if (apretado) 22.sp else KAction,
+                fontSize = nombre,
+                lineHeight = nombre * 1.15f,
                 fontWeight = FontWeight.Bold,
-                maxLines = if (apretado) 2 else Int.MAX_VALUE,
-                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            if (apretado) {
-                // Apretado, el detalle y la vigencia en UN renglón (Codex r1 #19: una descripción larga se llevaba la altura).
-                // El detalle completo sigue en la cara grande y la vigencia va primero para que nunca se corte.
-                // Codex r3 #39: el paquete ELEGIDO enseña su detalle completo (dos paquetes iguales se distinguen por él).
-                Text(
-                    listOfNotNull(vigenciaTexto(pack.validityDays), pack.detail).joinToString(" · "),
-                    fontSize = 16.sp,
-                    maxLines = if (selected) Int.MAX_VALUE else 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                pack.detail?.let {
-                    Spacer(Modifier.height(AvoqadoTheme.spacing.xxs))
-                    Text(it, fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.height(AvoqadoTheme.spacing.xxs))
-                Text(vigenciaTexto(pack.validityDays), fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Spacer(Modifier.width((8 * k).dp))
+            Text(pesos(pack.priceCents), fontSize = nombre, lineHeight = nombre * 1.15f, fontWeight = FontWeight.Bold, maxLines = 1)
         }
-        Spacer(Modifier.width(AvoqadoTheme.spacing.md))
-        Text(pesos(pack.priceCents), fontSize = if (apretado) 22.sp else KAction, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height((4 * k).dp))
+        // La vigencia va primero para que nunca se corte; el detalle, a lo más 2 renglones (Codex r1 #19: una descripción larga
+        // se llevaba la altura). Codex r3 #39: el paquete ELEGIDO enseña su detalle completo (dos iguales se distinguen por él).
+        Text(
+            listOfNotNull(vigenciaTexto(pack.validityDays), pack.detail).joinToString(" · "),
+            fontSize = letraDetalle,
+            lineHeight = letraDetalle * 1.25f,
+            maxLines = if (selected) Int.MAX_VALUE else 2,
+            overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -500,16 +551,149 @@ private fun PayingInfo(content: KioskContent.Paying) {
     Sub("Tus clases aparecen solas al terminar el pago.")
 }
 
+/**
+ * «Compra confirmada» (diseño r3/r4 · D4): paquete, folio, clases, vigencia y total con su moneda. 🔴 Sin nombre ni correo
+ * (r4 #31). [Imprimir recibo] sólo con impresora integrada; lo que pasa al imprimir se dice abajo, en gris.
+ */
 @Composable
-internal fun Purchased(content: KioskContent.Purchased) {
+internal fun Purchased(content: KioskContent.Purchased, onPrint: (() -> Unit)?, onDone: () -> Unit) {
+    val apretado = LocalKioskApretado.current
+    val compra = content.purchase
     Screen {
         Spacer(Modifier.weight(1f))
         Checkmark()
-        Spacer(Modifier.height(AvoqadoTheme.spacing.xl))
-        Big(if (content.customerName.isBlank()) "¡Listo!" else "Gracias, ${content.customerName}")
-        Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-        Sub("${content.pack.name} ya está en tu cuenta.")
+        Spacer(Modifier.height(if (apretado) AvoqadoTheme.spacing.md else AvoqadoTheme.spacing.xl))
+        Big("Compra confirmada")
+        Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
+        Text(
+            compra?.packName ?: content.pack.name,
+            fontSize = if (apretado) 22.sp else KAction,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
+        if (compra != null) {
+            Sub("Folio ${compra.ref}")
+            // El total del SERVIDOR (Codex código r1 #15); un SERVIDOR viejo no lo manda y se juntan los renglones.
+            (resumenDeClases(compra) ?: compra.items.takeIf { it.isNotEmpty() }?.joinToString(" · ", transform = ::renglonDeLaCompra))
+                ?.let { Sub(it) }
+            Sub(content.vigencia)
+            Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+            Text(
+                totalConMoneda(compra.amountPaidCents, compra.currency),
+                fontSize = if (apretado) 30.sp else 40.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        } else {
+            // SERVIDOR viejo, sin `purchase`: lo que sí sabemos.
+            Sub(content.vigencia)
+            Sub("Tus clases ya están en tu cuenta.")
+        }
+        content.printing?.let {
+            Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+            Sub(textoDeImpresion(it))
+        }
         Spacer(Modifier.weight(1f))
+        // En un renglón en las dos caras: apilados, en la grande (720 dp) no cabían con un paquete de varias clases.
+        val imprimir = onPrint?.takeIf { content.canPrint && compra != null }
+        Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+            if (imprimir != null) {
+                GhostAction(
+                    if (content.printing == KioskPrint.Sending) "Mandando…" else "Imprimir recibo",
+                    modifier = Modifier.weight(1f),
+                    onClick = imprimir,
+                )
+            }
+            PrimaryAction("Listo", modifier = Modifier.weight(1f), onClick = onDone)
+        }
     }
 }
 
+// MARK: - 7. Coach (contratos §1, diseño r4: un solo paso)
+
+/**
+ * La coach escribe su PIN y toca [Registrar]: el SERVIDOR decide si es su entrada o su salida. El PIN se pinta como puntos y
+ * el teclado es el del kiosco (la ventana no recibe el del sistema). Sin red y «no supimos» van en gris, nunca en rojo.
+ */
+@Composable
+internal fun Coach(
+    content: KioskContent.Coach,
+    onDigit: (String) -> Unit,
+    onDelete: () -> Unit,
+    onRegister: () -> Unit,
+    onCancel: () -> Unit,
+    onDone: () -> Unit = {},
+) {
+    val aviso = content.aviso
+    if (aviso is CoachAviso.Hecho) {
+        // El resultado, en grande; se va solo a los 6 s. Founder (1-dic): el de éxito trae «Listo» para no esperarlos.
+        Screen {
+            Spacer(Modifier.weight(1f))
+            Big(textoDelCoach(aviso))
+            Spacer(Modifier.weight(1f))
+            if (conListo(aviso.resultado)) {
+                PrimaryAction("Listo", modifier = Modifier.widthIn(max = 420.dp), onClick = onDone)
+            }
+        }
+        return
+    }
+    val apretado = LocalKioskApretado.current
+    val tecleando = !content.sending && aviso !is CoachAviso.Espera
+    val cabeza: @Composable () -> Unit = {
+        Big("Escribe tu PIN para registrar tu entrada o tu salida")
+        Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+        Text(
+            text = if (content.pin.isEmpty()) "—" else "●".repeat(content.pin.length),
+            fontSize = if (apretado) 34.sp else KDigits,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 4.sp,
+            maxLines = 1,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+        when {
+            content.sending -> Sub("Registrando…")
+            aviso != null -> if (aviso.esGris()) Sub(textoDelCoach(aviso)) else Note(textoDelCoach(aviso))
+        }
+    }
+    val botones: @Composable () -> Unit = {
+        PrimaryAction("Registrar", enabled = content.canRegister, onClick = onRegister)
+        Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+        // Mientras se manda no hay salida: la respuesta tiene que verse (el conductor también lo cuida).
+        GhostAction("Cancelar", onClick = { if (!content.sending) onCancel() })
+    }
+    val teclado: @Composable () -> Unit = {
+        NumericPad(
+            onKey = { if (tecleando) onDigit(it) },
+            onDelete = { if (tecleando) onDelete() },
+            compact = true,
+            keyHeight = if (apretado) 60.dp else null,
+        )
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth > maxHeight && maxHeight >= TWO_HALVES_MIN_HEIGHT) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(if (apretado) AvoqadoTheme.spacing.lg else AvoqadoTheme.spacing.xl),
+                horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xl),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    cabeza()
+                    Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
+                    botones()
+                }
+                Box(Modifier.weight(1f)) { teclado() }
+            }
+        } else {
+            Screen(scrollable = true) {
+                cabeza()
+                Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+                teclado()
+                Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
+                botones()
+            }
+        }
+    }
+}
