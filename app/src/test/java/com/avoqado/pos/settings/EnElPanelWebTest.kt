@@ -83,14 +83,15 @@ class EnElPanelWebTest {
 
     /**
      * hz:24296dac:D1 — tres ligas llevaban a páginas que no existen en el panel. Las rutas buenas son las de
-     * `avoqado-web-dashboard/src/routes/venueRoutes.tsx` (develop, 1-dic): `settings/print-stations`,
-     * `settings/billing/subscriptions` y `settings/billing/payment-methods`. «Métodos de cobro» no tiene página en el
-     * panel y se quita: un enlace roto es peor que no tenerlo.
+     * `avoqado-web-dashboard/src/routes/venueRoutes.tsx` (develop, 1-dic): `settings/print-stations` y
+     * `settings/billing/subscriptions`. «Métodos de cobro» no tiene página en el panel y se quita: un enlace roto es peor
+     * que no tenerlo. «Pagos a Avoqado» se queda en `settings/billing` (Codex código r2): entra con el permiso del plan y
+     * de ahí llega a Facturas; `settings/billing/payment-methods` pide otro permiso y daba «Acceso Denegado».
      */
     @Test
     fun `P1 las ligas que llevaban a una pagina inexistente van a la buena`() {
         assertTrue(EnElPanelWeb.SUSCRIPCION.url("mi-negocio")!!.endsWith("/venues/mi-negocio/settings/billing/subscriptions"))
-        assertTrue(EnElPanelWeb.COBRANZA.url("mi-negocio")!!.endsWith("/venues/mi-negocio/settings/billing/payment-methods"))
+        assertTrue(EnElPanelWeb.COBRANZA.url("mi-negocio")!!.endsWith("/venues/mi-negocio/settings/billing"))
         assertTrue(EnElPanelWeb.ESTACIONES_DE_IMPRESION.url("mi-negocio")!!.endsWith("/venues/mi-negocio/settings/print-stations"))
         val rutasQueNoExisten = setOf("settings/payment-methods", "settings/subscriptions", "print-stations")
         EnElPanelWeb.entries.forEach { destino ->

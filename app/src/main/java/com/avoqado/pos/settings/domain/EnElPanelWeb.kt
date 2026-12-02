@@ -92,7 +92,9 @@ enum class EnElPanelWeb(
     // ── Tu plan ───────────────────────────────────────────────────────────────────────────
     SUSCRIPCION("Tu plan y funciones", "Qué tienes contratado y qué puedes añadir", "settings/billing/subscriptions", GrupoDelPanel.PLAN),
     // «Métodos de cobro» (settings/payment-methods) se quitó el 1-dic: esa página no existe en el panel (hz:24296dac:D1).
-    COBRANZA("Pagos a Avoqado", "Método de pago y comprobantes", "settings/billing/payment-methods", GrupoDelPanel.PLAN),
+    // «Pagos a Avoqado» se queda en settings/billing: entra con el permiso del plan y de ahí llega a Facturas.
+    // settings/billing/payment-methods pide su propio permiso y daba «Acceso Denegado» (Codex código r2).
+    COBRANZA("Pagos a Avoqado", "Método de pago y comprobantes", "settings/billing", GrupoDelPanel.PLAN),
     ;
 
     /**
