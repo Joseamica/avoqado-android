@@ -55,6 +55,8 @@ import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.avisoDeListaNegada
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
 import com.avoqado.pos.designsystem.components.BotonDeMasAcciones
 import com.avoqado.pos.designsystem.components.clicDerecho
@@ -70,6 +72,8 @@ fun ModifierGroupListView(viewModel: ArticlesViewModel) {
     val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_MODIFICADORES)
     val modifierGroups by viewModel.modifierGroups.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, «No hay modificadores» sería mentira: se dice por qué.
+    val negada = ArticleSection.MODIFIERS in viewModel.listasNegadas.collectAsState().value
 
     var expandedGroupIds by remember { mutableStateOf(setOf<String>()) }
     var editingGroup by remember { mutableStateOf<ModifierGroup?>(null) }
@@ -172,13 +176,13 @@ fun ModifierGroupListView(viewModel: ArticlesViewModel) {
                         modifier = Modifier.size(48.dp),
                     )
                     Text(
-                        text = "No hay modificadores",
+                        text = if (negada) avisoDeListaNegada(ArticleSection.MODIFIERS, puedeCrear) else "No hay modificadores",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
                     // Invita a crear sólo a quien puede (D4).
-                    if (puedeCrear) Text(
+                    if (puedeCrear && !negada) Text(
                         text = "Crea tu primer grupo de modificadores",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

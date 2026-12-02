@@ -47,6 +47,14 @@ import com.avoqado.pos.designsystem.theme.Success
 internal fun soloDigitosDeLimite(texto: String, anterior: String): String =
     if (texto.length <= 9 && texto.all(Char::isDigit)) texto else anterior
 
+/** hz:5fad4f26:D7: lo que dice el selector de descuento del cupón a quien no puede ver los descuentos. PURA. */
+internal fun avisoCuponSinDescuentos(editando: Boolean): String =
+    if (editando) {
+        "Tu puesto no puede ver los descuentos: este cupón conserva el que ya tiene."
+    } else {
+        "Tu puesto no puede ver los descuentos: no puedes elegir a cuál aplica el cupón."
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CouponFormSheet(
@@ -56,6 +64,8 @@ fun CouponFormSheet(
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
     val discounts by viewModel.discounts.collectAsState()
+    // hz:5fad4f26:D7: sin `discounts:read` el selector no tiene lista: se dice por qué.
+    val puedeLeerDescuentos = remember { viewModel.puedeLeerDescuentos }
 
     var code by remember { mutableStateOf(coupon?.code ?: "") }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -192,6 +202,13 @@ fun CouponFormSheet(
                 if (isEditing) {
                     Text(
                         text = "El descuento de un cupón no se cambia. Para usar otro, crea un cupón nuevo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (!puedeLeerDescuentos) {
+                    Text(
+                        text = avisoCuponSinDescuentos(isEditing),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

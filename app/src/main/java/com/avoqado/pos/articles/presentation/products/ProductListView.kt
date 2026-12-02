@@ -55,6 +55,8 @@ import androidx.compose.ui.platform.LocalContext
 import com.avoqado.pos.articles.data.AVISO_CATALOGO_GUARDADO
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.avisoDeListaNegada
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.BotonDeMasAcciones
 import com.avoqado.pos.designsystem.components.clicDerecho
 import com.avoqado.pos.inventory.presentation.BandaDeAvisoDeConteo
@@ -76,6 +78,8 @@ fun ProductListView(viewModel: ArticlesViewModel) {
     val searchQuery by viewModel.searchQuery.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val vistaSinConexion by viewModel.vistaSinConexion.collectAsState()
+    // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, se dice por qué en vez de una lista vacía.
+    val negada = ArticleSection.PRODUCTS in viewModel.listasNegadas.collectAsState().value
     val lastSaveSuccess by viewModel.lastSaveSuccess.collectAsState()
     val context = LocalContext.current
 
@@ -241,6 +245,18 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                             .fillMaxWidth()
                             .height(0.5.dp)
                             .background(MaterialTheme.colorScheme.outlineVariant),
+                    )
+                }
+
+                if (negada) item {
+                    Text(
+                        text = avisoDeListaNegada(ArticleSection.PRODUCTS, puedeCrear),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(AvoqadoTheme.spacing.xl),
                     )
                 }
 

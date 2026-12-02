@@ -14,12 +14,21 @@ object RespuestaProhibida {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun esDenegacionPropia(cuerpo: String): Boolean {
-        val objeto = try {
-            json.parseToJsonElement(cuerpo).jsonObject
-        } catch (_: Exception) {
-            return false
-        }
+        val objeto = objeto(cuerpo) ?: return false
         return objeto.tieneValor("error") || objeto.tieneValor("message")
+    }
+
+    /**
+     * hz:5fad4f26:D7: ¿es NUESTRO «no» por falta de permiso del puesto? El del candado de plan también es nuestro, pero trae
+     * `featureCode` y lo resuelve el upsell, no quien administra los permisos (como en el [ForbiddenInterceptor]).
+     */
+    fun esFaltaDePermiso(cuerpo: String): Boolean =
+        esDenegacionPropia(cuerpo) && objeto(cuerpo)?.tieneValor("featureCode") == false
+
+    private fun objeto(cuerpo: String): JsonObject? = try {
+        json.parseToJsonElement(cuerpo).jsonObject
+    } catch (_: Exception) {
+        null
     }
 
     /** Un texto, como lo lee el interceptor (`ForbiddenResponse.error/message: String?`). */

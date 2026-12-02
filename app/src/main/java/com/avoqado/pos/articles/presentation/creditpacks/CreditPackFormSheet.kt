@@ -50,6 +50,9 @@ import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 
+/** hz:5fad4f26:D7: lo que dice el selector de artículos del paquete a quien no puede ver el menú (`menu:read`). */
+internal const val AVISO_PAQUETE_SIN_MENU = "Tu puesto no puede ver el menú: no puedes agregar artículos al paquete."
+
 // MARK: - Local state class for an item row
 
 private data class CreditPackItemState(
@@ -69,6 +72,8 @@ fun CreditPackFormSheet(
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
     val products by viewModel.products.collectAsState()
+    // D7: sin leer el menú no hay productos que elegir; los renglones que ya tiene se conservan.
+    val puedeLeerElMenu = remember { viewModel.puedeLeerElMenu }
 
     // MARK: - Form state
     var name by remember { mutableStateOf(pack?.name ?: "") }
@@ -245,14 +250,22 @@ fun CreditPackFormSheet(
                 }
 
                 // "Agregar" button
-                TextButton(
-                    onClick = { items.add(CreditPackItemState()) },
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = null,
+                if (puedeLeerElMenu) {
+                    TextButton(
+                        onClick = { items.add(CreditPackItemState()) },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                        )
+                        Text(text = "Agregar")
+                    }
+                } else {
+                    Text(
+                        text = AVISO_PAQUETE_SIN_MENU,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(text = "Agregar")
                 }
             }
 

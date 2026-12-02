@@ -6,6 +6,7 @@ import android.util.Log
 import com.avoqado.pos.articles.data.model.AdminCoupon
 import com.avoqado.pos.articles.data.model.AdminDiscount
 import com.avoqado.pos.articles.data.model.ArticleCategory
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.ArticleProduct
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPurchaseBalance
@@ -22,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -121,6 +123,25 @@ class ArticlesRepository @Inject constructor(
      *  re-triggered the snackbar (LaunchedEffect only fires on value change). */
     fun clearError() { _errorMessage.value = null }
 
+    // MARK: - Listas que el servidor le niega al puesto (hz:5fad4f26:D7)
+
+    /**
+     * Las listas que NUESTRO servidor le negó a quien está adentro por permisos (403 de `checkPermission`, no de plan ni de un
+     * intermediario). Toda lectura de una lista de Artículos va de fondo, así que ese «no» ya no abre el aviso global: la
+     * sección lo dice en su lugar. Se quita con una lectura buena o al cambiar la sesión.
+     */
+    private val _listasNegadas = MutableStateFlow<Set<ArticleSection>>(emptySet())
+    val listasNegadas: StateFlow<Set<ArticleSection>> = _listasNegadas.asStateFlow()
+
+    /** ¿Es un «no» por permisos para quien sigue adentro? Si sí, marca [lista] y contesta `true`. */
+    private fun negadaAlPuesto(lista: ArticleSection, code: Int, body: String, sello: Long): Boolean {
+        if (code != 403 || !RespuestaProhibida.esFaltaDePermiso(body) || !sigue(sello)) return false
+        _listasNegadas.update { it + lista }
+        return true
+    }
+
+    private fun leida(lista: ArticleSection) = _listasNegadas.update { it - lista }
+
     // MARK: - Listas de quien salió (hz:5fad4f26:D4)
 
     /** La [SecureStorage.generacion] (quién está adentro y en qué sucursal) con la que se llenaron estas listas. */
@@ -139,11 +160,10 @@ class ArticlesRepository @Inject constructor(
 
     /**
      * ¿Puede quien está adentro leer el menú? La copia guardada del cobro sólo se le enseña a quien la podría pedir
-     * (`menu:read`, Codex r3 de D4). Una sesión vieja sin lista de permisos queda como antes.
+     * (`menu:read`, Codex r3 de D4). Una sesión vieja sin lista de permisos queda como antes. La regla es una sola en toda la
+     * app: [RoleManager.canReadMenu] (D7).
      */
-    private fun puedeLeerElMenu(): Boolean =
-        (secureStorage.venuePermissions.isEmpty() && !secureStorage.listaDePermisosVigente) ||
-            RoleManager(secureStorage).hasVenuePermission("menu:read")
+    private fun puedeLeerElMenu(): Boolean = RoleManager(secureStorage).canReadMenu
 
     private var generacionDeLasListas: Long? = null
 
@@ -168,6 +188,7 @@ class ArticlesRepository @Inject constructor(
         _vistaSinConexion.value = false
         _errorMessage.value = null
         _isLoading.value = false
+        _listasNegadas.value = emptySet()
         productosNegados = false
         turnoNegado = -1L
         Log.d(TAG, "🧹 Cambió la sesión: se vacían las listas de Artículos")
@@ -229,15 +250,9 @@ class ArticlesRepository @Inject constructor(
         }
     }
 
-    /**
-     * hz:5fad4f26:D7: ¿quien está adentro puede leer el menú ([com.avoqado.pos.core.domain.RoleManager.canReadMenu])? Es lo que
-     * el SERVIDOR pide para listar productos y categorías; la hoja de descuento no los pide sin él.
-     */
-    fun quienEstaPuedeLeerElMenu(): Boolean = com.avoqado.pos.core.domain.RoleManager(secureStorage).canReadMenu
-
     // MARK: - Products
 
-    suspend fun fetchProducts(background: Boolean = false): Result<Unit> {
+    suspend fun fetchProducts(): Result<Unit> {
         val sello = selloDeEstaCarga()
         val turno = turnoDeProductos.incrementAndGet()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
@@ -248,7 +263,7 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/products")
                 .get()
-                .markBackground(background)
+                .markBackground(true) // D7: toda lectura de una lista de Artículos va de fondo
                 .build()
 
             val (code, body) = executeRequest(request)
@@ -259,6 +274,7 @@ class ArticlesRepository @Inject constructor(
                 _products.value = list
                 _vistaSinConexion.value = false
                 productosNegados = false
+                leida(ArticleSection.PRODUCTS)
                 Log.d(TAG, "✅ Loaded ${list.size} products")
                 Result.success(Unit)
             } else {
@@ -276,7 +292,9 @@ class ArticlesRepository @Inject constructor(
                     _vistaSinConexion.value = false
                 }
                 if (!negado && _products.value.isEmpty() && hidratarDelCatalogoGuardado(sello)) return Result.failure(e)
-                if (sigue(sello) && _products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
+                // D7: si el «no» es del puesto, la sección lo dice en su lugar; sin el aviso rojo encima.
+                val delPuesto = negadaAlPuesto(ArticleSection.PRODUCTS, code, body, sello)
+                if (!delPuesto && sigue(sello) && _products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
                 Result.failure(e)
             }
         } catch (e: Exception) {
@@ -387,7 +405,7 @@ class ArticlesRepository @Inject constructor(
 
     // MARK: - Categories
 
-    suspend fun fetchCategories(background: Boolean = false): Result<Unit> {
+    suspend fun fetchCategories(): Result<Unit> {
         val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
@@ -397,7 +415,7 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/categories")
                 .get()
-                .markBackground(background)
+                .markBackground(true) // D7: toda lectura de una lista de Artículos va de fondo
                 .build()
 
             val (code, body) = executeRequest(request)
@@ -405,12 +423,15 @@ class ArticlesRepository @Inject constructor(
                 val list = decodeListEnvelope(body, ArticleCategory.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _categories.value = list
+                leida(ArticleSection.CATEGORIES)
                 Log.d(TAG, "✅ Loaded ${list.size} categories")
                 Result.success(Unit)
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchCategories error: HTTP $code")
-                if (sigue(sello) && _categories.value.isEmpty() && !_vistaSinConexion.value) _errorMessage.value = "Error al cargar categorías"
+                if (negadaAlPuesto(ArticleSection.CATEGORIES, code, body, sello)) {
+                    _categories.value = emptyList()
+                } else if (sigue(sello) && _categories.value.isEmpty() && !_vistaSinConexion.value) _errorMessage.value = "Error al cargar categorías"
                 Result.failure(Exception("Categories HTTP $code"))
             }
         } catch (e: Exception) {
@@ -512,6 +533,7 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/modifier-groups")
                 .get()
+                .markBackground(true) // D7: toda lectura de una lista de Artículos va de fondo
                 .build()
 
             val (code, body) = executeRequest(request)
@@ -519,12 +541,15 @@ class ArticlesRepository @Inject constructor(
                 val list = decodeListEnvelope(body, ModifierGroup.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _modifierGroups.value = list
+                leida(ArticleSection.MODIFIERS)
                 Log.d(TAG, "✅ Loaded ${list.size} modifier groups")
                 Result.success(Unit)
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchModifierGroups error: HTTP $code")
-                if (sigue(sello) && _modifierGroups.value.isEmpty()) _errorMessage.value = "Error al cargar grupos de modificadores"
+                if (negadaAlPuesto(ArticleSection.MODIFIERS, code, body, sello)) {
+                    _modifierGroups.value = emptyList()
+                } else if (sigue(sello) && _modifierGroups.value.isEmpty()) _errorMessage.value = "Error al cargar grupos de modificadores"
                 Result.failure(Exception("ModifierGroups HTTP $code"))
             }
         } catch (e: Exception) {
@@ -696,6 +721,7 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/discounts")
                 .get()
+                .markBackground(true) // D7: toda lectura de una lista de Artículos va de fondo
                 .build()
 
             val (code, body) = executeRequest(request)
@@ -703,12 +729,15 @@ class ArticlesRepository @Inject constructor(
                 val list = decodeListEnvelope(body, AdminDiscount.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _discounts.value = list
+                leida(ArticleSection.DISCOUNTS)
                 Log.d(TAG, "✅ Loaded ${list.size} discounts")
                 Result.success(Unit)
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchDiscounts error: HTTP $code")
-                if (sigue(sello) && _discounts.value.isEmpty()) _errorMessage.value = "Error al cargar descuentos"
+                if (negadaAlPuesto(ArticleSection.DISCOUNTS, code, body, sello)) {
+                    _discounts.value = emptyList()
+                } else if (sigue(sello) && _discounts.value.isEmpty()) _errorMessage.value = "Error al cargar descuentos"
                 Result.failure(Exception("Discounts HTTP $code"))
             }
         } catch (e: Exception) {
@@ -809,6 +838,7 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/coupons")
                 .get()
+                .markBackground(true) // D7: toda lectura de una lista de Artículos va de fondo
                 .build()
 
             val (code, body) = executeRequest(request)
@@ -816,12 +846,15 @@ class ArticlesRepository @Inject constructor(
                 val list = decodeListEnvelope(body, AdminCoupon.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _coupons.value = list
+                leida(ArticleSection.COUPONS)
                 Log.d(TAG, "✅ Loaded ${list.size} coupons")
                 Result.success(Unit)
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchCoupons error: HTTP $code")
-                if (sigue(sello) && _coupons.value.isEmpty()) _errorMessage.value = "Error al cargar cupones"
+                if (negadaAlPuesto(ArticleSection.COUPONS, code, body, sello)) {
+                    _coupons.value = emptyList()
+                } else if (sigue(sello) && _coupons.value.isEmpty()) _errorMessage.value = "Error al cargar cupones"
                 Result.failure(Exception("Coupons HTTP $code"))
             }
         } catch (e: Exception) {
@@ -915,9 +948,10 @@ class ArticlesRepository @Inject constructor(
     /**
      * @param background la lista de membresías se precarga sola al pintar la
      * cuadrícula de productos: nadie la pidió y es opcional (no todos los venues
-     * las usan). Su 403 no puede interrumpir una venta en curso.
+     * las usan). Su 403 no puede interrumpir una venta en curso. Desde D7 también es de fondo por omisión: en «Artículos»
+     * toda lectura de una lista lo es, y la sección dice si el servidor la negó.
      */
-    suspend fun fetchCreditPacks(background: Boolean = false): Result<Unit> {
+    suspend fun fetchCreditPacks(background: Boolean = true): Result<Unit> {
         val sello = selloDeEstaCarga()
         val url = creditPackBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
@@ -935,12 +969,15 @@ class ArticlesRepository @Inject constructor(
                 val list = decodeListEnvelope(body, CreditPack.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _creditPacks.value = list
+                leida(ArticleSection.CREDIT_PACKS)
                 Log.d(TAG, "✅ Loaded ${list.size} credit packs")
                 Result.success(Unit)
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchCreditPacks error: HTTP $code")
-                if (sigue(sello) && _creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
+                if (negadaAlPuesto(ArticleSection.CREDIT_PACKS, code, body, sello)) {
+                    _creditPacks.value = emptyList()
+                } else if (sigue(sello) && _creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
                 Result.failure(Exception("CreditPacks HTTP $code"))
             }
         } catch (e: Exception) {
@@ -1270,6 +1307,8 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/inventory/raw-materials?active=true&search=$encodedQuery")
                 .get()
+                // D7: buscar insumos pide `inventory:read`; sin él, el 403 no abre el aviso global mientras se escribe.
+                .markBackground(true)
                 .build()
 
             val (code, body) = executeRequest(request)
