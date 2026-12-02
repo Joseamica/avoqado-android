@@ -450,11 +450,16 @@ class PrinterService @Inject constructor(
         _printerStatuses.value = statuses
     }
 
-    fun updatePrinter(printer: SavedPrinter) = synchronized(guardado) {
-        val list = _savedPrinters.value.toMutableList()
-        val index = list.indexOfFirst { it.id == printer.id }
-        if (index >= 0) {
-            list[index] = printer
+    /**
+     * Cambia UNA impresora guardada: lee la que está guardada AHORA y escribe [cambio] sobre ella en la misma pieza, bajo
+     * [guardado]. Así la hoja «Configurar impresora» (sólo lo que cambió la cajera) y la corrección de IP del servicio
+     * (sólo la dirección) nunca se pisan, lleguen en el orden que lleguen (Codex código r2). Si ya no existe (se borró) o
+     * [cambio] la deja igual, no escribe nada.
+     */
+    fun actualizarImpresora(id: String, cambio: (SavedPrinter) -> SavedPrinter) {
+        synchronized(guardado) {
+            val list = _savedPrinters.value.map { if (it.id == id) cambio(it) else it }
+            if (list == _savedPrinters.value) return
             _savedPrinters.value = list
             storage.savePrinters(list)
         }
@@ -473,7 +478,7 @@ class PrinterService @Inject constructor(
                     // así que el silencio parecería "impreso". Mejor gritar.
                     if (isSunmiInner(printer.name) && !innerPrinter.hasPhysicalPrinter) {
                         throw PrinterException.ConnectionFailed(
-                            "Este equipo no tiene impresora integrada. Elige otra impresora en Ajustes › Impresora.",
+                            "Este equipo no tiene impresora integrada. Elige otra impresora en Más › Impresoras y cajón.",
                         )
                     }
                     connectBluetooth(printer)
@@ -492,7 +497,7 @@ class PrinterService @Inject constructor(
                     // cocina no se entera y sólo se descubre al servir.
                     if (!innerPrinter.hasPhysicalPrinter) {
                         throw PrinterException.ConnectionFailed(
-                            "Este equipo no tiene impresora integrada. Elige otra impresora en Ajustes › Impresora.",
+                            "Este equipo no tiene impresora integrada. Elige otra impresora en Más › Impresoras y cajón.",
                         )
                     }
                 }
@@ -1185,12 +1190,9 @@ class PrinterService @Inject constructor(
         if (nueva == configurada) mudanzas.quitar(printer.id) else mudanzas.poner(printer.id, Mudanza(original = configurada, nueva = nueva))
         conOtraImpresora.remove(printer.id)
         encolarAviso(printer.id)
-        // Si es una guardada en ESTA tablet, se corrige su dirección de una vez (y su nombre,
-        // si era el automático «Impresora 192.168.1.64»).
-        _savedPrinters.value.firstOrNull { it.id == printer.id }?.let { guardada ->
-            val nombre = if (guardada.name == "Impresora ${printer.address}") "Impresora $nueva" else guardada.name
-            updatePrinter(guardada.copy(address = nueva, name = nombre))
-        }
+        // Si es una guardada en ESTA tablet, se corrige su dirección de una vez (y su nombre, si era el automático
+        // «Impresora 192.168.1.64»), sobre lo guardado en ese momento: lo que la cajera esté guardando no se pisa.
+        actualizarImpresora(printer.id) { conDireccionNueva(it, anterior = printer.address, nueva = nueva) }
         Log.w(TAG, "📍 ${printer.name} se movió de ${printer.address} a $nueva — se recuerda")
         runCatching {
             com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance()
@@ -1893,6 +1895,13 @@ class PrinterService @Inject constructor(
         storage.savePrinters(list)
     }
 }
+
+/**
+ * La impresora guardada en su dirección [nueva]. Su nombre automático («Impresora [anterior]») la sigue; uno puesto a mano
+ * no cambia.
+ */
+internal fun conDireccionNueva(guardada: SavedPrinter, anterior: String, nueva: String): SavedPrinter =
+    guardada.copy(address = nueva, name = if (guardada.name == "Impresora $anterior") "Impresora $nueva" else guardada.name)
 
 /**
  * Las impresoras guardadas con SÓLO la hora de conexión actualizada en [id]; el resto del

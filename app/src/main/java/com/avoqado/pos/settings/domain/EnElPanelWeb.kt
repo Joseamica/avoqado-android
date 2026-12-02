@@ -67,7 +67,6 @@ enum class EnElPanelWeb(
 
     // ── Cobro y facturación ───────────────────────────────────────────────────────────────
     TIPOS_DE_PAGO("Tipos de pago", "Vales, transferencia, apps de reparto", "settings/tender-types", GrupoDelPanel.COBRO),
-    METODOS_DE_PAGO("Métodos de cobro", "Terminales y cómo entra el dinero", "settings/payment-methods", GrupoDelPanel.COBRO),
     IMPUESTOS("Impuestos", "Tasas y su tratamiento contable", "contabilidad/impuestos", GrupoDelPanel.COBRO),
     FACTURACION("Datos de facturación", "RFC, régimen y sellos para el CFDI", "cfdi/configuracion", GrupoDelPanel.COBRO),
     LIGAS_DE_PAGO("Ligas de pago", "Cobrar por WhatsApp o correo", "payment-links", GrupoDelPanel.COBRO, soloAdministradores = false),
@@ -91,7 +90,11 @@ enum class EnElPanelWeb(
     INTEGRACIONES("Integraciones", "Google, WhatsApp y apps conectadas", "settings/integrations", GrupoDelPanel.OPERACION),
 
     // ── Tu plan ───────────────────────────────────────────────────────────────────────────
-    SUSCRIPCION("Tu plan y funciones", "Qué tienes contratado y qué puedes añadir", "settings/subscriptions", GrupoDelPanel.PLAN),
+    SUSCRIPCION("Tu plan y funciones", "Qué tienes contratado y qué puedes añadir", "settings/billing/subscriptions", GrupoDelPanel.PLAN),
+    // «Métodos de cobro» (settings/payment-methods) se quitó el 1-dic: esa página no existe en el panel (hz:24296dac:D1).
+    // «Pagos a Avoqado» se queda en settings/billing, la ruta de antes. El panel la pide con `billing:read` y la manda a la
+    // pestaña «Plan», que además pide `billing:subscriptions:read`; de ahí se pasa a «Historial» o «Métodos de pago».
+    // settings/billing/payment-methods pide su propio permiso y daba «Acceso Denegado» (Codex código r2).
     COBRANZA("Pagos a Avoqado", "Método de pago y comprobantes", "settings/billing", GrupoDelPanel.PLAN),
     ;
 

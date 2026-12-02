@@ -789,7 +789,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
         val avisar: (String?, List<String>) -> Unit = { causa, estaciones ->
             // D2: si no salió porque nadie la recibe (sin impresora), puede ser un área que no prepara nada: se dice dónde apagarla.
             val pista = if (causa == ReintentoDeComanda.CAUSA_SIN_IMPRESORA) {
-                " Si ${ticket.fulfillmentArea.name} no usa comanda, apágala en Más › Ajustes › Impresoras y cajón."
+                " Si ${ticket.fulfillmentArea.name} no usa comanda, apágala en Más › Impresoras y cajón."
             } else {
                 ""
             }

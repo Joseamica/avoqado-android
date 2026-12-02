@@ -9,12 +9,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -25,7 +23,6 @@ import androidx.compose.ui.text.font.FontWeight
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.settings.domain.PreferenciasDelMenu
-import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 // MARK: - Menu Item Definition
 
@@ -43,12 +40,13 @@ private val menuItems: List<MenuItemConfig> =
 
 private const val PREFS_NAME = PreferenciasDelMenu.PREFS
 
-// MARK: - Customize Menu Sheet
+// MARK: - Personalizar menú
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** «Personalizar menú» (página de Ajustes): «Guardar» guarda y llama `onGuardado`. */
 @Composable
-fun CustomizeMenuSheet(
-    onDismiss: () -> Unit,
+fun CustomizeMenuContent(
+    onGuardado: () -> Unit,
+    mostrarEncabezado: Boolean = true,
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
@@ -61,17 +59,14 @@ fun CustomizeMenuSheet(
         }
     }
 
-    AvoqadoModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    com.avoqado.pos.designsystem.components.ImmersiveWindow()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(AvoqadoTheme.spacing.lg),
     ) {
-        com.avoqado.pos.designsystem.components.ImmersiveWindow()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(AvoqadoTheme.spacing.lg),
-        ) {
+        if (mostrarEncabezado) {
             Text(
                 text = "Personalizar menú",
                 style = MaterialTheme.typography.headlineSmall,
@@ -79,46 +74,46 @@ fun CustomizeMenuSheet(
             )
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-
-            Text(
-                text = "Elige qué opciones aparecen en el menú principal de este aparato",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
-
-            menuItems.forEachIndexed { index, item ->
-                if (index > 0) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-                MenuToggleRow(
-                    label = item.label,
-                    checked = toggleStates[item.key] ?: item.defaultEnabled,
-                    onCheckedChange = { checked ->
-                        toggleStates[item.key] = checked
-                    },
-                )
-            }
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
-
-            PrimaryButton(
-                text = "Guardar",
-                onClick = {
-                    prefs.edit().apply {
-                        toggleStates.forEach { (key, value) ->
-                            putBoolean(key, value)
-                        }
-                        apply()
-                    }
-                    onDismiss()
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
         }
+
+        Text(
+            text = "Elige qué opciones aparecen en el menú principal de este aparato",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
+
+        menuItems.forEachIndexed { index, item ->
+            if (index > 0) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            MenuToggleRow(
+                label = item.label,
+                checked = toggleStates[item.key] ?: item.defaultEnabled,
+                onCheckedChange = { checked ->
+                    toggleStates[item.key] = checked
+                },
+            )
+        }
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+
+        PrimaryButton(
+            text = "Guardar",
+            onClick = {
+                prefs.edit().apply {
+                    toggleStates.forEach { (key, value) ->
+                        putBoolean(key, value)
+                    }
+                    apply()
+                }
+                onGuardado()
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
     }
 }
 

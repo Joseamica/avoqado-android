@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -26,7 +25,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,8 +38,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
-import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
-import com.avoqado.pos.designsystem.components.ImmersiveWindow
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.timeclock.presentation.PinPadView
@@ -289,17 +285,17 @@ private fun AprenderPin(onAprender: suspend (String) -> String?, onListo: () -> 
 }
 
 /**
- * Más › Ajustes › Este aparato › «Bloqueo de pantalla». Editable con ADMIN_UP; los demás lo ven en gris. Sólo con red: un 403 se dice
- * con su mensaje y el interruptor vuelve a su valor (lo que se ve es lo que el SERVIDOR ya guardó).
+ * Más › Ajustes › Este aparato › «Bloqueo de pantalla»: la página (el título lo pone Ajustes). Editable con ADMIN_UP; los demás lo ven
+ * en gris. Sólo con red: un 403 se dice con su mensaje y el interruptor vuelve a su valor (lo que se ve es lo que el SERVIDOR ya
+ * guardó). Lo que se lee aquí lo busca el buscador de Ajustes (`catalogoDelPos`, F8).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BloqueoDePantallaSheet(
+fun ContenidoDelBloqueoDePantalla(
     ajuste: AjusteDelBloqueo,
     puedeCambiar: Boolean,
     nombreDeLaSesion: String?,
     onGuardar: suspend (prendido: Boolean?, minutos: Int?) -> String?,
-    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var guardando by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -314,62 +310,58 @@ fun BloqueoDePantallaSheet(
         }
     }
     val activo = puedeCambiar && !guardando
-    AvoqadoModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        ImmersiveWindow()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = AvoqadoTheme.spacing.lg, end = AvoqadoTheme.spacing.lg, bottom = AvoqadoTheme.spacing.xxl),
-            verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
-        ) {
-            Text("Bloqueo de pantalla", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Bloquear la pantalla con PIN", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Si nadie toca la pantalla, se tapa y pide PIN para volver a entrar. Viene apagado.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = ajuste.prendido, onCheckedChange = { guardar(prendido = it) }, enabled = activo)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(AvoqadoTheme.spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Bloquear la pantalla con PIN", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Si nadie toca la pantalla, se tapa y pide PIN para volver a entrar. Viene apagado.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Text("Se bloquea después de", style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm), verticalAlignment = Alignment.CenterVertically) {
-                AjusteDelBloqueo.MINUTOS.forEach { m ->
-                    FilterChip(
-                        selected = ajuste.minutos == m,
-                        onClick = { if (ajuste.minutos != m) guardar(minutos = m) },
-                        label = { Text("$m min") },
-                        enabled = activo && ajuste.prendido,
-                    )
-                }
-            }
-            Text("sin que nadie la toque", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                "Se tapa sólo la pantalla del POS (la que usa el personal), sea la chica o la grande. La pantalla del cliente y el kiosco nunca se tapan.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "Para entrar, cada quien escribe su propio PIN: el sistema reconoce quién es y entra con su nombre y sus permisos, como " +
-                    "«Cambiar usuario». Sin internet sólo entra quien tiene la sesión" +
-                    (nombreDeLaSesion?.let { " (hoy, $it)." } ?: "."),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                if (puedeCambiar) {
-                    "Sólo administradores, propietarios y superadmin pueden cambiar esto. En todos los planes."
-                } else {
-                    "Sólo un administrador o propietario puede cambiarlo. Pídeselo, o lo cambian desde el DASHBOARD."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+            Switch(checked = ajuste.prendido, onCheckedChange = { guardar(prendido = it) }, enabled = activo)
         }
+        Text("Se bloquea después de", style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+            AjusteDelBloqueo.MINUTOS.forEach { m ->
+                FilterChip(
+                    selected = ajuste.minutos == m,
+                    onClick = { if (ajuste.minutos != m) guardar(minutos = m) },
+                    label = { Text("$m min") },
+                    enabled = activo && ajuste.prendido,
+                )
+            }
+        }
+        Text("sin que nadie la toque", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            "Se tapa sólo la pantalla del POS (la que usa el personal), sea la chica o la grande. La pantalla del cliente y el kiosco nunca se tapan.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            "Para entrar, cada quien escribe su propio PIN: el sistema reconoce quién es y entra con su nombre y sus permisos, como " +
+                "«Cambiar usuario». Sin internet sólo entra quien tiene la sesión" +
+                (nombreDeLaSesion?.let { " (hoy, $it)." } ?: "."),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            if (puedeCambiar) {
+                "Sólo administradores, propietarios y superadmin pueden cambiar esto. En todos los planes."
+            } else {
+                "Sólo un administrador o propietario puede cambiarlo. Pídeselo, o lo cambian desde el DASHBOARD."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
     }
 }
 
