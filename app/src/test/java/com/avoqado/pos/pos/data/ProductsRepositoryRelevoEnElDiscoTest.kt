@@ -40,10 +40,23 @@ class ProductsRepositoryRelevoEnElDiscoTest {
     private val candado = Any()
     private var sesion = 1L
 
+    private var sucursal = "venue-a"
+
     private fun relevoPorPin() = synchronized(candado) { sesion++ }
 
+    /** Cerrar sesión y entrar por correo en otra sucursal: sube la sesión y cambia la sucursal, sin `clearCache()` (Codex r2). */
+    private fun entrarEnOtraSucursal(otra: String) = synchronized(candado) {
+        sesion++
+        sucursal = otra
+    }
+
+    private val caido = { peticion: Request ->
+        Response.Builder().request(peticion).protocol(Protocol.HTTP_1_1).code(503).message("x")
+            .body("{}".toResponseBody("application/json".toMediaType())).build()
+    }
+
     private val almacen = mockk<SecureStorage> {
-        every { venueId } returns "venue-a"
+        every { venueId } answers { sucursal }
         every { accessToken } returns "token"
         every { generacion } answers { synchronized(candado) { sesion } }
         every { siSigueLaGeneracion(any(), any()) } answers {
@@ -168,10 +181,6 @@ class ProductsRepositoryRelevoEnElDiscoTest {
     @Test
     fun `un refresco que falla primero no apaga ni deja error mientras la carga de Cobrar sigue en camino`() = runBlocking {
         soltarDisco.countDown()
-        val caido = { peticion: Request ->
-            Response.Builder().request(peticion).protocol(Protocol.HTTP_1_1).code(503).message("x")
-                .body("{}".toResponseBody("application/json".toMediaType())).build()
-        }
         // La 1.ª petición es la de Cobrar (se queda viajando); la 2.ª, la del refresco automático, contesta 503.
         val cliente = Cliente(colgada = 1, otras = caido, ok = ::conProductos)
         val repo = ProductsRepository(almacen, cliente.http, cache)
@@ -192,10 +201,6 @@ class ProductsRepositoryRelevoEnElDiscoTest {
     @Test
     fun `si la ultima carga en terminar falla su error si se ve`() = runBlocking {
         soltarDisco.countDown()
-        val caido = { peticion: Request ->
-            Response.Builder().request(peticion).protocol(Protocol.HTTP_1_1).code(503).message("x")
-                .body("{}".toResponseBody("application/json".toMediaType())).build()
-        }
         val cliente = Cliente(colgada = 1, otras = caido, ok = caido)
         val repo = ProductsRepository(almacen, cliente.http, cache)
 
@@ -206,5 +211,50 @@ class ProductsRepositoryRelevoEnElDiscoTest {
         primera.join()
         assertFalse(repo.isLoading.value)
         assertEquals("Error al cargar productos (503)", repo.error.value)
+    }
+
+    /**
+     * Codex r2 de D16: la carga de quien salió sigue en camino y la de la CAJERA falla primero. Su error se ve («Error al cargar
+     * productos (503)», para que reintente): la carga de quien salió no se lo esconde al terminar después.
+     */
+    @Test
+    fun `la carga de quien salio no le esconde a la cajera el error de la suya`() = runBlocking {
+        soltarDisco.countDown()
+        val cliente = Cliente(colgada = 1, otras = caido, ok = { throw IOException("sin red") })
+        val repo = ProductsRepository(almacen, cliente.http, cache)
+
+        val vieja = launch(Dispatchers.Default) { repo.fetchProducts() }
+        assertTrue(cliente.enVuelo.await(10, TimeUnit.SECONDS))
+        relevoPorPin()
+        repo.fetchProducts()
+        assertEquals("Error al cargar productos (503)", repo.error.value)
+        assertFalse(repo.isLoading.value)
+
+        cliente.soltar.countDown()
+        vieja.join()
+        assertEquals("la de quien salió no lo borra", "Error al cargar productos (503)", repo.error.value)
+        assertFalse(repo.isLoading.value)
+    }
+
+    /**
+     * Codex r2 de D16: cerrar sesión y entrar por correo en OTRA sucursal no pasa por `clearCache()`. La carga de la sucursal
+     * anterior que sigue en camino no deja «Cargando productos…» girando cuando la de la nueva ya terminó.
+     */
+    @Test
+    fun `entrar en otra sucursal con una carga vieja en camino no deja el indicador girando`() = runBlocking {
+        soltarDisco.countDown()
+        val cliente = Cliente(colgada = 1, otras = ::conProductos, ok = ::conProductos)
+        val repo = ProductsRepository(almacen, cliente.http, cache)
+
+        val vieja = launch(Dispatchers.Default) { repo.fetchProducts() }
+        assertTrue(cliente.enVuelo.await(10, TimeUnit.SECONDS))
+        entrarEnOtraSucursal("venue-b")
+        repo.fetchProducts()
+        assertFalse(repo.isLoading.value)
+
+        cliente.soltar.countDown()
+        vieja.join()
+        assertFalse(repo.isLoading.value)
+        assertNull(repo.error.value)
     }
 }
