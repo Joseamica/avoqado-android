@@ -604,7 +604,6 @@ class KioskCheckInApi @Inject constructor(
             timeZone = p.text("timeZone"),
             totalClasses = p.text("totalClasses")?.toIntOrNull(),
             unlimited = (p["unlimited"] as? JsonPrimitive)?.booleanOrNull,
-            email = p.text("email"),
         )
     }.getOrNull()
 }

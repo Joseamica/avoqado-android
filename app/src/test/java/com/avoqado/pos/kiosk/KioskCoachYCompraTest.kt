@@ -642,27 +642,14 @@ class KioskCoachYCompraTest {
     }
 
     @Test
-    fun `el recibo lleva el telefono TECLEADO con formato, no el que mande el servidor, y el correo`() = prueba {
+    fun `el recibo lleva el telefono TECLEADO con formato, no el que mande el servidor`() = prueba {
         var recibo: com.avoqado.pos.printing.data.ReciboDeCompraDelKiosco? = null
         coEvery { printer.printKioskPurchaseReceipt(any(), any()) } coAnswers { recibo = firstArg(); PrintOutcome.Printed(1) }
         arrancar()
         // Codex contacto r2 #3: aunque la respuesta trajera otro número (la ficha cambió con el QR abierto), sale el tecleado.
-        pagar(compra.copy(phone = "+525599990000", email = "a***@example.com"))
+        pagar(compra.copy(phone = "+525599990000"))
         invocar(kiosk.onPrintReceipt)
 
         assertEquals("55 1234 5678", recibo!!.telefono)
-        assertEquals("a***@example.com", recibo!!.correo)
-    }
-
-    @Test
-    fun `sin correo en la compra el recibo lleva solo el telefono tecleado`() = prueba {
-        var recibo: com.avoqado.pos.printing.data.ReciboDeCompraDelKiosco? = null
-        coEvery { printer.printKioskPurchaseReceipt(any(), any()) } coAnswers { recibo = firstArg(); PrintOutcome.Printed(1) }
-        arrancar()
-        pagar(compra)
-        invocar(kiosk.onPrintReceipt)
-
-        assertEquals("55 1234 5678", recibo!!.telefono)
-        assertEquals(null, recibo!!.correo)
     }
 }

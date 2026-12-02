@@ -625,7 +625,6 @@ class KioskDriver @Inject constructor(
                 ?: dates.formatDateTime(System.currentTimeMillis()),
             vigencia = c.vigencia,
             telefono = compra.phone?.takeIf { it.isNotBlank() }?.let(::telefonoParaElPapel),
-            correo = compra.email?.takeIf { it.isNotBlank() },
         )
         printJob = scope.launch {
             val salida = printer.printKioskPurchaseReceipt(recibo) { aLaVista(compra.ref) != null }

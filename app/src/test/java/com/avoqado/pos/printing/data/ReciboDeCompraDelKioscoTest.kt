@@ -53,24 +53,12 @@ class ReciboDeCompraDelKioscoTest {
         ESCPOSPrinter(PaperWidth.MM80).generateKioskPurchaseReceipt(r).toString(Charsets.ISO_8859_1)
 
     @Test
-    fun `con telefono y correo el papel los lleva despues de la fecha`() {
-        val t = papel(recibo.copy(telefono = "55 1234 5678", correo = "a***@example.com"))
+    fun `con telefono el papel lo lleva despues de la fecha, y nunca un correo`() {
+        val t = papel(recibo.copy(telefono = "55 1234 5678"))
         assertTrue(t.contains("Tel: 55 1234 5678"))
-        assertTrue(t.contains("Correo: a***@example.com"))
         assertTrue(t.indexOf("18:02") < t.indexOf("Tel: "))
-        assertTrue(t.indexOf("Tel: ") < t.indexOf("Correo: "))
-    }
-
-    @Test
-    fun `sin telefono o sin correo sale sólo la linea que existe`() {
-        val soloTel = papel(recibo.copy(telefono = "55 1234 5678"))
-        assertTrue(soloTel.contains("Tel: 55 1234 5678"))
-        assertFalse(soloTel.contains("Correo:"))
-        val soloCorreo = papel(recibo.copy(correo = "a***@example.com"))
-        assertTrue(soloCorreo.contains("Correo: a***@example.com"))
-        assertFalse(soloCorreo.contains("Tel:"))
-        val ninguno = papel(recibo)
-        assertFalse(ninguno.contains("Tel:") || ninguno.contains("Correo:"))
+        assertFalse(t.contains("Correo:"))
+        assertFalse(papel(recibo).contains("Tel:"))
     }
 
     private val integrada = mockk<SunmiInnerPrinter>(relaxed = true).also {
