@@ -13,6 +13,7 @@ import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.model.OrderPage
 import com.avoqado.pos.orders.data.model.OrderSummary
+import com.avoqado.pos.orders.presentation.ListaDePedidos
 import com.avoqado.pos.orders.presentation.OrdersViewModel
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -201,9 +202,8 @@ class OrdersModeloNuevoTrasElRelevoTest {
         every { factory.create(any(), any()) } returns RefreshGate(clock = { kotlin.time.Duration.ZERO })
         val nuevo = OrdersViewModel(repository, factory, mockk(relaxed = true), storage, mockk(relaxed = true)).also { vms += it }
 
-        // Sin correr el despachador: lo que el modelo enseña al nacer.
-        assertEquals(emptyList<String>(), nuevo.orders.value.map { it.id })
-        assertNull(nuevo.avisoDeLaLista.value)
+        // Sin correr el despachador: lo que el modelo enseña al nacer. `lista` calcula su valor inicial al construirse (D6).
+        assertEquals(ListaDePedidos(emptyList(), null), nuevo.lista.value)
         assertNull(nuevo.selectedOrder.value)
     }
 }
