@@ -64,13 +64,14 @@ class ProductsRepository @Inject constructor(
      * cuela entre los dos (Codex r4).
      */
     /**
-     * Las cargas visibles que encendieron «cargando» y no han terminado (D7 Codex r5; D16). La ÚLTIMA en terminar decide: apaga
-     * el indicador y, si falló y sigue adentro quien la pidió, deja su error. Así una carga que termina antes (la de quien salió
-     * por PIN, o un refresco de fondo que contestó 503) no le apaga «Cargando productos…» ni le deja error a la que sigue en
-     * camino, y nada se queda prendido si ya no carga nadie.
+     * Las cargas visibles que encendieron «cargando» y no han terminado, con la sesión que las pidió (D7 Codex r5; D16). Entre
+     * las de la sesión de quien está adentro, la ÚLTIMA en terminar decide: apaga el indicador y deja su error (o ninguno). Así
+     * un refresco de fondo que contestó 503 antes no le apaga «Cargando productos…» ni le deja error a Cobrar, que sigue en
+     * camino. Una carga de quien ya salió por PIN no cuenta para eso (no le esconde su error a quien entró, Codex r2); sólo
+     * apaga el indicador si ya no carga nadie, para que no se quede prendido.
      */
     private val cargasVisibles = java.util.concurrent.atomic.AtomicLong(0)
-    private val cargasEnCurso = mutableSetOf<Long>()
+    private val cargasEnCurso = mutableMapOf<Long, Long>() // id de la carga → sesión que la pidió
 
     /**
      * D16: [cargasEnCurso], «cargando» y el error de una carga se mueven juntos bajo este candado. Una carga se registra bajo el
@@ -91,16 +92,19 @@ class ProductsRepository @Inject constructor(
     }
 
     /**
-     * D16: una carga visible terminó. Sale de [cargasEnCurso]; si era la última y la sucursal sigue siendo la suya, apaga
-     * «cargando» y publica su [error] (o ninguno), pero el error sólo si sigue adentro quien la pidió: eso se mira bajo el
-     * candado del relevo, para que no se cuele uno entre mirar y publicar. Una carga de la sucursal anterior (o de antes de
-     * [clearCache]) no toca nada: la del negocio nuevo es la dueña del indicador.
+     * D16: una carga visible terminó y sale de [cargasEnCurso].
+     * - Si sigue adentro quien la pidió (mirado bajo el candado del relevo, para que no se cuele uno entre mirar y publicar) y
+     *   es la última de SU sesión en curso: apaga «cargando» y publica su [error] (o ninguno).
+     * - Si ya entró otra persona: sólo apaga «cargando» si ya no hay NINGUNA carga en curso; nunca toca el error.
+     * Una carga de la sucursal anterior (o de antes de [clearCache]) no toca nada: la del negocio nuevo es la dueña del
+     * indicador.
      */
     private fun terminarCarga(miCarga: Long, venue: String, sesion: Long, error: String?) {
         val deEstaSesion = secureStorage.siSigueLaGeneracion(sesion) {
             val mismaSucursal = sigueSiendo(venue)
             synchronized(candadoDeCarga) {
-                if (cargasEnCurso.remove(miCarga) && mismaSucursal && cargasEnCurso.isEmpty()) {
+                val estaba = cargasEnCurso.remove(miCarga) != null
+                if (estaba && mismaSucursal && cargasEnCurso.values.none { it == sesion }) {
                     _error.value = error
                     _isLoading.value = false
                 }
@@ -109,7 +113,8 @@ class ProductsRepository @Inject constructor(
         if (!deEstaSesion) {
             val mismaSucursal = sigueSiendo(venue)
             synchronized(candadoDeCarga) {
-                if (cargasEnCurso.remove(miCarga) && mismaSucursal && cargasEnCurso.isEmpty()) _isLoading.value = false
+                val estaba = cargasEnCurso.remove(miCarga) != null
+                if (estaba && mismaSucursal && cargasEnCurso.isEmpty()) _isLoading.value = false
             }
         }
     }
@@ -171,7 +176,7 @@ class ProductsRepository @Inject constructor(
                 if (sigueSiendo(venue)) {
                     synchronized(candadoDeCarga) {
                         miCarga = cargasVisibles.incrementAndGet()
-                        cargasEnCurso += miCarga
+                        cargasEnCurso[miCarga] = sesion
                         _isLoading.value = true
                         _error.value = null
                     }
