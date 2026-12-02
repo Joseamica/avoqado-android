@@ -418,6 +418,9 @@ class ArticulosBotonesPorPermisoTest {
         assertEquals("El máximo de selecciones debe ser mayor o igual al mínimo.", motivoDeGrupoInvalido("Leches", true, 2, 1))
         assertNull(motivoDeGrupoInvalido("Leches", false, 2, 1))
         assertNull(motivoDeGrupoInvalido("Leches", true, 1, null))
+        assertEquals("El máximo de selecciones debe ser al menos 1.", motivoDeGrupoInvalido("Leches", true, null, 0))
+        assertEquals("El mínimo de selecciones no puede ser negativo.", motivoDeGrupoInvalido("Leches", true, -1, null))
+        assertEquals("El nombre del grupo puede tener máximo 255 letras.", motivoDeGrupoInvalido("x".repeat(256), false, null, null))
         sesion("MANAGER", PermisosRealesDelServer.MANAGER)
         val vm = modelo()
         var respuesta: Boolean? = null

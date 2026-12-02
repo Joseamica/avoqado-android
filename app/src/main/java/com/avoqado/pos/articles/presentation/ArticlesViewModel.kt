@@ -1021,11 +1021,15 @@ internal fun motivoDeOpcionInvalida(opciones: List<ArticlesViewModel.InlineModif
  */
 internal fun motivoDeGrupoInvalido(nombre: String, multiple: Boolean, minimo: Int?, maximo: Int?): String? = when {
     nombre.isBlank() -> "Ponle nombre al grupo de modificadores."
+    nombre.length > NOMBRE_DE_OPCION_MAX -> "El nombre del grupo puede tener máximo $NOMBRE_DE_OPCION_MAX letras."
+    // Mínimo y máximo sólo viajan con selección múltiple (ver el PATCH de [ArticlesViewModel.updateModifierGroup]).
+    multiple && minimo != null && minimo < 0 -> "El mínimo de selecciones no puede ser negativo."
+    multiple && maximo != null && maximo < 1 -> "El máximo de selecciones debe ser al menos 1."
     multiple && minimo != null && maximo != null && maximo < minimo -> "El máximo de selecciones debe ser mayor o igual al mínimo."
     else -> null
 }
 
-/** El tope del SERVIDOR para el nombre de una opción (`CreateModifierSchema`). */
+/** El tope del SERVIDOR para el nombre de una opción y de un grupo (`menu.schema.ts`). */
 private const val NOMBRE_DE_OPCION_MAX = 255
 
 private fun enCentavos(precio: Double): Boolean = kotlin.math.abs(precio * 100 - kotlin.math.round(precio * 100)) < 1e-6
