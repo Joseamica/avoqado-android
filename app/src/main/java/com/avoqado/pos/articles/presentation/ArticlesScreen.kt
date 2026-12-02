@@ -90,9 +90,11 @@ private fun TabletArticlesLayout(
     val selectedSection by viewModel.selectedSection.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
-    val visibleSections = remember {
-        // Próximamente: habilitar sección "Opciones" cuando esté lista para producción.
-        ArticleSection.entries.filterNot { it == ArticleSection.OPTIONS }
+    // hz:5fad4f26:D4: sólo las secciones donde a quien está adentro le queda algo que hacer (`AccionDeArticulos`).
+    val visibleSections = viewModel.seccionesVisibles()
+    // Si el permiso cambió con la pantalla abierta, no se queda enseñando una sección que ya no se lista (Codex r1 de D4).
+    LaunchedEffect(visibleSections, selectedSection) {
+        if (selectedSection !in visibleSections) visibleSections.firstOrNull()?.let(viewModel::selectSection)
     }
 
     LaunchedEffect(errorMessage) {
@@ -158,7 +160,7 @@ private fun TabletArticlesLayout(
                 .weight(1f)
                 .fillMaxHeight(),
         ) {
-            SectionContent(section = selectedSection, viewModel = viewModel)
+            if (visibleSections.isEmpty()) SinNadaQueAdministrar() else SectionContent(section = selectedSection, viewModel = viewModel)
         }
     }
 
@@ -178,10 +180,8 @@ private fun PhoneArticlesLayout(
 ) {
     val errorMessage by viewModel.errorMessage.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
-    val visibleSections = remember {
-        // Próximamente: habilitar sección "Opciones" cuando esté lista para producción.
-        ArticleSection.entries.filterNot { it == ArticleSection.OPTIONS }
-    }
+    // hz:5fad4f26:D4: sólo las secciones donde a quien está adentro le queda algo que hacer (`AccionDeArticulos`).
+    val visibleSections = viewModel.seccionesVisibles()
 
     LaunchedEffect(errorMessage) {
         errorMessage?.let {
@@ -190,6 +190,8 @@ private fun PhoneArticlesLayout(
     }
 
     var showingSection by remember { mutableStateOf<ArticleSection?>(null) }
+    // Si el permiso cambió con la pantalla abierta, no se queda dentro de una sección que ya no se lista (Codex r1 de D4).
+    LaunchedEffect(visibleSections) { if (showingSection != null && showingSection !in visibleSections) showingSection = null }
 
     Box(modifier = Modifier.fillMaxSize()) {
     if (showingSection != null) {
@@ -251,6 +253,7 @@ private fun PhoneArticlesLayout(
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState()),
             ) {
+                if (visibleSections.isEmpty()) SinNadaQueAdministrar()
                 visibleSections.forEach { section ->
                     SectionRow(
                         section = section,
@@ -387,4 +390,18 @@ private fun SectionContent(
             }
         }
     }
+}
+
+/** El permiso se retiró con «Artículos» abierta y ya no queda nada que administrar: se dice, en vez de una pantalla vacía (D4). */
+internal const val TEXTO_SIN_NADA_QUE_ADMINISTRAR =
+    "Tu puesto ya no tiene permiso para cambiar nada en «Artículos». Pídeselo a quien administra el negocio."
+
+@Composable
+private fun SinNadaQueAdministrar() {
+    Text(
+        text = TEXTO_SIN_NADA_QUE_ADMINISTRAR,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(AvoqadoTheme.spacing.xl),
+    )
 }

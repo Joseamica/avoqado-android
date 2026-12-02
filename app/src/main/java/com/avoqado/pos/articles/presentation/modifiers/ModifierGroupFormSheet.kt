@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.ModifierGroup
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.articles.presentation.coupons.soloDigitosDeLimite
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
@@ -178,8 +179,13 @@ fun ModifierGroupFormSheet(
                 )
             }
         },
-        primaryActionEnabled = groupName.isNotBlank() && !isSaving,
-        primaryActionDisabledReason = if (isSaving) null else "Ponle nombre al grupo de modificadores",
+        // Una opción sin nombre la rechaza el servidor DESPUÉS de guardar el nombre del grupo: se pide antes (Codex r1 de D4).
+        primaryActionEnabled = groupName.isNotBlank() && !isSaving && modifiers.none { !it.isDeleted && it.name.isBlank() },
+        primaryActionDisabledReason = when {
+            isSaving -> null
+            groupName.isBlank() -> "Ponle nombre al grupo de modificadores"
+            else -> "Ponle nombre a cada opción o quítala"
+        },
     ) {
         Column(
             modifier = Modifier
@@ -291,8 +297,8 @@ fun ModifierGroupFormSheet(
                     }
                 }
 
-                // "Agregar" button
-                TextButton(
+                // "Agregar" button. Una opción nueva es un alta (`menu:create`): quien sólo puede editar no la ve (D4).
+                if (viewModel.puede(AccionDeArticulos.CREAR_MODIFICADORES)) TextButton(
                     onClick = { modifiers.add(InlineModifierState()) },
                 ) {
                     Icon(

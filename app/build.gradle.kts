@@ -77,8 +77,8 @@ android {
         applicationId = "com.avoqado.pos"
         minSdk = 26
         targetSdk = 36
-        versionCode = 72
-        versionName = "2.25.66"
+        versionCode = 73
+        versionName = "2.25.67"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

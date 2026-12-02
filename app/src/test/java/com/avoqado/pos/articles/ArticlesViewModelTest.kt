@@ -56,7 +56,7 @@ class ArticlesViewModelTest {
         val refreshGateFactory = mockk<com.avoqado.pos.core.domain.refresh.RefreshGateFactory>()
         every { refreshGateFactory.create(any(), any()) } returns
             com.avoqado.pos.core.domain.refresh.RefreshGate(clock = { kotlin.time.Duration.ZERO })
-        return ArticlesViewModel(repository, PlanManager(storage), refreshGateFactory)
+        return ArticlesViewModel(repository, PlanManager(storage), refreshGateFactory, mockk<com.avoqado.pos.core.domain.RoleManager> { every { puedeEnArticulos(any()) } returns true })
     }
 
     // MARK: - D23: el motivo que enseña la hoja es el de ESTE guardado

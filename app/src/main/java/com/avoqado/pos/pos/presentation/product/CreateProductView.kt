@@ -1,6 +1,9 @@
 package com.avoqado.pos.pos.presentation.product
 
 import android.util.Log
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
+import com.avoqado.pos.pos.data.CategoriasDelAlta
+import com.avoqado.pos.pos.data.categoriaEsOpcional
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.background
@@ -65,6 +68,8 @@ fun CreateProductView(
     initialSku: String? = null,
     initialGtin: String = "",
     productType: String = "FOOD_AND_BEV",
+    /** Se vuelve a preguntar al guardar: el permiso pudo cambiar con el formulario abierto (Codex r1 de D4). */
+    puedeCrear: () -> Boolean = { true },
     onProductCreated: (Product) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -79,17 +84,35 @@ fun CreateProductView(
     var isSaving by remember { mutableStateOf(false) }
     var showCategoryPicker by remember { mutableStateOf(false) }
     var menuCategories by remember { mutableStateOf<List<ProductCategory>>(emptyList()) }
+    // La categoría es opcional SÓLO cuando ya se supo que no hay lista que ofrecer (el negocio no tiene, o quien crea no
+    // puede leerlas): mientras carga sigue siendo obligatoria, para no dar de alta en la categoría por omisión a quien
+    // todavía iba a elegir una (Codex r1 de D4). El servidor acepta el alta sin categoría.
+    var respuestaDeCategorias by remember { mutableStateOf<CategoriasDelAlta?>(null) }
+    val categoriaOpcional = categoriaEsOpcional(respuestaDeCategorias)
+    var cargandoCategorias by remember { mutableStateOf(false) }
+    // Una consulta a la vez: dos toques de «reintentar» podían borrar con un fallo tardío la lista que ya llegó (Codex r3 de D4).
+    val cargarCategorias: suspend () -> Unit = cargar@{
+        if (cargandoCategorias) return@cargar
+        cargandoCategorias = true
+        try {
+            val respuesta = productsRepository.fetchMenuCategories()
+            menuCategories = (respuesta as? CategoriasDelAlta.Lista)?.categorias.orEmpty()
+            respuestaDeCategorias = respuesta
+        } finally {
+            cargandoCategorias = false
+        }
+    }
 
     val coroutineScope = rememberCoroutineScope()
     val canSave = name.isNotBlank() &&
         price.isNotBlank() &&
-        selectedCategory != null &&
+        (selectedCategory != null || categoriaOpcional) &&
         (productType != "CLASS" || (durationMinutes.toIntOrNull() ?: 0) > 0) &&
         (productType != "CLASS" || (maxParticipants.toIntOrNull() ?: 0) > 0)
 
     // Fetch menu categories on appear
     LaunchedEffect(Unit) {
-        menuCategories = productsRepository.fetchMenuCategories()
+        cargarCategorias()
     }
 
     if (createError != null) {
@@ -136,15 +159,18 @@ fun CreateProductView(
 
                 Button(
                     onClick = {
+                        if (!puedeCrear()) {
+                            createError = AccionDeArticulos.CREAR_PRODUCTO.motivo
+                            return@Button
+                        }
                         val priceDouble = price.toDoubleOrNull() ?: return@Button
-                        val category = selectedCategory ?: return@Button
                         isSaving = true
                         coroutineScope.launch {
                             val request = CreateProductRequest(
                                 name = name,
                                 price = priceDouble,
                                 type = productType,
-                                categoryId = category.id,
+                                categoryId = selectedCategory?.id,
                                 sku = sku.ifBlank { null },
                                 gtin = gtin.ifBlank { null },
                                 duration = durationMinutes.toIntOrNull(),
@@ -221,7 +247,11 @@ fun CreateProductView(
                             else MaterialTheme.colorScheme.outline,
                             RoundedCornerShape(4.dp),
                         )
-                        .clickable { showCategoryPicker = true }
+                        .clickable {
+                            // Sin lista por un fallo, tocar vuelve a pedirla en vez de abrir un selector vacío.
+                            if (respuestaDeCategorias == CategoriasDelAlta.Fallo) coroutineScope.launch { cargarCategorias() }
+                            else showCategoryPicker = true
+                        }
                         .padding(AvoqadoTheme.spacing.lg),
                 ) {
                     if (selectedCategory != null) {
@@ -244,7 +274,16 @@ fun CreateProductView(
                         }
                     } else {
                         Text(
-                            text = "Categoría *",
+                            // Sin elegir, el SERVIDOR pone la primera categoría del negocio o crea «General» (Codex r3 de D4).
+                            text = when {
+                                cargandoCategorias -> "Cargando categorías…"
+                                respuestaDeCategorias == CategoriasDelAlta.Negada ->
+                                    "Categoría automática (tu puesto no puede elegirla)"
+                                respuestaDeCategorias == CategoriasDelAlta.Fallo ->
+                                    "No se pudieron cargar las categorías · toca para reintentar"
+                                categoriaOpcional -> "Categoría automática (este negocio no tiene categorías)"
+                                else -> "Categoría *"
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

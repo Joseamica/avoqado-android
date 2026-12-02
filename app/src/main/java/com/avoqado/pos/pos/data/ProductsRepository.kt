@@ -4,6 +4,7 @@ import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.pos.data.model.CategoriesResponse
 import com.avoqado.pos.pos.data.model.CreateProductRequest
@@ -205,12 +206,14 @@ class ProductsRepository @Inject constructor(
 
     // MARK: - Fetch menu categories (GET /dashboard/venues/{id}/menucategories)
 
-    suspend fun fetchMenuCategories(): List<ProductCategory> {
-        val venue = secureStorage.venueId ?: return emptyList()
+    suspend fun fetchMenuCategories(): CategoriasDelAlta {
+        val venue = secureStorage.venueId ?: return CategoriasDelAlta.Fallo
 
         return try {
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venue/categories")
+                // Es la lista de un selector opcional: su 403 (`menu:read`) no abre el aviso de permisos encima del alta.
+                .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
                 .build()
 
             val (code, body) = withContext(Dispatchers.IO) {
@@ -227,14 +230,17 @@ class ProductsRepository @Inject constructor(
                     json.decodeFromString<List<ProductCategory>>(body)
                 }
                 Log.d("📦", "Fetched ${categories.size} menu categories")
-                categories
+                CategoriasDelAlta.Lista(categories)
+            } else if (code == 403 && RespuestaProhibida.esDenegacionPropia(body)) {
+                Log.w("📦", "Menu categories: el puesto no puede leerlas (403)")
+                CategoriasDelAlta.Negada
             } else {
                 Log.e("📦", "Menu categories fetch failed: $code")
-                emptyList()
+                CategoriasDelAlta.Fallo
             }
         } catch (e: Exception) {
             Log.e("📦", "Menu categories error: ${e.message}")
-            emptyList()
+            CategoriasDelAlta.Fallo
         }
     }
 
@@ -289,4 +295,24 @@ class ProductsRepository @Inject constructor(
         _isLoading.value = false
         _error.value = null
     }
+}
+
+/**
+ * Lo que contestó la lista de categorías del alta rápida (hz:5fad4f26:D4, Codex r2): de esto depende si la hoja exige una.
+ * Una lista vacía o negada deja dar de alta sin categoría (el SERVIDOR la pone en «sin categoría»); un fallo no, porque no se
+ * sabe si el negocio tiene categorías y el alta caería en la que el servidor elija.
+ */
+sealed interface CategoriasDelAlta {
+    data class Lista(val categorias: List<ProductCategory>) : CategoriasDelAlta
+    /** NUESTRO servidor le niega la lista a este puesto (`menu:read`). */
+    data object Negada : CategoriasDelAlta
+    /** Sin red, un error del servidor o un 403 ajeno. */
+    data object Fallo : CategoriasDelAlta
+}
+
+/** ¿Se puede guardar el alta sin elegir categoría? `null` = todavía no contesta. PURA. */
+fun categoriaEsOpcional(respuesta: CategoriasDelAlta?): Boolean = when (respuesta) {
+    is CategoriasDelAlta.Lista -> respuesta.categorias.isEmpty()
+    CategoriasDelAlta.Negada -> true
+    CategoriasDelAlta.Fallo, null -> false
 }

@@ -47,7 +47,10 @@ class CustomerCreditsViewModel @Inject constructor(
      * Los paquetes que se pueden vender (reusa la lista de Artículos, que sí trae los apagados para administrarlos). D15: uno que el
      * panel apagó no se ofrece ni en la cuadrícula ni en la ficha; antes se cobraba y el servidor lo rechazaba con el dinero ya cobrado.
      */
-    val packs: StateFlow<List<CreditPack>> = articlesRepository.creditPacks
+    val packs: StateFlow<List<CreditPack>> = articlesRepository
+        // hz:5fad4f26:D4: antes de leer el valor compartido se tiran los paquetes que dejó en memoria quien salió.
+        .also { it.vaciarSiCambioLaSesion() }
+        .creditPacks
         .map(::paquetesVendibles)
         .stateIn(viewModelScope, SharingStarted.Eagerly, paquetesVendibles(articlesRepository.creditPacks.value))
 
@@ -100,6 +103,8 @@ class CustomerCreditsViewModel @Inject constructor(
         // Product grids are shared by several roles. Memberships are optional:
         // do not issue a request that the effective venue permissions already
         // tell us will be rejected (and would surface as a global 403 toast).
+        // hz:5fad4f26:D4: antes de decidir no pedir nada, se tiran los paquetes que dejó en memoria quien salió.
+        articlesRepository.vaciarSiCambioLaSesion()
         if (!roleManager.canReadCreditPacks) return
         // Y aunque el espejo de permisos del cliente se desfase del server, el
         // 403 tampoco puede saltar: esta precarga la dispara pintar la pantalla.

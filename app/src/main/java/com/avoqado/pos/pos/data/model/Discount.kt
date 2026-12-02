@@ -302,7 +302,8 @@ data class CreateProductRequest(
     val name: String,
     val price: Double,
     val type: String = "FOOD_AND_BEV",
-    val categoryId: String,
+    /** Sin categoría el servidor lo pone en la de «sin categoría» del negocio (`product.mobile.controller.ts`). */
+    val categoryId: String? = null,
     val sku: String? = null,
     val gtin: String? = null,
     val duration: Int? = null,
