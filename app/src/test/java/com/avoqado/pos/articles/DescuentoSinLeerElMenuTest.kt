@@ -682,6 +682,65 @@ class DescuentoSinLeerElMenuTest {
         trabajo.join()
     }
 
+    /**
+     * Cobrar sin catálogo guardado: un refresco de fondo de la sesión 1 sale; la CAJERA entra por PIN (sesión 2). Ese refresco
+     * se descarta (con su sello no sale con la sesión de la cajera: falla). [conOtraCarga] = Cobrar ya empezó a cargar para ella.
+     */
+    private fun refrescoDescartadoTrasUnRelevo(conOtraCarga: Boolean): ProductsRepository = kotlinx.coroutines.runBlocking {
+        var sesion = 1L
+        every { secureStorage.generacion } answers { sesion }
+        val viejaEnVuelo = CountDownLatch(1)
+        val soltarVieja = CountDownLatch(1)
+        val nuevaEnVuelo = CountDownLatch(1)
+        val soltarNueva = CountDownLatch(1)
+        var llamadas = 0
+        val clienteDelRelevo = mockk<OkHttpClient> {
+            every { newCall(any()) } answers {
+                val peticion = firstArg<Request>()
+                val esLaVieja = ++llamadas == 1
+                mockk<Call> {
+                    every { execute() } answers {
+                        if (esLaVieja) {
+                            viejaEnVuelo.countDown()
+                            soltarVieja.await(10, TimeUnit.SECONDS)
+                            throw IOException("La sesión cambió: no sale con la de otra persona")
+                        }
+                        nuevaEnVuelo.countDown()
+                        soltarNueva.await(10, TimeUnit.SECONDS)
+                        responder(peticion)
+                    }
+                }
+            }
+        }
+        val productos = ProductsRepository(secureStorage, clienteDelRelevo, mockk<PayloadCache>(relaxed = true))
+        val vieja = launch(Dispatchers.Default) { productos.fetchProducts(enSegundoPlano = true) }
+        assertTrue(viejaEnVuelo.await(10, TimeUnit.SECONDS))
+        sesion = 2L
+        val nueva = if (conOtraCarga) launch(Dispatchers.Default) { productos.fetchProducts() } else null
+        if (nueva != null) assertTrue(nuevaEnVuelo.await(10, TimeUnit.SECONDS))
+        soltarVieja.countDown()
+        vieja.join()
+        // Se lee ANTES de soltar la nueva: es lo que ve la cajera mientras su catálogo todavía viaja.
+        val cargando = productos.isLoading.value
+        val error = productos.error.value
+        soltarNueva.countDown()
+        nueva?.join()
+        assertNull("el refresco descartado no deja su error a quien entró", error)
+        if (conOtraCarga) assertTrue("ni apaga el «cargando» de la carga de la cajera", cargando)
+        productos
+    }
+
+    @Test
+    fun `Cobrar - un refresco descartado de quien salio no apaga la carga de quien entro por PIN (Codex r5)`() {
+        refrescoDescartadoTrasUnRelevo(conOtraCarga = true)
+    }
+
+    @Test
+    fun `Cobrar - si nadie empezo otra carga, el refresco descartado apaga su cargando sin dejar error (Codex r5)`() {
+        val productos = refrescoDescartadoTrasUnRelevo(conOtraCarga = false)
+        assertFalse("no se queda «Cargando productos…» para siempre", productos.isLoading.value)
+    }
+
     @Test
     fun `el no del menu se publica bajo el candado de la sesion y la carga de fondo sale sellada (Codex r4)`() = runTest {
         // La revisión de afuera dice «sigue la sesión 1», pero bajo el candado ya entró otra persona por PIN: entre mirar y
