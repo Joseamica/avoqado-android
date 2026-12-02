@@ -192,7 +192,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno", "POST Nuevo", "ARCHIVA m-viejo"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "POST Nuevo", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
         assertEquals(listOf("Uno" to 2.0, "Nuevo" to 3.0), activos().map { it.name to it.price })
     }
 
@@ -206,7 +206,7 @@ class ModificadoresFalloParcialTest {
 
         assertEquals(false, resultado)
         assertEquals(motivo, repositoryError.value)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno", "POST Nuevo", "ARCHIVA m-viejo"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "POST Nuevo", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
         verify(exactly = 0) { repository.setError(any()) }
     }
 
@@ -220,7 +220,8 @@ class ModificadoresFalloParcialTest {
 
         assertEquals(false, resultado)
         assertEquals(motivo, repositoryError.value)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno"), peticiones)
+        // Codex r3 de D4: las opciones van antes que el grupo; si una se rechaza, el grupo no se toca.
+        assertEquals(listOf("PATCH m-uno"), peticiones)
     }
 
     @Test
@@ -237,7 +238,7 @@ class ModificadoresFalloParcialTest {
 
         assertEquals(false, resultado)
         assertEquals(motivo, repositoryError.value)
-        assertEquals(listOf("PATCH grupo", "POST Uno", "POST Dos"), peticiones)
+        assertEquals(listOf("POST Uno", "POST Dos"), peticiones)
         assertEquals(listOf(0 to "creado-1"), avisosALaHoja)
     }
 
@@ -262,7 +263,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "POST Queso"), peticiones)
+        assertEquals(listOf("POST Queso", "PATCH grupo"), peticiones)
         assertEquals(listOf("m-ajeno" to 9.0, "creado-1" to 2.0), enServidor.map { it.id to it.price })
     }
 
@@ -280,7 +281,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(vm, originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH creado-1", "POST Queso"), peticiones)
+        assertEquals(listOf("PATCH creado-1", "POST Queso", "PATCH grupo"), peticiones)
         assertEquals(
             setOf("creado-1" to 1.0, "m-ajeno-uno" to 8.0, "m-ajeno-queso" to 9.0, "creado-2" to 2.0),
             enServidor.map { it.id to it.price }.toSet(),
@@ -299,7 +300,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(vm, originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH creado-1", "POST Dos"), peticiones)
+        assertEquals(listOf("PATCH creado-1", "POST Dos", "PATCH grupo"), peticiones)
         assertEquals(listOf("Uno", "Dos"), enServidor.map { it.name })
     }
 
@@ -327,7 +328,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "POST Queso", "POST Queso"), peticiones)
+        assertEquals(listOf("POST Queso", "POST Queso", "PATCH grupo"), peticiones)
         assertEquals(listOf(0 to "creado-1", 1 to "creado-2"), avisosALaHoja)
     }
 
@@ -344,7 +345,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(vm, originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH creado-1", "POST Queso"), peticiones)
+        assertEquals(listOf("PATCH creado-1", "POST Queso", "PATCH grupo"), peticiones)
         assertEquals(listOf("Queso", "Queso"), enServidor.map { it.name })
     }
 
@@ -393,7 +394,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(vm, originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "PATCH grupo"), peticiones)
     }
 
     @Test
@@ -404,7 +405,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, mutableListOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0)))
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "PATCH grupo"), peticiones)
         assertEquals(listOf("m-uno", "m-ajeno"), enServidor.map { it.id })
     }
 
@@ -430,7 +431,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno", "ARCHIVA m-viejo"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
         assertEquals(listOf("m-viejo" to false, "m-uno" to null), enServidor.map { it.id to it.active })
     }
 
@@ -459,7 +460,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(vm, originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "POST Dos", "ARCHIVA creado-1"), peticiones)
+        assertEquals(listOf("POST Dos", "PATCH grupo", "ARCHIVA creado-1"), peticiones)
         assertEquals(listOf("Dos"), activos().map { it.name })
     }
 
@@ -474,7 +475,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, mutableListOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0)))
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "PATCH grupo"), peticiones)
     }
 
     private fun TestScope.guardarGrupoRequerido(
@@ -555,13 +556,13 @@ class ModificadoresFalloParcialTest {
         val originales = abreLaHojaCon(uno)
         val hoja = mutableListOf(
             InlineModifier(id = "m-uno", name = "Uno", price = 1.0, isDeleted = true),
-            InlineModifier(name = "", price = 2.0),
+            InlineModifier(name = "Nueva", price = 2.0),
         )
-        falla = { it == "POST " }
+        falla = { it == "POST Nueva" }
 
         assertEquals(false, guardar(viewModel(), originales, hoja))
 
-        assertEquals(listOf("PATCH grupo", "POST "), peticiones)
+        assertEquals(listOf("POST Nueva"), peticiones)
         assertEquals(listOf("m-uno"), activos().map { it.id })
     }
 
@@ -605,7 +606,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, mutableListOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0)))
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno", "ARCHIVA m-viejo"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
     }
 
     @Test
@@ -617,7 +618,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, mutableListOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0)))
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno", "ARCHIVA m-viejo"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
     }
 }
 

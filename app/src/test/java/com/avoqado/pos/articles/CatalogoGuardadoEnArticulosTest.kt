@@ -155,6 +155,25 @@ class CatalogoGuardadoEnArticulosTest {
     }
 
     @Test
+    fun `sin permiso de leer el menu tampoco se ensena la copia guardada aunque falle la red`() = runTest {
+        // Codex r3: una gerente con `tpv-products:write` y sin `menu:read`; la primera consulta falla por red.
+        val sinLeerMenu = mockk<SecureStorage>(relaxed = true) {
+            every { venueId } returns "venue-1"
+            every { userRole } returns "MANAGER"
+            every { venuePermissions } returns listOf("tpv-products:write", "orders:read")
+            every { listaDePermisosVigente } returns true
+        }
+        val disco = disco()
+        guardarCatalogo(disco, Product(id = "p1", name = "GRN TURISMO 2 KG", priceValue = 520.0))
+        val repo = ArticlesRepository(sinLeerMenu, sinRed, PayloadCache(disco))
+
+        repo.fetchProducts()
+
+        assertTrue(repo.products.value.isEmpty())
+        assertFalse(repo.vistaSinConexion.value)
+    }
+
+    @Test
     fun `si entra otra persona mientras se lee el disco la copia guardada no se publica`() = runTest {
         // Codex r2: la lectura del disco suspende; la respuesta de quien salió volvía a llenar la lista ya vaciada.
         var generacion = 7L

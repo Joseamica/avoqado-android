@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -231,6 +232,7 @@ private fun CouponRow(
     var showMenu by remember { mutableStateOf(false) }
     // Sin «Editar» ni «Eliminar» que ofrecer no hay menú: ni mantener presionado, ni clic derecho, ni «⋯» (D4).
     val hayMenu = onEdit != null || onDelete != null
+    LaunchedEffect(hayMenu) { if (!hayMenu) showMenu = false }
     val isActive = coupon.active ?: false
 
     Row(

@@ -506,8 +506,11 @@ class ArticlesViewModel @Inject constructor(
                     if (allowMultiple) put("maxSelections", maxSelections)
                 }.toString()
                 // Se detiene en el primer paso rechazado: el repositorio ya dejó el motivo y la hoja se queda abierta.
-                val guardado = repository.updateModifierGroup(groupId, groupPayload) &&
-                    guardarModificadores(groupId, originalModifiers, currentModifiers, minimo, onModificadorCreado)
+                // Orden (Codex r3 de D4): primero las opciones, luego el grupo (nombre, mínimo) y al final archivar. Un corte a la
+                // mitad deja de más opciones, nunca un mínimo que las opciones vivas no alcanzan: la caja sigue pudiendo vender.
+                val guardado = guardarOpciones(groupId, currentModifiers, onModificadorCreado) &&
+                    repository.updateModifierGroup(groupId, groupPayload) &&
+                    archivarQuitadas(groupId, originalModifiers, currentModifiers, minimo)
                 if (!guardado && repository.errorMessage.value.isNullOrBlank()) {
                     repository.setError(respaldo)
                 }
@@ -537,11 +540,9 @@ class ArticlesViewModel @Inject constructor(
      * se toca. Lo ya archivado o inexistente se salta. Archivar va al final: si un alta falla, el grupo no se queda sin la
      * opción que se iba a reemplazar.
      */
-    private suspend fun guardarModificadores(
+    private suspend fun guardarOpciones(
         groupId: String,
-        originalModifiers: List<ArticleModifier>,
         currentModifiers: List<InlineModifier>,
-        minimo: Int,
         onModificadorCreado: (indice: Int, id: String) -> Unit,
     ): Boolean {
         for ((indice, modifier) in currentModifiers.withIndex()) {
@@ -559,7 +560,16 @@ class ArticlesViewModel @Inject constructor(
                 onModificadorCreado(indice, idCreado)
             }
         }
+        return true
+    }
 
+    /** Archiva lo que la hoja quitó (ver [guardarOpciones]); va al final, después del grupo. */
+    private suspend fun archivarQuitadas(
+        groupId: String,
+        originalModifiers: List<ArticleModifier>,
+        currentModifiers: List<InlineModifier>,
+        minimo: Int,
+    ): Boolean {
         val listaViva = repository.modifierGroups.value.firstOrNull { it.id == groupId }?.modifiers
         val archivables = (listaViva ?: originalModifiers).filter { it.active != false }.map { it.id }.toSet()
         val seQuedan = currentModifiers.filterNot { it.isDeleted }.mapNotNull { it.id }.toSet()
@@ -992,13 +1002,18 @@ internal fun renglonesSiCambiaron(
  * mínimo nuevo y sin la opción, y la caja ya no podía vender el producto (Codex r2 de D4). PURA.
  */
 internal fun motivoDeOpcionInvalida(opciones: List<ArticlesViewModel.InlineModifier>): String? {
-    val mala = opciones.filterNot { it.isDeleted }.firstOrNull { it.name.isBlank() || it.price < 0 || !enCentavos(it.price) }
+    val mala = opciones.filterNot { it.isDeleted }
+        .firstOrNull { it.name.isBlank() || it.name.length > NOMBRE_DE_OPCION_MAX || it.price < 0 || !enCentavos(it.price) }
         ?: return null
     return when {
         mala.name.isBlank() -> "Ponle nombre a cada opción o quítala."
+        mala.name.length > NOMBRE_DE_OPCION_MAX -> "El nombre de una opción puede tener máximo $NOMBRE_DE_OPCION_MAX letras."
         mala.price < 0 -> "El precio de «${mala.name.trim()}» no puede ser negativo."
         else -> "El precio de «${mala.name.trim()}» lleva máximo dos decimales."
     }
 }
+
+/** El tope del SERVIDOR para el nombre de una opción (`CreateModifierSchema`). */
+private const val NOMBRE_DE_OPCION_MAX = 255
 
 private fun enCentavos(precio: Double): Boolean = kotlin.math.abs(precio * 100 - kotlin.math.round(precio * 100)) < 1e-6

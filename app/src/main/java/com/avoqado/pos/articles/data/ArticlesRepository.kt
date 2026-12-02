@@ -1,6 +1,7 @@
 package com.avoqado.pos.articles.data
 
 import com.avoqado.pos.core.data.network.RespuestaProhibida
+import com.avoqado.pos.core.domain.RoleManager
 import android.util.Log
 import com.avoqado.pos.articles.data.model.AdminCoupon
 import com.avoqado.pos.articles.data.model.AdminDiscount
@@ -130,6 +131,20 @@ class ArticlesRepository @Inject constructor(
     @Volatile
     private var productosNegados = false
 
+    /** Turno de cada carga de productos: una respuesta que salió ANTES de un «no» ya aplicado no se publica (Codex r3 de D4). */
+    private val turnoDeProductos = java.util.concurrent.atomic.AtomicLong(0)
+
+    @Volatile
+    private var turnoNegado = -1L
+
+    /**
+     * ¿Puede quien está adentro leer el menú? La copia guardada del cobro sólo se le enseña a quien la podría pedir
+     * (`menu:read`, Codex r3 de D4). Una sesión vieja sin lista de permisos queda como antes.
+     */
+    private fun puedeLeerElMenu(): Boolean =
+        (secureStorage.venuePermissions.isEmpty() && !secureStorage.listaDePermisosVigente) ||
+            RoleManager(secureStorage).hasVenuePermission("menu:read")
+
     private var generacionDeLasListas: Long? = null
 
     /**
@@ -152,7 +167,9 @@ class ArticlesRepository @Inject constructor(
         _productOptions.value = emptyList()
         _vistaSinConexion.value = false
         _errorMessage.value = null
+        _isLoading.value = false
         productosNegados = false
+        turnoNegado = -1L
         Log.d(TAG, "🧹 Cambió la sesión: se vacían las listas de Artículos")
         return true
     }
@@ -216,6 +233,7 @@ class ArticlesRepository @Inject constructor(
 
     suspend fun fetchProducts(): Result<Unit> {
         val sello = selloDeEstaCarga()
+        val turno = turnoDeProductos.incrementAndGet()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _products.value.isEmpty()
@@ -230,6 +248,7 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, ArticleProduct.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
+                if (turno < turnoNegado) return Result.failure(IllegalStateException("Salió antes de un «no» del servidor"))
                 _products.value = list
                 _vistaSinConexion.value = false
                 productosNegados = false
@@ -244,6 +263,7 @@ class ArticlesRepository @Inject constructor(
                 val negado = code == 401 || (code == 403 && RespuestaProhibida.esDenegacionPropia(body))
                 if (negado && sigue(sello)) {
                     productosNegados = true
+                    turnoNegado = turno
                     _products.value = emptyList()
                     _vistaSinConexion.value = false
                 }
@@ -259,13 +279,13 @@ class ArticlesRepository @Inject constructor(
             if (sigue(sello) && _products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 
     /** El catálogo que guardó el cobro (`ProductsRepository`, mismo endpoint), en lectura. `true` si había algo que enseñar. */
     private suspend fun hidratarDelCatalogoGuardado(sello: Long): Boolean {
-        if (productosNegados || !sigue(sello)) return false
+        if (productosNegados || !sigue(sello) || !puedeLeerElMenu()) return false
         val venue = secureStorage.venueId ?: return false
         val guardado = payloadCache.load(PayloadCache.TYPE_PRODUCTS, venue) ?: return false
         val productos = runCatching {
@@ -381,16 +401,16 @@ class ArticlesRepository @Inject constructor(
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchCategories error: HTTP $code")
-                if (_categories.value.isEmpty() && !_vistaSinConexion.value) _errorMessage.value = "Error al cargar categorías"
+                if (sigue(sello) && _categories.value.isEmpty() && !_vistaSinConexion.value) _errorMessage.value = "Error al cargar categorías"
                 Result.failure(Exception("Categories HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchCategories exception: ${e.message}", e)
             // Sin red con el catálogo guardado la banda ámbar ya lo dice (como iOS): sin un segundo aviso rojo encima.
-            if (_categories.value.isEmpty() && !_vistaSinConexion.value) _errorMessage.value = "Error al cargar categorías"
+            if (sigue(sello) && _categories.value.isEmpty() && !_vistaSinConexion.value) _errorMessage.value = "Error al cargar categorías"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 
@@ -503,7 +523,7 @@ class ArticlesRepository @Inject constructor(
             if (sigue(sello) && _modifierGroups.value.isEmpty()) _errorMessage.value = "Error al cargar grupos de modificadores"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 
@@ -687,7 +707,7 @@ class ArticlesRepository @Inject constructor(
             if (sigue(sello) && _discounts.value.isEmpty()) _errorMessage.value = "Error al cargar descuentos"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 
@@ -800,7 +820,7 @@ class ArticlesRepository @Inject constructor(
             if (sigue(sello) && _coupons.value.isEmpty()) _errorMessage.value = "Error al cargar cupones"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 
@@ -919,7 +939,7 @@ class ArticlesRepository @Inject constructor(
             if (sigue(sello) && _creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 
@@ -1175,7 +1195,7 @@ class ArticlesRepository @Inject constructor(
             if (sigue(sello) && _productOptions.value.isEmpty()) _errorMessage.value = "Error al cargar opciones de producto"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 

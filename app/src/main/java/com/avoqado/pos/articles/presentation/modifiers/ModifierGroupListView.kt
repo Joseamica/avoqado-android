@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -259,6 +260,7 @@ private fun ModifierGroupCard(
     var showMenu by remember { mutableStateOf(false) }
     // Sin «Editar» ni «Eliminar» que ofrecer no hay menú: ni mantener presionado, ni clic derecho, ni «⋯» (D4).
     val hayMenu = onEditGroup != null || onDeleteGroup != null
+    LaunchedEffect(hayMenu) { if (!hayMenu) showMenu = false }
     val cornerRadius = AvoqadoTheme.cornerRadius
 
     Card(

@@ -361,6 +361,10 @@ class ArticulosBotonesPorPermisoTest {
         assertEquals("El precio de «Avena» lleva máximo dos decimales.", motivoDeOpcionInvalida(listOf(op("Avena", 1.005))))
         assertEquals("Ponle nombre a cada opción o quítala.", motivoDeOpcionInvalida(listOf(op("  ", 1.0))))
         assertEquals("El precio de «Avena» no puede ser negativo.", motivoDeOpcionInvalida(listOf(op("Avena", -1.0))))
+        assertEquals(
+            "El nombre de una opción puede tener máximo 255 letras.",
+            motivoDeOpcionInvalida(listOf(op("x".repeat(256), 1.0))),
+        )
     }
 
     @Test

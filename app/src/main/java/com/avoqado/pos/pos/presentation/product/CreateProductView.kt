@@ -89,10 +89,18 @@ fun CreateProductView(
     // todavía iba a elegir una (Codex r1 de D4). El servidor acepta el alta sin categoría.
     var respuestaDeCategorias by remember { mutableStateOf<CategoriasDelAlta?>(null) }
     val categoriaOpcional = categoriaEsOpcional(respuestaDeCategorias)
-    val cargarCategorias: suspend () -> Unit = {
-        val respuesta = productsRepository.fetchMenuCategories()
-        menuCategories = (respuesta as? CategoriasDelAlta.Lista)?.categorias.orEmpty()
-        respuestaDeCategorias = respuesta
+    var cargandoCategorias by remember { mutableStateOf(false) }
+    // Una consulta a la vez: dos toques de «reintentar» podían borrar con un fallo tardío la lista que ya llegó (Codex r3 de D4).
+    val cargarCategorias: suspend () -> Unit = cargar@{
+        if (cargandoCategorias) return@cargar
+        cargandoCategorias = true
+        try {
+            val respuesta = productsRepository.fetchMenuCategories()
+            menuCategories = (respuesta as? CategoriasDelAlta.Lista)?.categorias.orEmpty()
+            respuestaDeCategorias = respuesta
+        } finally {
+            cargandoCategorias = false
+        }
     }
 
     val coroutineScope = rememberCoroutineScope()
@@ -266,10 +274,15 @@ fun CreateProductView(
                         }
                     } else {
                         Text(
-                            text = when (respuestaDeCategorias) {
-                                CategoriasDelAlta.Negada -> "Sin categoría (tu puesto no puede ver las categorías)"
-                                CategoriasDelAlta.Fallo -> "No se pudieron cargar las categorías · toca para reintentar"
-                                else -> if (categoriaOpcional) "Categoría" else "Categoría *"
+                            // Sin elegir, el SERVIDOR pone la primera categoría del negocio o crea «General» (Codex r3 de D4).
+                            text = when {
+                                cargandoCategorias -> "Cargando categorías…"
+                                respuestaDeCategorias == CategoriasDelAlta.Negada ->
+                                    "Categoría automática (tu puesto no puede elegirla)"
+                                respuestaDeCategorias == CategoriasDelAlta.Fallo ->
+                                    "No se pudieron cargar las categorías · toca para reintentar"
+                                categoriaOpcional -> "Categoría automática (este negocio no tiene categorías)"
+                                else -> "Categoría *"
                             },
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
