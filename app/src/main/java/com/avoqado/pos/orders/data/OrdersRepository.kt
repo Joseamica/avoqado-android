@@ -36,8 +36,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
-import javax.inject.Inject
-import javax.inject.Singleton
 
 private const val TAG = "🧾 OrdersRepo"
 
@@ -58,8 +56,8 @@ fun lecturaDe(page: Int, append: Boolean, search: String?, status: String?, hasM
 fun horaDeLaCopia(vistaEn: Long, zona: String?): String =
     VenueTimeZone.at(Instant.ofEpochMilli(vistaEn), zona).format(DateTimeFormatter.ofPattern("HH:mm"))
 
-@Singleton
-class OrdersRepository @Inject constructor(
+/** Uno por sesión: lo arma y lo entrega [PedidosDeLaSesion] (por eso no es `@Singleton` ni lleva `@Inject`). */
+class OrdersRepository(
     private val secureStorage: SecureStorage,
     private val client: OkHttpClient,
     /** D12: la copia en disco de las cuentas abiertas. Hilt (y Guice) siempre la pasan; null sólo en pruebas viejas. */
