@@ -28,7 +28,7 @@ import kotlin.time.Duration
 @OptIn(ExperimentalCoroutinesApi::class)
 class OrdersSelectionLifetimeTest {
     @get:Rule val main = MainDispatcherRule()
-    private val storage = mockk<SecureStorage>(relaxed = true) { every { generacionDeSesion } returns kotlinx.coroutines.flow.MutableStateFlow(0L) }
+    private val storage = mockk<SecureStorage>(relaxed = true)
     private val repository = spyk(OrdersRepository(storage, OkHttpClient()))
     private val a = CompletableDeferred<OrderDetail?>()
     private val b = CompletableDeferred<OrderDetail?>()

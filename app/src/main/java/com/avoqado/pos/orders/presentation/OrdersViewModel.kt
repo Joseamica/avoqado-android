@@ -57,11 +57,6 @@ class OrdersViewModel @Inject constructor(
     private val red: ConnectivityMonitor? = null,
 ) : ViewModel() {
 
-    // Relevo de sesión (orders:read-all): un modelo nuevo nunca arranca con la lista ni el detalle de la persona anterior. Va PRIMERO,
-    // antes de cualquier propiedad que lea los flujos del repositorio. La generación va explícita: el valor por defecto lo calcula el
-    // repositorio con su propio campo.
-    init { repository.alCambiarLaSesion(secureStorage.generacion) }
-
     // MARK: - Refresco (spec estrategia-de-refresco)
 
     private val gate = refreshGateFactory.create(viewModelScope)
@@ -128,16 +123,6 @@ class OrdersViewModel @Inject constructor(
     init {
         // La carga inicial la dispara la UI vía el gate (autoRefresh).
         observeSearch()
-        observarLaSesion()
-    }
-
-    /**
-     * Relevo de sesión (orders:read-all): quien entra por PIN estrena «Pedidos» (la navegación se rehace con `contentKey`) y este modelo,
-     * si sigue vivo, se queda sin pantalla. Por eso sólo le avisa al repositorio, que deja de pintar lo de la persona anterior: frente a
-     * develop no cambia cuándo sale, se une, se salta o se corta ninguna petición (Codex código r7, r8 y r9).
-     */
-    private fun observarLaSesion() {
-        viewModelScope.launch { secureStorage.generacionDeSesion.collect { repository.alCambiarLaSesion(it) } }
     }
 
     // MARK: - Public Methods

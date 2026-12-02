@@ -71,7 +71,7 @@ class OrdersReimprimirComandaTest {
 
     private val dispatcherFalso = DispatcherFalso()
     private val repository = mockk<OrdersRepository>(relaxed = true)
-    private val secureStorage = mockk<SecureStorage>(relaxed = true) { every { generacionDeSesion } returns kotlinx.coroutines.flow.MutableStateFlow(0L) }
+    private val secureStorage = mockk<SecureStorage>(relaxed = true)
 
     /**
      * El catálogo local — la MISMA fuente de la que el carrito saca `categoryId` al imprimir la
