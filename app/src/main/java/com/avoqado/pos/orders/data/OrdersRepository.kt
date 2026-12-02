@@ -149,13 +149,12 @@ class OrdersRepository @Inject constructor(
 
     /**
      * En una PC compartida la gerente ve el historial de todo el equipo y la mesera sólo el suyo. Si entró otra persona ([generacion]
-     * más nueva: sólo sube), es otra consulta: se vacía lo que se VE (filas, página, avisos de la lista y el detalle de Pedidos) y lo
-     * que estaba en vuelo ya no se pinta. La copia sin red no se toca: es de la sucursal, sólo trae pendientes y es igual para todos.
+     * más nueva: sólo sube), se vacía lo que se VE (filas, página, avisos de la lista y el detalle de Pedidos) y lo que estaba en
+     * vuelo ya no se pinta ([sigueLaSesion]). La copia sin red no se toca: es de la sucursal, sólo trae pendientes y es igual para todos.
      */
     fun alCambiarLaSesion(generacion: Long = secureStorage.generacion) {
         val antes = synchronized(this) { sesionDeLoVisto.also { if (it == null || generacion > it) sesionDeLoVisto = generacion } }
         if (antes == null || generacion <= antes) return
-        consultaVigente++
         _orders.value = emptyList()
         _isLoading.value = false
         _isLoadingMore.value = false
@@ -168,13 +167,11 @@ class OrdersRepository @Inject constructor(
         principal._errorMessage.value = null
     }
 
-    /** La consulta sigue siendo la que se ve: ni otra búsqueda o filtro, ni otra persona (el relevo la deja vieja). */
-    private fun sigueVigente(consulta: Long): Boolean {
-        alCambiarLaSesion()
-        return consulta == consultaVigente
-    }
-
-    /** Tras leer el disco: si entró otra persona, lo suyo ya se vació (relevo) y lo leído no se pinta. */
+    /**
+     * Si entró otra persona, lo suyo ya se vació (relevo) y ni una respuesta ni una lectura del disco de quien salió se pinta.
+     * Se mira aparte de la consulta ([consultaVigente], R2-3) a propósito: la marca [listaEsperaLaRed] decide si al volver la red
+     * se pide la lista otra vez, y tiene que quedar como la dejaría develop aunque la respuesta no se pinte (Codex código r10).
+     */
     private fun sigueLaSesion(sesion: Long): Boolean {
         alCambiarLaSesion()
         return secureStorage.generacion == sesion
@@ -338,7 +335,13 @@ class OrdersRepository @Inject constructor(
             if (copia != null && venueId != null && turno != null) {
                 copia.alLeer(venueId, pageData.orders, lecturaDe(page, append, search, status, pageData.hasMore), turno)
             }
-            if (!sigueVigente(consulta)) return result.map { } // R2-3: otra consulta (u otra persona) manda; la copia ya se puso al día
+            if (consulta != consultaVigente) return result.map { } // R2-3: otra consulta manda; la copia ya se puso al día
+            if (!sigueLaSesion(sesion)) {
+                // Relevo: no se pinta para quien entró. Pero el servidor YA contestó: nadie espera la red, como en develop. Con la marca
+                // encendida, «Usar puntos» pedía la lista de más y esa lista le ganaba a un detalle en vuelo (Codex código r10).
+                if (secureStorage.venueId == venueId) listaEsperaLaRed = false
+                return result.map { }
+            }
             if (secureStorage.venueId == venueId) {
                 if (append) {
                     _orders.value = _orders.value + pageData.orders
@@ -357,15 +360,25 @@ class OrdersRepository @Inject constructor(
             // Datos previos INTACTOS (spec §4.1), salvo que no haya nada o sean de otra sucursal (D12).
             val error = result.exceptionOrNull()
             Log.e(TAG, "❌ loadOrders: ${error?.message}")
-            if (!sigueVigente(consulta)) return result.map { } // R2-3: el fallo de una consulta que ya no está a la vista no pinta nada
+            if (consulta != consultaVigente) return result.map { } // R2-3: el fallo de una consulta que ya no está a la vista no pinta nada
             val actual = secureStorage.venueId
             val sinRed = error != null && FalloDeLectura.de(error) == FalloDeLectura.SIN_RED
+            if (!sigueLaSesion(sesion)) {
+                // Relevo: el fallo no pinta nada para quien entró; la espera de red queda como la dejaría develop (Codex código r10):
+                // sin red se enciende; si el servidor contestó (mal) a la página 1, se apaga.
+                if (actual == venueId) { if (sinRed) listaEsperaLaRed = true else if (!append) listaEsperaLaRed = false }
+                return result.map { }
+            }
             if (actual != null && sinRed && !conBusqueda && copia != null) {
                 // Final fix (F1, Codex #5): sin red, la lista ES la copia vigente entera, también con filas a la vista o al pedir «más»:
                 // una cuenta guardada de la página 2 no se queda fuera porque en memoria sólo estaba la página 1.
                 // Tras leer el disco sólo se mira la sesión (Codex código r7 #3): sin PIN queda como en develop.
                 ensenarLaCopia(actual) { sigueLaSesion(sesion) }
-                if (!sigueLaSesion(sesion)) return result.map { } // relevo mientras se leía el disco: nada de lo de quien entró se toca
+                if (!sigueLaSesion(sesion)) {
+                    // Relevo mientras se leía el disco: nada de lo de quien entró se toca; sigue sin red, como en develop (r10).
+                    if (secureStorage.venueId == actual) listaEsperaLaRed = true
+                    return result.map { }
+                }
             } else if (actual != null && sinRed && conBusqueda && !append) {
                 // T12b: sin red, una búsqueda o un filtro no se contesta. Nunca la copia entera ni la lista de otra consulta como su
                 // resultado: la lista se vacía y lo dice.
@@ -444,6 +457,7 @@ class OrdersRepository @Inject constructor(
         if (venueDeLaLista == actual) {
             if (!listaConBusqueda && copia != null) {
                 ensenarLaCopia(actual) { sigueLaSesion(sesion) }
+                if (!sigueLaSesion(sesion) && secureStorage.venueId == actual) listaEsperaLaRed = true // como en develop (r10)
             } else if (_orders.value.isNotEmpty() && _avisoDeLaLista.value == null) {
                 // T12b: un aviso que ya está (la búsqueda sin red) no se pisa, llegue esto antes o después de la lectura.
                 _hasMore.value = false

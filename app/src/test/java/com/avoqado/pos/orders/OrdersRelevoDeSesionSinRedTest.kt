@@ -222,4 +222,64 @@ class OrdersRelevoDeSesionSinRedTest {
 
         assertEquals(antes + 1, pedidasDeLista)
     }
+
+    // Codex código r10: la marca «la lista espera la red» sigue al resultado de red de la consulta, la pinte quien la pinte. Si se
+    // queda encendida tras el PIN, «Usar puntos» pide una lista que en develop no sale, y esa lista le gana a un detalle en vuelo.
+
+    private fun redArriba() = mockk<ConnectivityMonitor> {
+        every { isConnected } returns MutableStateFlow(true)
+        every { isServerReachable } returns MutableStateFlow(true)
+        every { sinRespuesta } returns MutableStateFlow(false)
+    }
+
+    @Test fun `la lista anterior que contesta tras el PIN apaga la espera de red y Usar puntos no pide la lista`() = runTest {
+        repository.loadOrders(page = 1, search = null, status = null) // la gerente en «Todos»: A1 pendiente queda en la copia
+        coEvery { repository.fetchOrders(any(), any(), any(), any()) } returns Result.failure(UnknownHostException("sin red"))
+        repository.loadOrders(page = 1, search = null, status = null) // se va la red: ve la copia
+        assertEquals(true, repository.listaEsperaLaRed)
+        var pedidas = 0
+        val respuesta = CompletableDeferred<Unit>()
+        coEvery { repository.fetchOrders(any(), any(), any(), any()) } coAnswers {
+            pedidas++
+            if (pedidas == 1) respuesta.await()
+            Result.success(OrderPage(listOf(pendiente), total = 1, page = 1, pageCount = 1))
+        }
+        val recarga = launch { repository.loadOrders(page = 1, search = null, status = null) } // vuelve la red: se actualiza sola
+        runCurrent()
+
+        entra() // la cajera entra por PIN con esa respuesta en vuelo
+        respuesta.complete(Unit)
+        runCurrent()
+        recarga.join()
+
+        assertEquals("no se pinta para quien entró", emptyList<String>(), ids())
+        assertEquals("el servidor ya contestó: nadie espera la red", false, repository.listaEsperaLaRed)
+
+        val atajo = vm(redArriba()) // la cajera abre «Usar puntos» encima de Cobrar
+        atajo.usarLibretaPropia()
+        val observa = launch { atajo.copiaAlPerderLaRed() }
+        runCurrent()
+        assertEquals("«Usar puntos» no pide la lista de «Pedidos», como en develop", 1, pedidas)
+        observa.cancel()
+    }
+
+    @Test fun `la lista anterior que falla sin red tras el PIN deja la espera de red como en develop`() = runTest {
+        repository.loadOrders(page = 1, search = null, status = null) // A1 en la copia; la lista está al día
+        assertEquals(false, repository.listaEsperaLaRed)
+        val respuesta = CompletableDeferred<Unit>()
+        coEvery { repository.fetchOrders(any(), any(), any(), any()) } coAnswers {
+            respuesta.await()
+            Result.failure(UnknownHostException("sin red"))
+        }
+        val recarga = launch { repository.loadOrders(page = 1, search = null, status = null) }
+        runCurrent()
+
+        entra() // la cajera entra por PIN y después se cae la red
+        respuesta.complete(Unit)
+        runCurrent()
+        recarga.join()
+
+        assertEquals("no se pinta para quien entró", emptyList<String>(), ids())
+        assertEquals("al volver la red se vuelve a pedir, como en develop", true, repository.listaEsperaLaRed)
+    }
 }
