@@ -356,10 +356,23 @@ class AuthRepository @Inject constructor(
      * Un relevo por PIN: el PBKDF2 del PIN de quien entra se calcula AL MISMO TIEMPO que la petición (QA D1 en la D3), y al llegar la
      * respuesta se instala en seguida, en la misma escritura que su sesión.
      */
-    private suspend fun <T> enRelevo(pin: String, bloque: suspend (kotlinx.coroutines.Deferred<com.avoqado.pos.bloqueo.PinDerivado>) -> T): T =
-        kotlinx.coroutines.coroutineScope {
-            bloque(async(Dispatchers.Default) { com.avoqado.pos.bloqueo.VerificadorDePin.derivar(pin) })
+    private suspend fun <T> enRelevo(
+        pin: String,
+        esRelevo: Boolean = true,
+        bloque: suspend (kotlinx.coroutines.Deferred<com.avoqado.pos.bloqueo.PinDerivado>) -> T,
+    ): T {
+        // hz:5e806e4b:D7 (B′): desde antes de mandar el PIN hasta terminar de instalar, un rechazo «fue un relevo» del SERVIDOR a
+        // una consulta de quien sale no saca a nadie a «Iniciar sesión». Si al terminar no entró nadie y el SERVIDOR ya cerró a
+        // quien salía, se cierra entonces (`terminarRelevo`), como hoy.
+        if (esRelevo) secureStorage.empezarRelevo()
+        try {
+            return kotlinx.coroutines.coroutineScope {
+                bloque(async(Dispatchers.Default) { com.avoqado.pos.bloqueo.VerificadorDePin.derivar(pin) })
+            }
+        } finally {
+            if (esRelevo && secureStorage.terminarRelevo()) Log.w("🔐", "El SERVIDOR cerró la sesión por un relevo que no se instaló: se cierra")
         }
+    }
 
     /**
      * Bloqueo de pantalla con PIN (hz:5e806e4b): `screen-unlock`. Con [puedeRelevo] y el PIN de otra persona, el SERVIDOR corre el
@@ -371,7 +384,8 @@ class AuthRepository @Inject constructor(
             ?: return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("Vuelve a iniciar sesión para continuar.")
         val sello = secureStorage.generacion
         return try {
-            enRelevo(pin) { derivado ->
+            // Sólo con [puedeRelevo] el SERVIDOR puede relevar (y cerrar la sesión de quien la tiene): sólo entonces cuenta.
+            enRelevo(pin, esRelevo = puedeRelevo) { derivado ->
                 val r = apiService.screenUnlock(venueId, com.avoqado.pos.auth.data.model.ScreenUnlockRequest(pin, puedeRelevo))
                 when (r.result) {
                     "UNLOCKED" -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(r.pinVersion)

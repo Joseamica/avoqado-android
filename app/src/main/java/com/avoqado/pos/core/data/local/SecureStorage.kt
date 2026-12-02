@@ -924,6 +924,48 @@ class SecureStorage @Inject constructor(
         return generacion
     }
 
+    /**
+     * hz:5e806e4b:D7 (B′): cuántos relevos por PIN van en camino («Más › Cambiar usuario» y el candado con relevo). Sube antes de
+     * mandar el PIN y baja al terminar de instalar, o de fallar. Contador y no sí/no: la X de un relevo baja SU cuenta y no apaga la
+     * de otro que sigue en camino. En memoria y bajo el candado de esta clase; un `Int` (no un objeto) porque hay pruebas que arman
+     * esta clase sin constructor.
+     */
+    private var relevosEnCurso: Int = 0
+
+    /** La generación de la sesión que el SERVIDOR rechazó «por un relevo» mientras uno viajaba (ver [anotarRechazoPorRelevo]). */
+    private var rechazadaPorRelevo: Long? = null
+
+    @Synchronized
+    fun empezarRelevo() {
+        relevosEnCurso++
+    }
+
+    /**
+     * El autenticador vio un 401 con `code: SESSION_SWITCHED_USER` en una petición que salió con [sello]. Con un relevo en curso
+     * devuelve `true` (no se renueva ni se cierra: la consulta recibe su 401) y, si es de la sesión instalada, lo anota para
+     * [terminarRelevo]. Sin relevo en curso, `false`: es la respuesta perdida del PIN y sigue el camino de hoy.
+     */
+    @Synchronized
+    fun anotarRechazoPorRelevo(sello: Long?): Boolean {
+        if (relevosEnCurso == 0) return false
+        if (sello == null || sello == generacion) rechazadaPorRelevo = generacion
+        return true
+    }
+
+    /**
+     * Termina un relevo (B′ v3, punto 7). Al terminar el último, si el SERVIDOR ya rechazó por un relevo la sesión que sigue
+     * instalada (no entró nadie: X, 5xx, respuesta perdida), se cierra como hoy en ese caso: la tablet no sigue operando como
+     * alguien que el SERVIDOR ya cerró. Si entró alguien, la generación ya es otra y no se cierra nada. `true` = cerró.
+     */
+    @Synchronized
+    fun terminarRelevo(): Boolean {
+        if (relevosEnCurso > 0) relevosEnCurso--
+        if (relevosEnCurso > 0) return false
+        val rechazada = rechazadaPorRelevo ?: return false
+        rechazadaPorRelevo = null
+        return clearSessionSiSigueLaGeneracion(rechazada)
+    }
+
     /** Cierra sólo si la sesión sigue siendo la de [sello]: un cierre que se quedó esperando no saca a quien entró. */
     @Synchronized
     fun clearSessionSiSigueLaGeneracion(sello: Long): Boolean {
