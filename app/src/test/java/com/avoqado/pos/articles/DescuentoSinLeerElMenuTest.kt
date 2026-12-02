@@ -14,6 +14,7 @@ import com.avoqado.pos.articles.presentation.coupons.cuponSePuedeGuardar
 import com.avoqado.pos.articles.presentation.creditpacks.AVISO_PAQUETE_CAMBIOS_DESCARTADOS
 import com.avoqado.pos.articles.presentation.creditpacks.avisoPaqueteSinMenu
 import com.avoqado.pos.articles.presentation.creditpacks.hayCambiosDeRenglones
+import com.avoqado.pos.articles.presentation.creditpacks.paqueteSePuedeGuardar
 import com.avoqado.pos.articles.presentation.creditpacks.renglonesDelPaquete
 import com.avoqado.pos.articles.presentation.discounts.alcanceAlPerderElMenu
 import com.avoqado.pos.articles.presentation.discounts.alcanceElegible
@@ -482,12 +483,43 @@ class DescuentoSinLeerElMenuTest {
     }
 
     @Test
-    fun `al llegar el no del menu con la hoja abierta el alcance vuelve a Orden (Codex r2)`() {
-        // «Nuevo descuento» con el catálogo visible: eligió «Artículos» y un producto, y luego llegó el 403 de `menu:read`.
-        assertEquals(DiscountScope.ORDER, alcanceAlPerderElMenu(DiscountScope.ITEM, alcanceGuardado = null))
-        assertEquals(DiscountScope.ORDER, alcanceAlPerderElMenu(DiscountScope.CATEGORY, alcanceGuardado = DiscountScope.ITEM))
+    fun `editar - al llegar el no del menu vuelve al alcance guardado y Guardar no manda scope (Codex r3)`() {
+        // Guardado por «Artículo» → el GERENTE toca «Categoría» → llega el 403 de `menu:read`. Antes la hoja ponía «Orden» sola
+        // y «Guardar» dejaba el descuento para toda la cuenta.
+        val guardado = AdminDiscount(id = "d1", scope = "ITEM", targetItemIds = listOf("p1"))
+        val alcance = alcanceAlPerderElMenu(DiscountScope.CATEGORY, alcanceGuardado = guardado.discountScope)
+        assertEquals(DiscountScope.ITEM, alcance)
+        // La selección vuelve a la guardada (la hoja lo hace al mismo tiempo): nada que reenviar.
+        assertFalse(alcanceTocado(guardado, alcance, setOf("p1"), emptySet()))
+
         assertEquals("el que ya tenía se conserva", DiscountScope.ITEM, alcanceAlPerderElMenu(DiscountScope.ITEM, DiscountScope.ITEM))
-        assertEquals(DiscountScope.ORDER, alcanceAlPerderElMenu(DiscountScope.ORDER, alcanceGuardado = null))
+        assertEquals("«Orden» no pide el menú: si lo eligió, se respeta", DiscountScope.ORDER, alcanceAlPerderElMenu(DiscountScope.ORDER, DiscountScope.ITEM))
+    }
+
+    @Test
+    fun `nuevo - al llegar el no del menu el alcance no cambia solo y Crear sigue apagado hasta elegir Orden (Codex r3)`() {
+        val alcance = alcanceAlPerderElMenu(DiscountScope.ITEM, alcanceGuardado = null)
+        assertEquals("no cambia a «Orden» sin que lo elija", DiscountScope.ITEM, alcance)
+        assertFalse("«Crear» apagado (alcanceValido)", alcanceElegible(alcance, puedeLeerElMenu = false, alcanceGuardado = null))
+        assertTrue("al tocar «Orden» se puede crear", alcanceElegible(DiscountScope.ORDER, puedeLeerElMenu = false, alcanceGuardado = null))
+        assertEquals(
+            "Tu puesto no puede ver el menú: este descuento sólo puede ser para toda la cuenta. Elige «Orden» para crearlo.",
+            avisoSinMenu(puedeLeerElMenu = false, alcanceGuardado = null, alcanceActual = DiscountScope.ITEM),
+        )
+        assertEquals(
+            "Tu puesto no puede ver el menú: este descuento sólo puede ser para toda la cuenta.",
+            avisoSinMenu(puedeLeerElMenu = false, alcanceGuardado = null, alcanceActual = DiscountScope.ORDER),
+        )
+    }
+
+    @Test
+    fun `nuevo paquete - Crear pide al menos un articulo y el menu a la vista (Codex r3)`() {
+        val uno = listOf(ArticlesViewModel.CreditPackItemInput("p1", 2))
+        assertTrue(paqueteSePuedeGuardar("Yoga", guardando = false, editando = false, puedeLeerElMenu = true, renglones = uno))
+        assertFalse("el servidor rechaza items: []", paqueteSePuedeGuardar("Yoga", false, editando = false, puedeLeerElMenu = true, renglones = emptyList()))
+        assertFalse("con el menú bloqueado, el borrador se conserva pero no se crea", paqueteSePuedeGuardar("Yoga", false, editando = false, puedeLeerElMenu = false, renglones = uno))
+        assertTrue("al editar se puede guardar sin tocar los renglones", paqueteSePuedeGuardar("Yoga", false, editando = true, puedeLeerElMenu = false, renglones = emptyList()))
+        assertFalse(paqueteSePuedeGuardar(" ", false, editando = true, puedeLeerElMenu = true, renglones = uno))
     }
 
     // ── Cupón nuevo sin poder ver los descuentos (Codex r2) ─────────────────────────────────────
@@ -627,6 +659,36 @@ class DescuentoSinLeerElMenuTest {
         assertFalse("el «no» era de quien salió", productos.menuNegado.value)
         soltar.countDown()
         trabajo.join()
+    }
+
+    @Test
+    fun `una respuesta vieja no deja el no del menu a quien acaba de entrar por PIN (Codex r3)`() = runTest {
+        every { secureStorage.generacion } returns 1L
+        respuestas["/products"] = sinPermiso("menu:read")
+        val enVuelo = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        val clienteLento = mockk<OkHttpClient> {
+            every { newCall(any()) } answers {
+                val peticion = firstArg<Request>()
+                mockk<Call> {
+                    every { execute() } answers {
+                        enVuelo.countDown()
+                        soltar.await(10, TimeUnit.SECONDS)
+                        responder(peticion)
+                    }
+                }
+            }
+        }
+        val productos = ProductsRepository(secureStorage, clienteLento, mockk<PayloadCache>(relaxed = true))
+
+        // La carga sale con la sesión 1; mientras viaja, entra otra persona con su PIN en la misma sucursal.
+        val trabajo = launch(Dispatchers.Default) { productos.fetchProducts(enSegundoPlano = true) }
+        assertTrue(enVuelo.await(10, TimeUnit.SECONDS))
+        every { secureStorage.generacion } returns 2L
+        soltar.countDown()
+        trabajo.join()
+
+        assertFalse("el 403 era de quien salió", productos.menuNegado.value)
     }
 
     // ── «Imprimir etiqueta»: su carga del catálogo va de fondo y la hoja dice si se negó ─────────
