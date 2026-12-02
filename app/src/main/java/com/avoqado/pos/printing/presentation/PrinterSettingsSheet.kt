@@ -380,9 +380,7 @@ fun ListaDeImpresoras(
 
         // 🔴 Las impresoras del PANEL (las de las estaciones). Antes no salían aquí y el local
         // creía que «Cocina no está conectada» mientras imprimía perfecto (Testarudo, 2-oct).
-        val delPanel = printConfig.printers.filter { info ->
-            info.active && savedPrinters.none { it.id == info.id }
-        }
+        val delPanel = impresorasDelLocal(printConfig, savedPrinters)
         if (delPanel.isNotEmpty()) {
             // Lo del LOCAL: en gris y de sólo lectura, con el camino al panel (o a quién pedírselo).
             Column(

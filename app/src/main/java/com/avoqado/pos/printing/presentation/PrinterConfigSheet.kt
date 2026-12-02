@@ -71,6 +71,9 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 internal fun rolesConfigurables(rolesActuales: Set<String>): List<PrinterRole> =
     PrinterRole.entries.filter { it != PrinterRole.BAR || rolesActuales.contains(it.value) }
 
+/** Las opciones de «Conector del cajón»: el pin y lo que dice su botón. El buscador de Ajustes las toma de aquí. */
+internal val PINES_DEL_CAJON: List<Pair<Int, String>> = listOf(2 to "2 (normal)", 5 to "5")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrinterConfigSheet(
@@ -463,16 +466,15 @@ fun PrinterConfigContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-            val pines = listOf(2 to "2 (normal)", 5 to "5")
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                pines.forEachIndexed { index, (pin, etiqueta) ->
+                PINES_DEL_CAJON.forEachIndexed { index, (pin, etiqueta) ->
                     SegmentedButton(
                         selected = if (pin == 5) cashDrawerPin == 5 else cashDrawerPin != 5,
                         onClick = {
                             cashDrawerPin = pin
                             saveChanges()
                         },
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = pines.size),
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = PINES_DEL_CAJON.size),
                     ) {
                         Text(etiqueta)
                     }

@@ -1,7 +1,12 @@
 package com.avoqado.pos.settings.ajustes
 
 import com.avoqado.pos.maquina.TEXTO_SIN_PERMISO
+import com.avoqado.pos.printing.data.model.PaperWidth
+import com.avoqado.pos.printing.data.model.PrinterRole
+import com.avoqado.pos.printing.data.model.TablaDeAcentos
+import com.avoqado.pos.printing.presentation.PINES_DEL_CAJON
 import com.avoqado.pos.settings.domain.EnElPanelWeb
+import com.avoqado.pos.settings.domain.PosMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -20,12 +25,16 @@ class CatalogoDelPosTest {
         puedeConfigurarMaquina: Boolean = true,
         venueSlug: String? = "x",
         impresorasGuardadas: Int = 2,
+        hayOtrasImpresoras: Boolean = true,
+        hayImpresorasDelLocal: Boolean = true,
+        puedeEditarImpresorasEnElPanel: Boolean = true,
         pantallaDelClienteDetectada: Boolean = true,
         barrasEscondidas: Boolean = false,
         modoActual: String = "Mostrador",
     ) = ContextoDeAjustes(
-        esEscritorio, esAdministrador, puedeConfigurarMaquina, venueSlug,
-        impresorasGuardadas, pantallaDelClienteDetectada, barrasEscondidas, modoActual,
+        esEscritorio, esAdministrador, puedeConfigurarMaquina, venueSlug, impresorasGuardadas,
+        hayOtrasImpresoras, hayImpresorasDelLocal, puedeEditarImpresorasEnElPanel,
+        pantallaDelClienteDetectada, barrasEscondidas, modoActual,
     )
 
     private fun catalogo(c: ContextoDeAjustes = ctx()) = catalogoDelPos(c, contenidos)
@@ -237,5 +246,45 @@ class CatalogoDelPosTest {
         adentro.forEach { (id, titulos) ->
             titulos.forEach { t -> assertTrue("«$t» no trae $id", buscar(c, t).any { it.id == id }) }
         }
+    }
+
+    private fun trae(c: List<EntradaDeAjuste>, texto: String, id: String) = buscar(c, texto).any { it.id == id }
+
+    @Test
+    fun `cada opcion de un selector se busca desde su lista`() {
+        val c = catalogo()
+        val opciones = PaperWidth.entries.map { it.displayName } + TablaDeAcentos.entries.map { it.etiqueta } +
+            PINES_DEL_CAJON.map { it.second } + PrinterRole.entries.map { it.displayName }
+        opciones.forEach { assertTrue("«$it» no trae Impresoras", trae(c, it, IdsDeAjustes.IMPRESORAS)) }
+        PosMode.entries.forEach { m ->
+            assertTrue(trae(c, m.displayName, IdsDeAjustes.MODO))
+            assertTrue(trae(c, m.description, IdsDeAjustes.MODO))
+        }
+        // Codex código r3: las dos opciones que no salían
+        assertTrue(trae(c, "80mm 42 col", IdsDeAjustes.IMPRESORAS))
+        assertTrue(trae(c, "Tabla de acentos Normal", IdsDeAjustes.IMPRESORAS))
+    }
+
+    @Test
+    fun `Editar en el panel web solo lleva a Impresoras a quien lo ve`() {
+        val frase = "Editar en el panel web"
+        // Codex código r3: la cajera sin permiso ve «Pídele a tu gerente…», no el enlace
+        val cajera = catalogo(ctx(esAdministrador = false, puedeEditarImpresorasEnElPanel = false))
+        assertFalse(trae(cajera, frase, IdsDeAjustes.IMPRESORAS))
+        assertTrue(trae(cajera, "Pídele a tu gerente", IdsDeAjustes.IMPRESORAS))
+        // sin impresoras del panel no hay «Comandas del local» ni enlace, para nadie. («Comandas del local» suelto sí la trae:
+        // «comandas» y «del local» se leen en otros textos de la página.)
+        val sinDelLocal = catalogo(ctx(hayImpresorasDelLocal = false, puedeEditarImpresorasEnElPanel = true))
+        assertFalse(trae(sinDelLocal, frase, IdsDeAjustes.IMPRESORAS))
+        assertTrue(trae(catalogo(ctx(hayImpresorasDelLocal = true, puedeEditarImpresorasEnElPanel = true)), frase, IdsDeAjustes.IMPRESORAS))
+    }
+
+    @Test
+    fun `Otras impresoras sale solo si hay otras guardadas y dice de que aparato`() {
+        assertFalse(trae(catalogo(ctx(hayOtrasImpresoras = false)), "Otras impresoras", IdsDeAjustes.IMPRESORAS))
+        assertTrue(trae(catalogo(ctx(hayOtrasImpresoras = true)), "Otras impresoras de este aparato", IdsDeAjustes.IMPRESORAS))
+        assertTrue(
+            trae(catalogo(ctx(esEscritorio = true, hayOtrasImpresoras = true)), "Otras impresoras de esta computadora", IdsDeAjustes.IMPRESORAS),
+        )
     }
 }

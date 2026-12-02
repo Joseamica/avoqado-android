@@ -1150,12 +1150,18 @@ fun MoreMenuScreen(
     // de la hoja que la abría antes, sin su cabecera (la pone Ajustes).
     if (ajustesAbiertos) {
         val impresorasGuardadas by viewModel.printerService.savedPrinters.collectAsState()
+        val configDeImpresion by viewModel.printConfigRepository.config.collectAsState()
         val contexto = ContextoDeAjustes(
             esEscritorio = com.avoqado.pos.designsystem.components.LocalEsEscritorio.current,
             esAdministrador = viewModel.canCreateProducts,
             puedeConfigurarMaquina = viewModel.puedeConfigurarMaquina,
             venueSlug = viewModel.venueSlug,
             impresorasGuardadas = impresorasGuardadas.size,
+            // Lo mismo que decide qué enseña «Impresoras y cajón» (ListaDeImpresoras).
+            hayOtrasImpresoras = com.avoqado.pos.printing.presentation.otrasDeEstaCaja(impresorasGuardadas).isNotEmpty(),
+            hayImpresorasDelLocal = com.avoqado.pos.printing.presentation.impresorasDelLocal(configDeImpresion, impresorasGuardadas)
+                .isNotEmpty(),
+            puedeEditarImpresorasEnElPanel = viewModel.ligaDeImpresorasDelPanel != null,
             pantallaDelClienteDetectada = customerDisplayDetected,
             barrasEscondidas = screenPinned,
             modoActual = currentMode.displayName,
