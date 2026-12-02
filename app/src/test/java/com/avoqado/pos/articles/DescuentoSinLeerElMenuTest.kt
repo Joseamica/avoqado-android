@@ -16,6 +16,7 @@ import com.avoqado.pos.articles.presentation.creditpacks.avisoPaqueteSinMenu
 import com.avoqado.pos.articles.presentation.creditpacks.hayCambiosDeRenglones
 import com.avoqado.pos.articles.presentation.creditpacks.paqueteSePuedeGuardar
 import com.avoqado.pos.articles.presentation.creditpacks.renglonNoDisponible
+import com.avoqado.pos.articles.presentation.creditpacks.marcarRenglonNoDisponible
 import com.avoqado.pos.articles.presentation.creditpacks.AVISO_RENGLON_NO_DISPONIBLE
 import com.avoqado.pos.articles.presentation.creditpacks.renglonesDelPaquete
 import com.avoqado.pos.articles.presentation.discounts.alcanceAlPerderElMenu
@@ -541,6 +542,15 @@ class DescuentoSinLeerElMenuTest {
         assertFalse(renglonNoDisponible("p1", disponibles = setOf("p1")))
         assertFalse("un renglón todavía sin elegir no es «no disponible»", renglonNoDisponible("", disponibles = setOf("p1")))
         assertEquals("Este artículo ya no está disponible: elige otro o quítalo.", AVISO_RENGLON_NO_DISPONIBLE)
+    }
+
+    @Test
+    fun `nuevo paquete - el aviso del articulo que ya no esta sale tambien con el catalogo cargado y vacio, no mientras carga (Codex r5)`() {
+        // El DUEÑO desactivó el ÚLTIMO artículo: el catálogo terminó de cargar vacío.
+        assertTrue(marcarRenglonNoDisponible(editando = false, productId = "p1", disponibles = emptySet(), cargandoCatalogo = false))
+        assertFalse("mientras carga todavía no se sabe", marcarRenglonNoDisponible(false, "p1", emptySet(), cargandoCatalogo = true))
+        assertFalse("al editar no se marca", marcarRenglonNoDisponible(editando = true, productId = "p1", disponibles = emptySet(), cargandoCatalogo = false))
+        assertFalse(marcarRenglonNoDisponible(false, "p1", setOf("p1"), cargandoCatalogo = false))
     }
 
     // ── Cupón nuevo sin poder ver los descuentos (Codex r2) ─────────────────────────────────────
