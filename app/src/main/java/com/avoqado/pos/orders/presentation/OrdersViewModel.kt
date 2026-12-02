@@ -8,6 +8,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.core.domain.refresh.Necesidad
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.core.domain.refresh.RefreshOutcome
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.orders.data.Lectura
 import com.avoqado.pos.orders.data.OrdersRepository
@@ -229,7 +230,11 @@ class OrdersViewModel @Inject constructor(
     fun invalidateAndRefresh() {
         gate.invalidate()
         viewModelScope.launch {
-            gate.run(workInProgress = { false }, manual = false, block = ::refreshNow)
+            // D7 (Codex d7-r1 #2): si se unió a una consulta que ya iba (la de antes del cambio), al terminar se pide la de AHORA; la
+            // compuerta decide igual (tras un fallo, su espera la salta).
+            if (gate.run(workInProgress = { false }, manual = false, block = ::refreshNow) == RefreshOutcome.Joined) {
+                gate.run(workInProgress = { false }, manual = false, block = ::refreshNow)
+            }
         }
     }
 

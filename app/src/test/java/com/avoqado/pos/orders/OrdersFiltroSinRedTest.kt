@@ -197,8 +197,8 @@ class OrdersFiltroSinRedTest {
         assertEquals(repository.avisoDeLaLista.value, pedidos.lista.value.aviso)
     }
 
-    // g
-    @Test fun `con red, la respuesta de Todos con Completados elegido se pinta como hoy`() = runTest {
+    // g · D7 (Codex d7-r1 #2): con red, la respuesta de «Todos» ya no se queda bajo «Completados»: al terminar se pide «Completados».
+    @Test fun `con red, tras la respuesta de Todos con Completados elegido se pinta Completados`() = runTest {
         val todos = CompletableDeferred<Result<OrderPage>>()
         contesta = { _, _, status -> if (status == null) todos.await() else pagina() }
         val pedidos = vm()
@@ -209,7 +209,7 @@ class OrdersFiltroSinRedTest {
         runCurrent()
 
         assertEquals(ListaDePedidos(repository.orders.value, repository.avisoDeLaLista.value), pedidos.lista.value)
-        assertEquals(listOf("A1"), pedidos.pintadas())
+        assertEquals(emptyList<String>(), pedidos.pintadas())
     }
 
     // h
@@ -271,7 +271,8 @@ class OrdersFiltroSinRedTest {
 
         val primera = CompletableDeferred<Result<OrderPage>>()
         val segunda = CompletableDeferred<Result<OrderPage>>()
-        contesta = { page, _, _ -> if (page == 1) primera.await() else segunda.await() }
+        // «Cancelados» (D7: se pide al terminar la de «Todos») no trae a X, que nunca se canceló.
+        contesta = { page, _, status -> if (status == "CANCELLED") pagina() else if (page == 1) primera.await() else segunda.await() }
         pedidos.manualRefresh() // «Todos» se actualiza…
         pedidos.loadMore() // …y se pide la segunda página
         pedidos.setStatusFilter("CANCELLED") // toca otro filtro con las dos en vuelo
@@ -412,6 +413,53 @@ class OrdersFiltroSinRedTest {
         assertEquals(1, repository.currentPage.value)
         assertEquals("se sigue pudiendo pedir la 2", true, pedidos.hasMore.value)
         coVerify(exactly = 1) { repository.fetchOrders(3, any(), any(), "COMPLETED") } // la petición sí salió
+    }
+
+    // D7 (Codex d7-r1 #2): tocar otro filtro con «Todos» en vuelo se unía a esa consulta y el filtro nuevo nunca se pedía.
+    @Test fun `D7 - tocar otro filtro con Todos en vuelo pide el filtro nuevo al terminar`() = runTest {
+        val todos = CompletableDeferred<Result<OrderPage>>()
+        contesta = { _, _, status -> if (status == null) todos.await() else pagina(cuenta("C1", "COMPLETED", "PAID")) }
+        val pedidos = vm()
+        pedidos.autoRefresh() // «Todos» en vuelo
+        pedidos.setStatusFilter("COMPLETED") // se une a la de «Todos»
+        todos.complete(pagina(cuenta("T1")))
+        runCurrent()
+
+        coVerify(exactly = 1) { repository.fetchOrders(1, any(), any(), "COMPLETED") }
+        assertEquals(listOf("C1"), pedidos.pintadas())
+    }
+
+    // D7 (Codex d7-r1 #3): una página de otra lista no prende ni apaga el círculo de «Cargar más».
+    @Test fun `D7 - la pagina de la lista anterior no apaga el circulo de la que sigue cargando`() = runTest {
+        contesta = { page, _, _ -> pagina(cuenta("T$page"), page = page, pageCount = 3) }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        runCurrent()
+        pedidos.loadMore() // «Todos» en la página 2
+        runCurrent()
+
+        val primera = CompletableDeferred<Result<OrderPage>>()
+        val segunda = CompletableDeferred<Result<OrderPage>>()
+        val tercera = CompletableDeferred<Result<OrderPage>>()
+        contesta = { page, _, _ -> when (page) { 1 -> primera.await(); 2 -> segunda.await(); else -> tercera.await() } }
+        pedidos.setStatusFilter("COMPLETED")
+        pedidos.loadMore() // página 3 de «Completados» con el número de la lista vieja: no prende el círculo
+        runCurrent()
+        assertFalse(pedidos.isLoadingMore.value)
+
+        primera.complete(pagina(cuenta("C1", "COMPLETED", "PAID"), pageCount = 3))
+        runCurrent()
+        pedidos.loadMore() // la última fila nueva pide la página 2
+        runCurrent()
+        assertEquals(true, pedidos.isLoadingMore.value)
+        tercera.complete(pagina(cuenta("C3", "COMPLETED", "PAID"), page = 3, pageCount = 3))
+        runCurrent()
+        assertEquals("la página 3 no apaga el círculo de la 2", true, pedidos.isLoadingMore.value)
+
+        segunda.complete(pagina(cuenta("C2", "COMPLETED", "PAID"), page = 2, pageCount = 3))
+        runCurrent()
+        assertEquals(listOf("C1", "C2"), pedidos.pintadas())
+        assertFalse(pedidos.isLoadingMore.value)
     }
 
     // Codex código r8 #4: la regla sólo aplica SIN RED; un 500 enseña lo de develop.

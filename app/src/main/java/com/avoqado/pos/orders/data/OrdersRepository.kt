@@ -287,8 +287,10 @@ class OrdersRepository(
         append: Boolean = false,
     ): Result<Unit> {
         val consulta = if (append) consultaVigente else ++consultaVigente
+        // D7 (Codex d7-r1 #3): una página de otra lista (que no se va a pegar) no prende ni apaga el círculo de «Cargar más».
+        val circulo = !append || consultaDeLaLista == consultaDe(search, status)
         if (append) {
-            _isLoadingMore.value = true
+            if (circulo) _isLoadingMore.value = true
         } else {
             _isLoadingMore.value = false // R2-3: un «Cargar más» de la consulta anterior ya no cuenta
             // Refresh de fondo silencioso: sin skeleton encima de datos buenos.
@@ -315,14 +317,14 @@ class OrdersRepository(
             // D6 (hz:e255fb63:D6): una página («Cargar más») que llega cuando la lista ya pasó a las guardadas no se pega a ellas ni les
             // borra el aviso: se vuelve a enseñar la copia, que arriba ya tomó lo que la página agregó o quitó (Codex pedidos D6/D9/D7 #2).
             if (append && _copiaVistaA.value != null && _lecturaDelServidorEn.value == null) {
-                _isLoadingMore.value = false
+                if (circulo) _isLoadingMore.value = false
                 if (venueId != null && secureStorage.venueId == venueId) ensenarLaCopia(venueId)
                 return result.map { }
             }
             if (secureStorage.venueId == venueId) {
                 if (append) {
                     if (consultaDeLaLista != consultaDe(search, status) || page != _currentPage.value + 1) {
-                        _isLoadingMore.value = false // D7: es de otra lista; la copia ya la tomó arriba
+                        if (circulo) _isLoadingMore.value = false // D7: es de otra lista; la copia ya la tomó arriba
                         return result.map { }
                     }
                     _orders.value = _orders.value + pageData.orders
@@ -394,7 +396,7 @@ class OrdersRepository(
             }
         }
         _isLoading.value = false
-        _isLoadingMore.value = false
+        if (circulo) _isLoadingMore.value = false
         return result.map { }
     }
 

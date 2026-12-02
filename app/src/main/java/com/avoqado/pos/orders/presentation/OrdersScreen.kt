@@ -513,9 +513,10 @@ private fun OrderListView(
                                 onClick = { viewModel.selectOrder(order.id) },
                             )
 
-                            // Trigger load-more when last item is visible
+                            // Trigger load-more when last item is visible. D7 (Codex d7-r1 #1): también cuando se pinta una página 1
+                            // nueva con la misma última fila (otro filtro con los mismos pedidos), o «Cargar más» no vuelve a salir.
                             if (index == groupOrders.lastIndex && dateGroup == grouped.lastOrNull()?.first) {
-                                LaunchedEffect(order.id) {
+                                LaunchedEffect(order.id, lecturaDelServidorEn) {
                                     viewModel.loadMore()
                                 }
                             }
