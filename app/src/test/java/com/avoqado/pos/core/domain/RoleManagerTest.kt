@@ -33,6 +33,7 @@ class RoleManagerTest {
     @Before
     fun cachePermisosVacia() {
         every { secureStorage.venuePermissions } returns emptyList()
+        every { secureStorage.listaDePermisosVigente } returns false
     }
 
     @Test fun `tarjetas espejo de permisos reales y respaldo por rol`() {
