@@ -209,7 +209,7 @@ class PrinterConfigEdicionesTest {
         val vigente = original.copy(address = "192.168.1.77", port = 9101)      // la página de prueba la encontró en .77
         val editado = original.copy(name = "Barra")                             // el usuario sólo cambió el nombre
 
-        val guardada = aplicarCambiosDelUsuario(vigente, original, editado)!!
+        val guardada = aplicarCambiosDelUsuario(vigente, original, editado)
 
         assertEquals("192.168.1.77", guardada.address)
         assertEquals(9101, guardada.port)
@@ -222,7 +222,7 @@ class PrinterConfigEdicionesTest {
         val vigente = original.copy(address = "192.168.1.77")
         val editado = original.copy(address = "192.168.1.90")
 
-        assertEquals("192.168.1.90", aplicarCambiosDelUsuario(vigente, original, editado)!!.address)
+        assertEquals("192.168.1.90", aplicarCambiosDelUsuario(vigente, original, editado).address)
     }
 
     @Test
@@ -231,7 +231,7 @@ class PrinterConfigEdicionesTest {
         val vigente = original.copy(address = "192.168.1.77", name = "Impresora 192.168.1.77", lastConnected = 5L)
         val editado = original.copy(paperWidthMm = 58)
 
-        val guardada = aplicarCambiosDelUsuario(vigente, original, editado)!!
+        val guardada = aplicarCambiosDelUsuario(vigente, original, editado)
 
         assertEquals(vigente.copy(paperWidthMm = 58), guardada)
     }
@@ -242,7 +242,7 @@ class PrinterConfigEdicionesTest {
         val vigente = ultimaGuardada.copy(address = "192.168.1.77")
         val editado = ultimaGuardada.copy(paperWidthMm = 80)    // y la regresa a 80, el ancho con que se abrió
 
-        val guardada = aplicarCambiosDelUsuario(vigente, ultimaGuardada, editado)!!
+        val guardada = aplicarCambiosDelUsuario(vigente, ultimaGuardada, editado)
 
         assertEquals(80, guardada.paperWidthMm)
         assertEquals("192.168.1.77", guardada.address)
@@ -267,9 +267,9 @@ class PrinterConfigEdicionesTest {
     /** Lo que escribe el servicio al hallar la impresora en otra IP. */
     private fun PrinterService.corrigeLaIp() = actualizarImpresora("p1") { conDireccionNueva(it, "192.168.1.50", "192.168.1.77") }
 
-    /** Lo que escribe la hoja al guardar (al tocar un interruptor o al salir). */
+    /** Lo que escribe la hoja al guardar (al tocar un interruptor o al salir): la misma función que usa la hoja. */
     private fun PrinterService.guardaLaHoja(original: SavedPrinter, editado: SavedPrinter) =
-        actualizarImpresora("p1") { aplicarCambiosDelUsuario(it, original, editado) }
+        guardarCambiosDeLaHoja("p1", original, editado)
 
     @Test
     fun `si la cajera no cambio nada la hoja no escribe aunque el servicio haya corregido la IP`() {

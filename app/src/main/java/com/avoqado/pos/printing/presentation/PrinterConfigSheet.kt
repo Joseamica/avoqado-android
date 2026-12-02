@@ -162,7 +162,7 @@ fun PrinterConfigContent(
     fun saveChanges() {
         val original = ultimaGuardada
         val editado = printerEditado()
-        printerService.actualizarImpresora(printer.id) { aplicarCambiosDelUsuario(it, original, editado) }
+        printerService.guardarCambiosDeLaHoja(printer.id, original, editado)
         ultimaGuardada = editado
     }
 
@@ -691,6 +691,13 @@ internal fun SavedPrinter.conEdiciones(
     cashDrawerPin = cashDrawerPin,
     tablaDeAcentos = tablaDeAcentos,
 )
+
+/**
+ * Lo que guarda la hoja (al tocar algo y al salir): [aplicarCambiosDelUsuario] sobre la impresora guardada AHORA, dentro del
+ * candado del servicio, en la misma pieza que la corrección de IP. Fuera del Composable para que las pruebas usen esta misma.
+ */
+internal fun PrinterService.guardarCambiosDeLaHoja(id: String, original: SavedPrinter, editado: SavedPrinter) =
+    actualizarImpresora(id) { aplicarCambiosDelUsuario(it, original, editado) }
 
 /**
  * Lo que el usuario cambió en la hoja (de [original], la copia al abrirla o la última que guardó, a [editado]) puesto sobre
