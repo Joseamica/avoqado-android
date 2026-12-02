@@ -197,6 +197,12 @@ object CorteTicketBuilder {
          * inventado queda como prueba (Testarudo, 28-sep-2026).
          */
         sinConfirmar: Boolean = false,
+        /**
+         * Vales por área de UN día que nadie cobró, con la fecha de ese día (hz:ddfcd1d0:D2). `null` = no hay dato (el negocio
+         * no usa vales, no hubo conexión para consultarlos, o el corte es de otro día): la sección NO sale. Con dato y cero
+         * pendientes sí sale, y lo dice: el papel se archiva y «no se consultó» no puede leerse como «no hubo».
+         */
+        valesSinCobrar: ValesDelDia? = null,
     ): ByteArray {
         val fecha = java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy", java.util.Locale("es", "MX"))
         val hora = java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale("es", "MX"))
@@ -355,6 +361,10 @@ object CorteTicketBuilder {
             if (sinConfirmar && diff != 0) p.printTwoColumns(ETIQUETA_POR_CONFIRMAR_TICKET, (if (diff > 0) "+" else "") + money(diff))
             else p.printTwoColumns(etiquetaDeDiferencia(diff, sinConfirmar = false), money(kotlin.math.abs(diff)))
             p.setBold(false)
+        }
+        if (valesSinCobrar != null) {
+            p.printDivider()
+            ValesSinCobrar.imprimir(p, valesSinCobrar, paperWidth.charsPerLine)
         }
         if (sinConfirmar) {
             p.printDivider()

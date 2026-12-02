@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Schedule
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.cashdrawer.data.EndOfDaySummary
+import com.avoqado.pos.cashdrawer.data.ValesSinCobrar
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -240,6 +242,17 @@ fun EndOfDayScreen(
                 }.ifEmpty { null },
                 onClick = checklistOnClick(ok = s.clockedInStaff.isEmpty(), destino = onIrAChecador),
             )
+            // Vales por área emitidos hoy que nadie cobró (hz:ddfcd1d0:D2). Sólo en negocios con vales (el servidor manda el
+            // campo). Avisa, no bloquea, y no navega: no hay pantalla donde «resolverlo»; se resuelve yendo al área.
+            s.unpaidAreaTickets?.let { vales ->
+                ChecklistItem(
+                    icon = Icons.Filled.ConfirmationNumber,
+                    ok = ValesSinCobrar.resuelto(vales),
+                    okText = ValesSinCobrar.TEXTO_RESUELTO,
+                    warnText = ValesSinCobrar.aviso(vales),
+                    detail = ValesSinCobrar.detalle(vales),
+                )
+            }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
         }
@@ -273,7 +286,7 @@ private fun StatusBanner(s: EndOfDaySummary) {
             )
             Text(
                 text = if (ok) {
-                    "No hay cuentas ni cajas abiertas."
+                    ValesSinCobrar.letreroDeListo(s.unpaidAreaTickets)
                 } else {
                     "Revisa la lista de abajo antes de cerrar el día."
                 },
