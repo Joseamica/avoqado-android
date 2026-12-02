@@ -62,7 +62,13 @@ class LectorHidBus @Inject constructor() {
      */
     fun recibirDelLectorIntegrado(texto: String?) {
         val codigo = texto?.trim().orEmpty()
-        if (codigo.isNotEmpty()) _leidos.tryEmit(CodigoLeido(codigo))
+        if (codigo.isNotEmpty()) emitir(CodigoLeido(codigo))
+    }
+
+    /** Bloqueo de pantalla (hz:5e806e4b): con la caja tapada lo leído se descarta (sus teclas sí se consumen) y no llega a la venta. */
+    private fun emitir(codigo: CodigoLeido) {
+        if (com.avoqado.pos.bloqueo.PantallaDelPos.tapada.value) return
+        _leidos.tryEmit(codigo)
     }
 
     /** @return `true` si la tecla NO debe llegar a la UI. */
@@ -136,7 +142,7 @@ class LectorHidBus @Inject constructor() {
                 val lecturaUs = decision.textoUs.takeIf { us ->
                     us != decision.texto && decision.texto.any { it in RAROS } && us.none { it in RAROS }
                 }
-                _leidos.tryEmit(CodigoLeido(decision.texto, lecturaUs))
+                emitir(CodigoLeido(decision.texto, lecturaUs))
                 consumidas += keyCode
                 true
             }

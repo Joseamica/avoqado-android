@@ -1,0 +1,105 @@
+package com.avoqado.pos.bloqueo
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.rememberWindowState
+import java.awt.Frame
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
+import java.awt.event.WindowStateListener
+
+/**
+ * La ventana de la caja: la pone `Main.kt` al abrir y la quita al cerrar. El candado la sigue (posición, tamaño, minimizada) y le
+ * devuelve el foco al destapar.
+ */
+object VentanaDeLaCaja {
+    @Volatile var actual: ComposeWindow? = null
+}
+
+/**
+ * Reemplazo de escritorio de `app/src/main/java/.../bloqueo/VentanaDelCandado.kt` (ver excluidos.txt). Bloqueo de pantalla con PIN
+ * (hz:5e806e4b), en WINDOWS:
+ *
+ * - una ventana PROPIA sin bordes, siempre encima, del tamaño de la ventana de la caja y que la sigue al moverla;
+ * - tiene el foco y se traga Esc y TODO el teclado físico (también la pistola: `PistolaDeLaVentana` vacía lo retenido sin
+ *   entregarlo); el PIN se escribe con clic o con el dedo;
+ * - al volver a la app, el foco va al candado; los atajos de la caja no hacen nada (`AtajosDeTeclado.atender`).
+ *
+ * Sin la ventana de la caja (pruebas), una capa a toda la ventana que no se cierra con Esc ni tocando afuera.
+ */
+@Composable
+fun VentanaDelCandado(contenido: @Composable () -> Unit) {
+    val caja = VentanaDeLaCaja.actual?.takeIf { it.isShowing }
+    if (caja == null) {
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false),
+        ) { contenido() }
+        return
+    }
+    val inicial = remember(caja) { caja.bounds }
+    val estado = rememberWindowState(
+        position = WindowPosition(inicial.x.dp, inicial.y.dp),
+        size = DpSize(inicial.width.dp, inicial.height.dp),
+    )
+    // La caja minimizada: el candado se esconde con ella, también si ya lo estaba al taparse (Codex bloqueo r1 #8); siempre encima
+    // taparía el programa que la cajera usa. Vuelve a aparecer cuando ella regresa a la caja.
+    var visible by remember(caja) { mutableStateOf(caja.extendedState and Frame.ICONIFIED == 0) }
+    Window(
+        onCloseRequest = {},
+        state = estado,
+        visible = visible,
+        title = "Avoqado POS — Pantalla bloqueada",
+        undecorated = true,
+        resizable = false,
+        alwaysOnTop = true,
+        focusable = true,
+        onPreviewKeyEvent = { true },
+    ) {
+        val candado = window
+        DisposableEffect(caja, candado) {
+            fun seguir() {
+                if (candado.bounds != caja.bounds) candado.bounds = caja.bounds
+            }
+            val alMover = object : ComponentAdapter() {
+                override fun componentMoved(e: ComponentEvent?) = seguir()
+                override fun componentResized(e: ComponentEvent?) = seguir()
+            }
+            val alMinimizar = WindowStateListener { visible = caja.extendedState and Frame.ICONIFIED == 0 }
+            // Al volver a la app (clic en la caja o en la barra de tareas), el foco va al candado.
+            val alEnfocar = object : WindowAdapter() {
+                override fun windowGainedFocus(e: WindowEvent?) {
+                    candado.toFront()
+                    candado.requestFocus()
+                }
+            }
+            caja.addComponentListener(alMover)
+            caja.addWindowStateListener(alMinimizar)
+            caja.addWindowFocusListener(alEnfocar)
+            seguir()
+            candado.toFront()
+            candado.requestFocus()
+            onDispose {
+                caja.removeComponentListener(alMover)
+                caja.removeWindowStateListener(alMinimizar)
+                caja.removeWindowFocusListener(alEnfocar)
+                caja.toFront()
+                caja.requestFocus()
+            }
+        }
+        contenido()
+    }
+}

@@ -778,8 +778,18 @@ class CartViewModel @Inject constructor(
      * el carrito ([resolveScannedBarcode]); mientras haya consultas, el cobro no se abre (`CheckoutScreen.proceedToPayment`).
      */
     @Volatile var cobroAbierto: Boolean = false
-        private set
+        private set(value) {
+            field = value
+            // Bloqueo de pantalla (hz:5e806e4b): con el cobro abierto (la entrada común del botón y de F12) la caja no está en reposo.
+            com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value = value
+        }
     fun abrirCobro() { cobroAbierto = true }
+
+    /** Un carrito que se va con el cobro abierto no deja la caja «sin reposo» para siempre (bloqueo de pantalla, hz:5e806e4b). */
+    override fun onCleared() {
+        if (cobroAbierto) com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value = false
+        super.onCleared()
+    }
 
     /**
      * 🔴 DINERO (D9). Con el cobro abierto, la venta que se cobra (su foto) no cambia por nada que no sea el propio cobro: un
@@ -1474,6 +1484,8 @@ class CartViewModel @Inject constructor(
         viewModelScope.launch {
             _cartState.collect { state ->
                 activeCartState.update(state.itemCount, state.totalDisplay)
+                // Bloqueo de pantalla (hz:5e806e4b): un carrito con abono («Saldo pendiente») no es reposo.
+                com.avoqado.pos.bloqueo.PantallaDelPos.carritoConAbono.value = state.items.any { it.name == "Saldo pendiente" }
                 // Espejo a la pantalla del cliente (POS de doble pantalla): el
                 // cliente ve su carrito en vivo mientras el cajero teclea.
                 // No-op en equipos de una sola pantalla.

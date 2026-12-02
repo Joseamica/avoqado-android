@@ -1151,6 +1151,7 @@ fun MoreMenuScreen(
     if (ajustesAbiertos) {
         val impresorasGuardadas by viewModel.printerService.savedPrinters.collectAsState()
         val configDeImpresion by viewModel.printConfigRepository.config.collectAsState()
+        val bloqueoDePantalla by viewModel.bloqueoDePantalla.collectAsState()
         val contexto = ContextoDeAjustes(
             esEscritorio = com.avoqado.pos.designsystem.components.LocalEsEscritorio.current,
             // Las ligas «sólo para quien administra» siguen por puesto (hz:5fad4f26:D3 separó este candado del de crear productos).

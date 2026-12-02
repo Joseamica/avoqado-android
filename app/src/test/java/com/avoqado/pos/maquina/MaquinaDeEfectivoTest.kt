@@ -23,6 +23,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -122,6 +123,36 @@ class MaquinaDeEfectivoTest {
         JSONObject().put("comando", "status").put("cobrando", cobrando).put("Status", estado ?: JSONObject.NULL)
             .put("referenceCC", ref).put("Credit", credit / 100.0).put("Due", due / 100.0)
             .put("changeDispensed", change / 100.0).put("changeBar", "022220222000").toString()
+
+    // MARK: - Bloqueo de pantalla (hz:5e806e4b, Codex bloqueo r2 #2)
+
+    @Test
+    fun `con la caja tapada Efectivo en la maquina no aparta la venta`() = runTest {
+        val m = maquina()
+        com.avoqado.pos.bloqueo.PantallaDelPos.marcarTapada(true)
+        try {
+            assertNull("El toque era del candado: la máquina no arranca hasta destapar", m.apartar("venta-1"))
+        } finally {
+            com.avoqado.pos.bloqueo.PantallaDelPos.soltarTapada()
+        }
+        assertNotNull(m.apartar("venta-1"))
+    }
+
+    @Test
+    fun `con la caja tapada cobrar sin ficha previa no toca la maquina`() = runTest {
+        // Codex bloqueo r3 (regresión de aaade510): la guarda rechaza el apartado y cobrar() seguía hacia la máquina.
+        coEvery { api.cotizar(any(), any()) } returns cotizacion(18_000, 750)
+        val m = maquina()
+        com.avoqado.pos.bloqueo.PantallaDelPos.marcarTapada(true)
+        try {
+            assertTrue(m.cobrar(venta()) is InicioEnLaMaquina.NoSeCobra)
+        } finally {
+            com.avoqado.pos.bloqueo.PantallaDelPos.soltarTapada()
+        }
+        assertNull("No salió el paycash", canal.paycash())
+        coVerify(exactly = 0) { api.cotizar(any(), any()) }
+        assertFalse("No quedó apartada", m.apartada("venta-1"))
+    }
 
     // MARK: - ¿Está activa?
 

@@ -68,9 +68,14 @@ class CableadoDelCobroAbiertoTest {
         assertTrue(anfitrion.contains("viewModel.alVolverDelCobroSinRed(order.id)"))
     }
 
-    /** Puntos 1 y 2: la lista enseña el aviso del repositorio (copia, búsqueda sin red o servidor), y vacía no dice «No hay pedidos». */
+    /**
+     * Puntos 1 y 2: la lista enseña el aviso del repositorio (copia, búsqueda sin red o servidor), y vacía no dice «No hay pedidos».
+     * D6: filas y aviso salen de UNA lectura (`viewModel.lista`), la que aplica la regla de lo elegido.
+     */
     @Test fun `la lista ensena el aviso del repositorio`() {
-        assertTrue(pedidos.contains("valavisoDeLaListabyviewModel.avisoDeLaLista.collectAsState()"))
+        assertTrue(pedidos.contains("vallistabyviewModel.lista.collectAsState()"))
+        assertTrue(pedidos.contains("valorders=lista.filas"))
+        assertTrue(pedidos.contains("valavisoDeLaLista=lista.aviso"))
         assertTrue(pedidos.contains("orders.isEmpty()->if(avisoDeLaLista==null)OrdersEmptyState()"))
         assertFalse("el texto ya no se arma aquí", pedidos.contains("copiaVistaA"))
     }

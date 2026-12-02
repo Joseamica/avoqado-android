@@ -515,15 +515,23 @@ class MaquinaDeEfectivo internal constructor(
      * `paycash` salió ya frena su fila; si no, nada quedó en la máquina. Devuelve la ficha del apartado (con ella se suelta, para que
      * soltar uno viejo nunca suelte el de otra apertura), o null si ya estaba apartada.
      */
-    fun apartar(llaveDeVenta: String): Any? = Any().takeIf { apartadas.putIfAbsent(llaveDeVenta, it) == null }
+    fun apartar(llaveDeVenta: String): Any? =
+        // Bloqueo de pantalla (hz:5e806e4b, Codex bloqueo r2 #2): con la caja tapada no se aparta; guarda común con el candado.
+        com.avoqado.pos.bloqueo.PantallaDelPos.siNoEstaTapada { Any().takeIf { apartadas.putIfAbsent(llaveDeVenta, it) == null } }
 
     /** Suelta el apartado [ficha] de [llaveDeVenta] (sólo si sigue siendo ése). */
     fun soltar(llaveDeVenta: String, ficha: Any) {
-        apartadas.remove(llaveDeVenta, ficha)
+        com.avoqado.pos.bloqueo.PantallaDelPos.alSoltarLaMaquina { apartadas.remove(llaveDeVenta, ficha) }
     }
 
     /** Síncrono: lo revisa la tarjeta DESPUÉS de leer el disco, en el mismo paso en que sale. */
     fun apartada(llaveDeVenta: String): Boolean = apartadas.containsKey(llaveDeVenta)
+
+    /**
+     * Bloqueo de pantalla (hz:5e806e4b): hay una venta apartada para la máquina o la máquina dice que cobra (también «¿Sigues ahí?» y
+     * la cancelación en curso). El candado no tapa la caja mientras tanto; el folio `EN_CURSO` en disco lo revisa él aparte.
+     */
+    fun cobrandoAhora(): Boolean = apartadas.isNotEmpty() || _ahora.value.ocupada
 
     /** R2#1: mientras esta venta esté apartada o tenga un intento abierto, en duda, pagado o resuelto, no se cobra por otro medio. */
     suspend fun ventaBloqueada(llaveDeVenta: String): Boolean = apartada(llaveDeVenta) || dao.bloqueanLaVenta(llaveDeVenta) > 0
@@ -534,12 +542,14 @@ class MaquinaDeEfectivo internal constructor(
      * la venta (si no, se aparta aquí).
      */
     suspend fun cobrar(v: VentaPorCobrar, puerta: PuertaDelCobro = PuertaDelCobro.SIEMPRE, apartado: Any? = null): InicioEnLaMaquina {
-        val ficha = apartado ?: apartar(v.llaveDeVenta)
+        // Sin ficha previa se aparta aquí; si no se puede (la caja está tapada, o ya la apartó otro toque), no se toca la máquina
+        // (Codex bloqueo r3: la guarda rechazaba el apartado y esto seguía hacia la máquina).
+        val ficha = apartado ?: apartar(v.llaveDeVenta) ?: return InicioEnLaMaquina.NoSeCobra(TEXTO_OCUPADA)
         // Iniciado: su fila ya frena la venta. Cualquier otro final: no quedó nada en la máquina y la tarjeta vuelve a poder.
         try {
             return cotizarYCobrar(v, puerta)
         } finally {
-            ficha?.let { soltar(v.llaveDeVenta, it) }
+            soltar(v.llaveDeVenta, ficha)
         }
     }
 

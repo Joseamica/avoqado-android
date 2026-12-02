@@ -22,6 +22,8 @@ data class LoginResponse(
     val message: String? = null,
     // La sucursal que eligió el SERVIDOR (pickOperationalVenueForLogin). Un servidor viejo no lo manda: vale la primera.
     val selectedVenueId: String? = null,
+    // Bloqueo de pantalla (hz:5e806e4b): en `switch-user`, la versión del PIN de quien entra (`"<id de StaffVenue>:<n>"`). Opcional.
+    val pinVersion: String? = null,
 )
 
 @Serializable
@@ -87,3 +89,36 @@ sealed class LoginResult {
 data class SwitchUserRequest(
     val pin: String,
 )
+
+/** Bloqueo de pantalla (hz:5e806e4b): destapar con un PIN. [puedeRelevo]: si no es de la titular, ¿puede entrar otra persona? */
+@Serializable
+data class ScreenUnlockRequest(
+    val pin: String,
+    val puedeRelevo: Boolean,
+)
+
+/**
+ * `UNLOCKED` = `{result, pinVersion}`; `SWITCHED` = la forma de `switch-user` + `result` + `pinVersion` de quien entra. Todo opcional:
+ * las dos formas caben aquí.
+ */
+@Serializable
+data class ScreenUnlockResponse(
+    val result: String? = null,
+    val pinVersion: String? = null,
+    val success: Boolean = true,
+    val accessToken: String? = null,
+    val refreshToken: String? = null,
+    val user: UserData? = null,
+    val message: String? = null,
+    val selectedVenueId: String? = null,
+) {
+    /** La forma de `switch-user`, para instalarla con el MISMO código de «Cambiar usuario». */
+    fun comoLogin() = LoginResponse(success, accessToken, refreshToken, user, message, selectedVenueId, pinVersion)
+}
+
+/** Bloqueo de pantalla (hz:5e806e4b): aprender el PIN de quien tiene la sesión (la franja). */
+@Serializable
+data class AprenderPinRequest(val pin: String)
+
+@Serializable
+data class AprenderPinResponse(val pinVersion: String? = null)
