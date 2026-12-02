@@ -444,13 +444,6 @@ class OrdersRepository @Inject constructor(
 
 
     /**
-     * D12 (Codex r3 H4): se fue la red DE VERDAD con «Pedidos» a la vista (nadie contesta: lo decide
-     * [com.avoqado.pos.orders.presentation.OrdersViewModel.copiaAlPerderLaRed], final fix F3). Sin otra consulta ni desmontar nada: la
-     * lista es la copia (final fix F1, Codex #5: también las cuentas de páginas que ya no estaban en memoria) o, si contesta una búsqueda,
-     * se queda «como estaba» sin «Cargar más»; y si el detalle a la vista vino del servidor, se respalda con su cuenta de la copia
-     * VIGENTE de la sucursal ACTUAL (con su hora en el aviso). Copia vencida, ausente o de otra sucursal: el detalle no cambia.
-     */
-    /**
      * D9 (hz:e255fb63:D9): la persona eligió «Todos» o «Abiertas», o borró el texto, con la lista SIN RED: se enseñan las guardadas sin
      * pedirle nada al servidor ni pasar por la compuerta (que, tras el fallo de otro filtro, se saltaría la consulta). Tras leer el disco
      * sólo se pinta si la sesión es la misma y la lista SIGUE sin red: si entre tanto contestó el servidor, manda ésa.
@@ -463,6 +456,13 @@ class OrdersRepository @Inject constructor(
         ensenarLaCopia(actual) { sigueLaSesion(sesion) && listaEsperaLaRed }
     }
 
+    /**
+     * D12 (Codex r3 H4): se fue la red DE VERDAD con «Pedidos» a la vista (nadie contesta: lo decide
+     * [com.avoqado.pos.orders.presentation.OrdersViewModel.copiaAlPerderLaRed], final fix F3). Sin otra consulta ni desmontar nada: la
+     * lista es la copia (final fix F1, Codex #5: también las cuentas de páginas que ya no estaban en memoria) o, si contesta una búsqueda,
+     * se queda «como estaba» sin «Cargar más»; y si el detalle a la vista vino del servidor, se respalda con su cuenta de la copia
+     * VIGENTE de la sucursal ACTUAL (con su hora en el aviso). Copia vencida, ausente o de otra sucursal: el detalle no cambia.
+     */
     suspend fun alPerderLaRed() {
         val sesion = secureStorage.generacion
         alCambiarLaSesion(sesion) // relevo: lo que veía otra persona no se queda «como estaba»

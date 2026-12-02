@@ -229,7 +229,7 @@ class OrdersTodosSinRedTest {
     }
 
     // g
-    @Test fun `el relevo por PIN vacia la busqueda sin enseñar lo guardado ni pedir nada`() = runTest {
+    @Test fun `el relevo por PIN no enseña lo guardado ni pide nada`() = runTest {
         conPendienteEnLaCopia()
         val pedidos = vm()
         pedidos.autoRefresh()
@@ -239,7 +239,7 @@ class OrdersTodosSinRedTest {
         advanceTimeBy(401); runCurrent() // sin red: la búsqueda sale y falla
         val antes = pedidas
 
-        entra() // la mesera entra por PIN: el relevo vacía la búsqueda por el campo, no por updateSearch
+        entra() // la mesera entra por PIN: el modelo anterior sólo se lo dice al repositorio (no pasa por updateSearch)
         runCurrent()
         advanceTimeBy(1_000); runCurrent()
 

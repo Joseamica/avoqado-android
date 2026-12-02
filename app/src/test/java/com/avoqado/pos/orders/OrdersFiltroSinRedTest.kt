@@ -326,8 +326,10 @@ class OrdersFiltroSinRedTest {
     }
 
     @Test fun `la segunda pagina que llega tras la caida no se pega a las guardadas`() = runTest {
+        // La fila de la página es de una cuenta ya cobrada: no entra a la copia, así que si se viera, sería porque se pegó (con D9,
+        // volver a «Todos» lee la copia otra vez).
         val pedidos = segundaPaginaTrasLaCaida(
-            OrderPage(listOf(cuenta("P2")), total = 2, page = 2, pageCount = 2),
+            OrderPage(listOf(cuenta("P2", "COMPLETED", "PAID")), total = 2, page = 2, pageCount = 2),
             inicial = listOf(cuenta("A1")),
         )
         assertEquals("bajo «Completados» sigue el aviso", tapada, pedidos.lista.value)
@@ -335,6 +337,20 @@ class OrdersFiltroSinRedTest {
         pedidos.setStatusFilter(null) // de regreso a «Todos» (la consulta se salta en su espera tras el fallo)
         runCurrent()
         assertEquals("las guardadas, sin filas de la página", listOf("A1"), pedidos.pintadas())
+        assertEquals(TextosDeCuentaSinRed.copiaDeLas(horaDeLaCopia(1_000_000_000L, storage.venueTimezone)), pedidos.lista.value.aviso)
+    }
+
+    // D9: lo que trae la página tardía queda guardado, y volver a «Todos» lee lo guardado.
+    @Test fun `una pagina tardia con una cuenta pendiente queda guardada y al volver a Todos se ve`() = runTest {
+        val pedidos = segundaPaginaTrasLaCaida(
+            OrderPage(listOf(cuenta("P2")), total = 2, page = 2, pageCount = 2),
+            inicial = listOf(cuenta("A1")),
+        )
+        assertEquals("bajo «Completados» sigue el aviso", tapada, pedidos.lista.value)
+
+        pedidos.setStatusFilter(null)
+        runCurrent()
+        assertEquals(listOf("A1", "P2"), pedidos.pintadas().sorted())
         assertEquals(TextosDeCuentaSinRed.copiaDeLas(horaDeLaCopia(1_000_000_000L, storage.venueTimezone)), pedidos.lista.value.aviso)
     }
 
