@@ -2,8 +2,12 @@ package com.avoqado.pos.articles
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.DiscountScope
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.avisoDeListaNegada
+import com.avoqado.pos.articles.presentation.coupons.avisoCuponSinDescuentos
+import com.avoqado.pos.articles.presentation.creditpacks.AVISO_PAQUETE_SIN_MENU
 import com.avoqado.pos.articles.presentation.discounts.alcanceElegible
 import com.avoqado.pos.articles.presentation.discounts.avisoSinMenu
 import com.avoqado.pos.core.data.local.PayloadCache
@@ -30,7 +34,6 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -42,8 +45,13 @@ import kotlin.time.Duration
  * menú (`menu:read`) abría «Más → Artículos → Descuentos → +». La hoja pedía productos y categorías al abrirse, el SERVIDOR
  * contesta 403 a las dos (`mobile.routes.ts`) y el aviso GLOBAL de permisos salía encima de un alta que sí tiene permitida.
  *
- * Ahora esas listas se piden sólo si quien está adentro lee el menú, y de fondo (su 403 no abre el aviso global). Sin él, el
- * descuento nuevo es para toda la cuenta y uno que ya existe conserva sus artículos o categorías.
+ * Lo mismo pasaba al abrir una SECCIÓN: «Cupones» pide los descuentos para su selector (`discounts:read`), «Paquetes de
+ * crédito» pide los productos (`menu:read`), y la lista principal de una sección que el puesto no puede leer («Descuentos» con
+ * `discounts:create` sin `discounts:read`).
+ *
+ * Ahora: toda lectura de una lista de Artículos va de fondo (su 403 no abre el aviso global); la lista de un selector se pide
+ * sólo con su permiso de lectura y el selector dice por qué está vacío; y la sección cuya lista el servidor niega lo dice en
+ * su lugar.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DescuentoSinLeerElMenuTest {
@@ -94,18 +102,24 @@ class DescuentoSinLeerElMenuTest {
         assertFalse(RoleManager(secureStorage).canReadMenu)
     }
 
-    // ── El repositorio: el candado de quien está adentro y las lecturas de fondo ────────────────
+    // ── El repositorio: toda lectura de una lista va de fondo, y el «no» del puesto se recuerda ─
 
-    /** Lo que salió a la red; contesta 200 con una lista vacía. */
+    /** Lo que salió a la red. */
     private val enviadas = mutableListOf<Request>()
+
+    /** Lo que contesta cada ruta (por su final); lo demás, 200 con una lista vacía. */
+    private val respuestas = mutableMapOf<String, Pair<Int, String>>()
+
     private val cliente = mockk<OkHttpClient> {
         every { newCall(any()) } answers {
             val peticion = firstArg<Request>()
             enviadas += peticion
+            val ruta = peticion.url.encodedPath
+            val (codigo, cuerpo) = respuestas.entries.firstOrNull { ruta.endsWith(it.key) }?.value ?: (200 to "[]")
             mockk<Call> {
                 every { execute() } returns Response.Builder()
-                    .request(peticion).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                    .body("[]".toResponseBody("application/json".toMediaType()))
+                    .request(peticion).protocol(Protocol.HTTP_1_1).code(codigo).message("x")
+                    .body(cuerpo.toResponseBody("application/json".toMediaType()))
                     .build()
             }
         }
@@ -113,38 +127,106 @@ class DescuentoSinLeerElMenuTest {
 
     private fun repositorio() = ArticlesRepository(secureStorage, cliente, mockk<PayloadCache>(relaxed = true))
 
-    @Test
-    fun `el repositorio sabe si quien esta adentro lee el menu`() {
-        gerenteSinMenu()
-        assertFalse(repositorio().quienEstaPuedeLeerElMenu())
-        sesion("MANAGER", PermisosRealesDelServer.MANAGER)
-        assertTrue(repositorio().quienEstaPuedeLeerElMenu())
-    }
+    /** El 403 de `checkPermission` (`authorizeRole.middleware.ts`). */
+    private fun sinPermiso(permiso: String) = 403 to """{"error":"Forbidden","message":"Permission '$permiso' required"}"""
 
     @Test
-    fun `de fondo - productos y categorias salen marcados y su 403 no abre el aviso global`() = runTest {
-        sesion("MANAGER", PermisosRealesDelServer.MANAGER)
-        val repo = repositorio()
-        repo.fetchProducts(background = true)
-        repo.fetchCategories(background = true)
-
-        assertEquals(2, enviadas.size)
-        assertTrue(enviadas[0].url.encodedPath.endsWith("/products"))
-        assertTrue(enviadas[1].url.encodedPath.endsWith("/categories"))
-        for (peticion in enviadas) assertNotNull(peticion.url.encodedPath, peticion.header(ForbiddenInterceptor.BACKGROUND_HEADER))
-    }
-
-    @Test
-    fun `sin pedirlo de fondo - la seccion Productos pide como siempre`() = runTest {
+    fun `toda lectura de una lista de Articulos sale de fondo - su 403 no abre el aviso global`() = runTest {
         sesion("MANAGER", PermisosRealesDelServer.MANAGER)
         val repo = repositorio()
         repo.fetchProducts()
         repo.fetchCategories()
-        assertEquals(2, enviadas.size)
-        for (peticion in enviadas) assertNull(peticion.header(ForbiddenInterceptor.BACKGROUND_HEADER))
+        repo.fetchModifierGroups()
+        repo.fetchDiscounts()
+        repo.fetchCoupons()
+        repo.fetchCreditPacks()
+        repo.searchRawMaterials("le")
+
+        assertEquals(7, enviadas.size)
+        for (peticion in enviadas) {
+            assertEquals(peticion.url.encodedPath, "1", peticion.header(ForbiddenInterceptor.BACKGROUND_HEADER))
+        }
     }
 
-    // ── El ViewModel: la hoja pide las listas sólo con el menú ──────────────────────────────────
+    @Test
+    fun `descuentos negados al puesto - la lista se vacia, la seccion lo sabe y no sale el error rojo`() = runTest {
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER - "discounts:read")
+        val repo = repositorio()
+        respuestas["/discounts"] = 200 to """[{"id":"d1","name":"Martes"}]"""
+        repo.fetchDiscounts()
+        assertEquals(1, repo.discounts.value.size)
+
+        respuestas["/discounts"] = sinPermiso("discounts:read")
+        repo.fetchDiscounts()
+
+        assertEquals(setOf(ArticleSection.DISCOUNTS), repo.listasNegadas.value)
+        assertTrue("lo que el servidor ya no deja ver no se queda en pantalla", repo.discounts.value.isEmpty())
+        assertNull("la sección lo dice; sin el aviso rojo «Error al cargar»", repo.errorMessage.value)
+
+        respuestas["/discounts"] = 200 to "[]"
+        repo.fetchDiscounts()
+        assertTrue("una lectura buena quita la marca", repo.listasNegadas.value.isEmpty())
+    }
+
+    @Test
+    fun `cada lista negada marca su seccion`() = runTest {
+        sesion("MANAGER", emptyList(), vigente = true)
+        respuestas["/products"] = sinPermiso("menu:read")
+        respuestas["/categories"] = sinPermiso("menu:read")
+        respuestas["/modifier-groups"] = sinPermiso("menu:read")
+        respuestas["/discounts"] = sinPermiso("discounts:read")
+        respuestas["/coupons"] = sinPermiso("coupons:read")
+        respuestas["/credit-packs"] = sinPermiso("creditPacks:read")
+        val repo = repositorio()
+
+        repo.fetchProducts()
+        repo.fetchCategories()
+        repo.fetchModifierGroups()
+        repo.fetchDiscounts()
+        repo.fetchCoupons()
+        repo.fetchCreditPacks()
+
+        assertEquals(
+            setOf(
+                ArticleSection.PRODUCTS, ArticleSection.CATEGORIES, ArticleSection.MODIFIERS,
+                ArticleSection.DISCOUNTS, ArticleSection.COUPONS, ArticleSection.CREDIT_PACKS,
+            ),
+            repo.listasNegadas.value,
+        )
+        assertNull(repo.errorMessage.value)
+    }
+
+    @Test
+    fun `un 403 del candado de plan o de un intermediario no es del puesto`() = runTest {
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER)
+        val repo = repositorio()
+
+        respuestas["/discounts"] = 403 to """{"error":"Forbidden","message":"Plan","featureCode":"PROMOTIONS"}"""
+        repo.fetchDiscounts()
+        assertTrue("el candado de plan lo resuelve el upsell, no el puesto", repo.listasNegadas.value.isEmpty())
+        assertEquals("Error al cargar descuentos", repo.errorMessage.value)
+
+        repo.clearError()
+        respuestas["/discounts"] = 403 to "<html>Forbidden</html>"
+        repo.fetchDiscounts()
+        assertTrue("un portal de WiFi o un proxy no habla del puesto", repo.listasNegadas.value.isEmpty())
+    }
+
+    @Test
+    fun `al cambiar de sesion se borran las marcas de quien salio`() = runTest {
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER - "discounts:read")
+        every { secureStorage.generacion } returns 1L
+        respuestas["/discounts"] = sinPermiso("discounts:read")
+        val repo = repositorio()
+        repo.fetchDiscounts()
+        assertEquals(setOf(ArticleSection.DISCOUNTS), repo.listasNegadas.value)
+
+        every { secureStorage.generacion } returns 2L
+        assertTrue(repo.vaciarSiCambioLaSesion())
+        assertTrue(repo.listasNegadas.value.isEmpty())
+    }
+
+    // ── El ViewModel: las listas de un selector se piden sólo con su permiso de lectura ─────────
 
     private val repository = mockk<ArticlesRepository>(relaxed = true) {
         every { products } returns MutableStateFlow(emptyList())
@@ -152,45 +234,110 @@ class DescuentoSinLeerElMenuTest {
         every { errorMessage } returns MutableStateFlow(null)
     }
 
-    private fun viewModel(leeElMenu: Boolean): ArticlesViewModel {
-        every { repository.quienEstaPuedeLeerElMenu() } returns leeElMenu
+    private fun viewModel(leeElMenu: Boolean = true, leeDescuentos: Boolean = true): ArticlesViewModel {
         val plan = mockk<SecureStorage> {
             every { planSnapshot } returns null
             every { planTier } returns null
             every { planExempt } returns false
         }
         val fabrica = mockk<RefreshGateFactory> { every { create(any(), any()) } returns RefreshGate(clock = { Duration.ZERO }) }
-        return ArticlesViewModel(repository, PlanManager(plan), fabrica, mockk<RoleManager> { every { puedeEnArticulos(any()) } returns true })
+        val roleManager = mockk<RoleManager> {
+            every { puedeEnArticulos(any()) } returns true
+            every { puedeEnArticulos("discounts:read") } returns leeDescuentos
+            every { canReadMenu } returns leeElMenu
+        }
+        return ArticlesViewModel(repository, PlanManager(plan), fabrica, roleManager)
+    }
+
+    @Test
+    fun `el ViewModel lee el menu con la misma regla - canReadMenu`() {
+        assertFalse(viewModel(leeElMenu = false).puedeLeerElMenu)
+        assertTrue(viewModel(leeElMenu = true).puedeLeerElMenu)
     }
 
     @Test
     fun `sin leer el menu la hoja de descuento no pide productos ni categorias`() = runTest {
         val vm = viewModel(leeElMenu = false)
-        assertFalse(vm.puedeLeerElMenu)
 
         vm.cargarListasDelDescuento()
         advanceUntilIdle()
 
         // Sin petición no hay 403, ni aviso global encima de la hoja.
-        coVerify(exactly = 0) { repository.fetchProducts(any()) }
-        coVerify(exactly = 0) { repository.fetchCategories(any()) }
+        coVerify(exactly = 0) { repository.fetchProducts() }
+        coVerify(exactly = 0) { repository.fetchCategories() }
     }
 
     @Test
-    fun `con el menu la hoja pide productos y categorias de fondo`() = runTest {
+    fun `con el menu la hoja pide productos y categorias`() = runTest {
         val vm = viewModel(leeElMenu = true)
-        assertTrue(vm.puedeLeerElMenu)
 
         vm.cargarListasDelDescuento()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { repository.fetchProducts(background = true) }
-        coVerify(exactly = 1) { repository.fetchCategories(background = true) }
-        coVerify(exactly = 0) { repository.fetchProducts(background = false) }
-        coVerify(exactly = 0) { repository.fetchCategories(background = false) }
+        coVerify(exactly = 1) { repository.fetchProducts() }
+        coVerify(exactly = 1) { repository.fetchCategories() }
     }
 
-    // ── La hoja: qué alcance se puede elegir y qué le dice a la gerente ─────────────────────────
+    @Test
+    fun `Cupones sin ver los descuentos - pide los cupones y no los descuentos de su selector`() = runTest {
+        val vm = viewModel(leeDescuentos = false)
+        assertFalse(vm.puedeLeerDescuentos)
+
+        vm.selectSection(ArticleSection.COUPONS)
+        vm.refreshNow()
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { repository.fetchCoupons() }
+        coVerify(exactly = 0) { repository.fetchDiscounts() }
+    }
+
+    @Test
+    fun `Paquetes de credito sin ver el menu - pide los paquetes y no los productos de su selector`() = runTest {
+        val vm = viewModel(leeElMenu = false)
+
+        vm.selectSection(ArticleSection.CREDIT_PACKS)
+        vm.refreshNow()
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { repository.fetchCreditPacks(any()) }
+        coVerify(exactly = 0) { repository.fetchProducts() }
+    }
+
+    @Test
+    fun `con sus permisos de lectura los selectores se llenan como siempre`() = runTest {
+        val vm = viewModel()
+        vm.selectSection(ArticleSection.COUPONS)
+        vm.selectSection(ArticleSection.CREDIT_PACKS)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repository.fetchDiscounts() }
+        coVerify(exactly = 1) { repository.fetchProducts() }
+    }
+
+    // ── Lo que lee la gerente ───────────────────────────────────────────────────────────────────
+
+    @Test
+    fun `la seccion cuya lista niega el servidor lo dice en su lugar`() {
+        assertEquals("Tu puesto puede crear descuentos pero no ver la lista.", avisoDeListaNegada(ArticleSection.DISCOUNTS, puedeCrear = true))
+        assertEquals("Tu puesto no puede ver los descuentos.", avisoDeListaNegada(ArticleSection.DISCOUNTS, puedeCrear = false))
+        assertEquals("Tu puesto puede crear artículos pero no ver la lista.", avisoDeListaNegada(ArticleSection.PRODUCTS, puedeCrear = true))
+        assertEquals("Tu puesto no puede ver los paquetes de crédito.", avisoDeListaNegada(ArticleSection.CREDIT_PACKS, puedeCrear = false))
+    }
+
+    @Test
+    fun `los selectores sin lista dicen por que`() {
+        assertEquals(
+            "Tu puesto no puede ver los descuentos: no puedes elegir a cuál aplica el cupón.",
+            avisoCuponSinDescuentos(editando = false),
+        )
+        assertEquals(
+            "Tu puesto no puede ver los descuentos: este cupón conserva el que ya tiene.",
+            avisoCuponSinDescuentos(editando = true),
+        )
+        assertEquals("Tu puesto no puede ver el menú: no puedes agregar artículos al paquete.", AVISO_PAQUETE_SIN_MENU)
+    }
+
+    // ── La hoja de descuento: qué alcance se puede elegir y qué le dice a la gerente ────────────
 
     @Test
     fun `descuento nuevo sin leer el menu - solo para toda la cuenta`() {
