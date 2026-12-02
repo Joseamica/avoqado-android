@@ -152,15 +152,14 @@ fun PrinterConfigContent(
         tablaDeAcentos = tablaDeAcentos.name.takeIf { tablaDeAcentos != TablaDeAcentos.WINDOWS_1252 },
     )
 
-    // Se guarda sobre la impresora guardada AHORA, no sobre la copia de al abrir: así no se pisa lo que el servicio corrigió
-    // (la IP). Lo que cambió el usuario se mide contra lo último que guardó esta hoja, así regresar un valor también se guarda.
-    // ponytail: leer y escribir no van bajo el candado del servicio; una corrección que cayera justo entre las dos líneas se
-    // pierde y la vuelve a hallar la siguiente impresión. Si pasa, un `updatePrinter(id) { … }` bajo `guardado`.
+    // Sólo lo que cambió el usuario, puesto sobre la impresora guardada EN ESE MOMENTO y en la misma pieza que la corrección de
+    // IP del servicio ([PrinterService.actualizarImpresora]): ninguna de las dos pisa a la otra. Sin cambios no se escribe nada.
+    // Se mide contra lo último que guardó esta hoja, así regresar un valor también se guarda.
     var ultimaGuardada by remember { mutableStateOf(printer) }
     fun saveChanges() {
+        val original = ultimaGuardada
         val editado = printerEditado()
-        val vigente = printerService.savedPrinters.value.firstOrNull { it.id == printer.id }
-        aplicarCambiosDelUsuario(vigente, ultimaGuardada, editado)?.let(printerService::updatePrinter)
+        printerService.actualizarImpresora(printer.id) { aplicarCambiosDelUsuario(it, original, editado) }
         ultimaGuardada = editado
     }
 
@@ -694,11 +693,10 @@ internal fun SavedPrinter.conEdiciones(
 /**
  * Lo que el usuario cambió en la hoja (de [original], la copia al abrirla o la última que guardó, a [editado]) puesto sobre
  * [vigente], la impresora guardada AHORA. Lo que el servicio corrigió mientras tanto y el usuario no tocó (la IP que halló
- * «Imprimir página de prueba», su nombre automático) se queda; el campo que el usuario sí cambió gana. Sin [vigente] (se
- * borró): null, no se guarda nada. (Codex código r1 #2: girar la tablet guardaba la copia vieja y regresaba la IP de antes.)
+ * «Imprimir página de prueba», su nombre automático) se queda; el campo que el usuario sí cambió gana; sin cambios regresa
+ * [vigente] igual. (Codex código r1 #2: girar la tablet guardaba la copia vieja y regresaba la IP de antes.)
  */
-internal fun aplicarCambiosDelUsuario(vigente: SavedPrinter?, original: SavedPrinter, editado: SavedPrinter): SavedPrinter? {
-    vigente ?: return null
+internal fun aplicarCambiosDelUsuario(vigente: SavedPrinter, original: SavedPrinter, editado: SavedPrinter): SavedPrinter {
     fun <T> campo(de: SavedPrinter.() -> T): T = if (editado.de() != original.de()) editado.de() else vigente.de()
     return vigente.copy(
         name = campo { name },
