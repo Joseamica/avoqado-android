@@ -182,5 +182,60 @@ class CatalogoDelPosTest {
         trae("cajon impresora", IdsDeAjustes.IMPRESORAS)
         trae("impresora cajon", IdsDeAjustes.IMPRESORAS)
         assertTrue(buscar(c, "cajon zzzz").isEmpty())
+
+        // Codex código r2: los botones de «Configurar impresora» que faltaban
+        trae("Eliminar impresora", IdsDeAjustes.IMPRESORAS)
+        trae("Conectar", IdsDeAjustes.IMPRESORAS)
+        trae("Desconectar", IdsDeAjustes.IMPRESORAS)
+        trae("Comandas del local", IdsDeAjustes.IMPRESORAS)
+        trae("Agregar %", IdsDeAjustes.PROPINAS)
+        trae("Reloj checador", IdsDeAjustes.PERSONALIZAR_MENU)
+    }
+
+    /**
+     * F8: cada botón, interruptor, opción y encabezado que se ve DENTRO de cada página, tal como lo escribiría quien busca
+     * (sin «¿?», «↗» ni paréntesis). Sacados de su pantalla el 1-dic; los de relleno («Guardar», «Cancelar», «Agregar»,
+     * «Ver más») y los estados («Responde», «No configurada») no van.
+     */
+    @Test
+    fun `todo titulo de adentro de cada pagina se encuentra`() {
+        val c = catalogo(ctx(esEscritorio = true))
+        val adentro = mapOf(
+            IdsDeAjustes.PROPINAS to listOf(
+                "Cómo se calcula", "Pantallas del cobro", "Pedir calificación", "Pedir propina", "Porcentajes sugeridos",
+                "Agregar %",
+            ),
+            IdsDeAjustes.IMPRESORAS to listOf(
+                // la lista
+                "Otras impresoras", "Comandas del local", "Editar en el panel web", "Disponibles para agregar",
+                "Buscar de nuevo", "Recibos y cajón de esta caja", "Imprimir prueba", "Abrir cajón",
+                "No aparece tu impresora", "Dirección IP", "Puerto", "Agregar impresora",
+                // «Configurar impresora»
+                "Configurar impresora", "Conectar", "Desconectar", "Funciones", "Recibos", "Cocina", "Etiquetas",
+                "Ancho de papel", "58mm", "80mm", "Recorrer a la derecha", "Tabla de acentos", "PC850", "PC437",
+                "Impresión automática", "Imprimir recibos automáticamente", "Imprimir comandas automáticamente",
+                "Abrir cajón en ventas de efectivo", "Conector del cajón", "Copias", "Imprimir página de prueba",
+                "Abrir cajón de dinero", "Eliminar impresora",
+            ),
+            IdsDeAjustes.PANTALLA_DEL_CLIENTE to listOf(
+                "El cliente elige propina y calificación", "Kiosco de check-in", "Invertir pantallas",
+                "Volver a la pantalla normal",
+            ),
+            IdsDeAjustes.MODO to listOf("Mostrador", "Mesas", "Citas"),
+            IdsDeAjustes.PERSONALIZAR_MENU to listOf(
+                "Pedidos", "Artículos", "Clientes", "Presupuestos", "Reservaciones", "Caja", "Informes", "Reloj checador",
+                "Pantalla de cocina", "Atención al cliente",
+            ),
+            IdsDeAjustes.ESCONDER_BARRAS to listOf("Fijar Avoqado en pantalla", "Salir de la app"),
+            IdsDeAjustes.MAQUINA_DE_EFECTIVO to listOf(
+                "IP de la máquina", "Probar conexión", "Emparejar esta PC con la máquina", "Desemparejar",
+                "Lo que la máquina les debe a clientes", "Imprimir comprobante",
+            ),
+        )
+        val deLaTablet = c.filter { it.destino is DestinoDeAjuste.Pagina }.map { it.id }.toSet()
+        assertEquals("falta una entrada de la tablet en la tabla", deLaTablet, adentro.keys)
+        adentro.forEach { (id, titulos) ->
+            titulos.forEach { t -> assertTrue("«$t» no trae $id", buscar(c, t).any { it.id == id }) }
+        }
     }
 }

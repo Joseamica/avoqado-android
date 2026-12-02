@@ -11,6 +11,7 @@ import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Tune
 import com.avoqado.pos.maquina.TEXTO_SIN_PERMISO
 import com.avoqado.pos.settings.domain.EnElPanelWeb
+import com.avoqado.pos.settings.domain.PreferenciasDelMenu
 
 /** Los ids de las entradas de hoy; los de las ligas al panel son `panel:<NOMBRE_DEL_ENUM>`. */
 object IdsDeAjustes {
@@ -72,7 +73,7 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             destino = contenidos.propinas,
             palabras = listOf(
                 "propina", "calificación", "estrellas", "pedir calificación", "pedir propina",
-                "porcentajes sugeridos", "pantallas del cobro", "cómo se calcula",
+                "porcentajes sugeridos", "pantallas del cobro", "cómo se calcula", "agregar %",
             ),
         ),
         EntradaDeAjuste(
@@ -84,14 +85,18 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             icono = Icons.Outlined.Print,
             destino = contenidos.impresoras,
             valor = valorDeImpresoras(ctx.impresorasGuardadas),
-            // Los títulos de lo que hay DENTRO de «Impresoras» y de «Configurar impresora»: funciones, ancho de papel, copias,
-            // margen, acentos, impresión automática, conector del cajón, y cómo se conecta (bluetooth, usb, red, puerto).
+            // Los títulos de lo que hay DENTRO de «Impresoras» (la lista) y de «Configurar impresora»: sus secciones, botones,
+            // interruptores y opciones, y cómo se conecta (bluetooth, usb, red, puerto).
             palabras = listOf(
                 "impresora", "cajón", "comanda", "ticket", "cocina", "etiquetas",
                 "imprimir recibos automáticamente", "imprimir comandas automáticamente",
                 "abrir cajón en ventas de efectivo", "conector del cajón", "copias", "ancho de papel",
                 "recorrer a la derecha", "tabla de acentos", "página de prueba", "imprimir prueba", "abrir cajón", "impresión",
                 "bluetooth", "usb", "puerto", "dirección ip", "buscar de nuevo", "agregar impresora",
+                "otras impresoras", "comandas del local", "editar en el panel web", "disponibles para agregar",
+                "recibos y cajón de esta caja", "no aparece tu impresora",
+                "configurar impresora", "conectar", "desconectar", "funciones", "58mm", "80mm", "pc850", "pc437",
+                "eliminar impresora",
             ),
         ),
         EntradaDeAjuste(
@@ -104,7 +109,7 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             valor = if (ctx.pantallaDelClienteDetectada) "Detectada" else "No detectada",
             palabras = listOf(
                 "segunda pantalla", "monitor", "invertir pantallas", "kiosco de check-in",
-                "el cliente elige propina y calificación",
+                "el cliente elige propina y calificación", "volver a la pantalla normal",
             ),
         ),
         EntradaDeAjuste(
@@ -126,7 +131,8 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             descripcion = "Qué opciones aparecen en Más",
             icono = Icons.Outlined.GridView,
             destino = contenidos.personalizarMenu,
-            palabras = listOf("menú", "más", "opciones", "menú principal"),
+            // Y los interruptores de adentro: cada opción de «Más» que se puede esconder.
+            palabras = listOf("menú", "más", "opciones", "menú principal") + PreferenciasDelMenu.configurables.map { it.second },
         ),
         EntradaDeAjuste(
             id = IdsDeAjustes.ESCONDER_BARRAS,
