@@ -19,6 +19,7 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -156,5 +157,54 @@ class ProductsRepositoryRelevoEnElDiscoTest {
         primera.join()
         assertFalse(repo.isLoading.value)
         assertNull(repo.error.value)
+    }
+
+    /**
+     * Codex r1 de D16: con el catálogo vacío, el refresco automático tomó la sesión de la cajera justo en el relevo (o
+     * simplemente coincidió con su carga) y su servidor contestó 503 antes que el de Cobrar. Antes apagaba «Cargando
+     * productos…» y dejaba «Error al cargar productos (503)» mientras el catálogo de Cobrar seguía en camino. Ahora decide la
+     * última carga en terminar.
+     */
+    @Test
+    fun `un refresco que falla primero no apaga ni deja error mientras la carga de Cobrar sigue en camino`() = runBlocking {
+        soltarDisco.countDown()
+        val caido = { peticion: Request ->
+            Response.Builder().request(peticion).protocol(Protocol.HTTP_1_1).code(503).message("x")
+                .body("{}".toResponseBody("application/json".toMediaType())).build()
+        }
+        // La 1.ª petición es la de Cobrar (se queda viajando); la 2.ª, la del refresco automático, contesta 503.
+        val cliente = Cliente(colgada = 1, otras = caido, ok = ::conProductos)
+        val repo = ProductsRepository(almacen, cliente.http, cache)
+
+        val cobrar = launch(Dispatchers.Default) { repo.fetchProducts() }
+        assertTrue(cliente.enVuelo.await(10, TimeUnit.SECONDS))
+        repo.fetchProducts(enSegundoPlano = true)
+        assertTrue("Cobrar sigue diciendo «Cargando productos…»", repo.isLoading.value)
+        assertNull("sin el error del refresco", repo.error.value)
+
+        cliente.soltar.countDown()
+        cobrar.join()
+        assertFalse(repo.isLoading.value)
+        assertNull(repo.error.value)
+        assertTrue(repo.products.value.isNotEmpty())
+    }
+
+    @Test
+    fun `si la ultima carga en terminar falla su error si se ve`() = runBlocking {
+        soltarDisco.countDown()
+        val caido = { peticion: Request ->
+            Response.Builder().request(peticion).protocol(Protocol.HTTP_1_1).code(503).message("x")
+                .body("{}".toResponseBody("application/json".toMediaType())).build()
+        }
+        val cliente = Cliente(colgada = 1, otras = caido, ok = caido)
+        val repo = ProductsRepository(almacen, cliente.http, cache)
+
+        val primera = launch(Dispatchers.Default) { repo.fetchProducts() }
+        assertTrue(cliente.enVuelo.await(10, TimeUnit.SECONDS))
+        repo.fetchProducts(enSegundoPlano = true)
+        cliente.soltar.countDown()
+        primera.join()
+        assertFalse(repo.isLoading.value)
+        assertEquals("Error al cargar productos (503)", repo.error.value)
     }
 }
