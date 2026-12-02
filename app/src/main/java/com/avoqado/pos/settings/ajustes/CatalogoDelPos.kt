@@ -188,7 +188,7 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
                 "Oculta la barra del sistema y evita que se salgan de la app. Para salir se usa el botón de abajo.",
                 "Salir de la app", "No cierra tu sesión: al volver sigues donde estabas.",
             ),
-        ),
+        ).takeIf { !ctx.esEscritorio }, // la PC no tiene barras de Android ni fija la pantalla (hz:24296dac:D4)
         // Bloqueo de pantalla con PIN (hz:5e806e4b): sólo si el SERVIDOR ya lo manda para este aparato. Quien no puede cambiarlo
         // también lo abre y lo ve en gris (sin `razonNoDisponible`, como la hoja de antes).
         EntradaDeAjuste(

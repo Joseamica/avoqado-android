@@ -88,6 +88,17 @@ class CatalogoDelPosTest {
     }
 
     @Test
+    fun `esconder barras solo en ANDROID`() {
+        // En la PC no hay barras de Android ni fijar pantalla: la opción no hacía nada (hz:24296dac:D4).
+        assertNotNull(porId(ctx(esEscritorio = false), IdsDeAjustes.ESCONDER_BARRAS))
+        val pc = catalogo(ctx(esEscritorio = true))
+        assertNull(pc.firstOrNull { it.id == IdsDeAjustes.ESCONDER_BARRAS })
+        listOf("fijar", "Esconder barras", "salir de la app").forEach { texto ->
+            assertTrue("«$texto» trae Esconder barras en la PC", buscar(pc, texto).none { it.id == IdsDeAjustes.ESCONDER_BARRAS })
+        }
+    }
+
+    @Test
     fun `maquina sin permiso va en gris con la razon de hoy`() {
         val m = porId(ctx(esEscritorio = true, puedeConfigurarMaquina = false), IdsDeAjustes.MAQUINA_DE_EFECTIVO)!!
         assertEquals(TEXTO_SIN_PERMISO, m.razonNoDisponible)
@@ -116,8 +127,7 @@ class CatalogoDelPosTest {
         assertEquals(SeccionDeAjustes.HARDWARE, c.first { it.id == IdsDeAjustes.IMPRESORAS }.seccion)
         assertEquals(SeccionDeAjustes.HARDWARE, c.first { it.id == IdsDeAjustes.PANTALLA_DEL_CLIENTE }.seccion)
         listOf(
-            IdsDeAjustes.MODO, IdsDeAjustes.PERSONALIZAR_MENU, IdsDeAjustes.ESCONDER_BARRAS, IdsDeAjustes.BLOQUEO_DE_PANTALLA,
-            IdsDeAjustes.MAQUINA_DE_EFECTIVO,
+            IdsDeAjustes.MODO, IdsDeAjustes.PERSONALIZAR_MENU, IdsDeAjustes.BLOQUEO_DE_PANTALLA, IdsDeAjustes.MAQUINA_DE_EFECTIVO,
         ).forEach { id -> assertEquals(SeccionDeAjustes.ESTE_APARATO, c.first { it.id == id }.seccion) }
     }
 
@@ -173,8 +183,11 @@ class CatalogoDelPosTest {
         trae("comanda", IdsDeAjustes.IMPRESORAS)
         trae("cajón", IdsDeAjustes.IMPRESORAS)
         trae("quickpay", IdsDeAjustes.MAQUINA_DE_EFECTIVO)
+        val android = catalogo(ctx())
+        listOf("fijar", "salir de la app").forEach { t ->
+            assertTrue("«$t» no trae Esconder barras", buscar(android, t).any { it.id == IdsDeAjustes.ESCONDER_BARRAS })
+        }
         trae("mesas", IdsDeAjustes.MODO)
-        trae("fijar", IdsDeAjustes.ESCONDER_BARRAS)
         trae("menú", IdsDeAjustes.PERSONALIZAR_MENU)
 
         // los títulos reales de adentro de cada página (revisión de Task 2)
@@ -190,7 +203,6 @@ class CatalogoDelPosTest {
         trae("elige propina", IdsDeAjustes.PANTALLA_DEL_CLIENTE)
         trae("kiosco", IdsDeAjustes.PANTALLA_DEL_CLIENTE)
         trae("les debe a clientes", IdsDeAjustes.MAQUINA_DE_EFECTIVO)
-        trae("salir de la app", IdsDeAjustes.ESCONDER_BARRAS)
 
         // los botones de «Configurar impresora» por su nombre exacto, y con palabras sueltas (Codex código r1 #5)
         trae("Imprimir página de prueba", IdsDeAjustes.IMPRESORAS)
@@ -216,7 +228,6 @@ class CatalogoDelPosTest {
      */
     @Test
     fun `todo titulo de adentro de cada pagina se encuentra`() {
-        val c = catalogo(ctx(esEscritorio = true))
         val adentro = mapOf(
             IdsDeAjustes.PROPINAS to listOf(
                 "Cómo se calcula", "Pantallas del cobro", "Pedir calificación", "Pedir propina", "Porcentajes sugeridos",
@@ -250,10 +261,14 @@ class CatalogoDelPosTest {
             ),
             IdsDeAjustes.BLOQUEO_DE_PANTALLA to listOf("Bloquear la pantalla con PIN", "Se bloquea después de", "5 min"),
         )
-        val deLaTablet = c.filter { it.destino is DestinoDeAjuste.Pagina }.map { it.id }.toSet()
-        assertEquals("falta una entrada de la tablet en la tabla", deLaTablet, adentro.keys)
-        adentro.forEach { (id, titulos) ->
-            titulos.forEach { t -> assertTrue("«$t» no trae $id", buscar(c, t).any { it.id == id }) }
+        // ANDROID no trae la máquina de efectivo y la PC no trae «Esconder barras»
+        listOf(false to IdsDeAjustes.MAQUINA_DE_EFECTIVO, true to IdsDeAjustes.ESCONDER_BARRAS).forEach { (escritorio, falta) ->
+            val c = catalogo(ctx(esEscritorio = escritorio))
+            val deLaTablet = c.filter { it.destino is DestinoDeAjuste.Pagina }.map { it.id }.toSet()
+            assertEquals("falta una entrada de la tablet en la tabla", adentro.keys - falta, deLaTablet)
+            deLaTablet.forEach { id ->
+                adentro.getValue(id).forEach { t -> assertTrue("«$t» no trae $id", buscar(c, t).any { it.id == id }) }
+            }
         }
     }
 
@@ -308,11 +323,12 @@ class CatalogoDelPosTest {
     }
 
     @Test
-    fun `bloqueo de pantalla solo si el aparato lo soporta y justo despues de esconder barras`() {
+    fun `bloqueo de pantalla solo si el aparato lo soporta y en su lugar de la seccion`() {
         assertNull(porId(ctx(bloqueoDePantalla = AjusteDelBloqueo(soportado = false)), IdsDeAjustes.BLOQUEO_DE_PANTALLA))
-        listOf(false, true).forEach { escritorio ->
+        // en ANDROID justo después de «Esconder barras»; en la PC, que no la trae, después de «Personalizar menú»
+        listOf(false to IdsDeAjustes.ESCONDER_BARRAS, true to IdsDeAjustes.PERSONALIZAR_MENU).forEach { (escritorio, antes) ->
             val esteAparato = catalogo(ctx(esEscritorio = escritorio)).filter { it.seccion == SeccionDeAjustes.ESTE_APARATO }.map { it.id }
-            assertEquals(IdsDeAjustes.BLOQUEO_DE_PANTALLA, esteAparato[esteAparato.indexOf(IdsDeAjustes.ESCONDER_BARRAS) + 1])
+            assertEquals(IdsDeAjustes.BLOQUEO_DE_PANTALLA, esteAparato[esteAparato.indexOf(antes) + 1])
         }
         val b = porId(ctx(), IdsDeAjustes.BLOQUEO_DE_PANTALLA)!!
         assertEquals("Bloqueo de pantalla", b.titulo)
