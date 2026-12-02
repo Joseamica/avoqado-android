@@ -784,13 +784,11 @@ class CashDrawerViewModel @Inject constructor(
     private fun unCorteALaVez(imprimir: suspend () -> Unit) {
         if (!corteEnCurso.compareAndSet(false, true)) return
         _isPrintingCorte.value = true
-        viewModelScope.launch {
-            try {
-                imprimir()
-            } finally {
-                _isPrintingCorte.value = false
-                corteEnCurso.set(false)
-            }
+        // Se suelta al TERMINAR el trabajo, haya corrido o no: si se cancela antes de arrancar, un `finally` adentro nunca corre
+        // y la guarda se quedaría tomada (Codex r3).
+        viewModelScope.launch { imprimir() }.invokeOnCompletion {
+            _isPrintingCorte.value = false
+            corteEnCurso.set(false)
         }
     }
 

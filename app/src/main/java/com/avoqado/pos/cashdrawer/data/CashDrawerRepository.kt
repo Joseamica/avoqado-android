@@ -1513,6 +1513,10 @@ class CashDrawerRepository @Inject constructor(
         // un apartado, un cobro) espera a que termine, así que el borrado no alcanza una venta que no evaluó, la promoción no deja una
         // venta en una caja borrada, y si la app muere a la mitad no quedan la fila del servidor y su copia a la vez.
         val parsed = parseSessionFromApi(sessionObj, sucursalPedida)
+        // 🔴 Codex r3 (hz:ddfcd1d0:D2): TODA la fusión trabaja con la sucursal DE ESTA CAJA, nunca con «la activa». Entre que la
+        // respuesta se valida y esta transacción arranca el usuario puede cambiar de sucursal: leyendo aquí la activa, «las cajas
+        // abiertas a fundir» eran las de B y la caja abierta de B se fundía en la de A (su retiro se mudaba y B quedaba sin caja).
+        val sucursal = parsed.venueId
         // 🔴 Codex r17: si esta fusión alcanza una caja que la foto NO leyó (cerrada al pedir, readoptada mientras viajaba la respuesta) y
         // en esa caja hay una venta local que la respuesta no confirma, no se sabe si esa venta ya estaba o nació durante la petición: la
         // fusión se DESCARTA entera, antes de escribir nada, y quien pidió reconsulta con una foto que sí la lea
@@ -1520,7 +1524,7 @@ class CashDrawerRepository @Inject constructor(
         val alcanzadas = buildSet {
             add(parsed.id)
             sesionLocal?.let(::add)
-            if (parsed.status == CashDrawerStatus.OPEN.name && venueId.isNotEmpty()) addAll(dao.getOpenSessions(venueId).map { it.id })
+            if (parsed.status == CashDrawerStatus.OPEN.name && sucursal.isNotEmpty()) addAll(dao.getOpenSessions(sucursal).map { it.id })
         }
         val sinFoto = alcanzadas intersect fotoDeAntes.sinLeer
         if (sinFoto.isNotEmpty()) {
@@ -1566,9 +1570,9 @@ class CashDrawerRepository @Inject constructor(
         // PROPIA apertura en la cola es una apertura posterior (cerré esta y abrí aquélla sin red): no se funde en ésta; espera su
         // turno detrás del cierre. Las de antes del eco, o las de otro aparato, se promueven como siempre.
         val conAperturaPropia = if (mismaApertura) pendientes().filter { it.kind == "OPEN" }.map { it.sessionId }.toSet() else emptySet()
-        val aPromover = if (venueId.isEmpty()) emptyList() else buildList {
+        val aPromover = if (sucursal.isEmpty()) emptyList() else buildList {
             if (server.status == CashDrawerStatus.OPEN.name) {
-                addAll(dao.getOpenSessions(venueId).filter { it.id != server.id && it.id !in conAperturaPropia })
+                addAll(dao.getOpenSessions(sucursal).filter { it.id != server.id && it.id !in conAperturaPropia })
             }
             sesionLocal?.takeIf { it != server.id && none { s -> s.id == it } }
                 ?.let { id -> dao.getSession(id)?.let { add(it) } }
@@ -1703,7 +1707,7 @@ class CashDrawerRepository @Inject constructor(
                     ventasLocales = ventasLocales,
                     // 🔴 La ventana de la caja: un cobro atorado del turno anterior no
                     // puede protegerle una venta a la caja de hoy (ver `sinReproducir`).
-                    cobrosSinReproducir = pendingCashSales.sinReproducir(venueId, ventanaDeLaCaja(sessionObj)),
+                    cobrosSinReproducir = pendingCashSales.sinReproducir(sucursal, ventanaDeLaCaja(sessionObj)),
                     ventasConfirmadasPorPrimeraVez = ventasNuevasDelServer,
                     // Codex r13 #1: una copia se protege si su K sigue vivo AHORA o lo estaba al pedir esta respuesta.
                     paresExactos = paresExactosDe(server.id, ventasLocales) + fotoDeAntes.pares,

@@ -384,7 +384,7 @@ class CorteNoEsperaALosValesTest {
     }
 
     @Test
-    fun `un toque con el parcial en curso tampoco imprime el corte de caja, ni al reves`() {
+    fun `un toque con el parcial en curso tampoco imprime el corte de caja`() {
         coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
         val vm = vm()
         val sincronizando = CompletableDeferred<Boolean>()
@@ -397,6 +397,30 @@ class CorteNoEsperaALosValesTest {
 
         assertEquals(1, papeles.size)
         assertTrue(papeles[0].contains("CORTE PARCIAL"))
+    }
+
+    /** La otra dirección (Codex r3): el corte de caja en curso —esperando los vales— y un toque al parcial. */
+    @Test
+    fun `un toque al parcial con el corte de caja en curso tampoco imprime otro papel`() {
+        val respuesta = CompletableDeferred<EndOfDaySummary?>()
+        coEvery { repo.getEndOfDayDe(VENUE_ID) } coAnswers { respuesta.await() }
+        coEvery { repo.syncFromApi() } returns true
+        val vm = vm()
+
+        imprimir(vm)
+        vm.printPartialCorte(abierta, emptyList())
+        respuesta.complete(hoy)
+        despachador.scheduler.runCurrent()
+
+        assertEquals("un solo papel, el del corte de caja", 1, papeles.size)
+        assertFalse(papeles[0].contains("CORTE PARCIAL"))
+        assertFalse(vm.isPrintingCorte.value)
+
+        // Terminado el corte de caja, el parcial sí imprime.
+        vm.printPartialCorte(abierta, emptyList())
+        despachador.scheduler.runCurrent()
+        assertEquals(2, papeles.size)
+        assertTrue(papeles[1].contains("CORTE PARCIAL"))
     }
 
     @Test
