@@ -125,6 +125,14 @@ class OrdersRepository(
     private var consultaVigente = 0L
 
     /**
+     * D7 (hz:e255fb63:D7): el filtro y la búsqueda (recortada, como la manda [fetchOrders]) de las filas del servidor que se ven. «Cargar
+     * más» sale con el número de página de esa lista y el filtro de AHORA: su página sólo se pega si es de la misma consulta y la que
+     * sigue. La petición nunca se quita (alimenta la copia sin red); sólo se decide qué se pinta.
+     */
+    private var consultaDeLaLista: Pair<String?, String?>? = null
+    private fun consultaDe(search: String?, status: String?) = status to search?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
      * T12b: la lista es de [vistaA] (null = al día, o no hay nada guardado). Su aviso dice la razón real: nadie contestó, o el servidor
      * contestó mal. Ronda 1 (M1): sin red y sin nada guardado, también lo dice.
      */
@@ -313,9 +321,14 @@ class OrdersRepository(
             }
             if (secureStorage.venueId == venueId) {
                 if (append) {
+                    if (consultaDeLaLista != consultaDe(search, status) || page != _currentPage.value + 1) {
+                        _isLoadingMore.value = false // D7: es de otra lista; la copia ya la tomó arriba
+                        return result.map { }
+                    }
                     _orders.value = _orders.value + pageData.orders
                 } else {
                     _orders.value = pageData.orders
+                    consultaDeLaLista = consultaDe(search, status)
                     listaVistaA = llegoEn
                     _lecturaDelServidorEn.value = listaVistaA
                     listaConBusqueda = conBusqueda

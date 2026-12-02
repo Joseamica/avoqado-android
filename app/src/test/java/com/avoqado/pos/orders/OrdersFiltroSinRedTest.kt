@@ -364,6 +364,56 @@ class OrdersFiltroSinRedTest {
         assertEquals(false, pedidos.isLoadingMore.value)
     }
 
+    // D7 (hz:e255fb63:D7), CON red: «Cargar más» sale con el número de página de la lista que se ve y el filtro de AHORA. La página
+    // sólo se pega a la lista de su misma consulta y si es la que sigue; la petición siempre sale (alimenta la copia).
+    @Test fun `D7 - la pagina 2 de otro filtro que llega antes que su primera no se pega a la lista anterior`() = runTest {
+        contesta = { _, _, _ -> pagina(cuenta("T1"), pageCount = 2) }
+        val pedidos = vm()
+        pedidos.autoRefresh() // «Todos», con más páginas
+        runCurrent()
+        val primera = CompletableDeferred<Result<OrderPage>>()
+        val segunda = CompletableDeferred<Result<OrderPage>>()
+        contesta = { page, _, _ -> if (page == 1) primera.await() else segunda.await() }
+        pedidos.setStatusFilter("COMPLETED") // toca «Completados»…
+        pedidos.loadMore() // …y baja hasta el final de lo que se ve: sale la página 2 de «Completados»
+
+        segunda.complete(pagina(cuenta("C2", "COMPLETED", "PAID"), page = 2, pageCount = 2))
+        runCurrent()
+        assertEquals("no se pega bajo «Todos»", listOf("T1"), pedidos.pintadas())
+
+        primera.complete(pagina(cuenta("C1", "COMPLETED", "PAID"), pageCount = 2))
+        runCurrent()
+        assertEquals(listOf("C1"), pedidos.pintadas())
+        assertEquals(1, repository.currentPage.value)
+        assertEquals(true, pedidos.hasMore.value)
+        assertFalse(pedidos.isLoadingMore.value)
+    }
+
+    @Test fun `D7 - Cargar mas con el numero de pagina de la lista anterior no se salta paginas del filtro nuevo`() = runTest {
+        contesta = { page, _, _ -> pagina(cuenta("T$page"), page = page, pageCount = 3) }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        runCurrent()
+        pedidos.loadMore() // «Todos» va en la página 2
+        runCurrent()
+        assertEquals(listOf("T1", "T2"), pedidos.pintadas())
+
+        val primera = CompletableDeferred<Result<OrderPage>>()
+        val tercera = CompletableDeferred<Result<OrderPage>>()
+        contesta = { page, _, _ -> if (page == 1) primera.await() else tercera.await() }
+        pedidos.setStatusFilter("COMPLETED")
+        pedidos.loadMore() // sale la página 3 de «Completados» (2 + 1, de la lista vieja)
+        primera.complete(pagina(cuenta("C1", "COMPLETED", "PAID"), pageCount = 3))
+        runCurrent()
+        tercera.complete(pagina(cuenta("C3", "COMPLETED", "PAID"), page = 3, pageCount = 3))
+        runCurrent()
+
+        assertEquals("la página 3 no se pega tras la 1", listOf("C1"), pedidos.pintadas())
+        assertEquals(1, repository.currentPage.value)
+        assertEquals("se sigue pudiendo pedir la 2", true, pedidos.hasMore.value)
+        coVerify(exactly = 1) { repository.fetchOrders(3, any(), any(), "COMPLETED") } // la petición sí salió
+    }
+
     // Codex código r8 #4: la regla sólo aplica SIN RED; un 500 enseña lo de develop.
     @Test fun `vuelve la red y el servidor contesta 500 bajo Completados - como estaba, como en develop`() = runTest {
         conPendienteEnLaCopia()
