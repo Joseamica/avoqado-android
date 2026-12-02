@@ -1157,6 +1157,7 @@ fun MoreMenuScreen(
             puedeConfigurarMaquina = viewModel.puedeConfigurarMaquina,
             venueSlug = viewModel.venueSlug,
             impresorasGuardadas = impresorasGuardadas.size,
+            rolesDeImpresoras = impresorasGuardadas.flatMap { it.roles }.toSet(),
             // Lo mismo que decide qué enseña «Impresoras y cajón» (ListaDeImpresoras).
             hayOtrasImpresoras = com.avoqado.pos.printing.presentation.otrasDeEstaCaja(impresorasGuardadas).isNotEmpty(),
             hayImpresorasDelLocal = com.avoqado.pos.printing.presentation.impresorasDelLocal(configDeImpresion, impresorasGuardadas)

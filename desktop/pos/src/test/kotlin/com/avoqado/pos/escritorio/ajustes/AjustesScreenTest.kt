@@ -466,7 +466,7 @@ class AjustesScreenTest {
         val pagina = DestinoDeAjuste.Pagina({})
         val ctx = ContextoDeAjustes(
             esEscritorio = true, esAdministrador = false, puedeConfigurarMaquina = false, venueSlug = "x",
-            impresorasGuardadas = 0, hayOtrasImpresoras = false, hayImpresorasDelLocal = false,
+            impresorasGuardadas = 0, rolesDeImpresoras = emptySet(), hayOtrasImpresoras = false, hayImpresorasDelLocal = false,
             puedeEditarImpresorasEnElPanel = false, pantallaDelClienteDetectada = false, barrasEscondidas = false, modoActual = "Mostrador",
         )
         montar(base = catalogoDelPos(ctx, ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina)))

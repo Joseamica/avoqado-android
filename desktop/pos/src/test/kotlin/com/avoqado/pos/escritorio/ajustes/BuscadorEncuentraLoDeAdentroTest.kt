@@ -86,7 +86,7 @@ class BuscadorEncuentraLoDeAdentroTest {
         val nada = DestinoDeAjuste.Pagina({})
         val ctx = ContextoDeAjustes(
             esEscritorio = true, esAdministrador = true, puedeConfigurarMaquina = true, venueSlug = null,
-            impresorasGuardadas = 0, hayOtrasImpresoras = false, hayImpresorasDelLocal = false,
+            impresorasGuardadas = 0, rolesDeImpresoras = emptySet(), hayOtrasImpresoras = false, hayImpresorasDelLocal = false,
             puedeEditarImpresorasEnElPanel = false, pantallaDelClienteDetectada = false, barrasEscondidas = false, modoActual = "",
         )
         catalogoDelPos(ctx, ContenidosDelPos(nada, nada, nada, nada, nada, nada, nada))

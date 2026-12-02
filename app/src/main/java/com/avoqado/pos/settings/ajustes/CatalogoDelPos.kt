@@ -12,10 +12,10 @@ import androidx.compose.material.icons.outlined.Tune
 import com.avoqado.pos.maquina.TEXTO_SIN_PERMISO
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.PrinterConnectionType
-import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.printing.presentation.PINES_DEL_CAJON
 import com.avoqado.pos.printing.presentation.esteAparato
+import com.avoqado.pos.printing.presentation.rolesConfigurables
 import com.avoqado.pos.settings.domain.EnElPanelWeb
 import com.avoqado.pos.settings.domain.PosMode
 import com.avoqado.pos.settings.domain.PreferenciasDelMenu
@@ -40,6 +40,8 @@ data class ContextoDeAjustes(
     val puedeConfigurarMaquina: Boolean,
     val venueSlug: String?,
     val impresorasGuardadas: Int,
+    /** Los roles (`PrinterRole.value`) que trae alguna impresora guardada: «Bar» sólo se ofrece en «Funciones» si alguna ya lo tiene. */
+    val rolesDeImpresoras: Set<String>,
     /** «Impresoras» enseña «Otras impresoras de …»: hay guardadas que no son de recibos. */
     val hayOtrasImpresoras: Boolean,
     /** «Impresoras» enseña «Comandas del local»: hay impresoras del panel que esta caja no tiene guardadas. */
@@ -255,8 +257,9 @@ private fun palabrasDeImpresoras(ctx: ContextoDeAjustes): List<String> {
             "puede abrirse otro cajón conectado. Pruébalo con «Abrir cajón de dinero».",
         "Copias", "Imprimir página de prueba", "Abrir cajón de dinero", "Eliminar impresora",
     )
-    // Las opciones de cada selector, desde su lista: la que se agregue ahí se busca sola.
-    val opciones = PrinterRole.entries.map { it.displayName } + PaperWidth.entries.map { it.displayName } +
+    // Las opciones de cada selector, desde su lista: la que se agregue ahí se busca sola. Los roles, los mismos que ofrece la
+    // hoja (`rolesConfigurables`): «Bar» sólo si una impresora guardada ya lo trae, para no mandar a buscar lo que no se ve.
+    val opciones = rolesConfigurables(ctx.rolesDeImpresoras).map { it.displayName } + PaperWidth.entries.map { it.displayName } +
         TablaDeAcentos.entries.map { it.etiqueta } + PINES_DEL_CAJON.map { it.second } +
         PrinterConnectionType.entries.map { it.displayName }
     return lista + otras + delLocal + configurar + opciones

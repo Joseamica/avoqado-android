@@ -5,6 +5,7 @@ import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.printing.presentation.PINES_DEL_CAJON
+import com.avoqado.pos.printing.presentation.rolesConfigurables
 import com.avoqado.pos.settings.domain.EnElPanelWeb
 import com.avoqado.pos.settings.domain.PosMode
 import org.junit.Assert.assertEquals
@@ -25,6 +26,7 @@ class CatalogoDelPosTest {
         puedeConfigurarMaquina: Boolean = true,
         venueSlug: String? = "x",
         impresorasGuardadas: Int = 2,
+        rolesDeImpresoras: Set<String> = emptySet(),
         hayOtrasImpresoras: Boolean = true,
         hayImpresorasDelLocal: Boolean = true,
         puedeEditarImpresorasEnElPanel: Boolean = true,
@@ -32,7 +34,7 @@ class CatalogoDelPosTest {
         barrasEscondidas: Boolean = false,
         modoActual: String = "Mostrador",
     ) = ContextoDeAjustes(
-        esEscritorio, esAdministrador, puedeConfigurarMaquina, venueSlug, impresorasGuardadas,
+        esEscritorio, esAdministrador, puedeConfigurarMaquina, venueSlug, impresorasGuardadas, rolesDeImpresoras,
         hayOtrasImpresoras, hayImpresorasDelLocal, puedeEditarImpresorasEnElPanel,
         pantallaDelClienteDetectada, barrasEscondidas, modoActual,
     )
@@ -254,7 +256,7 @@ class CatalogoDelPosTest {
     fun `cada opcion de un selector se busca desde su lista`() {
         val c = catalogo()
         val opciones = PaperWidth.entries.map { it.displayName } + TablaDeAcentos.entries.map { it.etiqueta } +
-            PINES_DEL_CAJON.map { it.second } + PrinterRole.entries.map { it.displayName }
+            PINES_DEL_CAJON.map { it.second } + rolesConfigurables(emptySet()).map { it.displayName }
         opciones.forEach { assertTrue("«$it» no trae Impresoras", trae(c, it, IdsDeAjustes.IMPRESORAS)) }
         PosMode.entries.forEach { m ->
             assertTrue(trae(c, m.displayName, IdsDeAjustes.MODO))
@@ -263,6 +265,16 @@ class CatalogoDelPosTest {
         // Codex código r3: las dos opciones que no salían
         assertTrue(trae(c, "80mm 42 col", IdsDeAjustes.IMPRESORAS))
         assertTrue(trae(c, "Tabla de acentos Normal", IdsDeAjustes.IMPRESORAS))
+    }
+
+    @Test
+    fun `Bar solo se busca si una impresora guardada ya lo trae`() {
+        val sinBar = catalogo(ctx(rolesDeImpresoras = setOf(PrinterRole.RECEIPT.value, PrinterRole.KITCHEN.value)))
+        val conBar = catalogo(ctx(rolesDeImpresoras = setOf(PrinterRole.RECEIPT.value, PrinterRole.BAR.value)))
+        listOf("Funciones Bar", "bar").forEach { texto ->
+            assertFalse("«$texto» lleva a Impresoras y ninguna impresora ofrece Bar", trae(sinBar, texto, IdsDeAjustes.IMPRESORAS))
+            assertTrue("«$texto» no lleva a Impresoras con una impresora que ya tiene Bar", trae(conBar, texto, IdsDeAjustes.IMPRESORAS))
+        }
     }
 
     @Test
