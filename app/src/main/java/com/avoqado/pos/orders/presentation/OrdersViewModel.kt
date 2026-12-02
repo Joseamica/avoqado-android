@@ -181,14 +181,14 @@ class OrdersViewModel @Inject constructor(
         val currentPage = repository.currentPage.value
         val hasMore = repository.hasMore.value
         if (!hasMore || repository.isLoadingMore.value) return
+        val search = _searchText.value.takeIf { it.isNotBlank() }
+        val status = _statusFilter.value
+        // D7 (hz:e255fb63:D7): lo que se ve es de otra búsqueda o filtro (la suya aún no llega, falló o se la saltó la compuerta):
+        // su página 2 no se pide ni se pega encima.
+        if (!repository.loPintadoContesta(search, status)) return
 
         cargandoMas = viewModelScope.launch {
-            repository.loadOrders(
-                page = currentPage + 1,
-                search = _searchText.value.takeIf { it.isNotBlank() },
-                status = _statusFilter.value,
-                append = true,
-            )
+            repository.loadOrders(page = currentPage + 1, search = search, status = status, append = true)
         }
     }
 

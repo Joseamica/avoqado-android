@@ -120,6 +120,17 @@ class OrdersRepository @Inject constructor(
     private var consultaVigente = 0L
 
     /**
+     * D7 (hz:e255fb63:D7): a qué búsqueda y filtro contesta la página 1 que se ve (null = ninguno: la copia, la lista vacía de «buscar
+     * necesita internet» o nada aún). «Cargar más» sólo pega páginas de esa misma elección.
+     */
+    private var eleccionPintada: Pair<String?, String?>? = null
+
+    private fun eleccion(search: String?, status: String?) = search?.takeIf { it.isNotBlank() } to status
+
+    /** D7: lo que se ve contesta esta búsqueda y este filtro, así que «Cargar más» puede seguirlo. */
+    fun loPintadoContesta(search: String?, status: String?): Boolean = eleccionPintada == eleccion(search, status)
+
+    /**
      * T12b: la lista es de [vistaA] (null = al día, o no hay nada guardado). Su aviso dice la razón real: nadie contestó, o el servidor
      * contestó mal. Ronda 1 (M1): sin red y sin nada guardado, también lo dice.
      */
@@ -299,11 +310,16 @@ class OrdersRepository @Inject constructor(
                 copia.alLeer(venueId, pageData.orders, lecturaDe(page, append, search, status, pageData.hasMore), turno)
             }
             if (consulta != consultaVigente) return result.map { } // R2-3: otra consulta manda; la copia ya se puso al día
+            if (append && !loPintadoContesta(search, status)) { // D7: la página es de otra elección: no se pega
+                _isLoadingMore.value = false
+                return result.map { }
+            }
             if (secureStorage.venueId == venueId) {
                 if (append) {
                     _orders.value = _orders.value + pageData.orders
                 } else {
                     _orders.value = pageData.orders
+                    eleccionPintada = eleccion(search, status)
                     listaVistaA = llegoEn
                     _lecturaDelServidorEn.value = listaVistaA
                     listaConBusqueda = conBusqueda
@@ -318,6 +334,10 @@ class OrdersRepository @Inject constructor(
             val error = result.exceptionOrNull()
             Log.e(TAG, "❌ loadOrders: ${error?.message}")
             if (consulta != consultaVigente) return result.map { } // R2-3: el fallo de una consulta que ya no está a la vista no pinta nada
+            if (append && !loPintadoContesta(search, status)) { // D7: el fallo de una página de otra elección no toca lo que se ve
+                _isLoadingMore.value = false
+                return result.map { }
+            }
             val actual = secureStorage.venueId
             val sinRed = error != null && FalloDeLectura.de(error) == FalloDeLectura.SIN_RED
             if (actual != null && sinRed && !conBusqueda && copia != null) {
@@ -328,6 +348,7 @@ class OrdersRepository @Inject constructor(
                 // T12b: sin red, una búsqueda o un filtro no se contesta. Nunca la copia entera ni la lista de otra consulta como su
                 // resultado: la lista se vacía y lo dice.
                 _orders.value = emptyList()
+                eleccionPintada = null
                 venueDeLaLista = actual
                 listaVistaA = null
                 _lecturaDelServidorEn.value = null
@@ -348,6 +369,7 @@ class OrdersRepository @Inject constructor(
                 // sucursal se quitan.
                 if (venueDeLaLista != actual) {
                     _orders.value = emptyList()
+                    eleccionPintada = null
                     venueDeLaLista = actual
                     listaVistaA = null
                     _lecturaDelServidorEn.value = null
@@ -378,6 +400,7 @@ class OrdersRepository @Inject constructor(
         val guardadas = copia?.cuentas(venueId).orEmpty()
         if (secureStorage.venueId != venueId) return
         _orders.value = guardadas.map { it.cuenta }
+        eleccionPintada = null // D7: la copia no es una página del servidor: nada que seguir con «Cargar más»
         venueDeLaLista = venueId
         listaConBusqueda = false
         listaVistaA = guardadas.minOfOrNull { it.vistaEn }

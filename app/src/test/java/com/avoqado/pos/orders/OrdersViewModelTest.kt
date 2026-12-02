@@ -210,6 +210,7 @@ class OrdersViewModelTest {
         every { repository.hasMore } returns MutableStateFlow(true)
         every { repository.currentPage } returns MutableStateFlow(1)
         every { repository.isLoadingMore } returns MutableStateFlow(false)
+        every { repository.loPintadoContesta(null, null) } returns true // D7: lo que se ve es de «Todos»
 
         val viewModel = createViewModel()
         viewModel.loadMore()
