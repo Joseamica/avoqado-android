@@ -15,6 +15,8 @@ import com.avoqado.pos.articles.presentation.creditpacks.AVISO_PAQUETE_CAMBIOS_D
 import com.avoqado.pos.articles.presentation.creditpacks.avisoPaqueteSinMenu
 import com.avoqado.pos.articles.presentation.creditpacks.hayCambiosDeRenglones
 import com.avoqado.pos.articles.presentation.creditpacks.paqueteSePuedeGuardar
+import com.avoqado.pos.articles.presentation.creditpacks.renglonNoDisponible
+import com.avoqado.pos.articles.presentation.creditpacks.AVISO_RENGLON_NO_DISPONIBLE
 import com.avoqado.pos.articles.presentation.creditpacks.renglonesDelPaquete
 import com.avoqado.pos.articles.presentation.discounts.alcanceAlPerderElMenu
 import com.avoqado.pos.articles.presentation.discounts.alcanceElegible
@@ -520,11 +522,25 @@ class DescuentoSinLeerElMenuTest {
     @Test
     fun `nuevo paquete - Crear pide al menos un articulo y el menu a la vista (Codex r3)`() {
         val uno = listOf(ArticlesViewModel.CreditPackItemInput("p1", 2))
-        assertTrue(paqueteSePuedeGuardar("Yoga", guardando = false, editando = false, puedeLeerElMenu = true, renglones = uno))
-        assertFalse("el servidor rechaza items: []", paqueteSePuedeGuardar("Yoga", false, editando = false, puedeLeerElMenu = true, renglones = emptyList()))
-        assertFalse("con el menú bloqueado, el borrador se conserva pero no se crea", paqueteSePuedeGuardar("Yoga", false, editando = false, puedeLeerElMenu = false, renglones = uno))
-        assertTrue("al editar se puede guardar sin tocar los renglones", paqueteSePuedeGuardar("Yoga", false, editando = true, puedeLeerElMenu = false, renglones = emptyList()))
-        assertFalse(paqueteSePuedeGuardar(" ", false, editando = true, puedeLeerElMenu = true, renglones = uno))
+        assertTrue(paqueteSePuedeGuardar("Yoga", guardando = false, editando = false, puedeLeerElMenu = true, renglones = uno, disponibles = setOf("p1")))
+        assertFalse("el servidor rechaza items: []", paqueteSePuedeGuardar("Yoga", false, editando = false, puedeLeerElMenu = true, renglones = emptyList(), disponibles = setOf("p1")))
+        assertFalse("con el menú bloqueado, el borrador se conserva pero no se crea", paqueteSePuedeGuardar("Yoga", false, editando = false, puedeLeerElMenu = false, renglones = uno, disponibles = setOf("p1")))
+        assertTrue("al editar se puede guardar sin tocar los renglones", paqueteSePuedeGuardar("Yoga", false, editando = true, puedeLeerElMenu = false, renglones = emptyList(), disponibles = setOf("p1")))
+        assertFalse(paqueteSePuedeGuardar(" ", false, editando = true, puedeLeerElMenu = true, renglones = uno, disponibles = setOf("p1")))
+    }
+
+    @Test
+    fun `nuevo paquete - un articulo que ya no esta disponible apaga Crear hasta reemplazarlo o quitarlo (Codex r4)`() {
+        // GERENTE agrega «Yoga» → pierde el menú → el DUEÑO desactiva «Yoga» → vuelve el menú: el renglón ya no tiene su
+        // artículo en el catálogo y el SERVIDOR rechazaría el paquete.
+        val renglones = listOf(ArticlesViewModel.CreditPackItemInput("p1", 2))
+        assertFalse(paqueteSePuedeGuardar("Yoga", false, editando = false, puedeLeerElMenu = true, renglones = renglones, disponibles = setOf("p2")))
+        assertTrue("al reemplazarlo", paqueteSePuedeGuardar("Yoga", false, editando = false, puedeLeerElMenu = true, renglones = listOf(ArticlesViewModel.CreditPackItemInput("p2", 2)), disponibles = setOf("p2")))
+        assertTrue("al editar los renglones no se exigen", paqueteSePuedeGuardar("Yoga", false, editando = true, puedeLeerElMenu = true, renglones = renglones, disponibles = emptySet()))
+        assertTrue(renglonNoDisponible("p1", disponibles = setOf("p2")))
+        assertFalse(renglonNoDisponible("p1", disponibles = setOf("p1")))
+        assertFalse("un renglón todavía sin elegir no es «no disponible»", renglonNoDisponible("", disponibles = setOf("p1")))
+        assertEquals("Este artículo ya no está disponible: elige otro o quítalo.", AVISO_RENGLON_NO_DISPONIBLE)
     }
 
     // ── Cupón nuevo sin poder ver los descuentos (Codex r2) ─────────────────────────────────────
