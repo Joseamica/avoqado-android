@@ -2,7 +2,6 @@ package com.avoqado.pos.cashdrawer.presentation
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
-import com.avoqado.pos.areatickets.data.AreaTicketSettingsData
 import com.avoqado.pos.cashdrawer.VENUE_ID
 import com.avoqado.pos.cashdrawer.cashDrawerRepo
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
@@ -60,8 +59,8 @@ import java.util.concurrent.TimeUnit
  * espera de verdad) y, aparte, con una consulta que BLOQUEA su hilo y con el repositorio de verdad sobre un servidor que no
  * contesta (ahí se comprueba que la llamada HTTP se cancela).
  *
- * También vive aquí lo que encontró la auditoría: el papel de una sucursal nunca lleva vales de otra, y cuándo ni se pregunta
- * (corte de otro día, sucursal con los vales apagados).
+ * También vive aquí lo que encontró la auditoría: el papel de una sucursal nunca lleva vales de otra, cuándo ni se pregunta
+ * (sólo el corte de otro día: lo que el aparato recuerde de los ajustes de vales NO cuenta) y que un toque es un papel.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CorteNoEsperaALosValesTest {
@@ -103,9 +102,9 @@ class CorteNoEsperaALosValesTest {
     }
 
     private val papeles: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    private var impresora: SavedPrinter? = SavedPrinter(name = "Recibos", connectionType = "wifi", address = "10.0.0.9", port = 9100)
     private val printer = mockk<PrinterService>(relaxed = true).also {
-        every { it.getDefaultPrinter(PrinterRole.RECEIPT) } returns
-            SavedPrinter(name = "Recibos", connectionType = "wifi", address = "10.0.0.9", port = 9100)
+        every { it.getDefaultPrinter(PrinterRole.RECEIPT) } answers { impresora }
         coEvery { it.sendPrintData(any(), any()) } coAnswers { papeles += String(firstArg<ByteArray>(), Charsets.ISO_8859_1) }
     }
 
@@ -115,13 +114,6 @@ class CorteNoEsperaALosValesTest {
     private var sucursalActiva: String? = VENUE_ID
     private val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } answers { sucursalActiva } }
 
-    /** Lo que el aparato sabe de los vales de la sucursal: null = no lo ha preguntado en esta sesión. */
-    private var valesPrendidos: Boolean? = null
-    private val ajustesDeVales = mockk<AreaTicketRepository>(relaxed = true).also {
-        every { it.ajustesGuardados(any()) } answers {
-            valesPrendidos?.let { prendidos -> mockk<AreaTicketSettingsData>(relaxed = true) { every { areaTickets.enabled } returns prendidos } }
-        }
-    }
     private val roles = mockk<RoleManager>(relaxed = true).also { every { it.hasVenuePermission(any(), any()) } returns true }
 
     private val pantallas = mutableListOf<CashDrawerViewModel>()
@@ -135,7 +127,6 @@ class CorteNoEsperaALosValesTest {
     private fun vm() = CashDrawerViewModel(
         repo, printer, roles, mockk<TpvSettingsRepository>(relaxed = true), red, mockk<PermissionOverrideRepository>(),
         mockk<ComprobantesDeRetiroPorImprimir>(relaxed = true).also { coEvery { it.pendientes(any()) } returns emptyList() }, storage,
-        ajustesDeVales,
     ).also { pantallas += it }
 
     private fun imprimir(vm: CashDrawerViewModel, caja: CashDrawerSessionEntity = cerrada) =
@@ -322,32 +313,107 @@ class CorteNoEsperaALosValesTest {
         coVerify(exactly = 0) { repo.getEndOfDayDe(any()) }
     }
 
+    /**
+     * El aparato puede recordar un «apagado» de los vales que ya no es cierto (el dueño los prendió a medio turno) o que sólo
+     * habla del plan (venció con vales pendientes, que el servidor sigue reportando a propósito). Saltarse la consulta con ese
+     * dato escondía vales: se prefiere esperar hasta 3 s en un caso raro. Decide siempre el servidor.
+     */
     @Test
-    fun `P1 una sucursal que el aparato sabe sin vales por area no pregunta`() {
-        val nuncaContesta = CompletableDeferred<EndOfDaySummary?>()
-        coEvery { repo.getEndOfDayDe(any()) } coAnswers { nuncaContesta.await() }
-        valesPrendidos = false
+    fun `P1 el corte no decide con lo que el aparato recuerde de los vales, siempre le pregunta al servidor`() {
+        coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
+
+        imprimir(vm())
+
+        assertEquals(1, papeles.size)
+        assertTrue(papeles[0].contains("VALES SIN COBRAR ("))
+        coVerify(exactly = 1) { repo.getEndOfDayDe(VENUE_ID) }
+        // Y no tiene de dónde sacar ese recuerdo: la pantalla de Caja ya no recibe los ajustes de vales del aparato.
+        assertTrue(
+            "CashDrawerViewModel volvió a depender de los ajustes locales de vales",
+            CashDrawerViewModel::class.java.declaredFields.none { it.type == AreaTicketRepository::class.java },
+        )
+    }
+
+    // MARK: - Un toque, un papel
+
+    private val abierta get() = cerrada.copy(closedAt = null, actualAmountCents = null)
+
+    /**
+     * El corte parcial pregunta al servidor antes de imprimir, y «Imprimiendo…» se marcaba después: dos toques seguidos
+     * imprimían dos papeles, y el primero que terminaba volvía a habilitar el botón. La guarda se toma al ENTRAR.
+     */
+    @Test
+    fun `P1 dos toques seguidos al corte parcial imprimen un solo papel`() {
+        coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
         val vm = vm()
+        val sincronizando = CompletableDeferred<Boolean>()
+        coEvery { repo.syncFromApi() } coAnswers { sincronizando.await() }
 
-        imprimir(vm)
+        vm.printPartialCorte(abierta, emptyList())
+        assertTrue("dice «Imprimiendo…» desde el primer toque", vm.isPrintingCorte.value)
+        vm.printPartialCorte(abierta, emptyList())
+        sincronizando.complete(true)
+        despachador.scheduler.runCurrent()
 
-        assertEquals("salió sin esperar ni un milisegundo", 1, papeles.size)
-        assertFalse(papeles[0].contains("VALES SIN COBRAR"))
-        coVerify(exactly = 0) { repo.getEndOfDayDe(any()) }
+        assertEquals("un toque, un papel", 1, papeles.size)
+        assertTrue(papeles[0].contains("CORTE PARCIAL"))
+        assertFalse(vm.isPrintingCorte.value)
+
+        // Terminado el primero, otro toque sí imprime: la guarda se soltó.
+        coEvery { repo.syncFromApi() } returns true
+        vm.printPartialCorte(abierta, emptyList())
+        assertEquals(2, papeles.size)
     }
 
     @Test
-    fun `con los vales prendidos, o si el aparato todavia no lo sabe, si se pregunta`() {
+    fun `P1 dos toques seguidos al corte de caja imprimen un solo papel`() {
+        val respuesta = CompletableDeferred<EndOfDaySummary?>()
+        coEvery { repo.getEndOfDayDe(VENUE_ID) } coAnswers { respuesta.await() }
+        val vm = vm()
+
+        imprimir(vm)
+        imprimir(vm)
+        respuesta.complete(hoy)
+        despachador.scheduler.runCurrent()
+
+        assertEquals("un toque, un papel", 1, papeles.size)
+        assertFalse(vm.isPrintingCorte.value)
+
+        imprimir(vm)
+        assertEquals("terminado el primero, otro toque sí imprime", 2, papeles.size)
+    }
+
+    @Test
+    fun `un toque con el parcial en curso tampoco imprime el corte de caja, ni al reves`() {
         coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
-        for (sabe in listOf(true, null)) {
-            valesPrendidos = sabe
-            papeles.clear()
+        val vm = vm()
+        val sincronizando = CompletableDeferred<Boolean>()
+        coEvery { repo.syncFromApi() } coAnswers { sincronizando.await() }
 
-            imprimir(vm())
+        vm.printPartialCorte(abierta, emptyList())
+        imprimir(vm)
+        sincronizando.complete(true)
+        despachador.scheduler.runCurrent()
 
-            assertEquals(1, papeles.size)
-            assertTrue("valesPrendidos=$sabe", papeles[0].contains("VALES SIN COBRAR ("))
-        }
+        assertEquals(1, papeles.size)
+        assertTrue(papeles[0].contains("CORTE PARCIAL"))
+    }
+
+    @Test
+    fun `sin impresora el toque avisa y no deja la guarda tomada`() {
+        coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
+        val vm = vm()
+        impresora = null
+
+        imprimir(vm)
+
+        assertTrue(papeles.isEmpty())
+        assertTrue(vm.printCorteResult.value is CashDrawerViewModel.PrintCorteResult.Failure)
+        assertFalse(vm.isPrintingCorte.value)
+
+        impresora = SavedPrinter(name = "Recibos", connectionType = "wifi", address = "10.0.0.9", port = 9100)
+        imprimir(vm)
+        assertEquals(1, papeles.size)
     }
 
     @Test

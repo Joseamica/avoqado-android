@@ -66,11 +66,6 @@ class CashDrawerViewModel @Inject constructor(
     private val permissionOverrideRepository: PermissionOverrideRepository,
     private val comprobantes: ComprobantesDeRetiroPorImprimir,
     private val secureStorage: SecureStorage,
-    /**
-     * Para saber, sin preguntarle al servidor, si la sucursal tiene los vales por área apagados (y entonces el corte ni
-     * consulta los vales sin cobrar). null sólo en pruebas que no lo miran; Hilt, y Guice en Windows, inyectan siempre el real.
-     */
-    private val vales: com.avoqado.pos.areatickets.data.AreaTicketRepository? = null,
 ) : ViewModel() {
 
     /**
@@ -779,6 +774,27 @@ class CashDrawerViewModel @Inject constructor(
     }
 
     /**
+     * 🔴 Un toque, un papel (hz:ddfcd1d0:D2). La guarda se toma al ENTRAR, para el corte de caja y para el parcial, y se suelta
+     * cuando el papel ya salió (o falló). Antes el parcial marcaba «Imprimiendo…» después de preguntarle al servidor: dos toques
+     * seguidos imprimían dos papeles, y el primero que terminaba volvía a habilitar el botón con el otro todavía en curso.
+     * Mientras una impresión del corte está en curso, otro toque no hace nada.
+     */
+    private val corteEnCurso = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun unCorteALaVez(imprimir: suspend () -> Unit) {
+        if (!corteEnCurso.compareAndSet(false, true)) return
+        _isPrintingCorte.value = true
+        viewModelScope.launch {
+            try {
+                imprimir()
+            } finally {
+                _isPrintingCorte.value = false
+                corteEnCurso.set(false)
+            }
+        }
+    }
+
+    /**
      * Imprime el corte de caja en la impresora de recibos.
      *
      * El desglose por método sale de [tenders] (lo que mandó el server, con TODOS
@@ -797,6 +813,16 @@ class CashDrawerViewModel @Inject constructor(
         isPartial: Boolean = false,
         /** El corte no se pudo confirmar con el servidor: el papel lo dice. */
         sinConfirmar: Boolean = false,
+    ) = unCorteALaVez { imprimirElCorte(session, events, tenders, venueName, isPartial, sinConfirmar) }
+
+    /** El papel del corte, ya dentro de la guarda de [unCorteALaVez]. */
+    private suspend fun imprimirElCorte(
+        session: CashDrawerSessionEntity,
+        events: List<CashDrawerEventEntity>,
+        tenders: List<CashDrawerRepository.TenderRow>?,
+        venueName: String,
+        isPartial: Boolean,
+        sinConfirmar: Boolean,
     ) {
         val printer = printerService.getDefaultPrinter(PrinterRole.RECEIPT)
         if (printer == null) {
@@ -806,37 +832,32 @@ class CashDrawerViewModel @Inject constructor(
             return
         }
 
-        viewModelScope.launch {
-            _isPrintingCorte.value = true
-            try {
-                val valesSinCobrar = valesSinCobrarParaElCorte(session)
-                val data = CorteTicketBuilder.build(
-                    session = session,
-                    events = events,
-                    tenders = tenders,
-                    venueName = venueName,
-                    paperWidth = printer.paperWidth,
-                    isPartial = isPartial,
-                    showExpected = !isPartial || puedeVerEsperado, // conteo ciego también en el ticket del corte parcial
-                    // La integrada de Sunmi necesita el cambio a un solo byte o el
-                    // papel sale en blanco. Mismo criterio que `escposFor`.
-                    switchToSingleByteFirst =
-                        printer.connectionTypeEnum == com.avoqado.pos.printing.data.model.PrinterConnectionType.INTERNAL,
-                    tablaDeAcentos = com.avoqado.pos.printing.data.model.TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
-                    sinConfirmar = sinConfirmar,
-                    valesSinCobrar = valesSinCobrar,
-                )
-                printerService.sendPrintData(data, printer)
-                _printCorteResult.value = PrintCorteResult.Success(isPartial)
-                Log.d(TAG, "✅ Corte${if (isPartial) " parcial" else ""} impreso en ${printer.name}")
-            } catch (e: Exception) {
-                Log.e(TAG, "❌ No se pudo imprimir el corte: ${e.message}", e)
-                _printCorteResult.value = PrintCorteResult.Failure(
-                    "No se pudo imprimir: ${e.message ?: "revisa que la impresora esté encendida y conectada"}",
-                )
-            } finally {
-                _isPrintingCorte.value = false
-            }
+        try {
+            val valesSinCobrar = valesSinCobrarParaElCorte(session)
+            val data = CorteTicketBuilder.build(
+                session = session,
+                events = events,
+                tenders = tenders,
+                venueName = venueName,
+                paperWidth = printer.paperWidth,
+                isPartial = isPartial,
+                showExpected = !isPartial || puedeVerEsperado, // conteo ciego también en el ticket del corte parcial
+                // La integrada de Sunmi necesita el cambio a un solo byte o el
+                // papel sale en blanco. Mismo criterio que `escposFor`.
+                switchToSingleByteFirst =
+                    printer.connectionTypeEnum == com.avoqado.pos.printing.data.model.PrinterConnectionType.INTERNAL,
+                tablaDeAcentos = com.avoqado.pos.printing.data.model.TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
+                sinConfirmar = sinConfirmar,
+                valesSinCobrar = valesSinCobrar,
+            )
+            printerService.sendPrintData(data, printer)
+            _printCorteResult.value = PrintCorteResult.Success(isPartial)
+            Log.d(TAG, "✅ Corte${if (isPartial) " parcial" else ""} impreso en ${printer.name}")
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ No se pudo imprimir el corte: ${e.message}", e)
+            _printCorteResult.value = PrintCorteResult.Failure(
+                "No se pudo imprimir: ${e.message ?: "revisa que la impresora esté encendida y conectada"}",
+            )
         }
     }
 
@@ -858,8 +879,6 @@ class CashDrawerViewModel @Inject constructor(
             cierreMillis = session.closedAt ?: System.currentTimeMillis(),
             sucursalDelCorte = sucursal,
             sucursalActiva = { secureStorage.venueId },
-            // Lo último que dijo el servidor de los vales de esa sucursal en esta sesión de la app; null = no se sabe.
-            usaVales = vales?.ajustesGuardados(sucursal)?.areaTickets?.enabled,
         ) { repository.getEndOfDayDe(it) }
     }
 
@@ -877,7 +896,7 @@ class CashDrawerViewModel @Inject constructor(
         session: CashDrawerSessionEntity,
         events: List<CashDrawerEventEntity>,
     ) {
-        viewModelScope.launch {
+        unCorteALaVez {
             // 🔴 El papel se archiva: antes de imprimirlo se le pregunta al servidor, o sale sin el
             // egreso del reembolso o la venta de la terminal que sólo él conoce. Sin red se imprime
             // con lo que hay y el ticket lo DICE.
@@ -889,7 +908,7 @@ class CashDrawerViewModel @Inject constructor(
                 repository.getTenderBreakdown(session.openedAt, System.currentTimeMillis())
             }.getOrNull()
             _tenderBreakdown.value = tenders
-            printCorte(
+            imprimirElCorte(
                 session = session,
                 events = frescos,
                 tenders = tenders,

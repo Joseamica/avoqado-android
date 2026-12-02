@@ -27,9 +27,12 @@ internal fun corteDeHoy(cierreMillis: Long, ahoraMillis: Long): Boolean =
  *
  * Cuándo NI SE PREGUNTA (el corte sale al instante):
  * - sin red ([enLinea] falso);
- * - el aparato ya sabe que esa sucursal tiene los vales por área apagados ([usaVales] falso; null = no se sabe, se pregunta);
  * - el corte no es de hoy (reimprimir el de otro día): los vales que da el servidor son los de hoy y no irían;
  * - la sucursal activa ya no es la de la caja del corte.
+ *
+ * 🔴 NO se salta por lo que el aparato recuerde de los ajustes de vales: ese dato no vence y mezcla el plan con el ajuste.
+ * Si el dueño prende los vales a medio turno, o el plan venció con vales pendientes (el servidor los sigue reportando a
+ * propósito), saltarse la consulta escondería vales. Si la sucursal usa vales lo decide siempre el servidor, dentro del tope.
  *
  * Cuando sí se pregunta:
  * - se pregunta por la sucursal DE LA CAJA ([sucursalDelCorte]), nunca por «la activa»: si el usuario cambia de sucursal
@@ -45,12 +48,11 @@ internal suspend fun valesSinCobrarDelCorte(
     cierreMillis: Long,
     sucursalDelCorte: String,
     sucursalActiva: () -> String?,
-    usaVales: Boolean? = null,
     ahoraMillis: Long = System.currentTimeMillis(),
     topeMs: Long = TOPE_VALES_DEL_CORTE_MS,
     consultar: suspend (sucursal: String) -> EndOfDaySummary?,
 ): ValesDelDia? {
-    if (!enLinea || usaVales == false) return null
+    if (!enLinea) return null
     if (!corteDeHoy(cierreMillis, ahoraMillis)) return null
     if (sucursalDelCorte.isBlank() || sucursalActiva() != sucursalDelCorte) return null
     val consulta = alcance.async {
