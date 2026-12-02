@@ -103,7 +103,7 @@ class KioskPantallaEnLaD3Test {
         assertTrue("la ventana del kiosco no le pasa el logo", "logoUrl = logoUrl" in activity.readText())
     }
 
-    /** El teléfono y el correo de quien compró van sólo al papel: ninguna pantalla del kiosco los pinta. */
+    /** El teléfono de quien compró va sólo al papel y el correo ya no viaja: ninguna pantalla del kiosco los pinta. */
     @Test
     fun `ninguna pantalla del kiosco pinta el telefono ni el correo de la compra`() {
         listOf(pantalla, tienda).forEach {

@@ -151,8 +151,7 @@ internal fun esRegistroDeRed(i: okhttp3.Interceptor): Boolean = i is HttpLogging
 internal fun nivelDeRegistro(ruta: String, debug: Boolean): HttpLoggingInterceptor.Level = when {
     !debug -> HttpLoggingInterceptor.Level.NONE
     "/mobile/auth/" in ruta -> HttpLoggingInterceptor.Level.HEADERS
-    // Kiosco: el teléfono que tecleó la clienta (ida) y su teléfono y correo en el recibo (vuelta) no se registran
-    // (Codex contacto r1 #3).
+    // Kiosco: el teléfono que tecleó la clienta (ida) no se registra, y la vuelta tampoco (Codex contacto r1 #3).
     "/kiosk/pack-checkout" in ruta -> HttpLoggingInterceptor.Level.HEADERS
     else -> HttpLoggingInterceptor.Level.BODY
 }
