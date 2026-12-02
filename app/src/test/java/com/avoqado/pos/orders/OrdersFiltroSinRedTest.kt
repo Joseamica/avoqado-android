@@ -1,0 +1,399 @@
+package com.avoqado.pos.orders
+
+import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.core.data.lan.DuenoDeCuentas
+import com.avoqado.pos.core.data.local.PayloadCache
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.domain.refresh.RefreshGate
+import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.orders.data.CopiaDeCuentas
+import com.avoqado.pos.orders.data.Lectura
+import com.avoqado.pos.orders.data.OrdersRepository
+import com.avoqado.pos.orders.data.horaDeLaCopia
+import com.avoqado.pos.orders.data.model.OrderPage
+import com.avoqado.pos.orders.data.model.OrderSummary
+import com.avoqado.pos.orders.presentation.ListaDePedidos
+import com.avoqado.pos.orders.presentation.OPEN_ORDERS_STATUS_FILTER
+import com.avoqado.pos.orders.presentation.OrdersViewModel
+import com.avoqado.pos.orders.presentation.listaQueSePinta
+import com.avoqado.pos.payment.domain.TextosDeCuentaSinRed
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Rule
+import org.junit.Test
+import java.net.UnknownHostException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * D6 (hz:e255fb63:D6): en «Pedidos», sin red, las cuentas guardadas sólo se pintan en «Todos» o «Abiertas» sin texto en la búsqueda.
+ * Con otro filtro o con texto elegidos, desde el toque se pinta la lista vacía con «para buscar o filtrar necesitas internet», aunque
+ * la consulta de antes siga en vuelo, se haya unido a otra o la compuerta se la salte. Sólo cambia lo que se PINTA: lo que se pide, el
+ * repositorio y la copia sin red quedan como en develop. Modelo, repositorio, copia y compuerta reales.
+ */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class OrdersFiltroSinRedTest {
+    @get:Rule val main = MainDispatcherRule()
+
+    private val disco = mutableMapOf<String, PayloadCache.Cached>()
+    /** (entró, soltar): detiene la SIGUIENTE lectura del disco de la copia. */
+    @Volatile private var retenerLectura: Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>? = null
+    private val cache = mockk<PayloadCache> {
+        coEvery { loadDurable(any(), any()) } coAnswers {
+            retenerLectura?.let { (entro, soltar) -> retenerLectura = null; entro.complete(Unit); soltar.await() }
+            disco["${firstArg<String>()}|${secondArg<String>()}"]
+        }
+        coEvery { saveDurable(any(), any(), any()) } answers {
+            disco["${firstArg<String>()}|${secondArg<String>()}"] = PayloadCache.Cached(thirdArg(), 0)
+        }
+    }
+    private val dueno = mockk<DuenoDeCuentas>(relaxed = true)
+    private val copia = CopiaDeCuentas(cache, null, javax.inject.Provider { dueno })
+        .also { it.ahora = { 1_000_000_000L }; it.io = Dispatchers.Unconfined }
+
+    private val storage = mockk<SecureStorage>(relaxed = true).also {
+        every { it.venueId } returns "v1"
+    }
+
+    private fun cuenta(id: String, status: String = "PENDING", pago: String = "PENDING") = Json { ignoreUnknownKeys = true }
+        .decodeFromString<OrderSummary>(
+            """{"id":"$id","status":"$status","paymentStatus":"$pago","source":"AVOQADO_ANDROID","esDeMesa":false,""" +
+                """"createdAt":"2026-11-10T18:00:00Z","pagosCompletados":0,"saldoPendienteCents":6000}""",
+        )
+    private fun pagina(vararg c: OrderSummary, page: Int = 1, pageCount: Int = 1) =
+        Result.success(OrderPage(c.toList(), total = c.size, page = page, pageCount = pageCount))
+    private val sinRed: Result<OrderPage> get() = Result.failure(UnknownHostException("sin red"))
+
+    /** Lo que contesta el servidor a cada consulta (página, búsqueda, filtro). Por default, nadie contesta. */
+    private var contesta: suspend (page: Int, search: String?, status: String?) -> Result<OrderPage> = { _, _, _ -> sinRed }
+    private val repository = spyk(OrdersRepository(storage, OkHttpClient(), copia)).also { r ->
+        coEvery { r.fetchOrders(any(), any(), any(), any()) } coAnswers { contesta(firstArg(), thirdArg(), arg(3)) }
+    }
+
+    private val conectado = MutableStateFlow(true)
+    private val red = mockk<ConnectivityMonitor> {
+        every { isConnected } returns conectado
+        every { isServerReachable } returns MutableStateFlow(true)
+        every { sinRespuesta } returns MutableStateFlow(false)
+    }
+    /** El reloj de la compuerta: avanzarlo deja pasar la consulta que la espera tras un fallo se saltaría. */
+    private var reloj: Duration = Duration.ZERO
+    private val vms = mutableListOf<OrdersViewModel>()
+    private fun vm(): OrdersViewModel {
+        val factory = mockk<RefreshGateFactory>()
+        every { factory.create(any(), any()) } returns RefreshGate(clock = { reloj })
+        return OrdersViewModel(repository, factory, mockk(relaxed = true), storage, mockk(relaxed = true), red).also { vms += it }
+    }
+
+    @After fun cerrar() { vms.forEach { it.viewModelScope.cancel() } }
+
+    private suspend fun conPendienteEnLaCopia() = copia.alLeer("v1", listOf(cuenta("A1")), Lectura.LISTA_COMPLETA)
+    private suspend fun enLaCopia() = copia.cuentas("v1").map { it.cuenta.id }
+    private fun OrdersViewModel.pintadas() = lista.value.filas.map { it.id }
+    private val tapada = ListaDePedidos(emptyList(), TextosDeCuentaSinRed.BUSQUEDA_SIN_RED)
+
+    // a
+    @Test fun `Todos en vuelo, toca Completados y la consulta falla sin red - no se pintan las guardadas`() = runTest {
+        conPendienteEnLaCopia()
+        val todos = CompletableDeferred<Result<OrderPage>>()
+        contesta = { _, _, status -> if (status == null) todos.await() else sinRed }
+        val pedidos = vm()
+        pedidos.autoRefresh() // «Todos» en vuelo
+        pedidos.setStatusFilter("COMPLETED") // la compuerta la une a la de «Todos»
+
+        todos.complete(sinRed)
+        runCurrent()
+
+        assertEquals(tapada, pedidos.lista.value)
+        assertEquals("el repositorio sigue como en develop", listOf("A1"), repository.orders.value.map { it.id })
+        assertEquals("la copia, igual", listOf("A1"), enLaCopia())
+    }
+
+    // b
+    @Test fun `guardadas a la vista sin red - Completados con la consulta saltada no las pinta y Todos las vuelve a pintar`() = runTest {
+        conPendienteEnLaCopia()
+        val pedidos = vm()
+        pedidos.autoRefresh() // falla sin red: se ven las guardadas
+        runCurrent()
+        assertEquals(listOf("A1"), pedidos.pintadas())
+        val avisoDeLasGuardadas = repository.avisoDeLaLista.value
+        assertNotNull(avisoDeLasGuardadas)
+
+        pedidos.setStatusFilter("COMPLETED") // la compuerta está en su espera tras el fallo: no sale
+        runCurrent()
+        assertEquals(tapada, pedidos.lista.value)
+
+        pedidos.setStatusFilter(null) // de regreso a «Todos»
+        runCurrent()
+        assertEquals(listOf("A1"), pedidos.pintadas())
+        assertEquals("con su aviso «copia de las HH:mm»", avisoDeLasGuardadas, pedidos.lista.value.aviso)
+        assertEquals(TextosDeCuentaSinRed.copiaDeLas(horaDeLaCopia(1_000_000_000L, storage.venueTimezone)), avisoDeLasGuardadas)
+    }
+
+    // c
+    @Test fun `escribe en la busqueda y la red cae antes de los 400 ms - no se pintan las guardadas`() = runTest {
+        conPendienteEnLaCopia()
+        val todos = CompletableDeferred<Result<OrderPage>>()
+        contesta = { _, search, status -> if (search == null && status == null) todos.await() else sinRed }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        pedidos.updateSearch("mesa 4")
+
+        todos.complete(sinRed) // antes de los 400 ms
+        runCurrent()
+
+        assertEquals(tapada, pedidos.lista.value)
+    }
+
+    // d
+    @Test fun `sin red Completados, Todos que lee el disco y Completados otra vez - no se pintan`() = runTest {
+        conPendienteEnLaCopia()
+        val pedidos = vm()
+        pedidos.setStatusFilter("COMPLETED") // sin red: su aviso, sin filas
+        runCurrent()
+        assertEquals(tapada, pedidos.lista.value)
+
+        reloj += 5.minutes // pasa la espera tras el fallo: «Todos» sí sale y falla
+        val entro = CompletableDeferred<Unit>()
+        val soltar = CompletableDeferred<Unit>()
+        retenerLectura = entro to soltar
+        pedidos.setStatusFilter(null)
+        runCurrent()
+        assertEquals("empezó a leer el disco", true, entro.isCompleted)
+        pedidos.setStatusFilter("COMPLETED") // otra vez, antes de que termine la lectura
+        soltar.complete(Unit)
+        runCurrent()
+
+        assertEquals(tapada, pedidos.lista.value)
+    }
+
+    // f
+    @Test fun `Abiertas sin red - las guardadas si se pintan`() = runTest {
+        conPendienteEnLaCopia()
+        val pedidos = vm()
+        pedidos.setStatusFilter(OPEN_ORDERS_STATUS_FILTER)
+        runCurrent()
+
+        assertEquals(listOf("A1"), pedidos.pintadas())
+        assertEquals(repository.avisoDeLaLista.value, pedidos.lista.value.aviso)
+    }
+
+    // g
+    @Test fun `con red, la respuesta de Todos con Completados elegido se pinta como hoy`() = runTest {
+        val todos = CompletableDeferred<Result<OrderPage>>()
+        contesta = { _, _, status -> if (status == null) todos.await() else pagina() }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        pedidos.setStatusFilter("COMPLETED")
+
+        todos.complete(pagina(cuenta("A1")))
+        runCurrent()
+
+        assertEquals(ListaDePedidos(repository.orders.value, repository.avisoDeLaLista.value), pedidos.lista.value)
+        assertEquals(listOf("A1"), pedidos.pintadas())
+    }
+
+    // h
+    @Test fun `como estaba de una busqueda tras fallar su Cargar mas - no se tapa`() = runTest {
+        contesta = { page, search, _ ->
+            if (search != null && page == 1) pagina(cuenta("S1"), pageCount = 2) else if (search != null) sinRed else pagina()
+        }
+        val pedidos = vm()
+        pedidos.updateSearch("mesa")
+        advanceTimeBy(401); runCurrent()
+        assertEquals(listOf("S1"), pedidos.pintadas())
+
+        pedidos.loadMore() // falla sin red: se queda «como estaba»
+        runCurrent()
+
+        assertEquals(listOf("S1"), pedidos.pintadas())
+        assertNotNull(pedidos.lista.value.aviso)
+        assertEquals(repository.avisoDeLaLista.value, pedidos.lista.value.aviso)
+    }
+
+    // i
+    @Test fun `el modelo del atajo creado con la primera consulta en vuelo no deja Pedidos cargando`() = runTest {
+        val todos = CompletableDeferred<Result<OrderPage>>()
+        contesta = { _, _, _ -> todos.await() }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        val atajo = vm()
+        atajo.usarLibretaPropia() // «Usar puntos» encima de Cobrar
+
+        todos.complete(pagina(cuenta("A1")))
+        runCurrent()
+
+        assertEquals(listOf("A1"), pedidos.pintadas())
+        assertFalse(pedidos.isLoading.value)
+    }
+
+    // j
+    @Test fun `Todos contesta 500 con Completados elegido y sin filas - No se pudieron cargar y sin circulo`() = runTest {
+        val todos = CompletableDeferred<Result<OrderPage>>()
+        contesta = { _, _, status -> if (status == null) todos.await() else pagina() }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        pedidos.setStatusFilter("COMPLETED")
+
+        todos.complete(Result.failure(Exception("Orders HTTP 500")))
+        runCurrent()
+
+        assertEquals(ListaDePedidos(emptyList(), TextosDeCuentaSinRed.NO_SE_CARGARON), pedidos.lista.value)
+        assertFalse(pedidos.isLoading.value)
+    }
+
+    // k
+    @Test fun `cambiar de filtro con Cargar mas en vuelo - la segunda pagina retira la cuenta pagada y avisa el cierre`() = runTest {
+        contesta = { _, _, _ -> pagina(cuenta("X"), pageCount = 2) }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        runCurrent()
+        assertEquals(listOf("X"), enLaCopia())
+
+        val primera = CompletableDeferred<Result<OrderPage>>()
+        val segunda = CompletableDeferred<Result<OrderPage>>()
+        contesta = { page, _, _ -> if (page == 1) primera.await() else segunda.await() }
+        pedidos.manualRefresh() // «Todos» se actualiza…
+        pedidos.loadMore() // …y se pide la segunda página
+        pedidos.setStatusFilter("CANCELLED") // toca otro filtro con las dos en vuelo
+
+        segunda.complete(pagina(cuenta("X", "COMPLETED", "PAID"), page = 2, pageCount = 2)) // otra caja ya la liquidó
+        primera.complete(pagina(cuenta("X"), pageCount = 2))
+        runCurrent()
+
+        assertFalse("la copia ya no ofrece X", "X" in enLaCopia())
+        coVerify(exactly = 1) { dueno.alSaberCerradas("v1", match { "X" in it }, any(), any(), any()) }
+    }
+
+    // Codex código r8 #2: una segunda página que ya viajaba no se pega a las guardadas.
+    private suspend fun kotlinx.coroutines.test.TestScope.segundaPaginaTrasLaCaida(pagina2: OrderPage, inicial: List<OrderSummary>): OrdersViewModel {
+        contesta = { _, _, _ -> Result.success(OrderPage(inicial, total = inicial.size + 1, page = 1, pageCount = 2)) }
+        val pedidos = vm()
+        pedidos.autoRefresh() // «Todos» con más páginas
+        runCurrent()
+        val primera = CompletableDeferred<Result<OrderPage>>()
+        val segunda = CompletableDeferred<Result<OrderPage>>()
+        contesta = { page, _, _ -> if (page == 1) primera.await() else segunda.await() }
+        pedidos.manualRefresh() // se actualiza «Todos»…
+        pedidos.loadMore() // …y ya viaja la segunda página
+        pedidos.setStatusFilter("COMPLETED")
+        primera.complete(sinRed) // la actualización falla sin red: la lista pasa a las guardadas
+        runCurrent()
+        assertEquals(tapada, pedidos.lista.value)
+        segunda.complete(Result.success(pagina2)) // llega bien la segunda página
+        runCurrent()
+        return pedidos
+    }
+
+    @Test fun `la segunda pagina que llega tras la caida no se pega a las guardadas`() = runTest {
+        // La fila de la página es de una cuenta ya cobrada: no entra a la copia, así que si se viera, sería porque se pegó.
+        val pedidos = segundaPaginaTrasLaCaida(
+            OrderPage(listOf(cuenta("P2", "COMPLETED", "PAID")), total = 2, page = 2, pageCount = 2),
+            inicial = listOf(cuenta("A1")),
+        )
+        assertEquals("bajo «Completados» sigue el aviso", tapada, pedidos.lista.value)
+
+        pedidos.setStatusFilter(null) // de regreso a «Todos» (la consulta se salta en su espera tras el fallo)
+        runCurrent()
+        assertEquals("las guardadas, sin filas de la página", listOf("A1"), pedidos.pintadas())
+        assertEquals(TextosDeCuentaSinRed.copiaDeLas(horaDeLaCopia(1_000_000_000L, storage.venueTimezone)), pedidos.lista.value.aviso)
+    }
+
+    @Test fun `la segunda pagina tardia si retira de la copia la cuenta pagada`() = runTest {
+        segundaPaginaTrasLaCaida(
+            OrderPage(listOf(cuenta("X", "COMPLETED", "PAID")), total = 2, page = 2, pageCount = 2), // otra caja ya la liquidó
+            inicial = listOf(cuenta("A1"), cuenta("X")),
+        )
+        assertFalse("la copia ya no ofrece X", "X" in enLaCopia())
+        coVerify(exactly = 1) { dueno.alSaberCerradas("v1", match { "X" in it }, any(), any(), any()) }
+    }
+
+    // Codex (pedidos D6/D9/D7) #2: la página tardía trae una cuenta pendiente nueva y la cajera sigue en «Todos»: se ve.
+    @Test fun `en Todos la pagina tardia con una cuenta pendiente nueva se ve junto a las guardadas`() = runTest {
+        contesta = { _, _, _ -> Result.success(OrderPage(listOf(cuenta("A1")), total = 2, page = 1, pageCount = 2)) }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        runCurrent()
+        val primera = CompletableDeferred<Result<OrderPage>>()
+        val segunda = CompletableDeferred<Result<OrderPage>>()
+        contesta = { page, _, _ -> if (page == 1) primera.await() else segunda.await() }
+        pedidos.manualRefresh() // desliza para actualizar «Todos»…
+        pedidos.loadMore() // …y llega al final: sale la página 2
+        primera.complete(sinRed) // la recarga falla: «como estaba», las guardadas
+        runCurrent()
+        assertEquals(listOf("A1"), pedidos.pintadas())
+
+        segunda.complete(Result.success(OrderPage(listOf(cuenta("P2")), total = 2, page = 2, pageCount = 2)))
+        runCurrent()
+
+        assertEquals(listOf("A1", "P2"), pedidos.pintadas().sorted())
+        assertEquals(TextosDeCuentaSinRed.copiaDeLas(horaDeLaCopia(1_000_000_000L, storage.venueTimezone)), pedidos.lista.value.aviso)
+        assertEquals(false, pedidos.isLoadingMore.value)
+    }
+
+    // Codex código r8 #4: la regla sólo aplica SIN RED; un 500 enseña lo de develop.
+    @Test fun `vuelve la red y el servidor contesta 500 bajo Completados - como estaba, como en develop`() = runTest {
+        conPendienteEnLaCopia()
+        val pedidos = vm()
+        backgroundScope.launch { pedidos.copiaAlPerderLaRed() }
+        runCurrent()
+        pedidos.autoRefresh() // sin red: las guardadas en «Todos»
+        runCurrent()
+        assertEquals(listOf("A1"), pedidos.pintadas())
+        pedidos.setStatusFilter("COMPLETED") // la consulta se salta en su espera
+        runCurrent()
+        assertEquals(tapada, pedidos.lista.value)
+
+        conectado.value = false
+        runCurrent()
+        contesta = { _, _, _ -> Result.failure(Exception("Orders HTTP 500")) }
+        conectado.value = true // vuelve la red: se vuelve a pedir y el servidor contesta mal
+        runCurrent()
+
+        assertEquals(listOf("A1"), pedidos.pintadas())
+        assertEquals(TextosDeCuentaSinRed.noSeCargaronDeLas(horaDeLaCopia(1_000_000_000L, storage.venueTimezone)), pedidos.lista.value.aviso)
+        assertEquals(ListaDePedidos(repository.orders.value, repository.avisoDeLaLista.value), pedidos.lista.value)
+    }
+
+    // l
+    @Test fun `la regla de lo que se pinta`() {
+        val filas = listOf(cuenta("A1"))
+        val aviso = "Sin conexión · como estaba"
+        fun pinta(copiaVistaA: Long?, lectura: Long?, texto: String, filtro: String?, sinRed: Boolean = true) =
+            listaQueSePinta(filas, aviso, copiaVistaA, lectura, sinRed, texto, filtro)
+        val tal = ListaDePedidos(filas, aviso)
+        // Guardadas a la vista (copia sin lectura del servidor) y sin red:
+        assertEquals("Todos", tal, pinta(1L, null, "", null))
+        assertEquals("Abiertas", tal, pinta(1L, null, "", OPEN_ORDERS_STATUS_FILTER))
+        assertEquals("texto en blanco no es búsqueda", tal, pinta(1L, null, "   ", null))
+        assertEquals("otro filtro", tapada, pinta(1L, null, "", "COMPLETED"))
+        assertEquals("búsqueda", tapada, pinta(1L, null, "mesa", null))
+        assertEquals("búsqueda en Abiertas", tapada, pinta(1L, null, "mesa", OPEN_ORDERS_STATUS_FILTER))
+        // Filas del servidor («como estaba» o al día): nunca se tapan.
+        assertEquals("como estaba de una búsqueda", tal, pinta(1L, 2L, "mesa", "COMPLETED"))
+        assertEquals("al día", tal, pinta(null, 2L, "mesa", "COMPLETED"))
+        assertEquals("sin nada", tal, pinta(null, null, "mesa", "COMPLETED"))
+        // El servidor contestó mal (500) con las guardadas a la vista: no es «sin red», se pinta lo de develop (r8 #4).
+        assertEquals("500 con otro filtro", tal, pinta(1L, null, "", "COMPLETED", sinRed = false))
+        assertEquals("500 con búsqueda", tal, pinta(1L, null, "mesa", null, sinRed = false))
+    }
+}
