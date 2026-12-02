@@ -114,7 +114,7 @@ class InventoryRepositoryConteoTest {
     }
 
     @Test
-    fun `D10 cada linea viaja con hace cuanto se conto, como numero; sin hora legible la llave no viaja`() = runBlocking {
+    fun `D10 cada linea viaja con hace cuanto se conto, como numero y sin hora legible la llave no viaja`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true}"""))
         val haceDiezMin = java.time.Instant.now().minusSeconds(600).toString()
         repo.enviarAvance(
