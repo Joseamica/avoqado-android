@@ -500,28 +500,40 @@ class ModificadoresFalloParcialTest {
         return resultado
     }
 
+    // hz:5fad4f26:D10: si quitar deja el grupo sin vender lo decide el SERVIDOR (`minimoDelGrupo.ts`): cuenta las opciones que se
+    // repiten, que la hoja no ve. La hoja ya no cuenta filas; si el SERVIDOR dice que no, su motivo llega a la hoja y la opción sigue.
+    private val noAlcanza = "La caja no podría vender los productos con este grupo: pide elegir 2 y con estas opciones sólo se pueden elegir 1. Agrega opciones o baja el mínimo."
+
     @Test
-    fun `D8, quitar dejando menos opciones que el minimo de un grupo requerido se rechaza sin tocar nada`() = runTest {
+    fun `D8, quitar de mas lo rechaza el SERVIDOR con su motivo y la opcion sigue activa`() = runTest {
         val originales = abreLaHojaCon(viejo, uno)
         val hoja = listOf(
             InlineModifier(id = "m-viejo", name = "Viejo", price = 1.0, isDeleted = true),
             InlineModifier(id = "m-uno", name = "Uno", price = 1.0),
         )
+        falla = { it == "ARCHIVA m-viejo" }
+        motivoDelRechazo = noAlcanza
 
         val resultado = guardarGrupoRequerido(viewModel(), originales, hoja, minimo = 2, multiple = true)
 
         assertEquals(false, resultado)
-        assertTrue(repositoryError.value.orEmpty().contains("al menos 2"))
-        assertTrue(peticiones.isEmpty())
+        assertEquals(noAlcanza, repositoryError.value)
+        assertEquals(listOf("m-viejo", "m-uno"), activos().map { it.id })
     }
 
     @Test
-    fun `D8, un grupo requerido sin minimo no se puede quedar sin opciones`() = runTest {
-        val originales = abreLaHojaCon(uno)
-        val hoja = listOf(InlineModifier(id = "m-uno", name = "Uno", price = 1.0, isDeleted = true))
+    fun `D10, con Verde repetible el SERVIDOR deja quitar Roja de un grupo que pide 2 y se archiva`() = runTest {
+        val originales = abreLaHojaCon(
+            ArticleModifier(id = "m-verde", name = "Verde", price = 0.0),
+            ArticleModifier(id = "m-roja", name = "Roja", price = 0.0),
+        )
+        val hoja = listOf(
+            InlineModifier(id = "m-verde", name = "Verde", price = 0.0),
+            InlineModifier(id = "m-roja", name = "Roja", price = 0.0, isDeleted = true),
+        )
 
-        assertEquals(false, guardarGrupoRequerido(viewModel(), originales, hoja, minimo = null, multiple = false))
-        assertTrue(peticiones.isEmpty())
+        assertEquals(true, guardarGrupoRequerido(viewModel(), originales, hoja, minimo = 2, multiple = true))
+        assertEquals(listOf("m-verde"), activos().map { it.id })
     }
 
     @Test
@@ -564,37 +576,6 @@ class ModificadoresFalloParcialTest {
 
         assertEquals(listOf("POST Nueva"), peticiones)
         assertEquals(listOf("m-uno"), activos().map { it.id })
-    }
-
-    @Test
-    fun `D8, si otro aparato apago una opcion con la hoja abierta no se archiva la ultima`() = runTest {
-        val originales = abreLaHojaCon(viejo, uno)
-        val hoja = listOf(
-            InlineModifier(id = "m-viejo", name = "Viejo", price = 1.0, isDeleted = true),
-            InlineModifier(id = "m-uno", name = "Uno", price = 1.0),
-        )
-        enServidor[1] = enServidor[1].copy(active = false)
-        listaViva.value = loQueDevuelveLaLista()
-
-        val resultado = guardarGrupoRequerido(viewModel(), originales, hoja, minimo = 1, multiple = true)
-
-        assertEquals(false, resultado)
-        assertTrue(repositoryError.value.orEmpty().contains("al menos 1"))
-        assertEquals(listOf("m-viejo"), activos().map { it.id })
-    }
-
-    @Test
-    fun `D8, vaciar el minimo no se salta el que tiene guardado el grupo`() = runTest {
-        val originales = abreLaHojaCon(viejo, uno)
-        loQueDevuelveLaLista = { listOf(ModifierGroup(id = "g", minSelections = 2, modifiers = enServidor.toList())) }
-        listaViva.value = loQueDevuelveLaLista()
-        val hoja = listOf(
-            InlineModifier(id = "m-viejo", name = "Viejo", price = 1.0, isDeleted = true),
-            InlineModifier(id = "m-uno", name = "Uno", price = 1.0),
-        )
-
-        assertEquals(false, guardarGrupoRequerido(viewModel(), originales, hoja, minimo = null, multiple = true))
-        assertTrue(peticiones.isEmpty())
     }
 
     @Test
