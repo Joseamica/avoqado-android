@@ -386,9 +386,9 @@ class OrdersRepository(
     }
 
     /** Final fix (F1, Codex #5): sin red y sin búsqueda ni filtro, la lista es la copia VIGENTE de la sucursal, con su hora. */
-    private suspend fun ensenarLaCopia(venueId: String) {
+    private suspend fun ensenarLaCopia(venueId: String, sigue: () -> Boolean = { true }) {
         val guardadas = copia?.cuentas(venueId).orEmpty()
-        if (secureStorage.venueId != venueId) return
+        if (secureStorage.venueId != venueId || !sigue()) return // leer el disco suspende: D9 revisa que la lista siga sin red
         _orders.value = guardadas.map { it.cuenta }
         venueDeLaLista = venueId
         listaConBusqueda = false
@@ -399,6 +399,17 @@ class OrdersRepository(
         _hasMore.value = false // la copia es todo lo que hay: nada que pedir «más» encima
     }
 
+
+    /**
+     * D9 (hz:e255fb63:D9): la persona eligió «Todos» o «Abiertas», o borró el texto, con la lista SIN RED: se enseñan las guardadas sin
+     * pedirle nada al servidor ni pasar por la compuerta (que, tras el fallo de otro filtro, se saltaría la consulta). Si mientras se leía
+     * el disco contestó el servidor (la lista ya no espera la red), manda lo del servidor.
+     */
+    suspend fun ensenarLoGuardadoSinRed() {
+        val actual = secureStorage.venueId ?: return
+        if (!listaEsperaLaRed || copia == null) return
+        ensenarLaCopia(actual) { listaEsperaLaRed }
+    }
 
     /**
      * D12 (Codex r3 H4): se fue la red DE VERDAD con «Pedidos» a la vista (nadie contesta: lo decide

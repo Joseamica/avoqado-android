@@ -173,12 +173,24 @@ class OrdersViewModel @Inject constructor(
 
     fun updateSearch(query: String) {
         _searchText.value = query
+        if (query.isBlank()) verLoGuardadoSinRed()
     }
 
     fun setStatusFilter(status: String?) {
         _statusFilter.value = status
         // Otro filtro = otra identidad (spec §4.4): invalida el TTL y re-pide.
         invalidateAndRefresh()
+        verLoGuardadoSinRed()
+    }
+
+    /**
+     * D9 (hz:e255fb63:D9): al tocar la persona «Todos» o «Abiertas», o al borrar el texto, con la lista sin red: si lo elegido AHORA lo
+     * contestan las guardadas, se enseñan sin pedir nada (la compuerta, en su espera tras un fallo, se saltaría la consulta).
+     */
+    private fun verLoGuardadoSinRed() {
+        if (!repository.listaEsperaLaRed) return
+        if (lecturaDe(1, false, _searchText.value.takeIf { it.isNotBlank() }, _statusFilter.value, hasMore = false) == Lectura.SUELTA) return
+        viewModelScope.launch { repository.ensenarLoGuardadoSinRed() }
     }
 
     /** Final fix ronda 2 (R2-3): el «Cargar más» en vuelo; una lectura nueva de la página 1 lo corta. */
