@@ -307,9 +307,10 @@ class OrdersRepository @Inject constructor(
             }
             if (consulta != consultaVigente) return result.map { } // R2-3: otra consulta manda; la copia ya se puso al día
             // D6 (hz:e255fb63:D6): una página («Cargar más») que llega cuando la lista ya pasó a las guardadas no se pega a ellas ni les
-            // borra el aviso. La copia ya se puso al día arriba; lo que se ve sigue siendo la copia, sin red.
+            // borra el aviso: se vuelve a enseñar la copia, que arriba ya tomó lo que la página agregó o quitó (Codex pedidos D6/D9/D7 #2).
             if (append && _copiaVistaA.value != null && _lecturaDelServidorEn.value == null) {
                 _isLoadingMore.value = false
+                if (venueId != null && secureStorage.venueId == venueId) ensenarLaCopia(venueId)
                 return result.map { }
             }
             if (secureStorage.venueId == venueId) {
