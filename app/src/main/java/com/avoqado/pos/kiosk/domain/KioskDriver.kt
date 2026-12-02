@@ -539,7 +539,9 @@ class KioskDriver @Inject constructor(
             if (kiosk.content.value !is KioskContent.Paying) return@launch
             when (outcome) {
                 PackStatus.PAID -> {
-                    val confirmada = compra
+                    // Codex contacto r2 #3: el teléfono del papel es el que la persona TECLEÓ aquí, no el de la ficha
+                    // (que recepción pudo cambiar con el QR abierto). El SERVIDOR ya no lo manda.
+                    val confirmada = compra?.copy(phone = phone)
                     // Correcciones r5 #17: [Imprimir recibo] por el modelo del aparato, sin preguntarle al servicio de la
                     // impresora; si al imprimir no responde o falla, «No se pudo imprimir. Tu recibo está en tu celular».
                     val conPapel = confirmada != null && conIntegrada()
@@ -579,6 +581,12 @@ class KioskDriver @Inject constructor(
 
     private fun KioskCheckInApi.Pack.toKioskPack() = KioskPack(id, name, priceCents, detail, validityDays)
 
+    /** «+525512345678» → «55 1234 5678»; si no son 10 dígitos de México, tal cual. */
+    private fun telefonoParaElPapel(tel: String): String {
+        val d = com.avoqado.pos.core.util.digitosNacionales(tel)
+        return if (d.length == 10) "${d.substring(0, 2)} ${d.substring(2, 6)} ${d.substring(6)}" else tel
+    }
+
     private fun vigenciaDeLaCompra(c: KioskPurchase): String =
         c.expiresAt?.let { "Vigencia: hasta el ${enSuZona(it, c.timeZone, VenueDateTimeFormatter.DATE_PATTERN, dates::formatDate)}" }
             ?: "Sin vencimiento"
@@ -616,6 +624,7 @@ class KioskDriver @Inject constructor(
             fecha = compra.purchasedAt?.let { enSuZona(it, compra.timeZone, VenueDateTimeFormatter.DATETIME_PATTERN, dates::formatDateTime) }
                 ?: dates.formatDateTime(System.currentTimeMillis()),
             vigencia = c.vigencia,
+            telefono = compra.phone?.takeIf { it.isNotBlank() }?.let(::telefonoParaElPapel),
         )
         printJob = scope.launch {
             val salida = printer.printKioskPurchaseReceipt(recibo) { aLaVista(compra.ref) != null }
