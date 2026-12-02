@@ -46,6 +46,8 @@ class ProductsRepositoryRefrescoDeFondoTest {
     private fun almacen(venue: String? = "venue-a", token: String? = "token") = mockk<SecureStorage> {
         every { venueId } returns venue
         every { accessToken } returns token
+        // D7: la carga toma la sesión al empezar (el «no» del menú de «Etiquetas de precio» es de quien la pidió).
+        every { generacion } returns 0L
     }
 
     /** Una petición que se queda esperando hasta que el test la suelta, y luego falla como sin red. */

@@ -30,6 +30,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -42,13 +43,80 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.CreditPack
+import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.articles.presentation.renglonesSiCambiaron
+import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.articles.presentation.coupons.soloDigitosDeLimite
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
+
+/**
+ * hz:5fad4f26:D7: lo que dice el paquete a quien no puede ver el menú (`menu:read`). Al crear, el SERVIDOR pide al menos un
+ * artículo (`createCreditPackSchema`), así que «Crear» se apaga; al editar, los renglones quedan de lectura. PURA.
+ */
+internal fun avisoPaqueteSinMenu(editando: Boolean): String =
+    if (editando) {
+        "Tu puesto no puede ver el menú: el paquete conserva sus artículos, pero no los puedes cambiar."
+    } else {
+        "Tu puesto no puede ver el menú: un paquete necesita al menos un artículo, así que no lo puedes crear."
+    }
+
+/**
+ * hz:5fad4f26:D7 (Codex r1): los renglones que se mandan al editar. Sin leer el menú, ninguno (`null` = el servidor deja los
+ * que tiene): los renglones se ven pero no se tocan. Con él, sólo si cambiaron ([renglonesSiCambiaron]). PURA.
+ */
+internal fun renglonesDelPaquete(
+    puedeLeerElMenu: Boolean,
+    leidos: List<CreditPackItem>?,
+    actuales: List<ArticlesViewModel.CreditPackItemInput>,
+): List<ArticlesViewModel.CreditPackItemInput>? = if (puedeLeerElMenu) renglonesSiCambiaron(leidos, actuales) else null
+
+/**
+ * hz:5fad4f26:D7 (Codex r2): ¿cambió algo en los renglones? Si el «no» del menú llega después de un cambio (2 → 3 créditos), ese
+ * cambio ya no se puede guardar: los renglones regresan a lo guardado y la hoja lo dice ([AVISO_PAQUETE_CAMBIOS_DESCARTADOS]). PURA.
+ */
+internal fun hayCambiosDeRenglones(leidos: List<CreditPackItem>?, actuales: List<ArticlesViewModel.CreditPackItemInput>): Boolean =
+    renglonesSiCambiaron(leidos, actuales) != null
+
+/**
+ * hz:5fad4f26:D7 (Codex r3): ¿«Crear/Guardar» del paquete? Uno NUEVO necesita al menos un renglón con artículo (el SERVIDOR
+ * rechaza `items: []`) y el menú a la vista para elegirlos; al editar, los renglones son opcionales (sin cambios no se mandan). PURA.
+ */
+internal fun paqueteSePuedeGuardar(
+    nombre: String,
+    guardando: Boolean,
+    editando: Boolean,
+    puedeLeerElMenu: Boolean,
+    renglones: List<ArticlesViewModel.CreditPackItemInput>,
+    /** D7 (Codex r4): los artículos del catálogo a la vista; uno del borrador que ya no está ([renglonNoDisponible]) apaga «Crear». */
+    disponibles: Set<String>,
+): Boolean = nombre.isNotBlank() && !guardando && (
+    editando || (puedeLeerElMenu && renglones.isNotEmpty() && renglones.none { renglonNoDisponible(it.productId, disponibles) })
+)
+
+/**
+ * hz:5fad4f26:D7 (Codex r4): el renglón tiene un artículo que ya no está en el catálogo (el DUEÑO lo desactivó mientras el menú
+ * estaba bloqueado). El borrador se conserva, el renglón lo dice ([AVISO_RENGLON_NO_DISPONIBLE]) y «Crear» se apaga hasta
+ * reemplazarlo o quitarlo: el SERVIDOR rechazaría el paquete. PURA.
+ */
+internal fun renglonNoDisponible(productId: String, disponibles: Set<String>): Boolean =
+    productId.isNotBlank() && productId !in disponibles
+
+internal const val AVISO_RENGLON_NO_DISPONIBLE = "Este artículo ya no está disponible: elige otro o quítalo."
+
+/**
+ * hz:5fad4f26:D7 (Codex r5): ¿el renglón dice [AVISO_RENGLON_NO_DISPONIBLE]? En uno nuevo, con el catálogo ya cargado, aunque
+ * haya quedado VACÍO (el DUEÑO desactivó el último artículo). Mientras carga, todavía no se sabe: no se marca. PURA.
+ */
+internal fun marcarRenglonNoDisponible(editando: Boolean, productId: String, disponibles: Set<String>, cargandoCatalogo: Boolean): Boolean =
+    !editando && !cargandoCatalogo && renglonNoDisponible(productId, disponibles)
+
+internal const val AVISO_PAQUETE_CAMBIOS_DESCARTADOS =
+    "Tu puesto no puede ver el menú: los cambios a los artículos no se pueden guardar con este puesto; quedaron como estaban."
 
 // MARK: - Local state class for an item row
 
@@ -58,7 +126,26 @@ private data class CreditPackItemState(
     val key: Long = System.nanoTime(),
     /** D679: renglón Ilimitado. Aquí sólo se conserva (sin cantidad ni cambio de producto); se configura en el DASHBOARD. */
     val unlimited: Boolean = false,
+    /** D7: el nombre que trae el paquete, para enseñarlo aunque no se pueda leer el menú. */
+    val nombre: String = "",
 )
+
+/** Los renglones como los trae el paquete guardado. */
+private fun renglonesGuardados(pack: CreditPack?): List<CreditPackItemState> = pack?.items.orEmpty().map { item ->
+    CreditPackItemState(
+        productId = item.productId,
+        quantity = item.quantity.toString(),
+        key = item.id.hashCode().toLong(),
+        unlimited = item.unlimited,
+        nombre = item.product?.name.orEmpty(),
+    )
+}
+
+/** Lo que se manda de los renglones (los que tienen producto). */
+private fun List<CreditPackItemState>.comoEntrada(): List<ArticlesViewModel.CreditPackItemInput> =
+    filter { it.productId.isNotBlank() }.map {
+        ArticlesViewModel.CreditPackItemInput(productId = it.productId, quantity = it.quantity.toIntOrNull() ?: 1, unlimited = it.unlimited)
+    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,6 +156,12 @@ fun CreditPackFormSheet(
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
     val products by viewModel.products.collectAsState()
+    val cargandoListas by viewModel.isLoading.collectAsState()
+    // D7: sin leer el menú no hay productos que elegir; los renglones que ya tiene se ven y se conservan. También si el
+    // servidor ya negó los productos aunque el permiso guardado en el POS diga que sí (Codex r1).
+    val permisoDelMenu = remember { viewModel.puedeLeerElMenu }
+    val negadas by viewModel.listasNegadas.collectAsState()
+    val puedeLeerElMenu = selectorDisponible(permisoDelMenu, negadas, ArticleSection.PRODUCTS)
 
     // MARK: - Form state
     var name by remember { mutableStateOf(pack?.name ?: "") }
@@ -81,20 +174,22 @@ fun CreditPackFormSheet(
     var maxPerCustomer by remember { mutableStateOf(pack?.maxPerCustomer?.toString() ?: "") }
     var active by remember { mutableStateOf(pack?.active ?: true) }
 
-    val items = remember {
-        mutableStateListOf<CreditPackItemState>().apply {
-            pack?.items?.forEach { item ->
-                add(CreditPackItemState(
-                    productId = item.productId,
-                    quantity = item.quantity.toString(),
-                    key = item.id.hashCode().toLong(),
-                    unlimited = item.unlimited,
-                ))
-            }
-        }
-    }
+    val items = remember { mutableStateListOf<CreditPackItemState>().apply { addAll(renglonesGuardados(pack)) } }
 
     val isEditing = pack != null
+
+    // D7 (Codex r2): si el «no» del menú llega con la hoja abierta, los renglones regresan a lo guardado (lo que no se ve no se
+    // guarda: `items` ya no se manda) y, si había cambios, la hoja lo dice.
+    var cambiosDescartados by remember { mutableStateOf(false) }
+    // Sólo al EDITAR (Codex r3): en uno nuevo el borrador se conserva mientras el menú esté bloqueado; «Crear» se apaga
+    // ([paqueteSePuedeGuardar]) y se prende otra vez si vuelve el permiso, con sus renglones.
+    LaunchedEffect(puedeLeerElMenu) {
+        if (!puedeLeerElMenu && isEditing) {
+            if (hayCambiosDeRenglones(pack?.items, items.comoEntrada())) cambiosDescartados = true
+            items.clear()
+            items.addAll(renglonesGuardados(pack))
+        }
+    }
 
     if (saveError != null) {
         AvoqadoDialog(
@@ -116,15 +211,7 @@ fun CreditPackFormSheet(
             val handle: (Boolean) -> Unit = { ok ->
                 if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
             }
-            val packItems = items
-                .filter { it.productId.isNotBlank() }
-                .map {
-                    ArticlesViewModel.CreditPackItemInput(
-                        productId = it.productId,
-                        quantity = it.quantity.toIntOrNull() ?: 1,
-                        unlimited = it.unlimited,
-                    )
-                }
+            val packItems = items.comoEntrada()
             if (isEditing) {
                 viewModel.updateCreditPack(
                     packId = pack!!.id,
@@ -134,7 +221,7 @@ fun CreditPackFormSheet(
                     validityDays = validityDays.toIntOrNull(),
                     maxPerCustomer = maxPerCustomer.toIntOrNull(),
                     active = active,
-                    items = renglonesSiCambiaron(pack.items, packItems),
+                    items = renglonesDelPaquete(puedeLeerElMenu, pack.items, packItems),
                     onResult = handle,
                 )
             } else {
@@ -150,7 +237,10 @@ fun CreditPackFormSheet(
                 )
             }
         },
-        primaryActionEnabled = name.isNotBlank() && !isSaving,
+        // D7: un paquete nuevo necesita artículos; sin leer el menú no hay cómo elegirlos (el aviso dice por qué).
+        primaryActionEnabled = paqueteSePuedeGuardar(
+            name, isSaving, isEditing, puedeLeerElMenu, items.comoEntrada(), disponibles = products.map { it.id }.toSet(),
+        ),
     ) {
         Column(
             modifier = Modifier
@@ -233,8 +323,20 @@ fun CreditPackFormSheet(
                         CreditPackItemRow(
                             item = item,
                             products = products,
+                            soloLectura = !puedeLeerElMenu,
+                            // D7 (Codex r4 y r5): en uno nuevo, con el catálogo ya cargado (aunque esté vacío), un artículo que ya no está se marca.
+                            noDisponible = marcarRenglonNoDisponible(
+                                editando = isEditing,
+                                productId = item.productId,
+                                disponibles = products.map { it.id }.toSet(),
+                                cargandoCatalogo = cargandoListas && products.isEmpty(),
+                            ),
                             onProductSelected = { productId ->
-                                items[index] = items[index].copy(productId = productId)
+                                // D7: con su nombre, para enseñarlo aunque luego se bloquee el menú (el borrador se conserva).
+                                items[index] = items[index].copy(
+                                    productId = productId,
+                                    nombre = products.firstOrNull { it.id == productId }?.name.orEmpty(),
+                                )
                             },
                             onQuantityChanged = { qty ->
                                 items[index] = items[index].copy(quantity = qty)
@@ -245,14 +347,22 @@ fun CreditPackFormSheet(
                 }
 
                 // "Agregar" button
-                TextButton(
-                    onClick = { items.add(CreditPackItemState()) },
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = null,
+                if (puedeLeerElMenu) {
+                    TextButton(
+                        onClick = { items.add(CreditPackItemState()) },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                        )
+                        Text(text = "Agregar")
+                    }
+                } else {
+                    Text(
+                        text = if (cambiosDescartados) AVISO_PAQUETE_CAMBIOS_DESCARTADOS else avisoPaqueteSinMenu(editando = isEditing),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(text = "Agregar")
                 }
             }
 
@@ -291,6 +401,9 @@ fun CreditPackFormSheet(
 private fun CreditPackItemRow(
     item: CreditPackItemState,
     products: List<com.avoqado.pos.articles.data.model.ArticleProduct>,
+    /** D7: sin leer el menú el renglón se ve (con el nombre que trae el paquete) pero no se cambia ni se quita. */
+    soloLectura: Boolean,
+    noDisponible: Boolean,
     onProductSelected: (String) -> Unit,
     onQuantityChanged: (String) -> Unit,
     onRemove: () -> Unit,
@@ -301,13 +414,13 @@ private fun CreditPackItemRow(
     }
 
     // D679: un renglón Ilimitado no enseña su cantidad (99,999 por dentro) ni deja cambiar o quitar su producto: eso es del panel.
-    if (item.unlimited) {
+    if (item.unlimited || soloLectura) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xxs),
         ) {
             OutlinedTextField(
-                value = selectedProduct?.name ?: "",
+                value = selectedProduct?.name ?: item.nombre,
                 onValueChange = {},
                 readOnly = true,
                 enabled = false,
@@ -316,7 +429,7 @@ private fun CreditPackItemRow(
                 singleLine = true,
             )
             Text(
-                text = "Ilimitado (se configura en el panel)",
+                text = if (item.unlimited) "Ilimitado (se configura en el panel)" else "Cantidad: ${item.quantity}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -324,6 +437,7 @@ private fun CreditPackItemRow(
         return
     }
 
+    Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xxs)) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs),
@@ -335,9 +449,11 @@ private fun CreditPackItemRow(
             modifier = Modifier.weight(1f),
         ) {
             OutlinedTextField(
-                value = selectedProduct?.name ?: "",
+                // D7: el que ya no está se ve con su nombre y en rojo, no como «Seleccionar...».
+                value = selectedProduct?.name ?: item.nombre,
                 onValueChange = {},
                 readOnly = true,
+                isError = noDisponible,
                 label = { Text("Seleccionar...") },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
                 modifier = Modifier
@@ -386,5 +502,13 @@ private fun CreditPackItemRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+    if (noDisponible) {
+        Text(
+            text = AVISO_RENGLON_NO_DISPONIBLE,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
     }
 }
