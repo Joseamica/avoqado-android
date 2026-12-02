@@ -1,5 +1,8 @@
 package com.avoqado.pos.settings.ajustes
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
+import com.avoqado.pos.bloqueo.AjusteDelBloqueo
 import com.avoqado.pos.maquina.TEXTO_SIN_PERMISO
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.PrinterRole
@@ -18,7 +21,7 @@ import org.junit.Test
 class CatalogoDelPosTest {
 
     private val pagina = DestinoDeAjuste.Pagina({})
-    private val contenidos = ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina)
+    private val contenidos = ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina)
 
     private fun ctx(
         esEscritorio: Boolean = false,
@@ -33,10 +36,12 @@ class CatalogoDelPosTest {
         pantallaDelClienteDetectada: Boolean = true,
         barrasEscondidas: Boolean = false,
         modoActual: String = "Mostrador",
+        bloqueoDePantalla: AjusteDelBloqueo = AjusteDelBloqueo(soportado = true),
+        puedeCambiarBloqueo: Boolean = true,
     ) = ContextoDeAjustes(
         esEscritorio, esAdministrador, puedeConfigurarMaquina, venueSlug, impresorasGuardadas, rolesDeImpresoras,
         hayOtrasImpresoras, hayImpresorasDelLocal, puedeEditarImpresorasEnElPanel,
-        pantallaDelClienteDetectada, barrasEscondidas, modoActual,
+        pantallaDelClienteDetectada, barrasEscondidas, modoActual, bloqueoDePantalla, puedeCambiarBloqueo,
     )
 
     private fun catalogo(c: ContextoDeAjustes = ctx()) = catalogoDelPos(c, contenidos)
@@ -49,12 +54,12 @@ class CatalogoDelPosTest {
         assertEquals(
             listOf(
                 IdsDeAjustes.PROPINAS, IdsDeAjustes.IMPRESORAS, IdsDeAjustes.PANTALLA_DEL_CLIENTE,
-                IdsDeAjustes.MODO, IdsDeAjustes.PERSONALIZAR_MENU, IdsDeAjustes.ESCONDER_BARRAS,
+                IdsDeAjustes.MODO, IdsDeAjustes.PERSONALIZAR_MENU, IdsDeAjustes.ESCONDER_BARRAS, IdsDeAjustes.BLOQUEO_DE_PANTALLA,
             ),
-            ids.take(6),
+            ids.take(7),
         )
-        assertEquals(EnElPanelWeb.entries.map(IdsDeAjustes::panel).toSet(), ids.drop(6).toSet())
-        assertEquals(6 + EnElPanelWeb.entries.size, ids.size)
+        assertEquals(EnElPanelWeb.entries.map(IdsDeAjustes::panel).toSet(), ids.drop(7).toSet())
+        assertEquals(7 + EnElPanelWeb.entries.size, ids.size)
     }
 
     @Test
@@ -111,7 +116,8 @@ class CatalogoDelPosTest {
         assertEquals(SeccionDeAjustes.HARDWARE, c.first { it.id == IdsDeAjustes.IMPRESORAS }.seccion)
         assertEquals(SeccionDeAjustes.HARDWARE, c.first { it.id == IdsDeAjustes.PANTALLA_DEL_CLIENTE }.seccion)
         listOf(
-            IdsDeAjustes.MODO, IdsDeAjustes.PERSONALIZAR_MENU, IdsDeAjustes.ESCONDER_BARRAS, IdsDeAjustes.MAQUINA_DE_EFECTIVO,
+            IdsDeAjustes.MODO, IdsDeAjustes.PERSONALIZAR_MENU, IdsDeAjustes.ESCONDER_BARRAS, IdsDeAjustes.BLOQUEO_DE_PANTALLA,
+            IdsDeAjustes.MAQUINA_DE_EFECTIVO,
         ).forEach { id -> assertEquals(SeccionDeAjustes.ESTE_APARATO, c.first { it.id == id }.seccion) }
     }
 
@@ -242,6 +248,7 @@ class CatalogoDelPosTest {
                 "IP de la máquina", "Probar conexión", "Emparejar esta PC con la máquina", "Desemparejar",
                 "Lo que la máquina les debe a clientes", "Imprimir comprobante",
             ),
+            IdsDeAjustes.BLOQUEO_DE_PANTALLA to listOf("Bloquear la pantalla con PIN", "Se bloquea después de", "5 min"),
         )
         val deLaTablet = c.filter { it.destino is DestinoDeAjuste.Pagina }.map { it.id }.toSet()
         assertEquals("falta una entrada de la tablet en la tabla", deLaTablet, adentro.keys)
@@ -298,5 +305,48 @@ class CatalogoDelPosTest {
         assertTrue(
             trae(catalogo(ctx(esEscritorio = true, hayOtrasImpresoras = true)), "Otras impresoras de esta computadora", IdsDeAjustes.IMPRESORAS),
         )
+    }
+
+    @Test
+    fun `bloqueo de pantalla solo si el aparato lo soporta y justo despues de esconder barras`() {
+        assertNull(porId(ctx(bloqueoDePantalla = AjusteDelBloqueo(soportado = false)), IdsDeAjustes.BLOQUEO_DE_PANTALLA))
+        listOf(false, true).forEach { escritorio ->
+            val esteAparato = catalogo(ctx(esEscritorio = escritorio)).filter { it.seccion == SeccionDeAjustes.ESTE_APARATO }.map { it.id }
+            assertEquals(IdsDeAjustes.BLOQUEO_DE_PANTALLA, esteAparato[esteAparato.indexOf(IdsDeAjustes.ESCONDER_BARRAS) + 1])
+        }
+        val b = porId(ctx(), IdsDeAjustes.BLOQUEO_DE_PANTALLA)!!
+        assertEquals("Bloqueo de pantalla", b.titulo)
+        assertEquals(Icons.Outlined.Lock, b.icono)
+        // Quien no puede cambiarlo también lo abre: adentro lo ve en gris (como la hoja de hoy).
+        assertNull(b.razonNoDisponible)
+        assertNull(porId(ctx(puedeCambiarBloqueo = false), IdsDeAjustes.BLOQUEO_DE_PANTALLA)!!.razonNoDisponible)
+    }
+
+    @Test
+    fun `valor del bloqueo`() {
+        fun valor(a: AjusteDelBloqueo) = porId(ctx(bloqueoDePantalla = a), IdsDeAjustes.BLOQUEO_DE_PANTALLA)!!.valor
+        assertEquals("Apagado", valor(AjusteDelBloqueo(prendido = false, minutos = 5, soportado = true)))
+        assertEquals("Prendido · se bloquea a los 5 min", valor(AjusteDelBloqueo(prendido = true, minutos = 5, soportado = true)))
+    }
+
+    @Test
+    fun `el buscador encuentra el bloqueo y solo la frase de permiso que ve quien mira`() {
+        val id = IdsDeAjustes.BLOQUEO_DE_PANTALLA
+        val admin = catalogo(ctx(puedeCambiarBloqueo = true))
+        val cajera = catalogo(ctx(puedeCambiarBloqueo = false))
+        listOf(admin, cajera).forEach { c ->
+            listOf("bloqueo", "5 min", "Bloquear la pantalla con PIN", "sin internet", "kiosco nunca se tapan").forEach {
+                assertTrue("«$it» no trae $id", trae(c, it, id))
+            }
+            AjusteDelBloqueo.MINUTOS.forEach { assertTrue("«$it min» no trae $id", trae(c, "$it min", id)) }
+        }
+        val deAdmin = "Sólo administradores, propietarios y superadmin pueden cambiar esto. En todos los planes."
+        val deLosDemas = "Sólo un administrador o propietario puede cambiarlo. Pídeselo, o lo cambian desde el DASHBOARD."
+        assertTrue(trae(admin, deAdmin, id))
+        assertFalse(trae(admin, deLosDemas, id))
+        assertFalse(trae(admin, "pídeselo", id))
+        assertTrue(trae(cajera, deLosDemas, id))
+        assertFalse(trae(cajera, deAdmin, id))
+        assertFalse(trae(cajera, "superadmin", id))
     }
 }

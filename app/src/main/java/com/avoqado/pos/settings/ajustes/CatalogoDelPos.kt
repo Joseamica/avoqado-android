@@ -9,6 +9,8 @@ import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Tune
+import com.avoqado.pos.bloqueo.AjusteDelBloqueo
+import com.avoqado.pos.bloqueo.subtituloDelBloqueo
 import com.avoqado.pos.maquina.TEXTO_SIN_PERMISO
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.PrinterConnectionType
@@ -29,6 +31,7 @@ object IdsDeAjustes {
     const val PERSONALIZAR_MENU = "personalizar-menu"
     const val ESCONDER_BARRAS = "esconder-barras"
     const val MAQUINA_DE_EFECTIVO = "maquina-de-efectivo"
+    const val BLOQUEO_DE_PANTALLA = "bloqueo-de-pantalla"
 
     fun panel(destino: EnElPanelWeb): String = "panel:${destino.name}"
 }
@@ -51,6 +54,10 @@ data class ContextoDeAjustes(
     val pantallaDelClienteDetectada: Boolean,
     val barrasEscondidas: Boolean,
     val modoActual: String,
+    /** El ajuste del candado de ESTE aparato; la entrada sólo sale si `soportado` (el SERVIDOR ya lo manda). (hz:5e806e4b) */
+    val bloqueoDePantalla: AjusteDelBloqueo,
+    /** ADMIN_UP: lo cambia. Los demás lo abren en gris y leen otra frase de permiso; se indexa sólo la que ve. */
+    val puedeCambiarBloqueo: Boolean,
 )
 
 /** Qué se abre al tocar cada entrada de la tablet: las pantallas que hoy abre la hoja de Ajustes. */
@@ -62,6 +69,7 @@ data class ContenidosDelPos(
     val personalizarMenu: DestinoDeAjuste.Pagina,
     val esconderBarras: DestinoDeAjuste.Pagina,
     val maquinaDeEfectivo: DestinoDeAjuste.Pagina,
+    val bloqueoDePantalla: DestinoDeAjuste.Pagina,
 )
 
 fun valorDeImpresoras(guardadas: Int): String = when (guardadas) {
@@ -181,6 +189,32 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
                 "Salir de la app", "No cierra tu sesión: al volver sigues donde estabas.",
             ),
         ),
+        // Bloqueo de pantalla con PIN (hz:5e806e4b): sólo si el SERVIDOR ya lo manda para este aparato. Quien no puede cambiarlo
+        // también lo abre y lo ve en gris (sin `razonNoDisponible`, como la hoja de antes).
+        EntradaDeAjuste(
+            id = IdsDeAjustes.BLOQUEO_DE_PANTALLA,
+            seccion = SeccionDeAjustes.ESTE_APARATO,
+            titulo = "Bloqueo de pantalla",
+            descripcion = "Pedir PIN si nadie la toca",
+            icono = Icons.Outlined.Lock,
+            destino = contenidos.bloqueoDePantalla,
+            valor = subtituloDelBloqueo(ctx.bloqueoDePantalla),
+            palabras = listOf(
+                "Bloquear la pantalla con PIN",
+                "Si nadie toca la pantalla, se tapa y pide PIN para volver a entrar. Viene apagado.",
+                "Se bloquea después de", "sin que nadie la toque",
+                "Se tapa sólo la pantalla del POS (la que usa el personal), sea la chica o la grande. La pantalla del cliente y el " +
+                    "kiosco nunca se tapan.",
+                // Con nombre en la sesión termina «… la sesión (hoy, <nombre>).»: el nombre no se busca.
+                "Para entrar, cada quien escribe su propio PIN: el sistema reconoce quién es y entra con su nombre y sus permisos, " +
+                    "como «Cambiar usuario». Sin internet sólo entra quien tiene la sesión.",
+                if (ctx.puedeCambiarBloqueo) {
+                    "Sólo administradores, propietarios y superadmin pueden cambiar esto. En todos los planes."
+                } else {
+                    "Sólo un administrador o propietario puede cambiarlo. Pídeselo, o lo cambian desde el DASHBOARD."
+                },
+            ) + AjusteDelBloqueo.MINUTOS.map { "$it min" },
+        ).takeIf { ctx.bloqueoDePantalla.soportado },
         // La QuickPay sólo se conecta a la PC (WINDOWS). Sin permiso se ve en gris y dice cómo entrar.
         EntradaDeAjuste(
             id = IdsDeAjustes.MAQUINA_DE_EFECTIVO,

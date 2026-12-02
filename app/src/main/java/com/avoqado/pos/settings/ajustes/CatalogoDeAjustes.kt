@@ -133,7 +133,7 @@ interface FuenteDeAjuste {
     fun entradas(): List<EntradaDeAjuste>
 }
 
-val FUENTES_DE_AJUSTES: List<FuenteDeAjuste> = emptyList() // aquí se agregará «Bloqueo de pantalla» (hz:5e806e4b)
+val FUENTES_DE_AJUSTES: List<FuenteDeAjuste> = emptyList()
 
 @Composable
 fun entradasDe(fuentes: List<FuenteDeAjuste>): List<EntradaDeAjuste> = fuentes.flatMap { it.entradas() }

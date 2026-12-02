@@ -41,6 +41,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.avoqado.escritorio.ConfiguracionDeAndroid
+import com.avoqado.pos.bloqueo.AjusteDelBloqueo
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.escritorio.BancoDeEscritorio
@@ -468,8 +469,9 @@ class AjustesScreenTest {
             esEscritorio = true, esAdministrador = false, puedeConfigurarMaquina = false, venueSlug = "x",
             impresorasGuardadas = 0, rolesDeImpresoras = emptySet(), hayOtrasImpresoras = false, hayImpresorasDelLocal = false,
             puedeEditarImpresorasEnElPanel = false, pantallaDelClienteDetectada = false, barrasEscondidas = false, modoActual = "Mostrador",
+            bloqueoDePantalla = AjusteDelBloqueo(), puedeCambiarBloqueo = false,
         )
-        montar(base = catalogoDelPos(ctx, ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina)))
+        montar(base = catalogoDelPos(ctx, ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina)))
         buscar("quickpay")
         izquierda(hasTestTag("ajuste:${IdsDeAjustes.MAQUINA_DE_EFECTIVO}")).assertIsNotEnabled()
         izquierda(hasText(TEXTO_SIN_PERMISO)).assertExists()

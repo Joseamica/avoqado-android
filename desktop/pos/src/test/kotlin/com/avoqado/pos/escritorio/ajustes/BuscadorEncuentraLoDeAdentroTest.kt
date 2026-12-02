@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.avoqado.escritorio.ConfiguracionDeAndroid
 import com.avoqado.escritorio.Escritorio
+import com.avoqado.pos.bloqueo.AjusteDelBloqueo
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -36,6 +37,8 @@ import com.avoqado.pos.settings.ajustes.DestinoDeAjuste
 import com.avoqado.pos.settings.ajustes.EntradaDeAjuste
 import com.avoqado.pos.settings.ajustes.IdsDeAjustes
 import com.avoqado.pos.settings.ajustes.catalogoDelPos
+import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -45,7 +48,8 @@ import kotlin.test.assertTrue
  * Abre el «Más» de verdad, entra a cada página del catálogo en su estado de siempre, junta cada texto de la columna derecha y
  * lo escribe en el buscador: tiene que salir esa página. Así un botón, una opción o un aviso nuevo sin su palabra en el
  * catálogo truena aquí, no en la tableta de una cajera. «Impresoras y cajón» se revisa vacía y con una impresora de recibos
- * y una de cocina guardadas, y «Configurar impresora» con la de recibos.
+ * y una de cocina guardadas, y «Configurar impresora» con la de recibos. «Bloqueo de pantalla» se revisa prendido a 5 min y con
+ * quien puede cambiarlo (dueña), sin nombre en la sesión.
  *
  * No se rinde: «Comandas del local» y su «Editar en el panel web» (piden impresoras del panel, que vienen del servidor) y la
  * hoja de una impresora de cocina (lo suyo es lo mismo que la de recibos, menos el cajón). Lo que depende de quién mira lo
@@ -81,6 +85,9 @@ class BuscadorEncuentraLoDeAdentroTest {
             texto.matches(Regex("""\d+( %)?""")) ||
             texto.none(Char::isLetterOrDigit)
 
+    /** El candado prendido a 5 min, como lo manda el SERVIDOR a un aparato que ya lo soporta (hz:5e806e4b). */
+    private val bloqueo = AjusteDelBloqueo(prendido = true, minutos = 5, soportado = true)
+
     /** Las páginas del catálogo (sin las ligas al panel) que ve una dueña en WINDOWS, en su orden. */
     private val paginas: List<EntradaDeAjuste> = run {
         val nada = DestinoDeAjuste.Pagina({})
@@ -88,8 +95,9 @@ class BuscadorEncuentraLoDeAdentroTest {
             esEscritorio = true, esAdministrador = true, puedeConfigurarMaquina = true, venueSlug = null,
             impresorasGuardadas = 0, rolesDeImpresoras = emptySet(), hayOtrasImpresoras = false, hayImpresorasDelLocal = false,
             puedeEditarImpresorasEnElPanel = false, pantallaDelClienteDetectada = false, barrasEscondidas = false, modoActual = "",
+            bloqueoDePantalla = bloqueo, puedeCambiarBloqueo = true,
         )
-        catalogoDelPos(ctx, ContenidosDelPos(nada, nada, nada, nada, nada, nada, nada))
+        catalogoDelPos(ctx, ContenidosDelPos(nada, nada, nada, nada, nada, nada, nada, nada))
             .filter { it.destino is DestinoDeAjuste.Pagina }
     }
 
@@ -133,6 +141,11 @@ class BuscadorEncuentraLoDeAdentroTest {
         banco.preparar()
         // Dueña: ve todas las páginas, también la máquina de efectivo (pide permiso).
         Escritorio.inyector.getInstance(SecureStorage::class.java).userRole = "OWNER"
+        // «Bloqueo de pantalla» sólo sale si el SERVIDOR ya lo manda: sin servidor en la prueba, se pone el ajuste que traería.
+        @Suppress("UNCHECKED_CAST")
+        val ajusteDelBloqueo = TpvSettingsRepository::class.java.getDeclaredField("_bloqueoDePantalla").apply { isAccessible = true }
+            .get(Escritorio.inyector.getInstance(TpvSettingsRepository::class.java)) as MutableStateFlow<AjusteDelBloqueo>
+        ajusteDelBloqueo.value = bloqueo
         val impresoras = Escritorio.inyector.getInstance(PrinterService::class.java)
         setContent {
             CompositionLocalProvider(

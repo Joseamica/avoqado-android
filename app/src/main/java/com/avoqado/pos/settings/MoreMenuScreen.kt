@@ -1168,6 +1168,8 @@ fun MoreMenuScreen(
             pantallaDelClienteDetectada = customerDisplayDetected,
             barrasEscondidas = screenPinned,
             modoActual = currentMode.displayName,
+            bloqueoDePantalla = bloqueoDePantalla,
+            puedeCambiarBloqueo = viewModel.puedeCambiarBloqueo,
         )
         val contenidos = ContenidosDelPos(
             propinas = DestinoDeAjuste.Pagina(contenido = { c ->
@@ -1239,6 +1241,16 @@ fun MoreMenuScreen(
             }),
             // Sólo WINDOWS (el catálogo no la ofrece en ANDROID); sin permiso se ve en gris y no se abre.
             maquinaDeEfectivo = DestinoDeAjuste.Pagina(contenido = { c -> PaginaDeLaMaquina(c) }),
+            // Bloqueo de pantalla con PIN (hz:5e806e4b): editable con ADMIN_UP; los demás lo ven en gris.
+            bloqueoDePantalla = DestinoDeAjuste.Pagina(contenido = {
+                com.avoqado.pos.bloqueo.ContenidoDelBloqueoDePantalla(
+                    ajuste = bloqueoDePantalla,
+                    puedeCambiar = viewModel.puedeCambiarBloqueo,
+                    nombreDeLaSesion = viewModel.userDisplayName,
+                    onGuardar = viewModel::guardarBloqueoDePantalla,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }),
         )
         VentanaDeAjustes(
             entradas = combinar(catalogoDelPos(contexto, contenidos), entradasDe(FUENTES_DE_AJUSTES)),
