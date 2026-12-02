@@ -61,6 +61,9 @@ class ModificadoresFalloParcialTest {
     private val peticiones = mutableListOf<String>()
     private val avisosALaHoja = mutableListOf<Pair<Int, String>>()
     private var siguienteId = 1
+    /** Las filas que la hoja debe regresar porque el SERVIDOR las dejó activas (D10). */
+    private val siguenEnLaHoja = mutableListOf<String>()
+    private var recargas = 0
     private var falla: (String) -> Boolean = { false }
     private var seCortaLaRespuesta: (String) -> Boolean = { false }
     private var motivoDelRechazo: String? = motivo
@@ -106,6 +109,11 @@ class ModificadoresFalloParcialTest {
         every { repository.clearError() } answers { repositoryError.value = null }
 
         coEvery { repository.updateModifierGroup("g", any()) } answers { responde("PATCH grupo") { true } }
+        coEvery { repository.fetchModifierGroups() } answers {
+            recargas++
+            listaViva.value = loQueDevuelveLaLista()
+            Result.success(Unit)
+        }
         coEvery { repository.updateModifier("g", any(), any()) } answers {
             val id = secondArg<String>()
             val payload = thirdArg<String>()
@@ -494,6 +502,7 @@ class ModificadoresFalloParcialTest {
             minSelections = minimo,
             originalModifiers = originales,
             currentModifiers = hoja,
+            onSiguenActivas = { siguenEnLaHoja += it },
             onResult = { resultado = it },
         )
         advanceUntilIdle()
@@ -517,8 +526,35 @@ class ModificadoresFalloParcialTest {
         val resultado = guardarGrupoRequerido(viewModel(), originales, hoja, minimo = 2, multiple = true)
 
         assertEquals(false, resultado)
-        assertEquals(noAlcanza, repositoryError.value)
+        assertEquals("Se guardaron los demás cambios. «Viejo» sigue activa: $noAlcanza", repositoryError.value)
         assertEquals(listOf("m-viejo", "m-uno"), activos().map { it.id })
+    }
+
+    // Codex r1 #3 de D10: el nombre y el precio ya se guardaron cuando el SERVIDOR rechaza quitar «Roja». La hoja no puede decir sólo
+    // «No se pudo guardar» ni esconder «Roja» como si se hubiera quitado: recarga el grupo, la regresa y dice qué sí se guardó.
+    @Test
+    fun `D10, rechazado tras guardar un precio, la hoja recarga, regresa Roja y dice que se guardo y por que sigue`() = runTest {
+        val originales = abreLaHojaCon(
+            ArticleModifier(id = "m-verde", name = "Verde", price = 1.0),
+            ArticleModifier(id = "m-roja", name = "Roja", price = 0.0),
+        )
+        val hoja = listOf(
+            InlineModifier(id = "m-verde", name = "Verde", price = 2.0),
+            InlineModifier(id = "m-roja", name = "Roja", price = 0.0, isDeleted = true),
+        )
+        falla = { it == "ARCHIVA m-roja" }
+        motivoDelRechazo = noAlcanza
+        val vm = viewModel()
+        recargas = 0
+
+        val resultado = guardarGrupoRequerido(vm, originales, hoja, minimo = 2, multiple = true)
+
+        assertEquals(false, resultado)
+        assertEquals("Se guardaron los demás cambios. «Roja» sigue activa: $noAlcanza", repositoryError.value)
+        assertEquals(listOf("m-roja"), siguenEnLaHoja)
+        assertEquals(1, recargas)
+        assertEquals(2.0, enServidor.first { it.id == "m-verde" }.price)
+        assertEquals(listOf("m-verde", "m-roja"), activos().map { it.id })
     }
 
     @Test
