@@ -35,6 +35,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import com.avoqado.pos.core.data.network.ErrorNotifier
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
+import com.avoqado.pos.core.data.network.SelloDePeticion
 import com.avoqado.pos.core.domain.PermisosRealesDelServer
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
@@ -93,6 +94,10 @@ class DescuentoSinLeerElMenuTest {
     private val secureStorage = mockk<SecureStorage>(relaxed = true) {
         every { venueId } returns "venue-1"
         every { accessToken } returns "token"
+        // El candado de la sesión, como el de verdad: corre el efecto sólo si sigue la generación del sello.
+        every { siSigueLaGeneracion(any(), any()) } answers {
+            (this@mockk.generacion == firstArg<Long>()).also { sigue -> if (sigue) secondArg<() -> Unit>()() }
+        }
     }
 
     private fun sesion(rol: String, permisos: List<String>, vigente: Boolean = permisos.isNotEmpty()) {
@@ -659,6 +664,21 @@ class DescuentoSinLeerElMenuTest {
         assertFalse("el «no» era de quien salió", productos.menuNegado.value)
         soltar.countDown()
         trabajo.join()
+    }
+
+    @Test
+    fun `el no del menu se publica bajo el candado de la sesion y la carga de fondo sale sellada (Codex r4)`() = runTest {
+        // La revisión de afuera dice «sigue la sesión 1», pero bajo el candado ya entró otra persona por PIN: entre mirar y
+        // publicar se coló el relevo. El aviso no se publica; y la petición de fondo lleva el sello de la sesión que la pidió.
+        every { secureStorage.generacion } returns 1L
+        every { secureStorage.siSigueLaGeneracion(1L, any()) } returns false
+        respuestas["/products"] = sinPermiso("menu:read")
+        val productos = ProductsRepository(secureStorage, cliente, mockk<PayloadCache>(relaxed = true))
+
+        productos.fetchProducts(enSegundoPlano = true)
+
+        assertFalse("el «no» no se le queda a quien entró", productos.menuNegado.value)
+        assertEquals(1L, enviadas.single().tag(SelloDePeticion::class.java)?.generacion)
     }
 
     @Test
