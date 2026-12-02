@@ -53,6 +53,8 @@ class CustomerCreditsGrantTest {
         every { roles.canManageCustomers } returns true
         every { roles.canReadCreditPacks } returns true
         every { repo.creditPacks } returns MutableStateFlow(emptyList())
+        // hz:5fad4f26:D4: la ficha tira los paquetes de quien salió antes de leer la lista; aquí la sesión no cambia.
+        every { repo.vaciarSiCambioLaSesion() } returns false
         return CustomerCreditsViewModel(repo, queue, roles)
     }
 
