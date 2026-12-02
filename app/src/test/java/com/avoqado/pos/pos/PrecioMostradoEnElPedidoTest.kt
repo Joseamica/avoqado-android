@@ -363,6 +363,8 @@ class PrecioMostradoEnElPedidoTest {
     private val almacen = mockk<SecureStorage> {
         every { venueId } returns "venue-a"
         every { accessToken } returns "token"
+        // D7: la carga toma la sesión al empezar (el «no» del menú de «Etiquetas de precio» es de quien la pidió).
+        every { generacion } returns 0L
     }
 
     private fun cliente(body: String?): OkHttpClient {

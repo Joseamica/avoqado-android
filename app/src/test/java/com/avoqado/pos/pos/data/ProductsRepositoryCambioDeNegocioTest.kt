@@ -34,6 +34,8 @@ class ProductsRepositoryCambioDeNegocioTest {
     private val almacen = mockk<SecureStorage> {
         every { venueId } answers { negocioActual }
         every { accessToken } returns "token"
+        // D7: la carga toma la sesión al empezar (el «no» del menú de «Etiquetas de precio» es de quien la pidió).
+        every { generacion } returns 0L
     }
     private val cache = mockk<PayloadCache>(relaxed = true) {
         coEvery { load(any(), any()) } returns null
