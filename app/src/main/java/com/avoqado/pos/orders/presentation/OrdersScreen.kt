@@ -404,13 +404,14 @@ private fun OrderListView(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val orders by viewModel.orders.collectAsState()
+    val lista by viewModel.lista.collectAsState() // D6: filas y aviso con la regla de lo elegido
+    val orders = lista.filas
     val isLoading by viewModel.isLoading.collectAsState()
     val isLoadingMore by viewModel.isLoadingMore.collectAsState()
     val searchText by viewModel.searchText.collectAsState()
     val statusFilter by viewModel.statusFilter.collectAsState()
     val selectedOrderId by viewModel.selectedOrderId.collectAsState()
-    val avisoDeLaLista by viewModel.avisoDeLaLista.collectAsState()
+    val avisoDeLaLista = lista.aviso
     // Frescura: a qué hora se leyó del SERVIDOR lo que se ve (null = la copia); «Cobrada en <caja>» gana si el registro es más nuevo.
     val lecturaDelServidorEn by viewModel.lecturaDelServidorEn.collectAsState()
 

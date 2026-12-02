@@ -1112,14 +1112,14 @@ class PedidoSeAbreAlVolverLaRedTest {
 
         alcanzable.value = false; runCurrent() // se fue la red: la lista dice de qué hora es
         org.junit.Assert.assertNotNull(vm.copiaVistaA.value)
-        org.junit.Assert.assertNotNull(vm.avisoDeLaLista.value)
+        org.junit.Assert.assertNotNull(vm.lista.value.aviso)
 
         io.mockk.coEvery { repository.fetchOrders(any(), any(), any(), any()) } answers { pedidas++; pagina("B") }
         alcanzable.value = true; runCurrent()
         assertEquals("al volver la red se pide sola", 2, pedidas)
         assertNull(vm.copiaVistaA.value)
-        assertNull(vm.avisoDeLaLista.value)
-        assertEquals(listOf("B"), vm.orders.value.map { it.id })
+        assertNull(vm.lista.value.aviso)
+        assertEquals(listOf("B"), vm.lista.value.filas.map { it.id })
     }
 
     @Test fun `tocar otro pedido corta la reapertura del anterior`() = runTest {
@@ -1156,7 +1156,7 @@ class PedidoSeAbreAlVolverLaRedTest {
         alcanzable.value = false; runCurrent() // …y la bandera después
         io.mockk.coVerify(exactly = 0) { repository.alPerderLaRed() }
         assertEquals("como develop", "Error al cargar detalle de orden", vm.errorMessage.value)
-        assertNull(vm.avisoDeLaLista.value)
+        assertNull(vm.lista.value.aviso)
     }
 
     @Test fun `sin red del aparato o sin nadie que conteste si se fue la red`() = runTest {
