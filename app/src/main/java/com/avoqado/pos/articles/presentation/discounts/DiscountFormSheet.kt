@@ -89,8 +89,9 @@ fun DiscountFormSheet(
 
     LaunchedEffect(Unit) { viewModel.cargarListasDelDescuento() }
 
-    // D7 (Codex r2): si el «no» del menú llega con la hoja abierta, lo que ya no se ve no se guarda: el alcance vuelve a
-    // «Orden» (o al que ya tenía) y la selección a la guardada. «Crear/Guardar» tampoco manda un alcance que no se puede elegir.
+    // D7 (Codex r2 y r3): si el «no» del menú llega con la hoja abierta, lo que ya no se ve no se guarda. Al editar, el
+    // alcance vuelve al guardado (si el elegido ya no se puede) y la selección a la guardada; en uno nuevo el alcance no
+    // cambia solo: se limpia su selección y «Crear» queda apagado ([alcanceValido]) hasta que elija «Orden».
     LaunchedEffect(puedeLeerElMenu) {
         if (!puedeLeerElMenu) {
             scope = alcanceAlPerderElMenu(scope, discount?.discountScope)
@@ -244,7 +245,7 @@ fun DiscountFormSheet(
                     }
                 }
 
-                avisoSinMenu(puedeLeerElMenu, discount?.discountScope)?.let { aviso ->
+                avisoSinMenu(puedeLeerElMenu, discount?.discountScope, scope)?.let { aviso ->
                     Text(
                         text = aviso,
                         style = MaterialTheme.typography.bodySmall,
@@ -403,11 +404,16 @@ internal fun alcanceTocado(guardado: AdminDiscount, alcance: DiscountScope, item
     }
 
 /**
- * hz:5fad4f26:D7 (Codex r2): el alcance cuando llega el «no» del menú con la hoja abierta. Si ya no se puede elegir (artículos
- * o categorías que no son los guardados), vuelve a «Orden»: la hoja ya no lo enseña y «Crear» no lo puede mandar. PURA.
+ * hz:5fad4f26:D7 (Codex r2 y r3): el alcance cuando llega el «no» del menú con la hoja abierta.
+ * - Al editar, si el elegido ya no se puede elegir (artículos o categorías que no son los guardados), vuelve al GUARDADO:
+ *   pasarlo a «Orden» dejaba el descuento para toda la cuenta al guardar.
+ * - En uno nuevo no cambia solo: la persona elige «Orden»; mientras, «Crear» queda apagado. PURA.
  */
-internal fun alcanceAlPerderElMenu(alcance: DiscountScope, alcanceGuardado: DiscountScope?): DiscountScope =
-    if (alcanceElegible(alcance, puedeLeerElMenu = false, alcanceGuardado = alcanceGuardado)) alcance else DiscountScope.ORDER
+internal fun alcanceAlPerderElMenu(alcance: DiscountScope, alcanceGuardado: DiscountScope?): DiscountScope = when {
+    alcanceGuardado == null -> alcance
+    alcanceElegible(alcance, puedeLeerElMenu = false, alcanceGuardado = alcanceGuardado) -> alcance
+    else -> alcanceGuardado
+}
 
 /** Los alcances que se eligen de una lista del menú (`menu:read`). */
 private fun DiscountScope.pideElMenu(): Boolean = this == DiscountScope.ITEM || this == DiscountScope.CATEGORY
@@ -420,11 +426,18 @@ internal fun alcanceElegible(alcance: DiscountScope, puedeLeerElMenu: Boolean, a
     puedeLeerElMenu || !alcance.pideElMenu() || alcance == alcanceGuardado
 
 /** hz:5fad4f26:D7: lo que la hoja le dice a quien no puede leer el menú, bajo «Alcance»; `null` si puede. PURA. */
-internal fun avisoSinMenu(puedeLeerElMenu: Boolean, alcanceGuardado: DiscountScope?): String? = when {
+internal fun avisoSinMenu(
+    puedeLeerElMenu: Boolean,
+    alcanceGuardado: DiscountScope?,
+    /** D7 (Codex r3): en uno nuevo que se quedó en «Artículo» o «Categoría», se le dice cómo crearlo. */
+    alcanceActual: DiscountScope? = null,
+): String? = when {
     puedeLeerElMenu -> null
     alcanceGuardado == DiscountScope.ITEM ->
         "Tu puesto no puede ver el menú: este descuento conserva los artículos que ya tiene, pero no los puedes cambiar."
     alcanceGuardado == DiscountScope.CATEGORY ->
         "Tu puesto no puede ver el menú: este descuento conserva las categorías que ya tiene, pero no las puedes cambiar."
+    alcanceActual?.pideElMenu() == true ->
+        "Tu puesto no puede ver el menú: este descuento sólo puede ser para toda la cuenta. Elige «${DiscountScope.ORDER.label}» para crearlo."
     else -> "Tu puesto no puede ver el menú: este descuento sólo puede ser para toda la cuenta."
 }

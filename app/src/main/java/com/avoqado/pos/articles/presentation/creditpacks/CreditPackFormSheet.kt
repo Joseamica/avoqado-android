@@ -82,6 +82,18 @@ internal fun renglonesDelPaquete(
 internal fun hayCambiosDeRenglones(leidos: List<CreditPackItem>?, actuales: List<ArticlesViewModel.CreditPackItemInput>): Boolean =
     renglonesSiCambiaron(leidos, actuales) != null
 
+/**
+ * hz:5fad4f26:D7 (Codex r3): ¿«Crear/Guardar» del paquete? Uno NUEVO necesita al menos un renglón con artículo (el SERVIDOR
+ * rechaza `items: []`) y el menú a la vista para elegirlos; al editar, los renglones son opcionales (sin cambios no se mandan). PURA.
+ */
+internal fun paqueteSePuedeGuardar(
+    nombre: String,
+    guardando: Boolean,
+    editando: Boolean,
+    puedeLeerElMenu: Boolean,
+    renglones: List<ArticlesViewModel.CreditPackItemInput>,
+): Boolean = nombre.isNotBlank() && !guardando && (editando || (puedeLeerElMenu && renglones.isNotEmpty()))
+
 internal const val AVISO_PAQUETE_CAMBIOS_DESCARTADOS =
     "Tu puesto no puede ver el menú: los cambios a los artículos no se pueden guardar con este puesto; quedaron como estaban."
 
@@ -147,9 +159,11 @@ fun CreditPackFormSheet(
     // D7 (Codex r2): si el «no» del menú llega con la hoja abierta, los renglones regresan a lo guardado (lo que no se ve no se
     // guarda: `items` ya no se manda) y, si había cambios, la hoja lo dice.
     var cambiosDescartados by remember { mutableStateOf(false) }
+    // Sólo al EDITAR (Codex r3): en uno nuevo el borrador se conserva mientras el menú esté bloqueado; «Crear» se apaga
+    // ([paqueteSePuedeGuardar]) y se prende otra vez si vuelve el permiso, con sus renglones.
     LaunchedEffect(puedeLeerElMenu) {
-        if (!puedeLeerElMenu) {
-            if (isEditing && hayCambiosDeRenglones(pack?.items, items.comoEntrada())) cambiosDescartados = true
+        if (!puedeLeerElMenu && isEditing) {
+            if (hayCambiosDeRenglones(pack?.items, items.comoEntrada())) cambiosDescartados = true
             items.clear()
             items.addAll(renglonesGuardados(pack))
         }
@@ -202,7 +216,7 @@ fun CreditPackFormSheet(
             }
         },
         // D7: un paquete nuevo necesita artículos; sin leer el menú no hay cómo elegirlos (el aviso dice por qué).
-        primaryActionEnabled = name.isNotBlank() && !isSaving && (isEditing || puedeLeerElMenu),
+        primaryActionEnabled = paqueteSePuedeGuardar(name, isSaving, isEditing, puedeLeerElMenu, items.comoEntrada()),
     ) {
         Column(
             modifier = Modifier
@@ -287,7 +301,11 @@ fun CreditPackFormSheet(
                             products = products,
                             soloLectura = !puedeLeerElMenu,
                             onProductSelected = { productId ->
-                                items[index] = items[index].copy(productId = productId)
+                                // D7: con su nombre, para enseñarlo aunque luego se bloquee el menú (el borrador se conserva).
+                                items[index] = items[index].copy(
+                                    productId = productId,
+                                    nombre = products.firstOrNull { it.id == productId }?.name.orEmpty(),
+                                )
                             },
                             onQuantityChanged = { qty ->
                                 items[index] = items[index].copy(quantity = qty)
