@@ -1861,20 +1861,27 @@ fun CheckoutScreen(
     }
 
     unknownBarcode?.let { scannedCode ->
+        // hz:5fad4f26:D4: «Crear nuevo» se ofrecía a todos y el servidor rechazaba el alta de quien no tiene
+        // `tpv-products:write`. Mismo candado que el mosaico «Crear producto».
+        val puedeCrear = roleManager?.canCreateProducts != false
         AvoqadoDialog(
             title = "Producto no encontrado",
-            description = "No existe un producto con el código $scannedCode. ¿Quieres crear uno nuevo?",
+            description = textoDeCodigoDesconocido(scannedCode, puedeCrear),
             onDismiss = { unknownBarcode = null },
             actionButton = {
-                PrimaryButton(
-                    text = "Crear nuevo",
-                    onClick = {
-                        createProductInitialGtin = scannedCode
-                        unknownBarcode = null
-                        showCreateProduct = true
-                    },
-                    fullWidth = true,
-                )
+                if (puedeCrear) {
+                    PrimaryButton(
+                        text = "Crear nuevo",
+                        onClick = {
+                            createProductInitialGtin = scannedCode
+                            unknownBarcode = null
+                            showCreateProduct = true
+                        },
+                        fullWidth = true,
+                    )
+                } else {
+                    PrimaryButton(text = "Entendido", onClick = { unknownBarcode = null }, fullWidth = true)
+                }
             },
         ) {}
     }
@@ -3515,3 +3522,11 @@ private fun AvisoSaldoDeVales(saldo: com.avoqado.pos.pos.presentation.cart.Saldo
 }
 
 internal fun codigoEntraALaVenta(cobroAbierto: Boolean, emitiendoVale: Boolean): Boolean = !cobroAbierto && !emitiendoVale
+
+/** Lo que dice el aviso de un código que no es de ningún producto: sólo invita a crearlo a quien puede (D4). PURA. */
+internal fun textoDeCodigoDesconocido(codigo: String, puedeCrear: Boolean): String =
+    if (puedeCrear) {
+        "No existe un producto con el código $codigo. ¿Quieres crear uno nuevo?"
+    } else {
+        "No existe un producto con el código $codigo. Pídele a quien administra el negocio que lo dé de alta."
+    }

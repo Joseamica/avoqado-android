@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.AdminDiscount
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
 import com.avoqado.pos.designsystem.components.BotonDeMasAcciones
@@ -54,6 +55,10 @@ private val SuccessSubtleBg = Success.copy(alpha = 0.15f)
 
 @Composable
 fun DiscountListView(viewModel: ArticlesViewModel) {
+    // hz:5fad4f26:D4: cada botón sale sólo si el SERVIDOR va a aceptar esa llamada.
+    val puedeCrear = viewModel.puede(AccionDeArticulos.CREAR_DESCUENTO)
+    val puedeEditar = viewModel.puede(AccionDeArticulos.EDITAR_DESCUENTO)
+    val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_DESCUENTO)
     val discounts by viewModel.discounts.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
 
@@ -104,7 +109,7 @@ fun DiscountListView(viewModel: ArticlesViewModel) {
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.weight(1f))
-            Box(
+            if (puedeCrear) Box(
                 modifier = Modifier
                     .size(if (denseListMode) 34.dp else 36.dp)
                     .background(
@@ -168,9 +173,9 @@ fun DiscountListView(viewModel: ArticlesViewModel) {
                         denseMode = denseListMode,
                         horizontalPadding = contentHorizontalPadding,
                         rowVerticalPadding = rowVerticalPadding,
-                        onTap = { editingDiscount = discount },
-                        onEdit = { editingDiscount = discount },
-                        onDelete = { deletingDiscount = discount },
+                        onTap = { if (puedeEditar) editingDiscount = discount },
+                        onEdit = { editingDiscount = discount }.takeIf { puedeEditar },
+                        onDelete = { deletingDiscount = discount }.takeIf { puedeEliminar },
                     )
                 }
             }
@@ -217,19 +222,21 @@ private fun DiscountRow(
     horizontalPadding: androidx.compose.ui.unit.Dp,
     rowVerticalPadding: androidx.compose.ui.unit.Dp,
     onTap: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    // Sin «Editar» ni «Eliminar» que ofrecer no hay menú: ni mantener presionado, ni clic derecho, ni «⋯» (D4).
+    val hayMenu = onEdit != null || onDelete != null
     val isActive = discount.active ?: false
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clicDerecho { showMenu = true }   // mouse: clic derecho = mantener presionado (D9, 20-nov)
+            .clicDerecho { showMenu = hayMenu }   // mouse: clic derecho = mantener presionado (D9, 20-nov)
             .combinedClickable(
                 onClick = { onTap() },
-                onLongClick = { showMenu = true },
+                onLongClick = { showMenu = hayMenu },
             )
             .padding(
                 horizontal = horizontalPadding,
@@ -296,14 +303,14 @@ private fun DiscountRow(
                 expanded = showMenu,
                 onDismissRequest = { showMenu = false },
             ) {
-                DropdownMenuItem(
+                if (onEdit != null) DropdownMenuItem(
                     text = { Text("Editar") },
                     onClick = {
                         showMenu = false
                         onEdit()
                     },
                 )
-                DropdownMenuItem(
+                if (onDelete != null) DropdownMenuItem(
                     text = {
                         Text(
                             text = "Eliminar",
@@ -318,7 +325,7 @@ private fun DiscountRow(
             }
         }
         // Windows: el mismo menú con un clic, a la vista (D9, 20-nov). En ANDROID no se pinta.
-        BotonDeMasAcciones(onClick = { showMenu = true })
+        if (hayMenu) BotonDeMasAcciones(onClick = { showMenu = true })
     }
 
     // Divider

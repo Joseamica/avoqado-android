@@ -53,6 +53,7 @@ import com.avoqado.pos.articles.data.model.ProductType
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import com.avoqado.pos.articles.data.AVISO_CATALOGO_GUARDADO
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.designsystem.components.BotonDeMasAcciones
 import com.avoqado.pos.designsystem.components.clicDerecho
@@ -66,6 +67,10 @@ import com.avoqado.pos.inventory.presentation.PriceLabelSheet
 
 @Composable
 fun ProductListView(viewModel: ArticlesViewModel) {
+    // hz:5fad4f26:D4: cada botón sale sólo si el SERVIDOR va a aceptar esa llamada.
+    val puedeCrear = viewModel.puede(AccionDeArticulos.CREAR_PRODUCTO)
+    val puedeEditar = viewModel.puede(AccionDeArticulos.EDITAR_PRODUCTO)
+    val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_PRODUCTO)
     val products by viewModel.products.collectAsState()
     val categories by viewModel.categories.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
@@ -132,7 +137,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.weight(1f))
-            Box(
+            if (puedeCrear) Box(
                 modifier = Modifier
                     .size(if (denseListMode) 34.dp else 36.dp)
                     .background(
@@ -192,7 +197,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
-                    Text(
+                    if (puedeCrear) Text(
                         text = "Crea tu primer artículo para empezar",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -202,8 +207,8 @@ fun ProductListView(viewModel: ArticlesViewModel) {
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                // MARK: - Quick-add inline row
-                item {
+                // MARK: - Quick-add inline row (es un alta: sólo con permiso de crear, D4)
+                if (puedeCrear) item {
                     QuickAddRow(
                         name = quickAddName,
                         price = quickAddPrice,
@@ -250,8 +255,8 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                         rowVerticalPadding = rowVerticalPadding,
                         leadingVisualSize = leadingVisualSize,
                         onTap = { editingProduct = product },
-                        onEdit = { editingProduct = product },
-                        onDelete = { deletingProduct = product },
+                        onEdit = { editingProduct = product }.takeIf { puedeEditar },
+                        onDelete = { deletingProduct = product }.takeIf { puedeEliminar },
                         // Etiquetas de precio (PRO), con este artículo ya elegido.
                         onPrintLabel = { labelProductId = product.id },
                     )
@@ -421,8 +426,8 @@ private fun ProductRow(
     rowVerticalPadding: androidx.compose.ui.unit.Dp,
     leadingVisualSize: androidx.compose.ui.unit.Dp,
     onTap: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
     onPrintLabel: () -> Unit = {},
 ) {
     var showMenu by remember { mutableStateOf(false) }
@@ -487,7 +492,7 @@ private fun ProductRow(
                 expanded = showMenu,
                 onDismissRequest = { showMenu = false },
             ) {
-                DropdownMenuItem(
+                if (onEdit != null) DropdownMenuItem(
                     text = { Text("Editar") },
                     onClick = {
                         showMenu = false
@@ -501,7 +506,7 @@ private fun ProductRow(
                         onPrintLabel()
                     },
                 )
-                DropdownMenuItem(
+                if (onDelete != null) DropdownMenuItem(
                     text = {
                         Text(
                             text = "Eliminar",

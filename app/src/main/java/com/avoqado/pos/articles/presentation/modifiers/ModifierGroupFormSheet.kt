@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.ModifierGroup
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.articles.presentation.coupons.soloDigitosDeLimite
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
@@ -291,8 +292,8 @@ fun ModifierGroupFormSheet(
                     }
                 }
 
-                // "Agregar" button
-                TextButton(
+                // "Agregar" button. Una opción nueva es un alta (`menu:create`): quien sólo puede editar no la ve (D4).
+                if (viewModel.puede(AccionDeArticulos.CREAR_MODIFICADORES)) TextButton(
                     onClick = { modifiers.add(InlineModifierState()) },
                 ) {
                     Icon(

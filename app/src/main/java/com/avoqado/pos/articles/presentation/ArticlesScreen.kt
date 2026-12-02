@@ -90,10 +90,8 @@ private fun TabletArticlesLayout(
     val selectedSection by viewModel.selectedSection.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
-    val visibleSections = remember {
-        // Próximamente: habilitar sección "Opciones" cuando esté lista para producción.
-        ArticleSection.entries.filterNot { it == ArticleSection.OPTIONS }
-    }
+    // hz:5fad4f26:D4: sólo las secciones donde a quien está adentro le queda algo que hacer (`AccionDeArticulos`).
+    val visibleSections = viewModel.seccionesVisibles()
 
     LaunchedEffect(errorMessage) {
         errorMessage?.let {
@@ -178,10 +176,8 @@ private fun PhoneArticlesLayout(
 ) {
     val errorMessage by viewModel.errorMessage.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
-    val visibleSections = remember {
-        // Próximamente: habilitar sección "Opciones" cuando esté lista para producción.
-        ArticleSection.entries.filterNot { it == ArticleSection.OPTIONS }
-    }
+    // hz:5fad4f26:D4: sólo las secciones donde a quien está adentro le queda algo que hacer (`AccionDeArticulos`).
+    val visibleSections = viewModel.seccionesVisibles()
 
     LaunchedEffect(errorMessage) {
         errorMessage?.let {

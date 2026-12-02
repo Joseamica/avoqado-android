@@ -83,7 +83,9 @@ fun CreateProductView(
     val coroutineScope = rememberCoroutineScope()
     val canSave = name.isNotBlank() &&
         price.isNotBlank() &&
-        selectedCategory != null &&
+        // D4: sin lista de categorías (el negocio no tiene, o quien crea no puede leerlas: `menu:read`) no se exige una;
+        // el servidor acepta el alta sin categoría.
+        (selectedCategory != null || menuCategories.isEmpty()) &&
         (productType != "CLASS" || (durationMinutes.toIntOrNull() ?: 0) > 0) &&
         (productType != "CLASS" || (maxParticipants.toIntOrNull() ?: 0) > 0)
 
@@ -137,14 +139,13 @@ fun CreateProductView(
                 Button(
                     onClick = {
                         val priceDouble = price.toDoubleOrNull() ?: return@Button
-                        val category = selectedCategory ?: return@Button
                         isSaving = true
                         coroutineScope.launch {
                             val request = CreateProductRequest(
                                 name = name,
                                 price = priceDouble,
                                 type = productType,
-                                categoryId = category.id,
+                                categoryId = selectedCategory?.id,
                                 sku = sku.ifBlank { null },
                                 gtin = gtin.ifBlank { null },
                                 duration = durationMinutes.toIntOrNull(),

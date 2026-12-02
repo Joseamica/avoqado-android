@@ -100,6 +100,8 @@ class CustomerCreditsViewModel @Inject constructor(
         // Product grids are shared by several roles. Memberships are optional:
         // do not issue a request that the effective venue permissions already
         // tell us will be rejected (and would surface as a global 403 toast).
+        // hz:5fad4f26:D4: antes de decidir no pedir nada, se tiran los paquetes que dejó en memoria quien salió.
+        articlesRepository.vaciarSiCambioLaSesion()
         if (!roleManager.canReadCreditPacks) return
         // Y aunque el espejo de permisos del cliente se desfase del server, el
         // 403 tampoco puede saltar: esta precarga la dispara pintar la pantalla.

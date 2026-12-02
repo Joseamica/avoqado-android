@@ -14,6 +14,7 @@ import com.avoqado.pos.articles.data.model.ProductOption
 import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.data.model.RawMaterial
 import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +39,7 @@ class ArticlesViewModel @Inject constructor(
     private val repository: ArticlesRepository,
     private val planManager: PlanManager,
     refreshGateFactory: RefreshGateFactory,
+    private val roleManager: RoleManager,
 ) : ViewModel() {
 
     // MARK: - Refresco (spec estrategia-de-refresco)
@@ -61,6 +63,25 @@ class ArticlesViewModel @Inject constructor(
     val promotionsTierLabel: String
         get() = planManager.requiredTierLabel("PROMOTIONS") ?: "Pro"
 
+    // MARK: - Permisos por botón (hz:5fad4f26:D4)
+
+    /** ¿Se le ofrece este botón a quien está adentro? El permiso que el SERVIDOR pide en esa llamada ([AccionDeArticulos]). */
+    fun puede(accion: AccionDeArticulos): Boolean = roleManager.puedeEnArticulos(accion.permiso)
+
+    /** Las secciones donde le queda algo que hacer; las demás no se listan. */
+    fun seccionesVisibles(): List<ArticleSection> = AccionDeArticulos.seccionesVisibles(::puede)
+
+    /**
+     * El mismo candado en la acción, por si llega sin botón (una hoja que ya estaba abierta cuando cambió el permiso):
+     * no sale ninguna llamada, deja el motivo donde la hoja ya lo lee y contesta `false`. `true` = hay que detenerse.
+     */
+    private fun sinPermiso(accion: AccionDeArticulos, onResult: (Boolean) -> Unit = {}): Boolean {
+        if (puede(accion)) return false
+        repository.setError(accion.motivo)
+        onResult(false)
+        return true
+    }
+
     // MARK: - Expose repository flows
 
     val products = repository.products
@@ -77,7 +98,8 @@ class ArticlesViewModel @Inject constructor(
 
     // MARK: - Local state
 
-    private val _selectedSection = MutableStateFlow(ArticleSection.PRODUCTS)
+    /** Arranca en la primera sección que se le enseña (quien sólo administra descuentos no ve «Productos»). */
+    private val _selectedSection = MutableStateFlow(seccionesVisibles().firstOrNull() ?: ArticleSection.PRODUCTS)
     val selectedSection: StateFlow<ArticleSection> = _selectedSection.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
@@ -186,8 +208,13 @@ class ArticlesViewModel @Inject constructor(
     private fun workInProgress(): Boolean = _isSaving.value
 
     fun autoRefresh() {
+        // hz:5fad4f26:D4: si entró otra persona («Cambiar usuario») u otra sucursal, las listas en memoria son de quien salió.
+        // Se vacían y se piden ya, sin esperar a que caduque el refresco anterior: si a quien entra el servidor le dice 403,
+        // ve la lista vacía y no la del anterior.
+        val cambioLaSesion = repository.vaciarSiCambioLaSesion()
+        seccionesVisibles().let { if (_selectedSection.value !in it) _selectedSection.value = it.firstOrNull() ?: ArticleSection.PRODUCTS }
         viewModelScope.launch {
-            gate.run(workInProgress = ::workInProgress, manual = false, block = ::refreshNow)
+            gate.run(workInProgress = ::workInProgress, manual = cambioLaSesion, block = ::refreshNow)
         }
     }
 
@@ -226,6 +253,7 @@ class ArticlesViewModel @Inject constructor(
         durationMinutes: Int? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CREAR_PRODUCTO, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -283,6 +311,7 @@ class ArticlesViewModel @Inject constructor(
         abiertaSinConexion: Boolean = false,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_PRODUCTO, onResult)) return
         if (abiertaSinConexion) { repository.clearError(); onResult(false); return } // r2 R2-14: la ficha trae datos viejos (sin motivo viejo: la hoja lee errorMessage)
         viewModelScope.launch {
             _isSaving.value = true
@@ -319,6 +348,7 @@ class ArticlesViewModel @Inject constructor(
     }
 
     fun deleteProduct(productId: String) {
+        if (sinPermiso(AccionDeArticulos.ELIMINAR_PRODUCTO)) return
         viewModelScope.launch {
             val success = repository.deleteProduct(productId)
             if (success) _lastSaveSuccess.value = "¡Artículo eliminado!"
@@ -333,6 +363,7 @@ class ArticlesViewModel @Inject constructor(
         color: String? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CREAR_CATEGORIA, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -358,6 +389,7 @@ class ArticlesViewModel @Inject constructor(
         color: String? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_CATEGORIA, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -377,6 +409,7 @@ class ArticlesViewModel @Inject constructor(
     }
 
     fun deleteCategory(categoryId: String) {
+        if (sinPermiso(AccionDeArticulos.ELIMINAR_CATEGORIA)) return
         viewModelScope.launch {
             repository.deleteCategory(categoryId)
         }
@@ -393,6 +426,7 @@ class ArticlesViewModel @Inject constructor(
         modifiers: List<InlineModifier>,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CREAR_MODIFICADORES, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -433,6 +467,10 @@ class ArticlesViewModel @Inject constructor(
         onModificadorCreado: (indice: Int, id: String) -> Unit = { _, _ -> },
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
+        // Una opción nueva es otra llamada con otro permiso (`menu:create`): se revisa antes de tocar nada, para no dejar el
+        // nombre del grupo guardado y la opción rechazada (guardado a medias, Codex r1 de D3).
+        if (currentModifiers.any { it.id == null && !it.isDeleted } && sinPermiso(AccionDeArticulos.CREAR_MODIFICADORES, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             val respaldo = "No se pudo guardar el grupo de modificadores. Intenta de nuevo."
@@ -538,6 +576,7 @@ class ArticlesViewModel @Inject constructor(
     }
 
     fun deleteModifierGroup(groupId: String) {
+        if (sinPermiso(AccionDeArticulos.ELIMINAR_MODIFICADORES)) return
         viewModelScope.launch {
             repository.deleteModifierGroup(groupId)
         }
@@ -556,6 +595,7 @@ class ArticlesViewModel @Inject constructor(
         quantityPerUnit: Double? = null,
         unit: String? = null,
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -610,6 +650,7 @@ class ArticlesViewModel @Inject constructor(
         targetCategoryIds: List<String> = emptyList(),
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CREAR_DESCUENTO, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -659,6 +700,7 @@ class ArticlesViewModel @Inject constructor(
         targetCategoryIds: List<String> = emptyList(),
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_DESCUENTO, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -697,6 +739,7 @@ class ArticlesViewModel @Inject constructor(
     }
 
     fun deleteDiscount(discountId: String) {
+        if (sinPermiso(AccionDeArticulos.ELIMINAR_DESCUENTO)) return
         viewModelScope.launch {
             repository.deleteDiscount(discountId)
         }
@@ -712,6 +755,7 @@ class ArticlesViewModel @Inject constructor(
         active: Boolean,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CREAR_CUPON, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -741,6 +785,7 @@ class ArticlesViewModel @Inject constructor(
         active: Boolean,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_CUPON, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -763,6 +808,7 @@ class ArticlesViewModel @Inject constructor(
     }
 
     fun deleteCoupon(couponId: String) {
+        if (sinPermiso(AccionDeArticulos.ELIMINAR_CUPON)) return
         viewModelScope.launch {
             repository.deleteCoupon(couponId)
         }
@@ -780,6 +826,7 @@ class ArticlesViewModel @Inject constructor(
         items: List<CreditPackItemInput>,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CREAR_PAQUETE, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -814,6 +861,7 @@ class ArticlesViewModel @Inject constructor(
         items: List<CreditPackItemInput>?,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_PAQUETE, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -839,6 +887,7 @@ class ArticlesViewModel @Inject constructor(
     }
 
     fun deleteCreditPack(packId: String) {
+        if (sinPermiso(AccionDeArticulos.ELIMINAR_PAQUETE)) return
         viewModelScope.launch {
             repository.deleteCreditPack(packId)
         }
@@ -851,6 +900,7 @@ class ArticlesViewModel @Inject constructor(
         values: List<String>,
         onSuccess: () -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CAMBIAR_OPCIONES)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -876,6 +926,7 @@ class ArticlesViewModel @Inject constructor(
     }
 
     fun deleteProductOption(optionId: String) {
+        if (sinPermiso(AccionDeArticulos.CAMBIAR_OPCIONES)) return
         viewModelScope.launch {
             repository.deleteProductOption(optionId)
         }

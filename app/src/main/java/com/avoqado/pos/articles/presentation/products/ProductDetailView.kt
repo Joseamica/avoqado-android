@@ -56,6 +56,7 @@ import com.avoqado.pos.articles.data.model.InventoryMethod
 import com.avoqado.pos.articles.data.model.MeasurementUnit
 import com.avoqado.pos.articles.data.model.PriceType
 import com.avoqado.pos.articles.data.model.ProductType
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.inventory.presentation.BandaDeAvisoDeConteo
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
@@ -89,6 +90,10 @@ fun ProductDetailView(
     var cost by remember { mutableStateOf(product?.cost?.toString() ?: "") }
     // r2 R2-14: una ficha abierta desde el catálogo guardado (sin red) queda en lectura toda su vida; se fija al ABRIR.
     val abiertaSinConexion = remember { product?.desdeCatalogoGuardado == true }
+    // hz:5fad4f26:D4: quien no puede editar abre la ficha para VERLA; «Guardar» y «Eliminar artículo» dicen por qué no.
+    val accionDeGuardar = if (product == null) AccionDeArticulos.CREAR_PRODUCTO else AccionDeArticulos.EDITAR_PRODUCTO
+    val puedeGuardar = viewModel.puede(accionDeGuardar)
+    val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_PRODUCTO)
     var isActive by remember { mutableStateOf(product?.active ?: true) }
     var trackInventory by remember { mutableStateOf(product?.trackInventory ?: false) }
     var inventoryMethod by remember {
@@ -171,8 +176,12 @@ fun ProductDetailView(
         onDismiss = onDismiss,
         primaryActionText = if (product == null) "Crear" else "Guardar",
         onPrimaryAction = { onSave() },
-        primaryActionEnabled = name.isNotBlank() && !isSaving && !abiertaSinConexion,
-        primaryActionDisabledReason = if (isSaving || abiertaSinConexion) null else "Ponle nombre al artículo",
+        primaryActionEnabled = name.isNotBlank() && !isSaving && !abiertaSinConexion && puedeGuardar,
+        primaryActionDisabledReason = when {
+            isSaving || abiertaSinConexion -> null
+            !puedeGuardar -> accionDeGuardar.motivo
+            else -> "Ponle nombre al artículo"
+        },
     ) {
         LazyColumn(
             modifier = Modifier
@@ -441,8 +450,8 @@ fun ProductDetailView(
                 }
             }
 
-            // MARK: 9. Delete button (edit mode only)
-            if (product != null) {
+            // MARK: 9. Delete button (edit mode only, y sólo con permiso de eliminar: D4)
+            if (product != null && puedeEliminar) {
                 item {
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         TextButton(onClick = { showDeleteDialog = true }, enabled = !abiertaSinConexion) {

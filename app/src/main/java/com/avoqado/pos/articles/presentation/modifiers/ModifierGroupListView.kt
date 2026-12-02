@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.ModifierGroup
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
 import com.avoqado.pos.designsystem.components.BotonDeMasAcciones
@@ -62,6 +63,10 @@ import com.avoqado.pos.designsystem.theme.Info
 
 @Composable
 fun ModifierGroupListView(viewModel: ArticlesViewModel) {
+    // hz:5fad4f26:D4: cada botón sale sólo si el SERVIDOR va a aceptar esa llamada.
+    val puedeCrear = viewModel.puede(AccionDeArticulos.CREAR_MODIFICADORES)
+    val puedeEditar = viewModel.puede(AccionDeArticulos.EDITAR_MODIFICADORES)
+    val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_MODIFICADORES)
     val modifierGroups by viewModel.modifierGroups.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
 
@@ -123,7 +128,7 @@ fun ModifierGroupListView(viewModel: ArticlesViewModel) {
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.weight(1f))
-            Box(
+            if (puedeCrear) Box(
                 modifier = Modifier
                     .size(if (denseListMode) 34.dp else 36.dp)
                     .background(
@@ -199,9 +204,9 @@ fun ModifierGroupListView(viewModel: ArticlesViewModel) {
                                 expandedGroupIds + group.id
                             }
                         },
-                        onEditGroup = { editingGroup = group },
-                        onDeleteGroup = { deletingGroup = group },
-                        onModifierTap = { modifier -> editingModifier = Pair(group.id, modifier) },
+                        onEditGroup = { editingGroup = group }.takeIf { puedeEditar },
+                        onDeleteGroup = { deletingGroup = group }.takeIf { puedeEliminar },
+                        onModifierTap = { modifier -> if (puedeEditar) editingModifier = Pair(group.id, modifier) },
                     )
                 }
                 item { /* bottom padding */ }
@@ -247,11 +252,13 @@ private fun ModifierGroupCard(
     denseMode: Boolean,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
-    onEditGroup: () -> Unit,
-    onDeleteGroup: () -> Unit,
+    onEditGroup: (() -> Unit)?,
+    onDeleteGroup: (() -> Unit)?,
     onModifierTap: (ArticleModifier) -> Unit,
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    // Sin «Editar» ni «Eliminar» que ofrecer no hay menú: ni mantener presionado, ni clic derecho, ni «⋯» (D4).
+    val hayMenu = onEditGroup != null || onDeleteGroup != null
     val cornerRadius = AvoqadoTheme.cornerRadius
 
     Card(
@@ -262,9 +269,9 @@ private fun ModifierGroupCard(
                 color = MaterialTheme.colorScheme.outlineVariant,
                 shape = RoundedCornerShape(cornerRadius.md),
             )
-            .clicDerecho { showMenu = true }   // mouse: clic derecho = mantener presionado (D9, 20-nov)
+            .clicDerecho { showMenu = hayMenu }   // mouse: clic derecho = mantener presionado (D9, 20-nov)
             .pointerInput(Unit) {
-                detectTapGestures(onLongPress = { showMenu = true })
+                detectTapGestures(onLongPress = { showMenu = hayMenu })
             },
         shape = RoundedCornerShape(cornerRadius.md),
         colors = CardDefaults.cardColors(
@@ -303,7 +310,7 @@ private fun ModifierGroupCard(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable(onClick = onEditGroup),
+                        .clickable(enabled = onEditGroup != null) { onEditGroup?.invoke() },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
                 ) {
@@ -338,14 +345,14 @@ private fun ModifierGroupCard(
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false },
                         ) {
-                            DropdownMenuItem(
+                            if (onEditGroup != null) DropdownMenuItem(
                                 text = { Text("Editar") },
                                 onClick = {
                                     showMenu = false
                                     onEditGroup()
                                 },
                             )
-                            DropdownMenuItem(
+                            if (onDeleteGroup != null) DropdownMenuItem(
                                 text = {
                                     Text(
                                         text = "Eliminar",
@@ -360,7 +367,7 @@ private fun ModifierGroupCard(
                         }
                     }
                     // Windows: el mismo menú con un clic, a la vista (D9, 20-nov). En ANDROID no se pinta.
-                    BotonDeMasAcciones(onClick = { showMenu = true })
+                    if (hayMenu) BotonDeMasAcciones(onClick = { showMenu = true })
                 }
             }
 

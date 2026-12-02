@@ -119,6 +119,35 @@ class ArticlesRepository @Inject constructor(
      *  re-triggered the snackbar (LaunchedEffect only fires on value change). */
     fun clearError() { _errorMessage.value = null }
 
+    // MARK: - Listas de quien salió (hz:5fad4f26:D4)
+
+    /** La [SecureStorage.generacion] (quién está adentro y en qué sucursal) con la que se llenaron estas listas. */
+    private var generacionDeLasListas: Long? = null
+
+    /**
+     * Este repositorio vive lo que vive la app, así que sus listas sobrevivían a «Cambiar usuario» y al cambio de
+     * sucursal: si a quien entraba el servidor le contestaba 403, veía las de quien salió (Codex r1 de D3). Cada carga
+     * pasa por aquí antes de pedir nada; las pantallas que pintan sin pedir lo llaman al abrirse. `true` = se vaciaron.
+     */
+    @Synchronized
+    fun vaciarSiCambioLaSesion(): Boolean {
+        val actual = secureStorage.generacion
+        val anterior = generacionDeLasListas
+        generacionDeLasListas = actual
+        if (anterior == null || anterior == actual) return false
+        _products.value = emptyList()
+        _categories.value = emptyList()
+        _modifierGroups.value = emptyList()
+        _discounts.value = emptyList()
+        _coupons.value = emptyList()
+        _creditPacks.value = emptyList()
+        _productOptions.value = emptyList()
+        _vistaSinConexion.value = false
+        _errorMessage.value = null
+        Log.d(TAG, "🧹 Cambió la sesión: se vacían las listas de Artículos")
+        return true
+    }
+
     // MARK: - Helpers
 
     private fun baseUrl(): String? {
@@ -164,6 +193,7 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Products
 
     suspend fun fetchProducts(): Result<Unit> {
+        vaciarSiCambioLaSesion()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _products.value.isEmpty()
@@ -295,6 +325,7 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Categories
 
     suspend fun fetchCategories(): Result<Unit> {
+        vaciarSiCambioLaSesion()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _categories.value.isEmpty()
@@ -407,6 +438,7 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Modifier Groups
 
     suspend fun fetchModifierGroups(): Result<Unit> {
+        vaciarSiCambioLaSesion()
         val url = modifierBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _modifierGroups.value.isEmpty()
@@ -589,6 +621,7 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Discounts
 
     suspend fun fetchDiscounts(): Result<Unit> {
+        vaciarSiCambioLaSesion()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _discounts.value.isEmpty()
@@ -700,6 +733,7 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Coupons
 
     suspend fun fetchCoupons(): Result<Unit> {
+        vaciarSiCambioLaSesion()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _coupons.value.isEmpty()
@@ -816,6 +850,7 @@ class ArticlesRepository @Inject constructor(
      * las usan). Su 403 no puede interrumpir una venta en curso.
      */
     suspend fun fetchCreditPacks(background: Boolean = false): Result<Unit> {
+        vaciarSiCambioLaSesion()
         val url = creditPackBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _creditPacks.value.isEmpty()
@@ -1071,6 +1106,7 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Product Options
 
     suspend fun fetchProductOptions(): Result<Unit> {
+        vaciarSiCambioLaSesion()
         val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val url = "${ApiConstants.BASE_URL}/mobile/venues/$venueId/product-options"
         _isLoading.value = _productOptions.value.isEmpty()
