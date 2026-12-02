@@ -32,9 +32,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import com.avoqado.pos.articles.data.model.AdminDiscount
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.DiscountScope
 import com.avoqado.pos.articles.data.model.DiscountType
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Info
@@ -51,7 +53,10 @@ fun DiscountFormSheet(
     val products by viewModel.products.collectAsState()
     val categories by viewModel.categories.collectAsState()
     // hz:5fad4f26:D7: elegir artículos o categorías pide leer el menú; sin él, sólo «Orden» (o el alcance que ya tenía).
-    val puedeLeerElMenu = remember { viewModel.puedeLeerElMenu }
+    // También si el servidor ya negó esas listas aunque el permiso guardado en el POS diga que sí (Codex r1).
+    val permisoDelMenu = remember { viewModel.puedeLeerElMenu }
+    val negadas by viewModel.listasNegadas.collectAsState()
+    val puedeLeerElMenu = selectorDisponible(permisoDelMenu, negadas, ArticleSection.PRODUCTS, ArticleSection.CATEGORIES)
 
     var name by remember { mutableStateOf(discount?.name ?: "") }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -120,6 +125,8 @@ fun DiscountFormSheet(
                     requiresApproval = requiresApproval,
                     targetItemIds = selectedTargetItemIds.toList(),
                     targetCategoryIds = selectedTargetCategoryIds.toList(),
+                    // D7 (Codex r1): si no tocó el alcance ni su selección, no se reenvían.
+                    enviarAlcance = alcanceTocado(discount, scope, selectedTargetItemIds, selectedTargetCategoryIds),
                     onResult = handle,
                 )
             } else {
@@ -371,6 +378,15 @@ fun DiscountFormSheet(
         }
     }
 }
+
+/**
+ * hz:5fad4f26:D7 (Codex r1): ¿la persona cambió el alcance o su selección respecto de lo que trajo [guardado]? Si no, al editar
+ * no se mandan `scope` ni los ids. PURA.
+ */
+internal fun alcanceTocado(guardado: AdminDiscount, alcance: DiscountScope, itemIds: Set<String>, categoryIds: Set<String>): Boolean =
+    alcance != guardado.discountScope ||
+        itemIds != guardado.targetItemIds.orEmpty().toSet() ||
+        categoryIds != guardado.targetCategoryIds.orEmpty().toSet()
 
 /** Los alcances que se eligen de una lista del menú (`menu:read`). */
 private fun DiscountScope.pideElMenu(): Boolean = this == DiscountScope.ITEM || this == DiscountScope.CATEGORY

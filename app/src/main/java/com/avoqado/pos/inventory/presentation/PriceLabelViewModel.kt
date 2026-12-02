@@ -41,6 +41,9 @@ class PriceLabelViewModel @Inject constructor(
 
     val products: StateFlow<List<Product>> = productsRepository.products
 
+    /** hz:5fad4f26:D7: el servidor negó el catálogo por `menu:read`; la hoja lo dice ([AVISO_ETIQUETAS_SIN_MENU]). */
+    val menuNegado: StateFlow<Boolean> = productsRepository.menuNegado
+
     val locked: Boolean get() = !planManager.hasFeature(FEATURE_CODE)
     val tierLabel: String get() = planManager.requiredTierLabel(FEATURE_CODE) ?: "Pro"
 
@@ -63,7 +66,9 @@ class PriceLabelViewModel @Inject constructor(
         _copias.value = preseleccion.associateWith { 1 }
         _error.value = null
         _impresas.value = null
-        if (products.value.isEmpty()) viewModelScope.launch { productsRepository.fetchProducts() }
+        // De fondo (D7, Codex r1): la hoja la abre la persona, pero esta carga la pide la app; sin `menu:read` su 403 no abre
+        // el aviso global ni el PIN encima de la hoja, que dice por qué no hay artículos.
+        if (products.value.isEmpty()) viewModelScope.launch { productsRepository.fetchProducts(enSegundoPlano = true) }
     }
 
     fun cambiarCopias(productId: String, delta: Int) {
@@ -182,3 +187,6 @@ class PriceLabelViewModel @Inject constructor(
         const val MAX_COPIAS = 99
     }
 }
+
+/** hz:5fad4f26:D7: lo que dice «Imprimir etiqueta» cuando el servidor negó el catálogo por `menu:read`. */
+internal const val AVISO_ETIQUETAS_SIN_MENU = "Tu puesto no puede ver el menú: no hay artículos para imprimir etiquetas."

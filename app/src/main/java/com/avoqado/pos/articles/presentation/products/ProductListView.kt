@@ -177,7 +177,8 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                 message = "Cargando artículos...",
                 compact = denseListMode,
             )
-        } else if (filteredProducts.isEmpty() && searchQuery.isNotBlank()) {
+        } else if (filteredProducts.isEmpty() && searchQuery.isNotBlank() && !negada) {
+            // Con la lista negada manda el aviso de abajo, no «No hay artículos» (Codex r1 de D7).
             // Empty state
             Box(
                 modifier = Modifier

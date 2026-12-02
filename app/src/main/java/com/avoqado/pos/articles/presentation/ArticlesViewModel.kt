@@ -755,6 +755,12 @@ class ArticlesViewModel @Inject constructor(
         requiresApproval: Boolean,
         targetItemIds: List<String> = emptyList(),
         targetCategoryIds: List<String> = emptyList(),
+        /**
+         * hz:5fad4f26:D7 (Codex r1): `false` si la persona no tocó el alcance ni su selección. Entonces no se mandan `scope` ni
+         * los ids: el servidor escribe lo que llega, y reenviar lo que había al abrir deshacía un cambio que el dueño hizo en
+         * el panel mientras tanto.
+         */
+        enviarAlcance: Boolean = true,
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_DESCUENTO, onResult)) return
@@ -771,15 +777,15 @@ class ArticlesViewModel @Inject constructor(
                     put("name", name)
                     put("type", typeString)
                     put("value", resolvedValue)
-                    put("scope", scope.name)
+                    if (enviarAlcance) put("scope", scope.name)
                     put("active", active)
                     put("requiresApproval", requiresApproval)
-                    if (scope == DiscountScope.ITEM) {
+                    if (enviarAlcance && scope == DiscountScope.ITEM) {
                         putJsonArray("targetItemIds") {
                             targetItemIds.forEach { add(it) }
                         }
                     }
-                    if (scope == DiscountScope.CATEGORY) {
+                    if (enviarAlcance && scope == DiscountScope.CATEGORY) {
                         putJsonArray("targetCategoryIds") {
                             targetCategoryIds.forEach { add(it) }
                         }
@@ -1083,3 +1089,11 @@ internal fun avisoDeListaNegada(seccion: ArticleSection, puedeCrear: Boolean): S
     }
     return if (puedeCrear) "Tu puesto puede $crear pero no ver la lista." else "Tu puesto no puede ver $lasCosas."
 }
+
+/**
+ * hz:5fad4f26:D7 (Codex r1): ¿un selector tiene su lista? Con el permiso de lectura que guardó el POS Y sin un «no» del
+ * servidor para esas [listas] ([ArticlesViewModel.listasNegadas]): si el permiso guardado quedó viejo, el selector se porta
+ * igual que sin permiso, con el mismo texto. PURA.
+ */
+internal fun selectorDisponible(permisoLocal: Boolean, negadas: Set<ArticleSection>, vararg listas: ArticleSection): Boolean =
+    permisoLocal && listas.none { it in negadas }

@@ -63,6 +63,7 @@ fun PriceLabelSheet(
     val copias by viewModel.copias.collectAsState()
     val imprimiendo by viewModel.imprimiendo.collectAsState()
     val error by viewModel.error.collectAsState()
+    val menuNegado by viewModel.menuNegado.collectAsState()
     val impresas by viewModel.impresas.collectAsState()
     var busqueda by rememberSaveable { mutableStateOf("") }
 
@@ -116,7 +117,12 @@ fun PriceLabelSheet(
                 }
                 if (products.isEmpty()) {
                     Text(
-                        text = "No hay artículos en este equipo. Conéctate a internet una vez para bajar tu catálogo.",
+                        // D7: si el servidor negó el catálogo, «conéctate a internet» sería mentira.
+                        text = if (menuNegado) {
+                            AVISO_ETIQUETAS_SIN_MENU
+                        } else {
+                            "No hay artículos en este equipo. Conéctate a internet una vez para bajar tu catálogo."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

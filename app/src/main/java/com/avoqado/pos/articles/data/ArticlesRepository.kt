@@ -133,9 +133,19 @@ class ArticlesRepository @Inject constructor(
     private val _listasNegadas = MutableStateFlow<Set<ArticleSection>>(emptySet())
     val listasNegadas: StateFlow<Set<ArticleSection>> = _listasNegadas.asStateFlow()
 
-    /** ¿Es un «no» por permisos para quien sigue adentro? Si sí, marca [lista] y contesta `true`. */
+    /**
+     * ¿Es el «no» por el permiso de LECTURA de [lista], para quien sigue adentro? Si sí, la marca y contesta `true`. Otro 403
+     * nuestro (sin acceso al negocio, plan) no culpa al puesto ni vacía la lista: queda el aviso genérico (Codex r1 de D7).
+     */
     private fun negadaAlPuesto(lista: ArticleSection, code: Int, body: String, sello: Long): Boolean {
-        if (code != 403 || !RespuestaProhibida.esFaltaDePermiso(body) || !sigue(sello)) return false
+        val permiso = when (lista) {
+            ArticleSection.DISCOUNTS -> "discounts:read"
+            ArticleSection.COUPONS -> "coupons:read"
+            ArticleSection.CREDIT_PACKS -> "creditPacks:read"
+            // Productos, categorías y modificadores (`mobile.routes.ts`, `dashboard.routes.ts`).
+            else -> "menu:read"
+        }
+        if (code != 403 || !RespuestaProhibida.esFaltaDePermiso(body, permiso) || !sigue(sello)) return false
         _listasNegadas.update { it + lista }
         return true
     }
@@ -1307,8 +1317,8 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/inventory/raw-materials?active=true&search=$encodedQuery")
                 .get()
-                // D7: buscar insumos pide `inventory:read`; sin él, el 403 no abre el aviso global mientras se escribe.
-                .markBackground(true)
+                // En primer plano a propósito (Codex r1 de D7): la búsqueda la inicia la persona y, sin `inventory:read`, el
+                // 403 puede abrir el PIN de un gerente que la autorice.
                 .build()
 
             val (code, body) = executeRequest(request)

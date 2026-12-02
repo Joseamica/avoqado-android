@@ -46,6 +46,13 @@ class ProductsRepository @Inject constructor(
     val error: StateFlow<String?> = _error.asStateFlow()
 
     /**
+     * hz:5fad4f26:D7 (Codex r1): la última carga la negó el SERVIDOR por `menu:read` (su 403 trae `required`). Lo lee «Imprimir
+     * etiqueta», que pide el catálogo de fondo y dice por qué no hay artículos. Una carga buena u otro error lo apagan.
+     */
+    private val _menuNegado = MutableStateFlow(false)
+    val menuNegado: StateFlow<Boolean> = _menuNegado.asStateFlow()
+
+    /**
      * La lista es la del negocio ACTUAL. `switchVenue` guarda el negocio nuevo antes de limpiar y volver
      * a pedir, así que una lectura o respuesta del negocio anterior que llega tarde se descarta: si no,
      * Cobrar (y el aviso de merma) mostrarían productos de otro negocio. Espejo de iOS.
@@ -118,6 +125,7 @@ class ProductsRepository @Inject constructor(
                 // Cada producto lleva la hora del catálogo con que se mostró su precio (también en el caché).
                 val activeProducts = result.data.filter { it.active != false }.map { it.copy(catalogAt = result.catalogAt) }
                 _products.value = activeProducts
+                _menuNegado.value = false
 
                 // Extract unique categories
                 val cats = activeProducts
@@ -138,6 +146,8 @@ class ProductsRepository @Inject constructor(
 
                 Log.d("📦", "✅ Loaded ${activeProducts.size} products, ${cats.size} categories")
             } else if (sigueSiendo(venue)) {
+                _menuNegado.value = response.code == 403 &&
+                    RespuestaProhibida.esFaltaDePermiso(response.body?.string().orEmpty(), "menu:read")
                 if (visible) _error.value = "Error al cargar productos (${response.code})"
                 Log.e("📦", "❌ Products fetch failed: ${response.code}")
             }

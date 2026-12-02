@@ -19,11 +19,11 @@ object RespuestaProhibida {
     }
 
     /**
-     * hz:5fad4f26:D7: ¿es NUESTRO «no» por falta de permiso del puesto? El del candado de plan también es nuestro, pero trae
-     * `featureCode` y lo resuelve el upsell, no quien administra los permisos (como en el [ForbiddenInterceptor]).
+     * hz:5fad4f26:D7: ¿es el «no» de `checkPermission` por [permiso]? Sólo ése trae `required` (`checkPermission.middleware.ts`).
+     * Otro «no» nuestro (sin acceso al negocio, candado de plan) o un JSON de un intermediario no habla del puesto (Codex r1).
      */
-    fun esFaltaDePermiso(cuerpo: String): Boolean =
-        esDenegacionPropia(cuerpo) && objeto(cuerpo)?.tieneValor("featureCode") == false
+    fun esFaltaDePermiso(cuerpo: String, permiso: String): Boolean =
+        (objeto(cuerpo)?.get("required") as? JsonPrimitive)?.takeIf { it.isString }?.content == permiso
 
     private fun objeto(cuerpo: String): JsonObject? = try {
         json.parseToJsonElement(cuerpo).jsonObject

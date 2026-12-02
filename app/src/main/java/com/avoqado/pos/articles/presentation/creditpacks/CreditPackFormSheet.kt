@@ -42,16 +42,37 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.CreditPack
+import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.articles.presentation.renglonesSiCambiaron
+import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.articles.presentation.coupons.soloDigitosDeLimite
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 
-/** hz:5fad4f26:D7: lo que dice el selector de artículos del paquete a quien no puede ver el menú (`menu:read`). */
-internal const val AVISO_PAQUETE_SIN_MENU = "Tu puesto no puede ver el menú: no puedes agregar artículos al paquete."
+/**
+ * hz:5fad4f26:D7: lo que dice el paquete a quien no puede ver el menú (`menu:read`). Al crear, el SERVIDOR pide al menos un
+ * artículo (`createCreditPackSchema`), así que «Crear» se apaga; al editar, los renglones quedan de lectura. PURA.
+ */
+internal fun avisoPaqueteSinMenu(editando: Boolean): String =
+    if (editando) {
+        "Tu puesto no puede ver el menú: el paquete conserva sus artículos, pero no los puedes cambiar."
+    } else {
+        "Tu puesto no puede ver el menú: un paquete necesita al menos un artículo, así que no lo puedes crear."
+    }
+
+/**
+ * hz:5fad4f26:D7 (Codex r1): los renglones que se mandan al editar. Sin leer el menú, ninguno (`null` = el servidor deja los
+ * que tiene): los renglones se ven pero no se tocan. Con él, sólo si cambiaron ([renglonesSiCambiaron]). PURA.
+ */
+internal fun renglonesDelPaquete(
+    puedeLeerElMenu: Boolean,
+    leidos: List<CreditPackItem>?,
+    actuales: List<ArticlesViewModel.CreditPackItemInput>,
+): List<ArticlesViewModel.CreditPackItemInput>? = if (puedeLeerElMenu) renglonesSiCambiaron(leidos, actuales) else null
 
 // MARK: - Local state class for an item row
 
@@ -61,6 +82,8 @@ private data class CreditPackItemState(
     val key: Long = System.nanoTime(),
     /** D679: renglón Ilimitado. Aquí sólo se conserva (sin cantidad ni cambio de producto); se configura en el DASHBOARD. */
     val unlimited: Boolean = false,
+    /** D7: el nombre que trae el paquete, para enseñarlo aunque no se pueda leer el menú. */
+    val nombre: String = "",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,8 +95,11 @@ fun CreditPackFormSheet(
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
     val products by viewModel.products.collectAsState()
-    // D7: sin leer el menú no hay productos que elegir; los renglones que ya tiene se conservan.
-    val puedeLeerElMenu = remember { viewModel.puedeLeerElMenu }
+    // D7: sin leer el menú no hay productos que elegir; los renglones que ya tiene se ven y se conservan. También si el
+    // servidor ya negó los productos aunque el permiso guardado en el POS diga que sí (Codex r1).
+    val permisoDelMenu = remember { viewModel.puedeLeerElMenu }
+    val negadas by viewModel.listasNegadas.collectAsState()
+    val puedeLeerElMenu = selectorDisponible(permisoDelMenu, negadas, ArticleSection.PRODUCTS)
 
     // MARK: - Form state
     var name by remember { mutableStateOf(pack?.name ?: "") }
@@ -94,6 +120,7 @@ fun CreditPackFormSheet(
                     quantity = item.quantity.toString(),
                     key = item.id.hashCode().toLong(),
                     unlimited = item.unlimited,
+                    nombre = item.product?.name.orEmpty(),
                 ))
             }
         }
@@ -139,7 +166,7 @@ fun CreditPackFormSheet(
                     validityDays = validityDays.toIntOrNull(),
                     maxPerCustomer = maxPerCustomer.toIntOrNull(),
                     active = active,
-                    items = renglonesSiCambiaron(pack.items, packItems),
+                    items = renglonesDelPaquete(puedeLeerElMenu, pack.items, packItems),
                     onResult = handle,
                 )
             } else {
@@ -155,7 +182,8 @@ fun CreditPackFormSheet(
                 )
             }
         },
-        primaryActionEnabled = name.isNotBlank() && !isSaving,
+        // D7: un paquete nuevo necesita artículos; sin leer el menú no hay cómo elegirlos (el aviso dice por qué).
+        primaryActionEnabled = name.isNotBlank() && !isSaving && (isEditing || puedeLeerElMenu),
     ) {
         Column(
             modifier = Modifier
@@ -238,6 +266,7 @@ fun CreditPackFormSheet(
                         CreditPackItemRow(
                             item = item,
                             products = products,
+                            soloLectura = !puedeLeerElMenu,
                             onProductSelected = { productId ->
                                 items[index] = items[index].copy(productId = productId)
                             },
@@ -262,7 +291,7 @@ fun CreditPackFormSheet(
                     }
                 } else {
                     Text(
-                        text = AVISO_PAQUETE_SIN_MENU,
+                        text = avisoPaqueteSinMenu(editando = isEditing),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -304,6 +333,8 @@ fun CreditPackFormSheet(
 private fun CreditPackItemRow(
     item: CreditPackItemState,
     products: List<com.avoqado.pos.articles.data.model.ArticleProduct>,
+    /** D7: sin leer el menú el renglón se ve (con el nombre que trae el paquete) pero no se cambia ni se quita. */
+    soloLectura: Boolean,
     onProductSelected: (String) -> Unit,
     onQuantityChanged: (String) -> Unit,
     onRemove: () -> Unit,
@@ -314,13 +345,13 @@ private fun CreditPackItemRow(
     }
 
     // D679: un renglón Ilimitado no enseña su cantidad (99,999 por dentro) ni deja cambiar o quitar su producto: eso es del panel.
-    if (item.unlimited) {
+    if (item.unlimited || soloLectura) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xxs),
         ) {
             OutlinedTextField(
-                value = selectedProduct?.name ?: "",
+                value = selectedProduct?.name ?: item.nombre,
                 onValueChange = {},
                 readOnly = true,
                 enabled = false,
@@ -329,7 +360,7 @@ private fun CreditPackItemRow(
                 singleLine = true,
             )
             Text(
-                text = "Ilimitado (se configura en el panel)",
+                text = if (item.unlimited) "Ilimitado (se configura en el panel)" else "Cantidad: ${item.quantity}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

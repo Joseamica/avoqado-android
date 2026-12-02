@@ -34,7 +34,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import com.avoqado.pos.articles.data.model.AdminCoupon
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
@@ -64,8 +66,11 @@ fun CouponFormSheet(
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
     val discounts by viewModel.discounts.collectAsState()
-    // hz:5fad4f26:D7: sin `discounts:read` el selector no tiene lista: se dice por qué.
-    val puedeLeerDescuentos = remember { viewModel.puedeLeerDescuentos }
+    // hz:5fad4f26:D7: sin `discounts:read` el selector no tiene lista: se dice por qué. También si el servidor ya la negó
+    // aunque el permiso guardado en el POS diga que sí (Codex r1).
+    val permisoDeDescuentos = remember { viewModel.puedeLeerDescuentos }
+    val negadas by viewModel.listasNegadas.collectAsState()
+    val puedeLeerDescuentos = selectorDisponible(permisoDeDescuentos, negadas, ArticleSection.DISCOUNTS)
 
     var code by remember { mutableStateOf(coupon?.code ?: "") }
     var saveError by remember { mutableStateOf<String?>(null) }
