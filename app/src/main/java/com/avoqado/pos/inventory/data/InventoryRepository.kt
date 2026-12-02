@@ -95,8 +95,21 @@ data class CreateTransferItemRequest(
 
 // MARK: - Conteo de inventario: cuerpo y respuesta cruda
 
+/**
+ * Una línea del PUT del conteo. `contadoHaceMs` (D10, `hz:ddfcd1d0:D10`): hace cuánto se contó la línea, medido con el
+ * reloj de ESTE aparato al mandar. Es una duración, no una hora: un reloj desfasado no la mueve. Con ella el SERVIDOR
+ * sabe desde cuándo cuenta la línea y deja encima lo que se vendió después (antes, confirmar «regresaba» lo vendido
+ * entre contar y confirmar). Nula = no se sabe (se omite: `encodeDefaults = false`) y el servidor usa su regla de siempre.
+ */
 @Serializable
-data class LineaContadaRequest(val id: String, val counted: Double)
+data class LineaContadaRequest(val id: String, val counted: Double, val contadoHaceMs: Long? = null)
+
+/** Hace cuánto se contó una línea (`countedAt` en ISO, del reloj de este aparato). Nulo si no hay hora legible. */
+internal fun contadoHaceMs(countedAt: String?, ahora: java.time.Instant = java.time.Instant.now()): Long? {
+    if (countedAt.isNullOrBlank()) return null
+    val contado = runCatching { java.time.Instant.parse(countedAt) }.getOrNull() ?: return null
+    return java.time.Duration.between(contado, ahora).toMillis().coerceAtLeast(0L)
+}
 
 /**
  * Cuerpo del PUT del conteo. Con `encodeDefaults = false`, una `note` nula se OMITE —
@@ -445,7 +458,8 @@ class InventoryRepository @Inject constructor(
             val base = venueBaseUrl(venueId) ?: return RespuestaHttp(SIN_VENUE, "No venue")
             val bodyJson = json.encodeToString(
                 ActualizarConteoRequest(
-                    items = items.map { LineaContadaRequest(id = it.id, counted = it.counted) },
+                    // La edad se mide AQUÍ, al armar el envío: un avance que se reintenta más tarde lleva su edad de ese momento.
+                    items = items.map { LineaContadaRequest(id = it.id, counted = it.counted, contadoHaceMs = contadoHaceMs(it.countedAt)) },
                     note = note,
                     expectedRevision = expectedRevision,
                 ),
