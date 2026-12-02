@@ -44,6 +44,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,6 +112,8 @@ internal val LocalKioskApretado = staticCompositionLocalOf { false }
 fun KioskScreen(
     state: KioskState,
     venueName: String?,
+    /** La misma liga del logo que usa el letrero en reposo (`CustomerDisplayState.venueLogoUrl`). Sin ella, sólo el nombre. */
+    logoUrl: String? = null,
 ) {
     val content by state.content.collectAsState()
     val sinRed by state.sinRed.collectAsState()
@@ -120,7 +127,7 @@ fun KioskScreen(
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
             CompositionLocalProvider(LocalKioskApretado provides (maxHeight < 640.dp)) {
                 when (val c = content) {
-                    is KioskContent.Welcome -> Welcome(venueName, sinRed, notice) { state.onNoticeOk?.invoke() }
+                    is KioskContent.Welcome -> Welcome(venueName, sinRed, notice, logoUrl = logoUrl) { state.onNoticeOk?.invoke() }
 
                     is KioskContent.Roster -> Roster(
                         content = c,
@@ -219,9 +226,17 @@ fun KioskScreen(
  * lista de check-in la abre el reloj sola cuando se acerca la clase.
  */
 @Composable
-private fun Welcome(venueName: String?, sinRed: Boolean? = false, notice: KioskNotice? = null, onNoticeOk: () -> Unit = {}) {
+fun Welcome(
+    venueName: String?,
+    sinRed: Boolean? = false,
+    notice: KioskNotice? = null,
+    logoUrl: String? = null,
+    reintentoDelLogoMs: Long = REINTENTO_DEL_LOGO_MS,
+    onNoticeOk: () -> Unit = {},
+) {
     Screen {
         Spacer(Modifier.weight(1f))
+        LogoDeBienvenida(logoUrl, venueName, reintentoDelLogoMs)
         venueName?.let {
             Text(
                 text = it.uppercase(),
@@ -240,6 +255,42 @@ private fun Welcome(venueName: String?, sinRed: Boolean? = false, notice: KioskN
         // La lista caducó con un «¡Listo!» a la vista: el aviso termina sus 5 s aquí.
         if (notice != null) Notice(notice, onNoticeOk)
     }
+}
+
+/** Cada cuánto se reintenta el logo que falló. */
+const val REINTENTO_DEL_LOGO_MS = 30_000L
+
+/** El logo se busca por esta etiqueta en las pruebas de pantalla. */
+const val LOGO_DE_BIENVENIDA = "kiosco-logo-bienvenida"
+
+/**
+ * El logo del negocio arriba de «Bienvenida» (~112 dp, sin deformar). Es el mismo que ya baja el letrero en reposo (Coil, con
+ * su caché: sin red se usa lo que haya). No ocupa lugar hasta que de verdad cargó: sin logo, o si no baja, queda el nombre en
+ * letras, nunca un hueco ni un ícono roto.
+ */
+@Composable
+private fun LogoDeBienvenida(logoUrl: String?, nombre: String?, reintentoMs: Long) {
+    if (logoUrl.isNullOrBlank()) return
+    var intento by remember(logoUrl) { mutableIntStateOf(0) }
+    var cargado by remember(logoUrl, intento) { mutableStateOf(false) }
+    var fallo by remember(logoUrl, intento) { mutableStateOf(false) }
+    if (fallo) {
+        // Codex contacto r1 #4: un fallo (sin red, error) no deja el nombre hasta salir de la pantalla: se reintenta solo.
+        LaunchedEffect(logoUrl, intento) {
+            delay(reintentoMs)
+            intento++
+        }
+        return
+    }
+    coil.compose.AsyncImage(
+        model = logoUrl,
+        contentDescription = nombre,
+        modifier = Modifier.heightIn(max = 112.dp).widthIn(max = 360.dp).testTag(LOGO_DE_BIENVENIDA),
+        contentScale = ContentScale.Fit,
+        onSuccess = { cargado = true },
+        onError = { fallo = true },
+    )
+    if (cargado) Spacer(Modifier.height(AvoqadoTheme.spacing.xl))
 }
 
 // MARK: - La lista de la clase en curso

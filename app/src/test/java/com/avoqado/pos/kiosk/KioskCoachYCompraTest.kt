@@ -536,7 +536,7 @@ class KioskCoachYCompraTest {
         pagar(compra)
 
         val p = kiosk.content.value as KioskContent.Purchased
-        assertEquals(compra, p.purchase)
+        assertEquals(compra.copy(phone = "+525512345678"), p.purchase)
         assertEquals("Vigencia: hasta el 30 de dic, 2026", p.vigencia)
         assertTrue(p.canPrint)
     }
@@ -639,5 +639,17 @@ class KioskCoachYCompraTest {
         assertEquals("A1B2C3D4", r.folio)
         assertEquals("30 de nov, 2026, 18:02", r.fecha)
         assertEquals("Vigencia: hasta el 30 de dic, 2026", r.vigencia)
+    }
+
+    @Test
+    fun `el recibo lleva el telefono TECLEADO con formato, no el que mande el servidor`() = prueba {
+        var recibo: com.avoqado.pos.printing.data.ReciboDeCompraDelKiosco? = null
+        coEvery { printer.printKioskPurchaseReceipt(any(), any()) } coAnswers { recibo = firstArg(); PrintOutcome.Printed(1) }
+        arrancar()
+        // Codex contacto r2 #3: aunque la respuesta trajera otro número (la ficha cambió con el QR abierto), sale el tecleado.
+        pagar(compra.copy(phone = "+525599990000"))
+        invocar(kiosk.onPrintReceipt)
+
+        assertEquals("55 1234 5678", recibo!!.telefono)
     }
 }
