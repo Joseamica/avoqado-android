@@ -207,6 +207,40 @@ class OrdersFiltroSinRedTest {
         assertEquals(tapada, mesera.lista.value)
     }
 
+    // Codex código r10: tras el PIN la marca «espera la red» sigue a la consulta de quien salió; lo que se pinta no cambia.
+    private suspend fun kotlinx.coroutines.test.TestScope.trasElPinLaMarcaCambia(inicial: Result<OrderPage>, tardia: Result<OrderPage>) {
+        contesta = { _, _, _ -> inicial }
+        val gerente = vm()
+        gerente.autoRefresh()
+        runCurrent()
+        val enVuelo = CompletableDeferred<Result<OrderPage>>()
+        contesta = { _, _, _ -> enVuelo.await() }
+        gerente.manualRefresh()
+        runCurrent()
+        entra()
+        val cajera = vm()
+        runCurrent()
+        val vacia = ListaDePedidos(emptyList(), null)
+        assertEquals(vacia, cajera.lista.value)
+        val antes = repository.listaSinRed.value
+
+        enVuelo.complete(tardia)
+        runCurrent()
+
+        assertEquals("la marca cambió", !antes, repository.listaSinRed.value)
+        assertEquals(vacia, cajera.lista.value)
+        assertEquals(vacia, gerente.lista.value)
+    }
+
+    @Test fun `tras el PIN contesta la lista de quien salio - la marca se apaga y la lista sigue vacia`() = runTest {
+        conPendienteEnLaCopia()
+        trasElPinLaMarcaCambia(sinRed, pagina(cuenta("A1")))
+    }
+
+    @Test fun `tras el PIN falla sin red la lista de quien salio - la marca se enciende y la lista sigue vacia`() = runTest {
+        trasElPinLaMarcaCambia(pagina(cuenta("A1")), sinRed)
+    }
+
     // f
     @Test fun `Abiertas sin red - las guardadas si se pintan`() = runTest {
         conPendienteEnLaCopia()
