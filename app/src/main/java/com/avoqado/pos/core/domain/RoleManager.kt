@@ -148,6 +148,14 @@ class RoleManager @Inject constructor(
         get() = role in MANAGER_UP && tieneAlgunoVigente(PERMISOS_DE_ARTICULOS)
 
     /**
+     * Un botón de DENTRO de «Artículos» («+», «Editar», «Eliminar»…): el mismo piso gerencial que la fila Y el permiso
+     * exacto que el SERVIDOR pide en esa llamada (`AccionDeArticulos`). hz:5fad4f26:D4: la pantalla los ofrecía todos y
+     * el 403 llegaba al confirmar. El permiso sólo QUITA.
+     */
+    fun puedeEnArticulos(permiso: String): Boolean =
+        role in MANAGER_UP && tieneAlgunoVigente(listOf(permiso))
+
+    /**
      * ¿Trae alguno de [permisos]? Sin lista (sesión anterior al campo) devuelve `true`: quien llama ya aplicó su piso
      * por puesto, que es el respaldo de siempre. Una lista VIGENTE y vacía —el rol quedó sin permisos— sí es un «no».
      */

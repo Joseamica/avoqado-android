@@ -84,7 +84,7 @@ class ArticulosMotivoDelRechazoRepositorioTest {
     }
 
     private fun repositorio(client: OkHttpClient) = ArticlesRepository(
-        mockk<SecureStorage> { every { venueId } returns "venue-1" },
+        mockk<SecureStorage> { every { venueId } returns "venue-1"; every { generacion } returns 0L },
         client,
         mockk(relaxed = true),
     )
@@ -135,7 +135,7 @@ class ArticulosMotivoAlGuardarViewModelTest {
         val refreshGateFactory = mockk<com.avoqado.pos.core.domain.refresh.RefreshGateFactory>()
         every { refreshGateFactory.create(any(), any()) } returns
             com.avoqado.pos.core.domain.refresh.RefreshGate(clock = { kotlin.time.Duration.ZERO })
-        return ArticlesViewModel(repository, PlanManager(storage), refreshGateFactory)
+        return ArticlesViewModel(repository, PlanManager(storage), refreshGateFactory, mockk<com.avoqado.pos.core.domain.RoleManager> { every { puedeEnArticulos(any()) } returns true })
     }
 
     @Test
@@ -195,11 +195,14 @@ class ArticulosMotivoAlGuardarViewModelTest {
     }
 
     @Test
-    fun `grupo rechazado deja el motivo del servidor, no toca los modificadores y avisa a la hoja`() = runTest {
+    fun `grupo rechazado deja el motivo del servidor, no archiva y la hoja ya sabe el id de lo que se creo`() = runTest {
         val motivo = "Ya existe un grupo con ese nombre"
         coEvery { repository.updateModifierGroup("g", any()) } answers { repositoryError.value = motivo; false }
+        coEvery { repository.updateModifier("g", "m-uno", any()) } returns true
+        coEvery { repository.addModifierToGroup("g", any()) } returns "m-nuevo"
         var resultado: Boolean? = null
         var queLeeLaHoja: String? = null
+        val avisosALaHoja = mutableListOf<Pair<Int, String>>()
 
         viewModel().updateModifierGroup(
             groupId = "g",
@@ -211,15 +214,18 @@ class ArticulosMotivoAlGuardarViewModelTest {
                 ArticlesViewModel.InlineModifier(id = "m-uno", name = "Uno", price = 1.0),
                 ArticlesViewModel.InlineModifier(name = "Nuevo", price = 2.0),
             ),
+            onModificadorCreado = { indice, id -> avisosALaHoja += indice to id },
             onResult = { resultado = it; queLeeLaHoja = repositoryError.value },
         )
         advanceUntilIdle()
 
         assertEquals(false, resultado)
         assertEquals(motivo, queLeeLaHoja)
-        // Nada a medias: reintentar no duplica el modificador nuevo ni archiva dos veces.
-        coVerify(exactly = 0) { repository.updateModifier(any(), any(), any()) }
-        coVerify(exactly = 0) { repository.addModifierToGroup(any(), any()) }
+        // hz:5fad4f26:D4 (Codex r3 y r4): las opciones van antes que el grupo, así un corte nunca deja un mínimo que la caja no
+        // puede cumplir. Lo que se creó ya trae su id en la hoja, así que reintentar no lo duplica; lo que se quitó no se archiva
+        // hasta que el grupo pase.
+        assertEquals(listOf(1 to "m-nuevo"), avisosALaHoja)
+        coVerify(exactly = 0) { repository.updateModifier("g", "m-viejo", any()) }
         verify(exactly = 0) { repository.setError(any()) }
     }
 
