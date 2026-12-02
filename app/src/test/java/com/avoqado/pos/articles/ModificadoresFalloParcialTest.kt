@@ -13,7 +13,6 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
-import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -213,9 +212,9 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, hoja)
 
         assertEquals(false, resultado)
-        assertEquals(motivo, repositoryError.value)
+        // hz:5fad4f26:D10 (Codex r1 #3): lo demás ya se guardó; el motivo del SERVIDOR llega entero, con qué opción sigue activa.
+        assertEquals("Se guardaron los demás cambios. «Viejo» sigue activa: $motivo", repositoryError.value)
         assertEquals(listOf("PATCH m-uno", "POST Nuevo", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
-        verify(exactly = 0) { repository.setError(any()) }
     }
 
     @Test

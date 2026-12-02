@@ -470,6 +470,8 @@ class ArticlesViewModel @Inject constructor(
         originalModifiers: List<ArticleModifier>,
         currentModifiers: List<InlineModifier>,
         onModificadorCreado: (indice: Int, id: String) -> Unit = { _, _ -> },
+        /** hz:5fad4f26:D10: las opciones que el SERVIDOR no dejó quitar; la hoja las vuelve a enseñar. */
+        onSiguenActivas: (ids: List<String>) -> Unit = {},
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
@@ -503,7 +505,7 @@ class ArticlesViewModel @Inject constructor(
                 // mitad deja de más opciones, nunca un mínimo que las opciones vivas no alcanzan: la caja sigue pudiendo vender.
                 val guardado = guardarOpciones(groupId, currentModifiers, onModificadorCreado) &&
                     repository.updateModifierGroup(groupId, groupPayload) &&
-                    archivarQuitadas(groupId, originalModifiers, currentModifiers)
+                    archivarQuitadas(groupId, originalModifiers, currentModifiers, onSiguenActivas)
                 if (!guardado && repository.errorMessage.value.isNullOrBlank()) {
                     repository.setError(respaldo)
                 }
@@ -561,6 +563,7 @@ class ArticlesViewModel @Inject constructor(
         groupId: String,
         originalModifiers: List<ArticleModifier>,
         currentModifiers: List<InlineModifier>,
+        onSiguenActivas: (List<String>) -> Unit,
     ): Boolean {
         val listaViva = repository.modifierGroups.value.firstOrNull { it.id == groupId }?.modifiers
         val archivables = (listaViva ?: originalModifiers).filter { it.active != false }.map { it.id }.toSet()
@@ -570,9 +573,40 @@ class ArticlesViewModel @Inject constructor(
         // El mínimo lo revisa el SERVIDOR en cada archivado, bajo el candado del grupo (también si otro aparato apagó opciones).
         val archivar = buildJsonObject { put("active", false) }.toString()
         for (id in aArchivar) {
-            if (!repository.updateModifier(groupId, id, archivar)) return false
+            if (!repository.updateModifier(groupId, id, archivar)) {
+                avisarQueSiguen(groupId, aArchivar, originalModifiers, currentModifiers, onSiguenActivas)
+                return false
+            }
         }
         return true
+    }
+
+    /**
+     * hz:5fad4f26:D10 (Codex r1 #3): el SERVIDOR no dejó quitar una opción cuando lo demás de la hoja (nombre, precios, el grupo) ya se
+     * guardó. «No se pudo guardar» a secas mentía y la hoja la seguía escondiendo: se recarga el grupo, se le regresan a la hoja las que
+     * siguen activas y se dice qué sí se guardó y por qué siguen.
+     */
+    private suspend fun avisarQueSiguen(
+        groupId: String,
+        aArchivar: List<String>,
+        originalModifiers: List<ArticleModifier>,
+        currentModifiers: List<InlineModifier>,
+        onSiguenActivas: (List<String>) -> Unit,
+    ) {
+        val motivo = repository.errorMessage.value.orEmpty()
+        repository.fetchModifierGroups()
+        // Sin la recarga (sin red) no se sabe: se dan por activas, como las deja el SERVIDOR al rechazar.
+        val vivas = repository.modifierGroups.value.firstOrNull { it.id == groupId }?.modifiers
+        val siguen = aArchivar.filter { id -> vivas?.firstOrNull { it.id == id }?.active != false }
+        if (siguen.isEmpty()) return
+        onSiguenActivas(siguen)
+        // Sin motivo del SERVIDOR (p. ej. se cortó la red) queda el texto propio de la hoja.
+        if (motivo.isBlank()) return
+        val nombres = siguen.joinToString(", ") { id ->
+            "«${originalModifiers.firstOrNull { it.id == id }?.name ?: currentModifiers.firstOrNull { it.id == id }?.name ?: id}»"
+        }
+        val siguenActivas = if (siguen.size == 1) "sigue activa" else "siguen activas"
+        repository.setError("Se guardaron los demás cambios. $nombres $siguenActivas: $motivo")
     }
 
     fun deleteModifierGroup(groupId: String) {
