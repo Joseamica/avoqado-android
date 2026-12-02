@@ -145,7 +145,7 @@ internal class RegistroDeRed(private val alPasar: (okhttp3.Interceptor.Chain) ->
 internal fun esRegistroDeRed(i: okhttp3.Interceptor): Boolean = i is HttpLoggingInterceptor || i is RegistroDeRed
 
 /**
- * Las rutas de entrar (`/mobile/auth/`) llevan contraseña, el pase de Google o los tokens en el cuerpo, de ida o de vuelta:
+ * Las rutas de entrar (`/mobile/auth/`) y las del pago de paquetes del kiosco (`/kiosk/pack-checkout`) llevan contraseña, el pase de Google o los tokens en el cuerpo, de ida o de vuelta:
  * ni en depuración se registra. (hz:6bfcd3a1:D1) Tampoco las de la sesión dentro de una sucursal (`/mobile/venues/{id}/auth/`):
  * `switch-user`, `screen-unlock` y `screen-lock/learn` llevan un PIN de ida y tokens de vuelta (bloqueo de pantalla, hz:5e806e4b). PURA.
  */
@@ -153,6 +153,8 @@ internal fun nivelDeRegistro(ruta: String, debug: Boolean): HttpLoggingIntercept
     !debug -> HttpLoggingInterceptor.Level.NONE
     "/mobile/auth/" in ruta -> HttpLoggingInterceptor.Level.HEADERS
     RUTA_DE_SESION_EN_SUCURSAL.containsMatchIn(ruta) -> HttpLoggingInterceptor.Level.HEADERS
+    // Kiosco: el teléfono que tecleó la clienta (ida) no se registra, y la vuelta tampoco (Codex contacto r1 #3).
+    "/kiosk/pack-checkout" in ruta -> HttpLoggingInterceptor.Level.HEADERS
     else -> HttpLoggingInterceptor.Level.BODY
 }
 

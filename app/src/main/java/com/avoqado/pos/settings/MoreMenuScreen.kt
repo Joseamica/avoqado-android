@@ -629,7 +629,7 @@ fun MoreMenuScreen(
                 )
                 com.avoqado.pos.onlineorders.presentation.EntradaPedidosEnLinea.OCULTA -> Unit
             }
-            if (viewModel.canCreateProducts && visible(PreferenciasDelMenu.ARTICULOS)) {
+            if (viewModel.canAccessArticles && visible(PreferenciasDelMenu.ARTICULOS)) {
                 add(
                     MenuEntry(
                         icon = Icons.Outlined.LocalOffer,
@@ -1180,7 +1180,7 @@ fun MoreMenuScreen(
             enlacesDe = { grupo ->
                 EnElPanelWeb.entries
                     .filter { it.grupo == grupo }
-                    .filter { viewModel.canCreateProducts || !it.soloAdministradores }
+                    .filter { viewModel.seesAdminPanelLinks || !it.soloAdministradores }
                     .mapNotNull { destino ->
                         val url = destino.url(viewModel.venueSlug) ?: return@mapNotNull null
                         MenuEntry(

@@ -27,4 +27,17 @@ class MesaYaPagadaTest {
         val otra = OrderDetail(id = "o2", orderNumber = "ORD-2", paymentStatus = "PAID", items = emptyList())
         assertNull(motivoParaNoCobrarLaMesa(false, otra, "o1", true, false, false, sinTrabajo))
     }
+
+    @Test
+    fun `D8 sin el saldo confirmado el aviso dice que revisar y que hacer`() {
+        val pendiente = OrderDetail(id = "o1", orderNumber = "ORD-1", paymentStatus = "PENDING", items = emptyList())
+        assertEquals(
+            "No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y vuelve a intentarlo.",
+            motivoParaNoCobrarLaMesa(false, pendiente, "o1", false, false, false, sinTrabajo),
+        )
+        // Lo demás manda sobre ese aviso: ya pagada en el servidor, y con la cuenta al día no hay aviso.
+        val pagada = OrderDetail(id = "o1", orderNumber = "ORD-1", paymentStatus = "PAID", items = emptyList())
+        assertEquals(MESA_YA_PAGADA, motivoParaNoCobrarLaMesa(false, pagada, "o1", false, false, false, sinTrabajo))
+        assertNull(motivoParaNoCobrarLaMesa(false, pendiente, "o1", true, false, false, sinTrabajo))
+    }
 }

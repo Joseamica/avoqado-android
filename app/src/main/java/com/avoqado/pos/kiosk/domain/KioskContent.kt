@@ -153,6 +153,8 @@ sealed interface KioskContent {
         val selectedId: String? = null,
         /** El paquete cambió en el servidor ("El paquete cambió"): se enseña el nuevo antes de cobrar. */
         val changed: Boolean = false,
+        /** Se están pidiendo los paquetes: «Cargando paquetes…», y otro «Comprar paquete» no hace nada. */
+        val loading: Boolean = false,
     ) : KioskContent {
         val selected: KioskPack? get() = packs.firstOrNull { it.id == selectedId }
     }
@@ -176,11 +178,38 @@ sealed interface KioskContent {
         val failed: Boolean = false,
     ) : KioskContent
 
-    /** Se cobró y el paquete ya es suyo. */
+    /**
+     * Se cobró y el paquete ya es suyo. Con [purchase] (lo que confirmó el SERVIDOR, contratos §2) enseña paquete, folio,
+     * clases, vigencia y total con su moneda; sin él (SERVIDOR viejo), sólo el paquete que se eligió.
+     *
+     * 🔴 Sin nombre ni correo (diseño r4 #31): si la alumna se va sin tocar «Listo», quien sigue en la fila lo ve.
+     * Dura 20 s pase lo que pase: ni «Imprimir» ni tocar la pantalla la alargan (r4 #40).
+     */
     data class Purchased(
-        val customerName: String,
         val pack: KioskPack,
+        val purchase: KioskPurchase? = null,
+        /** «Vigencia: hasta el …» o «Sin vencimiento», ya en hora del NEGOCIO. */
+        val vigencia: String = vigenciaTexto(pack.validityDays),
+        /** El aparato trae impresora integrada (y hay compra que imprimir): sólo entonces sale [Imprimir recibo]. */
+        val canPrint: Boolean = false,
+        val printing: KioskPrint? = null,
     ) : KioskContent
+
+    /**
+     * La coach registra SU entrada o SU salida con su PIN, en la pantalla de las alumnas (diseño r4: un solo paso). El
+     * SERVIDOR decide qué toca y lo aplica en el mismo toque: no hay un segundo botón que otra persona pueda tocar.
+     *
+     * 🔴 [pin] sólo se pinta como puntos, y se borra al mandarlo, a los 10 s sin tocar el teclado y al cerrar. No es del
+     * reloj ([tickerOwnsScreen]): se cierra a los 30 s sin toques, o 6 s después del resultado.
+     */
+    data class Coach(
+        val pin: String = "",
+        val sending: Boolean = false,
+        val aviso: CoachAviso? = null,
+    ) : KioskContent {
+        val canRegister: Boolean
+            get() = pin.length >= COACH_PIN_MIN && !sending && aviso !is CoachAviso.Espera && aviso !is CoachAviso.Hecho
+    }
 
     /**
      * Algo se cayó y hay que decirlo en la pantalla, no en un log.
@@ -254,6 +283,57 @@ data class KioskPack(
     /** Vigencia que enseñó el kiosco; se manda al comprar para el cotejo «El paquete cambió». */
     val validityDays: Int? = null,
 )
+
+/**
+ * La compra que confirmó el SERVIDOR para la D3 (contratos §2). Sin nombre de la alumna, a propósito: la D3 la puede ver quien
+ * sigue en la fila. [phone] es el que la persona tecleó en este kiosco: lo pone el aparato, no el SERVIDOR, y sólo viaja al papel:
+ * nunca se pinta en la pantalla.
+ */
+data class KioskPurchase(
+    /** El folio («A1B2C3D4»): con él la impresión revisa que siga a la vista ESTA compra. */
+    val ref: String,
+    val packName: String,
+    val items: List<KioskPurchaseItem>,
+    val amountPaidCents: Long,
+    val currency: String,
+    val expiresAt: String?,
+    val purchasedAt: String?,
+    val venueName: String?,
+    /** Codex código r1 #14: la zona de la sucursal que cobró; sin ella, la del negocio de la sesión. */
+    val timeZone: String? = null,
+    /** Codex código r1 #15: el total de clases que calcula el SERVIDOR (todos los renglones, sin corte). */
+    val totalClasses: Int? = null,
+    /** Algún renglón es ilimitado: el total es «Ilimitado». */
+    val unlimited: Boolean? = null,
+    val phone: String? = null,
+)
+
+data class KioskPurchaseItem(val name: String, val qty: Int, val unlimited: Boolean)
+
+/** «20 x Clase de yoga» o «Clase de yoga · Ilimitado». El mismo renglón en la pantalla y en el papel. */
+fun renglonDeLaCompra(i: KioskPurchaseItem): String = if (i.unlimited) "${i.name} · Ilimitado" else "${i.qty} x ${i.name}"
+
+/** «Clases: Ilimitado» o «20 clases», con lo que calculó el SERVIDOR. Sin ese dato (SERVIDOR viejo), null. */
+fun resumenDeClases(p: KioskPurchase): String? = when {
+    p.unlimited == true -> "Clases: Ilimitado"
+    p.totalClasses == 1 -> "1 clase"
+    p.totalClasses != null -> "${p.totalClasses} clases"
+    else -> null
+}
+
+/** «$5,900.00 MXN»: con centavos y la moneda en que se cobró (r3 #27). */
+fun totalConMoneda(cents: Long, currency: String): String =
+    com.avoqado.pos.core.util.formatMoney(cents / 100.0) + " " + currency.uppercase()
+
+/** Lo que pasó al mandar el recibo a la integrada. Nunca «Recibo impreso»: sólo sabemos que se mandó (r3 #24). */
+enum class KioskPrint { Sending, Sent, Failed }
+
+/** Sin afirmar el correo (r4 #33): el recibo seguro está en su celular, la página de la compra. */
+fun textoDeImpresion(p: KioskPrint): String = when (p) {
+    KioskPrint.Sending -> "Mandando a imprimir…"
+    KioskPrint.Sent -> "Se mandó a imprimir"
+    KioskPrint.Failed -> "No se pudo imprimir. Tu recibo está en tu celular"
+}
 
 /**
  * Alguien con lugar en la clase en curso.

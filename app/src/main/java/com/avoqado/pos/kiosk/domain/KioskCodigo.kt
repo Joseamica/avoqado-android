@@ -74,9 +74,15 @@ fun primerNombre(displayName: String): String = displayName.trim().substringBefo
 /** Las 2 casillas: cada cifra tecleada sale como ●, nunca la cifra (Codex r4 #5: la pantalla está en la entrada). */
 fun casillasDelCodigo(p: KioskCodePanel): List<String> = List(2) { i -> if (i < p.digits.length) "●" else "" }
 
-/** El subtítulo del reposo: sin red no se promete que «se abre antes de cada clase» (Codex r4 #8). En gris. */
-fun textoDeBienvenida(sinRed: Boolean): String =
-    if (sinRed) "Sin conexión. $MOSTRADOR" else "El registro se abre antes de cada clase."
+/**
+ * El subtítulo del reposo: sin red no se promete que «se abre antes de cada clase» (Codex r4 #8). En gris. Antes de la
+ * primera respuesta ([sinRed] null) no se sabe ninguna de las dos (D3, 30-nov).
+ */
+fun textoDeBienvenida(sinRed: Boolean?): String = when (sinRed) {
+    null -> "Cargando…"
+    true -> "Sin conexión. $MOSTRADOR"
+    false -> "El registro se abre antes de cada clase."
+}
 
 /**
  * «3 de 12 ya llegaron» con los LUGARES del SERVIDOR (Codex r4 #6: una reserva de 2 cuenta 2) y, aparte, los lugares de

@@ -34,7 +34,7 @@ class KioskPaisTest {
     // Perezoso: KioskState toma Dispatchers.Main al construirse, y la regla lo cambia hasta que empieza la prueba.
     private val kiosk by lazy { KioskState() }
 
-    private fun driver() = KioskDriver(kiosk, mockk<VenueDateTimeFormatter>(relaxed = true), api, mockk(relaxed = true), mockk(relaxed = true))
+    private fun driver() = KioskDriver(kiosk, mockk<VenueDateTimeFormatter>(relaxed = true), api, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
         .also { it.attach() }
 
     private fun comprar() {

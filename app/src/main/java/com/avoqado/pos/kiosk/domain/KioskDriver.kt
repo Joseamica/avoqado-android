@@ -6,6 +6,8 @@ import com.avoqado.pos.kiosk.data.KioskPhone
 import com.avoqado.pos.kiosk.data.KioskRosterDto
 import com.avoqado.pos.kiosk.data.KioskTap
 import com.avoqado.pos.kiosk.data.PackStatus
+import com.avoqado.pos.printing.data.PrinterService
+import com.avoqado.pos.printing.data.ReciboDeCompraDelKiosco
 import com.avoqado.pos.reservations.data.PendingReservationActionDao
 import com.avoqado.pos.reservations.data.ReservationActionsRetrier
 import com.avoqado.pos.reservations.data.ReservationRepository
@@ -60,6 +62,7 @@ class KioskDriver @Inject constructor(
     private val kioskCheckIn: KioskCheckInApi,
     private val pendingDao: PendingReservationActionDao,
     private val retrier: ReservationActionsRetrier,
+    private val printer: PrinterService,
 ) {
 
     /**
@@ -67,6 +70,10 @@ class KioskDriver @Inject constructor(
      * Guice no ven valores por default.
      */
     internal var mono: () -> Long = System::nanoTime
+
+    /** ¿Este aparato trae impresora integrada? (correcciones r5 #17). Las pruebas lo cambian. */
+    internal var conIntegrada: () -> Boolean = { traeImpresoraIntegrada(android.os.Build.MANUFACTURER, android.os.Build.MODEL) }
+
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var ticker: Job? = null
@@ -157,6 +164,16 @@ class KioskDriver @Inject constructor(
         kiosk.onPackToggled = { id -> touched(); togglePack(id) }
         kiosk.onBuy = { touched(); buy() }
 
+        // Coach (contratos §1): su PIN en un solo paso. Online-only a propósito: sin red lo dice y no guarda nada.
+        kiosk.onCoach = { touched(); openCoach() }
+        kiosk.onCoachDigit = { d -> touched(); editCoachPin { if (it.length < COACH_PIN_MAX) it + d else it } }
+        kiosk.onCoachDelete = { touched(); editCoachPin { it.dropLast(1) } }
+        kiosk.onCoachRegister = { touched(); coachRegister() }
+        kiosk.onCoachCancel = { touched(); closeCoach() }
+        kiosk.onCoachDone = { touched(); doneCoach() }
+        // «Imprimir recibo»: `touched` no alarga «Compra confirmada» (KioskState.keepAlive la deja en sus 20 s, r4 #40).
+        kiosk.onPrintReceipt = { touched(); printReceipt() }
+
         scope.launch {
             kiosk.enabled.collect { on -> if (on) start() else stop() }
         }
@@ -180,6 +197,7 @@ class KioskDriver @Inject constructor(
         codeJobs.values.forEach { it.cancel() }; codeJobs.clear()
         resendJobs.values.forEach { it.cancel() }; resendJobs.clear()
         panelIdle?.cancel(); noticeJob?.cancel()
+        coachPinIdle?.cancel(); coachSend?.cancel(); coachTick?.cancel(); printJob?.cancel()
     }
 
 
@@ -239,11 +257,20 @@ class KioskDriver @Inject constructor(
         val epoca = kiosk.epoch
         // Justo ANTES de pedirla: contar desde aquí hace que la demora de la red sólo pueda cerrar la lista antes, nunca
         // después (Codex 0.e r3 #1).
-        val pedidaAt = mono()
-        val respuesta = kioskCheckIn.roster()
-        // Codex r4 #8: el reposo dice «Sin conexión…» si la última consulta no llegó por red (arranque sin red o lista caducada).
-        if (turno == refreshGen && epoca == kiosk.epoch) kiosk.setSinRed(respuesta.exceptionOrNull() is IOException)
-        val roster = respuesta.getOrElse { return } // Sin red: deja lo que ya estaba, no parpadea.
+        var pedidaAt = mono()
+        var respuesta = kioskCheckIn.roster()
+        // D3 (30-nov): al abrir la app la sesión vencida tardó 8.6 s en renovarse y la primera lista se cortó a los 10 s; la
+        // siguiente salía 15 s después y mientras tanto decía «Sin conexión» con el SERVIDOR contestando. Antes de la primera
+        // respuesta, una falla se pide otra vez al instante: el aviso de falla sólo si falla también.
+        if (respuesta.isFailure && kiosk.sinRed.value == null && turno == refreshGen && epoca == kiosk.epoch) {
+            pedidaAt = mono()
+            respuesta = kioskCheckIn.roster()
+        }
+        // Codex r4 #8: el reposo dice «Sin conexión…» si la última consulta falló (arranque sin red o lista caducada). Codex r8:
+        // cualquier falla, no sólo la de red: con un 503 decía «El registro se abre antes de cada clase», como si no hubiera
+        // clase. Ya pasaba antes del reintento con un 503 en la primera petición.
+        if (turno == refreshGen && epoca == kiosk.epoch) kiosk.setSinRed(respuesta.isFailure)
+        val roster = respuesta.getOrElse { return } // Sin lista: deja lo que ya estaba, no parpadea.
 
         pintar(roster, pedidaAt, turno, epoca)
 
@@ -418,11 +445,19 @@ class KioskDriver @Inject constructor(
     // MARK: - Comprar un paquete
 
     private fun showPacks() {
+        // Founder (1-dic): en la demo salieron 9 pedidos en el mismo segundo: cada toque de más cancelaba y volvía a pedir.
+        // Mientras carga, otro «Comprar paquete» no hace nada.
+        if ((kiosk.content.value as? KioskContent.Offer)?.loading == true) return
         // Codex r5/r6 #5: la lista que «Cancelar» restaura no se lleva cifras (tampoco con una confirmación en vuelo).
         lista()?.let { r -> r.openPanelId?.let { kiosk.show(r.cerrarPanel(it)) } }
         work?.cancel()
+        // Al primer toque se ve algo: «Cargando paquetes…» (antes la pantalla no cambiaba en 2-5 s).
+        kiosk.show(KioskContent.Offer(customerName = "", packs = emptyList(), loading = true))
         work = scope.launch {
-            kioskCheckIn.packs().fold(
+            val respuesta = kioskCheckIn.packs()
+            // Ya se fue de la carga («Cancelar», o se venció): lo que llegue no tapa otra pantalla.
+            if ((kiosk.content.value as? KioskContent.Offer)?.loading != true) return@launch
+            respuesta.fold(
                 onSuccess = { list ->
                     if (list.isEmpty()) {
                         // Sin paquetes configurados no se enseña una pantalla vacía: se
@@ -496,10 +531,29 @@ class KioskDriver @Inject constructor(
             val base = kiosk.content.value as? KioskContent.Paying ?: return@launch
             kiosk.show(base.copy(payUrl = checkout.url))
 
-            val outcome = waitForPackOutcome({ kioskCheckIn.packCheckoutStatus(checkout.sessionId) })
+            // La compra confirmada llega con el `PAID` (contratos §2); un SERVIDOR viejo no la manda y se enseña lo de antes.
+            var compra: KioskPurchase? = null
+            val outcome = waitForPackOutcome({
+                kioskCheckIn.packCheckoutStatus(checkout.sessionId).map { s -> compra = s.purchase ?: compra; s.status }
+            })
             if (kiosk.content.value !is KioskContent.Paying) return@launch
             when (outcome) {
-                PackStatus.PAID -> kiosk.show(KioskContent.Purchased(customerName = "", pack = pack))
+                PackStatus.PAID -> {
+                    // Codex contacto r2 #3: el teléfono del papel es el que la persona TECLEÓ aquí, no el de la ficha
+                    // (que recepción pudo cambiar con el QR abierto). El SERVIDOR ya no lo manda.
+                    val confirmada = compra?.copy(phone = phone)
+                    // Correcciones r5 #17: [Imprimir recibo] por el modelo del aparato, sin preguntarle al servicio de la
+                    // impresora; si al imprimir no responde o falla, «No se pudo imprimir. Tu recibo está en tu celular».
+                    val conPapel = confirmada != null && conIntegrada()
+                    kiosk.show(
+                        KioskContent.Purchased(
+                            pack = pack,
+                            purchase = confirmada,
+                            vigencia = confirmada?.let { vigenciaDeLaCompra(it) } ?: vigenciaTexto(pack.validityDays),
+                            canPrint = conPapel,
+                        ),
+                    )
+                }
                 else -> kiosk.show(
                     KioskContent.Trouble(
                         title = "El pago venció",
@@ -526,6 +580,223 @@ class KioskDriver @Inject constructor(
     }
 
     private fun KioskCheckInApi.Pack.toKioskPack() = KioskPack(id, name, priceCents, detail, validityDays)
+
+    /** «+525512345678» → «55 1234 5678»; si no son 10 dígitos de México, tal cual. */
+    private fun telefonoParaElPapel(tel: String): String {
+        val d = com.avoqado.pos.core.util.digitosNacionales(tel)
+        return if (d.length == 10) "${d.substring(0, 2)} ${d.substring(2, 6)} ${d.substring(6)}" else tel
+    }
+
+    private fun vigenciaDeLaCompra(c: KioskPurchase): String =
+        c.expiresAt?.let { "Vigencia: hasta el ${enSuZona(it, c.timeZone, VenueDateTimeFormatter.DATE_PATTERN, dates::formatDate)}" }
+            ?: "Sin vencimiento"
+
+    /** Codex código r1 #14: en la zona de la sucursal que cobró si la compra la trae; si no, la del negocio de la sesión. */
+    private fun enSuZona(iso: String, zona: String?, patron: String, sinZona: (String) -> String): String {
+        val instante = VenueDateTimeFormatter.parseIso(iso)
+        if (zona == null || instante == null) return sinZona(iso)
+        return com.avoqado.pos.core.util.VenueTimeZone.at(instante, zona)
+            .format(java.time.format.DateTimeFormatter.ofPattern(patron, VenueDateTimeFormatter.SPANISH_MX))
+    }
+
+    // MARK: - El recibo de la compra (diseño r3/r4 · D4)
+
+    private var printJob: Job? = null
+
+    /**
+     * [Imprimir recibo]: a la INTEGRADA, por su fila, sin nombre ni correo (r3 #16, r4 #31). Justo antes del primer byte se
+     * revisa que siga a la vista ESTA compra (su folio); si la pantalla ya cambió, no sale nada. «Se mandó a imprimir», nunca
+     * «Recibo impreso» (r3 #24). No alarga los 20 s de la pantalla (r4 #40): el aviso cambia sin tocar su reloj.
+     *
+     * Después de que la alumna deja la pantalla no se sigue nada de su compra: lo que pase con el papel ya no se enseña.
+     */
+    private fun printReceipt() {
+        val c = kiosk.content.value as? KioskContent.Purchased ?: return
+        val compra = c.purchase ?: return
+        if (!c.canPrint || c.printing == KioskPrint.Sending) return
+        kiosk.replaceQuietly(c.copy(printing = KioskPrint.Sending))
+        val recibo = ReciboDeCompraDelKiosco(
+            negocio = compra.venueName,
+            paquete = compra.packName,
+            renglones = compra.items.map(::renglonDeLaCompra) + listOfNotNull(resumenDeClases(compra)),
+            total = totalConMoneda(compra.amountPaidCents, compra.currency),
+            folio = compra.ref,
+            fecha = compra.purchasedAt?.let { enSuZona(it, compra.timeZone, VenueDateTimeFormatter.DATETIME_PATTERN, dates::formatDateTime) }
+                ?: dates.formatDateTime(System.currentTimeMillis()),
+            vigencia = c.vigencia,
+            telefono = compra.phone?.takeIf { it.isNotBlank() }?.let(::telefonoParaElPapel),
+        )
+        printJob = scope.launch {
+            val salida = printer.printKioskPurchaseReceipt(recibo) { aLaVista(compra.ref) != null }
+            val ahora = aLaVista(compra.ref) ?: return@launch
+            kiosk.replaceQuietly(
+                ahora.copy(printing = if (salida is PrinterService.PrintOutcome.Printed) KioskPrint.Sent else KioskPrint.Failed),
+            )
+        }
+    }
+
+    /** «Compra confirmada» de ESA compra, si es lo que se ve. */
+    private fun aLaVista(ref: String): KioskContent.Purchased? =
+        (kiosk.content.value as? KioskContent.Purchased)?.takeIf { it.purchase?.ref == ref }
+
+    // MARK: - Coach (contratos §1, diseño r4: un solo paso)
+
+    /** El PIN a medio escribir se borra a los 10 s; el envío; la cuenta regresiva de la espera. */
+    private var coachPinIdle: Job? = null
+    private var coachSend: Job? = null
+    private var coachTick: Job? = null
+
+    /** PIN malos seguidos en ESTE aparato; al 3.º, 30 s de espera (aparte del tope del SERVIDOR). */
+    private var pinMalos = 0
+
+    /** El `actionId` del toque cuya respuesta espera el panel (Codex código r7 #39). */
+    private var toqueEsperado: String? = null
+
+    /** Hasta cuándo (ms monótonos) no se acepta otro PIN, y si la espera la puso el SERVIDOR (429). Sobrevive a cerrar el panel. */
+    private var esperaHasta: Long? = null
+    private var esperaDelServidor = false
+
+    private fun coach(): KioskContent.Coach? = kiosk.content.value as? KioskContent.Coach
+
+    private fun openCoach() {
+        // Como «Comprar paquete»: el panel del código que estaba abierto se cierra con su regla (lo que se restaura no lleva cifras).
+        lista()?.let { r -> r.openPanelId?.let { kiosk.show(r.cerrarPanel(it)) } }
+        coachPinIdle?.cancel()
+        kiosk.show(KioskContent.Coach(aviso = esperaVigente()))
+    }
+
+    /** «Cancelar»: vuelve a la lista y el PIN se va con el panel. Mientras se manda no hay salida: la respuesta tiene que verse. */
+    private fun closeCoach() {
+        if (coach()?.sending != false) return
+        coachPinIdle?.cancel()
+        kiosk.backToList()
+        refreshNow()
+    }
+
+    /**
+     * Founder (1-dic): «Listo» del aviso de éxito regresa a la lista sin esperar los 6 s. Sólo trae la lista al día: no cancela
+     * nada pendiente (el código de una alumna en camino, una compra, la espera del PIN).
+     */
+    private fun doneCoach() {
+        if (coach()?.aviso !is CoachAviso.Hecho) return
+        kiosk.backToList()
+        pedirListaYa()
+    }
+
+    private fun editCoachPin(f: (String) -> String) {
+        val c = coach() ?: return
+        if (c.sending || c.aviso is CoachAviso.Hecho || c.aviso is CoachAviso.Espera) return
+        kiosk.show(c.copy(pin = f(c.pin), aviso = null))
+        // 10 s sin tocar ⇒ el PIN a medio escribir se borra, sin alargar el panel (no es un toque).
+        coachPinIdle?.cancel()
+        coachPinIdle = scope.launch {
+            delay(COACH_PIN_IDLE_MS)
+            coach()?.takeIf { it.pin.isNotEmpty() && !it.sending }?.let { kiosk.replaceQuietly(it.copy(pin = "")) }
+        }
+    }
+
+    /**
+     * [Registrar]: el PIN sale del estado ANTES de tocar la red (no queda uno escrito para que otra persona lo mande) y viaja
+     * con un `actionId` nuevo. Si se pierde la respuesta ([perdida]), UN reintento con el mismo cuerpo: el SERVIDOR contesta lo
+     * de la primera vez sin escribir otra.
+     *
+     * Correcciones r4 (dirección nueva): la D3 no guarda llaves entre toques. Que volver a poner el PIN tras «No supimos» no
+     * invierta la checada lo cuida el SERVIDOR: una checada repetida de esa persona en 5 min contesta lo que ya quedó.
+     */
+    private fun coachRegister() {
+        val c = coach() ?: return
+        if (!c.canRegister) return
+        val pin = c.pin
+        val actionId = UUID.randomUUID().toString()
+        val sello = kioskCheckIn.sesion()
+        coachPinIdle?.cancel()
+        // Codex código r7 #39: el panel espera ESTE toque. Una respuesta de un toque anterior (otra coach, antes de un cambio de
+        // sucursal) ya no se enseña aquí.
+        toqueEsperado = actionId
+        kiosk.show(c.copy(pin = "", sending = true, aviso = null))
+        coachSend = scope.launch {
+            val primera = kioskCheckIn.coachClock(pin, actionId, sello)
+            // Correcciones r5 #35: el reintento sale sólo con la MISMA sesión y sucursal del toque. Si cambiaron, no se reintenta
+            // («No supimos si quedó…»): saldría con la sesión de otra persona, o a otra sucursal. Y si cambian entre esta
+            // comprobación y el envío (r6 #35), la petición lleva la generación del toque y `AuthInterceptor` no la deja salir.
+            val mismaSesion = kioskCheckIn.sesion() == sello
+            val res = if (perdida(primera.exceptionOrNull()) && mismaSesion) kioskCheckIn.coachClock(pin, actionId, sello) else primera
+            // Se apagó el kiosco o cambió la sesión mientras tanto, o el panel ya espera el toque de otra persona: ya no hay a
+            // quién decírselo.
+            if (toqueEsperado != actionId || coach()?.sending != true) return@launch
+            toqueEsperado = null
+            res.fold(
+                onSuccess = { r ->
+                    pinMalos = 0
+                    kiosk.show(KioskContent.Coach(aviso = CoachAviso.Hecho(r.result, r.firstName, horaDelCoach(r.at))))
+                },
+                onFailure = { e -> coachFailed(e, primera.exceptionOrNull()) },
+            )
+        }
+    }
+
+    /**
+     * La respuesta se perdió: sin respuesta (red, tiempo agotado) o un 502/503/504 de en medio (Codex código r4 #30). La checada
+     * pudo quedar; nunca es un «no» del SERVIDOR.
+     */
+    private fun perdida(e: Throwable?): Boolean = e is IOException || (e is KioskCheckInApi.Rejected && e.status in 502..504)
+
+    private fun coachFailed(e: Throwable, primera: Throwable?) {
+        val aviso = when (e) {
+            is KioskCheckInApi.WrongPin -> {
+                if (++pinMalos >= COACH_PIN_TRIES) {
+                    pinMalos = 0
+                    return waitCoach(COACH_LOCAL_WAIT_S, delServidor = false)
+                }
+                CoachAviso.PinIncorrecto
+            }
+            is KioskCheckInApi.TooManyPins -> return waitCoach(e.retryAfterSeconds, delServidor = true)
+            is KioskCheckInApi.PhotoRequired -> CoachAviso.Rechazo(e.message ?: COACH_MOSTRADOR)
+            // Las dos veces se quedó en el aparato: al SERVIDOR no llegó nada. Si una pudo llegar, no se afirma ni lo uno ni lo otro.
+            is IOException -> if (nuncaSalio(e) && primera != null && nuncaSalio(primera)) CoachAviso.SinConexion else CoachAviso.NoSupimos
+            // Un 502/503/504 no es un «no» del SERVIDOR (Codex código r4 #30): la checada pudo quedar.
+            is KioskCheckInApi.Rejected -> if (perdida(e)) {
+                CoachAviso.NoSupimos
+            } else {
+                CoachAviso.Rechazo(e.message?.takeUnless { it.startsWith("HTTP ") } ?: COACH_MOSTRADOR)
+            }
+            else -> CoachAviso.Rechazo(COACH_MOSTRADOR)
+        }
+        kiosk.show(KioskContent.Coach(aviso = aviso))
+    }
+
+    /** La espera (3 PIN malos aquí, o 429 del SERVIDOR) con su cuenta regresiva. Los segundos que pasan no son toques. */
+    private fun waitCoach(segundos: Int, delServidor: Boolean) {
+        val s = segundos.coerceAtLeast(1)
+        esperaHasta = nowMs() + s * 1_000L
+        esperaDelServidor = delServidor
+        kiosk.show(KioskContent.Coach(aviso = CoachAviso.Espera(s, delServidor)))
+        coachTick?.cancel()
+        coachTick = scope.launch {
+            while (true) {
+                delay(1_000)
+                val aviso = esperaVigente()
+                coach()?.takeIf { it.aviso is CoachAviso.Espera }?.let { kiosk.replaceQuietly(it.copy(aviso = aviso)) }
+                if (aviso == null) {
+                    esperaHasta = null
+                    return@launch
+                }
+            }
+        }
+    }
+
+    private fun esperaVigente(): CoachAviso.Espera? {
+        val resta = esperaHasta?.let { ((it - nowMs() + 999) / 1_000).toInt() } ?: return null
+        return if (resta > 0) CoachAviso.Espera(resta, esperaDelServidor) else null
+    }
+
+    /**
+     * «11:44 p. m.», en hora del NEGOCIO y como se dice en México. D3 (30-nov): «11:44» a las 23:44 no decía si era de día
+     * o de noche. Armada a mano y no con el patrón «a»: el texto de «a» cambia entre el JDK y el Android del aparato.
+     */
+    private fun horaDelCoach(at: String?): String? = runCatching {
+        dates.toZonedDateTime(at)?.let { "${(it.hour + 11) % 12 + 1}:${it.minute.toString().padStart(2, '0')} ${if (it.hour < 12) "a. m." else "p. m."}" }
+    }.getOrNull()
 
     // MARK: - Llegar con código (hz:d46b99a0)
 
@@ -855,10 +1126,36 @@ class KioskDriver @Inject constructor(
         /** Cada cuánto se pregunta "¿qué clase toca?". */
         const val POLL_MS = 15_000L
 
+        /** Coach: el PIN a medio escribir se borra tras esto sin tocar el teclado. */
+        const val COACH_PIN_IDLE_MS = 10_000L
+
+        /** Coach: PIN malos seguidos antes de la espera local, y cuánto dura. */
+        const val COACH_PIN_TRIES = 3
+        const val COACH_LOCAL_WAIT_S = 30
+
+        const val COACH_MOSTRADOR = "No pudimos registrarlo. Hazlo en el mostrador."
+
         /** Cuánto se respeta a quien acaba de tocar antes de volver a mandar el reloj. */
         const val INTERACTION_HOLD_MS = 25_000L
     }
 }
+
+/**
+ * ¿El aparato es de los que traen impresora integrada? Por su fabricante y modelo, sin preguntarle al servicio de la
+ * impresora (correcciones r5 #17). Medido: la Sunmi D3 contesta `Build.MODEL` «D3».
+ * ponytail: sólo los modelos medidos; otro con cabezal se agrega al medirlo (sin él, la compra no ofrece papel).
+ */
+internal fun traeImpresoraIntegrada(fabricante: String?, modelo: String?): Boolean =
+    fabricante.equals("SUNMI", ignoreCase = true) && modelo?.trim()?.uppercase() in MODELOS_CON_INTEGRADA
+
+private val MODELOS_CON_INTEGRADA = setOf("D3")
+
+/**
+ * La petición seguro NO llegó al SERVIDOR: sin red, sin DNS o nadie escuchando. Un tiempo agotado o un corte a media
+ * respuesta sí pudo llegar, y ahí no se afirma nada.
+ */
+internal fun nuncaSalio(e: Throwable): Boolean =
+    e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.NoRouteToHostException
 
 /**
  * Pregunta por el pago cada [intervalMs] hasta que el servidor diga `PAID` o `EXPIRED`.

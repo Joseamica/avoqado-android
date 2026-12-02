@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -43,6 +44,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,6 +112,8 @@ internal val LocalKioskApretado = staticCompositionLocalOf { false }
 fun KioskScreen(
     state: KioskState,
     venueName: String?,
+    /** La misma liga del logo que usa el letrero en reposo (`CustomerDisplayState.venueLogoUrl`). Sin ella, sólo el nombre. */
+    logoUrl: String? = null,
 ) {
     val content by state.content.collectAsState()
     val sinRed by state.sinRed.collectAsState()
@@ -119,7 +127,7 @@ fun KioskScreen(
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
             CompositionLocalProvider(LocalKioskApretado provides (maxHeight < 640.dp)) {
                 when (val c = content) {
-                    is KioskContent.Welcome -> Welcome(venueName, sinRed, notice) { state.onNoticeOk?.invoke() }
+                    is KioskContent.Welcome -> Welcome(venueName, sinRed, notice, logoUrl = logoUrl) { state.onNoticeOk?.invoke() }
 
                     is KioskContent.Roster -> Roster(
                         content = c,
@@ -163,9 +171,29 @@ fun KioskScreen(
 
                     is KioskContent.Paying -> Paying(c, onBack = { state.onRestart?.invoke() })
 
-                    is KioskContent.Purchased -> Purchased(c)
+                    is KioskContent.Purchased -> Purchased(
+                        content = c,
+                        onPrint = state.onPrintReceipt?.let { cb -> { cb() } },
+                        onDone = { state.onRestart?.invoke() },
+                    )
+
+                    is KioskContent.Coach -> Coach(
+                        content = c,
+                        onDigit = { state.onCoachDigit?.invoke(it) },
+                        onDelete = { state.onCoachDelete?.invoke() },
+                        onRegister = { state.onCoachRegister?.invoke() },
+                        onCancel = { state.onCoachCancel?.invoke() },
+                        onDone = { state.onCoachDone?.invoke() },
+                    )
 
                     is KioskContent.Trouble -> Trouble(c) { state.onRestart?.invoke() }
+                }
+                // Coach (contratos §1): discreto, arriba a la derecha, sólo en las pantallas del reloj y sin el panel del código
+                // de una alumna abierto (ahí taparía su nombre). Sin callback no se pinta.
+                val coach = state.onCoach
+                val c = content
+                if (coach != null && (c is KioskContent.Welcome || (c is KioskContent.Roster && c.openPanelId == null))) {
+                    CoachCorner(onClick = coach, modifier = Modifier.align(Alignment.TopEnd))
                 }
             }
         }
@@ -198,9 +226,17 @@ fun KioskScreen(
  * lista de check-in la abre el reloj sola cuando se acerca la clase.
  */
 @Composable
-private fun Welcome(venueName: String?, sinRed: Boolean = false, notice: KioskNotice? = null, onNoticeOk: () -> Unit = {}) {
+fun Welcome(
+    venueName: String?,
+    sinRed: Boolean? = false,
+    notice: KioskNotice? = null,
+    logoUrl: String? = null,
+    reintentoDelLogoMs: Long = REINTENTO_DEL_LOGO_MS,
+    onNoticeOk: () -> Unit = {},
+) {
     Screen {
         Spacer(Modifier.weight(1f))
+        LogoDeBienvenida(logoUrl, venueName, reintentoDelLogoMs)
         venueName?.let {
             Text(
                 text = it.uppercase(),
@@ -219,6 +255,42 @@ private fun Welcome(venueName: String?, sinRed: Boolean = false, notice: KioskNo
         // La lista caducó con un «¡Listo!» a la vista: el aviso termina sus 5 s aquí.
         if (notice != null) Notice(notice, onNoticeOk)
     }
+}
+
+/** Cada cuánto se reintenta el logo que falló. */
+const val REINTENTO_DEL_LOGO_MS = 30_000L
+
+/** El logo se busca por esta etiqueta en las pruebas de pantalla. */
+const val LOGO_DE_BIENVENIDA = "kiosco-logo-bienvenida"
+
+/**
+ * El logo del negocio arriba de «Bienvenida» (~112 dp, sin deformar). Es el mismo que ya baja el letrero en reposo (Coil, con
+ * su caché: sin red se usa lo que haya). No ocupa lugar hasta que de verdad cargó: sin logo, o si no baja, queda el nombre en
+ * letras, nunca un hueco ni un ícono roto.
+ */
+@Composable
+private fun LogoDeBienvenida(logoUrl: String?, nombre: String?, reintentoMs: Long) {
+    if (logoUrl.isNullOrBlank()) return
+    var intento by remember(logoUrl) { mutableIntStateOf(0) }
+    var cargado by remember(logoUrl, intento) { mutableStateOf(false) }
+    var fallo by remember(logoUrl, intento) { mutableStateOf(false) }
+    if (fallo) {
+        // Codex contacto r1 #4: un fallo (sin red, error) no deja el nombre hasta salir de la pantalla: se reintenta solo.
+        LaunchedEffect(logoUrl, intento) {
+            delay(reintentoMs)
+            intento++
+        }
+        return
+    }
+    coil.compose.AsyncImage(
+        model = logoUrl,
+        contentDescription = nombre,
+        modifier = Modifier.heightIn(max = 112.dp).widthIn(max = 360.dp).testTag(LOGO_DE_BIENVENIDA),
+        contentScale = ContentScale.Fit,
+        onSuccess = { cargado = true },
+        onError = { fallo = true },
+    )
+    if (cargado) Spacer(Modifier.height(AvoqadoTheme.spacing.xl))
 }
 
 // MARK: - La lista de la clase en curso
@@ -581,6 +653,27 @@ private fun Notice(notice: KioskNotice?, onOk: () -> Unit, modifier: Modifier = 
     }
 }
 
+/** «Coach» de la esquina: texto chico, sin fondo; lo encuentra quien lo busca y las alumnas no lo confunden con su lista. */
+@Composable
+private fun CoachCorner(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .padding(AvoqadoTheme.spacing.xs)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = AvoqadoTheme.spacing.md),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "Coach",
+            fontSize = if (LocalKioskApretado.current) 14.sp else 16.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 /** Acción discreta del pie: el kiosco es para llegar, comprar es lo secundario. */
 @Composable
 private fun FooterAction(label: String, onClick: () -> Unit) {
@@ -702,9 +795,12 @@ internal fun Screen(
 
 @Composable
 internal fun Big(text: String) {
+    val tam = if (LocalKioskApretado.current) 26.sp else KTitle
     Text(
         text = text,
         fontSize = if (LocalKioskApretado.current) 26.sp else KTitle,
+        // Sin esto hereda el alto de renglón del tema (24 sp) y dos renglones de 26-30 sp se enciman (D3, panel Coach, 30-nov).
+        lineHeight = tam * 1.2f,
         fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center,
         color = MaterialTheme.colorScheme.onSurface,
@@ -733,8 +829,15 @@ internal fun Note(text: String) {
 }
 
 @Composable
-internal fun PrimaryAction(label: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun PrimaryAction(
+    label: String,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     val apretado = LocalKioskApretado.current
+    // Alto fijo (Codex r8 #40): el SERVIDOR no limita el largo del nombre del paquete, y un «Comprar …» que crece se comía la
+    // lista. El nombre entero se lee en su tarjeta.
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -744,7 +847,9 @@ internal fun PrimaryAction(label: String, enabled: Boolean = true, modifier: Mod
                 if (enabled) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.surfaceContainerHighest,
             )
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick)
+            // Que un texto largo no llegue a las orillas redondas, donde se recorta.
+            .padding(horizontal = AvoqadoTheme.spacing.lg),
         contentAlignment = Alignment.Center,
     ) {
         Text(

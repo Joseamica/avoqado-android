@@ -55,6 +55,17 @@ object ConciliacionDelCobro {
     const val RESULTADO_NO_COMPROBADO = "RESULTADO_NO_COMPROBADO"
     const val CAPTURA_SIN_EVIDENCIA = "CAPTURA_SIN_EVIDENCIA"
     const val PRICE_PROOF_PENDING = "PRICE_PROOF_PENDING"
+    /**
+     * hz:52819893:D6 #3: el SERVIDOR contestó «Order is already paid» a un pago de «otra forma» (método manual o del catálogo): no lo
+     * registró. No se borra (el cliente pudo pagar por otro lado), pero queda retenido: «Sí se cobró» y el barrido no lo mandan.
+     */
+    const val CUENTA_YA_PAGADA = "CUENTA_YA_PAGADA"
+    /**
+     * Lo que dicen de esa fila «Cobros por revisar», «Ventas › Pendientes» y su detalle: el mismo texto en los tres. No dice «devuélveselo»
+     * (decisión de la conversación dueña, 30-nov): lo común es que dos cajas registren la MISMA transferencia, y devolver sería quitar el
+     * único pago bueno.
+     */
+    const val AVISO_CUENTA_YA_PAGADA = "La cuenta ya estaba pagada: este pago no se registró. Revisa si el cliente pagó dos veces antes de devolverle algo."
 
     fun guardarCaptura(c: CapturaDelCobro): String {
         require(c.version == 1 && c.venueId.isNotBlank() && c.key.isNotBlank()) { "No se pudo guardar la captura del cobro" }

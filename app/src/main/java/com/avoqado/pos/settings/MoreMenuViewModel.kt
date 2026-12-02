@@ -186,8 +186,13 @@ class MoreMenuViewModel @Inject constructor(
     val venueSlug: String?
         get() = secureStorage.venueSlug
 
-    val canCreateProducts: Boolean
-        get() = roleManager.canCreateProducts
+    /** La fila «Artículos»: por permiso del negocio, no por puesto (hz:5fad4f26:D3). */
+    val canAccessArticles: Boolean
+        get() = roleManager.canAccessArticles
+
+    /** Atajos al panel web «sólo para quien administra»: siguen por puesto. */
+    val seesAdminPanelLinks: Boolean
+        get() = roleManager.seesAdminPanelLinks
 
     val canAccessReports: Boolean
         get() = roleManager.canAccessReports

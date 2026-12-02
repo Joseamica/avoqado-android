@@ -125,6 +125,19 @@ internal fun saldoDelCheque(check: OrderDetail): TableOrderViewModel.SaldoDeMesa
             confirmado = check.payments.none { it.status == "COMPLETED" })
     }
 
+/**
+ * D8 (hz:3642d917:D8): «Pagar» de una mesa sin el saldo confirmado. UN solo texto, cierto pase lo que pase (sin WiFi, servidor mudo,
+ * error del servidor, lectura todavía en vuelo): dice qué revisar y qué hacer, sin afirmar la causa ni prometer el cobro. Lo que se
+ * descartó, para que nadie lo vuelva a poner (Codex r1–r4):
+ *  - «Sin conexión»: obligaba a recordar cómo falló la última lectura, y ese recuerdo se quedaba viejo.
+ *  - «cóbrala en la terminal»: con un abono guardado en ESTE aparato y sin subir, la terminal cobraría la cuenta completa.
+ *  - «se cobra en cuanto se confirme»: al confirmarse hay que tocar «Pagar» otra vez, y otra caja pudo haberla cobrado.
+ *  - quitar el aviso al leer la cuenta: con un abono todavía sin subir dejaba la pantalla callada con un saldo que no lo incluye.
+ *  - nombrar el botón («toca «Pagar»»): el mismo aviso sale al dividir «En partes iguales», que también pasa por `preparePagar`.
+ */
+internal const val MESA_SALDO_SIN_CONFIRMAR =
+    "No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y vuelve a intentarlo."
+
 internal fun motivoParaNoCobrarLaMesa(provisional: Boolean, cheque: OrderDetail?, orderId: String,
     chequeAlDia: Boolean, enVuelo: Boolean, vioCambios: Boolean, trabajo: TrabajoSinResolver?): String? = when {
     trabajo == null -> "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."
@@ -136,7 +149,7 @@ internal fun motivoParaNoCobrarLaMesa(provisional: Boolean, cheque: OrderDetail?
     // D59: el SERVIDOR ya la marcó pagada (la cobraron en la terminal con esta pantalla abierta): «Pagar $0.00» no se ofrece.
     cheque?.id == orderId && cheque.paymentStatus.equals("PAID", ignoreCase = true) -> MESA_YA_PAGADA
     // Sin lectura fresca del servidor no se sabe si cambió: se dice lo cierto (no se pudo confirmar), no «cambió».
-    !chequeAlDia && (cheque?.id == orderId || vioCambios) -> "No se pudo confirmar el saldo actual de esta cuenta: intenta de nuevo en un momento."
+    !chequeAlDia && (cheque?.id == orderId || vioCambios) -> MESA_SALDO_SIN_CONFIRMAR
     else -> null
 }
 
@@ -254,10 +267,34 @@ class TableOrderViewModel @Inject constructor(
     private val efectivoEnColaDeCobros: com.avoqado.pos.payment.data.CashPaymentRepository? = null,
     private val paymentSyncService: PaymentSyncService? = null,
     private val database: AvoqadoDatabase? = null,
+    /**
+     * hz:52819893:D7: los cambios por entregar que anotó el cobro (MESAS → PAGAR). Hilt y Guice inyectan siempre el singleton; el
+     * default (uno propio) es para las pruebas que arman el VM a mano.
+     */
+    private val avisosDeCambio: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa =
+        com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa(),
 ) : ViewModel() {
 
     /** D61: el cobro de la mesa vive aquí y no en la pantalla: sobrevive a girar el aparato (ver [CobroDeLaMesa]). */
     internal val cobroDeLaMesa = CobroDeLaMesa()
+
+    /**
+     * hz:52819893:D7: el cambio que el cobro dejó sin «Listo» en ESTA cuenta (sucursal + orden, la misma llave del cobro). La cuenta
+     * enseña el mismo aviso y, mientras esté, «Dividir la cuenta» espera: sus partes iguales cobraban el resto con un recibo sin el
+     * aviso. Se relee con cada cambio del aviso (anotar, «Listo», relevo) y de la cuenta abierta. Sólo memoria: sale igual sin red.
+     */
+    val cambiosPorEntregar: StateFlow<List<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa>> =
+        combine(avisosDeCambio.version, tableSession.active) { _, activa ->
+            val v = venueId
+            if (v == null || activa == null) emptyList() else avisosDeCambio.leer(v, activa.orderId)
+        }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
+
+    /** «Listo» en la cuenta: quita sólo los que estaban a la vista, como el «Listo» del cobro (`entenderCambiosDeMesa`). */
+    fun entregarCambios(entregados: List<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa>) {
+        val v = venueId ?: return
+        val orden = tableSession.current()?.orderId ?: return
+        avisosDeCambio.quitar(v, orden, entregados.map { it.paymentId }.toSet())
+    }
 
     /** Json para serializar payloads de intents (mismas opciones que la red). */
     private val wireJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
@@ -1447,6 +1484,10 @@ class TableOrderViewModel @Inject constructor(
     init {
         // D55 (Codex r1 #2): «Ya se está enviando…» describe el envío; al terminar deja de ser cierto y se quita (sólo ESE aviso).
         viewModelScope.launch { _isSending.collect { if (!it && _blockedNotice.value == RENGLON_EN_VUELO) invalidateBlockedNotice() } }
+        // hz:52819893:D7 (Codex D7 r2 #2): igual con «Primero entrega el cambio…» al irse el aviso («Listo», relevo, vencido).
+        viewModelScope.launch {
+            cambiosPorEntregar.collect { if (it.isEmpty() && _blockedNotice.value == PRIMERO_ENTREGA_EL_CAMBIO) invalidateBlockedNotice() }
+        }
     }
 
     /**
@@ -3111,7 +3152,7 @@ class TableOrderViewModel @Inject constructor(
                     !vigente -> CUENTA_SE_ACTUALIZA
                     else -> CUENTA_COBRADA_AQUI
                 })
-                // «Intenta de nuevo en un momento» tiene que ser cierto: sin saldo fresco, el toque vuelve a pedir la cuenta.
+                // «Vuelve a intentarlo» tiene que ser cierto: sin saldo fresco, el toque vuelve a pedir la cuenta.
                 if (!session.isProvisional && !cuentaAlDiaAqui && !hayMutacionEnVuelo) loadCheck()
                 return false
             }

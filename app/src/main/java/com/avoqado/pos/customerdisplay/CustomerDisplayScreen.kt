@@ -20,11 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,6 +72,9 @@ import androidx.compose.ui.unit.sp
 import com.avoqado.pos.designsystem.components.AvoqadoAuroraBackground
 import com.avoqado.pos.designsystem.components.Countries
 import com.avoqado.pos.designsystem.components.Country
+import com.avoqado.pos.designsystem.components.EstrellasDeCalificacion
+import com.avoqado.pos.designsystem.components.textoDeLaCalificacion
+import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.designsystem.theme.AvoqadoLoaderGreen
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.presentation.tipRows
@@ -960,22 +960,24 @@ private fun RatingPrompt(c: CustomerContent.Rating, onRating: (Int) -> Unit) {
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(AvoqadoTheme.spacing.xxl))
-        Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg)) {
-            (1..5).forEach { star ->
-                // Área de toque generosa: la usa un desconocido, de pie y de
-                // paso. 64dp era el mínimo de una UI de app, no de señalización.
-                Icon(
-                    imageVector = Icons.Filled.Star,
-                    contentDescription = "$star estrellas",
-                    tint = acento() ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(104.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { onRating(star) }
-                        .padding(AvoqadoTheme.spacing.sm),
-                )
-            }
-        }
+        // Área de toque generosa: la usa un desconocido, de pie y de paso. 64dp era el mínimo de una UI de app, no de
+        // señalización. Antes salían las 5 ya pintadas (parecía un 5 de 5): ahora salen en gris y se pintan hasta la que el
+        // cliente aprieta; el toque manda la calificación, como antes.
+        EstrellasDeCalificacion(
+            seleccion = 0,
+            onToque = onRating,
+            tamano = 104.dp,
+            separacion = AvoqadoTheme.spacing.lg,
+            colorLleno = acento() ?: Warning,
+            colorVacio = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+        )
+        Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
+        Text(
+            text = textoDeLaCalificacion(0),
+            fontSize = 22.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

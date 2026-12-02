@@ -63,8 +63,52 @@ class KioskPantallaEnLaD3Test {
         assertTrue("el título no se encoge", "fontSize = if (LocalKioskApretado.current) 26.sp else KTitle" in pantalla)
         assertTrue("comprar y cancelar siguen apilados en la cara chica", "GhostAction(\"Cancelar\", modifier = Modifier.weight(1f), onClick = onBack)" in tienda)
         assertTrue("las tarjetas de paquete no se encogen", "listOfNotNull(vigenciaTexto(pack.validityDays), pack.detail).joinToString(\" · \")" in tienda)
-        assertTrue("el detalle largo se lleva la altura", "maxLines = if (selected) Int.MAX_VALUE else 1," in tienda)
+        // Founder (1-dic): en la cuadrícula proporcionada el detalle cabe en 2 renglones (el elegido, completo); que todo quepa sin
+        // desplazarse lo mide PaquetesDelKioscoEnLaEscenaTest en las caras de la D3 y en 1920×1080.
+        assertTrue("el detalle largo se lleva la altura", "maxLines = if (selected) Int.MAX_VALUE else 2," in tienda)
         assertTrue("en la cara grande se corta el nombre del paquete", "maxLines = if (apretado) 2 else Int.MAX_VALUE" in pantalla)
         assertTrue("el precio pierde los centavos", "(cents % 100).toString().padStart(2, '0')" in tienda)
+    }
+
+    @Test
+    fun `Coach va en la esquina solo en bienvenida y lista, y su panel se encoge en la cara chica`() {
+        assertTrue("Coach fuera de bienvenida y lista", "c is KioskContent.Welcome || (c is KioskContent.Roster && c.openPanelId == null)" in pantalla)
+        assertTrue("Coach no va arriba a la derecha", "CoachCorner(onClick = coach, modifier = Modifier.align(Alignment.TopEnd))" in pantalla)
+        assertTrue("sin la instrucción del PIN", "Escribe tu PIN para registrar tu entrada o tu salida" in tienda)
+        assertTrue("el PIN se pinta con cifras", "\"●\".repeat(content.pin.length)" in tienda)
+        assertTrue("el teclado del Coach no se encoge", "keyHeight = if (apretado) 60.dp else null" in tienda)
+        // Visto en la D3 (30-nov): el título de dos renglones se encimaba con el alto de renglón del tema.
+        assertTrue("el título grande no trae su alto de renglón", "lineHeight = tam * 1.2f" in pantalla)
+    }
+
+    @Test
+    fun `la compra confirmada no promete papel ni ensena nombre`() {
+        assertTrue("«Recibo impreso» promete lo que no sabemos", "Recibo impreso" !in tienda)
+        assertTrue("sin «Compra confirmada»", "Big(\"Compra confirmada\")" in tienda)
+        assertTrue("Imprimir sin integrada", "onPrint?.takeIf { content.canPrint && compra != null }" in tienda)
+        assertTrue("la compra vuelve a enseñar un nombre", "customerName" !in tienda.substringAfter("internal fun Purchased(").substringBefore("// MARK: - 7. Coach"))
+    }
+
+    /** Founder, 1-dic: «Bienvenida» enseña el logo del negocio si lo tiene; sin logo o si no baja, el nombre de siempre. */
+    @Test
+    fun `la bienvenida pinta el logo del negocio con el mismo logo de la pantalla del cliente y sin red nueva`() {
+        assertTrue("el kiosco no recibe la liga del logo", "logoUrl: String? = null" in pantalla)
+        assertTrue("la bienvenida no pinta el logo", "LogoDeBienvenida(logoUrl, venueName, reintentoDelLogoMs)" in pantalla)
+        assertTrue("el logo no pasa por Coil como el letrero", "coil.compose.AsyncImage(" in pantalla)
+        assertTrue("sin logo cargado no debe quedar hueco", "if (cargado)" in pantalla && "onError = { fallo = true }" in pantalla)
+        assertTrue("el logo que falló no se reintenta", "delay(reintentoMs)" in pantalla && "intento++" in pantalla)
+        assertTrue("alto del logo fuera de 96-120 dp", "heightIn(max = 112.dp)" in pantalla)
+        val activity = File("src/main/java/com/avoqado/pos/customerdisplay/CustomerDisplayActivity.kt").takeIf { it.exists() }
+            ?: File("app/src/main/java/com/avoqado/pos/customerdisplay/CustomerDisplayActivity.kt")
+        assertTrue("la ventana del kiosco no le pasa el logo", "logoUrl = logoUrl" in activity.readText())
+    }
+
+    /** El teléfono de quien compró va sólo al papel y el correo ya no viaja: ninguna pantalla del kiosco los pinta. */
+    @Test
+    fun `ninguna pantalla del kiosco pinta el telefono ni el correo de la compra`() {
+        listOf(pantalla, tienda).forEach {
+            assertTrue("una pantalla lee el teléfono de la compra", ".phone" !in it && "purchase?.phone" !in it)
+            assertTrue("una pantalla lee el correo de la compra", ".email" !in it && "purchase?.email" !in it)
+        }
     }
 }
