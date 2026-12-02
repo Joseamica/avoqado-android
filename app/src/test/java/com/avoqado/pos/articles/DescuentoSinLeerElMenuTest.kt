@@ -160,7 +160,7 @@ class DescuentoSinLeerElMenuTest {
             every { planExempt } returns false
         }
         val fabrica = mockk<RefreshGateFactory> { every { create(any(), any()) } returns RefreshGate(clock = { Duration.ZERO }) }
-        return ArticlesViewModel(repository, PlanManager(plan), fabrica)
+        return ArticlesViewModel(repository, PlanManager(plan), fabrica, mockk<RoleManager> { every { puedeEnArticulos(any()) } returns true })
     }
 
     @Test

@@ -186,6 +186,26 @@ class ArticlesViewModel @Inject constructor(
     }
 
     /**
+     * hz:5fad4f26:D7: ¿quien está adentro puede leer el menú (`menu:read`)? El SERVIDOR lo pide para listar productos y
+     * categorías, y un puesto a la medida puede crear descuentos sin él.
+     */
+    val puedeLeerElMenu: Boolean
+        get() = repository.quienEstaPuedeLeerElMenu()
+
+    /**
+     * hz:5fad4f26:D7: los productos y categorías que la hoja de descuento ofrece para elegir. Sin [puedeLeerElMenu] no sale la
+     * petición (sin ella no hay 403). Con él van de fondo: si el servidor aun así dice que no (le quitaron el permiso después
+     * de entrar), su 403 no abre el aviso global de permisos encima de una hoja que sí tiene permitida.
+     */
+    fun cargarListasDelDescuento() {
+        if (!puedeLeerElMenu) return
+        viewModelScope.launch {
+            repository.fetchProducts(background = true)
+            repository.fetchCategories(background = true)
+        }
+    }
+
+    /**
      * Contrato §4.2: sin launch interno; refresca lo que la sección ACTIVA
      * muestra (§10: un gesto que anima sin refrescar lo visible es mentira).
      */

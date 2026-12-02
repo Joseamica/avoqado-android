@@ -229,9 +229,15 @@ class ArticlesRepository @Inject constructor(
         }
     }
 
+    /**
+     * hz:5fad4f26:D7: ¿quien está adentro puede leer el menú ([com.avoqado.pos.core.domain.RoleManager.canReadMenu])? Es lo que
+     * el SERVIDOR pide para listar productos y categorías; la hoja de descuento no los pide sin él.
+     */
+    fun quienEstaPuedeLeerElMenu(): Boolean = com.avoqado.pos.core.domain.RoleManager(secureStorage).canReadMenu
+
     // MARK: - Products
 
-    suspend fun fetchProducts(): Result<Unit> {
+    suspend fun fetchProducts(background: Boolean = false): Result<Unit> {
         val sello = selloDeEstaCarga()
         val turno = turnoDeProductos.incrementAndGet()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
@@ -242,6 +248,7 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/products")
                 .get()
+                .markBackground(background)
                 .build()
 
             val (code, body) = executeRequest(request)
@@ -380,7 +387,7 @@ class ArticlesRepository @Inject constructor(
 
     // MARK: - Categories
 
-    suspend fun fetchCategories(): Result<Unit> {
+    suspend fun fetchCategories(background: Boolean = false): Result<Unit> {
         val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
@@ -390,6 +397,7 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/categories")
                 .get()
+                .markBackground(background)
                 .build()
 
             val (code, body) = executeRequest(request)

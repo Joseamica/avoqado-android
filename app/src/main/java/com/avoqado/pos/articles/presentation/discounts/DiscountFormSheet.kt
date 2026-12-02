@@ -31,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.AdminDiscount
 import com.avoqado.pos.articles.data.model.DiscountScope
 import com.avoqado.pos.articles.data.model.DiscountType
@@ -51,6 +50,8 @@ fun DiscountFormSheet(
     val isSaving by viewModel.isSaving.collectAsState()
     val products by viewModel.products.collectAsState()
     val categories by viewModel.categories.collectAsState()
+    // hz:5fad4f26:D7: elegir artículos o categorías pide leer el menú; sin él, sólo «Orden» (o el alcance que ya tenía).
+    val puedeLeerElMenu = remember { viewModel.puedeLeerElMenu }
 
     var name by remember { mutableStateOf(discount?.name ?: "") }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -81,10 +82,7 @@ fun DiscountFormSheet(
         else -> true
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.loadSectionData(ArticleSection.PRODUCTS)
-        viewModel.loadSectionData(ArticleSection.CATEGORIES)
-    }
+    LaunchedEffect(Unit) { viewModel.cargarListasDelDescuento() }
 
     if (saveError != null) {
         AvoqadoDialog(
@@ -222,13 +220,23 @@ fun DiscountFormSheet(
                         FilterChip(
                             selected = scope == ds,
                             onClick = { scope = ds },
+                            enabled = alcanceElegible(ds, puedeLeerElMenu, discount?.discountScope),
                             label = { Text(ds.label) },
                         )
                     }
                 }
+
+                avisoSinMenu(puedeLeerElMenu, discount?.discountScope)?.let { aviso ->
+                    Text(
+                        text = aviso,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
-            if (scope == DiscountScope.ITEM) {
+            // Sin leer el menú no hay lista que enseñar: la selección que ya tenía se guarda tal cual (D7).
+            if (scope == DiscountScope.ITEM && puedeLeerElMenu) {
                 Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                     Text(
                         text = "ARTÍCULOS OBJETIVO",
@@ -265,7 +273,7 @@ fun DiscountFormSheet(
                 }
             }
 
-            if (scope == DiscountScope.CATEGORY) {
+            if (scope == DiscountScope.CATEGORY && puedeLeerElMenu) {
                 Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                     Text(
                         text = "CATEGORIAS OBJETIVO",
@@ -362,4 +370,24 @@ fun DiscountFormSheet(
             }
         }
     }
+}
+
+/** Los alcances que se eligen de una lista del menú (`menu:read`). */
+private fun DiscountScope.pideElMenu(): Boolean = this == DiscountScope.ITEM || this == DiscountScope.CATEGORY
+
+/**
+ * hz:5fad4f26:D7: ¿se puede elegir [alcance]? Sin leer el menú, sólo los que no piden una lista del menú, o el que el descuento
+ * ya tenía guardado (se abre y se guarda con su selección intacta). PURA.
+ */
+internal fun alcanceElegible(alcance: DiscountScope, puedeLeerElMenu: Boolean, alcanceGuardado: DiscountScope?): Boolean =
+    puedeLeerElMenu || !alcance.pideElMenu() || alcance == alcanceGuardado
+
+/** hz:5fad4f26:D7: lo que la hoja le dice a quien no puede leer el menú, bajo «Alcance»; `null` si puede. PURA. */
+internal fun avisoSinMenu(puedeLeerElMenu: Boolean, alcanceGuardado: DiscountScope?): String? = when {
+    puedeLeerElMenu -> null
+    alcanceGuardado == DiscountScope.ITEM ->
+        "Tu puesto no puede ver el menú: este descuento conserva los artículos que ya tiene, pero no los puedes cambiar."
+    alcanceGuardado == DiscountScope.CATEGORY ->
+        "Tu puesto no puede ver el menú: este descuento conserva las categorías que ya tiene, pero no las puedes cambiar."
+    else -> "Tu puesto no puede ver el menú: este descuento sólo puede ser para toda la cuenta."
 }
