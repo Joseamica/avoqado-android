@@ -158,7 +158,8 @@ fun DiscountListView(viewModel: ArticlesViewModel) {
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
-                    Text(
+                    // Invita a crear sólo a quien puede (D4).
+                    if (puedeCrear) Text(
                         text = "Crea tu primer descuento",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

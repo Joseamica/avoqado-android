@@ -160,7 +160,8 @@ fun CreditPackListView(viewModel: ArticlesViewModel) {
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
-                    Text(
+                    // Invita a crear sólo a quien puede (D4).
+                    if (puedeCrear) Text(
                         text = "Crea tu primer paquete de creditos",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
