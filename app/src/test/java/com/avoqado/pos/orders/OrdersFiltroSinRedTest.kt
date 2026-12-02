@@ -327,6 +327,29 @@ class OrdersFiltroSinRedTest {
         coVerify(exactly = 1) { dueno.alSaberCerradas("v1", match { "X" in it }, any(), any(), any()) }
     }
 
+    // Codex (pedidos D6/D9/D7) #2: la página tardía trae una cuenta pendiente nueva y la cajera sigue en «Todos»: se ve.
+    @Test fun `en Todos la pagina tardia con una cuenta pendiente nueva se ve junto a las guardadas`() = runTest {
+        contesta = { _, _, _ -> Result.success(OrderPage(listOf(cuenta("A1")), total = 2, page = 1, pageCount = 2)) }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        runCurrent()
+        val primera = CompletableDeferred<Result<OrderPage>>()
+        val segunda = CompletableDeferred<Result<OrderPage>>()
+        contesta = { page, _, _ -> if (page == 1) primera.await() else segunda.await() }
+        pedidos.manualRefresh() // desliza para actualizar «Todos»…
+        pedidos.loadMore() // …y llega al final: sale la página 2
+        primera.complete(sinRed) // la recarga falla: «como estaba», las guardadas
+        runCurrent()
+        assertEquals(listOf("A1"), pedidos.pintadas())
+
+        segunda.complete(Result.success(OrderPage(listOf(cuenta("P2")), total = 2, page = 2, pageCount = 2)))
+        runCurrent()
+
+        assertEquals(listOf("A1", "P2"), pedidos.pintadas().sorted())
+        assertEquals(TextosDeCuentaSinRed.copiaDeLas(horaDeLaCopia(1_000_000_000L, storage.venueTimezone)), pedidos.lista.value.aviso)
+        assertEquals(false, pedidos.isLoadingMore.value)
+    }
+
     // Codex código r8 #4: la regla sólo aplica SIN RED; un 500 enseña lo de develop.
     @Test fun `vuelve la red y el servidor contesta 500 bajo Completados - como estaba, como en develop`() = runTest {
         conPendienteEnLaCopia()
