@@ -163,4 +163,54 @@ class CashDrawerCajaDeOtraSucursalTest {
         assertNull(dao.getOpenSession(a))
         assertTrue(dao.sessions.isEmpty())
     }
+
+    // MARK: - El cambio de sucursal puede caer en CUALQUIER instante, también después de validar la respuesta
+
+    /** Cuántas veces se ha leído la sucursal activa, y desde cuál lectura el usuario ya está en B. */
+    private var lecturas = 0
+    private var cambiaEnLaLectura = Int.MAX_VALUE
+    private fun almacenQueCambia() = cashDrawerSecureStorage().also {
+        every { it.venueId } answers { lecturas++; if (lecturas >= cambiaEnLaLectura) b else a }
+    }
+
+    /** B tiene su propia caja abierta en el aparato, con un retiro. Llega la caja abierta de A. */
+    private suspend fun llegaLaCajaDeAConCambioEn(lectura: Int): FakeCashDrawerDao {
+        lecturas = 0
+        cambiaEnLaLectura = lectura
+        val dao = FakeCashDrawerDao()
+        dao.sessions["local-B1"] = sesionLocal("local-B1", openedAt = haceMinutos(120)).copy(venueId = b)
+        dao.events["ev-B-open"] = eventoLocal("ev-B-open", "local-B1", "OPEN", 50_000, createdAt = haceMinutos(120)).copy(venueId = b)
+        dao.events["ev-B-retiro"] = eventoLocal("ev-B-retiro", "local-B1", "PAY_OUT", 10_000, note = "Bajada").copy(venueId = b)
+        val servidor = servidor(current = """{"success":true,"data":${caja("srv-A9", a, false, aperturaDelServer)}}""")
+        cashDrawerRepo(dao, servidor, secureStorage = almacenQueCambia()).syncFromApi()
+        return dao
+    }
+
+    /**
+     * Codex r3: la respuesta de A pasaba la validación y, ya dentro de la fusión, se volvía a leer la sucursal ACTIVA para
+     * buscar «las cajas abiertas a fundir». Si el usuario cambiaba a B justo ahí, la caja abierta de B se fundía en la de A:
+     * su retiro se mudaba a la caja de A y B se quedaba «sin turno de caja abierto». La prueba mueve el cambio de sucursal a
+     * cada lectura posible, una por una: en ninguna la caja de A puede tocar la de B.
+     */
+    @Test
+    fun `P1 en cualquier instante que el usuario cambie de sucursal, la caja de A que llega no toca la caja abierta de B`() = runTest {
+        llegaLaCajaDeAConCambioEn(Int.MAX_VALUE)
+        val total = lecturas
+        assertTrue("la adopción lee la sucursal activa varias veces: $total", total >= 3)
+
+        for (k in 1..total + 1) {
+            val dao = llegaLaCajaDeAConCambioEn(k)
+            val enLaLectura = "cambio de sucursal en la lectura $k de $total"
+            assertEquals("$enLaLectura: la caja de B sigue abierta y de B", b to "OPEN", dao.getSession("local-B1")?.let { it.venueId to it.status })
+            assertEquals(
+                "$enLaLectura: el retiro de B sigue en la caja de B",
+                listOf("local-B1" to b),
+                dao.events.values.filter { it.id == "ev-B-retiro" }.map { it.sessionId to it.venueId },
+            )
+            assertTrue(
+                "$enLaLectura: la caja de A no quedó como de B: ${dao.sessions.values.map { it.id to it.venueId }}",
+                dao.sessions.values.none { it.id == "srv-A9" && it.venueId != a },
+            )
+        }
+    }
 }
