@@ -10,14 +10,27 @@ import com.avoqado.pos.articles.data.model.DiscountType
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.articles.presentation.avisoDeListaNegada
 import com.avoqado.pos.articles.presentation.coupons.avisoCuponSinDescuentos
+import com.avoqado.pos.articles.presentation.coupons.cuponSePuedeGuardar
+import com.avoqado.pos.articles.presentation.creditpacks.AVISO_PAQUETE_CAMBIOS_DESCARTADOS
 import com.avoqado.pos.articles.presentation.creditpacks.avisoPaqueteSinMenu
+import com.avoqado.pos.articles.presentation.creditpacks.hayCambiosDeRenglones
 import com.avoqado.pos.articles.presentation.creditpacks.renglonesDelPaquete
+import com.avoqado.pos.articles.presentation.discounts.alcanceAlPerderElMenu
 import com.avoqado.pos.articles.presentation.discounts.alcanceElegible
 import com.avoqado.pos.articles.presentation.discounts.alcanceTocado
 import com.avoqado.pos.articles.presentation.discounts.avisoSinMenu
 import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.database.CachedPayloadDao
+import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
+import com.avoqado.pos.pos.data.model.Product
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.serialization.builtins.ListSerializer
 import com.avoqado.pos.core.data.network.ErrorNotifier
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
@@ -456,7 +469,35 @@ class DescuentoSinLeerElMenuTest {
         assertFalse(alcanceTocado(guardado, DiscountScope.ITEM, setOf("p2", "p1"), emptySet()))
         assertTrue(alcanceTocado(guardado, DiscountScope.ORDER, setOf("p1", "p2"), emptySet()))
         assertTrue(alcanceTocado(guardado, DiscountScope.ITEM, setOf("p1"), emptySet()))
-        assertTrue(alcanceTocado(guardado, DiscountScope.ITEM, setOf("p1", "p2"), setOf("c1")))
+        assertFalse("las categorías que probó y descartó no cuentan", alcanceTocado(guardado, DiscountScope.ITEM, setOf("p1", "p2"), setOf("c1")))
+    }
+
+    @Test
+    fun `alcance tocado - solo cuenta la seleccion del alcance final (Codex r2)`() {
+        // GERENTE abre uno por «Categorías», prueba «Artículos» y elige uno, regresa a «Categorías» sin tocarlas: si eso
+        // contara, «Guardar» reenviaría las categorías viejas encima de las que el DUEÑO cambió en el panel.
+        val guardado = AdminDiscount(id = "d1", scope = "CATEGORY", targetCategoryIds = listOf("c1"))
+        assertFalse(alcanceTocado(guardado, DiscountScope.CATEGORY, setOf("p9"), setOf("c1")))
+        assertTrue(alcanceTocado(guardado, DiscountScope.CATEGORY, setOf("p9"), setOf("c2")))
+    }
+
+    @Test
+    fun `al llegar el no del menu con la hoja abierta el alcance vuelve a Orden (Codex r2)`() {
+        // «Nuevo descuento» con el catálogo visible: eligió «Artículos» y un producto, y luego llegó el 403 de `menu:read`.
+        assertEquals(DiscountScope.ORDER, alcanceAlPerderElMenu(DiscountScope.ITEM, alcanceGuardado = null))
+        assertEquals(DiscountScope.ORDER, alcanceAlPerderElMenu(DiscountScope.CATEGORY, alcanceGuardado = DiscountScope.ITEM))
+        assertEquals("el que ya tenía se conserva", DiscountScope.ITEM, alcanceAlPerderElMenu(DiscountScope.ITEM, DiscountScope.ITEM))
+        assertEquals(DiscountScope.ORDER, alcanceAlPerderElMenu(DiscountScope.ORDER, alcanceGuardado = null))
+    }
+
+    // ── Cupón nuevo sin poder ver los descuentos (Codex r2) ─────────────────────────────────────
+
+    @Test
+    fun `cupon nuevo sin ver los descuentos no se puede crear aunque quede un id en el formulario`() {
+        assertFalse(cuponSePuedeGuardar("PROMO", discountId = "d1", guardando = false, editando = false, puedeLeerDescuentos = false))
+        assertTrue(cuponSePuedeGuardar("PROMO", discountId = "d1", guardando = false, editando = false, puedeLeerDescuentos = true))
+        assertTrue("al editar el descuento no se cambia", cuponSePuedeGuardar("PROMO", "d1", guardando = false, editando = true, puedeLeerDescuentos = false))
+        assertFalse(cuponSePuedeGuardar("PROMO", discountId = "", guardando = false, editando = false, puedeLeerDescuentos = true))
     }
 
     // ── Paquetes sin `menu:read`: renglones de lectura, sin `items` al editar y sin «Crear» ──────
@@ -471,6 +512,121 @@ class DescuentoSinLeerElMenuTest {
             listOf(ArticlesViewModel.CreditPackItemInput("p1", 3)),
             renglonesDelPaquete(puedeLeerElMenu = true, leidos = leidos, actuales = listOf(ArticlesViewModel.CreditPackItemInput("p1", 3))),
         )
+    }
+
+    @Test
+    fun `paquete - un cambio en los renglones que ya no se puede guardar se detecta (Codex r2)`() {
+        val leidos = listOf(CreditPackItem(id = "i1", productId = "p1", quantity = 2))
+        assertFalse(hayCambiosDeRenglones(leidos, listOf(ArticlesViewModel.CreditPackItemInput("p1", 2))))
+        assertTrue("de 2 a 3 créditos", hayCambiosDeRenglones(leidos, listOf(ArticlesViewModel.CreditPackItemInput("p1", 3))))
+        assertEquals(
+            "Tu puesto no puede ver el menú: los cambios a los artículos no se pueden guardar con este puesto; quedaron como estaban.",
+            AVISO_PAQUETE_CAMBIOS_DESCARTADOS,
+        )
+    }
+
+    // ── La copia guardada del catálogo: sólo un «no» de acceso del SERVIDOR la bloquea (Codex r2) ─
+
+    /** Lo que Room tendría en disco, con el contrato de `CachedPayloadDao` para las llaves de `PayloadCache`. */
+    private fun disco(): CachedPayloadDao {
+        val filas = mutableMapOf<String, CachedPayloadEntity>()
+        val dao = mockk<CachedPayloadDao>()
+        coEvery { dao.get(any()) } answers { filas[firstArg()] }
+        coEvery { dao.upsert(any()) } answers { firstArg<CachedPayloadEntity>().let { filas[it.cacheKey] = it } }
+        coEvery { dao.delete(any()) } answers { filas.remove(firstArg<String>()); Unit }
+        coEvery { dao.deleteOtherVenues(any()) } answers { filas.values.removeAll { it.venueId != firstArg<String>() }; Unit }
+        return dao
+    }
+
+    private suspend fun conCatalogoGuardado(): PayloadCache {
+        val cache = PayloadCache(disco())
+        cache.save(
+            PayloadCache.TYPE_PRODUCTS, "venue-1",
+            Json.encodeToString(ListSerializer(Product.serializer()), listOf(Product(id = "p1", name = "Café", priceValue = 40.0))),
+        )
+        return cache
+    }
+
+    @Test
+    fun `un 403 JSON de un intermediario no es del servidor - se ensena la copia guardada`() = runTest {
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER)
+        respuestas["/products"] = 403 to """{"message":"Blocked by corporate proxy"}"""
+        val repo = ArticlesRepository(secureStorage, cliente, conCatalogoGuardado())
+
+        repo.fetchProducts()
+
+        assertEquals(listOf("Café"), repo.products.value.map { it.name })
+        assertTrue(repo.vistaSinConexion.value)
+    }
+
+    @Test
+    fun `los no de acceso del SERVIDOR siguen bloqueando la copia guardada`() = runTest {
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER)
+        val delServidor = listOf(
+            sinPermiso("menu:read"),
+            403 to """{"error":"Forbidden","message":"No access to this venue"}""",
+            sinAccesoAlNegocio,
+            403 to """{"success":false,"message":"No tienes acceso a este venue"}""",
+        )
+        for (respuesta in delServidor) {
+            respuestas["/products"] = respuesta
+            val repo = ArticlesRepository(secureStorage, cliente, conCatalogoGuardado())
+            repo.fetchProducts()
+            assertTrue(respuesta.second, repo.products.value.isEmpty())
+            assertFalse(respuesta.second, repo.vistaSinConexion.value)
+        }
+    }
+
+    // ── «Etiquetas de precio»: el «no» del catálogo es de una sesión y una sucursal (Codex r2) ──
+
+    @Test
+    fun `el no del menu se borra al cambiar de sucursal y con un fallo de red`() = runTest {
+        respuestas["/products"] = sinPermiso("menu:read")
+        val productos = ProductsRepository(secureStorage, cliente, mockk<PayloadCache>(relaxed = true))
+        productos.fetchProducts(enSegundoPlano = true)
+        assertTrue(productos.menuNegado.value)
+
+        productos.clearCache()
+        assertFalse("otra sucursal no hereda el «no»", productos.menuNegado.value)
+
+        productos.fetchProducts(enSegundoPlano = true)
+        assertTrue(productos.menuNegado.value)
+        val sinRed = mockk<OkHttpClient> { every { newCall(any()) } returns mockk<Call> { every { execute() } throws IOException("sin red") } }
+        val otra = ProductsRepository(secureStorage, sinRed, mockk<PayloadCache>(relaxed = true))
+        otra.fetchProducts(enSegundoPlano = true)
+        assertFalse(otra.menuNegado.value)
+    }
+
+    @Test
+    fun `el no del menu es de quien estaba - otra persona no lo hereda mientras carga`() = runTest {
+        every { secureStorage.generacion } returns 1L
+        respuestas["/products"] = sinPermiso("menu:read")
+        var colgar = false
+        val enVuelo = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        val clienteColgado = mockk<OkHttpClient> {
+            every { newCall(any()) } answers {
+                val peticion = firstArg<Request>()
+                mockk<Call> {
+                    every { execute() } answers {
+                        if (colgar) { enVuelo.countDown(); soltar.await(10, TimeUnit.SECONDS) }
+                        responder(peticion)
+                    }
+                }
+            }
+        }
+        val productos = ProductsRepository(secureStorage, clienteColgado, mockk<PayloadCache>(relaxed = true))
+        productos.fetchProducts(enSegundoPlano = true)
+        assertTrue(productos.menuNegado.value)
+
+        // «Cambiar usuario»: entra otra persona y abre «Etiquetas de precio» mientras su catálogo viaja.
+        every { secureStorage.generacion } returns 2L
+        colgar = true
+        val trabajo = launch(Dispatchers.Default) { productos.fetchProducts(enSegundoPlano = true) }
+        assertTrue(enVuelo.await(10, TimeUnit.SECONDS))
+        assertFalse("el «no» era de quien salió", productos.menuNegado.value)
+        soltar.countDown()
+        trabajo.join()
     }
 
     // ── «Imprimir etiqueta»: su carga del catálogo va de fondo y la hoja dice si se negó ─────────
