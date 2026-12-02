@@ -337,28 +337,6 @@ class OrdersViewModelRelevoDeSesionTest {
 
     private fun ids() = repository.orders.value.map { it.id }
 
-    @Test fun `con Pedidos abierto al entrar otra persona se vacian busqueda, pagina y seleccion`() = runTest {
-        val vm = vm()
-        vm.autoRefresh()
-        vm.loadMore()
-        assertEquals(listOf("A1", "A2"), ids())
-        assertEquals(2, repository.currentPage.value)
-        vm.updateSearch("mesa 4")
-        vm.selectOrder("A1")
-        assertEquals("A1", vm.selectedOrder.value?.id)
-
-        entra()
-
-        assertEquals("", vm.searchText.value)
-        assertNull(vm.selectedOrderId.value)
-        assertNull(vm.selectedOrder.value)
-        assertEquals("la lista queda vacía: el PIN no pide nada", emptyList<String>(), ids())
-        assertEquals(1, repository.currentPage.value)
-
-        vm.autoRefresh() // lo que hace la pantalla al abrir «Pedidos»
-        assertEquals("al abrir se pide con la sesión nueva", listOf("B1"), ids())
-    }
-
     @Test fun `la respuesta retenida de la sesion anterior no se pinta y al abrir se pide con la nueva`() = runTest {
         val retenida = CompletableDeferred<Unit>()
         coEvery { repository.fetchOrders(any(), any(), any(), any()) } coAnswers {
@@ -377,12 +355,12 @@ class OrdersViewModelRelevoDeSesionTest {
         runCurrent()
         assertEquals("la respuesta de la gerente no se pinta", emptyList<String>(), ids())
 
-        vm.autoRefresh() // la mesera abre «Pedidos»
+        vm().autoRefresh() // la mesera abre «Pedidos»: la navegación se rehizo, estrena modelo
         runCurrent()
         assertEquals("la lista es la que se pidió con la sesión de la mesera", listOf("B1"), ids())
     }
 
-    @Test fun `tras el PIN la lista queda vacia y al abrir se pide aunque el reloj estuviera fresco`() = runTest {
+    @Test fun `tras el PIN la lista queda vacia y el modelo nuevo pide al abrir aunque el anterior tuviera el reloj fresco`() = runTest {
         var pedidas = 0
         coEvery { repository.fetchOrders(any(), any(), any(), any()) } answers {
             pedidas++
@@ -399,13 +377,13 @@ class OrdersViewModelRelevoDeSesionTest {
         assertEquals(emptyList<String>(), ids())
         assertNull(repository.avisoDeLaLista.value)
 
-        vm.autoRefresh()
+        vm().autoRefresh() // la mesera abre «Pedidos»: estrena modelo y compuerta
         runCurrent()
         assertEquals("al abrir sí sale, con la sesión nueva", antes + 1, pedidas)
         assertEquals(listOf("B1"), ids())
     }
 
-    @Test fun `tras el PIN al abrir se pide aunque la compuerta estuviera en espera tras un fallo`() = runTest {
+    @Test fun `tras el PIN el modelo nuevo pide al abrir aunque el anterior estuviera en espera tras un fallo`() = runTest {
         var pedidas = 0
         coEvery { repository.fetchOrders(any(), any(), any(), any()) } answers {
             pedidas++
@@ -422,7 +400,7 @@ class OrdersViewModelRelevoDeSesionTest {
         assertEquals(emptyList<String>(), ids())
         assertNull(repository.avisoDeLaLista.value)
 
-        vm.autoRefresh()
+        vm().autoRefresh() // la mesera abre «Pedidos»: estrena modelo y compuerta
         runCurrent()
         assertEquals("al abrir sí sale", antes + 1, pedidas)
         assertEquals(listOf("B1"), ids())
