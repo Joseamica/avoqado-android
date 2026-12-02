@@ -2,6 +2,8 @@ package com.avoqado.pos.pos.presentation.product
 
 import android.util.Log
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
+import com.avoqado.pos.pos.data.CategoriasDelAlta
+import com.avoqado.pos.pos.data.categoriaEsOpcional
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.background
@@ -85,8 +87,13 @@ fun CreateProductView(
     // La categoría es opcional SÓLO cuando ya se supo que no hay lista que ofrecer (el negocio no tiene, o quien crea no
     // puede leerlas): mientras carga sigue siendo obligatoria, para no dar de alta en la categoría por omisión a quien
     // todavía iba a elegir una (Codex r1 de D4). El servidor acepta el alta sin categoría.
-    var categoriasListas by remember { mutableStateOf(false) }
-    val categoriaOpcional = categoriasListas && menuCategories.isEmpty()
+    var respuestaDeCategorias by remember { mutableStateOf<CategoriasDelAlta?>(null) }
+    val categoriaOpcional = categoriaEsOpcional(respuestaDeCategorias)
+    val cargarCategorias: suspend () -> Unit = {
+        val respuesta = productsRepository.fetchMenuCategories()
+        menuCategories = (respuesta as? CategoriasDelAlta.Lista)?.categorias.orEmpty()
+        respuestaDeCategorias = respuesta
+    }
 
     val coroutineScope = rememberCoroutineScope()
     val canSave = name.isNotBlank() &&
@@ -97,8 +104,7 @@ fun CreateProductView(
 
     // Fetch menu categories on appear
     LaunchedEffect(Unit) {
-        menuCategories = productsRepository.fetchMenuCategories()
-        categoriasListas = true
+        cargarCategorias()
     }
 
     if (createError != null) {
@@ -233,7 +239,11 @@ fun CreateProductView(
                             else MaterialTheme.colorScheme.outline,
                             RoundedCornerShape(4.dp),
                         )
-                        .clickable { showCategoryPicker = true }
+                        .clickable {
+                            // Sin lista por un fallo, tocar vuelve a pedirla en vez de abrir un selector vacío.
+                            if (respuestaDeCategorias == CategoriasDelAlta.Fallo) coroutineScope.launch { cargarCategorias() }
+                            else showCategoryPicker = true
+                        }
                         .padding(AvoqadoTheme.spacing.lg),
                 ) {
                     if (selectedCategory != null) {
@@ -256,7 +266,11 @@ fun CreateProductView(
                         }
                     } else {
                         Text(
-                            text = if (categoriaOpcional) "Categoría" else "Categoría *",
+                            text = when (respuestaDeCategorias) {
+                                CategoriasDelAlta.Negada -> "Sin categoría (tu puesto no puede ver las categorías)"
+                                CategoriasDelAlta.Fallo -> "No se pudieron cargar las categorías · toca para reintentar"
+                                else -> if (categoriaOpcional) "Categoría" else "Categoría *"
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

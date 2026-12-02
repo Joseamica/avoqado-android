@@ -212,7 +212,10 @@ class ArticlesViewModel @Inject constructor(
         // Se vacían y se piden ya, sin esperar a que caduque el refresco anterior: si a quien entra el servidor le dice 403,
         // ve la lista vacía y no la del anterior.
         val cambioLaSesion = repository.vaciarSiCambioLaSesion()
-        seccionesVisibles().let { if (_selectedSection.value !in it) _selectedSection.value = it.firstOrNull() ?: ArticleSection.PRODUCTS }
+        val visibles = seccionesVisibles()
+        // Sin nada que administrar no se pide nada: la pantalla lo dice (Codex r2 de D4).
+        if (visibles.isEmpty()) return
+        if (_selectedSection.value !in visibles) _selectedSection.value = visibles.first()
         viewModelScope.launch {
             gate.run(workInProgress = ::workInProgress, manual = cambioLaSesion, block = ::refreshNow)
         }
@@ -427,6 +430,8 @@ class ArticlesViewModel @Inject constructor(
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.CREAR_MODIFICADORES, onResult)) return
+        // Lo que el SERVIDOR rechazaría de una opción se revisa ANTES del primer envío: el grupo no queda a medias (Codex r2 de D4).
+        motivoDeOpcionInvalida(modifiers)?.let { repository.setError(it); onResult(false); return }
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -468,6 +473,8 @@ class ArticlesViewModel @Inject constructor(
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
+        // Lo que el SERVIDOR rechazaría de una opción se revisa ANTES del primer envío: el grupo no queda a medias (Codex r2 de D4).
+        motivoDeOpcionInvalida(currentModifiers)?.let { repository.setError(it); onResult(false); return }
         // Una opción nueva es otra llamada con otro permiso (`menu:create`): se revisa antes de tocar nada, para no dejar el
         // nombre del grupo guardado y la opción rechazada (guardado a medias, Codex r1 de D3).
         if (currentModifiers.any { it.id == null && !it.isDeleted } && sinPermiso(AccionDeArticulos.CREAR_MODIFICADORES, onResult)) return
@@ -594,8 +601,9 @@ class ArticlesViewModel @Inject constructor(
         inventoryMode: String? = null,
         quantityPerUnit: Double? = null,
         unit: String? = null,
+        onResult: (Boolean) -> Unit = {},
     ) {
-        if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES)) return
+        if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -617,6 +625,10 @@ class ArticlesViewModel @Inject constructor(
                 }.toString()
                 val success = repository.updateModifier(groupId, modifierId, payload)
                 Log.d(TAG, if (success) "✅ Modifier $modifierId updated" else "❌ Modifier update failed")
+                onResult(success)
+            } catch (e: Exception) {
+                Log.e(TAG, "❌ Modifier update failed: ${e.message}")
+                onResult(false)
             } finally {
                 _isSaving.value = false
             }
@@ -973,3 +985,20 @@ internal fun renglonesSiCambiaron(
     actuales: List<ArticlesViewModel.CreditPackItemInput>,
 ): List<ArticlesViewModel.CreditPackItemInput>? =
     actuales.takeIf { it != leidos.orEmpty().map { r -> ArticlesViewModel.CreditPackItemInput(r.productId, r.quantity, r.unlimited) } }
+
+/**
+ * Lo que el SERVIDOR rechazaría de una opción de modificador (`CreateModifierSchema`: nombre, precio ≥ 0 en centavos), o `null`
+ * si todas pasan. Se revisa antes del primer envío: un rechazo a la mitad dejaba el grupo guardado a medias, p. ej. con el
+ * mínimo nuevo y sin la opción, y la caja ya no podía vender el producto (Codex r2 de D4). PURA.
+ */
+internal fun motivoDeOpcionInvalida(opciones: List<ArticlesViewModel.InlineModifier>): String? {
+    val mala = opciones.filterNot { it.isDeleted }.firstOrNull { it.name.isBlank() || it.price < 0 || !enCentavos(it.price) }
+        ?: return null
+    return when {
+        mala.name.isBlank() -> "Ponle nombre a cada opción o quítala."
+        mala.price < 0 -> "El precio de «${mala.name.trim()}» no puede ser negativo."
+        else -> "El precio de «${mala.name.trim()}» lleva máximo dos decimales."
+    }
+}
+
+private fun enCentavos(precio: Double): Boolean = kotlin.math.abs(precio * 100 - kotlin.math.round(precio * 100)) < 1e-6

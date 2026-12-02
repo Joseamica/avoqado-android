@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.data
 
+import com.avoqado.pos.core.data.network.RespuestaProhibida
 import android.util.Log
 import com.avoqado.pos.articles.data.model.AdminCoupon
 import com.avoqado.pos.articles.data.model.AdminDiscount
@@ -122,6 +123,13 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Listas de quien salió (hz:5fad4f26:D4)
 
     /** La [SecureStorage.generacion] (quién está adentro y en qué sucursal) con la que se llenaron estas listas. */
+    /**
+     * El servidor le negó los productos a quien está adentro (un 403 NUESTRO, no de un intermediario): ya no se le enseña la
+     * copia guardada del cobro aunque luego falle la red. Se apaga con una lectura buena o al cambiar la sesión (Codex r2 de D4).
+     */
+    @Volatile
+    private var productosNegados = false
+
     private var generacionDeLasListas: Long? = null
 
     /**
@@ -144,6 +152,7 @@ class ArticlesRepository @Inject constructor(
         _productOptions.value = emptyList()
         _vistaSinConexion.value = false
         _errorMessage.value = null
+        productosNegados = false
         Log.d(TAG, "🧹 Cambió la sesión: se vacían las listas de Artículos")
         return true
     }
@@ -223,24 +232,31 @@ class ArticlesRepository @Inject constructor(
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _products.value = list
                 _vistaSinConexion.value = false
+                productosNegados = false
                 Log.d(TAG, "✅ Loaded ${list.size} products")
                 Result.success(Unit)
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchProducts error: HTTP $code")
                 val e = Exception("Products HTTP $code")
-                // Un 401/403 no es «sin red»: a quien el servidor le niega la lista no se le enseña la copia guardada (Codex r1 de D4).
-                val negado = code == 401 || code == 403
-                if (!negado && sigue(sello) && _products.value.isEmpty() && hidratarDelCatalogoGuardado()) return Result.failure(e)
-                if (_products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
+                // Un «no» de NUESTRO servidor no es «sin red»: se vacía la lista y no se enseña la copia guardada (Codex r1 y r2 de
+                // D4). Un 403 de un intermediario (portal del WiFi, proxy) sí cuenta como sin red: no trae nuestro JSON.
+                val negado = code == 401 || (code == 403 && RespuestaProhibida.esDenegacionPropia(body))
+                if (negado && sigue(sello)) {
+                    productosNegados = true
+                    _products.value = emptyList()
+                    _vistaSinConexion.value = false
+                }
+                if (!negado && _products.value.isEmpty() && hidratarDelCatalogoGuardado(sello)) return Result.failure(e)
+                if (sigue(sello) && _products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
                 Result.failure(e)
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchProducts exception: ${e.message}", e)
             // Sin red (IVA por producto, plan 7, spec §10): sin lista, se enseña el catálogo que ya guardó el cobro, con su IVA.
             // Es lectura: crear o editar sigue necesitando red. Nunca pisa una lista buena.
-            if (sigue(sello) && _products.value.isEmpty() && hidratarDelCatalogoGuardado()) return Result.failure(e)
-            if (_products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
+            if (_products.value.isEmpty() && hidratarDelCatalogoGuardado(sello)) return Result.failure(e)
+            if (sigue(sello) && _products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
             Result.failure(e)
         } finally {
             _isLoading.value = false
@@ -248,13 +264,16 @@ class ArticlesRepository @Inject constructor(
     }
 
     /** El catálogo que guardó el cobro (`ProductsRepository`, mismo endpoint), en lectura. `true` si había algo que enseñar. */
-    private suspend fun hidratarDelCatalogoGuardado(): Boolean {
+    private suspend fun hidratarDelCatalogoGuardado(sello: Long): Boolean {
+        if (productosNegados || !sigue(sello)) return false
         val venue = secureStorage.venueId ?: return false
         val guardado = payloadCache.load(PayloadCache.TYPE_PRODUCTS, venue) ?: return false
         val productos = runCatching {
             json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(Product.serializer()), guardado.json)
         }.getOrNull().orEmpty()
         if (productos.isEmpty()) return false
+        // Leer el disco suspende: si en medio entró otra persona o cambió la sucursal, esto ya no es de quien está adentro.
+        if (productosNegados || !sigue(sello)) return false
         _products.value = productos.map { it.aArticuloDeLectura() }
         _vistaSinConexion.value = true
         Log.w(TAG, "📴 Sin red: Artículos enseña el catálogo guardado (${productos.size} productos, hace ${guardado.ageMinutes} min)")
@@ -476,12 +495,12 @@ class ArticlesRepository @Inject constructor(
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchModifierGroups error: HTTP $code")
-                if (_modifierGroups.value.isEmpty()) _errorMessage.value = "Error al cargar grupos de modificadores"
+                if (sigue(sello) && _modifierGroups.value.isEmpty()) _errorMessage.value = "Error al cargar grupos de modificadores"
                 Result.failure(Exception("ModifierGroups HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchModifierGroups exception: ${e.message}", e)
-            if (_modifierGroups.value.isEmpty()) _errorMessage.value = "Error al cargar grupos de modificadores"
+            if (sigue(sello) && _modifierGroups.value.isEmpty()) _errorMessage.value = "Error al cargar grupos de modificadores"
             Result.failure(e)
         } finally {
             _isLoading.value = false
@@ -660,12 +679,12 @@ class ArticlesRepository @Inject constructor(
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchDiscounts error: HTTP $code")
-                if (_discounts.value.isEmpty()) _errorMessage.value = "Error al cargar descuentos"
+                if (sigue(sello) && _discounts.value.isEmpty()) _errorMessage.value = "Error al cargar descuentos"
                 Result.failure(Exception("Discounts HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchDiscounts exception: ${e.message}", e)
-            if (_discounts.value.isEmpty()) _errorMessage.value = "Error al cargar descuentos"
+            if (sigue(sello) && _discounts.value.isEmpty()) _errorMessage.value = "Error al cargar descuentos"
             Result.failure(e)
         } finally {
             _isLoading.value = false
@@ -773,12 +792,12 @@ class ArticlesRepository @Inject constructor(
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchCoupons error: HTTP $code")
-                if (_coupons.value.isEmpty()) _errorMessage.value = "Error al cargar cupones"
+                if (sigue(sello) && _coupons.value.isEmpty()) _errorMessage.value = "Error al cargar cupones"
                 Result.failure(Exception("Coupons HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchCoupons exception: ${e.message}", e)
-            if (_coupons.value.isEmpty()) _errorMessage.value = "Error al cargar cupones"
+            if (sigue(sello) && _coupons.value.isEmpty()) _errorMessage.value = "Error al cargar cupones"
             Result.failure(e)
         } finally {
             _isLoading.value = false
@@ -892,12 +911,12 @@ class ArticlesRepository @Inject constructor(
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchCreditPacks error: HTTP $code")
-                if (_creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
+                if (sigue(sello) && _creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
                 Result.failure(Exception("CreditPacks HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchCreditPacks exception: ${e.message}", e)
-            if (_creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
+            if (sigue(sello) && _creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
             Result.failure(e)
         } finally {
             _isLoading.value = false
@@ -1148,12 +1167,12 @@ class ArticlesRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e(TAG, "❌ fetchProductOptions error: HTTP $code")
-                if (_productOptions.value.isEmpty()) _errorMessage.value = "Error al cargar opciones de producto"
+                if (sigue(sello) && _productOptions.value.isEmpty()) _errorMessage.value = "Error al cargar opciones de producto"
                 Result.failure(Exception("ProductOptions HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchProductOptions exception: ${e.message}", e)
-            if (_productOptions.value.isEmpty()) _errorMessage.value = "Error al cargar opciones de producto"
+            if (sigue(sello) && _productOptions.value.isEmpty()) _errorMessage.value = "Error al cargar opciones de producto"
             Result.failure(e)
         } finally {
             _isLoading.value = false

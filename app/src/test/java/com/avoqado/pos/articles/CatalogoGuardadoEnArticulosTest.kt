@@ -84,24 +84,93 @@ class CatalogoGuardadoEnArticulosTest {
         assertEquals("con su categoría aunque las categorías no bajen", "Café", repo.products.value.single().category?.name)
     }
 
+    private fun servidorQueContesta(vararg respuestas: Pair<Int, String>): OkHttpClient {
+        val cola = ArrayDeque(respuestas.toList())
+        return mockk {
+            every { newCall(any()) } answers {
+                mockk<Call> {
+                    every { execute() } answers {
+                        val (codigo, cuerpo) = cola.removeFirstOrNull() ?: throw IOException("sin red")
+                        if (codigo == 0) throw IOException("sin red")
+                        Response.Builder()
+                            .request(Request.Builder().url("http://localhost/").build())
+                            .protocol(Protocol.HTTP_1_1).code(codigo).message("")
+                            .body(cuerpo.toResponseBody("application/json".toMediaType()))
+                            .build()
+                    }
+                }
+            }
+        }
+    }
+
+    private val negadoPorAvoqado = 403 to """{"error":"Forbidden","message":"No tienes permiso para ver el menú"}"""
+
     @Test
-    fun `un 403 no es sin red - a quien el servidor le niega la lista no se le ensena el catalogo guardado`() = runTest {
+    fun `un 403 de Avoqado no es sin red - a quien el servidor le niega la lista no se le ensena el catalogo guardado`() = runTest {
         // hz:5fad4f26:D4 (Codex r1): con `tpv-products:write` y sin `menu:read` la lectura contesta 403; antes la pantalla
         // sacaba del disco el catálogo que guardó otra persona y lo presentaba como «sin conexión».
         val disco = disco()
         guardarCatalogo(disco, Product(id = "p1", name = "GRN TURISMO 2 KG", priceValue = 520.0))
-        val negado = mockk<OkHttpClient> {
-            every { newCall(any()) } returns mockk<Call> {
-                every { execute() } answers {
-                    Response.Builder()
-                        .request(Request.Builder().url("http://localhost/").build())
-                        .protocol(Protocol.HTTP_1_1).code(403).message("")
-                        .body("{}".toResponseBody("application/json".toMediaType()))
-                        .build()
-                }
+        val repo = ArticlesRepository(secureStorage, servidorQueContesta(negadoPorAvoqado), PayloadCache(disco))
+
+        repo.fetchProducts()
+
+        assertTrue(repo.products.value.isEmpty())
+        assertFalse(repo.vistaSinConexion.value)
+    }
+
+    @Test
+    fun `un 403 de Avoqado vacia la lista ya cargada y despues sin red tampoco ensena la copia guardada`() = runTest {
+        // Codex r2: la lista que ya estaba en pantalla se quedaba visible tras el «no»; y al fallar la red después, volvía la copia.
+        val disco = disco()
+        guardarCatalogo(disco, Product(id = "p1", name = "GRN TURISMO 2 KG", priceValue = 520.0))
+        val repo = ArticlesRepository(
+            secureStorage,
+            servidorQueContesta(200 to """{"success":true,"data":[{"id":"p1","name":"GRN TURISMO 2 KG","price":480.0}]}""", negadoPorAvoqado, 0 to ""),
+            PayloadCache(disco),
+        )
+
+        repo.fetchProducts()
+        assertEquals(1, repo.products.value.size)
+
+        repo.fetchProducts()
+        assertTrue("el «no» vacía lo que ya se veía", repo.products.value.isEmpty())
+
+        repo.fetchProducts()
+        assertTrue("sin red después del «no» no vuelve la copia guardada", repo.products.value.isEmpty())
+        assertFalse(repo.vistaSinConexion.value)
+    }
+
+    @Test
+    fun `un 403 de un intermediario sin nuestro JSON si cuenta como sin red`() = runTest {
+        // Codex r2: el portal de un WiFi o un proxy contesta 403 en HTML; ahí la copia guardada sí sirve.
+        val disco = disco()
+        guardarCatalogo(disco, Product(id = "p1", name = "GRN TURISMO 2 KG", priceValue = 520.0))
+        val repo = ArticlesRepository(secureStorage, servidorQueContesta(403 to "<html>Acceso restringido</html>"), PayloadCache(disco))
+
+        repo.fetchProducts()
+
+        assertEquals(listOf("GRN TURISMO 2 KG"), repo.products.value.map { it.name })
+        assertTrue(repo.vistaSinConexion.value)
+    }
+
+    @Test
+    fun `si entra otra persona mientras se lee el disco la copia guardada no se publica`() = runTest {
+        // Codex r2: la lectura del disco suspende; la respuesta de quien salió volvía a llenar la lista ya vaciada.
+        var generacion = 7L
+        val sesion = mockk<SecureStorage>(relaxed = true) {
+            every { venueId } returns "venue-1"
+            every { this@mockk.generacion } answers { generacion }
+        }
+        val disco = disco()
+        guardarCatalogo(disco, Product(id = "p1", name = "GRN TURISMO 2 KG", priceValue = 520.0))
+        val lento = mockk<CachedPayloadDao> {
+            coEvery { get(any()) } coAnswers {
+                generacion = 8L // «Cambiar usuario» mientras se lee el disco
+                disco.get(firstArg())
             }
         }
-        val repo = ArticlesRepository(secureStorage, negado, PayloadCache(disco))
+        val repo = ArticlesRepository(sesion, sinRed, PayloadCache(lento))
 
         repo.fetchProducts()
 

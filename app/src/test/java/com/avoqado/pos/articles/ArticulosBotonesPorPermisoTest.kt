@@ -10,7 +10,13 @@ import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshGate
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.articles.presentation.motivoDeOpcionInvalida
+import com.avoqado.pos.pos.data.CategoriasDelAlta
+import com.avoqado.pos.pos.data.categoriaEsOpcional
+import com.avoqado.pos.pos.data.model.ProductCategory
+import com.avoqado.pos.pos.presentation.checkout.botonDeCodigoDesconocido
 import com.avoqado.pos.pos.presentation.checkout.textoDeCodigoDesconocido
+import org.junit.Assert.assertNull
 import com.avoqado.pos.MainDispatcherRule
 import io.mockk.coVerify
 import io.mockk.every
@@ -325,4 +331,79 @@ class ArticulosBotonesPorPermisoTest {
         assertFalse(textoDeCodigoDesconocido("750100", puedeCrear = false).contains("crear"))
         assertTrue(textoDeCodigoDesconocido("750100", puedeCrear = false).startsWith("No existe un producto con el código 750100."))
     }
+
+    @Test
+    fun `el aviso de codigo desconocido ofrece Crear nuevo solo a quien puede y a los demas Entendido`() {
+        assertEquals("Crear nuevo", botonDeCodigoDesconocido(puedeCrear = true))
+        assertEquals("Entendido", botonDeCodigoDesconocido(puedeCrear = false))
+    }
+
+    // ── Alta rápida del cobro: cuándo la categoría es opcional (Codex r2) ──────────────────────
+
+    @Test
+    fun `la categoria del alta rapida es opcional solo con lista vacia o negada`() {
+        assertFalse("mientras carga", categoriaEsOpcional(null))
+        assertFalse("con un fallo no se sabe si hay categorías", categoriaEsOpcional(CategoriasDelAlta.Fallo))
+        assertFalse("con categorías hay que elegir", categoriaEsOpcional(CategoriasDelAlta.Lista(listOf(ProductCategory(id = "c1", name = "Pan")))))
+        assertTrue("el negocio no tiene categorías", categoriaEsOpcional(CategoriasDelAlta.Lista(emptyList())))
+        assertTrue("el puesto no puede leerlas", categoriaEsOpcional(CategoriasDelAlta.Negada))
+    }
+
+    // ── Opciones de modificadores: lo que el servidor rechazaría se revisa antes de enviar ─────
+
+    @Test
+    fun `las opciones que el servidor rechazaria se detectan antes de enviar`() {
+        fun op(nombre: String, precio: Double, borrada: Boolean = false) =
+            ArticlesViewModel.InlineModifier(name = nombre, price = precio, isDeleted = borrada)
+
+        assertNull(motivoDeOpcionInvalida(listOf(op("Avena", 12.0), op("Almendra", 12.5), op("Soya", 0.01))))
+        assertNull("una borrada no cuenta", motivoDeOpcionInvalida(listOf(op("", 1.005, borrada = true))))
+        assertEquals("El precio de «Avena» lleva máximo dos decimales.", motivoDeOpcionInvalida(listOf(op("Avena", 1.005))))
+        assertEquals("Ponle nombre a cada opción o quítala.", motivoDeOpcionInvalida(listOf(op("  ", 1.0))))
+        assertEquals("El precio de «Avena» no puede ser negativo.", motivoDeOpcionInvalida(listOf(op("Avena", -1.0))))
+    }
+
+    @Test
+    fun `una opcion con tres decimales no deja guardar nada del grupo`() = runTest {
+        // Codex r2: subía el mínimo del grupo y luego el servidor rechazaba el precio de la opción nueva: la caja ya no vendía.
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER)
+        val vm = modelo()
+        var respuesta: Boolean? = null
+
+        vm.updateModifierGroup(
+            groupId = "g1",
+            name = "Leches",
+            required = true,
+            allowMultiple = true,
+            minSelections = 2,
+            originalModifiers = emptyList(),
+            currentModifiers = listOf(ArticlesViewModel.InlineModifier(id = null, name = "Avena", price = 12.005)),
+            onResult = { respuesta = it },
+        )
+        advanceUntilIdle()
+
+        assertEquals(false, respuesta)
+        coVerify(exactly = 0) { repository.updateModifierGroup(any(), any()) }
+        coVerify(exactly = 0) { repository.addModifierToGroup(any(), any()) }
+    }
+
+    @Test
+    fun `sin nada que administrar la pantalla no pide listas`() = runTest {
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER - todoLoQueEscribeArticulos)
+        val vm = modelo()
+
+        vm.autoRefresh()
+        advanceUntilIdle()
+
+        assertTrue(vm.seccionesVisibles().isEmpty())
+        coVerify(exactly = 0) { repository.fetchProducts() }
+        coVerify(exactly = 0) { repository.fetchDiscounts() }
+    }
+
+    private val todoLoQueEscribeArticulos = setOf(
+        "tpv-products:write", "menu:create", "menu:update", "menu:delete", "menu:*",
+        "discounts:create", "discounts:update", "discounts:delete", "discounts:*",
+        "coupons:create", "coupons:update", "coupons:delete", "coupons:*",
+        "creditPacks:create", "creditPacks:update", "creditPacks:delete", "creditPacks:*",
+    )
 }

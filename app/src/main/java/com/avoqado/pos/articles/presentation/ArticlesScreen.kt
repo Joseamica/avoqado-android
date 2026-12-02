@@ -160,7 +160,7 @@ private fun TabletArticlesLayout(
                 .weight(1f)
                 .fillMaxHeight(),
         ) {
-            SectionContent(section = selectedSection, viewModel = viewModel)
+            if (visibleSections.isEmpty()) SinNadaQueAdministrar() else SectionContent(section = selectedSection, viewModel = viewModel)
         }
     }
 
@@ -253,6 +253,7 @@ private fun PhoneArticlesLayout(
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState()),
             ) {
+                if (visibleSections.isEmpty()) SinNadaQueAdministrar()
                 visibleSections.forEach { section ->
                     SectionRow(
                         section = section,
@@ -389,4 +390,18 @@ private fun SectionContent(
             }
         }
     }
+}
+
+/** El permiso se retiró con «Artículos» abierta y ya no queda nada que administrar: se dice, en vez de una pantalla vacía (D4). */
+internal const val TEXTO_SIN_NADA_QUE_ADMINISTRAR =
+    "Tu puesto ya no tiene permiso para cambiar nada en «Artículos». Pídeselo a quien administra el negocio."
+
+@Composable
+private fun SinNadaQueAdministrar() {
+    Text(
+        text = TEXTO_SIN_NADA_QUE_ADMINISTRAR,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(AvoqadoTheme.spacing.xl),
+    )
 }

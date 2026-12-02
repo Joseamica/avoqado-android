@@ -300,7 +300,7 @@ private fun DiscountRow(
             }
 
             DropdownMenu(
-                expanded = showMenu,
+                expanded = showMenu && hayMenu,
                 onDismissRequest = { showMenu = false },
             ) {
                 if (onEdit != null) DropdownMenuItem(

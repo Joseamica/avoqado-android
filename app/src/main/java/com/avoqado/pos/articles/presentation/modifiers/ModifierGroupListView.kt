@@ -342,7 +342,7 @@ private fun ModifierGroupCard(
                         )
 
                         DropdownMenu(
-                            expanded = showMenu,
+                            expanded = showMenu && hayMenu,
                             onDismissRequest = { showMenu = false },
                         ) {
                             if (onEditGroup != null) DropdownMenuItem(

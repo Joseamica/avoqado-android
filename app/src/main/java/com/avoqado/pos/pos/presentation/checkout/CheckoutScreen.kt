@@ -1872,7 +1872,7 @@ fun CheckoutScreen(
             actionButton = {
                 if (puedeCrear) {
                     PrimaryButton(
-                        text = "Crear nuevo",
+                        text = botonDeCodigoDesconocido(puedeCrear = true),
                         onClick = {
                             createProductInitialGtin = scannedCode
                             unknownBarcode = null
@@ -1881,7 +1881,7 @@ fun CheckoutScreen(
                         fullWidth = true,
                     )
                 } else {
-                    PrimaryButton(text = "Entendido", onClick = { unknownBarcode = null }, fullWidth = true)
+                    PrimaryButton(text = botonDeCodigoDesconocido(puedeCrear = false), onClick = { unknownBarcode = null }, fullWidth = true)
                 }
             },
         ) {}
@@ -3531,3 +3531,6 @@ internal fun textoDeCodigoDesconocido(codigo: String, puedeCrear: Boolean): Stri
     } else {
         "No existe un producto con el código $codigo. Pídele a quien administra el negocio que lo dé de alta."
     }
+
+/** El botón del aviso de código desconocido: «Crear nuevo» sólo a quien puede dar de alta; a los demás, cerrar (D4). PURA. */
+internal fun botonDeCodigoDesconocido(puedeCrear: Boolean): String = if (puedeCrear) "Crear nuevo" else "Entendido"
