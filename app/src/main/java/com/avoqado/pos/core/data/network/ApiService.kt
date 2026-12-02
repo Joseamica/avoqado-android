@@ -71,6 +71,25 @@ interface ApiService {
         @Body request: com.avoqado.pos.auth.data.model.SwitchUserRequest,
     ): LoginResponse
 
+    /**
+     * Bloqueo de pantalla con PIN (hz:5e806e4b): destapar. 200 `UNLOCKED` (la titular) o `SWITCHED` (otra persona, con la forma de
+     * `switch-user`); 422 `PIN_INCORRECTO`. El 403 lo dice el candado, no el aviso global.
+     */
+    @Headers("X-Avoqado-Local-Error: 1")
+    @POST("mobile/venues/{venueId}/auth/screen-unlock")
+    suspend fun screenUnlock(
+        @Path("venueId") venueId: String,
+        @Body request: com.avoqado.pos.auth.data.model.ScreenUnlockRequest,
+    ): com.avoqado.pos.auth.data.model.ScreenUnlockResponse
+
+    /** Bloqueo de pantalla (hz:5e806e4b): aprender el PIN de quien tiene la sesión. 200 `{pinVersion}` o 422. */
+    @Headers("X-Avoqado-Local-Error: 1")
+    @POST("mobile/venues/{venueId}/auth/screen-lock/learn")
+    suspend fun screenLockLearn(
+        @Path("venueId") venueId: String,
+        @Body request: com.avoqado.pos.auth.data.model.AprenderPinRequest,
+    ): com.avoqado.pos.auth.data.model.AprenderPinResponse
+
     // MARK: - Tarjeta digital del cliente
 
     /**

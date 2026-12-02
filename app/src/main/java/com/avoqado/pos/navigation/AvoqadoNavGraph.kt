@@ -20,6 +20,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.key
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -122,6 +123,10 @@ interface FormatterEntryPoint {
     fun secureStorage(): com.avoqado.pos.core.data.local.SecureStorage
     fun vigilanteDePedidosEnLinea(): com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
     fun vigilanteDeReparto(): com.avoqado.pos.kds.data.VigilanteDeReparto
+    /** Bloqueo de pantalla con PIN (hz:5e806e4b). */
+    fun candadoDePantalla(): com.avoqado.pos.bloqueo.CandadoDePantalla
+    /** El lector de códigos: la ventana del candado de ANDROID le pasa sus teclas para descartar la pistola. */
+    fun lectorHidBus(): com.avoqado.pos.pos.data.LectorHidBus
 }
 
 @Composable
@@ -163,7 +168,31 @@ fun AvoqadoNavGraph(
     val papelDelAparato: PapelDelAparatoGateViewModel = hiltViewModel()
     val consultaDelPapel by appState.consultaDelPapel.collectAsState()
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    // Bloqueo de pantalla con PIN (hz:5e806e4b): vigila siempre (sin sesión se quita solo) y cuenta los toques y las teclas de la ventana
+    // del POS como uso. El candado es una ventana propia (`VentanaDelCandado`), encima de ésta.
+    val contextoDelCandado = LocalContext.current
+    val candado = remember {
+        EntryPointAccessors.fromApplication(contextoDelCandado.applicationContext, FormatterEntryPoint::class.java).candadoDePantalla()
+    }
+    LaunchedEffect(candado) { candado.arrancar() }
+    val estadoDelCandado by candado.estado.collectAsState()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(candado) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        candado.actividad()
+                    }
+                }
+            }
+            .onPreviewKeyEvent {
+                candado.actividad()
+                false
+            },
+    ) {
         if (isLoggedIn) {
 
             CompositionLocalProvider(LocalPapelDelAparato provides papelDelAparato) {
@@ -249,7 +278,34 @@ fun AvoqadoNavGraph(
             }
         }
 
-        sessionGuardMessage?.let { message ->
+        // Bloqueo de pantalla (hz:5e806e4b): la ventana del candado y, en un arranque en frío armado, la pantalla de arranque hasta saber
+        // si todo es reposo.
+        if (isLoggedIn && estadoDelCandado.tapada) {
+            val secureStorageDelCandado = remember {
+                EntryPointAccessors.fromApplication(contextoDelCandado.applicationContext, FormatterEntryPoint::class.java).secureStorage()
+            }
+            com.avoqado.pos.bloqueo.VentanaDelCandado {
+                com.avoqado.pos.bloqueo.PantallaDelCandado(
+                    estado = estadoDelCandado,
+                    encabezado = listOfNotNull("Pantalla bloqueada", secureStorageDelCandado.venueDisplayName).joinToString(" · "),
+                    // «Cerrar sesión» del candado hace lo mismo que el de Más, con sus frenos y avisos aquí, visibles.
+                    avisoDeSesion = sessionGuardMessage,
+                    onEntrar = { pin ->
+                        // Entró otra persona: el MISMO refresco de pestañas que «Cambiar usuario».
+                        if (candado.destapar(pin) == com.avoqado.pos.bloqueo.ResultadoDelDestape.ENTRO_OTRA_PERSONA) {
+                            appState.refreshTabs()
+                        }
+                    },
+                    onCerrarSesion = { appState.onLogout() },
+                    onCerrarAviso = appState::clearSessionGuard,
+                )
+            }
+        }
+        if (isLoggedIn && estadoDelCandado.cubriendoArranque) {
+            com.avoqado.pos.designsystem.components.AvoqadoLaunchSplash()
+        }
+
+        sessionGuardMessage?.takeIf { !(isLoggedIn && estadoDelCandado.tapada) }?.let { message ->
             com.avoqado.pos.designsystem.components.AvoqadoDialog(
                 title = "Sincronización pendiente",
                 description = message,
@@ -321,6 +377,18 @@ private fun MainScaffold(
     val graphVisibleTabs = graphSnapshot.visibleTabs
     val startTab = graphSnapshot.startTab
     val registeredTabs = graphSnapshot.registeredTabs
+
+    // Bloqueo de pantalla (hz:5e806e4b): reposo empieza en la raíz de cualquier pestaña que `MainTabsPolicy` muestra para este aparato.
+    val enRaizDePestana = graphVisibleTabs.any { it.route == currentDestination?.route }
+    // El destino ya está compuesto (con lo que se restauró dentro) cuando `currentDestination` deja de ser null: hasta entonces la ruta
+    // del arranque en frío no se conoce (Codex bloqueo r1 #3).
+    val rutaConocida = currentDestination != null
+    LaunchedEffect(enRaizDePestana, rutaConocida) {
+        com.avoqado.pos.bloqueo.PantallaDelPos.enRaiz.value = enRaizDePestana
+        if (rutaConocida) com.avoqado.pos.bloqueo.PantallaDelPos.rutaConocida.value = true
+    }
+    DisposableEffect(Unit) { onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.enRaiz.value = false } }
+    val tapada by com.avoqado.pos.bloqueo.PantallaDelPos.tapada.collectAsState()
 
     fun navigateToTab(tab: MainTab) {
         navController.navigate(tab.route) {
@@ -408,6 +476,8 @@ private fun MainScaffold(
     }
 
     val vigilanteDePedidos = remember { entryPoint.vigilanteDePedidosEnLinea() }
+    val candadoEnLaCaja = remember { entryPoint.candadoDePantalla() }
+    val estadoDelCandadoEnLaCaja by candadoEnLaCaja.estado.collectAsState()
     // Rappi/Uber: la franja «Nuevo pedido de Rappi #folio» en cualquier pantalla (12-nov-2026).
     val vigilanteDeReparto = remember { entryPoint.vigilanteDeReparto() }
     // Los rechazos por permiso (403) eran invisibles: el botón simplemente no
@@ -427,7 +497,8 @@ private fun MainScaffold(
             errorNotifier.clear()
         }
     }
-    forbiddenDialog?.let { motivo ->
+    // Con la caja tapada el aviso espera a que se destape (bloqueo de pantalla, hz:5e806e4b).
+    forbiddenDialog?.takeIf { !tapada }?.let { motivo ->
         AvoqadoDialog(
             title = "No tienes permiso",
             description = motivo,
@@ -531,6 +602,8 @@ private fun MainScaffold(
                         avisoDeRacha = avisoDeRacha,
                         avisoDePantallas = avisoDePantallas,
                     )
+                    // Bloqueo de pantalla (hz:5e806e4b): prendido sin poder armarse ⇒ la franja lo dice (y pide el PIN si hace falta).
+                    com.avoqado.pos.bloqueo.FranjaDelBloqueo(estadoDelCandadoEnLaCaja.armado, candadoEnLaCaja::aprender)
                     com.avoqado.pos.onlineorders.presentation.BannerDePedidoEnLinea(vigilanteDePedidos)
                     // D661 (Ruling 19): los pagados con tarjeta en línea por abrir; puede verse junto con el de arriba.
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)
@@ -841,6 +914,8 @@ private fun MainScaffold(
                         avisoDeRacha = avisoDeRacha,
                         avisoDePantallas = avisoDePantallas,
                     )
+                    // Bloqueo de pantalla (hz:5e806e4b): prendido sin poder armarse ⇒ la franja lo dice (y pide el PIN si hace falta).
+                    com.avoqado.pos.bloqueo.FranjaDelBloqueo(estadoDelCandadoEnLaCaja.armado, candadoEnLaCaja::aprender)
                     com.avoqado.pos.onlineorders.presentation.BannerDePedidoEnLinea(vigilanteDePedidos)
                     // D661 (Ruling 19): los pagados con tarjeta en línea por abrir; puede verse junto con el de arriba.
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)

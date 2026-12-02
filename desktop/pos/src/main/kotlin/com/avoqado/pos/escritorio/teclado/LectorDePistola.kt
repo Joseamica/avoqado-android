@@ -1,6 +1,7 @@
 package com.avoqado.pos.escritorio.teclado
 
 import android.util.Log
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.pos.data.LectorHidBus
 import java.awt.KeyEventDispatcher
 import java.awt.KeyboardFocusManager
@@ -128,6 +129,16 @@ class LectorDePistola(
     /** Ctrl o Alt solos (no los dos: Ctrl+Alt es AltGr, que escribe «@» en teclado español) o la tecla Windows. */
     private fun esAtajo(e: KeyEvent) = e.isControlDown != e.isAltDown || e.isMetaDown
 
+    /**
+     * Bloqueo de pantalla (hz:5e806e4b): con la caja tapada se tira lo retenido SIN entregarlo (ni a la caja ni como código) y el
+     * temporizador pendiente ya no suelta nada.
+     */
+    fun vaciarSinEntregar() {
+        descartar()
+        partida = false
+        tragarTipeoDelFinal = false
+    }
+
     /** Devuelve lo retenido, una sola vez y en su orden. */
     private fun soltar() {
         val salen = retenidas.toList()
@@ -170,13 +181,20 @@ object PistolaDeLaVentana {
         desinstalar()
         val focos = KeyboardFocusManager.getCurrentKeyboardFocusManager()
         val lector = LectorDePistola(
-            // La entrega normal de AWT al componente, SIN volver a pasar por este despachador.
-            reenviar = { focos.redispatchEvent(it.component, it) },
+            // La entrega normal de AWT al componente, SIN volver a pasar por este despachador. Con la caja tapada no se entrega nada
+            // (lo que el temporizador suelte después de tapar se tira).
+            reenviar = { if (!PantallaDelPos.tapada.value) focos.redispatchEvent(it.component, it) },
             // Nunca se registra el código (puede ser la tarjeta de un cliente): sólo cuántos caracteres.
             emitir = { Log.i("Lector", "código leído (${it.length} caracteres)"); emitir(it) },
             programar = { ms, f -> Timer(ms) { f() }.apply { isRepeats = false }.start() },
         )
         despachador = KeyEventDispatcher { e ->
+            // Bloqueo de pantalla (hz:5e806e4b): con la caja tapada se descarta TODO el teclado físico, en cualquier ventana de la app
+            // (también la del candado: el PIN va con clic o con el dedo), y la pistola vacía lo retenido sin entregarlo.
+            if (PantallaDelPos.tapada.value) {
+                runCatching { lector.vaciarSinEntregar() }
+                return@KeyEventDispatcher true
+            }
             val origen = e.component ?: return@KeyEventDispatcher false
             val deLaCaja = origen === ventana || SwingUtilities.getWindowAncestor(origen) === ventana
             // inputMethodRequests != null = un campo de Compose escribiendo (lo mismo que lee TecladoDeLaVentana).

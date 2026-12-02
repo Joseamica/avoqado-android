@@ -16,6 +16,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.update
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 /**
@@ -35,8 +36,9 @@ object AtajosDeTeclado {
 
     private val pila = mutableListOf<Registro>()
 
-    /** true = la tecla era de un atajo activo y ya se hizo lo de su botón. */
+    /** true = la tecla era de un atajo activo y ya se hizo lo de su botón. Con la caja tapada ninguno hace nada (hz:5e806e4b). */
     fun atender(tecla: Key): Boolean {
+        if (com.avoqado.pos.bloqueo.PantallaDelPos.tapada.value) return false
         val vigentes = pila.toList()
         val barreras = vigentes.filter { it.bloquea }
         // Con dos barreras (la hoja y un aviso encima) no se sabe cuál se ve arriba: nada responde.
@@ -46,6 +48,14 @@ object AtajosDeTeclado {
 
     @Composable
     internal fun Registrar(tecla: Key?, activo: Boolean, bloquea: Boolean = tecla == null, accion: () -> Unit) {
+        // Bloqueo de pantalla (hz:5e806e4b): una barrera es una ventana del personal, un panel o una captura abierta: mientras haya
+        // una, la caja no está en reposo y el candado no la tapa. En las DOS apps (los atajos, sólo en WINDOWS).
+        if (bloquea) {
+            DisposableEffect(Unit) {
+                com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.update { it + 1 }
+                onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.update { it - 1 } }
+            }
+        }
         if (!LocalEsEscritorio.current) return
         val activoAhora by rememberUpdatedState(activo)
         val accionAhora by rememberUpdatedState(accion)

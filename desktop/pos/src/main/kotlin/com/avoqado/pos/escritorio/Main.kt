@@ -132,7 +132,8 @@ fun main() {
                     title = "Avoqado POS",
                     icon = remember { iconoDeLaVentana() },
                     state = estadoDeLaVentana,
-                    onPreviewKeyEvent = atajos::antes,
+                    // Bloqueo de pantalla (hz:5e806e4b): con la caja tapada ninguna tecla llega a la caja (ni a sus atajos).
+                    onPreviewKeyEvent = { com.avoqado.pos.bloqueo.PantallaDelPos.tapada.value || atajos.antes(it) },
                     onKeyEvent = atajos::despues,
                 ) {
                     LaunchedEffect(Unit) {
@@ -174,7 +175,10 @@ fun main() {
                         }.onFailure { Log.w("Arranque", "No se pudo armar el diagnóstico", it) }
                     }
                     DisposableEffect(window) {
+                        // El candado de la pantalla sigue a esta ventana (bloqueo de pantalla, hz:5e806e4b).
+                        com.avoqado.pos.bloqueo.VentanaDeLaCaja.actual = window
                         onDispose {
+                            com.avoqado.pos.bloqueo.VentanaDeLaCaja.actual = null
                             TecladoDeLaVentana.desinstalar()
                             PistolaDeLaVentana.desinstalar()
                             // Sin esto la ventana del cliente sigue viva y Java no termina de salir al cerrar la caja.
