@@ -89,6 +89,17 @@ fun DiscountFormSheet(
 
     LaunchedEffect(Unit) { viewModel.cargarListasDelDescuento() }
 
+    // D7 (Codex r2): si el «no» del menú llega con la hoja abierta, lo que ya no se ve no se guarda: el alcance vuelve a
+    // «Orden» (o al que ya tenía) y la selección a la guardada. «Crear/Guardar» tampoco manda un alcance que no se puede elegir.
+    LaunchedEffect(puedeLeerElMenu) {
+        if (!puedeLeerElMenu) {
+            scope = alcanceAlPerderElMenu(scope, discount?.discountScope)
+            selectedTargetItemIds = discount?.targetItemIds?.toSet() ?: emptySet()
+            selectedTargetCategoryIds = discount?.targetCategoryIds?.toSet() ?: emptySet()
+        }
+    }
+    val alcanceValido = alcanceElegible(scope, puedeLeerElMenu, discount?.discountScope)
+
     if (saveError != null) {
         AvoqadoDialog(
             title = "No se pudo guardar",
@@ -143,7 +154,7 @@ fun DiscountFormSheet(
                 )
             }
         },
-        primaryActionEnabled = name.isNotBlank() && !isSaving && hasValidTargets,
+        primaryActionEnabled = name.isNotBlank() && !isSaving && hasValidTargets && alcanceValido,
     ) {
         Column(
             modifier = Modifier
@@ -381,12 +392,22 @@ fun DiscountFormSheet(
 
 /**
  * hz:5fad4f26:D7 (Codex r1): ¿la persona cambió el alcance o su selección respecto de lo que trajo [guardado]? Si no, al editar
- * no se mandan `scope` ni los ids. PURA.
+ * no se mandan `scope` ni los ids. Sólo cuenta la selección del alcance FINAL: lo que probó en otro alcance y descartó no se
+ * manda, así que no debe forzar a reenviar la selección vieja (Codex r2). PURA.
  */
 internal fun alcanceTocado(guardado: AdminDiscount, alcance: DiscountScope, itemIds: Set<String>, categoryIds: Set<String>): Boolean =
-    alcance != guardado.discountScope ||
-        itemIds != guardado.targetItemIds.orEmpty().toSet() ||
-        categoryIds != guardado.targetCategoryIds.orEmpty().toSet()
+    alcance != guardado.discountScope || when (alcance) {
+        DiscountScope.ITEM -> itemIds != guardado.targetItemIds.orEmpty().toSet()
+        DiscountScope.CATEGORY -> categoryIds != guardado.targetCategoryIds.orEmpty().toSet()
+        else -> false
+    }
+
+/**
+ * hz:5fad4f26:D7 (Codex r2): el alcance cuando llega el «no» del menú con la hoja abierta. Si ya no se puede elegir (artículos
+ * o categorías que no son los guardados), vuelve a «Orden»: la hoja ya no lo enseña y «Crear» no lo puede mandar. PURA.
+ */
+internal fun alcanceAlPerderElMenu(alcance: DiscountScope, alcanceGuardado: DiscountScope?): DiscountScope =
+    if (alcanceElegible(alcance, puedeLeerElMenu = false, alcanceGuardado = alcanceGuardado)) alcance else DiscountScope.ORDER
 
 /** Los alcances que se eligen de una lista del menú (`menu:read`). */
 private fun DiscountScope.pideElMenu(): Boolean = this == DiscountScope.ITEM || this == DiscountScope.CATEGORY

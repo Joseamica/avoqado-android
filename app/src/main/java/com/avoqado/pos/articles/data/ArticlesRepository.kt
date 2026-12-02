@@ -292,8 +292,9 @@ class ArticlesRepository @Inject constructor(
                 Log.e(TAG, "❌ fetchProducts error: HTTP $code")
                 val e = Exception("Products HTTP $code")
                 // Un «no» de NUESTRO servidor no es «sin red»: se vacía la lista y no se enseña la copia guardada (Codex r1 y r2 de
-                // D4). Un 403 de un intermediario (portal del WiFi, proxy) sí cuenta como sin red: no trae nuestro JSON.
-                val negado = code == 401 || (code == 403 && RespuestaProhibida.esDenegacionPropia(body))
+                // D4). Un 403 de un intermediario (portal del WiFi, proxy) sí cuenta como sin red: no trae nuestro JSON. D7 (Codex
+                // r2): «nuestro» es un rechazo de ACCESO reconocible (falta de permiso o del negocio), no cualquier JSON con `message`.
+                val negado = code == 401 || (code == 403 && RespuestaProhibida.esRechazoDeAcceso(body))
                 if (negado && sigue(sello)) {
                     productosNegados = true
                     // El mayor: un «no» de una consulta más vieja no le reabre la puerta a otra intermedia (Codex r4 de D4).

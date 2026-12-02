@@ -30,6 +30,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -74,6 +75,16 @@ internal fun renglonesDelPaquete(
     actuales: List<ArticlesViewModel.CreditPackItemInput>,
 ): List<ArticlesViewModel.CreditPackItemInput>? = if (puedeLeerElMenu) renglonesSiCambiaron(leidos, actuales) else null
 
+/**
+ * hz:5fad4f26:D7 (Codex r2): ¿cambió algo en los renglones? Si el «no» del menú llega después de un cambio (2 → 3 créditos), ese
+ * cambio ya no se puede guardar: los renglones regresan a lo guardado y la hoja lo dice ([AVISO_PAQUETE_CAMBIOS_DESCARTADOS]). PURA.
+ */
+internal fun hayCambiosDeRenglones(leidos: List<CreditPackItem>?, actuales: List<ArticlesViewModel.CreditPackItemInput>): Boolean =
+    renglonesSiCambiaron(leidos, actuales) != null
+
+internal const val AVISO_PAQUETE_CAMBIOS_DESCARTADOS =
+    "Tu puesto no puede ver el menú: los cambios a los artículos no se pueden guardar con este puesto; quedaron como estaban."
+
 // MARK: - Local state class for an item row
 
 private data class CreditPackItemState(
@@ -85,6 +96,23 @@ private data class CreditPackItemState(
     /** D7: el nombre que trae el paquete, para enseñarlo aunque no se pueda leer el menú. */
     val nombre: String = "",
 )
+
+/** Los renglones como los trae el paquete guardado. */
+private fun renglonesGuardados(pack: CreditPack?): List<CreditPackItemState> = pack?.items.orEmpty().map { item ->
+    CreditPackItemState(
+        productId = item.productId,
+        quantity = item.quantity.toString(),
+        key = item.id.hashCode().toLong(),
+        unlimited = item.unlimited,
+        nombre = item.product?.name.orEmpty(),
+    )
+}
+
+/** Lo que se manda de los renglones (los que tienen producto). */
+private fun List<CreditPackItemState>.comoEntrada(): List<ArticlesViewModel.CreditPackItemInput> =
+    filter { it.productId.isNotBlank() }.map {
+        ArticlesViewModel.CreditPackItemInput(productId = it.productId, quantity = it.quantity.toIntOrNull() ?: 1, unlimited = it.unlimited)
+    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,21 +140,20 @@ fun CreditPackFormSheet(
     var maxPerCustomer by remember { mutableStateOf(pack?.maxPerCustomer?.toString() ?: "") }
     var active by remember { mutableStateOf(pack?.active ?: true) }
 
-    val items = remember {
-        mutableStateListOf<CreditPackItemState>().apply {
-            pack?.items?.forEach { item ->
-                add(CreditPackItemState(
-                    productId = item.productId,
-                    quantity = item.quantity.toString(),
-                    key = item.id.hashCode().toLong(),
-                    unlimited = item.unlimited,
-                    nombre = item.product?.name.orEmpty(),
-                ))
-            }
-        }
-    }
+    val items = remember { mutableStateListOf<CreditPackItemState>().apply { addAll(renglonesGuardados(pack)) } }
 
     val isEditing = pack != null
+
+    // D7 (Codex r2): si el «no» del menú llega con la hoja abierta, los renglones regresan a lo guardado (lo que no se ve no se
+    // guarda: `items` ya no se manda) y, si había cambios, la hoja lo dice.
+    var cambiosDescartados by remember { mutableStateOf(false) }
+    LaunchedEffect(puedeLeerElMenu) {
+        if (!puedeLeerElMenu) {
+            if (isEditing && hayCambiosDeRenglones(pack?.items, items.comoEntrada())) cambiosDescartados = true
+            items.clear()
+            items.addAll(renglonesGuardados(pack))
+        }
+    }
 
     if (saveError != null) {
         AvoqadoDialog(
@@ -148,15 +175,7 @@ fun CreditPackFormSheet(
             val handle: (Boolean) -> Unit = { ok ->
                 if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
             }
-            val packItems = items
-                .filter { it.productId.isNotBlank() }
-                .map {
-                    ArticlesViewModel.CreditPackItemInput(
-                        productId = it.productId,
-                        quantity = it.quantity.toIntOrNull() ?: 1,
-                        unlimited = it.unlimited,
-                    )
-                }
+            val packItems = items.comoEntrada()
             if (isEditing) {
                 viewModel.updateCreditPack(
                     packId = pack!!.id,
@@ -291,7 +310,7 @@ fun CreditPackFormSheet(
                     }
                 } else {
                     Text(
-                        text = avisoPaqueteSinMenu(editando = isEditing),
+                        text = if (cambiosDescartados) AVISO_PAQUETE_CAMBIOS_DESCARTADOS else avisoPaqueteSinMenu(editando = isEditing),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

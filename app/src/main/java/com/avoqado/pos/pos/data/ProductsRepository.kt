@@ -52,6 +52,15 @@ class ProductsRepository @Inject constructor(
     private val _menuNegado = MutableStateFlow(false)
     val menuNegado: StateFlow<Boolean> = _menuNegado.asStateFlow()
 
+    /** De quién es ese «no»: la sesión ([SecureStorage.generacion]) y la sucursal. Otra persona u otro negocio no lo heredan (Codex r2). */
+    @Volatile
+    private var duenoDelNo: Pair<Long, String>? = null
+
+    private fun marcarMenuNegado(negado: Boolean, venue: String) {
+        duenoDelNo = if (negado) secureStorage.generacion to venue else null
+        _menuNegado.value = negado
+    }
+
     /**
      * La lista es la del negocio ACTUAL. `switchVenue` guarda el negocio nuevo antes de limpiar y volver
      * a pedir, así que una lectura o respuesta del negocio anterior que llega tarde se descarta: si no,
@@ -91,6 +100,8 @@ class ProductsRepository @Inject constructor(
      */
     suspend fun fetchProducts(venueId: String? = null, enSegundoPlano: Boolean = false) {
         val venue = venueId ?: secureStorage.venueId ?: return
+        // D7 (Codex r2): el «no» del menú era de otra sesión o sucursal: no se hereda mientras viaja esta carga.
+        duenoDelNo?.let { if (it != (secureStorage.generacion to venue)) marcarMenuNegado(false, venue) }
         // Cache primero: la UI pinta al instante aunque no haya red.
         hydrateFromCache(venue)
         // Se cambió de negocio mientras se leía el disco: la petición del negocio nuevo ya va en camino
@@ -125,7 +136,7 @@ class ProductsRepository @Inject constructor(
                 // Cada producto lleva la hora del catálogo con que se mostró su precio (también en el caché).
                 val activeProducts = result.data.filter { it.active != false }.map { it.copy(catalogAt = result.catalogAt) }
                 _products.value = activeProducts
-                _menuNegado.value = false
+                marcarMenuNegado(false, venue)
 
                 // Extract unique categories
                 val cats = activeProducts
@@ -146,12 +157,16 @@ class ProductsRepository @Inject constructor(
 
                 Log.d("📦", "✅ Loaded ${activeProducts.size} products, ${cats.size} categories")
             } else if (sigueSiendo(venue)) {
-                _menuNegado.value = response.code == 403 &&
-                    RespuestaProhibida.esFaltaDePermiso(response.body?.string().orEmpty(), "menu:read")
+                marcarMenuNegado(
+                    response.code == 403 && RespuestaProhibida.esFaltaDePermiso(response.body?.string().orEmpty(), "menu:read"),
+                    venue,
+                )
                 if (visible) _error.value = "Error al cargar productos (${response.code})"
                 Log.e("📦", "❌ Products fetch failed: ${response.code}")
             }
         } catch (e: Exception) {
+            // D7 (Codex r2): sin red no se sabe si el menú se niega; «Etiquetas de precio» no dice un «no» viejo.
+            if (sigueSiendo(venue)) marcarMenuNegado(false, venue)
             // Sin red: si el cache ya hidrató, el catálogo sigue completo y NO
             // se muestra error de pantalla — solo queda el log.
             if (_products.value.isNotEmpty()) {
@@ -304,6 +319,9 @@ class ProductsRepository @Inject constructor(
         // Una petición del negocio anterior ya no apaga el indicador (ver `sigueSiendo`): se reinicia aquí.
         _isLoading.value = false
         _error.value = null
+        // D7 (Codex r2): el «no» del menú era de la sucursal anterior.
+        duenoDelNo = null
+        _menuNegado.value = false
     }
 }
 

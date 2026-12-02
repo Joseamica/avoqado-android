@@ -25,6 +25,23 @@ object RespuestaProhibida {
     fun esFaltaDePermiso(cuerpo: String, permiso: String): Boolean =
         (objeto(cuerpo)?.get("required") as? JsonPrimitive)?.takeIf { it.isString }?.content == permiso
 
+    /**
+     * hz:5fad4f26:D7 (Codex r2): ¿el SERVIDOR negó el acceso? La falta de permiso de `checkPermission` (trae `required`) o el
+     * rechazo del negocio, con sus textos EXACTOS (`checkPermission`, `requireVenueMembership`, `validateVenueAccess`). Un JSON
+     * cualquiera con `message` (un proxy) no cuenta: ése sigue siendo «sin red».
+     */
+    fun esRechazoDeAcceso(cuerpo: String): Boolean {
+        val objeto = objeto(cuerpo) ?: return false
+        return objeto["required"] != null ||
+            (objeto["message"] as? JsonPrimitive)?.takeIf { it.isString }?.content in RECHAZOS_DEL_NEGOCIO
+    }
+
+    private val RECHAZOS_DEL_NEGOCIO = setOf(
+        "No access to this venue",
+        "No tienes acceso a este establecimiento",
+        "No tienes acceso a este venue",
+    )
+
     private fun objeto(cuerpo: String): JsonObject? = try {
         json.parseToJsonElement(cuerpo).jsonObject
     } catch (_: Exception) {
