@@ -204,9 +204,7 @@ class OrdersViewModelTest {
         val viewModel = createViewModel()
         viewModel.loadMore()
 
-        coVerify(exactly = 0) {
-            repository.loadOrders(page = 2, search = any(), status = any(), append = true)
-        }
+        coVerify(exactly = 0) { repository.cargarMas() }
     }
 
     @Test
@@ -218,9 +216,7 @@ class OrdersViewModelTest {
         val viewModel = createViewModel()
         viewModel.loadMore()
 
-        coVerify {
-            repository.loadOrders(page = 2, search = null, status = null, append = true)
-        }
+        coVerify { repository.cargarMas() } // D7: la página que sigue de la lista a la vista, con SU consulta
     }
 
     @Test
@@ -232,9 +228,7 @@ class OrdersViewModelTest {
         val viewModel = createViewModel()
         viewModel.loadMore()
 
-        coVerify(exactly = 0) {
-            repository.loadOrders(page = 2, search = any(), status = any(), append = true)
-        }
+        coVerify(exactly = 0) { repository.cargarMas() }
     }
 
     // MARK: - Group Orders by Date

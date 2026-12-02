@@ -407,6 +407,7 @@ private fun OrderListView(
     val lista by viewModel.lista.collectAsState() // D6: filas y aviso con la regla de lo elegido
     val orders = lista.filas
     val isLoading by viewModel.isLoading.collectAsState()
+    val generacionDeLaLista by viewModel.generacionDeLaLista.collectAsState()
     val isLoadingMore by viewModel.isLoadingMore.collectAsState()
     val searchText by viewModel.searchText.collectAsState()
     val statusFilter by viewModel.statusFilter.collectAsState()
@@ -513,9 +514,10 @@ private fun OrderListView(
                                 onClick = { viewModel.selectOrder(order.id) },
                             )
 
-                            // Trigger load-more when last item is visible
+                            // Trigger load-more when last item is visible. D7 (Codex d7-r1 #1): también con cada lista nueva, aunque
+                            // su última fila sea la misma de la anterior.
                             if (index == groupOrders.lastIndex && dateGroup == grouped.lastOrNull()?.first) {
-                                LaunchedEffect(order.id) {
+                                LaunchedEffect(order.id, generacionDeLaLista) {
                                     viewModel.loadMore()
                                 }
                             }

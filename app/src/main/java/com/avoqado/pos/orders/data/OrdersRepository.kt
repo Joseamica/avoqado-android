@@ -125,6 +125,48 @@ class OrdersRepository(
     private var consultaVigente = 0L
 
     /**
+     * D7 (hz:e255fb63:D7): una lista por consulta. [generacion] sube cada vez que la lista a la vista se reemplaza (página 1, la copia,
+     * vacía por una búsqueda sin red, otra sucursal o [nuevaConsulta]). «Cargar más» ([cargarMas]) pide la página que sigue de ESA lista,
+     * con SU consulta ([consultaDeLaLista]: filtro y búsqueda recortada), y sólo se pega si al llegar esa misma lista sigue a la vista.
+     * Lo de otra lista sólo pone la copia al día: nada se cancela por cambiar de consulta.
+     */
+    private val _generacion = MutableStateFlow(0L)
+    val generacion: StateFlow<Long> = _generacion.asStateFlow()
+    private var consultaDeLaLista: Pair<String?, String?> = null to null
+
+    /** La lista a la vista es otra: el «Cargar más» en vuelo era de la anterior y su círculo se apaga. */
+    private fun otraLista() {
+        _generacion.value++
+        _isLoadingMore.value = false
+    }
+
+    /**
+     * D7: otra consulta (filtro o búsqueda) = otra lista. Se vacía con su indicador de carga y lo que esté en vuelo ya no pinta. No toca
+     * [listaEsperaLaRed]: es del estado de la red (D9 enseña lo guardado de «Todos» o «Abiertas» sin red).
+     */
+    fun nuevaConsulta(search: String?, status: String?) {
+        ++consultaVigente
+        otraLista()
+        consultaDeLaLista = status to search?.trim()?.takeIf { it.isNotEmpty() }
+        listaConBusqueda = lecturaDe(1, false, search, status, hasMore = false) == Lectura.SUELTA
+        _orders.value = emptyList()
+        _currentPage.value = 1
+        _hasMore.value = false
+        listaVistaA = null
+        _lecturaDelServidorEn.value = null
+        _copiaVistaA.value = null
+        _avisoDeLaLista.value = null
+        _isLoading.value = true
+    }
+
+    /** D7: «Cargar más» de la lista a la vista: la página que sigue, con SU consulta. */
+    suspend fun cargarMas(): Result<Unit> {
+        if (!_hasMore.value || _isLoadingMore.value) return Result.success(Unit)
+        val (status, search) = consultaDeLaLista
+        return loadOrders(page = _currentPage.value + 1, search = search, status = status, append = true)
+    }
+
+    /**
      * T12b: la lista es de [vistaA] (null = al día, o no hay nada guardado). Su aviso dice la razón real: nadie contestó, o el servidor
      * contestó mal. Ronda 1 (M1): sin red y sin nada guardado, también lo dice.
      */
@@ -279,6 +321,7 @@ class OrdersRepository(
         append: Boolean = false,
     ): Result<Unit> {
         val consulta = if (append) consultaVigente else ++consultaVigente
+        val deLaLista = _generacion.value // D7: de qué lista es esta petición
         if (append) {
             _isLoadingMore.value = true
         } else {
@@ -311,10 +354,13 @@ class OrdersRepository(
                 if (venueId != null && secureStorage.venueId == venueId) ensenarLaCopia(venueId)
                 return result.map { }
             }
+            if (append && deLaLista != _generacion.value) return result.map { } // D7: es de otra lista; la copia ya la tomó arriba
             if (secureStorage.venueId == venueId) {
                 if (append) {
                     _orders.value = _orders.value + pageData.orders
                 } else {
+                    otraLista()
+                    consultaDeLaLista = status to search?.trim()?.takeIf { it.isNotEmpty() }
                     _orders.value = pageData.orders
                     listaVistaA = llegoEn
                     _lecturaDelServidorEn.value = listaVistaA
@@ -330,6 +376,7 @@ class OrdersRepository(
             val error = result.exceptionOrNull()
             Log.e(TAG, "❌ loadOrders: ${error?.message}")
             if (consulta != consultaVigente) return result.map { } // R2-3: el fallo de una consulta que ya no está a la vista no pinta nada
+            if (append && deLaLista != _generacion.value) return result.map { } // D7: el fallo de una página de otra lista, tampoco
             val actual = secureStorage.venueId
             val sinRed = error != null && FalloDeLectura.de(error) == FalloDeLectura.SIN_RED
             if (actual != null && sinRed && !conBusqueda && copia != null) {
@@ -339,6 +386,7 @@ class OrdersRepository(
             } else if (actual != null && sinRed && conBusqueda && !append) {
                 // T12b: sin red, una búsqueda o un filtro no se contesta. Nunca la copia entera ni la lista de otra consulta como su
                 // resultado: la lista se vacía y lo dice.
+                otraLista()
                 _orders.value = emptyList()
                 venueDeLaLista = actual
                 listaVistaA = null
@@ -359,6 +407,7 @@ class OrdersRepository(
                 // Revisión r1: un 5xx o un 403 no es «sin conexión» (y un 403 niega esas cuentas): sin la copia. Las filas de otra
                 // sucursal se quitan.
                 if (venueDeLaLista != actual) {
+                    otraLista()
                     _orders.value = emptyList()
                     venueDeLaLista = actual
                     listaVistaA = null
@@ -389,6 +438,7 @@ class OrdersRepository(
     private suspend fun ensenarLaCopia(venueId: String, sigue: () -> Boolean = { true }) {
         val guardadas = copia?.cuentas(venueId).orEmpty()
         if (secureStorage.venueId != venueId || !sigue()) return // leer el disco suspende: D9 revisa que la lista siga sin red
+        otraLista()
         _orders.value = guardadas.map { it.cuenta }
         venueDeLaLista = venueId
         listaConBusqueda = false

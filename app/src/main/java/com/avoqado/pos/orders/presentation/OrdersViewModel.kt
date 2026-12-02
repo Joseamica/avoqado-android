@@ -8,6 +8,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.core.domain.refresh.Necesidad
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.core.domain.refresh.RefreshOutcome
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.orders.data.Lectura
 import com.avoqado.pos.orders.data.OrdersRepository
@@ -140,6 +141,9 @@ class OrdersViewModel @Inject constructor(
     val errorMessage: StateFlow<String?> get() = libretaPropia?.errorMessage ?: repository.errorMessage
     val hasMore = repository.hasMore
 
+    /** D7: el número de la lista a la vista; la última fila vuelve a pedir «Cargar más» con cada lista nueva. */
+    val generacionDeLaLista = repository.generacion
+
     /** D12: hora de lo que se ve en la lista sin red (null = con red) y la cuenta de la copia que respalda el detalle. */
     val copiaVistaA = repository.copiaVistaA
     val detalleDeLaCopia: StateFlow<com.avoqado.pos.orders.data.CuentaGuardada?> get() = libretaPropia?.detalleDeLaCopia ?: repository.detalleDeLaCopia
@@ -178,9 +182,23 @@ class OrdersViewModel @Inject constructor(
 
     fun setStatusFilter(status: String?) {
         _statusFilter.value = status
-        // Otro filtro = otra identidad (spec §4.4): invalida el TTL y re-pide.
-        invalidateAndRefresh()
+        cambiarConsulta()
+    }
+
+    /**
+     * D7 (hz:e255fb63:D7): otro filtro o búsqueda = otra lista. Se vacía con su indicador de carga (sin red, D9 enseña lo guardado de
+     * «Todos» o «Abiertas») y se pide SIEMPRE, también en la espera tras un fallo (Codex d7-r2 #3); si se unió a una que ya iba, al
+     * terminar se pide la de ahora (Codex d7-r1 #2).
+     */
+    private fun cambiarConsulta() {
+        repository.nuevaConsulta(_searchText.value.takeIf { it.isNotBlank() }, _statusFilter.value)
         verLoGuardadoSinRed()
+        gate.invalidate()
+        viewModelScope.launch {
+            if (gate.run(workInProgress = { false }, manual = true, block = ::refreshNow) == RefreshOutcome.Joined) {
+                gate.run(workInProgress = { false }, manual = true, block = ::refreshNow)
+            }
+        }
     }
 
     /**
@@ -193,12 +211,11 @@ class OrdersViewModel @Inject constructor(
         viewModelScope.launch { repository.ensenarLoGuardadoSinRed() }
     }
 
-    /** Final fix ronda 2 (R2-3): el «Cargar más» en vuelo; una lectura nueva de la página 1 lo corta. */
-    private var cargandoMas: kotlinx.coroutines.Job? = null
-
-    /** Contrato §4.2: sin launch interno; el gate decide y sella el reloj. */
+    /**
+     * Contrato §4.2: sin launch interno; el gate decide y sella el reloj. D7 (Codex d7-r2 #2): ya no corta el «Cargar más» en vuelo: su
+     * respuesta pone la copia sin red al día y el repositorio decide (por la lista a la vista) si se pinta.
+     */
     suspend fun refreshNow(): Result<Unit> {
-        cargandoMas?.cancel() // R2-3: otra búsqueda, filtro o recarga: la página vieja ya no es de lo que se ve
         return repository.loadOrders(
             page = 1,
             search = _searchText.value.takeIf { it.isNotBlank() },
@@ -233,19 +250,10 @@ class OrdersViewModel @Inject constructor(
         }
     }
 
+    /** D7: la página que sigue de la lista a la vista, con SU consulta (no la que se esté escribiendo). */
     fun loadMore() {
-        val currentPage = repository.currentPage.value
-        val hasMore = repository.hasMore.value
-        if (!hasMore || repository.isLoadingMore.value) return
-
-        cargandoMas = viewModelScope.launch {
-            repository.loadOrders(
-                page = currentPage + 1,
-                search = _searchText.value.takeIf { it.isNotBlank() },
-                status = _statusFilter.value,
-                append = true,
-            )
-        }
+        if (!repository.hasMore.value || repository.isLoadingMore.value) return
+        viewModelScope.launch { repository.cargarMas() }
     }
 
     fun selectOrder(orderId: String) {
@@ -469,7 +477,7 @@ class OrdersViewModel @Inject constructor(
                 .drop(1)
                 .debounce(400)
                 .distinctUntilChanged()
-                .collect { invalidateAndRefresh() }
+                .collect { cambiarConsulta() }
         }
     }
 }
