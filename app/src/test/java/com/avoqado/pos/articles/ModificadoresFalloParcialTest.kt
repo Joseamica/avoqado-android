@@ -136,7 +136,7 @@ class ModificadoresFalloParcialTest {
         val refreshGateFactory = mockk<com.avoqado.pos.core.domain.refresh.RefreshGateFactory>()
         every { refreshGateFactory.create(any(), any()) } returns
             com.avoqado.pos.core.domain.refresh.RefreshGate(clock = { kotlin.time.Duration.ZERO })
-        return ArticlesViewModel(repository, PlanManager(storage), refreshGateFactory)
+        return ArticlesViewModel(repository, PlanManager(storage), refreshGateFactory, mockk<com.avoqado.pos.core.domain.RoleManager> { every { puedeEnArticulos(any()) } returns true })
     }
 
     /** La persona abre la hoja con lo que hoy hay en el servidor. */
@@ -624,7 +624,7 @@ class ModificadoresFalloParcialTest {
 /** D4: el alta devuelve el id que creó el servidor, y un 2xx sin id no pasa por alta confirmada. */
 class AltaDeModificadorRepositorioTest {
     private fun repositorio(cuerpoDelAlta: String) = ArticlesRepository(
-        mockk<SecureStorage> { every { venueId } returns "venue-1" },
+        mockk<SecureStorage> { every { venueId } returns "venue-1"; every { generacion } returns 0L },
         mockk<OkHttpClient> {
             every { newCall(any()) } answers {
                 val request = firstArg<Request>()

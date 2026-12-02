@@ -45,6 +45,7 @@ class ArticlesViewModelRefreshTest {
             repository = repository,
             planManager = mockk<PlanManager>(relaxed = true),
             refreshGateFactory = factory,
+            roleManager = mockk<com.avoqado.pos.core.domain.RoleManager> { every { puedeEnArticulos(any()) } returns true },
         )
     }
 

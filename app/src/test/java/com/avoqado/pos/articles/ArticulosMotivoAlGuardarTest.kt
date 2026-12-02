@@ -84,7 +84,7 @@ class ArticulosMotivoDelRechazoRepositorioTest {
     }
 
     private fun repositorio(client: OkHttpClient) = ArticlesRepository(
-        mockk<SecureStorage> { every { venueId } returns "venue-1" },
+        mockk<SecureStorage> { every { venueId } returns "venue-1"; every { generacion } returns 0L },
         client,
         mockk(relaxed = true),
     )
@@ -135,7 +135,7 @@ class ArticulosMotivoAlGuardarViewModelTest {
         val refreshGateFactory = mockk<com.avoqado.pos.core.domain.refresh.RefreshGateFactory>()
         every { refreshGateFactory.create(any(), any()) } returns
             com.avoqado.pos.core.domain.refresh.RefreshGate(clock = { kotlin.time.Duration.ZERO })
-        return ArticlesViewModel(repository, PlanManager(storage), refreshGateFactory)
+        return ArticlesViewModel(repository, PlanManager(storage), refreshGateFactory, mockk<com.avoqado.pos.core.domain.RoleManager> { every { puedeEnArticulos(any()) } returns true })
     }
 
     @Test

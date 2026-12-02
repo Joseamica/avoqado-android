@@ -1,0 +1,301 @@
+package com.avoqado.pos.articles
+
+import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.model.ArticleSection
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
+import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.domain.PermisosRealesDelServer
+import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.RoleManager
+import com.avoqado.pos.core.domain.refresh.RefreshGate
+import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.pos.presentation.checkout.textoDeCodigoDesconocido
+import com.avoqado.pos.MainDispatcherRule
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+/**
+ * hz:5fad4f26:D4 (1-dic-2026). D3 arregló la ENTRADA a «Artículos»; por dentro la pantalla seguía ofreciendo «+», «Editar»
+ * y «Eliminar» a quien el dueño le quitó ese permiso en «Roles y permisos», y el 403 llegaba al confirmar. Caso real: una
+ * gerente a la que le dejaron «crear productos en TPV» y le quitaron editar y eliminar el menú, descuentos, cupones y
+ * paquetes.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class ArticulosBotonesPorPermisoTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private val secureStorage = mockk<SecureStorage>()
+    private val roleManager = RoleManager(secureStorage)
+
+    private fun sesion(rol: String, permisos: List<String>, vigente: Boolean = permisos.isNotEmpty()) {
+        every { secureStorage.userRole } returns rol
+        every { secureStorage.venuePermissions } returns permisos
+        every { secureStorage.listaDePermisosVigente } returns vigente
+    }
+
+    private fun puede(accion: AccionDeArticulos) = roleManager.puedeEnArticulos(accion.permiso)
+
+    /** La gerente del caso: conserva «crear productos en TPV»; el dueño le apagó todo lo demás de «Artículos». */
+    private val gerenteQueSoloCrea = PermisosRealesDelServer.MANAGER - setOf(
+        "menu:create", "menu:update", "menu:delete", "menu:*",
+        "discounts:create", "discounts:update", "discounts:delete", "discounts:*",
+        "coupons:create", "coupons:update", "coupons:delete", "coupons:*",
+        "creditPacks:create", "creditPacks:update", "creditPacks:delete", "creditPacks:*",
+    )
+
+    // ── Cada botón, por el permiso de SU llamada ─────────────────────────────────────────────
+
+    @Test
+    fun `la gerente que solo puede crear productos ve el mas de productos y ningun otro boton`() {
+        sesion("MANAGER", gerenteQueSoloCrea)
+
+        assertEquals(listOf(AccionDeArticulos.CREAR_PRODUCTO), AccionDeArticulos.entries.filter(::puede))
+    }
+
+    @Test
+    fun `quitar solo eliminar deja crear y editar`() {
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER - "menu:delete")
+
+        assertTrue(puede(AccionDeArticulos.EDITAR_PRODUCTO))
+        assertTrue(puede(AccionDeArticulos.CREAR_CATEGORIA))
+        assertFalse(puede(AccionDeArticulos.ELIMINAR_PRODUCTO))
+        assertFalse(puede(AccionDeArticulos.ELIMINAR_CATEGORIA))
+        assertFalse(puede(AccionDeArticulos.ELIMINAR_MODIFICADORES))
+    }
+
+    @Test
+    fun `con la lista de fabrica gerente admin y dueno conservan todos los botones`() {
+        mapOf(
+            "MANAGER" to PermisosRealesDelServer.MANAGER,
+            "ADMIN" to PermisosRealesDelServer.ADMIN,
+        ).forEach { (rol, permisos) ->
+            sesion(rol, permisos)
+            assertEquals("$rol pierde un botón con la lista de fábrica", emptyList<AccionDeArticulos>(), AccionDeArticulos.entries.filterNot(::puede))
+        }
+    }
+
+    @Test
+    fun `el permiso solo quita - un cajero con editar menu no gana botones`() {
+        sesion("CASHIER", PermisosRealesDelServer.CASHIER + listOf("menu:update", "menu:delete", "tpv-products:write"))
+
+        assertEquals(emptyList<AccionDeArticulos>(), AccionDeArticulos.entries.filter(::puede))
+    }
+
+    @Test
+    fun `una sesion vieja sin lista de permisos se queda como antes - el puesto decide`() {
+        sesion("MANAGER", emptyList(), vigente = false)
+
+        assertEquals(emptyList<AccionDeArticulos>(), AccionDeArticulos.entries.filterNot(::puede))
+    }
+
+    // ── Las secciones: sólo donde queda algo que hacer ───────────────────────────────────────
+
+    @Test
+    fun `la gerente que solo puede crear productos ve Productos y Unidades y nada mas`() {
+        sesion("MANAGER", gerenteQueSoloCrea)
+
+        assertEquals(listOf(ArticleSection.PRODUCTS, ArticleSection.UNITS), AccionDeArticulos.seccionesVisibles(::puede))
+    }
+
+    @Test
+    fun `quien solo administra descuentos ve solo Descuentos`() {
+        val soloDescuentos = gerenteQueSoloCrea - "tpv-products:write" + "discounts:update"
+        sesion("MANAGER", soloDescuentos)
+
+        assertEquals(listOf(ArticleSection.DISCOUNTS), AccionDeArticulos.seccionesVisibles(::puede))
+    }
+
+    @Test
+    fun `con la lista de fabrica el menu de secciones es el de siempre`() {
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER)
+
+        assertEquals(ArticleSection.entries - ArticleSection.OPTIONS, AccionDeArticulos.seccionesVisibles(::puede))
+    }
+
+    // ── El candado en la acción: sin permiso no sale ninguna llamada ─────────────────────────
+
+    private val repository = mockk<ArticlesRepository>(relaxed = true).also {
+        every { it.products } returns MutableStateFlow(emptyList())
+        every { it.categories } returns MutableStateFlow(emptyList())
+        every { it.modifierGroups } returns MutableStateFlow(emptyList())
+        every { it.discounts } returns MutableStateFlow(emptyList())
+        every { it.coupons } returns MutableStateFlow(emptyList())
+        every { it.creditPacks } returns MutableStateFlow(emptyList())
+        every { it.isLoading } returns MutableStateFlow(false)
+        every { it.errorMessage } returns MutableStateFlow(null)
+    }
+
+    private fun modelo(): ArticlesViewModel {
+        val plan = mockk<SecureStorage>()
+        every { plan.planSnapshot } returns null
+        every { plan.planTier } returns null
+        every { plan.planExempt } returns false
+        val fabrica = mockk<RefreshGateFactory>()
+        every { fabrica.create(any(), any()) } returns RefreshGate(clock = { kotlin.time.Duration.ZERO })
+        return ArticlesViewModel(repository, PlanManager(plan), fabrica, roleManager)
+    }
+
+    @Test
+    fun `eliminar sin permiso no llama al servidor y deja el motivo`() = runTest {
+        sesion("MANAGER", gerenteQueSoloCrea)
+        val vm = modelo()
+
+        vm.deleteProduct("p1")
+        vm.deleteCategory("c1")
+        vm.deleteModifierGroup("g1")
+        vm.deleteDiscount("d1")
+        vm.deleteCoupon("k1")
+        vm.deleteCreditPack("q1")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { repository.deleteProduct(any()) }
+        coVerify(exactly = 0) { repository.deleteCategory(any()) }
+        coVerify(exactly = 0) { repository.deleteModifierGroup(any()) }
+        coVerify(exactly = 0) { repository.deleteDiscount(any()) }
+        coVerify(exactly = 0) { repository.deleteCoupon(any()) }
+        coVerify(exactly = 0) { repository.deleteCreditPack(any()) }
+        verify { repository.setError(AccionDeArticulos.ELIMINAR_PRODUCTO.motivo) }
+    }
+
+    @Test
+    fun `guardar una edicion sin permiso contesta false sin llamar al servidor`() = runTest {
+        sesion("MANAGER", gerenteQueSoloCrea)
+        val vm = modelo()
+        val respuestas = mutableListOf<Boolean>()
+
+        vm.updateCategory(categoryId = "c1", name = "Panadería", onResult = { respuestas += it })
+        vm.createCategory(name = "Cremería", onResult = { respuestas += it })
+        advanceUntilIdle()
+
+        assertEquals(listOf(false, false), respuestas)
+        coVerify(exactly = 0) { repository.updateCategory(any(), any()) }
+        coVerify(exactly = 0) { repository.createCategory(any()) }
+    }
+
+    @Test
+    fun `con permiso la accion sigue saliendo`() = runTest {
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER)
+        val vm = modelo()
+
+        vm.deleteProduct("p1")
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repository.deleteProduct("p1") }
+    }
+
+    @Test
+    fun `agregar una opcion sin permiso de crear no guarda antes el nombre del grupo`() = runTest {
+        // Puede editar modificadores (`menu:update`) y no agregarlos (`menu:create`): antes el PATCH del grupo se guardaba
+        // y el POST de la opción nueva se rechazaba — un guardado a medias.
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER - "menu:create")
+        val vm = modelo()
+        var respuesta: Boolean? = null
+
+        vm.updateModifierGroup(
+            groupId = "g1",
+            name = "Leches (nuevo nombre)",
+            required = false,
+            allowMultiple = false,
+            originalModifiers = emptyList(),
+            currentModifiers = listOf(ArticlesViewModel.InlineModifier(id = null, name = "Avena", price = 12.0)),
+            onResult = { respuesta = it },
+        )
+        advanceUntilIdle()
+
+        assertEquals(false, respuesta)
+        coVerify(exactly = 0) { repository.updateModifierGroup(any(), any()) }
+        coVerify(exactly = 0) { repository.addModifierToGroup(any(), any()) }
+        verify { repository.setError(AccionDeArticulos.CREAR_MODIFICADORES.motivo) }
+    }
+
+    // ── Las listas de quien salió ────────────────────────────────────────────────────────────
+
+    private fun respuesta(codigo: Int, cuerpo: String) = Response.Builder()
+        .request(Request.Builder().url("http://localhost/").build())
+        .protocol(Protocol.HTTP_1_1)
+        .code(codigo)
+        .message("")
+        .body(cuerpo.toResponseBody("application/json".toMediaType()))
+        .build()
+
+    @Test
+    fun `al entrar otra persona se vacian los paquetes que cargo la anterior aunque el servidor le diga 403`() = runTest {
+        var generacion = 7L
+        var codigo = 200
+        val storage = mockk<SecureStorage>(relaxed = true) {
+            every { venueId } returns "venue-1"
+            every { this@mockk.generacion } answers { generacion }
+        }
+        val cliente = mockk<OkHttpClient> {
+            every { newCall(any()) } answers {
+                mockk<Call> {
+                    every { execute() } answers {
+                        if (codigo == 200) respuesta(200, """{"success":true,"data":[{"id":"q1","name":"10 clases"}]}""") else respuesta(403, "{}")
+                    }
+                }
+            }
+        }
+        val repo = ArticlesRepository(storage, cliente, mockk(relaxed = true))
+
+        repo.fetchCreditPacks()
+        assertEquals(listOf("10 clases"), repo.creditPacks.value.map { it.name })
+
+        // «Cambiar usuario»: entra alguien a quien el servidor le niega los paquetes.
+        generacion = 8L
+        codigo = 403
+        assertTrue("la pantalla que pinta sin pedir también los tira", repo.vaciarSiCambioLaSesion())
+        assertEquals(emptyList<String>(), repo.creditPacks.value.map { it.name })
+
+        repo.fetchCreditPacks()
+        assertEquals(emptyList<String>(), repo.creditPacks.value.map { it.name })
+    }
+
+    @Test
+    fun `la misma persona no pierde sus listas entre una carga y otra`() = runTest {
+        val storage = mockk<SecureStorage>(relaxed = true) {
+            every { venueId } returns "venue-1"
+            every { generacion } returns 7L
+        }
+        val cliente = mockk<OkHttpClient> {
+            every { newCall(any()) } answers {
+                mockk<Call> { every { execute() } answers { respuesta(200, """{"success":true,"data":[{"id":"q1","name":"10 clases"}]}""") } }
+            }
+        }
+        val repo = ArticlesRepository(storage, cliente, mockk(relaxed = true))
+
+        repo.fetchCreditPacks()
+
+        assertFalse(repo.vaciarSiCambioLaSesion())
+        assertEquals(1, repo.creditPacks.value.size)
+    }
+
+    // ── El escáner del cobro ─────────────────────────────────────────────────────────────────
+
+    @Test
+    fun `el aviso de codigo desconocido solo invita a crear a quien puede`() {
+        assertTrue(textoDeCodigoDesconocido("750100", puedeCrear = true).endsWith("¿Quieres crear uno nuevo?"))
+        assertFalse(textoDeCodigoDesconocido("750100", puedeCrear = false).contains("crear"))
+        assertTrue(textoDeCodigoDesconocido("750100", puedeCrear = false).startsWith("No existe un producto con el código 750100."))
+    }
+}
