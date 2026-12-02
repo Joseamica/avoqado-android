@@ -63,6 +63,13 @@ class ProductsRepository @Inject constructor(
      * Mirar y publicar van bajo el MISMO candado que el cambio de sesión ([SecureStorage.siSigueLaGeneracion]): un relevo no se
      * cuela entre los dos (Codex r4).
      */
+    /**
+     * Cuántas cargas visibles han encendido «cargando» (D7, Codex r5). Una carga de una sesión que ya no está sólo lo apaga si
+     * nadie encendió otra después: no le apaga el indicador a la carga de quien entró por PIN, ni se queda prendido si nadie
+     * más carga.
+     */
+    private val cargasVisibles = java.util.concurrent.atomic.AtomicLong(0)
+
     private fun marcarMenuNegado(negado: Boolean, venue: String, sesion: Long) {
         if (!negado && !_menuNegado.value && duenoDelNo == null) return // nada que publicar ni que borrar
         secureStorage.siSigueLaGeneracion(sesion) {
@@ -123,10 +130,14 @@ class ProductsRepository @Inject constructor(
         if (!sigueSiendo(venue)) return
         // ¿Lo ve el cajero? La carga que él pidió, siempre; la de fondo, sólo si no hay nada más que mostrar.
         val visible = !enSegundoPlano || _products.value.isEmpty()
+        val miCarga = if (visible) cargasVisibles.incrementAndGet() else 0L
         if (visible) {
             _isLoading.value = true
             _error.value = null
         }
+        // D7 (Codex r5): ¿sigue adentro quien pidió esta carga? Una carga de la sesión anterior (relevo por PIN mientras viaja)
+        // no deja su error a quien entró.
+        fun deEstaSesion() = secureStorage.generacion == sesion
         Log.d("📦", "Fetching products for venue: $venue")
 
         try {
@@ -179,7 +190,7 @@ class ProductsRepository @Inject constructor(
                     venue,
                     sesion,
                 )
-                if (visible) _error.value = "Error al cargar productos (${response.code})"
+                if (visible && deEstaSesion()) _error.value = "Error al cargar productos (${response.code})"
                 Log.e("📦", "❌ Products fetch failed: ${response.code}")
             }
         } catch (e: Exception) {
@@ -189,12 +200,12 @@ class ProductsRepository @Inject constructor(
             // se muestra error de pantalla — solo queda el log.
             if (_products.value.isNotEmpty()) {
                 Log.w("📦", "⚠️ Sin red, operando con catálogo cacheado (${_products.value.size} productos)")
-            } else if (sigueSiendo(venue) && visible) {
+            } else if (sigueSiendo(venue) && visible && deEstaSesion()) {
                 _error.value = "Error de conexión al cargar productos"
             }
             Log.e("📦", "❌ Products fetch error: ${e.message}")
         } finally {
-            if (visible && sigueSiendo(venue)) _isLoading.value = false
+            if (visible && sigueSiendo(venue) && (deEstaSesion() || cargasVisibles.get() == miCarga)) _isLoading.value = false
         }
     }
 

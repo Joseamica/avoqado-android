@@ -108,6 +108,13 @@ internal fun renglonNoDisponible(productId: String, disponibles: Set<String>): B
 
 internal const val AVISO_RENGLON_NO_DISPONIBLE = "Este artículo ya no está disponible: elige otro o quítalo."
 
+/**
+ * hz:5fad4f26:D7 (Codex r5): ¿el renglón dice [AVISO_RENGLON_NO_DISPONIBLE]? En uno nuevo, con el catálogo ya cargado, aunque
+ * haya quedado VACÍO (el DUEÑO desactivó el último artículo). Mientras carga, todavía no se sabe: no se marca. PURA.
+ */
+internal fun marcarRenglonNoDisponible(editando: Boolean, productId: String, disponibles: Set<String>, cargandoCatalogo: Boolean): Boolean =
+    !editando && !cargandoCatalogo && renglonNoDisponible(productId, disponibles)
+
 internal const val AVISO_PAQUETE_CAMBIOS_DESCARTADOS =
     "Tu puesto no puede ver el menú: los cambios a los artículos no se pueden guardar con este puesto; quedaron como estaban."
 
@@ -149,6 +156,7 @@ fun CreditPackFormSheet(
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
     val products by viewModel.products.collectAsState()
+    val cargandoListas by viewModel.isLoading.collectAsState()
     // D7: sin leer el menú no hay productos que elegir; los renglones que ya tiene se ven y se conservan. También si el
     // servidor ya negó los productos aunque el permiso guardado en el POS diga que sí (Codex r1).
     val permisoDelMenu = remember { viewModel.puedeLeerElMenu }
@@ -316,9 +324,13 @@ fun CreditPackFormSheet(
                             item = item,
                             products = products,
                             soloLectura = !puedeLeerElMenu,
-                            // D7 (Codex r4): en uno nuevo, con el catálogo ya cargado, un artículo que ya no está se marca.
-                            noDisponible = !isEditing && products.isNotEmpty() &&
-                                renglonNoDisponible(item.productId, products.map { it.id }.toSet()),
+                            // D7 (Codex r4 y r5): en uno nuevo, con el catálogo ya cargado (aunque esté vacío), un artículo que ya no está se marca.
+                            noDisponible = marcarRenglonNoDisponible(
+                                editando = isEditing,
+                                productId = item.productId,
+                                disponibles = products.map { it.id }.toSet(),
+                                cargandoCatalogo = cargandoListas && products.isEmpty(),
+                            ),
                             onProductSelected = { productId ->
                                 // D7: con su nombre, para enseñarlo aunque luego se bloquee el menú (el borrador se conserva).
                                 items[index] = items[index].copy(
