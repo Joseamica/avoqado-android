@@ -450,6 +450,19 @@ class OrdersRepository @Inject constructor(
      * se queda «como estaba» sin «Cargar más»; y si el detalle a la vista vino del servidor, se respalda con su cuenta de la copia
      * VIGENTE de la sucursal ACTUAL (con su hora en el aviso). Copia vencida, ausente o de otra sucursal: el detalle no cambia.
      */
+    /**
+     * D9 (hz:e255fb63:D9): la persona eligió «Todos» o «Abiertas», o borró el texto, con la lista SIN RED: se enseñan las guardadas sin
+     * pedirle nada al servidor ni pasar por la compuerta (que, tras el fallo de otro filtro, se saltaría la consulta). Tras leer el disco
+     * sólo se pinta si la sesión es la misma y la lista SIGUE sin red: si entre tanto contestó el servidor, manda ésa.
+     */
+    suspend fun ensenarLoGuardadoSinRed() {
+        val sesion = secureStorage.generacion
+        alCambiarLaSesion(sesion)
+        val actual = secureStorage.venueId ?: return
+        if (!listaEsperaLaRed || copia == null) return
+        ensenarLaCopia(actual) { sigueLaSesion(sesion) && listaEsperaLaRed }
+    }
+
     suspend fun alPerderLaRed() {
         val sesion = secureStorage.generacion
         alCambiarLaSesion(sesion) // relevo: lo que veía otra persona no se queda «como estaba»
