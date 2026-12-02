@@ -183,11 +183,10 @@ class CatalogoGuardadoEnArticulosTest {
         }
         val disco = disco()
         guardarCatalogo(disco, Product(id = "p1", name = "GRN TURISMO 2 KG", priceValue = 520.0))
-        val lento = mockk<CachedPayloadDao> {
-            coEvery { get(any()) } coAnswers {
-                generacion = 8L // «Cambiar usuario» mientras se lee el disco
-                disco.get(firstArg())
-            }
+        val lento = mockk<CachedPayloadDao>()
+        coEvery { lento.get(any()) } coAnswers {
+            generacion = 8L // «Cambiar usuario» mientras se lee el disco
+            disco.get(firstArg())
         }
         val repo = ArticlesRepository(sesion, sinRed, PayloadCache(lento))
 
