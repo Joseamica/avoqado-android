@@ -6,6 +6,7 @@ import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.pos.data.model.CategoriesResponse
 import com.avoqado.pos.pos.data.model.CreateProductRequest
 import com.avoqado.pos.pos.data.model.CreateProductResponse
@@ -59,11 +60,17 @@ class ProductsRepository @Inject constructor(
     /**
      * Publica el «no» (o lo borra) sólo si sigue adentro quien PIDIÓ la carga: [sesion] y [venue] se capturan al empezar la
      * petición. Una respuesta vieja que llega después de un cambio de usuario por PIN no se le queda al que entró (Codex r3).
+     * Mirar y publicar van bajo el MISMO candado que el cambio de sesión ([SecureStorage.siSigueLaGeneracion]): un relevo no se
+     * cuela entre los dos (Codex r4).
      */
     private fun marcarMenuNegado(negado: Boolean, venue: String, sesion: Long) {
-        if (secureStorage.generacion != sesion || !sigueSiendo(venue)) return
-        duenoDelNo = if (negado) sesion to venue else null
-        _menuNegado.value = negado
+        if (!negado && !_menuNegado.value && duenoDelNo == null) return // nada que publicar ni que borrar
+        secureStorage.siSigueLaGeneracion(sesion) {
+            if (sigueSiendo(venue)) {
+                duenoDelNo = if (negado) sesion to venue else null
+                _menuNegado.value = negado
+            }
+        }
     }
 
     /**
@@ -128,6 +135,9 @@ class ProductsRepository @Inject constructor(
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venue/products")
                 .header("Authorization", "Bearer $token")
                 .apply { if (enSegundoPlano) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1") }
+                // D7 (Codex r4): la de fondo sale con el sello de quien la pidió; si mientras tanto entró otra persona por PIN,
+                // no sale con su sesión (`AuthInterceptor`). La que pide el cajero en Cobrar queda como siempre.
+                .apply { if (enSegundoPlano) conSello(sesion) }
                 .build()
 
             val response = withContext(Dispatchers.IO) {

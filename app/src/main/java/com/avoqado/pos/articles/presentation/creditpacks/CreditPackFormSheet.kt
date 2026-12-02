@@ -92,7 +92,21 @@ internal fun paqueteSePuedeGuardar(
     editando: Boolean,
     puedeLeerElMenu: Boolean,
     renglones: List<ArticlesViewModel.CreditPackItemInput>,
-): Boolean = nombre.isNotBlank() && !guardando && (editando || (puedeLeerElMenu && renglones.isNotEmpty()))
+    /** D7 (Codex r4): los artículos del catálogo a la vista; uno del borrador que ya no está ([renglonNoDisponible]) apaga «Crear». */
+    disponibles: Set<String>,
+): Boolean = nombre.isNotBlank() && !guardando && (
+    editando || (puedeLeerElMenu && renglones.isNotEmpty() && renglones.none { renglonNoDisponible(it.productId, disponibles) })
+)
+
+/**
+ * hz:5fad4f26:D7 (Codex r4): el renglón tiene un artículo que ya no está en el catálogo (el DUEÑO lo desactivó mientras el menú
+ * estaba bloqueado). El borrador se conserva, el renglón lo dice ([AVISO_RENGLON_NO_DISPONIBLE]) y «Crear» se apaga hasta
+ * reemplazarlo o quitarlo: el SERVIDOR rechazaría el paquete. PURA.
+ */
+internal fun renglonNoDisponible(productId: String, disponibles: Set<String>): Boolean =
+    productId.isNotBlank() && productId !in disponibles
+
+internal const val AVISO_RENGLON_NO_DISPONIBLE = "Este artículo ya no está disponible: elige otro o quítalo."
 
 internal const val AVISO_PAQUETE_CAMBIOS_DESCARTADOS =
     "Tu puesto no puede ver el menú: los cambios a los artículos no se pueden guardar con este puesto; quedaron como estaban."
@@ -216,7 +230,9 @@ fun CreditPackFormSheet(
             }
         },
         // D7: un paquete nuevo necesita artículos; sin leer el menú no hay cómo elegirlos (el aviso dice por qué).
-        primaryActionEnabled = paqueteSePuedeGuardar(name, isSaving, isEditing, puedeLeerElMenu, items.comoEntrada()),
+        primaryActionEnabled = paqueteSePuedeGuardar(
+            name, isSaving, isEditing, puedeLeerElMenu, items.comoEntrada(), disponibles = products.map { it.id }.toSet(),
+        ),
     ) {
         Column(
             modifier = Modifier
@@ -300,6 +316,9 @@ fun CreditPackFormSheet(
                             item = item,
                             products = products,
                             soloLectura = !puedeLeerElMenu,
+                            // D7 (Codex r4): en uno nuevo, con el catálogo ya cargado, un artículo que ya no está se marca.
+                            noDisponible = !isEditing && products.isNotEmpty() &&
+                                renglonNoDisponible(item.productId, products.map { it.id }.toSet()),
                             onProductSelected = { productId ->
                                 // D7: con su nombre, para enseñarlo aunque luego se bloquee el menú (el borrador se conserva).
                                 items[index] = items[index].copy(
@@ -372,6 +391,7 @@ private fun CreditPackItemRow(
     products: List<com.avoqado.pos.articles.data.model.ArticleProduct>,
     /** D7: sin leer el menú el renglón se ve (con el nombre que trae el paquete) pero no se cambia ni se quita. */
     soloLectura: Boolean,
+    noDisponible: Boolean,
     onProductSelected: (String) -> Unit,
     onQuantityChanged: (String) -> Unit,
     onRemove: () -> Unit,
@@ -405,6 +425,7 @@ private fun CreditPackItemRow(
         return
     }
 
+    Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xxs)) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs),
@@ -416,9 +437,11 @@ private fun CreditPackItemRow(
             modifier = Modifier.weight(1f),
         ) {
             OutlinedTextField(
-                value = selectedProduct?.name ?: "",
+                // D7: el que ya no está se ve con su nombre y en rojo, no como «Seleccionar...».
+                value = selectedProduct?.name ?: item.nombre,
                 onValueChange = {},
                 readOnly = true,
+                isError = noDisponible,
                 label = { Text("Seleccionar...") },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
                 modifier = Modifier
@@ -467,5 +490,13 @@ private fun CreditPackItemRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+    if (noDisponible) {
+        Text(
+            text = AVISO_RENGLON_NO_DISPONIBLE,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
     }
 }
