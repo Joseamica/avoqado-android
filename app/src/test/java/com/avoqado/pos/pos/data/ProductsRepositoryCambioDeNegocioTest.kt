@@ -36,6 +36,8 @@ class ProductsRepositoryCambioDeNegocioTest {
         every { accessToken } returns "token"
         // D7: la carga toma la sesión al empezar (el «no» del menú de «Etiquetas de precio» es de quien la pidió).
         every { generacion } returns 0L
+        // D16: la carga prende y apaga «cargando» bajo el candado del relevo; aquí nadie entra ni sale (sesión 0).
+        every { siSigueLaGeneracion(any(), any()) } answers { (firstArg<Long>() == 0L).also { if (it) secondArg<() -> Unit>()() } }
     }
     private val cache = mockk<PayloadCache>(relaxed = true) {
         coEvery { load(any(), any()) } returns null
