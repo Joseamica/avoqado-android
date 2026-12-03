@@ -2250,9 +2250,8 @@ class InventoryViewModel @Inject constructor(
                     // progreso · Continuar conteo» sobre un conteo que acaba de cerrarse.
                     _selectedDetail.value = null
                     limpiarEstadoDeConteo()
-                    // El conteo YA movió el stock: sin esto la descripción
-                    // general se queda con las cantidades de antes de contar.
-                    refreshStockLevels()
+                    // Primero la lista «Conteos», que es lo que el encargado está viendo. Las existencias de abajo son tres
+                    // lecturas seguidas: con la red lenta tardaban ~20 s y en ese rato su conteo no aparecía (hz:a66e7173:D6).
                     val releyo = repository.fetchStockCounts().isSuccess
                     // El GET es la verdad (`shopifyHeld` por línea): cubre el reintento sin `noAplicados`. Si la
                     // relectura falló se conserva lo que dijo el confirm, y si el confirm no dijo nada se avisa que
@@ -2270,6 +2269,9 @@ class InventoryViewModel @Inject constructor(
                         _conteoSinComprobar.value =
                             if (tras.sinComprobar) ConteoSinComprobar(cierre.venueId, cierre.countId) else null
                     }
+                    // El conteo YA movió el stock: sin esto la descripción
+                    // general se queda con las cantidades de antes de contar.
+                    refreshStockLevels()
                     Log.d(TAG, "✅ Stock count confirmed")
                 }
             } catch (e: Exception) {

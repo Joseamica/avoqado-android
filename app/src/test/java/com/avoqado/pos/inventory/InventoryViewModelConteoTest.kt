@@ -22,6 +22,7 @@ import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import com.avoqado.pos.scale.ScaleSettingsRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -291,6 +292,22 @@ class InventoryViewModelConteoTest {
         vm.finishCounting(); vm.confirmCount()
         coVerify(exactly = 0) { repository.createStockCount(any(), any(), any()) }
         coVerify(exactly = 1) { repository.confirmarConteo("cyc-1") }
+    }
+
+    @Test
+    fun `tras confirmar se relee la lista de conteos ANTES que las existencias`() = runTest(scheduler) {
+        // Con la red lenta las tres lecturas de existencias tardan ~20 s: la lista que el encargado mira no puede esperarlas.
+        val refresher: StockRefresher = mockk(relaxed = true)
+        val vm = buildViewModel(stockRefresher = refresher)
+        val enServidor = StockCount(id = "cyc-1", type = StockCountType.CYCLE, status = "IN_PROGRESS", itemCount = 1, items = listOf(linea("s1")))
+        vm.resumeCount(enServidor)
+        vm.contar(0, "4")
+        vm.finishCounting(); vm.confirmCount()
+        coVerifyOrder {
+            repository.confirmarConteo("cyc-1")
+            repository.fetchStockCounts()
+            refresher.refreshAfterStockChange()
+        }
     }
 
     @Test
