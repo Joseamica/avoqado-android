@@ -1289,7 +1289,8 @@ internal fun AddItemsPopup(
     // cuyo «En mano» cambio ya no era «el mismo» — se le borraba la palomita, el boton seguia en «Agregar (1)» y, al marcarlo
     // otra vez, se agregaban dos renglones del mismo articulo (Codex r1). Junto al id va el articulo tal como estaba al
     // marcarlo: la relectura le actualiza los numeros, pero nunca le quita al encargado lo que ya marco. Si ya no viene en la
-    // lista (el servidor manda una sola pagina y un alta lo recorrio), se queda a la vista con lo que se sabia de el (Codex r3).
+    // lista (desde D8 la lista llega completa, asi que casi siempre es que dejo de ser contable), se queda a la vista con lo
+    // que se sabia de el y el SERVIDOR lo dice al confirmar («no entró al conteo»), como se eligio en Codex r3/r4.
     val marcados = remember { mutableStateMapOf<String, StockItem>() }
 
     val vigentes = stockItems.filter { it.id !in existingIds }
