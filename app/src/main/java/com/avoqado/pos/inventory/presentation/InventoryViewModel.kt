@@ -774,6 +774,10 @@ class InventoryViewModel @Inject constructor(
                     // lista dice qué pasó. Releerla al descartar no basta: sale ANTES que la cancelación encolada. Un 409 cuenta
                     // (la primera respuesta se perdió y el conteo ya estaba cancelado, Codex r1); sin red (`0`) no.
                     if (cambio.borrador == null && cambio.respuesta?.code?.let { it in 200..499 } == true) {
+                        // Con 2xx se canceló de verdad: el detalle que siga abierto ya no ofrece «Continuar conteo» (Codex r2).
+                        if (cambio.respuesta.code in 200..299 && _selectedDetail.value?.id == cambio.countId) {
+                            selectCountDetail(null)
+                        }
                         viewModelScope.launch { repository.fetchStockCounts() }
                     }
                     if (!esConteoVisible(cambio.venueId, cambio.countId)) return@collect
@@ -1158,8 +1162,12 @@ class InventoryViewModel @Inject constructor(
      */
     fun resumeCount(count: StockCount) {
         if (bloqueadoPorOtroBorrador(count.id)) return
-        // hz:7dc9092c:D9 (Codex r1) — su cancelación es barrera: lo que se contara ahí no saldría nunca.
-        if (count.id in borradores.cancelacionesPendientes()) {
+        // hz:7dc9092c:D9 (Codex r1) — su cancelación es barrera: lo que se contara ahí no saldría nunca. Una cancelación que
+        // el servidor rechazó por revisión ya no se intenta (Codex r2): ahí no se promete «se cancelará» y se deja abrir.
+        val sinSalida = (_venueDelConteo ?: venueIdActual())?.let { venue ->
+            borradores.cancelacionesPendientes(venue).any { it.countId == count.id && it.conflictoRevision != null }
+        } == true
+        if (count.id in borradores.cancelacionesPendientes() && !sinSalida) {
             _errorMessage.value = ConteoEnCurso.DESCARTE_EN_CAMINO
             return
         }

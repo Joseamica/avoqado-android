@@ -7,6 +7,7 @@ import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.BorradorDeConteo
 import com.avoqado.pos.inventory.data.BorradorDeConteoStore
+import com.avoqado.pos.inventory.data.CancelacionPendienteDeConteo
 import com.avoqado.pos.inventory.data.ConteoEnCurso
 import com.avoqado.pos.inventory.data.ConflictoRevision
 import com.avoqado.pos.inventory.data.InventoryCountSyncCoordinator
@@ -92,6 +93,17 @@ class InventoryViewModelConteoTest {
         }
 
         override fun cancelacionesPendientes() = cancelaciones.toList()
+
+        /** Las que el servidor rechazó por revisión: la cola ya no las intenta. Vacía salvo que la prueba la llene. */
+        val cancelacionesConConflicto = mutableSetOf<String>()
+        override fun cancelacionesPendientes(venueId: String) = cancelacionesConConflicto.map {
+            CancelacionPendienteDeConteo(
+                venueId = venueId,
+                countId = it,
+                expectedRevision = 4,
+                conflictoRevision = ConflictoRevision(ConteoEnCurso.CODIGO_CONFLICTO_REVISION, "conflicto", venueId, it),
+            )
+        }
 
         override fun agregarCancelacionPendiente(countId: String): Boolean {
             eventos += "cancelacion+$countId"
@@ -1628,6 +1640,13 @@ class InventoryViewModelConteoTest {
         assertNull(vm.activeCount.value)
         assertFalse(vm.showCounting.value)
         assertEquals(ConteoEnCurso.DESCARTE_EN_CAMINO, vm.errorMessage.value)
+
+        // Codex r2 (1): si el servidor rechazó esa cancelación por revisión, la cola ya no la intenta: no se promete
+        // «se cancelará» y el conteo se deja abrir, como antes.
+        store.cancelacionesConConflicto.add("full-1")
+        vm.clearError()
+        vm.resumeCount(conteoFull("a"))
+        assertEquals("full-1", vm.activeCount.value?.id)
     }
 
     @Test
@@ -1683,8 +1702,10 @@ class InventoryViewModelConteoTest {
         cambios.emit(com.avoqado.pos.inventory.data.CambioDeSyncDeInventario(VENUE, "full-1", null, RespuestaHttp(0, "")))
         assertEquals("sin red la cancelación sigue en cola: nada que releer", antes, lecturas)
 
+        vm.selectCountDetail(enElServidor) // Codex r2 (5): abre la fila vieja mientras la cancelación sigue en cola
         cambios.emit(com.avoqado.pos.inventory.data.CambioDeSyncDeInventario(VENUE, "full-1", null, RespuestaHttp(200, """{"revision":5}""")))
         assertEquals("la cancelación llegó: se relee la lista", antes + 1, lecturas)
+        assertNull("y el detalle viejo se cierra: ya no ofrece «Continuar conteo»", vm.selectedDetail.value)
 
         // Codex r1 (3): la primera respuesta se perdió y la repetida trae 409 «ya cancelado»: el servidor contestó, se relee.
         cambios.emit(
