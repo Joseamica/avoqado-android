@@ -79,6 +79,26 @@ class SecureStorage @Inject constructor(
     private val plainPrefs: SharedPreferences =
         context.getSharedPreferences("avoqado_prefs", Context.MODE_PRIVATE)
 
+    init {
+        // hz:5e806e4b:D7 (Codex código r1 #2): la app murió a media entrada de otra persona, DESPUÉS de que el SERVIDOR dijo «esta
+        // sesión la cerró un relevo» y ANTES de instalar a quien entraba. Si la sesión guardada es la que el SERVIDOR cerró, se cierra
+        // al arrancar, como habría hecho `terminarRelevo`: nadie abre el candado con el PIN local de alguien que ya está fuera.
+        prefs.getString(KEY_SID_RECHAZADO_POR_RELEVO, null)?.let { rechazado ->
+            if (rechazado == com.avoqado.pos.bloqueo.sidDelToken(accessToken)) clearSession()
+            soltarMarcaDeRelevoSiYaNoEsLaSesion()
+        }
+    }
+
+    /**
+     * La marca de [KEY_SID_RECHAZADO_POR_RELEVO] se borra sólo cuando la sesión guardada ya NO es la rechazada (se cerró, o entró
+     * otra persona). Si el cierre no llegó al disco (WINDOWS restaura lo anterior al fallar una escritura), la marca se queda y el
+     * siguiente arranque lo vuelve a intentar (Codex código r2 #1).
+     */
+    private fun soltarMarcaDeRelevoSiYaNoEsLaSesion() {
+        val marca = prefs.getString(KEY_SID_RECHAZADO_POR_RELEVO, null) ?: return
+        if (marca != com.avoqado.pos.bloqueo.sidDelToken(accessToken)) prefs.edit().remove(KEY_SID_RECHAZADO_POR_RELEVO).commit()
+    }
+
     fun readPendingCustomerAssignment(actorId: String, venueId: String, paymentId: String): PendingCustomerAssignment? =
         prefs.getString(customerAssignmentKey(actorId, venueId, paymentId), null)?.let {
             json.decodeFromString<PendingCustomerAssignment>(it)
@@ -948,7 +968,16 @@ class SecureStorage @Inject constructor(
     @Synchronized
     fun anotarRechazoPorRelevo(sello: Long?): Boolean {
         if (relevosEnCurso == 0) return false
-        if (sello == null || sello == generacion) rechazadaPorRelevo = generacion
+        if (sello == null || sello == generacion) {
+            // También en disco (Codex código r1 #2): si la app muere antes de terminar el relevo, al arrancar se cierra (ver `init`).
+            // Si el disco no la acepta, se cierra YA, como hoy (r2 #1): nunca queda una sesión rechazada sin su marca.
+            val sid = com.avoqado.pos.bloqueo.sidDelToken(accessToken)
+            if (sid != null && !prefs.edit().putString(KEY_SID_RECHAZADO_POR_RELEVO, sid).commit()) {
+                clearSessionSiSigueLaGeneracion(generacion)
+                return true
+            }
+            rechazadaPorRelevo = generacion
+        }
         return true
     }
 
@@ -963,7 +992,10 @@ class SecureStorage @Inject constructor(
         if (relevosEnCurso > 0) return false
         val rechazada = rechazadaPorRelevo ?: return false
         rechazadaPorRelevo = null
-        return clearSessionSiSigueLaGeneracion(rechazada)
+        val cerro = clearSessionSiSigueLaGeneracion(rechazada)
+        // Después de cerrar (o de que entró otra persona): si la app muere en medio, al arrancar todavía se cierra.
+        soltarMarcaDeRelevoSiYaNoEsLaSesion()
+        return cerro
     }
 
     /** Cierra sólo si la sesión sigue siendo la de [sello]: un cierre que se quedó esperando no saca a quien entró. */
@@ -1325,6 +1357,8 @@ class SecureStorage @Inject constructor(
         // Bloqueo de pantalla con PIN (hz:5e806e4b)
         private const val KEY_VERIFICADOR_DE_PIN = "verificadorDePin"
         private const val KEY_PIN_DE_LA_SESION = "pinDeLaSesion"
+        /** hz:5e806e4b:D7: el `sid` de la sesión que el SERVIDOR cerró por un relevo que todavía no terminaba (ver `init`). */
+        private const val KEY_SID_RECHAZADO_POR_RELEVO = "sidRechazadoPorRelevo"
         private const val KEY_INTENTOS_DEL_CANDADO = "intentosDelCandado"
         private const val KEY_BLOQUEO_DE_PANTALLA_PREFIX = "bloqueoDePantalla"
     }
