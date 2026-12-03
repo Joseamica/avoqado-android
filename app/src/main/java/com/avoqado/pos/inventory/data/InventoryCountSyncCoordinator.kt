@@ -162,11 +162,6 @@ class InventoryCountSyncCoordinator @Inject constructor(
         for (venueId in (store.venuesConTrabajo().toList() + venuesEnMemoria).distinct().sorted()) {
             currentCoroutineContext().ensureActive()
             if (!generacionVigente(expectedGeneration)) return@withLock
-            // hz:7dc9092c:D17 — antes de los avances: una cancelación que nunca puede salir (sin revisión, o
-            // marcada por una versión anterior) se suelta, para que deje de ser barrera de su conteo ya en esta pasada.
-            store.cancelacionesPendientes(venueId).filter(::noPuedeSalir).forEach {
-                sincronizarCancelacion(it, expectedGeneration)
-            }
             // Foto estable: reconocer una cancelación puede mutar la colección respaldante del
             // store mientras la recorremos (el contrato no exige una lista inmutable).
             val cancelaciones = store.cancelacionesPendientes(venueId).toList()
@@ -179,10 +174,16 @@ class InventoryCountSyncCoordinator @Inject constructor(
                     sincronizarAvance(venueId, countId, expectedGeneration)
                 }
             }
+            val soltadas = mutableListOf<String>()
             for (cancelacion in cancelaciones) {
                 currentCoroutineContext().ensureActive()
                 if (!generacionVigente(expectedGeneration)) return@withLock
-                sincronizarCancelacion(cancelacion, expectedGeneration)
+                if (sincronizarCancelacion(cancelacion, expectedGeneration)) soltadas += cancelacion.countId
+            }
+            // hz:7dc9092c:D17 — salió de la cola SIN cancelar (rechazada o soltada): ya no es barrera y el avance de
+            // ese conteo sale en esta misma pasada. Una que sí canceló (2xx) no cuenta: a ese conteo no se le manda nada.
+            for (countId in countIds.filter { it in soltadas }) {
+                sincronizarAvance(venueId, countId, expectedGeneration)
             }
         }
     }
@@ -337,29 +338,29 @@ class InventoryCountSyncCoordinator @Inject constructor(
         resultado
     }
 
+    /** Devuelve `true` si la cancelación salió de la cola SIN cancelar el conteo (hz:7dc9092c:D17). */
     private suspend fun sincronizarCancelacion(
         cancelacion: CancelacionPendienteDeConteo,
         expectedGeneration: Long,
-    ) = lockPara(cancelacion.venueId, cancelacion.countId).withLock {
-        if (!generacionVigente(expectedGeneration)) return@withLock
+    ): Boolean = lockPara(cancelacion.venueId, cancelacion.countId).withLock {
+        if (!generacionVigente(expectedGeneration)) return@withLock false
         val vigente = store.cancelacionesPendientes(cancelacion.venueId)
-            .firstOrNull { it.countId == cancelacion.countId } ?: return@withLock
+            .firstOrNull { it.countId == cancelacion.countId } ?: return@withLock false
         // hz:7dc9092c:D17 — nunca puede salir: se suelta sin tocar la red. Si el disco no deja, la próxima pasada.
-        if (noPuedeSalir(vigente)) {
-            store.quitarCancelacionPendiente(vigente.venueId, vigente.countId)
-            return@withLock
-        }
-        if (!hayConexion()) return@withLock
-        val expectedRevision = vigente.expectedRevision ?: return@withLock
+        if (noPuedeSalir(vigente)) return@withLock store.quitarCancelacionPendiente(vigente.venueId, vigente.countId)
+        if (!hayConexion()) return@withLock false
+        val expectedRevision = vigente.expectedRevision ?: return@withLock false
         val respuesta = remote.cancelStockCount(
             vigente.venueId,
             vigente.countId,
             expectedRevision,
         )
-        if (!generacionVigente(expectedGeneration)) return@withLock
-        when {
-            respuesta.code in 200..299 && esRevisionSiguiente(expectedRevision, respuesta.revision) ->
+        if (!generacionVigente(expectedGeneration)) return@withLock false
+        val soltada = when {
+            respuesta.code in 200..299 && esRevisionSiguiente(expectedRevision, respuesta.revision) -> {
                 store.quitarCancelacionPendiente(vigente.venueId, vigente.countId)
+                false
+            }
             // hz:7dc9092c:D17 — el SERVIDOR ya decidió y reenviarla no lo cambia nunca: la revisión sólo sube,
             // y un 409 sin código con la revisión al día sólo sale de un conteo ya CANCELLED o COMPLETED
             // (`cancelStockCount`; APPLYING trae su código). Gana lo del servidor: sale de la cola sin cancelar nada.
@@ -368,9 +369,10 @@ class InventoryCountSyncCoordinator @Inject constructor(
             respuesta.codigo == ConteoEnCurso.CODIGO_CONFLICTO_REVISION || esRechazoSinCodigo(respuesta) ->
                 store.quitarCancelacionPendiente(vigente.venueId, vigente.countId)
             // APPLYING, 403, 5xx, sin red y un 409 que no viene del SERVIDOR permanecen en cola.
-            else -> Unit
+            else -> false
         }
         _cambios.tryEmit(CambioDeSyncDeInventario(vigente.venueId, vigente.countId, null, respuesta))
+        soltada
     }
 
     /** PUT final + confirm, únicamente después de una acción explícita del usuario. */

@@ -499,6 +499,24 @@ class InventoryCountSyncCoordinatorTest {
     }
 
     @Test
+    fun `P1 D17 si el servidor rechaza la cancelacion el avance de ese conteo sale en la misma pasada`() = runTest {
+        // Codex r1 #2 y #3: la cancelación volvió del disco (ANDROID: `commit()` falló al quitarla y la memoria ya la
+        // había soltado, así que se siguió contando) o se soltó tarde en la pasada. Sin otro disparador, lo contado
+        // se quedaba en «guardado en este aparato sin subir».
+        val store = FakeStore(borrador("venue-a", "count-a", 5, "line-a"))
+        store.agregarCancelacionPendiente(CancelacionPendienteDeConteo("venue-a", "count-a", expectedRevision = 4))
+        val transport = FakeTransport(cancel = { _, _, _ -> conflicto(expected = 4, current = 5) })
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+
+        coordinator.start(backgroundScope)
+        runCurrent()
+
+        assertEquals(1, transport.cancels.size)
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+        assertEquals(listOf(AdvanceCall("venue-a", "count-a", 5)), transport.advances)
+    }
+
+    @Test
     fun `P1 D17 si no se pudo quitar se vuelve a mandar con la misma revision y nunca queda marcada`() = runTest {
         // Lo mismo que si la app muere entre la respuesta y quitarla: queda en disco tal cual estaba.
         val store = FakeStore().apply { fallarQuitarCancelacion = true }
@@ -545,6 +563,56 @@ class InventoryCountSyncCoordinatorTest {
 
         assertEquals("sale la cancelación nueva, con su revisión", listOf(CancelCall("venue-a", "count-a", 5)), transport.cancels)
         assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+    }
+
+    @Test
+    fun `P1 D17 descarte de un conteo que otro aparato ya completo sale de la cola y otro conteo sigue subiendo`() = runTest {
+        // D12 Codex r3 #1: «Confirmar» sin respuesta → otro aparato lo confirma → «Continuar» → «Descartar el conteo».
+        // La copia ya se borró al descartar; en el aparato queda el borrador de OTRO conteo con una línea sin subir.
+        val store = FakeStore(borrador("venue-a", "count-b", 3, "line-b"))
+        store.agregarCancelacionPendiente(CancelacionPendienteDeConteo("venue-a", "count-a", expectedRevision = 6))
+        val transport = FakeTransport(
+            cancel = { _, _, _ ->
+                RespuestaHttp(409, """{"message":"Un conteo completado no se puede cancelar: ya ajustó el inventario"}""")
+            },
+        )
+        val red = MutableStateFlow(true)
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(red))
+
+        coordinator.start(backgroundScope)
+        runCurrent()
+        red.value = false
+        runCurrent()
+        red.value = true
+        runCurrent()
+
+        assertEquals(listOf(CancelCall("venue-a", "count-a", 6)), transport.cancels)
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+        assertEquals(AdvanceCall("venue-a", "count-b", 3), transport.advances.first())
+    }
+
+    @Test
+    fun `P1 D17 descarte sin red de una copia guardada para consulta sale de la cola al volver la red`() = runTest {
+        // D12 Codex r3 #2: copia de un conteo ya cerrado, guardada «para consulta» con sólo una nota → se reinicia sin
+        // red → «Descartar el conteo» encola la cancelación → al volver la red, el SERVIDOR contesta 409 sin código.
+        val copia = borrador("venue-a", "count-a", 7, "line-a").copy(pendientesDeEnviar = emptySet(), nota = "Revisar")
+        val store = FakeStore(copia)
+        val transport = FakeTransport(
+            cancel = { _, _, _ -> RespuestaHttp(409, """{"message":"Este conteo ya estaba cancelado"}""") },
+        )
+        val red = MutableStateFlow(false)
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(red))
+        coordinator.start(backgroundScope)
+        runCurrent()
+
+        assertTrue(coordinator.descartarManualmente("venue-a", "count-a"))
+        assertEquals(7, store.cancelacionesPendientes("venue-a").single().expectedRevision)
+        red.value = true
+        runCurrent()
+
+        assertEquals(listOf(CancelCall("venue-a", "count-a", 7)), transport.cancels)
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+        assertTrue(transport.advances.isEmpty())
     }
 
     @Test
