@@ -1054,7 +1054,15 @@ private fun ImprimirTicketSection(ticket: TicketDelPedido) {
                 fullWidth = true,
             )
         }
-        ticket.aviso?.let { aviso ->
+        // Mientras imprime se dice, en vez del aviso anterior: con varios cobros los botones sólo se apagan, y con red lenta
+        // la espera llega a ~8 s (medido en la SAMSUNG con 3 s ± 1 s por respuesta).
+        if (ticket.imprimiendo) {
+            Text(
+                text = "Imprimiendo ticket…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else ticket.aviso?.let { aviso ->
             Text(
                 text = aviso.mensaje,
                 style = MaterialTheme.typography.bodySmall,
