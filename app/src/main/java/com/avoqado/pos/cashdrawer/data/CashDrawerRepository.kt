@@ -36,12 +36,14 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Response
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.json.contentOrNull
@@ -200,6 +202,22 @@ private data class CloseDrawerRequest(val actualAmount: Double, val note: String
  * NO es un rechazo, mientras que en un retiro sí lo es.
  */
 internal enum class DestinoDeLaOperacion { CONFIRMADA, REINTENTAR, RECHAZADA }
+
+/**
+ * 🔴 D7 (hz:ddfcd1d0:D7; founder, 2-dic: «A», 15 s): tope de cada LECTURA de la caja al servidor (caja abierta, historial y
+ * desglose por forma de pago). Con el WiFi bien y el SERVIDOR colgado, OkHttp esperaba sus 30 s en cada una y el corte parcial
+ * tardaba ~90 s en salir. Con 15 s, del toque al papel son ≈33 s como mucho (15 la caja abierta, 15 el desglose y los 3 de los
+ * vales) y el ticket sale marcado «sin confirmar». 15 s y no menos: una lectura de un servidor SANO con la sesión vencida y red
+ * de 3 s (401, renovar, reintentar) tarda ≈9–12 s y tiene que llegar (Codex r3 #4).
+ * Es el plazo TOTAL de la llamada (conectar, enviar, leer y los reintentos de OkHttp), no el de cada lectura del socket. El DNS
+ * no lo corta (límite de OkHttp, también hoy).
+ * Los ENVÍOS (abrir, cerrar, retiros) conservan los 30 s del cliente: cortarlos más seguido sólo multiplica las dudas.
+ */
+internal const val TOPE_DE_LECTURA_DE_LA_CAJA_S = 15L
+
+/** Una LECTURA de la caja con su tope ([TOPE_DE_LECTURA_DE_LA_CAJA_S]). Bloquea: llámala dentro de `Dispatchers.IO`. */
+internal fun OkHttpClient.leerConTope(request: Request): Response =
+    newCall(request).apply { timeout().timeout(TOPE_DE_LECTURA_DE_LA_CAJA_S, TimeUnit.SECONDS) }.execute()
 
 /** Ya hay un turno de caja abierto en el negocio. Sobre una APERTURA significa «adopta el mío». */
 internal const val CODIGO_CAJA_YA_ABIERTA = "CASH_SHIFT_ALREADY_OPEN"
@@ -1111,7 +1129,7 @@ class CashDrawerRepository @Inject constructor(
             val url = "$baseUrl/tender-breakdown?from=${java.net.URLEncoder.encode(from, "UTF-8")}&to=${java.net.URLEncoder.encode(to, "UTF-8")}"
             val request = Request.Builder().url(url).get().build()
             val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
+                val response = client.leerConTope(request)
                 response.code to (response.body?.string() ?: "")
             }
             if (code !in 200..299 || body.isEmpty()) {
@@ -1245,7 +1263,15 @@ class CashDrawerRepository @Inject constructor(
             val candidatas = cajasQuePudoCerrarOtroAparato()
             val caja = syncCurrentSession()
             if (caja is CajaDelServidor.NoHayNinguna && venueId == sucursal) cerrarLasQueCerroOtroAparato(candidatas)
-            syncHistory()
+            // D7 (Codex r3 #3): el historial son las cajas CERRADAS. Que tarde o falle no le quita lo confirmado a la caja abierta:
+            // si no, el corte parcial salía «SIN CONEXIÓN» con el servidor sano.
+            try {
+                syncHistory()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "⚠️ Historial sin respuesta: ${e.message}")
+            }
             caja !is CajaDelServidor.NoSeSupo
         } catch (e: Exception) {
             Log.e(TAG, "❌ Sync from API error: ${e.message}")
@@ -1333,7 +1359,7 @@ class CashDrawerRepository @Inject constructor(
         val fotoDeAntes = fotoDeLasCopias(listOfNotNull(opDeLaApertura?.sessionId) + leerTambien)
 
         val (code, body) = withContext(Dispatchers.IO) {
-            val response = client.newCall(request).execute()
+            val response = client.leerConTope(request)
             response.code to (response.body?.string() ?: "")
         }
 
@@ -1852,7 +1878,7 @@ class CashDrawerRepository @Inject constructor(
             .build()
 
         val (code, body) = withContext(Dispatchers.IO) {
-            val response = client.newCall(request).execute()
+            val response = client.leerConTope(request)
             response.code to (response.body?.string() ?: "")
         }
 

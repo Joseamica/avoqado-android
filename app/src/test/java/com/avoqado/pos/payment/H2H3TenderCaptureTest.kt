@@ -59,6 +59,7 @@ import org.junit.Test
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.IOException
 import com.avoqado.pos.cashdrawer.*
+import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.payment.domain.*
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.core.data.sync.*
@@ -159,7 +160,7 @@ class H2H3TenderCaptureTest {
         every { client.newCall(any()) } answers {
             val request = firstArg<okhttp3.Request>()
             drawerPushes += request
-            mockk<okhttp3.Call> {
+            llamadaFalsa {
                 every { execute() } returns okhttp3.Response.Builder().request(request)
                     .protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
                     .body("{}".toResponseBody()).build()
