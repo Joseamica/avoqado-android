@@ -102,7 +102,7 @@ class CashDrawerRetiroTest {
         every { newCall(any()) } answers {
             val request = firstArg<Request>()
             enElCable += request
-            val call = mockk<Call>()
+            val call = llamadaFalsa()
             every { call.execute() } answers {
                 val r = responder(request) ?: throw IOException("sin red: ${request.url.encodedPath}")
                 Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(r.first).message("x")

@@ -35,7 +35,7 @@ class CashDrawerCerradaEnOtroAparatoTest {
         every { newCall(any()) } answers {
             val request = firstArg<Request>()
             val path = request.url.encodedPath
-            val call = mockk<Call>()
+            val call = llamadaFalsa()
             when {
                 path.endsWith("/cash-drawer/current") ->
                     every { call.execute() } answers { mientrasViaja(); respuesta(sinCajaAbierta, request) }

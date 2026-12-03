@@ -101,7 +101,7 @@ class CashDrawerAvisoAlAbrirTest {
                 val request = firstArg<Request>()
                 val path = request.url.encodedPath
                 val configurada = porRuta.entries.firstOrNull { path.endsWith(it.key) }?.value
-                val call = mockk<Call>()
+                val call = llamadaFalsa()
                 if (path.endsWith("/current")) {
                     every { call.execute() } answers {
                         portero.await(10, TimeUnit.SECONDS)
