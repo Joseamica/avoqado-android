@@ -83,7 +83,8 @@ class RelevoTrasReiniciarTest {
         try {
             Files.setPosixFilePermissions(prefs, PosixFilePermissions.fromString("r-x------"))
             if (Files.isWritable(prefs)) return   // corre como root: no hay carpeta sin permiso
-            abrir()   // el cierre no llega al disco
+            // El cierre no llega al disco; hz:4e87da3e:D3: aun así, ESTA corrida no entra como A.
+            assertFalse(abrir().isLoggedIn, "con el disco fallando, esta corrida tampoco entra como quien el SERVIDOR ya cerró")
         } finally { Files.setPosixFilePermissions(prefs, originales) }
 
         assertFalse(abrir().isLoggedIn, "la marca se quedó: el siguiente arranque sí cierra a A")

@@ -242,7 +242,8 @@ class AuthRepository @Inject constructor(
         } catch (e: retrofit2.HttpException) {
             // 401 es el rechazo esperado del PIN; el resto se nombra sin adornos.
             val message = when (e.code()) {
-                401 -> "PIN incorrecto"
+                // hz:4e87da3e:D5: la sesión de este aparato ya se cerró (la sacaron desde el panel, se cerró en otro lado): no es el PIN.
+                401 -> if (esSesionCerrada(e)) SESION_YA_CERRADA else "PIN incorrecto"
                 429 -> "Demasiados intentos. Espera unos minutos o inicia sesión con tu contraseña."
                 // 🔴 [Auditoría 2026-08-30] Un 403 aquí NO es un PIN equivocado: es el servidor
                 // diciendo por qué ESTA sesión no puede relevar (el negocio está suspendido, o la
@@ -323,6 +324,10 @@ class AuthRepository @Inject constructor(
             // siguen saliendo a nombre del anterior. El cajero puede cambiarlo enseguida desde
             // Cobrar, sin PIN — eso no se toca.
             venderComoQuienEntra(user.id, user.firstName, user.lastName, user.email)
+
+            // hz:4e87da3e:D8 (Codex r1): los avisos personales de quien salió no se le enseñan a quien entra, ni un instante al abrir
+            // «Notificaciones»: se vacían en la misma instalación.
+            notificationsRepository.clearCache()
         }
         if (instalada == null) {
             Log.w("🔐", "PIN tardío: ya entró otra persona en este aparato, no se instala")
@@ -593,6 +598,20 @@ class AuthRepository @Inject constructor(
         secureStorage.clearSession()
     }
 
+    /**
+     * hz:4e87da3e:D7 · después de «Cerrar sesión» (ya cerrada en la tablet), le avisa al SERVIDOR para que cierre la sesión de su
+     * lado; antes seguía viva allá y su llave de renovación servía días. Sin red o con error no pasa nada: la tablet ya salió y la
+     * sesión vence sola. Nunca frena ni deshace el cierre.
+     */
+    suspend fun avisarCierreAlServidor(refreshToken: String?) {
+        if (refreshToken.isNullOrBlank()) return
+        try {
+            apiService.cerrarSesionEnElServidor(com.avoqado.pos.auth.data.model.CerrarSesionRequest(refreshToken))
+        } catch (e: Exception) {
+            Log.w("🔐", "No se pudo avisar el cierre al SERVIDOR (${e.javaClass.simpleName}): la sesión vence sola")
+        }
+    }
+
     fun isLoggedIn(): Boolean = secureStorage.isLoggedIn
 
     companion object {
@@ -608,11 +627,23 @@ class AuthRepository @Inject constructor(
         const val SIN_CONEXION_PARA_GOOGLE = "Sin conexión: conéctate a internet para entrar con Google."
         const val NO_SE_PUDO_ENTRAR = "No se pudo iniciar sesión. Inténtalo de nuevo."
 
+        /** hz:4e87da3e:D5: «Cambiar usuario» con la sesión del aparato ya cerrada en el SERVIDOR (`code: SESSION_CLOSED`). */
+        const val SESION_YA_CERRADA = "Esta sesión ya se cerró (por ejemplo, desde el panel). Vuelve a iniciar sesión."
+
         /** Los avisos de «sin conexión» de la entrada: van en gris, no como error (C2). PURA. */
         fun esAvisoSinConexion(mensaje: String): Boolean = mensaje == SIN_CONEXION_PARA_ENTRAR || mensaje == SIN_CONEXION_PARA_GOOGLE
 
         /** Un fallo de red (sin respuesta del servidor) es «sin conexión»; otra excepción, un fallo genérico. PURA. */
         fun textoDeFalloAlEntrar(e: Throwable): String = if (e is java.io.IOException) SIN_CONEXION_PARA_ENTRAR else NO_SE_PUDO_ENTRAR
+    }
+
+    /** hz:4e87da3e:D5: ¿el 401 dice que la sesión ya está cerrada (`code: SESSION_CLOSED`)? Un cuerpo ilegible no lo prueba. */
+    private fun esSesionCerrada(e: retrofit2.HttpException): Boolean = try {
+        val cuerpo = e.response()?.errorBody()?.string()
+        (kotlinx.serialization.json.Json.parseToJsonElement(cuerpo ?: "") as? kotlinx.serialization.json.JsonObject)
+            ?.get("code")?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.content == "SESSION_CLOSED"
+    } catch (_: Exception) {
+        false
     }
 
     /**

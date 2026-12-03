@@ -33,8 +33,17 @@ class NotificationsRepository @Inject constructor(
     val unreadCount: Int
         get() = _unreadCount.value
 
+    /**
+     * hz:4e87da3e:D8: la [SecureStorage.generacion] con que se llenó la lista. Tras «Cambiar usuario» la lista de quien salió no se
+     * le enseña a quien entra (se vacía al pedir la suya), y una respuesta que salió con la sesión anterior no se publica.
+     */
+    @Volatile
+    private var generacionDeLaLista: Long? = null
+
     suspend fun fetchNotifications(page: Int = 1, limit: Int = 50) {
-        val token = secureStorage.accessToken ?: return
+        val (sello, accessToken) = secureStorage.selloYAccess()
+        val token = accessToken ?: return
+        if (generacionDeLaLista != null && generacionDeLaLista != sello) clearCache()
 
         try {
             val request = Request.Builder()
@@ -48,9 +57,13 @@ class NotificationsRepository @Inject constructor(
             }
             if (responseCode in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<NotificationsResponse>(body)
-                _notifications.value = result.data.notifications
-                _unreadCount.value = result.data.unreadCount
-                Log.d("🔔", "✅ Loaded ${result.data.notifications.size} notifications (unread: ${result.data.unreadCount})")
+                val publicada = secureStorage.siSigueLaGeneracion(sello) {
+                    _notifications.value = result.data.notifications
+                    _unreadCount.value = result.data.unreadCount
+                    generacionDeLaLista = sello
+                }
+                if (publicada) Log.d("🔔", "✅ Loaded ${result.data.notifications.size} notifications (unread: ${result.data.unreadCount})")
+                else Log.d("🔔", "Avisos de una sesión que ya no está: no se enseñan")
             }
         } catch (e: Exception) {
             Log.e("🔔", "❌ Notifications fetch error: ${e.message}")
@@ -119,5 +132,6 @@ class NotificationsRepository @Inject constructor(
     fun clearCache() {
         _notifications.value = emptyList()
         _unreadCount.value = 0
+        generacionDeLaLista = null
     }
 }
