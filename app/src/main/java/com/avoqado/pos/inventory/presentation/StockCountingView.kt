@@ -52,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -139,9 +140,15 @@ fun StockCountingView(
     // vacio si su unica peticion murio sin red: entonces «Agregar articulos» abre en blanco
     // y el ciclico es inservible hasta reiniciar la app (D1 del QA). Se pide aqui, keyeado
     // por el estado, y no en cada `onAddItems`: asi lo cubre TODO camino que abra el
-    // selector, tambien el que alguien agregue manana. `asegurarCatalogo` no hace nada si
-    // ya hay catalogo o si no hay red.
-    LaunchedEffect(showAddPopup) { if (showAddPopup) viewModel.asegurarCatalogo() }
+    // selector, tambien el que alguien agregue manana.
+    //
+    // hz:a66e7173:D7 — y con red se vuelven a bajar las existencias: al ENTRAR al conteo (nuevo, retomado o continuado; tambien
+    // lo que se agrega escaneando o desde el buscador toma «En mano» de esa lista) y cada vez que se abre el selector. Sin red
+    // hace lo de siempre (`asegurarCatalogo`). Un conteo completo no pide nada al entrar: sus lineas las arma el servidor.
+    LaunchedEffect(activeCountType) {
+        if (activeCountType == StockCountType.CYCLE) viewModel.existenciasAlDiaParaElCiclico()
+    }
+    LaunchedEffect(showAddPopup) { if (showAddPopup) viewModel.existenciasAlDiaParaElCiclico() }
 
     // 🔴 Un error del ViewModel en esta pantalla NO se veia. El unico `SnackbarHost` del
     // modulo vive en `InventoryScreen`, DESPUES de su `return` temprano: mientras se cuenta
@@ -1248,7 +1255,7 @@ private fun NumericKeypad(
 // MARK: - Add Items Popup
 
 @Composable
-private fun AddItemsPopup(
+internal fun AddItemsPopup(
     stockItems: List<StockItem>,
     existingIds: Set<String>,
     isLoading: Boolean,
@@ -1256,9 +1263,18 @@ private fun AddItemsPopup(
     onDismiss: () -> Unit,
 ) {
     var searchText by remember { mutableStateOf("") }
-    val selectedItems = remember { mutableStateListOf<StockItem>() }
+    // Lo elegido se guarda por ID, no el articulo entero: la lista se vuelve a bajar con el selector abierto (D7) y un articulo
+    // cuyo «En mano» cambio ya no era «el mismo» — se le borraba la palomita, el boton seguia en «Agregar (1)» y, al marcarlo
+    // otra vez, se agregaban dos renglones del mismo articulo (Codex r1). Junto al id va el articulo tal como estaba al
+    // marcarlo: la relectura le actualiza los numeros, pero nunca le quita al encargado lo que ya marco. Si ya no viene en la
+    // lista (el servidor manda una sola pagina y un alta lo recorrio), se queda a la vista con lo que se sabia de el (Codex r3).
+    val marcados = remember { mutableStateMapOf<String, StockItem>() }
 
-    val available = stockItems.filter { it.id !in existingIds }
+    val vigentes = stockItems.filter { it.id !in existingIds }
+    val idsVigentes = vigentes.mapTo(HashSet()) { it.id }
+    val available = vigentes + marcados.values.filter { it.id !in idsVigentes && it.id !in existingIds }
+    // De la lista VIGENTE cuando viene en ella: lo que se agrega lleva el «En mano» y la unidad de este momento.
+    val elegidos = available.filter { it.id in marcados }
     val filtered = if (searchText.isBlank()) available
     else available.filter {
         it.name.contains(searchText, ignoreCase = true) ||
@@ -1292,10 +1308,10 @@ private fun AddItemsPopup(
                 Spacer(modifier = Modifier.weight(1f))
 
                 TextButton(
-                    onClick = { onAdd(selectedItems.toList()) },
-                    enabled = selectedItems.isNotEmpty(),
+                    onClick = { onAdd(elegidos) },
+                    enabled = elegidos.isNotEmpty(),
                 ) {
-                    Text("Agregar (${selectedItems.size})")
+                    Text("Agregar (${elegidos.size})")
                 }
             }
 
@@ -1348,14 +1364,14 @@ private fun AddItemsPopup(
                 ) {
                     items(filtered.size, key = { filtered[it].id }) { index ->
                     val item = filtered[index]
-                    val isSelected = item in selectedItems
+                    val isSelected = item.id in marcados
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                if (isSelected) selectedItems.remove(item)
-                                else selectedItems.add(item)
+                                if (isSelected) marcados.remove(item.id)
+                                else marcados[item.id] = item
                             }
                             .padding(vertical = AvoqadoTheme.spacing.md),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1363,8 +1379,8 @@ private fun AddItemsPopup(
                         Checkbox(
                             checked = isSelected,
                             onCheckedChange = {
-                                if (isSelected) selectedItems.remove(item)
-                                else selectedItems.add(item)
+                                if (isSelected) marcados.remove(item.id)
+                                else marcados[item.id] = item
                             },
                         )
 

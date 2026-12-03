@@ -219,7 +219,12 @@ class InventoryRepository @Inject constructor(
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     fun clearCache() {
+        // Lo que venga en camino es de la sucursal que se deja: no se aplica al llegar.
+        generacionDeSucursal.incrementAndGet()
         _stockItems.value = emptyList()
+        // Los insumos también: se quedaban los de la sucursal anterior y «Agregar artículos» los ofrecía (Codex r1, D7).
+        _countableRawMaterials.value = emptyList()
+        rawMaterialIdSet = emptySet()
         _stockCounts.value = emptyList()
         _purchaseOrders.value = emptyList()
         _transfers.value = emptyList()
@@ -263,15 +268,34 @@ class InventoryRepository @Inject constructor(
     /**
      * 🔴 Codex r10: las existencias y los insumos se piden por más de un camino (refrescos, la recuperación al abrir un
      * conteo), y una respuesta VIEJA que llegaba tarde pisaba la más reciente: tras una merma se veía 94 y la vieja la
-     * regresaba a 96. Sólo se aplica la respuesta de la ÚLTIMA consulta pedida de cada lista; las superadas se
-     * descartan sin contar como fallo. Espejo de iOS.
+     * regresaba a 96. Una respuesta se aplica sólo si es MÁS NUEVA que la última ya aplicada de su lista: la vieja que
+     * llega tarde se descarta. Y una consulta más nueva que FALLA no tira la respuesta buena de la anterior (hz:a66e7173,
+     * Codex r2: con «gana la última pedida», ese fallo dejaba la lista sin el conteo recién confirmado). Una consulta
+     * superada que falla sigue sin contar como fallo. La lista «Conteos» usa la misma regla (D6). iOS aún usa «gana la
+     * última pedida».
      */
     private val ultimaConsultaDeExistencias = java.util.concurrent.atomic.AtomicLong(0)
     private val ultimaConsultaDeInsumos = java.util.concurrent.atomic.AtomicLong(0)
+    private val ultimaConsultaDeConteos = java.util.concurrent.atomic.AtomicLong(0)
+    private val aplicadaDeExistencias = java.util.concurrent.atomic.AtomicLong(0)
+    private val aplicadaDeInsumos = java.util.concurrent.atomic.AtomicLong(0)
+    private val aplicadaDeConteos = java.util.concurrent.atomic.AtomicLong(0)
 
+    /** Sube al cambiar de sucursal: lo que venía en camino es de la que se deja y no se aplica al llegar. */
+    private val generacionDeSucursal = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** ¿Esta consulta es más nueva que la última aplicada? Si sí, queda anotada como la aplicada. */
+    private fun java.util.concurrent.atomic.AtomicLong.avanzaA(consulta: Long): Boolean {
+        while (true) {
+            val aplicada = get()
+            if (consulta <= aplicada) return false
+            if (compareAndSet(aplicada, consulta)) return true
+        }
+    }
     suspend fun fetchStockOverview(): Result<Unit> {
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val estaConsulta = ultimaConsultaDeExistencias.incrementAndGet()
+        val sucursal = generacionDeSucursal.get()
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _stockItems.value.isEmpty()
 
@@ -284,19 +308,21 @@ class InventoryRepository @Inject constructor(
                 val response = client.newCall(request).execute()
                 response.code to (response.body?.string() ?: "")
             }
-            if (estaConsulta != ultimaConsultaDeExistencias.get()) return Result.success(Unit)
+            if (sucursal != generacionDeSucursal.get()) return Result.success(Unit)
             if (responseCode in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<StockOverviewResponse>(body)
+                if (!aplicadaDeExistencias.avanzaA(estaConsulta)) return Result.success(Unit) // ya se aplicó una más nueva
                 _stockItems.value = result.items
                 Log.d("📦", "✅ Loaded ${result.items.size} stock items")
                 Result.success(Unit)
             } else {
+                if (estaConsulta != ultimaConsultaDeExistencias.get()) return Result.success(Unit)
                 // Fallo tipado, datos previos INTACTOS (spec refresco §4.1).
                 Log.e("📦", "❌ Stock overview fetch failed: HTTP $responseCode")
                 Result.failure(Exception("Stock overview HTTP $responseCode"))
             }
         } catch (e: Exception) {
-            if (estaConsulta != ultimaConsultaDeExistencias.get()) return Result.success(Unit)
+            if (estaConsulta != ultimaConsultaDeExistencias.get() || sucursal != generacionDeSucursal.get()) return Result.success(Unit)
             Log.e("📦", "❌ Stock overview fetch error: ${e.message}")
             Result.failure(e)
         } finally {
@@ -330,15 +356,17 @@ class InventoryRepository @Inject constructor(
     suspend fun fetchRawMaterials(): Result<Unit> {
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val estaConsulta = ultimaConsultaDeInsumos.incrementAndGet()
+        val sucursal = generacionDeSucursal.get()
         return try {
             val request = Request.Builder().url("$base/inventory/raw-materials").build()
             val (code, body) = withContext(Dispatchers.IO) {
                 val response = client.newCall(request).execute()
                 response.code to (response.body?.string() ?: "")
             }
-            if (estaConsulta != ultimaConsultaDeInsumos.get()) return Result.success(Unit)
+            if (sucursal != generacionDeSucursal.get()) return Result.success(Unit)
             if (code in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<RawMaterialsResponse>(body)
+                if (!aplicadaDeInsumos.avanzaA(estaConsulta)) return Result.success(Unit) // ya se aplicó una más nueva
                 _countableRawMaterials.value = result.rawMaterials.map {
                     StockItem(
                         id = it.id, name = it.name, sku = it.sku, gtin = it.gtin,
@@ -350,11 +378,12 @@ class InventoryRepository @Inject constructor(
                 Log.d("📦", "✅ Loaded ${rawMaterialIdSet.size} raw materials")
                 Result.success(Unit)
             } else {
+                if (estaConsulta != ultimaConsultaDeInsumos.get()) return Result.success(Unit)
                 Log.e("📦", "❌ Raw materials fetch failed: HTTP $code")
                 Result.failure(Exception("Raw materials HTTP $code"))
             }
         } catch (e: Exception) {
-            if (estaConsulta != ultimaConsultaDeInsumos.get()) return Result.success(Unit)
+            if (estaConsulta != ultimaConsultaDeInsumos.get() || sucursal != generacionDeSucursal.get()) return Result.success(Unit)
             Log.e("📦", "❌ Raw materials fetch error: ${e.message}")
             Result.failure(e)
         }
@@ -364,6 +393,8 @@ class InventoryRepository @Inject constructor(
 
     suspend fun fetchStockCounts(): Result<Unit> {
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val estaConsulta = ultimaConsultaDeConteos.incrementAndGet()
+        val sucursal = generacionDeSucursal.get()
 
         return try {
             val request = Request.Builder()
@@ -374,20 +405,32 @@ class InventoryRepository @Inject constructor(
                 val response = client.newCall(request).execute()
                 response.code to (response.body?.string() ?: "")
             }
-            if (responseCode in 200..299 && body.isNotEmpty()) {
+            if (sucursal != generacionDeSucursal.get()) {
+                // Quien la pidió lee la lista en cuanto regresa: con la sucursal cambiada no hay nada que comprobar en ella.
+                Result.failure(IllegalStateException("Cambió la sucursal mientras se leían los conteos"))
+            } else if (responseCode in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<StockCountsResponse>(body)
-                _stockCounts.value = result.counts
+                // Si ya se aplicó una más nueva, la lista que queda es al menos tan reciente como esta respuesta.
+                if (aplicadaDeConteos.avanzaA(estaConsulta)) _stockCounts.value = result.counts
                 Log.d("📦", "✅ Loaded ${result.counts.size} stock counts")
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Stock counts fetch failed: HTTP $responseCode")
-                Result.failure(Exception("Stock counts HTTP $responseCode"))
+                falloDeConteos(estaConsulta, sucursal, Exception("Stock counts HTTP $responseCode"))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Stock counts fetch error: ${e.message}")
-            Result.failure(e)
+            falloDeConteos(estaConsulta, sucursal, e)
         }
     }
+
+    /**
+     * Esta lectura falló. Si mientras tanto llegó una MÁS NUEVA de la misma sucursal, la lista que hay es posterior a lo que ésta
+     * pedía y quien la pidió puede leerla: sin esto, tras confirmar salía «No se pudo comprobar…» con la respuesta a la vista.
+     */
+    private fun falloDeConteos(consulta: Long, sucursal: Long, causa: Exception): Result<Unit> =
+        if (sucursal == generacionDeSucursal.get() && aplicadaDeConteos.get() > consulta) Result.success(Unit)
+        else Result.failure(causa)
 
     // MARK: - Create Stock Count
 
