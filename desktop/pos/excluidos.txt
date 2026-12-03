@@ -41,3 +41,5 @@ com/avoqado/pos/announcements/presentation/VisorDeFoto.kt # reemplazo: Component
 com/avoqado/pos/maquina/di/MaquinaModule.kt # reemplazo: la credencial de la máquina de efectivo con DPAPI de MÁQUINA (Crypt32, CRYPTPROTECT_LOCAL_MACHINE) en la carpeta de datos; Android usa EncryptedSharedPreferences | huella: c9b2e7f1e96e8ed48afa0675a14848b351a72c1e4dbde8cdd0a857ee1aeac4b1
 
 com/avoqado/pos/bloqueo/VentanaDelCandado.kt # reemplazo: ComponentDialog y AbstractComposeView no existen en escritorio; allá el candado es una ventana propia sin bordes, siempre encima, que sigue a la de la caja (hz:5e806e4b) | huella: 1c605767fffc80e831df3806d787050a31a94393843f517ac87c5d9dad990688
+
+com/avoqado/pos/dactilar/di/DactilarModule.kt # reemplazo: el lector de huellas U.are.U 4500 por USB (módulo :lector4500) y SourceAFIS; Android dice «sin lector» y no compara (hz:45c542ef:D1) | huella: e42042a57544a44a8c1cde324e20bae09ad2f9129988cf6ab98e2ecbc4a03894

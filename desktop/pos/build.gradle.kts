@@ -21,6 +21,8 @@ val excluidos: Set<String> = file("excluidos.txt").readLines()
 
 dependencies {
     implementation(project(":plataforma"))
+    implementation(project(":lector4500"))                      // el lector de huellas U.are.U 4500 por USB (hz:45c542ef:D1)
+    implementation("com.machinezoo.sourceafis:sourceafis:3.18.1") // plantillas y comparación de huellas
     implementation("org.jetbrains.compose.material3:material3-window-size-class:$cmp")
     implementation("org.jetbrains.compose.material:material-icons-extended:$cmp")
     implementation("org.jetbrains.androidx.navigation:navigation-compose:2.8.0-alpha10")
