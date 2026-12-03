@@ -57,6 +57,7 @@ internal const val TICKET_SIN_RED = "Sin conexión: el ticket se trae del servid
  */
 internal val PUESTOS_CON_PAYMENTS_READ =
     setOf("WAITER", "VIEWER", "HOST", "KITCHEN", "CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
+internal const val TICKET_DE_OTRA_VENTA = "Este cobro ya es de otra venta. Cierra y vuelve a abrir el pedido."
 internal const val TICKET_NO_DISPONIBLE = "No se pudo traer el ticket de este cobro. Inténtalo de nuevo."
 
 /**
@@ -286,11 +287,6 @@ class OrdersViewModel @Inject constructor(
         viewModelScope.launch {
             cargarDetalle(orderId)
         }
-        // hz:06263b22:D1 (Codex código r2 #1): la config de impresión al día, para decidir bien si se ofrece la comanda. Por
-        // detrás y sin esperar; sin red conserva la que hay (`PrintConfigRepository` nunca la borra).
-        val config = printConfigRepository
-        val venue = venueId
-        if (config != null && venue != null) viewModelScope.launch { config.refresh(venue) }
     }
 
     /** Actualiza el pedido a la vista sin desmontarlo: quitarlo borraba su aviso y cortaba sus peticiones. */
@@ -429,9 +425,11 @@ class OrdersViewModel @Inject constructor(
      * Como en D661 (rulings 49 y 80), a un «no hay cocina» sólo se le cree con la config DESCARGADA del servidor en este proceso:
      * una caja recién instalada, un arranque sin red o una copia vieja del aparato siguen ofreciendo el botón (Codex código r1 #1).
      * Es un flujo para que el detalle abierto cambie en cuanto llega la config o cambian las impresoras (#2), y sólo escucha
-     * mientras una pantalla lo mira (Codex código r2 #3: «Usar puntos» guarda un ViewModel por cuenta). Al abrir un pedido se
-     * vuelve a pedir la config ([selectOrder]), para que una estación recién agregada en el panel aparezca (r2 #1). Sin las
-     * dependencias (pruebas viejas), como antes.
+     * mientras una pantalla lo mira (Codex código r2 #3: «Usar puntos» guarda un ViewModel por cuenta). Límite declarado (r2 #1,
+     * r3 #1 y #3): si el dueño agrega su PRIMERA cocina en el panel, el botón aparece en cuanto esta caja vuelve a traer la config
+     * (la siguiente venta con productos, que la pide antes de rutear, o al abrir la app). Pedirla al abrir un pedido abría una
+     * carrera de respuestas que podía dejar en disco una config vieja para la impresión sin red. Sin las dependencias (pruebas
+     * viejas), como antes.
      */
     val ofreceComanda: StateFlow<Boolean> = run {
         val config = printConfigRepository
@@ -497,9 +495,12 @@ class OrdersViewModel @Inject constructor(
             try {
                 val lectura = transacciones.leerDetalle(cobro.id, secureStorage.userId, secureStorage.venueId)
                 val transaccion = lectura.transaccion?.takeIf { it.id == cobro.id }
+                // Codex código r3 #4: si el cobro ya es de otra venta (lo movieron), su papel diría otro folio: no se imprime.
+                val deOtraVenta = transaccion?.orderNumber != null && order.orderNumber.isNotBlank() && transaccion.orderNumber != order.orderNumber
                 _avisoDelTicket.value = AvisoDelTicket(
                     orderId,
                     when {
+                        deOtraVenta -> ResultadoDeReimpresion(TICKET_DE_OTRA_VENTA, TonoDelAviso.ERROR)
                         transaccion != null -> imprimirTicketDelCobro(
                             transaccion, transacciones, impresoras, secureStorage.venueName ?: "Avoqado",
                         )

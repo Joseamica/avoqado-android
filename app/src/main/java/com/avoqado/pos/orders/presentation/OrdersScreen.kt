@@ -1034,15 +1034,20 @@ private fun ticketDelPedido(viewModel: OrdersViewModel, pedido: OrderDetail): Ti
 /**
  * El mismo ticket que Ventas › ⋮ › Imprimir, en la impresora de recibos de esta caja. Antes, en una cafetería sin cocina, el
  * único botón de imprimir del pedido era «Reimprimir comanda». Un botón por cobro, como Ventas: con uno solo dice «Imprimir
- * ticket»; pagada en partes, cada botón dice cuál («Imprimir ticket · Efectivo $60.00»). El aviso pinta su TONO, como
+ * ticket»; pagada en partes, cada botón dice cuál («Imprimir ticket 1 · Efectivo $60.00»). El aviso pinta su TONO, como
  * Ventas: verde salió, ámbar salió sin QR o sin red (estado normal), rojo no salió.
  */
 @Composable
 private fun ImprimirTicketSection(ticket: TicketDelPedido) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-        ticket.cobros.forEach { cobro ->
+        // Codex código r3 #2: numerados en el orden en que se cobraron (el de «PAGOS»), para distinguir dos tarjetas del mismo importe.
+        ticket.cobros.forEachIndexed { i, cobro ->
             PrimaryButton(
-                text = if (ticket.cobros.size == 1) "Imprimir ticket" else "Imprimir ticket · ${cobro.methodLabel} ${"$%,.2f".format(cobro.amount)}",
+                text = if (ticket.cobros.size == 1) {
+                    "Imprimir ticket"
+                } else {
+                    "Imprimir ticket ${i + 1} · ${cobro.methodLabel} ${"$%,.2f".format(cobro.amount)}"
+                },
                 onClick = { ticket.onImprimir(cobro.id) },
                 enabled = !ticket.imprimiendo,
                 isLoading = ticket.imprimiendo && ticket.cobros.size == 1,

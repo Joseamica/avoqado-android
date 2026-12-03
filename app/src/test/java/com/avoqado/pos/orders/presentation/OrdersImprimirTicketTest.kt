@@ -291,12 +291,28 @@ class OrdersImprimirTicketTest {
     }
 
     @Test
-    fun `abrir un pedido vuelve a pedir la config de impresion`() = runTest {
-        // Codex código r2 #1: una estación recién agregada en el panel aparece sin reiniciar la caja.
+    fun `abrir un pedido no vuelve a pedir la config de impresion`() = runTest {
+        // Codex código r3 #1: dos respuestas de la misma sucursal en vuelo podían dejar en disco la vieja.
         val vm = vm()
         vm.elegir(pedidoCon(cobro("pago-1", 135.0)))
         advanceUntilIdle()
-        coVerify(exactly = 1) { printConfigRepository.refresh("venue-1") }
+        coVerify(exactly = 0) { printConfigRepository.refresh(any()) }
+    }
+
+    @Test
+    fun `un cobro que ya es de otra venta no se imprime`() = runTest {
+        // Codex código r3 #4: soporte movió el cobro a otra cuenta mientras este pedido seguía en pantalla.
+        coEvery { transactions.leerDetalle(any(), any(), any()) } answers {
+            LecturaDeDetalle(Transaction(id = firstArg(), orderNumber = "ORD-2", method = "CASH", amount = 100.0))
+        }
+        val vm = vm()
+        vm.elegir(pedidoCon(cobro("pago-1", 135.0)))
+
+        vm.imprimirTicket("orden-1", "pago-1")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { printer.manualPrintReceipt(any()) }
+        assertEquals(TonoDelAviso.ERROR, vm.avisoDelTicket.value?.tono)
     }
 
     @Test
