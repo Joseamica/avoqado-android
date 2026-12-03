@@ -391,7 +391,7 @@ private fun PeriodSelectorSection(
                     if (isLocked) {
                         Icon(
                             imageVector = Icons.Filled.Lock,
-                            contentDescription = "Disponible en $lockedTierLabel",
+                            contentDescription = textoDePlan(lockedTierLabel) { "Disponible en $it" },
                             modifier = Modifier.size(12.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
