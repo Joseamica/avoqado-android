@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1535,6 +1536,8 @@ class InventoryViewModelConteoTest {
         }
         val coordinator = InventoryCountSyncCoordinator(store, repository, monitor)
         coordinator.start(backgroundScope)
+        // La cola del coordinador vive en `backgroundScope`: `advanceUntilIdle` no corre trabajo de fondo, `runCurrent` sí.
+        runCurrent()
         var puts = 0
         coEvery { repository.enviarAvance(VENUE, "full-1", any(), any()) } coAnswers {
             puts++
@@ -1562,6 +1565,8 @@ class InventoryViewModelConteoTest {
         }
         val coordinator = InventoryCountSyncCoordinator(store, repository, monitor)
         coordinator.start(backgroundScope)
+        // La cola del coordinador vive en `backgroundScope`: `advanceUntilIdle` no corre trabajo de fondo, `runCurrent` sí.
+        runCurrent()
         var puts = 0
         coEvery { repository.enviarAvance(VENUE, "full-1", any(), any()) } coAnswers {
             puts++
@@ -1573,6 +1578,8 @@ class InventoryViewModelConteoTest {
 
         vm.contar(0, "2")
         scheduler.advanceUntilIdle()
+
+        runCurrent()
 
         // Uno del ViewModel y UNA pasada de la cola (Codex r1 (2): la respuesta cortada con el servidor arriba); nunca un bucle.
         assertEquals(2, puts)
@@ -1587,8 +1594,11 @@ class InventoryViewModelConteoTest {
             every { isConnected } returns conectado
             every { isServerReachable } returns servidorAlcanzable
         }
+        store.reconocePut = true
         val coordinator = InventoryCountSyncCoordinator(store, repository, monitor)
         coordinator.start(backgroundScope)
+        // La cola del coordinador vive en `backgroundScope`: `advanceUntilIdle` no corre trabajo de fondo, `runCurrent` sí.
+        runCurrent()
         var puts = 0
         coEvery { repository.enviarAvance(VENUE, "full-1", any(), 4) } coAnswers {
             puts++
@@ -1599,6 +1609,7 @@ class InventoryViewModelConteoTest {
 
         vm.contar(0, "2")
         scheduler.advanceUntilIdle()
+        runCurrent()
 
         assertEquals(2, puts)
         assertTrue(vm.pendientesDeEnviar.value.isEmpty())
