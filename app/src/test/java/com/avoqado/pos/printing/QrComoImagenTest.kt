@@ -78,6 +78,16 @@ class QrComoImagenTest {
     }
 
     @Test
+    fun `P1 en 58 mm el QR cabe tambien en una Epson de 180 dpi con margen - Codex r2`() {
+        // Una Epson en modo 58 mm imprime 360 puntos, no 384: con 9 columnas de margen le quedan 252.
+        val bytes = ESCPOSPrinter(PaperWidth.MM58, leftMarginChars = 9)
+            .renderReceipt(listOf(LogicalLine.Qr(liga))) { _, _ -> null }
+        val img = imagenesDelPapel(bytes).single()
+        assertTrue("${img.anchoPuntos}", img.anchoPuntos <= 360 - 9 * 12)
+        assertEquals(listOf(liga), qrsDelPapel(bytes))
+    }
+
+    @Test
     fun `P2 lo que no entra en un QR sale como texto - el ticket nunca se queda a medias`() {
         val enorme = "x".repeat(5000) // más de lo que cabe en el QR más grande con corrección M
         val bytes = papel(PaperWidth.MM80, enorme)

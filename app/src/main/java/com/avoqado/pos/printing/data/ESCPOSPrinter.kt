@@ -461,7 +461,11 @@ class ESCPOSPrinter(
      */
     fun printQr(data: String, moduleSize: Int = 7) {
         if (!qrComoImagen) return printQrNativo(data, moduleSize)
-        val raster = qrRaster(data, moduleSize, paperWidth.dots - marginDots)
+        // Contra el área más chica conocida para ese papel, no contra `dots`: una Epson a 180 dpi imprime 360 puntos en
+        // 58 mm y 512 en 80, y una imagen que no cabe se RECORTA (el QR nativo se omitía). Menos el margen de `GS L`
+        // (Codex r1 y r2). ponytail: el ancho real del cabezal no se conoce; si algún día se mide, se usa ése.
+        val anchoSeguro = when (paperWidth) { PaperWidth.MM58 -> 360; PaperWidth.MM80, PaperWidth.MM72 -> 512 }
+        val raster = qrRaster(data, moduleSize, anchoSeguro - marginDots)
         if (raster == null || !printRaster(raster)) printLine(data)
     }
 
