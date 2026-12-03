@@ -156,9 +156,10 @@ class PuertaDeLaFotoTest {
         }
     }
 
-    @Test fun `la ronda conserva la foto con 409, con 5xx y sin respuesta`() {
+    @Test fun `la ronda conserva la foto con 409, con 401, con 5xx y sin respuesta`() {
         tomar()
-        for (codigo in listOf(409, 500, 503)) {
+        // hz:4e87da3e:D9: el 401 es de la SESIÓN (la de quien salió en un «Cambiar usuario»): la ronda no se aplicó, la foto es verdad.
+        for (codigo in listOf(409, 401, 500, 503)) {
             respuesta = { MockResponse().setResponseCode(codigo).setBody("{}") }
             post("orders/order-F/items", """{"items":[]}""")
             assertNotNull("$codigo: la ronda sigue en la cola", enDisco("order-F"))

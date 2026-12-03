@@ -403,10 +403,14 @@ class TokenRefreshAuthenticator @Inject constructor(
         return true
     }
 
-    /** ¿El 401 lo dio el middleware del token? Un cuerpo ilegible no lo prueba: `false`, como un PIN equivocado. */
+    /**
+     * ¿El 401 lo dio el middleware del token? Un cuerpo ilegible no lo prueba: `false`, como un PIN equivocado. hz:4e87da3e:D5: también
+     * si dice que la sesión ya se cerró (`code: SESSION_CLOSED`, p. ej. sacaron el aparato desde el panel): no es el PIN.
+     */
     private fun esRechazoDelToken(response: Response): Boolean = try {
-        (json.parseToJsonElement(response.peekBody(4096).string()) as? kotlinx.serialization.json.JsonObject)
-            ?.get("error")?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.content == "Unauthorized"
+        val raiz = json.parseToJsonElement(response.peekBody(4096).string()) as? kotlinx.serialization.json.JsonObject
+        (raiz?.get("error") as? kotlinx.serialization.json.JsonPrimitive)?.content == "Unauthorized" ||
+            (raiz?.get("code") as? kotlinx.serialization.json.JsonPrimitive)?.content == "SESSION_CLOSED"
     } catch (_: Exception) {
         false
     }

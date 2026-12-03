@@ -294,7 +294,9 @@ class ArticlesRepository @Inject constructor(
                 // Un «no» de NUESTRO servidor no es «sin red»: se vacía la lista y no se enseña la copia guardada (Codex r1 y r2 de
                 // D4). Un 403 de un intermediario (portal del WiFi, proxy) sí cuenta como sin red: no trae nuestro JSON. D7 (Codex
                 // r2): «nuestro» es un rechazo de ACCESO reconocible (falta de permiso o del negocio), no cualquier JSON con `message`.
-                val negado = code == 401 || (code == 403 && RespuestaProhibida.esRechazoDeAcceso(body))
+                // hz:4e87da3e:D4: un 401 «fue un relevo» (otra persona entró con su PIN) no niega nada a quien está: no vacía la lista.
+                val negado = (code == 401 && !com.avoqado.pos.core.data.network.esRechazoPorRelevo(body)) ||
+                    (code == 403 && RespuestaProhibida.esRechazoDeAcceso(body))
                 if (negado && sigue(sello)) {
                     productosNegados = true
                     // El mayor: un «no» de una consulta más vieja no le reabre la puerta a otra intermedia (Codex r4 de D4).

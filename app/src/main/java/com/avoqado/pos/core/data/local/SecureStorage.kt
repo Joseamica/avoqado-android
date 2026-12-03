@@ -79,12 +79,22 @@ class SecureStorage @Inject constructor(
     private val plainPrefs: SharedPreferences =
         context.getSharedPreferences("avoqado_prefs", Context.MODE_PRIVATE)
 
+    /**
+     * hz:4e87da3e:D3: el `sid` que el `init` no pudo cerrar en el disco; esta corrida no lo da por sesión abierta. Declarado ANTES
+     * del `init`: Kotlin inicializa en orden y un `= null` después borraría lo que el `init` escribió.
+     */
+    @Volatile
+    private var sidCerradoAlArrancar: String? = null
+
     init {
         // hz:5e806e4b:D7 (Codex código r1 #2): la app murió a media entrada de otra persona, DESPUÉS de que el SERVIDOR dijo «esta
         // sesión la cerró un relevo» y ANTES de instalar a quien entraba. Si la sesión guardada es la que el SERVIDOR cerró, se cierra
         // al arrancar, como habría hecho `terminarRelevo`: nadie abre el candado con el PIN local de alguien que ya está fuera.
         prefs.getString(KEY_SID_RECHAZADO_POR_RELEVO, null)?.let { rechazado ->
             if (rechazado == com.avoqado.pos.bloqueo.sidDelToken(accessToken)) clearSession()
+            // hz:4e87da3e:D3: si el disco no dejó cerrar (WINDOWS restaura lo anterior al fallar), en ESTA corrida tampoco se entra
+            // como quien el SERVIDOR ya cerró: [isLoggedIn] la da por cerrada. El siguiente arranque vuelve a intentar el cierre.
+            if (rechazado == com.avoqado.pos.bloqueo.sidDelToken(accessToken)) sidCerradoAlArrancar = rechazado
             soltarMarcaDeRelevoSiYaNoEsLaSesion()
         }
     }
@@ -854,7 +864,8 @@ class SecureStorage @Inject constructor(
     // MARK: - Login helpers
 
     val isLoggedIn: Boolean
-        get() = accessToken != null && userId != null
+        get() = accessToken != null && userId != null &&
+            (sidCerradoAlArrancar == null || com.avoqado.pos.bloqueo.sidDelToken(accessToken) != sidCerradoAlArrancar)
 
     @Synchronized
     fun saveLogin(
