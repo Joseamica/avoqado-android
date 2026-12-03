@@ -23,6 +23,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.designsystem.components.AvoqadoRefreshable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -146,6 +147,7 @@ private fun TabletArticlesLayout(
                         isSelected = section == selectedSection,
                         onClick = { viewModel.selectSection(section) },
                         tierBadgeLabel = sectionTierBadge(section, viewModel),
+                        tierBadgeTier = viewModel.promotionsTier,
                     )
                 }
             }
@@ -263,6 +265,7 @@ private fun PhoneArticlesLayout(
                             showingSection = section
                         },
                         tierBadgeLabel = sectionTierBadge(section, viewModel),
+                        tierBadgeTier = viewModel.promotionsTier,
                     )
                 }
             }
@@ -284,6 +287,7 @@ private fun SectionRow(
     isSelected: Boolean,
     onClick: () -> Unit,
     tierBadgeLabel: String? = null,
+    tierBadgeTier: PlanTier? = null,
 ) {
     val bgColor = if (isSelected) {
         MaterialTheme.colorScheme.surfaceContainerLow
@@ -333,6 +337,7 @@ private fun SectionRow(
         if (tierBadgeLabel != null) {
             TierBadge(
                 tierLabel = tierBadgeLabel,
+                tier = tierBadgeTier,
                 modifier = Modifier.padding(end = AvoqadoTheme.spacing.md),
             )
         }
@@ -370,6 +375,7 @@ private fun SectionContent(
         locked = section in promotionsGatedSections && !viewModel.hasPromotions,
         featureName = section.label,
         requiredTierLabel = viewModel.promotionsTierLabel,
+        tier = viewModel.promotionsTier,
     ) {
         // Gesto de refresco (spec §4.7): isRefreshing = SOLO el gesto manual.
         val isManualRefreshing by viewModel.isManualRefreshing.collectAsState()

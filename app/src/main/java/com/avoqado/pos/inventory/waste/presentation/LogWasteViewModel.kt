@@ -3,6 +3,7 @@ package com.avoqado.pos.inventory.waste.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.inventory.presentation.PriceLabelViewModel.AvisoImpresion
@@ -92,9 +93,15 @@ data class EstadoDeCaptura(
  */
 data class EntradaDeMerma(val habilitada: Boolean, val subtitulo: String?, val insignia: String?)
 
-fun entradaDeMerma(puedeRegistrar: Boolean, bloqueadaPorPlan: Boolean): EntradaDeMerma = when {
+/** La merma la cobra INVENTORY_TRACKING (el 403 del servidor lo dice). Sin foto del plan: Premium, como siempre. */
+const val PLAN_DE_MERMA_DE_SIEMPRE = "Premium"
+
+fun planQueTraeLaMerma(planes: PlanManager): String = planes.requiredTierLabel("INVENTORY_TRACKING") ?: PLAN_DE_MERMA_DE_SIEMPRE
+
+/** @param plan el plan que trae la merma (`planDeMerma`), con el nombre que manda el servidor. */
+fun entradaDeMerma(puedeRegistrar: Boolean, bloqueadaPorPlan: Boolean, plan: String = PLAN_DE_MERMA_DE_SIEMPRE): EntradaDeMerma = when {
     !puedeRegistrar -> EntradaDeMerma(habilitada = false, subtitulo = TextosMerma.SIN_PERMISO, insignia = null)
-    bloqueadaPorPlan -> EntradaDeMerma(habilitada = true, subtitulo = TextosMerma.INCLUIDO_EN_PLAN, insignia = TextosMerma.PLAN)
+    bloqueadaPorPlan -> EntradaDeMerma(habilitada = true, subtitulo = TextosMerma.conPlan(TextosMerma.INCLUIDO_EN_PLAN, plan), insignia = plan)
     else -> EntradaDeMerma(habilitada = true, subtitulo = null, insignia = null)
 }
 
@@ -149,6 +156,9 @@ class LogWasteViewModel @Inject constructor(
 
     /** Inyectable para las pruebas: la antigüedad del catálogo se mide contra este reloj. */
     internal var reloj: () -> Long = System::currentTimeMillis
+
+    /** El plan que trae la merma, de la última foto del plan guardada (también sin red). */
+    val planDeMerma: String get() = planQueTraeLaMerma(PlanManager(secureStorage))
 
     private val _estado = MutableStateFlow(EstadoDeCaptura())
     val estado: StateFlow<EstadoDeCaptura> = _estado.asStateFlow()
@@ -377,12 +387,12 @@ class LogWasteViewModel @Inject constructor(
      * ya es el desenlace definitivo; si no lo es, la captura se sigue (`seguirHastaElDesenlace`).
      */
     private suspend fun avisoTrasRegistrar(r: Registrada): Pair<AvisoDeMerma?, Boolean> = when {
-        bloqueo.estaBloqueado(r.venueId) -> AvisoDeMerma(TextosMerma.GUARDADA, TextosMerma.SE_SUBIRA_SIN_PLAN) to false
+        bloqueo.estaBloqueado(r.venueId) -> AvisoDeMerma(TextosMerma.GUARDADA, TextosMerma.conPlan(TextosMerma.SE_SUBIRA_SIN_PLAN, planDeMerma)) to false
         !hayRed() -> AvisoDeMerma(TextosMerma.GUARDADA, TextosMerma.SE_SUBIRA_SIN_RED) to false
         else -> when (runCatching { motor.esperarSubida(r.folio) }.getOrDefault(SubidaDeMerma.EN_CAMINO)) {
             SubidaDeMerma.SUBIO -> AvisoDeMerma(TextosMerma.REGISTRADA) to true
             SubidaDeMerma.EN_REVISION -> null to true
-            SubidaDeMerma.BLOQUEADA -> AvisoDeMerma(TextosMerma.GUARDADA, TextosMerma.SE_SUBIRA_SIN_PLAN) to false
+            SubidaDeMerma.BLOQUEADA -> AvisoDeMerma(TextosMerma.GUARDADA, TextosMerma.conPlan(TextosMerma.SE_SUBIRA_SIN_PLAN, planDeMerma)) to false
             SubidaDeMerma.EN_CAMINO -> AvisoDeMerma(TextosMerma.GUARDADA, TextosMerma.SUBIENDO) to false
         }
     }

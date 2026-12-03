@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.pos.data.EstadoCatalogo
 import com.avoqado.pos.pos.data.PromotionsRepository
@@ -65,6 +66,12 @@ class PromotionsPanelViewModel @Inject constructor(
      */
     val planPermitido: Boolean
         get() = planManager.hasFeature("PROMOTIONS")
+
+    /** El plan que trae las promociones, con el nombre que manda el servidor (o «No se incluye en los planes»). */
+    val planRequerido: String
+        get() = planManager.requiredTierLabel("PROMOTIONS") ?: "Pro"
+    val tierRequerido: PlanTier?
+        get() = planManager.requiredTier("PROMOTIONS")
 
     /**
      * ¿Este cajero puede aplicar una promoción? El server exige

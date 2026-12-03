@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PlanGate
@@ -88,7 +89,7 @@ fun PriceLabelSheet(
         onPrimaryAction = { viewModel.imprimir() },
         primaryActionEnabled = !viewModel.locked && total > 0 && !imprimiendo,
         primaryActionDisabledReason = when {
-            viewModel.locked -> "Disponible en el plan ${viewModel.tierLabel}"
+            viewModel.locked -> textoDePlan(viewModel.tierLabel) { "Disponible en el plan $it" }
             total == 0 -> "Elige al menos un artículo"
             else -> null
         },
@@ -97,6 +98,7 @@ fun PriceLabelSheet(
             locked = viewModel.locked,
             featureName = "Las etiquetas de precio",
             requiredTierLabel = viewModel.tierLabel,
+            tier = viewModel.tier,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 SearchPillField(

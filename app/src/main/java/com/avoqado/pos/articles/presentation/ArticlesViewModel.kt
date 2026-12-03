@@ -14,6 +14,7 @@ import com.avoqado.pos.articles.data.model.ProductOption
 import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.data.model.RawMaterial
 import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -62,6 +63,8 @@ class ArticlesViewModel @Inject constructor(
     /** Tier label required for promotions ("Pro") for badges/upsell copy. */
     val promotionsTierLabel: String
         get() = planManager.requiredTierLabel("PROMOTIONS") ?: "Pro"
+    val promotionsTier: PlanTier?
+        get() = planManager.requiredTier("PROMOTIONS")
 
     // MARK: - Permisos por botón (hz:5fad4f26:D4)
 

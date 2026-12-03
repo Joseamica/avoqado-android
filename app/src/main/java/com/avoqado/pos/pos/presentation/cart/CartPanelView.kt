@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.cart
 
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.designsystem.components.BarreraDeAtajos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -155,6 +156,8 @@ fun CartPanelView(
     onForceOverrideReferral: () -> Unit = {},
     // Plan gate (REFERRAL_PROGRAM, Pro). Default true = fail-open.
     referralPlanAllowed: Boolean = true,
+    referralPlanLabel: String = "Pro",
+    referralPlanTier: PlanTier? = null,
     primaryActionLabel: String? = null,
     /** false mientras se emite un vale (Codex final #3): el botón dice «Emitiendo vale…» y no se toca. */
     primaryActionEnabled: Boolean = true,
@@ -435,6 +438,8 @@ fun CartPanelView(
                         onClear = onClearReferral,
                         onForceOverride = onForceOverrideReferral,
                         planAllowsReferrals = referralPlanAllowed,
+                        planLabel = referralPlanLabel,
+                        planTier = referralPlanTier,
                         modifier = Modifier.padding(
                             horizontal = AvoqadoTheme.spacing.xl,
                             vertical = AvoqadoTheme.spacing.md,

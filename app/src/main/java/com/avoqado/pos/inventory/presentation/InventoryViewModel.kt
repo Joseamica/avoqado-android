@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.util.Log
 import com.avoqado.pos.areatickets.data.ScaleIntegrationSettings
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshOutcome
 import com.avoqado.pos.inventory.data.CreatePOItemRequest
@@ -127,6 +128,8 @@ class InventoryViewModel @Inject constructor(
     /** Tier label required for advanced inventory ("Premium"). */
     val inventoryTierLabel: String
         get() = planManager.requiredTierLabel("INVENTORY_TRACKING") ?: "Premium"
+    val inventoryTier: PlanTier?
+        get() = planManager.requiredTier("INVENTORY_TRACKING")
 
     val stockItems = repository.stockItems
     val countableRawMaterials = repository.countableRawMaterials

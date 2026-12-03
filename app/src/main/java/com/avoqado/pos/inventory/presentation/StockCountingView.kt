@@ -2,6 +2,7 @@ package com.avoqado.pos.inventory.presentation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.inventory.data.model.onHandDisplay
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -588,14 +589,14 @@ private fun InventoryScaleReading(
                 verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs),
             ) {
                 Text(
-                    text = "Báscula · Incluido en $planQueFalta",
+                    text = textoDePlan(planQueFalta) { "Báscula · Incluido en $it" },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Conectar una báscula es parte del plan $planQueFalta. " +
-                        "Actívalo desde tu dashboard web (Configuración → Plan). " +
-                        "El conteo manual sigue disponible.",
+                    text = textoDePlan(planQueFalta) {
+                        "Conectar una báscula es parte del plan $it. Actívalo desde tu dashboard web (Configuración → Plan)."
+                    } + " El conteo manual sigue disponible.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

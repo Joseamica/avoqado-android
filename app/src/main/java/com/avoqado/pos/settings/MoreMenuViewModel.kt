@@ -10,8 +10,10 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.data.local.roleDisplayName
 import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.inventory.waste.presentation.planQueTraeLaMerma
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.pos.data.ActiveCartState
 import com.avoqado.pos.printing.data.PrinterService
@@ -110,6 +112,14 @@ class MoreMenuViewModel @Inject constructor(
 
     val pedidosEnLineaTierLabel: String
         get() = planManager.requiredTierLabel("ONLINE_ORDERING") ?: "Pro"
+    val pedidosEnLineaTier: PlanTier?
+        get() = planManager.requiredTier("ONLINE_ORDERING")
+
+    /** El plan que trae la merma (INVENTORY_TRACKING), con el nombre que manda el servidor. */
+    val mermaTierLabel: String
+        get() = planQueTraeLaMerma(planManager)
+    val mermaTier: PlanTier?
+        get() = planManager.requiredTier("INVENTORY_TRACKING")
 
     // MARK: - Bloqueo de pantalla con PIN (hz:5e806e4b)
 
@@ -268,6 +278,8 @@ class MoreMenuViewModel @Inject constructor(
     /** Tier label required for reservations ("Pro") for badges/upsell copy. */
     val reservationsTierLabel: String
         get() = planManager.requiredTierLabel("RESERVATIONS") ?: "Pro"
+    val reservationsTier: PlanTier?
+        get() = planManager.requiredTier("RESERVATIONS")
 
 
 
