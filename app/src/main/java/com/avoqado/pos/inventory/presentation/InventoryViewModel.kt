@@ -1260,6 +1260,7 @@ class InventoryViewModel @Inject constructor(
 
     fun selectCountItem(index: Int) {
         saveCurrentCount()
+        tecleoEmpezo = null
         _selectedItemIndex.value = index
         val item = _countItems.value.getOrNull(index)
         _countedText.value = if (item != null && item.yaSeConto) {
@@ -1269,16 +1270,31 @@ class InventoryViewModel @Inject constructor(
         }
     }
 
+    /**
+     * D10 (`hz:ddfcd1d0:D10`): cuándo empezó el cajero a teclear la línea seleccionada. Es la hora que se sella al
+     * guardarla: el ENCARGADO cuenta, teclea y a veces se queda minutos antes de tocar «Siguiente»; lo que la CAJERA
+     * venda en ese rato ya no estaba en el anaquel cuando contó, y el SERVIDOR lo deja encima de lo contado si la hora
+     * es la del tecleo, no la de salir de la línea (Codex r2-B1). Par (índice de la línea, hora ISO).
+     */
+    private var tecleoEmpezo: Pair<Int, String>? = null
+
+    private fun marcarTecleo() {
+        val index = _selectedItemIndex.value
+        if (tecleoEmpezo?.first != index) tecleoEmpezo = index to java.time.Instant.now().toString()
+    }
+
     fun updateCountedText(text: String) {
         // 🔴 Con el cierre en vuelo, la captura se congela. Si no, el cajero corrige un número
         // durante «Confirmando…», el confirm sella el valor VIEJO y al salir bien borra el
         // borrador: la corrección desaparece sin que nadie la haya visto fallar.
         if (_isSaving.value || soloConsulta.value) return
+        if (text != _countedText.value) marcarTecleo()
         _countedText.value = text
     }
 
     fun incrementCount() {
         if (soloConsulta.value) return
+        marcarTecleo()
         val current = _countedText.value.toDoubleOrNull() ?: 0.0
         _countedText.value = formatQuantity(current + 1)
     }
@@ -1287,6 +1303,7 @@ class InventoryViewModel @Inject constructor(
         if (soloConsulta.value) return
         val current = _countedText.value.toDoubleOrNull() ?: 0.0
         if (current > 0) {
+            marcarTecleo()
             _countedText.value = formatQuantity(current - 1)
         }
     }
@@ -1351,10 +1368,11 @@ class InventoryViewModel @Inject constructor(
                 difference = counted - item.expected,
                 // Marca la línea como CONTADA. Sin esto un 0 tecleado a mano se
                 // vería igual que uno sin contar, que es justo lo que se acaba
-                // de arreglar en el detalle.
-                countedAt = java.time.Instant.now().toString(),
+                // de arreglar en el detalle. D10: con la hora en que se empezó a teclear ESTA línea.
+                countedAt = tecleoEmpezo?.takeIf { it.first == index }?.second ?: java.time.Instant.now().toString(),
             )
             actualizarLineas(updated)
+            tecleoEmpezo = null
             // Sólo un conteo que YA existe en el servidor tiene a quién mandarle el avance.
             if (_activeCount.value != null && item.id.isNotBlank()) {
                 _pendientesDeEnviar.value = _pendientesDeEnviar.value + item.id
