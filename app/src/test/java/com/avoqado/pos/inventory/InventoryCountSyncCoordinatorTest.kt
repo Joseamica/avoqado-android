@@ -5,6 +5,7 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.BorradorDeConteo
 import com.avoqado.pos.inventory.data.BorradorDeConteoStore
 import com.avoqado.pos.inventory.data.CancelacionPendienteDeConteo
+import com.avoqado.pos.inventory.data.ConflictoRevision
 import com.avoqado.pos.inventory.data.ConteoEnCurso
 import com.avoqado.pos.inventory.data.InventoryCountSyncCoordinator
 import com.avoqado.pos.inventory.data.InventoryCountTransport
@@ -518,6 +519,129 @@ class InventoryCountSyncCoordinatorTest {
     }
 
     @Test
+    fun `P1 D12 la copia con 409 se borra sólo de este aparato sin cancelar ni reenviar lineas`() = runTest {
+        // hz:7dc9092c:D12 — antes no había salida: la copia en conflicto bloqueaba cualquier otro conteo para siempre.
+        val store = FakeStore(enConflicto(borrador("venue-a", "count-a", 4, "line-a"), ConteoEnCurso.CODIGO_CONFLICTO_REVISION))
+        val transport = FakeTransport()
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+        assertTrue("el conflicto solo no borra la copia", store.leer("venue-a") != null)
+
+        assertTrue(coordinator.descartarCopiaEnConflicto("venue-a", "count-a"))
+        runCurrent()
+
+        assertNull(store.leer("venue-a"))
+        assertNull(coordinator.borradorNoPersistido("venue-a"))
+        assertTrue("no se cancela en el servidor", store.cancelacionesPendientes("venue-a").isEmpty())
+        assertTrue(transport.advances.isEmpty())
+        assertTrue(transport.finals.isEmpty())
+        assertTrue(transport.confirms.isEmpty())
+        assertTrue(transport.cancels.isEmpty())
+    }
+
+    @Test
+    fun `P1 D12 la copia sin revision se borra sólo de este aparato sin tocar el servidor`() = runTest {
+        // Base desconocida: el drain la marca REVISION_UNKNOWN y nunca la manda; tampoco con el marcador aún sin guardar.
+        listOf(true, false).forEach { conMarcador ->
+            val sinBase = borrador("venue-a", "count-a", null, "line-a")
+            val store = FakeStore(if (conMarcador) enConflicto(sinBase, ConteoEnCurso.CODIGO_REVISION_DESCONOCIDA) else sinBase)
+            val transport = FakeTransport()
+            val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(red = MutableStateFlow(false)))
+            coordinator.start(backgroundScope)
+            runCurrent()
+
+            assertTrue(coordinator.descartarCopiaEnConflicto("venue-a", "count-a"))
+
+            assertNull(store.leer("venue-a"))
+            assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+            assertTrue(transport.advances.isEmpty())
+            assertTrue(transport.cancels.isEmpty())
+            coordinator.stop()
+        }
+    }
+
+    @Test
+    fun `P1 D12 el descarte local toma el lock del PUT y no borra una copia que ya no esta en conflicto`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", 4, "line-a"))
+        val empezo = CompletableDeferred<Unit>()
+        val liberar = CompletableDeferred<Unit>()
+        val transport = FakeTransport(
+            advance = { _, _, _, _ ->
+                empezo.complete(Unit)
+                liberar.await()
+                RespuestaHttp(200, """{"revision":5}""")
+            },
+        )
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        empezo.await()
+
+        val descarte = async { coordinator.descartarCopiaEnConflicto("venue-a", "count-a") }
+        runCurrent()
+        assertFalse("espera el mismo lock del PUT", descarte.isCompleted)
+
+        liberar.complete(Unit)
+        assertFalse("sin conflicto no se borra nada", descarte.await())
+        assertEquals(5, store.leer("venue-a")?.revision)
+        assertTrue(transport.cancels.isEmpty())
+    }
+
+    @Test
+    fun `P1 D12 el descarte local que esperaba un PUT 409 borra la copia del disco y la de RAM`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", 4, "line-a"))
+        val empezo = CompletableDeferred<Unit>()
+        val liberar = CompletableDeferred<Unit>()
+        val transport = FakeTransport(
+            advance = { _, _, _, _ ->
+                empezo.complete(Unit)
+                liberar.await()
+                // El marcador no cabe en disco: el conflicto vive sólo en RAM y el disco sigue sin él.
+                store.fallarGuardado = true
+                conflicto(expected = 4, current = 5)
+            },
+        )
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        empezo.await()
+
+        val descarte = async { coordinator.descartarCopiaEnConflicto("venue-a", "count-a") }
+        runCurrent()
+        assertFalse("espera el mismo lock del PUT", descarte.isCompleted)
+
+        liberar.complete(Unit)
+        assertTrue(descarte.await())
+        runCurrent()
+
+        assertNull(store.leer("venue-a"))
+        assertNull(coordinator.borradorNoPersistido("venue-a"))
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+        assertEquals("sólo el PUT que ya estaba en vuelo", 1, transport.advances.size)
+        assertTrue(transport.cancels.isEmpty())
+    }
+
+    @Test
+    fun `P1 D12 el descarte local nunca borra la copia de otro conteo ni la de otra sucursal`() = runTest {
+        val deA = enConflicto(borrador("venue-a", "count-a", 4, "line-a"), ConteoEnCurso.CODIGO_CONFLICTO_REVISION)
+        val deB = enConflicto(borrador("venue-b", "count-b", 7, "line-b"), ConteoEnCurso.CODIGO_CONFLICTO_REVISION)
+        val store = FakeStore(deA, deB)
+        val transport = FakeTransport()
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+
+        assertFalse("otro conteo en la misma sucursal", coordinator.descartarCopiaEnConflicto("venue-a", "count-x"))
+        assertFalse("el conteo de otra sucursal", coordinator.descartarCopiaEnConflicto("venue-a", "count-b"))
+        assertEquals(deA, store.leer("venue-a"))
+        assertEquals(deB, store.leer("venue-b"))
+
+        assertTrue(coordinator.descartarCopiaEnConflicto("venue-a", "count-a"))
+        assertNull(store.leer("venue-a"))
+        assertEquals("la otra sucursal intacta", deB, store.leer("venue-b"))
+        assertTrue(transport.cancels.isEmpty())
+    }
+
+    @Test
     fun `P1 barrera cancel existente evita replay de lineas del mismo conteo`() = runTest {
         val store = FakeStore(borrador("venue-a", "count-a", 4, "line-a"))
         store.agregarCancelacionPendiente(CancelacionPendienteDeConteo("venue-a", "count-a", 4))
@@ -675,6 +799,16 @@ class InventoryCountSyncCoordinatorTest {
         pendientesDeEnviar = setOf(lineaId),
         revision = revision,
         actualizadoEn = 1_700_000_000_000,
+    )
+
+    private fun enConflicto(b: BorradorDeConteo, code: String) = b.copy(
+        conflictoRevision = ConflictoRevision(
+            code = code,
+            message = "conflicto",
+            venueId = b.venueId,
+            countId = b.countId.orEmpty(),
+            expectedRevision = b.revision,
+        ),
     )
 
     private data class AdvanceCall(
