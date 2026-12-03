@@ -366,6 +366,35 @@ class InventoryCountSyncCoordinatorTest {
     }
 
     @Test
+    fun `P1 un rechazo 400 no se repite igual al reconectar y un 403 si`() = runTest {
+        // hz:7dc9092c:D9 (Codex r1) — el mismo PUT daría el mismo 400 en cada flanco de red; un permiso o el servidor sí
+        // pueden volver. Lo que pide la pantalla sí sale: es la persona actuando, y ahí se le enseña el motivo.
+        val red = MutableStateFlow(true)
+        val store = FakeStore(borrador("venue-a", "count-a", 4, "line-a"), borrador("venue-b", "count-b", 7, "line-b"))
+        val transport = FakeTransport(
+            advance = { venueId, _, _, _ ->
+                if (venueId == "venue-a") RespuestaHttp(400, """{"message":"Una de las líneas no pertenece a este conteo"}""")
+                else RespuestaHttp(403, """{"message":"Sin permiso"}""")
+            },
+        )
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(red))
+
+        coordinator.start(backgroundScope)
+        runCurrent()
+        red.value = false
+        runCurrent()
+        red.value = true
+        runCurrent()
+
+        assertEquals(1, transport.advances.count { it.venueId == "venue-a" })
+        assertEquals(2, transport.advances.count { it.venueId == "venue-b" })
+        assertEquals(setOf("line-a"), store.leer("venue-a")?.pendientesDeEnviar)
+
+        coordinator.sincronizarAvanceAhora("venue-a", "count-a")
+        assertEquals(2, transport.advances.count { it.venueId == "venue-a" })
+    }
+
+    @Test
     fun `P1 cancelacion 409 revision no se consume y legacy no toca red`() = runTest {
         val store = FakeStore()
         store.agregarCancelacionPendiente(

@@ -1525,6 +1525,167 @@ class InventoryViewModelConteoTest {
     }
 
     @Test
+    fun `P1 con el coordinador real un rechazo 400 del avance sale UNA vez y dice por que`() = runTest(scheduler) {
+        // hz:7dc9092c:D9 — en producción Hilt SIEMPRE inyecta el coordinador, y su rama de `enviarPendientes` se volvía a
+        // llamar tras cualquier respuesta: un 400 del servidor eran ~9 PUT por segundo. Las pruebas M1 de arriba arman el
+        // ViewModel sin coordinador y por eso no lo veían.
+        val monitor = mockk<ConnectivityMonitor> {
+            every { isConnected } returns conectado
+            every { isServerReachable } returns servidorAlcanzable
+        }
+        val coordinator = InventoryCountSyncCoordinator(store, repository, monitor)
+        coordinator.start(backgroundScope)
+        var puts = 0
+        coEvery { repository.enviarAvance(VENUE, "full-1", any(), any()) } coAnswers {
+            puts++
+            // Corta el bucle si lo hay, para que la prueba termine y cuente en vez de colgarse.
+            if (puts >= 5) conectado.value = false
+            RespuestaHttp(400, """{"message":"Una de las líneas no pertenece a este conteo"}""")
+        }
+        val vm = buildViewModel(coordinator = coordinator)
+        vm.resumeCount(conteoFull("a"))
+
+        vm.contar(0, "2")
+        scheduler.advanceUntilIdle()
+
+        assertEquals("un rechazo de negocio no se reintenta", 1, puts)
+        assertEquals("Una de las líneas no pertenece a este conteo", vm.errorMessage.value)
+        assertEquals("lo contado no se tira", setOf("a"), vm.pendientesDeEnviar.value)
+    }
+
+    @Test
+    fun `P1 con el coordinador real sin respuesta del servidor no se reintenta en bucle`() = runTest(scheduler) {
+        // Lo mismo con un fallo de RED (código 0): lo reenvía el coordinador al volver la red, no un bucle aquí.
+        val monitor = mockk<ConnectivityMonitor> {
+            every { isConnected } returns conectado
+            every { isServerReachable } returns servidorAlcanzable
+        }
+        val coordinator = InventoryCountSyncCoordinator(store, repository, monitor)
+        coordinator.start(backgroundScope)
+        var puts = 0
+        coEvery { repository.enviarAvance(VENUE, "full-1", any(), any()) } coAnswers {
+            puts++
+            if (puts >= 5) conectado.value = false
+            RespuestaHttp(0, "")
+        }
+        val vm = buildViewModel(coordinator = coordinator)
+        vm.resumeCount(conteoFull("a"))
+
+        vm.contar(0, "2")
+        scheduler.advanceUntilIdle()
+
+        // Uno del ViewModel y UNA pasada de la cola (Codex r1 (2): la respuesta cortada con el servidor arriba); nunca un bucle.
+        assertEquals(2, puts)
+        assertEquals(setOf("a"), vm.pendientesDeEnviar.value)
+    }
+
+    @Test
+    fun `P1 con el coordinador real una respuesta cortada con el servidor arriba sale otra vez sola`() = runTest(scheduler) {
+        // Codex r1 (2): llega el 200 pero se corta el cuerpo (código 0) y el monitor sigue diciendo «hay servidor»: ningún
+        // flanco despierta la cola. Antes el ViewModel lo mandaba otra vez al instante; ahora lo pide a la cola, una vez.
+        val monitor = mockk<ConnectivityMonitor> {
+            every { isConnected } returns conectado
+            every { isServerReachable } returns servidorAlcanzable
+        }
+        val coordinator = InventoryCountSyncCoordinator(store, repository, monitor)
+        coordinator.start(backgroundScope)
+        var puts = 0
+        coEvery { repository.enviarAvance(VENUE, "full-1", any(), 4) } coAnswers {
+            puts++
+            if (puts == 1) RespuestaHttp(0, "unexpected end of stream") else RespuestaHttp(200, """{"success":true,"revision":5}""")
+        }
+        val vm = buildViewModel(coordinator = coordinator)
+        vm.resumeCount(conteoFull("a"))
+
+        vm.contar(0, "2")
+        scheduler.advanceUntilIdle()
+
+        assertEquals(2, puts)
+        assertTrue(vm.pendientesDeEnviar.value.isEmpty())
+        assertNull(vm.bandaDeAviso.value)
+    }
+
+    @Test
+    fun `P2 un conteo con su descarte en cola no se vuelve a abrir`() = runTest(scheduler) {
+        // Codex r1 (4): sin red se descarta, la lista vieja sigue diciendo «En progreso» y «Continuar conteo» lo abría:
+        // lo contado ahí no saldría nunca (la cancelación es barrera) y luego chocaría con el conteo ya cancelado.
+        store.cancelaciones.add("full-1")
+        val vm = buildViewModel()
+
+        vm.resumeCount(conteoFull("a"))
+
+        assertNull(vm.activeCount.value)
+        assertFalse(vm.showCounting.value)
+        assertEquals(ConteoEnCurso.DESCARTE_EN_CAMINO, vm.errorMessage.value)
+    }
+
+    @Test
+    fun `P1 en un conteo con folio del servidor no se agregan articulos y se dice que hacer`() = runTest(scheduler) {
+        // hz:7dc9092c:D9 — el SERVIDOR sólo acepta los renglones del conteo: uno agregado aquí no sube nunca, deja
+        // «1 línea guardada en este aparato sin subir» para siempre y «Confirmar» no cierra.
+        val vm = buildViewModel()
+        val enServidor = StockCount(id = "cyc-1", type = StockCountType.CYCLE, status = "IN_PROGRESS", itemCount = 1, items = listOf(linea("s1")))
+        vm.resumeCount(enServidor)
+        assertFalse(vm.puedeAgregarArticulos.value)
+
+        vm.addItemsToCycleCount(listOf(StockItem(id = "p9", name = "Nueve", onHand = 1.0)))
+
+        assertEquals(listOf("s1"), vm.countItems.value.map { it.id })
+        assertEquals(ConteoEnCurso.SIN_AGREGAR_ARTICULOS, vm.errorMessage.value)
+        assertTrue(vm.pendientesDeEnviar.value.isEmpty())
+        coVerify(exactly = 0) { repository.enviarAvance(any(), any()) }
+    }
+
+    @Test
+    fun `P1 el ciclico que vive solo en el aparato sigue agregando y el completo no`() = runTest(scheduler) {
+        val vm = buildViewModel()
+        vm.startCycleCount()
+        assertTrue(vm.puedeAgregarArticulos.value)
+        vm.addItemsToCycleCount(listOf(StockItem(id = "p1", name = "Uno", onHand = 1.0)))
+        assertEquals(listOf("p1"), vm.countItems.value.map { it.productId })
+        assertNull(vm.errorMessage.value)
+
+        val otro = buildViewModel()
+        otro.resumeCount(conteoFull("a"))
+        assertFalse("el buscador de la tablet también agregaba al COMPLETO", otro.puedeAgregarArticulos.value)
+    }
+
+    @Test
+    fun `P2 descartar regresa a la lista y la relee cuando la cancelacion llega`() = runTest(scheduler) {
+        // hz:7dc9092c:D9 — antes volvía al detalle viejo y la lista se releía ANTES de que saliera la cancelación
+        // encolada: seguía diciendo «En progreso».
+        val cambios = MutableSharedFlow<com.avoqado.pos.inventory.data.CambioDeSyncDeInventario>()
+        val coordinator = mockk<InventoryCountSyncCoordinator>(relaxed = true)
+        every { coordinator.cambios } returns cambios
+        coEvery { coordinator.descartarManualmente(VENUE, "full-1") } returns true
+        val vm = buildViewModel(coordinator = coordinator)
+        var lecturas = 0
+        coEvery { repository.fetchStockCounts() } coAnswers { lecturas++; Result.success(Unit) }
+        val enElServidor = conteoFull("a")
+        vm.selectCountDetail(enElServidor)
+        vm.resumeCount(enElServidor)
+
+        vm.descartarConteo()
+        assertNull("vuelve a la lista, no al detalle viejo", vm.selectedDetail.value)
+        val antes = lecturas
+
+        cambios.emit(com.avoqado.pos.inventory.data.CambioDeSyncDeInventario(VENUE, "full-1", null, RespuestaHttp(0, "")))
+        assertEquals("sin red la cancelación sigue en cola: nada que releer", antes, lecturas)
+
+        cambios.emit(com.avoqado.pos.inventory.data.CambioDeSyncDeInventario(VENUE, "full-1", null, RespuestaHttp(200, """{"revision":5}""")))
+        assertEquals("la cancelación llegó: se relee la lista", antes + 1, lecturas)
+
+        // Codex r1 (3): la primera respuesta se perdió y la repetida trae 409 «ya cancelado»: el servidor contestó, se relee.
+        cambios.emit(
+            com.avoqado.pos.inventory.data.CambioDeSyncDeInventario(
+                VENUE, "full-1", null,
+                RespuestaHttp(409, """{"code":"${ConteoEnCurso.CODIGO_CONFLICTO_REVISION}","details":{"status":"CANCELLED"}}"""),
+            ),
+        )
+        assertEquals("el servidor contestó: se relee la lista", antes + 2, lecturas)
+    }
+
+    @Test
     fun `M1 un 5xx conserva la banda sin bucle y un ACK posterior la apaga`() = runTest(scheduler) {
         val vm = buildViewModel()
         coEvery { repository.enviarAvance(any(), any()) } returnsMany listOf(

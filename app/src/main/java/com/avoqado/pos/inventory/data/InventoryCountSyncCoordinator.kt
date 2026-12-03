@@ -85,6 +85,14 @@ class InventoryCountSyncCoordinator @Inject constructor(
     private val drainLock = Mutex()
     private val locksPorConteo = ConcurrentHashMap<String, Mutex>()
     private val memoriaNoPersistida = ConcurrentHashMap<String, BorradorDeConteo>()
+
+    /**
+     * hz:7dc9092c:D9 — el último PUT de avance que el servidor rechazó por negocio (400/422), por conteo. La pasada de la
+     * cola no vuelve a mandar EXACTAMENTE lo mismo: daría el mismo rechazo en cada flanco de red. Lo que pide la pantalla
+     * sí sale (es la persona, y ahí se le enseña el motivo). El 403 y el 5xx siguen reintentando: eso sí puede volver.
+     * ponytail: vive en memoria; tras reiniciar la app sale una vez más.
+     */
+    private val rechazadoPorNegocio = ConcurrentHashMap<String, Pair<Int, List<StockCountItem>>>()
     private val solicitudes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val _cambios = MutableSharedFlow<CambioDeSyncDeInventario>(extraBufferCapacity = 32)
     val cambios: SharedFlow<CambioDeSyncDeInventario> = _cambios.asSharedFlow()
@@ -276,8 +284,14 @@ class InventoryCountSyncCoordinator @Inject constructor(
             if (emitir) emitirCambio(venueId, countId, null)
             return@withLock ResultadoDeAvanceCoordinado(borrador = marcado, persistido = persistido)
         }
+        val peticion = revision to items
+        if (emitir && rechazadoPorNegocio[clave(venueId, countId)] == peticion) return@withLock null
         val sellos = items.associate { it.id to (it.counted to it.countedAt) }
         val respuesta = remote.enviarAvance(venueId, countId, items, revision)
+        when (respuesta.code) {
+            400, 422 -> rechazadoPorNegocio[clave(venueId, countId)] = peticion
+            in 200..299 -> rechazadoPorNegocio.remove(clave(venueId, countId))
+        }
         if (!generacionVigente(expectedGeneration)) {
             return@withLock ResultadoDeAvanceCoordinado(respuesta = respuesta, borrador = draft, sellosEnviados = sellos, persistido = false)
         }

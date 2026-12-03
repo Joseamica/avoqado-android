@@ -104,6 +104,9 @@ fun StockCountingView(
     val conflictoDelServidor by viewModel.conflictoDelServidor.collectAsState()
     val conflictoDeRevision by viewModel.conflictoDeRevision.collectAsState()
     val soloConsulta by viewModel.soloConsulta.collectAsState()
+    // hz:7dc9092c:D9 — en un conteo con folio del servidor «Agregar artículos» sale apagado y dice qué hacer.
+    val puedeAgregarArticulos by viewModel.puedeAgregarArticulos.collectAsState()
+    val motivoSinAgregar = if (puedeAgregarArticulos) null else ConteoEnCurso.SIN_AGREGAR_ARTICULOS
     // UNA sola fuente para la banda ambar. La regla (el conflicto manda; si no, cuanto
     // trabajo vive solo en este aparato) vive en el ViewModel: repartida entre las dos
     // pantallas, cada una podia decir una cosa distinta del mismo conteo.
@@ -225,6 +228,7 @@ fun StockCountingView(
                             viewModel.addItemsToCycleCount(listOf(stock))
                             searchText = ""
                         },
+                        motivoSinAgregar = motivoSinAgregar,
                     )
                 }
 
@@ -317,6 +321,7 @@ fun StockCountingView(
                     onAddItems = { showAddPopup = true },
                     isCycle = activeCountType == StockCountType.CYCLE,
                     puedeAgregar = !soloConsulta,
+                    motivoSinAgregar = motivoSinAgregar,
                 )
 
                 // Quantity controls
@@ -801,34 +806,48 @@ private fun SearchBar(
     onAddItems: () -> Unit,
     isCycle: Boolean,
     puedeAgregar: Boolean = true,
+    /** No nulo = el «+» sale apagado y este texto dice qué hacer (conteo con folio del servidor). */
+    motivoSinAgregar: String? = null,
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs),
     ) {
-        TextField(
-            value = searchText,
-            onValueChange = onSearchChange,
-            placeholder = { Text("Buscar artículos") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            modifier = Modifier.weight(1f),
-            singleLine = true,
-            colors = TextFieldDefaults.colors(
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                unfocusedIndicatorColor = Color.Transparent,
-                focusedIndicatorColor = Color.Transparent,
-            ),
-            shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+        ) {
+            TextField(
+                value = searchText,
+                onValueChange = onSearchChange,
+                placeholder = { Text("Buscar artículos") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                colors = TextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                ),
+                shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
+            )
 
-        if (isCycle && puedeAgregar) {
-            IconButton(onClick = onAddItems) {
-                Icon(Icons.Filled.Add, contentDescription = "Agregar artículos")
+            if (isCycle && puedeAgregar) {
+                IconButton(onClick = onAddItems, enabled = motivoSinAgregar == null) {
+                    Icon(Icons.Filled.Add, contentDescription = "Agregar artículos")
+                }
             }
+        }
+        if (isCycle && puedeAgregar && motivoSinAgregar != null) {
+            Text(
+                text = motivoSinAgregar,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -847,6 +866,7 @@ private fun ItemListPanel(
     puedeEditar: Boolean = true,
     stockSuggestions: List<StockItem> = emptyList(),
     onAddSuggestion: (StockItem) -> Unit = {},
+    motivoSinAgregar: String? = null,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         SearchBar(
@@ -855,11 +875,13 @@ private fun ItemListPanel(
             onAddItems = onAddItems,
             isCycle = isCycle,
             puedeAgregar = puedeEditar,
+            motivoSinAgregar = motivoSinAgregar,
         )
 
         val isSearching = searchText.isNotBlank()
         val hasItems = items.isNotEmpty()
-        val hasSuggestions = stockSuggestions.isNotEmpty()
+        // «Agregar al conteo» desde el buscador agregaba también a un conteo con folio (y al COMPLETO): hz:7dc9092c:D9.
+        val hasSuggestions = stockSuggestions.isNotEmpty() && motivoSinAgregar == null
 
         when {
             // Empty state: no items and no search
@@ -883,7 +905,7 @@ private fun ItemListPanel(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (isCycle && puedeEditar) {
+                        if (isCycle && puedeEditar && motivoSinAgregar == null) {
                             PrimaryButton(
                                 text = "Agregar artículos",
                                 onClick = onAddItems,

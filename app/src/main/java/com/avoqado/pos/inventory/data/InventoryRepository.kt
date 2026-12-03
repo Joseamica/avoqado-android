@@ -159,7 +159,7 @@ data class RespuestaHttp(val code: Int, val body: String) {
             } else {
                 null
             }
-            MetadatosDeRespuesta(revision, codigo, conflicto)
+            MetadatosDeRespuesta(revision, codigo, conflicto, raiz["message"]?.jsonPrimitive?.contentOrNull)
         }.getOrDefault(MetadatosDeRespuesta())
     }
 
@@ -171,6 +171,9 @@ data class RespuestaHttp(val code: Int, val body: String) {
 
     /** Detalle estructurado del 409 de revisión; null para cualquier otro error. */
     val conflictoRevision: ConflictoRevision? get() = metadatos.conflictoRevision
+
+    /** El `message` del cuerpo: lo que se le enseña a la persona en vez del JSON crudo (hz:7dc9092c:D9). */
+    val mensaje: String? get() = metadatos.mensaje
 
     /**
      * Las líneas que el confirm NO aplicó por Shopify (C12). Vacía si el campo no vino — y no viene en un servidor
@@ -186,6 +189,7 @@ private data class MetadatosDeRespuesta(
     val revision: Int? = null,
     val codigo: String? = null,
     val conflictoRevision: ConflictoRevision? = null,
+    val mensaje: String? = null,
 )
 
 /** No hay venue activo. NO es «sin red» (ése es el `0`) — ver [RespuestaHttp]. */

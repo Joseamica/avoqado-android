@@ -195,6 +195,14 @@ class InventoryViewModel @Inject constructor(
     private val _activeCountType = MutableStateFlow(StockCountType.CYCLE)
     val activeCountType: StateFlow<StockCountType> = _activeCountType.asStateFlow()
 
+    /**
+     * hz:7dc9092c:D9 — sólo el cíclico que vive en este aparato agrega renglones: el SERVIDOR acepta en un conteo con folio
+     * sólo los renglones con que nació, y uno nuevo no subía nunca («Confirmar» no cerraba).
+     */
+    val puedeAgregarArticulos: StateFlow<Boolean> = combine(_activeCount, _activeCountType) { conteo, tipo ->
+        conteo == null && tipo == StockCountType.CYCLE
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, _activeCountType.value == StockCountType.CYCLE)
+
     private val _countItems = MutableStateFlow<List<StockCountItem>>(emptyList())
     val countItems: StateFlow<List<StockCountItem>> = _countItems.asStateFlow()
 
@@ -762,6 +770,12 @@ class InventoryViewModel @Inject constructor(
             // sucursal y conteo que tiene abiertos para no inyectar snapshots ajenos.
             viewModelScope.launch {
                 coordinator.cambios.collect { cambio ->
+                    // hz:7dc9092c:D9 — sin borrador y con respuesta del servidor = la cancelación (descartar) llegó: ahora sí la
+                    // lista dice qué pasó. Releerla al descartar no basta: sale ANTES que la cancelación encolada. Un 409 cuenta
+                    // (la primera respuesta se perdió y el conteo ya estaba cancelado, Codex r1); sin red (`0`) no.
+                    if (cambio.borrador == null && cambio.respuesta?.code?.let { it in 200..499 } == true) {
+                        viewModelScope.launch { repository.fetchStockCounts() }
+                    }
                     if (!esConteoVisible(cambio.venueId, cambio.countId)) return@collect
                     aplicarBorradorVigente(cambio.borrador)
                     aplicarRespuestaDeSync(cambio.respuesta)
@@ -906,8 +920,8 @@ class InventoryViewModel @Inject constructor(
             respuesta.code in 200..299 -> _sinRedAlEnviar.value = false
             respuesta.codigo == ConteoEnCurso.CODIGO_APLICANDO -> {
                 _sinRedAlEnviar.value = false
-                _errorMessage.value = ServerErrorText.humanize(
-                    respuesta.body,
+                _errorMessage.value = textoDelServidor(
+                    respuesta,
                     "El conteo se está aplicando. Espera unos segundos y vuelve a intentarlo.",
                 )
             }
@@ -922,13 +936,17 @@ class InventoryViewModel @Inject constructor(
             respuesta.code == 0 -> _sinRedAlEnviar.value = true
             respuesta.code in setOf(400, 403, 422) -> {
                 _sinRedAlEnviar.value = false
-                _errorMessage.value = ServerErrorText.humanize(
-                    respuesta.body,
-                    "No se pudo guardar el avance en el servidor",
-                )
+                _errorMessage.value = textoDelServidor(respuesta, "No se pudo guardar el avance en el servidor")
             }
         }
     }
+
+    /**
+     * El `message` del servidor, nunca el cuerpo crudo: `humanize` devuelve el texto tal cual, y el ENCARGADO leía el JSON
+     * entero en el aviso (hz:7dc9092c:D9). Sin `message`, el texto de respaldo.
+     */
+    private fun textoDelServidor(respuesta: RespuestaHttp, respaldo: String): String =
+        ServerErrorText.humanize(respuesta.mensaje, respaldo)
 
     /** ÚNICO escritor de `_countItems`: `touchedItemIds` se deriva de `countedAt`, nunca se mantiene aparte. */
     private fun actualizarLineas(lineas: List<StockCountItem>) {
@@ -1140,6 +1158,11 @@ class InventoryViewModel @Inject constructor(
      */
     fun resumeCount(count: StockCount) {
         if (bloqueadoPorOtroBorrador(count.id)) return
+        // hz:7dc9092c:D9 (Codex r1) — su cancelación es barrera: lo que se contara ahí no saldría nunca.
+        if (count.id in borradores.cancelacionesPendientes()) {
+            _errorMessage.value = ConteoEnCurso.DESCARTE_EN_CAMINO
+            return
+        }
         retomarConteo(count, conflicto = null)
     }
 
@@ -1240,6 +1263,11 @@ class InventoryViewModel @Inject constructor(
 
     fun addItemsToCycleCount(items: List<StockItem>) {
         if (soloConsulta.value) return
+        // Un candado para todas las puertas (selector, buscador de la tablet, también en el COMPLETO): ver `puedeAgregarArticulos`.
+        if (_activeCount.value != null) {
+            _errorMessage.value = ConteoEnCurso.SIN_AGREGAR_ARTICULOS
+            return
+        }
         // Save any pending count for the current selected item before mutating the list
         saveCurrentCount()
 
@@ -1453,12 +1481,14 @@ class InventoryViewModel @Inject constructor(
             }
             enviando = true
             viewModelScope.launch {
+                var codigo: Int? = null
                 try {
                     val resultado = coordinator.sincronizarAvanceAhora(
                         venueId,
                         countId,
                         snapshotNoPersistido,
                     )
+                    codigo = resultado?.respuesta?.code
                     if (esConteoVisible(venueId, countId)) {
                         aplicarResultadoDeAvance(resultado)
                         aplicarRespuestaDeSync(resultado?.respuesta)
@@ -1466,9 +1496,16 @@ class InventoryViewModel @Inject constructor(
                 } finally {
                     enviando = false
                 }
-                if (_activeCount.value?.id == countId && _pendientesDeEnviar.value.isNotEmpty() &&
-                    _conflictoDeRevision.value == null
-                ) enviarPendientes()
+                // hz:7dc9092c:D9 — sólo tras un 2xx se encadena (lo que se tecleó mientras viajaba): tras un 400 eran ~9 PUT por
+                // segundo. Un `0` se le pide UNA vez a la cola: si de verdad no hay red, no manda nada y sale al volver; si
+                // llegó la cabecera y se cortó el cuerpo, nadie más la despertaría (Codex r1).
+                if (codigo in 200..299 && _activeCount.value?.id == countId &&
+                    _pendientesDeEnviar.value.isNotEmpty() && _conflictoDeRevision.value == null
+                ) {
+                    enviarPendientes()
+                } else if (codigo == 0) {
+                    coordinator.solicitarSync()
+                }
             }
             return
         }
@@ -1773,7 +1810,7 @@ class InventoryViewModel @Inject constructor(
         }
         if (paso.codigo == ConteoEnCurso.CODIGO_APLICANDO) {
             _errorMessage.value = ServerErrorText.humanize(
-                paso.body,
+                paso.mensaje,
                 "El conteo se está aplicando. Espera unos segundos y vuelve a intentarlo.",
             )
             return false
@@ -1795,11 +1832,11 @@ class InventoryViewModel @Inject constructor(
                 false
             }
             DestinoDelEnvio.RECHAZADO -> {
-                _errorMessage.value = ServerErrorText.humanize(paso.body, "No se pudo cerrar el conteo en el servidor")
+                _errorMessage.value = ServerErrorText.humanize(paso.mensaje, "No se pudo cerrar el conteo en el servidor")
                 false
             }
             DestinoDelEnvio.REINTENTAR -> {
-                _errorMessage.value = ServerErrorText.humanize(paso.body, "No se pudo cerrar el conteo. Intenta de nuevo.")
+                _errorMessage.value = ServerErrorText.humanize(paso.mensaje, "No se pudo cerrar el conteo. Intenta de nuevo.")
                 false
             }
         }
@@ -1993,6 +2030,8 @@ class InventoryViewModel @Inject constructor(
                         return@launch
                     }
                     limpiarEstadoDeConteo()
+                    // Como al confirmar: el detalle desde el que se retomó es una foto «En progreso» (hz:7dc9092c:D9).
+                    _selectedDetail.value = null
                     refrescarBorradorLocal()
                     repository.fetchStockCounts()
                 } finally {
