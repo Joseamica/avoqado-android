@@ -223,7 +223,7 @@ internal fun FloorPlanCanvas(
         val totalRows = grid.rows + insets.top + insets.bottom
         val cellPx = with(density) { min(maxWidth.toPx() / totalCols, maxHeight.toPx() / totalRows) }
         val cell = with(density) { cellPx.toDp() }
-        val nowMs = rememberFloorClock()
+        val nowMs = rememberFloorClock(ajuste)
         // Se recorta en la caja del lienzo, NUNCA en el borde del área: lo que asoma cabe en el margen y nada pisa la barra.
         Box(modifier = Modifier.size(cell * totalCols, cell * totalRows).clipToBounds()) {
             Box(

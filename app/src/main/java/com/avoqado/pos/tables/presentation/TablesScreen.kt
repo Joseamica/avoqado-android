@@ -137,10 +137,14 @@ internal fun elapsedLabel(createdAt: String?, nowMs: Long): String? {
     return "$hours:${String.format(Locale.US, "%02d", minutes % 60)}"
 }
 
-/** Shared 30s clock for the floor's timers. */
+/**
+ * Shared 30s clock for the floor's timers. Con [ajuste] nuevo vuelve a leer la hora en ese momento: si el dueño baja los
+ * minutos con la mesa ya pasada, el color cambia al llegar el ajuste y no hasta 30 s después (Codex código r1 #3).
+ */
 @Composable
-internal fun rememberFloorClock(): Long {
-    val now = androidx.compose.runtime.produceState(initialValue = System.currentTimeMillis()) {
+internal fun rememberFloorClock(ajuste: TableTimeColors? = null): Long {
+    val now = androidx.compose.runtime.produceState(initialValue = System.currentTimeMillis(), ajuste) {
+        value = System.currentTimeMillis()
         while (true) {
             kotlinx.coroutines.delay(30_000)
             value = System.currentTimeMillis()
@@ -789,11 +793,11 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
     // Square-style, same language as the canvas nodes: occupied = solid dark
     // card with light text + "total · h:mm"; free = flat light gray.
     val occupied = table.isOccupied
-    val nowMs = rememberFloorClock()
+    val nowMs = rememberFloorClock(ajuste)
     val nivel = nivelDeEspera(table, ajuste, nowMs)
     val colors = tableColors(occupied, isSystemInDarkTheme(), nivel)
     val content = colors.content
-    val label = FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs, ajuste)
+    val label = etiquetaDeTarjetaDeMesa(table, nowMs, ajuste)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1299,6 +1303,13 @@ private fun StatusLine(message: String, color: Color) {
         modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm),
     )
 }
+
+/** Lo que dice el lector de pantalla en la tarjeta de la lista: la etiqueta de la mesa y, si está ocupada, su importe (Codex código r1 #6). */
+internal fun etiquetaDeTarjetaDeMesa(table: DiningTable, nowMs: Long, ajuste: TableTimeColors?): String =
+    listOfNotNull(
+        FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs, ajuste),
+        table.primaryCheck?.takeIf { table.isOccupied }?.let(::textoCuentaEnPlano),
+    ).joinToString(", ")
 
 internal fun textoCuentaEnPlano(check:com.avoqado.pos.tables.data.OpenCheckSummary):String = if(check.isProvisional) "Por sincronizar" else check.totalDisplay
 

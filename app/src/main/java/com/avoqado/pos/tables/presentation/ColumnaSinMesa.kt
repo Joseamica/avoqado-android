@@ -162,15 +162,14 @@ private fun CuentaSinMesaCard(
     onLongPress: () -> Unit,
     ajuste: TableTimeColors?,
 ) {
-    val nowMs = rememberFloorClock()
+    val nowMs = rememberFloorClock(ajuste)
     // La tarjeta es la ficha reducida a ESTA cuenta (`soloLaCuenta`): su color y su reloj son los de esta cuenta.
     val nivel = nivelDeEspera(table, ajuste, nowMs)
     val colors = tableColors(occupied = true, dark = isSystemInDarkTheme(), nivel = nivel)
     // Sobre naranja o rojo, blanco sin transparencia (contraste).
     fun tenue(alpha: Float) = if (nivel == NivelDeEspera.NORMAL) colors.content.copy(alpha = alpha) else colors.content
     // El lector de pantalla: el nombre, la etiqueta de la mesa (con el umbral que ya pasó) y el mesero.
-    val label = listOfNotNull(table.etiqueta, FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs, ajuste),
-        check.waiterName?.takeIf { it.isNotBlank() }).joinToString(", ")
+    val label = etiquetaDeCuentaSinMesa(table, check, folio, nowMs, ajuste)
     val shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md)
     Column(
         modifier = Modifier
@@ -240,3 +239,18 @@ private fun PreviewColumnaSinMesa() {
 private fun PreviewPestanaSinMesa() {
     PestanaSinMesa(previewCuentas, emptySet(), {}, {}, {})
 }
+
+/** El lector de pantalla de una cuenta «Sin mesa»: nombre, folio (distingue dos con el mismo nombre), etiqueta con el umbral, importe y mesero (Codex código r1 #6). */
+internal fun etiquetaDeCuentaSinMesa(
+    table: DiningTable,
+    check: OpenCheckSummary,
+    folio: String?,
+    nowMs: Long,
+    ajuste: TableTimeColors?,
+): String = listOfNotNull(
+    table.etiqueta,
+    folio,
+    FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs, ajuste),
+    textoCuentaEnPlano(check),
+    check.waiterName?.takeIf { it.isNotBlank() },
+).joinToString(", ")
