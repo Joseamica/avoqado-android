@@ -388,20 +388,35 @@ class ModificadoresFalloParcialTest {
         assertTrue(activos().isEmpty())
     }
 
+    // hz:5fad4f26:D10 (Codex r2 #6): antes decía «No se pudo guardar» y había que reintentar; la relectura ya sabía que sí quedó.
     @Test
-    fun `si archivar llego pero se perdio la respuesta el reintento no lo repite`() = runTest {
+    fun `si archivar llego pero se perdio la respuesta, la relectura lo confirma y se cierra como guardado`() = runTest {
         val originales = abreLaHojaCon(viejo, uno)
-        val hoja = mutableListOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0))
-        val vm = viewModel()
+        val hoja = listOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0))
         seCortaLaRespuesta = { it == "ARCHIVA m-viejo" }
-        assertEquals(false, guardar(vm, originales, hoja))
 
-        // La lista todavía no sabe que se archivó: se entera con el PATCH del grupo con el que empieza el reintento.
-        reintentoSinFallas()
-        val resultado = guardar(vm, originales, hoja)
+        val resultado = guardarGrupoRequerido(viewModel(), originales, hoja, minimo = 1, multiple = false)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH m-uno", "PATCH grupo"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
+        assertEquals(1, recargas)
+        assertNull(repositoryError.value)
+        assertTrue(siguenEnLaHoja.isEmpty())
+    }
+
+    @Test
+    fun `se pierde la respuesta y la relectura tampoco llega, sigue diciendo que no se guardo`() = runTest {
+        val originales = abreLaHojaCon(viejo, uno)
+        val hoja = listOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0))
+        seCortaLaRespuesta = { it == "ARCHIVA m-viejo" }
+        val vm = viewModel()
+        coEvery { repository.fetchModifierGroups() } answers {
+            recargas++
+            Result.failure(Exception("sin red"))
+        }
+
+        assertEquals(false, guardarGrupoRequerido(vm, originales, hoja, minimo = 1, multiple = false))
+        assertEquals(listOf("m-viejo"), siguenEnLaHoja)
     }
 
     @Test

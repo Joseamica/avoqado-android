@@ -574,8 +574,7 @@ class ArticlesViewModel @Inject constructor(
         val archivar = buildJsonObject { put("active", false) }.toString()
         for (id in aArchivar) {
             if (!repository.updateModifier(groupId, id, archivar)) {
-                avisarQueSiguen(groupId, aArchivar, originalModifiers, currentModifiers, onSiguenActivas)
-                return false
+                return avisarQueSiguen(groupId, aArchivar, originalModifiers, currentModifiers, onSiguenActivas)
             }
         }
         return true
@@ -585,6 +584,9 @@ class ArticlesViewModel @Inject constructor(
      * hz:5fad4f26:D10 (Codex r1 #3): el SERVIDOR no dejó quitar una opción cuando lo demás de la hoja (nombre, precios, el grupo) ya se
      * guardó. «No se pudo guardar» a secas mentía y la hoja la seguía escondiendo: se recarga el grupo, se le regresan a la hoja las que
      * siguen activas y se dice qué sí se guardó y por qué siguen.
+     *
+     * Codex r2 #6: si la relectura dice que ya no queda ninguna activa (el archivado llegó y se perdió la respuesta), es un guardado
+     * completo: devuelve true y limpia el error del paso perdido.
      */
     private suspend fun avisarQueSiguen(
         groupId: String,
@@ -592,21 +594,25 @@ class ArticlesViewModel @Inject constructor(
         originalModifiers: List<ArticleModifier>,
         currentModifiers: List<InlineModifier>,
         onSiguenActivas: (List<String>) -> Unit,
-    ) {
+    ): Boolean {
         val motivo = repository.errorMessage.value.orEmpty()
         repository.fetchModifierGroups()
         // Sin la recarga (sin red) no se sabe: se dan por activas, como las deja el SERVIDOR al rechazar.
         val vivas = repository.modifierGroups.value.firstOrNull { it.id == groupId }?.modifiers
         val siguen = aArchivar.filter { id -> vivas?.firstOrNull { it.id == id }?.active != false }
-        if (siguen.isEmpty()) return
+        if (siguen.isEmpty()) {
+            repository.clearError()
+            return true
+        }
         onSiguenActivas(siguen)
         // Sin motivo del SERVIDOR (p. ej. se cortó la red) queda el texto propio de la hoja.
-        if (motivo.isBlank()) return
+        if (motivo.isBlank()) return false
         val nombres = siguen.joinToString(", ") { id ->
             "«${originalModifiers.firstOrNull { it.id == id }?.name ?: currentModifiers.firstOrNull { it.id == id }?.name ?: id}»"
         }
         val siguenActivas = if (siguen.size == 1) "sigue activa" else "siguen activas"
         repository.setError("Se guardaron los demás cambios. $nombres $siguenActivas: $motivo")
+        return false
     }
 
     fun deleteModifierGroup(groupId: String) {
