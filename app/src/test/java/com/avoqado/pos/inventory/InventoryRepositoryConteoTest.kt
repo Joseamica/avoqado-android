@@ -111,27 +111,52 @@ class InventoryRepositoryConteoTest {
         ids.joinToString(",", prefix = "{\"success\":true,\"counts\":[", postfix = "]}") { "{\"id\":\"$it\",\"status\":\"COMPLETED\"}" }
 
     /**
-     * Una consulta superada no contesta «éxito» con la lista vieja: quien la pidió lee la lista en cuanto regresa (el aviso
-     * «No se aplicó» tras confirmar un conteo). Espera a la más nueva y regresa con lo de ésa.
+     * Codex r2 (D6): con «gana la última pedida», si la consulta más nueva FALLABA, la respuesta buena de la anterior se tiraba y
+     * el conteo recién confirmado no aparecía. La más nueva que falla no tira lo que la anterior sí trajo.
      */
     @Test
-    fun `una consulta de conteos superada espera a la mas nueva y regresa con su lista`() = runBlocking {
-        server.enqueue(MockResponse().setBody(listaDeConteos("c1")).setBodyDelay(500, TimeUnit.MILLISECONDS))
-        server.enqueue(MockResponse().setBody(listaDeConteos("c2", "c1")).setBodyDelay(1200, TimeUnit.MILLISECONDS))
+    fun `una consulta de conteos mas nueva que falla no tira la lista que trajo la anterior`() = runBlocking {
+        server.enqueue(MockResponse().setBody(listaDeConteos("c2", "c1")).setBodyDelay(400, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setResponseCode(500))
 
-        var listaAlRegresar: List<String>? = null
-        val superada = async(Dispatchers.Default) {
-            repo.fetchStockCounts().also { listaAlRegresar = repo.stockCounts.value.map { c -> c.id } }
-        }
+        val anterior = async(Dispatchers.Default) { repo.fetchStockCounts() }
         server.takeRequest(2, TimeUnit.SECONDS)
-        val nueva = async(Dispatchers.Default) { repo.fetchStockCounts() }
+        val nueva = repo.fetchStockCounts()
 
-        assertTrue(withTimeout(5_000) { superada.await() }.isSuccess)
-        assertEquals(listOf("c2", "c1"), listaAlRegresar)
-        assertTrue(nueva.await().isSuccess)
+        assertTrue(nueva.isFailure)
+        assertTrue(anterior.await().isSuccess)
+        assertEquals(listOf("c2", "c1"), repo.stockCounts.value.map { it.id })
     }
 
-    /** Y si lo que la supera es un cambio de sucursal, regresa como fallo: ni deja la lista de la anterior ni se queda esperando. */
+    /** Lo mismo con las existencias (Codex r2, D7): la relectura del selector que falla no tira la de al entrar al conteo. */
+    @Test
+    fun `una consulta de existencias mas nueva que falla no tira lo que trajo la anterior`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"success":true,"items":[{"id":"p-1","name":"Agua","onHand":94}]}""").setBodyDelay(400, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setResponseCode(500))
+
+        val anterior = async(Dispatchers.Default) { repo.fetchStockOverview() }
+        server.takeRequest(2, TimeUnit.SECONDS)
+        repo.fetchStockOverview()
+        anterior.await()
+
+        assertEquals(94.0, repo.stockItems.value.single().onHand, 0.0)
+    }
+
+    /** Y con los insumos. */
+    @Test
+    fun `una consulta de insumos mas nueva que falla no tira lo que trajo la anterior`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"success":true,"rawMaterials":[{"id":"rm-1","name":"Aceite","onHand":94}]}""").setBodyDelay(400, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setResponseCode(500))
+
+        val anterior = async(Dispatchers.Default) { repo.fetchRawMaterials() }
+        server.takeRequest(2, TimeUnit.SECONDS)
+        repo.fetchRawMaterials()
+        anterior.await()
+
+        assertEquals(94.0, repo.countableRawMaterials.value.single().onHand, 0.0)
+    }
+
+    /** Una lectura de conteos que venía en camino al cambiar de sucursal regresa como fallo y no deja la lista de la anterior. */
     @Test
     fun `una lectura de conteos en camino al cambiar de sucursal regresa sin dejar nada`() = runBlocking {
         server.enqueue(MockResponse().setBody(listaDeConteos("c1")).setBodyDelay(400, TimeUnit.MILLISECONDS))

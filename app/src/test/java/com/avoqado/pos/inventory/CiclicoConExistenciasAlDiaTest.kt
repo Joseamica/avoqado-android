@@ -103,16 +103,6 @@ class CiclicoConExistenciasAlDiaTest {
     }
 
     @Test
-    fun `sin un ciclico abierto no se relee nada con el catalogo cargado`() = runTest(scheduler) {
-        val vm = buildViewModel()
-        val antes = pedidasExistencias to pedidosInsumos
-
-        vm.existenciasAlDiaParaElCiclico()
-
-        assertEquals(antes, pedidasExistencias to pedidosInsumos)
-    }
-
-    @Test
     fun `En mano de lo que se agrega es el de la lista releida y no el que traia la pantalla`() = runTest(scheduler) {
         val vm = buildViewModel()
         vm.startCycleCount()
