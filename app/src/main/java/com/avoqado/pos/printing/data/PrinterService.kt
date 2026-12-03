@@ -742,13 +742,9 @@ class PrinterService @Inject constructor(
         sendData(data, printer)
     }
 
-    /**
-     * La integrada de Sunmi arranca en multibyte (GB18030) y necesita `FS .`
-     * antes del code page. Las de red/Bluetooth ya están en single-byte.
-     */
+    /** `FS .` y el QR como imagen van a toda impresora: ver [ESCPOSPrinter] (hz:b0c28cec:D4/D5). */
     private fun escposFor(printer: SavedPrinter) = ESCPOSPrinter(
         paperWidth = printer.paperWidth,
-        switchToSingleByteFirst = printer.connectionTypeEnum == PrinterConnectionType.INTERNAL,
         leftMarginChars = printer.leftMarginChars,
         tablaDeAcentos = TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
     )

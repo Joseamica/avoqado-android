@@ -41,14 +41,23 @@ class AreaTicketExternalPrintTest {
 
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
+    /**
+     * El dorado se sacó antes de que `FS .` fuera a toda impresora (hz:b0c28cec:D4, 3-dic): el papel de hoy es el
+     * mismo con `1C 2E` justo después de `ESC @`. El dorado no se toca.
+     */
+    private fun conFsPunto(dorado: String): String {
+        require(dorado.startsWith("1b40"))
+        return "1b401c2e" + dorado.removePrefix("1b40")
+    }
+
     @Test
     fun `P1 el vale normal sale byte por byte igual que antes - 58 mm CODE128`() {
-        assertEquals(DORADO_58_CODE128, hex(ESCPOSPrinter(paperWidth = PaperWidth.MM58).generateAreaTicket(normal())))
+        assertEquals(conFsPunto(DORADO_58_CODE128), hex(ESCPOSPrinter(paperWidth = PaperWidth.MM58).generateAreaTicket(normal())))
     }
 
     @Test
     fun `P1 el vale normal sale byte por byte igual que antes - 80 mm CODE39`() {
-        assertEquals(DORADO_80_CODE39, hex(ESCPOSPrinter(paperWidth = PaperWidth.MM80).generateAreaTicket(normal(), BarcodeSymbology.CODE39)))
+        assertEquals(conFsPunto(DORADO_80_CODE39), hex(ESCPOSPrinter(paperWidth = PaperWidth.MM80).generateAreaTicket(normal(), BarcodeSymbology.CODE39)))
     }
 
     // MARK: - El papel de caja externa
@@ -69,8 +78,11 @@ class AreaTicketExternalPrintTest {
     private fun render(t: AreaTicketData, paper: PaperWidth = PaperWidth.MM58) =
         ESCPOSPrinter(paperWidth = paper).generateAreaTicket(t)
 
-    private fun ocurrencias(haystack: ByteArray, needle: ByteArray): Int =
-        (0..haystack.size - needle.size).count { i -> needle.indices.all { haystack[i + it] == needle[it] } }
+    /** Sin los puntos del QR (imagen desde hz:b0c28cec:D5): un azar de los puntos no cuenta como código. */
+    private fun ocurrencias(papel: ByteArray, needle: ByteArray): Int {
+        val haystack = sinImagenes(papel)
+        return (0..haystack.size - needle.size).count { i -> needle.indices.all { haystack[i + it] == needle[it] } }
+    }
 
     /** `GS k 73 n {B…` — CODE128-B con su payload exacto. */
     private fun code128B(code: String) =
@@ -88,8 +100,7 @@ class AreaTicketExternalPrintTest {
     @Test
     fun `el codigo del vale va en QR y NO como barras que lea la pistola`() {
         val out = render(externo())
-        val qrData = byteArrayOf(0x1D, 0x28, 0x6B, 13, 0, 0x31, 0x50, 0x30) + "9470000015".toByteArray()
-        assertEquals(1, ocurrencias(out, qrData))
+        assertEquals(listOf("9470000015"), qrsDelPapel(out))
         assertEquals(0, ocurrencias(out, byteArrayOf(0x1D, 0x6B, 73, 7, 0x7B, 0x43, 94, 70, 0, 0, 15)))
     }
 
@@ -145,7 +156,7 @@ class AreaTicketExternalPrintTest {
     @Test
     fun `entre un codigo y el siguiente quedan 3 renglones en blanco para que la pistola no lea dos`() {
         // La Galeterie 6-oct: con UN renglón (≈4 mm) el café y su extra quedaban pegados.
-        val out = render(externo())
+        val out = sinImagenes(render(externo()))
         val codigo = code128B("P000672")
         val i = (0..out.size - codigo.size).first { s -> codigo.indices.all { out[s + it] == codigo[it] } }
         val despues = out.copyOfRange(i + codigo.size, i + codigo.size + 4)
@@ -154,7 +165,7 @@ class AreaTicketExternalPrintTest {
 
     @Test
     fun `P1 la copia del vale normal sale igual que el original`() {
-        assertEquals(DORADO_58_CODE128, hex(ESCPOSPrinter(paperWidth = PaperWidth.MM58).generateAreaTicket(normal().copy(isReprint = true))))
+        assertEquals(conFsPunto(DORADO_58_CODE128), hex(ESCPOSPrinter(paperWidth = PaperWidth.MM58).generateAreaTicket(normal().copy(isReprint = true))))
     }
 
     // MARK: - El QR del vale en el PDF (Task 11): la misma corrección M que el papel

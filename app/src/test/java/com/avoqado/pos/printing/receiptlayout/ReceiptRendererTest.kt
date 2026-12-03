@@ -12,8 +12,8 @@ class ReceiptRendererTest {
 
     private val header = ESCPOSPrinter(PaperWidth.MM80).apply { reset() }.getData()
 
-    private fun body(lines: List<LogicalLine>, raster: MonoRaster? = null): List<Int> =
-        ESCPOSPrinter(PaperWidth.MM80).renderReceipt(lines) { _, _ -> raster }
+    private fun body(lines: List<LogicalLine>, raster: MonoRaster? = null, qrNativo: Boolean = false): List<Int> =
+        ESCPOSPrinter(PaperWidth.MM80, qrComoImagen = !qrNativo).renderReceipt(lines) { _, _ -> raster }
             .drop(header.size).map { it.toInt() and 0xFF }
 
     @Test
@@ -66,12 +66,12 @@ class ReceiptRendererTest {
     }
 
     @Test
-    fun `P1 el QR viaja en UTF-8 - una enie son dos bytes y la longitud los cuenta`() {
+    fun `P1 el QR nativo del golden viaja en UTF-8 - una enie son dos bytes y la longitud los cuenta`() {
         val ascii = "https://r/x/".map { it.code }
         // «ñ» = C3 B1: 12 + 2 = 14 bytes, longitud 17 (0x11). En Latin-1 serían 13 bytes con F1.
-        assertEquals(qr(ascii + listOf(0xC3, 0xB1)), body(listOf(LogicalLine.Qr("https://r/x/" + Char(0x00F1)))))
+        assertEquals(qr(ascii + listOf(0xC3, 0xB1)), body(listOf(LogicalLine.Qr("https://r/x/" + Char(0x00F1))), qrNativo = true))
         // «€» = E2 82 AC: fuera de Latin-1 no se pierde.
-        assertEquals(qr(ascii + listOf(0xE2, 0x82, 0xAC)), body(listOf(LogicalLine.Qr("https://r/x/" + Char(0x20AC)))))
+        assertEquals(qr(ascii + listOf(0xE2, 0x82, 0xAC)), body(listOf(LogicalLine.Qr("https://r/x/" + Char(0x20AC))), qrNativo = true))
     }
 
     @Test

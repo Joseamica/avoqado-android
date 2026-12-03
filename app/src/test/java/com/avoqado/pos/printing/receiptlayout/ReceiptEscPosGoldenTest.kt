@@ -23,6 +23,12 @@ fun escPosHex(bytes: ByteArray): String = buildString {
  *
  * Cada corrida escribe lo que produjo en `app/build/receipt-escpos-golden/`; así se genera el golden
  * la primera vez (Task 8, Step 7).
+ *
+ * 🔴 El golden es el contrato COMPARTIDO con el SERVIDOR e iOS, y por eso se genera SIN `FS .` y con el
+ * QR nativo, como sigue imprimiendo iOS (hz:b0c28cec:D4/D5, 3-dic: ANDROID manda `FS .` a toda
+ * impresora y el QR como imagen; iOS va después y está en su ficha). Lo que ANDROID manda de verdad
+ * delante del ticket y en el QR lo fijan `ImpresoraGenericaChinaTest` y `QrComoImagenTest`. Cuando iOS
+ * haga lo mismo, se quitan estas dos banderas y se regenera el golden en los tres repos.
  */
 class ReceiptEscPosGoldenTest {
 
@@ -38,7 +44,7 @@ class ReceiptEscPosGoldenTest {
         for (file in GoldenFixtures.files()) {
             val golden = GoldenFixtures.read(file)
             val paper = if (golden.width == 48) PaperWidth.MM80 else PaperWidth.MM58
-            val bytes = ESCPOSPrinter(paper).renderReceipt(golden.lines) { ref, _ -> if (ref == ImageRef.LOGO) fixedLogo else fixedMark }
+            val bytes = ESCPOSPrinter(paper, switchToSingleByteFirst = false, qrComoImagen = false).renderReceipt(golden.lines) { ref, _ -> if (ref == ImageRef.LOGO) fixedLogo else fixedMark }
             val hex = escPosHex(bytes)
             val name = "${golden.name}.hex"
             File(outDir, name).writeText(hex)

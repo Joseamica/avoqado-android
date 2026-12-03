@@ -19,6 +19,10 @@ import com.avoqado.pos.printing.receiptlayout.LogicalLine
 import com.avoqado.pos.printing.receiptlayout.ReceiptInputMapper
 import com.avoqado.pos.printing.receiptlayout.ReceiptLayoutInterpreter
 import com.avoqado.pos.printing.receiptlayout.ReceiptText
+import com.google.zxing.EncodeHintType
+import com.google.zxing.WriterException
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.google.zxing.qrcode.encoder.Encoder
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 
@@ -38,9 +42,15 @@ class ESCPOSPrinter(
      * El arreglo NO es quitar el code page —el 16 (Windows-1252) siempre fue el
      * valor correcto y trae los acentos del español— sino mandar ANTES
      * `FS .` (0x1C 0x2E), que pasa la impresora a modo de un solo byte.
-     * Las Epson de red/Bluetooth ya están en single-byte y no lo necesitan.
+     *
+     * Va a TODA impresora (hz:b0c28cec:D4, 3-dic): las térmicas USB/red genéricas de 80 mm también
+     * vienen en modo chino de fábrica, y cada acento salía como un carácter chino que se comía la
+     * letra siguiente («México» → «M閏ico»), con las tres tablas de acentos. En una impresora sin modo
+     * chino `FS .` no cambia nada: Epson lo trae en la lista de comandos de la TM-T20III y la TM-m30, y
+     * receiptline lo manda al inicio de cada trabajo a Epson, Citizen, Seiko y genéricas.
+     * Sólo el golden de bytes compartido con iOS lo apaga (iOS todavía no lo manda).
      */
-    private val switchToSingleByteFirst: Boolean = false,
+    private val switchToSingleByteFirst: Boolean = true,
     /**
      * Corrimiento a la DERECHA, en columnas de fuente A, que se aplica con `GS L`.
      *
@@ -61,6 +71,14 @@ class ESCPOSPrinter(
     private val leftMarginChars: Int = 0,
     /** Con qué tabla van los acentos (ver [TablaDeAcentos]). Por default la de siempre: `ESC t 16` y Latin-1. */
     private val tablaDeAcentos: TablaDeAcentos = TablaDeAcentos.WINDOWS_1252,
+    /**
+     * El QR sale como IMAGEN (`GS v 0`), no con el comando nativo `GS ( k` (hz:b0c28cec:D5, 3-dic). Una
+     * térmica genérica no conocía `GS ( k` y escribía el contenido como texto («1A21C1E1I1P0https://…»):
+     * el cliente no podía escanear su recibo. `GS v 0` es lo mismo con que sale el logo, así que lo
+     * entiende toda impresora que hoy imprime el logo. Mismo tamaño de punto que el nativo: ni más
+     * grande ni más largo. Sólo el golden de bytes compartido con iOS lo apaga (iOS sigue en nativo).
+     */
+    private val qrComoImagen: Boolean = true,
 ) {
     private val buffer = ByteArrayOutputStream()
 
@@ -129,8 +147,8 @@ class ESCPOSPrinter(
             byteArrayOf(0x1D, 0x57, (dots and 0xFF).toByte(), ((dots shr 8) and 0xFF).toByte())
 
         // FS . — pasa a modo de UN SOLO BYTE. Obligatorio en la integrada de
-        // Sunmi, que arranca en multibyte GB18030; sin esto el code page de
-        // arriba no aplica y se come el ticket entero.
+        // Sunmi y en las genéricas chinas, que arrancan en multibyte GB18030; sin
+        // esto el code page de arriba no aplica y los acentos salen en chino.
         val SINGLE_BYTE_MODE = byteArrayOf(0x1C, 0x2E)
 
         // MARK: - Códigos de barras 1D — modelo de ancho
@@ -266,6 +284,40 @@ class ESCPOSPrinter(
                 }
             }
         }
+
+        /**
+         * El QR como imagen para `GS v 0`: cada módulo es un cuadro de `moduleSize` puntos, igual que
+         * el punto del comando nativo, sin zona muda (el nativo tampoco la dibuja; la dan el centrado y
+         * los renglones en blanco de alrededor). Corrección M. Si no cabe en `maxDots`, baja el punto
+         * hasta que quepa; `null` si ni a 1 punto cabe o el contenido no entra en un QR.
+         *
+         * Un contenido con letras fuera de ASCII va en UTF-8 con su marca (ECI), como lo leen los
+         * teléfonos; el ASCII va sin marca, igual que antes.
+         */
+        internal fun qrRaster(data: String, moduleSize: Int, maxDots: Int): MonoRaster? {
+            if (data.isEmpty()) return null
+            val hints = if (data.all { it.code < 0x80 }) null else mapOf(EncodeHintType.CHARACTER_SET to "UTF-8")
+            val matrix = try {
+                Encoder.encode(data, ErrorCorrectionLevel.M, hints).matrix
+            } catch (_: WriterException) {
+                return null
+            }
+            val n = matrix.width
+            val m = minOf(moduleSize.coerceIn(1, 16), maxDots / n)
+            if (m < 1) return null
+            val side = n * m
+            val widthBytes = (side + 7) / 8
+            val bits = ByteArray(widthBytes * side)
+            for (y in 0 until side) {
+                for (x in 0 until side) {
+                    if (matrix.get(x / m, y / m).toInt() == 1) {
+                        val i = y * widthBytes + x / 8
+                        bits[i] = (bits[i].toInt() or (0x80 ushr (x % 8))).toByte()
+                    }
+                }
+            }
+            return MonoRaster(side, side, bits)
+        }
     }
 
     // MARK: - Buffer Management
@@ -395,15 +447,20 @@ class ESCPOSPrinter(
     }
 
     /**
-     * Imprime un código QR con los comandos NATIVOS de ESC/POS (`GS ( k`,
-     * modelo 2). Es lo que soportan las Epson de red/Bluetooth y la mayoría de
-     * cabezales térmicos; en la integrada de Sunmi hay que probarlo (si no lo
-     * dibuja, se cae a ráster — pero primero lo nativo, que es nítido y liviano).
+     * Imprime un código QR, como imagen (ver [qrComoImagen]) o, sólo para el golden compartido con
+     * iOS, con el comando nativo. Corrección M en los dos.
      *
      * `moduleSize` = tamaño del punto (1–16). 6–8 da un QR cómodo de escanear en
-     * 80 mm sin comerse el rollo.
+     * 80 mm sin comerse el rollo. Si no cabe en el papel, baja el punto hasta que quepa; si ni así
+     * (o el contenido no cabe en un QR), sale el contenido en texto: el ticket nunca se queda a medias.
      */
     fun printQr(data: String, moduleSize: Int = 7) {
+        if (!qrComoImagen) return printQrNativo(data, moduleSize)
+        val raster = qrRaster(data, moduleSize, paperWidth.dots)
+        if (raster == null || !printRaster(raster)) printLine(data)
+    }
+
+    private fun printQrNativo(data: String, moduleSize: Int) {
         // UTF-8, igual que avoqado-ios: los lectores de QR de los teléfonos leen UTF-8, y en Latin-1
         // una «ñ» daba otros bytes y otra longitud, y un carácter fuera de Latin-1 se perdía.
         val bytes = data.toByteArray(Charsets.UTF_8)
@@ -485,9 +542,9 @@ class ESCPOSPrinter(
     }
 
     /**
-     * Imprime un código de barras 1D con `GS k` NATIVO de ESC/POS — mismo
-     * criterio que `printQr`: lo nativo sale nítido, no depende de rasterizar y
-     * pesa unos cuantos bytes.
+     * Imprime un código de barras 1D con `GS k` NATIVO de ESC/POS: sale nítido,
+     * no depende de rasterizar y pesa unos cuantos bytes. (El QR sí va como imagen:
+     * ver [qrComoImagen].)
      *
      * Se usa la **función B** (`GS k m n d1…dn`, con longitud explícita) y no la
      * función A (terminada en NUL) porque CODE128 modo C manda el par "00" como
