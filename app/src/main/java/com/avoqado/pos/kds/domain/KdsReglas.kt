@@ -1,5 +1,7 @@
 package com.avoqado.pos.kds.domain
 
+import com.avoqado.pos.core.domain.PlanTier
+import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.kds.data.KdsHttpException
 import com.avoqado.pos.printing.routing.StationInfo
 import java.io.IOException
@@ -247,10 +249,11 @@ const val RECHAZO_REQUIERE_PRO = "KITCHEN_DISPLAY_REQUIRES_PRO"
 /** Sin red o sin servidor (un 502-504 del proxy no dice nada del negocio). */
 fun esSinRed(error: Throwable): Boolean = error is IOException || (error is KdsHttpException && error.status in 502..504)
 
-fun avisoDeFallo(error: Throwable, accion: AccionDeCocina): AvisoDeCocina = when {
+/** @param plan el plan que trae la pantalla de cocina (`PlanManager.requiredTierLabel("KITCHEN_DISPLAY")`). */
+fun avisoDeFallo(error: Throwable, accion: AccionDeCocina, plan: String = PlanTier.PRO.displayLabel): AvisoDeCocina = when {
     esSinRed(error) -> AvisoDeCocina(accion.sinRed, esError = false)
     error is KdsHttpException && error.codigo == RECHAZO_NO_LANZADA -> AvisoDeCocina(TextosDeCocina.NO_LANZADA, esError = false)
-    error is KdsHttpException && error.codigo == RECHAZO_REQUIERE_PRO -> AvisoDeCocina(TextosDeCocina.REQUIERE_PRO, esError = false)
+    error is KdsHttpException && error.codigo == RECHAZO_REQUIERE_PRO -> AvisoDeCocina(TextosDeCocina.requierePlan(plan), esError = false)
     error is KdsHttpException -> AvisoDeCocina(error.message ?: accion.generico, esError = true)
     else -> AvisoDeCocina(accion.generico, esError = true)
 }
@@ -273,7 +276,7 @@ object TextosDeCocina {
     const val CON_PANTALLA = "Con pantalla"
     const val SIN_PANTALLA = "Sin pantalla"
     const val SOLO_QUIEN_CONFIGURA = "Sólo quien configura impresoras puede prenderla: el gerente, el administrador o el dueño."
-    const val REQUIERE_PRO = "La pantalla de cocina es del plan Pro."
+    fun requierePlan(plan: String) = textoDePlan(plan) { "La pantalla de cocina es del plan $it." }
     const val PIDE_MEJORAR = "Pídele al dueño que mejore el plan."
     const val SOLO_AVOQADO_INSIGNIA = "Sólo Avoqado"
     const val SOLO_AVOQADO = "Sólo Avoqado la ve: la pantalla todavía no está abierta a clientes."

@@ -23,6 +23,16 @@ internal fun sinImpresoraDeCocina(guardadas: List<SavedPrinter>, config: com.avo
     // «No lleva comanda»: una estación sin comanda no es cocina.
     config.stations.none { it.active && it.sendsComanda } && guardadas.none { it.isEnabled && PrinterRole.KITCHEN in it.roleEnums }
 
+/**
+ * Las del panel (las de las estaciones) que esta caja no tiene guardadas: la pantalla las enseña en «Comandas del local», de
+ * sólo lectura. La misma regla decide si el buscador de Ajustes ofrece esas palabras.
+ */
+internal fun impresorasDelLocal(
+    config: com.avoqado.pos.printing.routing.PrintConfig,
+    guardadas: List<SavedPrinter>,
+): List<com.avoqado.pos.printing.routing.PrinterInfo> =
+    config.printers.filter { info -> info.active && guardadas.none { it.id == info.id } }
+
 /** Las demás guardadas en esta caja (comandas o etiquetas por USB, Bluetooth o red). */
 internal fun otrasDeEstaCaja(guardadas: List<SavedPrinter>): List<SavedPrinter> =
     guardadas.filter { PrinterRole.RECEIPT !in it.roleEnums }
@@ -46,5 +56,6 @@ internal const val DASHBOARD_URL = "https://dashboard.avoqado.io"
 internal fun ligaDeImpresorasDelPanel(venueSlug: String?, puedeEditar: Boolean): String? {
     if (!puedeEditar) return null
     val slug = venueSlug?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    return "$DASHBOARD_URL/venues/${URLEncoder.encode(slug, "UTF-8")}/print-stations"
+    // La ruta sale del directorio de enlaces: escrita a mano aquí apuntaba a /print-stations, que no existe (hz:24296dac:D1).
+    return "$DASHBOARD_URL/venues/${URLEncoder.encode(slug, "UTF-8")}/${com.avoqado.pos.settings.domain.EnElPanelWeb.ESTACIONES_DE_IMPRESION.ruta}"
 }

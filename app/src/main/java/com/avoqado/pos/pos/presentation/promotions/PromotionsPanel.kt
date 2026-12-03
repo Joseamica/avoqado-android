@@ -36,9 +36,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.components.TierBadge
+import com.avoqado.pos.designsystem.components.textoDelCandado
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.EstadoCatalogo
 import com.avoqado.pos.pos.data.model.Promotion
@@ -290,6 +292,8 @@ fun PromotionsPanel(
     puedeAplicar: Boolean,
     onPromotionTap: (Promotion) -> Unit,
     modifier: Modifier = Modifier,
+    planRequerido: String = "Pro",
+    tierRequerido: PlanTier? = null,
     ahora: LocalTime = VenueTimeZone.now().toLocalTime(),
 ) {
     var busqueda by remember { mutableStateOf("") }
@@ -300,7 +304,7 @@ fun PromotionsPanel(
             .padding(horizontal = AvoqadoTheme.spacing.xl),
         verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
     ) {
-        EncabezadoPanel(planPermitido = planPermitido)
+        EncabezadoPanel(planPermitido = planPermitido, planRequerido = planRequerido, tierRequerido = tierRequerido)
 
         // Candado de plan (PRO). Mismo bloque manual que usa el carrito para
         // referidos (ReferralCaptureSection): la superficie es una columna, no
@@ -308,8 +312,7 @@ fun PromotionsPanel(
         // desenfocar — sin el plan el catálogo llega vacío a propósito.
         if (!planPermitido) {
             Text(
-                text = "Esta función es parte del plan Pro. " +
-                    "Actívala desde tu dashboard web (Configuración → Plan).",
+                text = textoDelCandado(planRequerido),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -420,7 +423,7 @@ private fun List<Promotion>.filtradasPor(busqueda: String): List<Promotion> {
 }
 
 @Composable
-private fun EncabezadoPanel(planPermitido: Boolean) {
+private fun EncabezadoPanel(planPermitido: Boolean, planRequerido: String, tierRequerido: PlanTier?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -442,7 +445,7 @@ private fun EncabezadoPanel(planPermitido: Boolean) {
         )
         if (!planPermitido) {
             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
-            TierBadge(tierLabel = "Pro")
+            TierBadge(tierLabel = planRequerido, tier = tierRequerido)
         }
     }
 }

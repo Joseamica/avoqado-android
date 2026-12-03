@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.PlanTier
+import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.reservations.domain.VenueMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
@@ -52,6 +54,8 @@ class ActivateReservationsViewModel @Inject constructor(
     /** Label of the plan required for reservations (for the upsell copy). */
     val requiredTierLabel: String
         get() = planManager.requiredTierLabel(RESERVATIONS_FEATURE_CODE) ?: "Pro"
+    val requiredTier: PlanTier?
+        get() = planManager.requiredTier(RESERVATIONS_FEATURE_CODE)
 
     fun activate() {
         if (_state.value.isActivating || _state.value.didSucceed) return
@@ -60,8 +64,9 @@ class ActivateReservationsViewModel @Inject constructor(
             // RESERVATIONS (the screen shows the upsell instead of the CTA,
             // this guard covers any stale UI path).
             _state.value = _state.value.copy(
-                error = "Las reservas son parte del plan $requiredTierLabel. " +
-                    "Actívalo desde tu dashboard web (Configuración → Plan).",
+                error = textoDePlan(requiredTierLabel) {
+                    "Las reservas son parte del plan $it. Actívalo desde tu dashboard web (Configuración → Plan)."
+                },
             )
             return
         }

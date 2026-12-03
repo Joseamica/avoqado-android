@@ -103,7 +103,9 @@ class CatalogoGuardadoEnArticulosTest {
         }
     }
 
-    private val negadoPorAvoqado = 403 to """{"error":"Forbidden","message":"No tienes permiso para ver el menú"}"""
+    /** El 403 EXACTO de `checkPermission` (`checkPermission.middleware.ts`): trae `required` (D7, Codex r2). */
+    private val negadoPorAvoqado =
+        403 to """{"error":"Forbidden","message":"Permission 'menu:read' required","required":"menu:read","userRole":"MANAGER"}"""
 
     @Test
     fun `un 403 de Avoqado no es sin red - a quien el servidor le niega la lista no se le ensena el catalogo guardado`() = runTest {

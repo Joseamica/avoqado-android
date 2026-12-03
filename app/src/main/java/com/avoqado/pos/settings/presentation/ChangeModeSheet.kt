@@ -48,21 +48,39 @@ fun ChangeModeSheet(
     /** Reservas solo se ofrece si el venue tiene la feature activa (+plan). */
     reservationsAvailable: Boolean = false,
 ) {
+    AvoqadoModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        ChangeModeContent(
+            posModeManager = posModeManager,
+            reservationsAvailable = reservationsAvailable,
+            onListo = onDismiss,
+        )
+    }
+}
+
+/** El cuerpo de [ChangeModeSheet]: «¡Listo!» llama `onListo`. */
+@Composable
+fun ChangeModeContent(
+    posModeManager: PosModeManager,
+    /** Reservas solo se ofrece si el venue tiene la feature activa (+plan). */
+    reservationsAvailable: Boolean = false,
+    onListo: () -> Unit,
+    mostrarEncabezado: Boolean = true,
+) {
     val currentMode by posModeManager.currentMode.collectAsState()
     val modes = PosMode.entries.filter { it != PosMode.RESERVATIONS || reservationsAvailable }
     // El giro del negocio no cambia mientras la hoja está abierta.
     val modoSugerido = remember { posModeManager.modoSugerido() }
 
-    AvoqadoModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    com.avoqado.pos.designsystem.components.ImmersiveWindow()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(AvoqadoTheme.spacing.lg),
     ) {
-        com.avoqado.pos.designsystem.components.ImmersiveWindow()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(AvoqadoTheme.spacing.lg),
-        ) {
+        if (mostrarEncabezado) {
             Text(
                 text = "Modo de punto de venta",
                 style = MaterialTheme.typography.headlineSmall,
@@ -70,37 +88,37 @@ fun ChangeModeSheet(
             )
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-
-            Text(
-                text = "Elige el modo de operación para este dispositivo",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
-
-            modes.forEachIndexed { index, mode ->
-                if (index > 0) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-                ModeRow(
-                    mode = mode,
-                    isSelected = mode == currentMode,
-                    isSugerido = mode == modoSugerido,
-                    onClick = { posModeManager.switchMode(mode) },
-                )
-            }
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
-
-            PrimaryButton(
-                text = "¡Listo!",
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
         }
+
+        Text(
+            text = "Elige el modo de operación para este dispositivo",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
+
+        modes.forEachIndexed { index, mode ->
+            if (index > 0) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            ModeRow(
+                mode = mode,
+                isSelected = mode == currentMode,
+                isSugerido = mode == modoSugerido,
+                onClick = { posModeManager.switchMode(mode) },
+            )
+        }
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+
+        PrimaryButton(
+            text = "¡Listo!",
+            onClick = onListo,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
     }
 }
 

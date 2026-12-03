@@ -6,6 +6,7 @@ import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.pos.data.model.CategoriesResponse
 import com.avoqado.pos.pos.data.model.CreateProductRequest
 import com.avoqado.pos.pos.data.model.CreateProductResponse
@@ -46,6 +47,79 @@ class ProductsRepository @Inject constructor(
     val error: StateFlow<String?> = _error.asStateFlow()
 
     /**
+     * hz:5fad4f26:D7 (Codex r1): la última carga la negó el SERVIDOR por `menu:read` (su 403 trae `required`). Lo lee «Imprimir
+     * etiqueta», que pide el catálogo de fondo y dice por qué no hay artículos. Una carga buena u otro error lo apagan.
+     */
+    private val _menuNegado = MutableStateFlow(false)
+    val menuNegado: StateFlow<Boolean> = _menuNegado.asStateFlow()
+
+    /** De quién es ese «no»: la sesión ([SecureStorage.generacion]) y la sucursal. Otra persona u otro negocio no lo heredan (Codex r2). */
+    @Volatile
+    private var duenoDelNo: Pair<Long, String>? = null
+
+    /**
+     * Publica el «no» (o lo borra) sólo si sigue adentro quien PIDIÓ la carga: [sesion] y [venue] se capturan al empezar la
+     * petición. Una respuesta vieja que llega después de un cambio de usuario por PIN no se le queda al que entró (Codex r3).
+     * Mirar y publicar van bajo el MISMO candado que el cambio de sesión ([SecureStorage.siSigueLaGeneracion]): un relevo no se
+     * cuela entre los dos (Codex r4).
+     */
+    /**
+     * Las cargas visibles que encendieron «cargando» y no han terminado, con la sesión que las pidió (D7 Codex r5; D16). Entre
+     * las de la sesión de quien está adentro, la ÚLTIMA en terminar decide: apaga el indicador y deja su error (o ninguno). Así
+     * un refresco de fondo que contestó 503 antes no le apaga «Cargando productos…» ni le deja error a Cobrar, que sigue en
+     * camino. Una carga de quien ya salió por PIN no cuenta para eso (no le esconde su error a quien entró, Codex r2); sólo
+     * apaga el indicador si ya no carga nadie, para que no se quede prendido.
+     */
+    private val cargasVisibles = java.util.concurrent.atomic.AtomicLong(0)
+    private val cargasEnCurso = mutableMapOf<Long, Long>() // id de la carga → sesión que la pidió
+
+    /**
+     * D16: [cargasEnCurso], «cargando» y el error de una carga se mueven juntos bajo este candado. Una carga se registra bajo el
+     * candado de la sesión ([SecureStorage.siSigueLaGeneracion]) y luego éste: una que sale de leer el disco después de un
+     * relevo por PIN ya no se registra (prendía «Cargando productos…» a quien entró, o se lo apagaba a media carga). Orden fijo:
+     * el de la sesión y luego éste, nunca al revés (dentro de éste no se llama a [SecureStorage]).
+     */
+    private val candadoDeCarga = Any()
+
+    private fun marcarMenuNegado(negado: Boolean, venue: String, sesion: Long) {
+        if (!negado && !_menuNegado.value && duenoDelNo == null) return // nada que publicar ni que borrar
+        secureStorage.siSigueLaGeneracion(sesion) {
+            if (sigueSiendo(venue)) {
+                duenoDelNo = if (negado) sesion to venue else null
+                _menuNegado.value = negado
+            }
+        }
+    }
+
+    /**
+     * D16: una carga visible terminó y sale de [cargasEnCurso].
+     * - Si sigue adentro quien la pidió (mirado bajo el candado del relevo, para que no se cuele uno entre mirar y publicar) y
+     *   es la última de SU sesión en curso: apaga «cargando» y publica su [error] (o ninguno).
+     * - Si ya entró otra persona: sólo apaga «cargando» si ya no hay NINGUNA carga en curso; nunca toca el error.
+     * Una carga de la sucursal anterior (o de antes de [clearCache]) no toca nada: la del negocio nuevo es la dueña del
+     * indicador.
+     */
+    private fun terminarCarga(miCarga: Long, venue: String, sesion: Long, error: String?) {
+        val deEstaSesion = secureStorage.siSigueLaGeneracion(sesion) {
+            val mismaSucursal = sigueSiendo(venue)
+            synchronized(candadoDeCarga) {
+                val estaba = cargasEnCurso.remove(miCarga) != null
+                if (estaba && mismaSucursal && cargasEnCurso.values.none { it == sesion }) {
+                    _error.value = error
+                    _isLoading.value = false
+                }
+            }
+        }
+        if (!deEstaSesion) {
+            val mismaSucursal = sigueSiendo(venue)
+            synchronized(candadoDeCarga) {
+                val estaba = cargasEnCurso.remove(miCarga) != null
+                if (estaba && mismaSucursal && cargasEnCurso.isEmpty()) _isLoading.value = false
+            }
+        }
+    }
+
+    /**
      * La lista es la del negocio ACTUAL. `switchVenue` guarda el negocio nuevo antes de limpiar y volver
      * a pedir, así que una lectura o respuesta del negocio anterior que llega tarde se descarta: si no,
      * Cobrar (y el aviso de merma) mostrarían productos de otro negocio. Espejo de iOS.
@@ -84,17 +158,35 @@ class ProductsRepository @Inject constructor(
      */
     suspend fun fetchProducts(venueId: String? = null, enSegundoPlano: Boolean = false) {
         val venue = venueId ?: secureStorage.venueId ?: return
+        // D7 (Codex r2 y r3): la sesión de quien pide esta carga; el «no» del menú de otra sesión o sucursal no se hereda
+        // mientras viaja.
+        val sesion = secureStorage.generacion
+        duenoDelNo?.let { if (it != (sesion to venue)) marcarMenuNegado(false, venue, sesion) }
         // Cache primero: la UI pinta al instante aunque no haya red.
         hydrateFromCache(venue)
         // Se cambió de negocio mientras se leía el disco: la petición del negocio nuevo ya va en camino
         // y es la dueña del indicador y del error; ésta no los toca.
         if (!sigueSiendo(venue)) return
         // ¿Lo ve el cajero? La carga que él pidió, siempre; la de fondo, sólo si no hay nada más que mostrar.
-        val visible = !enSegundoPlano || _products.value.isEmpty()
-        if (visible) {
-            _isLoading.value = true
-            _error.value = null
+        // D16: sólo si sigue adentro quien la pidió, mirado bajo el candado del relevo. Si no, esta carga ya no es de nadie en
+        // pantalla: no prende ni apaga «cargando» ni deja error (miCarga = 0).
+        var miCarga = 0L
+        if (!enSegundoPlano || _products.value.isEmpty()) {
+            secureStorage.siSigueLaGeneracion(sesion) {
+                if (sigueSiendo(venue)) {
+                    synchronized(candadoDeCarga) {
+                        miCarga = cargasVisibles.incrementAndGet()
+                        cargasEnCurso[miCarga] = sesion
+                        _isLoading.value = true
+                        _error.value = null
+                    }
+                }
+            }
         }
+        val visible = miCarga != 0L
+        // D7 (Codex r5) y D16: el error de esta carga lo publica [terminarCarga] al final, sólo si es la última en terminar y
+        // sigue adentro quien la pidió; una carga de la sesión anterior no le deja su error a quien entró.
+        var miError: String? = null
         Log.d("📦", "Fetching products for venue: $venue")
 
         try {
@@ -103,6 +195,9 @@ class ProductsRepository @Inject constructor(
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venue/products")
                 .header("Authorization", "Bearer $token")
                 .apply { if (enSegundoPlano) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1") }
+                // D7 (Codex r4): la de fondo sale con el sello de quien la pidió; si mientras tanto entró otra persona por PIN,
+                // no sale con su sesión (`AuthInterceptor`). La que pide el cajero en Cobrar queda como siempre.
+                .apply { if (enSegundoPlano) conSello(sesion) }
                 .build()
 
             val response = withContext(Dispatchers.IO) {
@@ -118,6 +213,7 @@ class ProductsRepository @Inject constructor(
                 // Cada producto lleva la hora del catálogo con que se mostró su precio (también en el caché).
                 val activeProducts = result.data.filter { it.active != false }.map { it.copy(catalogAt = result.catalogAt) }
                 _products.value = activeProducts
+                marcarMenuNegado(false, venue, sesion)
 
                 // Extract unique categories
                 val cats = activeProducts
@@ -138,20 +234,27 @@ class ProductsRepository @Inject constructor(
 
                 Log.d("📦", "✅ Loaded ${activeProducts.size} products, ${cats.size} categories")
             } else if (sigueSiendo(venue)) {
-                if (visible) _error.value = "Error al cargar productos (${response.code})"
+                marcarMenuNegado(
+                    response.code == 403 && RespuestaProhibida.esFaltaDePermiso(response.body?.string().orEmpty(), "menu:read"),
+                    venue,
+                    sesion,
+                )
+                miError = "Error al cargar productos (${response.code})"
                 Log.e("📦", "❌ Products fetch failed: ${response.code}")
             }
         } catch (e: Exception) {
+            // D7 (Codex r2): sin red no se sabe si el menú se niega; «Etiquetas de precio» no dice un «no» viejo.
+            marcarMenuNegado(false, venue, sesion)
             // Sin red: si el cache ya hidrató, el catálogo sigue completo y NO
             // se muestra error de pantalla — solo queda el log.
             if (_products.value.isNotEmpty()) {
                 Log.w("📦", "⚠️ Sin red, operando con catálogo cacheado (${_products.value.size} productos)")
-            } else if (sigueSiendo(venue) && visible) {
-                _error.value = "Error de conexión al cargar productos"
+            } else {
+                miError = "Error de conexión al cargar productos"
             }
             Log.e("📦", "❌ Products fetch error: ${e.message}")
         } finally {
-            if (visible && sigueSiendo(venue)) _isLoading.value = false
+            if (visible) terminarCarga(miCarga, venue, sesion, miError)
         }
     }
 
@@ -292,8 +395,14 @@ class ProductsRepository @Inject constructor(
         _products.value = emptyList()
         _categories.value = emptyList()
         // Una petición del negocio anterior ya no apaga el indicador (ver `sigueSiendo`): se reinicia aquí.
-        _isLoading.value = false
-        _error.value = null
+        synchronized(candadoDeCarga) {
+            cargasEnCurso.clear()
+            _isLoading.value = false
+            _error.value = null
+        }
+        // D7 (Codex r2): el «no» del menú era de la sucursal anterior.
+        duenoDelNo = null
+        _menuNegado.value = false
     }
 }
 

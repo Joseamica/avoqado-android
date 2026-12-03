@@ -1,5 +1,6 @@
 package com.avoqado.pos.kds.domain
 
+import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.kds.data.KdsHttpException
 import com.avoqado.pos.printing.routing.StationInfo
 import org.junit.Assert.assertEquals
@@ -151,9 +152,19 @@ class KdsReglasTest {
             avisoDeFallo(KdsHttpException(403, RECHAZO_NO_LANZADA, "x"), AccionDeCocina.PANTALLA),
         )
         assertEquals(
-            AvisoDeCocina(TextosDeCocina.REQUIERE_PRO, esError = false),
+            AvisoDeCocina(TextosDeCocina.requierePlan("Pro"), esError = false),
             avisoDeFallo(KdsHttpException(403, RECHAZO_REQUIERE_PRO, "x"), AccionDeCocina.PANTALLA),
         )
+    }
+
+    @Test
+    fun `el rechazo por plan dice el plan que manda el servidor y nunca uno que no la trae`() {
+        assertEquals(
+            AvisoDeCocina("La pantalla de cocina es del plan Plus.", esError = false),
+            avisoDeFallo(KdsHttpException(403, RECHAZO_REQUIERE_PRO, "x"), AccionDeCocina.PANTALLA, "Plus"),
+        )
+        assertEquals("La pantalla de cocina es del plan Pro.", TextosDeCocina.requierePlan("Pro"))
+        assertEquals(PlanManager.NINGUN_PLAN, TextosDeCocina.requierePlan(PlanManager.NINGUN_PLAN))
     }
 
     @Test

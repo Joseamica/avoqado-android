@@ -3,6 +3,7 @@ package com.avoqado.pos.inventory.waste.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.inventory.waste.data.DesenlaceDeDescarte
 import com.avoqado.pos.inventory.waste.data.EstadoMerma
@@ -46,9 +47,9 @@ fun porSubir(filas: List<PendingWasteEntity>): Int =
     filas.count { it.estado != EstadoMerma.VOIDED && it.estado != EstadoMerma.APPLIED }
 
 /** Por qué una fila sigue en la cola. 🔴 Una fila en revisión dice QUÉ hacer: nunca un código crudo. */
-fun explicacionDeFila(fila: PendingWasteEntity): String = when (fila.estado) {
+fun explicacionDeFila(fila: PendingWasteEntity, plan: String = PLAN_DE_MERMA_DE_SIEMPRE): String = when (fila.estado) {
     EstadoMerma.SENDING -> TextosMerma.SUBIENDO
-    EstadoMerma.PLAN_BLOCKED -> TextosMerma.SE_SUBIRA_SIN_PLAN
+    EstadoMerma.PLAN_BLOCKED -> TextosMerma.conPlan(TextosMerma.SE_SUBIRA_SIN_PLAN, plan)
     EstadoMerma.VOIDED -> TextosMerma.ESTADO_DESCARTADA
     EstadoMerma.APPLIED -> TextosMerma.ESTADO_APLICADA
     EstadoMerma.NEEDS_REVIEW -> when (fila.ultimoCodigo) {
@@ -125,7 +126,7 @@ class PendingWasteViewModel @Inject constructor(
                 articulo = fila.itemName,
                 cantidad = "${fila.quantity} ${etiquetaDeUnidad(fila.unit)}",
                 motivo = WasteReason.porCodigo(fila.reasonCode)?.etiqueta ?: fila.reasonCode,
-                explicacion = explicacionDeFila(fila),
+                explicacion = explicacionDeFila(fila, planQueTraeLaMerma(PlanManager(secureStorage))),
                 propia = fila.staffId == yo,
                 // La que va en camino no se toca; lo cerrado ya no tiene nada que descartar.
                 sePuedeDescartar = fila.estado != EstadoMerma.SENDING && porSubir(listOf(fila)) == 1,

@@ -126,6 +126,10 @@ class KDSViewModel @Inject constructor(
     fun nextBoardPage() { _boardPaging.value.nextOffset?.let { boardOffset = it; viewModelScope.launch { refrescarTablero() } } }
     fun previousBoardPage() { boardOffset = maxOf(0, _boardPaging.value.offset - 100); viewModelScope.launch { refrescarTablero() } }
 
+    /** El plan que trae la pantalla de cocina, con el nombre que manda el servidor. */
+    val planDeCocina: String get() = planManager.requiredTierLabel("KITCHEN_DISPLAY") ?: "Pro"
+    val tierDeCocina: com.avoqado.pos.core.domain.PlanTier? get() = planManager.requiredTier("KITCHEN_DISPLAY")
+
     // MARK: - Estado
 
     private val _vista = MutableStateFlow<VistaDeCocina>(VistaDeCocina.ElegirEstacion(emptyList(), laGuardadaYaNoExiste = false))
@@ -1020,7 +1024,7 @@ class KDSViewModel @Inject constructor(
                     _exito.value = if (prender) TextosDeCocina.prendida(estacion.name) else TextosDeCocina.apagada(estacion.name)
                     refrescar()
                 }
-                .onFailure { e -> _aviso.value = avisoDeFallo(e, AccionDeCocina.PANTALLA) }
+                .onFailure { e -> _aviso.value = avisoDeFallo(e, AccionDeCocina.PANTALLA, planDeCocina) }
             _cambiandoPantalla.value = false
         }
     }

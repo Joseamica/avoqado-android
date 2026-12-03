@@ -132,6 +132,7 @@ class KDSViewModelTest {
         every { roleManager.role } returns "MANAGER"
         every { roleManager.canManagePrinters } returns true
         every { planManager.hasFeature("KITCHEN_DISPLAY") } returns true
+        every { planManager.requiredTierLabel("KITCHEN_DISPLAY") } returns "Pro"
         coEvery { repo.fetchOrders(any()) } returns lectura
         coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers {
             repo.fetchOrders(firstArg()).map { KDSRepository.BoardPage(it) }
@@ -363,6 +364,7 @@ class KDSViewModelTest {
         every { roleManager.role } returns "KITCHEN"
         every { roleManager.canManagePrinters } returns false
         every { planManager.hasFeature("KITCHEN_DISPLAY") } returns true
+        every { planManager.requiredTierLabel("KITCHEN_DISPLAY") } returns "Pro"
         coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(conTiempos))
         coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { repo.fetchOrders(firstArg()).map { KDSRepository.BoardPage(it) } }
         coEvery { repo.fetchDeliveryChannels() } returns Result.success(emptyList())
@@ -401,6 +403,7 @@ class KDSViewModelTest {
         every { roleManager.role } returns "KITCHEN"
         every { roleManager.canManagePrinters } returns false
         every { planManager.hasFeature("KITCHEN_DISPLAY") } returns true
+        every { planManager.requiredTierLabel("KITCHEN_DISPLAY") } returns "Pro"
         coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { repo.fetchOrders(firstArg()).map { KDSRepository.BoardPage(it) } }
         coEvery { repo.fetchDeliveryChannels() } returns Result.success(emptyList())
         val vm = KDSViewModel(

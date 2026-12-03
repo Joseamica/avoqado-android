@@ -3,6 +3,7 @@ package com.avoqado.pos.pos.presentation.checkout
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import com.avoqado.pos.core.domain.PlanTier
 import kotlinx.serialization.encodeToString
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -272,6 +273,8 @@ fun CheckoutScreen(
     val promosPlanPermitido = remember(promociones, estadoPromociones) {
         promotionsViewModel.planPermitido
     }
+    val promosPlanRequerido = remember(promociones, estadoPromociones) { promotionsViewModel.planRequerido }
+    val promosTierRequerido = remember(promociones, estadoPromociones) { promotionsViewModel.tierRequerido }
     val promosPuedeAplicar = remember(promociones, estadoPromociones) {
         promotionsViewModel.puedeAplicar
     }
@@ -897,6 +900,8 @@ fun CheckoutScreen(
                                         proximas = promociones.upcoming,
                                         estado = estadoPromociones,
                                         planPermitido = promosPlanPermitido,
+                                        planRequerido = promosPlanRequerido,
+                                        tierRequerido = promosTierRequerido,
                                         puedeAplicar = promosPuedeAplicar,
                                         onPromotionTap = onPromotionTap,
                                     )
@@ -942,6 +947,8 @@ fun CheckoutScreen(
                             proximas = promociones.upcoming,
                             estado = estadoPromociones,
                             planPermitido = promosPlanPermitido,
+                            planRequerido = promosPlanRequerido,
+                            tierRequerido = promosTierRequerido,
                             puedeAplicar = promosPuedeAplicar,
                             onPromotionTap = onPromotionTap,
                         )
@@ -1027,6 +1034,8 @@ fun CheckoutScreen(
                             // so future work just flips the `enabled` flag.
                         },
                         referralPlanAllowed = cartViewModel.referralPlanAllowed,
+                        referralPlanLabel = cartViewModel.referralPlanLabel,
+                        referralPlanTier = cartViewModel.referralPlanTier,
                         primaryActionLabel = etiquetaDelVale,
                         primaryActionEnabled = !areaOperationsState.issuing,
                         teclaCobrar = "F12",
@@ -1147,6 +1156,8 @@ fun CheckoutScreen(
                                     proximas = promociones.upcoming,
                                     estado = estadoPromociones,
                                     planPermitido = promosPlanPermitido,
+                                    planRequerido = promosPlanRequerido,
+                                    tierRequerido = promosTierRequerido,
                                     puedeAplicar = promosPuedeAplicar,
                                     onPromotionTap = onPromotionTap,
                                 )
@@ -1585,6 +1596,8 @@ fun CheckoutScreen(
             onClearReferral = { cartViewModel.clearReferral() },
             onForceOverrideReferral = { /* v1 placeholder */ },
             referralPlanAllowed = cartViewModel.referralPlanAllowed,
+            referralPlanLabel = cartViewModel.referralPlanLabel,
+            referralPlanTier = cartViewModel.referralPlanTier,
             onDismiss = { showIPhoneCart = false },
             primaryActionLabel = etiquetaDelVale,
             primaryActionEnabled = !areaOperationsState.issuing,
@@ -2896,6 +2909,8 @@ private fun IPhoneCartSheet(
     onClearReferral: () -> Unit = {},
     onForceOverrideReferral: () -> Unit = {},
     referralPlanAllowed: Boolean = true,
+    referralPlanLabel: String = "Pro",
+    referralPlanTier: PlanTier? = null,
     onDismiss: () -> Unit,
     primaryActionLabel: String? = null,
     primaryActionEnabled: Boolean = true,
@@ -2977,6 +2992,8 @@ private fun IPhoneCartSheet(
                 onClearReferral = onClearReferral,
                 onForceOverrideReferral = onForceOverrideReferral,
                 referralPlanAllowed = referralPlanAllowed,
+                referralPlanLabel = referralPlanLabel,
+                referralPlanTier = referralPlanTier,
                 primaryActionLabel = primaryActionLabel,
                 primaryActionEnabled = primaryActionEnabled,
             )

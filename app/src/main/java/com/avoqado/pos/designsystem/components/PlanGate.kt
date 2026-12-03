@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Icon
@@ -40,6 +41,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 // Tier accent colors (mirror the dashboard: Pro = emerald star, Premium = amber crown).
@@ -51,11 +54,33 @@ private data class TierBadgeStyle(
     val icon: ImageVector,
 )
 
-private fun styleForTier(requiredTierLabel: String): TierBadgeStyle =
-    if (requiredTierLabel.contains("Premium", ignoreCase = true)) {
-        TierBadgeStyle(accent = PremiumAccent, icon = Icons.Filled.WorkspacePremium)
+internal enum class EstiloDeCandado { PRO, PREMIUM, NINGUNO }
+
+/**
+ * El estilo sale del TIER, no del texto: el editor de planes puede llamar «Plus» al Premium. Sin [tier] (pantallas que
+ * todavía no lo pasan) se adivina por el texto, como antes.
+ */
+internal fun estiloDelCandado(tier: PlanTier?, etiqueta: String): EstiloDeCandado = when {
+    etiqueta == PlanManager.NINGUN_PLAN -> EstiloDeCandado.NINGUNO
+    tier != null -> if (tier.rank >= PlanTier.PREMIUM.rank) EstiloDeCandado.PREMIUM else EstiloDeCandado.PRO
+    etiqueta.contains("Premium", ignoreCase = true) -> EstiloDeCandado.PREMIUM
+    else -> EstiloDeCandado.PRO
+}
+
+/** El cuerpo del candado. Si ningún plan trae la función, no manda a mejorar el plan. */
+internal fun textoDelCandado(etiqueta: String): String =
+    if (etiqueta == PlanManager.NINGUN_PLAN) {
+        "Esta función no viene en ningún plan por ahora."
     } else {
-        TierBadgeStyle(accent = ProAccent, icon = Icons.Filled.Star)
+        "Esta función es parte del plan $etiqueta. Actívala desde tu dashboard web (Configuración → Plan)."
+    }
+
+@Composable
+private fun styleForTier(tier: PlanTier?, requiredTierLabel: String): TierBadgeStyle =
+    when (estiloDelCandado(tier, requiredTierLabel)) {
+        EstiloDeCandado.PREMIUM -> TierBadgeStyle(accent = PremiumAccent, icon = Icons.Filled.WorkspacePremium)
+        EstiloDeCandado.PRO -> TierBadgeStyle(accent = ProAccent, icon = Icons.Filled.Star)
+        EstiloDeCandado.NINGUNO -> TierBadgeStyle(accent = MaterialTheme.colorScheme.onSurfaceVariant, icon = Icons.Filled.Lock)
     }
 
 /**
@@ -68,8 +93,9 @@ private fun styleForTier(requiredTierLabel: String): TierBadgeStyle =
 fun TierBadge(
     tierLabel: String,
     modifier: Modifier = Modifier,
+    tier: PlanTier? = null,
 ) {
-    val style = styleForTier(tierLabel)
+    val style = styleForTier(tier, tierLabel)
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
@@ -115,6 +141,7 @@ fun PlanGate(
     featureName: String,
     requiredTierLabel: String,
     modifier: Modifier = Modifier,
+    tier: PlanTier? = null,
     content: @Composable () -> Unit,
 ) {
     if (!locked) {
@@ -165,6 +192,7 @@ fun PlanGate(
         PlanGateCard(
             featureName = featureName,
             requiredTierLabel = requiredTierLabel,
+            tier = tier,
             modifier = Modifier
                 .align(Alignment.Center)
                 .padding(AvoqadoTheme.spacing.xl),
@@ -181,9 +209,10 @@ fun PlanGate(
 private fun PlanGateCard(
     featureName: String,
     requiredTierLabel: String,
+    tier: PlanTier?,
     modifier: Modifier = Modifier,
 ) {
-    val style = styleForTier(requiredTierLabel)
+    val style = styleForTier(tier, requiredTierLabel)
     Surface(
         modifier = modifier.widthIn(max = 380.dp),
         shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.xl),
@@ -211,7 +240,11 @@ private fun PlanGateCard(
             }
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
             Text(
-                text = "INCLUIDO EN ${requiredTierLabel.uppercase()}",
+                text = if (requiredTierLabel == PlanManager.NINGUN_PLAN) {
+                    requiredTierLabel.uppercase()
+                } else {
+                    "INCLUIDO EN ${requiredTierLabel.uppercase()}"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp,
@@ -228,8 +261,7 @@ private fun PlanGateCard(
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             Text(
-                text = "Esta función es parte del plan $requiredTierLabel. " +
-                    "Actívala desde tu dashboard web (Configuración → Plan).",
+                text = textoDelCandado(requiredTierLabel),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -248,6 +280,7 @@ fun PlanGateScreen(
     featureName: String,
     requiredTierLabel: String,
     modifier: Modifier = Modifier,
+    tier: PlanTier? = null,
 ) {
     Box(
         modifier = modifier
@@ -258,6 +291,7 @@ fun PlanGateScreen(
         PlanGateCard(
             featureName = featureName,
             requiredTierLabel = requiredTierLabel,
+            tier = tier,
         )
     }
 }
@@ -270,16 +304,16 @@ fun PlanGateScreen(
 fun PlanGateInlineNote(
     requiredTierLabel: String,
     modifier: Modifier = Modifier,
+    tier: PlanTier? = null,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TierBadge(tierLabel = requiredTierLabel)
+        TierBadge(tierLabel = requiredTierLabel, tier = tier)
         Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
         Text(
-            text = "Esta función es parte del plan $requiredTierLabel. " +
-                "Actívala desde tu dashboard web (Configuración → Plan).",
+            text = textoDelCandado(requiredTierLabel),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),

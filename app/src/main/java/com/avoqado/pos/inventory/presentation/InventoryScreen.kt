@@ -3,6 +3,7 @@ package com.avoqado.pos.inventory.presentation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.designsystem.components.AvoqadoRefreshable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -322,6 +323,7 @@ private fun TabletInventoryLayout(
                         isSelected = section == selectedSection,
                         onClick = { onSectionSelected(section) },
                         tierBadgeLabel = sectionTierBadge(section, viewModel),
+                        tierBadgeTier = viewModel.inventoryTier,
                     )
                 }
             }
@@ -387,6 +389,7 @@ private fun PhoneInventoryLayout(
                     isSelected = section == selectedSection,
                     onClick = { onSectionSelected(section) },
                     tierBadgeLabel = sectionTierBadge(section, viewModel),
+                    tierBadgeTier = viewModel.inventoryTier,
                 )
             }
         }
@@ -415,6 +418,7 @@ private fun PhoneSectionChip(
     isSelected: Boolean,
     onClick: () -> Unit,
     tierBadgeLabel: String? = null,
+    tierBadgeTier: PlanTier? = null,
 ) {
     val backgroundColor = if (isSelected) {
         MaterialTheme.colorScheme.primary
@@ -446,7 +450,7 @@ private fun PhoneSectionChip(
             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
         )
         if (tierBadgeLabel != null) {
-            TierBadge(tierLabel = tierBadgeLabel)
+            TierBadge(tierLabel = tierBadgeLabel, tier = tierBadgeTier)
         }
     }
 }
@@ -493,6 +497,7 @@ private fun SectionRow(
     isSelected: Boolean,
     onClick: () -> Unit,
     tierBadgeLabel: String? = null,
+    tierBadgeTier: PlanTier? = null,
 ) {
     val bgColor = if (isSelected) {
         MaterialTheme.colorScheme.surfaceContainerLow
@@ -536,6 +541,7 @@ private fun SectionRow(
         if (tierBadgeLabel != null) {
             TierBadge(
                 tierLabel = tierBadgeLabel,
+                tier = tierBadgeTier,
                 modifier = Modifier.padding(end = AvoqadoTheme.spacing.md),
             )
         }
@@ -583,6 +589,7 @@ private fun SectionContent(
         locked = section in inventoryGatedSections && !viewModel.hasInventoryTracking,
         featureName = section.label,
         requiredTierLabel = viewModel.inventoryTierLabel,
+        tier = viewModel.inventoryTier,
     ) {
         val isManualRefreshing by viewModel.isManualRefreshing.collectAsState()
         val sectionBody: @Composable () -> Unit = {

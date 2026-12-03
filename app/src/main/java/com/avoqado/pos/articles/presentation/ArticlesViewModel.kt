@@ -14,6 +14,7 @@ import com.avoqado.pos.articles.data.model.ProductOption
 import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.data.model.RawMaterial
 import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -62,6 +63,8 @@ class ArticlesViewModel @Inject constructor(
     /** Tier label required for promotions ("Pro") for badges/upsell copy. */
     val promotionsTierLabel: String
         get() = planManager.requiredTierLabel("PROMOTIONS") ?: "Pro"
+    val promotionsTier: PlanTier?
+        get() = planManager.requiredTier("PROMOTIONS")
 
     // MARK: - Permisos por botón (hz:5fad4f26:D4)
 
@@ -95,6 +98,8 @@ class ArticlesViewModel @Inject constructor(
     val errorMessage = repository.errorMessage
     /** Sin red, la lista es el catálogo guardado: la pantalla lo DICE (IVA por producto, plan 7). */
     val vistaSinConexion = repository.vistaSinConexion
+    /** D7: las listas que el servidor le negó al puesto; su sección lo dice ([avisoDeListaNegada]) en vez del aviso global. */
+    val listasNegadas = repository.listasNegadas
 
     // MARK: - Local state
 
@@ -169,19 +174,50 @@ class ArticlesViewModel @Inject constructor(
                 }
                 ArticleSection.COUPONS -> {
                     repository.fetchCoupons()
-                    repository.fetchDiscounts()
+                    siPuede(puedeLeerDescuentos) { repository.fetchDiscounts() }
                 }
                 ArticleSection.OPTIONS -> {
                     repository.fetchProductOptions()
                 }
                 ArticleSection.CREDIT_PACKS -> {
                     repository.fetchCreditPacks()
-                    repository.fetchProducts()
+                    siPuede(puedeLeerElMenu) { repository.fetchProducts() }
                 }
                 ArticleSection.UNITS -> {
                     // Built-in units are always available; no fetch needed
                 }
             }
+        }
+    }
+
+    /**
+     * hz:5fad4f26:D7: ¿quien está adentro puede leer el menú? Una sola regla en la app: [RoleManager.canReadMenu] (`menu:read`,
+     * lo que el SERVIDOR pide para listar productos y categorías). Un puesto a la medida puede crear descuentos sin él.
+     */
+    val puedeLeerElMenu: Boolean
+        get() = roleManager.canReadMenu
+
+    /** hz:5fad4f26:D7: ¿puede ver los descuentos (`discounts:read`)? El selector del cupón los necesita. */
+    val puedeLeerDescuentos: Boolean
+        get() = roleManager.puedeEnArticulos("discounts:read")
+
+    /**
+     * hz:5fad4f26:D7: la lista de un SELECTOR (los descuentos del cupón, los productos del paquete) se pide sólo con su permiso
+     * de lectura: sin él no sale la petición, así que no hay 403 ni aviso global; el selector dice por qué está vacío.
+     */
+    private suspend fun siPuede(puede: Boolean, carga: suspend () -> Result<Unit>): Result<Unit> =
+        if (puede) carga() else Result.success(Unit)
+
+    /**
+     * hz:5fad4f26:D7: los productos y categorías que la hoja de descuento ofrece para elegir. Sin [puedeLeerElMenu] no sale la
+     * petición (sin ella no hay 403). Con él van de fondo, como toda lectura de una lista de Artículos: si el servidor aun así
+     * dice que no (le quitaron el permiso después de entrar), su 403 no abre el aviso global encima de una hoja permitida.
+     */
+    fun cargarListasDelDescuento() {
+        if (!puedeLeerElMenu) return
+        viewModelScope.launch {
+            repository.fetchProducts()
+            repository.fetchCategories()
         }
     }
 
@@ -194,9 +230,9 @@ class ArticlesViewModel @Inject constructor(
         ArticleSection.CATEGORIES -> repository.fetchCategories()
         ArticleSection.MODIFIERS -> repository.fetchModifierGroups()
         ArticleSection.DISCOUNTS -> repository.fetchDiscounts()
-        ArticleSection.COUPONS -> combine(repository.fetchCoupons(), repository.fetchDiscounts())
+        ArticleSection.COUPONS -> combine(repository.fetchCoupons(), siPuede(puedeLeerDescuentos) { repository.fetchDiscounts() })
         ArticleSection.OPTIONS -> repository.fetchProductOptions()
-        ArticleSection.CREDIT_PACKS -> combine(repository.fetchCreditPacks(), repository.fetchProducts())
+        ArticleSection.CREDIT_PACKS -> combine(repository.fetchCreditPacks(), siPuede(puedeLeerElMenu) { repository.fetchProducts() })
         // Unidades integradas: no hay nada remoto que refrescar.
         ArticleSection.UNITS -> Result.success(Unit)
     }
@@ -744,6 +780,12 @@ class ArticlesViewModel @Inject constructor(
         requiresApproval: Boolean,
         targetItemIds: List<String> = emptyList(),
         targetCategoryIds: List<String> = emptyList(),
+        /**
+         * hz:5fad4f26:D7 (Codex r1): `false` si la persona no tocó el alcance ni su selección. Entonces no se mandan `scope` ni
+         * los ids: el servidor escribe lo que llega, y reenviar lo que había al abrir deshacía un cambio que el dueño hizo en
+         * el panel mientras tanto.
+         */
+        enviarAlcance: Boolean = true,
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_DESCUENTO, onResult)) return
@@ -760,15 +802,15 @@ class ArticlesViewModel @Inject constructor(
                     put("name", name)
                     put("type", typeString)
                     put("value", resolvedValue)
-                    put("scope", scope.name)
+                    if (enviarAlcance) put("scope", scope.name)
                     put("active", active)
                     put("requiresApproval", requiresApproval)
-                    if (scope == DiscountScope.ITEM) {
+                    if (enviarAlcance && scope == DiscountScope.ITEM) {
                         putJsonArray("targetItemIds") {
                             targetItemIds.forEach { add(it) }
                         }
                     }
-                    if (scope == DiscountScope.CATEGORY) {
+                    if (enviarAlcance && scope == DiscountScope.CATEGORY) {
                         putJsonArray("targetCategoryIds") {
                             targetCategoryIds.forEach { add(it) }
                         }
@@ -1055,3 +1097,28 @@ internal fun motivoDeGrupoInvalido(nombre: String, multiple: Boolean, minimo: In
 private const val NOMBRE_DE_OPCION_MAX = 255
 
 private fun enCentavos(precio: Double): Boolean = kotlin.math.abs(precio * 100 - kotlin.math.round(precio * 100)) < 1e-6
+
+/**
+ * hz:5fad4f26:D7: lo que dice una sección cuya lista el SERVIDOR le negó al puesto ([ArticlesViewModel.listasNegadas]), en vez
+ * de «No hay …» (sería mentira) y del aviso global. Si aun así puede crear, se lo dice. PURA.
+ */
+internal fun avisoDeListaNegada(seccion: ArticleSection, puedeCrear: Boolean): String {
+    val (lasCosas, crear) = when (seccion) {
+        ArticleSection.PRODUCTS -> "los artículos" to "crear artículos"
+        ArticleSection.CATEGORIES -> "las categorías" to "crear categorías"
+        ArticleSection.MODIFIERS -> "los modificadores" to "crear modificadores"
+        ArticleSection.DISCOUNTS -> "los descuentos" to "crear descuentos"
+        ArticleSection.COUPONS -> "los cupones" to "crear cupones"
+        ArticleSection.CREDIT_PACKS -> "los paquetes de crédito" to "crear paquetes de crédito"
+        ArticleSection.OPTIONS, ArticleSection.UNITS -> "esta lista" to "agregar"
+    }
+    return if (puedeCrear) "Tu puesto puede $crear pero no ver la lista." else "Tu puesto no puede ver $lasCosas."
+}
+
+/**
+ * hz:5fad4f26:D7 (Codex r1): ¿un selector tiene su lista? Con el permiso de lectura que guardó el POS Y sin un «no» del
+ * servidor para esas [listas] ([ArticlesViewModel.listasNegadas]): si el permiso guardado quedó viejo, el selector se porta
+ * igual que sin permiso, con el mismo texto. PURA.
+ */
+internal fun selectorDisponible(permisoLocal: Boolean, negadas: Set<ArticleSection>, vararg listas: ArticleSection): Boolean =
+    permisoLocal && listas.none { it in negadas }

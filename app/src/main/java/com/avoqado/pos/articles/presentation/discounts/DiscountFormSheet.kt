@@ -31,11 +31,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.AdminDiscount
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.DiscountScope
 import com.avoqado.pos.articles.data.model.DiscountType
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Info
@@ -51,6 +52,11 @@ fun DiscountFormSheet(
     val isSaving by viewModel.isSaving.collectAsState()
     val products by viewModel.products.collectAsState()
     val categories by viewModel.categories.collectAsState()
+    // hz:5fad4f26:D7: elegir artículos o categorías pide leer el menú; sin él, sólo «Orden» (o el alcance que ya tenía).
+    // También si el servidor ya negó esas listas aunque el permiso guardado en el POS diga que sí (Codex r1).
+    val permisoDelMenu = remember { viewModel.puedeLeerElMenu }
+    val negadas by viewModel.listasNegadas.collectAsState()
+    val puedeLeerElMenu = selectorDisponible(permisoDelMenu, negadas, ArticleSection.PRODUCTS, ArticleSection.CATEGORIES)
 
     var name by remember { mutableStateOf(discount?.name ?: "") }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -81,10 +87,19 @@ fun DiscountFormSheet(
         else -> true
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.loadSectionData(ArticleSection.PRODUCTS)
-        viewModel.loadSectionData(ArticleSection.CATEGORIES)
+    LaunchedEffect(Unit) { viewModel.cargarListasDelDescuento() }
+
+    // D7 (Codex r2 y r3): si el «no» del menú llega con la hoja abierta, lo que ya no se ve no se guarda. Al editar, el
+    // alcance vuelve al guardado (si el elegido ya no se puede) y la selección a la guardada; en uno nuevo el alcance no
+    // cambia solo: se limpia su selección y «Crear» queda apagado ([alcanceValido]) hasta que elija «Orden».
+    LaunchedEffect(puedeLeerElMenu) {
+        if (!puedeLeerElMenu) {
+            scope = alcanceAlPerderElMenu(scope, discount?.discountScope)
+            selectedTargetItemIds = discount?.targetItemIds?.toSet() ?: emptySet()
+            selectedTargetCategoryIds = discount?.targetCategoryIds?.toSet() ?: emptySet()
+        }
     }
+    val alcanceValido = alcanceElegible(scope, puedeLeerElMenu, discount?.discountScope)
 
     if (saveError != null) {
         AvoqadoDialog(
@@ -122,6 +137,8 @@ fun DiscountFormSheet(
                     requiresApproval = requiresApproval,
                     targetItemIds = selectedTargetItemIds.toList(),
                     targetCategoryIds = selectedTargetCategoryIds.toList(),
+                    // D7 (Codex r1): si no tocó el alcance ni su selección, no se reenvían.
+                    enviarAlcance = alcanceTocado(discount, scope, selectedTargetItemIds, selectedTargetCategoryIds),
                     onResult = handle,
                 )
             } else {
@@ -138,7 +155,7 @@ fun DiscountFormSheet(
                 )
             }
         },
-        primaryActionEnabled = name.isNotBlank() && !isSaving && hasValidTargets,
+        primaryActionEnabled = name.isNotBlank() && !isSaving && hasValidTargets && alcanceValido,
     ) {
         Column(
             modifier = Modifier
@@ -222,13 +239,23 @@ fun DiscountFormSheet(
                         FilterChip(
                             selected = scope == ds,
                             onClick = { scope = ds },
+                            enabled = alcanceElegible(ds, puedeLeerElMenu, discount?.discountScope),
                             label = { Text(ds.label) },
                         )
                     }
                 }
+
+                avisoSinMenu(puedeLeerElMenu, discount?.discountScope, scope)?.let { aviso ->
+                    Text(
+                        text = aviso,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
-            if (scope == DiscountScope.ITEM) {
+            // Sin leer el menú no hay lista que enseñar: la selección que ya tenía se guarda tal cual (D7).
+            if (scope == DiscountScope.ITEM && puedeLeerElMenu) {
                 Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                     Text(
                         text = "ARTÍCULOS OBJETIVO",
@@ -265,7 +292,7 @@ fun DiscountFormSheet(
                 }
             }
 
-            if (scope == DiscountScope.CATEGORY) {
+            if (scope == DiscountScope.CATEGORY && puedeLeerElMenu) {
                 Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                     Text(
                         text = "CATEGORIAS OBJETIVO",
@@ -362,4 +389,55 @@ fun DiscountFormSheet(
             }
         }
     }
+}
+
+/**
+ * hz:5fad4f26:D7 (Codex r1): ¿la persona cambió el alcance o su selección respecto de lo que trajo [guardado]? Si no, al editar
+ * no se mandan `scope` ni los ids. Sólo cuenta la selección del alcance FINAL: lo que probó en otro alcance y descartó no se
+ * manda, así que no debe forzar a reenviar la selección vieja (Codex r2). PURA.
+ */
+internal fun alcanceTocado(guardado: AdminDiscount, alcance: DiscountScope, itemIds: Set<String>, categoryIds: Set<String>): Boolean =
+    alcance != guardado.discountScope || when (alcance) {
+        DiscountScope.ITEM -> itemIds != guardado.targetItemIds.orEmpty().toSet()
+        DiscountScope.CATEGORY -> categoryIds != guardado.targetCategoryIds.orEmpty().toSet()
+        else -> false
+    }
+
+/**
+ * hz:5fad4f26:D7 (Codex r2 y r3): el alcance cuando llega el «no» del menú con la hoja abierta.
+ * - Al editar, si el elegido ya no se puede elegir (artículos o categorías que no son los guardados), vuelve al GUARDADO:
+ *   pasarlo a «Orden» dejaba el descuento para toda la cuenta al guardar.
+ * - En uno nuevo no cambia solo: la persona elige «Orden»; mientras, «Crear» queda apagado. PURA.
+ */
+internal fun alcanceAlPerderElMenu(alcance: DiscountScope, alcanceGuardado: DiscountScope?): DiscountScope = when {
+    alcanceGuardado == null -> alcance
+    alcanceElegible(alcance, puedeLeerElMenu = false, alcanceGuardado = alcanceGuardado) -> alcance
+    else -> alcanceGuardado
+}
+
+/** Los alcances que se eligen de una lista del menú (`menu:read`). */
+private fun DiscountScope.pideElMenu(): Boolean = this == DiscountScope.ITEM || this == DiscountScope.CATEGORY
+
+/**
+ * hz:5fad4f26:D7: ¿se puede elegir [alcance]? Sin leer el menú, sólo los que no piden una lista del menú, o el que el descuento
+ * ya tenía guardado (se abre y se guarda con su selección intacta). PURA.
+ */
+internal fun alcanceElegible(alcance: DiscountScope, puedeLeerElMenu: Boolean, alcanceGuardado: DiscountScope?): Boolean =
+    puedeLeerElMenu || !alcance.pideElMenu() || alcance == alcanceGuardado
+
+/** hz:5fad4f26:D7: lo que la hoja le dice a quien no puede leer el menú, bajo «Alcance»; `null` si puede. PURA. */
+internal fun avisoSinMenu(
+    puedeLeerElMenu: Boolean,
+    alcanceGuardado: DiscountScope?,
+    /** D7 (Codex r3): en uno nuevo que se quedó en «Artículo» o «Categoría», se le dice cómo crearlo. */
+    alcanceActual: DiscountScope? = null,
+): String? = when {
+    puedeLeerElMenu -> null
+    alcanceGuardado == DiscountScope.ITEM ->
+        "Tu puesto no puede ver el menú: este descuento conserva los artículos que ya tiene, pero no los puedes cambiar."
+    alcanceGuardado == DiscountScope.CATEGORY ->
+        "Tu puesto no puede ver el menú: este descuento conserva las categorías que ya tiene, pero no las puedes cambiar."
+    alcanceActual?.pideElMenu() == true ->
+        "Tu puesto no puede ver el menú: este descuento sólo puede ser para toda la cuenta. Elige «${DiscountScope.ORDER.label}» para crearlo."
+    else -> "Tu puesto no puede ver el menú: este descuento sólo puede ser para toda la cuenta."
 }

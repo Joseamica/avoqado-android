@@ -318,6 +318,20 @@ class OrdersFiltroSinRedTest {
         assertEquals(TextosDeCuentaSinRed.copiaDeLas(horaDeLaCopia(1_000_000_000L, storage.venueTimezone)), pedidos.lista.value.aviso)
     }
 
+    // D9: lo que trae la página tardía queda guardado, y volver a «Todos» lee lo guardado.
+    @Test fun `una pagina tardia con una cuenta pendiente queda guardada y al volver a Todos se ve`() = runTest {
+        val pedidos = segundaPaginaTrasLaCaida(
+            OrderPage(listOf(cuenta("P2")), total = 2, page = 2, pageCount = 2),
+            inicial = listOf(cuenta("A1")),
+        )
+        assertEquals("bajo «Completados» sigue el aviso", tapada, pedidos.lista.value)
+
+        pedidos.setStatusFilter(null)
+        runCurrent()
+        assertEquals(listOf("A1", "P2"), pedidos.pintadas().sorted())
+        assertEquals(TextosDeCuentaSinRed.copiaDeLas(horaDeLaCopia(1_000_000_000L, storage.venueTimezone)), pedidos.lista.value.aviso)
+    }
+
     @Test fun `la segunda pagina tardia si retira de la copia la cuenta pagada`() = runTest {
         segundaPaginaTrasLaCaida(
             OrderPage(listOf(cuenta("X", "COMPLETED", "PAID")), total = 2, page = 2, pageCount = 2), // otra caja ya la liquidó
