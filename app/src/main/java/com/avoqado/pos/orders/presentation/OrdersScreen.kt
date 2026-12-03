@@ -698,7 +698,8 @@ fun OrderDetailView(
             // la acción de "algo salió mal con ESTA cuenta", no un dato más de la orden.
             // hz:06263b22:D1: el ticket primero (lo que la cajera busca); la comanda sólo si el negocio tiene cocina.
             if (ticket != null) ImprimirTicketSection(ticket)
-            if (onReimprimirComanda != null) {
+            // Codex código r2 #2: el resultado de una comanda se dice aunque el botón ya no se ofrezca.
+            if (onReimprimirComanda != null || mensajeDeReimpresion != null) {
                 ReprintComandaSection(
                     isReimprimiendoComanda = isReimprimiendoComanda,
                     mensajeDeReimpresion = mensajeDeReimpresion,
@@ -969,12 +970,13 @@ private fun TotalRow(label: String, amount: String) {
 private fun ReprintComandaSection(
     isReimprimiendoComanda: Boolean,
     mensajeDeReimpresion: String?,
-    onReimprimirComanda: () -> Unit,
+    /** null = el negocio no tiene cocina: sólo se dice el resultado de la última comanda, si lo hay. */
+    onReimprimirComanda: (() -> Unit)?,
     /** Con «Imprimir ticket» arriba, la comanda va como botón de contorno: una sola acción principal. */
     secundario: Boolean = false,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-        if (secundario) {
+        if (onReimprimirComanda != null && secundario) {
             androidx.compose.material3.OutlinedButton(
                 onClick = onReimprimirComanda,
                 enabled = !isReimprimiendoComanda,
@@ -983,7 +985,7 @@ private fun ReprintComandaSection(
             ) {
                 Text(if (isReimprimiendoComanda) "Reimprimiendo comanda…" else "Reimprimir comanda")
             }
-        } else {
+        } else if (onReimprimirComanda != null) {
             PrimaryButton(
                 text = "Reimprimir comanda",
                 onClick = onReimprimirComanda,
@@ -1015,34 +1017,38 @@ private fun ReprintComandaSection(
 
 /** Lo que la sección del ticket necesita del ViewModel; null = no se ofrece. */
 class TicketDelPedido(
+    val cobros: List<OrderPaymentInfo>,
     val imprimiendo: Boolean,
     val aviso: com.avoqado.pos.transactions.data.model.ResultadoDeReimpresion?,
-    val onImprimir: () -> Unit,
+    val onImprimir: (paymentId: String) -> Unit,
 )
 
 @Composable
 private fun ticketDelPedido(viewModel: OrdersViewModel, pedido: OrderDetail): TicketDelPedido? {
     val imprimiendo by viewModel.imprimiendoTicket.collectAsState()
     val aviso by viewModel.avisoDelTicket.collectAsState()
-    if (!viewModel.puedeImprimirTicket(pedido)) return null
-    return TicketDelPedido(imprimiendo, aviso) { viewModel.imprimirTicket(pedido.id) }
+    val cobros = viewModel.cobrosConTicket(pedido).ifEmpty { return null }
+    return TicketDelPedido(cobros, imprimiendo, aviso) { viewModel.imprimirTicket(pedido.id, it) }
 }
 
 /**
  * El mismo ticket que Ventas › ⋮ › Imprimir, en la impresora de recibos de esta caja. Antes, en una cafetería sin cocina, el
- * único botón de imprimir del pedido era «Reimprimir comanda». El aviso pinta su TONO, como Ventas: verde salió, ámbar salió
- * sin QR o sin red (estado normal), rojo no salió.
+ * único botón de imprimir del pedido era «Reimprimir comanda». Un botón por cobro, como Ventas: con uno solo dice «Imprimir
+ * ticket»; pagada en partes, cada botón dice cuál («Imprimir ticket · Efectivo $60.00»). El aviso pinta su TONO, como
+ * Ventas: verde salió, ámbar salió sin QR o sin red (estado normal), rojo no salió.
  */
 @Composable
 private fun ImprimirTicketSection(ticket: TicketDelPedido) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-        PrimaryButton(
-            text = "Imprimir ticket",
-            onClick = ticket.onImprimir,
-            enabled = !ticket.imprimiendo,
-            isLoading = ticket.imprimiendo,
-            fullWidth = true,
-        )
+        ticket.cobros.forEach { cobro ->
+            PrimaryButton(
+                text = if (ticket.cobros.size == 1) "Imprimir ticket" else "Imprimir ticket · ${cobro.methodLabel} ${"$%,.2f".format(cobro.amount)}",
+                onClick = { ticket.onImprimir(cobro.id) },
+                enabled = !ticket.imprimiendo,
+                isLoading = ticket.imprimiendo && ticket.cobros.size == 1,
+                fullWidth = true,
+            )
+        }
         ticket.aviso?.let { aviso ->
             Text(
                 text = aviso.mensaje,

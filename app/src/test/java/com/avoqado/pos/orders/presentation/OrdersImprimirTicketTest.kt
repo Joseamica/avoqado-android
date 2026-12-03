@@ -25,6 +25,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -81,6 +82,7 @@ class OrdersImprimirTicketTest {
         every { printer.savedPrinters } returns guardadas
         every { printConfigRepository.config } returns config
         every { printConfigRepository.descargada } returns descargada
+        coEvery { printConfigRepository.refresh(any()) } returns Unit
         every { roleManager.hasVenuePermission("payments:read", any()) } returns true
         coEvery { transactions.fetchReceiptLink(any()) } returns ResultadoLigaRecibo.SinRed
         coEvery { transactions.leerDetalle(any(), any(), any()) } answers {
@@ -112,7 +114,7 @@ class OrdersImprimirTicketTest {
         val vm = vm()
         vm.elegir(pedidoCon(cobro("pago-1", 135.0)))
 
-        vm.imprimirTicket("orden-1")
+        vm.imprimirTicket("orden-1", "pago-1")
         advanceUntilIdle()
 
         coVerify(exactly = 1) { printer.manualPrintReceipt(any()) }
@@ -123,18 +125,39 @@ class OrdersImprimirTicketTest {
     }
 
     @Test
-    fun `dos cobros imprimen dos tickets y la devolucion no`() = runTest {
-        coEvery { transactions.fetchReceiptLink(any()) } returns ResultadoLigaRecibo.FalloDelServidor(404)
+    fun `un boton por cobro con los mismos cobros que Ventas`() {
         val vm = vm()
-        vm.elegir(pedidoCon(cobro("pago-1", 60.0), cobro("pago-2", 75.0), cobro("devolucion", -60.0), cobro("fallido", 10.0, "FAILED")))
+        val pedido = pedidoCon(
+            cobro("pago-1", 60.0), cobro("pago-2", 75.0), cobro("devolucion", -60.0), cobro("fallido", 10.0, "FAILED"),
+            cobro("en-vuelo", 20.0, "PROCESSING"), cobro("cortesia", 0.0), cobro("propina", 0.0, propina = 50.0),
+            cobro("viejo", 80.0, "REFUNDED"), cobro("devolucion-propina", 0.0, propina = -10.0),
+        )
+        assertEquals(listOf("pago-1", "pago-2", "cortesia", "propina", "viejo"), vm.cobrosConTicket(pedido).map { it.id })
+    }
 
-        vm.imprimirTicket("orden-1")
+    @Test
+    fun `en una venta pagada en partes cada boton imprime solo su cobro`() = runTest {
+        val vm = vm()
+        vm.elegir(pedidoCon(cobro("pago-1", 60.0), cobro("pago-2", 75.0)))
+
+        vm.imprimirTicket("orden-1", "pago-2")
         advanceUntilIdle()
 
-        coVerify(exactly = 2) { printer.manualPrintReceipt(any()) }
-        coVerify(exactly = 0) { transactions.leerDetalle("devolucion", any(), any()) }
-        coVerify(exactly = 0) { transactions.leerDetalle("fallido", any(), any()) }
-        assertTrue(vm.avisoDelTicket.value!!.mensaje.startsWith("2 tickets impresos"))
+        coVerify(exactly = 1) { printer.manualPrintReceipt(any()) }
+        coVerify(exactly = 0) { transactions.leerDetalle("pago-1", any(), any()) }
+        coVerify(exactly = 1) { transactions.leerDetalle("pago-2", any(), any()) }
+    }
+
+    @Test
+    fun `una devolucion no se imprime aunque se pida`() = runTest {
+        val vm = vm()
+        vm.elegir(pedidoCon(cobro("pago-1", 60.0), cobro("devolucion", -60.0)))
+
+        vm.imprimirTicket("orden-1", "devolucion")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { transactions.leerDetalle(any(), any(), any()) }
+        coVerify(exactly = 0) { printer.manualPrintReceipt(any()) }
     }
 
     @Test
@@ -143,7 +166,7 @@ class OrdersImprimirTicketTest {
         val vm = vm()
         vm.elegir(pedidoCon(cobro("pago-1", 135.0)))
 
-        vm.imprimirTicket("orden-1")
+        vm.imprimirTicket("orden-1", "pago-1")
         advanceUntilIdle()
 
         coVerify(exactly = 0) { printer.manualPrintReceipt(any()) }
@@ -157,7 +180,7 @@ class OrdersImprimirTicketTest {
         val vm = vm()
         vm.elegir(pedidoCon(cobro("pago-1", 135.0)))
 
-        vm.imprimirTicket("orden-1")
+        vm.imprimirTicket("orden-1", "pago-1")
         advanceUntilIdle()
 
         coVerify(exactly = 0) { printer.manualPrintReceipt(any()) }
@@ -165,79 +188,16 @@ class OrdersImprimirTicketTest {
     }
 
     @Test
-    fun `si el segundo no sale dice cuantos salieron y se detiene`() = runTest {
-        coEvery { printer.manualPrintReceipt(any()) } returnsMany listOf(
-            PrinterService.PrintOutcome.Printed(1), PrinterService.PrintOutcome.OutOfPaper,
-        )
+    fun `sin papel lo dice en rojo`() = runTest {
+        coEvery { printer.manualPrintReceipt(any()) } returns PrinterService.PrintOutcome.OutOfPaper
         val vm = vm()
-        vm.elegir(pedidoCon(cobro("pago-1", 60.0), cobro("pago-2", 75.0), cobro("pago-3", 10.0)))
+        vm.elegir(pedidoCon(cobro("pago-1", 135.0)))
 
-        vm.imprimirTicket("orden-1")
+        vm.imprimirTicket("orden-1", "pago-1")
         advanceUntilIdle()
 
-        coVerify(exactly = 2) { printer.manualPrintReceipt(any()) }
         assertEquals(TonoDelAviso.ERROR, vm.avisoDelTicket.value?.tono)
-        assertEquals(
-            "Se imprimió 1 de 3 — sin QR de facturación (sin conexión). La impresora no tiene papel. " +
-                "Toca «Imprimir ticket» para el que falta.",
-            vm.avisoDelTicket.value?.mensaje,
-        )
-
-        // Codex plan r1 #3: al reintentar salen sólo los dos que faltaron, no otra vez el primero.
-        coEvery { printer.manualPrintReceipt(any()) } returns PrinterService.PrintOutcome.Printed(1)
-        vm.imprimirTicket("orden-1")
-        advanceUntilIdle()
-        coVerify(exactly = 1) { transactions.leerDetalle("pago-1", any(), any()) }
-        coVerify(exactly = 2) { transactions.leerDetalle("pago-2", any(), any()) }
-        coVerify(exactly = 1) { transactions.leerDetalle("pago-3", any(), any()) }
-        assertTrue(vm.avisoDelTicket.value!!.mensaje.startsWith("2 tickets impresos"))
-
-        // Ya salieron todos: el siguiente toque es una reimpresión completa.
-        vm.imprimirTicket("orden-1")
-        advanceUntilIdle()
-        coVerify(exactly = 2) { transactions.leerDetalle("pago-1", any(), any()) }
-    }
-
-    @Test
-    fun `el reintento imprime lo que falta y tambien un cobro que llego despues pero no repite lo que salio`() = runTest {
-        // Codex código r1 #3: sale A, falla B, llega C; el reintento saca B y C, nunca otra vez A.
-        coEvery { printer.manualPrintReceipt(any()) } returnsMany listOf(
-            PrinterService.PrintOutcome.Printed(1), PrinterService.PrintOutcome.OutOfPaper,
-        )
-        val vm = vm()
-        vm.elegir(pedidoCon(cobro("A", 60.0), cobro("B", 75.0)))
-        vm.imprimirTicket("orden-1")
-        advanceUntilIdle()
-
-        coEvery { printer.manualPrintReceipt(any()) } returns PrinterService.PrintOutcome.Printed(1)
-        vm.elegir(pedidoCon(cobro("A", 60.0), cobro("B", 75.0), cobro("C", 20.0)))
-        vm.imprimirTicket("orden-1")
-        advanceUntilIdle()
-
-        coVerify(exactly = 1) { transactions.leerDetalle("A", any(), any()) }
-        coVerify(exactly = 2) { transactions.leerDetalle("B", any(), any()) }
-        coVerify(exactly = 1) { transactions.leerDetalle("C", any(), any()) }
-        assertTrue(vm.avisoDelTicket.value!!.mensaje.startsWith("2 tickets impresos"))
-    }
-
-    @Test
-    fun `si falla a medias y el primero salio sin QR el aviso lo sigue diciendo`() = runTest {
-        // Codex código r1 #4. Con la liga obtenida no hay sufijo.
-        coEvery { transactions.fetchReceiptLink(any()) } returns ResultadoLigaRecibo.Obtenida(
-            com.avoqado.pos.transactions.data.model.ReceiptLink(receiptUrl = "https://r"),
-        )
-        coEvery { printer.manualPrintReceipt(any()) } returnsMany listOf(
-            PrinterService.PrintOutcome.Printed(1), PrinterService.PrintOutcome.OutOfPaper,
-        )
-        val vm = vm()
-        vm.elegir(pedidoCon(cobro("A", 60.0), cobro("B", 75.0)))
-        vm.imprimirTicket("orden-1")
-        advanceUntilIdle()
-
-        assertEquals(
-            "Se imprimió 1 de 2. La impresora no tiene papel. Toca «Imprimir ticket» para el que falta.",
-            vm.avisoDelTicket.value?.mensaje,
-        )
+        assertEquals("La impresora no tiene papel", vm.avisoDelTicket.value?.mensaje)
     }
 
     @Test
@@ -245,12 +205,13 @@ class OrdersImprimirTicketTest {
         val suelta = CompletableDeferred<Unit>()
         coEvery { printer.manualPrintReceipt(any()) } coAnswers { suelta.await(); PrinterService.PrintOutcome.Printed(1) }
         val vm = vm()
-        vm.elegir(pedidoCon(cobro("pago-1", 135.0)))
+        vm.elegir(pedidoCon(cobro("pago-1", 135.0), cobro("pago-2", 20.0)))
 
-        vm.imprimirTicket("orden-1")
+        vm.imprimirTicket("orden-1", "pago-1")
         advanceUntilIdle()
         assertTrue(vm.imprimiendoTicket.value)
-        vm.imprimirTicket("orden-1")
+        vm.imprimirTicket("orden-1", "pago-1")
+        vm.imprimirTicket("orden-1", "pago-2")
         suelta.complete(Unit)
         advanceUntilIdle()
 
@@ -262,7 +223,7 @@ class OrdersImprimirTicketTest {
     fun `el aviso es del pedido que lo pidio`() = runTest {
         val vm = vm()
         vm.elegir(pedidoCon(cobro("pago-1", 135.0)))
-        vm.imprimirTicket("orden-1")
+        vm.imprimirTicket("orden-1", "pago-1")
         advanceUntilIdle()
 
         vm.elegir(OrderDetail(id = "orden-2", payments = listOf(cobro("pago-9", 20.0))))
@@ -270,45 +231,23 @@ class OrdersImprimirTicketTest {
     }
 
     @Test
-    fun `una cortesia en cero y un cobro de solo propina tambien tienen ticket como en Ventas`() = runTest {
-        val vm = vm()
-        assertTrue(vm.puedeImprimirTicket(pedidoCon(cobro("cortesia", 0.0))))
-        vm.elegir(pedidoCon(cobro("propina", 0.0, propina = 50.0), cobro("viejo", 80.0, status = "REFUNDED"), cobro("en-vuelo", 20.0, status = "PROCESSING")))
-
-        vm.imprimirTicket("orden-1")
-        advanceUntilIdle()
-
-        coVerify(exactly = 1) { transactions.leerDetalle("propina", any(), any()) }
-        coVerify(exactly = 1) { transactions.leerDetalle("viejo", any(), any()) }
-        coVerify(exactly = 0) { transactions.leerDetalle("en-vuelo", any(), any()) }
-        assertFalse(vm.puedeImprimirTicket(pedidoCon(cobro("devolucion-propina", 0.0, propina = -10.0))))
-    }
-
-    @Test
     fun `una cuenta que todavia debe no ofrece ticket`() {
         val vm = vm()
-        assertFalse(vm.puedeImprimirTicket(pedidoCon(cobro("abono", 100.0)).copy(paymentStatus = "PARTIAL")))
-        assertFalse(vm.puedeImprimirTicket(pedidoCon(cobro("abono", 100.0)).copy(paymentStatus = "PENDING")))
-        assertTrue(vm.puedeImprimirTicket(pedidoCon(cobro("pago", 100.0)).copy(paymentStatus = "PAID")))
-    }
-
-    @Test
-    fun `sin cobros el pedido no ofrece ticket`() {
-        val vm = vm()
-        assertFalse(vm.puedeImprimirTicket(pedidoCon()))
-        assertFalse(vm.puedeImprimirTicket(pedidoCon(cobro("devolucion", -60.0))))
-        assertTrue(vm.puedeImprimirTicket(pedidoCon(cobro("pago-1", 135.0))))
+        assertTrue(vm.cobrosConTicket(pedidoCon(cobro("abono", 100.0)).copy(paymentStatus = "PARTIAL")).isEmpty())
+        assertTrue(vm.cobrosConTicket(pedidoCon(cobro("abono", 100.0)).copy(paymentStatus = "PENDING")).isEmpty())
+        assertEquals(1, vm.cobrosConTicket(pedidoCon(cobro("pago", 100.0)).copy(paymentStatus = "PAID")).size)
     }
 
     @Test
     fun `sin permiso de ver los cobros no se ofrece`() {
         every { roleManager.hasVenuePermission("payments:read", any()) } returns false
-        assertFalse(vm().puedeImprimirTicket(pedidoCon(cobro("pago-1", 135.0))))
+        assertTrue(vm().cobrosConTicket(pedidoCon(cobro("pago-1", 135.0))).isEmpty())
     }
 
     @Test
     fun `la comanda solo se ofrece si el negocio tiene cocina`() = runTest {
         val vm = vm()
+        backgroundScope.launch { vm.ofreceComanda.collect {} }
         // Sólo «Sin comanda» y la de recibos: negocio sin cocina (la regla con la que el cobro ya no avisa).
         guardadas.value = listOf(recibos)
         config.value = PrintConfig(stations = listOf(StationInfo(id = "s", name = "Sin comanda", sendsComanda = false)))
@@ -337,6 +276,7 @@ class OrdersImprimirTicketTest {
         guardadas.value = listOf(recibos)
         config.value = PrintConfig()
         val vm = vm()
+        backgroundScope.launch { vm.ofreceComanda.collect {} }
         advanceUntilIdle()
         assertTrue(vm.ofreceComanda.value)
 
@@ -351,9 +291,18 @@ class OrdersImprimirTicketTest {
     }
 
     @Test
+    fun `abrir un pedido vuelve a pedir la config de impresion`() = runTest {
+        // Codex código r2 #1: una estación recién agregada en el panel aparece sin reiniciar la caja.
+        val vm = vm()
+        vm.elegir(pedidoCon(cobro("pago-1", 135.0)))
+        advanceUntilIdle()
+        coVerify(exactly = 1) { printConfigRepository.refresh("venue-1") }
+    }
+
+    @Test
     fun `sin las dependencias nuevas se queda como hoy`() {
         val vm = vm(conDependencias = false)
         assertTrue(vm.ofreceComanda.value)
-        assertFalse(vm.puedeImprimirTicket(pedidoCon(cobro("pago-1", 135.0))))
+        assertTrue(vm.cobrosConTicket(pedidoCon(cobro("pago-1", 135.0))).isEmpty())
     }
 }
