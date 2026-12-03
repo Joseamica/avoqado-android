@@ -97,6 +97,7 @@ fun PriceLabelSheet(
             locked = viewModel.locked,
             featureName = "Las etiquetas de precio",
             requiredTierLabel = viewModel.tierLabel,
+            tier = viewModel.tier,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 SearchPillField(

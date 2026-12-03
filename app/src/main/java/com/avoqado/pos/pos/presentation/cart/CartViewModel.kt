@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.cart
 
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.giftcards.domain.aFoto
 import com.avoqado.pos.giftcards.domain.aCartState
 import android.util.Log
@@ -1358,6 +1359,12 @@ class CartViewModel @Inject constructor(
      */
     val referralPlanAllowed: Boolean
         get() = planManager.hasFeature("REFERRAL_PROGRAM")
+
+    /** El plan que trae los referidos, con el nombre que manda el servidor. */
+    val referralPlanLabel: String
+        get() = planManager.requiredTierLabel("REFERRAL_PROGRAM") ?: "Pro"
+    val referralPlanTier: PlanTier?
+        get() = planManager.requiredTier("REFERRAL_PROGRAM")
 
     /**
      * Cliente atado a la venta: el `id` es lo que viaja al server, `name` lo que se pinta. D2: [descuentoDelCliente] es el que el

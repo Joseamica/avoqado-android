@@ -40,7 +40,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.designsystem.components.TierBadge
+import com.avoqado.pos.designsystem.components.textoDelCandado
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.referrals.domain.model.ValidationResult
 
@@ -90,6 +92,8 @@ fun ReferralCaptureSection(
     onForceOverride: () -> Unit,
     modifier: Modifier = Modifier,
     planAllowsReferrals: Boolean = true,
+    planLabel: String = "Pro",
+    planTier: PlanTier? = null,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -118,7 +122,7 @@ fun ReferralCaptureSection(
             )
             if (!planAllowsReferrals) {
                 Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
-                TierBadge(tierLabel = "Pro")
+                TierBadge(tierLabel = planLabel, tier = planTier)
             }
         }
 
@@ -126,8 +130,7 @@ fun ReferralCaptureSection(
         // the surface is small, so a full-screen gate would be overkill.
         if (!planAllowsReferrals) {
             Text(
-                text = "Esta función es parte del plan Pro. " +
-                    "Actívala desde tu dashboard web (Configuración → Plan).",
+                text = textoDelCandado(planLabel),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

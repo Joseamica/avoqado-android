@@ -99,6 +99,8 @@ import com.avoqado.pos.areatickets.presentation.AreaTicketDeliveryScreen
 import com.avoqado.pos.articles.presentation.ArticlesScreen
 import com.avoqado.pos.auth.presentation.VenueSwitcherSheet
 import com.avoqado.pos.cashdrawer.presentation.CashDrawerScreen
+import com.avoqado.pos.core.domain.PlanTier
+import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.core.util.findActivity
 import com.avoqado.pos.customers.presentation.CustomersScreen
 import com.avoqado.pos.designsystem.components.TierBadge
@@ -646,6 +648,7 @@ fun MoreMenuScreen(
                         label = com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.MENU,
                         subtitle = com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.teaserPlan(viewModel.pedidosEnLineaTierLabel),
                         tierBadgeLabel = viewModel.pedidosEnLineaTierLabel,
+                        tierBadgeTier = viewModel.pedidosEnLineaTier,
                         onClick = { showOnlineOrders = true },
                     ),
                 )
@@ -706,7 +709,7 @@ fun MoreMenuScreen(
                         icon = Icons.Outlined.CalendarMonth,
                         label = "Reservaciones",
                         subtitle = if (viewModel.reservationsRequireUpgrade) {
-                            "Incluido en el Plan ${viewModel.reservationsTierLabel}"
+                            textoDePlan(viewModel.reservationsTierLabel) { "Incluido en el Plan $it" }
                         } else {
                             "Permite recibir citas. Gratis hoy."
                         },
@@ -715,6 +718,7 @@ fun MoreMenuScreen(
                         } else {
                             null
                         },
+                        tierBadgeTier = viewModel.reservationsTier,
                         onClick = onActivateReservations,
                     ),
                 )
@@ -759,6 +763,7 @@ fun MoreMenuScreen(
             val merma = entradaDeMerma(
                 puedeRegistrar = viewModel.canLogWaste,
                 bloqueadaPorPlan = viewModel.currentVenueId?.let { it in mermaBloqueada } == true,
+                plan = viewModel.mermaTierLabel,
             )
             add(
                 MenuEntry(
@@ -766,6 +771,7 @@ fun MoreMenuScreen(
                     label = TextosMerma.TITULO,
                     subtitle = merma.subtitulo,
                     tierBadgeLabel = merma.insignia,
+                    tierBadgeTier = viewModel.mermaTier,
                     enabled = merma.habilitada,
                     onClick = { showLogWaste = true },
                 ),
@@ -1761,6 +1767,8 @@ private data class MenuEntry(
     val onClick: () -> Unit,
     val subtitle: String? = null,
     val tierBadgeLabel: String? = null,
+    /** El tier de [tierBadgeLabel]: decide el color aunque el plan tenga otro nombre. */
+    val tierBadgeTier: PlanTier? = null,
     /** Apagada se VE y se explica en el subtítulo: nunca desaparece en silencio. */
     val enabled: Boolean = true,
     /** Número de pendientes junto al título (0 = sin insignia). Ej.: «Pedidos en línea» por aceptar. */
@@ -1868,7 +1876,7 @@ private fun MenuRow(
                 )
                 if (entry.tierBadgeLabel != null) {
                     Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
-                    TierBadge(tierLabel = entry.tierBadgeLabel)
+                    TierBadge(tierLabel = entry.tierBadgeLabel, tier = entry.tierBadgeTier)
                 }
                 if (entry.badgeCount > 0) {
                     Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))

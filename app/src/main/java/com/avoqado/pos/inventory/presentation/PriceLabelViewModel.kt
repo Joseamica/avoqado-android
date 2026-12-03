@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.inventory.data.model.StockCount
 import com.avoqado.pos.inventory.data.model.StockItem
@@ -46,6 +47,7 @@ class PriceLabelViewModel @Inject constructor(
 
     val locked: Boolean get() = !planManager.hasFeature(FEATURE_CODE)
     val tierLabel: String get() = planManager.requiredTierLabel(FEATURE_CODE) ?: "Pro"
+    val tier: PlanTier? get() = planManager.requiredTier(FEATURE_CODE)
 
     /** Copias por `productId`. Sólo los que tienen > 0 se imprimen. */
     private val _copias = MutableStateFlow<Map<String, Int>>(emptyMap())

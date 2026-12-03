@@ -1,5 +1,7 @@
 package com.avoqado.pos.onlineorders.presentation
 
+import com.avoqado.pos.core.domain.textoDePlan
+
 /** Anexo A del spec (es-MX, literales). iOS usa los mismos textos. */
 object TextosPedidosEnLinea {
     const val MENU = "Pedidos en línea"
@@ -103,7 +105,7 @@ object TextosPedidosEnLinea {
     const val ENTENDIDO = "Entendido"
     const val TEASER_TITULO = "Pedidos en línea"
     const val TEASER_CUERPO = "Recibe los pedidos de la tienda web de tu negocio y acéptalos desde aquí."
-    fun teaserPlan(plan: String) = "Incluido en el Plan $plan"
+    fun teaserPlan(plan: String) = textoDePlan(plan) { "Incluido en el Plan $it" }
     fun pedidoNumero(folio: String) = "Pedido #$folio"
 
     // Rappi 2b — textos nuevos: iOS debe copiarlos igual.
