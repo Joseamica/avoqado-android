@@ -16,9 +16,10 @@ object RetiroTicketBuilder {
         c: ComprobanteDeRetiro,
         reimpresion: Boolean,
         paperWidth: PaperWidth,
+        switchToSingleByteFirst: Boolean = false,
         tablaDeAcentos: TablaDeAcentos = TablaDeAcentos.WINDOWS_1252,
     ): ByteArray {
-        val p = ESCPOSPrinter(paperWidth, tablaDeAcentos = tablaDeAcentos)
+        val p = ESCPOSPrinter(paperWidth, switchToSingleByteFirst, tablaDeAcentos = tablaDeAcentos)
         val ancho = paperWidth.charsPerLine
 
         // «Etiqueta   valor» en una línea; si no cabe, la etiqueta sola y el valor partido en renglones del ancho del papel.

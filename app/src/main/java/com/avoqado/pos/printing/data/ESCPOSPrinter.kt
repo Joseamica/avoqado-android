@@ -10,6 +10,7 @@ import com.avoqado.pos.printing.data.model.MonoRaster
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.ReceiptData
 import com.avoqado.pos.printing.data.model.ReceiptItem
+import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.printing.receiptlayout.Align
@@ -42,15 +43,11 @@ class ESCPOSPrinter(
      * El arreglo NO es quitar el code page —el 16 (Windows-1252) siempre fue el
      * valor correcto y trae los acentos del español— sino mandar ANTES
      * `FS .` (0x1C 0x2E), que pasa la impresora a modo de un solo byte.
-     *
-     * Va a TODA impresora (hz:b0c28cec:D4, 3-dic): las térmicas USB/red genéricas de 80 mm también
-     * vienen en modo chino de fábrica, y cada acento salía como un carácter chino que se comía la
-     * letra siguiente («México» → «M閏ico»), con las tres tablas de acentos. En una impresora sin modo
-     * chino `FS .` no cambia nada: Epson lo trae en la lista de comandos de la TM-T20III y la TM-m30, y
-     * receiptline lo manda al inicio de cada trabajo a Epson, Citizen, Seiko y genéricas.
-     * Sólo el golden de bytes compartido con iOS lo apaga (iOS todavía no lo manda).
+     * Las Epson de red/Bluetooth ya están en single-byte y no lo necesitan.
+     * Una genérica china también arranca en GB18030: ésa lo recibe sólo con el ajuste
+     * «Impresora genérica: corregir acentos y QR» (ver [SavedPrinter.empiezaEnUnByte]).
      */
-    private val switchToSingleByteFirst: Boolean = true,
+    private val switchToSingleByteFirst: Boolean = false,
     /**
      * Corrimiento a la DERECHA, en columnas de fuente A, que se aplica con `GS L`.
      *
@@ -72,13 +69,11 @@ class ESCPOSPrinter(
     /** Con qué tabla van los acentos (ver [TablaDeAcentos]). Por default la de siempre: `ESC t 16` y Latin-1. */
     private val tablaDeAcentos: TablaDeAcentos = TablaDeAcentos.WINDOWS_1252,
     /**
-     * El QR sale como IMAGEN (`GS v 0`), no con el comando nativo `GS ( k` (hz:b0c28cec:D5, 3-dic). Una
-     * térmica genérica no conocía `GS ( k` y escribía el contenido como texto («1A21C1E1I1P0https://…»):
-     * el cliente no podía escanear su recibo. `GS v 0` es lo mismo con que sale el logo, así que lo
-     * entiende toda impresora que hoy imprime el logo. Mismo tamaño de punto que el nativo: ni más
-     * grande ni más largo. Sólo el golden de bytes compartido con iOS lo apaga (iOS sigue en nativo).
+     * El QR como IMAGEN (`GS v 0`) en vez del comando nativo `GS ( k` (hz:b0c28cec:D5, 3-dic). Una térmica
+     * genérica no conocía `GS ( k` y escribía el contenido como texto («1A21C1E1I1P0https://…»). Sólo con el
+     * ajuste «Impresora genérica: corregir acentos y QR» de esa impresora; apagado, el QR sale como siempre.
      */
-    private val qrComoImagen: Boolean = true,
+    private val qrComoImagen: Boolean = false,
 ) {
     private val buffer = ByteArrayOutputStream()
 
@@ -147,8 +142,8 @@ class ESCPOSPrinter(
             byteArrayOf(0x1D, 0x57, (dots and 0xFF).toByte(), ((dots shr 8) and 0xFF).toByte())
 
         // FS . — pasa a modo de UN SOLO BYTE. Obligatorio en la integrada de
-        // Sunmi y en las genéricas chinas, que arrancan en multibyte GB18030; sin
-        // esto el code page de arriba no aplica y los acentos salen en chino.
+        // Sunmi, que arranca en multibyte GB18030; sin esto el code page de
+        // arriba no aplica y se come el ticket entero.
         val SINGLE_BYTE_MODE = byteArrayOf(0x1C, 0x2E)
 
         // MARK: - Códigos de barras 1D — modelo de ancho
@@ -284,6 +279,18 @@ class ESCPOSPrinter(
                 }
             }
         }
+
+        /**
+         * El ESC/POS de una impresora guardada: la ÚNICA puerta de recibos, comandas, vales, etiquetas y página de
+         * prueba. Sin el ajuste «Impresora genérica» sale idéntico a antes del ajuste (hz:b0c28cec:D4/D5).
+         */
+        fun para(printer: SavedPrinter) = ESCPOSPrinter(
+            paperWidth = printer.paperWidth,
+            switchToSingleByteFirst = printer.empiezaEnUnByte,
+            leftMarginChars = printer.leftMarginChars,
+            tablaDeAcentos = TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
+            qrComoImagen = printer.corregirAcentosYQr,
+        )
 
         /**
          * El QR como imagen para `GS v 0`: cada módulo es un cuadro de `moduleSize` puntos, igual que
@@ -448,16 +455,17 @@ class ESCPOSPrinter(
     }
 
     /**
-     * Imprime un código QR, como imagen (ver [qrComoImagen]) o, sólo para el golden compartido con
-     * iOS, con el comando nativo. Corrección M en los dos.
+     * Imprime un código QR con los comandos NATIVOS de ESC/POS (`GS ( k`,
+     * modelo 2). Es lo que soportan las Epson de red/Bluetooth y la mayoría de
+     * cabezales térmicos; en la integrada de Sunmi hay que probarlo (si no lo
+     * dibuja, se cae a ráster — pero primero lo nativo, que es nítido y liviano).
      *
      * `moduleSize` = tamaño del punto (1–16). 6–8 da un QR cómodo de escanear en
-     * 80 mm sin comerse el rollo. Si no cabe en el papel, baja el punto hasta que quepa; si ni así
-     * (o el contenido no cabe en un QR), sale el contenido en texto: el ticket nunca se queda a medias.
+     * 80 mm sin comerse el rollo.
      *
-     * El ancho que cuenta descuenta el margen izquierdo (Codex r1 de hz:b0c28cec:D5): en una impresora de
-     * 58 mm con margen, la imagen que no cabe se recorta y un QR recortado no se lee; el nativo se omitía.
-     * Con el margen medido de una 80 mm con rollo de 58 (6 columnas) el QR de la liga cabe igual.
+     * Con [qrComoImagen] (el ajuste «Impresora genérica»), el mismo QR va como imagen `GS v 0`: mismo
+     * punto, bajándolo si no cabe en el área más chica de ese papel menos el margen (una imagen que no
+     * cabe se recorta y no se lee; Codex r1 y r2); si ni a 1 punto cabe, el contenido en texto.
      */
     fun printQr(data: String, moduleSize: Int = 7) {
         if (!qrComoImagen) return printQrNativo(data, moduleSize)
@@ -551,9 +559,9 @@ class ESCPOSPrinter(
     }
 
     /**
-     * Imprime un código de barras 1D con `GS k` NATIVO de ESC/POS: sale nítido,
-     * no depende de rasterizar y pesa unos cuantos bytes. (El QR sí va como imagen:
-     * ver [qrComoImagen].)
+     * Imprime un código de barras 1D con `GS k` NATIVO de ESC/POS — mismo
+     * criterio que `printQr`: lo nativo sale nítido, no depende de rasterizar y
+     * pesa unos cuantos bytes.
      *
      * Se usa la **función B** (`GS k m n d1…dn`, con longitud explícita) y no la
      * función A (terminada en NUL) porque CODE128 modo C manda el par "00" como

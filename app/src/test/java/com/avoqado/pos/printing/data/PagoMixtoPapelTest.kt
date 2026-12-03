@@ -9,8 +9,6 @@ import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.ReceiptData
 import com.avoqado.pos.printing.data.model.ReceiptItem
 import com.avoqado.pos.printing.data.model.SavedPrinter
-import com.avoqado.pos.printing.qrsDelPapel
-import com.avoqado.pos.printing.sinImagenes
 import com.avoqado.pos.printing.receiptlayout.CanonicalLayout
 import com.avoqado.pos.tpvsettings.data.ReceiptLayoutPayload
 import com.avoqado.pos.tpvsettings.data.ReceiptTicketCache
@@ -42,9 +40,6 @@ class PagoMixtoPapelTest {
         paymentMethod = "Método anterior", cardLastFour = "7851", cashTendered = 71_222, changeAmount = 19_233,
         poweredByAvoqadoRaster = MonoRaster(8, 1, byteArrayOf(0)),
     )
-
-    /** Los bytes del último [papel], con su QR (imagen desde hz:b0c28cec:D5). */
-    private var ultimoPapel = ByteArray(0)
 
     private suspend fun papel(
         receipt: ReceiptData = cuenta,
@@ -83,8 +78,7 @@ class PagoMixtoPapelTest {
         service.printReceipt(receipt, SavedPrinter(
             id = "caja", name = "Caja", connectionType = "internal", address = "internal", paperWidthMm = width.mm,
         ))
-        ultimoPapel = bytes.captured
-        return sinImagenes(bytes.captured).toString(Charsets.ISO_8859_1).lines()
+        return bytes.captured.toString(Charsets.ISO_8859_1).lines()
     }
 
     private fun List<String>.filasCon(nombre: String, monto: String): List<String> =
@@ -164,7 +158,7 @@ class PagoMixtoPapelTest {
     @Test fun `P1 el QR conserva la salida fiscal e identifica el recibo del ultimo pago`() = runTest {
         val url = "https://example.test/receipts/public/ultimo-pago"
         val lines = papel(cuenta.copy(receiptUrl = url, autofacturaAvailable = true))
-        assertEquals(listOf(url), qrsDelPapel(ultimoPapel))
+        assertEquals(1, lines.count { url in it })
         assertTrue(lines.any { "recibo del último pago" in it.lowercase() })
         assertTrue(lines.any { "factur" in it.lowercase() })
     }

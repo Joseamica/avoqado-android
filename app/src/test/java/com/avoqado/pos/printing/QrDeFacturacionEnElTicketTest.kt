@@ -44,10 +44,7 @@ class QrDeFacturacionEnElTicketTest {
     )
 
     private fun printedText(data: ReceiptData): String =
-        String(sinImagenes(ESCPOSPrinter(PaperWidth.MM80).generateReceipt(data)), Charsets.ISO_8859_1)
-
-    /** El QR sale como imagen (hz:b0c28cec:D5): lo que cuenta es lo que lee el teléfono. */
-    private fun qrs(data: ReceiptData): List<String> = qrsDelPapel(ESCPOSPrinter(PaperWidth.MM80).generateReceipt(data))
+        String(ESCPOSPrinter(PaperWidth.MM80).generateReceipt(data), Charsets.ISO_8859_1)
 
     private val URL = "https://dashboardv2.avoqado.io/receipts/public/llave-abc"
 
@@ -55,7 +52,7 @@ class QrDeFacturacionEnElTicketTest {
     fun `P1 con liga del recibo el ticket lleva el QR`() {
         val text = printedText(receipt(receiptUrl = URL, autofacturaAvailable = true))
 
-        assertEquals("la URL va dentro del QR", listOf(URL), qrs(receipt(receiptUrl = URL, autofacturaAvailable = true)))
+        assertTrue("la URL va dentro del QR", text.contains(URL))
         assertTrue(text.contains("Escanea para tu recibo y factura"))
     }
 
@@ -65,7 +62,6 @@ class QrDeFacturacionEnElTicketTest {
 
         assertFalse(text.contains("Escanea para tu recibo"))
         assertFalse(text.contains("/receipts/public/"))
-        assertEquals(emptyList<String>(), qrs(receipt(receiptUrl = null)))
     }
 
     @Test
@@ -74,14 +70,13 @@ class QrDeFacturacionEnElTicketTest {
         val text = printedText(receipt(receiptUrl = "", autofacturaAvailable = true))
 
         assertFalse("nunca la leyenda sin su QR", text.contains("Escanea para tu recibo"))
-        assertEquals(emptyList<String>(), qrs(receipt(receiptUrl = "", autofacturaAvailable = true)))
     }
 
     @Test
     fun `P1 sin autofactura la leyenda no promete factura`() {
         val text = printedText(receipt(receiptUrl = URL, autofacturaAvailable = false))
 
-        assertEquals("el QR sale igual: lleva al recibo", listOf(URL), qrs(receipt(receiptUrl = URL, autofacturaAvailable = false)))
+        assertTrue("el QR sale igual: lleva al recibo", text.contains(URL))
         assertTrue(text.contains("Escanea para tu recibo digital"))
         assertFalse("no se promete lo que el negocio no tiene prendido", text.contains("y factura"))
     }

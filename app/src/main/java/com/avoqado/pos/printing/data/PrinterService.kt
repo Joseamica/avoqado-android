@@ -21,7 +21,6 @@ import com.avoqado.pos.printing.data.model.AreaTicketData
 import com.avoqado.pos.printing.data.ESCPOSPrinter.BarcodeSymbology
 import com.avoqado.pos.printing.data.model.DiscoveredPrinter
 import com.avoqado.pos.printing.data.model.KitchenTicketData
-import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.PrinterConnectionType
 import com.avoqado.pos.printing.data.model.PrinterException
@@ -742,12 +741,12 @@ class PrinterService @Inject constructor(
         sendData(data, printer)
     }
 
-    /** `FS .` y el QR como imagen van a toda impresora: ver [ESCPOSPrinter] (hz:b0c28cec:D4/D5). */
-    private fun escposFor(printer: SavedPrinter) = ESCPOSPrinter(
-        paperWidth = printer.paperWidth,
-        leftMarginChars = printer.leftMarginChars,
-        tablaDeAcentos = TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
-    )
+    /**
+     * La integrada de Sunmi arranca en multibyte (GB18030) y necesita `FS .`
+     * antes del code page. Las de red/Bluetooth ya están en single-byte, salvo una
+     * genérica china con su ajuste prendido: ver [ESCPOSPrinter.para].
+     */
+    private fun escposFor(printer: SavedPrinter) = ESCPOSPrinter.para(printer)
 
     suspend fun printTestPage(printer: SavedPrinter) {
         val escpos = escposFor(printer)

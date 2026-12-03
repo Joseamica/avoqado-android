@@ -179,6 +179,16 @@ object CorteTicketBuilder {
         isPartial: Boolean,
         /** Conteo ciego: en el corte PARCIAL el esperado sólo se imprime a quien tiene permiso. */
         showExpected: Boolean = true,
+        /**
+         * 🔴 La impresora INTEGRADA de Sunmi arranca en multibyte (GB18030) y se
+         * come los bytes Latin-1 que le mandamos: el papel sale EN BLANCO y ni
+         * corta. Hay que pasarla a un solo byte con `FS .` ANTES de escribir.
+         *
+         * Esto ya estaba resuelto en el resto de la app vía `escposFor`, y este
+         * builder lo perdió al construir el ESCPOSPrinter por su cuenta. Salió
+         * imprimiendo el primer corte en la D3.
+         */
+        switchToSingleByteFirst: Boolean = false,
         tablaDeAcentos: com.avoqado.pos.printing.data.model.TablaDeAcentos = com.avoqado.pos.printing.data.model.TablaDeAcentos.WINDOWS_1252,
         /**
          * 🔴 El corte salió SIN confirmarlo con el servidor (sin red): sólo trae lo que registró
@@ -214,7 +224,7 @@ object CorteTicketBuilder {
         // Conteo ciego: corte PARCIAL de quien no tiene `cash-drawer:view-expected`.
         val ciego = isPartial && !showExpected
 
-        val p = ESCPOSPrinter(paperWidth, tablaDeAcentos = tablaDeAcentos)
+        val p = ESCPOSPrinter(paperWidth, switchToSingleByteFirst, tablaDeAcentos = tablaDeAcentos)
         p.reset()
         p.setAlignment(ESCPOSPrinter.TextAlignment.CENTER)
         p.setBold(true)

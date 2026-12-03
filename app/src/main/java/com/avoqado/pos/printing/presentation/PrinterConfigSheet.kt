@@ -124,6 +124,7 @@ fun PrinterConfigContent(
     var autoOpenCashDrawer by remember { mutableStateOf(printer.autoOpenCashDrawer) }
     var cashDrawerPin by remember { mutableIntStateOf(printer.cashDrawerPin) }
     var tablaDeAcentos by remember { mutableStateOf(TablaDeAcentos.deGuardada(printer.tablaDeAcentos)) }
+    var corregirAcentosYQr by remember { mutableStateOf(printer.corregirAcentosYQr) }
     var numberOfCopies by remember { mutableIntStateOf(printer.numberOfCopies) }
     var isPrinting by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -153,6 +154,7 @@ fun PrinterConfigContent(
         numberOfCopies = numberOfCopies,
         cashDrawerPin = cashDrawerPin,
         tablaDeAcentos = tablaDeAcentos.name.takeIf { tablaDeAcentos != TablaDeAcentos.WINDOWS_1252 },
+        corregirAcentosYQr = corregirAcentosYQr,
     )
 
     // Sólo lo que cambió el usuario, puesto sobre la impresora guardada EN ESE MOMENTO y en la misma pieza que la corrección de
@@ -396,6 +398,31 @@ fun PrinterConfigContent(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        // hz:b0c28cec:D4/D5: térmicas genéricas que arrancan en modo chino y no conocen el QR nativo. Apagado = lo de siempre.
+        // La integrada no lo necesita (ya recibe su cambio a un solo byte), así que no se ofrece ahí.
+        if (printer.connectionTypeEnum != PrinterConnectionType.INTERNAL) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = AvoqadoTheme.spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(TEXTO_IMPRESORA_GENERICA, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = corregirAcentosYQr,
+                    onCheckedChange = {
+                        corregirAcentosYQr = it
+                        saveChanges()
+                    },
+                )
+            }
+            Text(
+                AYUDA_IMPRESORA_GENERICA,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         HorizontalDivider(modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.md))
 
@@ -679,6 +706,7 @@ internal fun SavedPrinter.conEdiciones(
     numberOfCopies: Int,
     cashDrawerPin: Int = this.cashDrawerPin,
     tablaDeAcentos: String? = this.tablaDeAcentos,
+    corregirAcentosYQr: Boolean = this.corregirAcentosYQr,
 ): SavedPrinter = copy(
     name = name,
     roles = roles,
@@ -690,6 +718,7 @@ internal fun SavedPrinter.conEdiciones(
     numberOfCopies = numberOfCopies,
     cashDrawerPin = cashDrawerPin,
     tablaDeAcentos = tablaDeAcentos,
+    corregirAcentosYQr = corregirAcentosYQr,
 )
 
 /**
@@ -721,8 +750,13 @@ internal fun aplicarCambiosDelUsuario(vigente: SavedPrinter, original: SavedPrin
         autoOpenCashDrawer = campo { autoOpenCashDrawer },
         cashDrawerPin = campo { cashDrawerPin },
         tablaDeAcentos = campo { tablaDeAcentos },
+        corregirAcentosYQr = campo { corregirAcentosYQr },
         numberOfCopies = campo { numberOfCopies },
         dateAdded = campo { dateAdded },
         lastConnected = campo { lastConnected },
     )
 }
+
+/** El ajuste de [SavedPrinter.corregirAcentosYQr], como sale en «Configurar impresora» (hz:b0c28cec:D4/D5). */
+internal const val TEXTO_IMPRESORA_GENERICA = "Impresora genérica: corregir acentos y QR"
+internal const val AYUDA_IMPRESORA_GENERICA = "Actívalo si los acentos salen como letras chinas o el QR sale como texto."

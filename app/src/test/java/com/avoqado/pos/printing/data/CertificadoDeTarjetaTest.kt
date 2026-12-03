@@ -1,9 +1,6 @@
 package com.avoqado.pos.printing.data
 
 import com.avoqado.pos.printing.data.model.PaperWidth
-import com.avoqado.pos.printing.imagenesDelPapel
-import com.avoqado.pos.printing.qrsDelPapel
-import com.avoqado.pos.printing.sinImagenes
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -18,21 +15,20 @@ class CertificadoDeTarjetaTest {
             assertTrue(papel.contains("\u001dV"))
         }
     }
-    /** El QR va como imagen (hz:b0c28cec:D5): el teléfono lee la liga con «ñ» y «á», al tamaño de punto de antes. */
-    @Test fun qrUtf8SeLeeYConElModuloDeAntes() {
+    @Test fun qrUtf8ConLongitudYModuloExactos() {
         for ((ancho, modulo) in listOf(PaperWidth.MM58 to 6, PaperWidth.MM80 to 7)) {
             val bytes = ESCPOSPrinter(ancho).generateGiftCardCertificate(c)
-            assertEquals(listOf(c.liga), qrsDelPapel(bytes))
-            val qr = imagenesDelPapel(bytes).single()
-            assertEquals(ESCPOSPrinter.qrRaster(c.liga!!, modulo, ancho.dots)!!.widthDots, qr.alto)
-            assertEquals(0, qr.alto % modulo)
-            assertFalse(sinImagenes(bytes).toString(Charsets.ISO_8859_1).contains("\u001d(k"))
+            val datos = c.liga!!.toByteArray(Charsets.UTF_8)
+            val bloque = byteArrayOf(29,40,107,((datos.size+3) % 256).toByte(),((datos.size+3)/256).toByte(),49,80,48) + datos
+            assertTrue(bytes.toList().windowed(bloque.size).any { it == bloque.toList() })
+            val size = byteArrayOf(29,40,107,3,0,49,67,modulo.toByte())
+            assertTrue(bytes.toList().windowed(size.size).any { it == size.toList() })
         }
     }
     @Test fun sinOpcionalesNoInventaQrNiRenglones() {
         val papel = ESCPOSPrinter(PaperWidth.MM58).generateGiftCardCertificate(c.copy(para=null,de=null,mensaje=null,liga=null,vence="31/01/2027")).toString(Charsets.ISO_8859_1)
         assertTrue(papel.contains("Vence: 31/01/2027"))
-        for (t in listOf("Para:", "De:", "Escanea el QR", "\u001d(k", "\u001dv0")) assertFalse(t, papel.contains(t))
+        for (t in listOf("Para:", "De:", "Escanea el QR", "\u001d(k")) assertFalse(t, papel.contains(t))
         assertFalse(c.toString().contains(c.codigo)); assertFalse(c.toString().contains(c.liga!!))
     }
     @Test fun textoDelClienteNoInyectaComandosDeCajon() {
@@ -74,18 +70,14 @@ class CertificadoDeTarjetaTest {
 
     @Test fun unionBarrasExactasEn72Y80ConYSinLiga() {
         for (ancho in listOf(PaperWidth.MM72, PaperWidth.MM80)) for (liga in listOf(c.liga, null)) {
-            val bytes = sinImagenes(ESCPOSPrinter(ancho).generateGiftCardCertificate(c.copy(liga = liga)))
+            val bytes = ESCPOSPrinter(ancho).generateGiftCardCertificate(c.copy(liga = liga))
             val papel = bytes.toString(Charsets.ISO_8859_1)
             // GS k 73 19 {B + 17 caracteres; GS H 0 evita duplicar el texto visible.
             val bloque = "\u001dH\u0000\u001dkI\u0013{Bk7qzabcdefghjkmnp"
             assertTrue("$ancho", papel.contains(bloque))
             assertTrue(renglones(bytes).joinToString(" ").contains("Mismo código en barras, para lectores de rayas."))
-            if (liga != null) {
-                val qr = papel.indexOf("\u001dv0")
-                val barras = papel.indexOf("\u001dkI")
-                assertTrue("$ancho: QR en $qr, barras en $barras", qr in 0 until barras)
-            }
-            val i = papel.indexOf("\u001dkI")
+            if (liga != null) assertTrue(papel.indexOf("\u001d(k") < papel.indexOf("\u001dk"))
+            val i = papel.indexOf("\u001dk")
             val contenido = papel.substring(i + 6, i + 4 + papel[i + 3].code)
             assertEquals(com.avoqado.pos.giftcards.data.PruebaDeTarjeta.Codigo("K7QZABCDEFGHJKMNP"),
                 com.avoqado.pos.giftcards.domain.ReconocedorDeTarjeta.reconocer(contenido))
@@ -94,17 +86,16 @@ class CertificadoDeTarjetaTest {
     }
 
     @Test fun unionEn58ConservaQrSinBarrasNiLeyenda() {
-        val bytes = ESCPOSPrinter(PaperWidth.MM58).generateGiftCardCertificate(c)
-        val papel = sinImagenes(bytes).toString(Charsets.ISO_8859_1)
+        val papel = ESCPOSPrinter(PaperWidth.MM58).generateGiftCardCertificate(c).toString(Charsets.ISO_8859_1)
         assertFalse(papel.contains("\u001dk"))
         assertFalse(papel.contains("Mismo código"))
-        assertEquals(listOf(c.liga), qrsDelPapel(bytes))
+        assertTrue(papel.contains("\u001d(k"))
         assertTrue(papel.contains("Código: ${c.codigo}"))
     }
 
     @Test fun unionFBarraEnMinusculasConCodigoVisibleIntacto() {
         for (ancho in listOf(PaperWidth.MM72, PaperWidth.MM80)) {
-            val bytes = sinImagenes(ESCPOSPrinter(ancho).generateGiftCardCertificate(c))
+            val bytes = ESCPOSPrinter(ancho).generateGiftCardCertificate(c)
             val i = bytes.toList().windowed(3).indexOfFirst { it == listOf<Byte>(29, 107, 73) }
             assertTrue("GS k Code128-B", i >= 0)
             val n = bytes[i + 3].toInt() and 255
@@ -121,11 +112,8 @@ class CertificadoDeTarjetaTest {
             val b = bytes[i].toInt() and 255
             i += when (b) {
                 27 -> if (bytes[i + 1].toInt() == 64) 2 else 3
-                28 -> 2 // FS .
                 29 -> when (bytes[i + 1].toInt()) {
                     40 -> 5 + (bytes[i + 3].toInt() and 255) + 256 * (bytes[i + 4].toInt() and 255)
-                    118 -> 8 + ((bytes[i + 4].toInt() and 255) + 256 * (bytes[i + 5].toInt() and 255)) *
-                        ((bytes[i + 6].toInt() and 255) + 256 * (bytes[i + 7].toInt() and 255))
                     107 -> 4 + (bytes[i + 3].toInt() and 255)
                     76, 87 -> 4
                     else -> 3

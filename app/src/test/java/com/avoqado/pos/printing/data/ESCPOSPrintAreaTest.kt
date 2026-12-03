@@ -35,9 +35,10 @@ class ESCPOSPrintAreaTest {
         return -1
     }
 
-    private fun bytesTrasReset(paperWidth: PaperWidth, margen: Int = 0): ByteArray {
+    private fun bytesTrasReset(paperWidth: PaperWidth, margen: Int = 0, interna: Boolean = false): ByteArray {
         val printer = ESCPOSPrinter(
             paperWidth = paperWidth,
+            switchToSingleByteFirst = interna,
             leftMarginChars = margen,
         )
         printer.reset()
@@ -98,12 +99,11 @@ class ESCPOSPrintAreaTest {
     }
 
     @Test
-    fun `toda impresora sigue arrancando con FS punto`() {
+    fun `la integrada de Sunmi sigue arrancando con FS punto`() {
         // Regresión de [project_ticket-blanco-sunmi]: si el switch a single-byte
         // deja de ser lo primero, la integrada se traga el ticket entero y el log
-        // canta éxito igual. El área de impresión no puede colarse antes. Desde
-        // hz:b0c28cec:D4 va a toda impresora, no sólo a la integrada.
-        val bytes = bytesTrasReset(PaperWidth.MM58, margen = 6)
+        // canta éxito igual. El área de impresión no puede colarse antes.
+        val bytes = bytesTrasReset(PaperWidth.MM58, margen = 6, interna = true)
 
         assertEquals(0x1B.toByte(), bytes[0])
         assertEquals(0x40.toByte(), bytes[1])

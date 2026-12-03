@@ -139,6 +139,11 @@ data class SavedPrinter(
     val cashDrawerPin: Int = 2,
     /** [TablaDeAcentos] por nombre; null (las ya guardadas) = la de siempre. */
     val tablaDeAcentos: String? = null,
+    /**
+     * «Impresora genérica: corregir acentos y QR» (hz:b0c28cec:D4/D5). Apagado por default: las ya guardadas no lo
+     * traen y salen exactamente como siempre. Prendido: `FS .` al inicio y el QR como imagen (ver [ESCPOSPrinter]).
+     */
+    val corregirAcentosYQr: Boolean = false,
     val numberOfCopies: Int = 1,
     val dateAdded: Long = System.currentTimeMillis(),
     val lastConnected: Long? = null,
@@ -150,6 +155,10 @@ data class SavedPrinter(
             "internal" -> PrinterConnectionType.INTERNAL
             else -> PrinterConnectionType.WIFI
         }
+
+    /** `FS .` al inicio: la integrada de Sunmi siempre (arranca en GB18030); las demás sólo con [corregirAcentosYQr]. */
+    val empiezaEnUnByte: Boolean
+        get() = connectionTypeEnum == PrinterConnectionType.INTERNAL || corregirAcentosYQr
 
     val paperWidth: PaperWidth
         get() = when (paperWidthMm) {

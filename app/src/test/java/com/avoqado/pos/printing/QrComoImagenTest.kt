@@ -13,15 +13,16 @@ import org.junit.Test
 
 /**
  * hz:b0c28cec:D5 (3-dic): una térmica genérica no conocía el QR nativo (`GS ( k`) y escribía su contenido como
- * texto («1A21C1E1I1P0https://…»). Ahora el QR sale como imagen (`GS v 0`, lo mismo que el logo), al mismo
- * tamaño de punto que el nativo: ni más grande ni más largo. Se comprueba leyéndolo como el teléfono del cliente.
+ * texto («1A21C1E1I1P0https://…»). Con el ajuste «Impresora genérica» de esa impresora el QR sale como imagen
+ * (`GS v 0`, lo mismo que el logo), al mismo tamaño de punto que el nativo. Se comprueba leyéndolo como el teléfono
+ * del cliente. Sin el ajuste sale el nativo de siempre (ver `NadaCambiaSinElAjusteTest`).
  */
 class QrComoImagenTest {
 
     private val liga = "https://dashboard.avoqado.io/receipts/public/cmabc123def456ghi789jkl0"
 
     private fun papel(paper: PaperWidth, contenido: String): ByteArray =
-        ESCPOSPrinter(paper).renderReceipt(listOf(LogicalLine.Qr(contenido))) { _, _ -> null }
+        ESCPOSPrinter(paper, qrComoImagen = true).renderReceipt(listOf(LogicalLine.Qr(contenido))) { _, _ -> null }
 
     @Test
     fun `P1 el QR del recibo sale como imagen centrada y el telefono lo lee en cada papel`() {
@@ -67,20 +68,20 @@ class QrComoImagenTest {
     @Test
     fun `P1 con margen izquierdo el QR cabe en lo que queda y se lee - Codex r1`() {
         // 58 mm con 16 columnas de margen (192 puntos): quedan 192 de 384. A 7 puntos la liga mide más y se recortaría.
-        val bytes = ESCPOSPrinter(PaperWidth.MM58, leftMarginChars = 16)
+        val bytes = ESCPOSPrinter(PaperWidth.MM58, leftMarginChars = 16, qrComoImagen = true)
             .renderReceipt(listOf(LogicalLine.Qr(liga))) { _, _ -> null }
         val img = imagenesDelPapel(bytes).single()
         assertTrue("${img.anchoPuntos}", img.anchoPuntos <= PaperWidth.MM58.dots - 16 * 12)
         assertEquals(listOf(liga), qrsDelPapel(bytes))
         // Con el margen real medido (6 columnas) el QR sale a su tamaño de siempre.
-        val normal = ESCPOSPrinter(PaperWidth.MM58, leftMarginChars = 6).renderReceipt(listOf(LogicalLine.Qr(liga))) { _, _ -> null }
+        val normal = ESCPOSPrinter(PaperWidth.MM58, leftMarginChars = 6, qrComoImagen = true).renderReceipt(listOf(LogicalLine.Qr(liga))) { _, _ -> null }
         assertEquals(ESCPOSPrinter.qrRaster(liga, 7, PaperWidth.MM58.dots)!!.heightDots, imagenesDelPapel(normal).single().alto)
     }
 
     @Test
     fun `P1 en 58 mm el QR cabe tambien en una Epson de 180 dpi con margen - Codex r2`() {
         // Una Epson en modo 58 mm imprime 360 puntos, no 384: con 9 columnas de margen le quedan 252.
-        val bytes = ESCPOSPrinter(PaperWidth.MM58, leftMarginChars = 9)
+        val bytes = ESCPOSPrinter(PaperWidth.MM58, leftMarginChars = 9, qrComoImagen = true)
             .renderReceipt(listOf(LogicalLine.Qr(liga))) { _, _ -> null }
         val img = imagenesDelPapel(bytes).single()
         assertTrue("${img.anchoPuntos}", img.anchoPuntos <= 360 - 9 * 12)
@@ -97,8 +98,8 @@ class QrComoImagenTest {
     }
 
     @Test
-    fun `P1 el golden compartido con iOS conserva el QR nativo`() {
-        val bytes = ESCPOSPrinter(PaperWidth.MM80, qrComoImagen = false)
+    fun `P1 sin el ajuste el QR sale nativo como siempre`() {
+        val bytes = ESCPOSPrinter(PaperWidth.MM80)
             .renderReceipt(listOf(LogicalLine.Qr(liga))) { _, _ -> null }
         assertTrue(imagenesDelPapel(bytes).isEmpty())
         assertTrue(bytes.toList().windowed(3).any { it == listOf<Byte>(0x1D, 0x28, 0x6B) })

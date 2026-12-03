@@ -56,15 +56,12 @@ class EncabezadoDeComandaTest {
         "6e206869656c6f0a3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d" +
         "3d3d3d3d3d3d3d3d0a1b61014040464543484140400a1b64051d5601"
 
-    /** El dorado es de antes de que `FS .` fuera a toda impresora (hz:b0c28cec:D4): hoy lleva `1C 2E` tras `ESC @`. */
-    private val doradoDeHoy = "1b401c2e" + dorado.removePrefix("1b40")
-
     @Test
     fun `a ticket without header is byte for byte the same as before`() {
         val bytes = ESCPOSPrinter(PaperWidth.MM80).generateKitchenTicket(ticket)
-        assertEquals(doradoDeHoy, sinRelojes(bytes, ticket))
+        assertEquals(dorado, sinRelojes(bytes, ticket))
         // Una lista vacía tampoco emite nada de más.
-        assertEquals(doradoDeHoy, sinRelojes(ESCPOSPrinter(PaperWidth.MM80).generateKitchenTicket(ticket.copy(encabezado = emptyList())), ticket))
+        assertEquals(dorado, sinRelojes(ESCPOSPrinter(PaperWidth.MM80).generateKitchenTicket(ticket.copy(encabezado = emptyList())), ticket))
     }
 
     @Test
