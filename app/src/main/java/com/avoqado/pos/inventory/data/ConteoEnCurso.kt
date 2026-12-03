@@ -128,6 +128,17 @@ object ConteoEnCurso {
     const val CONFIRMAR_SIN_RED =
         "Sin conexión: el conteo quedó guardado en este aparato. Confirma cuando vuelva la red."
 
+    /**
+     * hz:7dc9092c:D9 — el SERVIDOR sólo acepta los renglones con que nació el conteo (no tiene ruta para agregar): un renglón
+     * agregado aquí a un conteo con folio no sube nunca y «Confirmar» no cierra. Sólo el cíclico que vive en el aparato agrega.
+     */
+    const val SIN_AGREGAR_ARTICULOS =
+        "A este conteo ya no se le pueden agregar artículos. Para contar otro artículo, crea un conteo nuevo."
+
+    /** hz:7dc9092c:D9 (Codex r1) — su cancelación sigue en cola: lo que se contara ahí no saldría nunca. */
+    const val DESCARTE_EN_CAMINO =
+        "Este conteo ya se descartó y se cancelará en cuanto haya conexión. Para contar, crea un conteo nuevo."
+
     const val SIN_CONTEO_ACTIVO =
         "No hay un conteo activo para confirmar. Vuelve a abrirlo e intenta de nuevo."
 
