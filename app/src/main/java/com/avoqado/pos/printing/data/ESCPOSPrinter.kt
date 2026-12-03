@@ -348,8 +348,9 @@ class ESCPOSPrinter(
      * área real, la impresora recorta sola el ancho (spec de `GS W`), así que
      * pedir de más nunca es un error duro.
      */
+    private val marginDots: Int get() = leftMarginChars.coerceIn(0, MAX_LEFT_MARGIN_CHARS) * CHAR_WIDTH_DOTS
+
     private fun applyPrintArea() {
-        val marginDots = leftMarginChars.coerceIn(0, MAX_LEFT_MARGIN_CHARS) * CHAR_WIDTH_DOTS
         appendCommand(setLeftMargin(marginDots))
         appendCommand(setPrintAreaWidth(paperWidth.dots))
     }
@@ -453,10 +454,14 @@ class ESCPOSPrinter(
      * `moduleSize` = tamaño del punto (1–16). 6–8 da un QR cómodo de escanear en
      * 80 mm sin comerse el rollo. Si no cabe en el papel, baja el punto hasta que quepa; si ni así
      * (o el contenido no cabe en un QR), sale el contenido en texto: el ticket nunca se queda a medias.
+     *
+     * El ancho que cuenta descuenta el margen izquierdo (Codex r1 de hz:b0c28cec:D5): en una impresora de
+     * 58 mm con margen, la imagen que no cabe se recorta y un QR recortado no se lee; el nativo se omitía.
+     * Con el margen medido de una 80 mm con rollo de 58 (6 columnas) el QR de la liga cabe igual.
      */
     fun printQr(data: String, moduleSize: Int = 7) {
         if (!qrComoImagen) return printQrNativo(data, moduleSize)
-        val raster = qrRaster(data, moduleSize, paperWidth.dots)
+        val raster = qrRaster(data, moduleSize, paperWidth.dots - marginDots)
         if (raster == null || !printRaster(raster)) printLine(data)
     }
 

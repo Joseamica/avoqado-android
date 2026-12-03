@@ -65,6 +65,19 @@ class QrComoImagenTest {
     }
 
     @Test
+    fun `P1 con margen izquierdo el QR cabe en lo que queda y se lee - Codex r1`() {
+        // 58 mm con 16 columnas de margen (192 puntos): quedan 192 de 384. A 7 puntos la liga mide más y se recortaría.
+        val bytes = ESCPOSPrinter(PaperWidth.MM58, leftMarginChars = 16)
+            .renderReceipt(listOf(LogicalLine.Qr(liga))) { _, _ -> null }
+        val img = imagenesDelPapel(bytes).single()
+        assertTrue("${img.anchoPuntos}", img.anchoPuntos <= PaperWidth.MM58.dots - 16 * 12)
+        assertEquals(listOf(liga), qrsDelPapel(bytes))
+        // Con el margen real medido (6 columnas) el QR sale a su tamaño de siempre.
+        val normal = ESCPOSPrinter(PaperWidth.MM58, leftMarginChars = 6).renderReceipt(listOf(LogicalLine.Qr(liga))) { _, _ -> null }
+        assertEquals(ESCPOSPrinter.qrRaster(liga, 7, PaperWidth.MM58.dots)!!.heightDots, imagenesDelPapel(normal).single().alto)
+    }
+
+    @Test
     fun `P2 lo que no entra en un QR sale como texto - el ticket nunca se queda a medias`() {
         val enorme = "x".repeat(5000) // más de lo que cabe en el QR más grande con corrección M
         val bytes = papel(PaperWidth.MM80, enorme)
