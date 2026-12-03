@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -358,6 +359,7 @@ internal fun DetalleDeUnaCuenta(
     val ultimo = ultimoDetalleVisto(selectedOrder)
     val isReimprimiendoComanda by viewModel.isReimprimiendoComanda.collectAsState()
     val mensajeDeReimpresion by viewModel.mensajeDeReimpresion.collectAsState()
+    val ofreceComanda by viewModel.ofreceComanda.collectAsState()
 
     when (val estado = estadoDelDetalle(HostDelDetalle.TELEFONO, selectedOrderId, isLoadingDetail, selectedOrder, errorMessage, cobrando, ultimo)) {
         is EstadoDelDetalle.Detalle -> {
@@ -376,7 +378,8 @@ internal fun DetalleDeUnaCuenta(
                 modifier = Modifier.fillMaxSize(),
                 isReimprimiendoComanda = isReimprimiendoComanda,
                 mensajeDeReimpresion = mensajeDeReimpresion,
-                onReimprimirComanda = { viewModel.reimprimirComanda(pedido.id) },
+                onReimprimirComanda = { viewModel.reimprimirComanda(pedido.id) }.takeIf { ofreceComanda },
+                ticket = ticketDelPedido(viewModel, pedido),
                 avisoSinRed = errorMessage.takeIf { detalleDeLaCopia != null || pedido !== selectedOrder },
                 copia = copiaParaCobrar(detalleDeLaCopia, detalleSinRed),
                 onReintentarDetalle = { viewModel.refrescarDetalle(pedido.id) },
@@ -560,6 +563,7 @@ private fun OrderDetailPanel(
     val ultimo = ultimoDetalleVisto(selectedOrder)
     val isReimprimiendoComanda by viewModel.isReimprimiendoComanda.collectAsState()
     val mensajeDeReimpresion by viewModel.mensajeDeReimpresion.collectAsState()
+    val ofreceComanda by viewModel.ofreceComanda.collectAsState()
 
     Box(
         modifier = modifier.background(MaterialTheme.colorScheme.surface),
@@ -586,7 +590,8 @@ private fun OrderDetailPanel(
                     modifier = Modifier.fillMaxSize(),
                     isReimprimiendoComanda = isReimprimiendoComanda,
                     mensajeDeReimpresion = mensajeDeReimpresion,
-                    onReimprimirComanda = { viewModel.reimprimirComanda(pedido.id) },
+                    onReimprimirComanda = { viewModel.reimprimirComanda(pedido.id) }.takeIf { ofreceComanda },
+                    ticket = ticketDelPedido(viewModel, pedido),
                     avisoSinRed = errorMessage.takeIf { detalleDeLaCopia != null || pedido !== selectedOrder },
                     copia = copiaParaCobrar(detalleDeLaCopia, detalleSinRed),
                     onReintentarDetalle = { viewModel.refrescarDetalle(pedido.id) },
@@ -633,6 +638,8 @@ fun OrderDetailView(
     isReimprimiendoComanda: Boolean = false,
     mensajeDeReimpresion: String? = null,
     onReimprimirComanda: (() -> Unit)? = null,
+    /** hz:06263b22:D1: «Imprimir ticket» de la venta cobrada; null = no se ofrece (sin cobros o sin `payments:read`). */
+    ticket: TicketDelPedido? = null,
     /** D12: «Sin conexión · como estaba a las HH:MM» cuando lo que se ve sale de la copia. */
     avisoSinRed: String? = null,
     /** D12: la cuenta de la copia que respalda este detalle sin red: con ella se ofrece (o no) el cobro en efectivo. */
@@ -689,11 +696,15 @@ fun OrderDetailView(
 
             // Reimprimir comanda (mostrador, Task 6) — junto a los totales, a propósito: es
             // la acción de "algo salió mal con ESTA cuenta", no un dato más de la orden.
-            if (onReimprimirComanda != null) {
+            // hz:06263b22:D1: el ticket primero (lo que la cajera busca); la comanda sólo si el negocio tiene cocina.
+            if (ticket != null) ImprimirTicketSection(ticket)
+            // Codex código r2 #2: el resultado de una comanda se dice aunque el botón ya no se ofrezca.
+            if (onReimprimirComanda != null || mensajeDeReimpresion != null) {
                 ReprintComandaSection(
                     isReimprimiendoComanda = isReimprimiendoComanda,
                     mensajeDeReimpresion = mensajeDeReimpresion,
                     onReimprimirComanda = onReimprimirComanda,
+                    secundario = ticket != null,
                 )
             }
 
@@ -959,16 +970,30 @@ private fun TotalRow(label: String, amount: String) {
 private fun ReprintComandaSection(
     isReimprimiendoComanda: Boolean,
     mensajeDeReimpresion: String?,
-    onReimprimirComanda: () -> Unit,
+    /** null = el negocio no tiene cocina: sólo se dice el resultado de la última comanda, si lo hay. */
+    onReimprimirComanda: (() -> Unit)?,
+    /** Con «Imprimir ticket» arriba, la comanda va como botón de contorno: una sola acción principal. */
+    secundario: Boolean = false,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-        PrimaryButton(
-            text = "Reimprimir comanda",
-            onClick = onReimprimirComanda,
-            enabled = !isReimprimiendoComanda,
-            isLoading = isReimprimiendoComanda,
-            fullWidth = true,
-        )
+        if (onReimprimirComanda != null && secundario) {
+            androidx.compose.material3.OutlinedButton(
+                onClick = onReimprimirComanda,
+                enabled = !isReimprimiendoComanda,
+                modifier = Modifier.fillMaxWidth().heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
+                shape = RoundedCornerShape(50),
+            ) {
+                Text(if (isReimprimiendoComanda) "Reimprimiendo comanda…" else "Reimprimir comanda")
+            }
+        } else if (onReimprimirComanda != null) {
+            PrimaryButton(
+                text = "Reimprimir comanda",
+                onClick = onReimprimirComanda,
+                enabled = !isReimprimiendoComanda,
+                isLoading = isReimprimiendoComanda,
+                fullWidth = true,
+            )
+        }
         // 🔴 El mensaje se DICE, nunca se calla — es lo que evita el bug de la T3 (cantar
         // éxito sin haber impreso nada). Verde sólo cuando el texto es EXACTAMENTE el de
         // éxito; «no llevan comanda» en neutro; cualquier otra cosa (no salió, no se encontró el
@@ -982,6 +1007,69 @@ private fun ReprintComandaSection(
                     // «No lleva comanda»: no es un error, va en neutro.
                     com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda.MENSAJE -> MaterialTheme.colorScheme.onSurfaceVariant
                     else -> Error
+                },
+            )
+        }
+    }
+}
+
+// MARK: - Imprimir ticket (hz:06263b22:D1)
+
+/** Lo que la sección del ticket necesita del ViewModel; null = no se ofrece. */
+class TicketDelPedido(
+    val cobros: List<OrderPaymentInfo>,
+    val imprimiendo: Boolean,
+    val aviso: com.avoqado.pos.transactions.data.model.ResultadoDeReimpresion?,
+    val onImprimir: (paymentId: String) -> Unit,
+)
+
+@Composable
+private fun ticketDelPedido(viewModel: OrdersViewModel, pedido: OrderDetail): TicketDelPedido? {
+    val imprimiendo by viewModel.imprimiendoTicket.collectAsState()
+    val aviso by viewModel.avisoDelTicket.collectAsState()
+    val cobros = viewModel.cobrosConTicket(pedido).ifEmpty { return null }
+    return TicketDelPedido(cobros, imprimiendo, aviso) { viewModel.imprimirTicket(pedido.id, it) }
+}
+
+/**
+ * El mismo ticket que Ventas › ⋮ › Imprimir, en la impresora de recibos de esta caja. Antes, en una cafetería sin cocina, el
+ * único botón de imprimir del pedido era «Reimprimir comanda». Un botón por cobro, como Ventas: con uno solo dice «Imprimir
+ * ticket»; pagada en partes, cada botón dice cuál («Imprimir ticket 1 · Efectivo $60.00»). El aviso pinta su TONO, como
+ * Ventas: verde salió, ámbar salió sin QR o sin red (estado normal), rojo no salió.
+ */
+@Composable
+private fun ImprimirTicketSection(ticket: TicketDelPedido) {
+    Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+        // Codex código r3 #2: numerados en el orden en que se cobraron (el de «PAGOS»), para distinguir dos tarjetas del mismo importe.
+        ticket.cobros.forEachIndexed { i, cobro ->
+            PrimaryButton(
+                text = if (ticket.cobros.size == 1) {
+                    "Imprimir ticket"
+                } else {
+                    "Imprimir ticket ${i + 1} · ${cobro.methodLabel} ${"$%,.2f".format(cobro.amount)}"
+                },
+                onClick = { ticket.onImprimir(cobro.id) },
+                enabled = !ticket.imprimiendo,
+                isLoading = ticket.imprimiendo && ticket.cobros.size == 1,
+                fullWidth = true,
+            )
+        }
+        // Mientras imprime se dice, en vez del aviso anterior: con varios cobros los botones sólo se apagan, y con red lenta
+        // la espera llega a ~8 s (medido en la SAMSUNG con 3 s ± 1 s por respuesta).
+        if (ticket.imprimiendo) {
+            Text(
+                text = "Imprimiendo ticket…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else ticket.aviso?.let { aviso ->
+            Text(
+                text = aviso.mensaje,
+                style = MaterialTheme.typography.bodySmall,
+                color = when (aviso.tono) {
+                    com.avoqado.pos.transactions.data.model.TonoDelAviso.EXITO -> Success
+                    com.avoqado.pos.transactions.data.model.TonoDelAviso.AVISO -> Warning
+                    com.avoqado.pos.transactions.data.model.TonoDelAviso.ERROR -> Error
                 },
             )
         }

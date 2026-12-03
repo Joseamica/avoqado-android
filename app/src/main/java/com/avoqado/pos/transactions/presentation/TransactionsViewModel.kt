@@ -40,12 +40,8 @@ import com.avoqado.pos.transactions.data.enviarReembolsoPendiente
 import com.avoqado.pos.transactions.presentation.exchange.exchangeStoreCreditNotice
 import com.avoqado.pos.transactions.data.model.AmountOperator
 import com.avoqado.pos.transactions.data.model.ResultadoDeReimpresion
-import com.avoqado.pos.transactions.data.model.ResultadoLigaRecibo
-import com.avoqado.pos.transactions.data.model.TonoDelAviso
 import com.avoqado.pos.transactions.data.model.PaymentMethodDisplay
 import com.avoqado.pos.transactions.data.model.Transaction
-import com.avoqado.pos.transactions.data.model.avisoDeReimpresion
-import com.avoqado.pos.transactions.data.model.tonoDeReimpresion
 import com.avoqado.pos.transactions.data.model.TransactionActiveFilter
 import com.avoqado.pos.transactions.data.model.TransactionFilters
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -902,37 +898,8 @@ class TransactionsViewModel @Inject constructor(
             _isPrintingReceipt.value = true
             _printReceiptResult.value = null
             try {
-                // 🔴 La liga del recibo NO viaja en el historial: se pide aquí para poder dibujar
-                // el QR de facturación en la reimpresión. Tiene tope de 5 s y nunca lanza — si no
-                // se puede traer, el ticket sale igual, sólo que sin QR, y el aviso lo dice.
-                val liga = repository.fetchReceiptLink(transaction.id)
-                val ligaObtenida = (liga as? ResultadoLigaRecibo.Obtenida)?.liga
-
-                val outcome = printerService.manualPrintReceipt(
-                    transaction.toReceiptData(
-                        venueName = venueName,
-                        receiptUrl = ligaObtenida?.receiptUrl,
-                        autofacturaAvailable = ligaObtenida?.autofacturaAvailable ?: false,
-                    ),
-                )
-
-                val mensaje = when (outcome) {
-                    is PrinterService.PrintOutcome.Printed -> "Recibo impreso"
-                    is PrinterService.PrintOutcome.OutOfPaper -> "La impresora no tiene papel"
-                    is PrinterService.PrintOutcome.Failed -> "No se pudo imprimir: ${outcome.reason}"
-                    is PrinterService.PrintOutcome.NoPrinter -> "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón."
-                }
-
-                val imprimio = outcome is PrinterService.PrintOutcome.Printed
-                _printReceiptResult.value = ResultadoDeReimpresion(
-                    mensaje = avisoDeReimpresion(mensajeDeImpresion = mensaje, imprimio = imprimio, liga = liga),
-                    tono = tonoDeReimpresion(imprimio = imprimio, liga = liga),
-                )
-            } catch (e: Exception) {
-                _printReceiptResult.value = ResultadoDeReimpresion(
-                    mensaje = "Error al imprimir: ${e.message ?: "desconocido"}",
-                    tono = TonoDelAviso.ERROR,
-                )
+                // La misma reimpresión que «Imprimir ticket» de Más › Pedidos (hz:06263b22:D1).
+                _printReceiptResult.value = imprimirTicketDelCobro(transaction, repository, printerService, venueName)
             } finally {
                 _isPrintingReceipt.value = false
             }
