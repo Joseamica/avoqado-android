@@ -186,8 +186,11 @@ object ConteoEnCurso {
 
     fun necesitaConfirmarDescarte(lineas: List<StockCountItem>): Boolean = contadas(lineas) > 0
 
-    fun tituloDescartar(contadas: Int): String =
-        if (contadas == 1) "¿Descartar 1 línea contada?" else "¿Descartar $contadas líneas contadas?"
+    fun tituloDescartar(contadas: Int): String = when (contadas) {
+        0 -> "¿Descartar tu nota?" // sólo hay una nota sin subir (Codex D12 r1 #1)
+        1 -> "¿Descartar 1 línea contada?"
+        else -> "¿Descartar $contadas líneas contadas?"
+    }
 
     fun sinResultados(busqueda: String): String = "Sin resultados para \"$busqueda\""
 

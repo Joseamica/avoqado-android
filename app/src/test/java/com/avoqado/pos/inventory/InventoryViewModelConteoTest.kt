@@ -2083,6 +2083,56 @@ class InventoryViewModelConteoTest {
         assertFalse(vm.showCounting.value)
     }
 
+    // Codex D12 r1 #1: una nota que no ha subido es trabajo, aunque no haya cantidades.
+    @Test
+    fun `P1 D12 una copia en conflicto con sólo una nota sin subir pregunta antes de borrarla`() = runTest(scheduler) {
+        conectado.value = false
+        store.borrador = copiaEnConflicto(contada = false).copy(nota = "faltan 2 cajas", notaPendienteDeEnviar = true)
+        val vm = buildViewModel()
+        vm.abrirCopiaYPedirSalida()
+
+        vm.pedirDescarteLocal()
+
+        assertEquals(0, vm.confirmacionDeDescarteLocal.value?.contadas)
+        assertEquals("¿Descartar tu nota?", ConteoEnCurso.tituloDescartar(0))
+        assertNotNull("la nota sigue hasta confirmar", store.borrador)
+    }
+
+    @Test
+    fun `P1 D12 el descarte normal con sólo una nota sin subir también pregunta`() = runTest(scheduler) {
+        conectado.value = false
+        store.borrador = copiaEnConflicto(contada = false).copy(conflictoRevision = null, nota = "faltan 2 cajas", notaPendienteDeEnviar = true)
+        val vm = buildViewModel()
+        vm.refrescarBorradorLocal()
+        vm.continuarBorrador()
+        vm.pedirSalida()
+
+        vm.pedirDescarte()
+
+        assertEquals(0, vm.confirmacionDeDescarte.value?.contadas)
+        assertNotNull("la nota sigue hasta confirmar", store.borrador)
+    }
+
+    // Codex D12 r1 #3: releer la lista no puede tener apagado «Contar existencia».
+    @Test
+    fun `P1 D12 tras descartar aquí se puede empezar otro conteo mientras la lista se relee`() = runTest(scheduler) {
+        store.borrador = copiaEnConflicto()
+        val vm = buildViewModel(coordinator = coordinadorReal())
+        vm.abrirCopiaYPedirSalida()
+        // Después de construir: `buildViewModel` deja la lista contestando al instante.
+        val lista = CompletableDeferred<Result<Unit>>()
+        coEvery { repository.fetchStockCounts() } coAnswers { lista.await() }
+
+        vm.pedirDescarteLocal()
+        vm.confirmarDescarteLocal()
+        runCurrent()
+
+        assertNull(store.borrador)
+        assertFalse("el selector no espera a la red", vm.isSaving.value)
+        lista.complete(Result.success(Unit))
+        runCurrent()
+    }
+
     @Test
     fun `M1 un 5xx conserva la banda sin bucle y un ACK posterior la apaga`() = runTest(scheduler) {
         val vm = buildViewModel()

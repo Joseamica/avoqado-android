@@ -1943,7 +1943,8 @@ class InventoryViewModel @Inject constructor(
         saveCurrentCount()
         persistirBorrador(edicionLocal = true)
         val contadas = ConteoEnCurso.contadas(_countItems.value)
-        if (contadas == 0) {
+        // Una nota que no ha subido también es trabajo (Codex D12 r1 #1): con 0 líneas se preguntaba nada y se perdía.
+        if (contadas == 0 && !notaPendienteDeEnviar) {
             descartarConteo()
             return
         }
@@ -1995,7 +1996,7 @@ class InventoryViewModel @Inject constructor(
         val venueId = _venueDelConteo ?: repository.venueIdActual() ?: return
         val contadas = ConteoEnCurso.contadas(_countItems.value)
         _salidaPendiente.value = false
-        if (contadas == 0) {
+        if (contadas == 0 && !notaPendienteDeEnviar) {
             borrarCopiaLocal(countId, venueId)
             return
         }
@@ -2042,10 +2043,11 @@ class InventoryViewModel @Inject constructor(
                 // Como el descarte normal (hz:7dc9092c:D9): de vuelta a «Conteos», releída.
                 _selectedDetail.value = null
                 refrescarBorradorLocal()
-                repository.fetchStockCounts()
             } finally {
                 _isSaving.value = false
             }
+            // Fuera de «guardando»: «Contar existencia» no espera a la red (Codex D12 r1 #3).
+            repository.fetchStockCounts()
         }
     }
 
@@ -2120,10 +2122,11 @@ class InventoryViewModel @Inject constructor(
                     // Como al confirmar: el detalle desde el que se retomó es una foto «En progreso» (hz:7dc9092c:D9).
                     _selectedDetail.value = null
                     refrescarBorradorLocal()
-                    repository.fetchStockCounts()
                 } finally {
                     _isSaving.value = false
                 }
+                // Fuera de «guardando»: «Contar existencia» no espera a la red (Codex D12 r1 #3).
+                repository.fetchStockCounts()
             }
             return
         }
