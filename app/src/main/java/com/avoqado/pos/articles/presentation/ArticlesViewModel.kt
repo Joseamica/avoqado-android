@@ -596,9 +596,10 @@ class ArticlesViewModel @Inject constructor(
         onSiguenActivas: (List<String>) -> Unit,
     ): Boolean {
         val motivo = repository.errorMessage.value.orEmpty()
-        repository.fetchModifierGroups()
-        // Sin la recarga (sin red) no se sabe: se dan por activas, como las deja el SERVIDOR al rechazar.
-        val vivas = repository.modifierGroups.value.firstOrNull { it.id == groupId }?.modifiers
+        // Sin la recarga (sin red) no se sabe: se dan por activas, como las deja el SERVIDOR al rechazar. hz:5fad4f26:D10 (Codex r3 #6):
+        // sólo cuenta ESTA relectura; si falló, la lista en memoria puede ser de una consulta anterior y no confirma nada.
+        val releido = repository.fetchModifierGroups().isSuccess
+        val vivas = repository.modifierGroups.value.takeIf { releido }?.firstOrNull { it.id == groupId }?.modifiers
         val siguen = aArchivar.filter { id -> vivas?.firstOrNull { it.id == id }?.active != false }
         if (siguen.isEmpty()) {
             repository.clearError()

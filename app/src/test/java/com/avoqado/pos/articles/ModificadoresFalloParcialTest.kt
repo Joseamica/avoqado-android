@@ -419,6 +419,25 @@ class ModificadoresFalloParcialTest {
         assertEquals(listOf("m-viejo"), siguenEnLaHoja)
     }
 
+    // hz:5fad4f26:D10 (Codex r3 #6): una consulta que ya iba en camino alcanzó a verlo archivado (y otro GERENTE pudo reactivarlo
+    // después), pero la ÚLTIMA relectura falló: la copia en memoria no confirma nada, sigue «No se pudo guardar».
+    @Test
+    fun `la lista en memoria lo ve archivado pero la ultima relectura fallo, no se da por guardado`() = runTest {
+        val originales = abreLaHojaCon(viejo, uno)
+        val hoja = listOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0))
+        seCortaLaRespuesta = { it == "ARCHIVA m-viejo" }
+        val vm = viewModel()
+        coEvery { repository.fetchModifierGroups() } answers {
+            recargas++
+            listaViva.value = loQueDevuelveLaLista() // la consulta en vuelo: ya lo ve archivado
+            Result.failure(Exception("sin red"))
+        }
+
+        assertEquals(false, guardarGrupoRequerido(vm, originales, hoja, minimo = 1, multiple = false))
+        assertTrue(listaViva.value.first().modifiers.orEmpty().none { it.id == "m-viejo" && it.active != false })
+        assertEquals(listOf("m-viejo"), siguenEnLaHoja)
+    }
+
     @Test
     fun `un modificador de otro aparato en la lista viva no se archiva ni se toca`() = runTest {
         val originales = abreLaHojaCon(uno)
