@@ -1787,6 +1787,39 @@ class InventoryViewModelConteoTest {
         )
     }
 
+    // Codex D12 r2 #2: otro aparato ya COMPLETÓ el conteo. Cancelarlo no sirve (el servidor contesta 409 sin código y
+    // esa cancelación se quedaba en la cola para siempre): la salida es la misma que la de la copia en conflicto.
+    @Test
+    fun `P1 D12 un conteo ya cerrado en otro aparato se descarta sólo de este aparato y no manda cancelación`() = runTest(scheduler) {
+        conectado.value = false
+        servidorAlcanzable.value = false
+        store.borrador = copiaEnConflicto().copy(conflictoRevision = null)
+        val coordinator = coordinadorReal()
+        val vm = buildViewModel(coordinator = coordinator)
+        every { repository.stockCounts } returns MutableStateFlow(
+            listOf(StockCount(id = "full-1", type = StockCountType.FULL, status = "COMPLETED", itemCount = 1, revision = 5, items = listOf(linea("a")))),
+        )
+        vm.abrirCopiaYPedirSalida()
+        assertEquals(ConteoEnCurso.CONFLICTO, vm.conflictoDelServidor.value)
+
+        vm.pedirDescarte()
+        assertNull("el descarte normal cancelaría un conteo cerrado: ya no se ofrece", vm.confirmacionDeDescarte.value)
+        assertTrue(store.cancelaciones.isEmpty())
+
+        vm.pedirDescarteLocal()
+        assertEquals(1, vm.confirmacionDeDescarteLocal.value?.contadas)
+        vm.confirmarDescarteLocal()
+        runCurrent()
+
+        assertNull(store.borrador)
+        assertTrue("no se encola ninguna cancelación", store.cancelaciones.isEmpty())
+        assertFalse(vm.showCounting.value)
+        conectado.value = true
+        servidorAlcanzable.value = true
+        runCurrent()
+        sinLlamadasAlConteoEnElServidor()
+    }
+
     @Test
     fun `P1 D12 con el coordinador real la copia con 409 se descarta sólo de este aparato`() = runTest(scheduler) {
         store.borrador = copiaEnConflicto()

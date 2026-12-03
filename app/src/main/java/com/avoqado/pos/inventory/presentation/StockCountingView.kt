@@ -486,10 +486,10 @@ fun StockCountingView(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    // CLOSED conserva el descarte de W4. Un conflicto de revisión o UNKNOWN, en
-                    // cambio, es una copia local de consulta: no se cancela nada en el servidor,
-                    // sólo se puede borrar de este aparato (hz:7dc9092c:D12).
-                    if (conflictoDeRevisionVisible == null) {
+                    // Un conflicto de revisión, UNKNOWN o un conteo ya cerrado en otro aparato (CLOSED)
+                    // es una copia local de consulta: no se cancela nada en el servidor, sólo se
+                    // puede borrar de este aparato (hz:7dc9092c:D12, Codex r2 #2).
+                    if (conflictoDeRevisionVisible == null && !cerradoEnServidor) {
                         TextButton(
                             onClick = { viewModel.pedirDescarte() },
                             enabled = !isSaving,

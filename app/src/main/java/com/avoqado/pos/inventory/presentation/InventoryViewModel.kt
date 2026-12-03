@@ -1931,6 +1931,12 @@ class InventoryViewModel @Inject constructor(
     fun cancelarSalida() { _salidaPendiente.value = false }
 
     /**
+     * Copia de consulta: un 409 de revisión, una base desconocida o un conteo ya cerrado en otro aparato. Su única salida
+     * destructiva es «Descartar lo que conté aquí»: borra de este aparato y nunca cancela en el servidor (hz:7dc9092c:D12).
+     */
+    private fun esCopiaDeConsulta() = _conflictoDeRevision.value != null || _conflictoDelServidor.value != null
+
+    /**
      * El primer toque sólo pide confirmación cuando hay trabajo capturado. Una cantidad 0 con
      * `countedAt` cuenta como trabajo: el cajero sí tomó una decisión y se perdería igual.
      */
@@ -1938,8 +1944,9 @@ class InventoryViewModel @Inject constructor(
         if (_isSaving.value) return
         // Un 409 de revisión o una base legacy desconocida convierte esta copia en consulta. El
         // único desenlace seguro es conservarla: ni siquiera se concede una confirmación que pueda
-        // sobrevivir en pantalla mientras llega el conflicto.
-        if (_conflictoDeRevision.value != null) return
+        // sobrevivir en pantalla mientras llega el conflicto. Un conteo ya cerrado en otro aparato tampoco: cancelarlo no
+        // sirve y el servidor lo rechaza (Codex D12 r2 #2); su salida es «Descartar lo que conté aquí».
+        if (esCopiaDeConsulta()) return
         saveCurrentCount()
         persistirBorrador(edicionLocal = true)
         val contadas = ConteoEnCurso.contadas(_countItems.value)
@@ -1972,7 +1979,7 @@ class InventoryViewModel @Inject constructor(
         val confirmacion = _confirmacionDeDescarte.value ?: return
         // El conflicto puede llegar después del primer diálogo, con un PUT todavía en vuelo. Ese
         // permiso nació bajo otro estado y deja de autorizar una operación destructiva.
-        if (_conflictoDeRevision.value != null) {
+        if (esCopiaDeConsulta()) {
             _confirmacionDeDescarte.value = null
             _salidaPendiente.value = true
             return
@@ -1991,7 +1998,7 @@ class InventoryViewModel @Inject constructor(
      * El permiso es de otro tipo que el del descarte normal y nace ya en conflicto.
      */
     fun pedirDescarteLocal() {
-        if (_isSaving.value || _conflictoDeRevision.value == null) return
+        if (_isSaving.value || !esCopiaDeConsulta()) return
         val countId = _activeCount.value?.id ?: return
         val venueId = _venueDelConteo ?: repository.venueIdActual() ?: return
         val contadas = ConteoEnCurso.contadas(_countItems.value)
@@ -2013,7 +2020,7 @@ class InventoryViewModel @Inject constructor(
     fun confirmarDescarteLocal() {
         if (_isSaving.value) return
         val permiso = _confirmacionDeDescarteLocal.value ?: return
-        if (_conflictoDeRevision.value == null) {
+        if (!esCopiaDeConsulta()) {
             cancelarDescarteLocal()
             return
         }
@@ -2026,11 +2033,12 @@ class InventoryViewModel @Inject constructor(
 
     private fun borrarCopiaLocal(countId: String, venueId: String) {
         val coordinator = inventoryCountSyncCoordinator
+        val cerradoEnServidor = _conflictoDelServidor.value != null
         viewModelScope.launch {
             _isSaving.value = true
             try {
                 val borrado = if (coordinator != null) {
-                    coordinator.descartarCopiaEnConflicto(venueId, countId)
+                    coordinator.descartarCopiaEnConflicto(venueId, countId, cerradoEnServidor)
                 } else {
                     borradores.leer(venueId)?.takeIf { it.countId == countId }?.let { borradores.borrar(venueId) } ?: true
                 }
@@ -2094,9 +2102,9 @@ class InventoryViewModel @Inject constructor(
      * peor que no cerrarlo.
      */
     fun descartarConteo() {
-        // Defensa de última línea para callers antiguos y carreras entre los dos diálogos. CLOSED
-        // conserva su flujo W4 porque usa `_conflictoDelServidor`, no este flag de revisión.
-        if (_conflictoDeRevision.value != null) {
+        // Defensa de última línea para callers antiguos y carreras entre los dos diálogos. Un conteo
+        // cerrado en otro aparato (CLOSED) tampoco se cancela: se descarta sólo de aquí (Codex D12 r2 #2).
+        if (esCopiaDeConsulta()) {
             _confirmacionDeDescarte.value = null
             _salidaPendiente.value = true
             return
