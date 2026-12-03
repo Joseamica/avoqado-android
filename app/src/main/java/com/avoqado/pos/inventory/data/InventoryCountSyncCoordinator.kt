@@ -253,6 +253,21 @@ class InventoryCountSyncCoordinator @Inject constructor(
         return guardado
     }
 
+    /**
+     * hz:7dc9092c:D12 — la única salida de una copia que ya no se puede seguir (409 de revisión o
+     * base desconocida): se borra SÓLO de este aparato. Sin cancelación, sin cola y sin red; el
+     * conteo del servidor no cambia. Mismo lock que los PUT: si el que tenía el lock terminó en 200,
+     * la copia ya no está en conflicto y no se toca (para eso está el descarte normal).
+     */
+    suspend fun descartarCopiaEnConflicto(venueId: String, countId: String): Boolean =
+        lockPara(venueId, countId).withLock {
+            val actual = seleccionarBorrador(venueId, countId, null)?.borrador ?: return@withLock false
+            if (actual.conflictoRevision == null && actual.revision != null) return@withLock false
+            if (store.leer(venueId)?.countId == countId && !store.borrar(venueId)) return@withLock false
+            memoriaNoPersistida.remove(clave(venueId, countId))
+            true
+        }
+
     private suspend fun sincronizarAvance(
         venueId: String,
         countId: String,

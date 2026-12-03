@@ -32,6 +32,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -1715,6 +1716,371 @@ class InventoryViewModelConteoTest {
             ),
         )
         assertEquals("el servidor contestó: se relee la lista", antes + 2, lecturas)
+    }
+
+    // MARK: - hz:7dc9092c:D12 — la copia en conflicto se puede borrar sólo de este aparato
+
+    private fun copiaEnConflicto(
+        countId: String = "full-1",
+        revision: Int? = 4,
+        contada: Boolean = true,
+    ) = BorradorDeConteo(
+        venueId = VENUE,
+        countId = countId,
+        type = StockCountType.FULL,
+        lineas = listOf(if (contada) linea("a", counted = 5.0, countedAt = "t-local") else linea("a")),
+        pendientesDeEnviar = if (contada) setOf("a") else emptySet(),
+        revision = revision,
+        conflictoRevision = ConflictoRevision(
+            code = ConteoEnCurso.CODIGO_CONFLICTO_REVISION,
+            message = ConteoEnCurso.CONFLICTO_REVISION,
+            venueId = VENUE,
+            countId = countId,
+            expectedRevision = revision,
+            currentRevision = revision?.plus(1),
+            status = "IN_PROGRESS",
+        ),
+        actualizadoEn = 1L,
+    )
+
+    /** El de producción (lección de D9): drena desde `backgroundScope` con el mismo almacén y el repositorio como transporte. */
+    private fun TestScope.coordinadorReal(): InventoryCountSyncCoordinator {
+        val monitor = mockk<ConnectivityMonitor> {
+            every { isConnected } returns conectado
+            every { isServerReachable } returns servidorAlcanzable
+        }
+        return InventoryCountSyncCoordinator(store, repository, monitor).also {
+            it.start(backgroundScope)
+            runCurrent()
+        }
+    }
+
+    private fun sinLlamadasAlConteoEnElServidor() {
+        coVerify(exactly = 0) { repository.enviarAvance(any(), any()) }
+        coVerify(exactly = 0) { repository.enviarAvance(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.enviarFinal(any(), any(), any()) }
+        coVerify(exactly = 0) { repository.enviarFinal(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.confirmarConteo(any()) }
+        coVerify(exactly = 0) { repository.confirmarConteo(any(), any(), any()) }
+        coVerify(exactly = 0) { repository.cancelStockCount(any()) }
+        coVerify(exactly = 0) { repository.cancelStockCount(any(), any(), any()) }
+    }
+
+    /** Abre la copia desde la tarjeta «sin terminar», como el encargado, y llega a «¿Qué hacemos con este conteo?». */
+    private fun InventoryViewModel.abrirCopiaYPedirSalida() {
+        refrescarBorradorLocal()
+        continuarBorrador()
+        assertTrue("la copia en conflicto abre para consulta", soloConsulta.value)
+        pedirSalida()
+    }
+
+    @Test
+    fun `D12 textos exactos del descarte local`() {
+        assertEquals("Descartar lo que conté aquí", ConteoEnCurso.DESCARTAR_LO_CONTADO_AQUI)
+        assertEquals(
+            "Se borra sólo de este aparato; el conteo guardado no cambia. Esto no se puede deshacer.",
+            ConteoEnCurso.DESCRIPCION_DESCARTAR_LO_CONTADO_AQUI,
+        )
+        assertEquals(
+            "Tienes un conteo en este aparato que ya no se puede seguir. Ábrelo y descártalo para empezar otro.",
+            ConteoEnCurso.HAY_UNA_COPIA_SIN_SALIDA,
+        )
+    }
+
+    @Test
+    fun `P1 D12 con el coordinador real la copia con 409 se descarta sólo de este aparato`() = runTest(scheduler) {
+        store.borrador = copiaEnConflicto()
+        val coordinator = coordinadorReal()
+        val vm = buildViewModel(coordinator = coordinator)
+        vm.abrirCopiaYPedirSalida()
+        vm.contarEventosDesdeCero()
+
+        vm.pedirDescarteLocal()
+        assertEquals(1, vm.confirmacionDeDescarteLocal.value?.contadas)
+        assertNotNull("todavía no borra: pide confirmar", store.borrador)
+
+        vm.confirmarDescarteLocal()
+        runCurrent()
+
+        assertNull(store.borrador)
+        assertTrue("no se encola ninguna cancelación", store.cancelaciones.isEmpty())
+        assertFalse(eventos.any { it.startsWith("descartar+") || it.startsWith("cancelacion+") })
+        sinLlamadasAlConteoEnElServidor()
+        assertNull(coordinator.borradorNoPersistido(VENUE))
+        assertFalse("vuelve a «Conteos»", vm.showCounting.value)
+        assertNull(vm.selectedDetail.value)
+        assertNull("la tarjeta «sin terminar» se va", vm.borradorLocal.value)
+        coVerify { repository.fetchStockCounts() }
+    }
+
+    @Test
+    fun `P1 D12 con el coordinador real la copia sin revision se descarta sólo de este aparato`() = runTest(scheduler) {
+        store.borrador = copiaEnConflicto(revision = null).copy(conflictoRevision = null)
+        val coordinator = coordinadorReal()
+        val vm = buildViewModel(coordinator = coordinator)
+        vm.abrirCopiaYPedirSalida()
+        assertEquals(ConteoEnCurso.REVISION_DESCONOCIDA, vm.bandaDeAviso.value)
+
+        vm.pedirDescarteLocal()
+        vm.confirmarDescarteLocal()
+        runCurrent()
+
+        assertNull(store.borrador)
+        assertTrue(store.cancelaciones.isEmpty())
+        sinLlamadasAlConteoEnElServidor()
+        assertFalse(vm.showCounting.value)
+    }
+
+    @Test
+    fun `P1 D12 sin red la copia en conflicto se descarta igual y no deja nada en cola`() = runTest(scheduler) {
+        conectado.value = false
+        servidorAlcanzable.value = false
+        store.borrador = copiaEnConflicto()
+        val coordinator = coordinadorReal()
+        val vm = buildViewModel(coordinator = coordinator)
+        vm.abrirCopiaYPedirSalida()
+
+        vm.pedirDescarteLocal()
+        vm.confirmarDescarteLocal()
+        runCurrent()
+
+        assertNull(store.borrador)
+        assertTrue(store.cancelaciones.isEmpty())
+        assertFalse(vm.showCounting.value)
+
+        // Al volver la red no sale nada de ese conteo: no quedó nada que mandar.
+        conectado.value = true
+        servidorAlcanzable.value = true
+        runCurrent()
+        sinLlamadasAlConteoEnElServidor()
+    }
+
+    @Test
+    fun `P1 D12 un PUT en vuelo que termina en 409 no deja borrar con el permiso viejo y sí con el nuevo`() = runTest(scheduler) {
+        store.borrador = BorradorDeConteo(
+            venueId = VENUE,
+            countId = "full-1",
+            type = StockCountType.FULL,
+            lineas = listOf(linea("a", counted = 3.0, countedAt = "t")),
+            pendientesDeEnviar = setOf("a"),
+            revision = 4,
+            actualizadoEn = 1L,
+        )
+        val empezo = CompletableDeferred<Unit>()
+        val liberar = CompletableDeferred<Unit>()
+        coEvery { repository.enviarAvance(VENUE, "full-1", any(), any()) } coAnswers {
+            empezo.complete(Unit)
+            liberar.await()
+            RespuestaHttp(
+                409,
+                """{"message":"cambió","code":"${ConteoEnCurso.CODIGO_CONFLICTO_REVISION}","details":{"venueId":"$VENUE","countId":"full-1","expectedRevision":4,"currentRevision":5,"status":"IN_PROGRESS"}}""",
+            )
+        }
+        val coordinator = coordinadorReal()
+        assertTrue("el PUT de la cola quedó en vuelo", empezo.isCompleted)
+        val vm = buildViewModel(conteos = listOf(conteoFull("a")), coordinator = coordinator)
+        vm.refrescarBorradorLocal()
+        vm.continuarBorrador()
+        vm.pedirSalida()
+        vm.pedirDescarte()
+        assertNotNull("permiso del descarte normal, pedido antes del conflicto", vm.confirmacionDeDescarte.value)
+        vm.pedirDescarteLocal()
+        assertNull("sin conflicto no hay descarte local", vm.confirmacionDeDescarteLocal.value)
+
+        liberar.complete(Unit)
+        runCurrent()
+        assertNotNull(vm.conflictoDeRevision.value)
+        val conservada = store.borrador
+
+        vm.confirmarDescarte()
+        vm.confirmarDescarteLocal()
+        runCurrent()
+        assertNotNull(conservada)
+        assertEquals("el permiso viejo no borra", conservada, store.borrador)
+        assertNull(vm.confirmacionDeDescarte.value)
+        assertTrue(store.cancelaciones.isEmpty())
+
+        vm.pedirDescarteLocal()
+        assertEquals(1, vm.confirmacionDeDescarteLocal.value?.contadas)
+        vm.confirmarDescarteLocal()
+        runCurrent()
+
+        assertNull(store.borrador)
+        assertNull(coordinator.borradorNoPersistido(VENUE))
+        assertTrue(store.cancelaciones.isEmpty())
+        coVerify(exactly = 1) { repository.enviarAvance(VENUE, "full-1", any(), any()) }
+        coVerify(exactly = 0) { repository.cancelStockCount(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 D12 tras descartar la copia en conflicto se puede empezar o continuar otro conteo`() = runTest(scheduler) {
+        store.borrador = copiaEnConflicto(countId = "full-7")
+        val coordinator = coordinadorReal()
+        val antes = buildViewModel(coordinator = coordinator)
+        antes.startCycleCount()
+        assertNotNull("con la copia, nada nuevo abre", antes.errorMessage.value)
+        assertFalse(antes.showCounting.value)
+
+        val vm = buildViewModel(coordinator = coordinator)
+        vm.abrirCopiaYPedirSalida()
+        vm.pedirDescarteLocal()
+        vm.confirmarDescarteLocal()
+        runCurrent()
+        assertNull(store.borrador)
+
+        val ciclico = buildViewModel(coordinator = coordinator)
+        ciclico.startCycleCount()
+        assertNull(ciclico.errorMessage.value)
+        assertTrue(ciclico.showCounting.value)
+
+        coEvery { repository.createStockCount(StockCountType.FULL, any(), any()) } returns
+            Result.success(conteoFull("z").copy(id = "full-9"))
+        val completo = buildViewModel(coordinator = coordinator)
+        completo.startFullCount()
+        runCurrent()
+        assertNull(completo.errorMessage.value)
+        assertTrue(completo.showCounting.value)
+
+        val otro = buildViewModel(coordinator = coordinator)
+        otro.resumeCount(conteoFull("a").copy(id = "full-2"))
+        assertNull(otro.errorMessage.value)
+        assertEquals("full-2", otro.activeCount.value?.id)
+        assertTrue(otro.showCounting.value)
+    }
+
+    @Test
+    fun `P1 D12 tras descartar el MISMO conteo En progreso abre con la version del servidor y se puede contar`() = runTest(scheduler) {
+        store.reconocePut = true
+        store.borrador = copiaEnConflicto()
+        val remoto = conteoFull("a").copy(
+            revision = 5,
+            items = listOf(linea("a", counted = 8.0, countedAt = "t-remoto")),
+        )
+        coEvery { repository.enviarAvance(VENUE, "full-1", any(), 5) } returns
+            RespuestaHttp(200, """{"success":true,"revision":6}""")
+        val coordinator = coordinadorReal()
+        val vm = buildViewModel(conteos = listOf(remoto), coordinator = coordinator)
+        vm.abrirCopiaYPedirSalida()
+        vm.pedirDescarteLocal()
+        vm.confirmarDescarteLocal()
+        runCurrent()
+        assertNull(store.borrador)
+
+        vm.resumeCount(remoto)
+
+        assertFalse("ya no es consulta", vm.soloConsulta.value)
+        assertNull(vm.conflictoDeRevision.value)
+        assertEquals("la versión del servidor", 8.0, vm.countItems.value.single().counted, 0.0)
+        vm.contar(0, "9")
+        runCurrent()
+        assertEquals(9.0, vm.countItems.value.single().counted, 0.0)
+        coVerify { repository.enviarAvance(VENUE, "full-1", any(), 5) }
+    }
+
+    @Test
+    fun `P1 D12 con la copia en conflicto empezar otro conteo dice como salir y no la pisa`() = runTest(scheduler) {
+        val vm = buildViewModel()
+        val original = copiaEnConflicto(countId = "full-7")
+        store.borrador = original
+        coEvery { repository.createStockCount(any(), any(), any()) } returns Result.success(conteoFull("z"))
+
+        vm.startCycleCount()
+        assertEquals(ConteoEnCurso.HAY_UNA_COPIA_SIN_SALIDA, vm.errorMessage.value)
+        vm.clearErrorMessage()
+        vm.startFullCount()
+        assertEquals(ConteoEnCurso.HAY_UNA_COPIA_SIN_SALIDA, vm.errorMessage.value)
+        vm.clearErrorMessage()
+        vm.resumeCount(conteoFull("a"))
+        assertEquals(ConteoEnCurso.HAY_UNA_COPIA_SIN_SALIDA, vm.errorMessage.value)
+
+        assertFalse(vm.showCounting.value)
+        coVerify(exactly = 0) { repository.createStockCount(any(), any(), any()) }
+        assertEquals("la copia no se pisa", original, store.borrador)
+    }
+
+    @Test
+    fun `P1 D12 al reabrir la app con la copia en conflicto la salida sigue ahí`() = runTest(scheduler) {
+        // Tras cerrar la app sólo queda el disco: coordinador y pantalla nacen de nuevo desde él.
+        store.borrador = copiaEnConflicto()
+        val coordinator = coordinadorReal()
+        val vm = buildViewModel(coordinator = coordinator)
+        assertNotNull("la tarjeta «sin terminar» sale del disco", vm.borradorLocal.value)
+
+        vm.abrirCopiaYPedirSalida()
+        vm.pedirDescarteLocal()
+        assertEquals(1, vm.confirmacionDeDescarteLocal.value?.contadas)
+        vm.cancelarDescarteLocal()
+        assertNull(vm.confirmacionDeDescarteLocal.value)
+        assertTrue("«Volver» regresa a «¿Qué hacemos con este conteo?»", vm.salidaPendiente.value)
+        assertNotNull(store.borrador)
+
+        vm.pedirDescarteLocal()
+        vm.confirmarDescarteLocal()
+        runCurrent()
+        assertNull(store.borrador)
+        assertFalse(vm.showCounting.value)
+    }
+
+    @Test
+    fun `P1 D12 el permiso del descarte local no borra si el aparato cambió de sucursal`() = runTest(scheduler) {
+        store.borrador = copiaEnConflicto()
+        val coordinator = coordinadorReal()
+        val vm = buildViewModel(coordinator = coordinator)
+        vm.abrirCopiaYPedirSalida()
+        vm.pedirDescarteLocal()
+        assertNotNull(vm.confirmacionDeDescarteLocal.value)
+        val antes = store.borrador
+        vm.contarEventosDesdeCero()
+
+        venueActual = "otra"
+        store.venueDelAparato = "otra"
+        vm.confirmarDescarteLocal()
+        runCurrent()
+
+        assertEquals("la copia de la sucursal del conteo sigue entera", antes, store.borrador)
+        assertFalse(eventos.contains("borrar"))
+        assertEquals(ConteoEnCurso.cambiasteDeSucursal(repository.venueNameActual()), vm.errorMessage.value)
+    }
+
+    @Test
+    fun `P1 D12 el permiso del descarte local no sirve para el descarte normal`() = runTest(scheduler) {
+        // Sin red: el respaldo sin coordinador manda lo del disco al conectar, y aquí sólo importa el descarte.
+        conectado.value = false
+        store.borrador = copiaEnConflicto()
+        val vm = buildViewModel()
+        vm.abrirCopiaYPedirSalida()
+        vm.pedirDescarteLocal()
+        val antes = store.borrador
+        vm.contarEventosDesdeCero()
+
+        vm.confirmarDescarte()
+        vm.descartarConteo()
+
+        assertEquals(antes, store.borrador)
+        assertTrue("ni borrar ni encolar", eventos.isEmpty())
+        assertNull(vm.confirmacionDeDescarte.value)
+        assertNotNull("el permiso local espera su propio botón", vm.confirmacionDeDescarteLocal.value)
+
+        // Sin coordinador (el respaldo) también borra sólo lo local.
+        vm.confirmarDescarteLocal()
+        assertNull(store.borrador)
+        assertTrue(store.cancelaciones.isEmpty())
+        assertFalse(eventos.any { it.startsWith("descartar+") || it.startsWith("cancelacion+") })
+        sinLlamadasAlConteoEnElServidor()
+    }
+
+    @Test
+    fun `P2 D12 una copia en conflicto sin nada contado se descarta sin preguntar`() = runTest(scheduler) {
+        conectado.value = false
+        store.borrador = copiaEnConflicto(contada = false)
+        val vm = buildViewModel()
+        vm.abrirCopiaYPedirSalida()
+
+        vm.pedirDescarteLocal()
+
+        assertNull("no hay nada que confirmar", vm.confirmacionDeDescarteLocal.value)
+        assertNull(store.borrador)
+        assertFalse(vm.showCounting.value)
     }
 
     @Test

@@ -99,6 +99,7 @@ fun StockCountingView(
     val countableRawMaterials by viewModel.countableRawMaterials.collectAsState()
     val salidaPendiente by viewModel.salidaPendiente.collectAsState()
     val confirmacionDeDescarte by viewModel.confirmacionDeDescarte.collectAsState()
+    val confirmacionDeDescarteLocal by viewModel.confirmacionDeDescarteLocal.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val conflictoDelServidor by viewModel.conflictoDelServidor.collectAsState()
@@ -486,7 +487,8 @@ fun StockCountingView(
                         )
                     }
                     // CLOSED conserva el descarte de W4. Un conflicto de revisión o UNKNOWN, en
-                    // cambio, es una copia local de consulta que no se puede borrar desde aquí.
+                    // cambio, es una copia local de consulta: no se cancela nada en el servidor,
+                    // sólo se puede borrar de este aparato (hz:7dc9092c:D12).
                     if (conflictoDeRevisionVisible == null) {
                         TextButton(
                             onClick = { viewModel.pedirDescarte() },
@@ -495,6 +497,17 @@ fun StockCountingView(
                         ) {
                             Text(
                                 text = ConteoEnCurso.DESCARTAR,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    } else {
+                        TextButton(
+                            onClick = { viewModel.pedirDescarteLocal() },
+                            enabled = !isSaving,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = ConteoEnCurso.DESCARTAR_LO_CONTADO_AQUI,
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
@@ -525,6 +538,31 @@ fun StockCountingView(
             content = {
                 TextButton(
                     onClick = { viewModel.cancelarDescarte() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(ConteoEnCurso.VOLVER, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    confirmacionDeDescarteLocal?.let { confirmacion ->
+        AvoqadoDialog(
+            title = ConteoEnCurso.tituloDescartar(confirmacion.contadas),
+            description = ConteoEnCurso.DESCRIPCION_DESCARTAR_LO_CONTADO_AQUI,
+            onDismiss = { viewModel.cancelarDescarteLocal() },
+            actionButton = {
+                PrimaryButton(
+                    text = ConteoEnCurso.DESCARTAR_LO_CONTADO_AQUI,
+                    onClick = { viewModel.confirmarDescarteLocal() },
+                    enabled = !isSaving,
+                    fullWidth = true,
+                    destructive = true,
+                )
+            },
+            content = {
+                TextButton(
+                    onClick = { viewModel.cancelarDescarteLocal() },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(ConteoEnCurso.VOLVER, color = MaterialTheme.colorScheme.onSurfaceVariant)
