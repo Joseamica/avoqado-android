@@ -403,13 +403,21 @@ class InventoryRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Stock counts fetch failed: HTTP $responseCode")
-                Result.failure(Exception("Stock counts HTTP $responseCode"))
+                falloDeConteos(estaConsulta, sucursal, Exception("Stock counts HTTP $responseCode"))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Stock counts fetch error: ${e.message}")
-            Result.failure(e)
+            falloDeConteos(estaConsulta, sucursal, e)
         }
     }
+
+    /**
+     * Esta lectura falló. Si mientras tanto llegó una MÁS NUEVA de la misma sucursal, la lista que hay es posterior a lo que ésta
+     * pedía y quien la pidió puede leerla: sin esto, tras confirmar salía «No se pudo comprobar…» con la respuesta a la vista.
+     */
+    private fun falloDeConteos(consulta: Long, sucursal: Long, causa: Exception): Result<Unit> =
+        if (sucursal == generacionDeSucursal.get() && aplicadaDeConteos.get() > consulta) Result.success(Unit)
+        else Result.failure(causa)
 
     // MARK: - Create Stock Count
 

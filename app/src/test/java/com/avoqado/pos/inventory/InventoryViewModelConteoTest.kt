@@ -22,7 +22,6 @@ import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import com.avoqado.pos.scale.ScaleSettingsRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -294,20 +293,45 @@ class InventoryViewModelConteoTest {
         coVerify(exactly = 1) { repository.confirmarConteo("cyc-1") }
     }
 
-    @Test
-    fun `tras confirmar se relee la lista de conteos ANTES que las existencias`() = runTest(scheduler) {
-        // Con la red lenta las tres lecturas de existencias tardan ~20 s: la lista que el encargado mira no puede esperarlas.
-        val refresher: StockRefresher = mockk(relaxed = true)
-        val vm = buildViewModel(stockRefresher = refresher)
+    private fun confirmarUnCiclico(vm: InventoryViewModel) {
         val enServidor = StockCount(id = "cyc-1", type = StockCountType.CYCLE, status = "IN_PROGRESS", itemCount = 1, items = listOf(linea("s1")))
         vm.resumeCount(enServidor)
         vm.contar(0, "4")
         vm.finishCounting(); vm.confirmCount()
-        coVerifyOrder {
-            repository.confirmarConteo("cyc-1")
-            repository.fetchStockCounts()
-            refresher.refreshAfterStockChange()
-        }
+    }
+
+    @Test
+    fun `tras confirmar la lista de conteos se pide sin esperar a las existencias`() = runTest(scheduler) {
+        // Con la red lenta las tres lecturas de existencias tardan ~20 s: la lista que el encargado mira no puede esperarlas.
+        val existencias = CompletableDeferred<Unit>()
+        val refresher: StockRefresher = mockk(relaxed = true)
+        coEvery { refresher.refreshAfterStockChange() } coAnswers { existencias.await() }
+        val vm = buildViewModel(stockRefresher = refresher)
+
+        confirmarUnCiclico(vm)
+        scheduler.advanceUntilIdle()
+
+        coVerify { repository.confirmarConteo("cyc-1") }
+        coVerify { repository.fetchStockCounts() }
+        existencias.complete(Unit)
+        scheduler.advanceUntilIdle()
+    }
+
+    @Test
+    fun `tras confirmar las existencias se piden sin esperar a la lista de conteos`() = runTest(scheduler) {
+        // Y al reves (Codex r3): si la lista tarda, «Cobrar» no puede seguir en «Agotado» con algo que el conteo ya repuso.
+        val lista = CompletableDeferred<Result<Unit>>()
+        val refresher: StockRefresher = mockk(relaxed = true)
+        val vm = buildViewModel(stockRefresher = refresher)
+        coEvery { repository.fetchStockCounts() } coAnswers { lista.await() }
+
+        confirmarUnCiclico(vm)
+        scheduler.advanceUntilIdle()
+
+        coVerify { repository.confirmarConteo("cyc-1") }
+        coVerify { refresher.refreshAfterStockChange() }
+        lista.complete(Result.success(Unit))
+        scheduler.advanceUntilIdle()
     }
 
     @Test

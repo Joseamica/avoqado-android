@@ -128,6 +128,24 @@ class InventoryRepositoryConteoTest {
         assertEquals(listOf("c2", "c1"), repo.stockCounts.value.map { it.id })
     }
 
+    /**
+     * El caso inverso (Codex r3): la que FALLA es la anterior, y la mas nueva ya trajo la lista. Quien pidio la anterior (el
+     * cierre de un conteo) lee la lista en cuanto regresa: con la respuesta a la vista no puede salir «no se pudo comprobar».
+     */
+    @Test
+    fun `una consulta de conteos que falla despues de que llego una mas nueva deja leer la lista`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(500).setHeadersDelay(400, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setBody(listaDeConteos("c2", "c1")))
+
+        val anterior = async(Dispatchers.Default) { repo.fetchStockCounts() }
+        server.takeRequest(2, TimeUnit.SECONDS)
+        val nueva = repo.fetchStockCounts()
+
+        assertTrue(nueva.isSuccess)
+        assertTrue(anterior.await().isSuccess)
+        assertEquals(listOf("c2", "c1"), repo.stockCounts.value.map { it.id })
+    }
+
     /** Lo mismo con las existencias (Codex r2, D7): la relectura del selector que falla no tira la de al entrar al conteo. */
     @Test
     fun `una consulta de existencias mas nueva que falla no tira lo que trajo la anterior`() = runBlocking {

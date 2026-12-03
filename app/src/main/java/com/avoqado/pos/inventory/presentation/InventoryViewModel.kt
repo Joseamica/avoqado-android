@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -2250,28 +2251,31 @@ class InventoryViewModel @Inject constructor(
                     // progreso · Continuar conteo» sobre un conteo que acaba de cerrarse.
                     _selectedDetail.value = null
                     limpiarEstadoDeConteo()
-                    // Primero la lista «Conteos», que es lo que el encargado está viendo. Las existencias de abajo son tres
-                    // lecturas seguidas: con la red lenta tardaban ~20 s y en ese rato su conteo no aparecía (hz:a66e7173:D6).
-                    val releyo = repository.fetchStockCounts().isSuccess
-                    // El GET es la verdad (`shopifyHeld` por línea): cubre el reintento sin `noAplicados`. Si la
-                    // relectura falló se conserva lo que dijo el confirm, y si el confirm no dijo nada se avisa que
-                    // no se pudo comprobar (M1): callarlo se leería como «todo se aplicó». Si el cajero ya cerró la
-                    // tarjeta mientras se releía, no se le vuelve a abrir.
-                    if (repository.venueIdActual() == cierre.venueId && _resultadoNoAplicado.value == delConfirm) {
-                        val tras = ConteoNoAplicado.trasReleer(
-                            venueId = cierre.venueId,
-                            countId = cierre.countId,
-                            delConfirm = delConfirm,
-                            releyo = releyo,
-                            conteos = repository.stockCounts.value,
-                        )
-                        _resultadoNoAplicado.value = tras.resultado
-                        _conteoSinComprobar.value =
-                            if (tras.sinComprobar) ConteoSinComprobar(cierre.venueId, cierre.countId) else null
+                    // La lista «Conteos» (lo que el encargado está viendo) y las existencias se piden A LA VEZ: ninguna espera a
+                    // la otra. En serie, con la red lenta, o su conteo tardaba ~20 s en aparecer (existencias primero,
+                    // hz:a66e7173:D6) o «Cobrar» seguía con la existencia vieja hasta que contestara la lista (Codex r3).
+                    coroutineScope {
+                        // El conteo YA movió el stock: sin esto la descripción
+                        // general se queda con las cantidades de antes de contar.
+                        launch { refreshStockLevels() }
+                        val releyo = repository.fetchStockCounts().isSuccess
+                        // El GET es la verdad (`shopifyHeld` por línea): cubre el reintento sin `noAplicados`. Si la
+                        // relectura falló se conserva lo que dijo el confirm, y si el confirm no dijo nada se avisa que
+                        // no se pudo comprobar (M1): callarlo se leería como «todo se aplicó». Si el cajero ya cerró la
+                        // tarjeta mientras se releía, no se le vuelve a abrir.
+                        if (repository.venueIdActual() == cierre.venueId && _resultadoNoAplicado.value == delConfirm) {
+                            val tras = ConteoNoAplicado.trasReleer(
+                                venueId = cierre.venueId,
+                                countId = cierre.countId,
+                                delConfirm = delConfirm,
+                                releyo = releyo,
+                                conteos = repository.stockCounts.value,
+                            )
+                            _resultadoNoAplicado.value = tras.resultado
+                            _conteoSinComprobar.value =
+                                if (tras.sinComprobar) ConteoSinComprobar(cierre.venueId, cierre.countId) else null
+                        }
                     }
-                    // El conteo YA movió el stock: sin esto la descripción
-                    // general se queda con las cantidades de antes de contar.
-                    refreshStockLevels()
                     Log.d(TAG, "✅ Stock count confirmed")
                 }
             } catch (e: Exception) {

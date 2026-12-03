@@ -52,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -1264,12 +1265,16 @@ internal fun AddItemsPopup(
     var searchText by remember { mutableStateOf("") }
     // Lo elegido se guarda por ID, no el articulo entero: la lista se vuelve a bajar con el selector abierto (D7) y un articulo
     // cuyo «En mano» cambio ya no era «el mismo» — se le borraba la palomita, el boton seguia en «Agregar (1)» y, al marcarlo
-    // otra vez, se agregaban dos renglones del mismo articulo (Codex r1).
-    val selectedIds = remember { mutableStateListOf<String>() }
+    // otra vez, se agregaban dos renglones del mismo articulo (Codex r1). Junto al id va el articulo tal como estaba al
+    // marcarlo: la relectura le actualiza los numeros, pero nunca le quita al encargado lo que ya marco. Si ya no viene en la
+    // lista (el servidor manda una sola pagina y un alta lo recorrio), se queda a la vista con lo que se sabia de el (Codex r3).
+    val marcados = remember { mutableStateMapOf<String, StockItem>() }
 
-    val available = stockItems.filter { it.id !in existingIds }
-    // Siempre de la lista VIGENTE: lo que se agrega lleva el «En mano» y la unidad de este momento.
-    val elegidos = available.filter { it.id in selectedIds }
+    val vigentes = stockItems.filter { it.id !in existingIds }
+    val idsVigentes = vigentes.mapTo(HashSet()) { it.id }
+    val available = vigentes + marcados.values.filter { it.id !in idsVigentes && it.id !in existingIds }
+    // De la lista VIGENTE cuando viene en ella: lo que se agrega lleva el «En mano» y la unidad de este momento.
+    val elegidos = available.filter { it.id in marcados }
     val filtered = if (searchText.isBlank()) available
     else available.filter {
         it.name.contains(searchText, ignoreCase = true) ||
@@ -1359,14 +1364,14 @@ internal fun AddItemsPopup(
                 ) {
                     items(filtered.size, key = { filtered[it].id }) { index ->
                     val item = filtered[index]
-                    val isSelected = item.id in selectedIds
+                    val isSelected = item.id in marcados
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                if (isSelected) selectedIds.remove(item.id)
-                                else selectedIds.add(item.id)
+                                if (isSelected) marcados.remove(item.id)
+                                else marcados[item.id] = item
                             }
                             .padding(vertical = AvoqadoTheme.spacing.md),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1374,8 +1379,8 @@ internal fun AddItemsPopup(
                         Checkbox(
                             checked = isSelected,
                             onCheckedChange = {
-                                if (isSelected) selectedIds.remove(item.id)
-                                else selectedIds.add(item.id)
+                                if (isSelected) marcados.remove(item.id)
+                                else marcados[item.id] = item
                             },
                         )
 

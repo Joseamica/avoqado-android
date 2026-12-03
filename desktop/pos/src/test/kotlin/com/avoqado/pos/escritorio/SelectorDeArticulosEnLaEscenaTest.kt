@@ -65,6 +65,27 @@ class SelectorDeArticulosEnLaEscenaTest {
         assertEquals(listOf(galleta(12.0)), agregados)
     }
 
+    /**
+     * Codex r3: el servidor manda una sola página de artículos. Si entre que el encargado marca uno y llega la relectura un alta
+     * lo recorre a la página siguiente, ya no viene en la lista: lo que ya marcó no se le puede ir de entre las manos.
+     */
+    @Test fun `an item ticked that the list read again no longer brings stays ticked and is still added`() = runComposeUiTest {
+        var lista by mutableStateOf(listOf(galleta(7.0)))
+        var agregados: List<StockItem>? = null
+        setContent {
+            escena { AddItemsPopup(stockItems = lista, existingIds = emptySet(), isLoading = false, onAdd = { agregados = it }, onDismiss = {}) }
+        }
+        onNodeWithText("Galleta").performClick()
+
+        lista = listOf(StockItem(id = "p0", name = "Agua", onHand = 3.0, unit = "UNIT")) // un alta la recorrió fuera de la página
+        waitForIdle()
+
+        onNodeWithText("Agua").assertExists()
+        onNodeWithText("Galleta").assertExists()
+        onNodeWithText("Agregar (1)").performClick()
+        assertEquals(listOf(galleta(7.0)), agregados)
+    }
+
     @Test fun `tapping it again after the list is read again unticks it instead of adding a second copy`() = runComposeUiTest {
         var lista by mutableStateOf(listOf(galleta(7.0)))
         setContent {
