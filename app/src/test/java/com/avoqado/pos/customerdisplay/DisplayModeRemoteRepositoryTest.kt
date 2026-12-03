@@ -1,6 +1,7 @@
 package com.avoqado.pos.customerdisplay
 
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.conSello
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -210,8 +211,32 @@ class DisplayModeRemoteRepositoryTest {
         )
 
         assertEquals(
-            DisplayModeRemoteOutcome.SessionInvalid,
+            DisplayModeRemoteOutcome.SessionInvalid(),
             repository.fetchDisplayModeRequest("venue-1"),
+        )
+    }
+
+    @Test
+    fun `hz D7 un 401 marcado por un relevo por PIN no es sesion invalida sino reintentable`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(401)
+                .setBody("{\"message\":\"Sesión cerrada. Inicia sesión de nuevo.\",\"code\":\"SESSION_SWITCHED_USER\"}"),
+        )
+
+        assertEquals(DisplayModeRemoteOutcome.Retryable(401), repository.fetchDisplayModeRequest("venue-1"))
+    }
+
+    @Test
+    fun `hz D7 la sesion invalida lleva el sello de la peticion que recibio el 401`() = runTest {
+        // Como en la app: `AuthInterceptor` le pone a cada petición el sello (generación) de la sesión con que salió.
+        val conSello = OkHttpClient.Builder()
+            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().conSello(7L).build()) }
+            .build()
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{\"message\":\"Sesión cerrada.\"}"))
+
+        assertEquals(
+            DisplayModeRemoteOutcome.SessionInvalid(generacion = 7L),
+            repositoryWith(conSello).fetchDisplayModeRequest("venue-1"),
         )
     }
 

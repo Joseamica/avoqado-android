@@ -1,6 +1,8 @@
 package com.avoqado.pos.customerdisplay
 
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.esRechazoPorRelevo
+import com.avoqado.pos.core.data.network.sello
 import java.io.IOException
 import java.time.Instant
 import javax.inject.Inject
@@ -55,7 +57,11 @@ sealed interface DisplayModeRemoteOutcome<out T> {
         val message: String?,
     ) : DisplayModeRemoteOutcome<Nothing>
 
-    data object SessionInvalid : DisplayModeRemoteOutcome<Nothing>
+    /**
+     * 401 sin la marca de relevo. [generacion]: el sello de la sesión con que salió la petición (hz:5e806e4b:D7, B′ v3): la pausa
+     * del sondeo es de ESA sesión, nunca de la de quien entró después. `null` = la petición no llevaba sello.
+     */
+    data class SessionInvalid(val generacion: Long? = null) : DisplayModeRemoteOutcome<Nothing>
 }
 
 /** GET exitoso con una solicitud activa y su terminal server-bound. */
@@ -374,7 +380,11 @@ class DisplayModeRemoteRepository @Inject constructor(
                 DisplayModeRemoteOutcome.Retryable(response.status)
             }
 
-            response.status == 401 -> DisplayModeRemoteOutcome.SessionInvalid
+            // hz:5e806e4b:D7 (B′): un 401 «fue un relevo» (otra persona entró con su PIN) no es una sesión inválida: se reintenta,
+            // y la siguiente vuelta sale con la sesión de quien entró. Cerrar o no la sesión lo decide sólo el autenticador.
+            response.status == 401 ->
+                if (esRechazoPorRelevo(response.body)) DisplayModeRemoteOutcome.Retryable(response.status)
+                else DisplayModeRemoteOutcome.SessionInvalid(response.sello)
             response.status == 408 || response.status == 429 || response.status >= 500 ->
                 DisplayModeRemoteOutcome.Retryable(response.status)
 
@@ -422,6 +432,7 @@ class DisplayModeRemoteRepository @Inject constructor(
                                     status = httpResponse.code,
                                     body = boundedBody.body,
                                     bodyTooLarge = boundedBody.tooLarge,
+                                    sello = httpResponse.request.sello,
                                 )
                             }
                         } catch (cancellation: CancellationException) {
@@ -496,6 +507,8 @@ class DisplayModeRemoteRepository @Inject constructor(
         val status: Int,
         val body: String,
         val bodyTooLarge: Boolean,
+        /** El sello de la sesión con que salió la petición (lo pone `AuthInterceptor`). */
+        val sello: Long? = null,
     )
 
     private data class BoundedBody(
