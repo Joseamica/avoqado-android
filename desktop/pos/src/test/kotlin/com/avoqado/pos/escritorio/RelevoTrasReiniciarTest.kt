@@ -1,11 +1,13 @@
 package com.avoqado.pos.escritorio
 
 import com.avoqado.escritorio.ContextoDeEscritorio
+import com.avoqado.escritorio.FallasDeGuardado
 import com.avoqado.pos.core.data.local.SecureStorage
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Base64
 import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -20,6 +22,9 @@ import kotlin.test.assertTrue
  */
 class RelevoTrasReiniciarTest {
     private val carpeta = Files.createTempDirectory("relevo-tras-reiniciar")
+
+    // El disco sin permiso deja un aviso GLOBAL de «no se pudo guardar» que ensucia a las pruebas que corren después.
+    @BeforeTest @AfterTest fun limpiarAviso() = FallasDeGuardado.entendido()
 
     @AfterTest fun limpiar() { carpeta.toFile().deleteRecursively() }
 
