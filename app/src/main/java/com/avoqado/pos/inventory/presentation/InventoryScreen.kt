@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +48,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import com.avoqado.pos.designsystem.components.AvoqadoErrorToast
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
@@ -87,6 +90,7 @@ import com.avoqado.pos.inventory.presentation.transfers.TransfersView
 import com.avoqado.pos.inventory.presentation.traslados.InterVenueTransfersView
 import com.avoqado.pos.inventory.waste.domain.TextosMerma
 import com.avoqado.pos.inventory.waste.presentation.LogWasteScreen
+import com.avoqado.pos.onlineorders.presentation.debeQuedarseArriba
 import com.avoqado.pos.inventory.waste.presentation.preseleccionDesdeInventario
 import com.avoqado.pos.scale.ScaleCaptureViewModel
 import com.avoqado.pos.scale.ScaleUsageContext
@@ -1042,18 +1046,46 @@ private fun StockCountsContent(
                     )
                 }
 
-                LazyColumn(
-                    contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
-                ) {
-                    items(counts, key = { it.id }) { count ->
-                        StockCountRow(
-                            count = count,
-                            onTap = { viewModel.selectCountDetail(count) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
+                ListaDeConteos(counts = counts, onTap = { viewModel.selectCountDetail(it) })
             }
+        }
+    }
+}
+
+/**
+ * La lista de conteos, del más nuevo al más viejo.
+ *
+ * 🔴 «Si estabas hasta arriba, te quedas hasta arriba» (hz:a66e7173:D6). Al confirmar un conteo la lista se vuelve a leer y el
+ * nuevo llega como PRIMERA fila; el anclaje por clave de LazyColumn dejaba arriba a la fila que ya estaba y el conteo recién
+ * hecho quedaba fuera de la ventana: parecía que no se había guardado. Es el mismo arreglo de la bandeja de pedidos en línea
+ * ([debeQuedarseArriba]): se mira ANTES de la medición nueva y `requestScrollToItem(0)` salta el anclaje sólo en esa medición.
+ * Si la persona está más abajo (o deslizando), manda el anclaje de siempre y la lista no se le mueve.
+ */
+@Composable
+internal fun ListaDeConteos(
+    counts: List<StockCount>,
+    onTap: (StockCount) -> Unit,
+    estadoLista: LazyListState = rememberLazyListState(),
+) {
+    val estabaArriba = estadoLista.firstVisibleItemIndex == 0 && estadoLista.firstVisibleItemScrollOffset == 0 && !estadoLista.isScrollInProgress
+    val primeraClaveAhora = counts.firstOrNull()?.id
+    val primeraClaveAntes = remember { arrayOfNulls<String>(1) }
+    val quedarseArriba = debeQuedarseArriba(estabaArriba, primeraClaveAntes[0], primeraClaveAhora)
+    SideEffect {
+        if (quedarseArriba) estadoLista.requestScrollToItem(0)
+        primeraClaveAntes[0] = primeraClaveAhora
+    }
+
+    LazyColumn(
+        state = estadoLista,
+        contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
+    ) {
+        items(counts, key = { it.id }) { count ->
+            StockCountRow(
+                count = count,
+                onTap = { onTap(count) },
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
     }
 }

@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -206,7 +207,15 @@ class InventoryRepository @Inject constructor(
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     fun clearCache() {
+        // Lo que venga en camino es de la sucursal que se deja: se descarta al llegar (misma regla de «gana la última»).
+        ultimaConsultaDeExistencias.incrementAndGet()
+        ultimaConsultaDeInsumos.incrementAndGet()
+        conteosTerminados.value = ultimaConsultaDeConteos.incrementAndGet() to
+            Result.failure(IllegalStateException("Cambió la sucursal mientras se leían los conteos"))
         _stockItems.value = emptyList()
+        // Los insumos también: se quedaban los de la sucursal anterior y «Agregar artículos» los ofrecía (Codex r1, D7).
+        _countableRawMaterials.value = emptyList()
+        rawMaterialIdSet = emptySet()
         _stockCounts.value = emptyList()
         _purchaseOrders.value = emptyList()
         _transfers.value = emptyList()
@@ -255,6 +264,14 @@ class InventoryRepository @Inject constructor(
      */
     private val ultimaConsultaDeExistencias = java.util.concurrent.atomic.AtomicLong(0)
     private val ultimaConsultaDeInsumos = java.util.concurrent.atomic.AtomicLong(0)
+    /**
+     * La lista «Conteos»: una lectura vieja que llegaba tarde borraba el conteo recién confirmado (hz:a66e7173:D6, Codex r1).
+     * A diferencia de las dos de arriba, una consulta superada NO contesta «éxito» al momento: quien la pide lee la lista en
+     * cuanto regresa (el aviso «No se aplicó» tras confirmar, el detalle de un conteo), y con la lista todavía vieja daría por
+     * comprobado lo que no leyó. Espera a que termine una consulta más nueva y devuelve el resultado de ésa.
+     */
+    private val ultimaConsultaDeConteos = java.util.concurrent.atomic.AtomicLong(0)
+    private val conteosTerminados = MutableStateFlow<Pair<Long, Result<Unit>>>(0L to Result.success(Unit))
 
     suspend fun fetchStockOverview(): Result<Unit> {
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
@@ -351,8 +368,10 @@ class InventoryRepository @Inject constructor(
 
     suspend fun fetchStockCounts(): Result<Unit> {
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val estaConsulta = ultimaConsultaDeConteos.incrementAndGet()
 
-        return try {
+        // null = superada por una consulta más nueva (o por un cambio de sucursal): no aplica nada ni decide el resultado.
+        val resultado: Result<Unit>? = try {
             val request = Request.Builder()
                 .url("$base/inventory/stock-counts")
                 .build()
@@ -361,7 +380,9 @@ class InventoryRepository @Inject constructor(
                 val response = client.newCall(request).execute()
                 response.code to (response.body?.string() ?: "")
             }
-            if (responseCode in 200..299 && body.isNotEmpty()) {
+            if (estaConsulta != ultimaConsultaDeConteos.get()) {
+                null
+            } else if (responseCode in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<StockCountsResponse>(body)
                 _stockCounts.value = result.counts
                 Log.d("📦", "✅ Loaded ${result.counts.size} stock counts")
@@ -371,9 +392,16 @@ class InventoryRepository @Inject constructor(
                 Result.failure(Exception("Stock counts HTTP $responseCode"))
             }
         } catch (e: Exception) {
-            Log.e("📦", "❌ Stock counts fetch error: ${e.message}")
-            Result.failure(e)
+            if (estaConsulta != ultimaConsultaDeConteos.get()) {
+                null
+            } else {
+                Log.e("📦", "❌ Stock counts fetch error: ${e.message}")
+                Result.failure(e)
+            }
         }
+        if (resultado == null) return conteosTerminados.first { it.first > estaConsulta }.second
+        conteosTerminados.value = estaConsulta to resultado
+        return resultado
     }
 
     // MARK: - Create Stock Count

@@ -831,6 +831,25 @@ class InventoryViewModel @Inject constructor(
         viewModelScope.launch { recuperarCatalogoSiQuedoVacio() }
     }
 
+    /**
+     * Con red, vuelve a bajar existencias e insumos para un conteo CÍCLICO (hz:a66e7173:D7). «En mano» de cada artículo que se
+     * agrega sale de esas listas; sin releerlas nacía con lo que había al abrir Inventario y, si otro aparato vendió o recibió
+     * desde entonces, al confirmar el número cambiaba por el del servidor (dos «Esperado» en la misma pantalla).
+     *
+     * Lo llama la pantalla del conteo al entrar (conteo nuevo, retomado o continuado) y al abrir «Agregar artículos».
+     * Es seguro con el conteo abierto: las líneas ya agregadas son copias y esto no las toca. Sin red, o si el conteo no es
+     * cíclico, queda el rescate de siempre ([asegurarCatalogo]), que sólo pide lo que falta.
+     */
+    fun existenciasAlDiaParaElCiclico() {
+        if (_activeCountType.value != StockCountType.CYCLE || soloConsulta.value || !conectado.value) {
+            asegurarCatalogo()
+            return
+        }
+        // Dos peticiones a la vez: con la red lenta, los insumos no esperan a que terminen los productos.
+        viewModelScope.launch { repository.fetchStockOverview() }
+        viewModelScope.launch { repository.fetchRawMaterials() }
+    }
+
     fun refrescarBorradorLocal() {
         val venueId = repository.venueIdActual() ?: _venueDelConteo
         val delCoordinador = if (venueId != null) {
@@ -1224,7 +1243,14 @@ class InventoryViewModel @Inject constructor(
         saveCurrentCount()
 
         val existingIds = _countItems.value.map { it.productId }.toSet()
-        val newItems = items.filter { it.id !in existingIds }.map { stock ->
+        // El artículo sale de la lista VIGENTE (releída al entrar al cíclico y al abrir el selector, D7), no de la copia que la
+        // pantalla traía al elegir: «En mano» y su unidad van juntos (Codex r1: el número nuevo con la unidad anterior).
+        // ponytail: si la relectura llega DESPUÉS de agregar (red lenta), la línea se queda con el número anterior y el del
+        // servidor lo corrige al confirmar; actualizar líneas ya agregadas sería tocar el borrador del conteo.
+        val alDia = (repository.stockItems.value + repository.countableRawMaterials.value).associateBy { it.id }
+        // Un artículo, un renglón: aunque la pantalla mande el mismo dos veces.
+        val newItems = items.filter { it.id !in existingIds }.distinctBy { it.id }.map { elegido ->
+            val stock = alDia[elegido.id] ?: elegido
             // Ingredient lines mirror the server's compat shape: productId
             // carries the raw material id, itemType switches the display.
             val isRaw = repository.isRawMaterial(stock.id)
