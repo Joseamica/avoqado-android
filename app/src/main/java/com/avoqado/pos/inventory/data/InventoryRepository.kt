@@ -315,6 +315,8 @@ class InventoryRepository @Inject constructor(
             // una página más grande medida en el servidor, o bajar sólo lo cambiado desde la última carga.
             val todos = LinkedHashMap<String, StockItem>()
             var pagina = 1
+            var totalDeLaPrimera: Int? = null
+            var yaSeRepitio = false
             while (true) {
                 val request = Request.Builder()
                     .url("$base/inventory/stock-overview?page=$pagina&pageSize=$PAGINA_DE_EXISTENCIAS")
@@ -332,11 +334,25 @@ class InventoryRepository @Inject constructor(
                     return Result.failure(Exception("Stock overview HTTP $responseCode"))
                 }
                 val result = json.decodeFromString<StockOverviewResponse>(body)
-                result.items.forEach { todos.putIfAbsent(it.id, it) }
                 val paginacion = result.pagination
+                // Codex r1 #1: si el total cambió entre páginas, alguien dio de alta o archivó a media descarga y las
+                // páginas se corrieron (sobraría uno archivado y faltaría uno activo): se empieza otra vez, una sola.
+                // Un renombre no cambia el total y puede saltar uno hasta la siguiente recarga (declarado).
+                val cambioElTotal = paginacion != null && totalDeLaPrimera != null && paginacion.total != totalDeLaPrimera
+                if (cambioElTotal && !yaSeRepitio) {
+                    yaSeRepitio = true
+                    todos.clear()
+                    totalDeLaPrimera = null
+                    pagina = 1
+                    continue
+                }
+                if (totalDeLaPrimera == null) totalDeLaPrimera = paginacion?.total
+                result.items.forEach { todos.putIfAbsent(it.id, it) }
                 if (paginacion == null || result.items.isEmpty() || paginacion.pageSize <= 0 ||
                     pagina * paginacion.pageSize >= paginacion.total
                 ) break
+                // Codex r1 #4: si ya salió una descarga más nueva, ésta deja de pedir páginas; la nueva publica.
+                if (estaConsulta != ultimaConsultaDeExistencias.get()) return Result.success(Unit)
                 pagina++
             }
             if (!aplicadaDeExistencias.avanzaA(estaConsulta)) return Result.success(Unit) // ya se aplicó una más nueva

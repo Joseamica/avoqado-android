@@ -4,6 +4,8 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.inventory.data.InventoryRepository
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -15,7 +17,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * hz:7dc9092c:D8 — el SERVIDOR pagina `stock-overview` (50 por defecto, tope 100) y la app pedía sólo la primera página:
@@ -46,13 +50,26 @@ class InventoryRepositoryTodasLasPaginasTest {
         }
     }
 
+    /** Una página de [ids] como la arma el servidor (offset por página, con el total del momento). */
+    private fun pagina(request: RecordedRequest, ids: List<String>): MockResponse {
+        val url = request.requestUrl!!
+        val page = url.queryParameter("page")!!.toInt()
+        val pageSize = url.queryParameter("pageSize")!!.toInt()
+        val items = ids.drop((page - 1) * pageSize).take(pageSize)
+            .joinToString(",") { """{"id":"$it","name":"$it","onHand":1}""" }
+        val totalPages = (ids.size + pageSize - 1) / pageSize
+        return MockResponse().setBody(
+            """{"success":true,"items":[$items],"pagination":{"page":$page,"pageSize":$pageSize,"total":${ids.size},"totalPages":$totalPages}}""",
+        )
+    }
+
     @Before
     fun setUp() {
         server.start()
         System.setProperty("avoqado.test.baseUrl", server.url("/api/v1").toString().trimEnd('/'))
         val secure = mockk<SecureStorage>(relaxed = true)
         every { secure.venueId } returns "venue-1"
-        val client = OkHttpClient.Builder().connectTimeout(1, TimeUnit.SECONDS).readTimeout(1, TimeUnit.SECONDS).build()
+        val client = OkHttpClient.Builder().connectTimeout(1, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
         repo = InventoryRepository(secure, client, mockk(relaxed = true), mockk(relaxed = true))
     }
 
@@ -94,5 +111,52 @@ class InventoryRepositoryTodasLasPaginasTest {
         assertTrue(repo.fetchStockOverview().isSuccess)
 
         assertEquals((0 until 150).map { "p-$it" }, repo.stockItems.value.map { it.id })
+    }
+
+    /** Codex r1 #1: el DUEÑO archiva un producto en el DASHBOARD mientras la tablet va por la página 2. */
+    @Test
+    fun `P1 si archivan un producto a media descarga se vuelve a empezar y no falta ninguno`() = runBlocking {
+        val catalogo = (0 until 230).map { "p-$it" }.toMutableList()
+        val pedidas = AtomicInteger(0)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                // Justo después de la primera página, «p-0» se archiva: las páginas siguientes se recorren uno.
+                if (pedidas.incrementAndGet() == 2) synchronized(catalogo) { catalogo.remove("p-0") }
+                return pagina(request, synchronized(catalogo) { catalogo.toList() })
+            }
+        }
+
+        assertTrue(repo.fetchStockOverview().isSuccess)
+
+        // Sin volver a empezar quedaba «p-0» (ya archivado) y faltaba «p-100» (activo).
+        assertEquals((1 until 230).map { "p-$it" }, repo.stockItems.value.map { it.id })
+    }
+
+    /** Codex r1 #4: entrar al cíclico y abrir «Agregar artículos» enseguida lanzaba dos descargas completas. */
+    @Test
+    fun `P2 una descarga superada por otra deja de pedir paginas`() = runBlocking {
+        val ids = (0 until 230).map { "p-$it" }
+        val pedidas = AtomicInteger(0)
+        val primeraEnCamino = CountDownLatch(1)
+        val soltarPrimera = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (pedidas.incrementAndGet() == 1) {
+                    primeraEnCamino.countDown()
+                    soltarPrimera.await(5, TimeUnit.SECONDS)
+                }
+                return pagina(request, ids)
+            }
+        }
+
+        val vieja = async(Dispatchers.IO) { repo.fetchStockOverview() }
+        assertTrue(primeraEnCamino.await(5, TimeUnit.SECONDS))
+        assertTrue(repo.fetchStockOverview().isSuccess) // la nueva: sus 3 páginas
+        soltarPrimera.countDown()
+        assertTrue(vieja.await().isSuccess)
+
+        assertEquals(ids, repo.stockItems.value.map { it.id })
+        // 3 de la nueva + la primera de la vieja, que ya no sigue. Antes eran 6.
+        assertEquals(4, pedidas.get())
     }
 }
