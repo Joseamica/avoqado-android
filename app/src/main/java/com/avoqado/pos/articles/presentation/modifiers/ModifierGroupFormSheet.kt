@@ -160,6 +160,13 @@ fun ModifierGroupFormSheet(
                         val fila = modifiers.indexOfFirst { it.key == filas[indice].key }
                         if (fila >= 0) modifiers[fila] = modifiers[fila].copy(id = id)
                     },
+                    // hz:5fad4f26:D10: lo que el SERVIDOR no dejó quitar sigue activo en caja: la hoja lo vuelve a enseñar.
+                    onSiguenActivas = { ids ->
+                        ids.forEach { id ->
+                            val fila = modifiers.indexOfFirst { it.id == id }
+                            if (fila >= 0) modifiers[fila] = modifiers[fila].copy(isDeleted = false)
+                        }
+                    },
                     onResult = handle,
                 )
             } else {
