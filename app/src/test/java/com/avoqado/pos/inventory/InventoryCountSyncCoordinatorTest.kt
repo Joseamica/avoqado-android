@@ -396,7 +396,9 @@ class InventoryCountSyncCoordinatorTest {
     }
 
     @Test
-    fun `P1 cancelacion 409 revision no se consume y legacy no toca red`() = runTest {
+    fun `P1 D17 cancelacion rechazada por revision sale de la cola y la legacy sin revision sale sin tocar red`() = runTest {
+        // hz:7dc9092c:D17 — antes se guardaba «para revisión» y nada la revisaba: frenaba el avance y el cierre de ese
+        // conteo para siempre. El 409 dice que el SERVIDOR ya decidió (lo cambió otro, o ya estaba cancelado).
         val store = FakeStore()
         store.agregarCancelacionPendiente(
             CancelacionPendienteDeConteo("venue-a", "cancel-a", expectedRevision = 2),
@@ -419,9 +421,253 @@ class InventoryCountSyncCoordinatorTest {
         coordinator.start(backgroundScope)
         runCurrent()
 
-        assertEquals(listOf(CancelCall("venue-a", "cancel-a", 2)), transport.cancels)
-        assertEquals(3, store.cancelacionesPendientes("venue-a").single().conflictoRevision?.currentRevision)
-        assertEquals("cancel-legacy", store.cancelacionesPendientes("venue-b").single().countId)
+        assertEquals("la legacy nunca toca la red", listOf(CancelCall("venue-a", "cancel-a", 2)), transport.cancels)
+        assertTrue("el 409 de revision consume la entrada", store.cancelacionesPendientes("venue-a").isEmpty())
+        assertTrue("la que nunca puede salir se suelta", store.cancelacionesPendientes("venue-b").isEmpty())
+    }
+
+    @Test
+    fun `P1 D17 un 409 de revision sin detalles tambien sale de la cola`() = runTest {
+        val store = FakeStore()
+        store.agregarCancelacionPendiente(CancelacionPendienteDeConteo("venue-a", "count-a", expectedRevision = 4))
+        val transport = FakeTransport(
+            cancel = { _, _, _ -> RespuestaHttp(409, """{"message":"cambió","code":"INVENTORY_COUNT_REVISION_CONFLICT"}""") },
+        )
+        val red = MutableStateFlow(true)
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(red))
+
+        coordinator.start(backgroundScope)
+        runCurrent()
+        red.value = false
+        runCurrent()
+        red.value = true
+        runCurrent()
+
+        assertEquals("no se reintenta en cada pasada", listOf(CancelCall("venue-a", "count-a", 4)), transport.cancels)
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+    }
+
+    @Test
+    fun `P1 D17 tras el rechazo el mismo conteo reabierto sube su avance y confirmar cierra`() = runTest {
+        // La ENCARGADA descartó sin red; otro aparato contó; al volver la red el servidor rechaza la cancelación.
+        val store = FakeStore()
+        store.agregarCancelacionPendiente(CancelacionPendienteDeConteo("venue-a", "count-a", expectedRevision = 4))
+        val transport = FakeTransport(cancel = { _, _, _ -> conflicto(expected = 4, current = 5) })
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+
+        // Lo reabre desde «Conteos» (sigue «En progreso», revisión 5) y cuenta.
+        store.guardar(borrador("venue-a", "count-a", 5, "line-a"))
+        coordinator.solicitarSync()
+        runCurrent()
+        val cierre = coordinator.cerrarManualmente("venue-a", "count-a")
+
+        assertEquals(listOf(AdvanceCall("venue-a", "count-a", 5)), transport.advances)
+        assertTrue("«Confirmar» cierra", cierre.completado)
+        assertEquals(listOf(ConfirmCall("venue-a", "count-a", 7)), transport.confirms)
+        assertEquals("nunca se reintenta la cancelación", 1, transport.cancels.size)
+    }
+
+    @Test
+    fun `P1 D17 una cancelacion trabada por una version anterior se suelta y el avance sale en la misma pasada`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", 5, "line-a"))
+        store.agregarCancelacionPendiente(
+            CancelacionPendienteDeConteo(
+                "venue-a",
+                "count-a",
+                expectedRevision = 4,
+                conflictoRevision = ConflictoRevision(
+                    ConteoEnCurso.CODIGO_CONFLICTO_REVISION,
+                    "cambió",
+                    "venue-a",
+                    "count-a",
+                    expectedRevision = 4,
+                    currentRevision = 5,
+                ),
+            ),
+        )
+        val transport = FakeTransport()
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+
+        coordinator.start(backgroundScope)
+        runCurrent()
+
+        assertTrue("no se vuelve a mandar", transport.cancels.isEmpty())
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+        assertEquals(listOf(AdvanceCall("venue-a", "count-a", 5)), transport.advances)
+    }
+
+    @Test
+    fun `P1 D17 si el servidor rechaza la cancelacion el avance de ese conteo sale en la misma pasada`() = runTest {
+        // Codex r1 #2 y #3: la cancelación volvió del disco (ANDROID: `commit()` falló al quitarla y la memoria ya la
+        // había soltado, así que se siguió contando) o se soltó tarde en la pasada. Sin otro disparador, lo contado
+        // se quedaba en «guardado en este aparato sin subir».
+        val store = FakeStore(borrador("venue-a", "count-a", 5, "line-a"))
+        store.agregarCancelacionPendiente(CancelacionPendienteDeConteo("venue-a", "count-a", expectedRevision = 4))
+        val transport = FakeTransport(cancel = { _, _, _ -> conflicto(expected = 4, current = 5) })
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+
+        coordinator.start(backgroundScope)
+        runCurrent()
+
+        assertEquals(1, transport.cancels.size)
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+        assertEquals(listOf(AdvanceCall("venue-a", "count-a", 5)), transport.advances)
+    }
+
+    @Test
+    fun `P1 D17 si no se pudo quitar se vuelve a mandar con la misma revision y nunca queda marcada`() = runTest {
+        // Lo mismo que si la app muere entre la respuesta y quitarla: queda en disco tal cual estaba.
+        val store = FakeStore().apply { fallarQuitarCancelacion = true }
+        store.agregarCancelacionPendiente(CancelacionPendienteDeConteo("venue-a", "count-a", expectedRevision = 4))
+        val transport = FakeTransport(cancel = { _, _, _ -> conflicto(expected = 4, current = 5) })
+        val primero = InventoryCountSyncCoordinator(store, transport, connectivity())
+        primero.start(backgroundScope)
+        runCurrent()
+        assertNull("sin marca: se puede volver a mandar", store.cancelacionesPendientes("venue-a").single().conflictoRevision)
+        primero.stop()
+
+        store.fallarQuitarCancelacion = false
+        InventoryCountSyncCoordinator(store, transport, connectivity()).start(backgroundScope)
+        runCurrent()
+
+        assertEquals(listOf(CancelCall("venue-a", "count-a", 4), CancelCall("venue-a", "count-a", 4)), transport.cancels)
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+    }
+
+    @Test
+    fun `P1 D17 descartar otra vez un conteo con una cancelacion que no puede salir encola la nueva`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", 5, "line-a"))
+        store.agregarCancelacionPendiente(
+            CancelacionPendienteDeConteo(
+                "venue-a",
+                "count-a",
+                conflictoRevision = ConflictoRevision(
+                    ConteoEnCurso.CODIGO_REVISION_DESCONOCIDA,
+                    ConteoEnCurso.REVISION_DESCONOCIDA,
+                    "venue-a",
+                    "count-a",
+                ),
+            ),
+        )
+        val transport = FakeTransport()
+        val red = MutableStateFlow(false)
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(red))
+        coordinator.start(backgroundScope)
+        runCurrent()
+
+        assertTrue(coordinator.descartarManualmente("venue-a", "count-a"))
+        red.value = true
+        runCurrent()
+
+        assertEquals("sale la cancelación nueva, con su revisión", listOf(CancelCall("venue-a", "count-a", 5)), transport.cancels)
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+    }
+
+    @Test
+    fun `P1 D17 descarte de un conteo que otro aparato ya completo sale de la cola y otro conteo sigue subiendo`() = runTest {
+        // D12 Codex r3 #1: «Confirmar» sin respuesta → otro aparato lo confirma → «Continuar» → «Descartar el conteo».
+        // La copia ya se borró al descartar; en el aparato queda el borrador de OTRO conteo con una línea sin subir.
+        val store = FakeStore(borrador("venue-a", "count-b", 3, "line-b"))
+        store.agregarCancelacionPendiente(CancelacionPendienteDeConteo("venue-a", "count-a", expectedRevision = 6))
+        val transport = FakeTransport(
+            cancel = { _, _, _ ->
+                RespuestaHttp(409, """{"message":"Un conteo completado no se puede cancelar: ya ajustó el inventario"}""")
+            },
+        )
+        val red = MutableStateFlow(true)
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(red))
+
+        coordinator.start(backgroundScope)
+        runCurrent()
+        red.value = false
+        runCurrent()
+        red.value = true
+        runCurrent()
+
+        assertEquals(listOf(CancelCall("venue-a", "count-a", 6)), transport.cancels)
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+        assertEquals(AdvanceCall("venue-a", "count-b", 3), transport.advances.first())
+    }
+
+    @Test
+    fun `P1 D17 descarte sin red de una copia guardada para consulta sale de la cola al volver la red`() = runTest {
+        // D12 Codex r3 #2: copia de un conteo ya cerrado, guardada «para consulta» con sólo una nota → se reinicia sin
+        // red → «Descartar el conteo» encola la cancelación → al volver la red, el SERVIDOR contesta 409 sin código.
+        val copia = borrador("venue-a", "count-a", 7, "line-a").copy(pendientesDeEnviar = emptySet(), nota = "Revisar")
+        val store = FakeStore(copia)
+        val transport = FakeTransport(
+            cancel = { _, _, _ -> RespuestaHttp(409, """{"message":"Este conteo ya estaba cancelado"}""") },
+        )
+        val red = MutableStateFlow(false)
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(red))
+        coordinator.start(backgroundScope)
+        runCurrent()
+
+        assertTrue(coordinator.descartarManualmente("venue-a", "count-a"))
+        assertEquals(7, store.cancelacionesPendientes("venue-a").single().expectedRevision)
+        red.value = true
+        runCurrent()
+
+        assertEquals(listOf(CancelCall("venue-a", "count-a", 7)), transport.cancels)
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+        assertTrue(transport.advances.isEmpty())
+    }
+
+    @Test
+    fun `P1 D17 un 409 sin codigo con la revision al dia sale de la cola sin leer su texto`() = runTest {
+        // Con la revisión al día, el SERVIDOR sólo contesta 409 sin código si el conteo ya está CANCELLED o COMPLETED
+        // (`cancelStockCount`: APPLYING trae su código y una revisión distinta trae el de conflicto). Ninguno vuelve a
+        // IN_PROGRESS: reintentarlo era mandarlo en cada pasada para siempre. Se decide por el código, no por el texto.
+        val store = FakeStore()
+        store.agregarCancelacionPendiente(CancelacionPendienteDeConteo("venue-a", "count-a", expectedRevision = 6))
+        store.agregarCancelacionPendiente(CancelacionPendienteDeConteo("venue-b", "count-b", expectedRevision = 2))
+        val transport = FakeTransport(
+            cancel = { venueId, _, _ ->
+                RespuestaHttp(409, """{"message":"${if (venueId == "venue-a") "cualquier texto" else "otro texto"}"}""")
+            },
+        )
+        val red = MutableStateFlow(true)
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(red))
+
+        coordinator.start(backgroundScope)
+        runCurrent()
+        red.value = false
+        runCurrent()
+        red.value = true
+        runCurrent()
+
+        assertEquals("una sola vez cada una", 2, transport.cancels.size)
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+        assertTrue(store.cancelacionesPendientes("venue-b").isEmpty())
+    }
+
+    @Test
+    fun `P1 D17 APPLYING 403 5xx sin red y un 409 que no es del servidor dejan la cancelacion en cola sin marcarla`() = runTest {
+        val respuestas = mapOf(
+            "venue-a" to applying(current = 4),
+            "venue-b" to RespuestaHttp(403, """{"message":"Sin permiso"}"""),
+            "venue-c" to RespuestaHttp(503, """{"message":"caído"}"""),
+            "venue-d" to RespuestaHttp(0, "sin red"),
+            "venue-e" to RespuestaHttp(409, "<html>conflict</html>"),
+        )
+        val store = FakeStore()
+        respuestas.keys.forEach { store.agregarCancelacionPendiente(CancelacionPendienteDeConteo(it, "count-$it", 4)) }
+        val coordinator = InventoryCountSyncCoordinator(
+            store,
+            FakeTransport(cancel = { venueId, _, _ -> respuestas.getValue(venueId) }),
+            connectivity(),
+        )
+
+        coordinator.start(backgroundScope)
+        runCurrent()
+
+        respuestas.keys.forEach { venue ->
+            val queda = store.cancelacionesPendientes(venue).single()
+            assertEquals(venue, 4, queda.expectedRevision)
+            assertNull(venue, queda.conflictoRevision)
+        }
     }
 
     @Test
@@ -903,6 +1149,7 @@ class InventoryCountSyncCoordinatorTest {
         private val cancelaciones = mutableMapOf<String, MutableList<CancelacionPendienteDeConteo>>()
         var fallarSnapshotReconocido = false
         var fallarGuardado = false
+        var fallarQuitarCancelacion = false
 
         override fun leer(): BorradorDeConteo? = null
         override fun leer(venueId: String): BorradorDeConteo? = porVenue[venueId]
@@ -926,7 +1173,8 @@ class InventoryCountSyncCoordinatorTest {
             expectedRevision: Int?,
         ): Boolean {
             porVenue.remove(venueId)
-            if (countId.isNotBlank()) {
+            // Como `BorradorDeConteoPrefs`: si ya hay una cancelación de ese conteo, no se agrega otra.
+            if (countId.isNotBlank() && cancelaciones[venueId].orEmpty().none { it.countId == countId }) {
                 agregarCancelacionPendiente(
                     CancelacionPendienteDeConteo(
                         venueId = venueId,
@@ -946,6 +1194,7 @@ class InventoryCountSyncCoordinatorTest {
             return true
         }
         override fun quitarCancelacionPendiente(venueId: String, countId: String): Boolean {
+            if (fallarQuitarCancelacion) return false
             cancelaciones[venueId]?.removeAll { it.countId == countId }
             return true
         }
