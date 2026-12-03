@@ -451,6 +451,31 @@ class InventoryViewModelConteoTest {
     }
 
     @Test
+    fun `D10 la linea se sella con la hora en que se empezo a teclear, no con la de salir de ella`() = runTest(scheduler) {
+        val vm = buildViewModel()
+        vm.resumeCount(conteoFull("a", "b"))
+        vm.selectCountItem(0)
+        val antesDeTeclear = java.time.Instant.now()
+        vm.updateCountedText("1")
+        vm.updateCountedText("10")
+        Thread.sleep(30) // el encargado se queda un rato antes de tocar «Siguiente»
+        val antesDeSalir = java.time.Instant.now()
+        vm.moveToNextItem()
+
+        val sello = java.time.Instant.parse(vm.countItems.value[0].countedAt)
+        assertTrue("sello $sello debe ser del tecleo ($antesDeTeclear), no de la salida ($antesDeSalir)", sello < antesDeSalir)
+        assertTrue(!sello.isBefore(antesDeTeclear))
+
+        // Volver a la línea y teclear otra cantidad sella una hora NUEVA (la del nuevo tecleo).
+        vm.selectCountItem(0)
+        Thread.sleep(5)
+        val antesDelRecuento = java.time.Instant.now()
+        vm.updateCountedText("9")
+        vm.moveToNextItem()
+        assertTrue(!java.time.Instant.parse(vm.countItems.value[0].countedAt).isBefore(antesDelRecuento))
+    }
+
+    @Test
     fun `contar una linea no la guarda ni la manda dos veces`() = runTest(scheduler) {
         val vm = buildViewModel()
         vm.resumeCount(conteoFull("a", "b"))

@@ -53,6 +53,10 @@ interface ApiService {
     @POST("mobile/auth/refresh")
     suspend fun refreshToken(@Body request: RefreshRequest): RefreshResponse
 
+    /** hz:4e87da3e:D7 · «Cerrar sesión»: el SERVIDOR cierra la sesión de esta llave (siempre contesta 200; sin red no pasa nada). */
+    @POST("mobile/auth/logout")
+    suspend fun cerrarSesionEnElServidor(@Body request: com.avoqado.pos.auth.data.model.CerrarSesionRequest)
+
     /** «¿Olvidaste tu contraseña?»: el servidor manda el enlace por correo y contesta igual exista o no la cuenta. */
     @POST("mobile/auth/request-reset")
     suspend fun pedirRestablecerContrasena(@Body request: com.avoqado.pos.auth.data.model.RestablecerContrasenaRequest)

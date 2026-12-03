@@ -390,7 +390,7 @@ class DeviceCapabilitySyncCoordinatorTest {
         val fixture = fixture(
             fetchOutcomes = ArrayDeque(
                 listOf(
-                    DisplayModeRemoteOutcome.SessionInvalid,
+                    DisplayModeRemoteOutcome.SessionInvalid(),
                     DisplayModeRemoteOutcome.NoRequest("terminal-a"),
                 ),
             ),
@@ -409,6 +409,45 @@ class DeviceCapabilitySyncCoordinatorTest {
         runCurrent()
         assertEquals(2, fixture.remote.fetchCalls)
         assertEquals(1, fixture.processor.outcomes.size)
+    }
+
+    @Test
+    fun `hz D7 un 401 de una peticion con sello viejo no estaciona el sondeo de quien esta`() = runTest {
+        // El 401 es de una petición que salió con la sesión anterior (generación 0); hoy está la 1 en la misma sucursal.
+        val fixture = fixture(
+            fetchOutcomes = ArrayDeque(
+                listOf(DisplayModeRemoteOutcome.SessionInvalid(generacion = 0L), DisplayModeRemoteOutcome.NoRequest("terminal-a")),
+            ),
+        )
+        fixture.session.generacion = 1L
+        fixture.coordinator.onStart(lifecycleOwner)
+        runCurrent()
+        assertEquals(1, fixture.remote.fetchCalls)
+
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertTrue("Quien está sigue sondeando", fixture.remote.fetchCalls >= 2)
+    }
+
+    @Test
+    fun `hz D7 la pausa de la generacion que salio no se aplica a quien entro mientras viajaba el sondeo`() = runTest {
+        // Sale con la generación 0; mientras viaja entra otra persona con su PIN (generación 1) y el aviso de sesión nueva
+        // todavía no llega. Su 401 no estaciona a quien entró.
+        val fixture = fixture(
+            networkDelayMs = 1_000L,
+            fetchOutcomes = ArrayDeque(
+                listOf(DisplayModeRemoteOutcome.SessionInvalid(generacion = 0L), DisplayModeRemoteOutcome.NoRequest("terminal-a")),
+            ),
+        )
+        fixture.coordinator.onStart(lifecycleOwner)
+        runCurrent()
+        fixture.session.generacion = 1L
+        advanceTimeBy(1_000L)
+        runCurrent()
+
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertTrue("Quien entró sigue sondeando", fixture.remote.fetchCalls >= 2)
     }
 
     // ── La pantalla del cliente (F2, Task 2.6): el mismo poll alimenta la sincronización y el reporte v1 ──
@@ -832,9 +871,10 @@ class DeviceCapabilitySyncCoordinatorTest {
     private class MutableSession(
         var loggedIn: Boolean,
         var venueId: String?,
+        var generacion: Long = 0L,
     ) : DeviceSessionProvider {
         override fun currentSession(): DeviceSession? = if (loggedIn) {
-            venueId?.takeIf(String::isNotBlank)?.let(::DeviceSession)
+            venueId?.takeIf(String::isNotBlank)?.let { DeviceSession(it, generacion) }
         } else {
             null
         }

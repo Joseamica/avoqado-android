@@ -223,6 +223,44 @@ class TpvSettingsRepositoryOfflineCacheTest {
         assertNull(repositoryWith(preferences, clientThrowing(IOException("offline"))).receiptTicketFor(VENUE_ID).layout)
     }
 
+    /**
+     * hz:5e806e4b:D7 (B′, punto 5): un 401 es de la SESIÓN (la de quien salió en un «Cambiar usuario», o una que el autenticador
+     * ya cerró), no del permiso de la sucursal: no vuelve a fábrica ni borra lo guardado. Los demás 4xx, como hoy.
+     */
+    private suspend fun guardadoTrasUn(codigo: Int, cuerpo: String): Pair<TpvSettingsRepository, TpvSettingsRepository> {
+        val preferences = preferencesBackedBy(mutableMapOf())
+        repositoryWith(preferences, clientReturning(receiptLayoutResponse())).refreshSettingsForVenue(VENUE_ID)
+        repositoryWith(preferences, clientReturning(filtroResponse())).refreshSettingsForVenue(VENUE_ID)
+        val rechazada = repositoryWith(preferences, clientReturning(body = cuerpo, statusCode = codigo))
+        rechazada.refreshSettingsForVenue(VENUE_ID)
+        val fria = repositoryWith(preferences, clientThrowing(IOException("offline")))
+        fria.refreshSettingsForVenue(VENUE_ID)
+        return rechazada to fria
+    }
+
+    @Test
+    fun `P1 hz D7 un 401 no pone ajustes de fabrica ni borra los ajustes el filtro ni la receta guardados`() = runTest {
+        for (cuerpo in listOf(
+            "{\"message\":\"Sesión cerrada. Inicia sesión de nuevo.\",\"code\":\"SESSION_SWITCHED_USER\"}",
+            "{\"error\":\"Unauthorized\",\"message\":\"Token has expired\"}",
+        )) {
+            val (rechazada, fria) = guardadoTrasUn(401, cuerpo)
+            assertEquals("En memoria no vuelve a fábrica ($cuerpo)", false, rechazada.settings.value.showReviewScreen)
+            assertEquals(listOf("cat-a", "cat-b"), rechazada.terminalNavigation.value.visibleCategoryIds)
+            assertEquals("Los ajustes guardados siguen", false, fria.settings.value.showReviewScreen)
+            assertEquals("El filtro guardado sigue", listOf("cat-a", "cat-b"), fria.terminalNavigation.value.visibleCategoryIds)
+            assertEquals("La receta del ticket sigue", 7, fria.receiptTicketFor(VENUE_ID).layout?.revision)
+        }
+    }
+
+    @Test
+    fun `P2 hz D7 un 404 sigue poniendo fabrica y borrando lo guardado como hoy`() = runTest {
+        val (rechazada, fria) = guardadoTrasUn(404, "{\"error\":\"Not Found\"}")
+        assertEquals(true, rechazada.settings.value.showReviewScreen)
+        assertNull(fria.terminalNavigation.value.visibleCategoryIds)
+        assertNull(fria.receiptTicketFor(VENUE_ID).layout)
+    }
+
     @Test
     fun `P1 la respuesta tardia de la sucursal anterior no toca el ticket de la nueva`() = runTest {
         val preferences = preferencesBackedBy(mutableMapOf())

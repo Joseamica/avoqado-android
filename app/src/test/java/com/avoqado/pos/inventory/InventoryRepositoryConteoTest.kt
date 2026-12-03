@@ -5,6 +5,7 @@ import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.data.SIN_VENUE
+import com.avoqado.pos.inventory.data.contadoHaceMs
 import com.avoqado.pos.inventory.data.model.StockCountItem
 import io.mockk.every
 import io.mockk.mockk
@@ -210,7 +211,7 @@ class InventoryRepositoryConteoTest {
     }
 
     @Test
-    fun `P1 enviarAvance manda solo id y counted por linea, con JSON de verdad`() = runBlocking {
+    fun `P1 enviarAvance manda id y counted por linea (y nada mas si no hay hora legible), con JSON de verdad`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true}"""))
         val r = repo.enviarAvance("c1", listOf(StockCountItem(id = "l1", productId = "p", productName = "x", counted = 2.5, countedAt = "t")))
         assertEquals(200, r.code)
@@ -230,6 +231,35 @@ class InventoryRepositoryConteoTest {
         )
         assertTrue("en el JSON crudo: $crudo", crudo.contains("\"counted\":2.5"))
         assertTrue("sin nota no viaja la llave note", !body.has("note"))
+        assertTrue("con una hora ilegible no viaja contadoHaceMs", !body.getJSONArray("items").getJSONObject(0).has("contadoHaceMs"))
+    }
+
+    @Test
+    fun `D10 cada linea viaja con hace cuanto se conto, como numero y sin hora legible la llave no viaja`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true}"""))
+        val haceDiezMin = java.time.Instant.now().minusSeconds(600).toString()
+        repo.enviarAvance(
+            "c1",
+            listOf(
+                StockCountItem(id = "l1", productId = "p", productName = "x", counted = 10.0, countedAt = haceDiezMin),
+                StockCountItem(id = "l2", productId = "q", productName = "y", counted = 3.0, countedAt = "no-es-hora"),
+            ),
+        )
+        val items = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("items")
+        val conHora = items.getJSONObject(0)
+        assertTrue("contadoHaceMs viaja como numero", conHora.get("contadoHaceMs") is Number)
+        val edad = conHora.getLong("contadoHaceMs")
+        assertTrue("diez minutos, medidos con el reloj del aparato: $edad", edad in 600_000L..660_000L)
+        assertTrue("sin hora legible no se inventa una edad", !items.getJSONObject(1).has("contadoHaceMs"))
+    }
+
+    @Test
+    fun `D10 contadoHaceMs es una duracion acotada a cero y nula sin hora`() {
+        val ahora = java.time.Instant.parse("2026-12-02T16:30:00Z")
+        assertEquals(600_000L, contadoHaceMs("2026-12-02T16:20:00Z", ahora))
+        assertEquals(0L, contadoHaceMs("2026-12-02T16:40:00Z", ahora))
+        assertEquals(null, contadoHaceMs(null, ahora))
+        assertEquals(null, contadoHaceMs("t", ahora))
     }
 
     @Test
