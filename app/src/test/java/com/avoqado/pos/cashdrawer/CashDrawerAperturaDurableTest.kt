@@ -106,7 +106,7 @@ class CashDrawerAperturaDurableTest {
                 )
                 alLlamar(request)
                 val configurada = porRuta.entries.firstOrNull { path.endsWith(it.key) }?.value
-                val call = mockk<Call>()
+                val call = llamadaFalsa()
                 if (configurada == null) {
                     every { call.execute() } throws IOException("sin red: $path")
                 } else {

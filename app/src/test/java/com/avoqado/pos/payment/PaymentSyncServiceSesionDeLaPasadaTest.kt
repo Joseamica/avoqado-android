@@ -2,6 +2,7 @@ package com.avoqado.pos.payment
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
@@ -64,7 +65,7 @@ class PaymentSyncServiceSesionDeLaPasadaTest {
         coEvery { dao.getFailedCount() } returns flowOf(0)
         coEvery { cajon.sincronizarCajonPrimero() } returns true
         coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
-        val call = mockk<okhttp3.Call>()
+        val call = llamadaFalsa()
         every { client.newCall(any()) } answers { pedidas += firstArg<Request>(); call }
         every { call.execute() } throws IOException("sin red")
         service = PaymentSyncService(dao, secureStorage, client, connectivityMonitor, cajon, outbox, mockk(relaxed = true))

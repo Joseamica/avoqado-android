@@ -10,6 +10,7 @@ import com.avoqado.pos.cashdrawer.data.ResultadoDelRetiro
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.esperarSuTrabajo
+import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.OverrideResult
 import com.avoqado.pos.core.data.network.PermissionOverrideRepository
@@ -529,7 +530,7 @@ class CashDrawerRetiroFlujoTest {
         val cliente = mockk<okhttp3.OkHttpClient> {
             every { newCall(any()) } answers {
                 val peticion = firstArg<okhttp3.Request>()
-                mockk<okhttp3.Call> {
+                llamadaFalsa {
                     every { execute() } answers {
                         val r = payOut?.takeIf { peticion.url.encodedPath.endsWith("/pay-out") } ?: throw IOException("sin red")
                         okhttp3.Response.Builder().request(peticion).protocol(okhttp3.Protocol.HTTP_1_1).code(r.first).message("x")

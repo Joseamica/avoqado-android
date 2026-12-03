@@ -27,6 +27,7 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Timeout
 import java.io.IOException
 
 /**
@@ -229,7 +230,7 @@ internal fun cashDrawerClient(
                 ),
             )
             val cuerpo = porRuta.entries.firstOrNull { path.endsWith(it.key) }?.value
-            val call = mockk<Call>()
+            val call = llamadaFalsa()
             if (cuerpo == null) {
                 every { call.execute() } throws IOException("sin red: $path")
             } else {
@@ -377,6 +378,13 @@ internal fun intentPayCash(
  * `false` por accidente a quien todavía la consulte; el veredicto de «el intento contó» ya no sale
  * de aquí sino del desenlace del intento.
  */
+/**
+ * Una llamada falsa que acepta el tope de las lecturas de la caja (D7, `leerConTope`): `timeout()` devuelve un `Timeout` de
+ * verdad y lo demás queda tan estricto como un `mockk<Call>()` (lo que no se programa, truena).
+ */
+internal fun llamadaFalsa(block: Call.() -> Unit = {}): Call =
+    mockk<Call>(block = block).also { every { it.timeout() } returns Timeout() }
+
 internal fun conectividadDePrueba(hayRed: Boolean = false): ConnectivityMonitor =
     mockk<ConnectivityMonitor>(relaxed = true).also {
         every { it.isConnected } returns MutableStateFlow(hayRed)
