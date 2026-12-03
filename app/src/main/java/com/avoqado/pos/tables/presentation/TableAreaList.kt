@@ -25,6 +25,7 @@ internal fun TableAreaList(
     onTap: (DiningTable) -> Unit,
     onLongPress: (DiningTable) -> Unit,
     selectedIds: Set<String>,
+    ajuste: com.avoqado.pos.tables.data.TableTimeColors? = null,
     modifier: Modifier = Modifier,
 ) {
     if (tables.isEmpty()) {
@@ -45,7 +46,7 @@ internal fun TableAreaList(
         verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
     ) {
         items(tables, key = { it.id }) { t ->
-            TableCard(table = t, onTap = { onTap(t) }, onLongPress = { onLongPress(t) }, selected = t.id in selectedIds)
+            TableCard(table = t, onTap = { onTap(t) }, onLongPress = { onLongPress(t) }, selected = t.id in selectedIds, ajuste = ajuste)
         }
     }
 }

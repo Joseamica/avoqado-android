@@ -158,6 +158,8 @@ class TablesViewModel @Inject constructor(
 
     val tables: StateFlow<List<DiningTable>> = repository.tables
     val isLoading: StateFlow<Boolean> = repository.isLoading
+    /** Colores de mesa por tiempo de la sucursal (null = sin colores). Getter: las pruebas con el repositorio simulado no lo piden. */
+    val tableTimeColors: StateFlow<com.avoqado.pos.tables.data.TableTimeColors?> get() = repository.tableTimeColors
 
     // MARK: - Plano (spec 2026-10-09)
 
@@ -529,6 +531,8 @@ class TablesViewModel @Inject constructor(
             ?.takeIf { it.isNotBlank() } else null
         if (!sigueOriginal()) return null
         alComprometer() // a partir de la escritura, partirla dejaría la mesa a medias: el intento ya no se abandona
+        // Colores de mesa por tiempo: UNA lectura del reloj, la misma en la cola y en la tarjeta del plano.
+        val abiertaEn = System.currentTimeMillis()
         syncOutbox.enqueue(
             vId,
             com.avoqado.pos.core.data.sync.SyncIntentTypes.OPEN_TABLE,
@@ -547,6 +551,7 @@ class TablesViewModel @Inject constructor(
                     mesero?.let { put("meseroNombre", kotlinx.serialization.json.JsonPrimitive(it)) }
                 }
             },
+            createdAtLocal = abiertaEn,
         )
         val opened = TableSession.Active(
                 tableId = table.id,
@@ -567,11 +572,11 @@ class TablesViewModel @Inject constructor(
         if (!tableSession.startIfCurrent(opened, original, vId, sessionEpoch, entradas)) {
             // Codex código r2 H3: el OPEN_TABLE ya está en la cola y abrirá la cuenta al reproducirse, pero se entró a otra cuenta mientras
             // se escribía: no se activa ni se navega. El plano dice la verdad (ocupada por esta caja), no una mesa libre.
-            mutar { repository.markTableOccupiedLocally(table.id, covers, vId, opened) }
+            mutar { repository.markTableOccupiedLocally(table.id, covers, vId, opened, abiertaEn) }
             return null
         }
         onActivated(opened)
-        mutar { repository.markTableOccupiedLocally(table.id, covers, vId) }
+        mutar { repository.markTableOccupiedLocally(table.id, covers, vId, abiertaEnMillis = abiertaEn) }
         android.util.Log.w("TablesViewModel", if (nombreDeCuenta != null) "🧾 Cuenta sin mesa abierta por la cola en ${table.number} (folio $folio)"
             else "📴 ${etiquetaDeMesa(table.number)} abierta OFFLINE (folio $folio)")
         return opened

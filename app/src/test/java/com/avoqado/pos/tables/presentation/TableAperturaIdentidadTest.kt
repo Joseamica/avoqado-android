@@ -18,6 +18,8 @@ import org.junit.Assert.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TableAperturaIdentidadTest {
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     @get:Rule val main=MainDispatcherRule()
     private val repository=mockk<TableServiceRepository>(relaxed=true)
     private val hub=mockk<LanHubService>(relaxed=true)
@@ -138,7 +140,7 @@ class TableAperturaIdentidadTest {
             val a=active();session.start(a,venue)
             held.complete("intent-open-B");advanceUntilIdle()
             assertEquals(a,session.current());assertEquals(0,navigation)
-            coVerify(exactly=0){repository.markTableOccupiedLocally(any(),any(),any())}
+            coVerify(exactly=0){repository.markTableOccupiedLocally(any(),any(),any(),isNull(),any())}
         } finally {subject.viewModelScope.cancel()}
     }
 
@@ -163,7 +165,7 @@ class TableAperturaIdentidadTest {
         coEvery {dao.get(any())} returns null
         coEvery {api.getTables(venue)} returns TablesResponse(data=listOf(target))
         coEvery {api.openTable(venue,target.id,any())} throws java.io.IOException("sin red")
-        val real=TableServiceRepository(api,com.avoqado.pos.core.data.local.PayloadCache(dao),outbox,session,mockk(relaxed=true),mockk(relaxed=true))
+        val real=TableServiceRepository(api,com.avoqado.pos.core.data.local.PayloadCache(dao),outbox,session,mockk(relaxed=true),mockk(relaxed=true), coloresDeMesa)
         assertTrue(real.refresh(venue).isSuccess)
         coEvery {dao.upsert(any())} throws java.io.IOException("disco lleno")
         every {outbox.nextLocalFolio(venue)} returns "L-disk"

@@ -1,5 +1,7 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.tables.domain.horaDeApertura
+import com.avoqado.pos.tables.domain.cuentaMasVieja
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -207,6 +209,7 @@ internal fun FloorPlanCanvas(
     selectedIds: Set<String>,
     onTap: (DiningTable) -> Unit,
     onLongPress: (DiningTable) -> Unit,
+    ajuste: com.avoqado.pos.tables.data.TableTimeColors? = null,
     modifier: Modifier = Modifier,
 ) {
     val grid = FloorGeometry.gridOf(tab.floorShape)
@@ -251,6 +254,7 @@ internal fun FloorPlanCanvas(
                             selected = p.table.id in selectedIds,
                             // Sólo una mesa ocupada usa el reloj: las libres no se recomponen cada 30 s.
                             nowMs = if (p.table.isOccupied) nowMs else 0L,
+                            ajuste = ajuste,
                             onTap = { onTap(p.table) },
                             onLongPress = { onLongPress(p.table) },
                         )
@@ -268,7 +272,9 @@ private fun nodeSubtitle(p: PlacedTable, nowMs: Long): String? {
         t.isOccupied -> if (t.openOrders.size > 1) {
             "${t.openOrders.size} cuentas"
         } else {
-            elapsedLabel(t.primaryCheck?.createdAt, nowMs) ?: t.primaryCheck?.let(::textoCuentaEnPlano)
+            // El reloj, como el color, de la cuenta abierta más vieja.
+            elapsedLabel(cuentaMasVieja(t)?.let(::horaDeApertura), nowMs)
+                ?: t.primaryCheck?.let(::textoCuentaEnPlano)
         }
         t.capacity > 0 && min(p.w, p.h) >= 4.0 -> "${t.capacity}p"
         else -> null
@@ -282,13 +288,15 @@ private fun FloorTableNode(
     cellPx: Float,
     selected: Boolean,
     nowMs: Long,
+    ajuste: com.avoqado.pos.tables.data.TableTimeColors?,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
 ) {
     val table = p.table
+    val nivel = com.avoqado.pos.tables.domain.nivelDeEspera(table, ajuste, nowMs)
     val density = LocalDensity.current
     val shape = if (table.shape.uppercase(Locale.ROOT) == "ROUND") CircleShape else RoundedCornerShape(with(density) { (0.6f * cellPx).toDp() })
-    val colors = tableColors(table.isOccupied, isSystemInDarkTheme())
+    val colors = tableColors(table.isOccupied, isSystemInDarkTheme(), nivel)
     val content = colors.content
     val widthDp = with(density) { (p.w * cellPx).toFloat().toDp() }
     val heightDp = with(density) { (p.h * cellPx).toFloat().toDp() }
@@ -298,7 +306,7 @@ private fun FloorTableNode(
     val numberSp = with(density) { (numberCells * cellPx).toFloat().toDp().toSp() }
     val subSp = with(density) { (0.75f * cellPx).toDp().toSp() }
     val sub = nodeSubtitle(p, nowMs)
-    val label = FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs)
+    val label = FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs, ajuste)
     Box(
         modifier = Modifier
             .offset { IntOffset(left, top) }
@@ -336,7 +344,9 @@ private fun FloorTableNode(
                 maxLines = 1,
                 textAlign = TextAlign.Center,
             )
-            sub?.let { Text(text = it, fontSize = subSp, lineHeight = subSp, color = content.copy(alpha = 0.75f), maxLines = 1) }
+            // Sobre naranja o rojo, blanco sin transparencia (contraste).
+            val subColor = if (nivel == com.avoqado.pos.tables.domain.NivelDeEspera.NORMAL) content.copy(alpha = 0.75f) else content
+            sub?.let { Text(text = it, fontSize = subSp, lineHeight = subSp, color = subColor, maxLines = 1) }
         }
     }
 }
@@ -457,6 +467,7 @@ internal fun UnplacedTablesSheet(
     onTap: (DiningTable) -> Unit,
     onLongPress: (DiningTable) -> Unit,
     onDismiss: () -> Unit,
+    ajuste: com.avoqado.pos.tables.data.TableTimeColors? = null,
 ) {
     AvoqadoModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -496,6 +507,7 @@ internal fun UnplacedTablesSheet(
                             onLongPress(t)
                         },
                         selected = t.id in selectedIds,
+                        ajuste = ajuste,
                     )
                 }
             }

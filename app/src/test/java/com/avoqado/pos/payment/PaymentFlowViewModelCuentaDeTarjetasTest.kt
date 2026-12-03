@@ -36,6 +36,8 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PaymentFlowViewModelCuentaDeTarjetasTest {
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     @get:Rule val main = MainDispatcherRule()
     private val conectado = MutableStateFlow(true)
     private val servidor = MutableStateFlow(true)
@@ -450,7 +452,7 @@ class PaymentFlowViewModelCuentaDeTarjetasTest {
         val api = mockk<ApiService>()
         val outbox = mockk<SyncOutbox>(relaxed = true)
         val repo = TableServiceRepository(api, mockk(relaxed = true), outbox, TableSession(),
-            mockk(relaxed = true), mockk(relaxed = true))
+            mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
         coEvery { api.cancelOrder("v", "o", any()) } returns SimpleSuccessResponse(success = true)
         assertTrue(repo.cancelarEnLinea("v", "o", "Prueba").isSuccess)
         coVerify(exactly = 1) { api.cancelOrder("v", "o", CancelOrderRequest("Prueba")) }

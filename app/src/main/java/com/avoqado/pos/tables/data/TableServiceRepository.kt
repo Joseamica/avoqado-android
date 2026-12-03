@@ -51,6 +51,8 @@ class TableServiceRepository @Inject constructor(
     /** Sólo para `tables:pay-any`: quién puede liquidar un cheque ajeno. */
     private val roleManager: com.avoqado.pos.core.domain.RoleManager,
     private val draftStore: TableRoundDraftStore,
+    /** Colores de mesa por tiempo: el ajuste de la sucursal, guardado aparte del plano ([RegistroDeColores]). */
+    private val secureStorage: com.avoqado.pos.core.data.local.SecureStorage,
 ) {
     // MARK: - Offline fallback (Corte B2)
 
@@ -165,6 +167,13 @@ class TableServiceRepository @Inject constructor(
         val mesa: DiningTable? = null,
     )
 
+    /**
+     * Colores de mesa por tiempo: el ajuste y la versión de mesas con que se guardó. Se escribe ANTES que el plano; al arrancar, si su
+     * versión no es la del plano guardado, la versión queda desconocida y la primera consulta vuelve a pedir /tables (así llega el ajuste).
+     */
+    @kotlinx.serialization.Serializable
+    private data class RegistroDeColores(val ajuste: TableTimeColors? = null, val tablesVersion: String? = null)
+
     private val floorWrites = Mutex()
     @Volatile private var loadedVenueId: String? = null
     /** D8: las marcas vivas de la sucursal cargada ([LiberadaSinRed]); se escriben siempre junto con el plano. */
@@ -189,6 +198,18 @@ class TableServiceRepository @Inject constructor(
 
     private val _tables = MutableStateFlow<List<DiningTable>>(emptyList())
     val tables: StateFlow<List<DiningTable>> = _tables.asStateFlow()
+
+    private val _tableTimeColors = MutableStateFlow<TableTimeColors?>(null)
+    /** Colores de mesa por tiempo de la sucursal cargada; null = sin colores (apagado, o un servidor que no los conoce). */
+    val tableTimeColors: StateFlow<TableTimeColors?> = _tableTimeColors.asStateFlow()
+    /** Lo último que se leyó o escribió en disco: si no cambia, no se vuelve a escribir. */
+    @Volatile private var registroEnDisco: RegistroDeColores? = null
+
+    /**
+     * Lo marca el sondeo de la pantalla (`TablesVersionPoller`) con un 404 de /tables/version. Con él, un /tables sin versión es de un
+     * servidor viejo y apaga los colores; sin él, un /tables sin versión puede ser del nuevo que no pudo calcularla, y se conservan.
+     */
+    @Volatile var servidorViejo: Boolean = false
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -259,6 +280,8 @@ class TableServiceRepository @Inject constructor(
         _ownership.value = TableOwnership()
         tablesVersion = null
         _floorPlanVersionFromTables.value = null
+        _tableTimeColors.value = null
+        registroEnDisco = null
         hydrateFromCache(venueId)
     }
 
@@ -372,15 +395,24 @@ class TableServiceRepository @Inject constructor(
                 // /tables, como antes del poller.
                 // D8: con una cuenta soltada sin red escondida, tampoco (la siguiente vuelta debe volver a mirar).
                 val versionGuardada = if (vivas.isNotEmpty() || tables.any { t -> t.openOrders.any { it.isProvisional } }) null else response.tablesVersion
+                // Colores de mesa por tiempo: con ajuste se guarda; un servidor nuevo (con versión) sin ajuste no los conoce; sin versión
+                // se conserva, salvo que el sondeo ya sepa que el servidor es viejo.
+                val ajuste = response.settings?.tableTimeColors
+                    ?: if (response.tablesVersion != null || servidorViejo) null else _tableTimeColors.value
+                // El ajuste va ANTES que el plano. Si no se pudo guardar, el plano conserva su versión anterior (la que acompaña al
+                // ajuste que sí está en disco) y en memoria la versión queda desconocida: la siguiente consulta vuelve a pedir /tables.
+                val ajusteGuardado = guardarColores(venueId, RegistroDeColores(ajuste, versionGuardada))
+                val versionEnDisco = if (ajusteGuardado) versionGuardada else cachedFloor(venueId)?.tablesVersion
                 // Espejo en disco ANTES de pintar, con su versión (plano en el POS, spec 2026-10-09 §4.1): si el proceso
                 // muere aquí, lo que el mesero vio ya está guardado y su versión también.
                 payloadCache.save(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId,
                     cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, ownership.enforced, ownership.staffId,
-                        ownership.canManageAll, versionGuardada, response.floorPlanVersion, vivas, conVisitaNueva, vistas)))
+                        ownership.canManageAll, versionEnDisco, response.floorPlanVersion, vivas, conVisitaNueva, vistas)))
+                _tableTimeColors.value = ajuste
                 liberadas = vivas
                 servidorConVisitaNueva = conVisitaNueva
                 ultimaConfirmadaVista = vistas
-                tablesVersion = versionGuardada
+                tablesVersion = if (ajusteGuardado) versionGuardada else null
                 _floorPlanVersionFromTables.value = response.floorPlanVersion
                 _tables.value = tables
                 _ownership.value = ownership
@@ -400,16 +432,20 @@ class TableServiceRepository @Inject constructor(
      * encolada que NO se activó (Codex código r2 H3); sin ella, la sesión activa.
      */
     suspend fun markTableOccupiedLocally(tableId: String, covers: Int? = null, scopedVenueId: String? = loadedVenueId,
-        cuenta: TableSession.Active? = null) = floorWrites.withLock {
+        cuenta: TableSession.Active? = null,
+        /** La hora (ms) que viaja en el OPEN_TABLE encolado: la tarjeta cuenta desde ella hasta que el servidor mande la suya. */
+        abiertaEnMillis: Long? = null) = floorWrites.withLock {
         val venueId = checkNotNull(scopedVenueId) { "No hay sucursal seleccionada" }
         check(loadedVenueId == venueId) { "La sucursal cambió" }
         val session = cuenta ?: checkNotNull(tableSession.current()) { "No hay cuenta abierta" }
         check(session.tableId == tableId && session.isProvisional)
         check(_tables.value.any { it.id == tableId }) { "No se pudo guardar la mesa en este aparato" }
+        val abiertaLocalEn = abiertaEnMillis?.let { java.time.Instant.ofEpochMilli(it).toString() }
         val check = OpenCheckSummary(session.orderId, session.orderNumber, covers, version = session.version,
             name = session.nombreDeCuenta, waiterId = _ownership.value.staffId, waiterName = session.meseroNombre?.takeIf { session.esFicha },
             // Una cuenta sin mesa enseña su hora desde el toque (en una mesa del plano, como hoy: sin hora hasta que suba).
-            createdAt = if (session.esFicha) java.time.Instant.now().toString() else null, isProvisional = true)
+            createdAt = if (session.esFicha) abiertaLocalEn ?: java.time.Instant.now().toString() else null, isProvisional = true,
+            abiertaLocalEn = abiertaLocalEn)
         val tables = _tables.value.map { table ->
             if (table.id != tableId) table else table.copy(status = "OCCUPIED", openOrders = table.openOrders.filterNot { it.id == check.id } + check)
         }
@@ -647,7 +683,11 @@ class TableServiceRepository @Inject constructor(
         if (_tables.value.isNotEmpty()) return
         runCatching {
             val blob = cachedFloor(venueId) ?: return
-            tablesVersion = blob.tablesVersion
+            val registro = leerColores(venueId)
+            registroEnDisco = registro
+            _tableTimeColors.value = registro?.ajuste
+            // Sin registro, o con el de otra versión (el plano no alcanzó a guardarse, o la app se actualizó): versión desconocida.
+            tablesVersion = blob.tablesVersion?.takeIf { it == registro?.tablesVersion }
             _floorPlanVersionFromTables.value = blob.floorPlanVersion
             liberadas = blob.liberadasSinRed
             servidorConVisitaNueva = blob.servidorConVisitaNueva
@@ -655,6 +695,27 @@ class TableServiceRepository @Inject constructor(
             _tables.value = blob.tables
             _ownership.value = TableOwnership(blob.enforced, blob.staffId, blob.canManageAll, roleManager.canSettleAnyTable)
         }.onFailure { Log.e(TAG, "❌ Cache de mesas corrupto: ${it.message}") }
+    }
+
+    /** Si no se puede leer, como si no hubiera: sin colores y la versión desconocida. */
+    private suspend fun leerColores(venueId: String): RegistroDeColores? = try {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { secureStorage.coloresDeMesa(venueId) }
+            ?.let { cacheJson.decodeFromString(RegistroDeColores.serializer(), it) }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+
+    /** true si en disco quedó [registro] (ya estaba, o se escribió). */
+    private suspend fun guardarColores(venueId: String, registro: RegistroDeColores): Boolean {
+        if (registro == registroEnDisco) return true
+        return try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                secureStorage.guardarColoresDeMesa(venueId, cacheJson.encodeToString(RegistroDeColores.serializer(), registro))
+            }
+            registroEnDisco = registro
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+            Log.e(TAG, "❌ No se guardaron los colores de mesa: ${e.message}")
+            false
+        }
     }
 
     /** Plano en el POS: pinta lo guardado al entrar, antes de tocar la red (sólo si no hay mesas en memoria). */

@@ -28,6 +28,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import com.avoqado.pos.tables.data.TableTimeColors
+import com.avoqado.pos.tables.domain.FloorLayoutBuilder
+import com.avoqado.pos.tables.domain.NivelDeEspera
+import com.avoqado.pos.tables.domain.horaDeApertura
+import com.avoqado.pos.tables.domain.nivelDeEspera
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.clicDerecho
@@ -57,6 +67,7 @@ internal fun ColumnaSinMesa(
     onLongPress: (DiningTable) -> Unit,
     /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
     onAbrirCuenta: (() -> Unit)?,
+    ajuste: TableTimeColors? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.width(220.dp).fillMaxHeight().padding(start = AvoqadoTheme.spacing.md)) {
@@ -82,7 +93,7 @@ internal fun ColumnaSinMesa(
             }
             itemsIndexed(cuentas, key = { _, it -> it.second.id }) { i, (t, c) ->
                 CuentaSinMesaCard(t, c, folio = folios[i], selected = t.claveDeSeleccion() in selectedKeys,
-                    onTap = { onTap(t) }, onLongPress = { onLongPress(t) })
+                    onTap = { onTap(t) }, onLongPress = { onLongPress(t) }, ajuste = ajuste)
             }
         }
         if (onAbrirCuenta != null) PrimaryButton(
@@ -103,6 +114,7 @@ internal fun PestanaSinMesa(
     onLongPress: (DiningTable) -> Unit,
     /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
     onAbrirCuenta: (() -> Unit)?,
+    ajuste: TableTimeColors? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -131,7 +143,7 @@ internal fun PestanaSinMesa(
         ) {
             itemsIndexed(cuentas, key = { _, it -> it.second.id }) { i, (t, c) ->
                 CuentaSinMesaCard(t, c, folio = folios[i], selected = t.claveDeSeleccion() in selectedKeys,
-                    onTap = { onTap(t) }, onLongPress = { onLongPress(t) })
+                    onTap = { onTap(t) }, onLongPress = { onLongPress(t) }, ajuste = ajuste)
             }
         }
     }
@@ -148,9 +160,17 @@ private fun CuentaSinMesaCard(
     selected: Boolean,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
+    ajuste: TableTimeColors?,
 ) {
-    val colors = tableColors(occupied = true, dark = isSystemInDarkTheme())
     val nowMs = rememberFloorClock()
+    // La tarjeta es la ficha reducida a ESTA cuenta (`soloLaCuenta`): su color y su reloj son los de esta cuenta.
+    val nivel = nivelDeEspera(table, ajuste, nowMs)
+    val colors = tableColors(occupied = true, dark = isSystemInDarkTheme(), nivel = nivel)
+    // Sobre naranja o rojo, blanco sin transparencia (contraste).
+    fun tenue(alpha: Float) = if (nivel == NivelDeEspera.NORMAL) colors.content.copy(alpha = alpha) else colors.content
+    // El lector de pantalla: el nombre, la etiqueta de la mesa (con el umbral que ya pasó) y el mesero.
+    val label = listOfNotNull(table.etiqueta, FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs, ajuste),
+        check.waiterName?.takeIf { it.isNotBlank() }).joinToString(", ")
     val shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md)
     Column(
         modifier = Modifier
@@ -158,39 +178,45 @@ private fun CuentaSinMesaCard(
             .clip(shape)
             .background(colors.fill)
             .border(width = if (selected) 3.dp else 1.dp, color = if (selected) Success else colors.border, shape = shape)
+            .semantics(mergeDescendants = true) {
+                contentDescription = label
+                role = Role.Button
+            }
             .clicDerecho(onLongPress)
             .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             .padding(AvoqadoTheme.spacing.md),
     ) {
-        Text(
-            text = table.etiqueta,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = colors.content,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = table.number + (folio?.let { " · $it" } ?: ""),
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.content.copy(alpha = 0.6f),
-        )
-        Row(modifier = Modifier.padding(top = AvoqadoTheme.spacing.xxs)) {
-            val hora = elapsedLabel(check.createdAt, nowMs)
+        Column(modifier = Modifier.clearAndSetSemantics { }) {
             Text(
-                text = textoCuentaEnPlano(check) + (hora?.let { " · $it" } ?: ""),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.content.copy(alpha = 0.85f),
-            )
-        }
-        check.waiterName?.takeIf { it.isNotBlank() }?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.content.copy(alpha = 0.6f),
+                text = table.etiqueta,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = colors.content,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Text(
+                text = table.number + (folio?.let { " · $it" } ?: ""),
+                style = MaterialTheme.typography.labelSmall,
+                color = tenue(0.6f),
+            )
+            Row(modifier = Modifier.padding(top = AvoqadoTheme.spacing.xxs)) {
+                val hora = elapsedLabel(horaDeApertura(check), nowMs)
+                Text(
+                    text = textoCuentaEnPlano(check) + (hora?.let { " · $it" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tenue(0.85f),
+                )
+            }
+            check.waiterName?.takeIf { it.isNotBlank() }?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tenue(0.6f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
