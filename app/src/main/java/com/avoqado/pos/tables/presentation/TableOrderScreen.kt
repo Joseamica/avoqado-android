@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.tables.domain.horaDeApertura
 import com.avoqado.pos.pos.domain.enUnRenglon
 import com.avoqado.pos.pos.domain.etiquetaEnCocina
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
@@ -514,7 +515,9 @@ fun TableOrderScreen(
                 TableContextBar(
                     label = active.label,
                     covers = floorTable?.currentOrder?.covers,
-                    openedAt = floorTable?.currentOrder?.createdAt,
+                    // La hora de ESTA cuenta (la del servidor o, abierta sin red, la del aparato); si no está en la lista, como antes.
+                    openedAt = floorTable?.openOrders?.firstOrNull { it.id in active.idsDeLaOrden }
+                        ?.let(::horaDeApertura) ?: floorTable?.currentOrder?.createdAt,
                     onBack = { requestExit() },
                     // Multi-cheque: cuál de las cuentas de la mesa estamos viendo.
                     checkIndex = floorTable?.openOrders?.indexOfFirst { it.id == active.orderId }?.takeIf { it >= 0 },

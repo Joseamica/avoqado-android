@@ -119,7 +119,7 @@ class TablePagarProvisionalTest {
         every { repository.isLoading } returns MutableStateFlow(false)
         coEvery { repository.openTable(venue, table.id, 2) } returns Result.failure(IOException("sin red"))
         every { outbox.nextLocalFolio(venue) } returns "LOCAL-001"
-        coEvery { outbox.enqueue(any(), any(), capture(payloads), any(), any(), isNull()) } answers { arg<String>(3) }
+        coEvery { outbox.enqueue(any(), any(), capture(payloads), any(), any(), any()) } answers { arg<String>(3) }
         val hub = mockk<LanHubService>(relaxed = true)
         every { hub.abrirApertura(any(), any(), any()) } answers { Apertura("ap-1", firstArg(), secondArg(), thirdArg(), venue, 0L) }
         coEvery { hub.esperarApertura(any(), any(), any()) } returns LeaseOutcome.NoHub
@@ -141,8 +141,8 @@ class TablePagarProvisionalTest {
             assertEquals(setOf(local), active.idsDeLaOrden)
             assertEquals(0, active.valorRondasSinRedCents)
             assertEquals(table.id, payload["tableId"]?.jsonPrimitive?.content)
-            coVerify(exactly = 1) { outbox.enqueue(venue, SyncIntentTypes.OPEN_TABLE, any(), any(), false, isNull()) }
-            coVerify(exactly = 1) { repository.markTableOccupiedLocally(table.id, 2, venue) }
+            coVerify(exactly = 1) { outbox.enqueue(venue, SyncIntentTypes.OPEN_TABLE, any(), any(), false, any()) }
+            coVerify(exactly = 1) { repository.markTableOccupiedLocally(table.id, 2, venue, null, any()) }
         } finally { vm.viewModelScope.cancel() }
     }
 }

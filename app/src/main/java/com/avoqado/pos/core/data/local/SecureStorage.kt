@@ -319,6 +319,14 @@ class SecureStorage @Inject constructor(
         }
     }
 
+    /** Colores de mesa por tiempo: `{ ajuste, tablesVersion }` de la sucursal, en el texto que arma `TableServiceRepository`. */
+    fun coloresDeMesa(venueId: String): String? = prefs.getString("tableTimeColors.$venueId", null)
+
+    /** Falla (no se traga) si no se pudo escribir: quien llama deja la versión de mesas desconocida. */
+    fun guardarColoresDeMesa(venueId: String, json: String) {
+        check(prefs.edit().putString("tableTimeColors.$venueId", json).commit()) { "No se pudieron guardar los colores de mesa" }
+    }
+
     /**
      * Sucursales donde el servidor contestó que la merma no está en el plan (403 con `featureCode`).
      * Lo escribe y lo lee `BloqueoDeMermaPorPlan`; no se borra al cerrar sesión.

@@ -26,6 +26,8 @@ import org.junit.Test
  * «liberar», la cuenta vuelve al plano, también sin red. Con un servidor que no entiende la visita nueva, todo como hoy.
  */
 class MesaCobradaSinRedLibreTest {
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     @get:Rule val main = MainDispatcherRule()
     private val venue = "venue-d8"
     private val mesa = DiningTable(id = "t7", number = "M7", shape = "ROUND", positionX = 0.5f, positionY = 0.5f)
@@ -70,7 +72,7 @@ class MesaCobradaSinRedLibreTest {
         every { drafts.loadResolved(venue, any()) } answers {
             (promovidas[secondArg<String>()] ?: secondArg<String>()) to TableRoundDraftStore.Snapshot()
         }
-        val repo = TableServiceRepository(api, PayloadCache(dao), outbox, sesion, mockk(relaxed = true), drafts)
+        val repo = TableServiceRepository(api, PayloadCache(dao), outbox, sesion, mockk(relaxed = true), drafts, coloresDeMesa)
         return Mundo(repo, api, outbox, filas, estados, trabajo, encolados, promovidas)
     }
 

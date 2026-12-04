@@ -37,11 +37,13 @@ import java.io.IOException
  */
 class VistaDelPlanoTest {
 
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     @get:Rule val main = MainDispatcherRule()
 
     private val api = mockk<ApiService>()
     private val cache = mockk<PayloadCache>(relaxed = true).also { coEvery { it.load(any(), any()) } returns null }
-    private val mesas = TableServiceRepository(api, cache, mockk(relaxed = true), TableSession(), mockk(relaxed = true), mockk(relaxed = true))
+    private val mesas = TableServiceRepository(api, cache, mockk(relaxed = true), TableSession(), mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
     private val plano = FloorPlanRepository(api, cache)
     private val vm = TablesViewModel(
         mesas, mockk(relaxed = true), TableSession(), mockk(relaxed = true),
