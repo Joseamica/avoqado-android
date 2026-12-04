@@ -232,6 +232,11 @@ class CashDrawerViewModel @Inject constructor(
     private val candadoDelPapel = Mutex()
     private val retirosEnCurso = mutableSetOf<String>()
 
+    /// Drawer-op failures were Log.e-only — the VM had NO error channel at
+    /// all, so a failed pay-out/close looked identical to success. Va antes del `init`: [alEntrar] ya puede escribir aquí (el aviso de una caja
+    /// que cerró otro aparato), y un campo declarado después se reiniciaría a `null` encima.
+    val errorMessage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
     init {
         alEntrar()
     }
@@ -268,6 +273,8 @@ class CashDrawerViewModel @Inject constructor(
         viewModelScope.launch { reimprimirPendientes() }
         viewModelScope.launch {
             sincronizarOUsarLaQueVa()
+            // Un cierre hecho sin red que, al volver la red, el servidor dijo que ya lo había firmado otro aparato: se dice UNA vez.
+            if (runCatching { repository.tomarAvisoDeCajaYaCerrada() }.getOrDefault(false)) errorMessage.value = MENSAJE_CAJA_YA_CERRADA
             loadCurrentSession()
             if (_selectedSection.value == CashDrawerSection.HISTORY) {
                 _closedSessions.value = runCatching { repository.getHistory() }.getOrDefault(_closedSessions.value)
@@ -367,10 +374,6 @@ class CashDrawerViewModel @Inject constructor(
             }
         }
     }
-
-    /// Drawer-op failures were Log.e-only — the VM had NO error channel at
-    /// all, so a failed pay-out/close looked identical to success.
-    val errorMessage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
     // MARK: - Actions
 
@@ -712,13 +715,17 @@ class CashDrawerViewModel @Inject constructor(
             return null
         }
         return try {
-            val cerrada = repository.closeSession(caja, actualAmountCents, note)
-            val yaCerrada = repository.laCerroOtroAparato(cerrada?.id ?: caja)
-            val fila = cerrada ?: repository.getSession(caja)?.takeIf { yaCerrada }
-            if (yaCerrada) errorMessage.value = MENSAJE_CAJA_YA_CERRADA
-            if (fila == null) {
-                if (!yaCerrada) errorMessage.value = "La caja que contabas ya no está abierta en este aparato. Revisa la caja y vuelve a contar."
+            // El desenlace viene del cierre mismo, no de releer Room: un sync en medio reescribe la fila (hz:de3ca3e4:D1).
+            val resultado = repository.closeSession(caja, actualAmountCents, note) ?: run {
+                errorMessage.value = "La caja que contabas ya no está abierta en este aparato. Revisa la caja y vuelve a contar."
                 return null
+            }
+            val fila = resultado.caja
+            val yaCerrada = resultado.laCerroOtroAparato
+            if (yaCerrada) {
+                errorMessage.value = MENSAJE_CAJA_YA_CERRADA
+                // Ya se dijo aquí: al volver a entrar no se repite.
+                runCatching { repository.tomarAvisoDeCajaYaCerrada() }
             }
             // Sólo se quita de la pantalla si es la que se ve: si el sondeo trajo otra a media hoja, ésa sigue.
             if (_currentSession.value?.id == caja || _currentSession.value?.id == fila.id) {

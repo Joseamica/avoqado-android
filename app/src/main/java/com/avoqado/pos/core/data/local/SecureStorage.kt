@@ -438,6 +438,16 @@ class SecureStorage @Inject constructor(
         prefs.edit().putString("drawerSessionAliases.$venueId", value).commit()
     }
 
+    /**
+     * Cajas que este aparato contó y cerró, pero cuyo cierre ya lo había firmado OTRO aparato (el servidor contestó 404 al
+     * cierre, hz:de3ca3e4:D1), POR VENUE (JSON), con la marca de si el cajero ya vio el aviso. Aparte de Room: el historial
+     * reescribe la fila de la caja con el corte del otro aparato, y la marca no puede irse con ella.
+     */
+    fun drawerClosedElsewhereJson(venueId: String): String? = prefs.getString("drawerClosedElsewhere.$venueId", null)
+    fun setDrawerClosedElsewhereJson(venueId: String, value: String?) {
+        prefs.edit().putString("drawerClosedElsewhere.$venueId", value).commit()
+    }
+
     var venuePermissions: List<String>
         get() {
             val raw = prefs.getString(KEY_VENUE_PERMISSIONS, null) ?: return emptyList()

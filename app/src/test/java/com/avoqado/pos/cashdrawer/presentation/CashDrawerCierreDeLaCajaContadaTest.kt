@@ -3,6 +3,7 @@ package com.avoqado.pos.cashdrawer.presentation
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.cashdrawer.VENUE_ID
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.CierreDeLaCaja
 import com.avoqado.pos.cashdrawer.data.ComprobantesDeRetiroPorImprimir
 import com.avoqado.pos.cashdrawer.esperarSuTrabajo
 import com.avoqado.pos.cashdrawer.haceMinutos
@@ -42,14 +43,16 @@ class CashDrawerCierreDeLaCajaContadaTest {
     private val cajaA = sesionLocal("cmsrvcajaA0000000000000001", openedAt = haceMinutos(120))
     private val cajaB = sesionLocal("cmsrvcajaB0000000000000001", openedAt = haceMinutos(1))
     private var mostrada = cajaA
+    /** El aviso durable de «otro aparato ya la cerró» que el cajero no ha visto (lo marca visto al tomarlo, como el repositorio). */
+    private var avisoSinVer = false
 
     private val repo = mockk<CashDrawerRepository>(relaxed = true).also {
-        every { it.venueName } returns "Testarudo Cafe"
+        every { it.venueName } returns "Un negocio"
         every { it.retirosRechazados(any()) } returns emptySet()
         coEvery { it.getOpenSession() } answers { mostrada }
         coEvery { it.tieneCierrePendiente(any()) } returns false
-        coEvery { it.laCerroOtroAparato(any()) } returns false
         coEvery { it.getSession(any()) } returns null
+        every { it.tomarAvisoDeCajaYaCerrada() } answers { avisoSinVer.also { avisoSinVer = false } }
     }
     private val ajustes = mockk<TpvSettingsRepository>(relaxed = true).also {
         every { it.managerPinOverrideEnabled } returns MutableStateFlow(true)
@@ -76,7 +79,7 @@ class CashDrawerCierreDeLaCajaContadaTest {
         vm.alEntrar()
         vm.esperarSuTrabajo()
         assertEquals(cajaB.id, vm.currentSession.value?.id)
-        coEvery { repo.closeSession(any(), any(), any()) } answers { cajaA.copy(status = "CLOSED", actualAmountCents = secondArg()) }
+        coEvery { repo.closeSession(any(), any(), any()) } answers { CierreDeLaCaja(cajaA.copy(status = "CLOSED", actualAmountCents = secondArg()), false) }
 
         val corte = runBlocking { vm.closeSession(450_000, null) }
 
@@ -89,13 +92,43 @@ class CashDrawerCierreDeLaCajaContadaTest {
     fun `si otro aparato ya la habia cerrado la pantalla dice que el conteo no se guardo`() {
         val vm = vm()
         vm.abrirHojaDeCierre()
-        coEvery { repo.closeSession(any(), any(), any()) } returns cajaA.copy(status = "CLOSED")
-        coEvery { repo.laCerroOtroAparato(cajaA.id) } returns true
+        coEvery { repo.closeSession(any(), any(), any()) } answers { avisoSinVer = true; CierreDeLaCaja(cajaA.copy(status = "CLOSED"), true) }
 
         val corte = runBlocking { vm.closeSession(450_000, null) }!!
 
         assertTrue(corte.yaLaHabiaCerradoOtroAparato)
         assertFalse("no es un cierre confirmado", corte.confirmado)
         assertEquals("Esta caja ya la había cerrado otro aparato. Tu conteo no se guardó.", vm.errorMessage.value)
+        vm.errorMessage.value = null
+        vm.alEntrar()
+        vm.esperarSuTrabajo()
+        assertEquals("ya se dijo al cerrar: al volver a entrar no se repite", null, vm.errorMessage.value)
+    }
+
+    /** D9: el sondeo ya la había visto cerrada (también por el alias); el repositorio devuelve la caja y la hoja se cierra. */
+    @Test
+    fun `si el sondeo ya la habia visto cerrada la hoja se cierra con el aviso`() {
+        val vm = vm()
+        vm.abrirHojaDeCierre()
+        coEvery { repo.closeSession(any(), any(), any()) } answers { CierreDeLaCaja(cajaA.copy(status = "CLOSED", closingNote = "Cerrada en otro aparato"), true) }
+
+        val corte = runBlocking { vm.closeSession(450_000, null) }
+
+        assertTrue("con corte la pantalla cierra la hoja", corte != null)
+        assertTrue(corte!!.yaLaHabiaCerradoOtroAparato)
+        assertEquals("Esta caja ya la había cerrado otro aparato. Tu conteo no se guardó.", vm.errorMessage.value)
+    }
+
+    /** Sin red el cajero cerró y se fue; el 404 llegó después. Al entrar a Caja se le dice UNA vez. */
+    @Test
+    fun `el aviso de un cierre sin red se ve una vez al entrar a Caja`() {
+        avisoSinVer = true
+        val vm = vm()
+        assertEquals("Esta caja ya la había cerrado otro aparato. Tu conteo no se guardó.", vm.errorMessage.value)
+
+        vm.errorMessage.value = null
+        vm.alEntrar()
+        vm.esperarSuTrabajo()
+        assertEquals("no vuelve a aparecer", null, vm.errorMessage.value)
     }
 }
