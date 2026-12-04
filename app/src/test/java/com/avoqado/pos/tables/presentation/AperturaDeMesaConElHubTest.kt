@@ -287,7 +287,9 @@ class AperturaDeMesaConElHubTest {
     @Test fun `comprometida sin red - cerrar la hoja durante la escritura no la abandona - abre, navega y el ticket termina despues`() = runTest {
         coEvery { repository.openTable(any(), any(), any()) } returns Result.failure(java.io.IOException("sin red"))
         val escritura = CompletableDeferred<String>()
+        var horaEnLaCola: Long? = null
         coEvery { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            horaEnLaCola = arg(5)
             escritura.await()
         }
         val subject = vm()
@@ -304,7 +306,9 @@ class AperturaDeMesaConElHubTest {
             assertEquals("t-B", session.current()?.tableId)
             assertTrue(session.current()?.isProvisional == true)
             assertEquals(1, navego)
-            coVerify(exactly = 1) { repository.markTableOccupiedLocally("t-B", 2, venue) }
+            // Colores de mesa por tiempo: la tarjeta cuenta desde la MISMA hora que viaja en el OPEN_TABLE.
+            assertTrue(horaEnLaCola != null)
+            coVerify(exactly = 1) { repository.markTableOccupiedLocally("t-B", 2, venue, null, horaEnLaCola) }
             unTicketTerminadoUnaVez()
             assertEquals("terminó con la sesión ya declarando t-B", "t-B", mesaAlTerminar[tickets.single().id])
             assertEquals(TableActionState.Idle, subject.actionState.value)
@@ -407,7 +411,7 @@ class AperturaDeMesaConElHubTest {
             assertEquals(0, navego)
             // El OPEN_TABLE ya está en la cola y abrirá la cuenta al reproducirse: el plano dice la verdad.
             coVerify(exactly = 1) {
-                repository.markTableOccupiedLocally("t-B", 2, venue, match { it != null && it.tableId == "t-B" && it.isProvisional })
+                repository.markTableOccupiedLocally("t-B", 2, venue, match { it != null && it.tableId == "t-B" && it.isProvisional }, any())
             }
             assertEquals(TableActionState.Idle, subject.actionState.value)
             unTicketTerminadoUnaVez()
@@ -451,7 +455,7 @@ class AperturaDeMesaConElHubTest {
             respuesta.complete(Result.failure(java.io.IOException("sin red"))); advanceUntilIdle()
             assertNull(session.current())
             coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
-            coVerify(exactly = 0) { repository.markTableOccupiedLocally(any(), any(), any()) }
+            coVerify(exactly = 0) { repository.markTableOccupiedLocally(any(), any(), any(), isNull(), any()) }
             assertEquals(TableActionState.Idle, subject.actionState.value)
         } finally { subject.viewModelScope.cancel() }
     }

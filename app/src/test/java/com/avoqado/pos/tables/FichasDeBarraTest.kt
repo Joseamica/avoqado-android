@@ -69,6 +69,8 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class FichasDeBarraTest {
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     @get:Rule val main = MainDispatcherRule()
 
     private val area = FloorPlanArea(id = "a1", name = "Salón", sortOrder = 0)
@@ -161,7 +163,7 @@ class FichasDeBarraTest {
         try {
             val session = TableSession()
             val repo = TableServiceRepository(api, PayloadCache(dao), mockk<SyncOutbox>(relaxed = true), session,
-                mockk<RoleManager>(relaxed = true), TableRoundDraftStore(root))
+                mockk<RoleManager>(relaxed = true), TableRoundDraftStore(root), coloresDeMesa)
             repo.refresh("v").getOrThrow()
             session.start(TableSession.Active(tableId = "f1", tableNumber = "Barra 1", areaName = null, orderId = "local", orderNumber = "LOCAL",
                 version = 1, totalCents = 0, mode = TableSession.Mode.ORDERING, isProvisional = true, esFicha = true, nombreDeCuenta = "Juan",
@@ -237,7 +239,7 @@ class FichasDeBarraTest {
         assertTrue(activa.esFicha && activa.isProvisional)
         assertEquals("Juan", activa.etiqueta)
         assertEquals("f2", activa.tableId)
-        coVerify { repo.markTableOccupiedLocally("f2", 2, venue, null) }
+        coVerify { repo.markTableOccupiedLocally("f2", 2, venue, null, any()) }
     }
 
     @Test fun `no elige una ficha con una apertura propia pendiente en la cola`() = runTest {
@@ -398,7 +400,7 @@ class FichasDeBarraTest {
         coEvery { cola.enqueue(any(), any(), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
         val root = java.nio.file.Files.createTempDirectory("fichas-unir").toFile()
         try {
-            val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root))
+            val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root), coloresDeMesa)
             r.mergeOrders("v", "o-mesa", "o-ana").getOrThrow()
             assertEquals(true, pedidos.single().porCuenta)
             assertTrue(kotlinx.serialization.json.Json.encodeToString(com.avoqado.pos.tables.data.MergeOrdersRequest.serializer(), pedidos.single())
@@ -459,7 +461,7 @@ class FichasDeBarraTest {
         val pendientes = mutableListOf<AperturaPendiente>()
         coEvery { cola.aperturasPendientes("v") } answers { pendientes.toList() }
         val root = java.nio.file.Files.createTempDirectory("fichas-reinicio").toFile()
-        fun repo() = TableServiceRepository(api, PayloadCache(dao), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root))
+        fun repo() = TableServiceRepository(api, PayloadCache(dao), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root), coloresDeMesa)
         try {
             repo().refresh("v").getOrThrow() // el plano guardado, sin la cuenta
             // Se guardó el OPEN_TABLE y la app murió antes de guardar la tarjeta. Una mesa del plano pendiente no cambia (sin nombre).
@@ -522,13 +524,14 @@ class FichasDeBarraTest {
     /** Un plano guardado + una cola falsa (pendientes y confirmadas) + el borrador que liga el id local al del servidor. */
     private class Plano(val api: ApiService, val cola: SyncOutbox, val rows: MutableMap<String, CachedPayloadEntity>,
         val pendientes: MutableList<AperturaPendiente>, val promovidas: MutableMap<String, String>) {
+        private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
         fun repo(): TableServiceRepository {
             val dao = mockk<CachedPayloadDao>()
             coEvery { dao.get(any()) } answers { rows[firstArg()] }
             coEvery { dao.upsert(any()) } answers { val row = firstArg<CachedPayloadEntity>(); rows[row.cacheKey] = row }
             val drafts = mockk<TableRoundDraftStore>()
             every { drafts.loadResolved("v", any()) } answers { (promovidas[secondArg()] ?: secondArg<String>()) to TableRoundDraftStore.Snapshot() }
-            return TableServiceRepository(api, PayloadCache(dao), cola, TableSession(), mockk(relaxed = true), drafts)
+            return TableServiceRepository(api, PayloadCache(dao), cola, TableSession(), mockk(relaxed = true), drafts, coloresDeMesa)
         }
     }
 
@@ -691,7 +694,7 @@ class FichasDeBarraTest {
         val root = java.nio.file.Files.createTempDirectory("ola4").toFile()
         val json = kotlinx.serialization.json.Json { encodeDefaults = true }
         try {
-            val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root))
+            val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root), coloresDeMesa)
             val anular = com.avoqado.pos.tables.data.EsperadoDeAnular("m3")
             val unir = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular("m3"),
                 listOf(com.avoqado.pos.tables.data.OrigenEsperado("o-2", null)))
@@ -816,7 +819,7 @@ class FichasDeBarraTest {
         val root = java.nio.file.Files.createTempDirectory("ola5").toFile()
         try {
             val session = TableSession()
-            val r = TableServiceRepository(api, PayloadCache(dao), cola, session, mockk(relaxed = true), TableRoundDraftStore(root))
+            val r = TableServiceRepository(api, PayloadCache(dao), cola, session, mockk(relaxed = true), TableRoundDraftStore(root), coloresDeMesa)
             r.refresh("v").getOrThrow()
             session.start(TableSession.Active(tableId = "f1", tableNumber = "Barra 1", areaName = null, orderId = "l-juan", orderNumber = "LOCAL-1",
                 version = 1, totalCents = 0, mode = TableSession.Mode.ORDERING, isProvisional = true, esFicha = true, nombreDeCuenta = "Juan"))
@@ -867,7 +870,7 @@ class FichasDeBarraTest {
         val promovidas = mutableMapOf<String, String>()
         val drafts = mockk<TableRoundDraftStore>()
         every { drafts.loadResolved("v", any()) } answers { (promovidas[secondArg()] ?: secondArg<String>()) to TableRoundDraftStore.Snapshot() }
-        val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), mockk(relaxed = true), TableSession(), mockk(relaxed = true), drafts)
+        val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), mockk(relaxed = true), TableSession(), mockk(relaxed = true), drafts, coloresDeMesa)
         val esperado = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular("m1"),
             listOf(com.avoqado.pos.tables.data.OrigenEsperado("l-a", "m2")))
         promovidas["l-a"] = "o-a" // el acuse de su apertura llegó después de elegirla con su id local
@@ -897,7 +900,7 @@ class FichasDeBarraTest {
         coEvery { cola.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             enCola += secondArg<String>() to thirdArg<JsonObject>(); "i${enCola.size}"
         }
-        val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true), drafts)
+        val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true), drafts, coloresDeMesa)
         return Envios(r, api, cola, promovidas, enCola)
     }
 
@@ -1014,7 +1017,7 @@ class FichasDeBarraTest {
         } finally { subject.viewModelScope.cancel() }
         // El repositorio entrega el aviso una sola vez.
         val r = TableServiceRepository(mockk(relaxed = true), PayloadCache(mockk(relaxed = true)), mockk(relaxed = true), TableSession(),
-            mockk(relaxed = true), mockk(relaxed = true))
+            mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
         assertNull(r.tomarAvisoDelPlano())
         r.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
         assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, r.tomarAvisoDelPlano())

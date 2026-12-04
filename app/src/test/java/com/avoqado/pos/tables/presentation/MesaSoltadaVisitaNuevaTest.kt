@@ -44,7 +44,7 @@ class MesaSoltadaVisitaNuevaTest {
         every { repository.tables } returns MutableStateFlow(listOf(table))
         every { repository.isLoading } returns MutableStateFlow(false)
         every { outbox.nextLocalFolio(venue) } returns "LOCAL-001"
-        coEvery { outbox.enqueue(any(), any(), capture(payloads), any(), any(), isNull()) } answers { arg<String>(3) }
+        coEvery { outbox.enqueue(any(), any(), capture(payloads), any(), any(), any()) } answers { arg<String>(3) }
         val hub = mockk<LanHubService>(relaxed = true)
         every { hub.abrirApertura(any(), any(), any()) } answers { Apertura("ap-1", firstArg(), secondArg(), thirdArg(), venue, 0L) }
         coEvery { hub.esperarApertura(any(), any(), any()) } returns LeaseOutcome.NoHub
@@ -66,7 +66,7 @@ class MesaSoltadaVisitaNuevaTest {
         val payload = abrir().single()
 
         coVerify(exactly = 0) { repository.openTable(any(), any(), any()) }
-        coVerify(exactly = 1) { outbox.enqueue(venue, SyncIntentTypes.OPEN_TABLE, any(), any(), false, isNull()) }
+        coVerify(exactly = 1) { outbox.enqueue(venue, SyncIntentTypes.OPEN_TABLE, any(), any(), false, any()) }
         assertEquals("true", payload["visitaNueva"]?.jsonPrimitive?.content)
         assertTrue(requireNotNull(session.current()).isProvisional)
     }

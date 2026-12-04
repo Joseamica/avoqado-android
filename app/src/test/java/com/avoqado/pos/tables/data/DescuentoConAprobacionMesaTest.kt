@@ -20,12 +20,14 @@ import java.io.IOException
  */
 class DescuentoConAprobacionMesaTest {
 
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     private val api = mockk<ApiService>()
     private val outbox = mockk<SyncOutbox>(relaxed = true)
     private val cache = mockk<PayloadCache>(relaxed = true)
 
     // Constructor de hoy: apiService, payloadCache, syncOutbox, tableSession, roleManager, draftStore.
-    private fun repo() = TableServiceRepository(api, cache, outbox, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+    private fun repo() = TableServiceRepository(api, cache, outbox, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
 
     @Test
     fun `pide aprobacion y la red falla - el fallo sube y NO se encola`() = runTest {

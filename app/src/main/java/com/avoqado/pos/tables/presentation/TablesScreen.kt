@@ -71,6 +71,11 @@ import com.avoqado.pos.designsystem.theme.SurfaceDark
 import com.avoqado.pos.designsystem.theme.SurfaceVariantDark
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import com.avoqado.pos.tables.domain.claveDeSeleccion
 import com.avoqado.pos.tables.domain.destinosDeMover
 import com.avoqado.pos.tables.domain.etiqueta
@@ -83,6 +88,11 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
+import com.avoqado.pos.tables.domain.NivelDeEspera
+import com.avoqado.pos.tables.domain.cuentaMasVieja
+import com.avoqado.pos.tables.domain.horaDeApertura
+import com.avoqado.pos.tables.domain.nivelDeEspera
+import com.avoqado.pos.tables.data.TableTimeColors
 
 // Status palette (floor plan), Square-style: occupied = solid dark block with
 // light text + elapsed h:mm timer; free = flat light gray; reserved = amber.
@@ -90,6 +100,9 @@ internal val OccupiedColor = Color(0xFF1A1A1A)
 internal val ReservedColor = Color(0xFFE8A33D)
 internal val FreeFill = Color(0xFFEDEDED)
 internal val FreeBorder = Color(0xFFC9C9C9)
+/** Colores de mesa por tiempo: la cuenta más vieja pasó el límite naranja o el rojo de la sucursal. */
+internal val EsperaNaranja = Color(0xFFC2410C)
+internal val EsperaRoja = Color(0xFFB91C1C)
 
 /** Relleno, letra y borde de una mesa (plano y lista); seleccionada y reservada cambian sólo el borde. */
 internal data class TableColors(val fill: Color, val content: Color, val border: Color)
@@ -99,7 +112,10 @@ internal data class TableColors(val fill: Color, val content: Color, val border:
  * oscura y la libre gris oscuro con letra clara. Con los colores de claro, la ocupada medía 1.08:1 contra el área oscura y
  * casi desaparecía (D1, prueba real del 9-oct). En claro, la de siempre.
  */
-internal fun tableColors(occupied: Boolean, dark: Boolean): TableColors = when {
+internal fun tableColors(occupied: Boolean, dark: Boolean, nivel: NivelDeEspera = NivelDeEspera.NORMAL): TableColors = when {
+    // Colores de mesa por tiempo: el mismo naranja y rojo en claro y en oscuro, con letra blanca (contraste ≥ 4.5).
+    occupied && nivel == NivelDeEspera.ROJO -> TableColors(EsperaRoja, Color.White, EsperaRoja)
+    occupied && nivel == NivelDeEspera.NARANJA -> TableColors(EsperaNaranja, Color.White, EsperaNaranja)
     occupied && dark -> TableColors(OnSurfaceDark, SurfaceDark, OnSurfaceDark)
     occupied -> TableColors(OccupiedColor, Color.White, OccupiedColor)
     dark -> TableColors(SurfaceVariantDark, OnSurfaceDark, OutlineVariantDark)
@@ -121,10 +137,14 @@ internal fun elapsedLabel(createdAt: String?, nowMs: Long): String? {
     return "$hours:${String.format(Locale.US, "%02d", minutes % 60)}"
 }
 
-/** Shared 30s clock for the floor's timers. */
+/**
+ * Shared 30s clock for the floor's timers. Con [ajuste] nuevo vuelve a leer la hora en ese momento: si el dueño baja los
+ * minutos con la mesa ya pasada, el color cambia al llegar el ajuste y no hasta 30 s después (Codex código r1 #3).
+ */
 @Composable
-internal fun rememberFloorClock(): Long {
-    val now = androidx.compose.runtime.produceState(initialValue = System.currentTimeMillis()) {
+internal fun rememberFloorClock(ajuste: TableTimeColors? = null): Long {
+    val now = androidx.compose.runtime.produceState(initialValue = System.currentTimeMillis(), ajuste) {
+        value = System.currentTimeMillis()
         while (true) {
             kotlinx.coroutines.delay(30_000)
             value = System.currentTimeMillis()
@@ -159,6 +179,7 @@ fun TablesScreen(
 
     val tables by viewModel.tables.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val ajusteDeColores by viewModel.tableTimeColors.collectAsState()
     val selectedTableId by viewModel.selectedTableId.collectAsState()
 
     // "Seleccionar cheques" (Square): modo de selección múltiple del plano.
@@ -314,6 +335,7 @@ fun TablesScreen(
                             selectedIds = if (selectionMode) selectedIds else emptySet(),
                             onTap = onTableTap,
                             onLongPress = onTableLongPress,
+                            ajuste = ajusteDeColores,
                             modifier = Modifier.weight(1f),
                         )
                     } else {
@@ -326,6 +348,7 @@ fun TablesScreen(
                             onTap = onTableTap,
                             onLongPress = onTableLongPress,
                             onAbrirCuenta = abrirCuenta,
+                            ajuste = ajusteDeColores,
                         )
                     }
                 }
@@ -347,6 +370,7 @@ fun TablesScreen(
                         onTap = onTableTap,
                         onLongPress = onTableLongPress,
                         onAbrirCuenta = abrirCuenta,
+                        ajuste = ajusteDeColores,
                         modifier = Modifier.weight(1f),
                     )
                 } else {
@@ -355,6 +379,7 @@ fun TablesScreen(
                         onTap = onTableTap,
                         onLongPress = onTableLongPress,
                         selectedIds = if (selectionMode) selectedIds else emptySet(),
+                        ajuste = ajusteDeColores,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -550,6 +575,7 @@ fun TablesScreen(
             onTap = onTableTap,
             onLongPress = onTableLongPress,
             onDismiss = { showUnplaced = false },
+            ajuste = ajusteDeColores,
         )
     }
 
@@ -762,13 +788,16 @@ private fun statusColor(table: DiningTable, dark: Boolean): Color = when {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () -> Unit = {}, selected: Boolean = false) {
+internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () -> Unit = {}, selected: Boolean = false,
+    ajuste: TableTimeColors? = null) {
     // Square-style, same language as the canvas nodes: occupied = solid dark
     // card with light text + "total · h:mm"; free = flat light gray.
     val occupied = table.isOccupied
-    val colors = tableColors(occupied, isSystemInDarkTheme())
+    val nowMs = rememberFloorClock(ajuste)
+    val nivel = nivelDeEspera(table, ajuste, nowMs)
+    val colors = tableColors(occupied, isSystemInDarkTheme(), nivel)
     val content = colors.content
-    val nowMs = rememberFloorClock()
+    val label = etiquetaDeTarjetaDeMesa(table, nowMs, ajuste)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -779,6 +808,10 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
                 color = if (selected) Success else if (table.isReserved) ReservedColor else colors.border,
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
             )
+            .semantics(mergeDescendants = true) {
+                contentDescription = label
+                role = Role.Button
+            }
             .clicDerecho(onLongPress)   // mouse: clic derecho = mantener presionado (D9, 20-nov)
             .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             .padding(AvoqadoTheme.spacing.md),
@@ -789,19 +822,23 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = content,
+            modifier = Modifier.clearAndSetSemantics { },
         )
         Text(
             text = when {
                 occupied -> {
                     val total = table.primaryCheck?.let(::textoCuentaEnPlano) ?: "Ocupada"
-                    val elapsed = elapsedLabel(table.primaryCheck?.createdAt, nowMs)
+                    // El reloj, como el color, de la cuenta abierta más vieja.
+                    val elapsed = elapsedLabel(cuentaMasVieja(table)?.let(::horaDeApertura), nowMs)
                     if (elapsed != null) "$total · $elapsed" else total
                 }
                 table.isReserved -> "Reservada"
                 else -> "Libre"
             },
             style = MaterialTheme.typography.bodySmall,
-            color = content.copy(alpha = 0.75f),
+            // Sobre naranja o rojo, blanco sin transparencia (contraste).
+            color = if (nivel == NivelDeEspera.NORMAL) content.copy(alpha = 0.75f) else content,
+            modifier = Modifier.clearAndSetSemantics { },
         )
     }
 }
@@ -1266,6 +1303,13 @@ private fun StatusLine(message: String, color: Color) {
         modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm),
     )
 }
+
+/** Lo que dice el lector de pantalla en la tarjeta de la lista: la etiqueta de la mesa y, si está ocupada, su importe (Codex código r1 #6). */
+internal fun etiquetaDeTarjetaDeMesa(table: DiningTable, nowMs: Long, ajuste: TableTimeColors?): String =
+    listOfNotNull(
+        FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs, ajuste),
+        table.primaryCheck?.takeIf { table.isOccupied }?.let(::textoCuentaEnPlano),
+    ).joinToString(", ")
 
 internal fun textoCuentaEnPlano(check:com.avoqado.pos.tables.data.OpenCheckSummary):String = if(check.isProvisional) "Por sincronizar" else check.totalDisplay
 

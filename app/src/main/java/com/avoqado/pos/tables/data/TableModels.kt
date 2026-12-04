@@ -137,6 +137,11 @@ data class OpenCheckSummary(
     val createdAt: String? = null,
     /** Local floor cache only: OPEN_TABLE has not appeared in the server floor yet. */
     val isProvisional: Boolean = false,
+    /**
+     * Sólo el aparato la pone, al abrir la mesa sin red: la MISMA hora que viaja en el OPEN_TABLE encolado. Con ella la tarjeta
+     * cuenta su tiempo antes de que el servidor mande `createdAt` (colores de mesa por tiempo).
+     */
+    val abiertaLocalEn: String? = null,
 ) {
     val totalDisplay: String get() = "$${String.format(java.util.Locale.US, "%.2f", total)}"
 }
@@ -206,7 +211,13 @@ data class TablesCapabilities(val openTableNewVisit: Boolean = false)
 data class TableServiceSettings(
     /** "Solo el propietario puede modificar sus mesas" (switch PRO del venue). */
     val enforceTableOwnership: Boolean = false,
+    /** Colores de mesa por tiempo. Un servidor que no lo manda no conoce la función: sin colores. */
+    val tableTimeColors: TableTimeColors? = null,
 )
+
+/** Naranja desde [orangeMinutes] y rojo desde [redMinutes] de la cuenta abierta más vieja de la mesa (ajuste de la sucursal). */
+@Serializable
+data class TableTimeColors(val enabled: Boolean = false, val orangeMinutes: Int = 45, val redMinutes: Int = 90)
 
 /** Quién soy yo para el server y si puedo saltarme la regla de propiedad. */
 @Serializable

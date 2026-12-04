@@ -23,6 +23,8 @@ import java.io.File
  * - Si deja la cuenta en $0 (cortesía) lo decide sólo el SERVIDOR: la caja no lo calcula (rediseño tras Codex r4).
  */
 class DescuentoManualDeMesaTest {
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     private val venue = "venue-7133"
     private val llave = "6f1c2a3b-4d5e-4f60-8a71-9b0c1d2e3f40"
     private val manual = DescuentoManualDeMesa("FIXED_AMOUNT", 20.0, "Amigo", llave)
@@ -38,7 +40,7 @@ class DescuentoManualDeMesaTest {
             encolados += secondArg<String>() to thirdArg<JsonObject>()
             "intent-${encolados.size}"
         }
-        val repo = TableServiceRepository(api, PayloadCache(dao), outbox, sesion, mockk(relaxed = true), mockk(relaxed = true))
+        val repo = TableServiceRepository(api, PayloadCache(dao), outbox, sesion, mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
         return Mundo(repo, api, encolados)
     }
 
