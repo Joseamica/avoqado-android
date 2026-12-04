@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -96,6 +97,22 @@ import com.avoqado.pos.scale.ScaleCaptureViewModel
 import com.avoqado.pos.scale.ScaleUsageContext
 import com.avoqado.pos.scale.configuredProfileFor
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
+
+// hz:fadcb147:D27/D28 — la lista vacía porque la carga falló sin red. Sin red es un estado normal: tono neutro, sin «No hay…».
+const val SIN_RED_EXISTENCIAS = "Sin conexión: la lista aparecerá al recuperar la conexión."
+const val SIN_RED_CONTEOS = "Sin conexión: los conteos aparecerán al recuperar la conexión."
+
+/** El aviso gris de [SIN_RED_EXISTENCIAS] y [SIN_RED_CONTEOS]. */
+@Composable
+private fun AvisoSinRed(texto: String) {
+    Text(
+        text = texto,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.xl),
+    )
+}
 
 // MARK: - Entry Point
 
@@ -603,7 +620,9 @@ private fun SectionContent(
                 val rawMaterials by viewModel.countableRawMaterials.collectAsState()
                 val searchQuery by viewModel.searchQuery.collectAsState()
                 val sortOption by viewModel.sortOption.collectAsState()
+                val sinRed by viewModel.existenciasSinRed.collectAsState()
                 StockOverviewContent(
+                    sinRed = sinRed,
                     items = stockItems,
                     rawMaterials = rawMaterials,
                     searchQuery = searchQuery,
@@ -682,6 +701,7 @@ private fun List<StockItem>.filtrarYOrdenar(
  */
 @Composable
 private fun StockOverviewContent(
+    sinRed: Boolean,
     items: List<StockItem>,
     rawMaterials: List<StockItem>,
     searchQuery: String,
@@ -794,7 +814,9 @@ private fun StockOverviewContent(
                     .verticalScroll(rememberScrollState()),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (sinRed && items.isEmpty() && rawMaterials.isEmpty()) {
+                    AvisoSinRed(SIN_RED_EXISTENCIAS)
+                } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         Icons.Filled.Inventory2,
                         contentDescription = null,
@@ -973,6 +995,7 @@ private fun StockCountsContent(
     val borrador by viewModel.borradorLocal.collectAsState()
     val resultadoNoAplicado by viewModel.resultadoNoAplicado.collectAsState()
     val conteoSinComprobar by viewModel.conteoSinComprobar.collectAsState()
+    val sinRed by viewModel.conteosSinRed.collectAsState()
     // Se relee al volver a la lista: el borrador pudo nacer o morir en la pantalla
     // de conteo, y el StateFlow no se entera de un cambio hecho en disco.
     LaunchedEffect(Unit) { viewModel.refrescarBorradorLocal() }
@@ -997,7 +1020,15 @@ private fun StockCountsContent(
         // a los hijos SIN peso contra el alto que queda, no contra el total. El
         // trade-off real es el inverso: `weight` colapsa a 0 de alto bajo un padre de
         // altura no acotada —un `verticalScroll`—, y los dos padres de aqui la acotan.)
-        if (counts.isEmpty()) {
+        if (counts.isEmpty() && sinRed) {
+            // Sin «Crea tu primer conteo» ni el botón: el conteo puede existir y no se ve (hz:fadcb147:D27).
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center,
+            ) { AvisoSinRed(SIN_RED_CONTEOS) }
+        } else if (counts.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

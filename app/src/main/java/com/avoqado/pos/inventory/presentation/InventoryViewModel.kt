@@ -146,6 +146,9 @@ class InventoryViewModel @Inject constructor(
     val transfers = repository.transfers
     val suppliers = repository.suppliers
     val isLoading = repository.isLoading
+    /** hz:fadcb147:D27/D28 — la lista vacía es por falta de red, no porque no haya nada. */
+    val existenciasSinRed = repository.existenciasSinRed
+    val conteosSinRed = repository.conteosSinRed
 
     private val _selectedSection = MutableStateFlow(InventorySection.OVERVIEW)
     val selectedSection: StateFlow<InventorySection> = _selectedSection.asStateFlow()
@@ -804,26 +807,33 @@ class InventoryViewModel @Inject constructor(
         } else {
         // Al volver la red sale lo que se quedó en el aparato: el avance y, si la hubo, la cancelación.
         viewModelScope.launch {
-            var huboCorte = false
             // El flanco lo da la señal COMBINADA: un servidor que vuelve sin que el WiFi se haya
             // movido es exactamente el caso que antes no reproducía nada.
             conectado.collect { hayRed ->
-                if (!hayRed) {
-                    huboCorte = true
-                    return@collect
-                }
+                if (!hayRed) return@collect
                 enviarCancelacionesPendientes()
                 // 🔴 Con la pantalla del conteo cerrada, `enviarPendientes` salía en su primera
                 // línea (`_activeCount` es null tras «Guardar el avance») y lo pendiente se
                 // quedaba aquí hasta que alguien volviera a abrir ese conteo. La cola vive en el
                 // DISCO, no en la pantalla — igual que la del cajón.
                 if (_activeCount.value != null) enviarPendientes() else enviarPendientesDelDisco()
-                if (huboCorte) {
-                    huboCorte = false
-                    recuperarCatalogoSiQuedoVacio()
-                }
             }
         }
+        }
+        // hz:fadcb147:D27/D28 — la pantalla promete «aparecerán al recuperar la conexión»: lo que quedó vacío se vuelve a
+        // pedir al volver la red. Antes sólo pasaba sin coordinador, y en producción siempre hay coordinador.
+        viewModelScope.launch {
+            var huboCorte = false
+            conectado.collect { hayRed ->
+                if (!hayRed) {
+                    huboCorte = true
+                    return@collect
+                }
+                if (!huboCorte) return@collect
+                huboCorte = false
+                recuperarCatalogoSiQuedoVacio()
+                if (repository.stockCounts.value.isEmpty()) repository.fetchStockCounts()
+            }
         }
     }
 
@@ -2124,6 +2134,8 @@ class InventoryViewModel @Inject constructor(
         val countId = _activeCount.value?.id
         val coordinator = inventoryCountSyncCoordinator
         if (coordinator != null) {
+            // hz:fadcb147:D26 — sin nada contado no hay borrador: la revisión del conteo abierto es la que viaja.
+            val revision = _activeCount.value?.revision
             val venueId = _venueDelConteo ?: repository.venueIdActual()
             if (venueId == null) {
                 _errorMessage.value = "No se pudo identificar la sucursal del conteo."
@@ -2132,7 +2144,7 @@ class InventoryViewModel @Inject constructor(
             viewModelScope.launch {
                 _isSaving.value = true
                 try {
-                    if (!coordinator.descartarManualmente(venueId, countId)) {
+                    if (!coordinator.descartarManualmente(venueId, countId, revision)) {
                         _errorMessage.value = "No se pudo descartar el conteo en este aparato. Intenta de nuevo."
                         aplicarBorradorVigente(borradores.leer(venueId))
                         return@launch
