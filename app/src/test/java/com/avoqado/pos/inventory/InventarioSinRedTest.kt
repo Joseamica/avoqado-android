@@ -20,6 +20,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -180,5 +181,29 @@ class InventarioSinRedTest {
         coVerify(exactly = 1) { repository.fetchStockCounts() }
         coVerify(exactly = 1) { repository.fetchStockOverview() }
         coVerify(exactly = 1) { repository.fetchRawMaterials() }
+    }
+
+    // Codex r2 #2: la recarga se quedaba esperando dentro del `collect` y el segundo corte (cae y vuelve) se perdía.
+    @Test
+    fun `P2 D27 un segundo corte mientras la recarga espera tambien se recupera`() = runTest(scheduler) {
+        conectado.value = false
+        pantallaConCoordinador()
+        val primera = CompletableDeferred<Unit>()
+        var lecturas = 0
+        coEvery { repository.fetchStockCounts() } coAnswers {
+            lecturas++
+            if (lecturas == 1) primera.await()
+            Result.success(Unit)
+        }
+
+        conectado.value = true
+        runCurrent()
+        conectado.value = false
+        runCurrent()
+        conectado.value = true
+        runCurrent()
+
+        assertEquals(2, lecturas)
+        primera.complete(Unit)
     }
 }

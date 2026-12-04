@@ -623,7 +623,8 @@ private fun SectionContent(
                 val productosSinRed by viewModel.existenciasSinRed.collectAsState()
                 val insumosSinRed by viewModel.insumosSinRed.collectAsState()
                 StockOverviewContent(
-                    sinRed = productosSinRed || insumosSinRed,
+                    // Una fuente que falló sin red y quedó vacía: el vacío (o la búsqueda sin resultados) no es la verdad (Codex r2 #5).
+                    sinRed = (productosSinRed && stockItems.isEmpty()) || (insumosSinRed && rawMaterials.isEmpty()),
                     items = stockItems,
                     rawMaterials = rawMaterials,
                     searchQuery = searchQuery,
@@ -815,7 +816,7 @@ private fun StockOverviewContent(
                     .verticalScroll(rememberScrollState()),
                 contentAlignment = Alignment.Center,
             ) {
-                if (sinRed && items.isEmpty() && rawMaterials.isEmpty()) {
+                if (sinRed) {
                     AvisoSinRed(SIN_RED_EXISTENCIAS)
                 } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(

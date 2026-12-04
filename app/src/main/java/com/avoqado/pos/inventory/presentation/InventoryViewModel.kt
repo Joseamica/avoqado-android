@@ -833,8 +833,11 @@ class InventoryViewModel @Inject constructor(
                 }
                 if (!huboCorte) return@collect
                 huboCorte = false
-                recuperarCatalogoSiQuedoVacio()
-                if (repository.stockCounts.value.isEmpty()) repository.fetchStockCounts()
+                // En su propia corrutina: el `collect` no se suspende y no se pierde el siguiente corte (Codex r2 #2).
+                viewModelScope.launch {
+                    recuperarCatalogoSiQuedoVacio()
+                    if (repository.stockCounts.value.isEmpty()) repository.fetchStockCounts()
+                }
             }
         }
     }
