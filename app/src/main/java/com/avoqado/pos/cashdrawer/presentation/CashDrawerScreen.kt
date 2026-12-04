@@ -285,9 +285,9 @@ private fun TabletCashDrawerLayout(
         AvoqadoDialog(
             title = "Turno de caja",
             description = drawerError ?: "",
-            onDismiss = { viewModel.errorMessage.value = null },
+            onDismiss = { viewModel.cerrarAviso() },
             actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { viewModel.errorMessage.value = null })
+                PrimaryButton(text = "Entendido", onClick = { viewModel.cerrarAviso() })
             },
             content = {},
         )
@@ -621,9 +621,9 @@ private fun PhoneCashDrawerLayout(
         AvoqadoDialog(
             title = "Turno de caja",
             description = drawerError ?: "",
-            onDismiss = { viewModel.errorMessage.value = null },
+            onDismiss = { viewModel.cerrarAviso() },
             actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { viewModel.errorMessage.value = null })
+                PrimaryButton(text = "Entendido", onClick = { viewModel.cerrarAviso() })
             },
             content = {},
         )
@@ -1411,7 +1411,8 @@ private fun ClosedSessionCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = formatCurrency(session.actualAmountCents ?: 0),
+                        // Cerrada por otro aparato sin conteo aquí: nunca «$0.00» (hz:de3ca3e4:D1).
+                        text = session.actualAmountCents?.let(::formatCurrency) ?: com.avoqado.pos.cashdrawer.data.CorteTicketBuilder.SIN_CONTEO_CERRO_OTRO,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -1419,7 +1420,7 @@ private fun ClosedSessionCard(
             }
 
             // Over/short
-            val overShort = session.overShortCents ?: 0
+            val overShort = if (session.actualAmountCents == null) 0 else session.overShortCents ?: 0
             if (overShort != 0) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 // D2 (Codex r1 #4): un cierre que no ha subido no acusa sobrante ni faltante (faltan los cobros de otras tablets).

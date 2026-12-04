@@ -90,10 +90,10 @@ class CashDrawerCloseCajaTest {
     )
 
     /** Una caja como la devuelve el historial: cerrada por OTRO aparato, con SU conteo. */
-    private fun cerradaPorOtro(id: String, contado: Double) = """
+    private fun cerradaPorOtro(id: String, contado: Double, staff: String = "staff-2") = """
         {"id":"$id","venueId":"$VENUE_ID","deviceName":"Otra caja","status":"CLOSED",
          "openedByStaffId":"staff-1","openedByName":"Ana Ruiz","openedAt":"${isoDe(haceMinutos(120))}","startingAmount":1000.00,
-         "closedByStaffId":"staff-2","closedByName":"Otro","closedAt":"${isoDe(haceMinutos(5))}",
+         "closedByStaffId":"$staff","closedByName":"Otro","closedAt":"${isoDe(haceMinutos(5))}",
          "actualAmount":$contado,"overShort":0,"closingNote":null,"events":[]}
     """.trimIndent()
 
@@ -225,8 +225,10 @@ class CashDrawerCloseCajaTest {
         repo.syncFromApi()
         assertEquals("no se reintenta para siempre", antes, cierres(llamadas).size)
         assertTrue("la marca sigue tras otra pasada", repo.laCerroOtroAparato(barra))
-        assertTrue("el cajero no estaba en la hoja: el aviso queda por ver", repo.tomarAvisoDeCajaYaCerrada())
-        assertFalse("y se dice UNA vez", repo.tomarAvisoDeCajaYaCerrada())
+        assertEquals("el cajero no estaba en la hoja: el aviso queda por ver", listOf(barra), repo.avisosDeCajaYaCerradaSinVer())
+        assertEquals("leerlo no lo marca visto", listOf(barra), repo.avisosDeCajaYaCerradaSinVer())
+        repo.marcarAvisoVisto(barra)
+        assertTrue("visto sólo al cerrarlo", repo.avisosDeCajaYaCerradaSinVer().isEmpty())
     }
 
     /** La caja contada ya la había cerrado otro aparato (el sondeo lo supo antes de confirmar): no se cierra nada más. */
@@ -254,7 +256,8 @@ class CashDrawerCloseCajaTest {
         dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
         val almacen = Almacen()
         val noHayCaja = 404 to """{"success":false,"message":"No hay una caja abierta"}"""
-        val repo = repo(almacen, cliente(mutableListOf()) { mapOf("/cash-drawer/close" to noHayCaja) }, dao)
+        val historial = 200 to """{"success":true,"sessions":[${cerradaPorOtro(barra, 4700.00)}]}"""
+        val repo = repo(almacen, cliente(mutableListOf()) { mapOf("/cash-drawer/close" to noHayCaja, "/cash-drawer/history" to historial) }, dao)
 
         val cierre = repo.closeSession(barra, 480_000, null)!!
 
@@ -279,6 +282,113 @@ class CashDrawerCloseCajaTest {
         assertEquals(barra, cierre?.caja?.id)
         assertTrue(cierre!!.laCerroOtroAparato)
         assertTrue("también por el id local", repo.laCerroOtroAparato(local))
+        assertTrue(almacen.laCola().none { it.kind == "CLOSE" })
+    }
+    // MARK: - Ronda 2 (Codex t14 r1)
+
+    private val noHayCaja = 404 to """{"success":false,"message":"No hay una caja abierta"}"""
+
+    /** #1: se perdió la respuesta de NUESTRO cierre; el reintento da 404 y el historial trae nuestro conteo ⇒ confirmado, sin aviso. */
+    @Test
+    fun `respuesta perdida el reintento da 404 y la caja trae nuestro conteo`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val almacen = Almacen()
+        val historial = 200 to """{"success":true,"sessions":[${cerradaPorOtro(barra, 4800.00, staff = "staff-1")}]}"""
+        val repo = repo(almacen, cliente(mutableListOf()) { mapOf("/cash-drawer/close" to noHayCaja, "/cash-drawer/history" to historial) }, dao)
+
+        val cierre = repo.closeSession(barra, 480_000, "conteo")!!
+
+        assertFalse("no fue otro aparato", cierre.laCerroOtroAparato)
+        assertFalse("el cierre quedó confirmado", repo.tieneCierrePendiente(barra))
+        assertFalse(repo.laCerroOtroAparato(barra))
+        assertTrue("sin aviso", repo.avisosDeCajaYaCerradaSinVer().isEmpty())
+        assertEquals("se adopta el corte del servidor", 480_000, dao.getSession(barra)?.actualAmountCents)
+        assertEquals("CLOSED", dao.getSession(barra)?.status)
+    }
+
+    /** #1: con 404, si el historial no se puede leer o no trae la caja, nada se decide: el cierre se queda en la cola. */
+    @Test
+    fun `404 sin historial o sin la caja sigue en cola`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val almacen = Almacen()
+        var historial: Pair<Int, String>? = null
+        val repo = repo(almacen, cliente(mutableListOf()) {
+            mapOf("/cash-drawer/close" to noHayCaja) + (historial?.let { mapOf("/cash-drawer/history" to it) } ?: emptyMap())
+        }, dao)
+
+        val cierre = repo.closeSession(barra, 480_000, null)!!
+        assertFalse(cierre.laCerroOtroAparato)
+        assertTrue("el historial falla: sigue en cola", repo.tieneCierrePendiente(barra))
+        assertEquals("y el conteo se conserva", 480_000, dao.getSession(barra)?.actualAmountCents)
+
+        historial = 200 to """{"success":true,"sessions":[${cerradaPorOtro(principal, 100.00)}]}"""
+        repo.reproducirPendientes()
+        assertTrue("la caja no sale en el historial: sigue en cola", repo.tieneCierrePendiente(barra))
+
+        historial = 500 to "{}"
+        repo.reproducirPendientes()
+        assertTrue("el historial contesta 500: sigue en cola", repo.tieneCierrePendiente(barra))
+        assertFalse(repo.laCerroOtroAparato(barra))
+    }
+
+    /** #3: el cierre quedó en la cola con el id PROVISIONAL, pero la caja ya tiene alias: sale con el id del servidor. */
+    @Test
+    fun `el cierre encolado con el id provisional sale con el del servidor`() = runTest {
+        val dao = FakeCashDrawerDao()
+        val local = "1b4e28ba-2fa1-11d2-883f-0016d3cca427"
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val almacen = Almacen()
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val repo = repo(almacen, cliente(llamadas) { mapOf("/cash-drawer/close" to (200 to "{}")) }, dao)
+        repo.guardarAliasDeCaja(local, barra)
+        almacen.cola = Json.encodeToString(
+            ListSerializer(PendingDrawerOp.serializer()),
+            listOf(PendingDrawerOp("CLOSE", local, 480_000, null, null, haceMinutos(1))),
+        )
+
+        repo.reproducirPendientes()
+
+        assertTrue("el POST lleva el id del servidor: ${cierres(llamadas)}", cierres(llamadas).single().body.contains("\"sessionId\":\"$barra\""))
+        assertFalse(repo.tieneCierrePendiente(local))
+    }
+
+    /** #4: la marca durable se guarda ANTES de sacar el cierre de la cola (si el proceso muere en medio, el cierre sigue ahí). */
+    @Test
+    fun `la marca se guarda antes de sacar el cierre de la cola`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val almacen = Almacen()
+        val historial = 200 to """{"success":true,"sessions":[${cerradaPorOtro(barra, 4700.00)}]}"""
+        var marcaAlSacarElCierre: String? = "sin sacar"
+        every { almacen.st.setPendingDrawerOpsJson(any(), any()) } answers {
+            val antes = almacen.laCola().any { it.kind == "CLOSE" }
+            almacen.cola = secondArg()
+            if (antes && almacen.laCola().none { it.kind == "CLOSE" }) marcaAlSacarElCierre = almacen.yaCerradas
+        }
+        val repo = repo(almacen, cliente(mutableListOf()) { mapOf("/cash-drawer/close" to noHayCaja, "/cash-drawer/history" to historial) }, dao)
+
+        repo.closeSession(barra, 480_000, null)
+
+        assertTrue("al sacar el cierre la marca ya estaba guardada: $marcaAlSacarElCierre", marcaAlSacarElCierre?.contains(barra) == true)
+    }
+
+    /** #6: el historial trajo la caja cerrada por otro aparato ANTES de confirmar (reescribió la fila y su nota). */
+    @Test
+    fun `el historial trajo la caja cerrada antes de confirmar`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)).copy(
+            status = "CLOSED", closedAt = haceMinutos(2), closedByStaffId = "staff-2", actualAmountCents = 470_000, closingNote = null,
+        ))
+        val almacen = Almacen()
+        val repo = repo(almacen, cliente(mutableListOf()) { emptyMap() }, dao)
+
+        val cierre = repo.closeSession(barra, 480_000, null)
+
+        assertTrue("es de otro aparato aunque la fila ya no traiga la nota", cierre!!.laCerroOtroAparato)
+        assertTrue("con marca durable", repo.laCerroOtroAparato(barra))
+        assertEquals(listOf(barra), repo.avisosDeCajaYaCerradaSinVer())
         assertTrue(almacen.laCola().none { it.kind == "CLOSE" })
     }
 }

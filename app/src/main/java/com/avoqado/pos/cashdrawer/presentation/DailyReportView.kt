@@ -385,7 +385,7 @@ fun DailyReportView(
                         color = MaterialTheme.colorScheme.outlineVariant,
                         modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
                     )
-                    if (!isPartial) {
+                    if (!isPartial && !CorteTicketBuilder.sinConteo(session)) {
                         ReportRow(
                             label = "Conteo real",
                             value = formatCurrency(actualCents),
@@ -405,6 +405,13 @@ fun DailyReportView(
                             text = "La caja sigue abierta: el dinero aún no se ha contado. " +
                                 "El faltante o sobrante se calcula al cerrarla.",
                             style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (CorteTicketBuilder.sinConteo(session)) {
+                        // Su cierre lo firmó otro aparato y aquí no hay conteo: ni sobrante ni faltante (hz:de3ca3e4:D1).
+                        Text(
+                            text = CorteTicketBuilder.SIN_CONTEO_CERRO_OTRO,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {

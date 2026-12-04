@@ -237,6 +237,33 @@ class CashDrawerViewModel @Inject constructor(
     /// que cerró otro aparato), y un campo declarado después se reiniciaría a `null` encima.
     val errorMessage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
+    /** La caja cuyo «Tu conteo no se guardó» está en [errorMessage]; se marca vista sólo al cerrarlo ([cerrarAviso]). */
+    private var avisoDeCajaEnPantalla: String? = null
+
+    private fun mostrarAvisoDeCajaYaCerrada(sessionId: String) {
+        avisoDeCajaEnPantalla = sessionId
+        errorMessage.value = MENSAJE_CAJA_YA_CERRADA
+    }
+
+    private fun mostrarElSiguienteAvisoDeCajaYaCerrada() {
+        if (avisoDeCajaEnPantalla != null && errorMessage.value == MENSAJE_CAJA_YA_CERRADA) return
+        runCatching { repository.avisosDeCajaYaCerradaSinVer() }.getOrNull()?.firstOrNull()?.let(::mostrarAvisoDeCajaYaCerrada)
+    }
+
+    /**
+     * El cajero cerró el aviso de Caja («Entendido» o fuera del diálogo). Si era el de una caja que cerró otro aparato, ESA caja
+     * queda vista (las demás no) y sale la siguiente pendiente. Si otro error lo había tapado, no se vio: sigue pendiente.
+     */
+    fun cerrarAviso() {
+        val vista = avisoDeCajaEnPantalla?.takeIf { errorMessage.value == MENSAJE_CAJA_YA_CERRADA }
+        avisoDeCajaEnPantalla = null
+        errorMessage.value = null
+        if (vista != null) {
+            runCatching { repository.marcarAvisoVisto(vista) }
+            mostrarElSiguienteAvisoDeCajaYaCerrada()
+        }
+    }
+
     init {
         alEntrar()
     }
@@ -273,8 +300,9 @@ class CashDrawerViewModel @Inject constructor(
         viewModelScope.launch { reimprimirPendientes() }
         viewModelScope.launch {
             sincronizarOUsarLaQueVa()
-            // Un cierre hecho sin red que, al volver la red, el servidor dijo que ya lo había firmado otro aparato: se dice UNA vez.
-            if (runCatching { repository.tomarAvisoDeCajaYaCerrada() }.getOrDefault(false)) errorMessage.value = MENSAJE_CAJA_YA_CERRADA
+            // Un cierre hecho sin red que, al volver la red, el servidor dijo que ya lo había firmado otro aparato. Se enseña y queda
+            // pendiente hasta que el cajero toque «Entendido» ([cerrarAviso]): si Caja no estaba en pantalla, sale la próxima vez.
+            mostrarElSiguienteAvisoDeCajaYaCerrada()
             loadCurrentSession()
             if (_selectedSection.value == CashDrawerSection.HISTORY) {
                 _closedSessions.value = runCatching { repository.getHistory() }.getOrDefault(_closedSessions.value)
@@ -722,11 +750,8 @@ class CashDrawerViewModel @Inject constructor(
             }
             val fila = resultado.caja
             val yaCerrada = resultado.laCerroOtroAparato
-            if (yaCerrada) {
-                errorMessage.value = MENSAJE_CAJA_YA_CERRADA
-                // Ya se dijo aquí: al volver a entrar no se repite.
-                runCatching { repository.tomarAvisoDeCajaYaCerrada() }
-            }
+            // Se marca vista ESTA caja cuando el cajero cierre el aviso ([cerrarAviso]), no antes.
+            if (yaCerrada) mostrarAvisoDeCajaYaCerrada(fila.id)
             // Sólo se quita de la pantalla si es la que se ve: si el sondeo trajo otra a media hoja, ésa sigue.
             if (_currentSession.value?.id == caja || _currentSession.value?.id == fila.id) {
                 _currentSession.value = null

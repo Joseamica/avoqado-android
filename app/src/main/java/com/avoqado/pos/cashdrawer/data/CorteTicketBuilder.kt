@@ -62,6 +62,15 @@ object CorteTicketBuilder {
         else -> "Faltante"
     }
 
+    /**
+     * Una caja CERRADA sin conteo propio: su cierre lo firmó otro aparato y este no tiene el corte (hz:de3ca3e4:D1). Se dice esto
+     * en vez de «Conteo real $0.00» y NO se calcula sobrante ni faltante: sería un descuadre inventado.
+     */
+    const val SIN_CONTEO_CERRO_OTRO = "Sin conteo: la cerró otro aparato"
+
+    /** Cerrada y sin conteo: ver [SIN_CONTEO_CERRO_OTRO]. */
+    fun sinConteo(session: CashDrawerSessionEntity): Boolean = session.closedAt != null && session.actualAmountCents == null
+
     /** La etiqueta corta del papel: cabe en dos columnas de 58 mm con el importe. */
     const val ETIQUETA_POR_CONFIRMAR_TICKET = "Dif. por confirmar"
 
@@ -355,6 +364,9 @@ object CorteTicketBuilder {
             p.setBold(false)
             p.printLine("Cuenta el cajón y cierra la caja para")
             p.printLine("obtener el corte definitivo.")
+        } else if (sinConteo(session)) {
+            p.printLine(SIN_CONTEO_CERRO_OTRO)
+            p.setBold(false)
         } else {
             p.printTwoColumns("Conteo real", money(actual))
             // D2: sin confirmar, ni sobrante ni faltante: la diferencia con su signo y «por confirmar».

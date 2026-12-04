@@ -122,6 +122,20 @@ class CorteTicketBuilderTest {
 
     // MARK: - Corte definitivo (Z)
 
+    /** hz:de3ca3e4:D1 (Codex t14 r1 #2): cerrada por otro aparato sin conteo aquí. Nunca «Conteo real $0.00» ni un faltante. */
+    @Test
+    fun `la caja cerrada sin conteo no inventa conteo ni faltante`() {
+        val sinConteo = cerrada.copy(actualAmountCents = null, overShortCents = null)
+        val t = papel(session = sinConteo)
+        assertTrue(t.contains("Sin conteo: la cerr"))
+        assertFalse("no hay conteo que imprimir", t.contains("Conteo real"))
+        assertFalse(t.contains("Faltante"))
+        assertFalse(t.contains("Sobrante"))
+        assertTrue(CorteTicketBuilder.sinConteo(sinConteo))
+        assertFalse("con conteo sí se calcula", CorteTicketBuilder.sinConteo(cerrada))
+        assertFalse("abierta no es «sin conteo»", CorteTicketBuilder.sinConteo(abierta))
+    }
+
     @Test
     fun `el corte definitivo sí lleva conteo y diferencia`() {
         val t = papel()
