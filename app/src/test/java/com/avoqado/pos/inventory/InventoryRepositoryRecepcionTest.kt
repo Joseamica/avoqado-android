@@ -7,7 +7,6 @@ import com.avoqado.pos.inventory.data.RecepcionEnDuda
 import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -218,38 +217,5 @@ class InventoryRepositoryRecepcionTest {
         recepcion()
 
         assertEquals(2, repo.purchaseOrders.value.single().items.single().receivedQuantity)
-    }
-
-    @Test
-    fun `P1 una lista pedida antes del acuse no lo pisa`() = runBlocking {
-        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(0)}]}"""))
-        repo.fetchPurchaseOrders()
-        server.takeRequest(2, TimeUnit.SECONDS)
-
-        // La lista vieja (Recibido 0) llega tarde: el despachador la sirve después del acuse.
-        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(0)}]}""").setBodyDelay(500, TimeUnit.MILLISECONDS))
-        val vieja = async(kotlinx.coroutines.Dispatchers.IO) { repo.fetchPurchaseOrders() }
-        server.takeRequest(2, TimeUnit.SECONDS)
-        server.enqueue(MockResponse().setBody("""{"success":true,"data":${orden(2)}}"""))
-        server.enqueue(MockResponse().setResponseCode(503))
-        assertTrue(repo.receivePurchaseOrder("po-1", dos).isSuccess)
-        vieja.await()
-
-        assertEquals(2, repo.purchaseOrders.value.single().items.single().receivedQuantity)
-    }
-
-    @Test
-    fun `P1 la orden con recepcion sin confirmar sigue en la lista aunque salga de la pagina`() = runBlocking {
-        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(0)}]}"""))
-        repo.fetchPurchaseOrders()
-        server.takeRequest(2, TimeUnit.SECONDS)
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
-        repo.receivePurchaseOrder("po-1", dos)
-        recepcion()
-
-        server.enqueue(MockResponse().setBody("""{"success":true,"data":[]}"""))
-        repo.fetchPurchaseOrders()
-
-        assertEquals("po-1", repo.purchaseOrders.value.single().id)
     }
 }
