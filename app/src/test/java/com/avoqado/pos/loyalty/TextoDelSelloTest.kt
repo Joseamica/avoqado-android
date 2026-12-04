@@ -3,6 +3,7 @@ package com.avoqado.pos.loyalty
 import com.avoqado.pos.loyalty.data.SaleStampCard
 import com.avoqado.pos.loyalty.data.SaleStampOutcome
 import com.avoqado.pos.loyalty.data.SaleStampReason
+import com.avoqado.pos.loyalty.data.StampThisSale
 import com.avoqado.pos.loyalty.domain.RenglonDelSello
 import com.avoqado.pos.loyalty.domain.TarjetaDelSello
 import com.avoqado.pos.loyalty.domain.tamanoDeSello
@@ -66,6 +67,23 @@ class TextoDelSelloTest {
         assertEquals("Ya recibió su sello de hoy", textoDelSello(sello(reason = "DAILY_LIMIT")))
         assertEquals("Pasaron más de 24 h: esta venta no suma sello", textoDelSello(sello(reason = "WINDOW_EXPIRED")))
         assertEquals("Esta venta no está pagada completa: no suma sello", textoDelSello(sello(reason = "NOT_PAID")))
+    }
+
+    @Test
+    fun `NOT_QUALIFYING se dice en espanol`() {
+        // Tarjeta de sellos fase 1: el negocio dijo qué da sello y la venta no trae nada de eso.
+        assertEquals("Esta compra no suma sello", textoDelSello(sello(reason = "NOT_QUALIFYING")))
+        assertEquals(SaleStampReason.NOT_QUALIFYING, sello(reason = "NOT_QUALIFYING").reasonCode)
+        assertEquals("Esta compra no suma sello", TextosDelSello.NO_SUMA_SELLO)
+    }
+
+    @Test
+    fun `con regla que no coincide dice que no suma sello`() {
+        // El aviso del escaneo: la caja ya ve que la cuenta no trae nada de lo que da sello.
+        assertEquals("esta compra no suma sello", TextosDelSello.estaCompra(StampThisSale(willStamp = true), califica = false))
+        assertEquals("esta compra no suma sello", TextosDelSello.estaCompra(null, califica = false))
+        // Con la regla que sí coincide (o que no se puede ver), todo queda como siempre.
+        assertEquals("esta compra le suma otro", TextosDelSello.estaCompra(StampThisSale(willStamp = true), califica = true))
     }
 
     @Test

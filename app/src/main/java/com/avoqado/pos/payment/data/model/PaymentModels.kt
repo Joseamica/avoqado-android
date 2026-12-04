@@ -560,8 +560,7 @@ fun cobroConPremio(estimadoLocalCents: Int, premioEstimadoCents: Int, resultado:
     val confirmado = resultado?.discountCents ?: 0
     val total = (estimadoLocalCents + premioEstimadoCents - confirmado).coerceAtLeast(0)
     val aviso = when {
-        resultado?.applied != true ->
-            "No se aplicó el premio: ${motivoDelPremio(resultado)} Se cobra el precio completo."
+        resultado?.applied != true -> "${queSePasoConElPremio(resultado)} Se cobra el precio completo."
         premioEstimadoCents == 0 ->
             "Premio aplicado: −${com.avoqado.pos.core.util.formatMoney(confirmado / 100.0)}."
         confirmado != premioEstimadoCents ->
@@ -577,14 +576,21 @@ fun cobroConPremio(estimadoLocalCents: Int, premioEstimadoCents: Int, resultado:
  * y lo recibido no cubre el total real, NO se registra nada — se vuelve a pedir, con esto a la vista.
  */
 fun avisoDeEfectivoCortoPorPremio(resultado: StampRewardOnOrder?, totalRealCents: Int, recibidoCents: Int): String {
-    val queSePaso = if (resultado?.applied == true) {
-        "El premio se aplicó por ${com.avoqado.pos.core.util.formatMoney(resultado.discountCents / 100.0)}."
-    } else {
-        "No se aplicó el premio: ${motivoDelPremio(resultado)}"
-    }
+    val queSePaso = queSePasoConElPremio(resultado)
     val falta = (totalRealCents - recibidoCents).coerceAtLeast(0)
     return "$queSePaso El total es ${com.avoqado.pos.core.util.formatMoney(totalRealCents / 100.0)}: " +
         "faltan ${com.avoqado.pos.core.util.formatMoney(falta / 100.0)}."
+}
+
+/** Lo que le pasó al premio, en una frase para la cajera: aplicado por X, recalculado por el servidor, o por qué no se aplicó. */
+private fun queSePasoConElPremio(resultado: StampRewardOnOrder?): String = when {
+    resultado?.applied == true ->
+        "El premio se aplicó por ${com.avoqado.pos.core.util.formatMoney(resultado.discountCents / 100.0)}."
+    // Tarjeta de sellos fase 1: el monto cambió entre lo que enseñó la pantalla y lo que calculó el servidor. No es un rechazo del
+    // premio (sigue sin gastar para la próxima venta): se dice cuánto descuenta ahora.
+    resultado?.code == "STAMP_REWARD_AMOUNT_CHANGED" && resultado.discount != null ->
+        "El premio ahora descuenta ${com.avoqado.pos.core.util.formatMoney(resultado.discount)}. No se aplicó a esta venta."
+    else -> "No se aplicó el premio: ${motivoDelPremio(resultado)}"
 }
 
 private fun motivoDelPremio(resultado: StampRewardOnOrder?): String =
@@ -648,6 +654,13 @@ data class StampRewardOnOrder(
     val rewardLabel: String? = null,
     /** Por qué no se aplicó. El cajero tiene que poder verlo. */
     val reason: String? = null,
+    /**
+     * Tarjeta de sellos fase 1 (aditivo; sólo con `stampRewardPartsAware`): `STAMP_REWARD_AMOUNT_CHANGED` = el servidor recalculó OTRO
+     * monto que el que la caja descontó. La venta se creó sin el premio (no hay 409) y [discount] dice cuánto descuenta AHORA.
+     */
+    val code: String? = null,
+    /** Con [code]: lo que el premio descuenta ahora, en PESOS (como todo el dinero de esta respuesta). */
+    val discount: Double? = null,
 ) {
     /** Lo que el servidor descontó, en centavos. 0 si no se aplicó. */
     val discountCents: Int

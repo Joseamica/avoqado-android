@@ -841,6 +841,10 @@ class OrderRepository @Inject constructor(
                     // ignora: es el candado que impide que una caja vieja (≤ 2.19.1, que
                     // cobraba el precio completo) queme el premio.
                     put("stampRewardAware", true)
+                    // Tarjeta de sellos fase 1 (hz:ca384958:D2): «esta caja estima el premio con su PARTE» (el café, no lo más
+                    // caro). El servidor calcula igual y EXIGE lo que la caja descontó: otro monto ⇒ no aplica el premio y avisa cuánto
+                    // descuenta ahora. Sin la marca, calcula como siempre. Viaja con el id del premio, también en la venta con saldo.
+                    put("stampRewardPartsAware", true)
                     // Si el servidor no lo confirma igual (pasa al reconectar una venta cobrada sin red),
                     // lo deja en la bitácora en vez de dejar la cuenta debiendo en silencio.
                     stampRewardExpectedDiscount?.takeIf { d -> d > 0 }?.let { d -> put("stampRewardExpectedDiscount", d) }

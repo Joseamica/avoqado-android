@@ -161,11 +161,15 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
                         System.currentTimeMillis() + (f.retryAfterSeg ?: 0).coerceAtLeast(0) * 1000L)) return DesenlaceDeCobro.Incierto
                     if (esReintentable(f.http, f.code) && f.code != "ORDER_PAYMENT_CONFLICT")
                         return DesenlaceDeCobro.Reintentable(texto(f), f.retryAfterSeg)
+                    // Tarjeta de sellos fase 1: el servidor recalculó OTRO monto para el premio y no debitó ni gastó nada. Se dice cuánto
+                    // descuenta AHORA y la venta vuelve al carrito con ese monto; el siguiente intento sale con una llave nueva.
+                    val premioAhora = f.premioAhora?.takeIf { f.code == "STAMP_REWARD_AMOUNT_CHANGED" }
                     val rechazo = if (f.code == "GIFT_CARD_INSUFFICIENT_BALANCE") DesenlaceDeCobro.SaldoInsuficiente(f.saldoDisponible ?: 0.0, texto(f))
+                        else if (premioAhora != null) DesenlaceDeCobro.Rechazado(TextosDeTarjetas.premioCambio(premioAhora), false, f.code)
                         else DesenlaceDeCobro.Rechazado(texto(f), f.code in setOf("GIFT_CARD_PHONE_PROOF_INVALID", "GIFT_CARD_PROOF_EXPIRED", "GIFT_CARD_PROOF_INVALID"), f.code)
                     if (s.nuevaCuenta && s.orderId == null) {
                         if (entregar == null || secureStorage.venueId != s.venueId) store.dejarPorRecuperar(s.llave)
-                        else if (soltarYEntregar(s, { true }, entregar, destinoVigente) in setOf(Recuperacion.NO_SE_PUDO_SOLTAR, Recuperacion.PENDIENTE_DE_CONFIRMAR))
+                        else if (soltarYEntregar(s, { true }, entregar, destinoVigente, premioAhora) in setOf(Recuperacion.NO_SE_PUDO_SOLTAR, Recuperacion.PENDIENTE_DE_CONFIRMAR))
                             return DesenlaceDeCobro.Rechazado(TextosDeTarjetas.NO_SE_PUDO_RECUPERAR)
                     } else if (s.deMostrador && s.orderId != null) store.dejarPorTerminar(s.llave, s.orderId, s.orderNumber, null)
                     else store.quitar(s.llave)
@@ -213,8 +217,11 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
             soltarYEntregar(s, carritoVacio, restaurar, destinoVigente)
         } } finally { mutex.unlock() }
     }
-    private fun soltarYEntregar(s: SolicitudDeTarjeta, vacio: () -> Boolean, entregar: (FotoDeLaVenta) -> Boolean, destinoVigente: () -> Boolean): Recuperacion {
+    private fun soltarYEntregar(s: SolicitudDeTarjeta, vacio: () -> Boolean, entregar: (FotoDeLaVenta) -> Boolean, destinoVigente: () -> Boolean,
+        /** El premio descuenta ahora este monto (pesos): la venta vuelve con él, para que el reintento no choque otra vez. */
+        premioAhora: Double? = null): Recuperacion {
         val foto = s.foto?.let { runCatching { json.decodeFromString(FotoDeLaVenta.serializer(), it) }.getOrNull() }
+            ?.let { f -> if (premioAhora == null) f else f.copy(pendingStampReward = f.pendingStampReward?.copy(tipo = "FIXED_AMOUNT", valor = premioAhora)) }
             ?: return Recuperacion.NO_SE_PUDO_SOLTAR
         if (!vacio()) { store.dejarPorRecuperar(s.llave); return Recuperacion.CARRITO_OCUPADO }
         if (!store.reservarEntrega(s.llave)) { store.dejarPorRecuperar(s.llave); return Recuperacion.NO_SE_PUDO_SOLTAR }

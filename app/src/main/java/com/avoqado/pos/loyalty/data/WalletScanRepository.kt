@@ -42,6 +42,13 @@ data class ScannedReward(
     val rewardType: String? = null,
     /** Pesos para `FIXED_AMOUNT`, porcentaje para `PERCENTAGE`, null para `FREE_PRODUCT`. */
     val rewardValue: Double? = null,
+    /** Tarjeta de sellos fase 1, aditivo: lo que el premio regala. Un servidor viejo (o un premio de antes) no lo manda. */
+    val parts: List<ParteDelPremio>? = null,
+    /**
+     * Aditivo: el premio congeló una parte que el servidor no puede leer. 🔴 La caja NO lo estima como «lo más caro» ni lo ofrece:
+     * el canje lo rechazaría con `STAMP_REWARD_PARTS_UNREADABLE`.
+     */
+    val partsUnreadable: Boolean? = null,
 )
 
 /**
@@ -65,6 +72,16 @@ data class WalletScanResponse(
     val rewardsToClaim: List<ScannedReward> = emptyList(),
     /** D50, aditivo: un servidor viejo no lo manda y el aviso dice lo de siempre. */
     val stampThisSale: StampThisSale? = null,
+    /**
+     * Cuántos premios por cobrar tiene en TOTAL (aditivo). `rewardsToClaim` trae los más viejos primero y puede quedarse corto: con un
+     * total mayor, hay más premios que esta lista no enseña.
+     */
+    val pendingRewardsTotal: Int? = null,
+    /**
+     * Tarjeta de sellos fase 1, aditivo: qué da sello. `null` (sin regla) y ausente (no se pudo leer) significan lo mismo para la
+     * caja: no decide por su cuenta y deja el aviso de siempre. Ver [ventaCalifica].
+     */
+    val earnRule: ReglaDeSello? = null,
 )
 
 /**

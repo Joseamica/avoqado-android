@@ -367,12 +367,20 @@ data class CartState(
         } ?: 0
 
     /**
+     * Tarjeta de sellos fase 1: lo que la caja SABE que le falta a la cuenta para usar el premio («Agrega Cafés para usar el
+     * premio»). null = nada que agregar, o la caja no puede afirmarlo (entonces el premio viaja y decide el SERVIDOR).
+     */
+    val faltanteDelPremio: String?
+        get() = pendingStampReward?.let { com.avoqado.pos.loyalty.data.queFaltaAlPremio(it, items) }
+
+    /**
      * 🔴 El premio sólo se canjea en una venta que CREA orden con productos (`confirmPayment` /
      * `processCashPayment`). El cobro rápido («Otro importe»), la cuenta de mesa y los vales no lo
-     * llevan: restarlo ahí regalaría el descuento sin gastar el premio.
+     * llevan: restarlo ahí regalaría el descuento sin gastar el premio. Y sin la pieza que regala ([faltanteDelPremio]) tampoco: el
+     * servidor lo rechazaría, así que ni se resta ni viaja y la venta se cobra completa.
      */
     val premioAplica: Boolean
-        get() = items.any { it.type is CartItemType.ProductItem } && items.none { it.locked }
+        get() = items.any { it.type is CartItemType.ProductItem } && items.none { it.locked } && faltanteDelPremio == null
     val stampRewardDisplay: String get() = formatCents(stampRewardCents)
 
     val totalCents: Int get() = (subtotalCents - discountCents - stampRewardCents + taxCents).coerceAtLeast(0)

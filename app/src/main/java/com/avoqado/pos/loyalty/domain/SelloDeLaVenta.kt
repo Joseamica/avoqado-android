@@ -15,6 +15,8 @@ object TextosDelSello {
     const val YA_RECIBIO_HOY = "Ya recibió su sello de hoy"
     const val FUERA_DE_PLAZO = "Pasaron más de 24 h: esta venta no suma sello"
     const val NO_PAGADA = "Esta venta no está pagada completa: no suma sello"
+    /** Tarjeta de sellos fase 1: el negocio dijo qué da sello y la venta no trae nada de eso (`NOT_QUALIFYING`). */
+    const val NO_SUMA_SELLO = "Esta compra no suma sello"
     const val SE_SUMA_AL_SINCRONIZAR = "El sello se suma al sincronizar"
     const val SIN_RED_AL_AGREGAR_CLIENTE =
         "Sin conexión: agrégalo cuando vuelva la red. Tienes 24 h para que sume el sello."
@@ -35,11 +37,14 @@ object TextosDelSello {
     /**
      * Lo que el aviso dice de ESTA compra. Sin el dato (servidor viejo), lo de siempre; una razón nueva no promete el sello.
      * `UNCHECKED` (el servidor no pudo comprobar a tiempo) → null: el aviso sólo enseña el avance, sin prometer ni negar.
+     * [califica] = la cuenta trae algo de lo que el negocio dijo que da sello (`ventaCalifica`): va después de «sellos apagados» y
+     * antes del tope del día, y no depende del pronóstico (la regla se lee aparte, así que vale aunque salga `UNCHECKED`).
      */
-    fun estaCompra(pronostico: StampThisSale?): String? = when {
+    fun estaCompra(pronostico: StampThisSale?, califica: Boolean = true): String? = when {
+        pronostico != null && !pronostico.willStamp && pronostico.reason == "STAMPS_DISABLED" -> ESTA_COMPRA_SELLOS_APAGADOS
+        !califica -> ESTA_COMPRA_NO_SUMA
         pronostico == null || pronostico.willStamp -> ESTA_COMPRA_SUMA
         pronostico.reason == "DAILY_LIMIT_REACHED" -> ESTA_COMPRA_YA_SELLO_HOY
-        pronostico.reason == "STAMPS_DISABLED" -> ESTA_COMPRA_SELLOS_APAGADOS
         pronostico.reason == "UNCHECKED" -> null
         else -> ESTA_COMPRA_NO_SUMA
     }
@@ -167,6 +172,7 @@ fun textoDelSello(outcome: SaleStampOutcome?): String? {
         SaleStampReason.DAILY_LIMIT -> TextosDelSello.YA_RECIBIO_HOY
         SaleStampReason.WINDOW_EXPIRED -> TextosDelSello.FUERA_DE_PLAZO
         SaleStampReason.NOT_PAID -> TextosDelSello.NO_PAGADA
+        SaleStampReason.NOT_QUALIFYING -> TextosDelSello.NO_SUMA_SELLO
         SaleStampReason.PENDING, SaleStampReason.ERROR, null -> null
     }
 }

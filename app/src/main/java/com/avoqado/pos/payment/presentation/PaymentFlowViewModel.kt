@@ -58,6 +58,7 @@ import com.avoqado.pos.payment.data.model.PaymentFlowState.LeyendoLaCuenta.Paso
 import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.data.model.SincronizacionDelCobro
+import com.avoqado.pos.payment.data.model.StampRewardOnOrder
 import com.avoqado.pos.payment.data.model.CORTESIA_DE_CUENTA_LA_DA_UN_GERENTE
 import com.avoqado.pos.payment.data.model.CORTESIA_DE_CUENTA_PIDE_PIN
 import com.avoqado.pos.payment.data.model.CORTESIA_DE_CUENTA_SIN_RED
@@ -4152,7 +4153,7 @@ class PaymentFlowViewModel @Inject constructor(
                 val foto = fotoDeSaldo?.invoke() ?: return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 val vaciar = vaciarDeSaldo ?: return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 val payload = Json.parseToJsonElement(OrderRepository.buildCreateOrderPayload(buildOrderRequest(snapshot),selectedStaffId(),attachedCustomerId,
-                    orderType=snapshot.orderType,stampRewardId=snapshot.pendingStampReward?.id,
+                    orderType=snapshot.orderType,stampRewardId=snapshot.pendingStampReward?.id?.takeIf { snapshot.premioAplica },
                     stampRewardExpectedDiscount=snapshot.stampRewardCents)).jsonObject
                 var identidadEntregada: String? = null
                 coordinator.cobrarNuevaCuenta(venue,payload,foto,identificada.prueba,montoCents,monto.propinaCents,vaciar,
@@ -9391,7 +9392,10 @@ class PaymentFlowViewModel @Inject constructor(
         // de fiar todavía (pierde descuento de cuenta y propina). Ver `cobroConPremio`.
         val carrito = cartState
         if (carrito?.pendingStampRewardId != null) {
-            val cobro = cobroConPremio(estimadoLocal, carrito.stampRewardCents, response.data?.stampReward)
+            // Si el premio no viajó porque a la cuenta le falta su pieza, el aviso dice ESO (no «el servidor no lo confirmó»).
+            val resultado = response.data?.stampReward
+                ?: carrito.faltanteDelPremio?.let { StampRewardOnOrder(applied = false, reason = "$it.") }
+            val cobro = cobroConPremio(estimadoLocal, carrito.stampRewardCents, resultado)
             _avisoDelPremio.value = cobro.aviso
             val confirmado = response.data?.stampReward?.discountCents ?: 0
             premioConfirmadoCents = confirmado

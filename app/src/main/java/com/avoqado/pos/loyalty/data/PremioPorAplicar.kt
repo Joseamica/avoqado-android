@@ -18,10 +18,38 @@ data class PremioPorAplicar(
     val etiqueta: String,
     val tipo: String?,
     val valor: Double?,
+    /**
+     * Tarjeta de sellos fase 1: lo que el premio regala (su producto o su categoría), congelado al nacer. `null` = un premio de antes
+     * de la fase 1 o de un servidor viejo: «producto gratis» se estima como siempre, con lo más caro de la cuenta.
+     */
+    val partes: List<ParteDelPremio>? = null,
 )
 
 fun ScannedReward.comoPremioPorAplicar(): PremioPorAplicar =
-    PremioPorAplicar(id = id, etiqueta = rewardLabel, tipo = rewardType, valor = rewardValue)
+    PremioPorAplicar(id = id, etiqueta = rewardLabel, tipo = rewardType, valor = rewardValue, partes = parts)
+
+/**
+ * Lo que la caja SABE que le falta a la cuenta para usar el premio: «Agrega Cafés para usar el premio». null = nada que agregar, o
+ * la caja no puede afirmarlo (foto omitida, un producto sin categoría, una promoción en la cuenta): ahí el premio viaja y decide el
+ * SERVIDOR. Sólo un «producto gratis» con partes tiene qué faltarle.
+ */
+fun queFaltaAlPremio(premio: PremioPorAplicar, items: List<CartItem>): String? {
+    if (premio.tipo != "FREE_PRODUCT") return null
+    val partes = premio.partes?.takeIf { it.isNotEmpty() } ?: return null
+    // Con promociones en la cuenta el precio de cada línea ya viene repartido: tampoco se estima (ver `premioEstimadoCents`).
+    if (items.any { it.promotionInstanceId != null }) return null
+    return textoDeFaltantes(partes, elegirPiezas(partes, items).faltantes).takeIf { it.isNotEmpty() }
+}
+
+/**
+ * El premio que ofrece el escaneo de la tarjeta: el primero (del más viejo al más nuevo) que aplica a la cuenta de ahora; si
+ * ninguno aplica —se escanea antes de agregar productos—, el más viejo, y la caja le dice qué agregar. 🔴 Un premio con partes
+ * ilegibles no se ofrece ni se estima como «lo más caro»: el canje lo rechazaría (`STAMP_REWARD_PARTS_UNREADABLE`).
+ */
+fun premioParaOfrecer(premios: List<ScannedReward>, items: List<CartItem>): ScannedReward? {
+    val legibles = premios.filter { it.partsUnreadable != true }
+    return legibles.firstOrNull { queFaltaAlPremio(it.comoPremioPorAplicar(), items) == null } ?: legibles.firstOrNull()
+}
 
 /**
  * Cuánto baja la cuenta [premio] — ESTIMADO con la regla del servidor (`calcularDescuento` de
@@ -59,12 +87,17 @@ fun premioEstimadoCents(premio: PremioPorAplicar, items: List<CartItem>, baseCen
         // 🔴 El porcentaje es de la CUENTA: tratar el 10 como pesos cobra de menos en una cuenta
         // grande y de más en una chica.
         "PERCENTAGE" -> valor?.let { (baseCents * it / 100.0).roundToInt() } ?: 0
-        // El artículo MÁS CARO (decisión D10, como Square), por su precio unitario — el mismo
-        // `unitPrice` que el servidor lee de cada línea.
+        // Con PARTES (fase 1), la pieza que cubre SU producto o categoría; sin ellas, el artículo MÁS CARO (decisión D10, como
+        // Square), por su precio unitario — el mismo `unitPrice` que el servidor lee de cada línea.
         // 🔴 Con promociones en la cuenta NO se estima: una línea de promoción guarda su precio ya
         // repartido y el servidor usa el de lista (2 cafés de $50 en 2×1: $25 contra $50). Lo
-        // calcula el servidor al cobrar.
-        "FREE_PRODUCT" -> if (items.any { it.promotionInstanceId != null }) 0 else renglonDelProductoGratis(items)?.second ?: 0
+        // calcula el servidor al cobrar. Y con una parte sin pieza (o que la caja no puede ver) tampoco: si falta, el premio ni
+        // viaja (`CartState.premioAplica`); si está en duda, «Se calcula al cobrar».
+        "FREE_PRODUCT" -> when {
+            items.any { it.promotionInstanceId != null } -> 0
+            premio.partes.isNullOrEmpty() -> renglonDelProductoGratis(items)?.second ?: 0
+            else -> elegirPiezas(premio.partes, items).let { if (it.faltantes.isEmpty() && it.dudosas.isEmpty()) it.totalCents else 0 }
+        }
         // Un tipo que esta versión no conoce: no se inventa un descuento. El servidor lo
         // confirma al cobrar y ese número manda.
         else -> 0

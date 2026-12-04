@@ -29,6 +29,9 @@ object TextosDeTarjetas {
     const val AVISO_DE_PRIVACIDAD = "Aviso de Privacidad"
     const val PRENDER_BOTON = "Prender"
     const val SIN_RED = "Sin conexión: las tarjetas de regalo necesitan internet"
+    /** Tarjeta de sellos fase 1: el servidor recalculó el premio. No se debitó nada; la venta vuelve al carrito con el monto nuevo. */
+    fun premioCambio(montoPesos: Double) =
+        "El premio ahora descuenta ${com.avoqado.pos.core.util.formatMoney(montoPesos)}. Revisa el total y vuelve a cobrar."
     const val SIN_PERMISO_VENDER = "No tienes permiso para vender tarjetas de regalo. Pídeselo a tu gerente."
     const val SIN_PERMISO_COBRAR = "No tienes permiso para cobrar con tarjeta de regalo. Pídeselo a tu gerente."
     const val SIN_PERMISO_CONSULTAR = "No tienes permiso para consultar tarjetas de regalo. Pídeselo a tu gerente."

@@ -297,6 +297,56 @@ class PaymentFlowConSaldoTest {
         assertEquals(FilaDeLaCaja.T1,subject.conductaDeSaldo().fila)
         assertEquals(10000,subject.buildPaymentContext().totalCents)
     }
+    // MARK: - Tarjeta de sellos fase 1 (hz:ca384958:D2): el premio en `pay-new-order`
+
+    private val parteCafe=com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO",productId="p-cafe",nombre="Café")
+    private val premioDeCafe=com.avoqado.pos.loyalty.data.PremioPorAplicar("rw1","Café gratis","FREE_PRODUCT",null,partes=listOf(parteCafe))
+    private fun cafeEnLaCuenta()=CartItem(id="cafe",type=CartItemType.ProductItem("p-cafe"),name="Café",unitPrice=4500)
+
+    /** El saldo de regalo no manda un premio que no aplica: sin su pieza el servidor lo rechazaría y la venta entera no saldría. */
+    @Test fun elSaldoNoMandaUnPremioQueNoAplica()=runTest {
+        cart=cart.copy(pendingStampReward=premioDeCafe) // la cuenta trae «Servicio», no el café
+        assertEquals("Agrega Café para usar el premio",cart.faltanteDelPremio)
+        server.enqueue(response())
+        assertTrue(vm().cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        val body=Json.parseToJsonElement(server.takeRequest(1,TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertFalse(body.containsKey("stampRewardId"));assertFalse(body.containsKey("stampRewardAware"))
+        assertFalse(body.containsKey("stampRewardPartsAware"));assertFalse(body.containsKey("stampRewardExpectedDiscount"))
+    }
+    @Test fun elSaldoMandaElPremioQueAplicaConLaMarcaYLoQueDescontoLaCaja()=runTest {
+        cart=cart.copy(items=cart.items+cafeEnLaCuenta(),pendingStampReward=premioDeCafe)
+        server.enqueue(response())
+        assertTrue(vm().cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        val body=Json.parseToJsonElement(server.takeRequest(1,TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertEquals("rw1",body.getValue("stampRewardId").jsonPrimitive.content)
+        assertTrue(body.getValue("stampRewardPartsAware").jsonPrimitive.boolean)
+        assertEquals("el café, no lo más caro",4500,body.getValue("stampRewardExpectedDiscount").jsonPrimitive.int)
+    }
+    /**
+     * El servidor recalculó otro monto: 409 sin tocar el saldo ni gastar el premio. La caja dice cuánto descuenta AHORA, vuelve la venta
+     * al carrito con ese monto y el siguiente intento va con una llave NUEVA (la anterior queda sellada 10 min).
+     */
+    @Test fun elPremioQueCambioMuestraElMontoNuevoYElReintentoVaConLlaveNueva()=runTest {
+        cart=cart.copy(items=cart.items+cafeEnLaCuenta(),pendingStampReward=premioDeCafe)
+        server.enqueue(response(409,"""{"message":"El premio ahora descuenta ${'$'}40.00: revisa el cobro","code":"STAMP_REWARD_AMOUNT_CHANGED","details":{"discount":40}}"""))
+        val r=vm().cobrarConSaldo(identified,8000)
+        assertTrue("$r",r is DesenlaceDeCobro.Rechazado)
+        r as DesenlaceDeCobro.Rechazado
+        assertEquals("STAMP_REWARD_AMOUNT_CHANGED",r.codigo)
+        assertTrue(r.texto,r.texto.contains("El premio ahora descuenta ${'$'}40.00"))
+        val primera=Json.parseToJsonElement(server.takeRequest(1,TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertEquals(4500,primera.getValue("stampRewardExpectedDiscount").jsonPrimitive.int)
+
+        assertEquals("la venta volvió al carrito",1,restored);assertFalse(cart.isEmpty)
+        assertEquals("el carrito ya enseña el monto nuevo",4000,cart.stampRewardCents)
+        assertEquals("rw1",cart.pendingStampRewardId)
+
+        server.enqueue(response())
+        assertTrue(vm().cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        val segunda=Json.parseToJsonElement(server.takeRequest(1,TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertEquals("ahora declara lo que dijo el servidor",4000,segunda.getValue("stampRewardExpectedDiscount").jsonPrimitive.int)
+        assertNotEquals(primera.getValue("idempotencyKey").jsonPrimitive.content,segunda.getValue("idempotencyKey").jsonPrimitive.content)
+    }
     @Test fun unCobroQueEmpezoAntesNoSeMandaSiCambioLaVenta()=runTest {
         val subject=vm();cart=cart.copy(creacionIncierta="creation-in-flight")
         val r=subject.cobrarConSaldo(identified,8000);assertEquals(DesenlaceDeCobro.NoSalio(TextosDeTarjetas.VENTA_LOCAL_SIN_COBROS),r)

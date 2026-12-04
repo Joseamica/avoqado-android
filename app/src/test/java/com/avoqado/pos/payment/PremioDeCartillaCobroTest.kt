@@ -431,6 +431,195 @@ class PremioDeCartillaCobroTest {
         assertEquals(3000, orden.stampReward?.discountCents)
     }
 
+    // MARK: - Tarjeta de sellos fase 1 (hz:ca384958:D2): la caja estima con la PARTE del premio
+
+    private val parteCafe = com.avoqado.pos.loyalty.data.ParteDelPremio(tipo = "PRODUCTO", productId = "p-cafe", nombre = "Café")
+    private fun premioDeCafe(parte: com.avoqado.pos.loyalty.data.ParteDelPremio = parteCafe) =
+        PremioPorAplicar(id = "rw1", etiqueta = "Café gratis", tipo = "FREE_PRODUCT", valor = null, partes = listOf(parte))
+
+    @Test
+    fun `la venta manda stampRewardPartsAware`() {
+        val conPremio = Json.parseToJsonElement(
+            OrderRepository.buildCreateOrderPayload(
+                request = CreateOrderRequest(items = emptyList(), subtotal = 0, total = 0, paymentMethod = "CASH"),
+                staffId = "s1",
+                stampRewardId = "rw1",
+                stampRewardExpectedDiscount = 4500,
+            ),
+        ).jsonObject
+        val sinPremio = Json.parseToJsonElement(
+            OrderRepository.buildCreateOrderPayload(
+                request = CreateOrderRequest(items = emptyList(), subtotal = 0, total = 0, paymentMethod = "CASH"),
+                staffId = "s1",
+            ),
+        ).jsonObject
+
+        // Con la marca el SERVIDOR calcula el premio con su parte y exige lo que esta caja descontó.
+        assertTrue(conPremio["stampRewardAware"]!!.jsonPrimitive.boolean)
+        assertTrue(conPremio["stampRewardPartsAware"]!!.jsonPrimitive.boolean)
+        assertEquals(4500, conPremio["stampRewardExpectedDiscount"]!!.jsonPrimitive.content.toInt())
+        assertFalse("sin premio el cuerpo queda como siempre", sinPremio.containsKey("stampRewardPartsAware"))
+    }
+
+    @Test
+    fun `una venta con la pieza del premio manda el premio y se cobra sin la pieza`() = runTest {
+        val carrito = CartState(items = listOf(cafe.copy(unitPrice = 4500), cafe.copy(id = "l-pan", type = CartItemType.ProductItem("p-pan"), unitPrice = 16500)),
+            pendingStampReward = premioDeCafe())
+        val premioEnviado = slot<String?>()
+        val esperado = slot<Int?>()
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), captureNullable(premioEnviado), captureNullable(esperado), capturedVenueId = any())
+        } returns respuesta(StampRewardOnOrder(applied = true, discountAmount = 45.0))
+        val monto = slot<Int>()
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), capture(monto), any(), any(), any(), any())
+        } returns TerminalPaymentResult.Error("Terminal timeout")
+
+        paymentViewModel.startPaymentFlow(carrito)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals("rw1", premioEnviado.captured)
+        assertEquals("la caja declara lo que descontó: el café, no lo más caro", 4500, esperado.captured)
+        assertEquals(16500, monto.captured)
+    }
+
+    @Test
+    fun `si falta la pieza el premio no viaja y la venta se cobra completa`() = runTest {
+        val carrito = CartState(items = listOf(cafe.copy(id = "l-pan", type = CartItemType.ProductItem("p-pan"), unitPrice = 16500)),
+            pendingStampReward = premioDeCafe())
+        val premioEnviado = slot<String?>()
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), captureNullable(premioEnviado), any(), capturedVenueId = any())
+        } returns Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", total = 165.0)))
+        val monto = slot<Int>()
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), capture(monto), any(), any(), any(), any())
+        } returns TerminalPaymentResult.Error("Terminal timeout")
+
+        paymentViewModel.startPaymentFlow(carrito)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertNull("el servidor rechazaría un premio sin su pieza: no se manda", premioEnviado.captured)
+        assertEquals(16500, monto.captured)
+        val aviso = paymentViewModel.avisoDelPremio.value
+        assertNotNull("nunca en silencio", aviso)
+        assertTrue(aviso!!, aviso.contains("Agrega Café para usar el premio"))
+    }
+
+    @Test
+    fun `con la foto omitida no declara faltante - manda el premio y deja que el servidor decida`() = runTest {
+        val sinFoto = com.avoqado.pos.loyalty.data.ParteDelPremio(tipo = "CATEGORIA", categoryId = "c-cafes", nombre = "Cafés", productIds = null)
+        val carrito = CartState(items = listOf(cafe.copy(categoryId = "c-panes")), pendingStampReward = premioDeCafe(sinFoto))
+        val premioEnviado = slot<String?>()
+        val esperado = slot<Int?>()
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), captureNullable(premioEnviado), captureNullable(esperado), capturedVenueId = any())
+        } returns respuesta(StampRewardOnOrder(applied = true, discountAmount = 100.0))
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any())
+        } returns TerminalPaymentResult.Error("Terminal timeout")
+
+        paymentViewModel.startPaymentFlow(carrito)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals("rw1", premioEnviado.captured)
+        assertNull("sin estimado no se declara un monto", esperado.captured)
+    }
+
+    @Test
+    fun `en efectivo, si el servidor confirma menos, vuelve a pedir la diferencia`() = runTest {
+        // Regresión: el premio se aplicó por $25 y no por los $30 de la pantalla; el efectivo recibido ($70) ya no alcanza.
+        every { cashPaymentRepository.processCashPayment(7000, 7000) } returns CashPaymentResult.Success(changeCents = 0)
+        every { cashPaymentRepository.processCashPayment(7500, 7500) } returns CashPaymentResult.Success(changeCents = 0)
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+        } returns respuesta(StampRewardOnOrder(applied = true, discountAmount = 25.0))
+        val cobrado = mutableListOf<Int>()
+        coEvery {
+            orderRepository.recordCashPayment(any(), capture(cobrado), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+
+        paymentViewModel.startPaymentFlow(carritoConPremio)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        paymentViewModel.processCashPayment(7000)
+        advanceUntilIdle()
+
+        assertTrue("no se registra un cobro corto", cobrado.isEmpty())
+        val estado = paymentViewModel.state.value
+        assertTrue("$estado", estado is PaymentFlowState.SelectingPaymentMethod)
+        assertEquals(7500, (estado as PaymentFlowState.SelectingPaymentMethod).amount)
+        assertEquals("El premio se aplicó por \$25.00. El total es \$75.00: faltan \$5.00.", paymentViewModel.avisoDelPremio.value)
+    }
+
+    @Test
+    fun `si el servidor recalcula otro monto no aplica el premio y la caja dice cuanto descuenta ahora - tarjeta`() = runTest {
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+        } returns respuesta(
+            StampRewardOnOrder(
+                applied = false, code = "STAMP_REWARD_AMOUNT_CHANGED", discount = 25.0,
+                reason = "El premio ahora descuenta \$25.00: revisa el cobro",
+            ),
+        )
+        val monto = slot<Int>()
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), capture(monto), any(), any(), any(), any())
+        } returns TerminalPaymentResult.Error("Terminal timeout")
+
+        paymentViewModel.startPaymentFlow(carritoConPremio)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals("la venta se creó sin el premio: se cobra el total que dice el servidor", 10000, monto.captured)
+        assertEquals(
+            "El premio ahora descuenta \$25.00. No se aplicó a esta venta. Se cobra el precio completo.",
+            paymentViewModel.avisoDelPremio.value,
+        )
+    }
+
+    @Test
+    fun `si el servidor recalcula otro monto en efectivo vuelve a pedir el total real y dice cuanto descuenta ahora`() = runTest {
+        every { cashPaymentRepository.processCashPayment(7000, 7000) } returns CashPaymentResult.Success(changeCents = 0)
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+        } returns respuesta(StampRewardOnOrder(applied = false, code = "STAMP_REWARD_AMOUNT_CHANGED", discount = 25.0, reason = "revisa el cobro"))
+        val cobrado = mutableListOf<Int>()
+        coEvery {
+            orderRepository.recordCashPayment(any(), capture(cobrado), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+
+        paymentViewModel.startPaymentFlow(carritoConPremio)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        paymentViewModel.processCashPayment(7000)
+        advanceUntilIdle()
+
+        assertTrue("no se registra un cobro corto", cobrado.isEmpty())
+        assertEquals(10000, ((paymentViewModel.state.value) as PaymentFlowState.SelectingPaymentMethod).amount)
+        assertEquals(
+            "El premio ahora descuenta \$25.00. No se aplicó a esta venta. El total es \$100.00: faltan \$30.00.",
+            paymentViewModel.avisoDelPremio.value,
+        )
+    }
+
+    @Test
+    fun `la respuesta de la venta trae el codigo y el monto nuevo del premio`() {
+        val json = """{"id":"order-1","total":100,
+            "stampReward":{"applied":false,"reason":"El premio ahora descuenta ${'$'}25.00: revisa el cobro",
+            "code":"STAMP_REWARD_AMOUNT_CHANGED","discount":25}}"""
+        val orden = Json { ignoreUnknownKeys = true }.decodeFromString(OrderData.serializer(), json)
+
+        assertEquals("STAMP_REWARD_AMOUNT_CHANGED", orden.stampReward?.code)
+        assertEquals(25.0, orden.stampReward?.discount!!, 0.0)
+        assertEquals("un premio no aplicado no descuenta nada", 0, orden.stampReward?.discountCents)
+    }
+
     // MARK: - Andamiaje
 
     private val orderRepository = mockk<OrderRepository>(relaxed = true)

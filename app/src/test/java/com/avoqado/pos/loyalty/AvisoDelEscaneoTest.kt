@@ -53,6 +53,19 @@ class AvisoDelEscaneoTest {
     }
 
     @Test
+    fun `el orden de los avisos - apagados, luego no suma, luego el tope del dia`() {
+        val apagados = StampThisSale(willStamp = false, reason = "STAMPS_DISABLED")
+        val tope = StampThisSale(willStamp = false, reason = "DAILY_LIMIT_REACHED")
+        val sinComprobar = StampThisSale(willStamp = false, reason = "UNCHECKED")
+
+        assertEquals("la tarjeta de sellos está apagada", TextosDelSello.estaCompra(apagados, califica = false))
+        assertEquals("esta compra no suma sello", TextosDelSello.estaCompra(tope, califica = false))
+        // La regla de qué da sello no depende del pronóstico: aunque no se pudo comprobar, la caja sí ve su cuenta.
+        assertEquals("esta compra no suma sello", TextosDelSello.estaCompra(sinComprobar, califica = false))
+        assertNull(TextosDelSello.estaCompra(sinComprobar, califica = true))
+    }
+
+    @Test
     fun `la respuesta del escaneo trae el pronostico y sin el campo queda null`() {
         val conDato = json.decodeFromString<WalletScanResponse>(
             """{"found":true,"stampsEarned":3,"stampsRequired":7,"stampThisSale":{"willStamp":false,"reason":"DAILY_LIMIT_REACHED"}}""",
