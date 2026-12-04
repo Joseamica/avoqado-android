@@ -24,10 +24,15 @@ data class HuellaDeLaSucursal(
     val revision: String,
     val formato: String,
     val plantillas: List<String>,
-)
+) {
+    /** Ni las plantillas ni el nombre salen por un log o un mensaje de prueba: sólo con qué se reconoce y cuántas son. */
+    override fun toString() = "HuellaDeLaSucursal(staffVenueId=$staffVenueId, revision=$revision, formato=$formato, plantillas=${plantillas.size})"
+}
 
 sealed interface Identificacion {
-    data class Persona(val huella: HuellaDeLaSucursal) : Identificacion
+    data class Persona(val huella: HuellaDeLaSucursal) : Identificacion {
+        override fun toString() = "Persona(staffVenueId=${huella.staffVenueId})"
+    }
 
     /** Nadie parecida con seguridad: se pide el PIN. */
     data object NoReconocida : Identificacion
@@ -44,7 +49,9 @@ sealed interface EstadoDeLaLista {
 }
 
 /** La versión y la lista de una sola lectura: lo que se compara y la versión que se manda al SERVIDOR salen de la misma foto. */
-data class FotoDeLaLista(val version: Int, val huellas: List<HuellaDeLaSucursal>)
+data class FotoDeLaLista(val version: Int, val huellas: List<HuellaDeLaSucursal>) {
+    override fun toString() = "FotoDeLaLista(version=$version, huellas=${huellas.size})"
+}
 
 /**
  * La lista de huellas de la sucursal en ESTA caja (hz:45c542ef:D1): se baja del SERVIDOR, se guarda en el almacén del aparato (con
@@ -74,6 +81,7 @@ class HuellasDeLaSucursal @Inject constructor(
     private val candado = Any()
     private val memoria = HashMap<String, Foto>()   // por sucursal, de la época `epocaDeLaMemoria`
     private var epocaDeLaMemoria = Long.MIN_VALUE
+    private var avisoPorAlmacen = false   // el aviso de [estado] es porque el almacén no está disponible (se apaga cuando vuelva)
 
     private val _estado = MutableStateFlow<EstadoDeLaLista>(EstadoDeLaLista.Bien)
     val estado: StateFlow<EstadoDeLaLista> = _estado.asStateFlow()
@@ -114,6 +122,7 @@ class HuellasDeLaSucursal @Inject constructor(
             return false
         }
         memoria[venueId] = nueva
+        avisoPorAlmacen = false
         _estado.value = EstadoDeLaLista.Bien
         cajita.podar(venueId, nueva.huellas.associate { it.staffVenueId to it.revision })
         return true
@@ -158,13 +167,27 @@ class HuellasDeLaSucursal @Inject constructor(
         }
     }
 
-    /** Con el candado tomado. Si el almacén se vació desde la última vez (otra época), lo que había en memoria ya no es de nadie. */
+    /**
+     * Con el candado tomado. Si el almacén se vació desde la última vez (otra época), lo que había en memoria ya no es de nadie. Si
+     * el almacén no está disponible (no abre, o un vaciado no llegó al disco y lo viejo sigue ahí) no hay lista y [estado] lo dice;
+     * eso no se recuerda: en cuanto vuelva, se lee de él.
+     */
     private fun fotoActual(venueId: String): Foto {
         val epoca = almacen.epoca()
         if (epoca != epocaDeLaMemoria) {
             memoria.clear()
             epocaDeLaMemoria = epoca
+            avisoPorAlmacen = false
             _estado.value = EstadoDeLaLista.Bien   // el aviso era de una lista que ya no existe
+        }
+        if (!almacen.disponible) {
+            avisoPorAlmacen = true
+            _estado.value = EstadoDeLaLista.NoSePudoGuardar
+            return VACIA
+        }
+        if (avisoPorAlmacen) {
+            avisoPorAlmacen = false
+            _estado.value = EstadoDeLaLista.Bien
         }
         return memoria.getOrPut(venueId) { leerDelAlmacen(venueId) }
     }

@@ -20,7 +20,7 @@ internal class AlmacenEnMemoria : AlmacenDactilar {
     override fun epoca(): Long = epocaActual
 
     override fun vaciar() {
-        datos.clear()
+        datos.keys.removeAll { it != LlavesDactilares.LECTOR_RUTA }   // el lector es de la computadora: se conserva
         epocaActual++
     }
 }

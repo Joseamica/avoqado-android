@@ -9,6 +9,8 @@ import androidx.security.crypto.MasterKey
 /** Las llaves del almacén del aparato: nadie las escribe a mano (hz:45c542ef:D1). */
 object LlavesDactilares {
     const val EPOCA = "epoca"
+
+    /** El lector que eligió el gerente: configuración de la computadora, no de la sesión. [AlmacenDactilar.vaciar] la conserva. */
     const val LECTOR_RUTA = "lector:ruta"
 
     fun lista(venueId: String) = "lista:$venueId"
@@ -35,72 +37,146 @@ interface AlmacenDactilar {
 
     fun epoca(): Long
 
-    /** Borra todo y sube la época. */
+    /** Borra todo menos [LlavesDactilares.LECTOR_RUTA] y sube la época. */
     fun vaciar()
 
     /** [escribir] sólo si [epocaEsperada] sigue siendo la del almacén. La versión real lo hace sin que un [vaciar] se meta entre las dos cosas. */
     fun escribirEnEpoca(epocaEsperada: Long, llave: String, valor: String?): Boolean =
         epocaEsperada == epoca() && escribir(llave, valor)
+
+    /**
+     * false si no se puede confiar en lo que devuelve: el archivo no se pudo abrir, o un [vaciar] no llegó al disco (lo viejo sigue
+     * ahí y no se lee). Quien enseña la lista lo dice («No pude guardar las huellas en esta computadora»), no la da por buena.
+     */
+    val disponible: Boolean get() = true
 }
 
 /**
  * El almacén real: EncryptedSharedPreferences en su PROPIO archivo `avoqado_dactilar` (en WINDOWS es DPAPI del usuario), siempre con
- * `commit()`. Nunca lanza: lo que no se puede abrir, leer o escribir se dice con null o false. Con `commit()` en false Android ya
- * cambió su copia en memoria: quien escribe no vuelve a leer para saber si quedó (la lista se queda vacía en memoria y avisa).
+ * `commit()`. Nunca lanza: lo que no se puede abrir, leer o escribir se dice con null o false.
+ *
+ * - Con `commit()` en false Android ya cambió su copia en memoria y WINDOWS la restaura: quien escribe no vuelve a leer para saber
+ *   si quedó.
+ * - Un archivo que no se pudo abrir NO se da por perdido hasta reiniciar: se vuelve a intentar en el siguiente acceso, con una
+ *   pausa corta ([PAUSA_TRAS_FALLAR_AL_ABRIR_MS]), porque en WINDOWS un antivirus que sostiene el archivo es cosa de unos segundos.
+ * - Un [vaciar] que no llegó al disco deja la época arriba, hace que [leer] no devuelva nada de lo viejo (menos el lector) y se
+ *   reintenta en la siguiente escritura, antes de ella ([disponible] dice false mientras tanto).
  */
-class AlmacenDactilarCifrado internal constructor(private val abrir: () -> SharedPreferences) : AlmacenDactilar {
+class AlmacenDactilarCifrado internal constructor(
+    private val ahora: () -> Long = System::currentTimeMillis,
+    private val abrir: () -> SharedPreferences,
+) : AlmacenDactilar {
     private val candado = Any()
 
-    private val prefs: SharedPreferences? by lazy {
-        try {
-            abrir()
+    @Volatile
+    private var prefsAbiertas: SharedPreferences? = null
+    private var falloAlAbrirA: Long? = null
+
+    /** La época en esta corrida; se junta con la del disco (el mayor) en cuanto el archivo se puede leer. */
+    @Volatile
+    private var epocaActual = 0L
+
+    @Volatile
+    private var epocaCargada = false
+
+    @Volatile
+    private var vaciadoSinConfirmar = false
+
+    override val disponible: Boolean get() = !vaciadoSinConfirmar && prefs() != null
+
+    override fun leer(llave: String): String? {
+        if (vaciadoSinConfirmar && llave != LlavesDactilares.LECTOR_RUTA) return null   // lo viejo sigue en el disco: no se lee
+        return try {
+            prefs()?.getString(llave, null)
         } catch (e: Exception) {
-            Log.e(TAG, "No se pudo abrir el almacén de huellas (${e.javaClass.simpleName})")
+            Log.w(TAG, "No se pudo leer el almacén de huellas (${e.javaClass.simpleName})")
             null
         }
     }
 
-    @Volatile
-    private var epocaEnMemoria: Long? = null
-
-    override fun leer(llave: String): String? = try {
-        prefs?.getString(llave, null)
-    } catch (e: Exception) {
-        Log.w(TAG, "No se pudo leer el almacén de huellas (${e.javaClass.simpleName})")
-        null
-    }
-
-    override fun escribir(llave: String, valor: String?): Boolean = synchronized(candado) { escribirConCandado(llave, valor) }
+    override fun escribir(llave: String, valor: String?): Boolean =
+        synchronized(candado) { listoParaEscribir() && escribirConCandado(llave, valor) }
 
     override fun escribirEnEpoca(epocaEsperada: Long, llave: String, valor: String?): Boolean =
-        synchronized(candado) { epocaEsperada == epoca() && escribirConCandado(llave, valor) }
+        synchronized(candado) { epocaEsperada == epoca() && listoParaEscribir() && escribirConCandado(llave, valor) }
 
-    override fun epoca(): Long = epocaEnMemoria ?: synchronized(candado) {
-        epocaEnMemoria ?: leerEpocaDelDisco().also { epocaEnMemoria = it }
-    }
-
-    private fun leerEpocaDelDisco(): Long = try {
-        prefs?.getLong(LlavesDactilares.EPOCA, 0L) ?: 0L
-    } catch (e: Exception) {
-        0L
+    override fun epoca(): Long {
+        if (epocaCargada) return epocaActual
+        return synchronized(candado) {
+            cargarEpoca()
+            epocaActual
+        }
     }
 
     override fun vaciar() {
         synchronized(candado) {
-            val nueva = epoca() + 1
-            epocaEnMemoria = nueva   // la época sube aunque el disco no conteste: lo que ya venía en camino no escribe
-            val quedo = try {
-                prefs?.edit()?.clear()?.putLong(LlavesDactilares.EPOCA, nueva)?.commit() == true
-            } catch (e: Exception) {
-                false
-            }
-            if (!quedo) Log.e(TAG, "No se pudo vaciar el almacén de huellas en el disco: lo viejo sólo escribe el PIN de su dueña")
+            cargarEpoca()
+            epocaActual += 1   // la época sube aunque el disco no conteste: lo que ya venía en camino no escribe
+            vaciadoSinConfirmar = true
+            vaciarEnElDisco()
         }
+    }
+
+    // -- con el candado tomado --
+
+    /** El archivo, o null si no se pudo abrir (se vuelve a intentar pasada la pausa; abrirlo bien se recuerda). */
+    private fun prefs(): SharedPreferences? {
+        prefsAbiertas?.let { return it }
+        return synchronized(candado) {
+            prefsAbiertas ?: run {
+                val t = ahora()
+                val fallo = falloAlAbrirA
+                val enPausa = fallo != null && t >= fallo && t - fallo < PAUSA_TRAS_FALLAR_AL_ABRIR_MS
+                if (enPausa) return@run null
+                try {
+                    abrir().also {
+                        prefsAbiertas = it
+                        falloAlAbrirA = null
+                    }
+                } catch (e: Exception) {
+                    falloAlAbrirA = t
+                    Log.e(TAG, "No se pudo abrir el almacén de huellas (${e.javaClass.simpleName}): se vuelve a intentar")
+                    null
+                }
+            }
+        }
+    }
+
+    private fun cargarEpoca() {
+        if (epocaCargada) return
+        val p = prefs() ?: return
+        val deDisco = try {
+            p.getLong(LlavesDactilares.EPOCA, 0L)
+        } catch (e: Exception) {
+            return
+        }
+        epocaActual = maxOf(epocaActual, deDisco)
+        epocaCargada = true
+    }
+
+    /** Si un vaciado quedó a medias, se termina ANTES de escribir; si todavía no puede, no se escribe encima de lo viejo. */
+    private fun listoParaEscribir(): Boolean = !vaciadoSinConfirmar || vaciarEnElDisco()
+
+    /** Borra todo menos el lector y deja la época, en UN solo commit. Con el candado tomado. */
+    private fun vaciarEnElDisco(): Boolean {
+        val p = prefs()
+        val quedo = p != null && try {
+            cargarEpoca()
+            val lector = p.getString(LlavesDactilares.LECTOR_RUTA, null)
+            val editor = p.edit().clear().putLong(LlavesDactilares.EPOCA, epocaActual)   // clear() va antes que los put
+            if (lector != null) editor.putString(LlavesDactilares.LECTOR_RUTA, lector)
+            editor.commit()
+        } catch (e: Exception) {
+            false
+        }
+        vaciadoSinConfirmar = !quedo
+        if (!quedo) Log.e(TAG, "No se pudo vaciar el almacén de huellas en el disco: no se lee lo viejo y se reintenta al escribir")
+        return quedo
     }
 
     private fun escribirConCandado(llave: String, valor: String?): Boolean {
         val quedo = try {
-            val editor = prefs?.edit()
+            val editor = prefs()?.edit()
             when {
                 editor == null -> false
                 valor == null -> editor.remove(llave).commit()
@@ -116,6 +192,10 @@ class AlmacenDactilarCifrado internal constructor(private val abrir: () -> Share
     companion object {
         /** Su propio archivo: nunca `avoqado_secure_prefs`, que es de la sesión. */
         const val ARCHIVO = "avoqado_dactilar"
+
+        /** Tras no poder abrir el archivo, no se vuelve a intentar antes de esto (cada acceso de un teclado lo intentaría). */
+        internal const val PAUSA_TRAS_FALLAR_AL_ABRIR_MS = 2_000L
+
         private const val TAG = "AlmacenDactilar"
 
         fun deContexto(context: Context): AlmacenDactilarCifrado = deContexto(context, ::abrirCifradas)

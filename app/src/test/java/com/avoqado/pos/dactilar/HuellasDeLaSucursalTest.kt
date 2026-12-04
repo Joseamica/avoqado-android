@@ -325,6 +325,104 @@ class HuellasDeLaSucursalTest {
         assertEquals(listOf("sv-a", "sv-b"), h.foto(venue).huellas.map { it.staffVenueId })
     }
 
+    // -- el almacén real que no se puede abrir, o que no se dejó vaciar --
+
+    @Test fun `un vaciado que no llego al disco no deja volver la lista vieja, ni su PIN, y el aviso lo dice`() {
+        val p = PreferenciasFalsas().apply { restauraAlFallar = true }   // WINDOWS: la memoria vuelve a lo anterior al fallar
+        val real = AlmacenDactilarCifrado { p.prefs }
+        val h = HuellasDeLaSucursal(real, ComparadorDeTabla(mapOf((9 to 1) to 85.0)), CajitaDePines(real))
+        val laCajita = CajitaDePines(real)
+        assertTrue(h.reemplazar(venue, 3, listOf(huella("a", listOf(1))), 1, real.epoca()))
+        laCajita.guardarSiEsSuyo(venue, huella("a"), "1234", QuienEntro.Staff("st-a"), real.epoca())
+        real.escribir(LlavesDactilares.caja(venue), "secreto")
+        assertTrue(h.identificar(venue, sonda) is Identificacion.Persona)
+        p.commitFalla = true
+
+        real.vaciar()   // HUELLA_APARATO, y el disco no contesta
+
+        assertEquals(emptyList<HuellaDeLaSucursal>(), h.de(venue))
+        assertEquals(0, h.version(venue))
+        assertEquals("la caja ya no reconoce dedos", Identificacion.NoReconocida, h.identificar(venue, sonda))
+        assertNull("ni escribe el PIN de nadie", laCajita.pinDe(venue, "sv-a", "rev-a"))
+        assertNull(real.leer(LlavesDactilares.caja(venue)))
+        assertEquals("y «Lector de huellas» no dice que todo está bien", NoSePudoGuardar, h.estado.value)
+        assertFalse("sin disco no se guarda otra lista", h.reemplazar(venue, 4, listOf(huella("b", listOf(1))), 1, real.epoca()))
+        assertEquals(NoSePudoGuardar, h.estado.value)
+
+        p.commitFalla = false   // el disco vuelve
+        assertTrue(h.reemplazar(venue, 1, listOf(huella("b", listOf(1))), 1, real.epoca()))
+
+        assertEquals(Bien, h.estado.value)
+        assertEquals(listOf("sv-b"), h.de(venue).map { it.staffVenueId })
+        assertNull("lo viejo se terminó de borrar al volver el disco", real.leer(LlavesDactilares.caja(venue)))
+        assertNull(laCajita.pinDe(venue, "sv-a", "rev-a"))
+        assertNull(AlmacenDactilarCifrado { p.reiniciar().prefs }.leer(LlavesDactilares.caja(venue)))
+    }
+
+    @Test fun `un almacen que no abre dice que no se pudo guardar, y cuando abre vuelve todo a la normalidad`() {
+        var t = 0L
+        var fallaAlAbrir = true
+        val p = PreferenciasFalsas()
+        val real = AlmacenDactilarCifrado(ahora = { t }) { if (fallaAlAbrir) error("el antivirus tiene el archivo") else p.prefs }
+        val h = HuellasDeLaSucursal(real, ComparadorDeTabla(), CajitaDePines(real))
+
+        assertEquals(emptyList<HuellaDeLaSucursal>(), h.de(venue))
+        assertEquals("no se queda en «Bien» ni ofrece activar la caja de nuevo", NoSePudoGuardar, h.estado.value)
+        assertFalse(h.reemplazar(venue, 1, listOf(huella("a")), 1, real.epoca()))
+        assertEquals(NoSePudoGuardar, h.estado.value)
+
+        fallaAlAbrir = false
+        t = AlmacenDactilarCifrado.PAUSA_TRAS_FALLAR_AL_ABRIR_MS
+        assertTrue("sin reiniciar la app", h.reemplazar(venue, 1, listOf(huella("a")), 1, real.epoca()))
+
+        assertEquals(Bien, h.estado.value)
+        assertEquals(listOf("sv-a"), h.de(venue).map { it.staffVenueId })
+    }
+
+    @Test fun `si el almacen vuelve a abrir con una lista ya guardada, el aviso se apaga y la usa`() {
+        val p = PreferenciasFalsas()
+        val primero = AlmacenDactilarCifrado { p.prefs }
+        HuellasDeLaSucursal(primero, ComparadorDeTabla(), CajitaDePines(primero)).reemplazar(venue, 2, listOf(huella("a")), 1, primero.epoca())
+        var t = 0L
+        var fallaAlAbrir = true
+        val real = AlmacenDactilarCifrado(ahora = { t }) { if (fallaAlAbrir) error("ocupado") else p.reiniciar().prefs }
+        val h = HuellasDeLaSucursal(real, ComparadorDeTabla(), CajitaDePines(real))
+        assertEquals(0, h.version(venue))
+        assertEquals(NoSePudoGuardar, h.estado.value)
+
+        fallaAlAbrir = false
+        t = AlmacenDactilarCifrado.PAUSA_TRAS_FALLAR_AL_ABRIR_MS
+
+        assertEquals(2, h.version(venue))
+        assertEquals(Bien, h.estado.value)
+    }
+
+    @Test fun `un guardado que falla en WINDOWS, con la memoria restaurada, deja la lista vacia y avisa`() {
+        val p = PreferenciasFalsas().apply { restauraAlFallar = true }
+        val real = AlmacenDactilarCifrado { p.prefs }
+        val h = HuellasDeLaSucursal(real, ComparadorDeTabla(), CajitaDePines(real))
+        assertTrue(h.reemplazar(venue, 1, listOf(huella("a")), 1, real.epoca()))
+        p.commitFalla = true
+
+        assertFalse(h.reemplazar(venue, 2, listOf(huella("a"), huella("b")), 2, real.epoca()))
+
+        assertEquals(NoSePudoGuardar, h.estado.value)
+        assertEquals(emptyList<HuellaDeLaSucursal>(), h.de(venue))
+        assertEquals(0, h.version(venue))
+    }
+
+    // -- lo que no se imprime --
+
+    @Test fun `ni la huella, ni la foto, ni la persona reconocida imprimen plantillas ni nombres`() {
+        val h = huella("a").copy(nombre = "Nombre Secreto", plantillas = listOf("PLANTILLA_SECRETA_XYZ"))
+        val impresos = listOf(h.toString(), FotoDeLaLista(3, listOf(h)).toString(), Identificacion.Persona(h).toString(), listOf(h).toString())
+
+        impresos.forEach { assertFalse(it, "PLANTILLA_SECRETA" in it || "Nombre Secreto" in it) }
+        assertEquals("FotoDeLaLista(version=3, huellas=1)", FotoDeLaLista(3, listOf(h)).toString())
+        assertEquals("Persona(staffVenueId=sv-a)", Identificacion.Persona(h).toString())
+        assertEquals("HuellaDeLaSucursal(staffVenueId=sv-a, revision=rev-a, formato=${ParametrosDactilares.FORMATO}, plantillas=1)", h.toString())
+    }
+
     // -- saveLogin y cambiar de usuario --
 
     @Test fun `la cajita y la lista sobreviven a saveLogin y a cambiar de usuario`() {

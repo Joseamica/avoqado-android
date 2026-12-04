@@ -5,12 +5,14 @@ import io.mockk.every
 import io.mockk.mockk
 
 /**
- * Unas preferencias de prueba que separan la memoria del disco como AOSP: `commit()` cambia la memoria ANTES de escribir, así que
- * un `commit()` que da false deja la memoria cambiada y el disco no; `reiniciar()` es lo que ve la app al volver a abrir.
- * (En WINDOWS la memoria vuelve a lo anterior al fallar: el código de la caja tiene que valer con las dos.)
+ * Unas preferencias de prueba que separan la memoria del disco. Como AOSP (ANDROID): `commit()` cambia la memoria ANTES de escribir,
+ * así que un `commit()` que da false deja la memoria cambiada y el disco no. Con [restauraAlFallar] como en WINDOWS
+ * (`PreferenciasEnArchivo`): si el disco no lo guarda, la memoria vuelve a lo que había. `reiniciar()` es lo que ve la app al volver
+ * a abrir. El código de la caja tiene que valer con las dos.
  */
 internal class PreferenciasFalsas(val disco: MutableMap<String, Any> = mutableMapOf()) {
     var commitFalla = false
+    var restauraAlFallar = false
     private val memoria = disco.toMutableMap()
 
     fun reiniciar() = PreferenciasFalsas(disco.toMutableMap())
@@ -30,7 +32,17 @@ internal class PreferenciasFalsas(val disco: MutableMap<String, Any> = mutableMa
                     if (limpiar) m.clear() // como Android: clear() va antes que los put del mismo editor
                     cambios.forEach { (k, v) -> if (v == null) m.remove(k) else m[k] = v }
                 }
-                every { e.commit() } answers { aplicar(memoria); if (commitFalla) false else { aplicar(disco); true } }
+                every { e.commit() } answers {
+                    val anterior = memoria.toMap()
+                    aplicar(memoria)
+                    if (commitFalla) {
+                        if (restauraAlFallar) { memoria.clear(); memoria.putAll(anterior) }
+                        false
+                    } else {
+                        aplicar(disco)
+                        true
+                    }
+                }
             }
         }
     }
