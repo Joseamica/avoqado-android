@@ -188,6 +188,10 @@ class InventoryViewModel @Inject constructor(
     // MARK: - Stock Counting State
 
     private val _showCountTypeSheet = MutableStateFlow(false)
+
+    /** hz:7dc9092c:D24 — crear un conteo es online-only: sin red la hoja lo dice ahí mismo (no en `_errorMessage`, que no se ve bajo la hoja). */
+    private val _sinRedAlCrear = MutableStateFlow(false)
+    val sinRedAlCrear: StateFlow<Boolean> = _sinRedAlCrear.asStateFlow()
     val showCountTypeSheet: StateFlow<Boolean> = _showCountTypeSheet.asStateFlow()
 
     private val _showCounting = MutableStateFlow(false)
@@ -625,10 +629,12 @@ class InventoryViewModel @Inject constructor(
     // MARK: - Stock Counting
 
     fun openCountTypeSheet() {
+        _sinRedAlCrear.value = false
         _showCountTypeSheet.value = true
     }
 
     fun closeCountTypeSheet() {
+        _sinRedAlCrear.value = false
         _showCountTypeSheet.value = false
     }
 
@@ -1252,6 +1258,7 @@ class InventoryViewModel @Inject constructor(
         // en el servidor que nadie va a cerrar.
         if (bloqueadoPorOtroBorrador(null)) return
         fijarSucursalDelConteo()
+        _sinRedAlCrear.value = false
         viewModelScope.launch {
             _isSaving.value = true
             _activeCountType.value = StockCountType.FULL
@@ -1273,7 +1280,11 @@ class InventoryViewModel @Inject constructor(
                     Log.d(TAG, "✅ Full count started with ${count.items.size} items")
                 },
                 onFailure = { e ->
-                    _errorMessage.value = ServerErrorText.humanize(e.message, "Error al crear conteo")
+                    if (ServerErrorText.isOffline(e)) {
+                        _sinRedAlCrear.value = true
+                    } else {
+                        _errorMessage.value = ServerErrorText.humanize(e.message, "Error al crear conteo")
+                    }
                     Log.e(TAG, "❌ Start full count failed: ${e.message}")
                 },
             )
