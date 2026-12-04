@@ -20,7 +20,6 @@ import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.formatMoneyFromCents
-import com.avoqado.pos.printing.data.model.PrinterConnectionType
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import kotlinx.coroutines.NonCancellable
@@ -577,7 +576,7 @@ class CashDrawerViewModel @Inject constructor(
                         c,
                         reimpresion = reimpresion,
                         paperWidth = printer.paperWidth,
-                        switchToSingleByteFirst = printer.connectionTypeEnum == PrinterConnectionType.INTERNAL,
+                        switchToSingleByteFirst = printer.empiezaEnUnByte, // la integrada, o la genérica con su ajuste (hz:b0c28cec:D4)
                         tablaDeAcentos = TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
                     ),
                     printer,
@@ -854,9 +853,8 @@ class CashDrawerViewModel @Inject constructor(
                 isPartial = isPartial,
                 showExpected = !isPartial || puedeVerEsperado, // conteo ciego también en el ticket del corte parcial
                 // La integrada de Sunmi necesita el cambio a un solo byte o el
-                // papel sale en blanco. Mismo criterio que `escposFor`.
-                switchToSingleByteFirst =
-                    printer.connectionTypeEnum == com.avoqado.pos.printing.data.model.PrinterConnectionType.INTERNAL,
+                // papel sale en blanco; la genérica china, con su ajuste. Mismo criterio que `escposFor`.
+                switchToSingleByteFirst = printer.empiezaEnUnByte,
                 tablaDeAcentos = com.avoqado.pos.printing.data.model.TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
                 sinConfirmar = sinConfirmar,
                 valesSinCobrar = valesSinCobrar,

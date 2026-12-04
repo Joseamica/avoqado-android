@@ -21,7 +21,6 @@ import com.avoqado.pos.printing.data.model.AreaTicketData
 import com.avoqado.pos.printing.data.ESCPOSPrinter.BarcodeSymbology
 import com.avoqado.pos.printing.data.model.DiscoveredPrinter
 import com.avoqado.pos.printing.data.model.KitchenTicketData
-import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.PrinterConnectionType
 import com.avoqado.pos.printing.data.model.PrinterException
@@ -744,14 +743,10 @@ class PrinterService @Inject constructor(
 
     /**
      * La integrada de Sunmi arranca en multibyte (GB18030) y necesita `FS .`
-     * antes del code page. Las de red/Bluetooth ya están en single-byte.
+     * antes del code page. Las de red/Bluetooth ya están en single-byte, salvo una
+     * genérica china con su ajuste prendido: ver [ESCPOSPrinter.para].
      */
-    private fun escposFor(printer: SavedPrinter) = ESCPOSPrinter(
-        paperWidth = printer.paperWidth,
-        switchToSingleByteFirst = printer.connectionTypeEnum == PrinterConnectionType.INTERNAL,
-        leftMarginChars = printer.leftMarginChars,
-        tablaDeAcentos = TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
-    )
+    private fun escposFor(printer: SavedPrinter) = ESCPOSPrinter.para(printer)
 
     suspend fun printTestPage(printer: SavedPrinter) {
         val escpos = escposFor(printer)
@@ -1735,8 +1730,23 @@ class PrinterService @Inject constructor(
      * identifica por NOMBRE, no por MAC: la MAC (00:11:22:33:44:55) es un
      * patrón de ejemplo que Sunmi reutiliza y podría cambiar entre modelos.
      */
-    private fun isSunmiInner(name: String?): Boolean =
-        name?.replace(" ", "")?.equals("innerprinter", ignoreCase = true) == true
+    private fun isSunmiInner(name: String?): Boolean = SavedPrinter.esSunmiInner(name)
+
+    /**
+     * ¿La comanda de una estación del panel ([estacion]) va al mismo aparato físico que una impresora guardada en ESTE
+     * aparato con «Impresora genérica: corregir acentos y QR» prendido? Entonces lo hereda (Codex r3 a r5). Mismo tipo de
+     * conexión, misma dirección VIGENTE (adonde de verdad va el papel, si la impresora se movió; nunca la vieja, que el
+     * módem pudo darle a otra) y mismo puerto. Sin ninguna así, o con el ajuste apagado o en la integrada: false.
+     */
+    fun heredaCorregirAcentosYQr(estacion: SavedPrinter): Boolean {
+        fun destino(p: SavedPrinter) = conDireccionVigente(p).let {
+            it.address.lowercase() to (it.port ?: if (it.connectionTypeEnum == PrinterConnectionType.WIFI) DEFAULT_PORT else null)
+        }
+        val adonde = destino(estacion)
+        return _savedPrinters.value.any { g ->
+            g.corregirAcentosYQrVigente && g.connectionTypeEnum == estacion.connectionTypeEnum && destino(g) == adonde
+        }
+    }
 
     /**
      * Un resolve, esperando su turno. Suspende hasta que el SO responde, así
