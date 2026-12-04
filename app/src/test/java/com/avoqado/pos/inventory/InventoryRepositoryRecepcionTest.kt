@@ -4,6 +4,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
 import com.avoqado.pos.inventory.data.RecepcionEnDuda
+import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -152,8 +153,19 @@ class InventoryRepositoryRecepcionTest {
         val r = repo.receivePurchaseOrder("po-1", tres)
         recepcion()
 
+        assertTrue(r.exceptionOrNull() is RecepcionYaResuelta)
         assertEquals("Ese envío ya había entrado con otras cantidades. Revisa «Ya recibidos».", r.exceptionOrNull()!!.message)
         assertNull(repo.recepcionesPendientes.value["po-1"])
+    }
+
+    @Test
+    fun `P1 un 200 que no es del servidor no da por recibido y conserva el numero`() = runBlocking {
+        server.enqueue(MockResponse().setBody("<html>Mantenimiento</html>"))
+        val r = repo.receivePurchaseOrder("po-1", dos)
+        recepcion()
+
+        assertTrue(r.exceptionOrNull() is RecepcionEnDuda)
+        assertTrue(repo.recepcionesPendientes.value.getValue("po-1").enDuda)
     }
 
     @Test

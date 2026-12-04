@@ -87,6 +87,12 @@ data class RecepcionPendiente(
     val enDuda: Boolean = false,
 )
 
+/**
+ * El SERVIDOR ya resolvió ese número (409 «ya entró con otras cantidades» u «orden cambió»): la orden abierta quedó vieja.
+ * La pantalla sale a la lista, ya recargada, para que nadie vuelva a confirmar con otro número (Codex 2a r4 #1 y #2).
+ */
+class RecepcionYaResuelta(message: String) : Exception(message)
+
 /** El envío puede haber entrado o no: se reintenta con el mismo número. */
 class RecepcionEnDuda : Exception(
     "No se pudo confirmar. Vuelve a tocar «Confirmar recepcion»: si ya entró, no se suma dos veces.",
@@ -985,7 +991,14 @@ class InventoryRepository @Inject constructor(
                 response.code to (response.body?.string() ?: "")
             }
 
-            if (code in 200..299) {
+            // Un 2xx que no trae JSON no es del SERVIDOR (página de un intermediario): no prueba que entró (r4 #4).
+            val esJson = try {
+                org.json.JSONObject(body)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (code in 200..299 && esJson) {
                 Log.d("📦", "✅ PO items received: $poId")
                 soltarRecepcion(poId, pendiente.llave)
                 // Refresh the list to get the latest state
@@ -1006,6 +1019,9 @@ class InventoryRepository @Inject constructor(
                 "RECEIVE_KEY_REUSED", "RECEIVE_ORDER_CHANGED" -> {
                     soltarRecepcion(poId, pendiente.llave)
                     fetchPurchaseOrders()
+                    return Result.failure(
+                        RecepcionYaResuelta(extractApiMessage(body, fallback = "La orden cambió. Vuelve a abrirla.")),
+                    )
                 }
                 // Sin duda, un rechazo se porta como hoy; con duda, el primer envío todavía puede haber entrado.
                 else -> if (!pendiente.enDuda) soltarRecepcion(poId, pendiente.llave)

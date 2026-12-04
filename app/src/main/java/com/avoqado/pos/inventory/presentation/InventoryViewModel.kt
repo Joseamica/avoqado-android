@@ -20,6 +20,7 @@ import com.avoqado.pos.inventory.data.ResultadoDeCierreCoordinado
 import com.avoqado.pos.inventory.data.ConflictoRevision
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
 import com.avoqado.pos.inventory.data.RecepcionEnDuda
+import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.data.ResultadoDeAvanceCoordinado
 import com.avoqado.pos.inventory.data.ConteoNoAplicado
@@ -544,7 +545,12 @@ class InventoryViewModel @Inject constructor(
                     onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "❌ Receive PO failed: ${e.message}")
-                    _errorMessage.value = if (e is RecepcionEnDuda) {
+                    if (e is RecepcionYaResuelta) {
+                        // La orden abierta quedó vieja: a la lista, ya recargada (r4 #1 y #2).
+                        _selectedPurchaseOrder.value = null
+                        refreshStockLevels()
+                    }
+                    _errorMessage.value = if (e is RecepcionEnDuda || e is RecepcionYaResuelta) {
                         e.message
                     } else {
                         ServerErrorText.humanize(e.message, "Error al recibir mercancía")

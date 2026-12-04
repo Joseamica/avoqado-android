@@ -152,9 +152,9 @@ fun ReceiveStockSheet(
                     onReceivedChange = { text ->
                         // Only allow digits
                         val filtered = text.filter { it.isDigit() }
-                        val normalized = (filtered.toIntOrNull() ?: 0)
-                            .coerceAtMost(maxReceivable)
-                            .toString()
+                        // En «Corregir» no se recorta: «Por recibir» ya bajó si lo primero entró (r4 #3).
+                        val tecleada = filtered.toIntOrNull() ?: 0
+                        val normalized = (if (pendiente != null) tecleada else tecleada.coerceAtMost(maxReceivable)).toString()
                         receivedQuantities[item.id] = normalized
                     },
                 )
