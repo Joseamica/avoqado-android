@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -70,6 +71,25 @@ private data class UpdateStatusRequest(
 data class ReceiveItemRequest(
     val purchaseOrderItemId: String,
     val receivedQuantity: Int,
+)
+
+/**
+ * Un «Confirmar recepcion» que todavía no tiene respuesta definitiva del SERVIDOR (hz:a66e7173:D1, familia 2a v11).
+ *
+ * Viaja con el mismo número (`Idempotency-Key`) en cada reintento o corrección: si el primero ya entró, el SERVIDOR contesta
+ * «ya entró» y no suma otra vez. `enDuda` = algún envío con ese número terminó sin respuesta definitiva (sin red, tiempo
+ * agotado, 5xx, 408, 429 o una respuesta sin el cuerpo JSON del SERVIDOR). Vive en memoria: si la app muere se pierde.
+ */
+data class RecepcionPendiente(
+    val poId: String,
+    val llave: String,
+    val items: List<ReceiveItemRequest>,
+    val enDuda: Boolean = false,
+)
+
+/** El envío puede haber entrado o no: se reintenta con el mismo número. */
+class RecepcionEnDuda : Exception(
+    "No se pudo confirmar. Vuelve a tocar «Confirmar recepcion»: si ya entró, no se suma dos veces.",
 )
 
 @Serializable
@@ -902,8 +922,33 @@ class InventoryRepository @Inject constructor(
         }
     }
 
+    // MARK: - Recepción con número de envío (hz:a66e7173:D1, 2a)
+
+    private val _recepcionesPendientes = MutableStateFlow<Map<String, RecepcionPendiente>>(emptyMap())
+
+    /** Los envíos de «Confirmar recepcion» sin respuesta definitiva, por orden de compra. */
+    val recepcionesPendientes: StateFlow<Map<String, RecepcionPendiente>> = _recepcionesPendientes.asStateFlow()
+
+    /** «Descartar» del gerente: el número se suelta y el siguiente envío lleva otro. */
+    fun descartarRecepcion(poId: String) {
+        _recepcionesPendientes.update { it - poId }
+    }
+
+    private fun soltarRecepcion(poId: String, llave: String) {
+        _recepcionesPendientes.update { m -> if (m[poId]?.llave == llave) m - poId else m }
+    }
+
+    private fun ponerEnDuda(poId: String, llave: String) {
+        _recepcionesPendientes.update { m ->
+            val p = m[poId]
+            if (p?.llave == llave) m + (poId to p.copy(enDuda = true)) else m
+        }
+    }
+
     /**
      * Receive items for a purchase order.
+     *
+     * El envío pendiente se guarda ANTES de tocar la red; su número se reusa mientras no haya respuesta definitiva.
      * @param poId Purchase order ID
      * @param items List of items with purchaseOrderItemId and receivedQuantity
      */
@@ -914,6 +959,15 @@ class InventoryRepository @Inject constructor(
         val base = venueBaseUrl()
             ?: return Result.failure(Exception("No venue selected"))
 
+        val previa = _recepcionesPendientes.value[poId]
+        val pendiente = RecepcionPendiente(
+            poId = poId,
+            llave = previa?.llave ?: java.util.UUID.randomUUID().toString(),
+            items = items,
+            enDuda = previa?.enDuda ?: false,
+        )
+        _recepcionesPendientes.update { it + (poId to pendiente) }
+
         return try {
             val requestBody = json.encodeToString(
                 ReceivePORequest.serializer(),
@@ -922,6 +976,7 @@ class InventoryRepository @Inject constructor(
 
             val request = Request.Builder()
                 .url("$base/purchase-orders/$poId/receive")
+                .header("Idempotency-Key", pendiente.llave)
                 .post(requestBody)
                 .build()
 
@@ -932,20 +987,37 @@ class InventoryRepository @Inject constructor(
 
             if (code in 200..299) {
                 Log.d("📦", "✅ PO items received: $poId")
+                soltarRecepcion(poId, pendiente.llave)
                 // Refresh the list to get the latest state
                 fetchPurchaseOrders()
-                Result.success(Unit)
-            } else {
-                Log.e("📦", "❌ Receive PO failed: $code - $body")
-                val message = extractApiMessage(
-                    body = body,
-                    fallback = "Error al recibir mercancía ($code)",
-                )
-                Result.failure(Exception(message))
+                return Result.success(Unit)
             }
+            Log.e("📦", "❌ Receive PO failed: $code - $body")
+            val delServidor = try {
+                org.json.JSONObject(body).takeIf { it.has("message") || it.has("error") }
+            } catch (_: Exception) {
+                null
+            }
+            if (delServidor == null || code >= 500 || code == 408 || code == 429) {
+                ponerEnDuda(poId, pendiente.llave)
+                return Result.failure(RecepcionEnDuda())
+            }
+            when (delServidor.optString("code")) {
+                "RECEIVE_KEY_REUSED", "RECEIVE_ORDER_CHANGED" -> {
+                    soltarRecepcion(poId, pendiente.llave)
+                    fetchPurchaseOrders()
+                }
+                // Sin duda, un rechazo se porta como hoy; con duda, el primer envío todavía puede haber entrado.
+                else -> if (!pendiente.enDuda) soltarRecepcion(poId, pendiente.llave)
+            }
+            Result.failure(Exception(extractApiMessage(body, fallback = "Error al recibir mercancía ($code)")))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            ponerEnDuda(poId, pendiente.llave)
+            throw e
         } catch (e: Exception) {
             Log.e("📦", "❌ Receive PO error: ${e.message}")
-            Result.failure(e)
+            ponerEnDuda(poId, pendiente.llave)
+            Result.failure(RecepcionEnDuda())
         }
     }
 

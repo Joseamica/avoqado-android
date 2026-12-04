@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -46,13 +47,29 @@ fun PurchaseOrderDetailView(
 ) {
     var showReceiveSheet by remember { mutableStateOf(false) }
     val isSaving by viewModel.isSaving.collectAsState()
+    // Una recepción cuya respuesta se perdió (hz:a66e7173:D1, 2a): el gerente la ve y decide.
+    val pendientes by viewModel.recepcionesPendientes.collectAsState()
+    val pendiente = pendientes[order.id]
+    val error by viewModel.errorMessage.collectAsState()
 
     // Receive stock bottom sheet
     if (showReceiveSheet) {
         ReceiveStockSheet(
             order = order,
             viewModel = viewModel,
+            pendiente = pendiente,
             onDismiss = { showReceiveSheet = false },
+        )
+    } else if (error != null && pendiente != null) {
+        // «Confirmar» del aviso se toca fuera de la hoja: su respuesta se enseña aquí.
+        AvoqadoDialog(
+            title = "No se pudo completar",
+            description = error ?: "",
+            onDismiss = { viewModel.clearErrorMessage() },
+            actionButton = {
+                PrimaryButton(text = "Entendido", fullWidth = true, onClick = { viewModel.clearErrorMessage() })
+            },
+            content = {},
         )
     }
 
@@ -187,6 +204,17 @@ fun PurchaseOrderDetailView(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
+            )
+        }
+
+        if (pendiente != null) {
+            RecepcionPendienteCard(
+                pendiente = pendiente,
+                order = order,
+                enviando = isSaving,
+                onConfirmar = { viewModel.confirmarRecepcionPendiente(order.id) },
+                onCorregir = { showReceiveSheet = true },
+                onDescartar = { viewModel.descartarRecepcion(order.id) },
             )
         }
 
