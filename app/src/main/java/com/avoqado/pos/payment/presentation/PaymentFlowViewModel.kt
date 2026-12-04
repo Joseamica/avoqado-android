@@ -8916,7 +8916,7 @@ class PaymentFlowViewModel @Inject constructor(
             // cuenta entera, así que el papel lleva sus productos ([CartState.renglonesDelPapel], vacío si no suman al centavo), con
             // combos y modificadores como cualquier venta. Sólo si este cobro se lleva la cuenta completa. Una cuenta del SERVIDOR
             // sigue en «Cuenta Mesa N» (D4 de abajo); con red, el papel sale de la relectura (`conDatosDeLaMesa`).
-            mesaDelCobro?.isProvisional == true && splitTypeValue == "FULLPAYMENT" && splitBaseAmountOverride == null &&
+            cuentaSoloDeEstaCaja() && splitTypeValue == "FULLPAYMENT" && splitBaseAmountOverride == null &&
                 cart.taxCents == 0 && cart.renglonesDelPapel.isNotEmpty() &&
                 cart.renglonesDelPapel.sumOf { it.grossPrice } == cart.subtotalCents && cobrado == cart.subtotalCents ->
                 cart.renglonesDelPapel.toReceiptItemsConCombos()
@@ -8952,6 +8952,17 @@ class PaymentFlowViewModel @Inject constructor(
             cargo = cargoDeLaMesa,
             impuestoAgregado = if (cart != null && isFullPayment) cart.taxCents else 0,
         )
+    }
+
+    /**
+     * D14 (Codex r2 #1): la cuenta de este cobro se abrió sin red aquí y, al armar el papel, el SERVIDOR todavía no la conoce para
+     * esta caja: la sesión viva de la MISMA apertura sigue provisional. Si ya llegó su acuse (promovida) otra caja pudo cambiarla y el
+     * papel vuelve a «Cuenta Mesa N» (D4). Un acuse perdido no se distingue desde aquí (riesgo aceptado, extremadamente raro).
+     */
+    private fun cuentaSoloDeEstaCaja(): Boolean {
+        val mesa = mesaDelCobro?.takeIf { it.isProvisional } ?: return false
+        // Una provisional lleva el id LOCAL; al promoverse cambia al del SERVIDOR y deja de coincidir.
+        return tableSession.current()?.takeIf { it.orderId == mesa.orderId }?.isProvisional == true
     }
 
     /** Lo que [papelDelCobro] imprime. [copia] es el D1: la fotocopia de estos renglones para lo que de verdad se cobra. */

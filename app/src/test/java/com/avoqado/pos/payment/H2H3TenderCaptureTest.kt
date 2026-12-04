@@ -743,6 +743,22 @@ class H2H3TenderCaptureTest {
         assertEquals(5000, papel.total)
     }
 
+    /** Codex r2 #1: si el acuse de la apertura llega antes de armar el papel, el SERVIDOR ya la conoce: vuelve «Cuenta X» (D4). */
+    @Test fun `D14 cuenta sin red promovida antes del papel vuelve a un renglon`() = runTest {
+        tableSession.start(cuentaSinRed())
+        viewModel.startPaymentFlow(cuentaDeMesa("Cliente", aguaYCafe))
+        viewModel.submitTip(0)
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        tableSession.promoteProvisional("local-12e4", "order-real", "ORD-0099", 2)
+        viewModel.processCashPayment(5000); finishCash()
+        assertTrue("montaje: cobrado", viewModel.state.value is PaymentFlowState.Success)
+        val impreso = slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { printerService.manualPrintReceipt(capture(impreso)) } returns PrinterService.PrintOutcome.Printed(1)
+        viewModel.reprintReceipt(); advanceUntilIdle()
+
+        assertEquals(listOf("Cuenta Cliente" to 5000), impreso.captured.items.map { it.name to it.totalPrice })
+    }
+
     /** D4 de mesas40 se queda: una cuenta del SERVIDOR cobrada sin red sigue con «Cuenta Mesa N» (otra caja pudo cambiarla), con su folio. */
     @Test fun `D14 cuenta del servidor cobrada sin red sigue con un renglon y lleva su folio`() = runTest {
         tableSession.start(TableSession.Active("table-A", "5", null, "order-A", "ORD-0041", 0, 5000, TableSession.Mode.PAYING))
