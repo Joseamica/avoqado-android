@@ -1,5 +1,8 @@
 package com.avoqado.pos.dactilar.di
 
+import android.content.Context
+import com.avoqado.pos.dactilar.AlmacenDactilar
+import com.avoqado.pos.dactilar.AlmacenDactilarCifrado
 import com.avoqado.pos.dactilar.ComparadorDeHuellas
 import com.avoqado.pos.dactilar.EstadoDelLector
 import com.avoqado.pos.dactilar.ImagenDeHuella
@@ -7,6 +10,7 @@ import com.avoqado.pos.dactilar.LectorDeHuellas
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +30,11 @@ object DactilarModule {
     @Provides
     @Singleton
     fun provideComparadorDeHuellas(): ComparadorDeHuellas = SinComparador
+
+    /** Lo que esta caja guarda de las huellas, en su propio archivo cifrado (en WINDOWS, DPAPI del usuario: el mismo código). */
+    @Provides
+    @Singleton
+    fun provideAlmacenDactilar(@ApplicationContext context: Context): AlmacenDactilar = AlmacenDactilarCifrado.deContexto(context)
 }
 
 private object SinLectorDeHuellas : LectorDeHuellas {

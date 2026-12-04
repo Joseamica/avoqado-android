@@ -12,8 +12,8 @@ object ParametrosDactilares {
     const val TOQUES_MAXIMOS = 12
     const val FALLOS_SEGUIDOS = 3
     const val PAUSA_TRAS_FALLOS_MS = 30_000L
-    const val REFRESCO_MS = 300_000L
+    const val REFRESCO_MS = 60_000L
     const val REFRESCO_AL_FALLAR_MS = 30_000L
-    const val VERSION_DEL_PERMISO = "2026-12-03"
+    const val REINTENTOS_LISTA_VIEJA = 3
     const val FORMATO = "sourceafis-3.18.1-cbor"
 }

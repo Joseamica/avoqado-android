@@ -1,5 +1,8 @@
 package com.avoqado.pos.dactilar.di
 
+import android.content.Context
+import com.avoqado.pos.dactilar.AlmacenDactilar
+import com.avoqado.pos.dactilar.AlmacenDactilarCifrado
 import com.avoqado.pos.dactilar.ComparadorDeHuellas
 import com.avoqado.pos.dactilar.ComparadorSourceAfis
 import com.avoqado.pos.dactilar.LectorDeHuellas
@@ -7,6 +10,7 @@ import com.avoqado.pos.dactilar.LectorUsb
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,4 +28,9 @@ object DactilarModule {
     @Provides
     @Singleton
     fun provideComparadorDeHuellas(): ComparadorDeHuellas = ComparadorSourceAfis()
+
+    /** Igual que en ANDROID: su propio archivo cifrado, que en WINDOWS es `avoqado_dactilar.cifrado` con DPAPI del usuario. */
+    @Provides
+    @Singleton
+    fun provideAlmacenDactilar(@ApplicationContext context: Context): AlmacenDactilar = AlmacenDactilarCifrado.deContexto(context)
 }
