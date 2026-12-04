@@ -113,7 +113,36 @@ class CashDrawerCierreDeLaCajaContadaTest {
         assertEquals("al volver a entrar no se repite", null, vm.errorMessage.value)
     }
 
-    /** D9: el sondeo ya la había visto cerrada (también por el alias); el repositorio devuelve la caja y la hoja se cierra. */
+    /** Ronda 3: el 409 trae `cierreAutomatico` ⇒ la cerró el SERVIDOR solo, no otro aparato (Codex t14 r2 #7). */
+    @Test
+    fun `si la caja se cerro sola el aviso lo dice y el corte dice sin conteo a secas`() {
+        val vm = vm()
+        vm.abrirHojaDeCierre()
+        every { repo.seCerroSola(cajaA.id) } returns true
+        every { repo.laCerroOtroAparato(cajaA.id) } returns true
+        coEvery { repo.closeSession(any(), any(), any()) } answers { sinVer.add(0, cajaA.id); CierreDeLaCaja(cajaA.copy(status = "CLOSED"), true) }
+
+        runBlocking { vm.closeSession(450_000, null) }
+
+        assertEquals("Esta caja ya se había cerrado sola. Tu conteo no se guardó.", vm.errorMessage.value)
+        assertEquals("Sin conteo", vm.textoSinConteo(cajaA.id))
+        vm.cerrarAviso()
+        assertTrue("«Entendido» también la marca vista", sinVer.isEmpty())
+    }
+
+    /** Codex t14 r2 #7: «la cerró otro aparato» sólo con la marca durable; una caja sin marca dice «Sin conteo» a secas. */
+    @Test
+    fun `sin conteo nombra a otro aparato solo con la marca`() {
+        val vm = vm()
+        every { repo.laCerroOtroAparato("con-marca") } returns true
+        every { repo.seCerroSola("con-marca") } returns false
+        every { repo.laCerroOtroAparato("sin-marca") } returns false
+
+        assertEquals("Sin conteo: la cerró otro aparato", vm.textoSinConteo("con-marca"))
+        assertEquals("Sin conteo", vm.textoSinConteo("sin-marca"))
+    }
+
+    /** D9 o alias: el SERVIDOR contestó 409 a su cierre; el repositorio devuelve la caja y la hoja se cierra con el aviso. */
     @Test
     fun `si el sondeo ya la habia visto cerrada la hoja se cierra con el aviso`() {
         val vm = vm()

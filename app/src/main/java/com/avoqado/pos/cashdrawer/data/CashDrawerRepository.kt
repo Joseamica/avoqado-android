@@ -192,7 +192,11 @@ internal fun instanteMonotonicoAhora(): InstanteMonotonico =
     InstanteMonotonico(com.avoqado.pos.core.data.lan.DuenoDeCuentas.ARRANQUE, android.os.SystemClock.elapsedRealtime())
 
 @Serializable
-private data class CloseDrawerRequest(val actualAmount: Double, val note: String? = null, val sessionId: String? = null)
+/**
+ * [localId] = la llave del cierre (el id de su evento CLOSE local; hz:de3ca3e4:D1, 4-dic). Con ella el SERVIDOR dice quién cerró
+ * la caja: 200 si es este mismo cierre (también el reintento de una respuesta perdida), 409 `CAJA_YA_CERRADA` si la cerró otro.
+ */
+private data class CloseDrawerRequest(val actualAmount: Double, val note: String? = null, val sessionId: String? = null, val localId: String? = null)
 
 /**
  * Qué hacer con un INGRESO, un RETIRO o un CIERRE de la cola, según lo que contestó el servidor.
@@ -201,9 +205,9 @@ private data class CloseDrawerRequest(val actualAmount: Double, val note: String
  * Mezclarlas fue el defecto C2 — el 409 de una apertura significa «ya hay un turno abierto», que
  * NO es un rechazo, mientras que en un retiro sí lo es.
  *
- * [YA_CERRADA] sólo sale de un CIERRE (404, hz:de3ca3e4:D1): esa caja ya la cerró otro aparato. No es un cierre bueno —este
- * conteo no quedó en el servidor— ni se reintenta: sale de la cola y la caja queda cerrada aquí sin firmar
- * ([CashDrawerRepository.laCerroOtroAparato]).
+ * [YA_CERRADA] sólo sale de un CIERRE (hz:de3ca3e4:D1): 409 `CAJA_YA_CERRADA` (la cerró otro aparato, el panel o el cierre
+ * automático) o 404 (la caja no existe en la sucursal). No es un cierre bueno —este conteo no quedó en el servidor— ni se
+ * reintenta: sale de la cola y la caja queda cerrada aquí sin firmar ([CashDrawerRepository.laCerroOtroAparato]).
  */
 internal enum class DestinoDeLaOperacion { CONFIRMADA, REINTENTAR, RECHAZADA, YA_CERRADA }
 
@@ -213,16 +217,17 @@ internal const val NOTA_CERRADA_EN_OTRO_APARATO = "Cerrada en otro aparato"
 /**
  * Una caja que este aparato contó y quiso cerrar, pero que ya había cerrado OTRO aparato (hz:de3ca3e4:D1). Vive en
  * `SecureStorage`, no en Room: el historial reescribe la fila de la caja con el corte del otro aparato. [visto] = el cajero ya
- * vio «Tu conteo no se guardó».
+ * vio «Tu conteo no se guardó». [sola] = la cerró el cierre automático del SERVIDOR, no otro aparato. Sólo nace de un 409 o un 404
+ * del SERVIDOR al cierre, nunca de que una fila diga CLOSED (Codex t14 r2 #6).
  */
 @Serializable
-internal data class CajaYaCerrada(val sessionId: String, val en: Long, val visto: Boolean = false)
+internal data class CajaYaCerrada(val sessionId: String, val en: Long, val visto: Boolean = false, val sola: Boolean = false)
+
+/** La nota de una caja que el SERVIDOR cerró solo (cierre automático) antes de que llegara el cierre de este aparato. */
+internal const val NOTA_SE_CERRO_SOLA = "Se cerró sola"
 
 /** Cuántas marcas se conservan por sucursal (las más recientes). */
 private const val TOPE_DE_CAJAS_YA_CERRADAS = 50
-
-/** Cajas por página al buscar en el historial quién cerró una caja (el SERVIDOR no da más de 50). */
-internal const val CAJAS_POR_PAGINA_DEL_HISTORIAL = 50
 
 /**
  * Lo que pasó al cerrar la caja contada. [laCerroOtroAparato] = otro aparato ya la había cerrado (el servidor lo dijo al
@@ -251,6 +256,9 @@ internal const val CODIGO_CAJA_YA_ABIERTA = "CASH_SHIFT_ALREADY_OPEN"
 
 /** El servidor está cerrando el turno anterior. TRANSITORIO: milisegundos, se reintenta. */
 internal const val CODIGO_CIERRE_EN_PROCESO = "SHIFT_CLOSE_IN_PROGRESS"
+
+/** 409 de un CIERRE con llave: la caja ya la había cerrado otro aparato, el panel o el cierre automático (hz:de3ca3e4:D1). */
+internal const val CODIGO_CAJA_YA_CERRADA = "CAJA_YA_CERRADA"
 
 /**
  * El `code` de negocio que el servidor pone en el cuerpo del error (`{message, code}`), o `null`
@@ -305,8 +313,9 @@ internal fun clasificarRespuestaDelServer(
     code in 200..299 -> DestinoDeLaOperacion.CONFIRMADA
     // El código de negocio se lee ANTES del 409 genérico, que si no se lo tragaría.
     code == 409 && codigoDelServidor == CODIGO_CIERRE_EN_PROCESO -> DestinoDeLaOperacion.REINTENTAR
-    // El 404 dice lo contrario según la operación: para un CIERRE es "esa caja ya la cerró otro
-    // aparato" (nada que reintentar, pero este conteo NO quedó: hz:de3ca3e4:D1); para un movimiento
+    code == 409 && kind == "CLOSE" && codigoDelServidor == CODIGO_CAJA_YA_CERRADA -> DestinoDeLaOperacion.YA_CERRADA
+    // El 404 dice lo contrario según la operación: para un CIERRE es "esa caja no existe en la
+    // sucursal" (nada que reintentar, y este conteo NO quedó: hz:de3ca3e4:D1); para un movimiento
     // es "aún no conozco esa caja", y descartarlo borraría un retiro real.
     code == 404 -> if (kind == "CLOSE") DestinoDeLaOperacion.YA_CERRADA else DestinoDeLaOperacion.REINTENTAR
     code in RECHAZOS_DEFINITIVOS -> DestinoDeLaOperacion.RECHAZADA
@@ -2569,19 +2578,24 @@ class CashDrawerRepository @Inject constructor(
      * aparato): no se cierra nada.
      */
     suspend fun closeSession(sessionId: String, actualAmountCents: Int, note: String?): CierreDeLaCaja? {
-        val ids = idsDeLaCaja(sessionId)
-        val session = ids.firstNotNullOfOrNull { id -> dao.getSession(id)?.takeIf { it.status == CashDrawerStatus.OPEN.name && it.venueId == venueId } }
+        // Codex t14 r2 #3: la caja pudo recibir su id del servidor (y perder su fila provisional) entre leer el alias y leer la fila:
+        // si no aparece, se relee el alias una vez.
+        val session = cajaContadaAbierta(sessionId) ?: cajaContadaAbierta(sessionId)
         if (session == null) {
-            // La caja contada ya está CERRADA aquí y no por un cierre nuestro: la cerró otro aparato mientras se contaba. Lo pudo
-            // saber el sondeo (D9) o el historial, que trae SU corte y reescribe la fila y su nota: por eso no se mira la nota
-            // (Codex t14 r1 #6). El conteo que se acaba de hacer no se guarda; queda la marca durable y se dice.
-            val cerrada = ids.firstNotNullOfOrNull { id ->
+            // La caja contada ya está CERRADA aquí. Quién la cerró lo dice el SERVIDOR, no la fila (Codex t14 r2 #6).
+            val cerrada = idsDeLaCaja(sessionId).firstNotNullOfOrNull { id ->
                 dao.getSession(id)?.takeIf { it.status == CashDrawerStatus.CLOSED.name && it.venueId == venueId }
             } ?: return null
-            // Un cierre NUESTRO de esa caja sigue en la cola (un segundo «Confirmar»): no es de otro aparato.
-            if (ids.any { tieneCierrePendiente(it) }) return CierreDeLaCaja(cerrada, laCerroOtroAparato = false)
-            registrarYaCerrada(cerrada.id)
-            return CierreDeLaCaja(cerrada, laCerroOtroAparato = true)
+            // Un cierre NUESTRO de esa caja sigue en la cola (un segundo «Confirmar»): no se manda otro.
+            if (tieneCierrePendiente(cerrada.id)) return CierreDeLaCaja(filaDeLaCaja(cerrada.id) ?: cerrada, laCerroOtroAparato = false)
+            // Una provisional que el servidor nunca conoció (se archivó al fundirse con la caja de otro aparato): no hay a quién
+            // preguntarle ni nada que cerrar. La pantalla pide revisar y volver a contar.
+            if (!laConoceElServidor(cerrada.id)) return null
+            // Este aparato la ve cerrada (el sondeo o el historial): se manda el cierre igual y el SERVIDOR decide. 409 ⇒ la marca;
+            // 200 ⇒ seguía abierta y se cerró con este conteo. La fila no se toca: ya trae lo que el servidor sabe.
+            encolar(PendingDrawerOp("CLOSE", cerrada.id, actualAmountCents, note, UUID.randomUUID().toString(), System.currentTimeMillis()))
+            reproducirPendientes()
+            return CierreDeLaCaja(filaDeLaCaja(cerrada.id) ?: cerrada, laCerroOtroAparato = laCerroOtroAparato(cerrada.id))
         }
         val expected = computeExpectedAmount(session.id, session.startingAmountCents)
         val overShort = actualAmountCents - expected
@@ -2619,15 +2633,28 @@ class CashDrawerRepository @Inject constructor(
         // adoptServerSession): el conteo del cajero manda hasta que el server lo acepte.
         // Se encola ANTES de tocar la red (Codex, 2ª auditoría): si el proceso muere a medio POST, el
         // cierre sigue en la cola. Al confirmar, se quita.
-        val op = PendingDrawerOp("CLOSE", session.id, actualAmountCents, note, null, System.currentTimeMillis())
+        // La llave del cierre es el id de su evento CLOSE: el reintento de este mismo cierre recibe 200 (hz:de3ca3e4:D1).
+        val op = PendingDrawerOp("CLOSE", session.id, actualAmountCents, note, event.id, System.currentTimeMillis())
         encolar(op)
         // Pasa por la cola: primero los ingresos/retiros pendientes de esta caja, y sólo entonces el cierre.
         reproducirPendientes()
 
         // La corrida que reprodujo ESTE cierre (la nuestra, o la de un sync que iba delante: van por el mismo candado) ya dejó la
-        // marca si el servidor dijo 404.
-        return CierreDeLaCaja(updated, laCerroOtroAparato = laCerroOtroAparato(session.id))
+        // marca si el servidor dijo 409 o 404. El corte sale de la fila resuelta por alias (Codex t14 r2 #4): si la caja recibió su
+        // id del servidor a media corrida, la provisional ya no tiene sus movimientos.
+        return CierreDeLaCaja(filaDeLaCaja(session.id) ?: updated, laCerroOtroAparato = laCerroOtroAparato(session.id))
     }
+
+    private suspend fun cajaContadaAbierta(sessionId: String): CashDrawerSessionEntity? =
+        idsDeLaCaja(sessionId).firstNotNullOfOrNull { id -> dao.getSession(id)?.takeIf { it.status == CashDrawerStatus.OPEN.name && it.venueId == venueId } }
+
+    /** La fila de [sessionId] resuelta por alias: la del servidor si ya existe, si no la provisional. */
+    private suspend fun filaDeLaCaja(sessionId: String): CashDrawerSessionEntity? =
+        idsDeLaCaja(sessionId).asReversed().firstNotNullOfOrNull { dao.getSession(it) }
+
+    /** ¿El servidor conoce esta caja? Un id del servidor no es UUID; una provisional (UUID) sólo si ya tiene alias. */
+    private fun laConoceElServidor(sessionId: String): Boolean =
+        runCatching { UUID.fromString(sessionId) }.isFailure || idsDeLaCaja(sessionId).size > 1
 
     // MARK: - Cola durable del cajón (cierres, ingresos y retiros sin confirmar)
 
@@ -2672,6 +2699,9 @@ class CashDrawerRepository @Inject constructor(
      * verdad, que es el único caso para el que se escribió.
      */
     private fun encolar(op: PendingDrawerOp, sucursal: String = venueId): Boolean = synchronized(candadoDeLaCola) {
+        // Codex t14 r2 #3 y #5: la caja pudo recibir su id del servidor (y la cola mudarse) entre leer la fila y encolar. Lo que no
+        // es una apertura se encola ya con el id del servidor, o viajaría con uno que el servidor no conoce.
+        val op = if (op.kind == "OPEN") op else op.copy(sessionId = idDelServidor(op.sessionId, sucursal))
         val lista = pendientesDe(sucursal).filter { !mismaOperacion(it, op) } + op
         guardarPendientes(lista, sucursal)
         pendientesDe(sucursal).any { mismaOperacion(it, op) }
@@ -2887,7 +2917,10 @@ class CashDrawerRepository @Inject constructor(
     }
 
     /** Visible para test: ¿hay un cierre de ESTA caja esperando al server? */
-    fun tieneCierrePendiente(sessionId: String): Boolean = pendientes().any { it.kind == "CLOSE" && it.sessionId == sessionId }
+    fun tieneCierrePendiente(sessionId: String): Boolean {
+        val ids = idsRelacionados(sessionId)
+        return pendientes().any { it.kind == "CLOSE" && it.sessionId in ids }
+    }
 
     /** D2 (Codex r1 #4): las cajas cuyo cierre sigue en la cola, en UNA lectura (la lista del historial las marca «por confirmar»). */
     fun cierresPendientes(): Set<String> = pendientes().filter { it.kind == "CLOSE" }.map { it.sessionId }.toSet()
@@ -3354,15 +3387,15 @@ class CashDrawerRepository @Inject constructor(
                 // 🔴 Codex t14 r1 #3: el cierre pudo encolarse con el id PROVISIONAL justo cuando la caja recibía el suyo del servidor
                 // (la cola ya se había mudado). Se manda con el id del servidor del alias, o el servidor contesta 404 y la caja real
                 // se queda abierta.
-                "CLOSE" -> fireApiClose(idDelCierre(op), op.amountCents, op.note).also { if (it == DestinoDeLaOperacion.RECHAZADA) marcarRechazada(op, "El servidor no aceptó el cierre de esta caja.") }
-                else -> reproducirMovimiento(op)
+                "CLOSE" -> fireApiClose(idDelServidor(op.sessionId), op.amountCents, op.note, op.localId).also { if (it == DestinoDeLaOperacion.RECHAZADA) marcarRechazada(op, "El servidor no aceptó el cierre de esta caja.") }
+                // Codex t14 r2 #5: igual que el cierre, el movimiento sale con el id del servidor si su caja ya lo tiene.
+                else -> reproducirMovimiento(op.copy(sessionId = idDelServidor(op.sessionId)))
             }
             when (destino) {
                 DestinoDeLaOperacion.CONFIRMADA -> { quitar(op); confirmados++ }
-                // Otro aparato ya la cerró: sale de la cola (no se reintenta ni atora lo que sigue) y queda cerrada sin firmar.
-                // 🔴 Codex t14 r1 #4: la marca durable (commit) va ANTES de sacar el cierre de la cola. Si el proceso muere en medio, el
-                // cierre sigue en la cola, se vuelve a mandar y llega al mismo desenlace; al revés se perdían el cierre y el aviso.
-                DestinoDeLaOperacion.YA_CERRADA -> { cerradaSinFirmar(idDelCierre(op)); quitar(op) }
+                // Otro aparato ya la cerró: sale de la cola (no se reintenta ni atora lo que sigue). [fireApiClose] ya dejó la marca
+                // durable y la caja cerrada sin firmar: 🔴 Codex t14 r1 #4, la marca (commit) va ANTES de sacar el cierre de la cola.
+                DestinoDeLaOperacion.YA_CERRADA -> quitar(op)
                 // 🔴 REINTENTAR detiene la corrida: lo que viene después es POSTERIOR en el tiempo
                 // y mandarlo adelantaría, por ejemplo, la apertura de la caja siguiente al cierre
                 // de ésta. Es exactamente C1.
@@ -3439,16 +3472,16 @@ class CashDrawerRepository @Inject constructor(
     }
 
     /**
-     * CONFIRMADA = el server aceptó ESTE cierre (2xx). YA_CERRADA = 404 «no hay una caja abierta»: la cerró otro aparato y este
-     * conteo no quedó (nada que reintentar). REINTENTAR = no se pudo confirmar: sin red, 5xx, o 409 porque otra terminal la está
-     * cerrando en este instante.
+     * CONFIRMADA = el server aceptó ESTE cierre (2xx; también el reintento del mismo [localId] cuya respuesta se perdió). YA_CERRADA =
+     * 409 `CAJA_YA_CERRADA` (otro aparato, el panel o el cierre automático) o 404 (la caja no existe en la sucursal): este conteo no
+     * quedó y se deja aquí la marca durable antes de volver. REINTENTAR = sin red, 5xx, o 409 porque otra terminal la está cerrando.
      */
-    private suspend fun fireApiClose(sessionId: String, actualAmountCents: Int, note: String?): DestinoDeLaOperacion {
+    private suspend fun fireApiClose(sessionId: String, actualAmountCents: Int, note: String?, localId: String?): DestinoDeLaOperacion {
         return try {
             val dollars = actualAmountCents / 100.0
             val requestBody = json.encodeToString(
                 CloseDrawerRequest.serializer(),
-                CloseDrawerRequest(actualAmount = dollars, note = note, sessionId = sessionId),
+                CloseDrawerRequest(actualAmount = dollars, note = note, sessionId = sessionId, localId = localId),
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
@@ -3463,16 +3496,17 @@ class CashDrawerRepository @Inject constructor(
                 response.code to (response.body?.string() ?: "")
             }
 
-            val clasificado = clasificarRespuestaDelServer("CLOSE", code, codigoDeNegocio(body))
-            // 🔴 Codex t14 r1 #1: un 404 sólo dice que la caja ya no está abierta. Si se perdió la respuesta de NUESTRO cierre, el
-            // reintento también da 404: se le pregunta al servidor quién la cerró antes de decir «la cerró otro aparato».
-            val destino = if (clasificado == DestinoDeLaOperacion.YA_CERRADA) quienCerroLaCaja(sessionId, actualAmountCents, note, fotoDeAntes) else clasificado
-            destino.also {
-                if (it == DestinoDeLaOperacion.CONFIRMADA && code in 200..299) adoptarCajaCerrada(sessionId, body, fotoDeAntes)
+            clasificarRespuestaDelServer("CLOSE", code, codigoDeNegocio(body)).also {
                 when (it) {
-                    DestinoDeLaOperacion.CONFIRMADA -> Log.d(TAG, "✅ Cierre aceptado por el server ($sessionId, $code)")
+                    DestinoDeLaOperacion.CONFIRMADA -> {
+                        adoptarCajaCerrada(sessionId, body, fotoDeAntes)
+                        Log.d(TAG, "✅ Cierre aceptado por el server ($sessionId, $code)")
+                    }
                     DestinoDeLaOperacion.RECHAZADA -> Log.e(TAG, "🛑 Cierre RECHAZADO por el server ($code) — $body")
-                    DestinoDeLaOperacion.YA_CERRADA -> Log.w(TAG, "🔒 Cierre de $sessionId: el servidor dice que ya no está abierta (404); sale de la cola sin firmar este conteo — $body")
+                    DestinoDeLaOperacion.YA_CERRADA -> {
+                        Log.w(TAG, "🔒 Cierre de $sessionId: el servidor dice que ya estaba cerrada ($code); sale de la cola sin firmar este conteo — $body")
+                        cerradaSinFirmar(sessionId, sola = seCerroSolaSegun(body))
+                    }
                     DestinoDeLaOperacion.REINTENTAR -> Log.w(TAG, "🔁 Cierre sin confirmar ($code); sigue en cola — $body")
                 }
             }
@@ -3482,72 +3516,16 @@ class CashDrawerRepository @Inject constructor(
         }
     }
 
-    /**
-     * El cierre de [sessionId] recibió 404 (ya no está abierta). Se busca esa caja en el historial del SERVIDOR (hz:de3ca3e4:D1,
-     * decisión del 4-dic):
-     * - cerrada con NUESTRO conteo (mismo importe y la cerró quien la cerró aquí) ⇒ [DestinoDeLaOperacion.CONFIRMADA]: se perdió la
-     *   respuesta de nuestro cierre; se adopta el corte del servidor, sin marca ni aviso;
-     * - cerrada con otros datos ⇒ [DestinoDeLaOperacion.YA_CERRADA];
-     * - no aparece en TODO el historial (la última página llega incompleta o vacía) ⇒ [DestinoDeLaOperacion.YA_CERRADA]: el SERVIDOR
-     *   ya dijo que no está abierta y tampoco existe cerrada; un reintento eterno frenaría lo que viene detrás en la cola;
-     * - sin red o error a media búsqueda ⇒ [DestinoDeLaOperacion.REINTENTAR]: el cierre se queda en la cola. Nada se decide a ciegas.
-     *
-     * ponytail: recorre el historial página por página (más recientes primero; la caja recién contada suele salir en la primera).
-     * Una caja muy vieja cuesta varias lecturas; un `GET` por id en el SERVIDOR lo haría en una.
-     */
-    private suspend fun quienCerroLaCaja(sessionId: String, actualAmountCents: Int, note: String?, fotoDeAntes: FotoDeLasCopias): DestinoDeLaOperacion {
-        var pagina = 1
-        var caja: JsonObject? = null
-        while (caja == null) {
-            val cajas = try {
-                val request = Request.Builder().url("$baseUrl/history?page=$pagina&pageSize=$CAJAS_POR_PAGINA_DEL_HISTORIAL").get()
-                    .conSello(selloDeLaPasadaEnCurso()).build()
-                val (code, body) = withContext(Dispatchers.IO) {
-                    val response = client.leerConTope(request)
-                    response.code to (response.body?.string() ?: "")
-                }
-                if (code !in 200..299) {
-                    Log.w(TAG, "🔁 Cierre de $sessionId con 404 y la página $pagina del historial contestó $code: sigue en cola")
-                    return DestinoDeLaOperacion.REINTENTAR
-                }
-                json.decodeFromString<JsonObject>(body)["sessions"]!!.jsonArray.mapNotNull { it as? JsonObject }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "🔁 Cierre de $sessionId con 404 y sin la página $pagina del historial (${e.message}): sigue en cola")
-                return DestinoDeLaOperacion.REINTENTAR
-            }
-            caja = cajas.firstOrNull { it["id"]?.jsonPrimitive?.contentOrNull == sessionId }
-            if (caja == null && cajas.size < CAJAS_POR_PAGINA_DEL_HISTORIAL) {
-                Log.w(TAG, "⚠️ Cierre de $sessionId con 404 y la caja no está en todo el historial: ya no existe abierta ni cerrada")
-                return DestinoDeLaOperacion.YA_CERRADA
-            }
-            pagina++
-        }
-        val contado = caja["actualAmount"]?.jsonPrimitive?.doubleOrNull?.let { (it * 100).roundToInt() }
-        val quien = caja["closedByStaffId"]?.jsonPrimitive?.contentOrNull
-        val nosotros = quienLaCerroAqui(sessionId)
-        val esNuestro = contado == actualAmountCents &&
-            if (nosotros != null) quien == nosotros else caja["closingNote"]?.jsonPrimitive?.contentOrNull == note
-        if (!esNuestro) return DestinoDeLaOperacion.YA_CERRADA
-        Log.w(TAG, "✅ Cierre de $sessionId: el 404 era el reintento de NUESTRO cierre (se perdió la respuesta); se adopta el corte del servidor")
-        try {
-            adoptServerSession(caja, fotoDeAntes = fotoDeAntes)
-        } catch (e: Exception) {
-            Log.e(TAG, "❌ No se pudo adoptar el corte de $sessionId: ${e.message}")
-        }
-        return DestinoDeLaOperacion.CONFIRMADA
+    /** `corte.cierreAutomatico` del 409 `CAJA_YA_CERRADA`: la cerró el cierre automático del SERVIDOR. Un 404 no trae corte. */
+    private fun seCerroSolaSegun(body: String): Boolean = try {
+        (json.decodeFromString<JsonObject>(body)["corte"] as? JsonObject)?.get("cierreAutomatico")?.jsonPrimitive?.booleanOrNull == true
+    } catch (_: Exception) {
+        false
     }
 
-    /** Quién cerró [sessionId] en ESTE aparato: el evento CLOSE local, o la fila. `null` = no se sabe. */
-    private suspend fun quienLaCerroAqui(sessionId: String): String? = idsRelacionados(sessionId).firstNotNullOfOrNull { id ->
-        dao.getSessionEvents(id).lastOrNull { it.type == CashDrawerEventType.CLOSE.name }?.staffId?.takeIf { it.isNotBlank() }
-            ?: dao.getSession(id)?.closedByStaffId?.takeIf { it.isNotBlank() }
-    }
-
-    /** El id con el que se manda un cierre de la cola: el del servidor si la caja ya tiene alias (Codex t14 r1 #3). */
-    private fun idDelCierre(op: PendingDrawerOp): String =
-        aliasDeCajas().firstOrNull { it.local == op.sessionId }?.servidor ?: op.sessionId
+    /** El id con el que viaja una operación de la cola: el del servidor si su caja ya tiene alias (Codex t14 r1 #3, r2 #3 y #5). */
+    private fun idDelServidor(sessionId: String, sucursal: String = venueId): String =
+        aliasDeCajas(sucursal).firstOrNull { it.local == sessionId }?.servidor ?: sessionId
 
     /**
      * 🔴 La respuesta del cierre trae la caja ENTERA como la cerró el servidor — con los
@@ -3584,14 +3562,20 @@ class CashDrawerRepository @Inject constructor(
     suspend fun getSession(sessionId: String): CashDrawerSessionEntity? = dao.getSession(sessionId)
 
     /**
-     * ¿Este aparato contó esta caja, pero su cierre ya lo había firmado OTRO aparato? (hz:de3ca3e4:D1) Sí si el servidor contestó
-     * [DestinoDeLaOperacion.YA_CERRADA] a su cierre, o si al cerrarla el sondeo ya la había visto cerrada (D9). Lee la marca
-     * durable ([CajaYaCerrada]), no la fila de Room, que el historial reescribe. D6 lo usa para no pedir que se retire nada.
+     * ¿Este aparato contó esta caja, pero su conteo no se guardó porque ya estaba cerrada? (hz:de3ca3e4:D1) Sí sólo si el SERVIDOR
+     * contestó [DestinoDeLaOperacion.YA_CERRADA] a su cierre (otro aparato, el panel o el cierre automático: [seCerroSola]). Lee la
+     * marca durable ([CajaYaCerrada]), no la fila de Room, que el historial reescribe. D6 lo usa para no pedir que se retire nada.
      * Acepta el id local o el del servidor (alias).
      */
     fun laCerroOtroAparato(sessionId: String): Boolean {
         val ids = idsRelacionados(sessionId)
         return cajasYaCerradas().any { it.sessionId in ids }
+    }
+
+    /** La caja con la marca de [laCerroOtroAparato] la cerró el cierre AUTOMÁTICO del servidor, no otro aparato. */
+    fun seCerroSola(sessionId: String): Boolean {
+        val ids = idsRelacionados(sessionId)
+        return cajasYaCerradas().any { it.sessionId in ids && it.sola }
     }
 
     /**
@@ -3629,18 +3613,18 @@ class CashDrawerRepository @Inject constructor(
     )
 
     /** Anota que otro aparato ya había cerrado [sessionId] (sin ver). Una sola marca por caja. */
-    private fun registrarYaCerrada(sessionId: String) = synchronized(candadoDeLaCola) {
+    private fun registrarYaCerrada(sessionId: String, sola: Boolean) = synchronized(candadoDeLaCola) {
         val lista = cajasYaCerradas()
-        if (lista.none { it.sessionId == sessionId }) guardarCajasYaCerradas(lista + CajaYaCerrada(sessionId, System.currentTimeMillis()))
+        if (lista.none { it.sessionId == sessionId }) guardarCajasYaCerradas(lista + CajaYaCerrada(sessionId, System.currentTimeMillis(), sola = sola))
     }
 
     /**
      * El servidor contestó que la caja ya estaba cerrada ([DestinoDeLaOperacion.YA_CERRADA]): queda cerrada aquí, pero sin el conteo
      * de este aparato como si el servidor lo hubiera aceptado. El conteo sigue en su evento CLOSE local, como evidencia.
      */
-    private suspend fun cerradaSinFirmar(sessionId: String) {
+    private suspend fun cerradaSinFirmar(sessionId: String, sola: Boolean) {
         // La marca va PRIMERO y aparte de Room: el historial reescribe esta fila con el corte del otro aparato.
-        registrarYaCerrada(sessionId)
+        registrarYaCerrada(sessionId, sola)
         val fila = idsRelacionados(sessionId).firstNotNullOfOrNull { dao.getSession(it) } ?: return
         dao.updateSession(
             fila.copy(
@@ -3648,10 +3632,10 @@ class CashDrawerRepository @Inject constructor(
                 closedAt = fila.closedAt ?: System.currentTimeMillis(),
                 actualAmountCents = null,
                 overShortCents = null,
-                closingNote = NOTA_CERRADA_EN_OTRO_APARATO,
+                closingNote = if (sola) NOTA_SE_CERRO_SOLA else NOTA_CERRADA_EN_OTRO_APARATO,
             ),
         )
-        Log.w(TAG, "🔒 La caja $sessionId ya la había cerrado otro aparato: este conteo no se guardó en el servidor")
+        Log.w(TAG, "🔒 La caja $sessionId ya estaba cerrada (sola=$sola): este conteo no se guardó en el servidor")
     }
 
     suspend fun computeExpectedAmount(sessionId: String, startingAmountCents: Int): Int {

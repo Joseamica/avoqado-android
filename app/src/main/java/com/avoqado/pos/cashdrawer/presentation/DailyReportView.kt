@@ -44,6 +44,8 @@ import kotlin.math.abs
 @Composable
 fun DailyReportView(
     session: CashDrawerSessionEntity,
+    /** Lo que dice una caja cerrada sin conteo ([CorteTicketBuilder.textoSinConteo]). */
+    textoSinConteo: String = CorteTicketBuilder.SIN_CONTEO,
     events: List<CashDrawerEventEntity>,
     venueName: String = "Avoqado",
     // Payment-method breakdown from the server (card + cash + other) for the
@@ -408,9 +410,9 @@ fun DailyReportView(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else if (CorteTicketBuilder.sinConteo(session)) {
-                        // Su cierre lo firmó otro aparato y aquí no hay conteo: ni sobrante ni faltante (hz:de3ca3e4:D1).
+                        // Cerrada sin conteo: ni sobrante ni faltante (hz:de3ca3e4:D1).
                         Text(
-                            text = CorteTicketBuilder.SIN_CONTEO_CERRO_OTRO,
+                            text = textoSinConteo,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

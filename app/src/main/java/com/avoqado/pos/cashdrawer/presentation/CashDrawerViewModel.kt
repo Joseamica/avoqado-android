@@ -50,6 +50,11 @@ private const val TAG = "💰 CashDrawerVM"
 /** Lo que ve el cajero cuando el servidor dice que la caja que contó ya la había cerrado otro aparato (hz:de3ca3e4:D1). */
 internal const val MENSAJE_CAJA_YA_CERRADA = "Esta caja ya la había cerrado otro aparato. Tu conteo no se guardó."
 
+/** Lo mismo cuando la cerró el cierre AUTOMÁTICO del servidor (409 con `cierreAutomatico`). */
+internal const val MENSAJE_CAJA_SE_CERRO_SOLA = "Esta caja ya se había cerrado sola. Tu conteo no se guardó."
+
+private fun esAvisoDeCajaYaCerrada(mensaje: String?) = mensaje == MENSAJE_CAJA_YA_CERRADA || mensaje == MENSAJE_CAJA_SE_CERRO_SOLA
+
 enum class CashDrawerSection(val label: String) {
     // "Turno en curso": el encabezado de la pantalla ya dice "Turno de caja" (decisión del
     // founder, 27-ago/2-sep) — dejar esta pestaña como "Caja en curso" se leía inconsistente
@@ -242,11 +247,11 @@ class CashDrawerViewModel @Inject constructor(
 
     private fun mostrarAvisoDeCajaYaCerrada(sessionId: String) {
         avisoDeCajaEnPantalla = sessionId
-        errorMessage.value = MENSAJE_CAJA_YA_CERRADA
+        errorMessage.value = if (runCatching { repository.seCerroSola(sessionId) }.getOrDefault(false)) MENSAJE_CAJA_SE_CERRO_SOLA else MENSAJE_CAJA_YA_CERRADA
     }
 
     private fun mostrarElSiguienteAvisoDeCajaYaCerrada() {
-        if (avisoDeCajaEnPantalla != null && errorMessage.value == MENSAJE_CAJA_YA_CERRADA) return
+        if (avisoDeCajaEnPantalla != null && esAvisoDeCajaYaCerrada(errorMessage.value)) return
         runCatching { repository.avisosDeCajaYaCerradaSinVer() }.getOrNull()?.firstOrNull()?.let(::mostrarAvisoDeCajaYaCerrada)
     }
 
@@ -255,7 +260,7 @@ class CashDrawerViewModel @Inject constructor(
      * queda vista (las demás no) y sale la siguiente pendiente. Si otro error lo había tapado, no se vio: sigue pendiente.
      */
     fun cerrarAviso() {
-        val vista = avisoDeCajaEnPantalla?.takeIf { errorMessage.value == MENSAJE_CAJA_YA_CERRADA }
+        val vista = avisoDeCajaEnPantalla?.takeIf { esAvisoDeCajaYaCerrada(errorMessage.value) }
         avisoDeCajaEnPantalla = null
         errorMessage.value = null
         if (vista != null) {
@@ -267,6 +272,14 @@ class CashDrawerViewModel @Inject constructor(
     init {
         alEntrar()
     }
+
+    /**
+     * Qué dice una caja cerrada sin conteo en el historial, el detalle y el papel (Codex t14 r2 #7): «la cerró otro aparato» sólo si
+     * la marca durable lo dice; un cierre automático, o una caja sin marca, dice «Sin conteo» a secas.
+     */
+    fun textoSinConteo(sessionId: String): String = CorteTicketBuilder.textoSinConteo(
+        runCatching { repository.laCerroOtroAparato(sessionId) && !repository.seCerroSola(sessionId) }.getOrDefault(false),
+    )
 
     // La respuesta se anota DENTRO del candado: quien espera ese candado ([sincronizarOUsarLaQueVa]) la lee ya escrita.
     private suspend fun sincronizar(): Boolean =
@@ -906,6 +919,7 @@ class CashDrawerViewModel @Inject constructor(
             val valesSinCobrar = valesSinCobrarParaElCorte(session)
             val data = CorteTicketBuilder.build(
                 session = session,
+                textoSinConteo = textoSinConteo(session.id),
                 events = events,
                 tenders = tenders,
                 venueName = venueName,

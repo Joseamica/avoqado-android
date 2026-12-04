@@ -78,8 +78,10 @@ class CorteTicketBuilderTest {
         paperWidth: PaperWidth = PaperWidth.MM80,
         // El día de los vales: 1-dic-2026 en la zona por defecto de las pruebas (America/Mexico_City empieza a las 06:00 UTC).
         diaDeLosVales: String = "2026-12-01T06:00:00.000Z",
+        textoSinConteo: String = CorteTicketBuilder.SIN_CONTEO,
     ): String = String(
         CorteTicketBuilder.build(
+            textoSinConteo = textoSinConteo,
             session = session,
             events = events,
             tenders = tenders,
@@ -127,7 +129,10 @@ class CorteTicketBuilderTest {
     fun `la caja cerrada sin conteo no inventa conteo ni faltante`() {
         val sinConteo = cerrada.copy(actualAmountCents = null, overShortCents = null)
         val t = papel(session = sinConteo)
-        assertTrue(t.contains("Sin conteo: la cerr"))
+        // Codex t14 r2 #7: sin la marca (p. ej. un cierre automático) dice «Sin conteo» a secas; «otro aparato» sólo con la marca.
+        assertTrue(t.contains("Sin conteo"))
+        assertFalse(t.contains("la cerr"))
+        assertTrue(papel(session = sinConteo, textoSinConteo = CorteTicketBuilder.textoSinConteo(true)).contains("Sin conteo: la cerr"))
         assertFalse("no hay conteo que imprimir", t.contains("Conteo real"))
         assertFalse(t.contains("Faltante"))
         assertFalse(t.contains("Sobrante"))

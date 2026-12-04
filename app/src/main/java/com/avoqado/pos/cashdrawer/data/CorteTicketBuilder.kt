@@ -63,12 +63,16 @@ object CorteTicketBuilder {
     }
 
     /**
-     * Una caja CERRADA sin conteo propio: su cierre lo firmó otro aparato y este no tiene el corte (hz:de3ca3e4:D1). Se dice esto
-     * en vez de «Conteo real $0.00» y NO se calcula sobrante ni faltante: sería un descuadre inventado.
+     * Una caja CERRADA sin conteo (hz:de3ca3e4:D1): se dice esto en vez de «Conteo real $0.00» y NO se calcula sobrante ni faltante,
+     * que sería un descuadre inventado. [SIN_CONTEO_CERRO_OTRO] sólo si la marca durable dice que la cerró otro aparato; un cierre
+     * automático u otra caja sin conteo dice [SIN_CONTEO] (Codex t14 r2 #7).
      */
+    const val SIN_CONTEO = "Sin conteo"
     const val SIN_CONTEO_CERRO_OTRO = "Sin conteo: la cerró otro aparato"
 
-    /** Cerrada y sin conteo: ver [SIN_CONTEO_CERRO_OTRO]. */
+    fun textoSinConteo(laCerroOtroAparato: Boolean): String = if (laCerroOtroAparato) SIN_CONTEO_CERRO_OTRO else SIN_CONTEO
+
+    /** Cerrada y sin conteo: ver [SIN_CONTEO]. */
     fun sinConteo(session: CashDrawerSessionEntity): Boolean = session.closedAt != null && session.actualAmountCents == null
 
     /** La etiqueta corta del papel: cabe en dos columnas de 58 mm con el importe. */
@@ -212,6 +216,8 @@ object CorteTicketBuilder {
          * pendientes sí sale, y lo dice: el papel se archiva y «no se consultó» no puede leerse como «no hubo».
          */
         valesSinCobrar: ValesDelDia? = null,
+        /** Lo que dice una caja cerrada sin conteo ([textoSinConteo]). */
+        textoSinConteo: String = SIN_CONTEO,
     ): ByteArray {
         val fecha = java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy", java.util.Locale("es", "MX"))
         val hora = java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale("es", "MX"))
@@ -365,7 +371,7 @@ object CorteTicketBuilder {
             p.printLine("Cuenta el cajón y cierra la caja para")
             p.printLine("obtener el corte definitivo.")
         } else if (sinConteo(session)) {
-            p.printLine(SIN_CONTEO_CERRO_OTRO)
+            p.printLine(textoSinConteo)
             p.setBold(false)
         } else {
             p.printTwoColumns("Conteo real", money(actual))

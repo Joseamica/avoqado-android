@@ -143,6 +143,7 @@ private fun TabletCashDrawerLayout(
         val isPrintingCorte by viewModel.isPrintingCorte.collectAsState()
         DailyReportView(
             session = reportSession!!,
+            textoSinConteo = viewModel.textoSinConteo(reportSession!!.id),
             events = reportEvents,
             // Sin esto la PANTALLA del corte decía "Avoqado" mientras el ticket
             // impreso llevaba el nombre real del negocio: el mismo corte, dos
@@ -462,6 +463,7 @@ private fun PhoneCashDrawerLayout(
         val isPrintingCorte by viewModel.isPrintingCorte.collectAsState()
         DailyReportView(
             session = reportSession!!,
+            textoSinConteo = viewModel.textoSinConteo(reportSession!!.id),
             events = reportEvents,
             // Sin esto la PANTALLA del corte decía "Avoqado" mientras el ticket
             // impreso llevaba el nombre real del negocio: el mismo corte, dos
@@ -1333,6 +1335,7 @@ private fun HistoryContent(
             items(closedSessions) { session ->
                 ClosedSessionCard(
                     session = session,
+                    textoSinConteo = viewModel.textoSinConteo(session.id),
                     sinConfirmar = porConfirmar?.contains(session.id) ?: true,
                     onClick = { onSessionTap(session) },
                 )
@@ -1346,6 +1349,7 @@ private fun HistoryContent(
 @Composable
 private fun ClosedSessionCard(
     session: CashDrawerSessionEntity,
+    textoSinConteo: String = com.avoqado.pos.cashdrawer.data.CorteTicketBuilder.SIN_CONTEO,
     /** D2: su cierre sigue en la cola (cerrado sin internet). */
     sinConfirmar: Boolean = false,
     onClick: () -> Unit = {},
@@ -1412,7 +1416,7 @@ private fun ClosedSessionCard(
                     )
                     Text(
                         // Cerrada por otro aparato sin conteo aquí: nunca «$0.00» (hz:de3ca3e4:D1).
-                        text = session.actualAmountCents?.let(::formatCurrency) ?: com.avoqado.pos.cashdrawer.data.CorteTicketBuilder.SIN_CONTEO_CERRO_OTRO,
+                        text = session.actualAmountCents?.let(::formatCurrency) ?: textoSinConteo,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
