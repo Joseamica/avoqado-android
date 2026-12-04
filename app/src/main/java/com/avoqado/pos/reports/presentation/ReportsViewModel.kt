@@ -144,9 +144,12 @@ class ReportsViewModel @Inject constructor(
         _selectedPeriod.value = period
         if (period == ReportPeriod.CUSTOM) {
             // Se eligen fechas: el informe que se ve debajo no es de ellas (lo esconde la pantalla) y nada se pide aún.
-            fechasAplicadas = fechasAlAbrirElSelector(fechasElegidas, fechasAplicadas, Instant.now())
-            _customStartDate.value = fechasAplicadas.first
-            _customEndDate.value = fechasAplicadas.second
+            // Con el selector ya abierto, otro toque al calendario no toca lo que el cajero va escribiendo (Codex D12 r4).
+            if (!_showCustomDatePicker.value) {
+                fechasAplicadas = fechasAlAbrirElSelector(fechasElegidas, fechasAplicadas, Instant.now())
+                _customStartDate.value = fechasAplicadas.first
+                _customEndDate.value = fechasAplicadas.second
+            }
             _showCustomDatePicker.value = true
         } else {
             _showCustomDatePicker.value = false

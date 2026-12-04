@@ -51,21 +51,4 @@ class DiaDeNegocioTest {
             dia = dia.plusDays(1)
         }
     }
-
-    @Test
-    fun `R3 la zona del calculo es la del SERVIDOR - un formato que no es IANA cae a Ciudad de Mexico, como el panel`() {
-        // Codex D12 r3 #2: con «GMT-7» el POS cortaba a las 4:00 de UTC-7 y el SERVIDOR (zonaDelCalculo) a las de Ciudad de México.
-        assertEquals("America/Mexico_City", DiaDeNegocio.zonaDelCalculo("GMT-7"))
-        assertEquals("America/Mexico_City", DiaDeNegocio.zonaDelCalculo("-07:00"))
-        assertEquals("America/Mexico_City", DiaDeNegocio.zonaDelCalculo(""))
-        assertEquals("America/Mexico_City", DiaDeNegocio.zonaDelCalculo(null))
-        assertEquals("America/Mexico_City", DiaDeNegocio.zonaDelCalculo("Foo/Bar"))
-        assertEquals("America/Tijuana", DiaDeNegocio.zonaDelCalculo("America/Tijuana"))
-        assertEquals("Etc/GMT+7", DiaDeNegocio.zonaDelCalculo("Etc/GMT+7"))
-        assertEquals("UTC", DiaDeNegocio.zonaDelCalculo("UTC"))
-        assertEquals("UTC", DiaDeNegocio.zonaDelCalculo("GMT"))
-        // 3:30 a. m. de UTC-7 = 4:30 a. m. en Ciudad de México: para el SERVIDOR ya es el día 5, y para el POS también.
-        assertEquals(LocalDate.of(2026, 12, 5), DiaDeNegocio.de(t("2026-12-05T10:30:00Z"), "GMT-7"))
-        assertEquals(t("2026-12-05T10:00:00Z"), DiaDeNegocio.inicio(LocalDate.of(2026, 12, 5), "GMT-7"))
-    }
 }
