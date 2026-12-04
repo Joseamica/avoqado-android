@@ -1011,7 +1011,7 @@ class InventoryRepository @Inject constructor(
             } catch (_: Exception) {
                 null
             }
-            if (delServidor == null || code >= 500 || code == 408 || code == 429) {
+            if (delServidor == null || code in 200..299 || code >= 500 || code == 408 || code == 429) {
                 ponerEnDuda(poId, pendiente.llave)
                 return Result.failure(RecepcionEnDuda())
             }
