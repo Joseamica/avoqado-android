@@ -95,4 +95,36 @@ class CierreConFondoTest {
         assertEquals(PreferenciasDelCierre(), PreferenciasDelCierre.fromJson(null))
         assertEquals("cierreConFondo.v-1", CierreConFondo.llaveDelCierre("v-1"))
     }
+
+    @Test
+    fun `contado igual al fondo no retira nada`() {
+        val c = CuentaDelCierre(100_000, 100_000)
+        assertEquals("No hay nada que retirar: dejas \$1,000.00 en el cajón.", CierreConFondo.textoAntesDeCerrar(c))
+        val despues = "No hay nada que retirar. Quedan \$1,000.00 de fondo para mañana."
+        assertEquals(despues, CierreConFondo.textoDespuesDeCerrar(c, puedeRetirar = true))
+        assertEquals(despues, CierreConFondo.textoDespuesDeCerrar(c, puedeRetirar = false))
+        assertEquals(c, CierreConFondo.cuentaDeLaNota(CierreConFondo.notaDelCierre(null, c)))
+    }
+
+    @Test
+    fun `importe de un millon o mas ida y vuelta`() {
+        val c = CuentaDelCierre(123_456_789, 100_000)
+        val nota = CierreConFondo.notaDelCierre(null, c)
+        assertTrue(nota, nota.startsWith("Contó \$1,234,567.89 · "))
+        assertEquals(c, CierreConFondo.cuentaDeLaNota(nota))
+    }
+
+    @Test
+    fun `nota tecleada con una frase valida gana la ultima`() {
+        val vieja = CierreConFondo.notaDelCierre(null, noAlcanza)
+        assertEquals(alcanza, CierreConFondo.cuentaDeLaNota(CierreConFondo.notaDelCierre(vieja, alcanza)))
+    }
+
+    @Test
+    fun `la frase pegada a otro texto o con salto final no cuenta`() {
+        val frase = "Contó \$3,500.50 · Fondo para mañana: \$1,000.00 · Para retirar: \$2,500.50"
+        assertNull(CierreConFondo.cuentaDeLaNota("x$frase"))
+        assertNull(CierreConFondo.cuentaDeLaNota(frase + "\n"))
+        assertEquals(alcanza, CierreConFondo.cuentaDeLaNota(frase))
+    }
 }
