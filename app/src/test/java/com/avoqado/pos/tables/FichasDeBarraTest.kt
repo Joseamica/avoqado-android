@@ -607,12 +607,17 @@ class FichasDeBarraTest {
         assertEquals(listOf("l2"), m1(conRed).openOrders.map { it.id })
     }
 
-    @Test fun `D16 sin el acuse, si el SERVIDOR ya trae la cuenta en la mesa no se agrega otra`() = runTest {
-        val p = plano(mesa.copy(status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(id = "o-real", orderNumber = "ORD-9"))), ficha(1))
+    @Test fun `D16 con otra cuenta del SERVIDOR en la mesa la apertura pendiente se ve igual que si su tarjeta se hubiera guardado`() = runTest {
+        // La del SERVIDOR puede ser de otra caja (Codex D16 r1 #2): no se esconde la propia; con el acuse se queda una (preserveLocalChecks).
+        val p = plano(mesa.copy(status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(id = "o-otra", orderNumber = "ORD-9"))), ficha(1))
         p.pendientes += AperturaPendiente(tableId = "m1", localOrderId = "l2", covers = 4, creadaEnMillis = 1_795_000_000_000L)
         val r = p.repo()
         r.refresh("v").getOrThrow()
-        assertEquals(listOf("o-real"), r.tables.value.first { it.id == "m1" }.openOrders.map { it.id })
+        assertEquals(listOf("o-otra", "l2"), r.tables.value.first { it.id == "m1" }.openOrders.map { it.id })
+        // Llega el acuse (el borrador liga l2 → o-otra porque el SERVIDOR la adoptó): queda una sola.
+        p.pendientes.clear(); p.promovidas["l2"] = "o-otra"
+        r.refresh("v").getOrThrow()
+        assertEquals(listOf("o-otra"), r.tables.value.first { it.id == "m1" }.openOrders.map { it.id })
     }
 
     @Test fun `r6-R3 sin el acuse, si el SERVIDOR ya trae a Juan en esa ficha no se agrega otra tarjeta`() = runTest {

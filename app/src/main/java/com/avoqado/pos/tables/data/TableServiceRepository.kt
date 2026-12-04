@@ -594,12 +594,11 @@ class TableServiceRepository @Inject constructor(
             if (result.any { t -> t.openOrders.any { it.id in ids } || t.currentOrder?.id in ids } || marcas.any { m -> m.ids.any { it in ids } }) continue
             val ficha = result.firstOrNull { it.id == a.tableId } ?: continue
             if (!ficha.isTabSlot && a.confirmada) continue // D16: una mesa del plano sólo se rearma desde una apertura que no ha subido
-            if (!a.confirmada) {
-                // Sin el acuse, la cuenta del SERVIDOR que ya está ahí es ésta: en una ficha, la del mismo nombre; en una mesa del plano,
-                // cualquiera (el SERVIDOR adopta la cuenta viva de la mesa, y con otra cuenta la mesa ya se ve ocupada).
-                val gemela = (ficha.openOrders.filter { !it.isProvisional && (!ficha.isTabSlot || it.name == a.nombre) }.map { it.id } +
-                    listOfNotNull(ficha.currentOrder?.id?.takeIf { !ficha.isTabSlot })).firstOrNull { it !in ligadas }
-                if (gemela != null) { ligadas += gemela; continue }
+            // D16: una mesa del plano queda igual que si su tarjeta se hubiera guardado (sin «gemela»: la cuenta del SERVIDOR que ya esté
+            // en la mesa puede ser de otra caja, Codex D16 r1 #2; con el acuse perdido se ven las dos hasta el acuse, como hoy).
+            if (!a.confirmada && ficha.isTabSlot) {
+                val gemela = ficha.openOrders.firstOrNull { !it.isProvisional && it.name == a.nombre && it.id !in ligadas }
+                if (gemela != null) { ligadas += gemela.id; continue }
             }
             val abiertaEn = java.time.Instant.ofEpochMilli(a.creadaEnMillis).toString()
             // Como la deja [markTableOccupiedLocally]: la ficha enseña su hora como `createdAt`; la mesa del plano, sólo la local.
