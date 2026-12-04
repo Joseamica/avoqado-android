@@ -935,11 +935,6 @@ class InventoryRepository @Inject constructor(
     /** Los envíos de «Confirmar recepcion» sin respuesta definitiva, por orden de compra. */
     val recepcionesPendientes: StateFlow<Map<String, RecepcionPendiente>> = _recepcionesPendientes.asStateFlow()
 
-    /** «Descartar» del gerente: el número se suelta y el siguiente envío lleva otro. */
-    fun descartarRecepcion(poId: String) {
-        _recepcionesPendientes.update { it - poId }
-    }
-
     private fun soltarRecepcion(poId: String, llave: String) {
         _recepcionesPendientes.update { m -> if (m[poId]?.llave == llave) m - poId else m }
     }
@@ -1023,8 +1018,13 @@ class InventoryRepository @Inject constructor(
                         RecepcionYaResuelta(extractApiMessage(body, fallback = "La orden cambió. Vuelve a abrirla.")),
                     )
                 }
-                // Sin duda, un rechazo se porta como hoy; con duda, el primer envío todavía puede haber entrado.
-                else -> if (!pendiente.enDuda) soltarRecepcion(poId, pendiente.llave)
+                // El SERVIDOR revisa la constancia ANTES que todo lo demás: con el mismo cuerpo, otro rechazo prueba que no
+                // entró, así que se suelta (sin «Descartar», el aviso no tendría salida). Sólo 401/403 llegan antes de esa
+                // revisión: con duda, el número se queda para que otra sesión o el PIN de gerente lo confirme.
+                else -> if (!pendiente.enDuda || code !in setOf(401, 403)) {
+                    soltarRecepcion(poId, pendiente.llave)
+                    if (pendiente.enDuda) fetchPurchaseOrders()
+                }
             }
             Result.failure(Exception(extractApiMessage(body, fallback = "Error al recibir mercancía ($code)")))
         } catch (e: kotlinx.coroutines.CancellationException) {

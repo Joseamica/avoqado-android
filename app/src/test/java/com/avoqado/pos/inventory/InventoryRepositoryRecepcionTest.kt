@@ -87,21 +87,6 @@ class InventoryRepositoryRecepcionTest {
     }
 
     @Test
-    fun `P1 corregir la cantidad con la duda abierta manda el cuerpo nuevo con el mismo numero`() = runBlocking {
-        server.enqueue(error(503, """{"message":"Servicio no disponible"}"""))
-        repo.receivePurchaseOrder("po-1", dos)
-        val llave = recepcion().getHeader("Idempotency-Key")
-
-        server.enqueue(MockResponse().setBody("""{"success":true}"""))
-        listaDeOrdenes()
-        repo.receivePurchaseOrder("po-1", tres)
-
-        val segunda = recepcion()
-        assertEquals(llave, segunda.getHeader("Idempotency-Key"))
-        assertTrue(segunda.body.readUtf8().contains("\"receivedQuantity\":3"))
-    }
-
-    @Test
     fun `sin duda un rechazo del servidor se porta como hoy y suelta el numero`() = runBlocking {
         server.enqueue(error(400, """{"message":"No se puede recibir 2 KILOGRAM de \"Harina\": excede la cantidad ordenada"}"""))
         val r = repo.receivePurchaseOrder("po-1", dos)
@@ -117,7 +102,7 @@ class InventoryRepositoryRecepcionTest {
     }
 
     @Test
-    fun `P1 con la duda abierta un rechazo del servidor NO suelta el numero`() = runBlocking {
+    fun `P1 con la duda abierta un 403 conserva el numero para otra sesion o el PIN`() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         repo.receivePurchaseOrder("po-1", dos)
         val llave = recepcion().getHeader("Idempotency-Key")
@@ -178,17 +163,17 @@ class InventoryRepositoryRecepcionTest {
     }
 
     @Test
-    fun `descartar borra el pendiente y el siguiente envio lleva otro numero`() = runBlocking {
+    fun `P1 con la duda abierta otro rechazo del servidor prueba que no entro y suelta el numero`() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         repo.receivePurchaseOrder("po-1", dos)
         val llave = recepcion().getHeader("Idempotency-Key")
 
-        repo.descartarRecepcion("po-1")
-        assertNull(repo.recepcionesPendientes.value["po-1"])
-
-        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+        server.enqueue(error(400, """{"message":"No se puede recibir stock en estado CANCELLED"}"""))
         listaDeOrdenes()
-        repo.receivePurchaseOrder("po-1", dos)
-        assertNotEquals(llave, recepcion().getHeader("Idempotency-Key"))
+        val r = repo.receivePurchaseOrder("po-1", dos)
+
+        assertEquals(llave, recepcion().getHeader("Idempotency-Key"))
+        assertEquals("No se puede recibir stock en estado CANCELLED", r.exceptionOrNull()!!.message)
+        assertNull(repo.recepcionesPendientes.value["po-1"])
     }
 }

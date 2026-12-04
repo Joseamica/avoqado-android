@@ -34,7 +34,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
-import com.avoqado.pos.inventory.data.RecepcionPendiente
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
@@ -48,8 +47,6 @@ fun ReceiveStockSheet(
     order: PurchaseOrder,
     viewModel: InventoryViewModel,
     onDismiss: () -> Unit,
-    // «Corregir» de una recepción sin confirmar: la hoja abre con sus cantidades y el envío lleva su mismo número.
-    pendiente: RecepcionPendiente? = null,
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
 
@@ -61,8 +58,7 @@ fun ReceiveStockSheet(
         mutableStateMapOf<String, String>().apply {
             order.items.forEach { item ->
                 val remaining = (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0)
-                val guardada = pendiente?.items?.firstOrNull { it.purchaseOrderItemId == item.id }?.receivedQuantity
-                put(item.id, (if (pendiente != null) guardada ?: 0 else remaining).toString())
+                put(item.id, remaining.toString())
             }
         }
     }
@@ -152,9 +148,9 @@ fun ReceiveStockSheet(
                     onReceivedChange = { text ->
                         // Only allow digits
                         val filtered = text.filter { it.isDigit() }
-                        // En «Corregir» no se recorta: «Por recibir» ya bajó si lo primero entró (r4 #3).
-                        val tecleada = filtered.toIntOrNull() ?: 0
-                        val normalized = (if (pendiente != null) tecleada else tecleada.coerceAtMost(maxReceivable)).toString()
+                        val normalized = (filtered.toIntOrNull() ?: 0)
+                            .coerceAtMost(maxReceivable)
+                            .toString()
                         receivedQuantities[item.id] = normalized
                     },
                 )
@@ -167,17 +163,14 @@ fun ReceiveStockSheet(
             PrimaryButton(
                 text = if (isSaving) "Enviando..." else "Confirmar recepcion",
                 onClick = {
-                    // Con una recepción sin confirmar, decide el SERVIDOR (puede contestar «ya entró» con la orden «Recibida»).
-                    if (pendiente == null && !order.canReceiveStock) {
+                    if (!order.canReceiveStock) {
                         viewModel.showError("La orden debe estar enviada antes de recibir mercancía")
                         return@PrimaryButton
                     }
                     val receiveItems = order.items.mapNotNull { item ->
                         val maxReceivable = (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0)
-                        val tecleada = receivedQuantities[item.id]?.toIntOrNull() ?: 0
-                        // Con una recepción sin confirmar no se recorta: si ya entró, «Por recibir» bajó y recortar
-                        // dejaría la hoja sin nada que mandar. El SERVIDOR decide con el número (ya entró / 409).
-                        val qty = if (pendiente != null) tecleada else tecleada.coerceAtMost(maxReceivable)
+                        val qty = (receivedQuantities[item.id]?.toIntOrNull() ?: 0)
+                            .coerceAtMost(maxReceivable)
                         if (qty > 0) {
                             ReceiveItemRequest(
                                 purchaseOrderItemId = item.id,
@@ -197,7 +190,7 @@ fun ReceiveStockSheet(
                 },
                 enabled = !isSaving && receivedQuantities.values.any {
                     (it.toIntOrNull() ?: 0) > 0
-                } && (pendiente != null || order.canReceiveStock),
+                } && order.canReceiveStock,
                 isLoading = isSaving,
                 fullWidth = true,
             )

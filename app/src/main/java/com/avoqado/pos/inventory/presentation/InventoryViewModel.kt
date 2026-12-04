@@ -516,7 +516,6 @@ class InventoryViewModel @Inject constructor(
     /** Un toque a la vez: mientras una recepción viaja, otro toque no hace nada (no basta con apagar el botón). */
     private var recepcionEnVuelo = false
 
-    fun descartarRecepcion(poId: String) = repository.descartarRecepcion(poId)
 
     /** «Confirmar» del aviso: manda el cuerpo guardado, tal cual, con su mismo número. */
     fun confirmarRecepcionPendiente(poId: String) {

@@ -47,7 +47,7 @@ fun PurchaseOrderDetailView(
 ) {
     var showReceiveSheet by remember { mutableStateOf(false) }
     val isSaving by viewModel.isSaving.collectAsState()
-    // Una recepción cuya respuesta se perdió (hz:a66e7173:D1, 2a): el gerente la ve y decide.
+    // Una recepción cuya respuesta se perdió (hz:a66e7173:D1, 2a): el gerente la ve y la confirma.
     val pendientes by viewModel.recepcionesPendientes.collectAsState()
     val pendiente = pendientes[order.id]
     val error by viewModel.errorMessage.collectAsState()
@@ -57,7 +57,6 @@ fun PurchaseOrderDetailView(
         ReceiveStockSheet(
             order = order,
             viewModel = viewModel,
-            pendiente = pendiente,
             onDismiss = { showReceiveSheet = false },
         )
     } else if (error != null && pendiente != null) {
@@ -213,8 +212,6 @@ fun PurchaseOrderDetailView(
                 order = order,
                 enviando = isSaving,
                 onConfirmar = { viewModel.confirmarRecepcionPendiente(order.id) },
-                onCorregir = { showReceiveSheet = true },
-                onDescartar = { viewModel.descartarRecepcion(order.id) },
             )
         }
 
@@ -250,7 +247,8 @@ fun PurchaseOrderDetailView(
                             isLoading = isSaving,
                         )
                     }
-                    order.canReceiveStock -> {
+                    // Con una recepción sin confirmar no se abre otra: tendría otro número y podría sumar dos veces.
+                    order.canReceiveStock && pendiente == null -> {
                         PrimaryButton(
                             text = "Recibir mercancía",
                             onClick = { showReceiveSheet = true },
