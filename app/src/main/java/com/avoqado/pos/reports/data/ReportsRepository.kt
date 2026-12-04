@@ -16,6 +16,7 @@ import com.avoqado.pos.reports.data.model.ConsultaDeInforme
 import com.avoqado.pos.reports.data.model.InformeConsultado
 import com.avoqado.pos.reports.data.model.HourlySales
 import com.avoqado.pos.reports.data.model.PaymentMethodBreakdown
+import com.avoqado.pos.reports.data.model.conTarjetasEnUnRenglon
 import com.avoqado.pos.reports.data.model.PeriodSales
 import com.avoqado.pos.reports.data.model.ReportData
 import com.avoqado.pos.reports.data.model.SalesSummaryReport
@@ -354,7 +355,8 @@ internal fun leerResumenDeVentas(body: String): Pair<SalesSummaryReport?, List<P
         // Una lista de ventas vacía también manda: no revivir las cargas de byPaymentMethod.
         val methods = data["salesByPaymentMethod"]?.takeUnless { it == kotlinx.serialization.json.JsonNull }
             ?: data["byPaymentMethod"]?.takeUnless { it == kotlinx.serialization.json.JsonNull }
-        val paymentMethods = methods?.jsonArray?.map { parsePaymentMethodBreakdown(it.jsonObject) } ?: emptyList()
+        val paymentMethods = methods?.jsonArray?.map { parsePaymentMethodBreakdown(it.jsonObject) }?.conTarjetasEnUnRenglon()
+            ?: emptyList()
         Pair(summary, paymentMethods)
     } catch (_: Exception) {
         null
