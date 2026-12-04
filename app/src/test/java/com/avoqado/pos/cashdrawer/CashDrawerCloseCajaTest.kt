@@ -428,6 +428,27 @@ class CashDrawerCloseCajaTest {
         assertFalse(repo.tieneCierrePendiente(local))
     }
 
+    /** Un cierre viejo SIN llave (encolado antes de esta versión) con 404: como en develop, sale de la cola con su conteo, sin marca ni aviso. */
+    @Test
+    fun `cierre viejo sin llave con 404 sale de la cola sin marca ni aviso`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)).copy(status = "CLOSED", closedAt = haceMinutos(2), actualAmountCents = 480_000))
+        val almacen = Almacen()
+        val repo = repo(almacen, cliente(mutableListOf()) { mapOf("/cash-drawer/close" to noHayCaja) }, dao)
+        almacen.cola = Json.encodeToString(
+            ListSerializer(PendingDrawerOp.serializer()),
+            listOf(PendingDrawerOp("CLOSE", barra, 480_000, null, null, haceMinutos(1))),
+        )
+
+        repo.reproducirPendientes()
+
+        assertFalse("sale de la cola", repo.tieneCierrePendiente(barra))
+        assertTrue(repo.operacionesRechazadas().isEmpty())
+        assertFalse("sin marca", repo.laCerroOtroAparato(barra))
+        assertTrue("sin aviso", repo.avisosDeCajaYaCerradaSinVer().isEmpty())
+        assertEquals("se conserva el conteo local", 480_000, dao.getSession(barra)?.actualAmountCents)
+    }
+
     /** Codex t14 r2 #5: un ingreso encolado con el id provisional sale con el del servidor. */
     @Test
     fun `el ingreso encolado con el id provisional sale con el del servidor`() = runTest {

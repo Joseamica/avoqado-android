@@ -3496,10 +3496,13 @@ class CashDrawerRepository @Inject constructor(
                 response.code to (response.body?.string() ?: "")
             }
 
-            clasificarRespuestaDelServer("CLOSE", code, codigoDeNegocio(body)).also {
+            // Un cierre SIN llave (encolado antes de esta versión) no sabe distinguir su respuesta perdida de un cierre ajeno: su 404
+            // se queda como en develop, confirmado con el conteo local, sin marca ni aviso. YA_CERRADA sólo sale de un cierre con llave.
+            val destino = if (localId == null && code == 404) DestinoDeLaOperacion.CONFIRMADA else clasificarRespuestaDelServer("CLOSE", code, codigoDeNegocio(body))
+            destino.also {
                 when (it) {
                     DestinoDeLaOperacion.CONFIRMADA -> {
-                        adoptarCajaCerrada(sessionId, body, fotoDeAntes)
+                        if (code in 200..299) adoptarCajaCerrada(sessionId, body, fotoDeAntes)
                         Log.d(TAG, "✅ Cierre aceptado por el server ($sessionId, $code)")
                     }
                     DestinoDeLaOperacion.RECHAZADA -> Log.e(TAG, "🛑 Cierre RECHAZADO por el server ($code) — $body")
