@@ -39,10 +39,13 @@ object TextosDelSello {
      * `UNCHECKED` (el servidor no pudo comprobar a tiempo) → null: el aviso sólo enseña el avance, sin prometer ni negar.
      * [califica] = la cuenta trae algo de lo que el negocio dijo que da sello (`ventaCalifica`): va después de «sellos apagados» y
      * antes del tope del día, y no depende del pronóstico (la regla se lee aparte, así que vale aunque salga `UNCHECKED`).
+     * [puedeQuedarSinSello] = el premio o un descuento de la cuenta puede dejar en $0 lo único que da sello (`puedeDejarSinSello`):
+     * se calla la PROMESA «le suma otro» (sólo queda el avance); lo negativo del programa se sigue diciendo.
      */
-    fun estaCompra(pronostico: StampThisSale?, califica: Boolean = true): String? = when {
+    fun estaCompra(pronostico: StampThisSale?, califica: Boolean = true, puedeQuedarSinSello: Boolean = false): String? = when {
         pronostico != null && !pronostico.willStamp && pronostico.reason == "STAMPS_DISABLED" -> ESTA_COMPRA_SELLOS_APAGADOS
         !califica -> ESTA_COMPRA_NO_SUMA
+        (pronostico == null || pronostico.willStamp) && puedeQuedarSinSello -> null
         pronostico == null || pronostico.willStamp -> ESTA_COMPRA_SUMA
         pronostico.reason == "DAILY_LIMIT_REACHED" -> ESTA_COMPRA_YA_SELLO_HOY
         pronostico.reason == "UNCHECKED" -> null

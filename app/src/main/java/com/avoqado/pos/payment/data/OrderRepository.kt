@@ -652,6 +652,12 @@ class OrderRepository @Inject constructor(
             stampRewardId: String? = null,
             /** Cuánto descontó la caja por el premio al cobrar (centavos). Ver `stampRewardExpectedDiscount` en el servidor. */
             stampRewardExpectedDiscount: Int? = null,
+            /**
+             * Ronda 1, C3: manda el esperado `0` en vez de omitirlo. Sólo el cobro con saldo de regalo: ahí el 0 significa «la pantalla
+             * muestra el total SIN descontar el premio» y el SERVIDOR contesta el 409 con el monto real ANTES de debitar (sin él, el 422
+             * «el saldo no paga de más» se repite). Las demás rutas lo omiten como siempre.
+             */
+            stampRewardExpectedZeroExplicit: Boolean = false,
             /** Sólo la cola sin red y la reserva del efectivo: «la venta ya ocurrió», el servidor nunca la rechaza por precio. */
             isOfflineReplay: Boolean = false,
             /** Epoch ms del aparato al CAPTURAR la venta (una sola vez). Viaja sólo con [isOfflineReplay]. */
@@ -847,7 +853,8 @@ class OrderRepository @Inject constructor(
                     put("stampRewardPartsAware", true)
                     // Si el servidor no lo confirma igual (pasa al reconectar una venta cobrada sin red),
                     // lo deja en la bitácora en vez de dejar la cuenta debiendo en silencio.
-                    stampRewardExpectedDiscount?.takeIf { d -> d > 0 }?.let { d -> put("stampRewardExpectedDiscount", d) }
+                    stampRewardExpectedDiscount?.takeIf { d -> d > 0 || (d == 0 && stampRewardExpectedZeroExplicit) }
+                        ?.let { d -> put("stampRewardExpectedDiscount", d) }
                 }
                 request.splitType?.let { put("splitType", it) }
                 request.note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it) }

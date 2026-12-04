@@ -118,6 +118,28 @@ class CobroConSaldoCoordinatorTest {
             store.quitar(store.delNegocio("a").single().llave)
         }
     }
+    @Test fun c4ElMontoCorregidoDelPremioSobreviveALaRecuperacionDiferida() = runBlocking {
+        val premio = com.avoqado.pos.loyalty.data.PremioPorAplicar("rw1", "Café gratis", "FREE_PRODUCT", null,
+            partes = listOf(com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO", productId = "p-cafe", nombre = "Café")))
+        val cafe = com.avoqado.pos.pos.data.model.CartItem(id = "cafe", type = com.avoqado.pos.pos.data.model.CartItemType.ProductItem("p-cafe"),
+            name = "Café", unitPrice = 4500)
+        val conPremio = FotoDeLaVenta(items = listOf(cafe), pendingStampReward = premio)
+        server.enqueue(respuesta(409, """{"message":"x","code":"STAMP_REWARD_AMOUNT_CHANGED","details":{"discount":40}}"""))
+        ocupado = true  // el carrito ya trae otra venta: la venta se queda «por recuperar»
+
+        val r = coordinator.cobrarNuevaCuenta("a", buildJsonObject { put("items", JsonArray(emptyList())) }, conPremio, prueba, 8000, 0,
+            vaciarCarrito = { vaciados++ }, regresarAlCarrito = { entregadas++; !ocupado })
+        assertTrue("$r", r is DesenlaceDeCobro.Rechazado)
+        assertEquals("STAMP_REWARD_AMOUNT_CHANGED", (r as DesenlaceDeCobro.Rechazado).codigo)
+        val s = store.delNegocio("a").single(); assertTrue(s.porRecuperar)
+
+        ocupado = false
+        var recibida: FotoDeLaVenta? = null
+        assertEquals(Recuperacion.RECUPERADA, coordinator.recuperarVenta(s.llave, { true }, { recibida = it; true }))
+        val estado = recibida!!.aCartState()
+        assertEquals("la venta recuperada ya trae el monto corregido: no hay un segundo 409", 4000, estado.stampRewardCents)
+        assertEquals("FREE_PRODUCT", estado.pendingStampReward?.tipo)
+    }
     @Test fun rechazoDefinitivoT1SueltaAntesDeEntregar() = runBlocking {
         server.enqueue(rechazo()); assertTrue(nueva() is DesenlaceDeCobro.Rechazado)
         assertEquals(1, entregadas); assertEquals(1, vaciados); assertTrue(store.delNegocio("a").isEmpty())

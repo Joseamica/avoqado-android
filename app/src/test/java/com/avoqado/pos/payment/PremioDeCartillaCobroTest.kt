@@ -620,6 +620,57 @@ class PremioDeCartillaCobroTest {
         assertEquals("un premio no aplicado no descuenta nada", 0, orden.stampReward?.discountCents)
     }
 
+    // MARK: - Ronda 1 (hz:ca384958:D2) · C2: un premio que se quedó en el carrito sin viajar no se salta el total del SERVIDOR
+
+    private val parteDePan = com.avoqado.pos.loyalty.data.ParteDelPremio(tipo = "PRODUCTO", productId = "p-pan", nombre = "Pan")
+
+    /** $100 de café, un cupón que la caja estima en $10 y un premio de pan al que le falta su pieza (no viaja). */
+    private fun carritoConCuponYPremioSinPieza() = CartState(
+        items = listOf(cafe), orderDiscount = cuponDiez, pendingStampReward = premioDeCafe(parteDePan),
+    )
+
+    @Test
+    fun `C2 un premio que no viajo no se salta el total que confirma el servidor`() = runTest {
+        val carrito = carritoConCuponYPremioSinPieza()
+        assertEquals("el premio sin pieza no resta nada: la caja estima \$90", 9000, carrito.totalCents)
+        val premioEnviado = slot<String?>()
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), captureNullable(premioEnviado), any(), capturedVenueId = any())
+        } returns ordenConTotal(80.0)
+        val monto = slot<Int>()
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), capture(monto), any(), any(), any(), any())
+        } returns TerminalPaymentResult.Error("Terminal timeout")
+
+        paymentViewModel.startPaymentFlow(carrito)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertNull("el premio no viaja", premioEnviado.captured)
+        assertEquals("el cupón ahora descuenta \$20: se cobra lo que confirma el SERVIDOR", 8000, monto.captured)
+        assertTrue("el aviso del premio va por separado", paymentViewModel.avisoDelPremio.value!!.contains("Agrega Pan para usar el premio"))
+    }
+
+    @Test
+    fun `C2 en pago dividido el primer abono no pasa del saldo que confirma el servidor`() = runTest {
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+        } returns ordenConTotal(40.0)
+        val monto = slot<Int>()
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), capture(monto), any(), any(), any(), any())
+        } returns TerminalPaymentResult.Error("Terminal timeout")
+
+        paymentViewModel.setSplitConfig(type = "CUSTOMAMOUNT", customAmountCents = 5000)
+        paymentViewModel.startPaymentFlow(carritoConCuponYPremioSinPieza())
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals("la venta entera sólo vale \$40: el abono de \$50 no se manda", 4000, monto.captured)
+    }
+
     // MARK: - Andamiaje
 
     private val orderRepository = mockk<OrderRepository>(relaxed = true)

@@ -49,7 +49,10 @@ data class ScannedReward(
      * el canje lo rechazaría con `STAMP_REWARD_PARTS_UNREADABLE`.
      */
     val partsUnreadable: Boolean? = null,
-)
+) {
+    /** El servidor lo marcó ilegible, o trae una parte sin `tipo` o `nombre` (ronda 1, C8): no se ofrece y los demás premios siguen. */
+    val ilegible: Boolean get() = partsUnreadable == true || parts?.any { !it.legible } == true
+}
 
 /**
  * D50 (hz:b37dd7ea:D50): si una venta de AHORA le suma sello, según el servidor (la misma regla que usa al sellar: plan,

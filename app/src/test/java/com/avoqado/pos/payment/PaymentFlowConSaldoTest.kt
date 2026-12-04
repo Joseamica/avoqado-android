@@ -347,6 +347,44 @@ class PaymentFlowConSaldoTest {
         assertEquals("ahora declara lo que dijo el servidor",4000,segunda.getValue("stampRewardExpectedDiscount").jsonPrimitive.int)
         assertNotEquals(primera.getValue("idempotencyKey").jsonPrimitive.content,segunda.getValue("idempotencyKey").jsonPrimitive.content)
     }
+    // MARK: - Ronda 1 (hz:ca384958:D2): C3 y C4
+
+    /** C3: la caja no puede estimar el premio (foto de la categoría omitida): «Se calcula al cobrar». */
+    private fun premioPorConfirmar()=com.avoqado.pos.loyalty.data.PremioPorAplicar("rw1","Café gratis","FREE_PRODUCT",null,
+        partes=listOf(com.avoqado.pos.loyalty.data.ParteDelPremio("CATEGORIA",categoryId="c-cafes",nombre="Cafés",productIds=null)))
+    private fun conductaDelRechazo409(descuento:Int)="""{"message":"El premio ahora descuenta ${'$'}$descuento.00: revisa el cobro","code":"STAMP_REWARD_AMOUNT_CHANGED","details":{"discount":$descuento}}"""
+
+    @Test fun c3ElSaldoConElPremioPorConfirmarMandaElEsperadoCeroExplicitoYElRechazoActualizaElMonto()=runTest {
+        cart=cart.copy(items=cart.items+CartItem(id="cafe",type=CartItemType.ProductItem("p-cafe"),name="Café",unitPrice=4500,categoryId="c-cafes"),
+            pendingStampReward=premioPorConfirmar())
+        assertEquals("«Se calcula al cobrar»",0,cart.stampRewardCents)
+        server.enqueue(response(409,conductaDelRechazo409(45)))
+        val r=vm().cobrarConSaldo(identified,8000)
+        assertTrue("$r",r is DesenlaceDeCobro.Rechazado)
+        val body=Json.parseToJsonElement(server.takeRequest(1,TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertEquals("rw1",body.getValue("stampRewardId").jsonPrimitive.content)
+        assertEquals("el 0 explícito: el SERVIDOR contesta el 409 antes de debitar, no el 422 de «no paga de más»",
+            0,body.getValue("stampRewardExpectedDiscount").jsonPrimitive.int)
+        assertEquals("la venta vuelve con el monto que dijo el SERVIDOR",4500,cart.stampRewardCents)
+    }
+
+    /** C4: tras el 409 el premio sigue siendo «producto gratis» con sus partes; el monto corregido vale sólo para ESA cuenta. */
+    @Test fun c4TrasElRechazoElPremioSigueSiendoProductoGratisConSusPartes()=runTest {
+        cart=cart.copy(items=cart.items+cafeEnLaCuenta(),pendingStampReward=premioDeCafe)
+        server.enqueue(response(409,conductaDelRechazo409(40)))
+        assertTrue(vm().cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Rechazado)
+        assertEquals(4000,cart.stampRewardCents)
+        assertEquals("FREE_PRODUCT",cart.pendingStampReward?.tipo)
+        assertNotNull("«Por producto» sigue en gris mientras haya premio de producto gratis",cart.razonSinPorProducto)
+
+        val sinCafe=cart.copy(items=cart.items.filter { it.id!="cafe" })
+        assertEquals("quitar el café vuelve a decir qué agregar","Agrega Café para usar el premio",sinCafe.faltanteDelPremio)
+        assertFalse(sinCafe.premioAplica);assertEquals(0,sinCafe.stampRewardCents)
+
+        val conOtroRenglon=cart.copy(items=cart.items+CartItem(id="pan",type=CartItemType.ProductItem("p-pan"),name="Pan",unitPrice=2000))
+        assertEquals("al editar la venta la caja vuelve a estimar con la parte (el café), no con el monto viejo",
+            4500,conOtroRenglon.stampRewardCents)
+    }
     @Test fun unCobroQueEmpezoAntesNoSeMandaSiCambioLaVenta()=runTest {
         val subject=vm();cart=cart.copy(creacionIncierta="creation-in-flight")
         val r=subject.cobrarConSaldo(identified,8000);assertEquals(DesenlaceDeCobro.NoSalio(TextosDeTarjetas.VENTA_LOCAL_SIN_COBROS),r)

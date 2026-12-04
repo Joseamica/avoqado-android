@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
 import com.avoqado.pos.loyalty.data.premioParaOfrecer
+import com.avoqado.pos.loyalty.data.puedeDejarSinSello
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
 import com.avoqado.pos.loyalty.data.ventaCalifica
 import com.avoqado.pos.loyalty.domain.TextosDelSello
@@ -1836,11 +1837,18 @@ fun CheckoutScreen(
         // sin comprobar: sólo el avance). Y nunca en una venta que ya se cobra por partes (Codex D50 r2): esa venta ya tiene su
         // cliente y su sello es de quien la abrió, no necesariamente de quien se escanea ahora.
         // Fase 1: «no suma sello» cuando la cuenta no trae nada de lo que el negocio dijo que da sello.
+        // Ronda 1, C7: con el premio que se ofrece (o el que ya está aplicado) o un descuento de la cuenta, ¿queda en $0 lo único que da
+        // sello? Entonces no se promete «le suma otro»: sólo el avance.
         val estaCompra = if (!puedeCambiarPremio) {
             ""
         } else {
-            TextosDelSello.estaCompra(tarjeta.stampThisSale, califica = ventaCalifica(tarjeta.earnRule, cartState.items))
-                ?.let { " · $it" } ?: ""
+            val sinSello = puedeDejarSinSello(
+                tarjeta.earnRule, cartState.items, premio?.comoPremioPorAplicar() ?: cartState.pendingStampReward,
+                cartState.orderDiscount, cartState.orderDiscountCents,
+            )
+            TextosDelSello.estaCompra(
+                tarjeta.stampThisSale, califica = ventaCalifica(tarjeta.earnRule, cartState.items), puedeQuedarSinSello = sinSello,
+            )?.let { " · $it" } ?: ""
         }
         val detalle = if (premio != null) {
             // El premio se dice PRIMERO: es lo único que el cajero tiene que accionar,

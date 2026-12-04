@@ -4154,7 +4154,7 @@ class PaymentFlowViewModel @Inject constructor(
                 val vaciar = vaciarDeSaldo ?: return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 val payload = Json.parseToJsonElement(OrderRepository.buildCreateOrderPayload(buildOrderRequest(snapshot),selectedStaffId(),attachedCustomerId,
                     orderType=snapshot.orderType,stampRewardId=snapshot.pendingStampReward?.id?.takeIf { snapshot.premioAplica },
-                    stampRewardExpectedDiscount=snapshot.stampRewardCents)).jsonObject
+                    stampRewardExpectedDiscount=snapshot.stampRewardCents,stampRewardExpectedZeroExplicit=true)).jsonObject
                 var identidadEntregada: String? = null
                 coordinator.cobrarNuevaCuenta(venue,payload,foto,identificada.prueba,montoCents,monto.propinaCents,vaciar,
                     destinoVigente = { viewModelScope.isActive && identidadEntregada != null && ventaVivaDeSaldo?.invoke()?.identidadDeVenta == identidadEntregada }) { photo ->
@@ -9391,25 +9391,35 @@ class PaymentFlowViewModel @Inject constructor(
         // CONFIRMÓ. Va antes que la promoción porque el total del servidor tras el canje no es
         // de fiar todavía (pierde descuento de cuenta y propina). Ver `cobroConPremio`.
         val carrito = cartState
-        if (carrito?.pendingStampRewardId != null) {
-            // Si el premio no viajó porque a la cuenta le falta su pieza, el aviso dice ESO (no «el servidor no lo confirmó»).
-            val resultado = response.data?.stampReward
-                ?: carrito.faltanteDelPremio?.let { StampRewardOnOrder(applied = false, reason = "$it.") }
-            val cobro = cobroConPremio(estimadoLocal, carrito.stampRewardCents, resultado)
+        // El primer abono de una venta dividida no puede pasar de lo que la venta entera vale ya confirmada (ronda 1, C2).
+        fun conTopeDelSaldo(parte: Int): Int {
+            val saldo = serverOrderTotalCents
+            if (esPagoCompleto() || saldo == null || parte <= saldo) return parte
+            serverTotalOverrideCents = saldo
+            return saldo
+        }
+        if (carrito?.pendingStampRewardId != null && carrito.premioAplica) {
+            val cobro = cobroConPremio(estimadoLocal, carrito.stampRewardCents, response.data?.stampReward)
             _avisoDelPremio.value = cobro.aviso
             val confirmado = response.data?.stampReward?.discountCents ?: 0
             premioConfirmadoCents = confirmado
             // Lo que vale la venta ENTERA (con propina, como el total del servidor): contra esto se mide el
             // resto de un pago dividido. `estimadoLocal` es sólo la parte que se cobra ahora.
             serverOrderTotalCents = (carrito.totalCents + carrito.stampRewardCents - confirmado + currentTipCents).coerceAtLeast(0)
-            // En pago dividido la parte la eligió el cajero y no se toca: el resto sale del saldo
-            // que devuelve el servidor, que ya trae el premio.
-            if (!esPagoCompleto()) return estimadoLocal
+            // En pago dividido la parte la eligió el cajero y no se toca (salvo que pase de lo que la venta ya vale): el resto
+            // sale del saldo que devuelve el servidor, que ya trae el premio.
+            if (!esPagoCompleto()) return conTopeDelSaldo(estimadoLocal)
             if (cobro.totalCents != estimadoLocal) {
                 serverTotalOverrideCents = cobro.totalCents
                 Log.d("🎁", "Premio confirmado: se cobra ${cobro.totalCents} (el carrito estimaba $estimadoLocal)")
             }
             return cobro.totalCents
+        }
+        // Ronda 1, C2: un premio que se quedó en el carrito SIN viajar (le falta su pieza) no decide el total: sólo su aviso, aparte
+        // (si falta la pieza, dice cuál). El total sale de la orden, igual que con un cupón o una promoción, aquí abajo.
+        if (carrito?.pendingStampRewardId != null) {
+            val sinViajar = carrito.faltanteDelPremio?.let { StampRewardOnOrder(applied = false, reason = "$it.") }
+            _avisoDelPremio.value = cobroConPremio(estimadoLocal, 0, sinViajar).aviso
         }
         // D5: con cupón también manda el SERVIDOR: él lo revalida y calcula el monto.
         val laVentaLlevaPromocion = orderRequest.items.any { it.promotionRef != null } || orderRequest.couponCode != null
@@ -9429,7 +9439,7 @@ class PaymentFlowViewModel @Inject constructor(
             serverTotalOverrideCents = total
             Log.d("🎁", "Total del server $total ≠ estimado del carrito $estimadoLocal — se cobra el del server")
         }
-        return total
+        return conTopeDelSaldo(total)
     }
 
     /**

@@ -6,6 +6,7 @@ import com.avoqado.pos.loyalty.data.ReglaDeSello
 import com.avoqado.pos.loyalty.data.WalletScanResponse
 import com.avoqado.pos.loyalty.data.elegirPiezas
 import com.avoqado.pos.loyalty.data.textoDeFaltantes
+import com.avoqado.pos.loyalty.data.puedeDejarSinSello
 import com.avoqado.pos.loyalty.data.ventaCalifica
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -158,11 +159,14 @@ class PartesDelPremioTest {
     }
 
     @Test
-    fun `con la foto omitida un renglon de la categoria si se encuentra`() {
+    fun `C5 con la foto omitida un cafe de la categoria no es pieza definitiva - la parte queda en duda`() {
+        // El SERVIDOR puede ver otro candidato elegible (de $60) que la caja no ve: estimar $45 daría un 409 de «monto cambiado».
         val sinFoto = cafes.copy(productIds = null)
-        val r = elegirPiezas(listOf(sinFoto), listOf(renglon("r1", "p-latte", "c-cafes", precio = 6000)))
-        assertEquals(listOf(PiezaDelPremio(0, "r1", 6000)), r.piezas)
-        assertEquals(emptyList<Int>(), r.dudosas)
+        val r = elegirPiezas(listOf(sinFoto), listOf(renglon("r1", "p-latte", "c-cafes", precio = 4500)))
+        assertEquals(emptyList<PiezaDelPremio>(), r.piezas)
+        assertEquals(emptyList<Int>(), r.faltantes)
+        assertEquals(listOf(0), r.dudosas)
+        assertEquals("sin monto estimado", 0, r.totalCents)
     }
 
     @Test
@@ -240,6 +244,53 @@ class PartesDelPremioTest {
         assertTrue(ventaCalifica(sinFoto, listOf(renglon("r1", "p-cafe", "c-x", precio = 1000))))
     }
 
+    // MARK: - Ronda 1 · C7: no prometer el sello si el premio puede dejar en $0 lo único que da sello
+
+    private val reglaDeCafeSolo = ReglaDeSello(productIds = listOf("p-cafe"))
+    private val premioCafeGratis = com.avoqado.pos.loyalty.data.PremioPorAplicar(
+        id = "rw1", etiqueta = "Café gratis", tipo = "FREE_PRODUCT", valor = null, partes = listOf(cafe),
+    )
+
+    @Test
+    fun `C7 el cafe que da sello es el que queda gratis - no se promete el sello`() {
+        val cuenta = listOf(renglon("r1", "p-cafe", precio = 4500), renglon("r2", "p-pan", precio = 2000))
+        assertTrue(puedeDejarSinSello(reglaDeCafeSolo, cuenta, premioCafeGratis, descuento = null, descuentoCents = 0))
+    }
+
+    @Test
+    fun `C7 si queda algo que da sello cobrado el sello se sigue prometiendo`() {
+        // Dos cafés: uno queda gratis y el otro sigue cobrando.
+        val dosCafes = listOf(renglon("r1", "p-cafe", precio = 4500, cantidad = 2), renglon("r2", "p-pan", precio = 2000))
+        assertFalse(puedeDejarSinSello(reglaDeCafeSolo, dosCafes, premioCafeGratis, null, 0))
+        // El premio regala el pan, no el café que da sello.
+        val premioPan = premioCafeGratis.copy(partes = listOf(ParteDelPremio("PRODUCTO", productId = "p-pan", nombre = "Pan")))
+        val cuenta = listOf(renglon("r1", "p-cafe", precio = 4500), renglon("r2", "p-pan", precio = 2000))
+        assertFalse(puedeDejarSinSello(reglaDeCafeSolo, cuenta, premioPan, null, 0))
+        // Sin premio ni descuento, o sin regla de qué da sello, nada que avisar.
+        assertFalse(puedeDejarSinSello(reglaDeCafeSolo, cuenta, null, null, 0))
+        assertFalse(puedeDejarSinSello(null, cuenta, premioCafeGratis, null, 0))
+    }
+
+    @Test
+    fun `C7 un premio por confirmar sobre una sola pieza que da sello tampoco promete`() {
+        // Foto omitida: la caja no sabe qué pieza regalará el SERVIDOR; el único café que da sello podría ser esa.
+        val porConfirmar = premioCafeGratis.copy(partes = listOf(ParteDelPremio("CATEGORIA", categoryId = "c-cafes", nombre = "Cafés", productIds = null)))
+        val cuenta = listOf(renglon("r1", "p-cafe", "c-cafes", precio = 4500), renglon("r2", "p-pan", precio = 2000))
+        assertTrue(puedeDejarSinSello(reglaDeCafeSolo, cuenta, porConfirmar, null, 0))
+    }
+
+    @Test
+    fun `C7 un descuento de la cuenta que cubre todo tambien puede dejar sin sello`() {
+        val cuenta = listOf(renglon("r1", "p-cafe", precio = 4500), renglon("r2", "p-pan", precio = 2000))
+        val todo = com.avoqado.pos.pos.data.model.Discount(id = "d", name = "100", value = 100.0)
+        assertTrue(puedeDejarSinSello(reglaDeCafeSolo, cuenta, null, todo, descuentoCents = 6500))
+        val diez = com.avoqado.pos.pos.data.model.Discount(id = "d", name = "10", value = 10.0)
+        assertFalse(puedeDejarSinSello(reglaDeCafeSolo, cuenta, null, diez, descuentoCents = 650))
+        // Dirigido sólo al café: puede dejarlo en $0.
+        val alCafe = com.avoqado.pos.pos.data.model.Discount(id = "d", name = "café", value = 100.0, scope = "ITEM", targetItemIds = listOf("r1"))
+        assertTrue(puedeDejarSinSello(reglaDeCafeSolo, cuenta, null, alCafe, descuentoCents = 4500))
+    }
+
     // MARK: - El contrato del escaneo
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -263,6 +314,23 @@ class PartesDelPremioTest {
         assertNull(r.rewardsToClaim[2].parts)
         assertEquals(3, r.pendingRewardsTotal)
         assertEquals(ReglaDeSello(productIds = listOf("p-cafe"), categoryIds = emptyList(), categoryProductIds = null), r.earnRule)
+    }
+
+    @Test
+    fun `C8 una parte mal formada no tumba el escaneo - ese premio se trata como ilegible y los demas siguen`() {
+        val r = json.decodeFromString<WalletScanResponse>(
+            """{"found":true,"customer":{"id":"c1","firstName":"Ana"},"stampsEarned":2,"stampsRequired":7,
+              "rewardsToClaim":[
+                {"id":"rw-roto","rewardLabel":"Roto","rewardType":"FREE_PRODUCT",
+                 "parts":[{"tipo":"PRODUCTO","productId":"p-cafe"}]},
+                {"id":"rw-ok","rewardLabel":"Café gratis","rewardType":"FREE_PRODUCT",
+                 "parts":[{"tipo":"PRODUCTO","productId":"p-cafe","nombre":"Café"}]}]}""",
+        )
+        assertEquals("Ana", r.customer?.firstName)
+        assertEquals(2, r.rewardsToClaim.size)
+        val cuenta = listOf(renglon("r1", "p-cafe", precio = 4500))
+        assertEquals("rw-ok", com.avoqado.pos.loyalty.data.premioParaOfrecer(r.rewardsToClaim, cuenta)?.id)
+        assertNull("si sólo queda el roto, no se ofrece", com.avoqado.pos.loyalty.data.premioParaOfrecer(r.rewardsToClaim.take(1), cuenta))
     }
 
     @Test

@@ -284,4 +284,42 @@ class PremioPorAplicarTest {
         assertEquals(cafe, premioParaOfrecer(listOf(roto, cafe), cuenta))
         assertNull("sólo hay uno y no se puede leer", premioParaOfrecer(listOf(roto), cuenta))
     }
+
+    // MARK: - Ronda 1 (hz:ca384958:D2)
+
+    @Test
+    fun `C5 con la foto omitida y un cafe de 45 en la cuenta no se estima - decide el servidor`() {
+        val sinFoto = parteCafes.copy(productIds = null)
+        val cuenta = listOf(producto("p-latte", 4500, categoria = "c-cafes"))
+        assertEquals(0, premioEstimadoCents(premioConParte(sinFoto), cuenta, baseCents = 4500))
+        assertNull(queFaltaAlPremio(premioConParte(sinFoto), cuenta))
+    }
+
+    @Test
+    fun `C6 con una promocion en la cuenta el escaneo ofrece el cafe y no el pan que no esta`() {
+        val promo = producto("p-cafe", 2500).copy(promotionInstanceId = "inst-1", promotionId = "p-2x1")
+        val cuenta = listOf(promo, producto("p-cafe", 4500, cantidad = 1).copy(id = "l-cafe-2"))
+        val pan = ScannedReward(id = "rw-pan", rewardLabel = "Pan gratis", rewardType = "FREE_PRODUCT",
+            parts = listOf(ParteDelPremio("PRODUCTO", productId = "p-pan", nombre = "Pan")))
+        val cafe = ScannedReward(id = "rw-cafe", rewardLabel = "Café gratis", rewardType = "FREE_PRODUCT", parts = listOf(parteCafe))
+
+        assertEquals(cafe, premioParaOfrecer(listOf(pan, cafe), cuenta))
+        // El pan que no está sigue diciendo que falta, aunque haya una promoción (ella sólo impide calcular el importe).
+        assertEquals("Agrega Pan para usar el premio", queFaltaAlPremio(pan.comoPremioPorAplicar(), cuenta))
+        // Y con sólo premios que faltan, el más viejo: la caja le dice qué agregar.
+        assertEquals(pan, premioParaOfrecer(listOf(pan), cuenta))
+    }
+
+    @Test
+    fun `C6 aplica gana a por confirmar y este a falta`() {
+        val pan = ScannedReward(id = "rw-pan", rewardLabel = "Pan", rewardType = "FREE_PRODUCT",
+            parts = listOf(ParteDelPremio("PRODUCTO", productId = "p-pan", nombre = "Pan")))
+        val porConfirmar = ScannedReward(id = "rw-cat", rewardLabel = "Un café", rewardType = "FREE_PRODUCT",
+            parts = listOf(parteCafes.copy(productIds = null)))
+        val aplica = ScannedReward(id = "rw-cafe", rewardLabel = "Café", rewardType = "FREE_PRODUCT", parts = listOf(parteCafe))
+        val cuenta = listOf(producto("p-cafe", 4500, categoria = "c-cafes"))
+
+        assertEquals(aplica, premioParaOfrecer(listOf(pan, porConfirmar, aplica), cuenta))
+        assertEquals(porConfirmar, premioParaOfrecer(listOf(pan, porConfirmar), cuenta))
+    }
 }

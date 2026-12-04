@@ -17,17 +17,24 @@ import kotlinx.serialization.Serializable
 /** Una parte del premio, tal como la manda el escaneo (`rewardsToClaim[].parts`). */
 @Serializable
 data class ParteDelPremio(
-    /** `PRODUCTO` · `CATEGORIA`. Un tipo que esta versión no conoce no se afirma ni se niega: lo decide el SERVIDOR. */
-    val tipo: String,
+    /**
+     * `PRODUCTO` · `CATEGORIA`. Un tipo que esta versión no conoce no se afirma ni se niega: lo decide el SERVIDOR.
+     * 🔴 Con default a propósito (ronda 1, C8): una parte mal formada no puede tumbar la lectura de TODO el escaneo; el premio que
+     * la trae se trata como ilegible ([legible]) y los demás siguen.
+     */
+    val tipo: String = "",
     val productId: String? = null,
     val categoryId: String? = null,
-    val nombre: String,
+    val nombre: String = "",
     /**
      * La foto de la categoría al nacer el premio: un producto que se movió de categoría después sigue contando.
      * 🔴 `null` = el servidor la OMITIÓ (pasó de 500 productos) y NO es lo mismo que `[]`: la caja no puede decir que falta la pieza.
      */
     val productIds: List<String>? = null,
-)
+) {
+    /** El SERVIDOR siempre manda `tipo` y `nombre`; sin ellos la parte no se puede ni leer ni nombrar al decirle a la cajera qué agregar. */
+    val legible: Boolean get() = tipo.isNotBlank() && nombre.isNotBlank()
+}
 
 /** Qué da sello (`earnRule` del escaneo). Sin las dos primeras listas no hay regla: toda venta con cliente suma. */
 @Serializable
@@ -101,6 +108,12 @@ fun elegirPiezas(partes: List<ParteDelPremio>, items: List<CartItem>): Resultado
             dudosas += indice
             return@forEachIndexed
         }
+        // 🔴 Ronda 1, C5: con la foto de la categoría OMITIDA, el SERVIDOR puede ver otro candidato (quizá más caro) que la caja no ve.
+        // Una pieza local nunca es definitiva: estimarla daría un «monto cambiado». La parte queda en duda y decide el SERVIDOR.
+        if (parte.tipo == "CATEGORIA" && parte.productIds == null) {
+            dudosas += indice
+            return@forEachIndexed
+        }
         val enLaFoto = parte.productIds?.toSet()
         fun coincide(r: RenglonParaPartes): Boolean =
             if (parte.tipo == "PRODUCTO") parte.productId != null && r.productId == parte.productId
@@ -130,8 +143,7 @@ fun elegirPiezas(partes: List<ParteDelPremio>, items: List<CartItem>): Resultado
 
         if (mejor == null) {
             // Sólo una categoría puede tener algo que la caja no ve; un producto exacto se encuentra o no.
-            val noSePuedeAfirmar = parte.tipo == "CATEGORIA" && (parte.productIds == null || haySinCategoria)
-            if (noSePuedeAfirmar) dudosas += indice else faltantes += indice
+            if (haySinCategoria) dudosas += indice else faltantes += indice
             return@forEachIndexed
         }
         unidadesUsadas[mejor.id] = (unidadesUsadas[mejor.id] ?: 0) + 1
@@ -168,4 +180,67 @@ fun ventaCalifica(regla: ReglaDeSello?, items: List<CartItem>): Boolean {
         if (item.categoryId == null) algoQueNoVe = true
     }
     return algoQueNoVe
+}
+
+/**
+ * Ronda 1, C7: ¿el premio (o un descuento de la cuenta) puede dejar en $0 TODOS los renglones que dan sello? Entonces el SERVIDOR dirá
+ * «Esta compra no suma sello» al cerrar y el escaneo no debe prometer «le suma otro». La caja sólo avisa por lo que SABE que puede pasar
+ * (cota conservadora: avisar de más sólo calla una promesa; callarla de menos promete un sello que no llega):
+ *  - un «producto gratis» regala UNA pieza: si esa pieza (o, si no se sabe cuál, cualquiera de una sola unidad) es lo único que da
+ *    sello, lo deja en $0;
+ *  - un descuento de la cuenta que cubre todo, o uno dirigido a todo lo que da sello.
+ * Sin regla de qué da sello (toda venta suma) o sin renglón que dé sello, `false`.
+ */
+fun puedeDejarSinSello(
+    regla: ReglaDeSello?,
+    items: List<CartItem>,
+    premio: PremioPorAplicar?,
+    descuento: com.avoqado.pos.pos.data.model.Discount?,
+    descuentoCents: Int,
+): Boolean {
+    if (regla == null || (regla.productIds.isEmpty() && regla.categoryIds.isEmpty())) return false
+    val foto = regla.categoryProductIds?.toSet()
+    val califican = items.filter { item ->
+        val productId = (item.type as? CartItemType.ProductItem)?.productId
+        productId != null && !item.isCortesia && item.totalPrice > 0 &&
+            (productId in regla.productIds || (item.categoryId != null && item.categoryId in regla.categoryIds) ||
+                (foto != null && productId in foto))
+    }
+    if (califican.isEmpty()) return false
+
+    if (premio?.tipo == "FREE_PRODUCT") {
+        val regalo = regaloDelPremio(premio, items)
+        if (regalo == null) {
+            // No se sabe qué pieza regalará el SERVIDOR: si lo único que da sello es UNA unidad, podría ser esa.
+            if (califican.size == 1 && califican[0].totalPrice <= califican[0].unitPrice) return true
+        } else if (califican.all { (regalo[it.id] ?: 0) >= it.totalPrice }) {
+            return true
+        }
+    }
+
+    val neto = items.sumOf { it.totalPrice.coerceAtLeast(0) }
+    val deLaCuenta = if (premio != null && premio.tipo != "FREE_PRODUCT") {
+        premioEstimadoCents(premio, items, (neto - descuentoCents).coerceAtLeast(0))
+    } else 0
+    if (neto > 0 && descuentoCents + deLaCuenta >= neto) return true
+    if (descuento != null && descuentoCents > 0) {
+        val dirigidos = descuento.targetItemIds.orEmpty().toSet()
+        val categorias = descuento.targetCategoryIds.orEmpty().toSet()
+        if (dirigidos.isNotEmpty() || categorias.isNotEmpty()) {
+            val alcanzados = items.filter { it.id in dirigidos || (it.categoryId != null && it.categoryId in categorias) }
+            if (califican.all { q -> alcanzados.any { it.id == q.id } } && descuentoCents >= califican.sumOf { it.totalPrice }) return true
+        }
+    }
+    return false
+}
+
+/** Renglón → centavos que el premio de producto gratis le quita; `null` = no se sabe (promociones o una parte en duda). */
+private fun regaloDelPremio(premio: PremioPorAplicar, items: List<CartItem>): Map<String, Int>? {
+    if (items.any { it.promotionInstanceId != null }) return null
+    val partes = premio.partes?.takeIf { it.isNotEmpty() }
+        ?: return renglonDelProductoGratis(items)?.let { mapOf(it.first to it.second) } ?: emptyMap()
+    val r = elegirPiezas(partes, items)
+    if (r.dudosas.isNotEmpty()) return null
+    if (r.faltantes.isNotEmpty()) return emptyMap() // sin su pieza el premio no se aplica: no quita nada
+    return r.piezas.groupBy({ it.renglonId }, { it.centavos }).mapValues { it.value.sum() }
 }

@@ -66,6 +66,21 @@ class AvisoDelEscaneoTest {
     }
 
     @Test
+    fun `C7 si el premio puede dejar sin sello no promete esta compra le suma otro - sólo el avance`() {
+        val suma = StampThisSale(willStamp = true)
+        assertNull(TextosDelSello.estaCompra(suma, califica = true, puedeQuedarSinSello = true))
+        assertNull(TextosDelSello.estaCompra(null, califica = true, puedeQuedarSinSello = true))
+        // Lo negativo del programa se sigue diciendo: sólo se calla la PROMESA.
+        assertEquals("la tarjeta de sellos está apagada",
+            TextosDelSello.estaCompra(StampThisSale(false, "STAMPS_DISABLED"), califica = true, puedeQuedarSinSello = true))
+        assertEquals("ya recibió su sello de hoy",
+            TextosDelSello.estaCompra(StampThisSale(false, "DAILY_LIMIT_REACHED"), califica = true, puedeQuedarSinSello = true))
+        assertEquals("esta compra no suma sello", TextosDelSello.estaCompra(suma, califica = false, puedeQuedarSinSello = true))
+        // Sin el riesgo, todo como siempre.
+        assertEquals("esta compra le suma otro", TextosDelSello.estaCompra(suma, califica = true, puedeQuedarSinSello = false))
+    }
+
+    @Test
     fun `la respuesta del escaneo trae el pronostico y sin el campo queda null`() {
         val conDato = json.decodeFromString<WalletScanResponse>(
             """{"found":true,"stampsEarned":3,"stampsRequired":7,"stampThisSale":{"willStamp":false,"reason":"DAILY_LIMIT_REACHED"}}""",
