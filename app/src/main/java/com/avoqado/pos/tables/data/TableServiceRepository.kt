@@ -564,8 +564,9 @@ class TableServiceRepository @Inject constructor(
 
     /**
      * Codex r5 #5: la app pudo morir entre guardar el `OPEN_TABLE` de una cuenta con nombre y guardar su tarjeta: la cola la conserva y el
-     * plano no. Cada apertura con nombre que [tables] no trae (por su id local ni por el del servidor) y que no se soltó aquí ([marcas])
-     * vuelve a su ficha como la dejó [markTableOccupiedLocally]. Las mesas del plano no cambian. Si la cola no se puede leer, [tables] tal cual.
+     * plano no. Cada apertura pendiente que [tables] no trae (por su id local ni por el del servidor) y que no se soltó aquí ([marcas])
+     * vuelve a su ficha o a su mesa del plano (D16, hz:0c7658c1:D16) como la dejó [markTableOccupiedLocally], con la hora de la apertura
+     * encolada. Si la cola no se puede leer, [tables] tal cual.
      * - [confirmadas] (sin respuesta de /tables, r6 #5): también las ya confirmadas, con su id del servidor, posteriores a la última que
      *   una respuesta buena resolvió ([ultimaConfirmadaVista]). Todo en IO (r7).
      * - r6 R3: si se perdió el acuse y /tables ya trae en esa ficha una cuenta del servidor con el mismo nombre que no es de otra apertura,
@@ -577,9 +578,9 @@ class TableServiceRepository @Inject constructor(
         /** Otras aperturas confirmadas que sólo cuentan para saber qué cuenta del servidor ya es de alguna (R3). */
         ligadasA: List<com.avoqado.pos.core.data.sync.AperturaPendiente> = emptyList(),
     ): List<DiningTable> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        // r7: sólo aperturas de ficha (con nombre): ningún borrador de mesas del plano ni del historial ya resuelto.
+        // r7: de las confirmadas, sólo las de ficha (con nombre): nada del historial ya resuelto. D16: las pendientes, todas.
         val aperturas = try {
-            syncOutbox.aperturasPendientes(venueId).filter { it.nombre != null } + confirmadas
+            syncOutbox.aperturasPendientes(venueId) + confirmadas
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { return@withContext tables }
         val ligadas = (aperturas + ligadasA).mapNotNullTo(mutableSetOf()) { a ->
             a.localOrderId?.let { l -> idDelServidor(venueId, l).takeIf { it != l } }
@@ -591,14 +592,20 @@ class TableServiceRepository @Inject constructor(
             if (a.confirmada && real == local) continue // sin la liga del acuse no se sabe su id
             val ids = setOf(local, real)
             if (result.any { t -> t.openOrders.any { it.id in ids } || t.currentOrder?.id in ids } || marcas.any { m -> m.ids.any { it in ids } }) continue
-            val ficha = result.firstOrNull { it.id == a.tableId }?.takeIf { it.isTabSlot } ?: continue
+            val ficha = result.firstOrNull { it.id == a.tableId } ?: continue
+            if (!ficha.isTabSlot && a.confirmada) continue // D16: una mesa del plano sólo se rearma desde una apertura que no ha subido
             if (!a.confirmada) {
-                val gemela = ficha.openOrders.firstOrNull { !it.isProvisional && it.name == a.nombre && it.id !in ligadas }
-                if (gemela != null) { ligadas += gemela.id; continue }
+                // Sin el acuse, la cuenta del SERVIDOR que ya está ahí es ésta: en una ficha, la del mismo nombre; en una mesa del plano,
+                // cualquiera (el SERVIDOR adopta la cuenta viva de la mesa, y con otra cuenta la mesa ya se ve ocupada).
+                val gemela = (ficha.openOrders.filter { !it.isProvisional && (!ficha.isTabSlot || it.name == a.nombre) }.map { it.id } +
+                    listOfNotNull(ficha.currentOrder?.id?.takeIf { !ficha.isTabSlot })).firstOrNull { it !in ligadas }
+                if (gemela != null) { ligadas += gemela; continue }
             }
+            val abiertaEn = java.time.Instant.ofEpochMilli(a.creadaEnMillis).toString()
+            // Como la deja [markTableOccupiedLocally]: la ficha enseña su hora como `createdAt`; la mesa del plano, sólo la local.
             val check = OpenCheckSummary(if (a.confirmada) real else local, a.folio ?: "LOCAL", a.covers, name = a.nombre,
-                waiterId = _ownership.value.staffId, waiterName = a.mesero,
-                createdAt = java.time.Instant.ofEpochMilli(a.creadaEnMillis).toString(), isProvisional = !a.confirmada)
+                waiterId = _ownership.value.staffId, waiterName = a.mesero.takeIf { ficha.isTabSlot },
+                createdAt = abiertaEn.takeIf { ficha.isTabSlot }, isProvisional = !a.confirmada, abiertaLocalEn = abiertaEn)
             result = result.map { if (it.id == ficha.id) it.copy(status = "OCCUPIED", openOrders = it.openOrders + check) else it }
         }
         result

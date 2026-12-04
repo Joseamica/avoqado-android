@@ -545,11 +545,10 @@ class TablesViewModel @Inject constructor(
                 if (visitaNueva) put("visitaNueva", kotlinx.serialization.json.JsonPrimitive(true))
                 // Cuenta con nombre: «Nombre de la cuenta» (el SERVIDOR lo recorta y acepta de 1 a 30).
                 nombreDeCuenta?.let { put("customerName", kotlinx.serialization.json.JsonPrimitive(it)) }
-                // Codex r5 #5: si la app muere antes de guardar la tarjeta, el plano la rearma desde aquí (el SERVIDOR no los lee).
-                if (nombreDeCuenta != null) {
-                    put("folioLocal", kotlinx.serialization.json.JsonPrimitive(folio))
-                    mesero?.let { put("meseroNombre", kotlinx.serialization.json.JsonPrimitive(it)) }
-                }
+                // Codex r5 #5 y D16 (hz:0c7658c1:D16): si la app muere antes de guardar la tarjeta, el plano la rearma desde aquí
+                // (también la de una mesa del plano; el SERVIDOR no los lee).
+                put("folioLocal", kotlinx.serialization.json.JsonPrimitive(folio))
+                mesero?.let { put("meseroNombre", kotlinx.serialization.json.JsonPrimitive(it)) }
             },
             createdAtLocal = abiertaEn,
         )

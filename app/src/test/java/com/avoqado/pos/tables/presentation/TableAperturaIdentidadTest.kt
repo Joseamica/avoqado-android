@@ -70,7 +70,8 @@ class TableAperturaIdentidadTest {
         try {
             subject.openTableAndStartOrdering(target,2){};advanceUntilIdle()
             assertTrue(payload.isCaptured)
-            assertEquals(setOf("tableId","covers","localOrderId"),payload.captured.keys)
+            // D16 (hz:0c7658c1:D16): `folioLocal` también en una mesa del plano, para rearmar su tarjeta si la app muere (el SERVIDOR no lo lee).
+            assertEquals(setOf("tableId","covers","localOrderId","folioLocal"),payload.captured.keys)
         } finally {subject.viewModelScope.cancel()}
     }
     @Test fun apertura_B_pendiente_no_sustituye_A_que_ya_esta_cobrando()=runTest {

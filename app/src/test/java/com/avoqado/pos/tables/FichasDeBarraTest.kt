@@ -464,7 +464,7 @@ class FichasDeBarraTest {
         fun repo() = TableServiceRepository(api, PayloadCache(dao), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root), coloresDeMesa)
         try {
             repo().refresh("v").getOrThrow() // el plano guardado, sin la cuenta
-            // Se guardó el OPEN_TABLE y la app murió antes de guardar la tarjeta. Una mesa del plano pendiente no cambia (sin nombre).
+            // Se guardó el OPEN_TABLE y la app murió antes de guardar la tarjeta. Una mesa del plano pendiente vuelve a su mesa (D16).
             pendientes += AperturaPendiente(tableId = "f1", localOrderId = "l1", covers = 2, nombre = "Juan", folio = "LOCAL-007",
                 mesero = "Ana", creadaEnMillis = 1_795_000_000_000L)
             pendientes += AperturaPendiente(tableId = "m1", localOrderId = "l2", covers = 4)
@@ -479,7 +479,8 @@ class FichasDeBarraTest {
             assertEquals(2, c.covers)
             assertEquals("Ana", c.waiterName)
             assertTrue(c.isProvisional && c.createdAt != null)
-            assertTrue("la mesa del plano no se toca", reinicio.tables.value.first { it.id == "m1" }.openOrders.isEmpty())
+            assertEquals("la mesa del plano vuelve ocupada, no en «Sin mesa» (D16)", listOf("l2"),
+                reinicio.tables.value.first { it.id == "m1" }.openOrders.map { it.id })
             // El refresco con red (el SERVIDOR aún no la conoce) no la borra ni la duplica.
             reinicio.refresh("v").getOrThrow()
             assertEquals(listOf("l1"), tarjetas().map { it.second.id })
@@ -575,6 +576,43 @@ class FichasDeBarraTest {
         val otraVez = p.repo()
         otraVez.hydrate("v")
         assertTrue(FloorLayoutBuilder.build(otraVez.tables.value, null).cuentasSinMesa.isEmpty())
+    }
+
+    @Test fun `D16 una mesa del plano abierta sin red cuya tarjeta no se guardo vuelve ocupada con la hora de la apertura`() = runTest {
+        val p = plano(mesa, ficha(1))
+        p.repo().refresh("v").getOrThrow() // el plano guardado, con la mesa 1 libre
+        // Se guardó el OPEN_TABLE de la mesa 1 y la app murió antes de guardar su tarjeta.
+        val abiertaEn = 1_795_000_000_000L
+        p.pendientes += AperturaPendiente(tableId = "m1", localOrderId = "l2", covers = 4, folio = "LOCAL-009", creadaEnMillis = abiertaEn)
+        coEvery { p.api.getTables("v") } throws java.net.ConnectException("sin red")
+        val sinRed = p.repo()
+        sinRed.hydrate("v")
+        sinRed.refresh("v") // falla: sigue ocupada
+        fun m1(r: TableServiceRepository) = r.tables.value.first { it.id == "m1" }
+        val c = m1(sinRed).openOrders.single()
+        assertEquals("OCCUPIED", m1(sinRed).status)
+        assertEquals("l2", c.id)
+        assertEquals("LOCAL-009", c.orderNumber)
+        assertEquals(4, c.covers)
+        assertTrue(c.isProvisional)
+        assertEquals("la hora es la de la apertura encolada, no la de ahora",
+            java.time.Instant.ofEpochMilli(abiertaEn).toString(), com.avoqado.pos.tables.domain.horaDeApertura(c))
+        assertNull("una mesa del plano no lleva nombre ni hora del SERVIDOR", c.name ?: c.createdAt)
+        assertTrue("no sale en «Sin mesa»", FloorLayoutBuilder.build(sinRed.tables.value, null).cuentasSinMesa.isEmpty())
+        // Vuelve la red y el SERVIDOR aún no la conoce: no se borra ni se duplica.
+        coEvery { p.api.getTables("v") } returns TablesResponse(data = listOf(mesa, ficha(1)))
+        val conRed = p.repo()
+        conRed.hydrate("v")
+        conRed.refresh("v").getOrThrow()
+        assertEquals(listOf("l2"), m1(conRed).openOrders.map { it.id })
+    }
+
+    @Test fun `D16 sin el acuse, si el SERVIDOR ya trae la cuenta en la mesa no se agrega otra`() = runTest {
+        val p = plano(mesa.copy(status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(id = "o-real", orderNumber = "ORD-9"))), ficha(1))
+        p.pendientes += AperturaPendiente(tableId = "m1", localOrderId = "l2", covers = 4, creadaEnMillis = 1_795_000_000_000L)
+        val r = p.repo()
+        r.refresh("v").getOrThrow()
+        assertEquals(listOf("o-real"), r.tables.value.first { it.id == "m1" }.openOrders.map { it.id })
     }
 
     @Test fun `r6-R3 sin el acuse, si el SERVIDOR ya trae a Juan en esa ficha no se agrega otra tarjeta`() = runTest {
