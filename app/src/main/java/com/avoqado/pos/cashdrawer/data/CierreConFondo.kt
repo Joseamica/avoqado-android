@@ -68,13 +68,16 @@ object CierreConFondo {
     private fun p(cents: Int) = ConteoSospechoso.pesos(cents)
 
     fun textoAntesDeCerrar(c: CuentaDelCierre): String =
-        if (c.alcanza) "Vas a retirar ${p(c.retiroCents)} y dejar ${p(c.quedaCents)} en el cajón."
+        if (c.alcanza && c.retiroCents == 0) "No hay nada que retirar: dejas ${p(c.quedaCents)} en el cajón."
+        else if (c.alcanza) "Vas a retirar ${p(c.retiroCents)} y dejar ${p(c.quedaCents)} en el cajón."
         else "No alcanza para dejar ${p(c.fondoCents)} de fondo: faltan ${p(c.faltaCents)}. No retires nada."
 
     fun textoDespuesDeCerrar(c: CuentaDelCierre, puedeRetirar: Boolean): String = when {
         !c.alcanza ->
             "No retires nada: faltan ${p(c.faltaCents)} para el fondo de ${p(c.fondoCents)}. " +
                 "Quedan ${p(c.quedaCents)} en el cajón."
+        c.retiroCents == 0 ->
+            "No hay nada que retirar. Quedan ${p(c.quedaCents)} de fondo para mañana."
         puedeRetirar ->
             "Retira ${p(c.retiroCents)} del cajón y guárdalo. Quedan ${p(c.quedaCents)} de fondo para mañana."
         else ->
@@ -91,10 +94,10 @@ object CierreConFondo {
     }
 
     private val FRASE = Regex(
-        "Contó \\$([\\d,]+\\.\\d{2}) · Fondo para mañana: \\$([\\d,]+\\.\\d{2}) · Para retirar: \\$([\\d,]+\\.\\d{2})$",
+        "(?:^|(?<= · ))Contó \\$([\\d,]+\\.\\d{2}) · Fondo para mañana: \\$([\\d,]+\\.\\d{2}) · Para retirar: \\$([\\d,]+\\.\\d{2})\\z",
     )
 
-    /** Lee SÓLO la frase completa al final de la nota, y sólo si sus números cuadran. */
+    /** Lee SÓLO la frase completa al final de la nota, y sólo si empieza la nota o va tras « · », y sus números cuadran. */
     fun cuentaDeLaNota(nota: String?): CuentaDelCierre? {
         val m = FRASE.find(nota ?: return null) ?: return null
         val (c, y, x) = m.destructured.let { Triple(centavos(it.component1()), centavos(it.component2()), centavos(it.component3())) }
