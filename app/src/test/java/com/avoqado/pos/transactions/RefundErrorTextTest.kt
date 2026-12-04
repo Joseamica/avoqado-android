@@ -8,6 +8,7 @@ import com.avoqado.pos.transactions.presentation.textoDeFalloAlAbrirEnTerminal
 import com.avoqado.pos.transactions.presentation.textoDeFalloDeListaDeTerminales
 import com.avoqado.pos.transactions.presentation.esAvisoSinRed
 import com.avoqado.pos.transactions.presentation.AperturasEnTerminal
+import com.avoqado.pos.transactions.presentation.BorradorDelReembolso
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.IOException
@@ -131,5 +132,22 @@ class RefundErrorTextTest {
         assertEquals("Conflicto", formatRefundError(RefundApiException(409, "Conflicto"), null))
         assertEquals("No venue ID", formatRefundError(Exception("No venue ID"), null))
         assertEquals("Error al emitir reembolso", formatRefundError(Exception(), null))
+    }
+
+    @Test
+    fun `P1 lo elegido en la hoja se guarda por pago, sobrevive a volver a montarla y se olvida al cerrarla`() {
+        val pago = "pago-borrador-" + System.nanoTime()
+        assertEquals("la primera vez la hoja empieza de cero", false, BorradorDelReembolso.reanudar(pago, ahora = 1_000L))
+        BorradorDelReembolso.estado(pago, "motivo") { "" }.value = "Productos devueltos"
+        assertEquals("al volver a montarse sigue el mismo borrador", true, BorradorDelReembolso.reanudar(pago, ahora = 2_000L))
+        assertEquals("Productos devueltos", BorradorDelReembolso.estado(pago, "motivo") { "" }.value)
+        assertEquals("otro pago no lo ve", "", BorradorDelReembolso.estado(pago + "-otro", "motivo") { "" }.value)
+        BorradorDelReembolso.olvidar(pago)
+        assertEquals("al cerrar la hoja la siguiente empieza de cero", false, BorradorDelReembolso.reanudar(pago, ahora = 3_000L))
+        assertEquals("", BorradorDelReembolso.estado(pago, "motivo") { "" }.value)
+        BorradorDelReembolso.estado(pago, "motivo") { "" }.value = "Otro"
+        assertEquals("caduca si la hoja desapareció sin cerrarse", false,
+            BorradorDelReembolso.reanudar(pago, ahora = 3_001L + BorradorDelReembolso.VIGENCIA_MS))
+        assertEquals("", BorradorDelReembolso.estado(pago, "motivo") { "" }.value)
     }
 }

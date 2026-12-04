@@ -270,9 +270,9 @@ class RefundSheetLayoutGuardTest {
 
         assertTrue(ventana.contains("onDismissRequest = cerrar"))
         assertTrue(ventana.contains("onNav = cerrar"))
-        // `cerrar` no bloquea nada: olvida lo de la terminal de este pago (D6) y cierra, siempre.
+        // `cerrar` no bloquea nada: olvida lo de la terminal de este pago (D6) y lo elegido en la hoja (D12), y cierra, siempre.
         val fuente = leerCodigoSinComentarios("app/src/main/java/com/avoqado/pos/transactions/presentation/IssueRefundSheet.kt")
-        assertTrue(fuente.contains("val cerrar: () -> Unit = { AperturasEnTerminal.olvidar(transaction.id); onDismiss() }"))
+        assertTrue(fuente.contains("val cerrar: () -> Unit = { AperturasEnTerminal.olvidar(transaction.id); BorradorDelReembolso.olvidar(borrador); onDismiss() }"))
         assertFalse("La ✕ quedó con un bloqueo que hoy no existe.", ventana.contains("navEnabled"))
         assertTrue("El envío a saldo a favor ya no se lanza con `enviarASaldo`.", ventana.contains("{ enviar(cuerpo, llave) }"))
         assertTrue("La pantalla ya no sólo espera el envío.", ventana.contains("envio?.await()"))
