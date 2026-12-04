@@ -767,11 +767,11 @@ class TableServiceRepository @Inject constructor(
         Unit
     }.onFailure { Log.e(TAG, "❌ payOrderCash failed: ${it.message}") }
 
-    /** "Mover": moves the OPEN check to another table (source freed, target occupied). */
-    suspend fun moveOrder(venueId: String, orderId: String, targetTableId: String): Result<Unit> = runCatching {
+    /** "Mover": moves the OPEN check to another table (source freed, target occupied). D19: sin red queda [Aplicado.AL_SINCRONIZAR]. */
+    suspend fun moveOrder(venueId: String, orderId: String, targetTableId: String): Result<Aplicado> = runCatching {
         apiService.moveOrder(venueId, orderId, MoveOrderRequest(targetTableId))
-        Unit
-    }.orQueueOffline(venueId, "MOVE_ORDER", Unit) {
+        Aplicado.AHORA
+    }.orQueueOffline(venueId, "MOVE_ORDER", Aplicado.AL_SINCRONIZAR) {
         putOrderRef(orderId)
         put("targetTableId", kotlinx.serialization.json.JsonPrimitive(targetTableId))
     }.onFailure { Log.e(TAG, "❌ moveOrder failed: ${it.message}") }

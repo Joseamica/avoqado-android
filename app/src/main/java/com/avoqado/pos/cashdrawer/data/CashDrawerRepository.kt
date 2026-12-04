@@ -1174,13 +1174,19 @@ class CashDrawerRepository @Inject constructor(
     // MARK: - End of day ("Cierre del día")
 
     /**
+     * hz:117e7d39:D12: el día de negocio (de 4:00 a. m. a 4:00 a. m.), el mismo de «Reportes». Sin la marca el SERVIDOR corta a
+     * medianoche, como siguen las apps viejas.
+     */
+    private val CIERRE_POR_DIA_DE_NEGOCIO = "?diaDeNegocio=1"
+
+    /**
      * Fetches the end-of-day summary: the day's sales by tender + the blockers
      * (open checks, open drawers, clocked-in staff). Read-only; null on failure.
      */
     suspend fun getEndOfDay(): EndOfDaySummary? {
         if (venueId.isEmpty()) return null
         return try {
-            val url = "${ApiConstants.BASE_URL}/mobile/venues/$venueId/end-of-day"
+            val url = "${ApiConstants.BASE_URL}/mobile/venues/$venueId/end-of-day$CIERRE_POR_DIA_DE_NEGOCIO"
             val request = Request.Builder().url(url).get().build()
             val (code, body) = withContext(Dispatchers.IO) {
                 val response = client.newCall(request).execute()
@@ -1207,7 +1213,7 @@ class CashDrawerRepository @Inject constructor(
     suspend fun getEndOfDayDe(sucursal: String): EndOfDaySummary? {
         if (sucursal.isEmpty()) return null
         return try {
-            val request = Request.Builder().url("${ApiConstants.BASE_URL}/mobile/venues/$sucursal/end-of-day").get().build()
+            val request = Request.Builder().url("${ApiConstants.BASE_URL}/mobile/venues/$sucursal/end-of-day$CIERRE_POR_DIA_DE_NEGOCIO").get().build()
             val (code, body) = client.newCall(request).respuestaCancelable()
             if (code !in 200..299 || body.isEmpty()) {
                 Log.e(TAG, "❌ end-of-day (corte) failed: $code")

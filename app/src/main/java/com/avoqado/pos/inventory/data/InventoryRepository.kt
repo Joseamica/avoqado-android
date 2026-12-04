@@ -5,6 +5,7 @@ import com.avoqado.pos.BuildConfig
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.inventory.data.local.InventoryTransferDao
 import com.avoqado.pos.inventory.data.local.InventoryTransferEntity
 import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
@@ -225,6 +226,22 @@ class InventoryRepository @Inject constructor(
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    /**
+     * hz:fadcb147:D27/D28 — la última lectura de la lista vigente falló por falta de red. Con la lista vacía, la pantalla
+     * dice «Sin conexión…» en vez de «No hay…» (que invitaba a crear un conteo que ya existía). La apaga la siguiente
+     * respuesta del servidor, buena o mala. No se guarda nada en disco (decisión del founder).
+     */
+    private val _existenciasSinRed = MutableStateFlow(false)
+    val existenciasSinRed: StateFlow<Boolean> = _existenciasSinRed.asStateFlow()
+    private val _conteosSinRed = MutableStateFlow(false)
+    val conteosSinRed: StateFlow<Boolean> = _conteosSinRed.asStateFlow()
+    /** Los insumos se leen aparte y pueden fallar solos (Codex r1 #5). */
+    private val _insumosSinRed = MutableStateFlow(false)
+    val insumosSinRed: StateFlow<Boolean> = _insumosSinRed.asStateFlow()
+    /** La lista de conteos está vacía y su lectura va en camino: no se invita a crear uno que quizá ya existe (Codex r1 #4). */
+    private val _conteosCargando = MutableStateFlow(false)
+    val conteosCargando: StateFlow<Boolean> = _conteosCargando.asStateFlow()
+
     fun clearCache() {
         // Lo que venga en camino es de la sucursal que se deja: no se aplica al llegar.
         generacionDeSucursal.incrementAndGet()
@@ -237,6 +254,10 @@ class InventoryRepository @Inject constructor(
         _transfers.value = emptyList()
         _suppliers.value = emptyList()
         _isLoading.value = false
+        _existenciasSinRed.value = false
+        _conteosSinRed.value = false
+        _insumosSinRed.value = false
+        _conteosCargando.value = false
     }
 
     /** El venue activo. La pantalla del conteo llavea con esto su borrador en disco. */
@@ -329,6 +350,7 @@ class InventoryRepository @Inject constructor(
                 if (sucursal != generacionDeSucursal.get()) return Result.success(Unit)
                 if (responseCode !in 200..299 || body.isEmpty()) {
                     if (estaConsulta != ultimaConsultaDeExistencias.get()) return Result.success(Unit)
+                    _existenciasSinRed.value = false // contestó el servidor: no es falta de red
                     // Fallo tipado, datos previos INTACTOS (spec refresco §4.1), también si falla una página intermedia.
                     Log.e("📦", "❌ Stock overview fetch failed: HTTP $responseCode (página $pagina)")
                     return Result.failure(Exception("Stock overview HTTP $responseCode"))
@@ -357,10 +379,12 @@ class InventoryRepository @Inject constructor(
             }
             if (!aplicadaDeExistencias.avanzaA(estaConsulta)) return Result.success(Unit) // ya se aplicó una más nueva
             _stockItems.value = todos.values.toList()
+            _existenciasSinRed.value = false
             Log.d("📦", "✅ Loaded ${todos.size} stock items ($pagina páginas)")
             Result.success(Unit)
         } catch (e: Exception) {
             if (estaConsulta != ultimaConsultaDeExistencias.get() || sucursal != generacionDeSucursal.get()) return Result.success(Unit)
+            _existenciasSinRed.value = ServerErrorText.isOffline(e)
             Log.e("📦", "❌ Stock overview fetch error: ${e.message}")
             Result.failure(e)
         } finally {
@@ -413,15 +437,18 @@ class InventoryRepository @Inject constructor(
                     )
                 }
                 rawMaterialIdSet = result.rawMaterials.map { it.id }.toSet()
+                _insumosSinRed.value = false
                 Log.d("📦", "✅ Loaded ${rawMaterialIdSet.size} raw materials")
                 Result.success(Unit)
             } else {
                 if (estaConsulta != ultimaConsultaDeInsumos.get()) return Result.success(Unit)
+                _insumosSinRed.value = false
                 Log.e("📦", "❌ Raw materials fetch failed: HTTP $code")
                 Result.failure(Exception("Raw materials HTTP $code"))
             }
         } catch (e: Exception) {
             if (estaConsulta != ultimaConsultaDeInsumos.get() || sucursal != generacionDeSucursal.get()) return Result.success(Unit)
+            _insumosSinRed.value = ServerErrorText.isOffline(e)
             Log.e("📦", "❌ Raw materials fetch error: ${e.message}")
             Result.failure(e)
         }
@@ -433,6 +460,7 @@ class InventoryRepository @Inject constructor(
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val estaConsulta = ultimaConsultaDeConteos.incrementAndGet()
         val sucursal = generacionDeSucursal.get()
+        _conteosCargando.value = _stockCounts.value.isEmpty()
 
         return try {
             val request = Request.Builder()
@@ -449,16 +477,25 @@ class InventoryRepository @Inject constructor(
             } else if (responseCode in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<StockCountsResponse>(body)
                 // Si ya se aplicó una más nueva, la lista que queda es al menos tan reciente como esta respuesta.
-                if (aplicadaDeConteos.avanzaA(estaConsulta)) _stockCounts.value = result.counts
+                if (aplicadaDeConteos.avanzaA(estaConsulta)) {
+                    _stockCounts.value = result.counts
+                    _conteosSinRed.value = false
+                }
                 Log.d("📦", "✅ Loaded ${result.counts.size} stock counts")
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Stock counts fetch failed: HTTP $responseCode")
+                if (estaConsulta == ultimaConsultaDeConteos.get()) _conteosSinRed.value = false
                 falloDeConteos(estaConsulta, sucursal, Exception("Stock counts HTTP $responseCode"))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Stock counts fetch error: ${e.message}")
+            if (estaConsulta == ultimaConsultaDeConteos.get() && sucursal == generacionDeSucursal.get()) {
+                _conteosSinRed.value = ServerErrorText.isOffline(e)
+            }
             falloDeConteos(estaConsulta, sucursal, e)
+        } finally {
+            if (estaConsulta == ultimaConsultaDeConteos.get()) _conteosCargando.value = false
         }
     }
 

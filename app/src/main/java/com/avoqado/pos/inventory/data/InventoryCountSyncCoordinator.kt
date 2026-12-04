@@ -235,8 +235,12 @@ class InventoryCountSyncCoordinator @Inject constructor(
     /**
      * La barrera de descarte toma el mismo lock que cualquier PUT. Captura la revisión DESPUÉS
      * del ACK en vuelo y borra+encola atómicamente; desde ese instante ningún drain manda líneas.
+     *
+     * [revisionConocida] es la revisión que la pantalla tiene del conteo abierto. Sólo se usa si no hay borrador:
+     * hz:fadcb147:D26 — sin nada contado no hay borrador en disco, la cancelación nacía sin revisión y la cola la
+     * soltaba sin mandarla; el conteo seguía «En progreso» en el SERVIDOR.
      */
-    suspend fun descartarManualmente(venueId: String, countId: String?): Boolean {
+    suspend fun descartarManualmente(venueId: String, countId: String?, revisionConocida: Int? = null): Boolean {
         val key = countId ?: "ciclo-local"
         val guardado = lockPara(venueId, key).withLock {
             val disco = store.leer(venueId)
@@ -257,7 +261,7 @@ class InventoryCountSyncCoordinator @Inject constructor(
             store.descartarYEncolarCancelacion(
                 venueId = venueId,
                 countId = countId.orEmpty(),
-                expectedRevision = actual?.revision,
+                expectedRevision = if (actual != null) actual.revision else revisionConocida,
             )
         }
         if (guardado) {

@@ -193,7 +193,12 @@ fun IssueRefundSheet(
     val aSaldo = transaction.refundToGiftCardBalance == true
 
     // --- Saldo a favor (spec 2026-10-30 §4, §5.5; A3) ---
-    LaunchedEffect(transaction.id) { saldo.abrir(transaction) }
+    // D12: ¿la hoja sólo se volvió a montar (WINDOWS cruzó los 600 dp, la tableta giró)? Entonces lo elegido sigue, también la clienta.
+    // Por venta y por quien está en la caja: lo que eligió una persona nunca le aparece a otra que abra la misma venta.
+    val borrador = remember(transaction.id) { "${transaction.id}|${conexion.almacen.userId}" }
+    val reanudada = remember(borrador) { BorradorDelReembolso.reanudar(borrador) }
+    fun <T> elegido(clave: String, inicial: () -> T) = BorradorDelReembolso.estado(borrador, clave, inicial)
+    LaunchedEffect(transaction.id) { if (!reanudada) saldo.abrir(transaction) }
     val storeCreditOnly by saldo.storeCreditOnly.collectAsState()
     val storeCreditAvailable by saldo.storeCreditAvailable.collectAsState()
     val clienteDelSaldo by saldo.cliente.collectAsState()
@@ -203,8 +208,8 @@ fun IssueRefundSheet(
     var altaDesde by remember(transaction.id) { mutableStateOf<String?>(null) }
     // El alta que pidió el formulario abierto: misma persistencia que su bandera, y se borra al abrir otro (Codex apps r5).
     var altaDelFormulario by remember(transaction.id) { mutableStateOf<Long?>(null) }
-    var reason by remember(transaction.id) { mutableStateOf<ReasonOption?>(null) }
-    var esPorDefecto by remember(transaction.id) { mutableStateOf(false) }
+    var reason by remember(transaction.id) { elegido<ReasonOption?>("motivo") { null } }
+    var esPorDefecto by remember(transaction.id) { elegido("esPorDefecto") { false } }
     val soloSaldo = soloSaldoEfectivo(storeCreditOnly, storeCreditAvailable)
 
     // Sólo la tarjeta que cobró NUESTRA terminal se devuelve allá; lo demás se reembolsa como el efectivo.
@@ -213,7 +218,7 @@ fun IssueRefundSheet(
     // «Devolver con»: null = por el mismo medio. Sólo hay selector si el servidor lo dice (`canChooseRefundMethod`), o si se puede
     // devolver a saldo a favor (entonces también una tarjeta de la terminal gana su pastilla del mismo medio). La venta de una
     // tarjeta de regalo (`soloCompleto`) no se devuelve a saldo.
-    var devolverConAMano by remember(transaction.id) { mutableStateOf<String?>(null) }
+    var devolverConAMano by remember(transaction.id) { elegido<String?>("devolverCon") { null } }
     val pastillaDelSaldo = if (soloCompleto || enviarASaldo == null) null else pastillaDeSaldo(transaction.storeCreditOption, storeCreditAvailable,
         ExchangeSettlement.storeCreditApplies(transaction), conectado && servidor)
     val opcionesDeDevolucion = opcionesConSaldo(
@@ -243,12 +248,12 @@ fun IssueRefundSheet(
     fun vigente() = montada.get() && (!necesitaRed || contexto == (conexion.almacen.venueId to conexion.almacen.userId))
 
     var tab by remember(transaction.id) {
-        mutableStateOf(if (!soloCompleto && transaction.items.isNotEmpty()) RefundTab.ITEMS else RefundTab.AMOUNT)
+        elegido("pestana") { if (!soloCompleto && transaction.items.isNotEmpty()) RefundTab.ITEMS else RefundTab.AMOUNT }
     }
-    var selectedItemIds by remember(transaction.id) { mutableStateOf(emptySet<String>()) }
-    var refundQtyByItem by remember(transaction.id) { mutableStateOf(emptyMap<String, Int>()) }
-    var restockItemIds by remember(transaction.id) { mutableStateOf(emptySet<String>()) }
-    var amountStr by remember(transaction.id) { mutableStateOf("") }
+    var selectedItemIds by remember(transaction.id) { elegido("articulos") { emptySet<String>() } }
+    var refundQtyByItem by remember(transaction.id) { elegido("cantidades") { emptyMap<String, Int>() } }
+    var restockItemIds by remember(transaction.id) { elegido("aInventario") { emptySet<String>() } }
+    var amountStr by remember(transaction.id) { elegido("importe") { "" } }
     var reasonMenuOpen by remember(transaction.id) { mutableStateOf(false) }
     var submitting by remember(transaction.id) { mutableStateOf(false) }
     var errorMsg by remember(transaction.id) { mutableStateOf<String?>(null) }
@@ -269,7 +274,7 @@ fun IssueRefundSheet(
     }
     // Codex r2 #1: el recuerdo dura mientras la hoja esté abierta (sobrevive al giro); al cerrarla se olvida, como antes,
     // para que una devolución cancelada en la terminal se pueda volver a abrir.
-    val cerrar: () -> Unit = { AperturasEnTerminal.olvidar(transaction.id); onDismiss() }
+    val cerrar: () -> Unit = { AperturasEnTerminal.olvidar(transaction.id); BorradorDelReembolso.olvidar(borrador); onDismiss() }
     var terminalesParaElegir by remember(transaction.id) {
         mutableStateOf<List<com.avoqado.pos.payment.data.OnlineTerminal>>(emptyList())
     }
@@ -342,7 +347,7 @@ fun IssueRefundSheet(
     // ON → backend uses proportional split. OFF → send tipRefundCents=0 so the
     // refund pulls 100% from the sale, leaving the staff tip intact.
     val paymentTipAmount = transaction.tipAmount
-    var includeTip by remember(transaction.id) { mutableStateOf(true) }
+    var includeTip by remember(transaction.id) { elegido("propinaImporte") { true } }
 
     val parsedAmount = importeEnCentavosExactos(importeParaDevolver(amountStr.replace(',', '.').toDoubleOrNull() ?: 0.0, maxRefundable, soloCompleto))
     val selectedItems = transaction.items.filter { item ->
@@ -360,7 +365,7 @@ fun IssueRefundSheet(
     // Reembolso POR ARTÍCULOS: la casilla arranca marcada si se devuelve toda la venta que queda;
     // si el cajero la toca, manda su elección hasta cerrar la hoja.
     val propinaRestante = transaction.remainingRefundableTip ?: 0.0
-    var propinaArticulosAMano by remember(transaction.id) { mutableStateOf<Boolean?>(null) }
+    var propinaArticulosAMano by remember(transaction.id) { elegido<Boolean?>("propinaArticulos") { null } }
     val propinaArticulosMarcada = propinaArticulosAMano
         ?: propinaMarcadaPorDefecto(itemsAmount, transaction.remainingRefundableSale)
     // Sólo con artículos elegidos: marcar la casilla ANTES de elegir no puede armar un total de puro propina.
@@ -1093,6 +1098,7 @@ fun IssueRefundSheet(
                                         //
                                         // Vigilado por `RefundCashDrawerOwnershipTest`.
                                         AperturasEnTerminal.olvidar(transaction.id)   // Codex r3: también al salir por éxito
+                                        BorradorDelReembolso.olvidar(borrador)
                                         onRefunded()
                                     },
                                     onFailure = { throwable ->
@@ -1631,6 +1637,41 @@ internal object AperturasEnTerminal {
         porPago.merge(pagoId, estado to ahora) { viejo, nuevo -> if (viejo.first == Estado.ABIERTA) viejo else nuevo }
     }
     /** Al cerrar la hoja o terminar el reembolso: lo de este pago se olvida (Codex r2 y r3). */
+    fun olvidar(pagoId: String) { porPago.remove(pagoId) }
+}
+
+/**
+ * Lo que la cajera ya eligió en «Emitir reembolso», guardado fuera de la pantalla (D12, hz:b0c28cec:D12). En WINDOWS, achicar la
+ * ventana bajo 600 dp (o agrandarla desde ahí) cambia el acomodo de tablet al de teléfono (`AvoqadoNavGraph`) y la hoja se vuelve a
+ * montar; con `remember` volvía a empezar: artículos sin marcar, «Efectivo de la caja» otra vez y sin motivo. Lo mismo al girar una
+ * tableta de ANDROID, que recrea la actividad. Mismo trato que [AperturasEnTerminal]: dura mientras la hoja está abierta y se olvida
+ * al cerrarla o al terminar el reembolso.
+ *
+ * ponytail: si la hoja desaparece sin cerrarse (cambio de sucursal a medio flujo), lo guardado caduca a los 10 min sin volver a
+ * montarse; un borrador por pago, en memoria (muere con la app, como la hoja).
+ */
+internal object BorradorDelReembolso {
+    const val VIGENCIA_MS = 10 * 60 * 1000L
+    private class Borrador(@Volatile var tocado: Long) {
+        val estados = java.util.concurrent.ConcurrentHashMap<String, androidx.compose.runtime.MutableState<Any?>>()
+    }
+    private val porPago = java.util.concurrent.ConcurrentHashMap<String, Borrador>()
+
+    /** Al montar la hoja: `true` si ya había uno vivo de este pago (la hoja se volvió a montar); si no, empieza uno vacío. */
+    fun reanudar(pagoId: String, ahora: Long = System.currentTimeMillis()): Boolean {
+        val vivo = porPago[pagoId]?.takeIf { ahora - it.tocado <= VIGENCIA_MS }
+        if (vivo != null) { vivo.tocado = ahora; return true }
+        porPago[pagoId] = Borrador(ahora)
+        return false
+    }
+
+    /** El mismo estado para la misma clave de este pago, mientras dure su borrador. */
+    @Suppress("UNCHECKED_CAST")
+    fun <T> estado(pagoId: String, clave: String, inicial: () -> T): androidx.compose.runtime.MutableState<T> =
+        porPago.getOrPut(pagoId) { Borrador(System.currentTimeMillis()) }.estados
+            .getOrPut(clave) { mutableStateOf(inicial()) as androidx.compose.runtime.MutableState<Any?> } as androidx.compose.runtime.MutableState<T>
+
+    /** Al cerrar la hoja o terminar el reembolso: la siguiente vez empieza de cero. */
     fun olvidar(pagoId: String) { porPago.remove(pagoId) }
 }
 
