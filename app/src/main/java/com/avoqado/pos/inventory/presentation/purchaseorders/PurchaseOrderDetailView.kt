@@ -19,6 +19,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +52,8 @@ fun PurchaseOrderDetailView(
     val pendientes by viewModel.recepcionesPendientes.collectAsState()
     val pendiente = pendientes[order.id]
     val error by viewModel.errorMessage.collectAsState()
+    // Con la duda abierta la hoja se cierra: queda el aviso, que sólo repite lo guardado (Codex 2a r6 #2).
+    LaunchedEffect(pendiente?.enDuda) { if (pendiente?.enDuda == true) showReceiveSheet = false }
 
     // Receive stock bottom sheet
     if (showReceiveSheet) {

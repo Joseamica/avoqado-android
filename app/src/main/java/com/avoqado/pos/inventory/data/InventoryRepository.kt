@@ -939,6 +939,21 @@ class InventoryRepository @Inject constructor(
         _recepcionesPendientes.update { m -> if (m[poId]?.llave == llave) m - poId else m }
     }
 
+    /** Reemplaza en la lista (y en Room) la orden que trae el acuse; si no se puede leer, se queda la recarga. */
+    private suspend fun ponerOrdenDelAcuse(body: String) {
+        val orden = try {
+            json.decodeFromString(PurchaseOrder.serializer(), org.json.JSONObject(body).getJSONObject("data").toString())
+        } catch (_: Exception) {
+            return
+        }
+        _purchaseOrders.update { lista -> lista.map { if (it.id == orden.id) orden else it } }
+        try {
+            purchaseOrderDao.insert(orden.toEntity())
+        } catch (e: Exception) {
+            Log.e("📦", "❌ Cache PO error: ${e.message}")
+        }
+    }
+
     private fun ponerEnDuda(poId: String, llave: String) {
         _recepcionesPendientes.update { m ->
             val p = m[poId]
@@ -960,19 +975,21 @@ class InventoryRepository @Inject constructor(
         val base = venueBaseUrl()
             ?: return Result.failure(Exception("No venue selected"))
 
+        // Con un envío guardado, se repite ESE cuerpo con su número: otro cuerpo con el mismo número no se manda nunca
+        // (Codex 2a r6 #2: la hoja abierta podía cambiar el 2 por 3).
         val previa = _recepcionesPendientes.value[poId]
-        val pendiente = RecepcionPendiente(
+        val pendiente = previa ?: RecepcionPendiente(
             poId = poId,
-            llave = previa?.llave ?: java.util.UUID.randomUUID().toString(),
+            llave = java.util.UUID.randomUUID().toString(),
             items = items,
-            enDuda = previa?.enDuda ?: false,
+            enDuda = false,
         )
         _recepcionesPendientes.update { it + (poId to pendiente) }
 
         return try {
             val requestBody = json.encodeToString(
                 ReceivePORequest.serializer(),
-                ReceivePORequest(items = items),
+                ReceivePORequest(items = pendiente.items),
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
@@ -986,17 +1003,18 @@ class InventoryRepository @Inject constructor(
                 response.code to (response.body?.string() ?: "")
             }
 
-            // Un 2xx que no trae JSON no es del SERVIDOR (página de un intermediario): no prueba que entró (r4 #4).
-            // Tampoco un JSON con `success: false` (r5 #3).
-            val esJson = try {
-                org.json.JSONObject(body).optBoolean("success", true)
+            // Sólo el SERVIDOR dice «entró»: un 2xx con `success: true`. Una página de un intermediario o un JSON sin él no
+            // prueba nada (r4 #4, r5 #3, r6 #5).
+            val exito = try {
+                org.json.JSONObject(body).optBoolean("success", false)
             } catch (_: Exception) {
                 false
             }
-            if (code in 200..299 && esJson) {
+            if (code in 200..299 && exito) {
                 Log.d("📦", "✅ PO items received: $poId")
                 soltarRecepcion(poId, pendiente.llave)
-                // Refresh the list to get the latest state
+                // La orden del acuse se guarda YA: si la recarga falla, la lista no vuelve a «Recibido: 0» (r6 #1).
+                ponerOrdenDelAcuse(body)
                 fetchPurchaseOrders()
                 return Result.success(Unit)
             }
@@ -1018,13 +1036,10 @@ class InventoryRepository @Inject constructor(
                         RecepcionYaResuelta(extractApiMessage(body, fallback = "La orden cambió. Vuelve a abrirla.")),
                     )
                 }
-                // El SERVIDOR revisa la constancia ANTES que todo lo demás: con el mismo cuerpo, otro rechazo prueba que no
-                // entró, así que se suelta (sin «Descartar», el aviso no tendría salida). Sólo 401/403 llegan antes de esa
-                // revisión: con duda, el número se queda para que otra sesión o el PIN de gerente lo confirme.
-                else -> if (!pendiente.enDuda || code !in setOf(401, 403)) {
-                    soltarRecepcion(poId, pendiente.llave)
-                    if (pendiente.enDuda) fetchPurchaseOrders()
-                }
+                // Sin duda, un rechazo se porta como hoy. Con duda, ningún otro rechazo prueba que el primer envío no vaya a
+                // entrar (un 400 puede salir antes de revisar el número, o la causa se puede corregir): el número se queda y
+                // el aviso lo enseña hasta que el SERVIDOR diga «entró» o uno de los dos 409 (r6 #3, #4).
+                else -> if (!pendiente.enDuda) soltarRecepcion(poId, pendiente.llave)
             }
             Result.failure(Exception(extractApiMessage(body, fallback = "Error al recibir mercancía ($code)")))
         } catch (e: kotlinx.coroutines.CancellationException) {

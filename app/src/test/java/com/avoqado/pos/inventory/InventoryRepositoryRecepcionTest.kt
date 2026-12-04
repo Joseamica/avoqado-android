@@ -163,17 +163,59 @@ class InventoryRepositoryRecepcionTest {
     }
 
     @Test
-    fun `P1 con la duda abierta otro rechazo del servidor prueba que no entro y suelta el numero`() = runBlocking {
+    fun `P1 con la duda abierta un rechazo del servidor conserva el numero`() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         repo.receivePurchaseOrder("po-1", dos)
         val llave = recepcion().getHeader("Idempotency-Key")
 
         server.enqueue(error(400, """{"message":"No se puede recibir stock en estado CANCELLED"}"""))
-        listaDeOrdenes()
         val r = repo.receivePurchaseOrder("po-1", dos)
 
         assertEquals(llave, recepcion().getHeader("Idempotency-Key"))
         assertEquals("No se puede recibir stock en estado CANCELLED", r.exceptionOrNull()!!.message)
-        assertNull(repo.recepcionesPendientes.value["po-1"])
+        assertEquals(llave, repo.recepcionesPendientes.value.getValue("po-1").llave)
+    }
+
+    @Test
+    fun `P1 con un envio guardado se repite su cuerpo aunque llegue otro`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        repo.receivePurchaseOrder("po-1", dos)
+        val primera = recepcion()
+
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"recepcionYaRegistrada":true}}"""))
+        listaDeOrdenes()
+        repo.receivePurchaseOrder("po-1", tres)
+        val segunda = recepcion()
+
+        assertEquals(primera.getHeader("Idempotency-Key"), segunda.getHeader("Idempotency-Key"))
+        assertEquals(primera.body.readUtf8(), segunda.body.readUtf8())
+    }
+
+    @Test
+    fun `P1 un 200 sin success true queda en duda`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"message":"Mantenimiento"}"""))
+        val r = repo.receivePurchaseOrder("po-1", dos)
+        recepcion()
+
+        assertTrue(r.exceptionOrNull() is RecepcionEnDuda)
+        assertTrue(repo.recepcionesPendientes.value.getValue("po-1").enDuda)
+    }
+
+    private fun orden(recibido: Int) =
+        """{"id":"po-1","venueId":"venue-1","supplierName":"Proveedor","status":"${if (recibido > 0) "PARTIAL" else "SENT"}",""" +
+            """"createdAt":"2026-12-04","createdByName":"","items":[{"id":"item-1","quantityOrdered":10,"quantityReceived":$recibido}]}"""
+
+    @Test
+    fun `P1 la orden del acuse queda en la lista aunque la recarga falle`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(0)}]}"""))
+        repo.fetchPurchaseOrders()
+        server.takeRequest(2, TimeUnit.SECONDS)
+
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":${orden(2)}}"""))
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertTrue(repo.receivePurchaseOrder("po-1", dos).isSuccess)
+        recepcion()
+
+        assertEquals(2, repo.purchaseOrders.value.single().items.single().receivedQuantity)
     }
 }
