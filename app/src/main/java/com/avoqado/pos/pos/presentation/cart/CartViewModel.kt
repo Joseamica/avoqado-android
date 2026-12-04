@@ -184,6 +184,12 @@ data class CartState(
      */
     val renglonesParaVer: List<com.avoqado.pos.payment.data.model.PaymentItem> = emptyList(),
     /**
+     * hz:b0c28cec:D14: los renglones que imprime el TICKET de una cuenta de Mesas abierta SIN red en esta caja (sólo existe aquí: sus
+     * rondas en cola son la cuenta entera). Vacío en todo lo demás, y entonces el ticket imprime [items]. Nunca entra al dinero ni a
+     * la orden: el cobro sigue siendo el renglón de importe de [items]. Lo llena sólo `renglonesDelPapelSinRed`.
+     */
+    val renglonesDelPapel: List<com.avoqado.pos.pos.data.model.CartItem> = emptyList(),
+    /**
      * 🔴 DINERO (D2). El PIN del gerente para el descuento del cliente, atado a cliente, descuento y tope. Sin permiso propio, la
      * venta con el descuento del cliente sólo se crea con éste ([puedeCrearOrdenConDescuentoDelCliente]). Muere con la venta.
      */

@@ -8913,15 +8913,13 @@ class PaymentFlowViewModel @Inject constructor(
                 ),
             )
             // hz:b0c28cec:D14: una cuenta abierta SIN red en esta caja (provisional) sólo existe aquí: sus rondas en cola son la
-            // cuenta entera y ninguna otra caja pudo cambiarla, así que el papel lleva sus productos (los de «Ver productos», que
-            // [renglonesDeLaMesaParaVer] deja vacíos si no suman al centavo). Sólo si este cobro se lleva la cuenta completa. Una
-            // cuenta del SERVIDOR sigue en «Cuenta Mesa N» (D4 de abajo); con red, el papel sale de la relectura (`conDatosDeLaMesa`).
+            // cuenta entera, así que el papel lleva sus productos ([CartState.renglonesDelPapel], vacío si no suman al centavo), con
+            // combos y modificadores como cualquier venta. Sólo si este cobro se lleva la cuenta completa. Una cuenta del SERVIDOR
+            // sigue en «Cuenta Mesa N» (D4 de abajo); con red, el papel sale de la relectura (`conDatosDeLaMesa`).
             mesaDelCobro?.isProvisional == true && splitTypeValue == "FULLPAYMENT" && splitBaseAmountOverride == null &&
-                cart.taxCents == 0 && cart.renglonesParaVer.isNotEmpty() &&
-                cart.renglonesParaVer.sumOf { it.lineTotal } == cart.subtotalCents && cobrado == cart.subtotalCents ->
-                cart.renglonesParaVer.map {
-                    ReceiptItem(it.name, it.quantity, it.unitPrice, it.lineTotal, it.modifiers.ifEmpty { null }, it.note, it.isCortesia)
-                }
+                cart.taxCents == 0 && cart.renglonesDelPapel.isNotEmpty() &&
+                cart.renglonesDelPapel.sumOf { it.grossPrice } == cart.subtotalCents && cobrado == cart.subtotalCents ->
+                cart.renglonesDelPapel.toReceiptItemsConCombos()
             else -> cart.items.toReceiptItemsConCombos()
         }
 
