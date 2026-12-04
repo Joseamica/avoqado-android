@@ -9392,7 +9392,7 @@ class PaymentFlowViewModel @Inject constructor(
         // de fiar todavía (pierde descuento de cuenta y propina). Ver `cobroConPremio`.
         val carrito = cartState
         // El primer abono de una venta dividida no puede pasar de lo que la venta entera vale ya confirmada POR EL SERVIDOR (ronda 1, C2).
-        // Ronda 2, D1: sólo con un saldo que viene de su respuesta; el total local del carrito no es un saldo confirmado.
+        // Ronda 2, D1: el saldo viene de su respuesta (cupón o promoción) o, ronda 3 E1, del total local ya calculado con el premio que ÉL confirmó.
         fun conTopeDelSaldo(parte: Int, saldoConfirmado: Int?): Int {
             if (esPagoCompleto() || saldoConfirmado == null || parte <= saldoConfirmado) return parte
             serverTotalOverrideCents = saldoConfirmado
@@ -9406,9 +9406,11 @@ class PaymentFlowViewModel @Inject constructor(
             // Lo que vale la venta ENTERA (con propina, como el total del servidor): contra esto se mide el
             // resto de un pago dividido. `estimadoLocal` es sólo la parte que se cobra ahora.
             serverOrderTotalCents = (carrito.totalCents + carrito.stampRewardCents - confirmado + currentTipCents).coerceAtLeast(0)
-            // En pago dividido la parte la eligió el cajero y no se toca (ronda 2, D1: `serverOrderTotalCents` es LOCAL aquí): el
-            // resto sale del saldo que devuelve el servidor, que ya trae el premio.
-            if (!esPagoCompleto()) return estimadoLocal
+            // En pago dividido la parte la eligió el cajero y se conserva, salvo que pase de lo que la venta entera vale CON EL PREMIO
+            // CONFIRMADO por el servidor (`serverOrderTotalCents`, arriba): el primer abono no lo rechaza nadie (la terminal sólo compara
+            // contra un abono previo) y la tarjeta cobraría de más. Ronda 3, E1: cobrar de menos una parte es aceptable —el resto sale del
+            // saldo que devuelve el servidor—; cobrar de más no. Cubre la terminal y el efectivo (también el que se encola sin red).
+            if (!esPagoCompleto()) return conTopeDelSaldo(estimadoLocal, serverOrderTotalCents)
             if (cobro.totalCents != estimadoLocal) {
                 serverTotalOverrideCents = cobro.totalCents
                 Log.d("🎁", "Premio confirmado: se cobra ${cobro.totalCents} (el carrito estimaba $estimadoLocal)")
