@@ -1677,11 +1677,16 @@ class CartViewModel @Inject constructor(
         }
     }
 
+    /** Cuántas veces se recargó el catálogo con el ⟳: la cuadrícula vuelve a pedir los paquetes con cada una (D15). */
+    private val _recargasDelCatalogo = MutableStateFlow(0)
+    val recargasDelCatalogo: StateFlow<Int> = _recargasDelCatalogo.asStateFlow()
+
     /**
      * El ⟳ de «Cobrar»: productos Y descuentos. Sólo con los productos, un descuento creado en el panel no salía en la ficha
      * del producto («Este artículo no tiene descuentos propios») hasta reabrir la app (30-nov; hz:30fbc2d6:D1).
      */
     fun refreshProducts() {
+        _recargasDelCatalogo.update { it + 1 }
         viewModelScope.launch {
             productsRepository.fetchProducts()
             discountsRepository.fetchDiscounts()

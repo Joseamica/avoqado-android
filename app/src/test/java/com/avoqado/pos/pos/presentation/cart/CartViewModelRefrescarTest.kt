@@ -108,4 +108,24 @@ class CartViewModelRefrescarTest {
 
         coVerify(exactly = 2) { productsRepository.fetchProducts(any(), any()) }
     }
+
+    /**
+     * hz:b0c28cec:D15 · el ⟳ no volvía a pedir los paquetes: uno apagado en el panel seguía en la cuadrícula y, al cobrarlo, el
+     * SERVIDOR contestaba «El paquete no está activo» con el dinero ya cobrado. La cuadrícula los vuelve a pedir cada vez que el
+     * carrito cuenta una recarga del catálogo.
+     */
+    @Test
+    fun `P2 el boton de refrescar cuenta una recarga para que la cuadricula vuelva a pedir los paquetes`() {
+        val vm = carrito()
+        val antes = vm.recargasDelCatalogo.value
+
+        vm.refreshProducts()
+
+        org.junit.Assert.assertEquals(antes + 1, vm.recargasDelCatalogo.value)
+        val cuadricula = java.io.File("src/main/java/com/avoqado/pos/pos/presentation/product/ProductGridView.kt").readText()
+        org.junit.Assert.assertTrue(
+            "La cuadrícula ya no vuelve a pedir los paquetes al recargar el catálogo.",
+            cuadricula.contains("LaunchedEffect(onPackTap != null, recargasDelCatalogo)"),
+        )
+    }
 }
