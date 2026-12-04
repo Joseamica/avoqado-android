@@ -236,7 +236,10 @@ class AuthRepository @Inject constructor(
 
         return try {
             enRelevo(pin) { derivado ->
-                val response = apiService.switchUser(venueId, SwitchUserRequest(pin))
+                // hz:4e87da3e:D15: tope total sólo a la llamada (nunca a la instalación): con el SERVIDOR mudo la CAJERA esperaba ~40 s.
+                // Si vence, la caja se queda con quien estaba; perder la respuesta es seguro desde D2 (la sesión nueva queda pendiente).
+                val response = kotlinx.coroutines.withTimeoutOrNull(PLAZO_DEL_PIN_MS) { apiService.switchUser(venueId, SwitchUserRequest(pin)) }
+                    ?: throw java.net.SocketTimeoutException("switch-user sin respuesta en $PLAZO_DEL_PIN_MS ms")
                 instalarRelevo(response, sello, derivado)
             }
         } catch (e: retrofit2.HttpException) {
@@ -701,6 +704,9 @@ private fun VenueData.toStoredVenue() = StoredVenue(
 )
 
 /** Resultado de cambiar de usuario con PIN. */
+/** D15: lo más que espera la CAJERA a que el SERVIDOR conteste su PIN en «Cambiar usuario» (regla offline §2.5: 15 s en total). */
+internal const val PLAZO_DEL_PIN_MS = 15_000L
+
 sealed class SwitchUserResult {
     data class Success(val userId: String, val firstName: String?, val role: String?) : SwitchUserResult()
     data class Error(val message: String) : SwitchUserResult()
