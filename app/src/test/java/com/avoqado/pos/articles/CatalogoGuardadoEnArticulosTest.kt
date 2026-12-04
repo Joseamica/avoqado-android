@@ -103,7 +103,31 @@ class CatalogoGuardadoEnArticulosTest {
         }
     }
 
-    private val negadoPorAvoqado = 403 to """{"error":"Forbidden","message":"No tienes permiso para ver el menú"}"""
+    @Test
+    fun `hz-4e87da3e-D4 un 401 de relevo no vacia la lista de quien esta - un 401 sin marca si`() = runTest {
+        // El caso: GERENTE A tiene «Artículos» abierto → CAJERA B teclea su PIN → una carga de productos de A llega tarde y el
+        // SERVIDOR contesta 401 «fue un relevo» → ⚠️ antes vaciaba la lista y podía salir «Error al cargar productos».
+        val repo = ArticlesRepository(
+            secureStorage,
+            servidorQueContesta(
+                200 to """{"success":true,"data":[{"id":"p1","name":"GRN TURISMO 2 KG","price":480.0}]}""",
+                401 to """{"message":"Sesión cerrada. Inicia sesión de nuevo.","code":"SESSION_SWITCHED_USER"}""",
+                401 to """{"message":"Sesión cerrada. Inicia sesión de nuevo.","code":"SESSION_CLOSED"}""",
+            ),
+            PayloadCache(disco()),
+        )
+
+        repo.fetchProducts()
+        repo.fetchProducts()
+        assertEquals("el 401 de relevo no vacía nada", 1, repo.products.value.size)
+
+        repo.fetchProducts()
+        assertTrue("un 401 sin la marca de relevo sigue siendo un «no»", repo.products.value.isEmpty())
+    }
+
+    /** El 403 EXACTO de `checkPermission` (`checkPermission.middleware.ts`): trae `required` (D7, Codex r2). */
+    private val negadoPorAvoqado =
+        403 to """{"error":"Forbidden","message":"Permission 'menu:read' required","required":"menu:read","userRole":"MANAGER"}"""
 
     @Test
     fun `un 403 de Avoqado no es sin red - a quien el servidor le niega la lista no se le ensena el catalogo guardado`() = runTest {

@@ -2,6 +2,7 @@ package com.avoqado.pos.inventory.waste
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.data.model.StockItem
@@ -79,6 +80,7 @@ class LogWasteViewModelTest {
         every { userFirstName } returns "Ana"
         every { userLastName } returns "Pérez"
         every { venueDisplayName } returns "Testarudo"
+        every { planSnapshot } returns null
     }
     /** La impresora de recibos: apunta cada comprobante que le llega. */
     private val impresos = mutableListOf<ComprobanteDeMerma>()
@@ -844,6 +846,19 @@ class LogWasteViewModelTest {
         assertEquals(
             EntradaDeMerma(habilitada = true, subtitulo = "Incluido en el Plan Premium", insignia = "Premium"),
             entradaDeMerma(puedeRegistrar = true, bloqueadaPorPlan = true),
+        )
+    }
+
+    /** El plan sale del servidor: con otro nombre lo dice; si ningún plan la trae, no recomienda ninguno. */
+    @Test
+    fun `la entrada dice el plan que manda el servidor y nunca uno que no la trae`() {
+        assertEquals(
+            EntradaDeMerma(habilitada = true, subtitulo = "Incluido en el Plan Plus", insignia = "Plus"),
+            entradaDeMerma(puedeRegistrar = true, bloqueadaPorPlan = true, plan = "Plus"),
+        )
+        assertEquals(
+            EntradaDeMerma(habilitada = true, subtitulo = PlanManager.NINGUN_PLAN, insignia = PlanManager.NINGUN_PLAN),
+            entradaDeMerma(puedeRegistrar = true, bloqueadaPorPlan = true, plan = PlanManager.NINGUN_PLAN),
         )
     }
 

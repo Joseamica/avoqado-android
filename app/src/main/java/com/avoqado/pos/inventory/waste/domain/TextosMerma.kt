@@ -1,5 +1,6 @@
 package com.avoqado.pos.inventory.waste.domain
 
+import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.inventory.waste.data.MotivoNoRegistrable
 
 /**
@@ -11,10 +12,13 @@ import com.avoqado.pos.inventory.waste.data.MotivoNoRegistrable
  * literal es el mismo en Kotlin y en Swift.
  */
 object TextosMerma {
+    /** Llena `{plan}`. Si ningún plan trae la merma, dice sólo «No se incluye en los planes» (`textoDePlan`). */
+    fun conPlan(plantilla: String, plan: String): String = textoDePlan(plan) { plantilla.replace("{plan}", it) }
+
     const val TITULO = "Registrar merma"
     const val SIN_PERMISO = "Pídele acceso a tu gerente"
-    const val INCLUIDO_EN_PLAN = "Incluido en el Plan Premium"
-    const val PLAN = "Premium"
+    // `{plan}` = el plan que trae la merma (INVENTORY_TRACKING), con el nombre que manda el servidor: ver [conPlan].
+    const val INCLUIDO_EN_PLAN = "Incluido en el Plan {plan}"
 
     const val BUSCAR = "Busca por nombre o SKU"
     const val ARTICULO = "Artículo"
@@ -44,7 +48,7 @@ object TextosMerma {
     const val SIN_SESION = "Inicia sesión para registrar mermas."
 
     const val AVISO_DE_PLAN =
-        "Registrar merma está incluido en el Plan Premium. Lo que registres se guarda y se sube cuando tu negocio lo active."
+        "Registrar merma está incluido en el Plan {plan}. Lo que registres se guarda y se sube cuando tu negocio lo active."
     const val ACTUALIZAR = "Actualizar"
 
     const val CONFIRMAR_TITULO = "¿Registrar merma?"
@@ -54,7 +58,7 @@ object TextosMerma {
     const val REGISTRADA = "¡Merma registrada!"
     const val GUARDADA = "Merma guardada"
     const val SE_SUBIRA_SIN_RED = "Se subirá al recuperar la conexión."
-    const val SE_SUBIRA_SIN_PLAN = "Se subirá cuando tu negocio active el Plan Premium."
+    const val SE_SUBIRA_SIN_PLAN = "Se subirá cuando tu negocio active el Plan {plan}."
 
     const val HACE_MINUTOS = "Catálogo de hace {n} min"
     const val HACE_HORAS = "Catálogo de hace {n} h"
@@ -96,7 +100,7 @@ object TextosMerma {
     const val SIN_HISTORIAL = "Todavía no hay mermas registradas."
     const val HISTORIAL_SIN_RED =
         "Sin conexión. El historial necesita internet; lo que registraste sin red está en «Mermas por subir»."
-    const val HISTORIAL_SIN_PLAN = "El historial de mermas está incluido en el Plan Premium."
+    const val HISTORIAL_SIN_PLAN = "El historial de mermas está incluido en el Plan {plan}."
     const val HISTORIAL_FALLO = "No se pudo cargar el historial. Intenta de nuevo."
     const val REINTENTAR = "Reintentar"
     const val CARGAR_MAS = "Cargar más"

@@ -63,7 +63,7 @@ class CashDrawerCajaDeOtraSucursalTest {
             val request = firstArg<Request>()
             val path = request.url.encodedPath
             pedidas += path
-            val call = mockk<Call>()
+            val call = llamadaFalsa()
             when {
                 path.endsWith("/cash-drawer/current") -> every { call.execute() } answers { mientrasViaja(path); respuesta(current, request) }
                 path.endsWith("/cash-drawer/history") -> every { call.execute() } answers { mientrasViaja(path); respuesta(history, request) }

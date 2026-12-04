@@ -70,6 +70,8 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 // D14: aquí y no en orden alfabético, para no chocar con los imports de la rama de D17.
+import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -226,6 +228,8 @@ fun KDSScreen(
             is VistaDeCocina.SinPantalla -> PanelSinPantalla(
                 estacion = v.estacion,
                 estado = v.estado,
+                plan = viewModel.planDeCocina,
+                tier = viewModel.tierDeCocina,
                 cambiandoPantalla = cambiandoPantalla,
                 onDismiss = onDismiss,
                 onPrender = { confirmacion = Confirmacion.PRENDER },
@@ -588,6 +592,8 @@ private fun SelectorDeEstacion(
 private fun PanelSinPantalla(
     estacion: StationInfo,
     estado: EstadoDeCasilla,
+    plan: String,
+    tier: PlanTier?,
     cambiandoPantalla: Boolean,
     onDismiss: () -> Unit,
     onPrender: () -> Unit,
@@ -610,20 +616,23 @@ private fun PanelSinPantalla(
         ) {
             if (estado is EstadoDeCasilla.RequierePro) {
                 Text(
-                    text = TextosDeCocina.REQUIERE_PRO,
+                    text = TextosDeCocina.requierePlan(plan),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                TierBadge(tierLabel = "Pro")
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                Text(
-                    text = TextosDeCocina.PIDE_MEJORAR,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+                TierBadge(tierLabel = plan, tier = tier)
+                // Si ningún plan la trae, mejorar el plan no la prende: no se pide.
+                if (plan != PlanManager.NINGUN_PLAN) {
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    Text(
+                        text = TextosDeCocina.PIDE_MEJORAR,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             } else {
                 Text(
                     text = TextosDeCocina.sinPantalla(estacion.name),

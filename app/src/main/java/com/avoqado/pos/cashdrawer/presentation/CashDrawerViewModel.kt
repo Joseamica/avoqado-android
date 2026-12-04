@@ -20,7 +20,6 @@ import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.formatMoneyFromCents
-import com.avoqado.pos.printing.data.model.PrinterConnectionType
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import kotlinx.coroutines.NonCancellable
@@ -234,8 +233,21 @@ class CashDrawerViewModel @Inject constructor(
         alEntrar()
     }
 
+    // La respuesta se anota DENTRO del candado: quien espera ese candado ([sincronizarOUsarLaQueVa]) la lee ya escrita.
     private suspend fun sincronizar(): Boolean =
-        candadoDelSync.withLock { repository.syncFromApi() }.also { _confirmadoConServidor.value = it }
+        candadoDelSync.withLock { repository.syncFromApi().also { _confirmadoConServidor.value = it } }
+
+    /**
+     * 🔴 D7 (Codex r3 #1 y r4 #1, #2): entrar a Caja, abrir «Corte parcial» y tocar «Imprimir corte» le preguntan al SERVIDOR.
+     * Si ya va una pregunta en camino se espera ESA: si el SERVIDOR no contestó, se usa su «no se supo» y no se forma otra
+     * detrás (con el SERVIDOR colgado eran dos o tres topes seguidos antes del desglose); si contestó, se pregunta otra vez,
+     * para que el papel traiga lo que entró mientras tanto (un retiro hecho en otro POS).
+     */
+    private suspend fun sincronizarOUsarLaQueVa(): Boolean {
+        if (!candadoDelSync.isLocked) return sincronizar()
+        val contesto = candadoDelSync.withLock { _confirmadoConServidor.value }
+        return if (contesto) sincronizar() else false
+    }
 
     /**
      * 🔴 CADA ENTRADA A CAJA PREGUNTA AL SERVIDOR, no sólo la primera.
@@ -252,7 +264,7 @@ class CashDrawerViewModel @Inject constructor(
         loadCurrentSession()
         viewModelScope.launch { reimprimirPendientes() }
         viewModelScope.launch {
-            sincronizar()
+            sincronizarOUsarLaQueVa()
             loadCurrentSession()
             if (_selectedSection.value == CashDrawerSection.HISTORY) {
                 _closedSessions.value = runCatching { repository.getHistory() }.getOrDefault(_closedSessions.value)
@@ -564,7 +576,7 @@ class CashDrawerViewModel @Inject constructor(
                         c,
                         reimpresion = reimpresion,
                         paperWidth = printer.paperWidth,
-                        switchToSingleByteFirst = printer.connectionTypeEnum == PrinterConnectionType.INTERNAL,
+                        switchToSingleByteFirst = printer.empiezaEnUnByte, // la integrada, o la genérica con su ajuste (hz:b0c28cec:D4)
                         tablaDeAcentos = TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
                     ),
                     printer,
@@ -841,9 +853,8 @@ class CashDrawerViewModel @Inject constructor(
                 isPartial = isPartial,
                 showExpected = !isPartial || puedeVerEsperado, // conteo ciego también en el ticket del corte parcial
                 // La integrada de Sunmi necesita el cambio a un solo byte o el
-                // papel sale en blanco. Mismo criterio que `escposFor`.
-                switchToSingleByteFirst =
-                    printer.connectionTypeEnum == com.avoqado.pos.printing.data.model.PrinterConnectionType.INTERNAL,
+                // papel sale en blanco; la genérica china, con su ajuste. Mismo criterio que `escposFor`.
+                switchToSingleByteFirst = printer.empiezaEnUnByte,
                 tablaDeAcentos = com.avoqado.pos.printing.data.model.TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
                 sinConfirmar = sinConfirmar,
                 valesSinCobrar = valesSinCobrar,
@@ -898,7 +909,7 @@ class CashDrawerViewModel @Inject constructor(
             // 🔴 El papel se archiva: antes de imprimirlo se le pregunta al servidor, o sale sin el
             // egreso del reembolso o la venta de la terminal que sólo él conoce. Sin red se imprime
             // con lo que hay y el ticket lo DICE.
-            val confirmado = sincronizar()
+            val confirmado = sincronizarOUsarLaQueVa()
             val frescos = runCatching { repository.getEvents(session.id) }.getOrDefault(events)
             loadCurrentSession()
             // `null` si no se pudo consultar — NUNCA `emptyList()`, que significa "no hubo cobros".

@@ -581,8 +581,10 @@ class TpvSettingsRepository internal constructor(
             if (!response.isSuccessful) {
                 Log.e("📦", "❌ Failed to fetch settings: ${response.code}")
                 // 408 (timeout) y 429 (límite de peticiones) son de la RED, no del permiso: borrar
-                // lo guardado ahí deja al siguiente arranque sin red sin receta y sin RFC.
-                if (response.code in 400..499 && response.code != 408 && response.code != 429) {
+                // lo guardado ahí deja al siguiente arranque sin red sin receta y sin RFC. Y un 401 es de la SESIÓN, no del permiso
+                // de la sucursal (hz:5e806e4b:D7, B′): la de quien salió en un «Cambiar usuario» o una que el autenticador ya cerró.
+                // Nunca borra lo guardado ni pone fábrica; cerrar la sesión, si toca, lo decide sólo el autenticador.
+                if (response.code in 400..499 && response.code != 401 && response.code != 408 && response.code != 429) {
                     // Una negación VIEJA (otra petición ya contestó después) no borra lo bueno ni pone fábrica.
                     val denied = whileCurrent {
                         _settings.value = applyIncludeTaxOverride(TpvSettings.DEFAULT, localIncludeTaxOverride)

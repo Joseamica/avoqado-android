@@ -1,6 +1,5 @@
 package com.avoqado.pos.escritorio.dibujo
 
-import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,21 +48,18 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
-import com.avoqado.escritorio.Bitacora
 import com.avoqado.escritorio.ConfiguracionDeAndroid
-import com.avoqado.escritorio.Escritorio
 import com.avoqado.escritorio.configuracionDeAndroid
 import com.avoqado.pos.designsystem.components.ConnectivityBanner
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.escritorio.AppEscritorio
+import com.avoqado.pos.escritorio.BancoDeEscritorio
 import com.avoqado.pos.escritorio.Diagnostico
-import com.avoqado.pos.escritorio.Arranque
 import com.avoqado.pos.escritorio.RaizDeEscritorio
 import com.avoqado.pos.escritorio.diagnostico.DatosDelEquipo
 import com.avoqado.pos.escritorio.diagnostico.veredicto
 import com.avoqado.pos.settings.MoreMenuScreen
-import com.google.inject.Injector
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -272,25 +268,11 @@ class AvisoDeDibujoTest {
     // MARK: - La raíz real: la banda no toma el foco ni se come las teclas
 
     /** La app de verdad (como Main, antes de la ventana), una vez por prueba; [soltarLaApp] deja todo como estaba. */
-    private var datosDeLaApp: Path? = null
-    private var instaladaAntes: Pair<Context, Injector>? = null
+    private val banco = BancoDeEscritorio("Avoqado POS aviso de dibujo")
 
-    private fun prepararLaApp() {
-        if (datosDeLaApp != null) return
-        instaladaAntes = runCatching { Escritorio.contexto to Escritorio.inyector }.getOrNull()
-        val datos = Files.createTempDirectory("Avoqado POS aviso de dibujo")
-        datosDeLaApp = datos
-        Bitacora.iniciar(datos)
-        Arranque.abrir(datos)
-    }
+    private fun prepararLaApp() = banco.preparar()
 
-    @AfterTest fun soltarLaApp() {
-        val datos = datosDeLaApp ?: return
-        datosDeLaApp = null
-        RaizDeEscritorio.viewModelStore.clear()
-        instaladaAntes?.let { (contexto, inyector) -> Escritorio.instalar(contexto, inyector) }
-        datos.toFile().deleteRecursively()
-    }
+    @AfterTest fun soltarLaApp() = banco.soltar()
 
     /**
      * Sustituye «F12 sigue llegando a la pantalla»: aquí no hay ventana con sus atajos, así que se mira que la tecla que manda

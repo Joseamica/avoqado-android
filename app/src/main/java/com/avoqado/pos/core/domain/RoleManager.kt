@@ -469,6 +469,15 @@ class RoleManager @Inject constructor(
     val canReadCreditPacks: Boolean
         get() = hasVenuePermission("creditPacks:read")
 
+    /**
+     * hz:5fad4f26:D7: leer el menú — espejo EXACTO de `menu:read`, lo que el SERVIDOR pide en `GET /mobile/venues/:venueId/products`
+     * y `/categories`. Un puesto a la medida puede crear descuentos sin él, así que la hoja de descuento sólo pide esas listas con
+     * este permiso. Sin lista (sesión anterior al campo) decide el puesto: de fábrica el servidor se lo da a los 9
+     * (`PermisosRealesDelServer`). Una lista vigente sin él es un «no».
+     */
+    val canReadMenu: Boolean
+        get() = tieneAlgunoVigente(listOf("menu:read"))
+
     // MARK: - Traslados entre sucursales (CEDIS)
     // Espejo de DEFAULT_PERMISSIONS del server (avoqado-server/src/lib/permissions.ts):
     // MANAGER tiene los 5 permisos inventory-transfers:* explícitos; ADMIN y OWNER

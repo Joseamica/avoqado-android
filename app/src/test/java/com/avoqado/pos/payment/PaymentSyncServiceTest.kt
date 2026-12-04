@@ -2,6 +2,7 @@ package com.avoqado.pos.payment
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.database.PaymentSyncStatus
@@ -210,7 +211,7 @@ class PaymentSyncServiceTest {
         // como 401 (no gasta reintentos); ahora llega como SesionSinRenovar (un IOException). Si
         // contara como corte de red cualquiera, 10 parpadeos mandarían un cobro en efectivo YA
         // cobrado a cuarentena.
-        val call = mockk<okhttp3.Call>()
+        val call = llamadaFalsa()
         every { client.newCall(any()) } returns call
         every { call.execute() } throws com.avoqado.pos.core.data.network.SesionSinRenovar("red:UnknownHostException")
         // Con su prueba de captura (Q15): sin ella la cola lo retiene antes de llegar a la red.

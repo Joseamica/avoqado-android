@@ -64,6 +64,10 @@ data class RefreshRequest(
     val venueId: String? = null,
 )
 
+/** hz:4e87da3e:D7 · «Cerrar sesión» del POS: con la llave de renovación, el SERVIDOR cierra también la sesión de su lado. */
+@Serializable
+data class CerrarSesionRequest(val refreshToken: String)
+
 @Serializable
 data class RefreshResponse(
     val accessToken: String,

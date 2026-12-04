@@ -724,7 +724,12 @@ class AppState @Inject constructor(
             // ponytail: los `stop()` de arriba y este borrado no son un solo paso; entre la comprobación y aquí no hay
             // espera, y el borrado igual sólo sale si la sesión sigue siendo la que se cerraba.
             // D52 (a): el aviso de lo que queda sólo si de verdad se cerró (el diálogo vive fuera de la sesión: se ve en la entrada).
-            if (secureStorage.clearSessionSiSigueLaGeneracion(sello)) loQueQueda?.let { _sessionGuardMessage.value = it }
+            // hz:4e87da3e:D7: la llave se toma ANTES de borrarla, para avisarle al SERVIDOR que cierre la sesión de su lado.
+            val llave = secureStorage.refreshToken
+            if (secureStorage.clearSessionSiSigueLaGeneracion(sello)) {
+                loQueQueda?.let { _sessionGuardMessage.value = it }
+                launch { authRepository.avisarCierreAlServidor(llave) }
+            }
             _isLoggedIn.value = false
             notifyDeviceSessionChanged()
         }

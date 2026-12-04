@@ -21,7 +21,6 @@ import com.avoqado.pos.printing.data.model.AreaTicketData
 import com.avoqado.pos.printing.data.ESCPOSPrinter.BarcodeSymbology
 import com.avoqado.pos.printing.data.model.DiscoveredPrinter
 import com.avoqado.pos.printing.data.model.KitchenTicketData
-import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.PrinterConnectionType
 import com.avoqado.pos.printing.data.model.PrinterException
@@ -450,11 +449,16 @@ class PrinterService @Inject constructor(
         _printerStatuses.value = statuses
     }
 
-    fun updatePrinter(printer: SavedPrinter) = synchronized(guardado) {
-        val list = _savedPrinters.value.toMutableList()
-        val index = list.indexOfFirst { it.id == printer.id }
-        if (index >= 0) {
-            list[index] = printer
+    /**
+     * Cambia UNA impresora guardada: lee la que está guardada AHORA y escribe [cambio] sobre ella en la misma pieza, bajo
+     * [guardado]. Así la hoja «Configurar impresora» (sólo lo que cambió la cajera) y la corrección de IP del servicio
+     * (sólo la dirección) nunca se pisan, lleguen en el orden que lleguen (Codex código r2). Si ya no existe (se borró) o
+     * [cambio] la deja igual, no escribe nada.
+     */
+    fun actualizarImpresora(id: String, cambio: (SavedPrinter) -> SavedPrinter) {
+        synchronized(guardado) {
+            val list = _savedPrinters.value.map { if (it.id == id) cambio(it) else it }
+            if (list == _savedPrinters.value) return
             _savedPrinters.value = list
             storage.savePrinters(list)
         }
@@ -473,7 +477,7 @@ class PrinterService @Inject constructor(
                     // así que el silencio parecería "impreso". Mejor gritar.
                     if (isSunmiInner(printer.name) && !innerPrinter.hasPhysicalPrinter) {
                         throw PrinterException.ConnectionFailed(
-                            "Este equipo no tiene impresora integrada. Elige otra impresora en Ajustes › Impresora.",
+                            "Este equipo no tiene impresora integrada. Elige otra impresora en Más › Impresoras y cajón.",
                         )
                     }
                     connectBluetooth(printer)
@@ -492,7 +496,7 @@ class PrinterService @Inject constructor(
                     // cocina no se entera y sólo se descubre al servir.
                     if (!innerPrinter.hasPhysicalPrinter) {
                         throw PrinterException.ConnectionFailed(
-                            "Este equipo no tiene impresora integrada. Elige otra impresora en Ajustes › Impresora.",
+                            "Este equipo no tiene impresora integrada. Elige otra impresora en Más › Impresoras y cajón.",
                         )
                     }
                 }
@@ -739,14 +743,10 @@ class PrinterService @Inject constructor(
 
     /**
      * La integrada de Sunmi arranca en multibyte (GB18030) y necesita `FS .`
-     * antes del code page. Las de red/Bluetooth ya están en single-byte.
+     * antes del code page. Las de red/Bluetooth ya están en single-byte, salvo una
+     * genérica china con su ajuste prendido: ver [ESCPOSPrinter.para].
      */
-    private fun escposFor(printer: SavedPrinter) = ESCPOSPrinter(
-        paperWidth = printer.paperWidth,
-        switchToSingleByteFirst = printer.connectionTypeEnum == PrinterConnectionType.INTERNAL,
-        leftMarginChars = printer.leftMarginChars,
-        tablaDeAcentos = TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
-    )
+    private fun escposFor(printer: SavedPrinter) = ESCPOSPrinter.para(printer)
 
     suspend fun printTestPage(printer: SavedPrinter) {
         val escpos = escposFor(printer)
@@ -1185,12 +1185,9 @@ class PrinterService @Inject constructor(
         if (nueva == configurada) mudanzas.quitar(printer.id) else mudanzas.poner(printer.id, Mudanza(original = configurada, nueva = nueva))
         conOtraImpresora.remove(printer.id)
         encolarAviso(printer.id)
-        // Si es una guardada en ESTA tablet, se corrige su dirección de una vez (y su nombre,
-        // si era el automático «Impresora 192.168.1.64»).
-        _savedPrinters.value.firstOrNull { it.id == printer.id }?.let { guardada ->
-            val nombre = if (guardada.name == "Impresora ${printer.address}") "Impresora $nueva" else guardada.name
-            updatePrinter(guardada.copy(address = nueva, name = nombre))
-        }
+        // Si es una guardada en ESTA tablet, se corrige su dirección de una vez (y su nombre, si era el automático
+        // «Impresora 192.168.1.64»), sobre lo guardado en ese momento: lo que la cajera esté guardando no se pisa.
+        actualizarImpresora(printer.id) { conDireccionNueva(it, anterior = printer.address, nueva = nueva) }
         Log.w(TAG, "📍 ${printer.name} se movió de ${printer.address} a $nueva — se recuerda")
         runCatching {
             com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance()
@@ -1733,8 +1730,23 @@ class PrinterService @Inject constructor(
      * identifica por NOMBRE, no por MAC: la MAC (00:11:22:33:44:55) es un
      * patrón de ejemplo que Sunmi reutiliza y podría cambiar entre modelos.
      */
-    private fun isSunmiInner(name: String?): Boolean =
-        name?.replace(" ", "")?.equals("innerprinter", ignoreCase = true) == true
+    private fun isSunmiInner(name: String?): Boolean = SavedPrinter.esSunmiInner(name)
+
+    /**
+     * ¿La comanda de una estación del panel ([estacion]) va al mismo aparato físico que una impresora guardada en ESTE
+     * aparato con «Impresora genérica: corregir acentos y QR» prendido? Entonces lo hereda (Codex r3 a r5). Mismo tipo de
+     * conexión, misma dirección VIGENTE (adonde de verdad va el papel, si la impresora se movió; nunca la vieja, que el
+     * módem pudo darle a otra) y mismo puerto. Sin ninguna así, o con el ajuste apagado o en la integrada: false.
+     */
+    fun heredaCorregirAcentosYQr(estacion: SavedPrinter): Boolean {
+        fun destino(p: SavedPrinter) = conDireccionVigente(p).let {
+            it.address.lowercase() to (it.port ?: if (it.connectionTypeEnum == PrinterConnectionType.WIFI) DEFAULT_PORT else null)
+        }
+        val adonde = destino(estacion)
+        return _savedPrinters.value.any { g ->
+            g.corregirAcentosYQrVigente && g.connectionTypeEnum == estacion.connectionTypeEnum && destino(g) == adonde
+        }
+    }
 
     /**
      * Un resolve, esperando su turno. Suspende hasta que el SO responde, así
@@ -1893,6 +1905,13 @@ class PrinterService @Inject constructor(
         storage.savePrinters(list)
     }
 }
+
+/**
+ * La impresora guardada en su dirección [nueva]. Su nombre automático («Impresora [anterior]») la sigue; uno puesto a mano
+ * no cambia.
+ */
+internal fun conDireccionNueva(guardada: SavedPrinter, anterior: String, nueva: String): SavedPrinter =
+    guardada.copy(address = nueva, name = if (guardada.name == "Impresora $anterior") "Impresora $nueva" else guardada.name)
 
 /**
  * Las impresoras guardadas con SÓLO la hora de conexión actualizada en [id]; el resto del

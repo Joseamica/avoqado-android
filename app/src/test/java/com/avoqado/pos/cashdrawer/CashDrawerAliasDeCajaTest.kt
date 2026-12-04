@@ -71,7 +71,7 @@ class CashDrawerAliasDeCajaTest {
             val request = firstArg<Request>()
             val path = request.url.encodedPath
             val configurada = rutas.firstOrNull { path.endsWith(it.first) }?.second
-            mockk<Call>().also { call ->
+            llamadaFalsa().also { call ->
                 if (configurada == null) every { call.execute() } throws IOException("sin red: $path")
                 else every { call.execute() } answers { respuesta(configurada.first, configurada.second(), request.url.toString()) }
             }

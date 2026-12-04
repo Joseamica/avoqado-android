@@ -88,7 +88,7 @@ class CashDrawerReplayAlReconectarTest {
     private fun servidorConRedQueFalla(contador: AtomicInteger): OkHttpClient = mockk {
         every { newCall(any()) } answers {
             val request = firstArg<Request>()
-            val call = mockk<Call>()
+            val call = llamadaFalsa()
             if (request.url.encodedPath.endsWith("/open")) contador.incrementAndGet()
             every { call.execute() } answers { respuesta(500, """{"message":"boom"}""", request.url.toString()) }
             call
@@ -130,7 +130,7 @@ class CashDrawerReplayAlReconectarTest {
         every { newCall(any()) } answers {
             val request = firstArg<Request>()
             val path = request.url.encodedPath
-            val call = mockk<Call>()
+            val call = llamadaFalsa()
             if (path.endsWith("/open")) {
                 val nth = contador.incrementAndGet()
                 every { call.execute() } answers {
@@ -278,7 +278,7 @@ class CashDrawerReplayAlReconectarTest {
         val st = almacenConCola("[" + apertura("local-1", 50_000, "ev-1", 1_000) + "]")
         val sinRed = mockk<OkHttpClient> {
             every { newCall(any()) } answers {
-                mockk<Call>().also { every { it.execute() } throws IOException("sin red") }
+                llamadaFalsa().also { every { it.execute() } throws IOException("sin red") }
             }
         }
 
@@ -435,7 +435,7 @@ class CashDrawerReplayAlReconectarTest {
         val st = almacenConCola("[" + apertura("local-1", 50_000, "ev-1", 1_000) + "]")
         val sinRed = mockk<OkHttpClient> {
             every { newCall(any()) } answers {
-                mockk<Call>().also { every { it.execute() } throws IOException("sin red") }
+                llamadaFalsa().also { every { it.execute() } throws IOException("sin red") }
             }
         }
         repo(st, sinRed, hayRed = false).reproducirPendientes()
@@ -651,7 +651,7 @@ class CashDrawerReplayAlReconectarTest {
         val st = almacenConCola("[" + apertura("local-1", 50_000, "ev-1", 1_000) + "]")
         val sinRed = mockk<OkHttpClient> {
             every { newCall(any()) } answers {
-                mockk<Call>().also { every { it.execute() } throws IOException("sin red") }
+                llamadaFalsa().also { every { it.execute() } throws IOException("sin red") }
             }
         }
 

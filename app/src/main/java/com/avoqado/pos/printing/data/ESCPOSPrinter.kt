@@ -10,6 +10,7 @@ import com.avoqado.pos.printing.data.model.MonoRaster
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.ReceiptData
 import com.avoqado.pos.printing.data.model.ReceiptItem
+import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.printing.receiptlayout.Align
@@ -19,6 +20,10 @@ import com.avoqado.pos.printing.receiptlayout.LogicalLine
 import com.avoqado.pos.printing.receiptlayout.ReceiptInputMapper
 import com.avoqado.pos.printing.receiptlayout.ReceiptLayoutInterpreter
 import com.avoqado.pos.printing.receiptlayout.ReceiptText
+import com.google.zxing.EncodeHintType
+import com.google.zxing.WriterException
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.google.zxing.qrcode.encoder.Encoder
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 
@@ -39,6 +44,8 @@ class ESCPOSPrinter(
      * valor correcto y trae los acentos del español— sino mandar ANTES
      * `FS .` (0x1C 0x2E), que pasa la impresora a modo de un solo byte.
      * Las Epson de red/Bluetooth ya están en single-byte y no lo necesitan.
+     * Una genérica china también arranca en GB18030: ésa lo recibe sólo con el ajuste
+     * «Impresora genérica: corregir acentos y QR» (ver [SavedPrinter.empiezaEnUnByte]).
      */
     private val switchToSingleByteFirst: Boolean = false,
     /**
@@ -61,6 +68,12 @@ class ESCPOSPrinter(
     private val leftMarginChars: Int = 0,
     /** Con qué tabla van los acentos (ver [TablaDeAcentos]). Por default la de siempre: `ESC t 16` y Latin-1. */
     private val tablaDeAcentos: TablaDeAcentos = TablaDeAcentos.WINDOWS_1252,
+    /**
+     * El QR como IMAGEN (`GS v 0`) en vez del comando nativo `GS ( k` (hz:b0c28cec:D5, 3-dic). Una térmica
+     * genérica no conocía `GS ( k` y escribía el contenido como texto («1A21C1E1I1P0https://…»). Sólo con el
+     * ajuste «Impresora genérica: corregir acentos y QR» de esa impresora; apagado, el QR sale como siempre.
+     */
+    private val qrComoImagen: Boolean = false,
 ) {
     private val buffer = ByteArrayOutputStream()
 
@@ -266,6 +279,56 @@ class ESCPOSPrinter(
                 }
             }
         }
+
+        /**
+         * El ESC/POS de una impresora guardada: la ÚNICA puerta de recibos, comandas, vales, etiquetas y página de
+         * prueba. Sin el ajuste «Impresora genérica» sale idéntico a antes del ajuste (hz:b0c28cec:D4/D5).
+         */
+        fun para(printer: SavedPrinter) = ESCPOSPrinter(
+            paperWidth = printer.paperWidth,
+            switchToSingleByteFirst = printer.empiezaEnUnByte,
+            leftMarginChars = printer.leftMarginChars,
+            tablaDeAcentos = TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
+            qrComoImagen = printer.corregirAcentosYQrVigente,
+        )
+
+        /**
+         * El QR como imagen para `GS v 0`: cada módulo es un cuadro de `moduleSize` puntos, igual que
+         * el punto del comando nativo. Lleva alrededor 4 módulos en blanco (la zona muda del estándar), dentro
+         * de la imagen: hay papeles que ponen texto pegado al QR, como la tarjeta de regalo, y un margen
+         * («Recorrer a la derecha») puede comerse el blanco de los lados (Codex r3 y r4). Corrección M. Si no cabe en `maxDots`, baja el punto
+         * hasta que quepa; `null` si ni a 1 punto cabe o el contenido no entra en un QR.
+         *
+         * Un contenido con letras fuera de ASCII va en UTF-8 con su marca (ECI), como lo leen los
+         * teléfonos; el ASCII va sin marca, igual que antes.
+         */
+        internal fun qrRaster(data: String, moduleSize: Int, maxDots: Int): MonoRaster? {
+            if (data.isEmpty()) return null
+            val hints = if (data.all { it.code < 0x80 }) null else mapOf(EncodeHintType.CHARACTER_SET to "UTF-8")
+            val matrix = try {
+                Encoder.encode(data, ErrorCorrectionLevel.M, hints).matrix
+            } catch (_: WriterException) {
+                return null
+            }
+            val n = matrix.width
+            // El ancho viaja en bytes (de 8 en 8 puntos): el redondeo también tiene que caber (Codex r5).
+            var m = minOf(moduleSize.coerceIn(1, 16), maxDots / (n + 8))
+            while (m >= 1 && ((n + 8) * m + 7) / 8 * 8 > maxDots) m--
+            if (m < 1) return null
+            val q = 4 * m
+            val side = n * m + 2 * q
+            val widthBytes = (side + 7) / 8
+            val bits = ByteArray(widthBytes * side)
+            for (y in 0 until n * m) {
+                for (x in 0 until n * m) {
+                    if (matrix.get(x / m, y / m).toInt() == 1) {
+                        val i = (y + q) * widthBytes + (x + q) / 8
+                        bits[i] = (bits[i].toInt() or (0x80 ushr ((x + q) % 8))).toByte()
+                    }
+                }
+            }
+            return MonoRaster(side, side, bits)
+        }
     }
 
     // MARK: - Buffer Management
@@ -296,8 +359,9 @@ class ESCPOSPrinter(
      * área real, la impresora recorta sola el ancho (spec de `GS W`), así que
      * pedir de más nunca es un error duro.
      */
+    private val marginDots: Int get() = leftMarginChars.coerceIn(0, MAX_LEFT_MARGIN_CHARS) * CHAR_WIDTH_DOTS
+
     private fun applyPrintArea() {
-        val marginDots = leftMarginChars.coerceIn(0, MAX_LEFT_MARGIN_CHARS) * CHAR_WIDTH_DOTS
         appendCommand(setLeftMargin(marginDots))
         appendCommand(setPrintAreaWidth(paperWidth.dots))
     }
@@ -402,8 +466,22 @@ class ESCPOSPrinter(
      *
      * `moduleSize` = tamaño del punto (1–16). 6–8 da un QR cómodo de escanear en
      * 80 mm sin comerse el rollo.
+     *
+     * Con [qrComoImagen] (el ajuste «Impresora genérica»), el mismo QR va como imagen `GS v 0`: mismo
+     * punto, bajándolo si no cabe en el área más chica de ese papel menos el margen (una imagen que no
+     * cabe se recorta y no se lee; Codex r1 y r2); si ni a 1 punto cabe, el contenido en texto.
      */
     fun printQr(data: String, moduleSize: Int = 7) {
+        if (!qrComoImagen) return printQrNativo(data, moduleSize)
+        // Contra el área más chica conocida para ese papel, no contra `dots`: una Epson a 180 dpi imprime 360 puntos en
+        // 58 mm y 512 en 80, y una imagen que no cabe se RECORTA (el QR nativo se omitía). Menos el margen de `GS L`
+        // (Codex r1 y r2). ponytail: el ancho real del cabezal no se conoce; si algún día se mide, se usa ése.
+        val anchoSeguro = when (paperWidth) { PaperWidth.MM58 -> 360; PaperWidth.MM80, PaperWidth.MM72 -> 512 }
+        val raster = qrRaster(data, moduleSize, anchoSeguro - marginDots)
+        if (raster == null || !printRaster(raster)) printLine(data)
+    }
+
+    private fun printQrNativo(data: String, moduleSize: Int) {
         // UTF-8, igual que avoqado-ios: los lectores de QR de los teléfonos leen UTF-8, y en Latin-1
         // una «ñ» daba otros bytes y otra longitud, y un carácter fuera de Latin-1 se perdía.
         val bytes = data.toByteArray(Charsets.UTF_8)

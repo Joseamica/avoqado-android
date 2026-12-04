@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.ArticleCategory
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.avisoDeListaNegada
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
 import com.avoqado.pos.designsystem.components.BotonDeMasAcciones
 import com.avoqado.pos.designsystem.components.clicDerecho
@@ -59,6 +61,8 @@ fun CategoryListView(viewModel: ArticlesViewModel) {
     val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_CATEGORIA)
     val categories by viewModel.categories.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, «No hay categorías» sería mentira: se dice por qué.
+    val negada = ArticleSection.CATEGORIES in viewModel.listasNegadas.collectAsState().value
 
     var editingCategory by remember { mutableStateOf<ArticleCategory?>(null) }
     var showCreateForm by remember { mutableStateOf(false) }
@@ -150,13 +154,13 @@ fun CategoryListView(viewModel: ArticlesViewModel) {
                         modifier = Modifier.size(48.dp),
                     )
                     Text(
-                        text = "No hay categorías",
+                        text = if (negada) avisoDeListaNegada(ArticleSection.CATEGORIES, puedeCrear) else "No hay categorías",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
                     // Invita a crear sólo a quien puede (D4).
-                    if (puedeCrear) Text(
+                    if (puedeCrear && !negada) Text(
                         text = "Crea tu primera categoría para empezar",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

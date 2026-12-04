@@ -112,7 +112,7 @@ fun LogWasteScreen(
                 LetreroDeRechazos(estado.rechazos, onVisto = viewModel::rechazosVistos)
             }
             if (estado.bloqueadaPorPlan) {
-                AvisoDePlan(onActualizar = { viewModel.alAbrir() })
+                AvisoDePlan(plan = viewModel.planDeMerma, onActualizar = { viewModel.alAbrir() })
             }
             if (estado.sinRed) {
                 TextoSecundario(TextosMerma.SIN_RED)
@@ -278,13 +278,13 @@ private fun LetreroDeRechazos(rechazos: List<String>, onVisto: () -> Unit) {
 
 /** Apagado se VE y se EXPLICA, con la salida a la mano: «Actualizar» vuelve a preguntar. */
 @Composable
-private fun AvisoDePlan(onActualizar: () -> Unit) {
+private fun AvisoDePlan(plan: String, onActualizar: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
     ) {
         Column(Modifier.padding(AvoqadoTheme.spacing.md)) {
-            Text(TextosMerma.AVISO_DE_PLAN, style = MaterialTheme.typography.bodyMedium)
+            Text(TextosMerma.conPlan(TextosMerma.AVISO_DE_PLAN, plan), style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = onActualizar) { Text(TextosMerma.ACTUALIZAR) }
         }
     }

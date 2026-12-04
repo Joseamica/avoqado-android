@@ -6,6 +6,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
+import com.avoqado.pos.core.domain.RoleManager
+import com.avoqado.pos.orders.data.model.OrderDetail
+import com.avoqado.pos.orders.data.model.OrderPaymentInfo
+import com.avoqado.pos.printing.data.PrinterService
+import com.avoqado.pos.printing.presentation.sinImpresoraDeCocina
+import com.avoqado.pos.printing.routing.PrintConfigRepository
+import com.avoqado.pos.transactions.data.TransactionRepository
+import com.avoqado.pos.transactions.data.model.ResultadoDeReimpresion
+import com.avoqado.pos.transactions.data.model.TonoDelAviso
+import com.avoqado.pos.transactions.presentation.imprimirTicketDelCobro
 import com.avoqado.pos.core.domain.refresh.Necesidad
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import com.avoqado.pos.core.util.ConnectivityMonitor
@@ -38,6 +48,17 @@ import javax.inject.Inject
  * [OrdersScreen] pueda distinguir éxito de aviso sin arriesgarse a que los dos textos diverjan.
  */
 internal const val MENSAJE_COMANDA_REIMPRESA = "Comanda reimpresa"
+
+/** hz:06263b22:D1: el ticket lo da el servidor; sin red no se imprime nada a medias (ámbar, no rojo). */
+internal const val TICKET_SIN_RED = "Sin conexión: el ticket se trae del servidor. Inténtalo cuando vuelva la red."
+/**
+ * Los puestos con `payments:read` de fábrica en el SERVIDOR: los 9, porque `orders:read` (el de Pedidos) lo implica
+ * (`permissions.ts`, dependencias). Es el respaldo si el aparato aún no trae su lista de permisos.
+ */
+internal val PUESTOS_CON_PAYMENTS_READ =
+    setOf("WAITER", "VIEWER", "HOST", "KITCHEN", "CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
+internal const val TICKET_DE_OTRA_VENTA = "Este cobro ya es de otra venta. Cierra y vuelve a abrir el pedido."
+internal const val TICKET_NO_DISPONIBLE = "No se pudo traer el ticket de este cobro. Inténtalo de nuevo."
 
 /**
  * «No lleva comanda» (10-nov): las fuentes (`Order.source`) de una venta hecha en el POS. Sólo éstas se reimprimen sin lo de
@@ -84,6 +105,15 @@ class OrdersViewModel @Inject constructor(
      * opcional sólo para las pruebas que no tratan de la red.
      */
     private val red: ConnectivityMonitor? = null,
+    /**
+     * hz:06263b22:D1 «Imprimir ticket» (founder, 3-dic): la reimpresión de Ventas, por cobro. Hilt y el inyector de WINDOWS
+     * siempre los pasan; son opcionales sólo para las pruebas viejas que construyen este ViewModel por posición. Sin ellos no
+     * se ofrece el ticket y «Reimprimir comanda» se ve como antes.
+     */
+    private val transactionRepository: TransactionRepository? = null,
+    private val printerService: PrinterService? = null,
+    private val printConfigRepository: PrintConfigRepository? = null,
+    private val roleManager: RoleManager? = null,
 ) : ViewModel() {
 
     // MARK: - Refresco (spec estrategia-de-refresco)
@@ -173,12 +203,24 @@ class OrdersViewModel @Inject constructor(
 
     fun updateSearch(query: String) {
         _searchText.value = query
+        if (query.isBlank()) verLoGuardadoSinRed()
     }
 
     fun setStatusFilter(status: String?) {
         _statusFilter.value = status
         // Otro filtro = otra identidad (spec §4.4): invalida el TTL y re-pide.
         invalidateAndRefresh()
+        verLoGuardadoSinRed()
+    }
+
+    /**
+     * D9 (hz:e255fb63:D9): al tocar la persona «Todos» o «Abiertas», o al borrar el texto, con la lista sin red: si lo elegido AHORA lo
+     * contestan las guardadas, se enseñan sin pedir nada (la compuerta, en su espera tras un fallo, se saltaría la consulta).
+     */
+    private fun verLoGuardadoSinRed() {
+        if (!repository.listaEsperaLaRed) return
+        if (lecturaDe(1, false, _searchText.value.takeIf { it.isNotBlank() }, _statusFilter.value, hasMore = false) == Lectura.SUELTA) return
+        viewModelScope.launch { repository.ensenarLoGuardadoSinRed() }
     }
 
     /** Final fix ronda 2 (R2-3): el «Cargar más» en vuelo; una lectura nueva de la página 1 lo corta. */
@@ -255,6 +297,7 @@ class OrdersViewModel @Inject constructor(
     fun clearSelection() {
         _selectedOrderId.value = null
         _mensajeDeReimpresion.value = null
+        _avisoDelTicket.value = null
         libretaPropia?.clearSelectedOrder() ?: repository.clearSelectedOrder()
     }
 
@@ -371,6 +414,112 @@ class OrdersViewModel @Inject constructor(
                 (estado.causa ?: "La impresora no respondió.")
         is EstadoDeComanda.SinComanda -> EstadoDeComanda.SinComanda.MENSAJE
         else -> MENSAJE_COMANDA_REIMPRESA
+    }
+
+    // MARK: - Imprimir ticket (hz:06263b22:D1)
+
+    /**
+     * «Reimprimir comanda» sólo se ofrece si el negocio tiene cocina: la MISMA regla con la que el cobro ya no avisa «No salió
+     * la comanda» ([sinImpresoraDeCocina], D2 del 28-oct). En una cafetería sin cocina (sólo «Sin comanda» o sin estaciones, y
+     * sin impresora de cocina en esta caja) el botón sólo podía decir en rojo «No salió la comanda de: SIN ESTACIÓN».
+     * Como en D661 (rulings 49 y 80), a un «no hay cocina» sólo se le cree con la config DESCARGADA del servidor en este proceso:
+     * una caja recién instalada, un arranque sin red o una copia vieja del aparato siguen ofreciendo el botón (Codex código r1 #1).
+     * Es un flujo para que el detalle abierto cambie en cuanto llega la config o cambian las impresoras (#2), y sólo escucha
+     * mientras una pantalla lo mira (Codex código r2 #3: «Usar puntos» guarda un ViewModel por cuenta). Límite declarado (r2 #1,
+     * r3 #1 y #3): si el dueño agrega su PRIMERA cocina en el panel, el botón aparece en cuanto esta caja vuelve a traer la config
+     * (la siguiente venta con productos, que la pide antes de rutear, o al abrir la app). Pedirla al abrir un pedido abría una
+     * carrera de respuestas que podía dejar en disco una config vieja para la impresión sin red. Sin las dependencias (pruebas
+     * viejas), como antes.
+     */
+    val ofreceComanda: StateFlow<Boolean> = run {
+        val config = printConfigRepository
+        val impresoras = printerService
+        if (config == null || impresoras == null) {
+            MutableStateFlow(true)
+        } else {
+            fun decide(c: com.avoqado.pos.printing.routing.PrintConfig, guardadas: List<com.avoqado.pos.printing.data.model.SavedPrinter>, descargada: String?) =
+                venueId == null || descargada != venueId || !sinImpresoraDeCocina(guardadas, c)
+            combine(config.config, impresoras.savedPrinters, config.descargada, ::decide)
+                .stateIn(
+                    viewModelScope,
+                    SharingStarted.WhileSubscribed(5_000),
+                    decide(config.config.value, impresoras.savedPrinters.value, config.descargada.value),
+                )
+        }
+    }
+
+    private val _imprimiendoTicket = MutableStateFlow(false)
+    val imprimiendoTicket: StateFlow<Boolean> = _imprimiendoTicket.asStateFlow()
+
+    /** Como [mensajeDeReimpresion]: el aviso es del pedido que lo pidió y reaparece si se vuelve a él. */
+    private data class AvisoDelTicket(val orderId: String, val resultado: ResultadoDeReimpresion)
+
+    private val _avisoDelTicket = MutableStateFlow<AvisoDelTicket?>(null)
+    val avisoDelTicket: StateFlow<ResultadoDeReimpresion?> =
+        combine(_avisoDelTicket, _selectedOrderId) { aviso, seleccionado ->
+            aviso?.takeIf { it.orderId == seleccionado }?.resultado
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /**
+     * Los cobros que tienen ticket, cada uno con su botón: los mismos que lista Ventas (todo menos PENDING y FAILED; Codex plan
+     * r1 #1: también una cortesía en $0, sólo propina o un cobro viejo marcado REFUNDED), menos PROCESSING (una tarjeta sin
+     * respuesta todavía) y menos las devoluciones, que el detalle manda en negativo (o en $0 con propina negativa).
+     * Vacío si la venta todavía debe (Codex plan r1 #2: un abono de una cuenta abierta se reimprime en Ventas) o si quien está
+     * no puede ver los cobros: el ticket lo arma el SERVIDOR (`GET /transactions/:paymentId`, `payments:read`), y sin lista de
+     * permisos en el aparato, por puesto (Codex plan r1 #7 y código r1 #5).
+     */
+    fun cobrosConTicket(order: OrderDetail): List<OrderPaymentInfo> {
+        val roles = roleManager ?: return emptyList()
+        if (transactionRepository == null || printerService == null) return emptyList()
+        if (order.paymentStatus in setOf("PENDING", "PARTIAL")) return emptyList()
+        if (!roles.hasVenuePermission("payments:read", fallbackRoles = PUESTOS_CON_PAYMENTS_READ)) return emptyList()
+        return order.payments.orEmpty().filter {
+            it.status !in setOf("PENDING", "FAILED", "PROCESSING") && (it.amount > 0.0 || (it.amount == 0.0 && it.tipAmount >= 0.0))
+        }
+    }
+
+    /**
+     * Imprime el ticket de UN cobro en la(s) impresora(s) de recibos de esta caja, con la MISMA reimpresión de Ventas
+     * ([imprimirTicketDelCobro]). Una venta pagada en partes da un botón por parte, como Ventas (Codex código r2 #4 y #5:
+     * imprimirlos de un jalón obligaba a recordar cuáles ya salieron). Sin red no imprime: el ticket exacto lo da el servidor,
+     * y se dice en ámbar.
+     */
+    fun imprimirTicket(orderId: String, paymentId: String) {
+        if (_imprimiendoTicket.value) return
+        val transacciones = transactionRepository ?: return
+        val impresoras = printerService ?: return
+        val order = selectedOrder.value?.takeIf { it.id == orderId } ?: return
+        val cobro = cobrosConTicket(order).firstOrNull { it.id == paymentId } ?: return
+        _imprimiendoTicket.value = true
+        viewModelScope.launch {
+            try {
+                val lectura = transacciones.leerDetalle(cobro.id, secureStorage.userId, secureStorage.venueId)
+                val transaccion = lectura.transaccion?.takeIf { it.id == cobro.id }
+                // Codex código r3 #4: si el cobro ya es de otra venta (lo movieron), su papel diría otro folio: no se imprime.
+                val deOtraVenta = transaccion?.orderNumber != null && order.orderNumber.isNotBlank() && transaccion.orderNumber != order.orderNumber
+                _avisoDelTicket.value = AvisoDelTicket(
+                    orderId,
+                    when {
+                        deOtraVenta -> ResultadoDeReimpresion(TICKET_DE_OTRA_VENTA, TonoDelAviso.ERROR)
+                        transaccion != null -> imprimirTicketDelCobro(
+                            transaccion, transacciones, impresoras, secureStorage.venueName ?: "Avoqado",
+                        )
+                        lectura.sinRespuesta -> ResultadoDeReimpresion(TICKET_SIN_RED, TonoDelAviso.AVISO)
+                        else -> ResultadoDeReimpresion(TICKET_NO_DISPONIBLE, TonoDelAviso.ERROR)
+                    },
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("OrdersViewModel", "❌ El ticket del pedido ${order.orderNumber} no se pudo imprimir: ${e.message}", e)
+                _avisoDelTicket.value = AvisoDelTicket(
+                    orderId,
+                    ResultadoDeReimpresion("Error al imprimir: ${e.message ?: "desconocido"}", TonoDelAviso.ERROR),
+                )
+            } finally {
+                _imprimiendoTicket.value = false
+            }
+        }
     }
 
     // MARK: - Grouping

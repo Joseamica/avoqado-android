@@ -3,6 +3,7 @@ package com.avoqado.pos.inventory.presentation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.designsystem.components.AvoqadoRefreshable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +48,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import com.avoqado.pos.designsystem.components.AvoqadoErrorToast
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
@@ -86,6 +90,7 @@ import com.avoqado.pos.inventory.presentation.transfers.TransfersView
 import com.avoqado.pos.inventory.presentation.traslados.InterVenueTransfersView
 import com.avoqado.pos.inventory.waste.domain.TextosMerma
 import com.avoqado.pos.inventory.waste.presentation.LogWasteScreen
+import com.avoqado.pos.onlineorders.presentation.debeQuedarseArriba
 import com.avoqado.pos.inventory.waste.presentation.preseleccionDesdeInventario
 import com.avoqado.pos.scale.ScaleCaptureViewModel
 import com.avoqado.pos.scale.ScaleUsageContext
@@ -322,6 +327,7 @@ private fun TabletInventoryLayout(
                         isSelected = section == selectedSection,
                         onClick = { onSectionSelected(section) },
                         tierBadgeLabel = sectionTierBadge(section, viewModel),
+                        tierBadgeTier = viewModel.inventoryTier,
                     )
                 }
             }
@@ -387,6 +393,7 @@ private fun PhoneInventoryLayout(
                     isSelected = section == selectedSection,
                     onClick = { onSectionSelected(section) },
                     tierBadgeLabel = sectionTierBadge(section, viewModel),
+                    tierBadgeTier = viewModel.inventoryTier,
                 )
             }
         }
@@ -415,6 +422,7 @@ private fun PhoneSectionChip(
     isSelected: Boolean,
     onClick: () -> Unit,
     tierBadgeLabel: String? = null,
+    tierBadgeTier: PlanTier? = null,
 ) {
     val backgroundColor = if (isSelected) {
         MaterialTheme.colorScheme.primary
@@ -446,7 +454,7 @@ private fun PhoneSectionChip(
             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
         )
         if (tierBadgeLabel != null) {
-            TierBadge(tierLabel = tierBadgeLabel)
+            TierBadge(tierLabel = tierBadgeLabel, tier = tierBadgeTier)
         }
     }
 }
@@ -493,6 +501,7 @@ private fun SectionRow(
     isSelected: Boolean,
     onClick: () -> Unit,
     tierBadgeLabel: String? = null,
+    tierBadgeTier: PlanTier? = null,
 ) {
     val bgColor = if (isSelected) {
         MaterialTheme.colorScheme.surfaceContainerLow
@@ -536,6 +545,7 @@ private fun SectionRow(
         if (tierBadgeLabel != null) {
             TierBadge(
                 tierLabel = tierBadgeLabel,
+                tier = tierBadgeTier,
                 modifier = Modifier.padding(end = AvoqadoTheme.spacing.md),
             )
         }
@@ -583,6 +593,7 @@ private fun SectionContent(
         locked = section in inventoryGatedSections && !viewModel.hasInventoryTracking,
         featureName = section.label,
         requiredTierLabel = viewModel.inventoryTierLabel,
+        tier = viewModel.inventoryTier,
     ) {
         val isManualRefreshing by viewModel.isManualRefreshing.collectAsState()
         val sectionBody: @Composable () -> Unit = {
@@ -1035,18 +1046,46 @@ private fun StockCountsContent(
                     )
                 }
 
-                LazyColumn(
-                    contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
-                ) {
-                    items(counts, key = { it.id }) { count ->
-                        StockCountRow(
-                            count = count,
-                            onTap = { viewModel.selectCountDetail(count) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
+                ListaDeConteos(counts = counts, onTap = { viewModel.selectCountDetail(it) })
             }
+        }
+    }
+}
+
+/**
+ * La lista de conteos, del más nuevo al más viejo.
+ *
+ * 🔴 «Si estabas hasta arriba, te quedas hasta arriba» (hz:a66e7173:D6). Al confirmar un conteo la lista se vuelve a leer y el
+ * nuevo llega como PRIMERA fila; el anclaje por clave de LazyColumn dejaba arriba a la fila que ya estaba y el conteo recién
+ * hecho quedaba fuera de la ventana: parecía que no se había guardado. Es el mismo arreglo de la bandeja de pedidos en línea
+ * ([debeQuedarseArriba]): se mira ANTES de la medición nueva y `requestScrollToItem(0)` salta el anclaje sólo en esa medición.
+ * Si la persona está más abajo (o deslizando), manda el anclaje de siempre y la lista no se le mueve.
+ */
+@Composable
+internal fun ListaDeConteos(
+    counts: List<StockCount>,
+    onTap: (StockCount) -> Unit,
+    estadoLista: LazyListState = rememberLazyListState(),
+) {
+    val estabaArriba = estadoLista.firstVisibleItemIndex == 0 && estadoLista.firstVisibleItemScrollOffset == 0 && !estadoLista.isScrollInProgress
+    val primeraClaveAhora = counts.firstOrNull()?.id
+    val primeraClaveAntes = remember { arrayOfNulls<String>(1) }
+    val quedarseArriba = debeQuedarseArriba(estabaArriba, primeraClaveAntes[0], primeraClaveAhora)
+    SideEffect {
+        if (quedarseArriba) estadoLista.requestScrollToItem(0)
+        primeraClaveAntes[0] = primeraClaveAhora
+    }
+
+    LazyColumn(
+        state = estadoLista,
+        contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
+    ) {
+        items(counts, key = { it.id }) { count ->
+            StockCountRow(
+                count = count,
+                onTap = { onTap(count) },
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
     }
 }

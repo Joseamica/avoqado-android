@@ -2,6 +2,7 @@ package com.avoqado.pos.inventory.waste
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.RespuestaHttp
@@ -12,6 +13,7 @@ import com.avoqado.pos.inventory.waste.data.TransporteDeMerma
 import com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator
 import com.avoqado.pos.inventory.waste.presentation.PendingWasteViewModel
 import com.avoqado.pos.inventory.waste.presentation.TonoDeAviso
+import com.avoqado.pos.inventory.waste.presentation.explicacionDeFila
 import com.avoqado.pos.inventory.waste.presentation.mermasVisibles
 import com.avoqado.pos.inventory.waste.presentation.porSubir
 import io.mockk.Runs
@@ -69,6 +71,7 @@ class PendingWasteViewModelTest {
             every { userId } returns staffId
             every { venuesConMermaBloqueada } returns emptySet()
             every { venuesConMermaBloqueada = any() } just Runs
+            every { planSnapshot } returns null
         }
         val motor = WasteSyncCoordinator(cola, servidor, almacen, red, BloqueoDeMermaPorPlan(almacen, red, CatalogoDeMermaFalso()))
         val roles = mockk<RoleManager> { every { veMermasDeTodos } returns esGerente }
@@ -265,5 +268,14 @@ class PendingWasteViewModelTest {
             "La unidad del artículo cambió. Descártala y captúrala de nuevo.",
             vm.filas.value.single().explicacion,
         )
+    }
+
+    /** El plan sale del servidor; si ningún plan trae la merma, no recomienda ninguno. */
+    @Test
+    fun `una fila frenada por el plan dice el plan que manda el servidor`() {
+        val frenada = fila(estado = EstadoMerma.PLAN_BLOCKED)
+        assertEquals("Se subirá cuando tu negocio active el Plan Premium.", explicacionDeFila(frenada))
+        assertEquals("Se subirá cuando tu negocio active el Plan Plus.", explicacionDeFila(frenada, "Plus"))
+        assertEquals(PlanManager.NINGUN_PLAN, explicacionDeFila(frenada, PlanManager.NINGUN_PLAN))
     }
 }

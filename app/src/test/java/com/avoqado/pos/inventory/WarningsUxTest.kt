@@ -574,7 +574,9 @@ class WarningsUxTest {
     }
 
     @Test
-    fun `W4 un conteo cerrado conserva la doble confirmacion de descarte`() = runTest(scheduler) {
+    fun `W4 un conteo cerrado se descarta sólo de este aparato, con doble confirmacion y sin cancelacion`() = runTest(scheduler) {
+        // hz:7dc9092c:D12 (Codex r2 #2): antes encolaba la cancelación de un conteo ya cerrado; el servidor la rechaza con
+        // un 409 sin código y se quedaba en la cola para siempre.
         val store = RecordingStore()
         val vm = viewModel(store)
         coEvery { repository.enviarAvance(any(), any()) } returns RespuestaHttp(404, "cerrado")
@@ -586,12 +588,16 @@ class WarningsUxTest {
         assertNotNull(vm.conflictoDelServidor.value)
 
         vm.pedirDescarte()
-        assertNotNull(vm.confirmacionDeDescarte.value)
-        assertEquals(0, store.discards)
+        assertNull("el descarte que cancela ya no aplica", vm.confirmacionDeDescarte.value)
 
-        vm.confirmarDescarte()
+        vm.pedirDescarteLocal()
+        assertNotNull(vm.confirmacionDeDescarteLocal.value)
+        assertNotNull("todavía no borra: pide confirmar", store.draft)
+
+        vm.confirmarDescarteLocal()
         advanceUntilIdle()
-        assertEquals(1, store.discards)
-        assertTrue("la cancelación durable conserva el comportamiento W4", "cerrado" in store.cancellations)
+        assertNull(store.draft)
+        assertEquals(0, store.discards)
+        assertTrue("no se encola ninguna cancelación", store.cancellations.isEmpty())
     }
 }

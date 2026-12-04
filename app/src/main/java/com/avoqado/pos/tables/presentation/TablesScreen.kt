@@ -149,7 +149,11 @@ fun TablesScreen(
 ) {
     // TABLE_SERVICE (PRO) — mirror of the server gate by exact code name.
     if (!viewModel.planManager.hasFeature("TABLE_SERVICE")) {
-        PlanGateScreen(featureName = "Servicio de mesas", requiredTierLabel = "PRO")
+        PlanGateScreen(
+            featureName = "Servicio de mesas",
+            requiredTierLabel = viewModel.planManager.requiredTierLabel("TABLE_SERVICE") ?: "Pro",
+            tier = viewModel.planManager.requiredTier("TABLE_SERVICE"),
+        )
         return
     }
 

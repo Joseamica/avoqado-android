@@ -2,6 +2,7 @@ package com.avoqado.pos.payment
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PaymentSyncStatus
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
@@ -76,7 +77,7 @@ class PaymentSyncServiceInternetAMediasTest {
     )
 
     private fun laRedContesta(responder: () -> okhttp3.Response): okhttp3.Call {
-        val call = mockk<okhttp3.Call>()
+        val call = llamadaFalsa()
         every { client.newCall(any()) } returns call
         every { call.execute() } answers { responder() }
         return call
@@ -131,7 +132,7 @@ class PaymentSyncServiceInternetAMediasTest {
         // 7, así que AuthInterceptor no lo deja salir con la sesión 8 (SesionCambiada).
         every { secureStorage.generacion } returns 7L
         val pedidas = mutableListOf<okhttp3.Request>()
-        val call = mockk<okhttp3.Call>()
+        val call = llamadaFalsa()
         every { client.newCall(capture(pedidas)) } returns call
         every { call.execute() } throws IOException("unexpected end of stream")
         coEvery { dao.getPendingPayments(any()) } answers {

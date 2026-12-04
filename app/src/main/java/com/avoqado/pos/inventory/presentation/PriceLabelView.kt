@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PlanGate
@@ -63,6 +64,7 @@ fun PriceLabelSheet(
     val copias by viewModel.copias.collectAsState()
     val imprimiendo by viewModel.imprimiendo.collectAsState()
     val error by viewModel.error.collectAsState()
+    val menuNegado by viewModel.menuNegado.collectAsState()
     val impresas by viewModel.impresas.collectAsState()
     var busqueda by rememberSaveable { mutableStateOf("") }
 
@@ -87,7 +89,7 @@ fun PriceLabelSheet(
         onPrimaryAction = { viewModel.imprimir() },
         primaryActionEnabled = !viewModel.locked && total > 0 && !imprimiendo,
         primaryActionDisabledReason = when {
-            viewModel.locked -> "Disponible en el plan ${viewModel.tierLabel}"
+            viewModel.locked -> textoDePlan(viewModel.tierLabel) { "Disponible en el plan $it" }
             total == 0 -> "Elige al menos un artículo"
             else -> null
         },
@@ -96,6 +98,7 @@ fun PriceLabelSheet(
             locked = viewModel.locked,
             featureName = "Las etiquetas de precio",
             requiredTierLabel = viewModel.tierLabel,
+            tier = viewModel.tier,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 SearchPillField(
@@ -116,7 +119,12 @@ fun PriceLabelSheet(
                 }
                 if (products.isEmpty()) {
                     Text(
-                        text = "No hay artículos en este equipo. Conéctate a internet una vez para bajar tu catálogo.",
+                        // D7: si el servidor negó el catálogo, «conéctate a internet» sería mentira.
+                        text = if (menuNegado) {
+                            AVISO_ETIQUETAS_SIN_MENU
+                        } else {
+                            "No hay artículos en este equipo. Conéctate a internet una vez para bajar tu catálogo."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

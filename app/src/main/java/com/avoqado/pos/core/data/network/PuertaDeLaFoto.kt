@@ -32,7 +32,9 @@ class PuertaDeLaFoto(private val fotos: FotosDeMesas) : Interceptor {
         // B3: la ruta (nunca el cuerpo) de cada escritura que tocó una mesa vigilada.
         if (escritura.ids.isNotEmpty()) android.util.Log.d(TAG, "${if (ronda) "Ronda en vuelo sobre" else "Foto borrada por"} ${request.method} $ruta")
         val response = try { chain.proceed(request) } catch (e: Throwable) { fotos.terminarEscritura(escritura); throw e }
-        val borrar = ronda && (response.code in 200..299 || (response.code in 400..499 && response.code != 409))
+        // hz:4e87da3e:D9: un 401 es un rechazo de la SESIÓN antes de tocar la cuenta (la de quien salió en un «Cambiar usuario», o una
+        // que ya se cerró): la ronda no se aplicó y la foto sigue siendo verdad. Igual que el 409, no la borra.
+        val borrar = ronda && (response.code in 200..299 || (response.code in 400..499 && response.code != 409 && response.code != 401))
         // Lo que ya pasó no se convierte en falla de red: si el disco no deja borrar, la foto queda muerta y la respuesta sigue
         // tal cual (un 4xx es rechazo y la ronda no queda pendiente sumando).
         fotos.terminarEscritura(escritura, borrar)

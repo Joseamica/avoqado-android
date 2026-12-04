@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.AdminDiscount
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.avisoDeListaNegada
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
 import com.avoqado.pos.designsystem.components.BotonDeMasAcciones
 import com.avoqado.pos.designsystem.components.clicDerecho
@@ -62,6 +64,8 @@ fun DiscountListView(viewModel: ArticlesViewModel) {
     val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_DESCUENTO)
     val discounts by viewModel.discounts.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, «No hay descuentos» sería mentira: se dice por qué.
+    val negada = ArticleSection.DISCOUNTS in viewModel.listasNegadas.collectAsState().value
 
     var editingDiscount by remember { mutableStateOf<AdminDiscount?>(null) }
     var showCreateForm by remember { mutableStateOf(false) }
@@ -153,13 +157,13 @@ fun DiscountListView(viewModel: ArticlesViewModel) {
                         modifier = Modifier.size(48.dp),
                     )
                     Text(
-                        text = "No hay descuentos",
+                        text = if (negada) avisoDeListaNegada(ArticleSection.DISCOUNTS, puedeCrear) else "No hay descuentos",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
                     // Invita a crear sólo a quien puede (D4).
-                    if (puedeCrear) Text(
+                    if (puedeCrear && !negada) Text(
                         text = "Crea tu primer descuento",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

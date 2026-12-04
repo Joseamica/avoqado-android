@@ -47,6 +47,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +69,11 @@ import com.avoqado.pos.printing.data.model.DiscoveredPrinter
 import com.avoqado.pos.printing.data.model.PrinterConnectionType
 import com.avoqado.pos.printing.data.model.PrinterStatus
 import com.avoqado.pos.printing.data.model.SavedPrinter
+import com.avoqado.pos.printing.routing.PrintConfig
+import com.avoqado.pos.settings.ajustes.AlRegresar
+import com.avoqado.pos.settings.ajustes.ConTitulo
+import com.avoqado.pos.settings.ajustes.ControlDePagina
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
@@ -76,24 +83,105 @@ fun PrinterSettingsSheet(
     printerService: PrinterService,
     onDismiss: () -> Unit,
     /** La config del panel: sus impresoras (las de las estaciones) se enseñan aparte. */
-    printConfig: com.avoqado.pos.printing.routing.PrintConfig = com.avoqado.pos.printing.routing.PrintConfig(),
+    printConfig: PrintConfig = PrintConfig(),
     /** Cómo se llama este aparato en el panel; null = no se sabe y se dice «esta computadora» / «este aparato». */
     nombreDelAparato: String? = null,
     /** La pantalla del panel donde se editan las de cocina; null = quien mira no puede editarlas (cajero). */
     ligaDelPanel: String? = null,
 ) {
-    val savedPrinters by printerService.savedPrinters.collectAsState()
-    val statuses by printerService.printerStatuses.collectAsState()
-    val isDiscovering by printerService.isDiscovering.collectAsState()
-    val discoveredPrinters by printerService.discoveredPrinters.collectAsState()
+    val sesion = rememberSesionDeImpresoras(printerService, printConfig)
+
+    // If config sheet is open, render only that — avoid stacked ModalBottomSheets
+    sesion.configPrinter?.let { printer ->
+        PrinterConfigSheet(
+            printer = printer,
+            printerService = printerService,
+            onDismiss = { sesion.configPrinter = null },
+        )
+        return
+    }
+
+    AvoqadoModalBottomSheet(
+        onDismissRequest = {
+            printerService.stopDiscovery()
+            onDismiss()
+        },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        ListaDeImpresoras(
+            sesion = sesion,
+            printerService = printerService,
+            printConfig = printConfig,
+            nombreDelAparato = nombreDelAparato,
+            ligaDelPanel = ligaDelPanel,
+        )
+    }
+}
+
+/**
+ * «Impresoras y cajón» como página de Ajustes: la lista o, si se abrió una, «Configurar impresora» en su lugar.
+ * «←» con una impresora abierta regresa a la lista; sin ella, Ajustes sube un nivel.
+ */
+@Composable
+fun PaginaDeImpresoras(
+    control: ControlDePagina,
+    printerService: PrinterService,
+    printConfig: PrintConfig,
+    nombreDelAparato: String?,
+    ligaDelPanel: String?,
+) {
+    val sesion = rememberSesionDeImpresoras(printerService, printConfig)
+    control.AlRegresar { sesion.configPrinter?.let { sesion.configPrinter = null; true } ?: false }
+    // Lo que en la hoja hace su `onDismissRequest`: al salir de la página se deja de buscar.
+    DisposableEffect(Unit) {
+        onDispose { printerService.stopDiscovery() }
+    }
+    val printer = sesion.configPrinter
+    if (printer != null) {
+        control.ConTitulo("Configurar impresora")
+        PrinterConfigContent(
+            printer = printer,
+            printerService = printerService,
+            onListo = { sesion.configPrinter = null },
+            mostrarEncabezado = false,
+        )
+    } else {
+        ListaDeImpresoras(
+            sesion = sesion,
+            printerService = printerService,
+            printConfig = printConfig,
+            nombreDelAparato = nombreDelAparato,
+            ligaDelPanel = ligaDelPanel,
+            mostrarEncabezado = false,
+        )
+    }
+}
+
+/**
+ * Lo que vive mientras la hoja (o la página) de impresoras está abierta, esté en la lista o en «Configurar impresora».
+ * La hoja y la página la crean al mismo nivel con [rememberSesionDeImpresoras].
+ */
+@Stable
+class SesionDeImpresoras internal constructor(
+    /** Sobrevive al pasar a «Configurar impresora»: ahí sigue, p. ej., el `connect` de una recién agregada. */
+    val alcance: CoroutineScope,
+    private val permisoBluetooth: State<Boolean>,
+    /** Pide los permisos de Bluetooth; si los dan, busca de nuevo. */
+    val pedirBluetooth: () -> Unit,
+) {
+    /** La impresora abierta en «Configurar impresora»; null = la lista. */
+    var configPrinter by mutableStateOf<SavedPrinter?>(null)
+
+    val tienePermisoBluetooth: Boolean get() = permisoBluetooth.value
+}
+
+@Composable
+fun rememberSesionDeImpresoras(printerService: PrinterService, printConfig: PrintConfig): SesionDeImpresoras {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    // Config sheet state
-    var configPrinter by remember { mutableStateOf<SavedPrinter?>(null) }
-
     // Bluetooth permission handling
-    var hasBluetoothPermission by remember {
+    val hasBluetoothPermission = remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
@@ -106,10 +194,26 @@ fun PrinterSettingsSheet(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { permissions ->
-        hasBluetoothPermission = permissions.values.all { it }
-        if (hasBluetoothPermission) {
+        hasBluetoothPermission.value = permissions.values.all { it }
+        if (hasBluetoothPermission.value) {
             printerService.startDiscovery()
         }
+    }
+
+    // Config sheet state
+    val sesion = remember {
+        SesionDeImpresoras(
+            alcance = scope,
+            permisoBluetooth = hasBluetoothPermission,
+            pedirBluetooth = {
+                permissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.BLUETOOTH_CONNECT,
+                        Manifest.permission.BLUETOOTH_SCAN,
+                    ),
+                )
+            },
+        )
     }
 
     // Search automatically on open (Square-style): USB appears instantly, network
@@ -127,8 +231,8 @@ fun PrinterSettingsSheet(
     LaunchedEffect(Unit) { printerService.startDiscovery() }
     // También al VOLVER de «Configurar impresora»: esa hoja cierra todas las conexiones al salir y
     // las deja en «No responde», aunque la impresora siga bien (D3 de la guía, 8-oct).
-    LaunchedEffect(configPrinter == null) {
-        if (configPrinter == null) printerService.probarTodas()
+    LaunchedEffect(sesion.configPrinter == null) {
+        if (sesion.configPrinter == null) printerService.probarTodas()
     }
     // Las del panel se comprueban aparte (y se buscan si se movieron): pueden tardar más.
     LaunchedEffect(printConfig.printers) {
@@ -138,44 +242,47 @@ fun PrinterSettingsSheet(
     // 🔴 La conexion con la impresora NO se queda abierta al salir. Muchas impresoras de
     // puerto 9100 aceptan UNA sola conexion: dejarla colgada es el telefono descolgado, y la
     // siguiente comanda no entra. Un POS de Windows imprime por el spooler — conecta,
-    // imprime y cuelga, cada vez. Va ANTES del `return` de abajo para que cubra la hoja
+    // imprime y cuelga, cada vez. Vive en la sesión (y no en la lista) para que cubra la hoja
     // ENTERA (lista + configuración de una impresora), no sólo la lista.
     DisposableEffect(Unit) {
         onDispose { printerService.disconnectAll() }
     }
 
-    // If config sheet is open, render only that — avoid stacked ModalBottomSheets
-    configPrinter?.let { printer ->
-        PrinterConfigSheet(
-            printer = printer,
-            printerService = printerService,
-            onDismiss = { configPrinter = null },
-        )
-        return
-    }
+    return sesion
+}
 
-    AvoqadoModalBottomSheet(
-        onDismissRequest = {
-            printerService.stopDiscovery()
-            onDismiss()
-        },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+/** La lista de «Impresoras y cajón»: el cuerpo de la hoja. Tocar una impresora la abre en `sesion.configPrinter`. */
+@Composable
+fun ListaDeImpresoras(
+    sesion: SesionDeImpresoras,
+    printerService: PrinterService,
+    printConfig: PrintConfig,
+    nombreDelAparato: String?,
+    ligaDelPanel: String?,
+    mostrarEncabezado: Boolean = true,
+) {
+    val savedPrinters by printerService.savedPrinters.collectAsState()
+    val statuses by printerService.printerStatuses.collectAsState()
+    val isDiscovering by printerService.isDiscovering.collectAsState()
+    val discoveredPrinters by printerService.discoveredPrinters.collectAsState()
+    val scope = sesion.alcance
+
+    com.avoqado.pos.designsystem.components.ImmersiveWindow()
+    Column(
+        modifier = Modifier
+            // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
+            // a su ventana, asi que el ajuste va en el contenido.
+            .imePadding()
+            .fillMaxWidth()
+            // 🔴 UN solo scroll para toda la hoja. Antes la lista de encontradas era un
+            // LazyColumn metido en esta columna SIN scroll: con muchas impresoras en la red
+            // (una oficina con HP, Kyocera, Ricoh…) la lista se quedaba con todo el alto y
+            // el alta manual por IP quedaba debajo de la pantalla, imposible de alcanzar
+            // —justo la salida para una ticketera que no se anuncia (Testarudo, 2-oct).
+            .verticalScroll(rememberScrollState())
+            .padding(AvoqadoTheme.spacing.lg),
     ) {
-        com.avoqado.pos.designsystem.components.ImmersiveWindow()
-        Column(
-            modifier = Modifier
-                // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
-                // a su ventana, asi que el ajuste va en el contenido.
-                .imePadding()
-                .fillMaxWidth()
-                // 🔴 UN solo scroll para toda la hoja. Antes la lista de encontradas era un
-                // LazyColumn metido en esta columna SIN scroll: con muchas impresoras en la red
-                // (una oficina con HP, Kyocera, Ricoh…) la lista se quedaba con todo el alto y
-                // el alta manual por IP quedaba debajo de la pantalla, imposible de alcanzar
-                // —justo la salida para una ticketera que no se anuncia (Testarudo, 2-oct).
-                .verticalScroll(rememberScrollState())
-                .padding(AvoqadoTheme.spacing.lg),
-        ) {
+        if (mostrarEncabezado) {
             Text(
                 text = "Impresoras y cajón",
                 style = MaterialTheme.typography.headlineMedium,
@@ -183,290 +290,283 @@ fun PrinterSettingsSheet(
             )
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+        }
 
-            // 🔴 Una impresora ya agregada NO se repite abajo. Es el modelo del
-            // WiFi del sistema: la red conectada vive arriba y desaparece de "otras
-            // redes"; nadie espera verla en las dos listas.
-            //
-            // Repetirla hacía que la pantalla se contradijera sola: arriba decía
-            // "Desconectada" y abajo la misma impresora salía con palomita verde.
-            // Se puede explicar el duplicado con etiquetas, pero la solución real
-            // es no producirlo.
-            // 🔴 Tampoco se repite una impresora que ya está en el PANEL (la de una estación): darla
-            // de alta otra vez aquí la duplica y la comanda puede salir dos veces. Se encontró
-            // haciendo la guía de impresoras (2-oct): la Epson de «Cocina» salía como disponible.
-            val delPanelPorDireccion = remember(printConfig.printers) {
-                printConfig.printers.filter { it.active }.mapNotNull { info ->
-                    info.address?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
-                        val host = raw.substringBeforeLast(':').takeIf { raw.substringAfterLast(':').toIntOrNull() != null } ?: raw
-                        listOf(host, printerService.direccionVigente(info.id, host))
-                    }
-                }.flatten().toSet()
+        // 🔴 Una impresora ya agregada NO se repite abajo. Es el modelo del
+        // WiFi del sistema: la red conectada vive arriba y desaparece de "otras
+        // redes"; nadie espera verla en las dos listas.
+        //
+        // Repetirla hacía que la pantalla se contradijera sola: arriba decía
+        // "Desconectada" y abajo la misma impresora salía con palomita verde.
+        // Se puede explicar el duplicado con etiquetas, pero la solución real
+        // es no producirlo.
+        // 🔴 Tampoco se repite una impresora que ya está en el PANEL (la de una estación): darla
+        // de alta otra vez aquí la duplica y la comanda puede salir dos veces. Se encontró
+        // haciendo la guía de impresoras (2-oct): la Epson de «Cocina» salía como disponible.
+        val delPanelPorDireccion = remember(printConfig.printers) {
+            printConfig.printers.filter { it.active }.mapNotNull { info ->
+                info.address?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+                    val host = raw.substringBeforeLast(':').takeIf { raw.substringAfterLast(':').toIntOrNull() != null } ?: raw
+                    listOf(host, printerService.direccionVigente(info.id, host))
+                }
+            }.flatten().toSet()
+        }
+        val disponibles = remember(discoveredPrinters, savedPrinters, delPanelPorDireccion) {
+            discoveredPrinters.filter { encontrada ->
+                savedPrinters.none { it.address == encontrada.address } && encontrada.address !in delPanelPorDireccion
             }
-            val disponibles = remember(discoveredPrinters, savedPrinters, delPanelPorDireccion) {
-                discoveredPrinters.filter { encontrada ->
-                    savedPrinters.none { it.address == encontrada.address } && encontrada.address !in delPanelPorDireccion
+        }
+
+        // 🔴 Lo de ESTA caja va primero y en grande: la de recibos (con su cajón) o, si no hay, el aviso. La segunda
+        // caja de La Galeterie (8-oct) enseñaba en verde las de cocina, el cajero la creyó lista y no tenía impresora
+        // de recibos: no salió el ticket ni abrió el cajón.
+        val aparato = esteAparato(com.avoqado.pos.designsystem.components.LocalEsEscritorio.current)
+        TarjetaDeRecibos(
+            recibos = impresorasDeRecibos(savedPrinters),
+            statuses = statuses,
+            nombreDelAparato = nombreDelAparato(nombreDelAparato),
+            aparato = aparato,
+            printerService = printerService,
+            onAbrir = { sesion.configPrinter = it },
+        )
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+        // D2: el aviso «No salió la comanda» de un vale manda aquí; la cremería la apaga sin ir al panel.
+        TarjetaComandaDeVales()
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+
+        // D2 (founder, 28-oct): sin cocina el cobro ya no avisa «No salió la comanda» en cada venta (una tienda no
+        // tiene cocina). Aquí se dice una vez, para el restaurante que nunca configuró la suya.
+        if (sinImpresoraDeCocina(savedPrinters, printConfig)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.xl))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    .padding(AvoqadoTheme.spacing.lg),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
+                Column {
+                    Text(text = "Comandas de cocina: sin impresora", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Al cobrar no se manda comanda a cocina. Si tu negocio prepara pedidos, agrega una impresora de cocina abajo o configúrala en el panel.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
+            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+        }
 
-            // 🔴 Lo de ESTA caja va primero y en grande: la de recibos (con su cajón) o, si no hay, el aviso. La segunda
-            // caja de La Galeterie (8-oct) enseñaba en verde las de cocina, el cajero la creyó lista y no tenía impresora
-            // de recibos: no salió el ticket ni abrió el cajón.
-            val aparato = esteAparato(com.avoqado.pos.designsystem.components.LocalEsEscritorio.current)
-            TarjetaDeRecibos(
-                recibos = impresorasDeRecibos(savedPrinters),
-                statuses = statuses,
-                nombreDelAparato = nombreDelAparato(nombreDelAparato),
-                aparato = aparato,
-                printerService = printerService,
-                onAbrir = { configPrinter = it },
+        val otras = otrasDeEstaCaja(savedPrinters)
+        if (otras.isNotEmpty()) {
+            Text(
+                text = "Otras impresoras de $aparato",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-            // D2: el aviso «No salió la comanda» de un vale manda aquí; la cremería la apaga sin ir al panel.
-            TarjetaComandaDeVales()
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-
-            // D2 (founder, 28-oct): sin cocina el cobro ya no avisa «No salió la comanda» en cada venta (una tienda no
-            // tiene cocina). Aquí se dice una vez, para el restaurante que nunca configuró la suya.
-            if (sinImpresoraDeCocina(savedPrinters, printConfig)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.xl))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        .padding(AvoqadoTheme.spacing.lg),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
-                    Column {
-                        Text(text = "Comandas de cocina: sin impresora", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = "Al cobrar no se manda comanda a cocina. Si tu negocio prepara pedidos, agrega una impresora de cocina abajo o configúrala en el panel.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+            otras.forEach { printer ->
+                SavedPrinterRow(
+                    printer = printer,
+                    status = statuses[printer.id] ?: PrinterStatus.Disconnected,
+                    onClick = { sesion.configPrinter = printer },
+                )
+                HorizontalDivider()
             }
+            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+        }
 
-            val otras = otrasDeEstaCaja(savedPrinters)
-            if (otras.isNotEmpty()) {
+        // 🔴 Las impresoras del PANEL (las de las estaciones). Antes no salían aquí y el local
+        // creía que «Cocina no está conectada» mientras imprimía perfecto (Testarudo, 2-oct).
+        val delPanel = impresorasDelLocal(printConfig, savedPrinters)
+        if (delPanel.isNotEmpty()) {
+            // Lo del LOCAL: en gris y de sólo lectura, con el camino al panel (o a quién pedírselo).
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.xl))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    .padding(AvoqadoTheme.spacing.lg),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xs))
+                    Text(text = "Comandas del local", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                }
                 Text(
-                    text = "Otras impresoras de $aparato",
+                    text = "Llegan a todas las cajas. Si cambian de dirección, la app las encuentra sola.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                if (ligaDelPanel != null) {
+                    Text(
+                        text = "Editar en el panel web ↗",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                        modifier = Modifier
+                            .padding(top = AvoqadoTheme.spacing.xs)
+                            .clickable { runCatching { uriHandler.openUri(ligaDelPanel) } },
+                    )
+                } else {
+                    Text(
+                        text = "Pídele a tu gerente que las cambie en el panel web.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = AvoqadoTheme.spacing.xs),
+                    )
+                }
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                delPanel.forEach { info ->
+                    PanelPrinterRow(
+                        info = info,
+                        estaciones = printConfig.stations.filter { it.active && it.printerId == info.id }.map { it.name },
+                        status = statuses[info.id],
+                        direccionVigente = info.address?.let { raw ->
+                            val host = raw.substringBeforeLast(':').takeIf { raw.substringAfterLast(':').toIntOrNull() != null } ?: raw
+                            printerService.direccionVigente(info.id, host)
+                        },
+                    )
+                    HorizontalDivider()
+                }
+            }
+            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+        }
+
+        // Discovery section — the scan runs automatically on open; this row
+        // shows live progress and the button re-runs / stops the scan.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Disponibles para agregar",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                otras.forEach { printer ->
-                    SavedPrinterRow(
+                Text(
+                    text = "Conectadas a ${nombreDelAparato(nombreDelAparato) ?: aparato} o en la red del local",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (isDiscovering) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                )
+                Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xs))
+                Text(
+                    text = "Buscando…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                TextButton(onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !sesion.tienePermisoBluetooth) {
+                        sesion.pedirBluetooth()
+                    } else {
+                        printerService.startDiscovery()
+                    }
+                }) {
+                    Text("Buscar de nuevo")
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+
+        if (disponibles.isEmpty() && isDiscovering) {
+            // Scanning, nothing found yet — placeholder instead of a blank gap.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = AvoqadoTheme.spacing.xl),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Buscando impresoras por USB, red y Bluetooth…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else if (disponibles.isEmpty() && discoveredPrinters.isNotEmpty()) {
+            // Sí se encontraron impresoras, sólo que todas ya están agregadas.
+            // Decir "No se encontraron impresoras" aquí sería mentir, y
+            // mandaría a alguien a revisar el WiFi de una impresora que la app
+            // acaba de ver perfectamente.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = AvoqadoTheme.spacing.xl),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = "Todas las impresoras que se encontraron ya están agregadas arriba",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else if (disponibles.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = AvoqadoTheme.spacing.xxl),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    Icons.Filled.Print,
+                    contentDescription = null,
+                    modifier = Modifier.size(48.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                )
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+                Text(
+                    text = "No se encontraron impresoras",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Conecta la impresora por USB, o asegúrate que esté encendida y en la misma red WiFi o emparejada por Bluetooth",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Column {
+                disponibles.forEach { printer ->
+                    DiscoveredPrinterRow(
                         printer = printer,
-                        status = statuses[printer.id] ?: PrinterStatus.Disconnected,
-                        onClick = { configPrinter = printer },
+                        onClick = {
+                            val saved = printer.toSavedPrinter()
+                            printerService.savePrinter(saved)
+                            scope.launch {
+                                try {
+                                    printerService.connect(saved)
+                                } catch (_: Exception) {}
+                            }
+                            // Open config for the new printer
+                            sesion.configPrinter = saved
+                        },
                     )
                     HorizontalDivider()
                 }
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
             }
-
-            // 🔴 Las impresoras del PANEL (las de las estaciones). Antes no salían aquí y el local
-            // creía que «Cocina no está conectada» mientras imprimía perfecto (Testarudo, 2-oct).
-            val delPanel = printConfig.printers.filter { info ->
-                info.active && savedPrinters.none { it.id == info.id }
-            }
-            if (delPanel.isNotEmpty()) {
-                // Lo del LOCAL: en gris y de sólo lectura, con el camino al panel (o a quién pedírselo).
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.xl))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        .padding(AvoqadoTheme.spacing.lg),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xs))
-                        Text(text = "Comandas del local", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    }
-                    Text(
-                        text = "Llegan a todas las cajas. Si cambian de dirección, la app las encuentra sola.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-                    if (ligaDelPanel != null) {
-                        Text(
-                            text = "Editar en el panel web ↗",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                            modifier = Modifier
-                                .padding(top = AvoqadoTheme.spacing.xs)
-                                .clickable { runCatching { uriHandler.openUri(ligaDelPanel) } },
-                        )
-                    } else {
-                        Text(
-                            text = "Pídele a tu gerente que las cambie en el panel web.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = AvoqadoTheme.spacing.xs),
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                    delPanel.forEach { info ->
-                        PanelPrinterRow(
-                            info = info,
-                            estaciones = printConfig.stations.filter { it.active && it.printerId == info.id }.map { it.name },
-                            status = statuses[info.id],
-                            direccionVigente = info.address?.let { raw ->
-                                val host = raw.substringBeforeLast(':').takeIf { raw.substringAfterLast(':').toIntOrNull() != null } ?: raw
-                                printerService.direccionVigente(info.id, host)
-                            },
-                        )
-                        HorizontalDivider()
-                    }
-                }
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
-            }
-
-            // Discovery section — the scan runs automatically on open; this row
-            // shows live progress and the button re-runs / stops the scan.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Disponibles para agregar",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "Conectadas a ${nombreDelAparato(nombreDelAparato) ?: aparato} o en la red del local",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (isDiscovering) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(14.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xs))
-                    Text(
-                        text = "Buscando…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    TextButton(onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothPermission) {
-                            permissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.BLUETOOTH_CONNECT,
-                                    Manifest.permission.BLUETOOTH_SCAN,
-                                ),
-                            )
-                        } else {
-                            printerService.startDiscovery()
-                        }
-                    }) {
-                        Text("Buscar de nuevo")
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-
-            if (disponibles.isEmpty() && isDiscovering) {
-                // Scanning, nothing found yet — placeholder instead of a blank gap.
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = AvoqadoTheme.spacing.xl),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Buscando impresoras por USB, red y Bluetooth…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else if (disponibles.isEmpty() && discoveredPrinters.isNotEmpty()) {
-                // Sí se encontraron impresoras, sólo que todas ya están agregadas.
-                // Decir "No se encontraron impresoras" aquí sería mentir, y
-                // mandaría a alguien a revisar el WiFi de una impresora que la app
-                // acaba de ver perfectamente.
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = AvoqadoTheme.spacing.xl),
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = "Todas las impresoras que se encontraron ya están agregadas arriba",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else if (disponibles.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = AvoqadoTheme.spacing.xxl),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(
-                        Icons.Filled.Print,
-                        contentDescription = null,
-                        modifier = Modifier.size(48.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                    )
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                    Text(
-                        text = "No se encontraron impresoras",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "Conecta la impresora por USB, o asegúrate que esté encendida y en la misma red WiFi o emparejada por Bluetooth",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                Column {
-                    disponibles.forEach { printer ->
-                        DiscoveredPrinterRow(
-                            printer = printer,
-                            onClick = {
-                                val saved = printer.toSavedPrinter()
-                                printerService.savePrinter(saved)
-                                scope.launch {
-                                    try {
-                                        printerService.connect(saved)
-                                    } catch (_: Exception) {}
-                                }
-                                // Open config for the new printer
-                                configPrinter = saved
-                            },
-                        )
-                        HorizontalDivider()
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
-
-            ManualIpSection(printerService = printerService, scope = scope) { saved ->
-                configPrinter = saved
-            }
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
         }
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+
+        ManualIpSection(printerService = printerService, scope = scope) { saved ->
+            sesion.configPrinter = saved
+        }
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
     }
 }
 

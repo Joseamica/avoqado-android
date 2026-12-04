@@ -728,7 +728,7 @@ class CustomerDisplaySyncTest {
         listOf(null, 408, 429, 500, 503).forEach { status ->
             assertEquals(AckAction.Keep, ackActionFor(DisplayModeRemoteOutcome.Retryable(status), HUELLA_A))
         }
-        assertEquals(AckAction.Keep, ackActionFor(DisplayModeRemoteOutcome.SessionInvalid, HUELLA_A))
+        assertEquals(AckAction.Keep, ackActionFor(DisplayModeRemoteOutcome.SessionInvalid(), HUELLA_A))
     }
 
     // ── el acuse: mandar y obedecer ──
