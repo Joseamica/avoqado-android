@@ -182,7 +182,7 @@ class FichasDeBarraTest {
     // MARK: - Abrir cuenta (siempre por la cola, Arreglos #1 y #2)
 
     private val venue = "test-fichas"
-    private val repo = mockk<TableServiceRepository>(relaxed = true)
+    private val repo = mockk<TableServiceRepository>(relaxed = true).escribeConLaCola()
     private val outbox = mockk<SyncOutbox>(relaxed = true)
     private val sesion = TableSession()
     private val hub = mockk<LanHubService>(relaxed = true)
@@ -202,7 +202,7 @@ class FichasDeBarraTest {
         every { repo.idVigente(any(), any()) } answers { secondArg() }
         every { roles.canUpdateTables } answers { puedeMesas }
         every { outbox.nextLocalFolio(venue) } returns "LOCAL-001"
-        coEvery { outbox.enqueue(any(), capture(tipos), capture(payloads), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        coEvery { outbox.enqueue(any(), capture(tipos), capture(payloads), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
         every { hub.abrirApertura(any(), any(), any()) } answers { Apertura("ap-${firstArg<String>()}", firstArg(), secondArg(), thirdArg(), venue, 0L) }
         coEvery { hub.esperarApertura(any(), any(), any()) } answers { hubDice(firstArg<Apertura>().tableId) }
         val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns venue }
@@ -239,7 +239,7 @@ class FichasDeBarraTest {
         assertTrue(activa.esFicha && activa.isProvisional)
         assertEquals("Juan", activa.etiqueta)
         assertEquals("f2", activa.tableId)
-        coVerify { repo.markTableOccupiedLocally("f2", 2, venue, null, any()) }
+        coVerify { repo.markTableOccupiedLocally("f2", 2, venue, any(), any(), any()) }
     }
 
     @Test fun `no elige una ficha con una apertura propia pendiente en la cola`() = runTest {
@@ -397,7 +397,7 @@ class FichasDeBarraTest {
         coEvery { api.mergeOrders("v", "o-mesa", capture(pedidos)) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
         val cola = mockk<SyncOutbox>(relaxed = true)
         val enCola = mutableListOf<JsonObject>()
-        coEvery { cola.enqueue(any(), any(), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        coEvery { cola.enqueue(any(), any(), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
         val root = java.nio.file.Files.createTempDirectory("fichas-unir").toFile()
         try {
             val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root), coloresDeMesa)
@@ -464,7 +464,7 @@ class FichasDeBarraTest {
         fun repo() = TableServiceRepository(api, PayloadCache(dao), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root), coloresDeMesa)
         try {
             repo().refresh("v").getOrThrow() // el plano guardado, sin la cuenta
-            // Se guardó el OPEN_TABLE y la app murió antes de guardar la tarjeta. Una mesa del plano pendiente vuelve a su mesa (D16).
+            // Se guardó el OPEN_TABLE y la app murió antes de guardar la tarjeta. Una mesa del plano pendiente no cambia (sin nombre).
             pendientes += AperturaPendiente(tableId = "f1", localOrderId = "l1", covers = 2, nombre = "Juan", folio = "LOCAL-007",
                 mesero = "Ana", creadaEnMillis = 1_795_000_000_000L)
             pendientes += AperturaPendiente(tableId = "m1", localOrderId = "l2", covers = 4)
@@ -479,8 +479,7 @@ class FichasDeBarraTest {
             assertEquals(2, c.covers)
             assertEquals("Ana", c.waiterName)
             assertTrue(c.isProvisional && c.createdAt != null)
-            assertEquals("la mesa del plano vuelve ocupada, no en «Sin mesa» (D16)", listOf("l2"),
-                reinicio.tables.value.first { it.id == "m1" }.openOrders.map { it.id })
+            assertTrue("la mesa del plano no se toca", reinicio.tables.value.first { it.id == "m1" }.openOrders.isEmpty())
             // El refresco con red (el SERVIDOR aún no la conoce) no la borra ni la duplica.
             reinicio.refresh("v").getOrThrow()
             assertEquals(listOf("l1"), tarjetas().map { it.second.id })
@@ -576,59 +575,6 @@ class FichasDeBarraTest {
         val otraVez = p.repo()
         otraVez.hydrate("v")
         assertTrue(FloorLayoutBuilder.build(otraVez.tables.value, null).cuentasSinMesa.isEmpty())
-    }
-
-    @Test fun `D16 una mesa del plano abierta sin red cuya tarjeta no se guardo vuelve ocupada con la hora de la apertura`() = runTest {
-        val p = plano(mesa, ficha(1))
-        p.repo().refresh("v").getOrThrow() // el plano guardado, con la mesa 1 libre
-        // Se guardó el OPEN_TABLE de la mesa 1 y la app murió antes de guardar su tarjeta.
-        val abiertaEn = 1_795_000_000_000L
-        p.pendientes += AperturaPendiente(tableId = "m1", localOrderId = "l2", covers = 4, folio = "LOCAL-009", creadaEnMillis = abiertaEn)
-        coEvery { p.api.getTables("v") } throws java.net.ConnectException("sin red")
-        val sinRed = p.repo()
-        sinRed.hydrate("v")
-        sinRed.refresh("v") // falla: sigue ocupada
-        fun m1(r: TableServiceRepository) = r.tables.value.first { it.id == "m1" }
-        val c = m1(sinRed).openOrders.single()
-        assertEquals("OCCUPIED", m1(sinRed).status)
-        assertEquals("l2", c.id)
-        assertEquals("LOCAL-009", c.orderNumber)
-        assertEquals(4, c.covers)
-        assertTrue(c.isProvisional)
-        assertEquals("la hora es la de la apertura encolada, no la de ahora",
-            java.time.Instant.ofEpochMilli(abiertaEn).toString(), com.avoqado.pos.tables.domain.horaDeApertura(c))
-        assertNull("una mesa del plano no lleva nombre ni hora del SERVIDOR", c.name ?: c.createdAt)
-        assertTrue("no sale en «Sin mesa»", FloorLayoutBuilder.build(sinRed.tables.value, null).cuentasSinMesa.isEmpty())
-        // Vuelve la red y el SERVIDOR aún no la conoce: no se borra ni se duplica.
-        coEvery { p.api.getTables("v") } returns TablesResponse(data = listOf(mesa, ficha(1)))
-        val conRed = p.repo()
-        conRed.hydrate("v")
-        conRed.refresh("v").getOrThrow()
-        assertEquals(listOf("l2"), m1(conRed).openOrders.map { it.id })
-    }
-
-    @Test fun `D16 la mesa del plano que el SERVIDOR ya no trae (archivada) vuelve del plano guardado con su apertura pendiente`() = runTest {
-        // Codex D16 r3 #2: con la tarjeta guardada, preserveLocalChecks conserva la mesa; tras el corte, igual.
-        val p = plano(mesa, ficha(1))
-        p.repo().refresh("v").getOrThrow() // el plano guardado, con la mesa 1 libre
-        p.pendientes += AperturaPendiente(tableId = "m1", localOrderId = "l2", covers = 4, creadaEnMillis = 1_795_000_000_000L)
-        coEvery { p.api.getTables("v") } returns TablesResponse(data = listOf(ficha(1))) // el GERENTE ya archivó la mesa 1
-        val r = p.repo()
-        r.refresh("v").getOrThrow()
-        assertEquals(listOf("l2"), r.tables.value.first { it.id == "m1" }.openOrders.map { it.id })
-    }
-
-    @Test fun `D16 con otra cuenta del SERVIDOR en la mesa la apertura pendiente se ve igual que si su tarjeta se hubiera guardado`() = runTest {
-        // La del SERVIDOR puede ser de otra caja (Codex D16 r1 #2): no se esconde la propia; con el acuse se queda una (preserveLocalChecks).
-        val p = plano(mesa.copy(status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(id = "o-otra", orderNumber = "ORD-9"))), ficha(1))
-        p.pendientes += AperturaPendiente(tableId = "m1", localOrderId = "l2", covers = 4, creadaEnMillis = 1_795_000_000_000L)
-        val r = p.repo()
-        r.refresh("v").getOrThrow()
-        assertEquals(listOf("o-otra", "l2"), r.tables.value.first { it.id == "m1" }.openOrders.map { it.id })
-        // Llega el acuse (el borrador liga l2 → o-otra porque el SERVIDOR la adoptó): queda una sola.
-        p.pendientes.clear(); p.promovidas["l2"] = "o-otra"
-        r.refresh("v").getOrThrow()
-        assertEquals(listOf("o-otra"), r.tables.value.first { it.id == "m1" }.openOrders.map { it.id })
     }
 
     @Test fun `r6-R3 sin el acuse, si el SERVIDOR ya trae a Juan en esa ficha no se agrega otra tarjeta`() = runTest {
@@ -744,7 +690,7 @@ class FichasDeBarraTest {
         coEvery { api.mergeOrders("v", "o-1", capture(unidos)) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
         val cola = mockk<SyncOutbox>(relaxed = true)
         val enCola = mutableListOf<JsonObject>()
-        coEvery { cola.enqueue(any(), any(), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        coEvery { cola.enqueue(any(), any(), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
         val root = java.nio.file.Files.createTempDirectory("ola4").toFile()
         val json = kotlinx.serialization.json.Json { encodeDefaults = true }
         try {
@@ -869,7 +815,7 @@ class FichasDeBarraTest {
         val cola = mockk<SyncOutbox>(relaxed = true)
         val tipos2 = mutableListOf<String>()
         val enCola = mutableListOf<JsonObject>()
-        coEvery { cola.enqueue(any(), capture(tipos2), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        coEvery { cola.enqueue(any(), capture(tipos2), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
         val root = java.nio.file.Files.createTempDirectory("ola5").toFile()
         try {
             val session = TableSession()
@@ -951,7 +897,7 @@ class FichasDeBarraTest {
         every { drafts.loadResolved("v", any()) } answers { (promovidas[secondArg()] ?: secondArg<String>()) to TableRoundDraftStore.Snapshot() }
         val cola = mockk<SyncOutbox>(relaxed = true)
         val enCola = mutableListOf<Pair<String, JsonObject>>()
-        coEvery { cola.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+        coEvery { cola.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             enCola += secondArg<String>() to thirdArg<JsonObject>(); "i${enCola.size}"
         }
         val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true), drafts, coloresDeMesa)

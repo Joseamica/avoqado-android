@@ -364,7 +364,10 @@ class SyncOutbox @Inject constructor(
         cashTenderedCents: Int? = null, changeCents: Int? = null, splitType: String? = null,
         /** Mesa cobrada sin red: el saldo que el aparato espera tras este cobro (`ConciliacionDelCobro`). */
         restanteEsperadoCents: Int? = null,
+        /** D16: la tarjeta del plano que se guarda en la MISMA transacción que este `OPEN_TABLE` (nunca una sin la otra). */
+        tarjetaDelPlano: com.avoqado.pos.core.data.local.database.CachedPayloadEntity? = null,
     ): String {
+        require(tarjetaDelPlano == null || (type == SyncIntentTypes.OPEN_TABLE && !retenido && tarjetaDelPlano.venueId == venueId))
         val actor = secureStorage.userId
         if (type == SyncIntentTypes.KDS_ITEM_PROGRESS) {
             check(!actor.isNullOrBlank() && actor == expectedActorStaffId && secureStorage.venueId == venueId) {
@@ -395,8 +398,11 @@ class SyncOutbox @Inject constructor(
                 status = if (retenido) SyncIntentEntity.STATUS_HELD else SyncIntentEntity.STATUS_PENDING,
                 createdAt = createdAtLocal ?: System.currentTimeMillis(),
             )
-        val seq = if (preparationSnapshots == null) dao.insertWithNextSeq(entity)
-            else dao.insertPreparationWithNextSeq(entity, preparationSnapshots)
+        val seq = when {
+            preparationSnapshots != null -> dao.insertPreparationWithNextSeq(entity, preparationSnapshots)
+            tarjetaDelPlano != null -> dao.insertWithNextSeqYTarjeta(entity, tarjetaDelPlano)
+            else -> dao.insertWithNextSeq(entity)
+        }
         refreshCounts(venueId)
         Log.d(TAG, "📥 Encolado $type seq=$seq id=$id${if (retenido) " (retenido)" else ""}")
         if (!retenido) scope.launch { replayNow(venueId) }

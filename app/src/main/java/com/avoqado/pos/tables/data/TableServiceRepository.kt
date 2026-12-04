@@ -434,7 +434,13 @@ class TableServiceRepository @Inject constructor(
     suspend fun markTableOccupiedLocally(tableId: String, covers: Int? = null, scopedVenueId: String? = loadedVenueId,
         cuenta: TableSession.Active? = null,
         /** La hora (ms) que viaja en el OPEN_TABLE encolado: la tarjeta cuenta desde ella hasta que el servidor mande la suya. */
-        abiertaEnMillis: Long? = null) = floorWrites.withLock {
+        abiertaEnMillis: Long? = null,
+        /**
+         * D16 (hz:0c7658c1:D16): encola el `OPEN_TABLE` con esta tarjeta en UNA transacción (`SyncOutbox.enqueue(tarjetaDelPlano)`).
+         * Corre con [floorWrites] tomado (siempre candado → base, como todo lo que escribe el plano): ninguna escritura del plano se
+         * mete entre la lectura de [_tables] y la transacción. Si falla, no queda nada: ni la fila ni la tarjeta.
+         */
+        encolarCon: (suspend (com.avoqado.pos.core.data.local.database.CachedPayloadEntity) -> Unit)? = null) = floorWrites.withLock {
         val venueId = checkNotNull(scopedVenueId) { "No hay sucursal seleccionada" }
         check(loadedVenueId == venueId) { "La sucursal cambió" }
         val session = cuenta ?: checkNotNull(tableSession.current()) { "No hay cuenta abierta" }
@@ -449,10 +455,11 @@ class TableServiceRepository @Inject constructor(
         val tables = _tables.value.map { table ->
             if (table.id != tableId) table else table.copy(status = "OCCUPIED", openOrders = table.openOrders.filterNot { it.id == check.id } + check)
         }
-        payloadCache.saveDurable(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId,
-            cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, _ownership.value.enforced, _ownership.value.staffId,
-                _ownership.value.canManageAll, tablesVersion, floorPlanVersionFromTables, liberadas, servidorConVisitaNueva, ultimaConfirmadaVista)))
-        _tables.value = tables
+        val json = cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, _ownership.value.enforced, _ownership.value.staffId,
+            _ownership.value.canManageAll, tablesVersion, floorPlanVersionFromTables, liberadas, servidorConVisitaNueva, ultimaConfirmadaVista))
+        if (encolarCon != null) encolarCon(payloadCache.fila(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId, json))
+        else payloadCache.saveDurable(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId, json)
+        _tables.value = tables // sólo después de que la escritura confirmó
     }
 
     // MARK: - D8 · la mesa cobrada sin red queda libre en este aparato
@@ -564,9 +571,8 @@ class TableServiceRepository @Inject constructor(
 
     /**
      * Codex r5 #5: la app pudo morir entre guardar el `OPEN_TABLE` de una cuenta con nombre y guardar su tarjeta: la cola la conserva y el
-     * plano no. Cada apertura pendiente que [tables] no trae (por su id local ni por el del servidor) y que no se soltó aquí ([marcas])
-     * vuelve a su ficha o a su mesa del plano (D16, hz:0c7658c1:D16) como la dejó [markTableOccupiedLocally], con la hora de la apertura
-     * encolada. Si la cola no se puede leer, [tables] tal cual.
+     * plano no. Cada apertura con nombre que [tables] no trae (por su id local ni por el del servidor) y que no se soltó aquí ([marcas])
+     * vuelve a su ficha como la dejó [markTableOccupiedLocally]. Las mesas del plano no cambian. Si la cola no se puede leer, [tables] tal cual.
      * - [confirmadas] (sin respuesta de /tables, r6 #5): también las ya confirmadas, con su id del servidor, posteriores a la última que
      *   una respuesta buena resolvió ([ultimaConfirmadaVista]). Todo en IO (r7).
      * - r6 R3: si se perdió el acuse y /tables ya trae en esa ficha una cuenta del servidor con el mismo nombre que no es de otra apertura,
@@ -578,9 +584,9 @@ class TableServiceRepository @Inject constructor(
         /** Otras aperturas confirmadas que sólo cuentan para saber qué cuenta del servidor ya es de alguna (R3). */
         ligadasA: List<com.avoqado.pos.core.data.sync.AperturaPendiente> = emptyList(),
     ): List<DiningTable> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        // r7: de las confirmadas, sólo las de ficha (con nombre): nada del historial ya resuelto. D16: las pendientes, todas.
+        // r7: sólo aperturas de ficha (con nombre): ningún borrador de mesas del plano ni del historial ya resuelto.
         val aperturas = try {
-            syncOutbox.aperturasPendientes(venueId) + confirmadas
+            syncOutbox.aperturasPendientes(venueId).filter { it.nombre != null } + confirmadas
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { return@withContext tables }
         val ligadas = (aperturas + ligadasA).mapNotNullTo(mutableSetOf()) { a ->
             a.localOrderId?.let { l -> idDelServidor(venueId, l).takeIf { it != l } }
@@ -592,25 +598,14 @@ class TableServiceRepository @Inject constructor(
             if (a.confirmada && real == local) continue // sin la liga del acuse no se sabe su id
             val ids = setOf(local, real)
             if (result.any { t -> t.openOrders.any { it.id in ids } || t.currentOrder?.id in ids } || marcas.any { m -> m.ids.any { it in ids } }) continue
-            // D16 (Codex r3 #2): una mesa del plano que /tables ya no trae (archivada) sale del plano guardado, como en [preserveLocalChecks].
-            val ficha = result.firstOrNull { it.id == a.tableId }
-                ?: (cachedFloor(venueId)?.tables ?: _tables.value).firstOrNull { it.id == a.tableId && !it.isTabSlot && !a.confirmada }
-                    ?.copy(openOrders = emptyList(), currentOrder = null)?.also { result = result + it }
-                ?: continue
-            // D16: una mesa del plano sólo se rearma desde una apertura que no ha subido. Ya ligada a su cuenta, con la fila aún pendiente,
-            // se rearma igual: la tarjeta guardada también se conserva hasta que la cola la marque (Codex D16 r3 #1).
-            if (!ficha.isTabSlot && a.confirmada) continue
-            // D16: una mesa del plano queda igual que si su tarjeta se hubiera guardado (sin «gemela»: la cuenta del SERVIDOR que ya esté
-            // en la mesa puede ser de otra caja, Codex D16 r1 #2; con el acuse perdido se ven las dos hasta el acuse, como hoy).
-            if (!a.confirmada && ficha.isTabSlot) {
+            val ficha = result.firstOrNull { it.id == a.tableId }?.takeIf { it.isTabSlot } ?: continue
+            if (!a.confirmada) {
                 val gemela = ficha.openOrders.firstOrNull { !it.isProvisional && it.name == a.nombre && it.id !in ligadas }
                 if (gemela != null) { ligadas += gemela.id; continue }
             }
-            val abiertaEn = java.time.Instant.ofEpochMilli(a.creadaEnMillis).toString()
-            // Como la deja [markTableOccupiedLocally]: la ficha enseña su hora como `createdAt`; la mesa del plano, sólo la local.
             val check = OpenCheckSummary(if (a.confirmada) real else local, a.folio ?: "LOCAL", a.covers, name = a.nombre,
-                waiterId = _ownership.value.staffId, waiterName = a.mesero.takeIf { ficha.isTabSlot },
-                createdAt = abiertaEn.takeIf { ficha.isTabSlot }, isProvisional = !a.confirmada, abiertaLocalEn = abiertaEn)
+                waiterId = _ownership.value.staffId, waiterName = a.mesero,
+                createdAt = java.time.Instant.ofEpochMilli(a.creadaEnMillis).toString(), isProvisional = !a.confirmada)
             result = result.map { if (it.id == ficha.id) it.copy(status = "OCCUPIED", openOrders = it.openOrders + check) else it }
         }
         result
