@@ -191,4 +191,28 @@ class TableAperturaIdentidadTest {
         } finally {subject.viewModelScope.cancel()}
     }
 
+    /** D16 r6 #1: cerrar «Mesas» mientras se escribe la apertura: la escritura termina (las dos filas), pero no se activa ni se navega. */
+    @Test fun pantalla_cerrada_durante_la_escritura_unica_deja_la_mesa_ocupada_sin_activar_ni_navegar()=runTest {
+        vm().viewModelScope.cancel()
+        val api=mockk<com.avoqado.pos.core.data.network.ApiService>(relaxed=true)
+        val dao=mockk<com.avoqado.pos.core.data.local.database.CachedPayloadDao>(relaxed=true)
+        coEvery {dao.get(any())} returns null
+        coEvery {api.getTables(venue)} returns TablesResponse(data=listOf(target))
+        coEvery {api.openTable(venue,target.id,any())} throws java.io.IOException("sin red")
+        val real=TableServiceRepository(api,com.avoqado.pos.core.data.local.PayloadCache(dao),outbox,session,mockk(relaxed=true),mockk(relaxed=true), coloresDeMesa)
+        assertTrue(real.refresh(venue).isSuccess)
+        every {outbox.nextLocalFolio(venue)} returns "L-cerrada"
+        val escritura=CompletableDeferred<String>()
+        coEvery {outbox.enqueue(any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any())} coAnswers {escritura.await()}
+        val subject=TablesViewModel(repository=real,planManager=mockk(relaxed=true),tableSession=session,
+            printerService=mockk(relaxed=true),secureStorage=storage,syncOutbox=outbox,lanHub=hub,floorPlanRepository=com.avoqado.pos.tables.data.FloorPlanRepository(io.mockk.mockk(relaxed=true),io.mockk.mockk(relaxed=true)),roleManager=io.mockk.mockk(relaxed=true),versionSource=io.mockk.mockk<com.avoqado.pos.tables.data.ApiFuenteDeVersiones>(relaxed=true),cashDrawerRepository=cajon)
+        var navigation=0
+        subject.openTableAndStartOrdering(target,2){navigation++};runCurrent()
+        subject.viewModelScope.cancel()
+        escritura.complete("intent-B");advanceUntilIdle()
+        assertNull("sin cuenta activa",session.current())
+        assertEquals(0,navigation)
+        assertEquals("la tarjeta quedó con su apertura",listOf(true),real.tables.value.filter{it.id=="t-B"}.map{it.openOrders.isNotEmpty()})
+    }
+
 }

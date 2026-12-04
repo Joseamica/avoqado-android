@@ -575,6 +575,9 @@ class TablesViewModel @Inject constructor(
                     expectedActorStaffId = autor, tarjetaDelPlano = tarjeta)
             }
         }
+        // D16 r6 #1: la escritura termina aunque se cierre la pantalla (NonCancellable); si se cerró, no se activa ni se navega y quien
+        // llama suelta el ticket del Hub (`desistir`): queda como r2-H3 (ocupada por esta caja; el `OPEN_TABLE` la abrirá al reproducirse).
+        if (kotlinx.coroutines.currentCoroutineContext()[Job]?.isActive == false) return null
         // Codex código r2 H3: si se entró a otra cuenta mientras se escribía, no se activa ni se navega; el plano ya dice la verdad
         // (ocupada por esta caja) y el `OPEN_TABLE` abrirá la cuenta al reproducirse.
         if (!tableSession.startIfCurrent(opened, original, vId, sessionEpoch, entradas)) return null
