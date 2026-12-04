@@ -593,7 +593,9 @@ class TableServiceRepository @Inject constructor(
             val ids = setOf(local, real)
             if (result.any { t -> t.openOrders.any { it.id in ids } || t.currentOrder?.id in ids } || marcas.any { m -> m.ids.any { it in ids } }) continue
             val ficha = result.firstOrNull { it.id == a.tableId } ?: continue
-            if (!ficha.isTabSlot && a.confirmada) continue // D16: una mesa del plano sólo se rearma desde una apertura que no ha subido
+            // D16: una mesa del plano sólo se rearma desde una apertura que no ha subido; ya ligada a su cuenta (acuse aplicado, fila aún
+            // sin marcar, Codex D16 r2 #1) manda lo que diga el SERVIDOR: si ya no la trae, la anularon o la movieron.
+            if (!ficha.isTabSlot && (a.confirmada || real != local)) continue
             // D16: una mesa del plano queda igual que si su tarjeta se hubiera guardado (sin «gemela»: la cuenta del SERVIDOR que ya esté
             // en la mesa puede ser de otra caja, Codex D16 r1 #2; con el acuse perdido se ven las dos hasta el acuse, como hoy).
             if (!a.confirmada && ficha.isTabSlot) {

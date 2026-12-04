@@ -607,6 +607,16 @@ class FichasDeBarraTest {
         assertEquals(listOf("l2"), m1(conRed).openOrders.map { it.id })
     }
 
+    @Test fun `D16 una apertura ya ligada a su cuenta que el SERVIDOR ya no trae no se rearma en la mesa del plano`() = runTest {
+        // Codex D16 r2 #1: el acuse se aplicó (liga l2 → o-real) pero la fila sigue pendiente; el GERENTE anuló o-real y abrió o-nueva.
+        val p = plano(mesa.copy(status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(id = "o-nueva", orderNumber = "ORD-10"))), ficha(1))
+        p.pendientes += AperturaPendiente(tableId = "m1", localOrderId = "l2", covers = 4, creadaEnMillis = 1_795_000_000_000L)
+        p.promovidas["l2"] = "o-real"
+        val r = p.repo()
+        r.refresh("v").getOrThrow()
+        assertEquals(listOf("o-nueva"), r.tables.value.first { it.id == "m1" }.openOrders.map { it.id })
+    }
+
     @Test fun `D16 con otra cuenta del SERVIDOR en la mesa la apertura pendiente se ve igual que si su tarjeta se hubiera guardado`() = runTest {
         // La del SERVIDOR puede ser de otra caja (Codex D16 r1 #2): no se esconde la propia; con el acuse se queda una (preserveLocalChecks).
         val p = plano(mesa.copy(status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(id = "o-otra", orderNumber = "ORD-9"))), ficha(1))
