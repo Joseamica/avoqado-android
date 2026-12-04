@@ -1,0 +1,173 @@
+package com.avoqado.pos.inventory
+
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.inventory.data.InventoryRepository
+import com.avoqado.pos.inventory.data.ReceiveItemRequest
+import com.avoqado.pos.inventory.data.RecepcionEnDuda
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.util.concurrent.TimeUnit
+
+/**
+ * hz:a66e7173:D1, familia 2a v11 — «Confirmar recepcion» lleva un número de envío.
+ *
+ * Si la respuesta se pierde, el reintento (o la corrección) va con el MISMO número y el SERVIDOR contesta «ya entró» en vez
+ * de sumar otra vez. El envío pendiente vive en el repositorio (uno por app) y sólo se borra con una respuesta definitiva.
+ */
+class InventoryRepositoryRecepcionTest {
+    private val server = MockWebServer()
+    private lateinit var repo: InventoryRepository
+
+    private val dos = listOf(ReceiveItemRequest(purchaseOrderItemId = "item-1", receivedQuantity = 2))
+    private val tres = listOf(ReceiveItemRequest(purchaseOrderItemId = "item-1", receivedQuantity = 3))
+
+    @Before
+    fun setUp() {
+        server.start()
+        System.setProperty("avoqado.test.baseUrl", server.url("/api/v1").toString().trimEnd('/'))
+        val secure = mockk<SecureStorage>(relaxed = true)
+        every { secure.venueId } returns "venue-1"
+        val client = OkHttpClient.Builder()
+            .connectTimeout(1, TimeUnit.SECONDS)
+            .readTimeout(1, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+        repo = InventoryRepository(secure, client, mockk(relaxed = true), mockk(relaxed = true))
+    }
+
+    @After
+    fun tearDown() {
+        System.clearProperty("avoqado.test.baseUrl")
+        server.shutdown()
+    }
+
+    private fun recepcion() = server.takeRequest(2, TimeUnit.SECONDS)!!.also {
+        assertTrue(it.path!!.endsWith("/purchase-orders/po-1/receive"))
+    }
+
+    /** Tras un 200 el repositorio vuelve a pedir la lista de órdenes: se le contesta lo que sea. */
+    private fun listaDeOrdenes() = server.enqueue(MockResponse().setResponseCode(500))
+
+    private fun error(code: Int, cuerpo: String) = MockResponse().setResponseCode(code).setBody(cuerpo)
+
+    @Test
+    fun `P1 el reintento tras una respuesta perdida va con el mismo numero`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val primera = repo.receivePurchaseOrder("po-1", dos)
+
+        assertTrue(primera.exceptionOrNull() is RecepcionEnDuda)
+        assertEquals(
+            "No se pudo confirmar. Vuelve a tocar «Confirmar recepcion»: si ya entró, no se suma dos veces.",
+            primera.exceptionOrNull()!!.message,
+        )
+        val llave = recepcion().getHeader("Idempotency-Key")
+        assertNotNull(llave)
+        assertTrue(repo.recepcionesPendientes.value.getValue("po-1").enDuda)
+
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"recepcionYaRegistrada":true}}"""))
+        listaDeOrdenes()
+        assertTrue(repo.receivePurchaseOrder("po-1", dos).isSuccess)
+
+        assertEquals(llave, recepcion().getHeader("Idempotency-Key"))
+        assertNull(repo.recepcionesPendientes.value["po-1"])
+    }
+
+    @Test
+    fun `P1 corregir la cantidad con la duda abierta manda el cuerpo nuevo con el mismo numero`() = runBlocking {
+        server.enqueue(error(503, """{"message":"Servicio no disponible"}"""))
+        repo.receivePurchaseOrder("po-1", dos)
+        val llave = recepcion().getHeader("Idempotency-Key")
+
+        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+        listaDeOrdenes()
+        repo.receivePurchaseOrder("po-1", tres)
+
+        val segunda = recepcion()
+        assertEquals(llave, segunda.getHeader("Idempotency-Key"))
+        assertTrue(segunda.body.readUtf8().contains("\"receivedQuantity\":3"))
+    }
+
+    @Test
+    fun `sin duda un rechazo del servidor se porta como hoy y suelta el numero`() = runBlocking {
+        server.enqueue(error(400, """{"message":"No se puede recibir 2 KILOGRAM de \"Harina\": excede la cantidad ordenada"}"""))
+        val r = repo.receivePurchaseOrder("po-1", dos)
+
+        assertTrue(r.exceptionOrNull()!!.message!!.startsWith("No se puede recibir 2"))
+        val llave = recepcion().getHeader("Idempotency-Key")
+        assertNull(repo.recepcionesPendientes.value["po-1"])
+
+        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+        listaDeOrdenes()
+        repo.receivePurchaseOrder("po-1", dos)
+        assertNotEquals(llave, recepcion().getHeader("Idempotency-Key"))
+    }
+
+    @Test
+    fun `P1 con la duda abierta un rechazo del servidor NO suelta el numero`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        repo.receivePurchaseOrder("po-1", dos)
+        val llave = recepcion().getHeader("Idempotency-Key")
+
+        server.enqueue(error(403, """{"error":"Forbidden","message":"Permiso requerido"}"""))
+        val r = repo.receivePurchaseOrder("po-1", dos)
+        recepcion()
+
+        assertEquals("Permiso requerido", r.exceptionOrNull()!!.message)
+        assertEquals(llave, repo.recepcionesPendientes.value.getValue("po-1").llave)
+    }
+
+    @Test
+    fun `una respuesta sin el cuerpo del servidor pone en duda`() = runBlocking {
+        server.enqueue(error(403, "<html>Cloudflare</html>"))
+        val r = repo.receivePurchaseOrder("po-1", dos)
+        recepcion()
+
+        assertTrue(r.exceptionOrNull() is RecepcionEnDuda)
+        assertTrue(repo.recepcionesPendientes.value.getValue("po-1").enDuda)
+    }
+
+    @Test
+    fun `P1 el 409 RECEIVE_KEY_REUSED suelta el numero aunque haya duda y ensena el texto del servidor`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        repo.receivePurchaseOrder("po-1", dos)
+        recepcion()
+
+        server.enqueue(
+            error(409, """{"message":"Ese envío ya había entrado con otras cantidades. Revisa «Ya recibidos».","code":"RECEIVE_KEY_REUSED"}"""),
+        )
+        listaDeOrdenes()
+        val r = repo.receivePurchaseOrder("po-1", tres)
+        recepcion()
+
+        assertEquals("Ese envío ya había entrado con otras cantidades. Revisa «Ya recibidos».", r.exceptionOrNull()!!.message)
+        assertNull(repo.recepcionesPendientes.value["po-1"])
+    }
+
+    @Test
+    fun `descartar borra el pendiente y el siguiente envio lleva otro numero`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        repo.receivePurchaseOrder("po-1", dos)
+        val llave = recepcion().getHeader("Idempotency-Key")
+
+        repo.descartarRecepcion("po-1")
+        assertNull(repo.recepcionesPendientes.value["po-1"])
+
+        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+        listaDeOrdenes()
+        repo.receivePurchaseOrder("po-1", dos)
+        assertNotEquals(llave, recepcion().getHeader("Idempotency-Key"))
+    }
+}
