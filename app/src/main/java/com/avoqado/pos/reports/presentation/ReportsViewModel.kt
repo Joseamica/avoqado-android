@@ -108,6 +108,9 @@ class ReportsViewModel @Inject constructor(
     private var periodoAplicado = ReportPeriod.TODAY
     private var fechasAplicadas = _customStartDate.value to _customEndDate.value
 
+    /** Si el cajero ya aplicó fechas a mano en «Personalizado» (se respetan al volver a abrirlo). */
+    private var fechasElegidas = false
+
     // MARK: - Detail Expansion
 
     private val _showDetailedSummary = MutableStateFlow(false)
@@ -141,6 +144,9 @@ class ReportsViewModel @Inject constructor(
         _selectedPeriod.value = period
         if (period == ReportPeriod.CUSTOM) {
             // Se eligen fechas: el informe que se ve debajo no es de ellas (lo esconde la pantalla) y nada se pide aún.
+            fechasAplicadas = fechasAlAbrirElSelector(fechasElegidas, fechasAplicadas, Instant.now())
+            _customStartDate.value = fechasAplicadas.first
+            _customEndDate.value = fechasAplicadas.second
             _showCustomDatePicker.value = true
         } else {
             _showCustomDatePicker.value = false
@@ -166,6 +172,7 @@ class ReportsViewModel @Inject constructor(
         _selectedPeriod.value = ReportPeriod.CUSTOM
         periodoAplicado = ReportPeriod.CUSTOM
         fechasAplicadas = _customStartDate.value to _customEndDate.value
+        fechasElegidas = true
         _consultaElegida.value = consultaYFin().first
         // Otras fechas = otra identidad (spec §4.4).
         invalidateAndRefresh()
@@ -318,15 +325,22 @@ internal fun primerDiaDelPeriodo(periodo: ReportPeriod, hoy: LocalDate, primerDi
     ReportPeriod.TODAY, ReportPeriod.CUSTOM -> hoy
 }
 
+/** El día con que abre «Personalizado»: el de negocio de [ahora] (a la 1:30 a. m. todavía es ayer), como «1D». */
+internal fun fechaInicialDelSelector(ahora: Instant, zona: String? = null): Long =
+    DiaDeNegocio.inicio(DiaDeNegocio.de(ahora, zona), zona).toEpochMilli()
+
+/**
+ * Las fechas con que se abre «Personalizado» (Codex D12 r3 #1): las que el cajero ya aplicó, o si no, el día de negocio de [ahora]
+ * (no el de cuando se abrió «Informes»: abierto a las 3:55 y tocado a las 4:10, ya es el día nuevo).
+ */
+internal fun fechasAlAbrirElSelector(yaAplicoFechas: Boolean, aplicadas: Pair<Long, Long>, ahora: Instant, zona: String? = null): Pair<Long, Long> =
+    if (yaAplicoFechas) aplicadas else fechaInicialDelSelector(ahora, zona).let { it to it }
+
 /**
  * «Personalizado» (Codex D12 r1 #5): del inicio del día de negocio de «Desde» al fin del de «Hasta». Cada extremo se lee como la
  * FECHA que enseña el selector (la del instante en la zona del negocio), venga del calendario (00:00 o 23:59:59.999) o de la hora en
  * que se abrió la pantalla (el extremo que nadie tocó): lo que se ve es lo que se pide.
  */
-/** El día con que abre «Personalizado»: el de negocio de [ahora] (a la 1:30 a. m. todavía es ayer), como «1D». */
-internal fun fechaInicialDelSelector(ahora: Instant, zona: String? = null): Long =
-    DiaDeNegocio.inicio(DiaDeNegocio.de(ahora, zona), zona).toEpochMilli()
-
 internal fun rangoPersonalizado(desdeMillis: Long, hastaMillis: Long, zona: String? = null): Pair<Instant, Instant> {
     fun fecha(millis: Long) = VenueTimeZone.at(Instant.ofEpochMilli(millis), zona).toLocalDate()
     return DiaDeNegocio.inicio(fecha(desdeMillis), zona) to DiaDeNegocio.fin(fecha(hastaMillis), zona)

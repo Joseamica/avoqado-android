@@ -60,4 +60,17 @@ class RangoDelPeriodoTest {
         val manana = fechaInicialDelSelector(Instant.parse("2026-12-05T01:00:00Z"), tokio)
         assertEquals(Instant.parse("2026-12-04T19:00:00Z"), rangoPersonalizado(manana, manana, tokio).first)
     }
+
+    @Test
+    fun `R3 Personalizado abierto despues de las 4 00 usa el dia nuevo si nadie aplico fechas`() {
+        // Codex D12 r3 #1: Informes abierto a las 3:55 a. m. (todavía el 4) y «Personalizado» tocado a las 4:10 (ya el 5).
+        val cdmx = "America/Mexico_City"
+        val alAbrirInformes = fechaInicialDelSelector(Instant.parse("2026-12-05T09:55:00Z"), cdmx)
+        val a410 = Instant.parse("2026-12-05T10:10:00Z")
+        val dia5 = Instant.parse("2026-12-05T10:00:00Z").toEpochMilli()
+        assertEquals(dia5 to dia5, fechasAlAbrirElSelector(false, alAbrirInformes to alAbrirInformes, a410, cdmx))
+        // Si ya aplicó fechas a mano, se respetan.
+        val suyas = Instant.parse("2026-11-20T10:00:00Z").toEpochMilli() to Instant.parse("2026-11-22T10:00:00Z").toEpochMilli()
+        assertEquals(suyas, fechasAlAbrirElSelector(true, suyas, a410, cdmx))
+    }
 }
