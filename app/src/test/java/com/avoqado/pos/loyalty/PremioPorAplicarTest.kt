@@ -1,17 +1,22 @@
 package com.avoqado.pos.loyalty
 
+import com.avoqado.pos.loyalty.data.ParteDelPremio
 import com.avoqado.pos.loyalty.data.PremioPorAplicar
 import com.avoqado.pos.loyalty.data.ScannedReward
 import com.avoqado.pos.loyalty.data.WalletScanResponse
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
 import com.avoqado.pos.loyalty.data.premioEstimadoCents
+import com.avoqado.pos.loyalty.data.premioParaOfrecer
+import com.avoqado.pos.loyalty.data.queFaltaAlPremio
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.presentation.cart.CartState
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -146,5 +151,196 @@ class PremioPorAplicarTest {
         val premioViejo = ScannedReward(id = "rw1", rewardLabel = "Un café gratis")
 
         assertEquals(PremioPorAplicar("rw1", "Un café gratis", null, null), premioViejo.comoPremioPorAplicar())
+    }
+
+    // MARK: - Tarjeta de sellos fase 1 (hz:ca384958:D2): el premio regala SU producto, no «lo más caro»
+
+    private fun producto(id: String, precio: Int, categoria: String? = null, cantidad: Int = 1) = CartItem(
+        id = "l-$id",
+        type = CartItemType.ProductItem(id),
+        name = id,
+        unitPrice = precio,
+        quantity = cantidad,
+        categoryId = categoria,
+    )
+
+    private val parteCafe = ParteDelPremio(tipo = "PRODUCTO", productId = "p-cafe", nombre = "Café")
+    private val parteCafes = ParteDelPremio(tipo = "CATEGORIA", categoryId = "c-cafes", nombre = "Cafés", productIds = listOf("p-latte-viejo"))
+    private fun premioConParte(parte: ParteDelPremio) =
+        PremioPorAplicar(id = "rw1", etiqueta = "Café gratis", tipo = "FREE_PRODUCT", valor = null, partes = listOf(parte))
+
+    @Test
+    fun `con parte el estimado es esa pieza y no lo mas caro`() {
+        val cuenta = listOf(producto("p-chilaquiles", 16500), producto("p-cafe", 4500))
+        assertEquals(4500, premioEstimadoCents(premioConParte(parteCafe), cuenta, baseCents = 21000))
+
+        val carrito = CartState(items = cuenta, pendingStampReward = premioConParte(parteCafe))
+        assertEquals(4500, carrito.stampRewardCents)
+        assertEquals(16500, carrito.totalCents)
+        assertNull(carrito.faltanteDelPremio)
+        assertTrue(carrito.premioAplica)
+    }
+
+    @Test
+    fun `si falta la pieza el premio no aplica y dice que agregar`() {
+        val cuenta = listOf(producto("p-chilaquiles", 16500))
+        val carrito = CartState(items = cuenta, pendingStampReward = premioConParte(parteCafe))
+
+        assertEquals("Agrega Café para usar el premio", carrito.faltanteDelPremio)
+        assertFalse("el premio no viaja ni se resta", carrito.premioAplica)
+        assertEquals(0, carrito.stampRewardCents)
+        assertEquals("se cobra completo, como si no hubiera premio", 16500, carrito.totalCents)
+        assertEquals(0, premioEstimadoCents(premioConParte(parteCafe), cuenta, baseCents = 16500))
+
+        // Al agregar la pieza, el premio entra solo.
+        val conCafe = carrito.copy(items = cuenta + producto("p-cafe", 4500))
+        assertNull(conCafe.faltanteDelPremio)
+        assertTrue(conCafe.premioAplica)
+        assertEquals(4500, conCafe.stampRewardCents)
+    }
+
+    @Test
+    fun `sin partes sigue lo mas caro`() {
+        // Regresión: un premio de antes de la fase 1 (o de un servidor viejo) se estima como siempre.
+        val cuenta = listOf(producto("p-chilaquiles", 16500), producto("p-cafe", 4500))
+        val sinPartes = PremioPorAplicar(id = "rw1", etiqueta = "Gratis", tipo = "FREE_PRODUCT", valor = null)
+        assertEquals(16500, premioEstimadoCents(sinPartes, cuenta, baseCents = 21000))
+        assertNull(queFaltaAlPremio(sinPartes, cuenta, baseCents = 0))
+
+        val carrito = CartState(items = cuenta, pendingStampReward = sinPartes)
+        assertNull(carrito.faltanteDelPremio)
+        assertTrue(carrito.premioAplica)
+        assertEquals(16500, carrito.stampRewardCents)
+    }
+
+    @Test
+    fun `un servidor sin partes no rompe el escaneo`() {
+        val json = """{"found":true,"stampsEarned":7,"stampsRequired":7,
+            "rewardsToClaim":[{"id":"rw1","rewardLabel":"Café gratis","rewardType":"FREE_PRODUCT","rewardValue":null}]}"""
+        val r = Json { ignoreUnknownKeys = true }.decodeFromString(WalletScanResponse.serializer(), json)
+
+        val premio = r.rewardsToClaim.single().comoPremioPorAplicar()
+        assertNull(premio.partes)
+        assertEquals(16500, premioEstimadoCents(premio, listOf(producto("p-chilaquiles", 16500)), baseCents = 16500))
+        assertEquals(r.rewardsToClaim.single(), premioParaOfrecer(r.rewardsToClaim, listOf(producto("p-chilaquiles", 16500))))
+    }
+
+    @Test
+    fun `el escaneo lleva las partes al premio de la venta`() {
+        val ofrecido = ScannedReward(id = "rw1", rewardLabel = "Café gratis", rewardType = "FREE_PRODUCT", parts = listOf(parteCafe))
+        assertEquals(listOf(parteCafe), ofrecido.comoPremioPorAplicar().partes)
+    }
+
+    @Test
+    fun `con la foto omitida no declara faltante y deja que el servidor decida`() {
+        val sinFoto = parteCafes.copy(productIds = null)
+        val premio = premioConParte(sinFoto)
+        val cuenta = listOf(producto("p-pan", 9000, categoria = "c-panes"))
+
+        assertNull("no se afirma lo que no se puede ver", queFaltaAlPremio(premio, cuenta, baseCents = 0))
+        val carrito = CartState(items = cuenta, pendingStampReward = premio)
+        assertTrue("el premio viaja y el servidor decide", carrito.premioAplica)
+        assertEquals("sin estimado: «Se calcula al cobrar»", 0, carrito.stampRewardCents)
+
+        // Un renglón sin categoría en la caja también: podría ser de la categoría del premio.
+        val sinCategoria = listOf(producto("p-latte", 6000, categoria = null))
+        assertNull(queFaltaAlPremio(premioConParte(parteCafes), sinCategoria, baseCents = 0))
+        assertEquals(0, premioEstimadoCents(premioConParte(parteCafes), sinCategoria, baseCents = 6000))
+    }
+
+    @Test
+    fun `con promociones en la cuenta el premio con parte no se estima ni declara faltante`() {
+        val promo = producto("p-cafe", 2500).copy(promotionInstanceId = "inst-1", promotionId = "p-2x1")
+        val cuenta = listOf(promo, producto("p-pan", 2000))
+        assertEquals(0, premioEstimadoCents(premioConParte(parteCafe), cuenta, baseCents = 4500))
+        assertNull(queFaltaAlPremio(premioConParte(parteCafe), cuenta, baseCents = 0))
+    }
+
+    @Test
+    fun `solo un premio de producto gratis declara faltante`() {
+        val monto = PremioPorAplicar(id = "rw1", etiqueta = "\$30", tipo = "FIXED_AMOUNT", valor = 30.0, partes = listOf(parteCafe))
+        assertNull(queFaltaAlPremio(monto, listOf(producto("p-pan", 9000)), baseCents = 0))
+        assertEquals(3000, premioEstimadoCents(monto, listOf(producto("p-pan", 9000)), baseCents = 9000))
+    }
+
+    @Test
+    fun `el escaneo ofrece el primero que aplica a la venta, no el primero de la lista`() {
+        val pan = ScannedReward(id = "rw-pan", rewardLabel = "Pan gratis", rewardType = "FREE_PRODUCT",
+            parts = listOf(ParteDelPremio("PRODUCTO", productId = "p-pan", nombre = "Pan")))
+        val cafe = ScannedReward(id = "rw-cafe", rewardLabel = "Café gratis", rewardType = "FREE_PRODUCT", parts = listOf(parteCafe))
+
+        assertEquals(cafe, premioParaOfrecer(listOf(pan, cafe), listOf(producto("p-cafe", 4500))))
+        // Si ninguno aplica (cuenta vacía, se escanea antes de agregar), el más viejo: la caja le dice qué agregar.
+        assertEquals(pan, premioParaOfrecer(listOf(pan, cafe), emptyList()))
+        assertNull(premioParaOfrecer(emptyList(), emptyList()))
+    }
+
+    @Test
+    fun `un premio con partes ilegibles no se ofrece ni se estima como lo mas caro`() {
+        val roto = ScannedReward(id = "rw-roto", rewardLabel = "Roto", rewardType = "FREE_PRODUCT", partsUnreadable = true)
+        val cafe = ScannedReward(id = "rw-cafe", rewardLabel = "Café gratis", rewardType = "FREE_PRODUCT", parts = listOf(parteCafe))
+        val cuenta = listOf(producto("p-cafe", 4500))
+
+        assertEquals(cafe, premioParaOfrecer(listOf(roto, cafe), cuenta))
+        assertNull("sólo hay uno y no se puede leer", premioParaOfrecer(listOf(roto), cuenta))
+    }
+
+    // MARK: - Ronda 1 (hz:ca384958:D2)
+
+    @Test
+    fun `C5 con la foto omitida y un cafe de 45 en la cuenta no se estima - decide el servidor`() {
+        val sinFoto = parteCafes.copy(productIds = null)
+        val cuenta = listOf(producto("p-latte", 4500, categoria = "c-cafes"))
+        assertEquals(0, premioEstimadoCents(premioConParte(sinFoto), cuenta, baseCents = 4500))
+        assertNull(queFaltaAlPremio(premioConParte(sinFoto), cuenta, baseCents = 0))
+    }
+
+    @Test
+    fun `C6 con una promocion en la cuenta el escaneo ofrece el cafe y no el pan que no esta`() {
+        val promo = producto("p-cafe", 2500).copy(promotionInstanceId = "inst-1", promotionId = "p-2x1")
+        val cuenta = listOf(promo, producto("p-cafe", 4500, cantidad = 1).copy(id = "l-cafe-2"))
+        val pan = ScannedReward(id = "rw-pan", rewardLabel = "Pan gratis", rewardType = "FREE_PRODUCT",
+            parts = listOf(ParteDelPremio("PRODUCTO", productId = "p-pan", nombre = "Pan")))
+        val cafe = ScannedReward(id = "rw-cafe", rewardLabel = "Café gratis", rewardType = "FREE_PRODUCT", parts = listOf(parteCafe))
+
+        assertEquals(cafe, premioParaOfrecer(listOf(pan, cafe), cuenta))
+        // El pan que no está sigue diciendo que falta, aunque haya una promoción (ella sólo impide calcular el importe).
+        assertEquals("Agrega Pan para usar el premio", queFaltaAlPremio(pan.comoPremioPorAplicar(), cuenta, baseCents = 0))
+        // Y con sólo premios que faltan, el más viejo: la caja le dice qué agregar.
+        assertEquals(pan, premioParaOfrecer(listOf(pan), cuenta))
+    }
+
+    @Test
+    fun `C6 aplica gana a por confirmar y este a falta`() {
+        val pan = ScannedReward(id = "rw-pan", rewardLabel = "Pan", rewardType = "FREE_PRODUCT",
+            parts = listOf(ParteDelPremio("PRODUCTO", productId = "p-pan", nombre = "Pan")))
+        val porConfirmar = ScannedReward(id = "rw-cat", rewardLabel = "Un café", rewardType = "FREE_PRODUCT",
+            parts = listOf(parteCafes.copy(productIds = null)))
+        val aplica = ScannedReward(id = "rw-cafe", rewardLabel = "Café", rewardType = "FREE_PRODUCT", parts = listOf(parteCafe))
+        val cuenta = listOf(producto("p-cafe", 4500, categoria = "c-cafes"))
+
+        assertEquals(aplica, premioParaOfrecer(listOf(pan, porConfirmar, aplica), cuenta))
+        assertEquals(porConfirmar, premioParaOfrecer(listOf(pan, porConfirmar), cuenta))
+    }
+
+    // MARK: - Ronda 2 (hz:ca384958:D2)
+
+    @Test
+    fun `D4 un cafe suelto fuera del combo cuenta como aplica y gana a un premio por confirmar`() {
+        val combo = listOf(
+            producto("p-hamburguesa", 8000).copy(id = "l-ham", promotionInstanceId = "inst-1", promotionId = "combo"),
+            producto("p-papas", 3000).copy(id = "l-papas", promotionInstanceId = "inst-1", promotionId = "combo"),
+        )
+        val cuenta = combo + producto("p-cafe", 4500)
+        val categoriaSinFoto = ScannedReward(id = "rw-cat", rewardLabel = "Un café de la carta", rewardType = "FREE_PRODUCT",
+            parts = listOf(parteCafes.copy(productIds = null)))
+        val cafe = ScannedReward(id = "rw-cafe", rewardLabel = "Café gratis", rewardType = "FREE_PRODUCT", parts = listOf(parteCafe))
+
+        assertEquals(cafe, premioParaOfrecer(listOf(categoriaSinFoto, cafe), cuenta))
+        // El café que sólo viene DENTRO del combo no se afirma: queda por confirmar (el combo reparte su precio).
+        val cafeEnElCombo = combo + producto("p-cafe", 2500).copy(id = "l-cafe-combo", promotionInstanceId = "inst-1", promotionId = "combo")
+        assertEquals(categoriaSinFoto, premioParaOfrecer(listOf(categoriaSinFoto, cafe), cafeEnElCombo))
+        // El importe sigue sin calcularse con promociones: «Se calcula al cobrar».
+        assertEquals(0, premioEstimadoCents(premioConParte(parteCafe), cuenta, baseCents = 15500))
     }
 }

@@ -411,6 +411,8 @@ fun CartPanelView(
                     cartState.pendingStampReward?.let { premio ->
                         PremioDeCartillaRow(
                             etiqueta = premio.etiqueta,
+                            // Tarjeta de sellos fase 1: sin la pieza que regala, en vez del monto dice qué agregar.
+                            faltante = cartState.faltanteDelPremio,
                             monto = when {
                                 !cartState.premioAplica -> "No aplica a esta venta"
                                 cartState.stampRewardCents > 0 -> "-${cartState.stampRewardDisplay}"
@@ -1089,6 +1091,8 @@ private fun PremioDeCartillaRow(
     monto: String,
     onQuitar: (() -> Unit)?,
     useDenseTabletLayout: Boolean = false,
+    /** «Agrega Cafés para usar el premio»: va EN LUGAR del monto (bajo la etiqueta, porque es largo y no cabe a su lado). */
+    faltante: String? = null,
 ) {
     val estilo = if (useDenseTabletLayout) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium
     Row(
@@ -1115,13 +1119,17 @@ private fun PremioDeCartillaRow(
                 modifier = Modifier.size(if (useDenseTabletLayout) 18.dp else 20.dp),
             )
         }
-        Text(
-            text = "Premio: $etiqueta",
-            style = estilo,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Text(text = monto, style = estilo, color = DiscountText)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Premio: $etiqueta",
+                style = estilo,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (faltante != null) {
+                Text(text = faltante, style = MaterialTheme.typography.bodySmall, color = DiscountText)
+            }
+        }
+        if (faltante == null) Text(text = monto, style = estilo, color = DiscountText)
         if (onQuitar != null) {
             IconButton(onClick = onQuitar) {
                 Icon(

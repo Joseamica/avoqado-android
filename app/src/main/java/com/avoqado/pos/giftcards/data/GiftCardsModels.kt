@@ -77,7 +77,11 @@ data class CobroConSaldo(
     override fun toString() = "VerificacionPorTelefono(****)"
 }
 @Serializable data class ResultadoDeReenvio(val giftCardId: String, val deliveryStatus: String, val repuesta: Boolean, val ultimos4: String)
-data class FalloDeTarjeta(val http: Int, val code: String?, val message: String?, val retryAfterSeg: Int?, val saldoDisponible: Double?)
+data class FalloDeTarjeta(
+    val http: Int, val code: String?, val message: String?, val retryAfterSeg: Int?, val saldoDisponible: Double?,
+    /** `STAMP_REWARD_AMOUNT_CHANGED` (tarjeta de sellos fase 1): lo que el premio descuenta AHORA, en PESOS (`details.discount`). */
+    val premioAhora: Double? = null,
+)
 sealed interface Respuesta<out T> {
     data class Ok<T>(val valor: T) : Respuesta<T>
     data class Rechazo(val fallo: FalloDeTarjeta) : Respuesta<Nothing>
