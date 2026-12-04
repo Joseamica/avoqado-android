@@ -93,6 +93,12 @@ class ImpresoraGenericaChinaTest {
         val prendido = PapelesDelPos.todos(ESCPOSPrinter::para, integradas.map { it.copy(corregirAcentosYQr = true) }) { it.empiezaEnUnByte }
         assertEquals(apagado.mapValues { PapelesDelPos.huella(it.value) }, prendido.mapValues { PapelesDelPos.huella(it.value) })
         assertFalse(impresora("bluetooth", ajuste = false).esIntegrada)
+        // El nombre «InnerPrinter» sólo cuenta por Bluetooth: una de red o USB que alguien bautizó así sí ofrece el ajuste.
+        for (conexion in listOf("usb", "wifi")) {
+            val p = SavedPrinter(name = "Inner Printer", connectionType = conexion, address = "x", corregirAcentosYQr = true)
+            assertFalse(conexion, p.esIntegrada)
+            assertTrue(conexion, p.corregirAcentosYQrVigente)
+        }
     }
 
     @Test

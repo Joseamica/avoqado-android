@@ -330,6 +330,9 @@ class ComandaPrinter @Inject constructor(
     private fun PrinterInfo.tablaDelPanel(): String? =
         TablaDeAcentos.delPanel(charset).takeIf { it != TablaDeAcentos.WINDOWS_1252 }?.name
 
+    /** «Impresora genérica: corregir acentos y QR» de la guardada que es el mismo aparato (hz:b0c28cec:D4/D5). */
+    private fun SavedPrinter.conAjusteHeredado() = copy(corregirAcentosYQr = printerService.heredaCorregirAcentosYQr(this))
+
     private fun PrinterInfo.toKitchenSavedPrinter(internalPrinter: SavedPrinter?): SavedPrinter? {
         // POS_INTERNAL va ANTES del chequeo de dirección: la integrada no lleva dirección
         // a propósito (registrarle una IP fue justo el bug que originó este tipo).
@@ -359,8 +362,7 @@ class ComandaPrinter @Inject constructor(
                     roles = listOf(PrinterRole.KITCHEN.value),
                     paperWidthMm = paperWidthMm,
                     tablaDeAcentos = tablaDelPanel(),
-                    corregirAcentosYQr = printerService.corregirAcentosYQrDe(PrinterConnectionType.WIFI, host),
-                )
+                ).conAjusteHeredado()
             }
             "BLUETOOTH" -> SavedPrinter(
                 id = id,
@@ -372,8 +374,7 @@ class ComandaPrinter @Inject constructor(
                 paperWidthMm = paperWidthMm,
                 leftMarginChars = leftMarginChars,
                 tablaDeAcentos = tablaDelPanel(),
-                corregirAcentosYQr = printerService.corregirAcentosYQrDe(PrinterConnectionType.BLUETOOTH, raw),
-            )
+            ).conAjusteHeredado()
             else -> {
                 Log.w(
                     TAG,

@@ -39,25 +39,28 @@ class QrComoImagenTest {
     }
 
     @Test
-    fun `P1 mismo ancho que el nativo - 7 puntos por modulo, con 4 modulos en blanco arriba y abajo`() {
+    fun `P1 mismo punto que el nativo - 7 puntos por modulo, con 4 modulos en blanco alrededor`() {
         val modulos = Encoder.encode(liga, ErrorCorrectionLevel.M).matrix.width
         for (paper in PaperWidth.entries) {
             val qr = ESCPOSPrinter.qrRaster(liga, 7, paper.dots)!!
-            assertEquals("$paper", modulos * 7, qr.widthDots)
+            assertEquals("$paper", (modulos + 8) * 7, qr.widthDots)
             assertEquals("$paper", (modulos + 8) * 7, qr.heightDots)
-            val blanco = 4 * 7 * qr.widthBytes
-            assertTrue("$paper: zona muda arriba", qr.bits.take(blanco).all { it == 0.toByte() })
-            assertTrue("$paper: zona muda abajo", qr.bits.takeLast(blanco).all { it == 0.toByte() })
+            val q = 4 * 7
+            for (y in 0 until qr.heightDots) for (x in 0 until qr.widthDots) {
+                if (y in q until qr.heightDots - q && x in q until qr.widthDots - q) continue
+                val negro = (qr.bits[y * qr.widthBytes + x / 8].toInt() shr (7 - x % 8)) and 1 == 1
+                assertFalse("$paper: zona muda en ($x,$y)", negro)
+            }
         }
     }
 
     @Test
-    fun `P1 el QR de la tarjeta de regalo se lee aunque el texto vaya pegado, sin margen extra al leerlo`() {
+    fun `P1 el QR de la tarjeta de regalo se lee aunque el texto vaya pegado, sin ningun margen extra al leerlo`() {
         val p = SavedPrinter(name = "POS-80", connectionType = "usb", address = "x", paperWidthMm = 58, corregirAcentosYQr = true)
         val tarjeta = ESCPOSPrinter.para(p).generateGiftCardCertificate(
             com.avoqado.pos.printing.data.CertificadoDeTarjeta("Café", 100.0, null, null, null, liga, "K7QZ-ABCD", "ABCD", null),
         )
-        assertEquals(listOf(liga), qrsDelPapel(tarjeta, arribaYAbajo = 0))
+        assertEquals(listOf(liga), qrsDelPapel(tarjeta, blancoExtra = 0))
     }
 
     @Test
@@ -86,9 +89,13 @@ class QrComoImagenTest {
         val img = imagenesDelPapel(bytes).single()
         assertTrue("${img.anchoPuntos}", img.anchoPuntos <= PaperWidth.MM58.dots - 16 * 12)
         assertEquals(listOf(liga), qrsDelPapel(bytes))
-        // Con el margen real medido (6 columnas) el QR sale a su tamaño de siempre.
+        // Con el margen real medido (6 columnas) cabe con su zona muda en los 288 puntos que quedan (360 seguros − 72), a 6 o 7
+        // puntos por módulo, y se lee sin agregarle blanco.
         val normal = ESCPOSPrinter(PaperWidth.MM58, leftMarginChars = 6, qrComoImagen = true).renderReceipt(listOf(LogicalLine.Qr(liga))) { _, _ -> null }
-        assertEquals(ESCPOSPrinter.qrRaster(liga, 7, PaperWidth.MM58.dots)!!.heightDots, imagenesDelPapel(normal).single().alto)
+        val modulos = Encoder.encode(liga, ErrorCorrectionLevel.M).matrix.width + 8
+        val alto = imagenesDelPapel(normal).single().alto
+        assertTrue("$alto", alto <= 360 - 6 * 12 && alto / modulos >= 6)
+        assertEquals(listOf(liga), qrsDelPapel(normal, blancoExtra = 0))
     }
 
     @Test

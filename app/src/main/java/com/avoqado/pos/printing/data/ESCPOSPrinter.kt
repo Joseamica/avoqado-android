@@ -294,9 +294,9 @@ class ESCPOSPrinter(
 
         /**
          * El QR como imagen para `GS v 0`: cada módulo es un cuadro de `moduleSize` puntos, igual que
-         * el punto del comando nativo. Lleva arriba y abajo 4 módulos en blanco (la zona muda del estándar):
-         * hay papeles que ponen texto pegado al QR, como la tarjeta de regalo, y sin ella el teléfono no lo
-         * lee (Codex r3). A los lados la dan el centrado. Corrección M. Si no cabe en `maxDots`, baja el punto
+         * el punto del comando nativo. Lleva alrededor 4 módulos en blanco (la zona muda del estándar), dentro
+         * de la imagen: hay papeles que ponen texto pegado al QR, como la tarjeta de regalo, y un margen
+         * («Recorrer a la derecha») puede comerse el blanco de los lados (Codex r3 y r4). Corrección M. Si no cabe en `maxDots`, baja el punto
          * hasta que quepa; `null` si ni a 1 punto cabe o el contenido no entra en un QR.
          *
          * Un contenido con letras fuera de ASCII va en UTF-8 con su marca (ECI), como lo leen los
@@ -311,21 +311,21 @@ class ESCPOSPrinter(
                 return null
             }
             val n = matrix.width
-            val m = minOf(moduleSize.coerceIn(1, 16), maxDots / n)
+            val m = minOf(moduleSize.coerceIn(1, 16), maxDots / (n + 8))
             if (m < 1) return null
-            val side = n * m
-            val zonaMuda = 4 * m
+            val q = 4 * m
+            val side = n * m + 2 * q
             val widthBytes = (side + 7) / 8
-            val bits = ByteArray(widthBytes * (side + 2 * zonaMuda))
-            for (y in 0 until side) {
-                for (x in 0 until side) {
+            val bits = ByteArray(widthBytes * side)
+            for (y in 0 until n * m) {
+                for (x in 0 until n * m) {
                     if (matrix.get(x / m, y / m).toInt() == 1) {
-                        val i = (y + zonaMuda) * widthBytes + x / 8
-                        bits[i] = (bits[i].toInt() or (0x80 ushr (x % 8))).toByte()
+                        val i = (y + q) * widthBytes + (x + q) / 8
+                        bits[i] = (bits[i].toInt() or (0x80 ushr ((x + q) % 8))).toByte()
                     }
                 }
             }
-            return MonoRaster(side, side + 2 * zonaMuda, bits)
+            return MonoRaster(side, side, bits)
         }
     }
 

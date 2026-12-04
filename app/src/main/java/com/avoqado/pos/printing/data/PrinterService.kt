@@ -1733,12 +1733,20 @@ class PrinterService @Inject constructor(
     private fun isSunmiInner(name: String?): Boolean = SavedPrinter.esSunmiInner(name)
 
     /**
-     * ¿Alguien prendió «Impresora genérica: corregir acentos y QR» en la impresora guardada en ESTE aparato con esa misma
-     * conexión y dirección? Lo hereda la comanda de una estación del panel que apunta al mismo aparato físico (Codex r3,
-     * bloqueante 2). Sin ninguna guardada así, o con el ajuste apagado, false: sale como siempre.
+     * ¿La comanda de una estación del panel ([estacion]) va al mismo aparato físico que una impresora guardada en ESTE
+     * aparato con «Impresora genérica: corregir acentos y QR» prendido? Entonces lo hereda (Codex r3 y r4). Mismo tipo de
+     * conexión, misma dirección (la configurada o la vigente si la impresora se movió) y mismo puerto. Sin ninguna así, o
+     * con el ajuste apagado o en la integrada: false, y sale como siempre.
      */
-    fun corregirAcentosYQrDe(tipo: PrinterConnectionType, direccion: String): Boolean =
-        _savedPrinters.value.any { it.connectionTypeEnum == tipo && it.address.equals(direccion, ignoreCase = true) && it.corregirAcentosYQr }
+    fun heredaCorregirAcentosYQr(estacion: SavedPrinter): Boolean {
+        fun destino(p: SavedPrinter) = listOf(p, conDireccionVigente(p)).map {
+            it.address.lowercase() to (it.port ?: if (it.connectionTypeEnum == PrinterConnectionType.WIFI) DEFAULT_PORT else null)
+        }
+        val destinos = destino(estacion)
+        return _savedPrinters.value.any { g ->
+            g.corregirAcentosYQrVigente && g.connectionTypeEnum == estacion.connectionTypeEnum && destino(g).any { it in destinos }
+        }
+    }
 
     /**
      * Un resolve, esperando su turno. Suspende hasta que el SO responde, así

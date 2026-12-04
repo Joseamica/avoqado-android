@@ -156,9 +156,10 @@ data class SavedPrinter(
             else -> PrinterConnectionType.WIFI
         }
 
-    /** La integrada de Sunmi: por su servicio, o la de siempre guardada por Bluetooth como «InnerPrinter». */
+    /** La integrada de Sunmi: por su servicio, o guardada por Bluetooth como «InnerPrinter» (el nombre sólo cuenta ahí). */
     val esIntegrada: Boolean
-        get() = connectionTypeEnum == PrinterConnectionType.INTERNAL || esSunmiInner(name)
+        get() = connectionTypeEnum == PrinterConnectionType.INTERNAL ||
+            (connectionTypeEnum == PrinterConnectionType.BLUETOOTH && esSunmiInner(name))
 
     /** El ajuste sólo vale fuera de la integrada (Codex r3, bloqueante 3): ahí no se ofrece ni se obedece. */
     val corregirAcentosYQrVigente: Boolean

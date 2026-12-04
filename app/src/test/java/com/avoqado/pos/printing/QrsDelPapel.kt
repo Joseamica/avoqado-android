@@ -41,19 +41,19 @@ fun sinImagenes(bytes: ByteArray): ByteArray {
 }
 
 /** Lo que lee un teléfono en cada QR impreso como imagen (las que no son QR, como el logo, no cuentan). */
-/** [arribaYAbajo]: blanco que se agrega arriba y abajo al leer; 0 = como si hubiera texto pegado (la imagen trae su zona muda). */
-fun qrsDelPapel(bytes: ByteArray, arribaYAbajo: Int = 40): List<String> = imagenesDelPapel(bytes).mapNotNull { leerQr(it, arribaYAbajo) }
+/** [blancoExtra]: puntos en blanco que se agregan alrededor al leer; 0 = como si hubiera texto pegado (la imagen trae su zona muda). */
+fun qrsDelPapel(bytes: ByteArray, blancoExtra: Int = 40): List<String> = imagenesDelPapel(bytes).mapNotNull { leerQr(it, blancoExtra) }
 
-fun leerQr(img: ImagenDelPapel, arribaYAbajo: Int = 40): String? {
-    // Margen blanco a los lados: en el papel lo dan el centrado. Arriba y abajo, [arribaYAbajo].
-    val margen = 40
+fun leerQr(img: ImagenDelPapel, blancoExtra: Int = 40): String? {
+    // Blanco alrededor: en el papel lo dan el centrado y los renglones en blanco.
+    val margen = blancoExtra
     val w = img.anchoPuntos + 2 * margen
-    val h = img.alto + 2 * arribaYAbajo
+    val h = img.alto + 2 * margen
     val anchoBytes = img.anchoPuntos / 8
     val pixeles = IntArray(w * h) { 0xFFFFFFFF.toInt() }
     for (y in 0 until img.alto) for (x in 0 until img.anchoPuntos) {
         val negro = (img.bits[y * anchoBytes + x / 8].toInt() shr (7 - x % 8)) and 1 == 1
-        if (negro) pixeles[(y + arribaYAbajo) * w + x + margen] = 0xFF000000.toInt()
+        if (negro) pixeles[(y + margen) * w + x + margen] = 0xFF000000.toInt()
     }
     return try {
         QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(w, h, pixeles)))).text
