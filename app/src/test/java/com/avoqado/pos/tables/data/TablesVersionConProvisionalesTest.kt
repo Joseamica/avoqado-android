@@ -14,6 +14,8 @@ import org.junit.Test
 
 /** Con cuentas provisionales la lista no está reconciliada: no se guarda versión (S1, auditoría Codex Sol). */
 class TablesVersionConProvisionalesTest {
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     @get:Rule val main = MainDispatcherRule()
 
     private fun montar(root: java.io.File, api: ApiService, session: TableSession): TableServiceRepository {
@@ -21,7 +23,7 @@ class TablesVersionConProvisionalesTest {
         val dao = mockk<CachedPayloadDao>()
         coEvery { dao.get(any()) } answers { rows[firstArg()] }
         coEvery { dao.upsert(any()) } answers { val row = firstArg<CachedPayloadEntity>(); rows[row.cacheKey] = row }
-        return TableServiceRepository(api, PayloadCache(dao), mockk(relaxed = true), session, mockk(relaxed = true), TableRoundDraftStore(root))
+        return TableServiceRepository(api, PayloadCache(dao), mockk(relaxed = true), session, mockk(relaxed = true), TableRoundDraftStore(root), coloresDeMesa)
     }
 
     @Test

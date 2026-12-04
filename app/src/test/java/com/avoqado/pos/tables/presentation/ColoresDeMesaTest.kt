@@ -43,4 +43,17 @@ class ColoresDeMesaTest {
         assertEquals(TableColors(OccupiedColor, Color.White, OccupiedColor), tableColors(occupied = true, dark = false))
         assertEquals(TableColors(FreeFill, Color(0xFF1A1A1A), FreeBorder), tableColors(occupied = false, dark = false))
     }
+
+    @Test
+    fun `por tiempo naranja y rojo con letra blanca en claro y en oscuro`() {
+        val naranja = Color(0xFFC2410C)
+        val rojo = Color(0xFFB91C1C)
+        for (dark in listOf(false, true)) {
+            assertEquals(TableColors(naranja, Color.White, naranja), tableColors(true, dark, com.avoqado.pos.tables.domain.NivelDeEspera.NARANJA))
+            assertEquals(TableColors(rojo, Color.White, rojo), tableColors(true, dark, com.avoqado.pos.tables.domain.NivelDeEspera.ROJO))
+        }
+        for (relleno in listOf(naranja, rojo)) {
+            assertTrue("blanco sobre $relleno: ${contraste(Color.White, relleno)}", contraste(Color.White, relleno) >= 4.5)
+        }
+    }
 }
