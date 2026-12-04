@@ -28,8 +28,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import com.avoqado.pos.core.util.DiaDeNegocio
+import com.avoqado.pos.core.util.VenueTimeZone
 import java.text.SimpleDateFormat
-import java.util.Calendar
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
+import java.time.temporal.WeekFields
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -282,59 +288,15 @@ class ReportsViewModel @Inject constructor(
         return consulta to fin
     }
 
+    /** hz:117e7d39:D12: los periodos cuentan días de negocio (de 4:00 a. m. a 4:00 a. m.), como el «Resumen de ventas» del panel. */
     private fun getDateRange(period: ReportPeriod): Pair<String, String> {
         if (period == ReportPeriod.CUSTOM) {
-            return Pair(
-                formatISODate(fechasAplicadas.first),
-                formatISODate(fechasAplicadas.second),
-            )
+            val (desde, hasta) = rangoPersonalizado(fechasAplicadas.first, fechasAplicadas.second)
+            return formatISODate(desde.toEpochMilli()) to formatISODate(hasta.toEpochMilli())
         }
-
-        val calendar = Calendar.getInstance(
-            TimeZone.getTimeZone(com.avoqado.pos.core.util.VenueTimeZone.current),
-        )
-        val endDate = formatISODate(calendar.timeInMillis)
-
-        when (period) {
-            ReportPeriod.TODAY -> {
-                calendar.set(Calendar.HOUR_OF_DAY, 0)
-                calendar.set(Calendar.MINUTE, 0)
-                calendar.set(Calendar.SECOND, 0)
-                calendar.set(Calendar.MILLISECOND, 0)
-            }
-            ReportPeriod.THIS_WEEK -> {
-                calendar.set(Calendar.DAY_OF_WEEK, calendar.firstDayOfWeek)
-                calendar.set(Calendar.HOUR_OF_DAY, 0)
-                calendar.set(Calendar.MINUTE, 0)
-                calendar.set(Calendar.SECOND, 0)
-                calendar.set(Calendar.MILLISECOND, 0)
-            }
-            ReportPeriod.THIS_MONTH -> {
-                calendar.set(Calendar.DAY_OF_MONTH, 1)
-                calendar.set(Calendar.HOUR_OF_DAY, 0)
-                calendar.set(Calendar.MINUTE, 0)
-                calendar.set(Calendar.SECOND, 0)
-                calendar.set(Calendar.MILLISECOND, 0)
-            }
-            ReportPeriod.THREE_MONTHS -> {
-                calendar.add(Calendar.MONTH, -3)
-                calendar.set(Calendar.HOUR_OF_DAY, 0)
-                calendar.set(Calendar.MINUTE, 0)
-                calendar.set(Calendar.SECOND, 0)
-                calendar.set(Calendar.MILLISECOND, 0)
-            }
-            ReportPeriod.THIS_YEAR -> {
-                calendar.set(Calendar.DAY_OF_YEAR, 1)
-                calendar.set(Calendar.HOUR_OF_DAY, 0)
-                calendar.set(Calendar.MINUTE, 0)
-                calendar.set(Calendar.SECOND, 0)
-                calendar.set(Calendar.MILLISECOND, 0)
-            }
-            else -> {}
-        }
-
-        val startDate = formatISODate(calendar.timeInMillis)
-        return Pair(startDate, endDate)
+        val ahora = Instant.now()
+        val primerDia = primerDiaDelPeriodo(period, DiaDeNegocio.de(ahora), WeekFields.of(Locale.getDefault()).firstDayOfWeek)
+        return formatISODate(DiaDeNegocio.inicio(primerDia).toEpochMilli()) to formatISODate(ahora.toEpochMilli())
     }
 
     private fun formatISODate(millis: Long): String {
@@ -342,4 +304,26 @@ class ReportsViewModel @Inject constructor(
         sdf.timeZone = TimeZone.getTimeZone("UTC")
         return sdf.format(Date(millis))
     }
+}
+
+/**
+ * El primer día de negocio de un periodo fijo (hz:117e7d39:D12); el periodo va de sus 4:00 a. m. hasta ahora. [hoy] es el día de
+ * negocio de ahora: a la 1:30 a. m. del lunes todavía es domingo, así que «Esta semana» sigue siendo la que termina.
+ */
+internal fun primerDiaDelPeriodo(periodo: ReportPeriod, hoy: LocalDate, primerDiaDeLaSemana: DayOfWeek): LocalDate = when (periodo) {
+    ReportPeriod.THIS_WEEK -> hoy.with(TemporalAdjusters.previousOrSame(primerDiaDeLaSemana))
+    ReportPeriod.THIS_MONTH -> hoy.withDayOfMonth(1)
+    ReportPeriod.THREE_MONTHS -> hoy.minusMonths(3)
+    ReportPeriod.THIS_YEAR -> hoy.withDayOfYear(1)
+    ReportPeriod.TODAY, ReportPeriod.CUSTOM -> hoy
+}
+
+/**
+ * «Personalizado» (Codex D12 r1 #5): del inicio del día de negocio de «Desde» al fin del de «Hasta». Cada extremo se lee como la
+ * FECHA que enseña el selector (la del instante en la zona del negocio), venga del calendario (00:00 o 23:59:59.999) o de la hora en
+ * que se abrió la pantalla (el extremo que nadie tocó): lo que se ve es lo que se pide.
+ */
+internal fun rangoPersonalizado(desdeMillis: Long, hastaMillis: Long, zona: String? = null): Pair<Instant, Instant> {
+    fun fecha(millis: Long) = VenueTimeZone.at(Instant.ofEpochMilli(millis), zona).toLocalDate()
+    return DiaDeNegocio.inicio(fecha(desdeMillis), zona) to DiaDeNegocio.fin(fecha(hastaMillis), zona)
 }
