@@ -686,4 +686,58 @@ class H2H3TenderCaptureTest {
         assertTrue(posts.isEmpty())
     }
 
+
+    // hz:b0c28cec:D14: una cuenta abierta SIN red en ESTE aparato (provisional) se cobra en efectivo sin red. Su papel imprimía UN
+    // renglón «Cuenta X» y el folio cortado del id local («12e4»), cuando la caja ya conoce sus productos (las rondas en cola, las
+    // mismas de «Ver productos») y su folio (el de la comanda).
+    @Test fun `D14 cuenta abierta sin red cobrada sin red imprime sus productos y su folio`() = runTest {
+        tableSession.start(TableSession.Active("table-A", "Barra 1", null, "local-12e4", "86-004", 0, 5000,
+            TableSession.Mode.PAYING, isProvisional = true, localOrderId = "local-12e4", esFicha = true, nombreDeCuenta = "Cliente"))
+        val cart = CartState(
+            items = listOf(CartItem(id = "mesa", type = CartItemType.CustomAmount, name = "Cuenta Cliente", unitPrice = 5000)),
+            renglonesParaVer = listOf(
+                com.avoqado.pos.payment.data.model.PaymentItem("Agua", 1, 2000, 2000),
+                com.avoqado.pos.payment.data.model.PaymentItem("Cafe", 1, 3000, 3000),
+            ),
+        )
+        viewModel.startPaymentFlow(cart)
+        viewModel.submitTip(0)
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        viewModel.processCashPayment(5000); finishCash()
+        assertTrue("montaje: cobrado sin red", (viewModel.state.value as? PaymentFlowState.Success)?.isQueued == true)
+        val impreso = slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { printerService.manualPrintReceipt(capture(impreso)) } returns PrinterService.PrintOutcome.Printed(1)
+        viewModel.reprintReceipt(); advanceUntilIdle()
+
+        val papel = impreso.captured
+        assertEquals(listOf("Agua" to 2000, "Cafe" to 3000), papel.items.map { it.name to it.totalPrice })
+        assertEquals("el folio de la comanda, no el id cortado", "86-004", papel.orderNumber)
+        assertEquals(5000, papel.subtotal)
+        assertEquals(5000, papel.total)
+        assertNull("sin descuento inventado", papel.discountAmount)
+    }
+
+    /** D4 de mesas40 se queda: una cuenta del SERVIDOR cobrada sin red sigue con «Cuenta Mesa N» (otra caja pudo cambiarla), con su folio. */
+    @Test fun `D14 cuenta del servidor cobrada sin red sigue con un renglon y lleva su folio`() = runTest {
+        tableSession.start(TableSession.Active("table-A", "5", null, "order-A", "ORD-0041", 0, 5000, TableSession.Mode.PAYING))
+        val cart = CartState(
+            items = listOf(CartItem(id = "mesa", type = CartItemType.CustomAmount, name = "Cuenta Mesa 5", unitPrice = 5000)),
+            renglonesParaVer = listOf(
+                com.avoqado.pos.payment.data.model.PaymentItem("Agua", 1, 2000, 2000),
+                com.avoqado.pos.payment.data.model.PaymentItem("Cafe", 1, 3000, 3000),
+            ),
+        )
+        viewModel.startPaymentFlow(cart, resumeOrderId = "order-A")
+        viewModel.submitTip(0)
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        viewModel.processCashPayment(5000); finishCash()
+        assertTrue("montaje: cobrado sin red", (viewModel.state.value as? PaymentFlowState.Success)?.isQueued == true)
+        val impreso = slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { printerService.manualPrintReceipt(capture(impreso)) } returns PrinterService.PrintOutcome.Printed(1)
+        viewModel.reprintReceipt(); advanceUntilIdle()
+
+        val papel = impreso.captured
+        assertEquals(listOf("Cuenta Mesa 5" to 5000), papel.items.map { it.name to it.totalPrice })
+        assertEquals("ORD-0041", papel.orderNumber)
+    }
 }

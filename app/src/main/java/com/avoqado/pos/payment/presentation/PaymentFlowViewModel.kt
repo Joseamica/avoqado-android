@@ -8912,6 +8912,16 @@ class PaymentFlowViewModel @Inject constructor(
                     totalPrice = baseAmount,
                 ),
             )
+            // hz:b0c28cec:D14: una cuenta abierta SIN red en esta caja (provisional) sólo existe aquí: sus rondas en cola son la
+            // cuenta entera y ninguna otra caja pudo cambiarla, así que el papel lleva sus productos (los de «Ver productos», que
+            // [renglonesDeLaMesaParaVer] deja vacíos si no suman al centavo). Sólo si este cobro se lleva la cuenta completa. Una
+            // cuenta del SERVIDOR sigue en «Cuenta Mesa N» (D4 de abajo); con red, el papel sale de la relectura (`conDatosDeLaMesa`).
+            mesaDelCobro?.isProvisional == true && splitTypeValue == "FULLPAYMENT" && splitBaseAmountOverride == null &&
+                cart.taxCents == 0 && cart.renglonesParaVer.isNotEmpty() &&
+                cart.renglonesParaVer.sumOf { it.lineTotal } == cart.subtotalCents && cobrado == cart.subtotalCents ->
+                cart.renglonesParaVer.map {
+                    ReceiptItem(it.name, it.quantity, it.unitPrice, it.lineTotal, it.modifiers.ifEmpty { null }, it.note, it.isCortesia)
+                }
             else -> cart.items.toReceiptItemsConCombos()
         }
 
@@ -9018,6 +9028,8 @@ class PaymentFlowViewModel @Inject constructor(
         // Folio real del backend; solo si falta cae a los últimos 4 del id (mejor
         // algo que "---", pero lo normal es el folio).
         val folio = maquinaDelTicket?.referenceCC ?: createdOrderNumber?.takeIf { it.isNotBlank() }
+            // D14: en una mesa, el folio de su cuenta (el que imprimió la comanda; sin red, el local «86-004»), no el id cortado.
+            ?: mesaDelCobro?.takeIf { it.orderId == createdOrderId }?.orderNumber?.takeIf { it.isNotBlank() }
             ?: createdOrderId?.takeLast(4)
             ?: "---"
         // URL del recibo digital para el QR (misma que la pantalla del cliente).
