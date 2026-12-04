@@ -40,6 +40,8 @@ class AperturaEnUnaEscrituraTest {
         val filas = mutableMapOf<String, CachedPayloadEntity>()
         /** Simula que el proceso muere dentro de la transacción: ni la fila ni la tarjeta quedan. */
         var muereEnLaTransaccion = false
+        /** Quien tiene la sesión del aparato ahora. */
+        var quienEsta = "mesero-A"
         val dao = mockk<SyncIntentDao>(relaxed = true)
         val cache = mockk<CachedPayloadDao>()
         init {
@@ -62,6 +64,7 @@ class AperturaEnUnaEscrituraTest {
             every { context.getSharedPreferences(any(), any()) } returns prefs
             val storage = mockk<SecureStorage>(relaxed = true)
             every { storage.venueId } returns "v"
+            every { storage.userId } answers { quienEsta }
             return SyncOutbox(dao, mockk<ApiService>(relaxed = true), red, storage, mockk(relaxed = true), context, cache)
         }
     }
@@ -120,4 +123,31 @@ class AperturaEnUnaEscrituraTest {
         } catch (_: IllegalArgumentException) { }
         assertTrue(disco.intents.isEmpty())
     }
+
+    @Test fun `r5-1 ya escrito, un fallo al releer el contador no dice que no se guardo y la pantalla cambia`() = runTest {
+        val disco = Disco(); val repo = plano(disco); val cola = disco.cola()
+        coEvery { disco.dao.pendingCount(any()) } throws IllegalStateException("lectura fallida")
+        repo.markTableOccupiedLocally("m1", 2, "v", cuenta, abiertaEnMillis = 1_795_000_000_000L) { tarjeta ->
+            cola.enqueue("v", "OPEN_TABLE", payload, createdAtLocal = 1_795_000_000_000L, tarjetaDelPlano = tarjeta)
+        }
+        assertEquals(listOf("OPEN_TABLE"), disco.intents)
+        assertEquals(listOf("l1"), repo.tables.value.single().openOrders.map { it.id })
+    }
+
+    @Test fun `r5-2 si otra persona entro con su PIN mientras esperaba el plano, la apertura no se escribe a su nombre`() = runTest {
+        val disco = Disco(); val repo = plano(disco); val cola = disco.cola()
+        val antes = tarjetaGuardada(disco)
+        disco.quienEsta = "mesero-B"
+        try {
+            repo.markTableOccupiedLocally("m1", 2, "v", cuenta, abiertaEnMillis = 1_795_000_000_000L) { tarjeta ->
+                cola.enqueue("v", "OPEN_TABLE", payload, createdAtLocal = 1_795_000_000_000L, expectedActorStaffId = "mesero-A",
+                    tarjetaDelPlano = tarjeta)
+            }
+            fail("la sesión cambió: no se escribe")
+        } catch (_: IllegalStateException) { }
+        assertTrue(disco.intents.isEmpty())
+        assertEquals(antes, tarjetaGuardada(disco))
+        assertTrue(repo.tables.value.single().openOrders.isEmpty())
+    }
+
 }

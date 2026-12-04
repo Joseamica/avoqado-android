@@ -531,6 +531,7 @@ class TablesViewModel @Inject constructor(
             ?.takeIf { it.isNotBlank() } else null
         if (!sigueOriginal()) return null
         alComprometer() // a partir de la escritura, partirla dejaría la mesa a medias: el intento ya no se abandona
+        val autor = secureStorage.userId // quien tocó; si otra persona entra con su PIN mientras se espera el plano, no se escribe (r5 #2)
         // Colores de mesa por tiempo: UNA lectura del reloj, la misma en la cola y en la tarjeta del plano.
         val abiertaEn = System.currentTimeMillis()
         val opened = TableSession.Active(
@@ -571,7 +572,7 @@ class TablesViewModel @Inject constructor(
         mutar {
             repository.markTableOccupiedLocally(table.id, covers, vId, opened, abiertaEn) { tarjeta ->
                 syncOutbox.enqueue(vId, com.avoqado.pos.core.data.sync.SyncIntentTypes.OPEN_TABLE, payload, createdAtLocal = abiertaEn,
-                    tarjetaDelPlano = tarjeta)
+                    expectedActorStaffId = autor, tarjetaDelPlano = tarjeta)
             }
         }
         // Codex código r2 H3: si se entró a otra cuenta mientras se escribía, no se activa ni se navega; el plano ya dice la verdad

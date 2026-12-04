@@ -375,6 +375,11 @@ class SyncOutbox @Inject constructor(
             }
             require(!retenido && preparationSnapshots != null)
         } else require(preparationSnapshots == null)
+        // D16 r5 #2: abrir una mesa espera el candado del plano antes de escribir; si en esa espera entró otra persona con su PIN, la
+        // apertura no se escribe a su nombre (el `catch` de quien llama desiste en silencio porque la sesión ya cambió).
+        if (tarjetaDelPlano != null && expectedActorStaffId != null) check(actor == expectedActorStaffId && secureStorage.venueId == venueId) {
+            "Cambió la sesión. Vuelve a abrir la mesa."
+        }
         val originalPayload = json.encodeToString(JsonObject.serializer(), payload)
         // D5 · B2b, punto de paso ②: antes de escribirse. Si el disco falla, no se encola (y el llamador lo dice).
         if (type !in TIPOS_QUE_NO_TOCAN_LA_FOTO) fotos?.let { f ->
@@ -403,7 +408,10 @@ class SyncOutbox @Inject constructor(
             tarjetaDelPlano != null -> dao.insertWithNextSeqYTarjeta(entity, tarjetaDelPlano)
             else -> dao.insertWithNextSeq(entity)
         }
-        refreshCounts(venueId)
+        // D16 r5 #1: la apertura ya quedó escrita con su tarjeta; un fallo al releer el contador no puede decirle al MESERO que no se
+        // guardó. (Los demás tipos siguen como antes: el cobro en efectivo tiene su propio reintento con la misma llave.)
+        if (tarjetaDelPlano != null) runCatching { refreshCounts(venueId) }.onFailure { Log.w(TAG, "No se pudo releer el contador de la cola", it) }
+        else refreshCounts(venueId)
         Log.d(TAG, "📥 Encolado $type seq=$seq id=$id${if (retenido) " (retenido)" else ""}")
         if (!retenido) scope.launch { replayNow(venueId) }
         return id

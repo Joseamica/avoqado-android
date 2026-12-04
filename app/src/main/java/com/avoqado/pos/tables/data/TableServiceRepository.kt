@@ -457,9 +457,15 @@ class TableServiceRepository @Inject constructor(
         }
         val json = cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, _ownership.value.enforced, _ownership.value.staffId,
             _ownership.value.canManageAll, tablesVersion, floorPlanVersionFromTables, liberadas, servidorConVisitaNueva, ultimaConfirmadaVista))
-        if (encolarCon != null) encolarCon(payloadCache.fila(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId, json))
-        else payloadCache.saveDurable(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId, json)
-        _tables.value = tables // sólo después de que la escritura confirmó
+        if (encolarCon != null) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            // Lo escrito y la pantalla no se separan: una cancelación tras el commit dejaría el plano viejo en memoria, y la siguiente
+            // apertura lo guardaría encima de esta tarjeta (D16 r5 #1).
+            encolarCon(payloadCache.fila(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId, json))
+            _tables.value = tables // sólo después de que la escritura confirmó
+        } else {
+            payloadCache.saveDurable(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId, json)
+            _tables.value = tables
+        }
     }
 
     // MARK: - D8 · la mesa cobrada sin red queda libre en este aparato
