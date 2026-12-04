@@ -106,7 +106,9 @@ fun ProductGridView(
     val creditsVM: com.avoqado.pos.customers.presentation.CustomerCreditsViewModel =
         androidx.hilt.navigation.compose.hiltViewModel()
     val packs by creditsVM.packs.collectAsState()
-    androidx.compose.runtime.LaunchedEffect(onPackTap != null) {
+    // D15: el ⟳ también vuelve a pedir los paquetes (uno apagado en el panel ya no se queda en la cuadrícula).
+    val recargasDelCatalogo by viewModel.recargasDelCatalogo.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(onPackTap != null, recargasDelCatalogo) {
         if (onPackTap != null) creditsVM.loadPacks()
     }
 
