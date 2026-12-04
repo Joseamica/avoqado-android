@@ -1734,17 +1734,17 @@ class PrinterService @Inject constructor(
 
     /**
      * ¿La comanda de una estación del panel ([estacion]) va al mismo aparato físico que una impresora guardada en ESTE
-     * aparato con «Impresora genérica: corregir acentos y QR» prendido? Entonces lo hereda (Codex r3 y r4). Mismo tipo de
-     * conexión, misma dirección (la configurada o la vigente si la impresora se movió) y mismo puerto. Sin ninguna así, o
-     * con el ajuste apagado o en la integrada: false, y sale como siempre.
+     * aparato con «Impresora genérica: corregir acentos y QR» prendido? Entonces lo hereda (Codex r3 a r5). Mismo tipo de
+     * conexión, misma dirección VIGENTE (adonde de verdad va el papel, si la impresora se movió; nunca la vieja, que el
+     * módem pudo darle a otra) y mismo puerto. Sin ninguna así, o con el ajuste apagado o en la integrada: false.
      */
     fun heredaCorregirAcentosYQr(estacion: SavedPrinter): Boolean {
-        fun destino(p: SavedPrinter) = listOf(p, conDireccionVigente(p)).map {
+        fun destino(p: SavedPrinter) = conDireccionVigente(p).let {
             it.address.lowercase() to (it.port ?: if (it.connectionTypeEnum == PrinterConnectionType.WIFI) DEFAULT_PORT else null)
         }
-        val destinos = destino(estacion)
+        val adonde = destino(estacion)
         return _savedPrinters.value.any { g ->
-            g.corregirAcentosYQrVigente && g.connectionTypeEnum == estacion.connectionTypeEnum && destino(g).any { it in destinos }
+            g.corregirAcentosYQrVigente && g.connectionTypeEnum == estacion.connectionTypeEnum && destino(g) == adonde
         }
     }
 

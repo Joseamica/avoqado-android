@@ -311,7 +311,9 @@ class ESCPOSPrinter(
                 return null
             }
             val n = matrix.width
-            val m = minOf(moduleSize.coerceIn(1, 16), maxDots / (n + 8))
+            // El ancho viaja en bytes (de 8 en 8 puntos): el redondeo también tiene que caber (Codex r5).
+            var m = minOf(moduleSize.coerceIn(1, 16), maxDots / (n + 8))
+            while (m >= 1 && ((n + 8) * m + 7) / 8 * 8 > maxDots) m--
             if (m < 1) return null
             val q = 4 * m
             val side = n * m + 2 * q

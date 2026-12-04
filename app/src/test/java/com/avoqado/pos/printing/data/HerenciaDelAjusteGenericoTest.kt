@@ -46,6 +46,16 @@ class HerenciaDelAjusteGenericoTest {
     }
 
     @Test
+    fun `P1 la IP vieja de una impresora movida no presta el ajuste de otra que hoy la tiene - Codex r5`() {
+        // Cocina se movió de .64 a .67 y el módem le dio .64 a Caja, que tiene el ajuste: la comanda va a .67, no hereda.
+        val s = servicio(red("caja", "192.168.1.64", ajuste = true))
+        @Suppress("UNCHECKED_CAST")
+        val mudanzas = PrinterService::class.java.getDeclaredField("mudanzas").apply { isAccessible = true }.get(s) as RegistroEnPrefs<Mudanza>
+        mudanzas.poner("st", Mudanza(original = "192.168.1.64", nueva = "192.168.1.67"))
+        assertFalse(s.heredaCorregirAcentosYQr(red("st", "192.168.1.64")))
+    }
+
+    @Test
     fun `P1 la integrada guardada por Bluetooth no presta su ajuste aunque lo traiga guardado`() {
         val inner = SavedPrinter(id = "inner", name = "InnerPrinter", connectionType = "bluetooth", address = "00:11:22:33:44:55", corregirAcentosYQr = true)
         val s = servicio(inner)

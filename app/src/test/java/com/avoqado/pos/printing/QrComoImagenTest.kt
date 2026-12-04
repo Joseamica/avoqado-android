@@ -71,6 +71,18 @@ class QrComoImagenTest {
     }
 
     @Test
+    fun `P1 el ancho en bytes del QR nunca pasa del area que queda - Codex r5`() {
+        for (maxDots in 120..520) {
+            val qr = ESCPOSPrinter.qrRaster(liga, 7, maxDots) ?: continue
+            assertTrue("$maxDots: ${qr.widthBytes * 8}", qr.widthBytes * 8 <= maxDots)
+        }
+        // 58 mm con 15 columnas de margen: quedan 180 puntos.
+        val bytes = ESCPOSPrinter(PaperWidth.MM58, leftMarginChars = 15, qrComoImagen = true).renderReceipt(listOf(LogicalLine.Qr(liga))) { _, _ -> null }
+        assertTrue(imagenesDelPapel(bytes).single().anchoPuntos <= 360 - 15 * 12)
+        assertEquals(listOf(liga), qrsDelPapel(bytes))
+    }
+
+    @Test
     fun `P2 un QR que no cabe a 7 puntos baja el punto hasta caber, y se sigue leyendo`() {
         val larga = "https://dashboard.avoqado.io/receipts/public/" + "a".repeat(300)
         val modulos = Encoder.encode(larga, ErrorCorrectionLevel.M).matrix.width
