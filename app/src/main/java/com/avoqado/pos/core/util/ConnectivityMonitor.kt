@@ -101,6 +101,20 @@ class ConnectivityMonitor @Inject constructor(
         ultimaSinRespuestaMs = System.nanoTime() / 1_000_000
     }
 
+    /**
+     * D9 (hz:ca384958): la llave de la venta cuya cajera tocó «Reintentar». `RendirseRapido` deja salir a la red las peticiones de
+     * ESA venta (crear la orden y registrar el efectivo, que viajan con [com.avoqado.pos.core.data.network.RendirseRapido.LLAVE]) aunque
+     * recuerde que nadie contestaba; las demás (otra venta, abrir mesa) siguen rindiéndose rápido. Un solo lugar: el siguiente
+     * «Reintentar» lo reemplaza. Va por llave y no por hora para que ninguna otra noticia (un ping que vence, otra petición) le gane.
+     */
+    @Volatile var llaveConReintento: String? = null
+        private set
+
+    /** La cajera pidió intentar otra vez la venta con [llave]. Ver [llaveConReintento]. */
+    fun pedirReintento(llave: String?) {
+        llaveConReintento = llave
+    }
+
     /** Seam de pruebas: la URL del servidor para el ping y la salud. En producción, [ApiConstants.BASE_URL]. */
     @androidx.annotation.VisibleForTesting
     internal var urlBase: String = ApiConstants.BASE_URL
