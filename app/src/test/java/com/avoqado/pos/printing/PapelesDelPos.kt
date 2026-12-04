@@ -62,10 +62,14 @@ internal object PapelesDelPos {
         { it.connectionTypeEnum == com.avoqado.pos.printing.data.model.PrinterConnectionType.INTERNAL }
 
     /** «impresora/papel» → bytes. [escpos] arma el ESC/POS de una impresora; [unByte] es el `FS .` del corte y el retiro. */
-    fun todos(escpos: (SavedPrinter) -> ESCPOSPrinter, unByte: (SavedPrinter) -> Boolean): Map<String, ByteArray> {
+    fun todos(
+        escpos: (SavedPrinter) -> ESCPOSPrinter,
+        lista: List<SavedPrinter> = impresoras,
+        unByte: (SavedPrinter) -> Boolean,
+    ): Map<String, ByteArray> {
         VenueTimeZone.set("America/Mexico_City")
         val out = linkedMapOf<String, ByteArray>()
-        for (p in impresoras) {
+        for (p in lista) {
             val tabla = TablaDeAcentos.deGuardada(p.tablaDeAcentos)
             out["${p.id}/recibo"] = escpos(p).generateReceipt(recibo)
             out["${p.id}/comanda"] = escpos(p).generateKitchenTicket(comanda)

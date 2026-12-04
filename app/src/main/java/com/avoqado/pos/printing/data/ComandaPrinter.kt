@@ -359,6 +359,7 @@ class ComandaPrinter @Inject constructor(
                     roles = listOf(PrinterRole.KITCHEN.value),
                     paperWidthMm = paperWidthMm,
                     tablaDeAcentos = tablaDelPanel(),
+                    corregirAcentosYQr = printerService.corregirAcentosYQrDe(PrinterConnectionType.WIFI, host),
                 )
             }
             "BLUETOOTH" -> SavedPrinter(
@@ -371,6 +372,7 @@ class ComandaPrinter @Inject constructor(
                 paperWidthMm = paperWidthMm,
                 leftMarginChars = leftMarginChars,
                 tablaDeAcentos = tablaDelPanel(),
+                corregirAcentosYQr = printerService.corregirAcentosYQrDe(PrinterConnectionType.BLUETOOTH, raw),
             )
             else -> {
                 Log.w(

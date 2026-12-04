@@ -83,6 +83,19 @@ class ImpresoraGenericaChinaTest {
     }
 
     @Test
+    fun `P1 en la integrada el ajuste no cambia ni un byte, tampoco la de Sunmi guardada por Bluetooth`() {
+        // Codex r3, bloqueante 3: la integrada ya arranca con `FS .` y sí conoce el QR nativo; el ajuste ahí no se ofrece ni se obedece.
+        val integradas = listOf(58, 72, 80).map { mm ->
+            SavedPrinter(id = "internal-$mm", name = "Impresora integrada", connectionType = "internal", address = "internal", paperWidthMm = mm, dateAdded = 0)
+        } + SavedPrinter(id = "bt-inner", name = "Inner Printer", connectionType = "bluetooth", address = "00:11:22:33:44:55", paperWidthMm = 58, dateAdded = 0)
+        assertTrue(integradas.all { it.esIntegrada })
+        val apagado = PapelesDelPos.todos(ESCPOSPrinter::para, integradas) { it.empiezaEnUnByte }
+        val prendido = PapelesDelPos.todos(ESCPOSPrinter::para, integradas.map { it.copy(corregirAcentosYQr = true) }) { it.empiezaEnUnByte }
+        assertEquals(apagado.mapValues { PapelesDelPos.huella(it.value) }, prendido.mapValues { PapelesDelPos.huella(it.value) })
+        assertFalse(impresora("bluetooth", ajuste = false).esIntegrada)
+    }
+
+    @Test
     fun `P1 una impresora guardada antes del ajuste lo lee apagado, y prendido se guarda`() {
         val json = Json { ignoreUnknownKeys = true }
         val vieja = """[{"id":"a","name":"POS-80","connectionType":"usb","address":"usb:1fc9:2016","paperWidthMm":80}]"""

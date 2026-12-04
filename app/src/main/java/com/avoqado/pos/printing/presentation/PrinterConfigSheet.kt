@@ -400,8 +400,8 @@ fun PrinterConfigContent(
         )
 
         // hz:b0c28cec:D4/D5: térmicas genéricas que arrancan en modo chino y no conocen el QR nativo. Apagado = lo de siempre.
-        // La integrada no lo necesita (ya recibe su cambio a un solo byte), así que no se ofrece ahí.
-        if (printer.connectionTypeEnum != PrinterConnectionType.INTERNAL) {
+        // La integrada no lo necesita (ya recibe su cambio a un solo byte), así que no se ofrece ahí, tampoco por Bluetooth.
+        if (!printer.esIntegrada) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

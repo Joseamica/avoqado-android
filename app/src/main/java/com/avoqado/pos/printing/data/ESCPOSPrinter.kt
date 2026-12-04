@@ -289,13 +289,14 @@ class ESCPOSPrinter(
             switchToSingleByteFirst = printer.empiezaEnUnByte,
             leftMarginChars = printer.leftMarginChars,
             tablaDeAcentos = TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
-            qrComoImagen = printer.corregirAcentosYQr,
+            qrComoImagen = printer.corregirAcentosYQrVigente,
         )
 
         /**
          * El QR como imagen para `GS v 0`: cada módulo es un cuadro de `moduleSize` puntos, igual que
-         * el punto del comando nativo, sin zona muda (el nativo tampoco la dibuja; la dan el centrado y
-         * los renglones en blanco de alrededor). Corrección M. Si no cabe en `maxDots`, baja el punto
+         * el punto del comando nativo. Lleva arriba y abajo 4 módulos en blanco (la zona muda del estándar):
+         * hay papeles que ponen texto pegado al QR, como la tarjeta de regalo, y sin ella el teléfono no lo
+         * lee (Codex r3). A los lados la dan el centrado. Corrección M. Si no cabe en `maxDots`, baja el punto
          * hasta que quepa; `null` si ni a 1 punto cabe o el contenido no entra en un QR.
          *
          * Un contenido con letras fuera de ASCII va en UTF-8 con su marca (ECI), como lo leen los
@@ -313,17 +314,18 @@ class ESCPOSPrinter(
             val m = minOf(moduleSize.coerceIn(1, 16), maxDots / n)
             if (m < 1) return null
             val side = n * m
+            val zonaMuda = 4 * m
             val widthBytes = (side + 7) / 8
-            val bits = ByteArray(widthBytes * side)
+            val bits = ByteArray(widthBytes * (side + 2 * zonaMuda))
             for (y in 0 until side) {
                 for (x in 0 until side) {
                     if (matrix.get(x / m, y / m).toInt() == 1) {
-                        val i = y * widthBytes + x / 8
+                        val i = (y + zonaMuda) * widthBytes + x / 8
                         bits[i] = (bits[i].toInt() or (0x80 ushr (x % 8))).toByte()
                     }
                 }
             }
-            return MonoRaster(side, side, bits)
+            return MonoRaster(side, side + 2 * zonaMuda, bits)
         }
     }
 

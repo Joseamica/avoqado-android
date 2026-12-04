@@ -1730,8 +1730,15 @@ class PrinterService @Inject constructor(
      * identifica por NOMBRE, no por MAC: la MAC (00:11:22:33:44:55) es un
      * patrón de ejemplo que Sunmi reutiliza y podría cambiar entre modelos.
      */
-    private fun isSunmiInner(name: String?): Boolean =
-        name?.replace(" ", "")?.equals("innerprinter", ignoreCase = true) == true
+    private fun isSunmiInner(name: String?): Boolean = SavedPrinter.esSunmiInner(name)
+
+    /**
+     * ¿Alguien prendió «Impresora genérica: corregir acentos y QR» en la impresora guardada en ESTE aparato con esa misma
+     * conexión y dirección? Lo hereda la comanda de una estación del panel que apunta al mismo aparato físico (Codex r3,
+     * bloqueante 2). Sin ninguna guardada así, o con el ajuste apagado, false: sale como siempre.
+     */
+    fun corregirAcentosYQrDe(tipo: PrinterConnectionType, direccion: String): Boolean =
+        _savedPrinters.value.any { it.connectionTypeEnum == tipo && it.address.equals(direccion, ignoreCase = true) && it.corregirAcentosYQr }
 
     /**
      * Un resolve, esperando su turno. Suspende hasta que el SO responde, así

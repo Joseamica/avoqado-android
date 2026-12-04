@@ -2,6 +2,7 @@ package com.avoqado.pos.printing
 
 import com.avoqado.pos.printing.data.ESCPOSPrinter
 import com.avoqado.pos.printing.data.model.PaperWidth
+import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.printing.receiptlayout.LogicalLine
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.google.zxing.qrcode.encoder.Encoder
@@ -38,13 +39,25 @@ class QrComoImagenTest {
     }
 
     @Test
-    fun `P1 mismo tamano que el nativo - 7 puntos por modulo, sin zona muda que alargue el ticket`() {
+    fun `P1 mismo ancho que el nativo - 7 puntos por modulo, con 4 modulos en blanco arriba y abajo`() {
         val modulos = Encoder.encode(liga, ErrorCorrectionLevel.M).matrix.width
         for (paper in PaperWidth.entries) {
             val qr = ESCPOSPrinter.qrRaster(liga, 7, paper.dots)!!
-            assertEquals("$paper", modulos * 7, qr.heightDots)
             assertEquals("$paper", modulos * 7, qr.widthDots)
+            assertEquals("$paper", (modulos + 8) * 7, qr.heightDots)
+            val blanco = 4 * 7 * qr.widthBytes
+            assertTrue("$paper: zona muda arriba", qr.bits.take(blanco).all { it == 0.toByte() })
+            assertTrue("$paper: zona muda abajo", qr.bits.takeLast(blanco).all { it == 0.toByte() })
         }
+    }
+
+    @Test
+    fun `P1 el QR de la tarjeta de regalo se lee aunque el texto vaya pegado, sin margen extra al leerlo`() {
+        val p = SavedPrinter(name = "POS-80", connectionType = "usb", address = "x", paperWidthMm = 58, corregirAcentosYQr = true)
+        val tarjeta = ESCPOSPrinter.para(p).generateGiftCardCertificate(
+            com.avoqado.pos.printing.data.CertificadoDeTarjeta("Café", 100.0, null, null, null, liga, "K7QZ-ABCD", "ABCD", null),
+        )
+        assertEquals(listOf(liga), qrsDelPapel(tarjeta, arribaYAbajo = 0))
     }
 
     @Test
