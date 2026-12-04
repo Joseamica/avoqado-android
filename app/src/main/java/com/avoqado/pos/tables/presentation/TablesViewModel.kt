@@ -1055,10 +1055,12 @@ class TablesViewModel @Inject constructor(
         val sessionEpoch = tableSession.contextoActual()
         viewModelScope.launch {
             mutarCuenta(vId, setOf(order.id), revisarSaldo = false) { repository.moveOrder(vId, order.id, targetTableId) }.fold(
-                onSuccess = {
+                onSuccess = { aplicado ->
                     tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
                     repository.refresh(vId)
-                    onDone(true, "Cuenta movida")
+                    // D19: sólo un 2xx es «movida»; sin red quedó en la cola.
+                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta movida"
+                        else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
                 onFailure = { e -> onDone(false, com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo mover")) },
             )

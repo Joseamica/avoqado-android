@@ -1004,6 +1004,22 @@ class FichasDeBarraTest {
         assertEquals(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR, e.repo.cancelOrder("v", "o-a", "Error").getOrThrow())
     }
 
+    /** D19 (hz:0c7658c1:D19): «Mover» dice AHORA sólo con la respuesta del SERVIDOR; sin red se encola y dice AL_SINCRONIZAR. */
+    @Test fun `D19 mover dice AHORA con respuesta del SERVIDOR y AL_SINCRONIZAR sin red`() = runTest {
+        val e = envios()
+        coEvery { e.api.moveOrder(any(), any(), any()) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
+        assertEquals(com.avoqado.pos.tables.data.Aplicado.AHORA, e.repo.moveOrder("v", "o-a", "m2").getOrThrow())
+        assertTrue(e.enCola.isEmpty())
+        coEvery { e.api.moveOrder(any(), any(), any()) } throws java.net.ConnectException("sin red")
+        assertEquals(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR, e.repo.moveOrder("v", "o-a", "m2").getOrThrow())
+        assertEquals("MOVE_ORDER", e.enCola.single().first)
+        // Un rechazo del SERVIDOR no se encola ni se anuncia: sigue siendo fallo.
+        coEvery { e.api.moveOrder(any(), any(), any()) } throws retrofit2.HttpException(
+            retrofit2.Response.error<Any>(409, "{}".toResponseBody(null)))
+        assertTrue(e.repo.moveOrder("v", "o-a", "m2").isFailure)
+        assertEquals(1, e.enCola.size)
+    }
+
     // MARK: - Ola 9 (Codex r13)
 
     @Test fun `r13-3 el aviso de una anulacion encolada desde la cuenta se ve en el plano al regresar`() = runTest {
