@@ -85,6 +85,8 @@ data class RecepcionPendiente(
     val llave: String,
     val items: List<ReceiveItemRequest>,
     val enDuda: Boolean = false,
+    /** La orden como se vio al tocar: la lista la enseña aunque salga de la primera página (Codex 2a r7 #2). */
+    val orden: PurchaseOrder? = null,
 )
 
 /**
@@ -769,6 +771,7 @@ class InventoryRepository @Inject constructor(
     // MARK: - Purchase Orders
 
     suspend fun fetchPurchaseOrders(): Result<Unit> {
+        val desde = numeroDeAcuse.get()
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
 
@@ -784,7 +787,12 @@ class InventoryRepository @Inject constructor(
             Log.d("📦", "PO response: HTTP $responseCode, body length=${body.length}")
             if (responseCode in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<PurchaseOrdersResponse>(body)
-                val orders = result.resolved
+                // Un acuse que llegó DESPUÉS de pedir esta lista es más nuevo que ella: gana (Codex 2a r7 #1). Y una orden con
+                // recepción sin confirmar se queda en la lista aunque salga de la primera página (#2).
+                val leidas = result.resolved.map { o -> acuses[o.id]?.takeIf { it.first > desde }?.second ?: o }
+                val fuera = _recepcionesPendientes.value.values
+                    .mapNotNull { p -> p.orden?.takeIf { o -> leidas.none { it.id == o.id } } }
+                val orders = fuera + leidas
                 _purchaseOrders.value = orders
 
                 // Cache to Room
@@ -939,6 +947,9 @@ class InventoryRepository @Inject constructor(
         _recepcionesPendientes.update { m -> if (m[poId]?.llave == llave) m - poId else m }
     }
 
+    private val numeroDeAcuse = java.util.concurrent.atomic.AtomicLong()
+    private val acuses = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, PurchaseOrder>>()
+
     /** Reemplaza en la lista (y en Room) la orden que trae el acuse; si no se puede leer, se queda la recarga. */
     private suspend fun ponerOrdenDelAcuse(body: String) {
         val orden = try {
@@ -946,6 +957,7 @@ class InventoryRepository @Inject constructor(
         } catch (_: Exception) {
             return
         }
+        acuses[orden.id] = numeroDeAcuse.incrementAndGet() to orden
         _purchaseOrders.update { lista -> lista.map { if (it.id == orden.id) orden else it } }
         try {
             purchaseOrderDao.insert(orden.toEntity())
@@ -983,6 +995,7 @@ class InventoryRepository @Inject constructor(
             llave = java.util.UUID.randomUUID().toString(),
             items = items,
             enDuda = false,
+            orden = _purchaseOrders.value.firstOrNull { it.id == poId },
         )
         _recepcionesPendientes.update { it + (poId to pendiente) }
 
