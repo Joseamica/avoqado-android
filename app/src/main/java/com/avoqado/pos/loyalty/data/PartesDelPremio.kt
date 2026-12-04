@@ -57,6 +57,11 @@ data class ResultadoDePiezas(
     val piezas: List<PiezaDelPremio>,
     val faltantes: List<Int>,
     val dudosas: List<Int> = emptyList(),
+    /**
+     * Ronda 2, D5: por parte, TODOS los renglones que empatan para ser la pieza (mismos centavos y mismo precio unitario), con el elegido
+     * primero. El SERVIDOR desempata por el id de SU renglón, que la caja no conoce: cualquiera de ellos pudo ser el regalo.
+     */
+    val empates: Map<Int, List<String>> = emptyMap(),
 ) {
     val totalCents: Int get() = piezas.sumOf { it.centavos }
 }
@@ -102,6 +107,7 @@ fun elegirPiezas(partes: List<ParteDelPremio>, items: List<CartItem>): Resultado
     val piezas = mutableListOf<PiezaDelPremio>()
     val faltantes = mutableListOf<Int>()
     val dudosas = mutableListOf<Int>()
+    val empates = mutableMapOf<Int, List<String>>()
 
     partes.forEachIndexed { indice, parte ->
         if (parte.tipo != "PRODUCTO" && parte.tipo != "CATEGORIA") {
@@ -146,11 +152,17 @@ fun elegirPiezas(partes: List<ParteDelPremio>, items: List<CartItem>): Resultado
             if (haySinCategoria) dudosas += indice else faltantes += indice
             return@forEachIndexed
         }
+        val elegido: RenglonParaPartes = mejor
+        val iguales = renglones.filter { r ->
+            r.id != elegido.id && coincide(r) && r.cantidad - (unidadesUsadas[r.id] ?: 0) >= 1 && r.unitPriceCents == elegido.unitPriceCents &&
+                minOf(r.unitPriceCents, r.capacidadCents - (centavosUsados[r.id] ?: 0)) == mejorCentavos
+        }
+        if (iguales.isNotEmpty()) empates[indice] = listOf(elegido.id) + iguales.map { it.id }
         unidadesUsadas[mejor.id] = (unidadesUsadas[mejor.id] ?: 0) + 1
         centavosUsados[mejor.id] = (centavosUsados[mejor.id] ?: 0) + mejorCentavos
         piezas += PiezaDelPremio(parte = indice, renglonId = mejor.id, centavos = mejorCentavos)
     }
-    return ResultadoDePiezas(piezas, faltantes, dudosas)
+    return ResultadoDePiezas(piezas, faltantes, dudosas, empates)
 }
 
 /** «Agrega Cafés para usar el premio». Con varias partes: «Agrega Café y Pan…» / «Agrega A, B y C…». Nada que agregar ⇒ ''. */
@@ -209,11 +221,12 @@ fun puedeDejarSinSello(
     if (califican.isEmpty()) return false
 
     if (premio?.tipo == "FREE_PRODUCT") {
-        val regalo = regaloDelPremio(premio, items)
-        if (regalo == null) {
+        val escenarios = regaloDelPremio(premio, items)
+        if (escenarios == null) {
             // No se sabe qué pieza regalará el SERVIDOR: si lo único que da sello es UNA unidad, podría ser esa.
             if (califican.size == 1 && califican[0].totalPrice <= califican[0].unitPrice) return true
-        } else if (califican.all { (regalo[it.id] ?: 0) >= it.totalPrice }) {
+        } else if (escenarios.any { regalo -> califican.all { (regalo[it.id] ?: 0) >= it.totalPrice } }) {
+            // Ronda 2, D5: basta UN escenario posible (un empate de piezas incluido) que deje en $0 todo lo que da sello.
             return true
         }
     }
@@ -234,13 +247,26 @@ fun puedeDejarSinSello(
     return false
 }
 
-/** Renglón → centavos que el premio de producto gratis le quita; `null` = no se sabe (promociones o una parte en duda). */
-private fun regaloDelPremio(premio: PremioPorAplicar, items: List<CartItem>): Map<String, Int>? {
+/**
+ * Los repartos POSIBLES del regalo (renglón → centavos que el premio le quita); `null` = no se sabe (promociones o una parte en duda).
+ * Con un empate de piezas el SERVIDOR desempata por SU id de renglón: cada pieza empatada es un escenario (ronda 2, D5).
+ * ponytail: con varias partes (fase 2) los empates se prueban de uno en uno, no todas las combinaciones.
+ */
+private fun regaloDelPremio(premio: PremioPorAplicar, items: List<CartItem>): List<Map<String, Int>>? {
     if (items.any { it.promotionInstanceId != null }) return null
     val partes = premio.partes?.takeIf { it.isNotEmpty() }
-        ?: return renglonDelProductoGratis(items)?.let { mapOf(it.first to it.second) } ?: emptyMap()
+    if (partes == null) {
+        val (id, cents) = renglonDelProductoGratis(items) ?: return listOf(emptyMap())
+        val precio = items.first { it.id == id }.unitPrice
+        val iguales = items.filter { it.unitPrice == precio && minOf(it.unitPrice, it.totalPrice.coerceAtLeast(0)) == cents }
+        return iguales.map { mapOf(it.id to cents) }
+    }
     val r = elegirPiezas(partes, items)
     if (r.dudosas.isNotEmpty()) return null
-    if (r.faltantes.isNotEmpty()) return emptyMap() // sin su pieza el premio no se aplica: no quita nada
-    return r.piezas.groupBy({ it.renglonId }, { it.centavos }).mapValues { it.value.sum() }
+    if (r.faltantes.isNotEmpty()) return listOf(emptyMap()) // sin su pieza el premio no se aplica: no quita nada
+    val base = r.piezas.groupBy({ it.renglonId }, { it.centavos }).mapValues { it.value.sum() }
+    val variantes = r.piezas.flatMap { pieza ->
+        r.empates[pieza.parte].orEmpty().drop(1).map { otro -> (base - pieza.renglonId) + (otro to pieza.centavos) }
+    }
+    return listOf(base) + variantes
 }

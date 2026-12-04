@@ -34,20 +34,23 @@ data class PremioPorAplicar(
 @kotlinx.serialization.Serializable
 data class MontoDelServidor(val cents: Int, val huella: String)
 
-/** Qué renglones, a qué precio y en qué cantidad tenía la cuenta: cualquier edición de la venta la cambia. */
-fun huellaDeLaCuenta(items: List<CartItem>): String = items.joinToString("|") {
+/**
+ * Qué renglones, a qué precio y en qué cantidad tenía la cuenta, y cuánto quedaba por pagar tras sus descuentos ([baseCents]: el de
+ * la cuenta y el cupón también): cualquier edición de la venta —quitar el cupón incluido— la cambia.
+ */
+fun huellaDeLaCuenta(items: List<CartItem>, baseCents: Int): String = items.joinToString("|") {
     listOf(
         it.id, (it.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId.orEmpty(), it.unitPrice, it.quantity,
         it.totalPrice, it.isCortesia, it.weightKg, it.promotionInstanceId.orEmpty(),
     ).joinToString(",")
-}
+} + "#base=$baseCents"
 
-/** [pesos] = lo que dijo el SERVIDOR (`details.discount`), válido para ESTA cuenta ([items]). */
-fun PremioPorAplicar.conMontoDelServidor(pesos: Double, items: List<CartItem>): PremioPorAplicar =
-    copy(montoDelServidor = MontoDelServidor(cents = (pesos * 100).roundToInt(), huella = huellaDeLaCuenta(items)))
+/** [pesos] = lo que dijo el SERVIDOR (`details.discount`), válido para ESTA cuenta ([items] y su [baseCents]). Conserva el tipo del premio. */
+fun PremioPorAplicar.conMontoDelServidor(pesos: Double, items: List<CartItem>, baseCents: Int): PremioPorAplicar =
+    copy(montoDelServidor = MontoDelServidor(cents = (pesos * 100).roundToInt(), huella = huellaDeLaCuenta(items, baseCents)))
 
-private fun PremioPorAplicar.montoVigente(items: List<CartItem>): Int? =
-    montoDelServidor?.takeIf { it.huella == huellaDeLaCuenta(items) }?.cents
+private fun PremioPorAplicar.montoVigente(items: List<CartItem>, baseCents: Int): Int? =
+    montoDelServidor?.takeIf { it.huella == huellaDeLaCuenta(items, baseCents) }?.cents
 
 fun ScannedReward.comoPremioPorAplicar(): PremioPorAplicar =
     PremioPorAplicar(id = id, etiqueta = rewardLabel, tipo = rewardType, valor = rewardValue, partes = parts)
@@ -55,11 +58,17 @@ fun ScannedReward.comoPremioPorAplicar(): PremioPorAplicar =
 /** Qué ve la caja del premio en ESTA cuenta (ronda 1, C6): lo que SABE que falta, lo que sólo el SERVIDOR puede confirmar, o nada. */
 private class LecturaDelPremio(val partes: List<ParteDelPremio>, val faltantes: List<Int>, val enDuda: Boolean)
 
+/** ¿Hay un renglón de ESTE producto que cobra algo y NO es parte de una promoción? Ése sí es una pieza segura (su importe sí se sabe). */
+private fun hayFueraDeLaPromo(productId: String?, items: List<CartItem>): Boolean = productId != null && items.any {
+    (it.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId == productId &&
+        it.promotionInstanceId == null && !it.isCortesia && it.weightKg == null && it.totalPrice > 0
+}
+
 /** `null` = nada que leer: no es un «producto gratis» con partes, o el SERVIDOR ya confirmó la pieza para esta misma cuenta. */
-private fun leerPremio(premio: PremioPorAplicar, items: List<CartItem>): LecturaDelPremio? {
+private fun leerPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents: Int): LecturaDelPremio? {
     if (premio.tipo != "FREE_PRODUCT") return null
     val partes = premio.partes?.takeIf { it.isNotEmpty() } ?: return null
-    if (premio.montoVigente(items) != null) return null
+    if (premio.montoVigente(items, baseCents) != null) return null
     val r = elegirPiezas(partes, items)
     if (items.none { it.promotionInstanceId != null }) return LecturaDelPremio(partes, r.faltantes, r.dudosas.isNotEmpty())
     // Con promociones en la cuenta el precio de cada línea ya viene repartido: el IMPORTE no se calcula (ver `premioEstimadoCents`).
@@ -68,7 +77,11 @@ private fun leerPremio(premio: PremioPorAplicar, items: List<CartItem>): Lectura
         partes[i].tipo == "PRODUCTO" &&
             items.none { (it.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId == partes[i].productId }
     }
-    return LecturaDelPremio(partes, seguros, enDuda = true)
+    // Ronda 2, D4: un producto exacto que SÍ está fuera de la promoción es una pieza segura (sólo su importe queda por confirmar).
+    val enDuda = partes.indices.any { i ->
+        i !in seguros && !(partes[i].tipo == "PRODUCTO" && hayFueraDeLaPromo(partes[i].productId, items))
+    }
+    return LecturaDelPremio(partes, seguros, enDuda)
 }
 
 /**
@@ -76,14 +89,14 @@ private fun leerPremio(premio: PremioPorAplicar, items: List<CartItem>): Lectura
  * la caja no puede afirmarlo (foto omitida, un producto sin categoría, una promoción con una categoría): ahí el premio viaja y decide
  * el SERVIDOR. Sólo un «producto gratis» con partes tiene qué faltarle.
  */
-fun queFaltaAlPremio(premio: PremioPorAplicar, items: List<CartItem>): String? =
-    leerPremio(premio, items)?.let { textoDeFaltantes(it.partes, it.faltantes) }?.takeIf { it.isNotEmpty() }
+fun queFaltaAlPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents: Int): String? =
+    leerPremio(premio, items, baseCents)?.let { textoDeFaltantes(it.partes, it.faltantes) }?.takeIf { it.isNotEmpty() }
 
 /** Ronda 1, C6: ¿el premio aplica a esta cuenta, le falta su producto, o sólo el SERVIDOR puede confirmarlo? */
 enum class EstadoDelPremio { APLICA, POR_CONFIRMAR, FALTA }
 
-fun estadoDelPremio(premio: PremioPorAplicar, items: List<CartItem>): EstadoDelPremio {
-    val lectura = leerPremio(premio, items) ?: return EstadoDelPremio.APLICA
+fun estadoDelPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents: Int): EstadoDelPremio {
+    val lectura = leerPremio(premio, items, baseCents) ?: return EstadoDelPremio.APLICA
     return when {
         lectura.faltantes.isNotEmpty() -> EstadoDelPremio.FALTA
         lectura.enDuda -> EstadoDelPremio.POR_CONFIRMAR
@@ -99,7 +112,8 @@ fun estadoDelPremio(premio: PremioPorAplicar, items: List<CartItem>): EstadoDelP
  */
 fun premioParaOfrecer(premios: List<ScannedReward>, items: List<CartItem>): ScannedReward? {
     val legibles = premios.filterNot { it.ilegible }
-    val estados = legibles.map { it to estadoDelPremio(it.comoPremioPorAplicar(), items) }
+    // Los premios del escaneo son recién leídos (sin `montoDelServidor`): la base de la cuenta no cambia su estado.
+    val estados = legibles.map { it to estadoDelPremio(it.comoPremioPorAplicar(), items, baseCents = 0) }
     return estados.firstOrNull { it.second == EstadoDelPremio.APLICA }?.first
         ?: estados.firstOrNull { it.second == EstadoDelPremio.POR_CONFIRMAR }?.first
         ?: legibles.firstOrNull()
@@ -135,6 +149,9 @@ fun productoGratisEmpatado(items: List<CartItem>): Boolean {
 
 fun premioEstimadoCents(premio: PremioPorAplicar, items: List<CartItem>, baseCents: Int): Int {
     if (baseCents <= 0) return 0
+    // El 409 del saldo de regalo dijo cuánto descuenta AHORA, para esta misma cuenta, descuentos incluidos (ronda 1 C4; ronda 2 D3:
+    // de CUALQUIER tipo de premio, conservando el suyo).
+    premio.montoVigente(items, baseCents)?.let { return it.coerceIn(0, baseCents) }
     val valor = premio.valor
     val bruto = when (premio.tipo) {
         "FIXED_AMOUNT" -> valor?.let { (it * 100).roundToInt() } ?: 0
@@ -148,8 +165,6 @@ fun premioEstimadoCents(premio: PremioPorAplicar, items: List<CartItem>, baseCen
         // calcula el servidor al cobrar. Y con una parte sin pieza (o que la caja no puede ver) tampoco: si falta, el premio ni
         // viaja (`CartState.premioAplica`); si está en duda, «Se calcula al cobrar».
         "FREE_PRODUCT" -> when {
-            // El 409 del saldo de regalo dijo cuánto descuenta AHORA, para esta misma cuenta (ronda 1, C4).
-            premio.montoVigente(items) != null -> premio.montoVigente(items)!!
             items.any { it.promotionInstanceId != null } -> 0
             premio.partes.isNullOrEmpty() -> renglonDelProductoGratis(items)?.second ?: 0
             else -> elegirPiezas(premio.partes, items).let { if (it.faltantes.isEmpty() && it.dudosas.isEmpty()) it.totalCents else 0 }

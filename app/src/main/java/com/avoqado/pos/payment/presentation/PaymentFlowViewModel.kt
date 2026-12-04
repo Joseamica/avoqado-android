@@ -9391,12 +9391,12 @@ class PaymentFlowViewModel @Inject constructor(
         // CONFIRMÓ. Va antes que la promoción porque el total del servidor tras el canje no es
         // de fiar todavía (pierde descuento de cuenta y propina). Ver `cobroConPremio`.
         val carrito = cartState
-        // El primer abono de una venta dividida no puede pasar de lo que la venta entera vale ya confirmada (ronda 1, C2).
-        fun conTopeDelSaldo(parte: Int): Int {
-            val saldo = serverOrderTotalCents
-            if (esPagoCompleto() || saldo == null || parte <= saldo) return parte
-            serverTotalOverrideCents = saldo
-            return saldo
+        // El primer abono de una venta dividida no puede pasar de lo que la venta entera vale ya confirmada POR EL SERVIDOR (ronda 1, C2).
+        // Ronda 2, D1: sólo con un saldo que viene de su respuesta; el total local del carrito no es un saldo confirmado.
+        fun conTopeDelSaldo(parte: Int, saldoConfirmado: Int?): Int {
+            if (esPagoCompleto() || saldoConfirmado == null || parte <= saldoConfirmado) return parte
+            serverTotalOverrideCents = saldoConfirmado
+            return saldoConfirmado
         }
         if (carrito?.pendingStampRewardId != null && carrito.premioAplica) {
             val cobro = cobroConPremio(estimadoLocal, carrito.stampRewardCents, response.data?.stampReward)
@@ -9406,9 +9406,9 @@ class PaymentFlowViewModel @Inject constructor(
             // Lo que vale la venta ENTERA (con propina, como el total del servidor): contra esto se mide el
             // resto de un pago dividido. `estimadoLocal` es sólo la parte que se cobra ahora.
             serverOrderTotalCents = (carrito.totalCents + carrito.stampRewardCents - confirmado + currentTipCents).coerceAtLeast(0)
-            // En pago dividido la parte la eligió el cajero y no se toca (salvo que pase de lo que la venta ya vale): el resto
-            // sale del saldo que devuelve el servidor, que ya trae el premio.
-            if (!esPagoCompleto()) return conTopeDelSaldo(estimadoLocal)
+            // En pago dividido la parte la eligió el cajero y no se toca (ronda 2, D1: `serverOrderTotalCents` es LOCAL aquí): el
+            // resto sale del saldo que devuelve el servidor, que ya trae el premio.
+            if (!esPagoCompleto()) return estimadoLocal
             if (cobro.totalCents != estimadoLocal) {
                 serverTotalOverrideCents = cobro.totalCents
                 Log.d("🎁", "Premio confirmado: se cobra ${cobro.totalCents} (el carrito estimaba $estimadoLocal)")
@@ -9420,14 +9420,17 @@ class PaymentFlowViewModel @Inject constructor(
         if (carrito?.pendingStampRewardId != null) {
             val sinViajar = carrito.faltanteDelPremio?.let { StampRewardOnOrder(applied = false, reason = "$it.") }
             _avisoDelPremio.value = cobroConPremio(estimadoLocal, 0, sinViajar).aviso
+            // Ronda 2, D6: 0 = «no se aplicó»; así el carrito suelta el premio pendiente tras un abono por producto, como antes.
+            premioConfirmadoCents = 0
         }
         // D5: con cupón también manda el SERVIDOR: él lo revalida y calcula el monto.
         val laVentaLlevaPromocion = orderRequest.items.any { it.promotionRef != null } || orderRequest.couponCode != null
         // Se GUARDA aunque no se adopte. En pago dividido el importe de ESTA
         // parte lo eligió el cajero y no se toca, pero el RESTO tiene que salir
         // del total real o la suma de las partes no es lo que vale la venta.
+        val saldoConfirmado = if (laVentaLlevaPromocion) response.data?.totalCents?.takeIf { it >= 0 } else null
         if (laVentaLlevaPromocion) {
-            serverOrderTotalCents = response.data?.totalCents?.takeIf { it >= 0 }
+            serverOrderTotalCents = saldoConfirmado
         }
         val total = totalACobrarCents(
             estimadoLocalCents = estimadoLocal,
@@ -9439,7 +9442,7 @@ class PaymentFlowViewModel @Inject constructor(
             serverTotalOverrideCents = total
             Log.d("🎁", "Total del server $total ≠ estimado del carrito $estimadoLocal — se cobra el del server")
         }
-        return conTopeDelSaldo(total)
+        return conTopeDelSaldo(total, saldoConfirmado)
     }
 
     /**

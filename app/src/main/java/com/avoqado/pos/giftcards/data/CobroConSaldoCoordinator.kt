@@ -228,7 +228,11 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
     private fun conPremioCorregido(s: SolicitudDeTarjeta, premioAhora: Double): SolicitudDeTarjeta {
         val foto = s.foto?.let { runCatching { json.decodeFromString(FotoDeLaVenta.serializer(), it) }.getOrNull() } ?: return s
         val premio = foto.pendingStampReward ?: return s
-        val corregida = json.encodeToString(FotoDeLaVenta.serializer(), foto.copy(pendingStampReward = premio.conMontoDelServidor(premioAhora, foto.items)))
+        val estado = foto.aCartState() // la misma cuenta que va a volver al carrito: su base (con descuentos y cupón) ata la corrección
+        val corregida = json.encodeToString(
+            FotoDeLaVenta.serializer(),
+            foto.copy(pendingStampReward = premio.conMontoDelServidor(premioAhora, estado.items, estado.baseDelPremioCents)),
+        )
         return if (store.corregirFoto(s.llave, corregida)) s.copy(foto = corregida) else s
     }
     private fun soltarYEntregar(s: SolicitudDeTarjeta, vacio: () -> Boolean, entregar: (FotoDeLaVenta) -> Boolean, destinoVigente: () -> Boolean): Recuperacion {

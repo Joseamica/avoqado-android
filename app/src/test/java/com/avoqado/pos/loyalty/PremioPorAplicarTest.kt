@@ -205,7 +205,7 @@ class PremioPorAplicarTest {
         val cuenta = listOf(producto("p-chilaquiles", 16500), producto("p-cafe", 4500))
         val sinPartes = PremioPorAplicar(id = "rw1", etiqueta = "Gratis", tipo = "FREE_PRODUCT", valor = null)
         assertEquals(16500, premioEstimadoCents(sinPartes, cuenta, baseCents = 21000))
-        assertNull(queFaltaAlPremio(sinPartes, cuenta))
+        assertNull(queFaltaAlPremio(sinPartes, cuenta, baseCents = 0))
 
         val carrito = CartState(items = cuenta, pendingStampReward = sinPartes)
         assertNull(carrito.faltanteDelPremio)
@@ -237,14 +237,14 @@ class PremioPorAplicarTest {
         val premio = premioConParte(sinFoto)
         val cuenta = listOf(producto("p-pan", 9000, categoria = "c-panes"))
 
-        assertNull("no se afirma lo que no se puede ver", queFaltaAlPremio(premio, cuenta))
+        assertNull("no se afirma lo que no se puede ver", queFaltaAlPremio(premio, cuenta, baseCents = 0))
         val carrito = CartState(items = cuenta, pendingStampReward = premio)
         assertTrue("el premio viaja y el servidor decide", carrito.premioAplica)
         assertEquals("sin estimado: «Se calcula al cobrar»", 0, carrito.stampRewardCents)
 
         // Un renglón sin categoría en la caja también: podría ser de la categoría del premio.
         val sinCategoria = listOf(producto("p-latte", 6000, categoria = null))
-        assertNull(queFaltaAlPremio(premioConParte(parteCafes), sinCategoria))
+        assertNull(queFaltaAlPremio(premioConParte(parteCafes), sinCategoria, baseCents = 0))
         assertEquals(0, premioEstimadoCents(premioConParte(parteCafes), sinCategoria, baseCents = 6000))
     }
 
@@ -253,13 +253,13 @@ class PremioPorAplicarTest {
         val promo = producto("p-cafe", 2500).copy(promotionInstanceId = "inst-1", promotionId = "p-2x1")
         val cuenta = listOf(promo, producto("p-pan", 2000))
         assertEquals(0, premioEstimadoCents(premioConParte(parteCafe), cuenta, baseCents = 4500))
-        assertNull(queFaltaAlPremio(premioConParte(parteCafe), cuenta))
+        assertNull(queFaltaAlPremio(premioConParte(parteCafe), cuenta, baseCents = 0))
     }
 
     @Test
     fun `solo un premio de producto gratis declara faltante`() {
         val monto = PremioPorAplicar(id = "rw1", etiqueta = "\$30", tipo = "FIXED_AMOUNT", valor = 30.0, partes = listOf(parteCafe))
-        assertNull(queFaltaAlPremio(monto, listOf(producto("p-pan", 9000))))
+        assertNull(queFaltaAlPremio(monto, listOf(producto("p-pan", 9000)), baseCents = 0))
         assertEquals(3000, premioEstimadoCents(monto, listOf(producto("p-pan", 9000)), baseCents = 9000))
     }
 
@@ -292,7 +292,7 @@ class PremioPorAplicarTest {
         val sinFoto = parteCafes.copy(productIds = null)
         val cuenta = listOf(producto("p-latte", 4500, categoria = "c-cafes"))
         assertEquals(0, premioEstimadoCents(premioConParte(sinFoto), cuenta, baseCents = 4500))
-        assertNull(queFaltaAlPremio(premioConParte(sinFoto), cuenta))
+        assertNull(queFaltaAlPremio(premioConParte(sinFoto), cuenta, baseCents = 0))
     }
 
     @Test
@@ -305,7 +305,7 @@ class PremioPorAplicarTest {
 
         assertEquals(cafe, premioParaOfrecer(listOf(pan, cafe), cuenta))
         // El pan que no está sigue diciendo que falta, aunque haya una promoción (ella sólo impide calcular el importe).
-        assertEquals("Agrega Pan para usar el premio", queFaltaAlPremio(pan.comoPremioPorAplicar(), cuenta))
+        assertEquals("Agrega Pan para usar el premio", queFaltaAlPremio(pan.comoPremioPorAplicar(), cuenta, baseCents = 0))
         // Y con sólo premios que faltan, el más viejo: la caja le dice qué agregar.
         assertEquals(pan, premioParaOfrecer(listOf(pan), cuenta))
     }
@@ -321,5 +321,26 @@ class PremioPorAplicarTest {
 
         assertEquals(aplica, premioParaOfrecer(listOf(pan, porConfirmar, aplica), cuenta))
         assertEquals(porConfirmar, premioParaOfrecer(listOf(pan, porConfirmar), cuenta))
+    }
+
+    // MARK: - Ronda 2 (hz:ca384958:D2)
+
+    @Test
+    fun `D4 un cafe suelto fuera del combo cuenta como aplica y gana a un premio por confirmar`() {
+        val combo = listOf(
+            producto("p-hamburguesa", 8000).copy(id = "l-ham", promotionInstanceId = "inst-1", promotionId = "combo"),
+            producto("p-papas", 3000).copy(id = "l-papas", promotionInstanceId = "inst-1", promotionId = "combo"),
+        )
+        val cuenta = combo + producto("p-cafe", 4500)
+        val categoriaSinFoto = ScannedReward(id = "rw-cat", rewardLabel = "Un café de la carta", rewardType = "FREE_PRODUCT",
+            parts = listOf(parteCafes.copy(productIds = null)))
+        val cafe = ScannedReward(id = "rw-cafe", rewardLabel = "Café gratis", rewardType = "FREE_PRODUCT", parts = listOf(parteCafe))
+
+        assertEquals(cafe, premioParaOfrecer(listOf(categoriaSinFoto, cafe), cuenta))
+        // El café que sólo viene DENTRO del combo no se afirma: queda por confirmar (el combo reparte su precio).
+        val cafeEnElCombo = combo + producto("p-cafe", 2500).copy(id = "l-cafe-combo", promotionInstanceId = "inst-1", promotionId = "combo")
+        assertEquals(categoriaSinFoto, premioParaOfrecer(listOf(categoriaSinFoto, cafe), cafeEnElCombo))
+        // El importe sigue sin calcularse con promociones: «Se calcula al cobrar».
+        assertEquals(0, premioEstimadoCents(premioConParte(parteCafe), cuenta, baseCents = 15500))
     }
 }

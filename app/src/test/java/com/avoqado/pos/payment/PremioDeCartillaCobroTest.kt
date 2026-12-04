@@ -671,6 +671,59 @@ class PremioDeCartillaCobroTest {
         assertEquals("la venta entera sólo vale \$40: el abono de \$50 no se manda", 4000, monto.captured)
     }
 
+    // MARK: - Ronda 2 (hz:ca384958:D2)
+
+    @Test
+    fun `D1 en pago dividido con premio la parte que eligio la cajera no se recorta con un total local`() = runTest {
+        // Café ($45, categoría con la foto OMITIDA: «Se calcula al cobrar», estimado 0) y pan ($60): la cuenta local vale $105 y la CAJERA
+        // elige abonar $70. El SERVIDOR confirma el premio de $45; el «total» que la caja arma con eso ($60) es LOCAL, no un saldo
+        // confirmado por el SERVIDOR: no puede recortar el abono. Antes de la ronda 1 se mandaban los $70.
+        val sinFoto = com.avoqado.pos.loyalty.data.ParteDelPremio(tipo = "CATEGORIA", categoryId = "c-cafes", nombre = "Cafés", productIds = null)
+        val carrito = CartState(
+            items = listOf(
+                cafe.copy(unitPrice = 4500, categoryId = "c-cafes"),
+                cafe.copy(id = "l-pan", type = CartItemType.ProductItem("p-pan"), unitPrice = 6000, categoryId = "c-panes"),
+            ),
+            pendingStampReward = premioDeCafe(sinFoto),
+        )
+        assertEquals("«Se calcula al cobrar»", 0, carrito.stampRewardCents)
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+        } returns respuesta(StampRewardOnOrder(applied = true, discountAmount = 45.0))
+        val monto = slot<Int>()
+        coEvery {
+            terminalPaymentService.sendPaymentToTerminal(any(), capture(monto), any(), any(), any(), any())
+        } returns TerminalPaymentResult.Error("Terminal timeout")
+
+        paymentViewModel.setSplitConfig(type = "CUSTOMAMOUNT", customAmountCents = 7000)
+        paymentViewModel.startPaymentFlow(carrito)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals("la parte que eligió la CAJERA se conserva", 7000, monto.captured)
+    }
+
+    @Test
+    fun `D6 un premio que no viajo deja lo confirmado en cero para que el abono por producto lo descarte`() = runTest {
+        every { cashPaymentRepository.processCashPayment(5000, 5000) } returns CashPaymentResult.Success(changeCents = 0)
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+        } returns Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", total = 100.0)))
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+
+        paymentViewModel.setSplitConfig(type = "CUSTOMAMOUNT", customAmountCents = 5000)
+        paymentViewModel.startPaymentFlow(CartState(items = listOf(cafe), pendingStampReward = premioDeCafe(parteDePan)))
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        paymentViewModel.processCashPayment(5000)
+        advanceUntilIdle()
+
+        val completion = paymentViewModel.consumeCompletion()!!
+        assertEquals("0 = «no se aplicó»: el carrito suelta el premio pendiente en vez de re-estimarlo", 0, completion.premioConfirmadoCents)
+    }
+
     // MARK: - Andamiaje
 
     private val orderRepository = mockk<OrderRepository>(relaxed = true)

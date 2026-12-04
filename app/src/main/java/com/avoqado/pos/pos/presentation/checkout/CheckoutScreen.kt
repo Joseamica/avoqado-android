@@ -1831,7 +1831,7 @@ fun CheckoutScreen(
         val premio = premioParaOfrecer(tarjeta.rewardsToClaim, cartState.items)?.takeIf { puedeCambiarPremio }
         val premioBloqueado = tarjeta.rewardsToClaim.isNotEmpty() && !puedeCambiarPremio
         val premioIlegible = tarjeta.rewardsToClaim.isNotEmpty() && puedeCambiarPremio && premio == null
-        val faltante = premio?.let { queFaltaAlPremio(it.comoPremioPorAplicar(), cartState.items) }
+        val faltante = premio?.let { queFaltaAlPremio(it.comoPremioPorAplicar(), cartState.items, cartState.baseDelPremioCents) }
         val avance = "${tarjeta.stampsEarned} de ${tarjeta.stampsRequired} sellos"
         // D50: «esta compra le suma otro» sólo si el servidor dice que sí (ya selló hoy o los sellos están apagados: no se promete;
         // sin comprobar: sólo el avance). Y nunca en una venta que ya se cobra por partes (Codex D50 r2): esa venta ya tiene su

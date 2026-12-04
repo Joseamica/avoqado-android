@@ -363,15 +363,18 @@ data class CartState(
      */
     val stampRewardCents: Int
         get() = pendingStampReward?.takeIf { premioAplica }?.let {
-            com.avoqado.pos.loyalty.data.premioEstimadoCents(it, items, (subtotalCents - discountCents).coerceAtLeast(0))
+            com.avoqado.pos.loyalty.data.premioEstimadoCents(it, items, baseDelPremioCents)
         } ?: 0
+
+    /** La cuenta ya descontada (subtotal − descuentos de línea, de cuenta y cupón) sobre la que se estima el premio y se ata su corrección. */
+    val baseDelPremioCents: Int get() = (subtotalCents - discountCents).coerceAtLeast(0)
 
     /**
      * Tarjeta de sellos fase 1: lo que la caja SABE que le falta a la cuenta para usar el premio («Agrega Cafés para usar el
      * premio»). null = nada que agregar, o la caja no puede afirmarlo (entonces el premio viaja y decide el SERVIDOR).
      */
     val faltanteDelPremio: String?
-        get() = pendingStampReward?.let { com.avoqado.pos.loyalty.data.queFaltaAlPremio(it, items) }
+        get() = pendingStampReward?.let { com.avoqado.pos.loyalty.data.queFaltaAlPremio(it, items, baseDelPremioCents) }
 
     /**
      * 🔴 El premio sólo se canjea en una venta que CREA orden con productos (`confirmPayment` /

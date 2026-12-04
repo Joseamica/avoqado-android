@@ -385,6 +385,39 @@ class PaymentFlowConSaldoTest {
         assertEquals("al editar la venta la caja vuelve a estimar con la parte (el café), no con el monto viejo",
             4500,conOtroRenglon.stampRewardCents)
     }
+    // MARK: - Ronda 2 (hz:ca384958:D2): D2 y D3
+
+    /** D2: el 409 corrige el monto para ESTA cuenta; quitar el descuento de la cuenta (el cupón) deja de valer la corrección. */
+    @Test fun d2QuitarElDescuentoDeLaCuentaTiraLaCorreccionDelPremio()=runTest {
+        cart=cart.copy(items=cart.items+CartItem(id="cafe",type=CartItemType.ProductItem("p-cafe"),name="Café",unitPrice=6000),
+            orderDiscount=Discount(id="cup",name="Cupón de \$20",value=20.0,type="FIXED",couponCode="CUP20"),pendingStampReward=premioDeCafe)
+        server.enqueue(response(409,conductaDelRechazo409(40)))
+        val r=vm().cobrarConSaldo(identified,8000)
+        assertTrue("$r",r is DesenlaceDeCobro.Rechazado)
+        assertEquals("con el cupón el SERVIDOR dijo \$40",4000,cart.stampRewardCents)
+        assertNotNull("el cupón sigue en la venta",cart.orderDiscount)
+
+        val sinCupon=cart.copy(orderDiscount=null)
+        assertEquals("sin el cupón la caja vuelve a estimar el café completo, no resta los \$40 de antes",6000,sinCupon.stampRewardCents)
+    }
+
+    /** D3: la corrección vale para CUALQUIER tipo de premio y conserva el suyo: un porcentaje reintenta con lo que dijo el SERVIDOR. */
+    @Test fun d3UnPremioDePorcentajeReintentaConElMontoCorregidoSinRepetirElRechazo()=runTest {
+        cart=CartState(items=listOf(CartItem(id="line",type=CartItemType.ProductItem("catalog"),name="Servicio",unitPrice=9000)),
+            pendingStampReward=com.avoqado.pos.loyalty.data.PremioPorAplicar("rw1","10 %","PERCENTAGE",10.0))
+        assertEquals("el estimado es el 10 % de \$90",900,cart.stampRewardCents)
+        server.enqueue(response(409,conductaDelRechazo409(8)))
+        assertTrue(vm().cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Rechazado)
+        val primera=Json.parseToJsonElement(server.takeRequest(1,TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertEquals(900,primera.getValue("stampRewardExpectedDiscount").jsonPrimitive.int)
+        assertEquals("el premio conserva su tipo","PERCENTAGE",cart.pendingStampReward?.tipo)
+        assertEquals("la venta vuelve con lo que dijo el SERVIDOR",800,cart.stampRewardCents)
+
+        server.enqueue(response())
+        assertTrue(vm().cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        val segunda=Json.parseToJsonElement(server.takeRequest(1,TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertEquals("el reintento declara los \$8 y no repite el 409",800,segunda.getValue("stampRewardExpectedDiscount").jsonPrimitive.int)
+    }
     @Test fun unCobroQueEmpezoAntesNoSeMandaSiCambioLaVenta()=runTest {
         val subject=vm();cart=cart.copy(creacionIncierta="creation-in-flight")
         val r=subject.cobrarConSaldo(identified,8000);assertEquals(DesenlaceDeCobro.NoSalio(TextosDeTarjetas.VENTA_LOCAL_SIN_COBROS),r)

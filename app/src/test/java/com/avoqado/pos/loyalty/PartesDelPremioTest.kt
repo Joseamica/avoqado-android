@@ -291,6 +291,25 @@ class PartesDelPremioTest {
         assertTrue(puedeDejarSinSello(reglaDeCafeSolo, cuenta, null, alCafe, descuentoCents = 4500))
     }
 
+    @Test
+    fun `D5 en un empate de piezas si una puede dejar sin sello lo unico que lo da no se promete`() {
+        // Café y té de $40 empatados para el premio; sólo el café da sello. La caja elegiría uno por su id, pero el SERVIDOR desempata
+        // por el id de SU renglón: pudo regalar el café.
+        val cuenta = listOf(renglon("r2", "p-cafe", "c-bebidas", precio = 4000), renglon("r1", "p-te", "c-bebidas", precio = 4000))
+        val bebidas = com.avoqado.pos.loyalty.data.PremioPorAplicar(
+            id = "rw1", etiqueta = "Una bebida", tipo = "FREE_PRODUCT", valor = null,
+            partes = listOf(ParteDelPremio("CATEGORIA", categoryId = "c-bebidas", nombre = "Bebidas", productIds = listOf("p-cafe", "p-te"))),
+        )
+        assertTrue(puedeDejarSinSello(reglaDeCafeSolo, cuenta, bebidas, descuento = null, descuentoCents = 0))
+        // Sin partes («lo más caro») con el mismo empate, y el té primero en la lista.
+        val generico = bebidas.copy(partes = null)
+        val teAntes = listOf(renglon("r1", "p-te", "c-bebidas", precio = 4000), renglon("r2", "p-cafe", "c-bebidas", precio = 4000))
+        assertTrue(puedeDejarSinSello(reglaDeCafeSolo, teAntes, generico, null, 0))
+        // Sin empate (el té vale más) el regalo es el té y el café que da sello se queda cobrando: el sello se sigue prometiendo.
+        val sinEmpate = listOf(renglon("r2", "p-cafe", "c-bebidas", precio = 4000), renglon("r1", "p-te", "c-bebidas", precio = 6000))
+        assertFalse(puedeDejarSinSello(reglaDeCafeSolo, sinEmpate, bebidas, null, 0))
+    }
+
     // MARK: - El contrato del escaneo
 
     private val json = Json { ignoreUnknownKeys = true }
