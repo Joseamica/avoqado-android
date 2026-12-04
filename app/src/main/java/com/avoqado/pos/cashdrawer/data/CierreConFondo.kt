@@ -1,0 +1,107 @@
+package com.avoqado.pos.cashdrawer.data
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Cierre de caja con «Fondo para mañana» (hz:38821b26:D6): el cajero cuenta TODO el cajón y el POS
+ * calcula cuánto retirar. Archivo puro (sin android.*): lo compila también WINDOWS.
+ */
+data class CuentaDelCierre(val contadoCents: Int, val fondoCents: Int) {
+    val retiroCents: Int get() = max(0, contadoCents - fondoCents)
+    val quedaCents: Int get() = min(contadoCents, fondoCents)
+    val faltaCents: Int get() = max(0, fondoCents - contadoCents)
+    val alcanza: Boolean get() = contadoCents >= fondoCents
+}
+
+/** Lo que este aparato recuerda del interruptor y del fondo, por negocio. */
+data class PreferenciasDelCierre(
+    val prendido: Boolean = false,
+    val fondoCents: Int? = null,
+    /** Cuánto calculó dejar el último cierre (para el recordatorio al abrir). */
+    val quedoCents: Int? = null,
+) {
+    fun toJson(): String = buildJsonObject {
+        put("prendido", JsonPrimitive(prendido))
+        put("fondoCents", fondoCents?.let { JsonPrimitive(it) } ?: JsonNull)
+        put("quedoCents", quedoCents?.let { JsonPrimitive(it) } ?: JsonNull)
+    }.toString()
+
+    companion object {
+        /** JSON roto o `null`: valores por defecto, nunca truena. */
+        fun fromJson(json: String?): PreferenciasDelCierre {
+            if (json == null) return PreferenciasDelCierre()
+            return try {
+                val o: JsonObject = Json.parseToJsonElement(json).jsonObject
+                PreferenciasDelCierre(
+                    prendido = o["prendido"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    fondoCents = o["fondoCents"]?.jsonPrimitive?.intOrNull,
+                    quedoCents = o["quedoCents"]?.jsonPrimitive?.intOrNull,
+                )
+            } catch (e: Exception) {
+                PreferenciasDelCierre()
+            }
+        }
+    }
+}
+
+object CierreConFondo {
+
+    const val RENGLON_FONDO = "Fondo para mañana"
+    const val RENGLON_RETIRO = "Retiro calculado"
+    const val ETIQUETA_INTERRUPTOR = "Dejar fondo para mañana"
+    const val AYUDA_INTERRUPTOR = "Cuenta todo el cajón y el POS te dice cuánto retirar."
+    const val ETIQUETA_FONDO = "Fondo para mañana (\$)"
+
+    fun llaveDelCierre(venueId: String): String = "cierreConFondo.$venueId"
+
+    private fun p(cents: Int) = ConteoSospechoso.pesos(cents)
+
+    fun textoAntesDeCerrar(c: CuentaDelCierre): String =
+        if (c.alcanza) "Vas a retirar ${p(c.retiroCents)} y dejar ${p(c.quedaCents)} en el cajón."
+        else "No alcanza para dejar ${p(c.fondoCents)} de fondo: faltan ${p(c.faltaCents)}. No retires nada."
+
+    fun textoDespuesDeCerrar(c: CuentaDelCierre, puedeRetirar: Boolean): String = when {
+        !c.alcanza ->
+            "No retires nada: faltan ${p(c.faltaCents)} para el fondo de ${p(c.fondoCents)}. " +
+                "Quedan ${p(c.quedaCents)} en el cajón."
+        puedeRetirar ->
+            "Retira ${p(c.retiroCents)} del cajón y guárdalo. Quedan ${p(c.quedaCents)} de fondo para mañana."
+        else ->
+            "Entrega ${p(c.retiroCents)} al gerente. Quedan ${p(c.quedaCents)} de fondo para mañana."
+    }
+
+    fun recordatorioDeApertura(quedoCents: Int): String =
+        "Al cerrar, este aparato calculó dejar ${p(quedoCents)} en el cajón. Cuenta y escribe lo que hay."
+
+    fun notaDelCierre(notaTecleada: String?, c: CuentaDelCierre): String {
+        val frase = "Contó ${p(c.contadoCents)} · $RENGLON_FONDO: ${p(c.fondoCents)} · Para retirar: ${p(c.retiroCents)}"
+        val nota = notaTecleada?.trim().orEmpty()
+        return if (nota.isEmpty()) frase else "$nota · $frase"
+    }
+
+    private val FRASE = Regex(
+        "Contó \\$([\\d,]+\\.\\d{2}) · Fondo para mañana: \\$([\\d,]+\\.\\d{2}) · Para retirar: \\$([\\d,]+\\.\\d{2})$",
+    )
+
+    /** Lee SÓLO la frase completa al final de la nota, y sólo si sus números cuadran. */
+    fun cuentaDeLaNota(nota: String?): CuentaDelCierre? {
+        val m = FRASE.find(nota ?: return null) ?: return null
+        val (c, y, x) = m.destructured.let { Triple(centavos(it.component1()), centavos(it.component2()), centavos(it.component3())) }
+        if (c == null || y == null || x == null) return null
+        val cuenta = CuentaDelCierre(c, y)
+        return if (x == cuenta.retiroCents) cuenta else null
+    }
+
+    private fun centavos(s: String): Int? = s.replace(",", "").replace(".", "").toIntOrNull()
+}

@@ -31,6 +31,9 @@ enum class MotivoDeSospecha {
 
     /** El conteo es exactamente el efectivo cobrado del día. */
     MISMO_QUE_EFECTIVO_COBRADO,
+
+    /** Con «Fondo para mañana»: el conteo es justo el fondo, o sea que no contó la venta del día (hz:38821b26:D6). */
+    MISMO_QUE_FONDO,
 }
 
 /** Un retiro del día, tal como lo ve el cajero: su nota y su monto. */
@@ -72,7 +75,12 @@ object ConteoSospechoso {
      * preguntar. Se revisan primero los retiros, porque ese mensaje es el más accionable («ese
      * dinero ya no está en el cajón»); el 6-sep coincidían los dos.
      */
-    fun evaluar(actualCents: Int, retiros: List<RetiroDelDia>, efectivoCobradoCents: Int): SospechaDeConteo? {
+    fun evaluar(
+        actualCents: Int,
+        retiros: List<RetiroDelDia>,
+        efectivoCobradoCents: Int,
+        fondoCents: Int? = null,
+    ): SospechaDeConteo? {
         var suma = 0
         for (k in retiros.indices.reversed()) {
             suma += retiros[k].amountCents
@@ -82,6 +90,9 @@ object ConteoSospechoso {
         }
         if (efectivoCobradoCents > 0 && actualCents == efectivoCobradoCents) {
             return SospechaDeConteo(MotivoDeSospecha.MISMO_QUE_EFECTIVO_COBRADO, actualCents)
+        }
+        if (fondoCents != null && efectivoCobradoCents > 0 && actualCents == fondoCents) {
+            return SospechaDeConteo(MotivoDeSospecha.MISMO_QUE_FONDO, actualCents)
         }
         return null
     }
@@ -95,6 +106,9 @@ object ConteoSospechoso {
         MotivoDeSospecha.MISMO_QUE_EFECTIVO_COBRADO ->
             "Escribiste ${pesos(sospecha.montoCents)}, que es exactamente el efectivo cobrado hoy. " +
                 "El conteo es lo que hay dentro del cajón ahora: el fondo más lo cobrado, menos lo que sacaste."
+        MotivoDeSospecha.MISMO_QUE_FONDO ->
+            "Escribiste ${pesos(sospecha.montoCents)}, que es justo el fondo. Cuenta todo lo que hay en el cajón, " +
+                "también la venta del día: el POS te dice cuánto retirar."
     }
 
     /** La etiqueta de un retiro en la hoja: su nota, o «Retiro» si no la tiene. */
