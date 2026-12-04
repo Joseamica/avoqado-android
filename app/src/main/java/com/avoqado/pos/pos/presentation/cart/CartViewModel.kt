@@ -69,6 +69,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -98,6 +99,8 @@ sealed interface ScannedBarcodeResult {
     data class TarjetaDeClienteSinLeer(val motivo: com.avoqado.pos.loyalty.data.TarjetaSinLeer) : ScannedBarcodeResult
     /** D14: la etiqueta puede ser dos productos del catálogo según cómo esté configurada la pistola: no se agrega ninguno. */
     data class CodigoDoble(val aviso: String) : ScannedBarcodeResult
+    /** D8 (hz:ca384958): la MISMA tarjeta del cliente se volvió a escanear mientras se leía; la primera lectura la aplica. */
+    data object YaSeEstaLeyendo : ScannedBarcodeResult
     data class Unknown(val code: String) : ScannedBarcodeResult
     data class Error(val message: String) : ScannedBarcodeResult
 }
@@ -852,6 +855,15 @@ class CartViewModel @Inject constructor(
     /** Flujo (no un contador suelto) para que «Pagar después» pueda ESPERAR a que lleguen antes de separar la venta (R3-2). */
     private val consultasDeCodigo = MutableStateFlow(0)
     val hayConsultasDeCodigo: Boolean get() = consultasDeCodigo.value > 0
+
+    /**
+     * D8 (hz:ca384958): las tarjetas de cliente que se están leyendo ahora, cada una con la venta y el cliente que tenía al escanearla
+     * (la pantalla sólo aplica la lectura si el cliente sigue siendo ése). Mientras haya una, el carrito dice «Buscando cliente…».
+     */
+    private val _tarjetasEnLectura = MutableStateFlow<Set<TarjetaEnLectura>>(emptySet())
+    val tarjetasEnLectura: StateFlow<Set<TarjetaEnLectura>> = _tarjetasEnLectura.asStateFlow()
+    /** D8: una lectura en curso: la tarjeta, el cliente de la venta al escanearla y la venta. */
+    data class TarjetaEnLectura(val tarjeta: String, val clienteId: String?, val venta: String)
 
     private val _staffOptions = MutableStateFlow<List<StaffMember>>(emptyList())
     val staffOptions: StateFlow<List<StaffMember>> = _staffOptions.asStateFlow()
@@ -2833,11 +2845,20 @@ class CartViewModel @Inject constructor(
         }
     }
 
-    private suspend fun leerTarjetaDeCliente(tarjeta: String): ScannedBarcodeResult =
-        when (val lectura = walletScanRepository.escanear(tarjeta)) {
-            is com.avoqado.pos.loyalty.data.LecturaDeTarjeta.Leida -> ScannedBarcodeResult.CustomerCardFound(lectura.tarjeta)
-            is com.avoqado.pos.loyalty.data.LecturaDeTarjeta.SinLeer -> ScannedBarcodeResult.TarjetaDeClienteSinLeer(lectura.motivo)
+    private suspend fun leerTarjetaDeCliente(tarjeta: String): ScannedBarcodeResult {
+        // D8: la MISMA tarjeta escaneada otra vez mientras se lee no vuelve a preguntar; la primera lectura la aplica. Sólo si la venta y
+        // su cliente no cambiaron (Codex r1 #2 y r2 #4: con «Vaciar» a media lectura, la segunda es de otra venta y sí tiene que leerse).
+        val lectura = TarjetaEnLectura(tarjeta, _selectedCustomer.value?.id, _cartState.value.identidadDeVenta)
+        if (lectura in _tarjetasEnLectura.getAndUpdate { it + lectura }) return ScannedBarcodeResult.YaSeEstaLeyendo
+        try {
+            return when (val leida = walletScanRepository.escanear(tarjeta)) {
+                is com.avoqado.pos.loyalty.data.LecturaDeTarjeta.Leida -> ScannedBarcodeResult.CustomerCardFound(leida.tarjeta)
+                is com.avoqado.pos.loyalty.data.LecturaDeTarjeta.SinLeer -> ScannedBarcodeResult.TarjetaDeClienteSinLeer(leida.motivo)
+            }
+        } finally {
+            _tarjetasEnLectura.update { it - lectura }
         }
+    }
 
     private suspend fun resolverCodigo(rawCode: String): ScannedBarcodeResult {
         val code = rawCode.trim()
