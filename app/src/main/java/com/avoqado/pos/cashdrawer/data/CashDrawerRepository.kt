@@ -221,6 +221,9 @@ internal data class CajaYaCerrada(val sessionId: String, val en: Long, val visto
 /** Cuántas marcas se conservan por sucursal (las más recientes). */
 private const val TOPE_DE_CAJAS_YA_CERRADAS = 50
 
+/** Cajas por página al buscar en el historial quién cerró una caja (el SERVIDOR no da más de 50). */
+internal const val CAJAS_POR_PAGINA_DEL_HISTORIAL = 50
+
 /**
  * Lo que pasó al cerrar la caja contada. [laCerroOtroAparato] = otro aparato ya la había cerrado (el servidor lo dijo al
  * reproducir este cierre, o el sondeo lo supo antes): este conteo NO se guardó.
@@ -3485,34 +3488,41 @@ class CashDrawerRepository @Inject constructor(
      * - cerrada con NUESTRO conteo (mismo importe y la cerró quien la cerró aquí) ⇒ [DestinoDeLaOperacion.CONFIRMADA]: se perdió la
      *   respuesta de nuestro cierre; se adopta el corte del servidor, sin marca ni aviso;
      * - cerrada con otros datos ⇒ [DestinoDeLaOperacion.YA_CERRADA];
-     * - sin red, error o no aparece ⇒ [DestinoDeLaOperacion.REINTENTAR]: el cierre se queda en la cola. Nada se decide a ciegas.
+     * - no aparece en TODO el historial (la última página llega incompleta o vacía) ⇒ [DestinoDeLaOperacion.YA_CERRADA]: el SERVIDOR
+     *   ya dijo que no está abierta y tampoco existe cerrada; un reintento eterno frenaría lo que viene detrás en la cola;
+     * - sin red o error a media búsqueda ⇒ [DestinoDeLaOperacion.REINTENTAR]: el cierre se queda en la cola. Nada se decide a ciegas.
      *
-     * ponytail: lee la primera página del historial (las 20 cerradas más recientes). Si la caja ya no sale ahí, el cierre se queda
-     * en la cola hasta que alguien lo vea; un `GET` por id en el SERVIDOR lo resolvería.
+     * ponytail: recorre el historial página por página (más recientes primero; la caja recién contada suele salir en la primera).
+     * Una caja muy vieja cuesta varias lecturas; un `GET` por id en el SERVIDOR lo haría en una.
      */
     private suspend fun quienCerroLaCaja(sessionId: String, actualAmountCents: Int, note: String?, fotoDeAntes: FotoDeLasCopias): DestinoDeLaOperacion {
-        val caja = try {
-            val request = Request.Builder().url("$baseUrl/history").get().conSello(selloDeLaPasadaEnCurso()).build()
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.leerConTope(request)
-                response.code to (response.body?.string() ?: "")
-            }
-            if (code !in 200..299) {
-                Log.w(TAG, "🔁 Cierre de $sessionId con 404 y el historial contestó $code: sigue en cola")
+        var pagina = 1
+        var caja: JsonObject? = null
+        while (caja == null) {
+            val cajas = try {
+                val request = Request.Builder().url("$baseUrl/history?page=$pagina&pageSize=$CAJAS_POR_PAGINA_DEL_HISTORIAL").get()
+                    .conSello(selloDeLaPasadaEnCurso()).build()
+                val (code, body) = withContext(Dispatchers.IO) {
+                    val response = client.leerConTope(request)
+                    response.code to (response.body?.string() ?: "")
+                }
+                if (code !in 200..299) {
+                    Log.w(TAG, "🔁 Cierre de $sessionId con 404 y la página $pagina del historial contestó $code: sigue en cola")
+                    return DestinoDeLaOperacion.REINTENTAR
+                }
+                json.decodeFromString<JsonObject>(body)["sessions"]!!.jsonArray.mapNotNull { it as? JsonObject }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "🔁 Cierre de $sessionId con 404 y sin la página $pagina del historial (${e.message}): sigue en cola")
                 return DestinoDeLaOperacion.REINTENTAR
             }
-            json.decodeFromString<JsonObject>(body)["sessions"]?.jsonArray
-                ?.mapNotNull { it as? JsonObject }
-                ?.firstOrNull { it["id"]?.jsonPrimitive?.contentOrNull == sessionId }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "🔁 Cierre de $sessionId con 404 y sin historial (${e.message}): sigue en cola")
-            return DestinoDeLaOperacion.REINTENTAR
-        }
-        if (caja == null || caja["status"]?.jsonPrimitive?.contentOrNull != CashDrawerStatus.CLOSED.name) {
-            Log.w(TAG, "🔁 Cierre de $sessionId con 404 y la caja no sale cerrada en el historial: sigue en cola")
-            return DestinoDeLaOperacion.REINTENTAR
+            caja = cajas.firstOrNull { it["id"]?.jsonPrimitive?.contentOrNull == sessionId }
+            if (caja == null && cajas.size < CAJAS_POR_PAGINA_DEL_HISTORIAL) {
+                Log.w(TAG, "⚠️ Cierre de $sessionId con 404 y la caja no está en todo el historial: ya no existe abierta ni cerrada")
+                return DestinoDeLaOperacion.YA_CERRADA
+            }
+            pagina++
         }
         val contado = caja["actualAmount"]?.jsonPrimitive?.doubleOrNull?.let { (it * 100).roundToInt() }
         val quien = caja["closedByStaffId"]?.jsonPrimitive?.contentOrNull

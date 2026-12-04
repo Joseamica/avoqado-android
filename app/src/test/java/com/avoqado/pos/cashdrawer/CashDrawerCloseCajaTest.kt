@@ -1,5 +1,6 @@
 package com.avoqado.pos.cashdrawer
 
+import com.avoqado.pos.cashdrawer.data.CAJAS_POR_PAGINA_DEL_HISTORIAL
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.DestinoDeLaOperacion
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
@@ -70,7 +71,9 @@ class CashDrawerCloseCajaTest {
             val request = firstArg<Request>()
             val path = request.url.encodedPath
             llamadas += LlamadaCapturada(path, request.body?.let { c -> okio.Buffer().also { c.writeTo(it) }.readUtf8() } ?: "")
-            val configurada = rutas().entries.firstOrNull { path.endsWith(it.key) }?.value
+            // Una ruta con `?query` (una página del historial) gana a la de sólo path.
+            val conQuery = request.url.encodedQuery?.let { "$path?$it" } ?: path
+            val configurada = (rutas().entries.firstOrNull { conQuery.endsWith(it.key) } ?: rutas().entries.firstOrNull { path.endsWith(it.key) })?.value
             llamadaFalsa().also { call ->
                 if (configurada == null) {
                     every { call.execute() } throws IOException("sin red: $path")
@@ -307,9 +310,9 @@ class CashDrawerCloseCajaTest {
         assertEquals("CLOSED", dao.getSession(barra)?.status)
     }
 
-    /** #1: con 404, si el historial no se puede leer o no trae la caja, nada se decide: el cierre se queda en la cola. */
+    /** #1: con 404, si el historial no se puede leer, nada se decide: el cierre se queda en la cola. */
     @Test
-    fun `404 sin historial o sin la caja sigue en cola`() = runTest {
+    fun `404 sin historial sigue en cola`() = runTest {
         val dao = FakeCashDrawerDao()
         dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
         val almacen = Almacen()
@@ -323,14 +326,82 @@ class CashDrawerCloseCajaTest {
         assertTrue("el historial falla: sigue en cola", repo.tieneCierrePendiente(barra))
         assertEquals("y el conteo se conserva", 480_000, dao.getSession(barra)?.actualAmountCents)
 
-        historial = 200 to """{"success":true,"sessions":[${cerradaPorOtro(principal, 100.00)}]}"""
-        repo.reproducirPendientes()
-        assertTrue("la caja no sale en el historial: sigue en cola", repo.tieneCierrePendiente(barra))
-
         historial = 500 to "{}"
         repo.reproducirPendientes()
         assertTrue("el historial contesta 500: sigue en cola", repo.tieneCierrePendiente(barra))
         assertFalse(repo.laCerroOtroAparato(barra))
+    }
+
+    /** Una página llena del historial: [n] cajas de otros que no son la buscada. */
+    private fun paginaLlena(desde: Int) = (desde until desde + CAJAS_POR_PAGINA_DEL_HISTORIAL)
+        .joinToString(",") { cerradaPorOtro("ajena-$it", 100.00) }
+
+    private fun pagina(n: Int) = "/cash-drawer/history?page=$n&pageSize=$CAJAS_POR_PAGINA_DEL_HISTORIAL"
+
+    /** 2b: la caja no sale en la página 1 (llena) pero sí en la 2: se aplica la regla de siempre. */
+    @Test
+    fun `404 y la caja aparece en la pagina 2 del historial`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val almacen = Almacen()
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val repo = repo(almacen, cliente(llamadas) {
+            mapOf(
+                "/cash-drawer/close" to noHayCaja,
+                pagina(1) to (200 to """{"success":true,"sessions":[${paginaLlena(0)}]}"""),
+                pagina(2) to (200 to """{"success":true,"sessions":[${cerradaPorOtro(barra, 4700.00)}]}"""),
+            )
+        }, dao)
+
+        val cierre = repo.closeSession(barra, 480_000, null)!!
+
+        assertTrue("otro conteo en la página 2: la cerró otro aparato", cierre.laCerroOtroAparato)
+        assertFalse(repo.tieneCierrePendiente(barra))
+        assertEquals("leyó dos páginas", 2, llamadas.count { it.path.endsWith("/cash-drawer/history") })
+    }
+
+    /** 2b: se acaba el historial (última página incompleta) y la caja no aparece: YA_CERRADA con marca y aviso, nunca un reintento eterno. */
+    @Test
+    fun `404 y se acaba el historial sin la caja es YA_CERRADA`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val almacen = Almacen()
+        val repo = repo(almacen, cliente(mutableListOf()) {
+            mapOf(
+                "/cash-drawer/close" to noHayCaja,
+                pagina(1) to (200 to """{"success":true,"sessions":[${paginaLlena(0)}]}"""),
+                pagina(2) to (200 to """{"success":true,"sessions":[${cerradaPorOtro(principal, 100.00)}]}"""),
+            )
+        }, dao)
+
+        val cierre = repo.closeSession(barra, 480_000, null)!!
+
+        assertTrue(cierre.laCerroOtroAparato)
+        assertFalse("sale de la cola", repo.tieneCierrePendiente(barra))
+        assertTrue("con su marca", repo.laCerroOtroAparato(barra))
+        assertEquals("y su aviso", listOf(barra), repo.avisosDeCajaYaCerradaSinVer())
+    }
+
+    /** 2b: la página 1 llega llena y la 2 falla: nada se decide, el cierre se queda en la cola. */
+    @Test
+    fun `404 y falla la pagina 2 del historial sigue en cola`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val almacen = Almacen()
+        var pagina2: Pair<Int, String>? = null
+        val repo = repo(almacen, cliente(mutableListOf()) {
+            mapOf("/cash-drawer/close" to noHayCaja, pagina(1) to (200 to """{"success":true,"sessions":[${paginaLlena(0)}]}""")) +
+                (pagina2?.let { mapOf(pagina(2) to it) } ?: emptyMap())
+        }, dao)
+
+        repo.closeSession(barra, 480_000, null)!!
+        assertTrue("la página 2 sin red: sigue en cola", repo.tieneCierrePendiente(barra))
+
+        pagina2 = 503 to "{}"
+        repo.reproducirPendientes()
+        assertTrue("la página 2 contesta 503: sigue en cola", repo.tieneCierrePendiente(barra))
+        assertFalse(repo.laCerroOtroAparato(barra))
+        assertTrue(repo.avisosDeCajaYaCerradaSinVer().isEmpty())
     }
 
     /** #3: el cierre quedó en la cola con el id PROVISIONAL, pero la caja ya tiene alias: sale con el id del servidor. */
