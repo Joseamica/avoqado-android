@@ -46,4 +46,18 @@ class RangoDelPeriodoTest {
         assertEquals(Instant.parse("2026-12-05T10:00:00Z"), inicio)
         assertEquals(Instant.parse("2026-12-06T09:59:59.999Z"), fin)
     }
+
+    @Test
+    fun `P2 Personalizado abre en el dia de negocio de hoy, no en la fecha del reloj`() {
+        // 2:28 a. m. del sábado 5 en Tokio (17:28 UTC del 4): todavía es el viernes 4, como «1D» (QA D12 en la SAMSUNG).
+        val tokio = "Asia/Tokyo"
+        val inicial = fechaInicialDelSelector(Instant.parse("2026-12-04T17:28:30Z"), tokio)
+        assertEquals(
+            Instant.parse("2026-12-03T19:00:00Z") to Instant.parse("2026-12-04T18:59:59.999Z"),
+            rangoPersonalizado(inicial, inicial, tokio),
+        )
+        // A las 10:00 de la mañana ya es el día del reloj.
+        val manana = fechaInicialDelSelector(Instant.parse("2026-12-05T01:00:00Z"), tokio)
+        assertEquals(Instant.parse("2026-12-04T19:00:00Z"), rangoPersonalizado(manana, manana, tokio).first)
+    }
 }

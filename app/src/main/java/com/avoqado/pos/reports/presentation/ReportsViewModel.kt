@@ -91,10 +91,10 @@ class ReportsViewModel @Inject constructor(
 
     // MARK: - Custom Date Range
 
-    private val _customStartDate = MutableStateFlow<Long>(System.currentTimeMillis())
+    private val _customStartDate = MutableStateFlow<Long>(fechaInicialDelSelector(Instant.now()))
     val customStartDate: StateFlow<Long> = _customStartDate.asStateFlow()
 
-    private val _customEndDate = MutableStateFlow<Long>(System.currentTimeMillis())
+    private val _customEndDate = MutableStateFlow<Long>(_customStartDate.value)
     val customEndDate: StateFlow<Long> = _customEndDate.asStateFlow()
 
     private val _showCustomDatePicker = MutableStateFlow(false)
@@ -323,6 +323,10 @@ internal fun primerDiaDelPeriodo(periodo: ReportPeriod, hoy: LocalDate, primerDi
  * FECHA que enseña el selector (la del instante en la zona del negocio), venga del calendario (00:00 o 23:59:59.999) o de la hora en
  * que se abrió la pantalla (el extremo que nadie tocó): lo que se ve es lo que se pide.
  */
+/** El día con que abre «Personalizado»: el de negocio de [ahora] (a la 1:30 a. m. todavía es ayer), como «1D». */
+internal fun fechaInicialDelSelector(ahora: Instant, zona: String? = null): Long =
+    DiaDeNegocio.inicio(DiaDeNegocio.de(ahora, zona), zona).toEpochMilli()
+
 internal fun rangoPersonalizado(desdeMillis: Long, hastaMillis: Long, zona: String? = null): Pair<Instant, Instant> {
     fun fecha(millis: Long) = VenueTimeZone.at(Instant.ofEpochMilli(millis), zona).toLocalDate()
     return DiaDeNegocio.inicio(fecha(desdeMillis), zona) to DiaDeNegocio.fin(fecha(hastaMillis), zona)
