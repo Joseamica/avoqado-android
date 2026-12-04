@@ -537,7 +537,12 @@ fun TablesScreen(
                                 .clickable {
                                     showBulkMover = false
                                     viewModel.bulkMover(source, t.id) { ok, msg ->
-                                        viewModel.showMessage(msg)
+                                        // D19: lo encolado (sin red) es aviso neutral, no «movida»; un rechazo, fallo.
+                                        when {
+                                            !ok -> viewModel.showError(msg)
+                                            msg == com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR -> viewModel.showAviso(msg)
+                                            else -> viewModel.showMessage(msg)
+                                        }
                                     }
                                     exitSelection()
                                 }
