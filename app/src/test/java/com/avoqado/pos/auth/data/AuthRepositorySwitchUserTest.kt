@@ -24,6 +24,8 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -315,5 +317,22 @@ class AuthRepositorySwitchUserTest {
 
         assertEquals("MANAGER", r.role)
         assertEquals("Ana", r.firstName)
+    }
+
+    /**
+     * hz:4e87da3e:D15: con el SERVIDOR que acepta y no contesta, la CAJERA esperaba ~40 s (plazo general de 30 s + reintento) antes de
+     * «Sin conexión…». Ahora el PIN tiene un tope total de [PLAZO_DEL_PIN_MS]; si vence, la caja se queda con quien estaba (D2: el
+     * SERVIDOR deja la sesión nueva pendiente y no saca a nadie).
+     */
+    @Test
+    fun `P1 con el SERVIDOR mudo el PIN se rinde al tope y la caja se queda con quien estaba`() = runTest {
+        every { secureStorage.venueId } returns "venue-1"
+        coEvery { apiService.switchUser("venue-1", SwitchUserRequest("9335")) } coAnswers { awaitCancellation() }
+
+        val r = repository.switchUser("9335")
+
+        assertEquals(SwitchUserResult.Error("Sin conexión. Para cambiar de usuario necesitas internet."), r)
+        assertEquals(PLAZO_DEL_PIN_MS, currentTime)
+        verify(exactly = 0) { secureStorage.instalarSiSigue(any(), any()) }
     }
 }
