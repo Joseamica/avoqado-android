@@ -47,6 +47,9 @@ import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 
 private const val TAG = "💰 CashDrawerVM"
 
+/** Lo que ve el cajero cuando el servidor dice que la caja que contó ya la había cerrado otro aparato (hz:de3ca3e4:D1). */
+internal const val MENSAJE_CAJA_YA_CERRADA = "Esta caja ya la había cerrado otro aparato. Tu conteo no se guardó."
+
 enum class CashDrawerSection(val label: String) {
     // "Turno en curso": el encabezado de la pantalla ya dice "Turno de caja" (decisión del
     // founder, 27-ago/2-sep) — dejar esta pestaña como "Caja en curso" se leía inconsistente
@@ -687,26 +690,51 @@ class CashDrawerViewModel @Inject constructor(
         val session: CashDrawerSessionEntity,
         val events: List<CashDrawerEventEntity>,
         val confirmado: Boolean,
+        /**
+         * El servidor dijo que esta caja ya la había cerrado otro aparato (`YA_CERRADA`, hz:de3ca3e4:D1): este conteo no se
+         * guardó. La pantalla no enseña el corte y dice [MENSAJE_CAJA_YA_CERRADA]; D6 lo usa para no pedir que se retire nada.
+         */
+        val yaLaHabiaCerradoOtroAparato: Boolean = false,
     )
+
+    /** La caja que se está contando: la fija la hoja de cierre al abrirse y es la que se cierra, aunque la mostrada cambie. */
+    private var cajaContada: String? = null
+
+    /** Se llama al abrir la hoja de cierre, ANTES de recargar: fija el id de la caja que se va a contar (hz:de3ca3e4:D1). */
+    fun abrirHojaDeCierre() {
+        cajaContada = _currentSession.value?.id
+    }
 
     /** `null` = no se pudo cerrar; el motivo queda en [errorMessage]. */
     suspend fun closeSession(actualAmountCents: Int, note: String?): CorteCerrado? {
+        val caja = cajaContada ?: run {
+            errorMessage.value = "No hay una caja abierta en este aparato."
+            return null
+        }
         return try {
-            val cerrada = repository.closeSession(actualAmountCents, note)
-            _currentSession.value = null
-            _events.value = emptyList()
-            _expectedAmountCents.value = 0
-            if (cerrada == null) {
-                errorMessage.value = "No hay una caja abierta en este aparato."
+            val cerrada = repository.closeSession(caja, actualAmountCents, note)
+            val yaCerrada = repository.laCerroOtroAparato(cerrada?.id ?: caja)
+            val fila = cerrada ?: repository.getSession(caja)?.takeIf { yaCerrada }
+            if (yaCerrada) errorMessage.value = MENSAJE_CAJA_YA_CERRADA
+            if (fila == null) {
+                if (!yaCerrada) errorMessage.value = "La caja que contabas ya no está abierta en este aparato. Revisa la caja y vuelve a contar."
                 return null
             }
-            Log.d(TAG, "✅ Session closed")
-            val confirmado = !repository.tieneCierrePendiente(cerrada.id)
-            _confirmadoConServidor.value = confirmado
+            // Sólo se quita de la pantalla si es la que se ve: si el sondeo trajo otra a media hoja, ésa sigue.
+            if (_currentSession.value?.id == caja || _currentSession.value?.id == fila.id) {
+                _currentSession.value = null
+                _events.value = emptyList()
+                _expectedAmountCents.value = 0
+            }
+            cajaContada = null
+            Log.d(TAG, if (yaCerrada) "🔒 La caja ${fila.id} ya la había cerrado otro aparato" else "✅ Session closed")
+            val confirmado = !yaCerrada && !repository.tieneCierrePendiente(fila.id)
+            if (!yaCerrada) _confirmadoConServidor.value = confirmado
             CorteCerrado(
-                session = repository.getSession(cerrada.id) ?: cerrada,
-                events = repository.getEvents(cerrada.id),
+                session = repository.getSession(fila.id) ?: fila,
+                events = repository.getEvents(fila.id),
                 confirmado = confirmado,
+                yaLaHabiaCerradoOtroAparato = yaCerrada,
             )
         } catch (e: Exception) {
             Log.e(TAG, "❌ Error closing session: ${e.message}")

@@ -698,7 +698,7 @@ class CashDrawerAperturaDurableTest {
         assertEquals(DestinoDeLaOperacion.REINTENTAR, clasificarRespuestaDelServer("PAY_OUT", 503))
         assertEquals(DestinoDeLaOperacion.REINTENTAR, clasificarRespuestaDelServer("PAY_OUT", 429))
         assertEquals(DestinoDeLaOperacion.REINTENTAR, clasificarRespuestaDelServer("PAY_OUT", 404))
-        assertEquals("un cierre 404 ya estaba cerrado", DestinoDeLaOperacion.CONFIRMADA, clasificarRespuestaDelServer("CLOSE", 404))
+        assertEquals("un cierre 404 ya estaba cerrado (otro aparato)", DestinoDeLaOperacion.YA_CERRADA, clasificarRespuestaDelServer("CLOSE", 404))
         assertEquals(DestinoDeLaOperacion.RECHAZADA, clasificarRespuestaDelServer("PAY_OUT", 400))
     }
 

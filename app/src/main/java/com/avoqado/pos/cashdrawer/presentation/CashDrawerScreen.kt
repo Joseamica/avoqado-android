@@ -238,7 +238,7 @@ private fun TabletCashDrawerLayout(
                 onPayOut = { viewModel.tocarRetiro() },
                 // Antes de contar se vuelve a preguntar al servidor: el esperado tiene que incluir
                 // lo que él escribió mientras la pantalla estaba abierta.
-                onCloseDrawer = { viewModel.alEntrar(); showCloseSheet = true },
+                onCloseDrawer = { viewModel.abrirHojaDeCierre(); viewModel.alEntrar(); showCloseSheet = true },
                 onSessionTap = { session ->
                     viewModel.loadEventsForSession(session.id) { events ->
                         reportSession = session
@@ -306,8 +306,9 @@ private fun TabletCashDrawerLayout(
                     // con una foto tomada antes de cerrar: si lo aceptó, ya trae los movimientos que
                     // sólo él conocía y su diferencia. Sólo se enseña si el cierre se registró.
                     val corte = viewModel.closeSession(actualCents, note)
-                    if (corte != null) {
-                        showCloseSheet = false
+                    // Si otro aparato ya la había cerrado no hay corte que enseñar: el aviso lo dice (errorMessage).
+                    if (corte != null) showCloseSheet = false
+                    if (corte != null && !corte.yaLaHabiaCerradoOtroAparato) {
                         reportSession = corte.session
                         reportEvents = corte.events
                         reportSinConfirmar = !corte.confirmado
@@ -530,7 +531,7 @@ private fun PhoneCashDrawerLayout(
                     onPayOut = { viewModel.tocarRetiro() },
                     // Antes de contar se vuelve a preguntar al servidor: el esperado tiene que incluir
                     // lo que él escribió mientras la pantalla estaba abierta.
-                    onCloseDrawer = { viewModel.alEntrar(); showCloseSheet = true },
+                    onCloseDrawer = { viewModel.abrirHojaDeCierre(); viewModel.alEntrar(); showCloseSheet = true },
                     onSessionTap = { session ->
                         viewModel.loadEventsForSession(session.id) { events ->
                             reportSession = session
@@ -641,8 +642,9 @@ private fun PhoneCashDrawerLayout(
                     // con una foto tomada antes de cerrar: si lo aceptó, ya trae los movimientos que
                     // sólo él conocía y su diferencia. Sólo se enseña si el cierre se registró.
                     val corte = viewModel.closeSession(actualCents, note)
-                    if (corte != null) {
-                        showCloseSheet = false
+                    // Si otro aparato ya la había cerrado no hay corte que enseñar: el aviso lo dice (errorMessage).
+                    if (corte != null) showCloseSheet = false
+                    if (corte != null && !corte.yaLaHabiaCerradoOtroAparato) {
                         reportSession = corte.session
                         reportEvents = corte.events
                         reportSinConfirmar = !corte.confirmado

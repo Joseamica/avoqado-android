@@ -41,13 +41,13 @@ class CashDrawerRespuestaDelServerTest {
      * 🔴 El 404 significa lo CONTRARIO según la operación, y confundirlos cuesta dinero
      * en las dos direcciones.
      *
-     * En un CIERRE quiere decir "esa caja ya no está abierta": ya está cerrada, no hay nada
-     * que reintentar. En un RETIRO quiere decir "no conozco esa caja" — porque su apertura
+     * En un CIERRE quiere decir "esa caja ya no está abierta": la cerró otro aparato, no hay nada
+     * que reintentar, pero tampoco es un cierre bueno (`YA_CERRADA`, Task 14). En un RETIRO quiere decir "no conozco esa caja" — porque su apertura
      * todavía no ha llegado —, y descartarlo borraría un retiro real.
      */
     @Test
     fun `el 404 cierra el cierre pero conserva el movimiento`() {
-        assertEquals(DestinoDeLaOperacion.CONFIRMADA, clasificarRespuestaDelServer("CLOSE", 404))
+        assertEquals(DestinoDeLaOperacion.YA_CERRADA, clasificarRespuestaDelServer("CLOSE", 404))
         assertEquals(DestinoDeLaOperacion.REINTENTAR, clasificarRespuestaDelServer("PAY_OUT", 404))
         assertEquals(DestinoDeLaOperacion.REINTENTAR, clasificarRespuestaDelServer("PAY_IN", 404))
     }

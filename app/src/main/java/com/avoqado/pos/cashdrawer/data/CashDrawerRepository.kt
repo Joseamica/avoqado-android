@@ -200,8 +200,15 @@ private data class CloseDrawerRequest(val actualAmount: Double, val note: String
  * 🔴 Una APERTURA no pasa por aquí: su contrato es distinto y vive en [clasificarApertura].
  * Mezclarlas fue el defecto C2 — el 409 de una apertura significa «ya hay un turno abierto», que
  * NO es un rechazo, mientras que en un retiro sí lo es.
+ *
+ * [YA_CERRADA] sólo sale de un CIERRE (404, hz:de3ca3e4:D1): esa caja ya la cerró otro aparato. No es un cierre bueno —este
+ * conteo no quedó en el servidor— ni se reintenta: sale de la cola y la caja queda cerrada aquí sin firmar
+ * ([CashDrawerRepository.laCerroOtroAparato]).
  */
-internal enum class DestinoDeLaOperacion { CONFIRMADA, REINTENTAR, RECHAZADA }
+internal enum class DestinoDeLaOperacion { CONFIRMADA, REINTENTAR, RECHAZADA, YA_CERRADA }
+
+/** La nota de una caja que este aparato ve cerrada pero cuyo cierre firmó OTRO aparato (D9 y [DestinoDeLaOperacion.YA_CERRADA]). */
+internal const val NOTA_CERRADA_EN_OTRO_APARATO = "Cerrada en otro aparato"
 
 /**
  * 🔴 D7 (hz:ddfcd1d0:D7; founder, 2-dic: «A», 15 s): tope de cada LECTURA de la caja al servidor (caja abierta, historial y
@@ -278,10 +285,10 @@ internal fun clasificarRespuestaDelServer(
     code in 200..299 -> DestinoDeLaOperacion.CONFIRMADA
     // El código de negocio se lee ANTES del 409 genérico, que si no se lo tragaría.
     code == 409 && codigoDelServidor == CODIGO_CIERRE_EN_PROCESO -> DestinoDeLaOperacion.REINTENTAR
-    // El 404 dice lo contrario según la operación: para un CIERRE es "ya estaba cerrada"
-    // (nada que reintentar); para un movimiento es "aún no conozco esa caja", y descartarlo
-    // borraría un retiro real.
-    code == 404 -> if (kind == "CLOSE") DestinoDeLaOperacion.CONFIRMADA else DestinoDeLaOperacion.REINTENTAR
+    // El 404 dice lo contrario según la operación: para un CIERRE es "esa caja ya la cerró otro
+    // aparato" (nada que reintentar, pero este conteo NO quedó: hz:de3ca3e4:D1); para un movimiento
+    // es "aún no conozco esa caja", y descartarlo borraría un retiro real.
+    code == 404 -> if (kind == "CLOSE") DestinoDeLaOperacion.YA_CERRADA else DestinoDeLaOperacion.REINTENTAR
     code in RECHAZOS_DEFINITIVOS -> DestinoDeLaOperacion.RECHAZADA
     // Todo lo demás se reintenta: sin red (0), 5xx, 408 y 429 ("vas muy rápido" / "se agotó el
     // tiempo"), 401 (token vencido) y cualquier 4xx que no esté en la lista de arriba.
@@ -1299,7 +1306,7 @@ class CashDrawerRepository @Inject constructor(
 
     private suspend fun cerrarLasQueCerroOtroAparato(candidatas: List<String>) {
         candidatas.forEach { id ->
-            if (dao.marcarCerradaEnOtroAparato(id, System.currentTimeMillis(), "Cerrada en otro aparato") > 0) {
+            if (dao.marcarCerradaEnOtroAparato(id, System.currentTimeMillis(), NOTA_CERRADA_EN_OTRO_APARATO) > 0) {
                 Log.w(TAG, "🔒 La caja $id ya no está abierta en el servidor: se cerró en otro aparato")
             }
         }
@@ -2328,7 +2335,8 @@ class CashDrawerRepository @Inject constructor(
                     deshacerRechazo(op, comprobante, mensaje, sucursal)
                     ResultadoDelRetiro.Rechazado(mensaje)
                 }
-                DestinoDeLaOperacion.REINTENTAR -> {
+                // YA_CERRADA sólo sale de un CIERRE; aquí nunca llega, y si llegara lo conservador es seguir en la cola.
+                DestinoDeLaOperacion.REINTENTAR, DestinoDeLaOperacion.YA_CERRADA -> {
                     Log.w(TAG, "🔁 Pay-out sin confirmar ($code); sigue en cola — $body")
                     ResultadoDelRetiro.Hecho(event, autorizadoPor = null, confirmado = false)
                 }
@@ -2529,8 +2537,18 @@ class CashDrawerRepository @Inject constructor(
 
     // MARK: - Close Session
 
-    suspend fun closeSession(actualAmountCents: Int, note: String?): CashDrawerSessionEntity? {
-        val session = getOpenSession() ?: return null
+    /**
+     * Cierra la caja [sessionId], la que se CONTÓ (la hoja de cierre fija su id al abrirse), nunca «la abierta de la sucursal»:
+     * con varias cajas abiertas, o si el sondeo trajo otra a media hoja, se cerraba la equivocada (hz:de3ca3e4:D1).
+     *
+     * Si la caja contada nació sin red y a media hoja el servidor confirmó ESA apertura, su fila local ya se mudó al id del
+     * servidor: se encuentra por el alias ([AliasDeCaja]). `null` = esa caja ya no está abierta aquí (la cerró otro aparato, ver
+     * [laCerroOtroAparato], o se fundió con la de otro aparato): no se cierra nada.
+     */
+    suspend fun closeSession(sessionId: String, actualAmountCents: Int, note: String?): CashDrawerSessionEntity? {
+        val session = (listOf(sessionId) + aliasDeCajas().filter { it.local == sessionId }.mapNotNull { it.servidor })
+            .firstNotNullOfOrNull { id -> dao.getSession(id)?.takeIf { it.status == CashDrawerStatus.OPEN.name && it.venueId == venueId } }
+            ?: return null
         val expected = computeExpectedAmount(session.id, session.startingAmountCents)
         val overShort = actualAmountCents - expected
 
@@ -3302,6 +3320,8 @@ class CashDrawerRepository @Inject constructor(
             }
             when (destino) {
                 DestinoDeLaOperacion.CONFIRMADA -> { quitar(op); confirmados++ }
+                // Otro aparato ya la cerró: sale de la cola (no se reintenta ni atora lo que sigue) y queda cerrada sin firmar.
+                DestinoDeLaOperacion.YA_CERRADA -> { quitar(op); cerradaSinFirmar(op.sessionId) }
                 // 🔴 REINTENTAR detiene la corrida: lo que viene después es POSTERIOR en el tiempo
                 // y mandarlo adelantaría, por ejemplo, la apertura de la caja siguiente al cierre
                 // de ésta. Es exactamente C1.
@@ -3378,9 +3398,9 @@ class CashDrawerRepository @Inject constructor(
     }
 
     /**
-     * `true` = el server tiene la caja cerrada (2xx, o 404 "no hay caja abierta": ya estaba
-     * cerrada, no hay nada que reintentar). `false` = no se pudo confirmar: sin red, 5xx, o 409
-     * porque otra terminal la está cerrando en este instante.
+     * CONFIRMADA = el server aceptó ESTE cierre (2xx). YA_CERRADA = 404 «no hay una caja abierta»: la cerró otro aparato y este
+     * conteo no quedó (nada que reintentar). REINTENTAR = no se pudo confirmar: sin red, 5xx, o 409 porque otra terminal la está
+     * cerrando en este instante.
      */
     private suspend fun fireApiClose(sessionId: String, actualAmountCents: Int, note: String?): DestinoDeLaOperacion {
         return try {
@@ -3449,6 +3469,34 @@ class CashDrawerRepository @Inject constructor(
     }
 
     suspend fun getSession(sessionId: String): CashDrawerSessionEntity? = dao.getSession(sessionId)
+
+    /**
+     * ¿El cierre de esta caja lo firmó OTRO aparato? (hz:de3ca3e4:D1) Sí si el servidor contestó [DestinoDeLaOperacion.YA_CERRADA]
+     * a su cierre, o si el sondeo la encontró cerrada antes (D9). La pantalla lo lee para decir «Tu conteo no se guardó» (y D6,
+     * para no pedir que se retire nada). Mira también la caja del servidor de su alias, como [closeSession].
+     */
+    suspend fun laCerroOtroAparato(sessionId: String): Boolean =
+        (listOf(sessionId) + aliasDeCajas().filter { it.local == sessionId }.mapNotNull { it.servidor }).any { id ->
+            dao.getSession(id)?.let { it.status == CashDrawerStatus.CLOSED.name && it.closingNote == NOTA_CERRADA_EN_OTRO_APARATO } == true
+        }
+
+    /**
+     * El servidor contestó que la caja ya estaba cerrada ([DestinoDeLaOperacion.YA_CERRADA]): queda cerrada aquí, pero sin el conteo
+     * de este aparato como si el servidor lo hubiera aceptado. El conteo sigue en su evento CLOSE local, como evidencia.
+     */
+    private suspend fun cerradaSinFirmar(sessionId: String) {
+        val fila = dao.getSession(sessionId) ?: return
+        dao.updateSession(
+            fila.copy(
+                status = CashDrawerStatus.CLOSED.name,
+                closedAt = fila.closedAt ?: System.currentTimeMillis(),
+                actualAmountCents = null,
+                overShortCents = null,
+                closingNote = NOTA_CERRADA_EN_OTRO_APARATO,
+            ),
+        )
+        Log.w(TAG, "🔒 La caja $sessionId ya la había cerrado otro aparato: este conteo no se guardó en el servidor")
+    }
 
     suspend fun computeExpectedAmount(sessionId: String, startingAmountCents: Int): Int {
         val cashSales = dao.sumEventsByType(sessionId, CashDrawerEventType.CASH_SALE.name)
