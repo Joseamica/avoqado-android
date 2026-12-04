@@ -169,6 +169,15 @@ class InventoryRepositoryRecepcionTest {
     }
 
     @Test
+    fun `un 200 con success false no da por recibido`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"success":false,"message":"Mantenimiento"}"""))
+        val r = repo.receivePurchaseOrder("po-1", dos)
+        recepcion()
+
+        assertTrue(r.exceptionOrNull() is RecepcionEnDuda)
+    }
+
+    @Test
     fun `descartar borra el pendiente y el siguiente envio lleva otro numero`() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         repo.receivePurchaseOrder("po-1", dos)

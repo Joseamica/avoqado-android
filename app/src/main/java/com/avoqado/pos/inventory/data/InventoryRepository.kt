@@ -992,9 +992,9 @@ class InventoryRepository @Inject constructor(
             }
 
             // Un 2xx que no trae JSON no es del SERVIDOR (página de un intermediario): no prueba que entró (r4 #4).
+            // Tampoco un JSON con `success: false` (r5 #3).
             val esJson = try {
-                org.json.JSONObject(body)
-                true
+                org.json.JSONObject(body).optBoolean("success", true)
             } catch (_: Exception) {
                 false
             }
