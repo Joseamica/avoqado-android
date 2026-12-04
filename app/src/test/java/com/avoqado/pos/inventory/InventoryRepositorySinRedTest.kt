@@ -4,6 +4,9 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.inventory.data.InventoryRepository
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -43,19 +46,39 @@ class InventoryRepositorySinRedTest {
         apagado.shutdown()
 
         assertTrue(repo.fetchStockOverview().isFailure)
+        assertTrue(repo.fetchRawMaterials().isFailure)
         assertTrue(repo.fetchStockCounts().isFailure)
         assertTrue(repo.existenciasSinRed.value)
+        assertTrue(repo.insumosSinRed.value)
         assertTrue(repo.conteosSinRed.value)
+        assertFalse("la lectura ya terminó", repo.conteosCargando.value)
 
         server.start()
         System.setProperty("avoqado.test.baseUrl", server.url("/api/v1").toString().trimEnd('/'))
         server.enqueue(MockResponse().setBody("""{"success":true,"items":[],"pagination":{"page":1,"pageSize":100,"total":0,"totalPages":0}}"""))
+        server.enqueue(MockResponse().setBody("""{"success":true,"rawMaterials":[]}"""))
         server.enqueue(MockResponse().setBody("""{"success":true,"counts":[]}"""))
 
         assertTrue(repo.fetchStockOverview().isSuccess)
+        assertTrue(repo.fetchRawMaterials().isSuccess)
         assertTrue(repo.fetchStockCounts().isSuccess)
         assertFalse("una lista vacía DE VERDAD sí dice «No hay…»", repo.existenciasSinRed.value)
+        assertFalse(repo.insumosSinRed.value)
         assertFalse(repo.conteosSinRed.value)
+    }
+
+    // Codex r1 #4: con el servidor lento la lista vacía decía «Crea tu primer conteo» mientras la lectura iba en camino.
+    @Test
+    fun `P2 D27 mientras la primera lectura de conteos va en camino la lista dice que esta cargando`() = runBlocking {
+        server.start()
+        System.setProperty("avoqado.test.baseUrl", server.url("/api/v1").toString().trimEnd('/'))
+        server.enqueue(MockResponse().setBody("""{"success":true,"counts":[]}""").setHeadersDelay(1, TimeUnit.SECONDS))
+
+        val lectura = async(Dispatchers.IO) { repo.fetchStockCounts() }
+        delay(300)
+        assertTrue(repo.conteosCargando.value)
+        assertTrue(lectura.await().isSuccess)
+        assertFalse(repo.conteosCargando.value)
     }
 
     @Test

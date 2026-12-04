@@ -235,6 +235,12 @@ class InventoryRepository @Inject constructor(
     val existenciasSinRed: StateFlow<Boolean> = _existenciasSinRed.asStateFlow()
     private val _conteosSinRed = MutableStateFlow(false)
     val conteosSinRed: StateFlow<Boolean> = _conteosSinRed.asStateFlow()
+    /** Los insumos se leen aparte y pueden fallar solos (Codex r1 #5). */
+    private val _insumosSinRed = MutableStateFlow(false)
+    val insumosSinRed: StateFlow<Boolean> = _insumosSinRed.asStateFlow()
+    /** La lista de conteos está vacía y su lectura va en camino: no se invita a crear uno que quizá ya existe (Codex r1 #4). */
+    private val _conteosCargando = MutableStateFlow(false)
+    val conteosCargando: StateFlow<Boolean> = _conteosCargando.asStateFlow()
 
     fun clearCache() {
         // Lo que venga en camino es de la sucursal que se deja: no se aplica al llegar.
@@ -250,6 +256,8 @@ class InventoryRepository @Inject constructor(
         _isLoading.value = false
         _existenciasSinRed.value = false
         _conteosSinRed.value = false
+        _insumosSinRed.value = false
+        _conteosCargando.value = false
     }
 
     /** El venue activo. La pantalla del conteo llavea con esto su borrador en disco. */
@@ -429,15 +437,18 @@ class InventoryRepository @Inject constructor(
                     )
                 }
                 rawMaterialIdSet = result.rawMaterials.map { it.id }.toSet()
+                _insumosSinRed.value = false
                 Log.d("📦", "✅ Loaded ${rawMaterialIdSet.size} raw materials")
                 Result.success(Unit)
             } else {
                 if (estaConsulta != ultimaConsultaDeInsumos.get()) return Result.success(Unit)
+                _insumosSinRed.value = false
                 Log.e("📦", "❌ Raw materials fetch failed: HTTP $code")
                 Result.failure(Exception("Raw materials HTTP $code"))
             }
         } catch (e: Exception) {
             if (estaConsulta != ultimaConsultaDeInsumos.get() || sucursal != generacionDeSucursal.get()) return Result.success(Unit)
+            _insumosSinRed.value = ServerErrorText.isOffline(e)
             Log.e("📦", "❌ Raw materials fetch error: ${e.message}")
             Result.failure(e)
         }
@@ -449,6 +460,7 @@ class InventoryRepository @Inject constructor(
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val estaConsulta = ultimaConsultaDeConteos.incrementAndGet()
         val sucursal = generacionDeSucursal.get()
+        _conteosCargando.value = _stockCounts.value.isEmpty()
 
         return try {
             val request = Request.Builder()
@@ -482,6 +494,8 @@ class InventoryRepository @Inject constructor(
                 _conteosSinRed.value = ServerErrorText.isOffline(e)
             }
             falloDeConteos(estaConsulta, sucursal, e)
+        } finally {
+            if (estaConsulta == ultimaConsultaDeConteos.get()) _conteosCargando.value = false
         }
     }
 

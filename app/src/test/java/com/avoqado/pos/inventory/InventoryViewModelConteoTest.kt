@@ -1688,7 +1688,8 @@ class InventoryViewModelConteoTest {
         val cambios = MutableSharedFlow<com.avoqado.pos.inventory.data.CambioDeSyncDeInventario>()
         val coordinator = mockk<InventoryCountSyncCoordinator>(relaxed = true)
         every { coordinator.cambios } returns cambios
-        coEvery { coordinator.descartarManualmente(VENUE, "full-1") } returns true
+        // hz:fadcb147:D26: viaja la revisión del conteo abierto (4), por si no hay borrador.
+        coEvery { coordinator.descartarManualmente(VENUE, "full-1", 4) } returns true
         val vm = buildViewModel(coordinator = coordinator)
         var lecturas = 0
         coEvery { repository.fetchStockCounts() } coAnswers { lecturas++; Result.success(Unit) }

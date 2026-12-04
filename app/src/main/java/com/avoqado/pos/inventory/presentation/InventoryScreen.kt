@@ -620,9 +620,10 @@ private fun SectionContent(
                 val rawMaterials by viewModel.countableRawMaterials.collectAsState()
                 val searchQuery by viewModel.searchQuery.collectAsState()
                 val sortOption by viewModel.sortOption.collectAsState()
-                val sinRed by viewModel.existenciasSinRed.collectAsState()
+                val productosSinRed by viewModel.existenciasSinRed.collectAsState()
+                val insumosSinRed by viewModel.insumosSinRed.collectAsState()
                 StockOverviewContent(
-                    sinRed = sinRed,
+                    sinRed = productosSinRed || insumosSinRed,
                     items = stockItems,
                     rawMaterials = rawMaterials,
                     searchQuery = searchQuery,
@@ -996,6 +997,7 @@ private fun StockCountsContent(
     val resultadoNoAplicado by viewModel.resultadoNoAplicado.collectAsState()
     val conteoSinComprobar by viewModel.conteoSinComprobar.collectAsState()
     val sinRed by viewModel.conteosSinRed.collectAsState()
+    val cargando by viewModel.conteosCargando.collectAsState()
     // Se relee al volver a la lista: el borrador pudo nacer o morir en la pantalla
     // de conteo, y el StateFlow no se entera de un cambio hecho en disco.
     LaunchedEffect(Unit) { viewModel.refrescarBorradorLocal() }
@@ -1020,14 +1022,16 @@ private fun StockCountsContent(
         // a los hijos SIN peso contra el alto que queda, no contra el total. El
         // trade-off real es el inverso: `weight` colapsa a 0 de alto bajo un padre de
         // altura no acotada —un `verticalScroll`—, y los dos padres de aqui la acotan.)
-        if (counts.isEmpty() && sinRed) {
-            // Sin «Crea tu primer conteo» ni el botón: el conteo puede existir y no se ve (hz:fadcb147:D27).
+        if (counts.isEmpty() && (sinRed || cargando)) {
+            // Sin «Crea tu primer conteo» ni el botón: el conteo puede existir y no se ve (hz:fadcb147:D27). El SERVIDOR deja
+            // crear un segundo «Conteo completo» con otro en progreso. Desplazable para que el gesto de refrescar funcione.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
                 contentAlignment = Alignment.Center,
-            ) { AvisoSinRed(SIN_RED_CONTEOS) }
+            ) { if (sinRed) AvisoSinRed(SIN_RED_CONTEOS) else CircularProgressIndicator() }
         } else if (counts.isEmpty()) {
             Box(
                 modifier = Modifier

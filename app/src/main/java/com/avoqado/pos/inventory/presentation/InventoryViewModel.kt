@@ -148,7 +148,9 @@ class InventoryViewModel @Inject constructor(
     val isLoading = repository.isLoading
     /** hz:fadcb147:D27/D28 — la lista vacía es por falta de red, no porque no haya nada. */
     val existenciasSinRed = repository.existenciasSinRed
+    val insumosSinRed = repository.insumosSinRed
     val conteosSinRed = repository.conteosSinRed
+    val conteosCargando = repository.conteosCargando
 
     private val _selectedSection = MutableStateFlow(InventorySection.OVERVIEW)
     val selectedSection: StateFlow<InventorySection> = _selectedSection.asStateFlow()
