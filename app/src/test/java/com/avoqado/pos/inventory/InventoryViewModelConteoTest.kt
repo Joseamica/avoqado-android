@@ -20,6 +20,7 @@ import com.avoqado.pos.inventory.data.model.StockCountType
 import com.avoqado.pos.inventory.data.model.StockItem
 import com.avoqado.pos.inventory.domain.StockRefresher
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
+import com.avoqado.pos.inventory.presentation.sugerenciasDelConteo
 import com.avoqado.pos.scale.ScaleSettingsRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -434,6 +435,24 @@ class InventoryViewModelConteoTest {
         conectado.value = false; conectado.value = true
         assertTrue(store.cancelaciones.isEmpty())
         coVerify(exactly = 2) { repository.cancelStockCount("full-1") }
+    }
+
+    @Test
+    fun `el buscador del conteo NO ofrece un articulo por receta, y si los insumos y lo contable`() {
+        val porReceta = StockItem(id = "r1", name = "Latte grande", onHand = 0.0, inventoryMethod = "RECIPE")
+        val porPieza = StockItem(id = "q1", name = "Latte en lata", onHand = 4.0, inventoryMethod = "QUANTITY")
+        val sinMetodo = StockItem(id = "s1", name = "Latte sin metodo", onHand = 2.0)
+        val leche = StockItem(id = "i1", name = "Leche para latte", onHand = 9.0, categoryName = "Insumo")
+        val ofrecidos = sugerenciasDelConteo(
+            catalogo = listOf(porReceta, porPieza, sinMetodo),
+            insumos = listOf(leche),
+            yaEnElConteo = emptySet(),
+            texto = "latte",
+        )
+        assertEquals(listOf("q1", "s1", "i1"), ofrecidos.map { it.id })
+        // Lo que ya está en el conteo y el buscador vacío siguen igual que antes.
+        assertEquals(listOf("s1", "i1"), sugerenciasDelConteo(listOf(porReceta, porPieza, sinMetodo), listOf(leche), setOf("q1"), "latte").map { it.id })
+        assertTrue(sugerenciasDelConteo(listOf(porPieza), listOf(leche), emptySet(), "  ").isEmpty())
     }
 
     @Test
