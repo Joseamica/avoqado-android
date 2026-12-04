@@ -31,6 +31,7 @@ import io.mockk.coEvery
 import org.junit.Assert.assertFalse
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.collect
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -169,6 +170,83 @@ class CartViewModelTarjetaEscaneadaTest {
             assertEquals(ScannedBarcodeResult.TarjetaDeClienteSinLeer(motivo),createViewModel().resolveScannedBarcode(pase))
         }
     }
+    /**
+     * D8 (hz:ca384958): con WiFi lento la lectura tarda 7–9 s y el carrito no decía nada; la cajera volvía a escanear. Mientras se lee,
+     * el carrito sabe que está «Buscando cliente…» y la MISMA tarjeta otra vez no vuelve a preguntar.
+     */
+    @Test fun `P1 D8 mientras se lee la tarjeta el carrito lo sabe y la misma tarjeta otra vez no vuelve a preguntar`() = runTest {
+        val pase = "a1".repeat(24)
+        val tarjeta = com.avoqado.pos.loyalty.data.WalletScanResponse(found = true, customer = com.avoqado.pos.loyalty.data.ScannedCustomer(id = "c1", firstName = "Ana"))
+        val servidor = kotlinx.coroutines.CompletableDeferred<LecturaDeTarjeta>()
+        coEvery { wallet.escanear(pase) } coAnswers { servidor.await() }
+        val vm = createViewModel()
+
+        val primera = async { vm.resolveScannedBarcode(pase) }
+        runCurrent()
+        assertEquals("la lectura está en vuelo", listOf(pase), vm.tarjetasEnLectura.value.map { it.tarjeta })
+
+        assertEquals(ScannedBarcodeResult.YaSeEstaLeyendo, vm.resolveScannedBarcode(pase))
+        coVerify(exactly = 1) { wallet.escanear(pase) }
+
+        servidor.complete(LecturaDeTarjeta.Leida(tarjeta))
+        assertEquals(ScannedBarcodeResult.CustomerCardFound(tarjeta), primera.await())
+        assertTrue("ya no se lee nada", vm.tarjetasEnLectura.value.isEmpty())
+        assertFalse(vm.hayConsultasDeCodigo)
+    }
+
+    /**
+     * Codex r1 #2: la venta tenía a Beto, la cajera escanea a Ana y toca «Vaciar» mientras se lee. La pantalla descarta la primera
+     * lectura (el cliente cambió), así que la segunda de Ana para la venta nueva SÍ tiene que preguntar.
+     */
+    @Test fun `D8 si el cliente de la venta cambio a media lectura, la misma tarjeta otra vez si pregunta`() = runTest {
+        val pase = "a1".repeat(24)
+        val servidor = kotlinx.coroutines.CompletableDeferred<LecturaDeTarjeta>()
+        coEvery { wallet.escanear(pase) } coAnswers { servidor.await() }
+        val vm = createViewModel()
+        vm.setSelectedCustomer("beto", "Beto")
+
+        val primera = async { vm.resolveScannedBarcode(pase) }
+        runCurrent()
+        vm.setSelectedCustomer(null) // «Vaciar»
+        val segunda = async { vm.resolveScannedBarcode(pase) }
+        runCurrent()
+
+        coVerify(exactly = 2) { wallet.escanear(pase) }
+        servidor.complete(LecturaDeTarjeta.SinLeer(TarjetaSinLeer.NO_ENCONTRADA))
+        primera.await(); segunda.await()
+        assertTrue(vm.tarjetasEnLectura.value.isEmpty())
+    }
+
+    /** Codex r2 #4: la venta no tenía cliente, la cajera escanea a Ana, toca «Vaciar» y vuelve a escanear a Ana para la venta nueva. */
+    @Test fun `D8 la misma tarjeta para otra venta sin cliente si pregunta`() = runTest {
+        val pase = "a1".repeat(24)
+        val servidor = kotlinx.coroutines.CompletableDeferred<LecturaDeTarjeta>()
+        coEvery { wallet.escanear(pase) } coAnswers { servidor.await() }
+        val vm = createViewModel()
+
+        val primera = async { vm.resolveScannedBarcode(pase) }
+        runCurrent()
+        vm.vaciar()
+        val segunda = async { vm.resolveScannedBarcode(pase) }
+        runCurrent()
+
+        coVerify(exactly = 2) { wallet.escanear(pase) }
+        servidor.complete(LecturaDeTarjeta.SinLeer(TarjetaSinLeer.NO_ENCONTRADA))
+        primera.await(); segunda.await()
+        assertTrue(vm.tarjetasEnLectura.value.isEmpty())
+    }
+
+    @Test fun `D8 si la lectura falla tambien se suelta y la tarjeta se puede volver a escanear`() = runTest {
+        val pase = "a1".repeat(24)
+        coEvery { wallet.escanear(pase) } returns LecturaDeTarjeta.SinLeer(TarjetaSinLeer.SIN_RED)
+        val vm = createViewModel()
+
+        assertEquals(ScannedBarcodeResult.TarjetaDeClienteSinLeer(TarjetaSinLeer.SIN_RED), vm.resolveScannedBarcode(pase))
+        assertTrue(vm.tarjetasEnLectura.value.isEmpty())
+        assertEquals(ScannedBarcodeResult.TarjetaDeClienteSinLeer(TarjetaSinLeer.SIN_RED), vm.resolveScannedBarcode(pase))
+        coVerify(exactly = 2) { wallet.escanear(pase) }
+    }
+
     @Test fun `D53 la tarjeta leida liga al cliente como hoy y un codigo de producto desconocido sigue desconocido`() = runTest {
         val pase="a1".repeat(24)
         val tarjeta=com.avoqado.pos.loyalty.data.WalletScanResponse(found=true,customer=com.avoqado.pos.loyalty.data.ScannedCustomer(id="c1",firstName="Ana"))
