@@ -441,12 +441,20 @@ class CorteNoEsperaALosValesTest {
     }
 
     @Test
-    fun `el dia de hoy se mide en la hora del negocio`() {
-        // Zona por defecto de las pruebas: America/Mexico_City (UTC-6). 05:59 UTC es todavía el día anterior allá.
-        val medianoche = java.time.Instant.parse("2026-12-02T06:00:00.000Z").toEpochMilli()
-        assertTrue(corteDeHoy(cierreMillis = medianoche, ahoraMillis = medianoche + 3_600_000))
-        assertFalse(corteDeHoy(cierreMillis = medianoche - 60_000, ahoraMillis = medianoche + 60_000))
-        assertTrue(corteDeHoy(cierreMillis = medianoche - 3_600_000, ahoraMillis = medianoche - 60_000))
+    fun `el dia de hoy es el dia de negocio, de 4 00 a 4 00 en la hora del negocio`() {
+        // Zona por defecto de las pruebas: America/Mexico_City (UTC-6). Las 4:00 de allá son las 10:00 UTC.
+        val cuatro = java.time.Instant.parse("2026-12-02T10:00:00.000Z").toEpochMilli()
+        val hora = 3_600_000L
+        assertTrue(corteDeHoy(cierreMillis = cuatro, ahoraMillis = cuatro + hora))
+        assertFalse(corteDeHoy(cierreMillis = cuatro - 60_000, ahoraMillis = cuatro + 60_000))
+        assertTrue(corteDeHoy(cierreMillis = cuatro - hora, ahoraMillis = cuatro - 60_000))
+    }
+
+    @Test
+    fun `P1 hz D12 la caja cerrada a las 23 50 y reimpresa a la 1 30 es del mismo dia y lleva los vales de su noche`() {
+        val cierre = java.time.Instant.parse("2026-12-05T05:50:00.000Z").toEpochMilli() // 4-dic 23:50
+        val reimpresion = java.time.Instant.parse("2026-12-05T07:30:00.000Z").toEpochMilli() // 5-dic 1:30
+        assertTrue(corteDeHoy(cierreMillis = cierre, ahoraMillis = reimpresion))
     }
 
     // MARK: - Al vencer el tope, la llamada HTTP se cancela de verdad
@@ -479,6 +487,7 @@ class CorteNoEsperaALosValesTest {
             assertTrue("regresó en $tardoMs ms", tardoMs < 1_000)
             val llamada = enVuelo.get(2, TimeUnit.SECONDS)
             assertTrue("la petición era a la sucursal de la caja", llamada.request().url.encodedPath.endsWith("/mobile/venues/$VENUE_ID/end-of-day"))
+            assertEquals("pide el día de negocio (hz:117e7d39:D12)", "diaDeNegocio=1", llamada.request().url.query)
             val limite = System.currentTimeMillis() + 2_000
             while (!llamada.isCanceled() && System.currentTimeMillis() < limite) Thread.sleep(10)
             assertTrue("la llamada HTTP quedó cancelada al vencer el tope", llamada.isCanceled())

@@ -162,6 +162,24 @@ class ReportsViewModelTest {
         coVerify(atLeast = 1) { repository.loadReport(any(), any()) }
     }
 
+    @Test
+    fun `P2 volver a tocar Personalizado con el selector abierto conserva las fechas editadas`() {
+        // Codex D12 r4 (c): el segundo toque al calendario devolvía las fechas al día de hoy.
+        val viewModel = createViewModel()
+        viewModel.selectPeriod(ReportPeriod.CUSTOM)
+        val alAbrir = viewModel.customStartDate.value to viewModel.customEndDate.value
+        val desde = 1700000000000L
+        val hasta = 1700086400000L
+        viewModel.setCustomStartDate(desde)
+        viewModel.setCustomEndDate(hasta)
+        viewModel.selectPeriod(ReportPeriod.CUSTOM)
+        assertEquals(desde, viewModel.customStartDate.value)
+        assertEquals(hasta, viewModel.customEndDate.value)
+        // «Cancelar» sigue descartando lo editado: vuelve a las fechas con que se abrió.
+        viewModel.cancelCustomDates()
+        assertEquals(alAbrir, viewModel.customStartDate.value to viewModel.customEndDate.value)
+    }
+
     // MARK: - Detailed Summary Toggle
 
     @Test
