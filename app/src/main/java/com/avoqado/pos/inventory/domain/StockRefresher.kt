@@ -3,6 +3,8 @@ package com.avoqado.pos.inventory.domain
 import android.util.Log
 import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.pos.data.ProductsRepository
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -48,9 +50,13 @@ class StockRefresher @Inject constructor(
      * cuántas porciones se pueden vender).
      */
     suspend fun refreshAfterStockChange() {
-        inventoryRepository.fetchStockOverview()
-        inventoryRepository.fetchRawMaterials()
-        productsRepository.fetchProducts()
+        // hz:7dc9092c:D8 (Codex r1 #3): a la vez. Las existencias ahora bajan en varias páginas y, en serie, el catálogo
+        // de «Cobrar» (el que dice «Agotado») esperaba a que terminaran.
+        coroutineScope {
+            launch { inventoryRepository.fetchStockOverview() }
+            launch { inventoryRepository.fetchRawMaterials() }
+            launch { productsRepository.fetchProducts() }
+        }
         Log.d(TAG, "🔄 Existencias refrescadas tras un movimiento de stock")
     }
 

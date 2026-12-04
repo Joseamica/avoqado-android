@@ -195,6 +195,9 @@ private data class MetadatosDeRespuesta(
 /** No hay venue activo. NO es «sin red» (ése es el `0`) — ver [RespuestaHttp]. */
 const val SIN_VENUE = -1
 
+/** Lo más que acepta el servidor por página de `stock-overview` (`inventory.mobile.controller.ts`). Pedir más no sirve. */
+private const val PAGINA_DE_EXISTENCIAS = 100
+
 @Singleton
 class InventoryRepository @Inject constructor(
     private val secureStorage: SecureStorage,
@@ -304,27 +307,58 @@ class InventoryRepository @Inject constructor(
         _isLoading.value = _stockItems.value.isEmpty()
 
         return try {
-            val request = Request.Builder()
-                .url("$base/inventory/stock-overview")
-                .build()
+            // hz:7dc9092c:D8: el servidor pagina (50 por defecto, tope 100) y aquí sólo se pedía la primera página: con más
+            // de 50 productos, la lista, el buscador y «Agregar artículos» del cíclico no veían el resto. Se recorren TODAS
+            // y la lista se publica completa y de una vez: media lista haría creer que lo demás ya no existe. Un renglón
+            // repetido entre páginas (empate de nombre en un servidor sin desempate) cuenta una sola vez.
+            // ponytail: páginas en serie de 100; con miles de productos son decenas de peticiones por recarga. Si pesa:
+            // una página más grande medida en el servidor, o bajar sólo lo cambiado desde la última carga.
+            val todos = LinkedHashMap<String, StockItem>()
+            var pagina = 1
+            var totalDeLaPrimera: Int? = null
+            var yaSeRepitio = false
+            while (true) {
+                val request = Request.Builder()
+                    .url("$base/inventory/stock-overview?page=$pagina&pageSize=$PAGINA_DE_EXISTENCIAS")
+                    .build()
 
-            val (responseCode, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
-                response.code to (response.body?.string() ?: "")
-            }
-            if (sucursal != generacionDeSucursal.get()) return Result.success(Unit)
-            if (responseCode in 200..299 && body.isNotEmpty()) {
+                val (responseCode, body) = withContext(Dispatchers.IO) {
+                    val response = client.newCall(request).execute()
+                    response.code to (response.body?.string() ?: "")
+                }
+                if (sucursal != generacionDeSucursal.get()) return Result.success(Unit)
+                if (responseCode !in 200..299 || body.isEmpty()) {
+                    if (estaConsulta != ultimaConsultaDeExistencias.get()) return Result.success(Unit)
+                    // Fallo tipado, datos previos INTACTOS (spec refresco §4.1), también si falla una página intermedia.
+                    Log.e("📦", "❌ Stock overview fetch failed: HTTP $responseCode (página $pagina)")
+                    return Result.failure(Exception("Stock overview HTTP $responseCode"))
+                }
                 val result = json.decodeFromString<StockOverviewResponse>(body)
-                if (!aplicadaDeExistencias.avanzaA(estaConsulta)) return Result.success(Unit) // ya se aplicó una más nueva
-                _stockItems.value = result.items
-                Log.d("📦", "✅ Loaded ${result.items.size} stock items")
-                Result.success(Unit)
-            } else {
+                val paginacion = result.pagination
+                // Codex r1 #1: si el total cambió entre páginas, alguien dio de alta o archivó a media descarga y las
+                // páginas se corrieron (sobraría uno archivado y faltaría uno activo): se empieza otra vez, una sola.
+                // Un renombre no cambia el total y puede saltar uno hasta la siguiente recarga (declarado).
+                val cambioElTotal = paginacion != null && totalDeLaPrimera != null && paginacion.total != totalDeLaPrimera
+                if (cambioElTotal && !yaSeRepitio) {
+                    yaSeRepitio = true
+                    todos.clear()
+                    totalDeLaPrimera = null
+                    pagina = 1
+                    continue
+                }
+                if (totalDeLaPrimera == null) totalDeLaPrimera = paginacion?.total
+                result.items.forEach { todos.putIfAbsent(it.id, it) }
+                if (paginacion == null || result.items.isEmpty() || paginacion.pageSize <= 0 ||
+                    pagina * paginacion.pageSize >= paginacion.total
+                ) break
+                // Codex r1 #4: si ya salió una descarga más nueva, ésta deja de pedir páginas; la nueva publica.
                 if (estaConsulta != ultimaConsultaDeExistencias.get()) return Result.success(Unit)
-                // Fallo tipado, datos previos INTACTOS (spec refresco §4.1).
-                Log.e("📦", "❌ Stock overview fetch failed: HTTP $responseCode")
-                Result.failure(Exception("Stock overview HTTP $responseCode"))
+                pagina++
             }
+            if (!aplicadaDeExistencias.avanzaA(estaConsulta)) return Result.success(Unit) // ya se aplicó una más nueva
+            _stockItems.value = todos.values.toList()
+            Log.d("📦", "✅ Loaded ${todos.size} stock items ($pagina páginas)")
+            Result.success(Unit)
         } catch (e: Exception) {
             if (estaConsulta != ultimaConsultaDeExistencias.get() || sucursal != generacionDeSucursal.get()) return Result.success(Unit)
             Log.e("📦", "❌ Stock overview fetch error: ${e.message}")
