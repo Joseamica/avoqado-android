@@ -2610,8 +2610,26 @@ class CashDrawerRepository @Inject constructor(
      * reescribir la fila en medio. `null` = esa caja ya no está abierta aquí y no fue otro aparato (se fundió con la de otro
      * aparato): no se cierra nada.
      */
-    /** El cierre no quedó guardado en la cola: no se cerró nada (Codex llave r4 #4). */
+    /**
+     * El cierre no quedó guardado en la cola: no se cerró nada (Codex llave r4 #4). También (hz:211a4ce9:D3) si el servidor ya
+     * contestó, pero la marca de su respuesta («la cerró otro aparato» o el corte «por confirmar») no se guardó en el disco: el
+     * cierre sigue en la cola y se reintenta solo, y la cajera ve «No se pudo guardar el cierre» en vez de un cierre bueno.
+     */
     class CierreNoGuardado : Exception("No se pudo guardar el cierre en la cola")
+
+    /**
+     * hz:211a4ce9:D3: la marca de la respuesta del cierre de una caja. [SIN_GUARDAR]: el servidor ya contestó, pero la marca no quedó
+     * en el disco (el cierre sigue en la cola). [GUARDADA_DESPUES]: un reintento ya la guardó y sacó el cierre de la cola; si la hoja
+     * sigue abierta con «Intenta de nuevo», ese toque no manda otro cierre con otra llave (Codex r1 #3). Vive en memoria: tras
+     * reiniciar, la hoja ya no está y el cierre sigue en la cola.
+     */
+    private enum class MarcaDelCierre { SIN_GUARDAR, GUARDADA_DESPUES }
+
+    private val marcasDeCierres = java.util.concurrent.ConcurrentHashMap<String, MarcaDelCierre>()
+
+    private fun marcaDelCierre(sessionId: String): MarcaDelCierre? = idsRelacionados(sessionId).firstNotNullOfOrNull { marcasDeCierres[it] }
+
+    private fun marcaDelCierreSinGuardar(sessionId: String): Boolean = marcaDelCierre(sessionId) == MarcaDelCierre.SIN_GUARDAR
 
     suspend fun closeSession(sessionId: String, actualAmountCents: Int, note: String?): CierreDeLaCaja? {
         // Codex t14 r2 #3: la caja pudo recibir su id del servidor (y perder su fila provisional) entre leer el alias y leer la fila:
@@ -2623,7 +2641,19 @@ class CashDrawerRepository @Inject constructor(
                 dao.getSession(id)?.takeIf { it.status == CashDrawerStatus.CLOSED.name && it.venueId == venueId }
             } ?: return null
             // Un cierre NUESTRO de esa caja sigue en la cola (un segundo «Confirmar»): no se manda otro.
-            if (tieneCierrePendiente(cerrada.id)) return CierreDeLaCaja(filaDeLaCaja(cerrada.id) ?: cerrada, laCerroOtroAparato = false)
+            if (tieneCierrePendiente(cerrada.id)) {
+                // hz:211a4ce9:D3: si su marca no se pudo guardar, «Intenta de nuevo» reproduce la cola (el mismo cierre, misma llave).
+                // Codex r2 #3: el desenlace sale de la marca en disco (la sincronización pudo guardarla entre las dos lecturas).
+                if (!marcaDelCierreSinGuardar(cerrada.id)) return CierreDeLaCaja(filaDeLaCaja(cerrada.id) ?: cerrada, laCerroOtroAparato = laCerroOtroAparato(cerrada.id))
+                reproducirPendientes()
+                if (marcaDelCierreSinGuardar(cerrada.id)) throw CierreNoGuardado()
+                return CierreDeLaCaja(filaDeLaCaja(cerrada.id) ?: cerrada, laCerroOtroAparato = laCerroOtroAparato(cerrada.id))
+            }
+            // Codex r1 #3: la sincronización ya terminó el cierre cuya marca no se había guardado (la hoja seguía en «Intenta de nuevo»):
+            // se da su desenlace, sin mandar otro cierre con otra llave (el servidor diría 409 de un conteo que SÍ quedó).
+            if (marcaDelCierre(cerrada.id) == MarcaDelCierre.GUARDADA_DESPUES) {
+                return CierreDeLaCaja(filaDeLaCaja(cerrada.id) ?: cerrada, laCerroOtroAparato = laCerroOtroAparato(cerrada.id))
+            }
             // Una provisional que el servidor nunca conoció (se archivó al fundirse con la caja de otro aparato): no hay a quién
             // preguntarle ni nada que cerrar. La pantalla pide revisar y volver a contar.
             if (!laConoceElServidor(cerrada.id)) return null
@@ -2633,6 +2663,7 @@ class CashDrawerRepository @Inject constructor(
                 throw CierreNoGuardado()
             }
             reproducirPendientes()
+            if (marcaDelCierreSinGuardar(cerrada.id)) throw CierreNoGuardado()
             return CierreDeLaCaja(filaDeLaCaja(cerrada.id) ?: cerrada, laCerroOtroAparato = laCerroOtroAparato(cerrada.id))
         }
         // 🔴 P1 (Codex + full-testing 27-ago): el cierre NO se pierde si no hay red. Si el POST
@@ -2657,6 +2688,8 @@ class CashDrawerRepository @Inject constructor(
         // La corrida que reprodujo ESTE cierre (la nuestra, o la de un sync que iba delante: van por el mismo candado) ya dejó la
         // marca si el servidor dijo 409 o 404. El corte sale de la fila resuelta por alias (Codex t14 r2 #4): si la caja recibió su
         // id del servidor a media corrida, la provisional ya no tiene sus movimientos.
+        // hz:211a4ce9:D3: si esa marca no quedó en el disco, no es un cierre bueno: la cajera lo sabe y el cierre sigue en la cola.
+        if (marcaDelCierreSinGuardar(session.id)) throw CierreNoGuardado()
         return CierreDeLaCaja(filaDeLaCaja(session.id) ?: updated, laCerroOtroAparato = laCerroOtroAparato(session.id))
     }
 
@@ -2732,20 +2765,31 @@ class CashDrawerRepository @Inject constructor(
 
     private fun pendientes(): MutableList<PendingDrawerOp> = pendientesDe(venueId)
 
-    private fun pendientesDe(sucursal: String): MutableList<PendingDrawerOp> = try {
-        secureStorage.pendingDrawerOpsJson(sucursal)
-            ?.let { json.decodeFromString(ListSerializer(PendingDrawerOp.serializer()), it) }
-            ?.toMutableList() ?: mutableListOf()
-    } catch (e: Exception) {
-        Log.e(TAG, "❌ Cola del cajón ilegible: ${e.message}")
-        mutableListOf()
+    /**
+     * Codex r1 #1 (hz:211a4ce9:D3): se lee bajo el candado de los escritores. En ANDROID, `commit()` pone el valor en la memoria ANTES
+     * de escribirlo; si el disco falla, [SecureStorage] lo regresa. Sin el candado, quien leyera en medio (la sincronización que cierra
+     * en Room lo encolado) vería un cierre que nunca quedó guardado.
+     */
+    private fun pendientesDe(sucursal: String): MutableList<PendingDrawerOp> = synchronized(candadoDeLaCola) {
+        try {
+            secureStorage.pendingDrawerOpsJson(sucursal)
+                ?.let { json.decodeFromString(ListSerializer(PendingDrawerOp.serializer()), it) }
+                ?.toMutableList() ?: mutableListOf()
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Cola del cajón ilegible: ${e.message}")
+            mutableListOf()
+        }
     }
 
-    private fun guardarPendientes(lista: List<PendingDrawerOp>, sucursal: String = venueId) {
-        secureStorage.setPendingDrawerOpsJson(sucursal, if (lista.isEmpty()) null else json.encodeToString(ListSerializer(PendingDrawerOp.serializer()), lista))
+    /** `false` = el disco no guardó la cola (hz:211a4ce9:D3): sigue la que había, en memoria y en disco. */
+    private fun guardarPendientes(lista: List<PendingDrawerOp>, sucursal: String = venueId): Boolean {
+        val guardada = runCatching {
+            secureStorage.setPendingDrawerOpsJson(sucursal, if (lista.isEmpty()) null else json.encodeToString(ListSerializer(PendingDrawerOp.serializer()), lista))
+        }.onFailure { Log.e(TAG, "❌ La cola del cajón no se guardó en el disco: ${it.message}") }.isSuccess
         // D40: la banda «N por sincronizar» sigue a la cola (es el único escritor de la cola).
         recontarMovimientosPorSubir()
         avisarCambio()
+        return guardada
     }
 
     /**
@@ -2763,8 +2807,9 @@ class CashDrawerRepository @Inject constructor(
         // es una apertura se encola ya con el id del servidor, o viajaría con uno que el servidor no conoce.
         val op = if (op.kind == "OPEN") op else op.copy(sessionId = idDelServidor(op.sessionId, sucursal))
         val lista = pendientesDe(sucursal).filter { !mismaOperacion(it, op) } + op
-        guardarPendientes(lista, sucursal)
-        pendientesDe(sucursal).any { mismaOperacion(it, op) }
+        // hz:211a4ce9:D3: el resultado del disco Y la relectura. En ANDROID la memoria ya traía la operación aunque el disco fallara:
+        // la relectura sola decía «guardada» y el cierre se perdía si el proceso moría antes de mandarlo.
+        guardarPendientes(lista, sucursal) && pendientesDe(sucursal).any { mismaOperacion(it, op) }
     }
 
     private fun quitar(op: PendingDrawerOp, sucursal: String = venueId) = synchronized(candadoDeLaCola) {
@@ -3587,25 +3632,45 @@ class CashDrawerRepository @Inject constructor(
 
             // Un 404 se confirma como en develop, con o sin llave ([clasificarRespuestaDelServer]); sólo el 409 pone YA_CERRADA.
             val destino = clasificarRespuestaDelServer("CLOSE", code, codigoDeNegocio(body))
-            destino.also {
-                when (it) {
-                    DestinoDeLaOperacion.CONFIRMADA -> {
-                        // Codex llave r3 #2: el 200 corto del reintento (sin importes ni movimientos) confirma el cierre, pero el corte
-                        // sigue siendo la copia local, que puede no tener lo que otro aparato registró: «por confirmar» hasta /history.
-                        if (code in 200..299 && !adoptarCajaCerrada(sessionId, body, fotoDeAntes)) {
-                            marcarCortePorVerificar(sessionId)
-                            // W1 (prueba en la D3): el corte oficial se pide al terminar ESTA corrida de la cola, sin esperar a que la
-                            // cajera vuelva a entrar a «Caja» ([pedirElHistorialSiQuedoPorConfirmar]).
-                            historialTrasElCierre = true
-                        }
-                        Log.d(TAG, "✅ Cierre aceptado por el server ($sessionId, $code)")
-                    }
-                    DestinoDeLaOperacion.RECHAZADA -> Log.e(TAG, "🛑 Cierre RECHAZADO por el server ($code) — $body")
-                    DestinoDeLaOperacion.YA_CERRADA -> {
-                        Log.w(TAG, "🔒 Cierre de $sessionId: el servidor dice que ya estaba cerrada ($code); sale de la cola sin firmar este conteo — $body")
-                        cerradaSinFirmar(sessionId, sola = seCerroSolaSegun(body))
-                    }
-                    DestinoDeLaOperacion.REINTENTAR -> Log.w(TAG, "🔁 Cierre sin confirmar ($code); sigue en cola — $body")
+            // hz:211a4ce9:D3: si la marca que deja la respuesta no quedó en el disco, el cierre NO sale de la cola: se queda como
+            // REINTENTAR (el corte sigue «por confirmar» por el cierre en la cola), la siguiente corrida lo manda otra vez con la
+            // misma llave y el servidor contesta lo mismo, y [closeSession] le dice a la cajera «No se pudo guardar el cierre».
+            val marcaGuardada = when (destino) {
+                DestinoDeLaOperacion.CONFIRMADA -> {
+                    // Codex llave r3 #2: el 200 corto del reintento (sin importes ni movimientos) confirma el cierre, pero el corte
+                    // sigue siendo la copia local, que puede no tener lo que otro aparato registró: «por confirmar» hasta /history.
+                    val guardada = if (code in 200..299 && !adoptarCajaCerrada(sessionId, body, fotoDeAntes)) {
+                        // W1 (prueba en la D3): el corte oficial se pide al terminar ESTA corrida de la cola, sin esperar a que la
+                        // cajera vuelva a entrar a «Caja» ([pedirElHistorialSiQuedoPorConfirmar]).
+                        historialTrasElCierre = true
+                        marcarCortePorVerificar(sessionId)
+                    } else true
+                    Log.d(TAG, "✅ Cierre aceptado por el server ($sessionId, $code)")
+                    guardada
+                }
+                DestinoDeLaOperacion.RECHAZADA -> { Log.e(TAG, "🛑 Cierre RECHAZADO por el server ($code) — $body"); true }
+                DestinoDeLaOperacion.YA_CERRADA -> {
+                    Log.w(TAG, "🔒 Cierre de $sessionId: el servidor dice que ya estaba cerrada ($code); sale de la cola sin firmar este conteo — $body")
+                    // Codex r1 #5 y r2 #5: el corte oficial se pide al terminar ESTA corrida. La fila se corrige en cada 409 (también en el
+                    // reintento de una marca que no se guardó): si en medio el historial trajo el corte oficial, vuelve con ese pedido.
+                    historialTrasElCierre = true
+                    cerradaSinFirmar(sessionId, sola = seCerroSolaSegun(body))
+                }
+                DestinoDeLaOperacion.REINTENTAR -> { Log.w(TAG, "🔁 Cierre sin confirmar ($code); sigue en cola — $body"); true }
+            }
+            when {
+                // Codex r1 #2: un 5xx o un «la está cerrando otra» no dicen nada de la marca: lo que ya se sabía sigue igual.
+                destino == DestinoDeLaOperacion.REINTENTAR -> destino
+                // Codex r2 #2: un rechazo (403…) tampoco guarda la marca que falta: sólo el 409 o el 2xx con su marca en disco.
+                destino == DestinoDeLaOperacion.RECHAZADA -> destino
+                marcaGuardada -> {
+                    marcasDeCierres.computeIfPresent(sessionId) { _, _ -> MarcaDelCierre.GUARDADA_DESPUES }
+                    destino
+                }
+                else -> {
+                    marcasDeCierres[sessionId] = MarcaDelCierre.SIN_GUARDAR
+                    Log.e(TAG, "❌ El cierre de $sessionId llegó ($code), pero su marca no se guardó en el disco: sigue en la cola")
+                    DestinoDeLaOperacion.REINTENTAR
                 }
             }
         } catch (e: Exception) {
@@ -3703,20 +3768,27 @@ class CashDrawerRepository @Inject constructor(
     fun cierreRechazado(sessionId: String): Boolean =
         pendientes().any { it.kind == "CLOSE" && it.rechazadaEn != null && it.sessionId in idsRelacionados(sessionId) }
 
-    private fun cajasYaCerradas(): List<CajaYaCerrada> = try {
-        secureStorage.drawerClosedElsewhereJson(venueId)?.takeIf { it.isNotBlank() }
-            ?.let { json.decodeFromString(ListSerializer(CajaYaCerrada.serializer()), it) } ?: emptyList()
-    } catch (e: Exception) {
-        Log.e(TAG, "❌ Marcas de cajas ya cerradas ilegibles: ${e.message}")
-        emptyList()
+    /** Bajo el candado de los escritores, como [pendientesDe] (Codex r1 #1). */
+    private fun cajasYaCerradas(): List<CajaYaCerrada> = synchronized(candadoDeLaCola) {
+        try {
+            secureStorage.drawerClosedElsewhereJson(venueId)?.takeIf { it.isNotBlank() }
+                ?.let { json.decodeFromString(ListSerializer(CajaYaCerrada.serializer()), it) } ?: emptyList()
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Marcas de cajas ya cerradas ilegibles: ${e.message}")
+            emptyList()
+        }
     }
 
-    private fun guardarCajasYaCerradas(lista: List<CajaYaCerrada>) {
-        secureStorage.setDrawerClosedElsewhereJson(
-            venueId,
-            if (lista.isEmpty()) null else json.encodeToString(ListSerializer(CajaYaCerrada.serializer()), lista.takeLast(TOPE_DE_CAJAS_YA_CERRADAS)),
-        )
+    /** `false` = el disco no guardó la marca (hz:211a4ce9:D3). */
+    private fun guardarCajasYaCerradas(lista: List<CajaYaCerrada>): Boolean {
+        val guardada = runCatching {
+            secureStorage.setDrawerClosedElsewhereJson(
+                venueId,
+                if (lista.isEmpty()) null else json.encodeToString(ListSerializer(CajaYaCerrada.serializer()), lista.takeLast(TOPE_DE_CAJAS_YA_CERRADAS)),
+            )
+        }.onFailure { Log.e(TAG, "❌ La marca de «ya estaba cerrada» no se guardó en el disco: ${it.message}") }.isSuccess
         avisarCambio()
+        return guardada
     }
 
     /**
@@ -3794,25 +3866,33 @@ class CashDrawerRepository @Inject constructor(
 
     // MARK: - Cortes por confirmar tras el 200 corto (Codex llave r3 #2)
 
-    private fun cortesPorVerificarGuardados(): List<String> = try {
-        secureStorage.drawerCortesPorVerificarJson(venueId)?.takeIf { it.isNotBlank() }
-            ?.let { json.decodeFromString(ListSerializer(String.serializer()), it) } ?: emptyList()
-    } catch (e: Exception) {
-        Log.e(TAG, "❌ Cortes por confirmar ilegibles: ${e.message}")
-        emptyList()
+    /** Bajo el candado de los escritores, como [pendientesDe] (Codex r1 #1). */
+    private fun cortesPorVerificarGuardados(): List<String> = synchronized(candadoDeLaCola) {
+        try {
+            secureStorage.drawerCortesPorVerificarJson(venueId)?.takeIf { it.isNotBlank() }
+                ?.let { json.decodeFromString(ListSerializer(String.serializer()), it) } ?: emptyList()
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Cortes por confirmar ilegibles: ${e.message}")
+            emptyList()
+        }
     }
 
-    private fun guardarCortesPorVerificar(lista: List<String>) {
-        secureStorage.setDrawerCortesPorVerificarJson(
-            venueId,
-            if (lista.isEmpty()) null else json.encodeToString(ListSerializer(String.serializer()), lista.takeLast(TOPE_DE_CAJAS_YA_CERRADAS)),
-        )
+    /** `false` = el disco no guardó la lista (hz:211a4ce9:D3). */
+    private fun guardarCortesPorVerificar(lista: List<String>): Boolean {
+        val guardada = runCatching {
+            secureStorage.setDrawerCortesPorVerificarJson(
+                venueId,
+                if (lista.isEmpty()) null else json.encodeToString(ListSerializer(String.serializer()), lista.takeLast(TOPE_DE_CAJAS_YA_CERRADAS)),
+            )
+        }.onFailure { Log.e(TAG, "❌ El corte «por confirmar» no se guardó en el disco: ${it.message}") }.isSuccess
         avisarCambio()
+        return guardada
     }
 
-    private fun marcarCortePorVerificar(sessionId: String) = synchronized(candadoDeLaCola) {
+    /** `false` = la marca no quedó en el disco (hz:211a4ce9:D3). */
+    private fun marcarCortePorVerificar(sessionId: String): Boolean = synchronized(candadoDeLaCola) {
         val lista = cortesPorVerificarGuardados()
-        if (sessionId !in lista) guardarCortesPorVerificar(lista + sessionId)
+        sessionId in lista || guardarCortesPorVerificar(lista + sessionId)
     }
 
     private fun quitarCortePorVerificar(sessionId: String) = synchronized(candadoDeLaCola) {
@@ -3822,17 +3902,17 @@ class CashDrawerRepository @Inject constructor(
     }
 
 
-    /** Anota que otro aparato ya había cerrado [sessionId] (sin ver). Una sola marca por caja. */
-    private fun registrarYaCerrada(sessionId: String, sola: Boolean) = synchronized(candadoDeLaCola) {
+    /** Anota que otro aparato ya había cerrado [sessionId] (sin ver). Una sola marca por caja. `false` = no quedó en el disco. */
+    private fun registrarYaCerrada(sessionId: String, sola: Boolean): Boolean = synchronized(candadoDeLaCola) {
         val lista = cajasYaCerradas()
-        if (lista.none { it.sessionId == sessionId }) guardarCajasYaCerradas(lista + CajaYaCerrada(sessionId, System.currentTimeMillis(), sola = sola))
+        lista.any { it.sessionId == sessionId } || guardarCajasYaCerradas(lista + CajaYaCerrada(sessionId, System.currentTimeMillis(), sola = sola))
     }
 
     /**
      * El servidor contestó que la caja ya estaba cerrada ([DestinoDeLaOperacion.YA_CERRADA]): queda cerrada aquí, pero sin el conteo
      * de este aparato como si el servidor lo hubiera aceptado. El conteo sigue en su evento CLOSE local, como evidencia.
      */
-    private suspend fun cerradaSinFirmar(sessionId: String, sola: Boolean) {
+    private suspend fun cerradaSinFirmar(sessionId: String, sola: Boolean): Boolean {
         // Codex llave r4 #5: la fila va ANTES que las marcas, que son las que despiertan la pantalla: quien relee al ver la marca ya
         // encuentra la fila sin este conteo. Si el proceso muere entre las dos, el cierre sigue en la cola y el 409 vuelve a llegar.
         enTransaccion {
@@ -3848,9 +3928,11 @@ class CashDrawerRepository @Inject constructor(
             )
         }
         // Sin el corte oficial (el conteo del otro aparato), el corte queda «por confirmar» hasta que lo traiga el historial.
-        marcarCortePorVerificar(sessionId)
-        registrarYaCerrada(sessionId, sola)
+        // hz:211a4ce9:D3: las dos se intentan aunque la primera falle, y quien llama sabe si quedaron en el disco.
+        val porVerificar = marcarCortePorVerificar(sessionId)
+        val marca = registrarYaCerrada(sessionId, sola)
         Log.w(TAG, "🔒 La caja $sessionId ya estaba cerrada (sola=$sola): este conteo no se guardó en el servidor")
+        return porVerificar && marca
     }
 
     suspend fun computeExpectedAmount(sessionId: String, startingAmountCents: Int): Int {
