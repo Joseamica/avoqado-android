@@ -459,7 +459,8 @@ class CashDrawerCloseCajaTest {
         return OkHttpClient.Builder()
             .retryOnConnectionFailure(false)
             .addInterceptor { chain ->
-                val url = chain.request().url.newBuilder().scheme(destino.scheme).host(destino.host).port(destino.port).build()
+                // 127.0.0.1 literal: `destino.host` puede volver a ser «localhost», que tiene dos direcciones.
+                val url = chain.request().url.newBuilder().scheme(destino.scheme).host("127.0.0.1").port(destino.port).build()
                 chain.proceed(chain.request().newBuilder().url(url).build())
             }
             .build()
@@ -473,7 +474,9 @@ class CashDrawerCloseCajaTest {
                 if (request.path?.substringBefore('?')?.endsWith("/cash-drawer/close") == true) fila.poll() ?: MockResponse().setResponseCode(500)
                 else MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
         }
-        start()
+        // En 127.0.0.1 y no en «localhost»: en GitHub y en la Mac localhost tiene dos direcciones, y tras una respuesta cortada el
+        // siguiente intento sin reintento de OkHttp prueba la otra (::1), donde nadie escucha.
+        start(java.net.InetAddress.getByName("127.0.0.1"), 0)
     }
 
     private fun respuesta(par: Pair<Int, String>) = MockResponse().setResponseCode(par.first).setBody(par.second)
