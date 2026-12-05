@@ -279,7 +279,9 @@ class BorradorDeConteoPrefs @Inject constructor(
 
     override fun borrar(venueId: String): Boolean = synchronized(lock) {
         val k = llave("borrador", venueId)
-        val ok = prefs.edit().remove(k).commit()
+        // hz:fadcb147:D35 (Codex código r1 #2) — el número de envío vive lo que vive su borrador: si se quedaba, un borrador nuevo
+        // armado desde un detalle atrasado con la misma revisión lo reusaba y el SERVIDOR aceptaba encima una cantidad vieja.
+        val ok = prefs.edit().remove(k).remove(llave("envio", venueId)).commit()
         // Después del disco: si la escritura revienta, la caché sigue describiendo lo que hay.
         if (ok) cache.remove(venueId) else Log.e("📦", "❌ El borrador NO se borró del disco (commit=false)")
         ok

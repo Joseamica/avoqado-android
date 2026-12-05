@@ -92,6 +92,16 @@ class BorradorDeConteoPrefsTest {
         verify(exactly = 0) { editor.apply() }
     }
 
+    // hz:fadcb147:D35 (Codex código r1 #2): «Descartar lo que conté aquí» borra el borrador. Si el número se quedaba, un borrador nuevo
+    // armado desde un detalle atrasado con la misma revisión lo reusaba y el SERVIDOR aceptaba una cantidad vieja encima.
+    @Test
+    fun `P1 D35 borrar el borrador quita tambien su numero de envio en el MISMO commit`() {
+        assertTrue(store().borrar(VENUE))
+        verify(exactly = 1) { editor.remove("borrador.$VENUE") }
+        verify(exactly = 1) { editor.remove("envio.$VENUE") }
+        verify(exactly = 1) { editor.commit() }
+    }
+
     @Test
     fun `P1 D35 si el disco no guarda el numero el envio sale sin numero`() {
         every { editor.commit() } returns false

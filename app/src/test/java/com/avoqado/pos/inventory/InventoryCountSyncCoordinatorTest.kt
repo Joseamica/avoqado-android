@@ -1776,7 +1776,10 @@ class InventoryCountSyncCoordinatorTest {
         override fun guardar(venueId: String, borrador: BorradorDeConteo): Boolean =
             guardar(borrador.copy(venueId = venueId))
         override fun borrar(): Boolean = true
-        override fun borrar(venueId: String): Boolean = porVenue.remove(venueId) != null
+        override fun borrar(venueId: String): Boolean {
+            envios.remove(venueId)
+            return porVenue.remove(venueId) != null
+        }
         override fun cancelacionesPendientes() = emptyList<String>()
         override fun agregarCancelacionPendiente(countId: String) = true
         override fun quitarCancelacionPendiente(countId: String) = true
