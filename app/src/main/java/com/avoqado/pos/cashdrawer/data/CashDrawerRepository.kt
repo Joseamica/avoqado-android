@@ -1212,6 +1212,26 @@ class CashDrawerRepository @Inject constructor(
         return sesionAbiertaDelAparato(venueId)
     }
 
+    /**
+     * Varias cajas (Task 17): en «Ninguna», la caja que quedó ABIERTA en este aparato (la abrió antes de pasar a «Ninguna»). «Más» deja
+     * «Caja» a la vista y la pantalla de Caja la enseña, para poder contarla y cerrarla (el cierre va por su id). Fuera de «Ninguna»,
+     * null: ahí manda [getOpenSession]. Sólo Room, nunca la red. 🔴 No es para capturar cobros: un cobro en «Ninguna» no lleva gaveta.
+     */
+    suspend fun sesionQueQuedoAbierta(): CashDrawerSessionEntity? {
+        val sucursal = venueId
+        if (sucursal.isBlank() || !enNinguna()) return null
+        return dao.getOpenSessionsDeTodasLasCajas(sucursal).maxByOrNull { it.openedAt }
+    }
+
+    /**
+     * El nombre de la caja [cajaId] para el papel del corte («Caja: Barra»). null = la principal (no se imprime) o no se sabe: el
+     * aparato sólo conoce el nombre de SU caja.
+     */
+    fun nombreDeLaCaja(cajaId: String?): String? {
+        val id = cajaId?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching { cajaDelAparato() }.getOrNull()?.takeIf { it.id == id }?.nombre?.takeIf { it.isNotBlank() }
+    }
+
     // MARK: - La puerta del cobro (Task 16, hz:de3ca3e4:D1)
 
     /**

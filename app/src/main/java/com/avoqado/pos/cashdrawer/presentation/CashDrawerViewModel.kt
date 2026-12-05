@@ -198,12 +198,32 @@ class CashDrawerViewModel @Inject constructor(
     private val _isLoadingEndOfDay = MutableStateFlow(false)
     val isLoadingEndOfDay: StateFlow<Boolean> = _isLoadingEndOfDay.asStateFlow()
 
+    /** Varias cajas (Task 17): sin red, la caja de ESTE aparato con lo que sabe Room. null = no hay (o hubo red). */
+    private val _cierreLocal = MutableStateFlow<CierreLocal?>(null)
+    val cierreLocal: StateFlow<CierreLocal?> = _cierreLocal.asStateFlow()
+
     fun loadEndOfDay() {
         viewModelScope.launch {
             _isLoadingEndOfDay.value = true
-            _endOfDay.value = repository.getEndOfDay()
+            val resumen = repository.getEndOfDay()
+            _endOfDay.value = resumen
+            _cierreLocal.value = if (resumen == null) runCatching { cierreLocalDeEsteAparato() }.getOrNull() else null
             _isLoadingEndOfDay.value = false
         }
+    }
+
+    /**
+     * Sin red el «Cierre del día» no puede reunir a los demás aparatos; lo que sí sabe este aparato es su propia caja abierta (y en
+     * «Ninguna», la que quedó abierta de antes). Conteo ciego: sin el permiso, el «debe haber» no se enseña.
+     */
+    private suspend fun cierreLocalDeEsteAparato(): CierreLocal? {
+        val sesion = repository.getOpenSession()
+            ?: (if (repository.aparatoEnNinguna()) repository.sesionQueQuedoAbierta() else null)
+            ?: return null
+        val nombre = repository.nombreDeLaCaja(sesion.cajaId)
+            ?: if (sesion.cajaId.isNullOrBlank()) CierreDelDiaPorCaja.NOMBRE_DE_LA_PRINCIPAL else "Caja de este aparato"
+        val debeHaber = if (puedeVerEsperado) repository.computeExpectedAmount(sesion.id, sesion.startingAmountCents) else null
+        return CierreLocal(nombre, debeHaber)
     }
 
     // MARK: - Init
@@ -384,7 +404,9 @@ class CashDrawerViewModel @Inject constructor(
                 runCatching { repository.reproducirCierresPendientes() }
                 _rechazadas.value = runCatching { repository.operacionesRechazadas() }.getOrDefault(emptyList())
                 _cajasAdoptadas.value = runCatching { repository.cajasAdoptadas() }.getOrDefault(emptyList())
+                // Varias cajas (Task 17): en «Ninguna», la caja que quedó abierta de antes, para poder cerrarla.
                 val session = repository.getOpenSession()
+                    ?: if (repository.aparatoEnNinguna()) runCatching { repository.sesionQueQuedoAbierta() }.getOrNull() else null
                 _currentSession.value = session
                 _estadoDeLaApertura.value = runCatching { repository.estadoDeApertura(session?.id) }
                     .getOrDefault(EstadoDeLaApertura.CONFIRMADA)
@@ -979,6 +1001,7 @@ class CashDrawerViewModel @Inject constructor(
             val valesSinCobrar = valesSinCobrarParaElCorte(session)
             val data = CorteTicketBuilder.build(
                 session = session,
+                nombreDeLaCaja = runCatching { repository.nombreDeLaCaja(session.cajaId) }.getOrNull(),
                 textoSinConteo = textoSinConteo,
                 conteoNoGuardado = conteoNoGuardado,
                 events = events,

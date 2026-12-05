@@ -204,6 +204,12 @@ fun MoreMenuScreen(
     LaunchedEffect(Unit) { viewModel.revalidarMerma() }
     val mermasPorSubir by viewModel.mermasPorSubir.collectAsState()
     LaunchedEffect(venueName) { viewModel.seguirMermasPorSubir() }
+    // Varias cajas (Task 17): «Caja» se vuelve a decidir al cambiar la caja del aparato y al salir de «Caja» (pudo cerrarse ahí la
+    // caja que quedó abierta antes de pasar a «Ninguna»).
+    val cajaDelAparato by viewModel.cajaDelAparato.collectAsState()
+    var cajaQueQuedoAbierta by remember { mutableStateOf(false) }
+    LaunchedEffect(cajaDelAparato, showCashDrawer, venueName) { cajaQueQuedoAbierta = viewModel.hayCajaQueQuedoAbierta() }
+    val entradasDeCaja = viewModel.entradasDeCaja(cajaQueQuedoAbierta)
     val closeAllOverlays = {
         showVenueSwitcher = false
         showTimeClock = false
@@ -726,7 +732,8 @@ fun MoreMenuScreen(
         }
 
         val controlDiario = buildList {
-            if (viewModel.canManageCashDrawer && visible(PreferenciasDelMenu.CAJA)) {
+            // Varias cajas (Task 17): «Caja» y «Cierre del día» por separado; en «Ninguna», sólo «Cierre del día» (ver EntradasDeCaja).
+            if (entradasDeCaja.caja && visible(PreferenciasDelMenu.CAJA)) {
                 add(
                     MenuEntry(
                         icon = Icons.Outlined.Payments,
@@ -734,6 +741,8 @@ fun MoreMenuScreen(
                         onClick = { showCashDrawer = true },
                     ),
                 )
+            }
+            if (entradasDeCaja.cierreDelDia && visible(PreferenciasDelMenu.CAJA)) {
                 add(
                     MenuEntry(
                         icon = Icons.AutoMirrored.Outlined.FactCheck,
