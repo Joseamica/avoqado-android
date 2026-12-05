@@ -434,7 +434,13 @@ class TableServiceRepository @Inject constructor(
     suspend fun markTableOccupiedLocally(tableId: String, covers: Int? = null, scopedVenueId: String? = loadedVenueId,
         cuenta: TableSession.Active? = null,
         /** La hora (ms) que viaja en el OPEN_TABLE encolado: la tarjeta cuenta desde ella hasta que el servidor mande la suya. */
-        abiertaEnMillis: Long? = null) = floorWrites.withLock {
+        abiertaEnMillis: Long? = null,
+        /**
+         * D16 (hz:0c7658c1:D16): encola el `OPEN_TABLE` con esta tarjeta en UNA transacción (`SyncOutbox.enqueue(tarjetaDelPlano)`).
+         * Corre con [floorWrites] tomado (siempre candado → base, como todo lo que escribe el plano): ninguna escritura del plano se
+         * mete entre la lectura de [_tables] y la transacción. Si falla, no queda nada: ni la fila ni la tarjeta.
+         */
+        encolarCon: (suspend (com.avoqado.pos.core.data.local.database.CachedPayloadEntity) -> Unit)? = null) = floorWrites.withLock {
         val venueId = checkNotNull(scopedVenueId) { "No hay sucursal seleccionada" }
         check(loadedVenueId == venueId) { "La sucursal cambió" }
         val session = cuenta ?: checkNotNull(tableSession.current()) { "No hay cuenta abierta" }
@@ -449,10 +455,17 @@ class TableServiceRepository @Inject constructor(
         val tables = _tables.value.map { table ->
             if (table.id != tableId) table else table.copy(status = "OCCUPIED", openOrders = table.openOrders.filterNot { it.id == check.id } + check)
         }
-        payloadCache.saveDurable(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId,
-            cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, _ownership.value.enforced, _ownership.value.staffId,
-                _ownership.value.canManageAll, tablesVersion, floorPlanVersionFromTables, liberadas, servidorConVisitaNueva, ultimaConfirmadaVista)))
-        _tables.value = tables
+        val json = cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, _ownership.value.enforced, _ownership.value.staffId,
+            _ownership.value.canManageAll, tablesVersion, floorPlanVersionFromTables, liberadas, servidorConVisitaNueva, ultimaConfirmadaVista))
+        if (encolarCon != null) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            // Lo escrito y la pantalla no se separan: una cancelación tras el commit dejaría el plano viejo en memoria, y la siguiente
+            // apertura lo guardaría encima de esta tarjeta (D16 r5 #1).
+            encolarCon(payloadCache.fila(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId, json))
+            _tables.value = tables // sólo después de que la escritura confirmó
+        } else {
+            payloadCache.saveDurable(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId, json)
+            _tables.value = tables
+        }
     }
 
     // MARK: - D8 · la mesa cobrada sin red queda libre en este aparato
@@ -776,11 +789,11 @@ class TableServiceRepository @Inject constructor(
         put("targetTableId", kotlinx.serialization.json.JsonPrimitive(targetTableId))
     }.onFailure { Log.e(TAG, "❌ moveOrder failed: ${it.message}") }
 
-    /** "Asignar": reassigns the OPEN check to another waiter (tips/corte follow). */
-    suspend fun assignOrder(venueId: String, orderId: String, staffId: String): Result<Unit> = runCatching {
+    /** "Asignar": reassigns the OPEN check to another waiter (tips/corte follow). D24: sin red queda [Aplicado.AL_SINCRONIZAR]. */
+    suspend fun assignOrder(venueId: String, orderId: String, staffId: String): Result<Aplicado> = runCatching {
         apiService.assignOrder(venueId, orderId, AssignOrderRequest(staffId))
-        Unit
-    }.orQueueOffline(venueId, "ASSIGN_ORDER", Unit) {
+        Aplicado.AHORA
+    }.orQueueOffline(venueId, "ASSIGN_ORDER", Aplicado.AL_SINCRONIZAR) {
         putOrderRef(orderId)
         put("staffId", kotlinx.serialization.json.JsonPrimitive(staffId))
     }.onFailure { Log.e(TAG, "❌ assignOrder failed: ${it.message}") }

@@ -185,6 +185,12 @@ data class CartState(
      */
     val renglonesParaVer: List<com.avoqado.pos.payment.data.model.PaymentItem> = emptyList(),
     /**
+     * hz:b0c28cec:D14: los renglones que imprime el TICKET de una cuenta de Mesas abierta SIN red en esta caja (sólo existe aquí: sus
+     * rondas en cola son la cuenta entera). Vacío en todo lo demás, y entonces el ticket imprime [items]. Nunca entra al dinero ni a
+     * la orden: el cobro sigue siendo el renglón de importe de [items]. Lo llena sólo `renglonesDelPapelSinRed`.
+     */
+    val renglonesDelPapel: List<com.avoqado.pos.pos.data.model.CartItem> = emptyList(),
+    /**
      * 🔴 DINERO (D2). El PIN del gerente para el descuento del cliente, atado a cliente, descuento y tope. Sin permiso propio, la
      * venta con el descuento del cliente sólo se crea con éste ([puedeCrearOrdenConDescuentoDelCliente]). Muere con la venta.
      */
@@ -1719,11 +1725,16 @@ class CartViewModel @Inject constructor(
         }
     }
 
+    /** Cuántas veces se recargó el catálogo con el ⟳: la cuadrícula vuelve a pedir los paquetes con cada una (D15). */
+    private val _recargasDelCatalogo = MutableStateFlow(0)
+    val recargasDelCatalogo: StateFlow<Int> = _recargasDelCatalogo.asStateFlow()
+
     /**
      * El ⟳ de «Cobrar»: productos Y descuentos. Sólo con los productos, un descuento creado en el panel no salía en la ficha
      * del producto («Este artículo no tiene descuentos propios») hasta reabrir la app (30-nov; hz:30fbc2d6:D1).
      */
     fun refreshProducts() {
+        _recargasDelCatalogo.update { it + 1 }
         viewModelScope.launch {
             productsRepository.fetchProducts()
             discountsRepository.fetchDiscounts()

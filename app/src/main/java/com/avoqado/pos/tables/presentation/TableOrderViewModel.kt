@@ -1895,9 +1895,11 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         viewModelScope.launch {
             mutarCuenta(vId, session, revisarSaldo = false) { mutar { repository.assignOrder(vId, session.orderId, staffId)  }}.fold(
-                onSuccess = {
+                onSuccess = { aplicado ->
                     repository.refresh(vId)
-                    showMessage("Cuenta asignada a $staffName")
+                    // D24: sólo un 2xx es «asignada»; sin red quedó en la cola (aviso gris). La pantalla no se cierra.
+                    if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) showMessage("Cuenta asignada a $staffName")
+                    else mostrarResultado(true, com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
                 onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo asignar la cuenta")) },
             )

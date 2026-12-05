@@ -182,7 +182,7 @@ class FichasDeBarraTest {
     // MARK: - Abrir cuenta (siempre por la cola, Arreglos #1 y #2)
 
     private val venue = "test-fichas"
-    private val repo = mockk<TableServiceRepository>(relaxed = true)
+    private val repo = mockk<TableServiceRepository>(relaxed = true).escribeConLaCola()
     private val outbox = mockk<SyncOutbox>(relaxed = true)
     private val sesion = TableSession()
     private val hub = mockk<LanHubService>(relaxed = true)
@@ -202,7 +202,7 @@ class FichasDeBarraTest {
         every { repo.idVigente(any(), any()) } answers { secondArg() }
         every { roles.canUpdateTables } answers { puedeMesas }
         every { outbox.nextLocalFolio(venue) } returns "LOCAL-001"
-        coEvery { outbox.enqueue(any(), capture(tipos), capture(payloads), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        coEvery { outbox.enqueue(any(), capture(tipos), capture(payloads), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
         every { hub.abrirApertura(any(), any(), any()) } answers { Apertura("ap-${firstArg<String>()}", firstArg(), secondArg(), thirdArg(), venue, 0L) }
         coEvery { hub.esperarApertura(any(), any(), any()) } answers { hubDice(firstArg<Apertura>().tableId) }
         val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns venue }
@@ -239,7 +239,7 @@ class FichasDeBarraTest {
         assertTrue(activa.esFicha && activa.isProvisional)
         assertEquals("Juan", activa.etiqueta)
         assertEquals("f2", activa.tableId)
-        coVerify { repo.markTableOccupiedLocally("f2", 2, venue, null, any()) }
+        coVerify { repo.markTableOccupiedLocally("f2", 2, venue, any(), any(), any()) }
     }
 
     @Test fun `no elige una ficha con una apertura propia pendiente en la cola`() = runTest {
@@ -312,7 +312,7 @@ class FichasDeBarraTest {
         mesas.value = listOf(f, mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9")))) // r7: el destino también está en el plano
         coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
-        coEvery { repo.assignOrder(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         val subject = vm()
         try {
@@ -397,7 +397,7 @@ class FichasDeBarraTest {
         coEvery { api.mergeOrders("v", "o-mesa", capture(pedidos)) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
         val cola = mockk<SyncOutbox>(relaxed = true)
         val enCola = mutableListOf<JsonObject>()
-        coEvery { cola.enqueue(any(), any(), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        coEvery { cola.enqueue(any(), any(), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
         val root = java.nio.file.Files.createTempDirectory("fichas-unir").toFile()
         try {
             val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root), coloresDeMesa)
@@ -690,7 +690,7 @@ class FichasDeBarraTest {
         coEvery { api.mergeOrders("v", "o-1", capture(unidos)) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
         val cola = mockk<SyncOutbox>(relaxed = true)
         val enCola = mutableListOf<JsonObject>()
-        coEvery { cola.enqueue(any(), any(), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        coEvery { cola.enqueue(any(), any(), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
         val root = java.nio.file.Files.createTempDirectory("ola4").toFile()
         val json = kotlinx.serialization.json.Json { encodeDefaults = true }
         try {
@@ -815,7 +815,7 @@ class FichasDeBarraTest {
         val cola = mockk<SyncOutbox>(relaxed = true)
         val tipos2 = mutableListOf<String>()
         val enCola = mutableListOf<JsonObject>()
-        coEvery { cola.enqueue(any(), capture(tipos2), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
+        coEvery { cola.enqueue(any(), capture(tipos2), capture(enCola), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns "i1"
         val root = java.nio.file.Files.createTempDirectory("ola5").toFile()
         try {
             val session = TableSession()
@@ -897,7 +897,7 @@ class FichasDeBarraTest {
         every { drafts.loadResolved("v", any()) } answers { (promovidas[secondArg()] ?: secondArg<String>()) to TableRoundDraftStore.Snapshot() }
         val cola = mockk<SyncOutbox>(relaxed = true)
         val enCola = mutableListOf<Pair<String, JsonObject>>()
-        coEvery { cola.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+        coEvery { cola.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             enCola += secondArg<String>() to thirdArg<JsonObject>(); "i${enCola.size}"
         }
         val r = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true), drafts, coloresDeMesa)
@@ -1018,6 +1018,30 @@ class FichasDeBarraTest {
             retrofit2.Response.error<Any>(409, "{}".toResponseBody(null)))
         assertTrue(e.repo.moveOrder("v", "o-a", "m2").isFailure)
         assertEquals(1, e.enCola.size)
+    }
+
+    /** D24 (hz:0c7658c1:D24): «Asignar» dice AHORA sólo con la respuesta del SERVIDOR; sin red se encola y dice AL_SINCRONIZAR. */
+    @Test fun `D24 asignar dice AHORA con respuesta del SERVIDOR y AL_SINCRONIZAR sin red`() = runTest {
+        val e = envios()
+        coEvery { e.api.assignOrder(any(), any(), any()) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
+        assertEquals(com.avoqado.pos.tables.data.Aplicado.AHORA, e.repo.assignOrder("v", "o-a", "staff-2").getOrThrow())
+        assertTrue(e.enCola.isEmpty())
+        coEvery { e.api.assignOrder(any(), any(), any()) } throws java.net.ConnectException("sin red")
+        assertEquals(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR, e.repo.assignOrder("v", "o-a", "staff-2").getOrThrow())
+        assertEquals("ASSIGN_ORDER", e.enCola.single().first)
+        // Un rechazo del SERVIDOR no se encola ni se anuncia: sigue siendo fallo.
+        coEvery { e.api.assignOrder(any(), any(), any()) } throws retrofit2.HttpException(
+            retrofit2.Response.error<Any>(409, "{}".toResponseBody(null)))
+        assertTrue(e.repo.assignOrder("v", "o-a", "staff-2").isFailure)
+        assertEquals(1, e.enCola.size)
+    }
+
+    @Test fun `D24 el texto de asignar en lote no cuenta lo encolado como asignado`() {
+        val t = { n: String, ok: Int, enCola: Int, fail: Int -> com.avoqado.pos.tables.presentation.textoDeAsignarLote(n, ok, enCola, fail) }
+        assertEquals("1 se aplicarán al sincronizar", t("Ana", 0, 1, 0))
+        assertEquals("2 asignadas a Ana, 1 se aplicarán al sincronizar, 1 fallaron", t("Ana", 2, 1, 1))
+        assertEquals("3 asignadas a Ana", t("Ana", 3, 0, 0))
+        assertEquals("0 asignadas a Ana, 1 fallaron", t("Ana", 0, 0, 1))
     }
 
     // MARK: - Ola 9 (Codex r13)

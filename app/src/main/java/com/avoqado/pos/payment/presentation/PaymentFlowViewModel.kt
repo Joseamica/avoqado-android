@@ -8961,6 +8961,14 @@ class PaymentFlowViewModel @Inject constructor(
                     totalPrice = baseAmount,
                 ),
             )
+            // hz:b0c28cec:D14: una cuenta abierta SIN red en esta caja (provisional) sólo existe aquí: sus rondas en cola son la
+            // cuenta entera, así que el papel lleva sus productos ([CartState.renglonesDelPapel], vacío si no suman al centavo), con
+            // combos y modificadores como cualquier venta. Sólo si este cobro se lleva la cuenta completa. Una cuenta del SERVIDOR
+            // sigue en «Cuenta Mesa N» (D4 de abajo); con red, el papel sale de la relectura (`conDatosDeLaMesa`).
+            cuentaSoloDeEstaCaja() && splitTypeValue == "FULLPAYMENT" && splitBaseAmountOverride == null &&
+                cart.taxCents == 0 && cart.renglonesDelPapel.isNotEmpty() &&
+                cart.renglonesDelPapel.sumOf { it.grossPrice } == cart.subtotalCents && cobrado == cart.subtotalCents ->
+                cart.renglonesDelPapel.toReceiptItemsConCombos()
             else -> cart.items.toReceiptItemsConCombos()
         }
 
@@ -8993,6 +9001,17 @@ class PaymentFlowViewModel @Inject constructor(
             cargo = cargoDeLaMesa,
             impuestoAgregado = if (cart != null && isFullPayment) cart.taxCents else 0,
         )
+    }
+
+    /**
+     * D14 (Codex r2 #1): la cuenta de este cobro se abrió sin red aquí y, al armar el papel, el SERVIDOR todavía no la conoce para
+     * esta caja: la sesión viva de la MISMA apertura sigue provisional. Si ya llegó su acuse (promovida) otra caja pudo cambiarla y el
+     * papel vuelve a «Cuenta Mesa N» (D4). Un acuse perdido no se distingue desde aquí (riesgo aceptado, extremadamente raro).
+     */
+    private fun cuentaSoloDeEstaCaja(): Boolean {
+        val mesa = mesaDelCobro?.takeIf { it.isProvisional } ?: return false
+        // Una provisional lleva el id LOCAL; al promoverse cambia al del SERVIDOR y deja de coincidir.
+        return tableSession.current()?.takeIf { it.orderId == mesa.orderId }?.isProvisional == true
     }
 
     /** Lo que [papelDelCobro] imprime. [copia] es el D1: la fotocopia de estos renglones para lo que de verdad se cobra. */
@@ -9067,6 +9086,8 @@ class PaymentFlowViewModel @Inject constructor(
         // Folio real del backend; solo si falta cae a los últimos 4 del id (mejor
         // algo que "---", pero lo normal es el folio).
         val folio = maquinaDelTicket?.referenceCC ?: createdOrderNumber?.takeIf { it.isNotBlank() }
+            // D14: en una mesa, el folio de su cuenta (el que imprimió la comanda; sin red, el local «86-004»), no el id cortado.
+            ?: mesaDelCobro?.takeIf { it.orderId == createdOrderId }?.orderNumber?.takeIf { it.isNotBlank() }
             ?: createdOrderId?.takeLast(4)
             ?: "---"
         // URL del recibo digital para el QR (misma que la pantalla del cliente).

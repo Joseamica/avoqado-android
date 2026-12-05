@@ -170,6 +170,16 @@ internal fun renglonesDeLaMesaParaVer(cuenta: List<OrderDetailItem>, enCola: Lis
     return if (renglones.isNotEmpty() && renglones.sumOf { it.lineTotal } == subtotalCents) renglones else emptyList()
 }
 
+/**
+ * hz:b0c28cec:D14: lo que imprime el ticket de una cuenta abierta SIN red en esta caja ([provisional]): sus rondas en cola, que son la
+ * cuenta entera (el SERVIDOR todavía no la conoce y ninguna otra caja pudo cambiarla), sólo si suman al centavo lo que se cobra. Una
+ * cuenta del SERVIDOR queda vacía: su ticket sigue en «Cuenta Mesa N» sin red (D4 de mesas40). Van los `CartItem` y no los renglones
+ * de pantalla para que el ticket agrupe combos y modificadores como en cualquier venta. PURA.
+ */
+internal fun renglonesDelPapelSinRed(provisional: Boolean, enCola: List<com.avoqado.pos.pos.data.model.CartItem>,
+    subtotalCents: Int): List<com.avoqado.pos.pos.data.model.CartItem> =
+    if (provisional && enCola.isNotEmpty() && enCola.sumOf { it.grossPrice } == subtotalCents) enCola else emptyList()
+
 @Composable
 fun TableOrderScreen(
     isTablet: Boolean,
@@ -1212,6 +1222,7 @@ fun TableOrderScreen(
                 ),
                 renglonesParaVer = renglonesDeLaMesaParaVer(check?.takeIf { it.id == session?.orderId }?.items.orEmpty(),
                     queuedLines.map { it.item }, subtotal),
+                renglonesDelPapel = renglonesDelPapelSinRed(session?.isProvisional == true, queuedLines.map { it.item }, subtotal),
                 orderDiscount = if (desglosable) {
                     com.avoqado.pos.pos.data.model.Discount(
                         id = "order-discount",
