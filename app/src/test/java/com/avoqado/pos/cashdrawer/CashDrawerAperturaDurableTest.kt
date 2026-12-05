@@ -1084,10 +1084,24 @@ class CashDrawerAperturaDurableTest {
             PendingDrawerOp("PAY_IN", "otra", 1_000, null, "c", 40),
         )
 
-        val nueva = colaTrasAdoptarLaCaja(cola, "prov-1", "srv-1", ventana = null, ahora = 99)
+        val nueva = colaTrasAdoptarLaCaja(cola, "prov-1", "srv-1", ventana = null, ahora = 99, cierreViaja = true)
 
         assertEquals(listOf("srv-1", "srv-1", "srv-1", "otra"), nueva.map { it.sessionId })
         assertTrue("nada se marca cuando la caja es mía", nueva.none { it.rechazadaEn != null })
+    }
+
+    /** Codex llave r4 #1: sin el alias de ESA caja, el cierre se queda con la caja que se contó; lo demás se muda como siempre. */
+    @Test
+    fun `r5 el cierre no viaja a otra caja sin su alias`() {
+        val cola = listOf(
+            PendingDrawerOp("PAY_OUT", "caja-A", 5_000, null, "b", 20),
+            PendingDrawerOp("CLOSE", "caja-A", 45_000, null, "llave-A", 30),
+        )
+
+        val nueva = colaTrasAdoptarLaCaja(cola, "caja-A", "caja-B", ventana = null, ahora = 99)
+
+        assertEquals(listOf("caja-B", "caja-A"), nueva.map { it.sessionId })
+        assertTrue(nueva.none { it.rechazadaEn != null })
     }
 
     /**

@@ -5,6 +5,7 @@ import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.cashdrawer.VENUE_ID
 import com.avoqado.pos.cashdrawer.cashDrawerRepo
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.ComprobantesDeRetiroPorImprimir
 import com.avoqado.pos.cashdrawer.data.EndOfDaySummary
 import com.avoqado.pos.cashdrawer.data.UnpaidAreaTicket
@@ -30,6 +31,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.withContext
@@ -129,8 +131,12 @@ class CorteNoEsperaALosValesTest {
         mockk<ComprobantesDeRetiroPorImprimir>(relaxed = true).also { coEvery { it.pendientes(any()) } returns emptyList() }, storage,
     ).also { pantallas += it }
 
-    private fun imprimir(vm: CashDrawerViewModel, caja: CashDrawerSessionEntity = cerrada) =
-        vm.printCorte(session = caja, events = emptyList(), tenders = emptyList(), venueName = "Un negocio")
+    private fun imprimir(vm: CashDrawerViewModel, caja: CashDrawerSessionEntity = cerrada) {
+        every { repo.corte(caja.id) } returns flowOf(
+            CashDrawerRepository.CorteDeLaCaja(caja, emptyList(), CashDrawerRepository.EstadoDelCorte(false, CorteTicketBuilder.SIN_CONTEO, null)),
+        )
+        vm.printCorte(caja.id, tenders = emptyList(), venueName = "Un negocio")
+    }
 
     /** Deja correr el reloj de la prueba [ms] milisegundos (nadie espera de verdad). */
     private fun pasan(ms: Long) {

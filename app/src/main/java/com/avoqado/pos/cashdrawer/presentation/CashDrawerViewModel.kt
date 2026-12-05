@@ -34,7 +34,10 @@ import com.avoqado.pos.printing.data.ESCPOSPrinter
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -52,6 +55,9 @@ internal const val MENSAJE_CAJA_YA_CERRADA = "Esta caja ya la había cerrado otr
 
 /** Lo mismo cuando la cerró el cierre AUTOMÁTICO del servidor (409 con `cierreAutomatico`). */
 internal const val MENSAJE_CAJA_SE_CERRO_SOLA = "Esta caja ya se había cerrado sola. Tu conteo no se guardó."
+
+/** Codex llave r4 #4: la cola no guardó el cierre; la caja sigue abierta. */
+internal const val MENSAJE_CIERRE_NO_GUARDADO = "No se pudo guardar el cierre. Intenta de nuevo."
 
 private fun esAvisoDeCajaYaCerrada(mensaje: String?) = mensaje == MENSAJE_CAJA_YA_CERRADA || mensaje == MENSAJE_CAJA_SE_CERRO_SOLA
 
@@ -95,9 +101,6 @@ class CashDrawerViewModel @Inject constructor(
 
     private val _expectedAmountCents = MutableStateFlow(0)
     val expectedAmountCents: StateFlow<Int> = _expectedAmountCents.asStateFlow()
-
-    private val _closedSessions = MutableStateFlow<List<CashDrawerSessionEntity>>(emptyList())
-    val closedSessions: StateFlow<List<CashDrawerSessionEntity>> = _closedSessions.asStateFlow()
 
     private val _selectedSection = MutableStateFlow(CashDrawerSection.CURRENT)
     val selectedSection: StateFlow<CashDrawerSection> = _selectedSection.asStateFlow()
@@ -209,17 +212,17 @@ class CashDrawerViewModel @Inject constructor(
     val confirmadoConServidor: StateFlow<Boolean> = _confirmadoConServidor.asStateFlow()
 
     /**
-     * D2 (Codex r1 #4): el cierre de ESTA caja sigue en la cola (cerrado sin internet): su diferencia todavía no es la del servidor.
-     * Si no se puede leer la cola, se dice «por confirmar» (nunca un sobrante o faltante sin respaldo).
+     * El corte de una caja, de la ÚNICA fuente ([CashDrawerRepository.corte]; Codex llave r4 #3, #5 y #6): la hoja que se abre al
+     * cerrar, el detalle desde Historial y el papel enseñan lo mismo. Vivo: si a media pantalla llega el 409, el 200 corto o el corte
+     * oficial, cambia solo. Si la última consulta al servidor no llegó, también dice «por confirmar».
      */
-    fun cierrePorConfirmar(sessionId: String): Boolean =
-        runCatching { repository.tieneCierrePendiente(sessionId) || repository.cortePorVerificar(sessionId) }.getOrDefault(true)
+    fun corte(sessionId: String): Flow<CashDrawerRepository.CorteDeLaCaja?> =
+        combine(repository.corte(sessionId), confirmadoConServidor) { corte, confirmado ->
+            corte?.let { if (confirmado) it else it.copy(estado = it.estado.copy(porConfirmar = true)) }
+        }
 
-    /**
-     * Lo mismo para toda la lista del historial, en una lectura. Null = no se pudo leer (la lista dice «por confirmar»). Codex llave
-     * r3 #2: también los cierres que ya salieron con el 200 corto y cuyo corte oficial todavía no trae el historial.
-     */
-    fun cierresPorConfirmar(): Set<String>? = runCatching { repository.cierresPendientes() + repository.cortesPorVerificar() }.getOrNull()
+    /** Las tarjetas del historial, de la misma regla que [corte]. */
+    fun historial(): Flow<List<CashDrawerRepository.CajaCerrada>> = repository.historial()
 
     /** Dos entradas seguidas no mandan dos syncs encimados: el segundo espera al primero. */
     private val candadoDelSync = Mutex()
@@ -278,32 +281,13 @@ class CashDrawerViewModel @Inject constructor(
     }
 
     /**
-     * Qué dice una caja cerrada sin conteo en el historial, el detalle y el papel (Codex t14 r2 #7): «la cerró otro aparato» sólo si
-     * la marca durable lo dice; un cierre automático, o una caja sin marca, dice «Sin conteo» a secas.
+     * Codex llave r3 #5: cambia con cada cambio del cajón, también cuando nace una marca de «Tu conteo no se guardó». La pantalla lo
+     * observa y llama [alCambiarLasMarcas]: el aviso sale aunque la cajera siga en el corte de esa caja. No se colecciona en
+     * `viewModelScope`: un colector eterno ahí no termina nunca.
      */
-    fun textoSinConteo(sessionId: String): String = CorteTicketBuilder.textoSinConteo(
-        runCatching { repository.laCerroOtroAparato(sessionId) && !repository.seCerroSola(sessionId) }.getOrDefault(false),
-    )
-
-    /** Codex llave r3 #6: la línea bajo el conteo OFICIAL de una caja que contó este aparato y cerró otro; `null` si no aplica. */
-    fun conteoNoGuardado(sessionId: String): String? = runCatching {
-        if (repository.laCerroOtroAparato(sessionId)) CorteTicketBuilder.conteoNoGuardado(repository.seCerroSola(sessionId)) else null
-    }.getOrNull()
-
-    /**
-     * Codex llave r3 #5: cambia cada vez que nace (o se ve) una marca de «Tu conteo no se guardó». La pantalla lo observa y llama
-     * [alCambiarLasMarcas]: el aviso sale aunque la cajera siga en el corte de esa caja. No se colecciona en `viewModelScope`:
-     * un colector eterno ahí no termina nunca.
-     */
-    val cambiosEnCajasYaCerradas: StateFlow<Int> get() = repository.cambiosEnCajasYaCerradas
+    val cambiosDelCajon: StateFlow<Int> get() = repository.cambiosDelCajon
 
     fun alCambiarLasMarcas() = mostrarElSiguienteAvisoDeCajaYaCerrada()
-
-    /**
-     * La fila de la caja como está ahora en el aparato. Para el corte que está en pantalla: si mientras se veía nació la marca de
-     * «Tu conteo no se guardó», la fila ya no trae ese conteo y el corte deja de verse como suyo.
-     */
-    suspend fun filaActual(sessionId: String): CashDrawerSessionEntity? = runCatching { repository.getSession(sessionId) }.getOrNull()
 
     // La respuesta se anota DENTRO del candado: quien espera ese candado ([sincronizarOUsarLaQueVa]) la lee ya escrita.
     private suspend fun sincronizar(): Boolean =
@@ -341,9 +325,6 @@ class CashDrawerViewModel @Inject constructor(
             // pendiente hasta que el cajero toque «Entendido» ([cerrarAviso]): si Caja no estaba en pantalla, sale la próxima vez.
             mostrarElSiguienteAvisoDeCajaYaCerrada()
             loadCurrentSession()
-            if (_selectedSection.value == CashDrawerSection.HISTORY) {
-                _closedSessions.value = runCatching { repository.getHistory() }.getOrDefault(_closedSessions.value)
-            }
         }
     }
 
@@ -424,16 +405,11 @@ class CashDrawerViewModel @Inject constructor(
     private fun loadHistory() {
         viewModelScope.launch {
             _isLoading.value = true
+            // La lista la pinta [historial] (se actualiza sola con lo que escriba la sincronización).
             try {
-                // Sync from API first, then read from Room
                 sincronizar()
-                _closedSessions.value = repository.getHistory()
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Error loading history: ${e.message}")
-                // Fall back to local data
-                try {
-                    _closedSessions.value = repository.getHistory()
-                } catch (_: Exception) { /* ignore */ }
             } finally {
                 _isLoading.value = false
             }
@@ -747,17 +723,12 @@ class CashDrawerViewModel @Inject constructor(
     /// the daily report on this (before, the report was FABRICATED client-side
     /// and shown even when the close failed).
     /**
-     * El corte que se enseña al cerrar.
-     *
-     * 🔴 Se lee de Room DESPUÉS de que el servidor contestó el cierre: si lo aceptó, la caja ya
-     * trae sus movimientos (el reembolso que la tablet no tenía) y su diferencia. Antes la pantalla
-     * armaba el corte con una foto tomada ANTES de cerrar y el «Faltante $145» salía aunque el
-     * servidor dijera $0.00. [confirmado] = `false` si el cierre sigue en la cola (sin red).
+     * La caja que se acaba de cerrar. Su corte NO viaja aquí: la hoja lo lee de [corte], la misma fuente viva que el detalle,
+     * la tarjeta y el papel (Codex llave r4 #3/#5/#6), y cambia sola cuando llega el 409 o el corte oficial.
      */
     data class CorteCerrado(
-        val session: CashDrawerSessionEntity,
-        val events: List<CashDrawerEventEntity>,
-        val confirmado: Boolean,
+        /** La caja que se cerró (por alias, la del servidor si ya la tiene). Su corte se lee de [corte]. */
+        val sessionId: String,
         /**
          * El servidor dijo que esta caja ya la había cerrado otro aparato (`YA_CERRADA`, hz:de3ca3e4:D1): este conteo no se
          * guardó. La pantalla no enseña el corte y dice [MENSAJE_CAJA_YA_CERRADA]; D6 lo usa para no pedir que se retire nada.
@@ -797,32 +768,16 @@ class CashDrawerViewModel @Inject constructor(
             }
             cajaContada = null
             Log.d(TAG, if (yaCerrada) "🔒 La caja ${fila.id} ya la había cerrado otro aparato" else "✅ Session closed")
-            val confirmado = !yaCerrada && !repository.tieneCierrePendiente(fila.id)
-            if (!yaCerrada) _confirmadoConServidor.value = confirmado
-            CorteCerrado(
-                session = repository.getSession(fila.id) ?: fila,
-                events = repository.getEvents(fila.id),
-                confirmado = confirmado,
-                yaLaHabiaCerradoOtroAparato = yaCerrada,
-            )
+            CorteCerrado(sessionId = fila.id, yaLaHabiaCerradoOtroAparato = yaCerrada)
+        } catch (e: CashDrawerRepository.CierreNoGuardado) {
+            // Codex llave r4 #4: no se cerró nada; la caja sigue abierta y la hoja sigue en pantalla para intentarlo otra vez.
+            Log.e(TAG, "❌ El cierre no quedó guardado en la cola")
+            errorMessage.value = MENSAJE_CIERRE_NO_GUARDADO
+            null
         } catch (e: Exception) {
             Log.e(TAG, "❌ Error closing session: ${e.message}")
             errorMessage.value = "No se pudo cerrar la caja. Intenta de nuevo."
             null
-        }
-    }
-
-    // MARK: - Load events for a specific session (used by history -> report)
-
-    fun loadEventsForSession(sessionId: String, onResult: (List<CashDrawerEventEntity>) -> Unit) {
-        viewModelScope.launch {
-            try {
-                val events = repository.getEvents(sessionId)
-                onResult(events)
-            } catch (e: Exception) {
-                Log.e(TAG, "❌ Error loading events for session $sessionId: ${e.message}")
-                onResult(emptyList())
-            }
         }
     }
 
@@ -910,17 +865,28 @@ class CashDrawerViewModel @Inject constructor(
      * realidad no pudo consultar es peor que uno incompleto y honesto.
      */
     fun printCorte(
-        session: CashDrawerSessionEntity,
-        events: List<CashDrawerEventEntity>,
+        sessionId: String,
         tenders: List<CashDrawerRepository.TenderRow>?,
         venueName: String,
-        // Corte PARCIAL: se saca con la caja todavía abierta para revisar el turno a
-        // media jornada. No cierra nada, no cuenta el dinero y no arroja diferencia
-        // — sólo dice cuánto DEBERÍA haber en el cajón en este momento.
-        isPartial: Boolean = false,
-        /** El corte no se pudo confirmar con el servidor: el papel lo dice. */
-        sinConfirmar: Boolean = false,
-    ) = unCorteALaVez { imprimirElCorte(session, events, tenders, venueName, isPartial, sinConfirmar) }
+    ) = unCorteALaVez {
+        // 🔴 Codex llave r4 #6: el papel sale de la MISMA fuente que la pantalla, leída al imprimir: la fila y SUS movimientos juntos.
+        // Si mientras se veía llegó el corte oficial, sale el oficial completo, nunca su conteo con los movimientos viejos.
+        val corte = corte(sessionId).first()
+        if (corte == null) {
+            _printCorteResult.value = PrintCorteResult.Failure("No se encontró esta caja en el aparato.")
+            return@unCorteALaVez
+        }
+        imprimirElCorte(
+            session = corte.caja,
+            events = corte.movimientos,
+            tenders = tenders,
+            venueName = venueName,
+            isPartial = false,
+            sinConfirmar = corte.estado.porConfirmar,
+            textoSinConteo = corte.estado.textoSinConteo,
+            conteoNoGuardado = corte.estado.conteoNoGuardado,
+        )
+    }
 
     /** El papel del corte, ya dentro de la guarda de [unCorteALaVez]. */
     private suspend fun imprimirElCorte(
@@ -928,12 +894,15 @@ class CashDrawerViewModel @Inject constructor(
         events: List<CashDrawerEventEntity>,
         tenders: List<CashDrawerRepository.TenderRow>?,
         venueName: String,
+        // Corte PARCIAL: se saca con la caja todavía abierta para revisar el turno a
+        // media jornada. No cierra nada, no cuenta el dinero y no arroja diferencia
+        // — sólo dice cuánto DEBERÍA haber en el cajón en este momento.
         isPartial: Boolean,
+        /** El corte no se pudo confirmar con el servidor: el papel lo dice. */
         sinConfirmar: Boolean,
+        textoSinConteo: String = CorteTicketBuilder.SIN_CONTEO,
+        conteoNoGuardado: String? = null,
     ) {
-        // 🔴 Codex llave r3 #5: si la caja tiene la marca de «Tu conteo no se guardó», el papel sale de la fila ACTUAL, nunca de la
-        // copia que la pantalla tenía: su conteo no es el corte (sale «Sin conteo…» o el oficial con la línea de abajo).
-        val session = if (runCatching { repository.laCerroOtroAparato(session.id) }.getOrDefault(false)) filaActual(session.id) ?: session else session
         val printer = printerService.getDefaultPrinter(PrinterRole.RECEIPT)
         if (printer == null) {
             _printCorteResult.value = PrintCorteResult.Failure(
@@ -946,8 +915,8 @@ class CashDrawerViewModel @Inject constructor(
             val valesSinCobrar = valesSinCobrarParaElCorte(session)
             val data = CorteTicketBuilder.build(
                 session = session,
-                textoSinConteo = textoSinConteo(session.id),
-                conteoNoGuardado = conteoNoGuardado(session.id),
+                textoSinConteo = textoSinConteo,
+                conteoNoGuardado = conteoNoGuardado,
                 events = events,
                 tenders = tenders,
                 venueName = venueName,

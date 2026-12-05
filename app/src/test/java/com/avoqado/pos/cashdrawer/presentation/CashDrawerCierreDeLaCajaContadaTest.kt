@@ -27,7 +27,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -100,7 +99,7 @@ class CashDrawerCierreDeLaCajaContadaTest {
         val corte = runBlocking { vm.closeSession(450_000, null) }
 
         coVerify { repo.closeSession(cajaA.id, 450_000, null) }
-        assertEquals(cajaA.id, corte?.session?.id)
+        assertEquals(cajaA.id, corte?.sessionId)
         assertEquals("la caja que se ve ahora no se borra de la pantalla", cajaB.id, vm.currentSession.value?.id)
     }
 
@@ -114,7 +113,6 @@ class CashDrawerCierreDeLaCajaContadaTest {
         val corte = runBlocking { vm.closeSession(450_000, null) }!!
 
         assertTrue(corte.yaLaHabiaCerradoOtroAparato)
-        assertFalse("no es un cierre confirmado", corte.confirmado)
         assertEquals("Esta caja ya la había cerrado otro aparato. Tu conteo no se guardó.", vm.errorMessage.value)
         assertTrue("enseñarlo no lo marca visto", cajaA.id in sinVer)
 
@@ -140,21 +138,8 @@ class CashDrawerCierreDeLaCajaContadaTest {
         runBlocking { vm.closeSession(450_000, null) }
 
         assertEquals("Esta caja ya se había cerrado sola. Tu conteo no se guardó.", vm.errorMessage.value)
-        assertEquals("Sin conteo", vm.textoSinConteo(cajaA.id))
         vm.cerrarAviso()
         assertTrue("«Entendido» también la marca vista", sinVer.isEmpty())
-    }
-
-    /** Codex t14 r2 #7: «la cerró otro aparato» sólo con la marca durable; una caja sin marca dice «Sin conteo» a secas. */
-    @Test
-    fun `sin conteo nombra a otro aparato solo con la marca`() {
-        val vm = vm()
-        every { repo.laCerroOtroAparato("con-marca") } returns true
-        every { repo.seCerroSola("con-marca") } returns false
-        every { repo.laCerroOtroAparato("sin-marca") } returns false
-
-        assertEquals("Sin conteo: la cerró otro aparato", vm.textoSinConteo("con-marca"))
-        assertEquals("Sin conteo", vm.textoSinConteo("sin-marca"))
     }
 
     /** D9 o alias: el SERVIDOR contestó 409 a su cierre; el repositorio devuelve la caja y la hoja se cierra con el aviso. */
@@ -203,75 +188,24 @@ class CashDrawerCierreDeLaCajaContadaTest {
         assertEquals(listOf(cajaA.id), sinVer)
     }
 
-    // MARK: - Ronda 4 (Codex llave r3)
+    // MARK: - Ronda 5 (Codex llave r4)
 
-    /** #2: el cierre ya salió con el 200 corto, pero el historial no trae su corte: la pantalla sigue diciendo «por confirmar». */
+    /** #4: la cola no guardó el cierre: se dice, no se cierra nada y la hoja puede intentarlo otra vez con la misma caja. */
     @Test
-    fun `r4 2 el corte sin verificar sigue por confirmar en la pantalla`() {
-        every { repo.cortePorVerificar(cajaA.id) } returns true
-        every { repo.cierresPendientes() } returns emptySet()
-        every { repo.cortesPorVerificar() } returns setOf(cajaA.id)
+    fun `r5 4 si la cola no guarda el cierre se dice y se puede reintentar`() {
         val vm = vm()
+        vm.abrirHojaDeCierre()
+        coEvery { repo.closeSession(any(), any(), any()) } throws CashDrawerRepository.CierreNoGuardado()
 
-        assertTrue(vm.cierrePorConfirmar(cajaA.id))
-        assertTrue(cajaA.id in vm.cierresPorConfirmar()!!)
-        assertFalse(vm.cierrePorConfirmar(cajaB.id))
-    }
+        val corte = runBlocking { vm.closeSession(450_000, null) }
 
-    /**
-     * #5: la marca nace con la cajera en «Corte de caja» de esa caja (la sincronización recibió el 409). El aviso sale en ese
-     * momento, sin volver a entrar, y su copia ya no se imprime como corte: el papel sale de la fila actual, «Sin conteo…».
-     */
-    @Test
-    fun `r4 5 la marca que nace con el corte abierto avisa y no deja imprimir su copia`() {
-        val marcas = MutableStateFlow(0)
-        every { repo.cambiosEnCajasYaCerradas } returns marcas
-        val vm = vm()
-        assertNull(vm.errorMessage.value)
-        val suCopia = cajaA.copy(status = "CLOSED", closedAt = haceMinutos(1), actualAmountCents = 450_000, overShortCents = 0)
+        assertNull(corte)
+        assertEquals("No se pudo guardar el cierre. Intenta de nuevo.", vm.errorMessage.value)
+        assertEquals("la caja sigue en pantalla", cajaA.id, vm.currentSession.value?.id)
 
-        // La sincronización recibe el 409 mientras el corte está en pantalla.
-        sinVer += cajaA.id
-        every { repo.laCerroOtroAparato(cajaA.id) } returns true
-        every { repo.seCerroSola(cajaA.id) } returns false
-        coEvery { repo.getSession(cajaA.id) } returns suCopia.copy(actualAmountCents = null, overShortCents = null, closingNote = "Cerrada en otro aparato")
-        marcas.value++
-        assertEquals("la pantalla observa la marca", 1, vm.cambiosEnCajasYaCerradas.value)
-        vm.alCambiarLasMarcas()
-
-        assertEquals("Esta caja ya la había cerrado otro aparato. Tu conteo no se guardó.", vm.errorMessage.value)
-        assertNull("el corte en pantalla se relee sin su conteo", runBlocking { vm.filaActual(cajaA.id) }?.actualAmountCents)
-
-        vm.printCorte(session = suCopia, events = emptyList(), tenders = emptyList(), venueName = "Un negocio")
-        vm.esperarSuTrabajo()
-
-        val papel = papeles.singleOrNull() ?: error("sin papel: ${vm.printCorteResult.value}")
-        assertTrue(papel, papel.contains("Sin conteo: la cerr"))
-        assertFalse("su conteo no sale como corte", papel.contains("Conteo real"))
-    }
-
-    /** #6: el historial trajo el corte oficial: se enseña ese conteo y debajo, que el de la cajera no se guardó. */
-    @Test
-    fun `r4 6 el conteo oficial lleva la linea de que el tuyo no se guardo`() {
-        every { repo.laCerroOtroAparato(cajaA.id) } returns true
-        every { repo.seCerroSola(cajaA.id) } returns false
-        every { repo.laCerroOtroAparato(cajaB.id) } returns true
-        every { repo.seCerroSola(cajaB.id) } returns true
-        every { repo.laCerroOtroAparato("sin-marca") } returns false
-        val oficial = cajaA.copy(status = "CLOSED", closedAt = haceMinutos(1), actualAmountCents = 475_000, overShortCents = 0, closedByName = "Otro")
-        coEvery { repo.getSession(cajaA.id) } returns oficial
-        val vm = vm()
-
-        assertEquals("Tu conteo no se guardó: la cerró otro aparato.", vm.conteoNoGuardado(cajaA.id))
-        assertEquals("Tu conteo no se guardó: se cerró sola.", vm.conteoNoGuardado(cajaB.id))
-        assertNull(vm.conteoNoGuardado("sin-marca"))
-
-        vm.printCorte(session = oficial, events = emptyList(), tenders = emptyList(), venueName = "Un negocio")
-        vm.esperarSuTrabajo()
-
-        val papel = papeles.singleOrNull() ?: error("sin papel: ${vm.printCorteResult.value}")
-        assertTrue(papel, papel.contains("Conteo real"))
-        assertTrue(papel, papel.contains("Tu conteo no se guard"))
-        assertTrue(papel, papel.contains("la cerr"))
+        vm.cerrarAviso()
+        coEvery { repo.closeSession(any(), any(), any()) } answers { CierreDeLaCaja(cajaA.copy(status = "CLOSED"), false) }
+        assertEquals("el reintento cierra la misma caja", cajaA.id, runBlocking { vm.closeSession(450_000, null) }?.sessionId)
+        coVerify(exactly = 2) { repo.closeSession(cajaA.id, 450_000, null) }
     }
 }
