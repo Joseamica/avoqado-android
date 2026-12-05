@@ -375,11 +375,14 @@ object AvoqadoDatabaseMigrations {
 
     /**
      * v26 — varias cajas por sucursal (hz:de3ca3e4:D1): de qué caja es cada sesión del cajón. Aditiva: una fila vieja queda con
-     * `cajaId` NULL, que es la «Caja principal», lo único que existía. `MigracionCajaDeLaSesionTest` la corre sobre SQLite.
+     * `cajaId` NULL, que es la «Caja principal», lo único que existía. Y de qué caja del aparato empezó cada cobro de la cola
+     * (`pending_payments.cajaDelCobro`). `MigracionCajaDeLaSesionTest` la corre sobre SQLite.
      */
     val MIGRATION_25_26 = object : Migration(25, 26) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("ALTER TABLE cash_drawer_sessions ADD COLUMN cajaId TEXT")
+            // Task 15: la caja del aparato con la que empezó cada cobro de la cola (NULL = cobro de antes: sube sin el campo).
+            db.execSQL("ALTER TABLE pending_payments ADD COLUMN cajaDelCobro TEXT")
         }
     }
 

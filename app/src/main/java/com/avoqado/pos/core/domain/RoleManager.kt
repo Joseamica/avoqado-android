@@ -452,6 +452,13 @@ class RoleManager @Inject constructor(
         get() = hasVenuePermission("cash-machine:configure", fallbackRoles = MANAGER_UP)
 
     /**
+     * Varias cajas (hz:de3ca3e4:D1): administrar las cajas de la sucursal y cambiar de caja a un aparato (`cash-registers:manage`; de
+     * fábrica gerente, admin y dueño). Espejo por nombre EXACTO del SERVIDOR; el juez sigue siendo él. Lo usan «Más» y la puerta.
+     */
+    val canManageCashRegisters: Boolean
+        get() = hasVenuePermission("cash-registers:manage", fallbackRoles = MANAGER_UP)
+
+    /**
      * D2: aplicar un descuento a la cuenta (`discounts:apply`; de fábrica mesero, cajero y gerente para arriba). Lo pide el descuento
      * que el negocio le asignó al cliente: sin él, el carrito avisa y pide el PIN de un gerente. El juez sigue siendo el SERVIDOR.
      */

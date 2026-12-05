@@ -741,6 +741,7 @@ class PaymentFlowViewModel @Inject constructor(
                 tenderType = tenderCapturado,
                 venueId = venueCapturado,
                 cajaDelCobro = cajaCapturada,
+                cajaDelAparato = cajaDelAparatoDelCobro,
                 // D1: la copia del papel viaja con la reserva, ANTES de la red: si la app muere, la cola la reenvía.
                 lineasDelTicket = papel?.copia(total - tipCapturado),
                 // Si la venta ya cambió, este intento guarda SU captura sin borrar nada.
@@ -966,6 +967,17 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** El «sin red» de [laCajaEsperaSuApertura]: un IOException, así que cada camino lo encola como siempre ([OrderRepository.isQueueableError]). */
     private class CajaEsperandoSuApertura : java.io.IOException("La caja de esta venta todavía espera su apertura en el servidor")
+
+    /**
+     * Varias cajas (hz:de3ca3e4:D1): la caja del APARATO al empezar este cobro, como viaja en `cajaDelCobro` (`PRINCIPAL`, `NINGUNA` o el
+     * id). La fija [startPaymentFlow] y no la cambia el sondeo. null = el aparato no la conoce (SERVIDOR viejo): el cuerpo no la lleva.
+     * No es la gaveta (`cajaCapturada`, la sesión del cajón).
+     */
+    internal var cajaDelAparatoDelCobro: String? = null
+        private set
+
+    private fun leerCajaDelAparato(): String? =
+        runCatching { cashDrawerRepository.cajaDelAparato()?.paraElCobro?.takeIf { it.isNotBlank() } }.getOrNull()
 
     private suspend fun cajaAbiertaAlConfirmar(): String? = try {
         cashDrawerRepository.getOpenSession()?.id?.takeIf { it.isNotBlank() }
@@ -4157,7 +4169,8 @@ class PaymentFlowViewModel @Inject constructor(
                     stampRewardExpectedDiscount=snapshot.stampRewardCents,stampRewardExpectedZeroExplicit=true)).jsonObject
                 var identidadEntregada: String? = null
                 coordinator.cobrarNuevaCuenta(venue,payload,foto,identificada.prueba,montoCents,monto.propinaCents,vaciar,
-                    destinoVigente = { viewModelScope.isActive && identidadEntregada != null && ventaVivaDeSaldo?.invoke()?.identidadDeVenta == identidadEntregada }) { photo ->
+                    destinoVigente = { viewModelScope.isActive && identidadEntregada != null && ventaVivaDeSaldo?.invoke()?.identidadDeVenta == identidadEntregada },
+                    cajaDelCobro = cajaDelAparatoDelCobro) { photo ->
                     restaurarEnEsteCobro(photo, venue, epoch)?.also { identidadEntregada = it.identidadDeVenta } != null
                 }
             } else {
@@ -4167,7 +4180,7 @@ class PaymentFlowViewModel @Inject constructor(
                 val deMostrador = fila.fila == FilaDeLaCaja.T2 && !origenDelCobro.esPedidoEnLinea
                 coordinator.cobrar(venue,id,identificada.prueba,montoCents,monto.propinaCents,
                     vaciarCarrito=if(deMostrador) vaciarDeSaldo else null,deMostrador=deMostrador,
-                    deFolio=origenDelCobro.esPedidoEnLinea && cobroDeLaBandeja?.esFolio == true)
+                    deFolio=origenDelCobro.esPedidoEnLinea && cobroDeLaBandeja?.esFolio == true, cajaDelCobro = cajaDelAparatoDelCobro)
             })
             if (venue == secureStorage.venueId && epoch == paymentGeneration) {
                 llaveDelSaldo = SolicitudesDeTarjeta.leer(secureStorage.giftCardRequestsJson).firstOrNull {
@@ -4381,6 +4394,8 @@ class PaymentFlowViewModel @Inject constructor(
         flowSettings = tpvSettingsRepository.getCurrentSettings()
         // Redondeo de efectivo: el modo del negocio se CONGELA al abrir el cobro; si el dueño lo cambia a media venta, esta venta no.
         modoDeRedondeoDelCobro = leerModoDeRedondeo()
+        // Varias cajas (vc-r3 #1): la caja del aparato se CONGELA al empezar; si el sondeo lo mueve a media venta, esta venta no.
+        cajaDelAparatoDelCobro = leerCajaDelAparato()
         paymentGeneration++
         cobroDeValesId = java.util.UUID.randomUUID().toString()
         ventaEnCurso++
@@ -5616,6 +5631,7 @@ class PaymentFlowViewModel @Inject constructor(
                                             tenderType = tenderCapturado,
                                             venueId = venueCapturado,
                                             cajaDelCobro = cajaCapturada,
+                                            cajaDelAparato = cajaDelAparatoDelCobro,
                                             lineasDelTicket = papelCapturado?.copia(total - tipCapturado),
                                         )
                                         // Record cash sale in drawer (defensive: same fix as B4)
@@ -5898,6 +5914,7 @@ class PaymentFlowViewModel @Inject constructor(
                         tenderType = tenderCapturado,
                         capturedVenueId = venueCapturado,
                         lineasDelTicket = papel?.copia(subtotal),
+                        cajaDelCobro = cajaDelAparatoDelCobro,
                     )
                     payResult.fold(
                         onSuccess = { result ->
@@ -5955,6 +5972,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     tenderType = tenderCapturado,
                                     venueId = venueCapturado,
                                     cajaDelCobro = cajaCapturada,
+                                    cajaDelAparato = cajaDelAparatoDelCobro,
                                     lineasDelTicket = papel?.copia(total - tipCapturado),
                                 )
                                 recordCashSale(cobrado, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = false)
@@ -6677,6 +6695,7 @@ class PaymentFlowViewModel @Inject constructor(
                                             tenderType = tenderCapturado,
                                             venueId = venueCapturado,
                                             cajaDelCobro = cajaCapturada,
+                                            cajaDelAparato = cajaDelAparatoDelCobro,
                                             lineasDelTicket = papelCapturado?.copia(total - tipCapturado),
                                             cashRoundingCents = redondeoCapturado,
                                             cashRoundingMode = modoCapturado,
@@ -6726,6 +6745,7 @@ class PaymentFlowViewModel @Inject constructor(
                             capturedVenueId = venueCapturado,
                             cashRoundingCents = redondeoCapturado,
                             cashRoundingMode = modoCapturado,
+                            cajaDelCobro = cajaDelAparatoDelCobro,
                         )
                         fastResult.fold(
                             onSuccess = { fast ->
@@ -6795,6 +6815,7 @@ class PaymentFlowViewModel @Inject constructor(
                                             tenderType = tenderCapturado,
                                             venueId = venueCapturado,
                                             cajaDelCobro = cajaCapturada,
+                                            cajaDelAparato = cajaDelAparatoDelCobro,
                                             cashRoundingCents = redondeoCapturado,
                                             cashRoundingMode = modoCapturado,
                                         )
@@ -6930,6 +6951,8 @@ class PaymentFlowViewModel @Inject constructor(
                         }
                         // 🔴 La caja de la venta (efectivo sin red en el turno correcto): el servidor saca de ahí el turno.
                         cajaCapturada?.let { put("cashDrawerSessionId", kotlinx.serialization.json.JsonPrimitive(it)) }
+                        // Varias cajas (hz:de3ca3e4:D1, vc-r1 #8): la caja del APARATO con la que empezó este cobro, en SU intento.
+                        cajaDelAparatoDelCobro?.let { put("cajaDelCobro", kotlinx.serialization.json.JsonPrimitive(it)) }
                         // D5 · B2b (piloto): lo que la tablet creía que debía la cuenta ANTES de este cobro. Si el SERVIDOR tiene otro
                         // saldo deja `COBRO_SIN_RED_CON_DIFERENCIA` en la bitácora (no cambia ni rechaza el cobro). La provisional no lo manda.
                         if (conIdDelServidor) mesaCapturada?.mesa?.takeIf { it.orderId == orderId && it.totalCents >= 0 }
@@ -6987,6 +7010,7 @@ class PaymentFlowViewModel @Inject constructor(
             // medio y ya no cabe, el SERVIDOR no lo recorta ni lo registra (409): abajo se relee la mesa sin abrir el cajón. Sólo el
             // efectivo de siempre (Codex D3 #2): el apartado de un método del negocio no se borra tras un rechazo y quedaría vivo.
             expectedRemainingCents = intentoMixto?.preparado?.saldoBaseEsperadoCents?.takeIf { recibido != null },
+            cajaDelCobro = cajaDelAparatoDelCobro,
         )
         payResult.fold(
             onSuccess = { result ->
@@ -7089,6 +7113,7 @@ class PaymentFlowViewModel @Inject constructor(
                         tenderType = tenderCapturado,
                         venueId = venueCapturado,
                         cajaDelCobro = cajaCapturada,
+                        cajaDelAparato = cajaDelAparatoDelCobro,
                         lineasDelTicket = papel?.copia(total - tipCapturado),
                         restanteEsperadoCents = restanteEsperadoCents,
                         cashRoundingCents = redondeoCents,

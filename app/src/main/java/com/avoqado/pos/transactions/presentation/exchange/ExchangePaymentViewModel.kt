@@ -98,6 +98,9 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     private var transaction: Transaction? = null
     private var actorName = ""
     private var openJob: Job? = null
+    /** Varias cajas: la caja del aparato al abrir el cambio, como viaja en `cajaDelCobro`. */
+    internal var cajaDelCambio: String? = null
+        private set
     private var generation = 0L
 
     fun open(sale: Transaction, force: Boolean = false) {
@@ -106,6 +109,8 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
         val turn = ++generation
         val capturedVenue = secure.venueId
         transaction = sale; venue = secure.venueId; actor = secure.userId
+        // Varias cajas (vc-r3 #1): la caja del aparato se congela al ABRIR el cambio; el sondeo no la mueve a media venta.
+        cajaDelCambio = runCatching { drawer.cajaDelAparato()?.paraElCobro?.takeIf { it.isNotBlank() } }.getOrNull()
         actorName = listOfNotNull(secure.userFirstName, secure.userLastName).joinToString(" ")
         _ready.value = false
         _message.value = null; _draft.value = null; _terminals.value = emptyList()
@@ -233,7 +238,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
             value.settlement.expectedDifferenceCents, session, terminalId, option?.cashFromNonCash,
             _storeCreditCustomer.value?.id?.takeIf { option?.method == "STORE_CREDIT" })
         val pending = PendingExchange(requireNotNull(venue), value.originalPaymentId, transaction!!.orderNumber.orEmpty(), actorName,
-            freezeExchange(value, settlement, requireNotNull(actor), outbox.deviceId, Instant.now().toString()))
+            freezeExchange(value, settlement, requireNotNull(actor), outbox.deviceId, Instant.now().toString(), cajaDelCambio))
         _draft.value = null; _terminals.value = emptyList()
         submission.submit(pending)
         askPhoneIfServerAsked()

@@ -131,6 +131,11 @@ class CashPaymentRepository @Inject constructor(
         /** Redondeo de efectivo: el ajuste de caja de ESTE cobro y su modo, tal como se decidieron al cobrar (0/null = sin). */
         cashRoundingCents: Int = 0,
         cashRoundingMode: String? = null,
+        /**
+         * Varias cajas (hz:de3ca3e4:D1): la caja del APARATO al empezar el cobro (`PRINCIPAL`, `NINGUNA` o id). Viaja como `cajaDelCobro`
+         * en el reenvío. Si ya había reserva con la misma llave, manda la suya (la del primer intento). null = no se conoce: no viaja.
+         */
+        cajaDelAparato: String? = null,
     ): String {
         require(venueId == null || venueId.isNotBlank()) { "No venue" }
         val venue = venueId ?: secureStorage.venueId.orEmpty()
@@ -142,6 +147,7 @@ class CashPaymentRepository @Inject constructor(
             customerId, idempotencyKey, manualMethod, tenderType, PaymentSyncStatus.PENDING, amountCents, tipCents, splitType, venue, hora,
             cajaDelCobro, lineasDelTicket = lineasDelTicket, restanteEsperadoCents = restanteEsperadoCents,
             cashRoundingCents = cashRoundingCents, cashRoundingMode = cashRoundingMode,
+            cajaDelAparato = original?.cajaDelCobro ?: cajaDelAparato,
         )
         // REPLACE: si este cobro se había reservado (`reservarCobro`, misma llave) la reserva se
         // vuelve la fila de la cola, con los datos finales del intento. 🔴 Rediseño r9: si esa reserva seguía `EN_VUELO`, su
@@ -254,6 +260,8 @@ class CashPaymentRepository @Inject constructor(
          * ya con el definitivo). Va sólo a la captura: de la diferencia sale el aviso «CAMBIO» al reabrir. null = el mismo.
          */
         cambioEnsenadoCents: Int? = null,
+        /** Varias cajas: la caja del APARATO al empezar el cobro; ver [queueCashPayment]. */
+        cajaDelAparato: String? = null,
     ) {
         require(venueId == null || venueId.isNotBlank()) { "No venue" }
         val venue = venueId ?: secureStorage.venueId.orEmpty()
@@ -273,6 +281,7 @@ class CashPaymentRepository @Inject constructor(
             lineasDelTicket = lineasDelTicket, restanteEsperadoCents = restanteEsperadoCents,
             daPorCobradaAlAbandonar = seDaPorCobradaAlAbandonar,
             cashRoundingCents = cashRoundingCents, cashRoundingMode = cashRoundingMode, cambioEnsenadoCents = cambioEnsenadoCents,
+            cajaDelAparato = original?.cajaDelCobro ?: cajaDelAparato,
         )
         val anteriores = enLugarDe.filter { it != entity.id }
         // Primero la marca en memoria y DESPUÉS la fila: quien observe la tabla nunca ve este
@@ -669,6 +678,8 @@ class CashPaymentRepository @Inject constructor(
         cashRoundingMode: String? = null,
         /** Sólo la captura: el cambio enseñado si no es el de la fila ([CashPaymentRepository.reservarCobro]). */
         cambioEnsenadoCents: Int? = null,
+        /** Varias cajas: la caja del aparato al empezar el cobro, en su columna (`cajaDelCobro`). */
+        cajaDelAparato: String? = null,
     ): PendingPaymentEntity {
         require(kotlin.math.abs(cashRoundingCents) <= 49 && (cashRoundingCents == 0 || cashRoundingMode != null)) { "Redondeo fuera de forma" }
         val localId = idempotencyKey?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
@@ -727,6 +738,7 @@ class CashPaymentRepository @Inject constructor(
             lineasDelTicketJson = lineasDelTicket,
             cashRoundingCents = cashRoundingCents,
             cashRoundingMode = cashRoundingMode.takeIf { cashRoundingCents != 0 },
+            cajaDelCobro = cajaDelAparato?.takeIf { it.isNotBlank() },
         )
         val capture = CapturaDelCobro(
             venueId = entity.venueId, key = entity.id, orderId = entity.orderId,

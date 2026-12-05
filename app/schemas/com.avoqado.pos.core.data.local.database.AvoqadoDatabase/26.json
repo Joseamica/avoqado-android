@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 26,
-    "identityHash": "57918c68db7f740bb2d326173562ef28",
+    "identityHash": "34ffbec6a3275dba0d9ef8331e55e8fa",
     "entities": [
       {
         "tableName": "pending_payments",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `venueId` TEXT NOT NULL, `staffId` TEXT NOT NULL, `amountCents` INTEGER NOT NULL, `tipCents` INTEGER NOT NULL, `method` TEXT NOT NULL, `paymentType` TEXT NOT NULL, `orderId` TEXT, `orderNumber` TEXT, `cashTenderedCents` INTEGER, `changeCents` INTEGER, `rating` INTEGER, `itemsJson` TEXT, `orderRequestJson` TEXT, `syncStatus` TEXT NOT NULL, `retryCount` INTEGER NOT NULL, `lastError` TEXT, `createdAt` INTEGER NOT NULL, `lastRetryAt` INTEGER, `tenderTypeId` TEXT, `tenderRevision` INTEGER, `customerId` TEXT, `splitType` TEXT NOT NULL DEFAULT 'FULLPAYMENT', `q15CaptureJson` TEXT, `q15InitialResultJson` TEXT, `q15ResultJson` TEXT, `q15Reason` TEXT, `q15DetectedAt` INTEGER, `q15ReviewedAt` INTEGER, `q15ReviewedBy` TEXT, `q15ReviewRole` TEXT, `capturedOrderRef` TEXT, `cashDrawerSessionId` TEXT, `lineasDelTicketJson` TEXT, `cashRoundingCents` INTEGER NOT NULL DEFAULT 0, `cashRoundingMode` TEXT, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `venueId` TEXT NOT NULL, `staffId` TEXT NOT NULL, `amountCents` INTEGER NOT NULL, `tipCents` INTEGER NOT NULL, `method` TEXT NOT NULL, `paymentType` TEXT NOT NULL, `orderId` TEXT, `orderNumber` TEXT, `cashTenderedCents` INTEGER, `changeCents` INTEGER, `rating` INTEGER, `itemsJson` TEXT, `orderRequestJson` TEXT, `syncStatus` TEXT NOT NULL, `retryCount` INTEGER NOT NULL, `lastError` TEXT, `createdAt` INTEGER NOT NULL, `lastRetryAt` INTEGER, `tenderTypeId` TEXT, `tenderRevision` INTEGER, `customerId` TEXT, `splitType` TEXT NOT NULL DEFAULT 'FULLPAYMENT', `q15CaptureJson` TEXT, `q15InitialResultJson` TEXT, `q15ResultJson` TEXT, `q15Reason` TEXT, `q15DetectedAt` INTEGER, `q15ReviewedAt` INTEGER, `q15ReviewedBy` TEXT, `q15ReviewRole` TEXT, `capturedOrderRef` TEXT, `cashDrawerSessionId` TEXT, `lineasDelTicketJson` TEXT, `cashRoundingCents` INTEGER NOT NULL DEFAULT 0, `cashRoundingMode` TEXT, `cajaDelCobro` TEXT, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -200,6 +200,11 @@
           {
             "fieldPath": "cashRoundingMode",
             "columnName": "cashRoundingMode",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "cajaDelCobro",
+            "columnName": "cajaDelCobro",
             "affinity": "TEXT"
           }
         ],
@@ -1449,7 +1454,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '57918c68db7f740bb2d326173562ef28')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '34ffbec6a3275dba0d9ef8331e55e8fa')"
     ]
   }
 }

@@ -108,4 +108,9 @@ data class PendingPaymentEntity(
      */
     @ColumnInfo(defaultValue = "0") val cashRoundingCents: Int = 0,
     val cashRoundingMode: String? = null,
+    /**
+     * Varias cajas (v26, hz:de3ca3e4:D1): la caja del APARATO cuando empezó este cobro, como viaja en `cajaDelCobro`: `PRINCIPAL`,
+     * `NINGUNA` o el id de la caja. No es [cashDrawerSessionId] (la gaveta). null = fila de antes de v26: sube sin el campo.
+     */
+    val cajaDelCobro: String? = null,
 )

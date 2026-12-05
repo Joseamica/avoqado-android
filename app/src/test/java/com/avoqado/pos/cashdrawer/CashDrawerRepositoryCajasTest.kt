@@ -1,5 +1,9 @@
 package com.avoqado.pos.cashdrawer
 
+import com.avoqado.pos.cashdrawer.data.CODIGO_CAJA_NO_EXISTE
+import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.DesenlaceDeLaApertura
+import com.avoqado.pos.cashdrawer.data.clasificarApertura
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -162,6 +166,36 @@ class CashDrawerRepositoryCajasTest {
         assertTrue("la apertura sigue en la cola", almacen.laCola().any { it.kind == "OPEN" })
     }
 
+    /**
+     * La caja de una apertura encolada ya no existe en el negocio (404 `CAJA_NO_EXISTE`): no se reintenta para siempre. Queda rechazada
+     * por el mismo camino que un rechazo del SERVIDOR: visible, en la cola, y sin volver a mandarse.
+     */
+    @Test
+    fun `una apertura cuya caja ya no existe queda rechazada y visible, sin reintentar para siempre`() = runTest {
+        val dao = FakeCashDrawerDao()
+        val almacen = AlmacenDelCierre()
+        val servidor = Servidor()
+        val repo = repo(dao, servidor, almacen).apply { cajaActual = { barra } }
+        repo.openSession(FONDO_CENTS)
+        val noExiste = 404 to """{"success":false,"code":"CAJA_NO_EXISTE","message":"Esa caja no existe en este negocio"}"""
+        servidor.rutas = mapOf(
+            "/open" to (409 to """{"message":"Ya hay un turno de caja abierto en este negocio.","code":"CASH_SHIFT_ALREADY_OPEN"}"""),
+            "/current" to noExiste,
+        )
+        val antes = servidor.pedidasA("/open").size
+
+        repo.reproducirPendientes()
+        repo.reproducirPendientes()
+
+        val apertura = almacen.laCola().single { it.kind == "OPEN" }
+        assertTrue("queda marcada como rechazada", apertura.rechazadaEn != null)
+        assertEquals("Esa caja no existe en este negocio", apertura.motivoDelRechazo)
+        assertEquals("no se vuelve a mandar", antes + 1, servidor.pedidasA("/open").size)
+        // Y si el propio POST /open contesta CAJA_NO_EXISTE, también es rechazo final.
+        assertEquals(DesenlaceDeLaApertura.RECHAZADA, clasificarApertura(404, CODIGO_CAJA_NO_EXISTE))
+        assertEquals("un 404 sin ese código sigue siendo reintentar", DesenlaceDeLaApertura.REINTENTAR, clasificarApertura(404, null))
+    }
+
     // MARK: - Un solo vuelo
 
     @Test
@@ -184,6 +218,74 @@ class CashDrawerRepositoryCajasTest {
 
         assertEquals(true to true, primero.await() to segundo.await())
         assertEquals("una sola petición a /current", 1, servidor.pedidasA("/current").size)
+    }
+
+    // MARK: - Task 15: la revisión de la Task 13 (I1, M1) y el desglose del corte por sesión (vc-r1 #10)
+
+    /** M1: quien espera el vuelo de OTRA caja no se queda con su resultado: pregunta por la suya. */
+    @Test
+    fun `M1 quien espera el sync de la principal estando ya en Barra pregunta por Barra`() = runBlocking(Dispatchers.Default) {
+        val entro = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        val servidor = Servidor(mapOf("/current" to (200 to """{"success":true,"data":null}"""))) { req ->
+            if (req.url.encodedPath.endsWith("/current") && req.url.queryParameter("caja") == "PRINCIPAL") {
+                entro.countDown()
+                soltar.await(10, TimeUnit.SECONDS)
+            }
+        }
+        var caja: String? = null
+        val repo = repo(FakeCashDrawerDao(), servidor).apply { cajaActual = { caja } }
+
+        val primero = async { repo.syncFromApi() }
+        assertTrue(entro.await(10, TimeUnit.SECONDS))
+        caja = barra // el sondeo mueve el aparato a Barra mientras la principal sincroniza
+        val segundo = async { repo.syncFromApi() }
+        delay(300)
+        soltar.countDown()
+
+        assertEquals(true to true, primero.await() to segundo.await())
+        assertEquals(listOf("PRINCIPAL", barra), servidor.pedidasA("/current").map { it.queryParameter("caja") })
+    }
+
+    /** I1: la guarda de «respuesta más vieja» es por sucursal Y caja: una respuesta de Barra no vuelve vieja una de la principal. */
+    @Test
+    fun `I1 una respuesta de Barra no vuelve vieja la de la principal`() = runBlocking(Dispatchers.Default) {
+        val entro = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        val servidor = Servidor(mapOf("/current" to (200 to """{"success":true,"data":null}"""))) { req ->
+            if (req.url.queryParameter("caja") == "PRINCIPAL") {
+                entro.countDown()
+                soltar.await(10, TimeUnit.SECONDS)
+            }
+        }
+        val repo = repo(FakeCashDrawerDao(), servidor)
+
+        val dePrincipal = async { repo.syncCurrentSession(null) }
+        assertTrue(entro.await(10, TimeUnit.SECONDS))
+        val deBarra = repo.syncCurrentSession(barra) // sale DESPUÉS y contesta ANTES
+        soltar.countDown()
+
+        assertNotEquals(CashDrawerRepository.CajaDelServidor.NoSeSupo, deBarra)
+        assertNotEquals("la de la principal se aplica", CashDrawerRepository.CajaDelServidor.NoSeSupo, dePrincipal.await())
+    }
+
+    @Test
+    fun `el desglose del corte pide los pagos de LA sesion que se pinta, no de la caja actual`() = runTest {
+        val dao = FakeCashDrawerDao()
+        val abrioLaPrincipal = haceMinutos(300)
+        dao.sessions["srv-P"] = sesionLocal("srv-P", openedAt = abrioLaPrincipal, status = "CLOSED")
+        dao.sessions["srv-B"] = sesionLocal("srv-B", openedAt = haceMinutos(30), cajaId = barra)
+        val servidor = Servidor(mapOf("/tender-breakdown" to (200 to """{"success":true,"data":{"tenderBreakdown":[]}}""")))
+        val repo = repo(dao, servidor).apply { cajaActual = { barra } }
+
+        // Reimprimir el corte de la principal desde un aparato que ya está en Barra (vc-r1 #10).
+        assertEquals(emptyList<Any>(), repo.getTenderBreakdown(abrioLaPrincipal, haceMinutos(100)))
+        // Y con la sesión explícita.
+        repo.getTenderBreakdown(1L, 2L, sesionId = "srv-B")
+        // Una sesión local sin alias (UUID) no la conoce el SERVIDOR: no viaja.
+        repo.getTenderBreakdown(1L, 2L, sesionId = java.util.UUID.randomUUID().toString())
+
+        assertEquals(listOf("srv-P", "srv-B", null), servidor.pedidasA("/tender-breakdown").map { it.queryParameter("sesionId") })
     }
 
     // MARK: - La apertura encolada recupera SU caja (vc-r1 #8)

@@ -50,8 +50,9 @@ class EfectivoVentasRoom18Test {
                         assertEquals(foto, fotografiar(db, tabla, foto.columnas), "$variante perdió datos de $tabla")
                     }
                     val columnas = columnas(db, "pending_payments")
-                    // v25 (redondeo de efectivo): el ajuste y su modo, en 0/NULL.
-                    assertEquals(36, columnas.size)
+                    // v25 (redondeo de efectivo): el ajuste y su modo, en 0/NULL. v26 (varias cajas): `cajaDelCobro`, nula.
+                    assertEquals(37, columnas.size)
+                    assertTrue("cajaDelCobro" in columnas)
                     assertTrue("lineasDelTicketJson" in columnas)
                     assertTrue("cashRoundingCents" in columnas && "cashRoundingMode" in columnas)
                     assertTrue("cashDrawerSessionId" in columnas)

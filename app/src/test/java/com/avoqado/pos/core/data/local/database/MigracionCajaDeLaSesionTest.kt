@@ -35,11 +35,35 @@ class MigracionCajaDeLaSesionTest {
         generateSequence { if (rs.next()) listOf<Any?>(rs.getString("name"), rs.getString("type"), rs.getInt("notnull"), rs.getString("dflt_value")) else null }.toList()
     }
 
+    /** Task 15: la fila de un cobro encolado en v25 sigue en la cola, con `cajaDelCobro` en NULL (se manda sin el campo). */
+    @Test
+    fun `la migracion 25 a 26 agrega cajaDelCobro nula a los cobros encolados`() {
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { v25 ->
+            v25.correr(createSql(25, "cash_drawer_sessions"))
+            v25.correr(createSql(25, "pending_payments"))
+            val obligatorias = columnas(v25, "pending_payments").filter { it[2] == 1 && it[3] == null }
+            val valores = obligatorias.joinToString(", ") { if (it[1].toString().uppercase() == "TEXT") "'x'" else "1" }
+            v25.correr("INSERT INTO pending_payments (${obligatorias.joinToString(", ") { it[0].toString() }}) VALUES ($valores)")
+            val sql = mutableListOf<String>()
+            val db = mockk<SupportSQLiteDatabase>(relaxed = true)
+            every { db.execSQL(any<String>()) } answers { sql += firstArg<String>() }
+            AvoqadoDatabaseMigrations.MIGRATION_25_26.migrate(db)
+            sql.forEach { v25.correr(it) }
+            v25.createStatement().use { st ->
+                val rs = st.executeQuery("SELECT COUNT(*), MAX(cajaDelCobro) FROM pending_payments")
+                rs.next()
+                assertEquals(1, rs.getInt(1))
+                assertEquals(null, rs.getString(2))
+            }
+        }
+    }
+
     @Test
     fun `la migracion 25 a 26 conserva las sesiones con la caja en nulo`() {
         assertEquals(25 to 26, AvoqadoDatabaseMigrations.MIGRATION_25_26.let { it.startVersion to it.endVersion })
         DriverManager.getConnection("jdbc:sqlite::memory:").use { v25 ->
             v25.correr(createSql(25, "cash_drawer_sessions"))
+            v25.correr(createSql(25, "pending_payments"))
             v25.correr(
                 "INSERT INTO cash_drawer_sessions (id, venueId, deviceName, openedByStaffId, openedByName, openedAt, startingAmountCents, status) " +
                     "VALUES ('caja-1', 'venue-1', 'D3', 'staff-1', 'Ana', 1700000000000, 50000, 'OPEN')",
@@ -62,6 +86,8 @@ class MigracionCajaDeLaSesionTest {
             DriverManager.getConnection("jdbc:sqlite::memory:").use { v26 ->
                 v26.correr(createSql(26, "cash_drawer_sessions"))
                 assertEquals("cash_drawer_sessions igual que la v26 de Room", columnas(v26, "cash_drawer_sessions"), columnas(v25, "cash_drawer_sessions"))
+                v26.correr(createSql(26, "pending_payments"))
+                assertEquals("pending_payments igual que la v26 de Room", columnas(v26, "pending_payments"), columnas(v25, "pending_payments"))
             }
             v25.createStatement().use { st ->
                 val rs = st.executeQuery("SELECT * FROM cash_drawer_sessions ORDER BY id")
