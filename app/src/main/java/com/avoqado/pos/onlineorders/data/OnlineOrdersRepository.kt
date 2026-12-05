@@ -12,6 +12,9 @@ import com.avoqado.pos.onlineorders.domain.ClienteDelFolio
 import com.avoqado.pos.onlineorders.domain.ComandaPorImprimir
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
 import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
+import com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado
+import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
+import com.avoqado.pos.onlineorders.domain.RenglonDeGuardado
 import com.avoqado.pos.onlineorders.domain.HuellaDeFolio
 import com.avoqado.pos.onlineorders.domain.Inbox
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
@@ -159,9 +162,10 @@ class OnlineOrdersRepository @Inject constructor(
 
     private fun get(
         url: String, token: String, fondo: Boolean = false, bandeja: Boolean = false, rapida: Boolean = false, latido: Boolean = false,
-        avisaTarjetas: Boolean = false,
+        avisaTarjetas: Boolean = false, alLlegar: Boolean = false,
     ): Request =
         Request.Builder().url(url).header("Authorization", "Bearer $token").apply {
+            if (alLlegar) header(AL_LLEGAR_HEADER, "1")
             if (fondo) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
             if (bandeja) header(TRAY_HEADER, "1")
             if (latido) header(TO_PAY_HEADER, "1")
@@ -466,12 +470,12 @@ class OnlineOrdersRepository @Inject constructor(
      * compás del vigilante, con la ventana a la vista; la pantalla y «Cargar más» nunca (una visita breve no debe ofrecer la tarjeta).
      * Ruling 93: se pregunta al ARMAR la petición, ya con el candado de la página 1 ([lecturaDePagina1]), no antes de esperarlo.
      */
-    suspend fun porPagar(conLatido: Boolean, seccion: String? = null, cursor: String? = null, avisaTarjetas: () -> Boolean = { false }): Result<ListaPorPagar> =
+    suspend fun porPagar(conLatido: Boolean, seccion: String? = null, cursor: String? = null, avisaTarjetas: () -> Boolean = { false }, q: String? = null): Result<ListaPorPagar> =
         // R103: la página 1 se lee ENTERA bajo [lecturaDePagina1]; «Cargar más» (sección y cursor) no la espera.
         if (seccion != null || cursor != null) {
-            leerPorPagar(conLatido, seccion, cursor, avisaTarjetas)
+            leerPorPagar(conLatido, seccion, cursor, avisaTarjetas, q)
         } else {
-            lecturaDePagina1.withLock { leerPorPagar(conLatido, null, null, avisaTarjetas) }
+            lecturaDePagina1.withLock { leerPorPagar(conLatido, null, null, avisaTarjetas, null) }
         }
 
     /**
@@ -491,19 +495,21 @@ class OnlineOrdersRepository @Inject constructor(
      */
     private val lecturaDePagina1 = Mutex()
 
-    private suspend fun leerPorPagar(conLatido: Boolean, seccion: String?, cursor: String?, avisaTarjetas: () -> Boolean): Result<ListaPorPagar> {
+    private suspend fun leerPorPagar(conLatido: Boolean, seccion: String?, cursor: String?, avisaTarjetas: () -> Boolean, q: String?): Result<ListaPorPagar> {
         val (venueId, token) = sesion() ?: return sinSesion()
         // R102 (segunda red): el número de la lectura se toma ANTES de la red: lo que cuenta es cuándo se PIDIÓ, no cuándo llegó.
         val numero = secuenciaDeLecturas.incrementAndGet()
         val consulta = listOfNotNull(
             seccion?.let { "section=" + URLEncoder.encode(it, "UTF-8") },
             cursor?.let { "cursor=" + URLEncoder.encode(it, "UTF-8") },
+            // La búsqueda de guardados sólo existe con su sección.
+            q?.takeIf { seccion == "alLlegar" }?.let { "q=" + URLEncoder.encode(it, "UTF-8") },
         ).joinToString("&").let { if (it.isEmpty()) "" else "?$it" }
         val cliente = client.newBuilder().callTimeout(plazoTotalDeFoliosMs, java.util.concurrent.TimeUnit.MILLISECONDS).build()
         // D661 · R2-1: sólo quien llama con [avisaTarjetas] (el compás del vigilante a la vista) se anuncia como caja que avisa. El SERVIDOR
         // sólo la cuenta con `orders:update` (task-3b-report, «Contract»). Ruling 93: se pregunta aquí, al armar la petición.
         val leido = ejecutarCancelable(
-            get(ruta(venueId, "online-orders/to-pay$consulta"), token, fondo = true, latido = conLatido, avisaTarjetas = avisaTarjetas()), cliente,
+            get(ruta(venueId, "online-orders/to-pay$consulta"), token, fondo = true, latido = conLatido, avisaTarjetas = avisaTarjetas(), alLlegar = true), cliente,
         )
         val rechazo = (leido.exceptionOrNull() as? RechazoException)?.rechazo
         if (rechazo != null && rechazo.status in setOf(403, 404)) {
@@ -630,10 +636,15 @@ class OnlineOrdersRepository @Inject constructor(
             disponible = true,
             showTile = data.optBoolean("showTile", false),
             pollSeconds = data.optInt("pollSeconds", 600),
-            counts = ConteosPorPagar(counts?.optInt("toPay") ?: 0, counts?.optInt("toDeliver") ?: 0),
+            counts = ConteosPorPagar(
+                counts?.optInt("toPay") ?: 0, counts?.optInt("toDeliver") ?: 0,
+                alLlegar = counts?.optInt("alLlegar") ?: 0,
+                alLlegarCoincidencias = counts?.takeIf { it.has("alLlegarCoincidencias") && !it.isNull("alLlegarCoincidencias") }?.optInt("alLlegarCoincidencias"),
+            ),
+            alLlegar = renglones(data, "alLlegar", ::parseGuardado),
             porPagar = folios("toPay"),
             porEntregar = folios("toDeliver"),
-            nextCursors = CursoresPorPagar(cursores?.textoONulo("toPay"), cursores?.textoONulo("toDeliver")),
+            nextCursors = CursoresPorPagar(cursores?.textoONulo("toPay"), cursores?.textoONulo("toDeliver"), cursores?.textoONulo("alLlegar")),
             tarjetasPorAbrir = renglones(data, "tarjetasPorAbrir") { t ->
                 TarjetaPorAbrir(
                     orderId = t.getString("orderId"),
@@ -648,6 +659,35 @@ class OnlineOrdersRepository @Inject constructor(
             comandasPorImprimir = renglones(data, "comandasPorImprimir") { c ->
                 ComandaPorImprimir(c.getString("orderId"), c.optString("orderNumber"))
             },
+        )
+    }
+
+    /** Un guardado sin `guardadoId`/`folio` o con un `desenlace` que no conocemos lanza: [renglones] lo salta, nunca la lista. */
+    private fun parseGuardado(g: JSONObject): GuardadoParaCaja {
+        val lineas = g.optJSONArray("lines")
+        fun instante(k: String) = g.textoONulo(k)?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        return GuardadoParaCaja(
+            guardadoId = g.getString("guardadoId").also { require(it.isNotBlank()) },
+            folio = g.getString("folio"),
+            nombre = g.textoONulo("customerName"),
+            totalCents = pesosACentavos(g, "total"),
+            renglones = (0 until (lineas?.length() ?: 0)).map { i ->
+                val l = lineas!!.getJSONObject(i)
+                val mods = l.optJSONArray("modifiers")
+                RenglonDeGuardado(
+                    nombre = l.textoONulo("name"),
+                    cantidad = l.optInt("quantity", 1),
+                    nota = l.textoONulo("note"),
+                    extras = (0 until (mods?.length() ?: 0)).mapNotNull { j ->
+                        val m = mods!!.getJSONObject(j)
+                        m.textoONulo("name")?.let { it to m.optInt("quantity", 1) }
+                    },
+                )
+            },
+            valeHasta = instante("valeHasta"),
+            abrimos = instante("abrimos"),
+            createdAt = instante("createdAt"),
+            desenlace = g.textoONulo("desenlace")?.let { DesenlaceDeGuardado.valueOf(it) },
         )
     }
 
@@ -721,6 +761,8 @@ class OnlineOrdersRepository @Inject constructor(
         const val TRAY_HEADER = "x-online-orders-tray"
         const val DEVICE_HEADER = "x-device-id"
         const val TO_PAY_HEADER = "x-online-orders-to-pay"
+        /** Toda lectura de `to-pay` la manda, con o sin permiso de cobro: el SERVIDOR anota si esta caja puede o no (spec §3.9). */
+        const val AL_LLEGAR_HEADER = "x-online-orders-al-llegar"
         /**
          * D661: en `to-pay`, la caja suena y abre los pagados en línea (el SERVIDOR la cuenta como «caja que avisa» sólo con `orders:update`);
          * en el reclamo de la comanda (R2-3), imprime la marca «POSIBLE REPETIDA».

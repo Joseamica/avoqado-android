@@ -575,4 +575,101 @@ class OnlineOrdersRepositoryTest {
         assertEquals("Devolviendo…", com.avoqado.pos.onlineorders.presentation.marcaDelPedido(o))
         assertFalse(com.avoqado.pos.onlineorders.presentation.sePuedeEntregar(o))
     }
+
+    // --- «Se prepara al llegar» (guardados) ---
+
+    private fun guardado(extra: String = "", lines: String = """[{"name":"Café","quantity":2,"note":null,"modifiers":[{"name":"Leche de avena","quantity":1}]}]""") =
+        """{"guardadoId":"g1","folio":"W4K7","customerName":"Ana","total":84.5,"lines":$lines,
+        "valeHasta":"2026-12-05T18:00:00.000Z","abrimos":null,"createdAt":"2026-12-04T23:10:00.000Z","desenlace":null$extra}"""
+
+    private fun toPay(alLlegar: String? = null, counts: String = """{"toPay":0,"toDeliver":0}""", cursores: String = "{}") =
+        """{"success":true,"data":{"showTile":false,"pollSeconds":600,"counts":$counts,"toPay":[],"toDeliver":[],
+        "nextCursors":$cursores${if (alLlegar != null) ""","alLlegar":$alLlegar""" else ""}}}"""
+
+    @Test
+    fun `cabeceraAlLlegarEnCadaLectura`() = runTest {
+        repeat(3) { server.enqueue(MockResponse().setBody(toPay())) }
+        repo.porPagar(conLatido = true).getOrThrow()
+        repo.porPagar(conLatido = false).getOrThrow()
+        repo.porPagar(conLatido = true, seccion = "alLlegar", cursor = "c1").getOrThrow()
+        repeat(3) { assertEquals("1", server.takeRequest(1, TimeUnit.SECONDS)!!.getHeader("x-online-orders-al-llegar")) }
+    }
+
+    @Test
+    fun `cabeceraAlLlegarSinPermisoDeCobro`() = runTest {
+        server.enqueue(MockResponse().setBody(toPay()))
+        repo.porPagar(conLatido = false).getOrThrow()
+        val r = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertNull(r.getHeader("x-online-orders-to-pay"))
+        assertEquals("1", r.getHeader("x-online-orders-al-llegar"))
+    }
+
+    @Test
+    fun `leeLaSeccionAlLlegar`() = runTest {
+        server.enqueue(MockResponse().setBody(toPay("[${guardado()}]", """{"toPay":0,"toDeliver":0,"alLlegar":1}""", """{"alLlegar":"c2"}""")))
+        val l = repo.porPagar(conLatido = false).getOrThrow()
+        val g = l.alLlegar.single()
+        assertEquals("g1", g.guardadoId)
+        assertEquals("W4K7", g.folio)
+        assertEquals("Ana", g.nombre)
+        assertEquals(8450L, g.totalCents)
+        assertEquals(2, g.renglones[0].cantidad)
+        assertEquals(listOf("Leche de avena" to 1), g.renglones[0].extras)
+        assertEquals(java.time.Instant.parse("2026-12-05T18:00:00Z"), g.valeHasta)
+        assertNull(g.abrimos)
+        assertNull(g.desenlace)
+        assertEquals(1, l.counts.alLlegar)
+        assertEquals("c2", l.nextCursors.alLlegar)
+    }
+
+    @Test
+    fun `listaSinAlLlegarEsSeccionVacia`() = runTest {
+        server.enqueue(MockResponse().setBody(toPay()))
+        server.enqueue(MockResponse().setBody(toPay().replace(""""nextCursors":{}""", """"nextCursors":{},"alLlegar":null""")))
+        repeat(2) {
+            val l = repo.porPagar(conLatido = false).getOrThrow()
+            assertTrue(l.alLlegar.isEmpty())
+            assertEquals(0, l.counts.alLlegar)
+            assertNull(l.counts.alLlegarCoincidencias)
+            assertNull(l.nextCursors.alLlegar)
+        }
+    }
+
+    @Test
+    fun `guardadoRaroSeDescartaSinTumbarLaLista`() = runTest {
+        val sinId = guardado().replace(""""guardadoId":"g1",""", "")
+        val otro = guardado(""","desenlace2":1""").replace(""""desenlace":null""", """"desenlace":"OTRO"""")
+        val bueno = guardado().replace("g1", "g9").replace(""""desenlace":null""", """"desenlace":"VENCIDO"""")
+        server.enqueue(MockResponse().setBody(toPay("[$sinId,$otro,$bueno]")))
+        val l = repo.porPagar(conLatido = false).getOrThrow()
+        assertEquals(listOf("g9"), l.alLlegar.map { it.guardadoId })
+        assertEquals(com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado.VENCIDO, l.alLlegar[0].desenlace)
+    }
+
+    @Test
+    fun `nombresNulosNoTumbanLaTarjeta`() = runTest {
+        val lines = """[{"name":null,"quantity":1,"modifiers":[{"name":null,"quantity":1},{"name":"Avena","quantity":1}]}]"""
+        server.enqueue(MockResponse().setBody(toPay("[${guardado(lines = lines)}]")))
+        val g = repo.porPagar(conLatido = false).getOrThrow().alLlegar.single()
+        assertNull(g.renglones[0].nombre)
+        assertNull(g.renglones[0].nota)
+        assertEquals(listOf("Avena" to 1), g.renglones[0].extras)
+    }
+
+    @Test
+    fun `busquedaMandaQConSeccion`() = runTest {
+        server.enqueue(MockResponse().setBody(toPay("[${guardado()}]", """{"toPay":0,"toDeliver":0,"alLlegar":4,"alLlegarCoincidencias":1}""")))
+        val l = repo.porPagar(conLatido = false, seccion = "alLlegar", q = "ana").getOrThrow()
+        val url = server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!
+        assertEquals("alLlegar", url.queryParameter("section"))
+        assertEquals("ana", url.queryParameter("q"))
+        assertEquals(1, l.counts.alLlegarCoincidencias)
+    }
+
+    @Test
+    fun `qSinSeccionAlLlegarNoSeManda`() = runTest {
+        server.enqueue(MockResponse().setBody(toPay()))
+        repo.porPagar(conLatido = false, seccion = "toPay", q = "ana").getOrThrow()
+        assertNull(server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!.queryParameter("q"))
+    }
 }
