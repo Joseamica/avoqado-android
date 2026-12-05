@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -393,27 +394,13 @@ class DescuentoConAprobacionCobroTest {
     private val otroImporte = CartItem(id = "o1", type = CartItemType.CustomAmount, name = "Otro importe", unitPrice = 10000)
 
     @Test
-    fun `D6 mesero sin permiso y sin PIN al tocar - pide el PIN antes de crear y la venta lleva su token`() = runTest {
-        every { roles.canApplyDiscounts } returns false
-        coEvery { coordinador.preauthorize("discounts:apply", any(), any()) } returns true
-        every { coordinador.tomarPreautorizado("discounts:apply") } returns "token-descuento"
-        cobrarEnEfectivo(CartState(items = listOf(playera), orderDiscount = diezDelCatalogo))
-        advanceUntilIdle()
-
-        coVerify(exactly = 1) { coordinador.preauthorize("discounts:apply", null, "Descuento: 10% −\$10.00") }
-        coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), "token-descuento") }
-        // El PIN del encabezado no es durable: si la app muere, el apartado no se sube solo.
-        seAparto(seDaPorCobrada = false)
-    }
-
-    @Test
-    fun `D6 con el PIN que se pidio al tocar no pide otro y se da por cobrado como siempre`() = runTest {
+    fun `D6 con el PIN que se pidio al tocar no pide otro, viaja en el cuerpo y se da por cobrado como siempre`() = runTest {
         every { roles.canApplyDiscounts } returns false
         val pedidos = mutableListOf<com.avoqado.pos.payment.data.model.CreateOrderRequest>()
         coEvery { orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), any(), any()) } returns creada()
         val conPin = CartState(
             items = listOf(playera), orderDiscount = diezDelCatalogo,
-            autorizacionDeCuenta = com.avoqado.pos.pos.data.model.AutorizacionDeCuenta("tok-tocar", 1000, diezDelCatalogo.id),
+            autorizacionDeCuenta = com.avoqado.pos.pos.data.model.AutorizacionDeCuenta("tok-tocar", diezDelCatalogo.id),
         )
         cobrarEnEfectivo(conPin)
         advanceUntilIdle()
@@ -424,19 +411,17 @@ class DescuentoConAprobacionCobroTest {
     }
 
     @Test
-    fun `D6 sin red y sin PIN que alcance - no crea, no aparta ni encola, y lo dice`() = runTest {
+    fun `D6 un PIN de 6 dias ya no viaja (el SERVIDOR lo vence a los 7)`() = runTest {
         every { roles.canApplyDiscounts } returns false
-        enLinea.value = false
-        cobrarEnEfectivo(CartState(items = listOf(playera), orderDiscount = diezDelCatalogo))
+        val pedidos = mutableListOf<com.avoqado.pos.payment.data.model.CreateOrderRequest>()
+        coEvery { orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), any(), any()) } returns creada()
+        val viejo = com.avoqado.pos.pos.data.model.AutorizacionDeCuenta(
+            "tok-viejo", diezDelCatalogo.id, emitidoEnMs = System.currentTimeMillis() - com.avoqado.pos.pos.data.model.PIN_DE_CUENTA_VIGENCIA_MS,
+        )
+        cobrarEnEfectivo(CartState(items = listOf(playera), orderDiscount = diezDelCatalogo, autorizacionDeCuenta = viejo))
         advanceUntilIdle()
 
-        assertEquals(
-            com.avoqado.pos.payment.data.model.DESCUENTO_DE_CUENTA_COBRO_SIN_RED,
-            (vm.state.value as PaymentFlowState.Error).message,
-        )
-        nadaSeCreo()
-        nadaSeAparto()
-        nadaSeEncolo()
+        assertNull(pedidos.single().autorizacionDelDescuento)
     }
 
     @Test
@@ -454,16 +439,11 @@ class DescuentoConAprobacionCobroTest {
     }
 
     @Test
-    fun `D6 el SERVIDOR pide Aplicar descuentos (permisos viejos) - no se creo nada y el siguiente toque pide el PIN`() = runTest {
-        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
-            Result.failure(OrderRepository.ServerException(403, "Necesitas autorización", requerido = "discounts:apply"))
-        cobrarEnEfectivo(CartState(items = listOf(playera), orderDiscount = diezDelCatalogo))
+    fun `D6 Teclado sin Crear ordenes sigue por FAST como hoy`() = runTest {
+        every { roles.hasVenuePermission("orders:create") } returns false
+        cobrarEnEfectivo(CartState(items = listOf(otroImporte), orderDiscount = diezDelCatalogo))
         advanceUntilIdle()
 
-        assertEquals(
-            com.avoqado.pos.payment.data.model.DESCUENTO_DE_CUENTA_PIDE_PIN,
-            (vm.state.value as PaymentFlowState.Error).message,
-        )
-        nadaSeEncolo()
+        coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 }

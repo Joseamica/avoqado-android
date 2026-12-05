@@ -45,9 +45,10 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * D6 (hz:1d10e3f9:D6): quien no tiene «Aplicar descuentos» toca un descuento de cuenta (del catálogo o manual) y lo pone un gerente con
- * su PIN, atado a ESE descuento y al monto de ahora; sin red o con el PIN apagado no se pone y se dice. El token viaja en el cuerpo de
- * la venta, y la venta de puros importes con descuento crea su orden para que el SERVIDOR la juzgue y la registre.
+ * D6 (hz:1d10e3f9:D6, «como Square»): quien no tiene «Aplicar descuentos» toca un descuento de cuenta (del catálogo o manual) y lo
+ * pone un gerente con su PIN, UNA vez, atado a ESE descuento y sin monto (la cuenta puede crecer); sin red, con el PIN apagado o sin
+ * «Crear órdenes» no se pone y se dice. El token viaja en el cuerpo de la venta, y la venta de puros importes con descuento crea su
+ * orden para que el SERVIDOR la juzgue y la registre. Sin el token (carrito restaurado, otra sesión) la venta no sale.
  */
 class CartViewModelDescuentoDeCuentaConPinTest {
 
@@ -115,7 +116,7 @@ class CartViewModelDescuentoDeCuentaConPinTest {
     private val ID_CATALOGO = "cmn3a6xr8000kn227eg8zeh50"
     private val diezPorCiento = Discount(id = ID_CATALOGO, name = "10%", value = 10.0, type = "PERCENTAGE", scope = "ORDER")
     private val manual = Discount(id = "manual_1733300000000", name = "Descuento manual", value = 15.0, type = "FIXED", scope = "ORDER")
-    private val llaveCatalogo = "descuento-cuenta:$ID_CATALOGO:1000"
+    private val llaveCatalogo = "descuento-cuenta:$ID_CATALOGO"
 
     private fun pinDelGerente(llave: String, token: String? = "tok-gerente") {
         coEvery { coordinador.preauthorize("discounts:apply", llave, any()) } returns (token != null)
@@ -134,7 +135,8 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         val estado = vm.cartState.value
         assertEquals(ID_CATALOGO, estado.orderDiscount?.id)
         assertEquals(1000, estado.orderDiscountCents)
-        assertEquals(AutorizacionDeCuenta("tok-gerente", 1000, ID_CATALOGO), estado.autorizacionDeCuenta)
+        assertEquals("tok-gerente", estado.autorizacionDeCuenta?.token)
+        assertEquals(ID_CATALOGO, estado.autorizacionDeCuenta?.etiqueta)
         assertEquals("tok-gerente", estado.autorizacionQueViaja)
         assertFalse(estado.descuentoDeCuentaPideGerente(conPermiso = false))
         coVerify { coordinador.preauthorize("discounts:apply", llaveCatalogo, "Descuento: 10% −\$10.00") }
@@ -142,13 +144,13 @@ class CartViewModelDescuentoDeCuentaConPinTest {
 
     @Test
     fun `sin permiso el manual pide el PIN con la etiqueta manual`() {
-        val llave = "descuento-cuenta:manual:1500"
-        pinDelGerente(llave, "tok-manual")
+        pinDelGerente("descuento-cuenta:manual", "tok-manual")
         val vm = carrito().apply { addProduct(playera) }
 
         vm.applyOrderDiscount(manual)
 
-        assertEquals(AutorizacionDeCuenta("tok-manual", 1500, "manual"), vm.cartState.value.autorizacionDeCuenta)
+        assertEquals("manual", vm.cartState.value.autorizacionDeCuenta?.etiqueta)
+        coVerify { coordinador.preauthorize("discounts:apply", "descuento-cuenta:manual", "Descuento: Descuento manual −\$15.00") }
         assertEquals("tok-manual", vm.cartState.value.autorizacionQueViaja)
     }
 
@@ -188,17 +190,44 @@ class CartViewModelDescuentoDeCuentaConPinTest {
     }
 
     @Test
-    fun `si la cuenta crece despues del PIN el token ya no viaja y la venta pide gerente`() {
+    fun `sin Crear ordenes no se pone ni se pide el PIN y lo dice`() {
+        permisos = listOf("orders:read") // (una lista vacía cae a los permisos de fábrica del puesto)
+        val vm = carrito().apply { addProduct(playera) }
+
+        vm.applyOrderDiscount(diezPorCiento)
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertEquals(DESCUENTO_DE_CUENTA_SIN_PERMISO, vm.avisoDeDescuento.value)
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 como Square - si la cuenta crece despues del PIN el mismo token sigue viajando y no se pide otro`() {
         pinDelGerente(llaveCatalogo)
         val vm = carrito().apply { addProduct(playera) }
         vm.applyOrderDiscount(diezPorCiento)
 
-        vm.addProduct(playera) // $200: el 10 % ya es $20 y el gerente autorizó $10
+        vm.addProduct(playera) // $200: el 10 % ya es $20
 
         val estado = vm.cartState.value
         assertEquals(2000, estado.orderDiscountCents)
-        assertNull(estado.autorizacionQueViaja)
-        assertTrue(estado.descuentoDeCuentaPideGerente(conPermiso = false))
+        assertEquals("tok-gerente", estado.autorizacionQueViaja)
+        assertFalse(estado.descuentoDeCuentaPideGerente(conPermiso = false))
+        coVerify(exactly = 1) { coordinador.preauthorize(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 sin PIN vigente (carrito restaurado u otra sesion) el cobro se frena con su texto`() {
+        val vm = carrito().apply { addProduct(playera) }
+        permisos = listOf("orders:create", "discounts:apply")
+        vm.applyOrderDiscount(diezPorCiento) // lo puso alguien con el permiso
+        permisos = listOf("orders:create") // «Cambiar usuario»: entra un mesero sin él
+
+        assertTrue(vm.detenerCobroPorDescuentoDelCliente())
+        assertEquals(DESCUENTO_DE_CUENTA_PIDE_GERENTE, vm.avisoDeDescuento.value)
+
+        permisos = listOf("orders:create", "discounts:apply")
+        assertFalse(vm.detenerCobroPorDescuentoDelCliente())
     }
 
     // MARK: - Lo que no cambia
@@ -228,16 +257,19 @@ class CartViewModelDescuentoDeCuentaConPinTest {
     }
 
     @Test
-    fun `pagar despues sin permiso ni PIN que alcance se frena`() {
+    fun `sin permiso ni PIN vigente de ESTE descuento la venta pide gerente`() {
         val estado = CartState(
             items = listOf(CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Playera", unitPrice = 10000)),
             orderDiscount = diezPorCiento,
         )
         assertTrue(estado.descuentoDeCuentaPideGerente(conPermiso = false))
         assertFalse(estado.descuentoDeCuentaPideGerente(conPermiso = true))
-        assertFalse(estado.copy(autorizacionDeCuenta = AutorizacionDeCuenta("t", 1000, ID_CATALOGO)).descuentoDeCuentaPideGerente(false))
+        assertFalse(estado.copy(autorizacionDeCuenta = AutorizacionDeCuenta("t", ID_CATALOGO)).descuentoDeCuentaPideGerente(false))
         // Un PIN de OTRO descuento no sirve.
-        assertTrue(estado.copy(autorizacionDeCuenta = AutorizacionDeCuenta("t", 1000, "manual")).descuentoDeCuentaPideGerente(false))
+        assertTrue(estado.copy(autorizacionDeCuenta = AutorizacionDeCuenta("t", "manual")).descuentoDeCuentaPideGerente(false))
+        // Uno de 6 días tampoco (el SERVIDOR lo vence a los 7).
+        val viejo = AutorizacionDeCuenta("t", ID_CATALOGO, System.currentTimeMillis() - com.avoqado.pos.pos.data.model.PIN_DE_CUENTA_VIGENCIA_MS)
+        assertTrue(estado.copy(autorizacionDeCuenta = viejo).descuentoDeCuentaPideGerente(false))
     }
 
     // MARK: - Teclado: la venta con descuento crea su orden y lleva el token
@@ -262,7 +294,7 @@ class CartViewModelDescuentoDeCuentaConPinTest {
     }
 
     @Test
-    fun `descuento de cuenta libre - catalogo y manual si, cupon referido cliente aprobacion o cero no`() {
+    fun `descuento de cuenta libre - catalogo y manual si, cupon referido cliente aprobacion cortesia o cero no`() {
         val linea = CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Playera", unitPrice = 10000)
         fun libre(d: Discount) = CartState(items = listOf(linea), orderDiscount = d).descuentoDeCuentaLibre
         assertTrue(libre(diezPorCiento))
@@ -270,6 +302,8 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         assertFalse(libre(diezPorCiento.copy(source = DESCUENTO_DEL_CLIENTE_SOURCE)))
         assertFalse(libre(diezPorCiento.copy(requiresApproval = true)))
         assertFalse(libre(diezPorCiento.copy(value = 0.0)))
+        // La cortesía de toda la cuenta la juzga «Cortesía» (Codex r3 #5): en Teclado sigue por la vía rápida como hoy.
+        assertFalse(libre(Discount(id = "cortesia_1733300000000", name = "Cortesía", value = 100.0, type = "PERCENTAGE", scope = "ORDER")))
         assertEquals(ID_CATALOGO, CartState(items = listOf(linea), orderDiscount = diezPorCiento).etiquetaDeCuenta)
         assertEquals("manual", CartState(items = listOf(linea), orderDiscount = manual).etiquetaDeCuenta)
     }

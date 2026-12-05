@@ -68,9 +68,6 @@ import com.avoqado.pos.payment.data.model.CORTESIA_DE_PRODUCTO_SIN_RED
 import com.avoqado.pos.payment.data.model.SALDO_NO_LLEVA_PIN_DE_GERENTE
 import com.avoqado.pos.payment.data.model.DESCUENTO_CON_APROBACION_LO_APLICA_UN_GERENTE
 import com.avoqado.pos.payment.data.model.DESCUENTO_CON_APROBACION_PIDE_PIN
-import com.avoqado.pos.payment.data.model.DESCUENTO_DE_CUENTA_COBRO_SIN_RED
-import com.avoqado.pos.payment.data.model.DESCUENTO_DE_CUENTA_LO_APLICA_UN_GERENTE
-import com.avoqado.pos.payment.data.model.DESCUENTO_DE_CUENTA_PIDE_PIN
 import com.avoqado.pos.payment.data.model.DESCUENTO_CON_APROBACION_SIN_RED
 import com.avoqado.pos.payment.data.model.MENSAJE_CUPON_SIN_RED
 import com.avoqado.pos.payment.data.model.MENSAJE_PREMIO_SIN_RED
@@ -722,9 +719,7 @@ class PaymentFlowViewModel @Inject constructor(
         // Encargo 1afe04 (Codex r2 #2 y r3): con un descuento que pide aprobación o un «Ajuste de precio» el apartado se guarda igual
         // (si la app muere tras crear la venta, el efectivo no se pierde), pero NO se da por cobrado solo: sin red esa venta no se
         // cobra ni se encola (D4 r2 #1), así que subirlo al reiniciar la registraría sin aprobar. Queda «sin confirmar» para una persona.
-        // D6: igual el descuento de cuenta con el PIN del encabezado (no es durable); con el del cuerpo sí se sube: viaja con la venta.
-        val seDaPorCobrada =
-            !((cart.pideAprobacionDeGerente || pideAprobacionPorElServidor || descuentoDeCuentaConPin(cart)) && ordenExistente == null)
+        val seDaPorCobrada = !((cart.pideAprobacionDeGerente || pideAprobacionPorElServidor) && ordenExistente == null)
         try {
             cashPaymentRepository.reservarCobro(
                 orderRequest = pedido,
@@ -1042,17 +1037,12 @@ class PaymentFlowViewModel @Inject constructor(
     /** D4: el SERVIDOR pidió aprobar un descuento aunque la app no lo esperaba (catálogo o permisos guardados de otro momento). */
     private var pideAprobacionPorElServidor = false
 
-    /** D6: el SERVIDOR pidió «Aplicar descuentos» aunque la app no lo esperaba (permisos guardados viejos, PIN vencido). */
-    private var pideDescuentoPorElServidor = false
-
     /**
      * Los permisos de gerente que le faltan a esta venta para crearse, en orden. Codex r2 #2: si el SERVIDOR ya dijo que no (permisos
      * guardados viejos), manda él, no la lista del aparato.
      * - hz:e0b12f00:D2: un «Descuento de la cuenta» que deja en $0 los productos (`orders:comp`).
      * - D15 (hz:87f4b879:D15): un PRODUCTO regalado (cortesía del renglón o descuento de catálogo tipo cortesía), también `orders:comp`.
      * - D4 (hz:f34960c5:D4): un % o fijo con «Requiere aprobación» (`tpv-orders:discount`).
-     * - D6 (hz:1d10e3f9:D6): el descuento de cuenta sin «Aplicar descuentos» (`discounts:apply`) y sin el PIN que se pidió al ponerlo,
-     *   o que ya no alcanza (la cuenta creció). No si ya se pide la aprobación de D4: «Aplicar descuentos en TPV» lo incluye.
      */
     private fun permisosQueFaltan(cart: CartState, roles: com.avoqado.pos.core.domain.RoleManager): List<String> = buildList {
         val regala = cart.descuentoDeCuentaRegala || cart.regalaUnProducto || pideCortesiaPorElServidor
@@ -1061,11 +1051,6 @@ class PaymentFlowViewModel @Inject constructor(
         }
         if ((cart.pideAprobacionDeGerente || pideAprobacionPorElServidor) && (!roles.canApproveDiscounts || pideAprobacionPorElServidor)) {
             add(PERMISO_DE_APROBACION)
-        }
-        if (PERMISO_DE_APROBACION !in this &&
-            (cart.descuentoDeCuentaPideGerente(roles.canApplyDiscounts) || (pideDescuentoPorElServidor && cart.orderDiscountCents > 0))
-        ) {
-            add(PERMISO_DE_DESCUENTO)
         }
     }
 
@@ -1094,12 +1079,10 @@ class PaymentFlowViewModel @Inject constructor(
         val permiso = permisosQueFaltan(cart, roles).firstOrNull { it !in permisosDeGerente } ?: return false
         val coordinador = managerOverrideCoordinator
         val esCortesia = permiso == PERMISO_DE_CORTESIA
-        val esDescuento = permiso == PERMISO_DE_DESCUENTO
         // D14 (hz:87f4b879:D14): con el PIN apagado no hay nada que reintentar y no es una falla del cobro: aviso gris, sin «Reintentar».
         if (!tpvSettingsRepository.managerPinOverrideEnabled.value || coordinador == null) {
             _state.value = PaymentFlowState.Error(
                 if (esCortesia) textoDeCortesia(cart, CORTESIA_DE_PRODUCTO_LA_DA_UN_GERENTE, CORTESIA_DE_CUENTA_LA_DA_UN_GERENTE)
-                else if (esDescuento) DESCUENTO_DE_CUENTA_LO_APLICA_UN_GERENTE
                 else DESCUENTO_CON_APROBACION_LO_APLICA_UN_GERENTE,
                 PaymentErrorSource.SOLO_GERENTE,
             )
@@ -1107,9 +1090,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
         if (sinRed) {
             _state.value = PaymentFlowState.Error(
-                if (esCortesia) textoDeCortesia(cart, CORTESIA_DE_PRODUCTO_SIN_RED, CORTESIA_DE_CUENTA_SIN_RED)
-                else if (esDescuento) DESCUENTO_DE_CUENTA_COBRO_SIN_RED
-                else DESCUENTO_CON_APROBACION_SIN_RED,
+                if (esCortesia) textoDeCortesia(cart, CORTESIA_DE_PRODUCTO_SIN_RED, CORTESIA_DE_CUENTA_SIN_RED) else DESCUENTO_CON_APROBACION_SIN_RED,
                 PaymentErrorSource.NETWORK,
             )
             return true
@@ -1117,9 +1098,8 @@ class PaymentFlowViewModel @Inject constructor(
         pidiendoPinDeCortesia = true
         val venta = ventaEnCurso
         // D4: el gerente ve qué aprueba («Descuento: 10% gerencial»); D15: y qué regala («Cortesía: Helado»), porque con los dos salen
-        // dos teclados seguidos. D6: y qué descuento autoriza, con su monto de ahora.
+        // dos teclados seguidos.
         val contexto = if (esCortesia) nombresQueRegala(cart)?.let { "Cortesía: $it" }
-            else if (esDescuento) "Descuento: ${cart.orderDiscount?.name ?: "de la cuenta"} −${formatMoney(cart.orderDiscountCents / 100.0)}"
             else nombresQuePidenAprobacion(cart)?.let { "Descuento: $it" }
         viewModelScope.launch {
             val token = try {
@@ -1161,14 +1141,6 @@ class PaymentFlowViewModel @Inject constructor(
     private fun cortesiaDeProductoConPin(cart: CartState): Boolean =
         cart.regalaUnProducto && (rolesDeSaldo?.canCompOrders == false || pideCortesiaPorElServidor)
 
-    /**
-     * D6: el descuento de cuenta de quien no tiene «Aplicar descuentos» salió con el PIN del gerente en el ENCABEZADO (60 s, un uso: no
-     * va a disco), no con el del cuerpo. Si la red se cae al crear la venta NO se encola: subiría sin autorización. Con el PIN del
-     * cuerpo (el que se pidió al poner el descuento y alcanza) sí se encola: viaja con la venta y el SERVIDOR lo ata a ella.
-     */
-    private fun descuentoDeCuentaConPin(cart: CartState): Boolean =
-        cart.descuentoDeCuentaPideGerente(rolesDeSaldo?.canApplyDiscounts != false) || (pideDescuentoPorElServidor && cart.orderDiscountCents > 0)
-
     /** Los tokens de este intento: los toma la venta que sale ahora y nadie más. */
     private fun tomarPermisoDeCortesia(): String? =
         permisosDeGerente.values.joinToString(",").takeIf { it.isNotEmpty() }.also { permisosDeGerente.clear() }
@@ -1179,7 +1151,7 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private fun esCortesiaQuePideGerente(error: Throwable): Boolean =
         error is OrderRepository.ServerException && error.code == 403 &&
-            (error.requerido == PERMISO_DE_CORTESIA || error.requerido == PERMISO_DE_APROBACION || error.requerido == PERMISO_DE_DESCUENTO)
+            (error.requerido == PERMISO_DE_CORTESIA || error.requerido == PERMISO_DE_APROBACION)
 
     /**
      * hz:e0b12f00:D2 (Codex r1 #1): el rechazo es definitivo y la venta NO se creó. Sus apartados de efectivo se borran ANTES de
@@ -1191,14 +1163,8 @@ class PaymentFlowViewModel @Inject constructor(
      * reserva y esa misma orden, y un «Sí, se cobró» posterior no puede subir una segunda venta (el servidor deduplica por la llave).
      */
     private suspend fun alPedirCortesiaElServidor(error: Throwable) {
-        val requerido = (error as? OrderRepository.ServerException)?.requerido
-        val esAprobacion = requerido == PERMISO_DE_APROBACION
-        val esDescuento = requerido == PERMISO_DE_DESCUENTO
-        when {
-            esAprobacion -> pideAprobacionPorElServidor = true
-            esDescuento -> pideDescuentoPorElServidor = true
-            else -> pideCortesiaPorElServidor = true
-        }
+        val esAprobacion = (error as? OrderRepository.ServerException)?.requerido == PERMISO_DE_APROBACION
+        if (esAprobacion) pideAprobacionPorElServidor = true else pideCortesiaPorElServidor = true
         val llaves = apartadosDeEstaVenta.toList()
         if (llaves.isNotEmpty() && descartar(llaves)) {
             apartadosDeEstaVenta.removeAll(llaves.toSet())
@@ -1207,7 +1173,6 @@ class PaymentFlowViewModel @Inject constructor(
         // D14: no es una falla del cobro: el siguiente toque pide el PIN («Volver a cobrar»), en gris.
         _state.value = PaymentFlowState.Error(
             if (esAprobacion) DESCUENTO_CON_APROBACION_PIDE_PIN
-            else if (esDescuento) DESCUENTO_DE_CUENTA_PIDE_PIN
             else textoDeCortesia(cartState, CORTESIA_DE_PRODUCTO_PIDE_PIN, CORTESIA_DE_CUENTA_PIDE_PIN),
             PaymentErrorSource.PIDE_PIN,
         )
@@ -4179,6 +4144,10 @@ class PaymentFlowViewModel @Inject constructor(
                 // con un 403 «No tienes permiso».
                 if (rolesDeSaldo?.let { permisosQueFaltan(snapshot, it).isNotEmpty() } == true)
                     return DesenlaceDeCobro.NoSalio(SALDO_NO_LLEVA_PIN_DE_GERENTE).also { resultadoDeSaldo.value = it }
+                // 🔴 D6: el descuento de cuenta sin «Aplicar descuentos» ni el PIN vigente que se pidió al ponerlo no sale.
+                if (snapshot.descuentoDeCuentaPideGerente(rolesDeSaldo?.canApplyDiscounts == true))
+                    return DesenlaceDeCobro.NoSalio(com.avoqado.pos.pos.presentation.cart.DESCUENTO_DE_CUENTA_PIDE_GERENTE)
+                        .also { resultadoDeSaldo.value = it }
                 if (!snapshot.puedeCrearOrdenConDescuentoDelCliente(attachedCustomerId, rolesDeSaldo?.canApplyDiscounts == true)) {
                     alFrenarPorDescuentoDelCliente()
                     return DesenlaceDeCobro.NoSalio(
@@ -4410,7 +4379,6 @@ class PaymentFlowViewModel @Inject constructor(
         permisosDeGerente.clear()
         pideCortesiaPorElServidor = false
         pideAprobacionPorElServidor = false
-        pideDescuentoPorElServidor = false
         this.cobroDeLaBandeja = cobroDeLaBandeja
         textoDeFolioPorBorrar = null
         // Después del corte de «misma apertura» (volver de otra pestaña conserva la copia) y antes de `enterInitialState`.
@@ -5634,13 +5602,6 @@ class PaymentFlowViewModel @Inject constructor(
                                             message = CORTESIA_DE_PRODUCTO_SIN_RED,
                                             source = PaymentErrorSource.NETWORK,
                                         )
-                                    } else if (isQueueable && descuentoDeCuentaConPin(cart)) {
-                                        // 🔴 D6: igual con el descuento de cuenta autorizado con el PIN del encabezado.
-                                        if (otra) return@fold
-                                        _state.value = PaymentFlowState.Error(
-                                            message = DESCUENTO_DE_CUENTA_COBRO_SIN_RED,
-                                            source = PaymentErrorSource.NETWORK,
-                                        )
                                     } else if (isQueueable) {
                                         val idEnCola = cashPaymentRepository.queueCashPayment(
                                             orderRequest = orderRequest,
@@ -6700,12 +6661,6 @@ class PaymentFlowViewModel @Inject constructor(
                                         // 🔴 D15 (Codex r1 #1): un producto regalado con el PIN de un gerente tampoco va a la cola.
                                         _state.value = PaymentFlowState.Error(
                                             message = CORTESIA_DE_PRODUCTO_SIN_RED,
-                                            source = PaymentErrorSource.NETWORK,
-                                        )
-                                    } else if (isQueueable && descuentoDeCuentaConPin(cart)) {
-                                        // 🔴 D6: el descuento de cuenta con el PIN del encabezado tampoco va a la cola.
-                                        _state.value = PaymentFlowState.Error(
-                                            message = DESCUENTO_DE_CUENTA_COBRO_SIN_RED,
                                             source = PaymentErrorSource.NETWORK,
                                         )
                                     } else if (isQueueable) {
@@ -9904,8 +9859,6 @@ class PaymentFlowViewModel @Inject constructor(
         private const val PERMISO_DE_CORTESIA = "orders:comp"
         /** D4: el que aprueba un % o fijo con «Requiere aprobación» («Aplicar descuentos en TPV»). */
         private const val PERMISO_DE_APROBACION = "tpv-orders:discount"
-        /** D6: el de cualquier descuento de cuenta («Aplicar descuentos»). */
-        private const val PERMISO_DE_DESCUENTO = "discounts:apply"
 
         /** Encargo 1afe04: el nombre del ajuste en el teclado del encargado («Descuento: Ajuste de precio»). */
         private const val AJUSTE_DE_PRECIO = "Ajuste de precio"

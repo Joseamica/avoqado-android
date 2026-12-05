@@ -533,21 +533,6 @@ const val SALDO_NO_LLEVA_PIN_DE_GERENTE =
 const val CORTESIA_DE_PRODUCTO_PIDE_PIN =
     "Esta venta regala un producto (cortesía). Vuelve a cobrar para pedir el PIN de un gerente, o quita la cortesía."
 
-/**
- * D6 (hz:1d10e3f9:D6): el descuento de cuenta de quien no tiene «Aplicar descuentos» necesita el PIN de un gerente (al ponerlo o al
- * cobrar, si la cuenta creció). Sin red no hay quién lo autorice: la venta no se cobra ni se encola así.
- */
-const val DESCUENTO_DE_CUENTA_COBRO_SIN_RED =
-    "Sin conexión: el descuento necesita la autorización de un gerente. Quítalo o cobra cuando vuelva la red."
-
-/** D6: el negocio tiene apagado el PIN de gerente; ese descuento sólo lo pone alguien con el permiso, con su propia sesión. */
-const val DESCUENTO_DE_CUENTA_LO_APLICA_UN_GERENTE =
-    "Tu puesto no puede aplicar descuentos. Pide a alguien con el permiso «Aplicar descuentos» que cobre con su sesión, o quita el descuento."
-
-/** D6: el SERVIDOR pidió «Aplicar descuentos» aunque la app no lo esperaba (permisos guardados viejos). No se creó nada. */
-const val DESCUENTO_DE_CUENTA_PIDE_PIN =
-    "Este descuento lo autoriza un gerente. Vuelve a cobrar para pedir su PIN, o quita el descuento."
-
 /** D4: el SERVIDOR pidió la aprobación aunque la app no lo esperaba (catálogo o permisos de otro momento). No se creó nada. */
 const val DESCUENTO_CON_APROBACION_PIDE_PIN =
     "Este descuento o ajuste de precio necesita la aprobación de un gerente. Vuelve a cobrar para pedir su PIN, o quítalo."
