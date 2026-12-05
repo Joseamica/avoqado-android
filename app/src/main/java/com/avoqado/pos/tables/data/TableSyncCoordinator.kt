@@ -3,6 +3,7 @@ package com.avoqado.pos.tables.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.SyncIntentDao
+import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +39,13 @@ class TableSyncCoordinator @Inject constructor(
     private val intents: SyncIntentDao,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * D20: tras un rechazo, el plano se relee APARTE y de uno en uno (Codex r1 #9): esperar el GET aquí frenaría la entrega de acuses y,
+     * con el búfer lleno, la cola entera. Varios rechazos seguidos piden una sola lectura.
+     */
+    private val releerPlano = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.CONFLATED).also { canal ->
+        scope.launch { for (venueId in canal) runCatching { repository.refresh(venueId) } }
+    }
     private var started = false
 
     fun onSessionChanged() { tableSession.sincronizarContexto(secureStorage.userId, secureStorage.venueId) }
@@ -61,7 +69,12 @@ class TableSyncCoordinator @Inject constructor(
         if (!ack.isAcked) {
             Log.w(TAG, "🚫 Intent rechazado (${ack.errorCode}): ${ack.message}")
             // D8 (Codex r2 #1): si era de una mesa soltada sin red, vuelve a verse ocupada ya, aunque se vaya otra vez el internet.
-            secureStorage.venueId?.let { repository.reconciliarMarcasSinRed(it) }
+            secureStorage.venueId?.let { venueId ->
+                repository.reconciliarMarcasSinRed(venueId)
+                // D20 (hz:0c7658c1:D20): con red, el plano se rebasea al SERVIDOR: una mesa cuya apertura sin red rechazó deja de
+                // verse «Por sincronizar». Sin red el refresco falla y todo queda como estaba.
+                if (ack.status == SyncIntentEntity.STATUS_REJECTED) releerPlano.trySend(venueId)
+            }
             return
         }
         val result = ack.result ?: return

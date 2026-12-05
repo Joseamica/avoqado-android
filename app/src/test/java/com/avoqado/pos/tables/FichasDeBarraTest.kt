@@ -182,7 +182,9 @@ class FichasDeBarraTest {
     // MARK: - Abrir cuenta (siempre por la cola, Arreglos #1 y #2)
 
     private val venue = "test-fichas"
-    private val repo = mockk<TableServiceRepository>(relaxed = true).escribeConLaCola()
+    private val repo = mockk<TableServiceRepository>(relaxed = true).escribeConLaCola().also {
+        every { it.tomarAvisoDeAperturasRechazadas(any()) } returns null // D20: sin aperturas rechazadas por avisar
+    }
     private val outbox = mockk<SyncOutbox>(relaxed = true)
     private val sesion = TableSession()
     private val hub = mockk<LanHubService>(relaxed = true)
@@ -460,6 +462,11 @@ class FichasDeBarraTest {
         val cola = mockk<SyncOutbox>(relaxed = true)
         val pendientes = mutableListOf<AperturaPendiente>()
         coEvery { cola.aperturasPendientes("v") } answers { pendientes.toList() }
+        // La cola real cuenta como en camino cada apertura PENDING (D20 no la toma por rechazada).
+        coEvery { cola.trabajoSinResolverDeLaOrden("v", any()) } answers {
+            val n = pendientes.count { it.localOrderId in secondArg<Set<String>>() }
+            com.avoqado.pos.core.data.sync.TrabajoSinResolver(n, 0, if (n > 0) setOf("OPEN_TABLE") else emptySet(), 0)
+        }
         val root = java.nio.file.Files.createTempDirectory("fichas-reinicio").toFile()
         fun repo() = TableServiceRepository(api, PayloadCache(dao), cola, TableSession(), mockk(relaxed = true), TableRoundDraftStore(root), coloresDeMesa)
         try {
@@ -1021,6 +1028,19 @@ class FichasDeBarraTest {
     }
 
     // MARK: - Ola 9 (Codex r13)
+
+    /** D20 (hz:0c7658c1:D20): la mesa que salió del plano porque el SERVIDOR rechazó su apertura sin red se avisa en rojo, una vez. */
+    @Test fun `D20 el plano avisa en rojo una vez la apertura rechazada`() = runTest {
+        val aviso = com.avoqado.pos.tables.domain.avisoDeAperturasRechazadas(listOf("«Mesa 5»"))
+        every { repo.tomarAvisoDeAperturasRechazadas(any()) } returnsMany listOf(aviso, null)
+        val subject = vm()
+        try {
+            subject.startPolling()
+            assertEquals("No se pudo abrir «Mesa 5»", subject.actionMessage.value)
+            assertTrue(subject.actionIsError.value)
+            assertEquals(aviso!!.second, subject.actionHint.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
 
     @Test fun `r13-3 el aviso de una anulacion encolada desde la cuenta se ve en el plano al regresar`() = runTest {
         every { repo.tomarAvisoDelPlano() } returnsMany listOf(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, null)

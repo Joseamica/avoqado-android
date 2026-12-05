@@ -302,6 +302,7 @@ class TablesViewModel @Inject constructor(
     fun startPolling() {
         // Ola 9 (r13 #3): lo que la pantalla de la cuenta dejó para el plano al cerrarse (p. ej. una anulación que quedó en la cola).
         repository.tomarAvisoDelPlano()?.takeIf { it.isNotBlank() }?.let(::showAviso)
+        avisarAperturasRechazadas()
         if (pollJob?.isActive == true) return
         pollJob = viewModelScope.launch {
             var enPantalla: String? = null
@@ -317,9 +318,15 @@ class TablesViewModel @Inject constructor(
                     _rememberedTab.value = secureStorage.floorAreaTab(vId)
                     poller.entrar(vId)
                 }
+                avisarAperturasRechazadas()
                 delay(POLL_MS)
             }
         }
+    }
+
+    /** D20 (hz:0c7658c1:D20): una vez, en rojo, las mesas que salieron del plano porque el SERVIDOR rechazó su apertura sin red. */
+    private fun avisarAperturasRechazadas() {
+        repository.tomarAvisoDeAperturasRechazadas(venueId)?.let { (texto, queHacer) -> showError(texto, queHacer) }
     }
 
     fun stopPolling() {

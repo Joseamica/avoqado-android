@@ -39,4 +39,17 @@ class TableSyncCoordinatorTest {
         assertEquals(8, session.current()!!.version)
         coVerify(exactly = 2) { repository.refresh("v") }
     }
+
+    /** D20 (hz:0c7658c1:D20): un rechazo rebasea el plano al SERVIDOR (la mesa cuya apertura se rechazó deja de verse «Por sincronizar»). */
+    @Test fun `a rejection reconciles the offline marks and re-reads the floor`() = runTest {
+        val storage = mockk<SecureStorage>(); every { storage.venueId } returns "v"
+        val repository = mockk<TableServiceRepository>(relaxed = true)
+        val coordinator = TableSyncCoordinator(mockk<SyncOutbox>(), TableSession(), repository, storage, mockk<SyncIntentDao>(relaxed = true))
+        coordinator.handle(SyncAck("a", "REJECTED", errorCode = "INVALID_PAYLOAD"))
+        coVerify { repository.reconciliarMarcasSinRed("v") }
+        coVerify(timeout = 5_000, exactly = 1) { repository.refresh("v") } // aparte: no frena la entrega de acuses
+        coordinator.handle(SyncAck("b", "RETRY", errorCode = "BUSY")) // un reintento no es rechazo: no relee el plano
+        Thread.sleep(200)
+        coVerify(exactly = 1) { repository.refresh("v") }
+    }
 }
