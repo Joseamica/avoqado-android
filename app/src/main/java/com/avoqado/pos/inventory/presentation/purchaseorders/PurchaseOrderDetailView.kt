@@ -209,7 +209,8 @@ fun PurchaseOrderDetailView(
             )
         }
 
-        if (pendiente != null) {
+        // Sólo con duda: mientras el envío viaja ya existe (se guarda antes de la red), pero todavía no hay nada que confirmar.
+        if (pendiente != null && pendiente.enDuda) {
             RecepcionPendienteCard(
                 pendiente = pendiente,
                 order = order,
