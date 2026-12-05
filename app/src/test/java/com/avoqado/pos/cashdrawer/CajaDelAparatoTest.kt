@@ -85,6 +85,46 @@ class CajaDelAparatoTest {
         assertEquals(CajaDelAparato(id = null, nombre = "Caja principal"), store.de("v1"))
     }
 
+    // MARK: - Ronda 0 de la Task 16 (arreglos de la revisión de la Task 15)
+
+    /** I1: el sondeo repite la caja en cada vuelta (~15–20 s); el disco sólo se escribe cuando cambia. */
+    @Test
+    fun `I1 dos sondeos iguales escriben el disco una sola vez`() = runBlocking {
+        val escrituras = mutableListOf<String>()
+        val store = CajaDelAparatoStore(leer = { null }, escribir = { k, _ -> escrituras += k })
+        store.delSondeo("v1", barra)
+        store.delSondeo("v1", barra)
+        assertEquals(1, escrituras.size)
+        store.delSondeo("v1", barra.copy(abierta = null))
+        assertEquals("la gaveta cerrada sí es un cambio", 2, escrituras.size)
+        assertEquals("cada vuelta cuenta como respuesta aunque no cambie", 3L, store.generacion("v1"))
+    }
+
+    /** I2: sale /settings, llega el sondeo «Barra», llega la respuesta vieja de /settings «principal» → queda Barra. */
+    @Test
+    fun `I2 una respuesta vieja de los ajustes no pisa la caja que dijo el sondeo mientras viajaba`() = runBlocking {
+        val store = almacen(Disco())
+        val alPedir = store.generacion("v1")
+        store.delSondeo("v1", barra)
+        store.deAjustes("v1", null, "Caja principal", ninguna = false, generacionAlPedir = alPedir)
+        assertEquals(barra, store.de("v1"))
+        // Una petición que salió DESPUÉS de esa respuesta sí se aplica.
+        store.deAjustes("v1", null, "Caja principal", ninguna = false, generacionAlPedir = store.generacion("v1"))
+        assertEquals(CajaDelAparato(id = null, nombre = "Caja principal"), store.de("v1"))
+    }
+
+    /** M6: la caja de OTRA sucursal se guarda, pero no se publica como «la caja del aparato». */
+    @Test
+    fun `M6 el StateFlow sólo publica la caja de la sucursal de la sesion`() = runBlocking {
+        val disco = Disco()
+        val store = CajaDelAparatoStore(leer = { disco.datos[it] }, escribir = { k, v -> disco.datos[k] = v }, sucursalActual = { "v1" })
+        store.delSondeo("v1", barra)
+        store.delSondeo("v2", CajaDelAparato(id = null, nombre = "Caja principal"))
+        assertEquals(barra, store.cajaDelAparato.value)
+        assertEquals("la de la otra sucursal sí queda guardada", "Caja principal", store.de("v2")?.nombre)
+        assertEquals(barra, store.cajaDelAparato.value)
+    }
+
     @Test
     fun `lo guardado con campos de una version futura se sigue leyendo`() {
         val disco = Disco().apply { datos["caja_del_aparato_v1"] = """{"id":"caja-barra","nombre":"Barra","ninguna":false,"nuevo":1}""" }

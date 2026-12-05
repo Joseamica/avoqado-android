@@ -543,6 +543,9 @@ class TpvSettingsRepository internal constructor(
 
         // El número de ESTA petición: el ticket sólo acepta de ella lo que ninguna más nueva ya escribió.
         val receiptSeq = receiptRequests.incrementAndGet()
+        // Varias cajas (I2 de la revisión de la Task 15): cuántas respuestas del sondeo había al SALIR la petición. Si llega otra
+        // mientras viaja, la caja de esta respuesta ya es vieja y no la pisa.
+        val respuestasDelSondeoAlPedir = cajaDelAparatoStore?.generacion(venueId)
         Log.d("📦", "Fetching settings for venue: $venueId")
 
         try {
@@ -633,7 +636,9 @@ class TpvSettingsRepository internal constructor(
 
             // Varias cajas (hz:de3ca3e4:D1): la caja de ESTE aparato. Sin el campo (SERVIDOR viejo o aparato sin varias cajas) no se
             // toca nada y el aparato sigue en la principal, como hoy.
-            result.data.deviceTerminal?.caja?.let { c -> cajaDelAparatoStore?.deAjustes(venueId, c.id, c.nombre, c.ninguna) }
+            result.data.deviceTerminal?.caja?.let { c ->
+                cajaDelAparatoStore?.deAjustes(venueId, c.id, c.nombre, c.ninguna, generacionAlPedir = respuestasDelSondeoAlPedir)
+            }
 
             // La lista vigente de permisos (r3 #4): sin el campo (servidor viejo) no se toca nada. Bajo el boleto (H4): una respuesta
             // más vieja que la vigente no repone un permiso que la nueva ya quitó; el sello y la sucursal los mira SecureStorage.
