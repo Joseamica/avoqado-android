@@ -175,6 +175,30 @@ data class RenglonDeGuardado(val nombre: String?, val cantidad: Int, val nota: S
 
 enum class DesenlaceDeGuardado { VENCIDO, CANCELADO }
 
+/** Lo que contestó «Ya llegó» (el SERVIDOR contesta 200 con un `outcome` para todo desenlace). Cada caso tiene su texto fijo. */
+sealed interface ResultadoYaLlego {
+    /** `OK` sin pagar · `YA_LLEGO` + `POR_PAGAR`: la cuenta existe y se cobra. */
+    data class Cobrar(val orderId: String, val folio: String) : ResultadoYaLlego
+    /** `OK` pagado ([enCero]: total en $0) · `YA_LLEGO` + `POR_ENTREGAR`. */
+    data class Entregar(val orderId: String, val folio: String, val enCero: Boolean) : ResultadoYaLlego
+    data object YaEntregado : ResultadoYaLlego
+    data object SeCancelo : ResultadoYaLlego
+    data object Vencido : ResultadoYaLlego
+    /** [antes]/[ahora] en pesos tal como llegaron (texto, nunca `Double`): [ahora] vuelve como `totalAceptado`. */
+    data class CambioDeTotal(val antes: String, val ahora: String, val quitar: List<String>, val fichaInactiva: Boolean) : ResultadoYaLlego
+    data class NoDisponible(val productos: List<String>) : ResultadoYaLlego
+    data object NoSePuede : ResultadoYaLlego
+    /** Un `outcome` que esta versión no conoce: la cuenta pudo nacer, nunca se invita a cobrarlo como venta nueva. */
+    data object Desconocido : ResultadoYaLlego
+    data object YaNoEsta : ResultadoYaLlego
+    /** Sin red, tiempo agotado, 5xx o cuerpo ilegible: no se sabe si llegó. */
+    data object SinRespuesta : ResultadoYaLlego
+    data object SinPermiso : ResultadoYaLlego
+    data class Rechazo(val mensaje: String) : ResultadoYaLlego
+}
+
+enum class ResultadoCancelarGuardado { CANCELADO, CANCELADO_POR_CLIENTA, YA_LLEGO, VENCIDO, YA_NO_ESTA, SIN_RESPUESTA, SIN_PERMISO, RECHAZO }
+
 /**
  * Tienda híbrida: folios que se pagan en caja ([porPagar], con [OnlineOrder.remainingCents] = «Falta $X» y
  * [OnlineOrder.acceptDeadlineAt] = vencimiento) y los ya pagados que esperan entrega ([porEntregar]).

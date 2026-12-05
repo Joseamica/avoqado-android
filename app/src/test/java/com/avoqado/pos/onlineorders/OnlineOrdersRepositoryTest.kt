@@ -20,6 +20,8 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONObject
+import com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -671,5 +673,138 @@ class OnlineOrdersRepositoryTest {
         server.enqueue(MockResponse().setBody(toPay()))
         repo.porPagar(conLatido = false, seccion = "toPay", q = "ana").getOrThrow()
         assertNull(server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!.queryParameter("q"))
+    }
+
+    @Test
+    fun `guardadoIdNuloSeDescarta`() = runTest {
+        val nulo = guardado().replace(""""guardadoId":"g1"""", """"guardadoId":null""")
+        val sinFolio = guardado().replace("g1", "g8").replace(""""folio":"W4K7"""", """"folio":null""")
+        val bueno = guardado().replace("g1", "g9")
+        server.enqueue(MockResponse().setBody(toPay("[$nulo,$sinFolio,$bueno]")))
+        assertEquals(listOf("g9"), repo.porPagar(conLatido = false).getOrThrow().alLlegar.map { it.guardadoId })
+    }
+
+    // --- «Ya llegó» y cancelar ---
+
+    private fun yaLlegoCon(data: String) = MockResponse().setBody("""{"success":true,"data":$data}""")
+
+    private suspend fun yaLlego(data: String): ResultadoYaLlego {
+        server.enqueue(yaLlegoCon(data))
+        return repo.yaLlego("g1")
+    }
+
+    @Test
+    fun `yaLlegoOkAbreCobro`() = runTest {
+        assertEquals(ResultadoYaLlego.Cobrar("o1", "W4K7"), yaLlego("""{"outcome":"OK","orderId":"o1","folio":"W4K7"}"""))
+        val r = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("POST", r.method)
+        assertTrue(r.path!!.endsWith("/mobile/venues/v1/online-orders/guardados/g1/ya-llego"))
+        assertEquals("{}", r.body.readUtf8())
+    }
+
+    @Test
+    fun `yaLlegoOkEnCero`() = runTest {
+        assertEquals(
+            ResultadoYaLlego.Entregar("o1", "W4K7", enCero = true),
+            yaLlego("""{"outcome":"OK","orderId":"o1","folio":"W4K7","pagado":true}"""),
+        )
+    }
+
+    @Test
+    fun `productoNoDisponibleSinNombres`() = runTest {
+        assertEquals(ResultadoYaLlego.NoDisponible(emptyList()), yaLlego("""{"outcome":"PRODUCTO_NO_DISPONIBLE"}"""))
+        assertEquals(ResultadoYaLlego.NoDisponible(emptyList()), yaLlego("""{"outcome":"PRODUCTO_NO_DISPONIBLE","productos":[]}"""))
+        assertEquals(
+            ResultadoYaLlego.NoDisponible(listOf("Café americano", "Pan")),
+            yaLlego("""{"outcome":"PRODUCTO_NO_DISPONIBLE","productos":["Café americano","Pan"]}"""),
+        )
+    }
+
+    @Test
+    fun `yaLlegoRepetido`() = runTest {
+        fun y(estado: String) = """{"outcome":"YA_LLEGO","orderId":"o1","folio":"W4K7","estadoFolio":"$estado"}"""
+        assertEquals(ResultadoYaLlego.Cobrar("o1", "W4K7"), yaLlego(y("POR_PAGAR")))
+        assertEquals(ResultadoYaLlego.Entregar("o1", "W4K7", enCero = false), yaLlego(y("POR_ENTREGAR")))
+        assertEquals(ResultadoYaLlego.YaEntregado, yaLlego(y("ENTREGADO")))
+        assertEquals(ResultadoYaLlego.SeCancelo, yaLlego(y("CANCELADO")))
+        assertEquals(ResultadoYaLlego.Desconocido, yaLlego(y("NUEVO_ESTADO")))
+    }
+
+    @Test
+    fun `cambioDeTotalLeeAntesAhoraYQuitar`() = runTest {
+        assertEquals(
+            ResultadoYaLlego.CambioDeTotal("84.00", "90.00", listOf("PUNTOS"), false),
+            yaLlego("""{"outcome":"CAMBIO_DE_TOTAL","antes":"84.00","ahora":"90.00","quitar":["PUNTOS"]}"""),
+        )
+        assertEquals(
+            ResultadoYaLlego.CambioDeTotal("84.00", "90.00", emptyList(), true),
+            yaLlego("""{"outcome":"CAMBIO_DE_TOTAL","antes":"84.00","ahora":"90.00","quitar":[],"motivo":"FICHA_INACTIVA"}"""),
+        )
+    }
+
+    @Test
+    fun `reenvioConTotalAceptado`() = runTest {
+        server.enqueue(yaLlegoCon("""{"outcome":"OK","orderId":"o1","folio":"W4K7"}"""))
+        repo.yaLlego("g1", "90.00", listOf("PUNTOS"))
+        assertEquals("""{"totalAceptado":"90.00","quitarBeneficios":["PUNTOS"]}""", server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8())
+    }
+
+    @Test
+    fun `outcomeDesconocido`() = runTest {
+        assertEquals(ResultadoYaLlego.Desconocido, yaLlego("""{"outcome":"OTRO"}"""))
+        assertEquals(ResultadoYaLlego.NoSePuede, yaLlego("""{"outcome":"NO_SE_PUEDE_CONVERTIR","motivo":"PLAN_NUEVO"}"""))
+        assertEquals(ResultadoYaLlego.SeCancelo, yaLlego("""{"outcome":"CANCELADO"}"""))
+        assertEquals(ResultadoYaLlego.Vencido, yaLlego("""{"outcome":"VENCIDO"}"""))
+    }
+
+    @Test
+    fun `guardadoNoEncontrado`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"success":false,"code":"GUARDADO_NOT_FOUND","error":"no existe"}"""))
+        assertEquals(ResultadoYaLlego.YaNoEsta, repo.yaLlego("g1"))
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"success":false,"code":"GUARDADO_NOT_FOUND"}"""))
+        assertEquals(ResultadoCancelarGuardado.YA_NO_ESTA, repo.cancelarGuardado("g1"))
+    }
+
+    @Test
+    fun `yaLlegoConTiempoAgotadoEsSinRespuesta`() = runTest {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        assertEquals(ResultadoYaLlego.SinRespuesta, repo.yaLlego("g1"))
+        server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":"Service Unavailable"}"""))
+        assertEquals(ResultadoYaLlego.SinRespuesta, repo.yaLlego("g1"))
+        server.enqueue(MockResponse().setBody("no es json"))
+        assertEquals(ResultadoYaLlego.SinRespuesta, repo.yaLlego("g1"))
+    }
+
+    @Test
+    fun `cuatrocientosTresRealEsSinPermiso`() = runTest {
+        val real = """{"error":"Forbidden","message":"Permission 'orders:update' required","required":"orders:update","userRole":"CASHIER"}"""
+        for (cuerpo in listOf(real, real.replace("orders:update", "payments:create"), real.dropLast(1) + ""","overridable":true}""")) {
+            server.enqueue(MockResponse().setResponseCode(403).setBody(cuerpo))
+            assertEquals(ResultadoYaLlego.SinPermiso, repo.yaLlego("g1"))
+        }
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"Bad Request","message":"totalAceptado inválido"}"""))
+        assertEquals(ResultadoYaLlego.Rechazo("totalAceptado inválido"), repo.yaLlego("g1"))
+    }
+
+    @Test
+    fun `cancelarGuardadoTabla`() = runTest {
+        for (o in listOf("CANCELADO", "CANCELADO_POR_CLIENTA", "YA_LLEGO", "VENCIDO")) {
+            server.enqueue(yaLlegoCon("""{"outcome":"$o"}"""))
+            assertEquals(ResultadoCancelarGuardado.valueOf(o), repo.cancelarGuardado("g1"))
+            val r = server.takeRequest(1, TimeUnit.SECONDS)!!
+            assertEquals("POST", r.method)
+            assertTrue(r.path!!.endsWith("/mobile/venues/v1/online-orders/guardados/g1/cancel"))
+            assertEquals("{}", r.body.readUtf8())
+        }
+        server.enqueue(yaLlegoCon("""{"outcome":"OTRO"}"""))
+        assertEquals(ResultadoCancelarGuardado.RECHAZO, repo.cancelarGuardado("g1"))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        assertEquals(ResultadoCancelarGuardado.SIN_RESPUESTA, repo.cancelarGuardado("g1"))
+        server.enqueue(MockResponse().setResponseCode(403).setBody(
+            """{"error":"Forbidden","message":"Permission 'orders:cancel-unpaid' required","required":"orders:cancel-unpaid","userRole":"CASHIER"}""",
+        ))
+        assertEquals(ResultadoCancelarGuardado.SIN_PERMISO, repo.cancelarGuardado("g1"))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"message":"x"}"""))
+        assertEquals(ResultadoCancelarGuardado.RECHAZO, repo.cancelarGuardado("g1"))
     }
 }

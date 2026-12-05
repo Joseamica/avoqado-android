@@ -15,6 +15,8 @@ import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
 import com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado
 import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
 import com.avoqado.pos.onlineorders.domain.RenglonDeGuardado
+import com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
 import com.avoqado.pos.onlineorders.domain.HuellaDeFolio
 import com.avoqado.pos.onlineorders.domain.Inbox
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
@@ -57,6 +59,8 @@ private const val TAG = "🛎 PedidosEnLinea-Repo"
  */
 private class Rechazo(
     val status: Int, val codigo: String?, val mensaje: String, val estadoActual: OnlineOrderStatus?, val marcado: Boolean = false,
+    /** El `message` del SERVIDOR (no su `error`, que en un 4xx suele ser sólo «Bad Request»). */
+    val mensajeDelServidor: String? = null,
 )
 
 /** D661 · R2-2: las marcas de cierre de un pedido en línea (task-4-report, «Contract»): ISO o null; un SERVIDOR viejo no las manda. */
@@ -154,7 +158,7 @@ class OnlineOrdersRepository @Inject constructor(
         val estado = if (deEstado) OnlineOrderStatus.from(json.textoONulo("status")) else null
         val marcado = (code == 409 && codigo == PEDIDO_CERRADO_SIN_ENTREGAR) ||
             (deEstado && MARCAS_DE_CIERRE.any { json.textoONulo(it) != null })
-        return Rechazo(code, codigo, mensaje, estado, marcado)
+        return Rechazo(code, codigo, mensaje, estado, marcado, json?.textoONulo("message"))
     }
 
     private fun JSONObject.textoONulo(k: String): String? =
@@ -352,6 +356,83 @@ class OnlineOrdersRepository @Inject constructor(
         }
         // Sin red (IOException) o cualquier fallo de transporte: texto neutro en la pantalla, nunca error rojo.
         return if (e is IOException) AccionResultado.SinConexion else AccionResultado.Error(e?.message ?: "Error")
+    }
+
+    // MARK: - «Se prepara al llegar»: Ya llegó y cancelar (nunca se encolan; el cliente es el del cobro, 5 s / 8 s)
+
+    /**
+     * El SERVIDOR contesta 200 con un `outcome` para todo desenlace. Cualquier fallo sin respuesta clara (red, tiempo, 5xx, cuerpo
+     * ilegible) es [ResultadoYaLlego.SinRespuesta]: puede haber llegado, y «Revisar» manda lo MISMO con el mismo `guardadoId`.
+     * [totalAceptado] va con el texto `ahora` tal como llegó.
+     */
+    suspend fun yaLlego(guardadoId: String, totalAceptado: String? = null, quitarBeneficios: List<String>? = null): ResultadoYaLlego {
+        val (venueId, token) = sesion() ?: return ResultadoYaLlego.SinRespuesta
+        val cuerpo = JSONObject().apply {
+            if (totalAceptado != null) put("totalAceptado", totalAceptado)
+            if (quitarBeneficios != null) put("quitarBeneficios", org.json.JSONArray(quitarBeneficios))
+        }
+        val r = ejecutar(post(ruta(venueId, "online-orders/guardados/$guardadoId/ya-llego"), token, cuerpo), clienteDelCobro)
+        r.onSuccess { return runCatching { leerYaLlego(JSONObject(it).getJSONObject("data")) }.getOrDefault(ResultadoYaLlego.SinRespuesta) }
+        val rechazo = (r.exceptionOrNull() as? RechazoException)?.rechazo ?: return ResultadoYaLlego.SinRespuesta
+        return when {
+            rechazo.status == 404 && rechazo.codigo == GUARDADO_NOT_FOUND -> ResultadoYaLlego.YaNoEsta
+            rechazo.status == 403 -> ResultadoYaLlego.SinPermiso
+            rechazo.status >= 500 -> ResultadoYaLlego.SinRespuesta
+            else -> ResultadoYaLlego.Rechazo(rechazo.mensajeDelServidor ?: rechazo.mensaje)
+        }
+    }
+
+    private fun leerYaLlego(d: JSONObject): ResultadoYaLlego {
+        val orderId = d.textoONulo("orderId")
+        val folio = d.textoONulo("folio")
+        return when (d.textoONulo("outcome")) {
+            "OK" ->
+                if (orderId == null || folio == null) ResultadoYaLlego.Desconocido
+                else if (d.optBoolean("pagado", false)) ResultadoYaLlego.Entregar(orderId, folio, enCero = true)
+                else ResultadoYaLlego.Cobrar(orderId, folio)
+            "YA_LLEGO" -> when (d.textoONulo("estadoFolio")) {
+                "POR_PAGAR" -> if (orderId == null || folio == null) ResultadoYaLlego.Desconocido else ResultadoYaLlego.Cobrar(orderId, folio)
+                "POR_ENTREGAR" -> if (orderId == null || folio == null) ResultadoYaLlego.Desconocido else ResultadoYaLlego.Entregar(orderId, folio, enCero = false)
+                "ENTREGADO" -> ResultadoYaLlego.YaEntregado
+                "CANCELADO" -> ResultadoYaLlego.SeCancelo
+                else -> ResultadoYaLlego.Desconocido
+            }
+            "CANCELADO" -> ResultadoYaLlego.SeCancelo
+            "VENCIDO" -> ResultadoYaLlego.Vencido
+            "CAMBIO_DE_TOTAL" -> {
+                val antes = d.textoONulo("antes")
+                val ahora = d.textoONulo("ahora")
+                if (antes == null || ahora == null) ResultadoYaLlego.Desconocido
+                else ResultadoYaLlego.CambioDeTotal(antes, ahora, textos(d, "quitar"), d.textoONulo("motivo") == "FICHA_INACTIVA")
+            }
+            "PRODUCTO_NO_DISPONIBLE" -> ResultadoYaLlego.NoDisponible(textos(d, "productos"))
+            "NO_SE_PUEDE_CONVERTIR" -> ResultadoYaLlego.NoSePuede
+            else -> ResultadoYaLlego.Desconocido
+        }
+    }
+
+    private fun textos(d: JSONObject, clave: String): List<String> {
+        val a = d.optJSONArray(clave) ?: return emptyList()
+        return (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { !a.isNull(i) && it.isNotBlank() } }
+    }
+
+    /** Cancela un guardado: sólo el SERVIDOR sabe si la clienta ya había llegado (`YA_LLEGO`) o venció. Sin red: [ResultadoCancelarGuardado.SIN_RESPUESTA]. */
+    suspend fun cancelarGuardado(guardadoId: String): ResultadoCancelarGuardado {
+        val (venueId, token) = sesion() ?: return ResultadoCancelarGuardado.SIN_RESPUESTA
+        val r = ejecutar(post(ruta(venueId, "online-orders/guardados/$guardadoId/cancel"), token), clienteDelCobro)
+        r.onSuccess { cuerpo ->
+            val outcome = runCatching { JSONObject(cuerpo).getJSONObject("data").textoONulo("outcome") }.getOrNull()
+                ?: return ResultadoCancelarGuardado.SIN_RESPUESTA
+            return ResultadoCancelarGuardado.entries.firstOrNull { it.name == outcome && it.name in RESPUESTAS_DE_CANCELAR }
+                ?: ResultadoCancelarGuardado.RECHAZO
+        }
+        val rechazo = (r.exceptionOrNull() as? RechazoException)?.rechazo ?: return ResultadoCancelarGuardado.SIN_RESPUESTA
+        return when {
+            rechazo.status == 404 && rechazo.codigo == GUARDADO_NOT_FOUND -> ResultadoCancelarGuardado.YA_NO_ESTA
+            rechazo.status == 403 -> ResultadoCancelarGuardado.SIN_PERMISO
+            rechazo.status >= 500 -> ResultadoCancelarGuardado.SIN_RESPUESTA
+            else -> ResultadoCancelarGuardado.RECHAZO
+        }
     }
 
     // MARK: - Impresión de la comanda (reclamo + sello; la llave es Order.id)
@@ -667,8 +748,9 @@ class OnlineOrdersRepository @Inject constructor(
         val lineas = g.optJSONArray("lines")
         fun instante(k: String) = g.textoONulo(k)?.let { runCatching { Instant.parse(it) }.getOrNull() }
         return GuardadoParaCaja(
-            guardadoId = g.getString("guardadoId").also { require(it.isNotBlank()) },
-            folio = g.getString("folio"),
+            // `getString` de un `null` explícito da el texto "null": se descarta igual que una llave ausente.
+            guardadoId = g.textoONulo("guardadoId") ?: error("guardado sin guardadoId"),
+            folio = g.textoONulo("folio") ?: error("guardado sin folio"),
             nombre = g.textoONulo("customerName"),
             totalCents = pesosACentavos(g, "total"),
             renglones = (0 until (lineas?.length() ?: 0)).map { i ->
@@ -763,6 +845,8 @@ class OnlineOrdersRepository @Inject constructor(
         const val TO_PAY_HEADER = "x-online-orders-to-pay"
         /** Toda lectura de `to-pay` la manda, con o sin permiso de cobro: el SERVIDOR anota si esta caja puede o no (spec §3.9). */
         const val AL_LLEGAR_HEADER = "x-online-orders-al-llegar"
+        const val GUARDADO_NOT_FOUND = "GUARDADO_NOT_FOUND"
+        val RESPUESTAS_DE_CANCELAR = setOf("CANCELADO", "CANCELADO_POR_CLIENTA", "YA_LLEGO", "VENCIDO")
         /**
          * D661: en `to-pay`, la caja suena y abre los pagados en línea (el SERVIDOR la cuenta como «caja que avisa» sólo con `orders:update`);
          * en el reclamo de la comanda (R2-3), imprime la marca «POSIBLE REPETIDA».
