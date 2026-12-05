@@ -333,19 +333,31 @@ class OnlineOrdersViewModel internal constructor(
 
     private var trabajoDeBusqueda: kotlinx.coroutines.Job? = null
 
+    /** La `q` con que se leyó [coincidenciasAlLlegar]: una búsqueda distinta la borra al empezar (nunca se enseña la de otra `q`). */
+    private var qDeLasCoincidencias: String? = null
+
     /** Cada texto de 3 o más letras (sin contar espacios ni guiones, como [filtrarFolios]) va al SERVIDOR, aunque algo cargado ya coincida. */
     private fun buscarEnAlLlegar(texto: String) {
         trabajoDeBusqueda?.cancel()
         val q = texto.trim().take(Q_MAXIMO)
-        if (q.replace("-", "").replace(" ", "").length < 3) {
+        // Sin la sección a la vista no se busca en el SERVIDOR (no hay guardados que buscar).
+        if (q.replace("-", "").replace(" ", "").length < 3 || !seccionAlLlegarVisible(_porPagar.value)) {
             _coincidenciasAlLlegar.value = null
+            qDeLasCoincidencias = null
             return
+        }
+        if (q != qDeLasCoincidencias) {
+            _coincidenciasAlLlegar.value = null
+            qDeLasCoincidencias = null
         }
         trabajoDeBusqueda = viewModelScope.launch {
             delay(ESPERA_BUSQUEDA_MS) // una petición por pausa al teclear, no una por letra
             val leida = leerAlLlegarSeguro(q, null)
-            // Sin respuesta: se queda lo de antes; lo cargado que coincide sigue a la vista.
-            if (leida != null && _busqueda.value.trim().take(Q_MAXIMO) == q) _coincidenciasAlLlegar.value = leida
+            // Sin respuesta: se queda lo de esta misma `q` (o nada); lo cargado que coincide sigue a la vista.
+            if (leida != null && _busqueda.value.trim().take(Q_MAXIMO) == q) {
+                qDeLasCoincidencias = q
+                _coincidenciasAlLlegar.value = leida
+            }
         }
     }
 
@@ -361,7 +373,8 @@ class OnlineOrdersViewModel internal constructor(
         val actual = _coincidenciasAlLlegar.value ?: return
         val cursor = actual.nextCursors.alLlegar ?: return
         if (_cargandoMas.value) return
-        val q = _busqueda.value.trim().take(Q_MAXIMO)
+        val q = qDeLasCoincidencias ?: return
+        if (q != _busqueda.value.trim().take(Q_MAXIMO)) return
         _cargandoMas.value = true
         viewModelScope.launch {
             try {
@@ -395,6 +408,12 @@ class OnlineOrdersViewModel internal constructor(
     val porRevisar: StateFlow<GuardadoParaCaja?> = _porRevisar.asStateFlow()
 
     private fun claveDe(g: GuardadoParaCaja) = "guardado:${g.guardadoId}"
+
+    /** Tras «Ya llegó» o cancelar: la página 1 y, si hay búsqueda, otra vez el SERVIDOR (un guardado hallado sólo así no se queda vivo). */
+    private suspend fun releerAlLlegar() {
+        mutex.withLock { refrescarPorPagar(comoBandeja = false) }
+        buscarEnAlLlegar(_busqueda.value)
+    }
 
     fun yaLlego(g: GuardadoParaCaja) {
         mandarYaLlego(g, totalAceptado = null, quitar = null)
@@ -450,6 +469,7 @@ class OnlineOrdersViewModel internal constructor(
                 // La cuenta ya existe: se cobra como cualquier folio. Primero la página 1 (el latido va: la caja está atendiendo).
                 val pedido = mutex.withLock {
                     refrescarPorPagar(comoBandeja = true)
+                    buscarEnAlLlegar(_busqueda.value)
                     _porPagar.value?.porPagar?.firstOrNull { it.orderId == r.orderId }
                 } ?: try {
                     repositorio.pedidoEnLinea(r.orderId).getOrNull()
@@ -464,7 +484,15 @@ class OnlineOrdersViewModel internal constructor(
                     _porRevisar.value = g
                     return false
                 }
-                cobrarFolio(pedido, alTerminar = { _ocupados.value = _ocupados.value - clave })
+                val avisoAntes = _aviso.value
+                cobrarFolio(pedido, alTerminar = {
+                    _ocupados.value = _ocupados.value - clave
+                    // Otro cobro ya estaba abierto (o se abrió mientras): la cuenta ya existe y espera en «Por pagar».
+                    val abierto = _cobroAbierto.value
+                    if (abierto != null && abierto.orderId != r.orderId && _aviso.value == avisoAntes) {
+                        _aviso.value = TextosPedidosEnLinea.folioYaEnPorPagar(r.folio)
+                    }
+                })
                 return true
             }
             is ResultadoYaLlego.CambioDeTotal -> {
@@ -474,7 +502,7 @@ class OnlineOrdersViewModel internal constructor(
             else -> {
                 if (r == ResultadoYaLlego.SinPermiso) negadoYaLlego = true
                 _aviso.value = textoDeDesenlace(r, g.folio)
-                mutex.withLock { refrescarPorPagar(comoBandeja = false) }
+                releerAlLlegar()
                 return false
             }
         }
@@ -495,30 +523,34 @@ class OnlineOrdersViewModel internal constructor(
                 } catch (e: Exception) {
                     ResultadoCancelarGuardado.SIN_RESPUESTA
                 }
-                if (r == ResultadoCancelarGuardado.YA_LLEGO) {
-                    yaLlegoACaja = true
-                    return@launch
-                }
-                if (r == ResultadoCancelarGuardado.SIN_PERMISO) negadoCancelar = true
-                _aviso.value = when (r) {
-                    ResultadoCancelarGuardado.CANCELADO -> TextosPedidosEnLinea.CANCELADO
-                    ResultadoCancelarGuardado.CANCELADO_POR_CLIENTA -> TextosPedidosEnLinea.CLIENTA_YA_CANCELO
-                    ResultadoCancelarGuardado.VENCIDO -> TextosPedidosEnLinea.GUARDADO_YA_VENCIO
-                    ResultadoCancelarGuardado.YA_NO_ESTA -> TextosPedidosEnLinea.YA_NO_ESTA_EN_LA_LISTA
-                    ResultadoCancelarGuardado.SIN_PERMISO -> TextosPedidosEnLinea.SIN_PERMISO_CANCELAR_GUARDADO
-                    ResultadoCancelarGuardado.SIN_RESPUESTA -> TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_CANCELACION
-                    else -> TextosPedidosEnLinea.NO_SE_PUDO_CANCELAR
-                }
-                mutex.withLock { refrescarPorPagar(comoBandeja = false) }
+                // Con permisos de cobro se sigue tras soltar la llave: «Ya llegó» usa la misma.
+                yaLlegoACaja = r == ResultadoCancelarGuardado.YA_LLEGO && puedeYaLlego
+                if (!yaLlegoACaja) atenderCancelar(r, g)
             } finally {
                 _ocupados.value = _ocupados.value - clave
-                // Ya había llegado a caja: con permisos de cobro, el «Ya llegó» del MISMO guardado dice dónde quedó (sigue su fila).
-                if (yaLlegoACaja) {
-                    if (puedeYaLlego) mandarYaLlego(g, totalAceptado = null, quitar = null)
-                    else _aviso.value = TextosPedidosEnLinea.yaLlegoComoFolio(g.folio)
-                }
+            }
+            // Ya había llegado a caja: el «Ya llegó» del MISMO guardado dice dónde quedó (sigue su fila). Si no sale (se fue la red),
+            // queda «Revisar», como un «Ya llegó» sin respuesta.
+            if (yaLlegoACaja && !mandarYaLlego(g, totalAceptado = null, quitar = null)) {
+                _aviso.value = TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA
+                _porRevisar.value = g
             }
         }
+    }
+
+    private suspend fun atenderCancelar(r: ResultadoCancelarGuardado, g: GuardadoParaCaja) {
+        if (r == ResultadoCancelarGuardado.SIN_PERMISO) negadoCancelar = true
+        _aviso.value = when (r) {
+            ResultadoCancelarGuardado.YA_LLEGO -> TextosPedidosEnLinea.yaLlegoComoFolio(g.folio)
+            ResultadoCancelarGuardado.CANCELADO -> TextosPedidosEnLinea.CANCELADO
+            ResultadoCancelarGuardado.CANCELADO_POR_CLIENTA -> TextosPedidosEnLinea.CLIENTA_YA_CANCELO
+            ResultadoCancelarGuardado.VENCIDO -> TextosPedidosEnLinea.GUARDADO_YA_VENCIO
+            ResultadoCancelarGuardado.YA_NO_ESTA -> TextosPedidosEnLinea.YA_NO_ESTA_EN_LA_LISTA
+            ResultadoCancelarGuardado.SIN_PERMISO -> TextosPedidosEnLinea.SIN_PERMISO_CANCELAR_GUARDADO
+            ResultadoCancelarGuardado.SIN_RESPUESTA -> TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_CANCELACION
+            else -> TextosPedidosEnLinea.NO_SE_PUDO_CANCELAR
+        }
+        releerAlLlegar()
     }
 
     private val _cobradosEnElAparato = MutableStateFlow<Map<String, Long>>(emptyMap())

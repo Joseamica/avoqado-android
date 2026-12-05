@@ -81,7 +81,7 @@ class AlLlegarTest {
         assertEquals("Este pedido ya no está en la lista", textoDeDesenlace(ResultadoYaLlego.YaNoEsta, f))
         assertEquals("No se pudo confirmar si ya llegó", textoDeDesenlace(ResultadoYaLlego.SinRespuesta, f))
         assertEquals("Tu puesto ya no puede cobrar pedidos en línea", textoDeDesenlace(ResultadoYaLlego.SinPermiso, f))
-        assertEquals("Mensaje del servidor", textoDeDesenlace(ResultadoYaLlego.Rechazo("Mensaje del servidor"), f))
+        assertEquals("No se pudo abrir el pedido W4K7: intenta de nuevo", textoDeDesenlace(ResultadoYaLlego.Rechazo("Mensaje del servidor"), f))
         assertNull("Cobrar abre el cobro, no avisa", textoDeDesenlace(ResultadoYaLlego.Cobrar("o1", "W4K7"), f))
         assertNull("el cambio de total va en su diálogo", textoDeDesenlace(ResultadoYaLlego.CambioDeTotal("84.00", "90.00", emptyList(), false), f))
     }

@@ -1321,6 +1321,115 @@ class OnlineOrdersViewModelTest {
         assertNull(vm.porPagar.value?.nextCursors?.alLlegar)
     }
 
+    // MARK: - «Se prepara al llegar» · fix r1 (revisión de Task 3)
+
+    @Test
+    fun busquedaNuevaNoEnseñaLaAnterior() = runTest(dispatcher) {
+        lecturaAL = Result.success(listaAL(listOf(guardado("g1", nombre = "Ana"))))
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.porPagar(false, "alLlegar", null, any(), "ana") } returns
+            Result.success(listaAL(listOf(guardado("g3", "W3X3", "Ana")), cursor = "c2", coincidencias = 2))
+        vm.buscarFolio("ana"); advanceUntilIdleAL()
+        assertEquals("c2", vm.coincidenciasAlLlegar.value?.nextCursors?.alLlegar)
+
+        // «anab»: mientras llega (y si falla) no se enseña lo de «ana», ni «Cargar más» manda «anab» con el cursor de «ana».
+        val compuerta = CompletableDeferred<Result<ListaPorPagar>>()
+        coEvery { repo.porPagar(false, "alLlegar", null, any(), "anab") } coAnswers { compuerta.await() }
+        vm.buscarFolio("anab"); runCurrent()
+        assertNull(vm.coincidenciasAlLlegar.value)
+        vm.cargarMasFolios("alLlegar"); runCurrent()
+        coVerify(exactly = 0) { repo.porPagar(false, "alLlegar", "c2", any(), any()) }
+        advanceTimeBy(1_000); runCurrent()
+        compuerta.complete(Result.failure(IOException("sin red"))); advanceUntilIdleAL()
+        assertEquals(
+            listOf<String>(),
+            com.avoqado.pos.onlineorders.presentation.guardadosAVer(vm.porPagar.value, vm.coincidenciasAlLlegar.value, vm.busqueda.value).map { it.guardadoId },
+        )
+    }
+
+    @Test
+    fun trasYaLlegoSeVuelveABuscar() = runTest(dispatcher) {
+        lecturaAL = Result.success(listaAL(listOf(guardado("g1", nombre = "Ana"))))
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.porPagar(false, "alLlegar", null, any(), "ana") } returns
+            Result.success(listaAL(listOf(guardado("g3", "W3X3", "Ana")), coincidencias = 1))
+        vm.buscarFolio("ana"); advanceUntilIdleAL()
+        coEvery { repo.yaLlego("g3", null, null) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SeCancelo
+        vm.yaLlego(guardado("g3", "W3X3", "Ana")); advanceUntilIdleAL()
+        coVerify(exactly = 2) { repo.porPagar(false, "alLlegar", null, any(), "ana") }
+
+        coEvery { repo.cancelarGuardado("g3") } returns com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado.CANCELADO
+        vm.cancelarGuardado(guardado("g3", "W3X3", "Ana")); advanceUntilIdleAL()
+        coVerify(exactly = 3) { repo.porPagar(false, "alLlegar", null, any(), "ana") }
+    }
+
+    @Test
+    fun yaLlegoConOtroCobroAbiertoDiceDondeQuedo() = runTest(dispatcher) {
+        val folioO2 = pedido("o2", OnlineOrderStatus.PENDING_ACCEPTANCE, total = 5000, restante = 5000).copy(requiresAcceptance = false)
+        lecturaAL = Result.success(listaAL(listOf(guardado()), porPagar = listOf(folioO1, folioO2)))
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.saldoDelPedido("o2") } returns Result.success(com.avoqado.pos.onlineorders.domain.SaldoDelPedido(5000))
+        vm.cobrarFolio(folioO2); advanceUntilIdleAL()
+        assertEquals("o2", vm.cobroAbierto.value?.orderId)
+        coEvery { repo.yaLlego("g1", null, null) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Cobrar("o1", "W4K7")
+
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+
+        assertEquals("El folio W4K7 ya está en «Por pagar»: cóbralo desde ahí", vm.aviso.value)
+        assertEquals("o2", vm.cobroAbierto.value?.orderId)
+        assertFalse(llave in vm.ocupados.value)
+    }
+
+    @Test
+    fun cancelarYaLlegoSinRedDejaRevisar() = runTest(dispatcher) {
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        val compuerta = CompletableDeferred<com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado>()
+        coEvery { repo.cancelarGuardado("g1") } coAnswers { compuerta.await() }
+        vm.cancelarGuardado(guardado()); runCurrent()
+        lecturaAL = Result.failure(IOException("sin red"))
+        vm.reintentarFolios(); runCurrent()
+        assertTrue(vm.sinConexion.value)
+        compuerta.complete(com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado.YA_LLEGO); advanceUntilIdleAL()
+        coVerify(exactly = 0) { repo.yaLlego(any(), any(), any()) }
+        assertEquals("No se pudo confirmar si ya llegó", vm.aviso.value)
+        assertEquals("g1", vm.porRevisar.value?.guardadoId)
+        assertFalse(llave in vm.ocupados.value)
+    }
+
+    @Test
+    fun cancelarYaLlegoSinPermisoDeCobroRelee() = runTest(dispatcher) {
+        val vm = armarAlLlegar(cobrar = false)
+        vm.descubrirPorPagar()
+        coEvery { repo.cancelarGuardado("g1") } returns com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado.YA_LLEGO
+        val antes = lecturasAL.size
+        vm.cancelarGuardado(guardado()); advanceUntilIdleAL()
+        assertEquals("Este pedido ya llegó a caja como folio W4K7. Pide a un gerente que lo revise.", vm.aviso.value)
+        assertTrue("relee", lecturasAL.size > antes)
+    }
+
+    @Test
+    fun rechazoNoEnseñaElTextoDelServidor() = runTest(dispatcher) {
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Rechazo("Validation error: body.x")
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals("No se pudo abrir el pedido W4K7: intenta de nuevo", vm.aviso.value)
+    }
+
+    @Test
+    fun sinSeccionNoSeBuscaEnElServidor() = runTest(dispatcher) {
+        lecturaAL = Result.success(listaAL())
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        vm.buscarFolio("ana"); advanceUntilIdleAL()
+        coVerify(exactly = 0) { repo.porPagar(any(), "alLlegar", any(), any(), any()) }
+        assertNull(vm.coincidenciasAlLlegar.value)
+    }
+
     /** `advanceUntilIdle` sin el compás infinito de la pantalla (aquí nadie llama `mientrasSeVe`). */
     private fun kotlinx.coroutines.test.TestScope.advanceUntilIdleAL() = testScheduler.advanceUntilIdle()
 }

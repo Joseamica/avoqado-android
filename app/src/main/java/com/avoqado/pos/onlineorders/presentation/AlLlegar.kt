@@ -74,7 +74,7 @@ fun textoDeDesenlace(r: ResultadoYaLlego, folio: String): String? = when (r) {
     ResultadoYaLlego.YaNoEsta -> TextosPedidosEnLinea.YA_NO_ESTA_EN_LA_LISTA
     ResultadoYaLlego.SinRespuesta -> TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA
     ResultadoYaLlego.SinPermiso -> TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO
-    is ResultadoYaLlego.Rechazo -> r.mensaje
+    is ResultadoYaLlego.Rechazo -> TextosPedidosEnLinea.noSePudoAbrir(folio)
 }
 
 /** El diálogo «Cambió desde la noche»: el guardado y lo que contestó el SERVIDOR. */

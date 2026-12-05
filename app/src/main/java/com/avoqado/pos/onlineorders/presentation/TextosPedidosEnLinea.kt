@@ -261,4 +261,8 @@ object TextosPedidosEnLinea {
     const val NO_SE_PUDO_CANCELAR = "No se pudo cancelar el pedido"
     /** Cancelar sin respuesta: pudo cancelarse; la relectura lo dice. */
     const val NO_SE_PUDO_CONFIRMAR_CANCELACION = "No se pudo confirmar si se canceló"
+    /** «Ya llegó» con otro cobro abierto: la cuenta ya existe y espera ahí. */
+    fun folioYaEnPorPagar(folio: String) = "El folio $folio ya está en «Por pagar»: cóbralo desde ahí"
+    /** Un rechazo del SERVIDOR: nunca su texto crudo ni «cóbralo como venta nueva» (la cuenta pudo nacer). */
+    fun noSePudoAbrir(folio: String) = "No se pudo abrir el pedido $folio: intenta de nuevo"
 }
