@@ -216,4 +216,49 @@ object TextosPedidosEnLinea {
     const val DEVOLVIENDO = "Devolviendo…"
     const val DEVUELTO = "Devuelto"
     const val NO_LO_RECOGIO = "No lo recogió"
+
+    // «Se prepara al llegar» (pedir sin caja prendida): la tabla «Textos fijos», igual en ANDROID y TPV. iOS los copia igual.
+    fun seccionAlLlegar(n: Int) = "Se prepara al llegar · $n"
+    const val NOTA_AL_LLEGAR = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
+    const val YA_LLEGO = "Ya llegó"
+    const val NECESITA_CONEXION = "Necesita conexión"
+    const val VENCIO = "Venció"
+    const val CANCELADO = "Cancelado"
+    const val PRODUCTO_YA_NO_DISPONIBLE = "Producto ya no disponible"
+    fun cancelarGuardadoPregunta(folio: String, nombre: String?) =
+        nombre?.trim()?.takeIf { it.isNotEmpty() }?.let { "¿Cancelar el pedido $folio de $it? No se le cobra nada." }
+            ?: "¿Cancelar el pedido $folio? No se le cobra nada."
+    const val NO_CANCELAR = "No cancelar"
+    fun nadaPorCobrar(folio: String) = "Folio $folio: no hay nada por cobrar"
+    const val YA_QUEDO_PAGADO = "Ya quedó pagado: entrégalo"
+    const val YA_SE_ENTREGO = "Este pedido ya se entregó"
+    const val SE_CANCELO = "Este pedido se canceló"
+    const val VENCIO_COBRALO = "Este pedido venció: cóbralo como venta nueva"
+    fun yaNoHay(productos: List<String>) = "Ya no hay ${productos.joinToString(", ")}: cóbralo como venta nueva"
+    const val UNO_YA_NO_DISPONIBLE = "Uno de los productos ya no está disponible"
+    const val NO_SE_PUEDE_CONVERTIR = "No se puede pasar a cuenta: cóbralo como venta nueva"
+    fun noSeComoQuedo(folio: String) = "No sé cómo quedó el pedido $folio: revisa con el gerente antes de cobrar"
+    fun cambioDeTotal(ahora: String, antes: String, razon: String) = "Cambió desde la noche: ahora $ahora (era $antes; $razon). ¿Cobrar $ahora?"
+    fun fichaInactiva(ahora: String) = "Su cuenta de cliente ya no está activa: ahora $ahora sin sus puntos. ¿Cobrar $ahora?"
+    /** Por qué cambió el total, por cada `quitar` del SERVIDOR (lo que no se conoce se omite). */
+    val RAZONES_DE_CAMBIO = mapOf(
+        "PUNTOS" to "sus puntos ya se usaron en otra compra",
+        "PREMIO" to "su premio ya se usó",
+        "CUPON" to "su cupón ya no aplica",
+    )
+    const val CAMBIO_UN_PRECIO = "cambió un precio"
+    fun cobrarMonto(monto: String) = "Cobrar $monto"
+    const val NO_COBRAR = "No cobrar"
+    const val YA_NO_ESTA_EN_LA_LISTA = "Este pedido ya no está en la lista"
+    const val NO_SE_PUDO_CONFIRMAR_LLEGADA = "No se pudo confirmar si ya llegó"
+    const val REVISAR = "Revisar"
+    const val SIN_PERMISO_YA_LLEGO = "Tu puesto ya no puede cobrar pedidos en línea"
+    const val SIN_PERMISO_CANCELAR_GUARDADO = "Tu puesto ya no puede cancelar pedidos"
+    const val CLIENTA_YA_CANCELO = "La clienta ya lo había cancelado"
+    fun yaLlegoComoFolio(folio: String) = "Este pedido ya llegó a caja como folio $folio. Pide a un gerente que lo revise."
+    const val GUARDADO_YA_VENCIO = "Este pedido ya venció"
+    /** Cancelar contestó algo que esta versión no conoce: no se dice que se canceló. */
+    const val NO_SE_PUDO_CANCELAR = "No se pudo cancelar el pedido"
+    /** Cancelar sin respuesta: pudo cancelarse; la relectura lo dice. */
+    const val NO_SE_PUDO_CONFIRMAR_CANCELACION = "No se pudo confirmar si se canceló"
 }

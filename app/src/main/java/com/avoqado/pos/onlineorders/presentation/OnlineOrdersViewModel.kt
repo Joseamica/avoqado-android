@@ -17,6 +17,7 @@ import com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
 import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.EfectivoDelPedido
 import com.avoqado.pos.onlineorders.domain.AccionResultado
+import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
 import com.avoqado.pos.onlineorders.domain.HuellaDeFolio
 import com.avoqado.pos.onlineorders.domain.ListaPorCobrar
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
@@ -25,6 +26,8 @@ import com.avoqado.pos.onlineorders.domain.OnlineOrderItem
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.domain.PedidoPorCobrar
 import com.avoqado.pos.onlineorders.domain.PrecioDeRenglon
+import com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
 import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -69,9 +72,11 @@ fun entradaDePedidosEnLinea(
     hayPedidosAbiertos: Boolean,
     // Rappi 2b (founder «D2-a»): la entrada también se abre con un canal de reparto o con pedidos de reparto por cobrar.
     tieneReparto: Boolean = false,
+    // «Se prepara al llegar»: con la sección a la vista ([seccionAlLlegarVisible]) la entrada se abre aunque no haya plan.
+    hayAlLlegar: Boolean = false,
 ): EntradaPedidosEnLinea = when {
     !puedeLeer -> EntradaPedidosEnLinea.OCULTA
-    tienePlan || hayPedidosAbiertos || tieneReparto -> EntradaPedidosEnLinea.ABIERTA
+    tienePlan || hayPedidosAbiertos || tieneReparto || hayAlLlegar -> EntradaPedidosEnLinea.ABIERTA
     else -> EntradaPedidosEnLinea.TEASER
 }
 
@@ -154,6 +159,9 @@ class OnlineOrdersViewModel internal constructor(
     private val saldoEnDuda: (orderId: String) -> Boolean = { false },
     /** D661: tras abrir un pagado en línea, el vigilante relee «Por pagar» ya (el sonido para sin esperar su compás). */
     private val sondearFoliosDelVigilante: () -> Unit = {},
+    /** «Se prepara al llegar»: la búsqueda del SERVIDOR (`q`) y sus páginas. */
+    private val leerAlLlegar: suspend (q: String, cursor: String?) -> Result<ListaPorPagar> =
+        { q, cursor -> repositorio.porPagar(false, SECCION_AL_LLEGAR, cursor, q = q) },
 ) : ViewModel() {
 
     @Inject
@@ -308,7 +316,210 @@ class OnlineOrdersViewModel internal constructor(
     /** Lo escrito en «Buscar folio o nombre». */
     val busqueda: StateFlow<String> = _busqueda.asStateFlow()
 
-    fun buscarFolio(texto: String) { _busqueda.value = texto }
+    fun buscarFolio(texto: String) {
+        _busqueda.value = texto
+        buscarEnAlLlegar(texto)
+    }
+
+    // MARK: - «Se prepara al llegar»: «Ya llegó», cambio de total, «Revisar», cancelar y búsqueda en el SERVIDOR
+
+    private val _coincidenciasAlLlegar = MutableStateFlow<ListaPorPagar?>(null)
+
+    /**
+     * Lo que encontró el SERVIDOR con `q` en TODOS los guardados (no sólo los cargados), con su conteo y su cursor. null = sin búsqueda
+     * o todavía sin respuesta. La pantalla enseña [guardadosAVer]: lo cargado que coincide nunca se pierde.
+     */
+    val coincidenciasAlLlegar: StateFlow<ListaPorPagar?> = _coincidenciasAlLlegar.asStateFlow()
+
+    private var trabajoDeBusqueda: kotlinx.coroutines.Job? = null
+
+    /** Cada texto de 3 o más letras (sin contar espacios ni guiones, como [filtrarFolios]) va al SERVIDOR, aunque algo cargado ya coincida. */
+    private fun buscarEnAlLlegar(texto: String) {
+        trabajoDeBusqueda?.cancel()
+        val q = texto.trim().take(Q_MAXIMO)
+        if (q.replace("-", "").replace(" ", "").length < 3) {
+            _coincidenciasAlLlegar.value = null
+            return
+        }
+        trabajoDeBusqueda = viewModelScope.launch {
+            delay(ESPERA_BUSQUEDA_MS) // una petición por pausa al teclear, no una por letra
+            val leida = leerAlLlegarSeguro(q, null)
+            // Sin respuesta: se queda lo de antes; lo cargado que coincide sigue a la vista.
+            if (leida != null && _busqueda.value.trim().take(Q_MAXIMO) == q) _coincidenciasAlLlegar.value = leida
+        }
+    }
+
+    private suspend fun leerAlLlegarSeguro(q: String, cursor: String?): ListaPorPagar? = try {
+        leerAlLlegar(q, cursor).getOrNull()?.takeIf { it.disponible }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun cargarMasCoincidencias() {
+        val actual = _coincidenciasAlLlegar.value ?: return
+        val cursor = actual.nextCursors.alLlegar ?: return
+        if (_cargandoMas.value) return
+        val q = _busqueda.value.trim().take(Q_MAXIMO)
+        _cargandoMas.value = true
+        viewModelScope.launch {
+            try {
+                val pagina = leerAlLlegarSeguro(q, cursor) ?: return@launch
+                // Sólo si la búsqueda sigue siendo la misma que la de esta página.
+                if (_coincidenciasAlLlegar.value === actual) _coincidenciasAlLlegar.value = sumarGuardados(actual, pagina)
+            } finally {
+                _cargandoMas.value = false
+            }
+        }
+    }
+
+    /** Un `SinPermiso` del SERVIDOR esconde el botón aunque el rol del aparato diga otra cosa; vuelve al abrir otra vez la pantalla. */
+    private var negadoYaLlego = false
+    private var negadoCancelar = false
+
+    /** «Ya llegó» = `orders:update` y `payments:create` (como «Cobrar» de un folio). */
+    val puedeYaLlego: Boolean get() = permisoActualizar() && permisoCobrar() && !negadoYaLlego
+
+    /** «Cancelar pedido» = `orders:cancel-unpaid`. */
+    val puedeCancelarGuardado: Boolean get() = permisoCancelar() && !negadoCancelar
+
+    private val _cambioDeTotal = MutableStateFlow<CambioPendiente?>(null)
+
+    /** «Cambió desde la noche: ahora $90.00…»: espera «Cobrar $90.00» o «No cobrar». Nunca se cobra sin que la caja lo confirme. */
+    val cambioDeTotal: StateFlow<CambioPendiente?> = _cambioDeTotal.asStateFlow()
+
+    private val _porRevisar = MutableStateFlow<GuardadoParaCaja?>(null)
+
+    /** El guardado del último «Ya llegó» sin respuesta: el aviso lleva «Revisar», que manda lo MISMO con el mismo `guardadoId`. */
+    val porRevisar: StateFlow<GuardadoParaCaja?> = _porRevisar.asStateFlow()
+
+    private fun claveDe(g: GuardadoParaCaja) = "guardado:${g.guardadoId}"
+
+    fun yaLlego(g: GuardadoParaCaja) {
+        mandarYaLlego(g, totalAceptado = null, quitar = null)
+    }
+
+    /** El `Revisar` del aviso «No se pudo confirmar si ya llegó» (no depende de que la tarjeta siga en la lista). Sin red, nada. */
+    fun revisar() {
+        val g = _porRevisar.value ?: return
+        mandarYaLlego(g, totalAceptado = null, quitar = null)
+    }
+
+    /** «Cobrar $90.00»: el MISMO «Ya llegó» con el total que vio la caja (el texto `ahora` tal cual) y lo que se quita. */
+    fun cobrarConElTotalNuevo() {
+        val pendiente = _cambioDeTotal.value ?: return
+        if (mandarYaLlego(pendiente.guardado, pendiente.cambio.ahora, pendiente.cambio.quitar)) _cambioDeTotal.value = null
+    }
+
+    fun noCobrarElTotalNuevo() {
+        _cambioDeTotal.value = null
+    }
+
+    /**
+     * Manda «Ya llegó» (nunca se encola: sin red el botón está en gris). La llave `guardado:<id>` deja el botón en «Abriendo…» hasta que
+     * el cobro del folio se abre o deja su aviso. `true` = salió la petición.
+     */
+    private fun mandarYaLlego(g: GuardadoParaCaja, totalAceptado: String?, quitar: List<String>?): Boolean {
+        val clave = claveDe(g)
+        if (!puedeYaLlego || _sinConexion.value || clave in _ocupados.value) return false
+        _ocupados.value = _ocupados.value + clave
+        viewModelScope.launch {
+            var entregada = false
+            try {
+                val r = try {
+                    repositorio.yaLlego(g.guardadoId, totalAceptado, quitar)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ResultadoYaLlego.SinRespuesta
+                }
+                entregada = atenderYaLlego(g, r, clave)
+            } finally {
+                if (!entregada) _ocupados.value = _ocupados.value - clave
+            }
+        }
+        return true
+    }
+
+    /** `true` = la llave pasó al cobro del folio, que la suelta al terminar ([abrirCobro] `alTerminar`). */
+    private suspend fun atenderYaLlego(g: GuardadoParaCaja, r: ResultadoYaLlego, clave: String): Boolean {
+        _porRevisar.value = if (r == ResultadoYaLlego.SinRespuesta) g else _porRevisar.value?.takeIf { it.guardadoId != g.guardadoId }
+        when (r) {
+            is ResultadoYaLlego.Cobrar -> {
+                // La cuenta ya existe: se cobra como cualquier folio. Primero la página 1 (el latido va: la caja está atendiendo).
+                val pedido = mutex.withLock {
+                    refrescarPorPagar(comoBandeja = true)
+                    _porPagar.value?.porPagar?.firstOrNull { it.orderId == r.orderId }
+                } ?: try {
+                    repositorio.pedidoEnLinea(r.orderId).getOrNull()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (pedido == null) {
+                    // La cuenta nació pero no se pudo leer: no se adivina; «Revisar» vuelve a preguntar y el SERVIDOR dice dónde quedó.
+                    _aviso.value = TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA
+                    _porRevisar.value = g
+                    return false
+                }
+                cobrarFolio(pedido, alTerminar = { _ocupados.value = _ocupados.value - clave })
+                return true
+            }
+            is ResultadoYaLlego.CambioDeTotal -> {
+                _cambioDeTotal.value = CambioPendiente(g, r)
+                return false
+            }
+            else -> {
+                if (r == ResultadoYaLlego.SinPermiso) negadoYaLlego = true
+                _aviso.value = textoDeDesenlace(r, g.folio)
+                mutex.withLock { refrescarPorPagar(comoBandeja = false) }
+                return false
+            }
+        }
+    }
+
+    /** «Cancelar pedido» (sin dinero: el guardado no tiene cuenta). Sólo el SERVIDOR sabe si la clienta ya había llegado. */
+    fun cancelarGuardado(g: GuardadoParaCaja) {
+        val clave = claveDe(g)
+        if (!puedeCancelarGuardado || _sinConexion.value || clave in _ocupados.value) return
+        _ocupados.value = _ocupados.value + clave
+        viewModelScope.launch {
+            var yaLlegoACaja = false
+            try {
+                val r = try {
+                    repositorio.cancelarGuardado(g.guardadoId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ResultadoCancelarGuardado.SIN_RESPUESTA
+                }
+                if (r == ResultadoCancelarGuardado.YA_LLEGO) {
+                    yaLlegoACaja = true
+                    return@launch
+                }
+                if (r == ResultadoCancelarGuardado.SIN_PERMISO) negadoCancelar = true
+                _aviso.value = when (r) {
+                    ResultadoCancelarGuardado.CANCELADO -> TextosPedidosEnLinea.CANCELADO
+                    ResultadoCancelarGuardado.CANCELADO_POR_CLIENTA -> TextosPedidosEnLinea.CLIENTA_YA_CANCELO
+                    ResultadoCancelarGuardado.VENCIDO -> TextosPedidosEnLinea.GUARDADO_YA_VENCIO
+                    ResultadoCancelarGuardado.YA_NO_ESTA -> TextosPedidosEnLinea.YA_NO_ESTA_EN_LA_LISTA
+                    ResultadoCancelarGuardado.SIN_PERMISO -> TextosPedidosEnLinea.SIN_PERMISO_CANCELAR_GUARDADO
+                    ResultadoCancelarGuardado.SIN_RESPUESTA -> TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_CANCELACION
+                    else -> TextosPedidosEnLinea.NO_SE_PUDO_CANCELAR
+                }
+                mutex.withLock { refrescarPorPagar(comoBandeja = false) }
+            } finally {
+                _ocupados.value = _ocupados.value - clave
+                // Ya había llegado a caja: con permisos de cobro, el «Ya llegó» del MISMO guardado dice dónde quedó (sigue su fila).
+                if (yaLlegoACaja) {
+                    if (puedeYaLlego) mandarYaLlego(g, totalAceptado = null, quitar = null)
+                    else _aviso.value = TextosPedidosEnLinea.yaLlegoComoFolio(g.folio)
+                }
+            }
+        }
+    }
 
     private val _cobradosEnElAparato = MutableStateFlow<Map<String, Long>>(emptyMap())
 
@@ -359,7 +570,7 @@ class OnlineOrdersViewModel internal constructor(
     }
 
     /** Páginas extra por sección (`toPay` / `toDeliver`) traídas con «Cargar más»; cada lectura las vuelve a recorrer. */
-    private val paginasExtraFolios = mutableMapOf(SECCION_POR_PAGAR to 0, SECCION_POR_ENTREGAR to 0)
+    private val paginasExtraFolios = mutableMapOf(SECCION_POR_PAGAR to 0, SECCION_POR_ENTREGAR to 0, SECCION_AL_LLEGAR to 0)
 
     /** Cuándo (reloj del aparato) salió la lista que se enseña: para decir «de hace N min» si después se cae la red. */
     private var leidoEnMs = 0L
@@ -369,6 +580,9 @@ class OnlineOrdersViewModel internal constructor(
      * respuesta del servidor ni vuelve después de que el servidor dijo «no disponible» (m2 de A1).
      */
     suspend fun descubrirPorPagar() {
+        // Al volver a abrir la pantalla, el SERVIDOR vuelve a decidir si este puesto puede «Ya llegó» y «Cancelar pedido».
+        negadoYaLlego = false
+        negadoCancelar = false
         if (_porPagar.value == null) {
             val guardada = try {
                 foliosGuardados()
@@ -520,8 +734,11 @@ class OnlineOrdersViewModel internal constructor(
         return copia
     }
 
-    private fun cursorDe(lista: ListaPorPagar, seccion: String) =
-        if (seccion == SECCION_POR_PAGAR) lista.nextCursors.toPay else lista.nextCursors.toDeliver
+    private fun cursorDe(lista: ListaPorPagar, seccion: String) = when (seccion) {
+        SECCION_POR_PAGAR -> lista.nextCursors.toPay
+        SECCION_AL_LLEGAR -> lista.nextCursors.alLlegar
+        else -> lista.nextCursors.toDeliver
+    }
 
     /** R105 (c): cada lectura de página 1 lleva su número; el recorrido de extras de una lectura vieja no publica nada. */
     private var generacionDeFolios = 0L
@@ -612,6 +829,13 @@ class OnlineOrdersViewModel internal constructor(
      */
     private fun conservarLoQueSeVeia(nueva: ListaPorPagar, previa: ListaPorPagar?, seccion: String): ListaPorPagar {
         if (previa == null || !previa.disponible) return nueva
+        if (seccion == SECCION_AL_LLEGAR) {
+            val guardados = nueva.alLlegar.map { it.guardadoId }.toSet()
+            return nueva.copy(
+                alLlegar = nueva.alLlegar + previa.alLlegar.filter { it.guardadoId !in guardados },
+                nextCursors = nueva.nextCursors.copy(alLlegar = previa.nextCursors.alLlegar),
+            )
+        }
         val vistos = (nueva.porPagar + nueva.porEntregar).map { it.orderId }.toSet()
         return if (seccion == SECCION_POR_PAGAR) {
             nueva.copy(
@@ -628,7 +852,9 @@ class OnlineOrdersViewModel internal constructor(
 
     /** La página extra de UNA sección: la otra viene vacía y no se toca. */
     private fun sumarPagina(actual: ListaPorPagar, pagina: ListaPorPagar, seccion: String) =
-        if (seccion == SECCION_POR_PAGAR) {
+        if (seccion == SECCION_AL_LLEGAR) {
+            sumarGuardados(actual, pagina)
+        } else if (seccion == SECCION_POR_PAGAR) {
             actual.copy(
                 porPagar = (actual.porPagar + pagina.porPagar).distinctBy { it.orderId },
                 nextCursors = actual.nextCursors.copy(toPay = pagina.nextCursors.toPay),
@@ -642,8 +868,17 @@ class OnlineOrdersViewModel internal constructor(
             )
         }
 
-    /** «Cargar más» de una sección de folios ([SECCION_POR_PAGAR] o [SECCION_POR_ENTREGAR]). */
+    /** Una página más de guardados: sin repetir `guardadoId`, con el cursor y los conteos de esa página. */
+    private fun sumarGuardados(actual: ListaPorPagar, pagina: ListaPorPagar) = actual.copy(
+        alLlegar = (actual.alLlegar + pagina.alLlegar).distinctBy { it.guardadoId },
+        nextCursors = actual.nextCursors.copy(alLlegar = pagina.nextCursors.alLlegar),
+        counts = actual.counts.copy(alLlegar = pagina.counts.alLlegar, alLlegarCoincidencias = pagina.counts.alLlegarCoincidencias),
+    )
+
+    /** «Cargar más» de una sección de folios ([SECCION_POR_PAGAR], [SECCION_POR_ENTREGAR] o [SECCION_AL_LLEGAR]). */
     fun cargarMasFolios(seccion: String) {
+        // Con una búsqueda a la vista, «Cargar más» de «Se prepara al llegar» sigue la búsqueda del SERVIDOR (misma `q`, su cursor).
+        if (seccion == SECCION_AL_LLEGAR && _coincidenciasAlLlegar.value != null) return cargarMasCoincidencias()
         val lista = _porPagar.value ?: return
         if (cursorDe(lista, seccion) == null || _cargandoMas.value) return
         _cargandoMas.value = true
@@ -1021,7 +1256,7 @@ class OnlineOrdersViewModel internal constructor(
      * cobro y dice «cóbralo como venta normal»; si otra caja ya lo cobró, lo dice con la hora. Abierto, el cobro lleva el texto
      * del folio vencido para el 400 de cuenta cancelada (decisión 16: ese efectivo en vivo se rechaza y su reserva se borra).
      */
-    fun cobrarFolio(pedido: OnlineOrder) = abrirCobro(
+    fun cobrarFolio(pedido: OnlineOrder, alTerminar: () -> Unit = {}) = abrirCobro(
         orderId = pedido.orderId,
         orderNumber = pedido.orderNumber,
         saldoGuardado = { pedido.remainingCents }, // no se usa: sin red, el folio cobra lo que dice la copia guardada (R104)
@@ -1032,6 +1267,7 @@ class OnlineOrdersViewModel internal constructor(
         permitido = true,
         productos = pedido.items,
         folio = pedido,
+        alTerminar = alTerminar,
     )
 
     /**
@@ -1074,10 +1310,13 @@ class OnlineOrdersViewModel internal constructor(
         productos: List<OnlineOrderItem> = emptyList(),
         /** A3: el folio de «Por pagar» que se cobra (null = pedido de «Mi equipo» o de reparto, como siempre). */
         folio: OnlineOrder? = null,
+        /** «Ya llegó»: se llama UNA vez, cuando el cobro ya se abrió o dejó su aviso, o en cada salida temprana (su botón deja «Abriendo…»). */
+        alTerminar: () -> Unit = {},
     ) {
-        if (!permisoActualizar() || !permisoCobrar() || !permitido) return
-        if (_cobroAbierto.value != null) return
-        if (orderId in _ocupados.value) return
+        if (!permisoActualizar() || !permisoCobrar() || !permitido || _cobroAbierto.value != null || orderId in _ocupados.value) {
+            alTerminar()
+            return
+        }
         _ocupados.value = _ocupados.value + orderId
         viewModelScope.launch {
             try {
@@ -1227,6 +1466,7 @@ class OnlineOrdersViewModel internal constructor(
                     dineroConocido = conocido.copy(soltadasHasta = FoliosCobradosConTarjeta.secuencia(), pagosContados = leido.getOrNull()?.pagos))
             } finally {
                 _ocupados.value = _ocupados.value - orderId
+                alTerminar()
             }
         }
     }
@@ -1381,7 +1621,12 @@ class OnlineOrdersViewModel internal constructor(
         /** Los nombres de sección que entiende `GET …/to-pay?section=`. */
         const val SECCION_POR_PAGAR = "toPay"
         const val SECCION_POR_ENTREGAR = "toDeliver"
-        private val SECCIONES = listOf(SECCION_POR_PAGAR, SECCION_POR_ENTREGAR)
+        /** «Se prepara al llegar»: los guardados (sólo esta sección acepta `q`). */
+        const val SECCION_AL_LLEGAR = "alLlegar"
+        private val SECCIONES = listOf(SECCION_POR_PAGAR, SECCION_POR_ENTREGAR, SECCION_AL_LLEGAR)
+        /** El SERVIDOR corta `q` en 60; la caja también, para no mandar de más. */
+        private const val Q_MAXIMO = 60
+        private const val ESPERA_BUSQUEDA_MS = 300L
         const val CLAVE_PAUSA = "__pausa__"
         /** `Order.status` de una cuenta que ya no admite un cobro nuevo en vivo (A3). */
         private val CUENTAS_CERRADAS = setOf("CANCELLED", "DELETED")
