@@ -1037,7 +1037,7 @@ class FichasDeBarraTest {
     }
 
     @Test fun `D24 el texto de asignar en lote no cuenta lo encolado como asignado`() {
-        val t = com.avoqado.pos.tables.presentation::textoDeAsignarLote
+        val t = { n: String, ok: Int, enCola: Int, fail: Int -> com.avoqado.pos.tables.presentation.textoDeAsignarLote(n, ok, enCola, fail) }
         assertEquals("1 se aplicarán al sincronizar", t("Ana", 0, 1, 0))
         assertEquals("2 asignadas a Ana, 1 se aplicarán al sincronizar, 1 fallaron", t("Ana", 2, 1, 1))
         assertEquals("3 asignadas a Ana", t("Ana", 3, 0, 0))
