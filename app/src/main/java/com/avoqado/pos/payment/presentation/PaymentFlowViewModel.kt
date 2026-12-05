@@ -7234,6 +7234,9 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun retry() {
+        // D9 (hz:ca384958): la cajera pide intentar otra vez ESTA venta: su orden y su efectivo vuelven a tocar la red aunque la última
+        // se haya quedado sin respuesta (`RendirseRapido`). Con la misma llave: si la primera sí llegó, el SERVIDOR devuelve la misma orden.
+        connectivityMonitor?.pedirReintento(paymentIdempotencyKey)
         (_state.value as? LeyendoLaCuenta)?.let { lectura ->
             if (lectura.paso == Paso.REINTENTAR) {
                 if (parteCobradaMixta != null) leerSaldoDeLaParteCobrada(lectura.aviso)

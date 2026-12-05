@@ -94,6 +94,7 @@ class PagoMixtoViewModelTest {
     private val red = mockk<ConnectivityMonitor> {
         every { isConnected } returns conectado
         every { isServerReachable } returns servidor
+        every { pedirReintento(any()) } returns Unit // D9: «Reintentar» avisa la llave de la venta
     }
     private val storage = mockk<SecureStorage>(relaxed = true) {
         every { venueId } returns "venue-1"

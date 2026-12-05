@@ -1007,6 +1007,7 @@ class OrderRepository @Inject constructor(
             val httpRequest = Request.Builder()
                 .url("$baseUrl/mobile/venues/$venueId/orders")
                 .header("Authorization", "Bearer $token")
+                .header(com.avoqado.pos.core.data.network.RendirseRapido.LLAVE, externalId) // D9: «Reintentar» de esta venta sí sale
                 .apply { permisoDeGerente?.let { header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER, it) } }
                 .post(body)
                 .build()
@@ -1440,6 +1441,7 @@ class OrderRepository @Inject constructor(
 
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/orders/$orderId/pay")
+                .header(com.avoqado.pos.core.data.network.RendirseRapido.LLAVE, idempotencyKey) // D9: «Reintentar» de esta venta sí sale
                 .post(bodyJson.toRequestBody("application/json".toMediaType()))
                 .build()
 
