@@ -55,7 +55,10 @@ class CierreConFondoFlujoTest {
         coEvery { it.getSession(any()) } returns null
         every { it.avisosDeCajaYaCerradaSinVer() } returns emptyList()
         coEvery { it.getEndOfDayDe(any()) } returns null
-        coEvery { it.closeSession(any(), any(), any()) } answers { CierreDeLaCaja(caja.copy(status = "CLOSED"), false) }
+        // Como el repositorio de verdad: la fila cerrada trae el conteo y la nota que SE GUARDARON.
+        coEvery { it.closeSession(any(), any(), any()) } answers {
+            CierreDeLaCaja(caja.copy(status = "CLOSED", actualAmountCents = secondArg(), closingNote = thirdArg()), false)
+        }
     }
     private val storage = mockk<SecureStorage>(relaxed = true).also {
         every { it.venueId } returns VENUE_ID
@@ -191,6 +194,37 @@ class CierreConFondoFlujoTest {
         val corte = runBlocking { vm.closeSession(350050, null, 100000) }
         assertEquals(CuentaDelCierre(350050, 100000), corte?.cuenta)
         assertNull(vm.errorMessage.value)
+    }
+
+    @Test
+    fun `cierre rechazado por el servidor no trae cuenta ni toca las preferencias`() {
+        val antes = PreferenciasDelCierre(false, 50000, 50000)
+        conPreferencias(antes)
+        every { repo.cierreRechazado(caja.id) } returns true
+        val vm = vm()
+        val corte = runBlocking { vm.closeSession(350050, null, 100000) }!!
+        assertNull(corte.cuenta)
+        assertEquals(antes, vm.preferenciasDelCierre.value)
+        assertEquals(antes, PreferenciasDelCierre.fromJson(guardado[llave]))
+        every { repo.cierreRechazado(caja.id) } returns false
+        assertFalse(vm.cierreRechazado(caja.id))
+        every { repo.cierreRechazado(caja.id) } returns true
+        assertTrue(vm.cierreRechazado(caja.id))
+    }
+
+    @Test
+    fun `si el repositorio reusa un cierre anterior con otro conteo no hay cuenta ni preferencias`() {
+        val antes = PreferenciasDelCierre(false, 50000, 50000)
+        conPreferencias(antes)
+        val anterior = CuentaDelCierre(100000, 100000)
+        coEvery { repo.closeSession(any(), any(), any()) } returns CierreDeLaCaja(
+            caja.copy(status = "CLOSED", actualAmountCents = 100000, closingNote = CierreConFondo.notaDelCierre(null, anterior)), false,
+        )
+        val vm = vm()
+        val corte = runBlocking { vm.closeSession(350050, null, 100000) }!!
+        assertNull(corte.cuenta)
+        assertEquals(antes, vm.preferenciasDelCierre.value)
+        assertEquals(antes, PreferenciasDelCierre.fromJson(guardado[llave]))
     }
 
     @Test

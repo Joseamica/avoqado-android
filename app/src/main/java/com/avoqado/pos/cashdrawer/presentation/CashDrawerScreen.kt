@@ -320,6 +320,7 @@ private fun CorteDeCajaEnPantalla(
         sinConfirmar = corte.estado.porConfirmar,
         cuentaRecienCerrada = cuentaRecienCerrada,
         puedeRetirar = puedeRetirar,
+        cierreRechazado = cuentaRecienCerrada != null && viewModel.cierreRechazado(caja.id),
         onPrint = { viewModel.printCorte(sessionId = caja.id, tenders = tenderBreakdown, venueName = viewModel.venueName) },
         onDismiss = onDismiss,
     )

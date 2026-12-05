@@ -92,6 +92,8 @@ fun DailyReportView(
     cuentaRecienCerrada: CuentaDelCierre? = null,
     /** Quién puede sacar el retiro del cajón: si no, la orden dice «Entrega … al gerente». */
     puedeRetirar: Boolean = true,
+    /** El servidor rechazó este cierre: el recuadro no manda retirar ([CierreConFondo.textoDelRecuadro]). */
+    cierreRechazado: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -328,7 +330,7 @@ fun DailyReportView(
                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
                 ) {
                     Text(
-                        text = CierreConFondo.textoDelRecuadro(cuentaRecienCerrada, puedeRetirar, conteoNoGuardado),
+                        text = CierreConFondo.textoDelRecuadro(cuentaRecienCerrada, puedeRetirar, conteoNoGuardado, cierreRechazado),
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(AvoqadoTheme.spacing.lg),

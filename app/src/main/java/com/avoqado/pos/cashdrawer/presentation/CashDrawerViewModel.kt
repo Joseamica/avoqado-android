@@ -747,6 +747,9 @@ class CashDrawerViewModel @Inject constructor(
         rol = roleManager.role,
     )
 
+    /** ¿El servidor rechazó el cierre de esta caja? El corte lo pregunta en cada recomposición: un rechazo tardío también quita la orden. */
+    fun cierreRechazado(sessionId: String): Boolean = repository.cierreRechazado(sessionId)
+
     private fun guardarPreferencias(p: PreferenciasDelCierre) {
         _preferenciasDelCierre.value = p
         secureStorage.venueId?.let { secureStorage.guardarTexto(CierreConFondo.llaveDelCierre(it), p.toJson()) }
@@ -799,18 +802,24 @@ class CashDrawerViewModel @Inject constructor(
             }
             cajaContada = null
             Log.d(TAG, if (yaCerrada) "🔒 La caja ${fila.id} ya la había cerrado otro aparato" else "✅ Session closed")
-            // Sólo un cierre de ESTE aparato recuerda el fondo: si otro ya la había cerrado, este conteo no se guardó.
-            if (!yaCerrada) {
+            // La orden de retirar sólo vale si lo guardado ES lo que se contó aquí: otro aparato la cerró, el servidor rechazó el
+            // cierre, o el repositorio terminó un cierre anterior de la cola (con SU conteo y SU nota) la invalidan.
+            val cuentaValida = cuenta?.takeIf {
+                !yaCerrada && !repository.cierreRechazado(caja) && !repository.cierreRechazado(fila.id) &&
+                    fila.actualAmountCents == actualAmountCents && CierreConFondo.cuentaDeLaNota(fila.closingNote) == it
+            }
+            // Sólo un cierre de ESTE aparato recuerda el fondo; sin fondo, se olvida lo que quedó como siempre.
+            if (!yaCerrada && (cuenta == null || cuentaValida != null)) {
                 val antes = _preferenciasDelCierre.value
                 // Recordar el fondo es comodidad: si el aparato no puede guardarlo, el cierre ya aceptado NO se convierte en error.
                 runCatching {
                     guardarPreferencias(
-                        if (cuenta != null) PreferenciasDelCierre(true, cuenta.fondoCents, cuenta.quedaCents)
+                        if (cuentaValida != null) PreferenciasDelCierre(true, cuentaValida.fondoCents, cuentaValida.quedaCents)
                         else antes.copy(prendido = false, quedoCents = null),
                     )
                 }.onFailure { Log.e(TAG, "❌ No se pudieron guardar las preferencias del cierre: ${it.message}") }
             }
-            CorteCerrado(sessionId = fila.id, yaLaHabiaCerradoOtroAparato = yaCerrada, cuenta = if (yaCerrada) null else cuenta)
+            CorteCerrado(sessionId = fila.id, yaLaHabiaCerradoOtroAparato = yaCerrada, cuenta = cuentaValida)
         } catch (e: CashDrawerRepository.CierreNoGuardado) {
             // Codex llave r4 #4: no se cerró nada; la caja sigue abierta y la hoja sigue en pantalla para intentarlo otra vez.
             Log.e(TAG, "❌ El cierre no quedó guardado en la cola")

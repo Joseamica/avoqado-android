@@ -25,6 +25,43 @@ class CierreConFondoTest {
     }
 
     @Test
+    fun `cierre rechazado no manda retirar y el conteo no guardado manda sobre el`() {
+        assertEquals(
+            "No retires nada: el servidor no aceptó este cierre.",
+            CierreConFondo.textoDelRecuadro(alcanza, puedeRetirar = true, conteoNoGuardado = null, cierreRechazado = true),
+        )
+        assertEquals(
+            CierreConFondo.NO_RETIRES_SE_CERRO_SOLA,
+            CierreConFondo.textoDelRecuadro(alcanza, true, CorteTicketBuilder.conteoNoGuardado(seCerroSola = true), cierreRechazado = true),
+        )
+        assertEquals(
+            CierreConFondo.textoDespuesDeCerrar(alcanza, true),
+            CierreConFondo.textoDelRecuadro(alcanza, true, null, cierreRechazado = false),
+        )
+    }
+
+    @Test
+    fun `el fondo tecleado se lee estricto`() {
+        assertEquals(100_000, CierreConFondo.fondoDeTexto("1000"))
+        assertEquals(0, CierreConFondo.fondoDeTexto("0"))
+        assertEquals(100_050, CierreConFondo.fondoDeTexto("1000.5"))
+        assertNull(CierreConFondo.fondoDeTexto("1,000"))
+        assertNull(CierreConFondo.fondoDeTexto(""))
+        assertNull(CierreConFondo.fondoDeTexto("."))
+        assertNull(CierreConFondo.fondoDeTexto("-5"))
+        assertNull(CierreConFondo.fondoDeTexto("NaN"))
+        assertNull(CierreConFondo.fondoDeTexto("21474836.48"))
+        assertEquals(Int.MAX_VALUE, CierreConFondo.fondoDeTexto("21474836.47"))
+    }
+
+    @Test
+    fun `la nota sólo se lee con importes escritos como los escribe la app`() {
+        assertNull(CierreConFondo.cuentaDeLaNota("Contó \$1,,000.00 · Fondo para mañana: \$1,000.00 · Para retirar: \$0.00"))
+        assertNull(CierreConFondo.cuentaDeLaNota("Contó \$3500.50 · Fondo para mañana: \$1,000.00 · Para retirar: \$2,500.50"))
+        assertNull(CierreConFondo.cuentaDeLaNota("Contó \$1,00.00 · Fondo para mañana: \$1,000.00 · Para retirar: \$0.00"))
+    }
+
+    @Test
     fun `alcanza y dice cuanto retirar`() {
         assertEquals(250_050, alcanza.retiroCents)
         assertEquals(100_000, alcanza.quedaCents)

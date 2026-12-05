@@ -89,16 +89,35 @@ object CierreConFondo {
     }
 
     const val NO_RETIRES_SE_CERRO_SOLA = "No retires nada: esta caja ya se había cerrado sola."
+    const val NO_RETIRES_RECHAZADO = "No retires nada: el servidor no aceptó este cierre."
     const val NO_RETIRES_LA_CERRO_OTRO = "No retires nada: esta caja ya la había cerrado otro aparato."
 
     /**
      * Lo que dice el recuadro del corte recién cerrado. Si el corte en pantalla ya cambió al oficial porque el conteo de este
      * aparato no se guardó (la caja se cerró sola u otro aparato la cerró), la orden de retirar ya no vale.
      */
-    fun textoDelRecuadro(c: CuentaDelCierre, puedeRetirar: Boolean, conteoNoGuardado: String?): String = when (conteoNoGuardado) {
-        null -> textoDespuesDeCerrar(c, puedeRetirar)
-        CorteTicketBuilder.conteoNoGuardado(seCerroSola = true) -> NO_RETIRES_SE_CERRO_SOLA
-        else -> NO_RETIRES_LA_CERRO_OTRO
+    fun textoDelRecuadro(
+        c: CuentaDelCierre,
+        puedeRetirar: Boolean,
+        conteoNoGuardado: String?,
+        /** El servidor rechazó este cierre (403…): lo que se contó no quedó como el cierre de la caja. */
+        cierreRechazado: Boolean = false,
+    ): String = when {
+        conteoNoGuardado == CorteTicketBuilder.conteoNoGuardado(seCerroSola = true) -> NO_RETIRES_SE_CERRO_SOLA
+        conteoNoGuardado != null -> NO_RETIRES_LA_CERRO_OTRO
+        cierreRechazado -> NO_RETIRES_RECHAZADO
+        else -> textoDespuesDeCerrar(c, puedeRetirar)
+    }
+
+    /**
+     * El fondo tecleado, en centavos. `null` = vacío, no numérico, negativo o que no cabe en un `Int`. `0` es válido.
+     * ponytail: el campo del CONTEO redondea igual pero con `roundToInt()`, que topa en silencio en Int.MAX_VALUE; no se toca aquí.
+     */
+    fun fondoDeTexto(texto: String): Int? {
+        if (!Regex("\\d*\\.?\\d{0,2}").matches(texto)) return null
+        val pesos = texto.toDoubleOrNull() ?: return null
+        val cents = Math.round(pesos * 100)
+        return if (cents in 0..Int.MAX_VALUE.toLong()) cents.toInt() else null
     }
 
     fun recordatorioDeApertura(quedoCents: Int): String =
@@ -110,8 +129,11 @@ object CierreConFondo {
         return if (nota.isEmpty()) frase else "$nota · $frase"
     }
 
+    /** Un importe como lo escribe `ConteoSospechoso.pesos`: miles con coma y dos decimales. */
+    private const val PESOS = "\\d{1,3}(?:,\\d{3})*\\.\\d{2}"
+
     private val FRASE = Regex(
-        "(?:^|(?<= · ))Contó \\$([\\d,]+\\.\\d{2}) · Fondo para mañana: \\$([\\d,]+\\.\\d{2}) · Para retirar: \\$([\\d,]+\\.\\d{2})\\z",
+        "(?:^|(?<= · ))Contó \\$($PESOS) · Fondo para mañana: \\$($PESOS) · Para retirar: \\$($PESOS)\\z",
     )
 
     /** Lee SÓLO la frase completa al final de la nota, y sólo si empieza la nota o va tras « · », y sus números cuadran. */

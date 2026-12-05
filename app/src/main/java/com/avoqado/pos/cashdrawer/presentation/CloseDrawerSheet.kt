@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -83,7 +85,7 @@ fun CloseDrawerSheet(
 
     val contadoValido = amountText.isNotBlank() && amountText.toDoubleOrNull() != null
     // Lo tecleado en el campo del fondo (`0` es válido: se retira todo). `fondoCents` es `null` con el interruptor apagado.
-    val fondoTecleado: Int? = if (fondoText.isNotBlank()) fondoText.toDoubleOrNull()?.let { (it * 100).roundToInt() } else null
+    val fondoTecleado: Int? = CierreConFondo.fondoDeTexto(fondoText)
     val fondoCents: Int? = if (conFondo) fondoTecleado else null
 
     fun confirmar() {
@@ -105,6 +107,8 @@ fun CloseDrawerSheet(
                 // a su ventana, asi que el ajuste va en el contenido.
                 .imePadding()
                 .fillMaxWidth()
+                // En una ventana baja (WINDOWS) «Cerrar caja» sigue al alcance con el interruptor y el fondo a la vista.
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = AvoqadoTheme.spacing.lg)
                 .padding(bottom = AvoqadoTheme.spacing.xxxl),
             horizontalAlignment = Alignment.CenterHorizontally,
