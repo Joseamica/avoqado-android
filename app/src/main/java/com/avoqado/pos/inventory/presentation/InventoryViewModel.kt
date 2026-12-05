@@ -1258,8 +1258,16 @@ class InventoryViewModel @Inject constructor(
         // Sólo lo PENDIENTE gana: una línea que este aparato ya subió y el servidor confirmó
         // vuelve con el valor bueno —el de quien la haya corregido después—, y resucitar el mío
         // sería pisar esa corrección y sellarla al confirmar.
+        // hz:fadcb147:D35 (Codex plan r1 #3, r2 #6) — salvo que el detalle sea MÁS VIEJO que lo que el aparato ya sabe del
+        // servidor (su guardado se reconoció después de que el detalle se pidió): ahí gana todo lo contado aquí, y la nota.
+        val detalleAtrasado = local?.revision != null && count.revision != null && local.revision > count.revision
+        val notaDelServidorVigente = notaDelServidorConfirmada && !detalleAtrasado
         actualizarLineas(
-            ConteoEnCurso.fusionar(count.items, local?.lineas, local?.pendientesDeEnviar.orEmpty()),
+            ConteoEnCurso.fusionar(
+                count.items,
+                local?.lineas,
+                if (detalleAtrasado) ConteoEnCurso.idsContadas(local!!.lineas) else local?.pendientesDeEnviar.orEmpty(),
+            ),
         )
         val conflictoRevisionVigente = conflictoRevision ?: local?.conflictoRevision
         val indiceSeleccionado = ConteoEnCurso.primerPendiente(_countItems.value)
@@ -1274,14 +1282,14 @@ class InventoryViewModel @Inject constructor(
         }
         val notaLocalPendiente = local?.let(ConteoEnCurso::notaPendienteDeEnviar) == true
         notaReconocidaPorServidor = when {
-            notaDelServidorConfirmada -> count.note.orEmpty()
+            notaDelServidorVigente -> count.note.orEmpty()
             local?.notaPendienteDeEnviar == false -> local.nota
             else -> null
         }
         notaPendienteDeEnviar = notaLocalPendiente
         _countNote.value = when {
             notaLocalPendiente -> local!!.nota
-            notaDelServidorConfirmada -> count.note.orEmpty()
+            notaDelServidorVigente -> count.note.orEmpty()
             else -> local?.nota ?: count.note.orEmpty()
         }
         // Un pendiente cuya línea el servidor ya no tiene no se puede mandar NUNCA (`fusionar` la

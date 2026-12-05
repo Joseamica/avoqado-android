@@ -148,10 +148,17 @@ data class ActualizarConteoRequest(
     val items: List<LineaContadaRequest>,
     val note: String? = null,
     val expectedRevision: Int? = null,
+    // hz:fadcb147:D35 — el número del envío del aparato; nulos, no viajan (apps viejas y envíos sin número).
+    val writeId: String? = null,
+    val writeSeq: Int? = null,
 )
 
 @Serializable
-private data class EscrituraConRevisionRequest(val expectedRevision: Int? = null)
+private data class EscrituraConRevisionRequest(
+    val expectedRevision: Int? = null,
+    val writeId: String? = null,
+    val writeSeq: Int? = null,
+)
 
 /**
  * Respuesta cruda de un escritor: código HTTP y cuerpo. La clasificación vive en `ConteoEnCurso`.
@@ -594,6 +601,7 @@ class InventoryRepository @Inject constructor(
         note: String?,
         expectedRevision: Int?,
         deFondo: Boolean,
+        envio: EnvioDeConteo? = null,
     ): RespuestaHttp {
         // `venueBaseUrl()` va DENTRO del try: lee de `EncryptedSharedPreferences` y puede lanzar
         // (Tink/keystore). La interfaz promete que estos escritores NUNCA lanzan, y quien llama
@@ -606,6 +614,8 @@ class InventoryRepository @Inject constructor(
                     items = items.map { LineaContadaRequest(id = it.id, counted = it.counted, contadoHaceMs = contadoHaceMs(it.countedAt)) },
                     note = note,
                     expectedRevision = expectedRevision,
+                    writeId = envio?.writeId,
+                    writeSeq = envio?.seq,
                 ),
             )
             val request = Request.Builder()
@@ -642,6 +652,15 @@ class InventoryRepository @Inject constructor(
         // NO de fondo: lo dispara un toque del cajero, así que conserva el modal de permisos y el
         // teclado de gerente. Sólo el envío automático se marca de fondo.
         putStockCount(venueId, countId, items, note, expectedRevision, deFondo = false)
+
+    override suspend fun enviarFinal(
+        venueId: String,
+        countId: String,
+        items: List<StockCountItem>,
+        note: String?,
+        expectedRevision: Int,
+        envio: EnvioDeConteo,
+    ): RespuestaHttp = putStockCount(venueId, countId, items, note, expectedRevision, deFondo = false, envio = envio)
 
     suspend fun enviarFinal(countId: String, items: List<StockCountItem>, note: String?): RespuestaHttp {
         val venueId = secureStorage.venueId ?: return RespuestaHttp(SIN_VENUE, "No venue")
@@ -753,6 +772,14 @@ class InventoryRepository @Inject constructor(
             deFondo = true,
         )
 
+    override suspend fun enviarAvance(
+        venueId: String,
+        countId: String,
+        items: List<StockCountItem>,
+        expectedRevision: Int,
+        envio: EnvioDeConteo,
+    ): RespuestaHttp = putStockCount(venueId, countId, items, note = null, expectedRevision = expectedRevision, deFondo = true, envio = envio)
+
     suspend fun enviarAvance(countId: String, items: List<StockCountItem>): RespuestaHttp {
         val venueId = secureStorage.venueId ?: return RespuestaHttp(SIN_VENUE, "No venue")
         return putStockCount(venueId, countId, items, note = null, expectedRevision = null, deFondo = true)
@@ -763,10 +790,24 @@ class InventoryRepository @Inject constructor(
         venueId: String,
         countId: String,
         expectedRevision: Int,
+    ): RespuestaHttp = cancelarConteo(venueId, countId, expectedRevision, envio = null)
+
+    override suspend fun cancelStockCount(
+        venueId: String,
+        countId: String,
+        expectedRevision: Int,
+        envio: EnvioDeConteo,
+    ): RespuestaHttp = cancelarConteo(venueId, countId, expectedRevision, envio)
+
+    private suspend fun cancelarConteo(
+        venueId: String,
+        countId: String,
+        expectedRevision: Int,
+        envio: EnvioDeConteo?,
     ): RespuestaHttp {
         return try {
             val base = venueBaseUrl(venueId) ?: return RespuestaHttp(SIN_VENUE, "No venue")
-            val body = json.encodeToString(EscrituraConRevisionRequest(expectedRevision))
+            val body = json.encodeToString(EscrituraConRevisionRequest(expectedRevision, envio?.writeId, envio?.seq))
             val request = Request.Builder()
                 .url("$base/inventory/stock-counts/$countId/cancel")
                 // De fondo por lo mismo que `enviarAvance`: la cancelación también se reproduce al

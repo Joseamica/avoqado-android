@@ -7,6 +7,7 @@ import com.avoqado.pos.inventory.data.BorradorDeConteoStore
 import com.avoqado.pos.inventory.data.CancelacionPendienteDeConteo
 import com.avoqado.pos.inventory.data.ConflictoRevision
 import com.avoqado.pos.inventory.data.ConteoEnCurso
+import com.avoqado.pos.inventory.data.EnvioDeConteo
 import com.avoqado.pos.inventory.data.InventoryCountSyncCoordinator
 import com.avoqado.pos.inventory.data.InventoryCountTransport
 import com.avoqado.pos.inventory.data.RespuestaHttp
@@ -30,6 +31,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -1444,6 +1447,120 @@ class InventoryCountSyncCoordinatorTest {
         coordinator.stop()
     }
 
+    // hz:fadcb147:D35 — la ENCARGADA guarda, el SERVIDOR aplica y la respuesta se pierde: el siguiente envío lleva el mismo
+    // número y el SERVIDOR lo acepta encima (su revisión puede ser base+2). Sin aviso de conflicto.
+    @Test
+    fun `P1 D35 tras una respuesta perdida el reintento lleva el mismo numero y su acuse encima se reconoce`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", 4, "line-a")).apply { numerar = true }
+        var envios = 0
+        val transport = FakeTransport(advance = { _, _, _, _ ->
+            if (++envios == 1) RespuestaHttp(0, "timeout") else RespuestaHttp(200, """{"success":true,"revision":6}""")
+        })
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+
+        coordinator.start(backgroundScope)
+        runCurrent()
+        coordinator.sincronizarAvanceAhora("venue-a", "count-a")
+
+        val primero = transport.advances[0].envio
+        assertNotNull("lo que sale del disco lleva número", primero)
+        assertEquals(EnvioDeConteo("count-a", primero!!.writeId, base = 4, seq = 1), primero)
+        assertEquals("mismo número, orden siguiente", primero.copy(seq = 2), transport.advances[1].envio)
+        val vigente = store.leer("venue-a")!!
+        assertNull("sin «El conteo cambió»", vigente.conflictoRevision)
+        assertEquals(6, vigente.revision)
+        assertTrue(vigente.pendientesDeEnviar.isEmpty())
+
+        // Reconocido el guardado, la base cambió: el siguiente envío estrena número.
+        store.guardar(vigente.copy(pendientesDeEnviar = setOf("line-a"), actualizadoEn = vigente.actualizadoEn + 1))
+        coordinator.sincronizarAvanceAhora("venue-a", "count-a")
+        val tercero = transport.advances[2].envio!!
+        assertNotEquals(primero.writeId, tercero.writeId)
+        assertEquals(6, tercero.base)
+        assertEquals(1, tercero.seq)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `P1 D35 sin numero un acuse con base+2 sigue siendo revision desconocida`() = runTest {
+        // Un disco que no guardó el número: el envío sale como hoy y sólo base+1 es su acuse.
+        val store = FakeStore(borrador("venue-a", "count-a", 4, "line-a"))
+        val transport = FakeTransport(advance = { _, _, _, _ -> RespuestaHttp(200, """{"success":true,"revision":6}""") })
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+
+        coordinator.start(backgroundScope)
+        runCurrent()
+
+        assertNull(transport.advances.single().envio)
+        assertEquals(ConteoEnCurso.CODIGO_REVISION_DESCONOCIDA, store.leer("venue-a")!!.conflictoRevision?.code)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `P1 D35 una foto que no es la del disco sale sin numero`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", 4, "line-a")).apply { numerar = true }
+        val transport = FakeTransport()
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+        val disco = store.leer("venue-a")!!
+        val lineaB = disco.lineas.single().copy(id = "line-b", productId = "product-line-b", counted = 9.0)
+        val ram = disco.copy(
+            lineas = disco.lineas + lineaB,
+            pendientesDeEnviar = setOf("line-b"),
+            actualizadoEn = disco.actualizadoEn + 1,
+        )
+
+        coordinator.sincronizarAvanceAhora("venue-a", "count-a", ram)
+
+        assertNotNull(transport.advances[0].envio)
+        assertNull("lo guardado con un número nunca es más viejo que lo que viajó con él", transport.advances[1].envio)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `P1 D35 el reintento de Terminar lleva el mismo numero y confirma con la revision que regreso`() = runTest {
+        val sinPendientes = borrador("venue-a", "count-a", 4, "line-a").copy(pendientesDeEnviar = emptySet())
+        val store = FakeStore(sinPendientes).apply { numerar = true }
+        var finales = 0
+        val transport = FakeTransport(final = { _, _, _, _, _ ->
+            if (++finales == 1) RespuestaHttp(0, "timeout") else RespuestaHttp(200, """{"success":true,"revision":6}""")
+        })
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+
+        assertFalse(coordinator.cerrarManualmente("venue-a", "count-a").completado)
+        val cierre = coordinator.cerrarManualmente("venue-a", "count-a")
+
+        val primero = transport.finals[0].envio!!
+        assertEquals(4, primero.base)
+        assertEquals(primero.copy(seq = 2), transport.finals[1].envio)
+        assertTrue("«Confirmar» cierra sin aviso", cierre.completado)
+        assertEquals(listOf(ConfirmCall("venue-a", "count-a", 6)), transport.confirms)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `P1 D35 Descartar detras de un guardado perdido lleva su numero y su acuse encima saca la cancelacion`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", 4, "line-a")).apply { numerar = true }
+        val transport = FakeTransport(
+            advance = { _, _, _, _ -> RespuestaHttp(0, "timeout") },
+            cancel = { _, _, _ -> RespuestaHttp(200, """{"success":true,"count":{"revision":6}}""") },
+        )
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+        val guardado = transport.advances.single().envio!!
+
+        assertTrue(coordinator.descartarManualmente("venue-a", "count-a"))
+        runCurrent()
+
+        assertEquals(listOf(CancelCall("venue-a", "count-a", 4, guardado.copy(seq = 2))), transport.cancels)
+        assertTrue("el acuse base+2 cuenta: sale de la cola", store.cancelacionesPendientes("venue-a").isEmpty())
+        coordinator.stop()
+    }
+
     private fun borrador(
         venueId: String,
         countId: String,
@@ -1481,11 +1598,18 @@ class InventoryCountSyncCoordinatorTest {
         val venueId: String,
         val countId: String,
         val expectedRevision: Int,
+        val envio: EnvioDeConteo? = null,
     )
 
-    private data class FinalCall(val venueId: String, val countId: String, val note: String?, val expectedRevision: Int)
+    private data class FinalCall(
+        val venueId: String,
+        val countId: String,
+        val note: String?,
+        val expectedRevision: Int,
+        val envio: EnvioDeConteo? = null,
+    )
     private data class ConfirmCall(val venueId: String, val countId: String, val expectedRevision: Int)
-    private data class CancelCall(val venueId: String, val countId: String, val expectedRevision: Int)
+    private data class CancelCall(val venueId: String, val countId: String, val expectedRevision: Int, val envio: EnvioDeConteo? = null)
 
     private fun connectivity(
         red: MutableStateFlow<Boolean> = MutableStateFlow(true),
@@ -1558,6 +1682,39 @@ class InventoryCountSyncCoordinatorTest {
             cancels += CancelCall(venueId, countId, expectedRevision)
             return cancel(venueId, countId, expectedRevision)
         }
+
+        override suspend fun enviarAvance(
+            venueId: String,
+            countId: String,
+            items: List<StockCountItem>,
+            expectedRevision: Int,
+            envio: EnvioDeConteo,
+        ): RespuestaHttp {
+            advances += AdvanceCall(venueId, countId, expectedRevision, envio)
+            return advance(venueId, countId, items, expectedRevision)
+        }
+
+        override suspend fun enviarFinal(
+            venueId: String,
+            countId: String,
+            items: List<StockCountItem>,
+            note: String?,
+            expectedRevision: Int,
+            envio: EnvioDeConteo,
+        ): RespuestaHttp {
+            finals += FinalCall(venueId, countId, note, expectedRevision, envio)
+            return final(venueId, countId, items, note, expectedRevision)
+        }
+
+        override suspend fun cancelStockCount(
+            venueId: String,
+            countId: String,
+            expectedRevision: Int,
+            envio: EnvioDeConteo,
+        ): RespuestaHttp {
+            cancels += CancelCall(venueId, countId, expectedRevision, envio)
+            return cancel(venueId, countId, expectedRevision)
+        }
     }
 
     /**
@@ -1571,18 +1728,62 @@ class InventoryCountSyncCoordinatorTest {
         var fallarGuardado = false
         var fallarQuitarCancelacion = false
 
+        /** hz:fadcb147:D35 — como `BorradorDeConteoPrefs`: guarda un número por conteo y base. Apagado, como un disco que falla. */
+        var numerar = false
+        private val envios = mutableMapOf<String, EnvioDeConteo>()
+        private var numeros = 0
+
+        override fun prepararEnvio(venueId: String, countId: String, base: Int): EnvioDeConteo? {
+            if (!numerar) return null
+            val previo = envios[venueId]?.takeIf { it.countId == countId && it.base == base }
+            return (previo?.copy(seq = previo.seq + 1) ?: EnvioDeConteo(countId, "w-${++numeros}", base, 1))
+                .also { envios[venueId] = it }
+        }
+
+        override fun envioVigente(venueId: String, countId: String): EnvioDeConteo? =
+            envios[venueId]?.takeIf { it.countId == countId }
+
+        override fun descartarYEncolarCancelacion(
+            venueId: String,
+            countId: String,
+            expectedRevision: Int?,
+            envio: EnvioDeConteo?,
+        ): Boolean {
+            porVenue.remove(venueId)
+            envios.remove(venueId)
+            if (countId.isNotBlank() && cancelaciones[venueId].orEmpty().none { it.countId == countId }) {
+                agregarCancelacionPendiente(
+                    CancelacionPendienteDeConteo(
+                        venueId = venueId,
+                        countId = countId,
+                        expectedRevision = expectedRevision,
+                        writeId = envio?.writeId,
+                        writeSeq = envio?.seq,
+                    ),
+                )
+            }
+            return true
+        }
+
         override fun leer(): BorradorDeConteo? = null
         override fun leer(venueId: String): BorradorDeConteo? = porVenue[venueId]
         override fun venuesConTrabajo(): List<String> = (porVenue.keys + cancelaciones.keys).distinct().sorted()
         override fun guardar(borrador: BorradorDeConteo): Boolean {
             if (fallarGuardado) return false
+            // Como el real (Codex código r2 #1): reemplazar el borrador de otro conteo (o crear uno) olvida el número del anterior.
+            if (porVenue[borrador.venueId]?.countId != borrador.countId || porVenue[borrador.venueId] == null) {
+                envios.remove(borrador.venueId)
+            }
             porVenue[borrador.venueId] = borrador
             return true
         }
         override fun guardar(venueId: String, borrador: BorradorDeConteo): Boolean =
             guardar(borrador.copy(venueId = venueId))
         override fun borrar(): Boolean = true
-        override fun borrar(venueId: String): Boolean = porVenue.remove(venueId) != null
+        override fun borrar(venueId: String): Boolean {
+            envios.remove(venueId)
+            return porVenue.remove(venueId) != null
+        }
         override fun cancelacionesPendientes() = emptyList<String>()
         override fun agregarCancelacionPendiente(countId: String) = true
         override fun quitarCancelacionPendiente(countId: String) = true

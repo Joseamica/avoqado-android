@@ -378,6 +378,39 @@ class InventoryViewModelConteoTest {
         coVerify(exactly = 1) { repository.enviarAvance("full-1", match { it.map { l -> l.id } == listOf("a") }) }
     }
 
+    // hz:fadcb147:D35 (Codex plan r1 #3 y r2 #6) — el aparato ya sabe que el SERVIDOR va en la revisión 6 y el detalle que se
+    // abrió es de la 4: lo contado y la nota que el aparato ya subió ganan, no el detalle atrasado.
+    @Test
+    fun `P1 D35 retomar con el detalle atrasado conserva lo contado y la nota que el aparato ya subio`() = runTest(scheduler) {
+        val vm = buildViewModel()
+        store.borrador = BorradorDeConteo(
+            venueId = "v", countId = "full-1", type = StockCountType.FULL,
+            lineas = listOf(linea("a", counted = 3.0, countedAt = "t-local"), linea("b")),
+            nota = "Revisado", notaPendienteDeEnviar = false, pendientesDeEnviar = emptySet(), revision = 6, actualizadoEn = 1L,
+        )
+
+        vm.resumeCount(conteoFull("a", "b").copy(note = "vieja"))
+
+        assertEquals("lo que el aparato ya subió no se pierde", 3.0, vm.countItems.value[0].counted, 0.0)
+        assertEquals("Revisado", vm.countNote.value)
+    }
+
+    @Test
+    fun `retomar con el detalle al dia sigue dejando ganar al servidor en lo ya subido`() = runTest(scheduler) {
+        val vm = buildViewModel()
+        store.borrador = BorradorDeConteo(
+            venueId = "v", countId = "full-1", type = StockCountType.FULL,
+            lineas = listOf(linea("a", counted = 3.0, countedAt = "t-local")),
+            nota = "mía", notaPendienteDeEnviar = false, pendientesDeEnviar = emptySet(), revision = 4, actualizadoEn = 1L,
+        )
+        val servidor = conteoFull("a").let { it.copy(note = "de otro", items = listOf(linea("a", counted = 8.0, countedAt = "t-otro"))) }
+
+        vm.resumeCount(servidor)
+
+        assertEquals("otro aparato lo corrigió después", 8.0, vm.countItems.value[0].counted, 0.0)
+        assertEquals("de otro", vm.countNote.value)
+    }
+
     @Test
     fun `sin red el avance se queda pendiente y se manda solo al volver la red`() = runTest(scheduler) {
         val vm = buildViewModel()
