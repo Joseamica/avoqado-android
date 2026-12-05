@@ -407,6 +407,8 @@ fun TablesScreen(
                     message = mensaje,
                     subtitle = actionHint,
                     onDismiss = { viewModel.consumeActionMessage() },
+                    // D20: el aviso con qué hacer sale una sola vez y es largo: 2.2 s no alcanzan para leerlo (visto en la D3).
+                    durationMs = if (actionHint != null) 6000L else 2200L,
                 )
             } else if (actionEsAviso) {
                 // Ola 8: «Se aplicará al sincronizar» es un estado normal de la cola: gris, ni éxito ni error.
