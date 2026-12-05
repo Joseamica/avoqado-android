@@ -1031,6 +1031,13 @@ class PaymentFlowViewModel @Inject constructor(
     private val permisosDeGerente = linkedMapOf<String, String>()
     private var pidiendoPinDeCortesia = false
 
+    /**
+     * D13 (hz:ca384958): la venta ([ventaEnCurso]) cuya cajera tocó «Reintentar». Tras una caída, la bandera «sin servidor» sólo se
+     * apaga con una respuesta buena o con el ping de cada 10 s: con ella, [primeroElPinDeCortesia] decía «Sin conexión» sin intentar.
+     * Con esta marca, si la bandera dice «sin red», se le pregunta UNA vez al SERVIDOR antes de decidir. Se gasta al usarla.
+     */
+    private var reintentoDeLaVenta: Int? = null
+
     /** hz:e0b12f00:D2 (Codex r1 #1): el SERVIDOR dijo que el descuento de esta venta regala aunque la app no lo esperaba. */
     private var pideCortesiaPorElServidor = false
 
@@ -1070,6 +1077,12 @@ class PaymentFlowViewModel @Inject constructor(
         // rápida sí crea su orden (`esVentaRapidaDividida`); los vales los decide el SERVIDOR (sin PIN).
         if (valesDelCobro() != null || !(hasProductItems(cart) || esVentaRapidaDividida(cart, _splitType.value))) return false
         val sinRed = connectivityMonitor?.let { !(it.isConnected.value && it.isServerReachable.value) } == true
+        val pidioReintento = reintentoDeLaVenta == ventaEnCurso
+        reintentoDeLaVenta = null
+        if (sinRed && pidioReintento && hayQueDecidirSinRed(cart)) {
+            preguntarAlServidorAntesDeDecidir(seguir)
+            return true
+        }
         if (cart.pideAprobacionDeGerente && sinRed) {
             _state.value = PaymentFlowState.Error(DESCUENTO_CON_APROBACION_SIN_RED, PaymentErrorSource.NETWORK)
             return true
@@ -1114,6 +1127,41 @@ class PaymentFlowViewModel @Inject constructor(
             seguir()
         }
         return true
+    }
+
+    /** D13: ¿con la bandera «sin red» este cobro se detendría por su descuento con aprobación o por un PIN de gerente? */
+    private fun hayQueDecidirSinRed(cart: CartState): Boolean {
+        if (cart.pideAprobacionDeGerente) return true
+        val roles = rolesDeSaldo ?: return false
+        return permisosQueFaltan(cart, roles).any { it !in permisosDeGerente } &&
+            tpvSettingsRepository.managerPinOverrideEnabled.value && managerOverrideCoordinator != null
+    }
+
+    /**
+     * D13 (hz:ca384958): la cajera tocó «Reintentar» y la bandera todavía dice «sin red». Se le pregunta UNA vez a la salud profunda
+     * del SERVIDOR (`elServidorContesta`, que apaga la bandera si contesta bien) mientras ella ve «Procesando…». Si contesta, el cobro
+     * sigue por el mismo camino (PIN si hace falta, y la venta); si no, el mismo aviso de siempre, sin PIN, sin crear y sin encolar.
+     * «Cancelar» u otra venta mientras pregunta: no sale nada.
+     */
+    private fun preguntarAlServidorAntesDeDecidir(seguir: () -> Unit) {
+        val monitor = connectivityMonitor ?: return
+        pidiendoPinDeCortesia = true
+        val venta = ventaEnCurso
+        // «Cancelar» sube la generación (y a veces sólo cierra el flujo sin cambiar el estado): las dos cosas detienen el cobro.
+        val generacion = paymentGeneration
+        val procesando = PaymentFlowState.Processing(currentBaseAmount() + currentTipCents)
+        _state.value = procesando
+        viewModelScope.launch {
+            val contesto = try {
+                monitor.elServidorContesta()
+            } finally {
+                pidiendoPinDeCortesia = false
+            }
+            if (otraVenta(venta) || generacion != paymentGeneration || _state.value !== procesando) return@launch
+            // Contestó: la bandera ya se apagó y el cobro sigue (PIN si hace falta). No contestó: con la marca gastada,
+            // `primeroElPinDeCortesia` dice el aviso de siempre (nunca pregunta en bucle); si ya nada lo detiene, sigue.
+            if (contesto || !primeroElPinDeCortesia(seguir)) seguir()
+        }
     }
 
     /** D4: los nombres de los descuentos de esta venta que piden aprobación, para el teclado del gerente. */
@@ -7237,6 +7285,8 @@ class PaymentFlowViewModel @Inject constructor(
         // D9 (hz:ca384958): la cajera pide intentar otra vez ESTA venta: su orden y su efectivo vuelven a tocar la red aunque la última
         // se haya quedado sin respuesta (`RendirseRapido`). Con la misma llave: si la primera sí llegó, el SERVIDOR devuelve la misma orden.
         connectivityMonitor?.pedirReintento(paymentIdempotencyKey)
+        // D13 (hz:ca384958): y su PIN o su descuento con aprobación no se deciden con la bandera vieja (`primeroElPinDeCortesia`).
+        reintentoDeLaVenta = ventaEnCurso
         (_state.value as? LeyendoLaCuenta)?.let { lectura ->
             if (lectura.paso == Paso.REINTENTAR) {
                 if (parteCobradaMixta != null) leerSaldoDeLaParteCobrada(lectura.aviso)
