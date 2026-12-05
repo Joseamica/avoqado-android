@@ -1,0 +1,171 @@
+package com.avoqado.pos.onlineorders
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
+import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
+import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
+import com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado
+import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
+import com.avoqado.pos.onlineorders.domain.Inbox
+import com.avoqado.pos.onlineorders.domain.ListaPorPagar
+import com.avoqado.pos.onlineorders.domain.RenglonDeGuardado
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
+import com.avoqado.pos.onlineorders.presentation.CambioPendiente
+import com.avoqado.pos.onlineorders.presentation.DialogoDeCambioDeTotal
+import com.avoqado.pos.onlineorders.presentation.GuardadoCard
+import com.avoqado.pos.onlineorders.presentation.OnlineOrdersScreen
+import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
+import io.mockk.coEvery
+import io.mockk.mockk
+import java.time.Instant
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * «Se prepara al llegar» en la pantalla: con SÓLO guardados (`showTile=false`, sin «Por pagar» ni «Por entregar») la sección, su nota y
+ * el buscador se pintan, con plan o sin él (nunca el teaser). Los testTags son los que usa el recorrido del aparato.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class SeccionAlLlegarPantallaTest {
+
+    @get:Rule val rule = createComposeRule()
+
+    private fun guardado(id: String, folio: String, nombre: String? = "Ana", desenlace: DesenlaceDeGuardado? = null) = GuardadoParaCaja(
+        id, folio, nombre, 8400,
+        listOf(RenglonDeGuardado("Café", 2, null, listOf("Leche de avena" to 1)), RenglonDeGuardado(null, 1, null, emptyList())),
+        Instant.parse("2026-12-05T20:00:00Z"), null, Instant.parse("2026-12-04T23:00:00Z"), desenlace,
+    )
+
+    private fun lista(vararg g: GuardadoParaCaja) = ListaPorPagar(
+        true, false, 30, ConteosPorPagar(0, 0, g.count { it.desenlace == null }), emptyList(), emptyList(),
+        CursoresPorPagar(null, null, null), alLlegar = g.toList(),
+    )
+
+    private fun armar(lista: ListaPorPagar, tienePlan: Boolean = true): OnlineOrdersViewModel {
+        val repo = mockk<OnlineOrdersRepository>()
+        coEvery { repo.inbox(any(), any(), any()) } returns Result.success(
+            Inbox(Instant.parse("2026-12-05T10:00:00Z"), 0, 0, 0, emptyList(), false, false, null),
+        )
+        return OnlineOrdersViewModel(
+            repositorio = repo,
+            permisoActualizar = { true },
+            permisoCancelar = { true },
+            tienePlan = { tienePlan },
+            hayPedidosAbiertos = { true }, // el vigilante lo prende con guardados (`hayAlLlegar`)
+            permisoCobrar = { true },
+            leerPorPagar = { _, _, _ -> Result.success(lista) },
+            foliosGuardados = { lista },
+        )
+    }
+
+    @Test
+    fun conSoloGuardadosSeVeLaSeccionConSuNotaYElBuscador() {
+        val vm = armar(lista(guardado("g1", "W4K7")))
+        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Se prepara al llegar · 1").assertExists()
+        rule.onNodeWithText("Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres.").assertExists()
+        rule.onNodeWithTag("buscador-folios").assertExists()
+        rule.onNodeWithTag("seccion-al-llegar").assertExists()
+        rule.onNodeWithTag("ya-llego-g1").assertExists()
+        rule.onNodeWithTag("cancelar-guardado-g1").assertExists()
+        rule.onNodeWithTag("teaser-pedidos").assertDoesNotExist()
+    }
+
+    @Test
+    fun sinPlanTambienSeVeLaSeccionYNoElTeaser() {
+        val vm = armar(lista(guardado("g1", "W4K7")), tienePlan = false)
+        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Se prepara al llegar · 1").assertExists()
+        rule.onNodeWithTag("teaser-pedidos").assertDoesNotExist()
+    }
+
+    @Test
+    fun alEscribirW4KSigueLaTarjetaDeW4K7() {
+        val vm = armar(lista(guardado("g1", "W4K7"), guardado("g2", "Z9Q2", nombre = "Luis")))
+        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("buscador-folios").performTextInput("W4K")
+        rule.waitForIdle()
+        rule.onNodeWithTag("ya-llego-g1").assertExists()
+        rule.onNodeWithTag("ya-llego-g2").assertDoesNotExist()
+    }
+
+    private fun tarjeta(g: GuardadoParaCaja, puede: Boolean = true, sinConexion: Boolean = false, ocupado: Boolean = false, onYaLlego: () -> Unit = {}, onCancelar: () -> Unit = {}) {
+        rule.setContent {
+            GuardadoCard(g, puedeYaLlego = puede, puedeCancelar = true, sinConexion = sinConexion, ocupado = ocupado, onYaLlego = onYaLlego, onCancelar = onCancelar)
+        }
+    }
+
+    @Test
+    fun laTarjetaDiceSuContenidoYElBotonLlama() {
+        var toques = 0
+        tarjeta(guardado("g1", "W4K7"), onYaLlego = { toques++ })
+        rule.onNodeWithText("2 × Café").assertExists()
+        rule.onNodeWithText("Producto ya no disponible", substring = true).assertExists()
+        rule.onNodeWithText("Ya llegó").assertIsEnabled().performClick()
+        assertEquals(1, toques)
+    }
+
+    @Test
+    fun sinRedElBotonDiceNecesitaConexionYNoSeEsconde() {
+        tarjeta(guardado("g1", "W4K7"), sinConexion = true)
+        rule.onNodeWithTag("ya-llego-g1").assertIsNotEnabled()
+        rule.onNodeWithTag("cancelar-guardado-g1").assertIsNotEnabled()
+        rule.onAllNodesWithText("Necesita conexión").assertCountEquals(2)
+    }
+
+    @Test
+    fun ocupadoDiceAbriendoYUnVencidoNoTraeBotones() {
+        tarjeta(guardado("g1", "W4K7"), ocupado = true)
+        rule.onNodeWithText("Abriendo…").assertIsNotEnabled()
+    }
+
+    @Test
+    fun unGuardadoConDesenlaceDiceVencioSinBotones() {
+        tarjeta(guardado("g1", "W4K7", desenlace = DesenlaceDeGuardado.VENCIDO))
+        rule.onNodeWithText("Venció").assertExists()
+        rule.onNodeWithTag("ya-llego-g1").assertDoesNotExist()
+        rule.onNodeWithTag("cancelar-guardado-g1").assertDoesNotExist()
+    }
+
+    @Test
+    fun sinPermisoDeCobroNoHayYaLlego() {
+        tarjeta(guardado("g1", "W4K7"), puede = false)
+        rule.onNodeWithTag("ya-llego-g1").assertDoesNotExist()
+        rule.onNodeWithTag("cancelar-guardado-g1").assertExists()
+    }
+
+    @Test
+    fun elDialogoDeCambioDeTotalTraeSusDosBotonesYSeApagaSinRed() {
+        val cambio = CambioPendiente(guardado("g1", "W4K7"), ResultadoYaLlego.CambioDeTotal("84.00", "90.00", listOf("PUNTOS"), false))
+        var cobrar = 0
+        var no = 0
+        var sinRed by androidx.compose.runtime.mutableStateOf(false)
+        rule.setContent { DialogoDeCambioDeTotal(cambio, sinConexion = sinRed, onCobrar = { cobrar++ }, onNo = { no++ }) }
+        rule.onNodeWithText("Cobrar $90.00").assertExists()
+        rule.onNodeWithTag("cambio-de-total-cobrar").assertIsEnabled().performClick()
+        rule.onNodeWithTag("cambio-de-total-no").performClick()
+        assertEquals(1, cobrar)
+        assertEquals(1, no)
+        sinRed = true
+        rule.waitForIdle()
+        rule.onNodeWithTag("cambio-de-total-cobrar").assertIsNotEnabled()
+    }
+}

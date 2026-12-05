@@ -221,6 +221,7 @@ object TextosPedidosEnLinea {
     fun seccionAlLlegar(n: Int) = "Se prepara al llegar · $n"
     const val NOTA_AL_LLEGAR = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
     const val YA_LLEGO = "Ya llegó"
+    fun valeHastaLas(hora: String) = "Vale hasta las $hora"
     const val NECESITA_CONEXION = "Necesita conexión"
     const val VENCIO = "Venció"
     const val CANCELADO = "Cancelado"

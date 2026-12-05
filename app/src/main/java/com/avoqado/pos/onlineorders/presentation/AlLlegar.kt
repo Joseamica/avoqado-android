@@ -49,7 +49,7 @@ fun yaLlegoHabilitado(g: GuardadoParaCaja, puede: Boolean, sinConexion: Boolean,
 fun nombreDelRenglon(r: RenglonDeGuardado): String = r.nombre ?: TextosPedidosEnLinea.PRODUCTO_YA_NO_DISPONIBLE
 
 /** El texto `antes`/`ahora` del SERVIDOR como dinero («90.00» → «$90.00»). Sólo para mostrar: lo que se reenvía es el texto tal cual. */
-private fun pesosDelServidor(texto: String): String =
+internal fun pesosDelServidor(texto: String): String =
     runCatching { formatMoney(BigDecimal(texto.trim()).toDouble()) }.getOrDefault("$$texto")
 
 fun textoDeCambioDeTotal(c: ResultadoYaLlego.CambioDeTotal): String {
