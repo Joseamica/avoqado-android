@@ -172,6 +172,15 @@ class OrderRepository @Inject constructor(
         secureStorage.setProgramaDeSellosActivo(venueId, sello.stampsEnabled)
     }
 
+    /** D14: lo que hace falta de la respuesta de crear la venta para saber si un 4xx lo dijo NUESTRA API ([esRechazoDeLaApi]). */
+    private class RespuestaDeCrear(
+        val code: Int,
+        val body: String,
+        val contentType: String?,
+        val ngrokError: String?,
+        val correlationId: String?,
+    )
+
     // MARK: - Exception types
 
     /**
@@ -186,6 +195,12 @@ class OrderRepository @Inject constructor(
         val codigo: String? = null,
         /** hz:e0b12f00:D2: el permiso que pidió un 403 de NUESTRA API (`required`), p. ej. `orders:comp`. Lo llena crear la venta. */
         val requerido: String? = null,
+        /**
+         * hz:ca384958:D14: false = este 4xx NO es un «no» de NUESTRA API sobre la venta, y no dice que la orden no exista. Lo llena crear
+         * la venta ([esRechazoDeLaApi]): 408/429, la página o el JSON de un intermediario (sin `X-Correlation-ID`) o el 409 que arma la
+         * app tras un 201 sin la cortesía confirmada. Quien cobra conserva la llave y la creación sigue incierta. Los demás, true.
+         */
+        val rechazoDeLaApi: Boolean = true,
     ) : Exception(message)
 
     /**
@@ -291,6 +306,15 @@ class OrderRepository @Inject constructor(
             if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return true
             return false
         }
+
+        /**
+         * hz:ca384958:D14 (y Codex r5 #2 de D8/D9): ¿este 4xx al crear la venta lo contestó NUESTRA API? PURA. Además de [isTransient4xx]
+         * pide `X-Correlation-ID`, que el SERVIDOR pone en CADA respuesta (`requestLogger.ts`; medido el 5-dic en local y en producción,
+         * detrás de Cloudflare y Render): un intermediario que contesta 404 con SU propio JSON no la trae. Sólo un «sí» aquí es un «no»
+         * sobre la venta; lo demás no prueba que la orden no exista (la respuesta del primer intento pudo perderse).
+         */
+        fun esRechazoDeLaApi(code: Int, contentType: String?, ngrokError: String?, correlationId: String?, body: String?): Boolean =
+            code in 400..499 && !isTransient4xx(code, contentType, ngrokError, body) && !correlationId.isNullOrBlank()
 
         /**
          * Extracts paymentId from known mobile payment response shapes.
@@ -1012,14 +1036,21 @@ class OrderRepository @Inject constructor(
                 .post(body)
                 .build()
 
-            val (responseCode, responseBody) = withContext(Dispatchers.IO) {
-                val response = moneyClient.newCall(httpRequest).execute()
-                response.code to (response.body?.string() ?: "")
+            val respuesta = withContext(Dispatchers.IO) {
+                moneyClient.newCall(httpRequest).execute().use { response ->
+                    RespuestaDeCrear(
+                        response.code, response.body?.string() ?: "", response.header("Content-Type"),
+                        response.header("ngrok-error-code"), response.header("X-Correlation-ID"),
+                    )
+                }
             }
+            val responseCode = respuesta.code
+            val responseBody = respuesta.body
 
             if (responseCode in 200..299) {
                 if (!CortesiaPersistida.confirmada(payload, responseBody)) {
-                    return Result.failure(ServerException(409, CortesiaPersistida.AVISO))
+                    // D14: la orden SÍ se creó (201); no es un «no» de la API. La llave se conserva: el reintento recibe la misma orden.
+                    return Result.failure(ServerException(409, CortesiaPersistida.AVISO, rechazoDeLaApi = false))
                 }
                 val orderResponse = parseCreateOrderResponse(responseBody)
                 Log.d("📦", "✅ Order created: ${orderResponse.data?.id}")
@@ -1030,7 +1061,10 @@ class OrderRepository @Inject constructor(
                 Log.e("📦", "❌ Order creation failed: $responseCode - $responseBody")
                 val message = extractErrorMessage(responseBody) ?: "Error al crear orden ($responseCode)"
                 Result.failure(
-                    ServerException(responseCode, message, leerCambiosDePrecio(responseBody), requerido = permisoRequerido(responseCode, responseBody)),
+                    ServerException(
+                        responseCode, message, leerCambiosDePrecio(responseBody), requerido = permisoRequerido(responseCode, responseBody),
+                        rechazoDeLaApi = esRechazoDeLaApi(responseCode, respuesta.contentType, respuesta.ngrokError, respuesta.correlationId, responseBody),
+                    ),
                 )
             }
         } catch (e: Exception) {
