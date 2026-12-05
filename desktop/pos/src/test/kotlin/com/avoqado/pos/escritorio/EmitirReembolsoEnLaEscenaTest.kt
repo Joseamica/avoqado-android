@@ -2,6 +2,8 @@ package com.avoqado.pos.escritorio
 
 import android.view.View
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
@@ -48,6 +50,7 @@ import com.avoqado.pos.transactions.data.RefundRepository
 import com.avoqado.pos.transactions.data.model.StoreCreditOption
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.data.model.TransactionItem
+import com.avoqado.pos.transactions.presentation.BorradorDelReembolso
 import com.avoqado.pos.transactions.presentation.ConexionDeDevolucionViewModel
 import com.avoqado.pos.transactions.presentation.IssueRefundSheet
 import com.avoqado.pos.transactions.presentation.SaldoAFavorDelReembolsoViewModel
@@ -105,9 +108,16 @@ class EmitirReembolsoEnLaEscenaTest {
     )
 
     private lateinit var saldo: SaldoAFavorDelReembolsoViewModel
+    private lateinit var almacenDeLaPrueba: SecureStorage
 
     /** A 1 la escena mide en dp lo que mide en px; a 2, la mitad. Cambiarla es como arrastrar la ventana de WINDOWS: no monta nada de nuevo. */
     private val densidad = mutableFloatStateOf(1f)
+
+    /**
+     * Subirlo vuelve a montar la hoja desde cero, como pasa en WINDOWS al achicar la ventana bajo 600 dp: el POS cambia del acomodo
+     * de tablet al de teléfono (`AvoqadoNavGraph`) y la hoja nace otra vez (D12, hz:b0c28cec:D12).
+     */
+    private val montaje = mutableIntStateOf(0)
 
     /** El tamaño de letra del sistema. */
     private val letra = mutableFloatStateOf(1f)
@@ -124,10 +134,12 @@ class EmitirReembolsoEnLaEscenaTest {
     ) = runDesktopComposeUiTest(ancho, alto) {
         val inyector = Escritorio.inyector
         val almacen = inyector.getInstance(SecureStorage::class.java)
+        almacenDeLaPrueba = almacen
         if (saldoDisponible) almacen.storeCreditAvailable = true
         if (soloSaldo) almacen.storeCreditOnly = true
         val conexion = Escritorio.crearViewModel(ConexionDeDevolucionViewModel::class.java, SavedStateHandle())
         saldo = Escritorio.crearViewModel(SaldoAFavorDelReembolsoViewModel::class.java, SavedStateHandle())
+        BorradorDelReembolso.olvidar("${operacion.id}|${almacen.userId}")  // cada prueba abre la hoja por primera vez
         setContent {
             CompositionLocalProvider(
                 LocalContext provides Escritorio.contexto,
@@ -136,7 +148,7 @@ class EmitirReembolsoEnLaEscenaTest {
                 LocalEsEscritorio provides true,
                 LocalDensity provides Density(densidad.floatValue, letra.floatValue),
             ) {
-                AvoqadoTheme(darkTheme = false) {
+                AvoqadoTheme(darkTheme = false) { key(montaje.intValue) {
                     IssueRefundSheet(
                         transaction = operacion,
                         maxRefundable = operacion.remainingRefundable,
@@ -152,7 +164,7 @@ class EmitirReembolsoEnLaEscenaTest {
                         conexion = conexion,
                         saldo = saldo,
                     )
-                }
+                } }
             }
         }
         waitForIdle()
@@ -269,6 +281,37 @@ class EmitirReembolsoEnLaEscenaTest {
         waitForIdle()
         onNodeWithText("Productos devueltos").performClick()
         waitForIdle()
+    }
+
+    @Test fun `P1 si la hoja se vuelve a montar, lo elegido sigue - articulo, motivo y lo que dice el boton`() = pantalla(1007, 601) {
+        escogerArticuloYMotivo()
+        val antes = nodo("Reembolsar").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+        montaje.intValue++
+        waitForIdle()
+        aLaVista("Productos devueltos")
+        nodo("Reembolsar").assertIsEnabled()
+        assertEquals(antes, nodo("Reembolsar").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString())
+    }
+
+    @Test fun `P1 otra persona que abre la misma venta empieza de cero`() = pantalla(1007, 601) {
+        escogerArticuloYMotivo()
+        val antes = almacenDeLaPrueba.userId
+        try {
+            almacenDeLaPrueba.userId = "otra-persona-" + System.nanoTime()
+            montaje.intValue++
+            waitForIdle()
+            aLaVista("Selecciona un motivo")
+            nodo("Reembolsar").assertIsNotEnabled()
+        } finally { almacenDeLaPrueba.userId = antes }
+    }
+
+    @Test fun `P1 al volver a montarse no regresa a Reembolsar articulos si estaba en Por importe`() = pantalla(1007, 601) {
+        onNodeWithText("Reembolsos por importe").performClick()
+        onNode(hasSetTextAction()).performTextInput("12.50")
+        waitForIdle()
+        montaje.intValue++
+        waitForIdle()
+        onNodeWithText("Reembolsar $12.50").assertExists()
     }
 
     @Test fun `en dos columnas escoger articulo y motivo enciende Reembolsar`() = pantalla(1007, 601) {

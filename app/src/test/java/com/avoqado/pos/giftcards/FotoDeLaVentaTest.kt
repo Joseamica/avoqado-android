@@ -78,6 +78,9 @@ class FotoDeLaVentaTest {
         val delCarrito = CartState::class.java.declaredFields.filterNot { it.isSynthetic || java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet() - "identidadDeVenta" -
             // Sólo pantalla del cobro de un pedido en línea, que nunca ofrece saldo de tarjeta (decisión 5 de ROOT): no se fotografía.
             "renglonesParaVer" -
+            // D14: sólo el ticket del cobro de una cuenta de Mesas abierta sin red, que la mesa siembra al abrir el cobro: como
+            // `renglonesParaVer`, una venta restaurada de la foto no es esa cuenta y no lo lleva.
+            "renglonesDelPapel" -
             // Máquina de efectivo (Codex código r1 #2): la identidad de la venta para la máquina, como `identidadDeVenta`: lo que se
             // restaura de la foto es otra venta (y con la máquina activa el saldo no se ofrece: sólo la máquina o la tarjeta).
             "llaveDeLaMaquina" -

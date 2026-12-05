@@ -2,6 +2,7 @@ package com.avoqado.pos.giftcards.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.giftcards.domain.*
+import com.avoqado.pos.loyalty.data.conMontoDelServidor
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.map
@@ -161,11 +162,18 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
                         System.currentTimeMillis() + (f.retryAfterSeg ?: 0).coerceAtLeast(0) * 1000L)) return DesenlaceDeCobro.Incierto
                     if (esReintentable(f.http, f.code) && f.code != "ORDER_PAYMENT_CONFLICT")
                         return DesenlaceDeCobro.Reintentable(texto(f), f.retryAfterSeg)
+                    // Tarjeta de sellos fase 1: el servidor recalculó OTRO monto para el premio y no debitó ni gastó nada. Se dice cuánto
+                    // descuenta AHORA y la venta vuelve al carrito con ese monto; el siguiente intento sale con una llave nueva.
+                    val premioAhora = f.premioAhora?.takeIf { f.code == "STAMP_REWARD_AMOUNT_CHANGED" }
+                    // Ronda 1, C4: el monto corregido se guarda en la FOTO de la venta (también la que queda «por recuperar»), antes de
+                    // soltarla o de dejarla por recuperar; el premio sigue siendo «producto gratis» con sus partes.
+                    val sConPremio = if (premioAhora != null && s.nuevaCuenta && s.orderId == null) conPremioCorregido(s, premioAhora) else s
                     val rechazo = if (f.code == "GIFT_CARD_INSUFFICIENT_BALANCE") DesenlaceDeCobro.SaldoInsuficiente(f.saldoDisponible ?: 0.0, texto(f))
+                        else if (premioAhora != null) DesenlaceDeCobro.Rechazado(TextosDeTarjetas.premioCambio(premioAhora), false, f.code)
                         else DesenlaceDeCobro.Rechazado(texto(f), f.code in setOf("GIFT_CARD_PHONE_PROOF_INVALID", "GIFT_CARD_PROOF_EXPIRED", "GIFT_CARD_PROOF_INVALID"), f.code)
                     if (s.nuevaCuenta && s.orderId == null) {
                         if (entregar == null || secureStorage.venueId != s.venueId) store.dejarPorRecuperar(s.llave)
-                        else if (soltarYEntregar(s, { true }, entregar, destinoVigente) in setOf(Recuperacion.NO_SE_PUDO_SOLTAR, Recuperacion.PENDIENTE_DE_CONFIRMAR))
+                        else if (soltarYEntregar(sConPremio, { true }, entregar, destinoVigente) in setOf(Recuperacion.NO_SE_PUDO_SOLTAR, Recuperacion.PENDIENTE_DE_CONFIRMAR))
                             return DesenlaceDeCobro.Rechazado(TextosDeTarjetas.NO_SE_PUDO_RECUPERAR)
                     } else if (s.deMostrador && s.orderId != null) store.dejarPorTerminar(s.llave, s.orderId, s.orderNumber, null)
                     else store.quitar(s.llave)
@@ -212,6 +220,20 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
                 ?: return@withContext Recuperacion.NO_SE_PUDO_SOLTAR
             soltarYEntregar(s, carritoVacio, restaurar, destinoVigente)
         } } finally { mutex.unlock() }
+    }
+    /**
+     * Ronda 1, C4: la foto de la venta con el monto que dijo el SERVIDOR para el premio ([premioAhora], pesos), válido sólo para ESA
+     * cuenta. Se guarda también en la fila durable; si no se pudo guardar, la venta sigue como estaba (el reintento da otro 409, sin dinero).
+     */
+    private fun conPremioCorregido(s: SolicitudDeTarjeta, premioAhora: Double): SolicitudDeTarjeta {
+        val foto = s.foto?.let { runCatching { json.decodeFromString(FotoDeLaVenta.serializer(), it) }.getOrNull() } ?: return s
+        val premio = foto.pendingStampReward ?: return s
+        val estado = foto.aCartState() // la misma cuenta que va a volver al carrito: su base (con descuentos y cupón) ata la corrección
+        val corregida = json.encodeToString(
+            FotoDeLaVenta.serializer(),
+            foto.copy(pendingStampReward = premio.conMontoDelServidor(premioAhora, estado.items, estado.baseDelPremioCents)),
+        )
+        return if (store.corregirFoto(s.llave, corregida)) s.copy(foto = corregida) else s
     }
     private fun soltarYEntregar(s: SolicitudDeTarjeta, vacio: () -> Boolean, entregar: (FotoDeLaVenta) -> Boolean, destinoVigente: () -> Boolean): Recuperacion {
         val foto = s.foto?.let { runCatching { json.decodeFromString(FotoDeLaVenta.serializer(), it) }.getOrNull() }

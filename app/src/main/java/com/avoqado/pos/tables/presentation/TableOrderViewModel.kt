@@ -1872,9 +1872,15 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         viewModelScope.launch {
             mutarCuenta(vId, session, revisarSaldo = false) { mutar { repository.moveOrder(vId, session.orderId, targetTableId)  }}.fold(
-                onSuccess = {
+                onSuccess = { aplicado ->
                     repository.refresh(vId)
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
+                    // D19: sólo un 2xx es «movida»; sin red quedó en la cola. Esta pantalla se cierra: el aviso también va al plano.
+                    if (aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
+                        repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+                        onDone(true, com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+                        return@fold
+                    }
                     val target = repository.tables.value.firstOrNull { it.id == targetTableId }
                     onDone(true, "Cuenta movida a ${etiquetaDeMesa(target?.number ?: "")}".trim())
                 },

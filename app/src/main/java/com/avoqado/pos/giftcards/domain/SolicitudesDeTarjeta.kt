@@ -84,6 +84,8 @@ object SolicitudesDeTarjeta {
             "orderId" to JsonPrimitive(orderId), "orderNumber" to JsonPrimitive(orderNumber),
             "restanteCents" to (restanteCents?.let(::JsonPrimitive) ?: JsonNull), "cuerpo" to JsonPrimitive("")))
     }
+    /** Ronda 1, C4: la foto de la venta corregida (el monto que dijo el SERVIDOR para el premio); el resto de la fila queda igual. */
+    fun conFoto(crudo: String?, llave: String, foto: String): String = mutar(crudo, llave) { JsonObject(it + ("foto" to JsonPrimitive(foto))) }
     fun conPorRecuperar(crudo: String?, llave: String): String = mutar(crudo, llave) {
         JsonObject(it + mapOf("porRecuperar" to JsonPrimitive(true), "porTerminar" to JsonPrimitive(false), "cuerpo" to JsonPrimitive("")))
     }

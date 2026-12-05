@@ -58,6 +58,7 @@ import com.avoqado.pos.payment.data.model.PaymentFlowState.LeyendoLaCuenta.Paso
 import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.data.model.SincronizacionDelCobro
+import com.avoqado.pos.payment.data.model.StampRewardOnOrder
 import com.avoqado.pos.payment.data.model.CORTESIA_DE_CUENTA_LA_DA_UN_GERENTE
 import com.avoqado.pos.payment.data.model.CORTESIA_DE_CUENTA_PIDE_PIN
 import com.avoqado.pos.payment.data.model.CORTESIA_DE_CUENTA_SIN_RED
@@ -4152,8 +4153,8 @@ class PaymentFlowViewModel @Inject constructor(
                 val foto = fotoDeSaldo?.invoke() ?: return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 val vaciar = vaciarDeSaldo ?: return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 val payload = Json.parseToJsonElement(OrderRepository.buildCreateOrderPayload(buildOrderRequest(snapshot),selectedStaffId(),attachedCustomerId,
-                    orderType=snapshot.orderType,stampRewardId=snapshot.pendingStampReward?.id,
-                    stampRewardExpectedDiscount=snapshot.stampRewardCents)).jsonObject
+                    orderType=snapshot.orderType,stampRewardId=snapshot.pendingStampReward?.id?.takeIf { snapshot.premioAplica },
+                    stampRewardExpectedDiscount=snapshot.stampRewardCents,stampRewardExpectedZeroExplicit=true)).jsonObject
                 var identidadEntregada: String? = null
                 coordinator.cobrarNuevaCuenta(venue,payload,foto,identificada.prueba,montoCents,monto.propinaCents,vaciar,
                     destinoVigente = { viewModelScope.isActive && identidadEntregada != null && ventaVivaDeSaldo?.invoke()?.identidadDeVenta == identidadEntregada }) { photo ->
@@ -8911,6 +8912,14 @@ class PaymentFlowViewModel @Inject constructor(
                     totalPrice = baseAmount,
                 ),
             )
+            // hz:b0c28cec:D14: una cuenta abierta SIN red en esta caja (provisional) sólo existe aquí: sus rondas en cola son la
+            // cuenta entera, así que el papel lleva sus productos ([CartState.renglonesDelPapel], vacío si no suman al centavo), con
+            // combos y modificadores como cualquier venta. Sólo si este cobro se lleva la cuenta completa. Una cuenta del SERVIDOR
+            // sigue en «Cuenta Mesa N» (D4 de abajo); con red, el papel sale de la relectura (`conDatosDeLaMesa`).
+            cuentaSoloDeEstaCaja() && splitTypeValue == "FULLPAYMENT" && splitBaseAmountOverride == null &&
+                cart.taxCents == 0 && cart.renglonesDelPapel.isNotEmpty() &&
+                cart.renglonesDelPapel.sumOf { it.grossPrice } == cart.subtotalCents && cobrado == cart.subtotalCents ->
+                cart.renglonesDelPapel.toReceiptItemsConCombos()
             else -> cart.items.toReceiptItemsConCombos()
         }
 
@@ -8943,6 +8952,17 @@ class PaymentFlowViewModel @Inject constructor(
             cargo = cargoDeLaMesa,
             impuestoAgregado = if (cart != null && isFullPayment) cart.taxCents else 0,
         )
+    }
+
+    /**
+     * D14 (Codex r2 #1): la cuenta de este cobro se abrió sin red aquí y, al armar el papel, el SERVIDOR todavía no la conoce para
+     * esta caja: la sesión viva de la MISMA apertura sigue provisional. Si ya llegó su acuse (promovida) otra caja pudo cambiarla y el
+     * papel vuelve a «Cuenta Mesa N» (D4). Un acuse perdido no se distingue desde aquí (riesgo aceptado, extremadamente raro).
+     */
+    private fun cuentaSoloDeEstaCaja(): Boolean {
+        val mesa = mesaDelCobro?.takeIf { it.isProvisional } ?: return false
+        // Una provisional lleva el id LOCAL; al promoverse cambia al del SERVIDOR y deja de coincidir.
+        return tableSession.current()?.takeIf { it.orderId == mesa.orderId }?.isProvisional == true
     }
 
     /** Lo que [papelDelCobro] imprime. [copia] es el D1: la fotocopia de estos renglones para lo que de verdad se cobra. */
@@ -9017,6 +9037,8 @@ class PaymentFlowViewModel @Inject constructor(
         // Folio real del backend; solo si falta cae a los últimos 4 del id (mejor
         // algo que "---", pero lo normal es el folio).
         val folio = maquinaDelTicket?.referenceCC ?: createdOrderNumber?.takeIf { it.isNotBlank() }
+            // D14: en una mesa, el folio de su cuenta (el que imprimió la comanda; sin red, el local «86-004»), no el id cortado.
+            ?: mesaDelCobro?.takeIf { it.orderId == createdOrderId }?.orderNumber?.takeIf { it.isNotBlank() }
             ?: createdOrderId?.takeLast(4)
             ?: "---"
         // URL del recibo digital para el QR (misma que la pantalla del cliente).
@@ -9390,7 +9412,14 @@ class PaymentFlowViewModel @Inject constructor(
         // CONFIRMÓ. Va antes que la promoción porque el total del servidor tras el canje no es
         // de fiar todavía (pierde descuento de cuenta y propina). Ver `cobroConPremio`.
         val carrito = cartState
-        if (carrito?.pendingStampRewardId != null) {
+        // El primer abono de una venta dividida no puede pasar de lo que la venta entera vale ya confirmada POR EL SERVIDOR (ronda 1, C2).
+        // Ronda 2, D1: el saldo viene de su respuesta (cupón o promoción) o, ronda 3 E1, del total local ya calculado con el premio que ÉL confirmó.
+        fun conTopeDelSaldo(parte: Int, saldoConfirmado: Int?): Int {
+            if (esPagoCompleto() || saldoConfirmado == null || parte <= saldoConfirmado) return parte
+            serverTotalOverrideCents = saldoConfirmado
+            return saldoConfirmado
+        }
+        if (carrito?.pendingStampRewardId != null && carrito.premioAplica) {
             val cobro = cobroConPremio(estimadoLocal, carrito.stampRewardCents, response.data?.stampReward)
             _avisoDelPremio.value = cobro.aviso
             val confirmado = response.data?.stampReward?.discountCents ?: 0
@@ -9398,22 +9427,33 @@ class PaymentFlowViewModel @Inject constructor(
             // Lo que vale la venta ENTERA (con propina, como el total del servidor): contra esto se mide el
             // resto de un pago dividido. `estimadoLocal` es sólo la parte que se cobra ahora.
             serverOrderTotalCents = (carrito.totalCents + carrito.stampRewardCents - confirmado + currentTipCents).coerceAtLeast(0)
-            // En pago dividido la parte la eligió el cajero y no se toca: el resto sale del saldo
-            // que devuelve el servidor, que ya trae el premio.
-            if (!esPagoCompleto()) return estimadoLocal
+            // En pago dividido la parte la eligió el cajero y se conserva, salvo que pase de lo que la venta entera vale CON EL PREMIO
+            // CONFIRMADO por el servidor (`serverOrderTotalCents`, arriba): el primer abono no lo rechaza nadie (la terminal sólo compara
+            // contra un abono previo) y la tarjeta cobraría de más. Ronda 3, E1: cobrar de menos una parte es aceptable —el resto sale del
+            // saldo que devuelve el servidor—; cobrar de más no. Cubre la terminal y el efectivo (también el que se encola sin red).
+            if (!esPagoCompleto()) return conTopeDelSaldo(estimadoLocal, serverOrderTotalCents)
             if (cobro.totalCents != estimadoLocal) {
                 serverTotalOverrideCents = cobro.totalCents
                 Log.d("🎁", "Premio confirmado: se cobra ${cobro.totalCents} (el carrito estimaba $estimadoLocal)")
             }
             return cobro.totalCents
         }
+        // Ronda 1, C2: un premio que se quedó en el carrito SIN viajar (le falta su pieza) no decide el total: sólo su aviso, aparte
+        // (si falta la pieza, dice cuál). El total sale de la orden, igual que con un cupón o una promoción, aquí abajo.
+        if (carrito?.pendingStampRewardId != null) {
+            val sinViajar = carrito.faltanteDelPremio?.let { StampRewardOnOrder(applied = false, reason = "$it.") }
+            _avisoDelPremio.value = cobroConPremio(estimadoLocal, 0, sinViajar).aviso
+            // Ronda 2, D6: 0 = «no se aplicó»; así el carrito suelta el premio pendiente tras un abono por producto, como antes.
+            premioConfirmadoCents = 0
+        }
         // D5: con cupón también manda el SERVIDOR: él lo revalida y calcula el monto.
         val laVentaLlevaPromocion = orderRequest.items.any { it.promotionRef != null } || orderRequest.couponCode != null
         // Se GUARDA aunque no se adopte. En pago dividido el importe de ESTA
         // parte lo eligió el cajero y no se toca, pero el RESTO tiene que salir
         // del total real o la suma de las partes no es lo que vale la venta.
+        val saldoConfirmado = if (laVentaLlevaPromocion) response.data?.totalCents?.takeIf { it >= 0 } else null
         if (laVentaLlevaPromocion) {
-            serverOrderTotalCents = response.data?.totalCents?.takeIf { it >= 0 }
+            serverOrderTotalCents = saldoConfirmado
         }
         val total = totalACobrarCents(
             estimadoLocalCents = estimadoLocal,
@@ -9425,7 +9465,7 @@ class PaymentFlowViewModel @Inject constructor(
             serverTotalOverrideCents = total
             Log.d("🎁", "Total del server $total ≠ estimado del carrito $estimadoLocal — se cobra el del server")
         }
-        return total
+        return conTopeDelSaldo(total, saldoConfirmado)
     }
 
     /**
