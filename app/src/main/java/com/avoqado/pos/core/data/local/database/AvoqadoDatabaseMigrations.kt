@@ -373,6 +373,16 @@ object AvoqadoDatabaseMigrations {
         }
     }
 
+    /**
+     * v26 — varias cajas por sucursal (hz:de3ca3e4:D1): de qué caja es cada sesión del cajón. Aditiva: una fila vieja queda con
+     * `cajaId` NULL, que es la «Caja principal», lo único que existía. `MigracionCajaDeLaSesionTest` la corre sobre SQLite.
+     */
+    val MIGRATION_25_26 = object : Migration(25, 26) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE cash_drawer_sessions ADD COLUMN cajaId TEXT")
+        }
+    }
+
     /** Identity-only legacy link, inside the migration transaction. Evidence and monetary fields stay NULL. */
     fun restaurarReferenciasQ15(db: SupportSQLiteDatabase) {
         fun tabla(nombre: String, venueCol: String, originalCol: String, payload: Boolean) {
