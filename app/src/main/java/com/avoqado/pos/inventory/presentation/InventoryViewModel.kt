@@ -19,6 +19,8 @@ import com.avoqado.pos.inventory.data.InventoryCountSyncCoordinator
 import com.avoqado.pos.inventory.data.ResultadoDeCierreCoordinado
 import com.avoqado.pos.inventory.data.ConflictoRevision
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
+import com.avoqado.pos.inventory.data.RecepcionEnDuda
+import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.data.ResultadoDeAvanceCoordinado
 import com.avoqado.pos.inventory.data.ConteoNoAplicado
@@ -513,11 +515,26 @@ class InventoryViewModel @Inject constructor(
 
     // MARK: - Receive Purchase Order
 
+    /** Envíos de «Confirmar recepcion» sin respuesta definitiva, por orden (hz:a66e7173:D1, 2a). */
+    val recepcionesPendientes = repository.recepcionesPendientes
+
+    /** Un toque a la vez: mientras una recepción viaja, otro toque no hace nada (no basta con apagar el botón). */
+    private var recepcionEnVuelo = false
+
+
+    /** «Confirmar» del aviso: manda el cuerpo guardado, tal cual, con su mismo número. */
+    fun confirmarRecepcionPendiente(poId: String) {
+        val pendiente = repository.recepcionesPendientes.value[poId] ?: return
+        receivePurchaseOrder(poId, pendiente.items)
+    }
+
     fun receivePurchaseOrder(
         poId: String,
         items: List<ReceiveItemRequest>,
         onSuccess: () -> Unit = {},
     ) {
+        if (recepcionEnVuelo) return
+        recepcionEnVuelo = true
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -532,10 +549,20 @@ class InventoryViewModel @Inject constructor(
                     onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "❌ Receive PO failed: ${e.message}")
-                    _errorMessage.value = ServerErrorText.humanize(e.message, "Error al recibir mercancía")
+                    if (e is RecepcionYaResuelta) {
+                        // La orden abierta quedó vieja: a la lista, ya recargada (r4 #1 y #2).
+                        _selectedPurchaseOrder.value = null
+                        refreshStockLevels()
+                    }
+                    _errorMessage.value = if (e is RecepcionEnDuda || e is RecepcionYaResuelta) {
+                        e.message
+                    } else {
+                        ServerErrorText.humanize(e.message, "Error al recibir mercancía")
+                    }
                 }
             } finally {
                 _isSaving.value = false
+                recepcionEnVuelo = false
             }
         }
     }
