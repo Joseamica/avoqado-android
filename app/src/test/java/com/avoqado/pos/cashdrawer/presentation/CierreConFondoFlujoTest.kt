@@ -22,6 +22,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.coVerifyOrder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -83,10 +84,10 @@ class CierreConFondoFlujoTest {
     }
     private val pantallas = mutableListOf<CashDrawerViewModel>()
 
-    private fun vm() = CashDrawerViewModel(
+    private fun vm(hoja: Boolean = true) = CashDrawerViewModel(
         repo, mockk<PrinterService>(relaxed = true), roles, ajustes, red,
         mockk<PermissionOverrideRepository>(relaxed = true), mockk<ComprobantesDeRetiroPorImprimir>(relaxed = true), storage,
-    ).also { pantallas += it; it.esperarSuTrabajo(); it.abrirHojaDeCierre() }
+    ).also { pantallas += it; it.esperarSuTrabajo(); if (hoja) it.abrirHojaDeCierre() }
 
     @After fun fin() = pantallas.forEach { it.esperarSuTrabajo() }
 
@@ -139,6 +140,25 @@ class CierreConFondoFlujoTest {
         val vm = vm()
         runBlocking { vm.closeSession(350050, null, null) }
         assertEquals(PreferenciasDelCierre(false, 100000), PreferenciasDelCierre.fromJson(guardado[llave]))
+    }
+
+    @Test
+    fun `sin caja abierta tambien recuerda lo confirmado`() {
+        conPreferencias(PreferenciasDelCierre(false, 50000))
+        val vm = vm(hoja = false)
+        assertNull(runBlocking { vm.closeSession(350050, null, 100000) })
+        assertEquals("No hay una caja abierta en este aparato.", vm.errorMessage.value)
+        assertEquals(PreferenciasDelCierre(true, 100000), PreferenciasDelCierre.fromJson(guardado[llave]))
+    }
+
+    @Test
+    fun `el cierre se escribe antes que las preferencias`() {
+        val vm = vm()
+        runBlocking { vm.closeSession(350050, null, 100000) }
+        coVerifyOrder {
+            repo.closeSession(caja.id, 350050, any())
+            storage.guardarTexto(llave, any())
+        }
     }
 
     @Test

@@ -773,8 +773,20 @@ class CashDrawerViewModel @Inject constructor(
         return try {
             cerrarLaCajaContada(actualAmountCents, note, fondoCents)
         } finally {
+            // Después del cierre (que ya se escribió) y en toda salida, también sin caja contada.
+            recordarLoConfirmado(fondoCents)
             _cerrandoCaja.value = false
         }
+    }
+
+    /** Lo último que la persona confirmó en la hoja, sea cual sea el desenlace. Recordar es comodidad: nunca vuelve error un cierre. */
+    private fun recordarLoConfirmado(fondoCents: Int?) {
+        runCatching {
+            val antes = _preferenciasDelCierre.value
+            guardarPreferencias(
+                if (fondoCents != null) PreferenciasDelCierre(prendido = true, fondoCents = fondoCents) else antes.copy(prendido = false),
+            )
+        }.onFailure { Log.e(TAG, "❌ No se pudieron guardar las preferencias del cierre: ${it.message}") }
     }
 
     private suspend fun cerrarLaCajaContada(actualAmountCents: Int, note: String?, fondoCents: Int?): CorteCerrado? {
@@ -782,14 +794,6 @@ class CashDrawerViewModel @Inject constructor(
             errorMessage.value = "No hay una caja abierta en este aparato."
             return null
         }
-        // Lo último que la persona confirmó en la hoja se recuerda, sea cual sea el desenlace del cierre (409, rechazo, cola).
-        // Recordar es comodidad: si el aparato no puede guardarlo, el cierre NO se convierte en error.
-        runCatching {
-            val antes = _preferenciasDelCierre.value
-            guardarPreferencias(
-                if (fondoCents != null) PreferenciasDelCierre(prendido = true, fondoCents = fondoCents) else antes.copy(prendido = false),
-            )
-        }.onFailure { Log.e(TAG, "❌ No se pudieron guardar las preferencias del cierre: ${it.message}") }
         return try {
             // El desenlace viene del cierre mismo, no de releer Room: un sync en medio reescribe la fila (hz:de3ca3e4:D1).
             val cuenta = fondoCents?.let { CuentaDelCierre(actualAmountCents, it) }
