@@ -426,7 +426,8 @@ class SecureStorage @Inject constructor(
      * quien llama no sigue como si se hubiera guardado. Así, en las dos, lo que se relee es lo que hay en el disco.
      */
     private fun guardarDelCajon(llave: String, valor: String?) {
-        val antes = prefs.getString(llave, null)
+        // Codex r1 #6: un valor anterior que no se puede descifrar no frena la escritura (quien lo lee ya lo trata como vacío).
+        val antes = runCatching { prefs.getString(llave, null) }.getOrNull()
         if (prefs.edit().putString(llave, valor).commit()) return
         if (prefs.edit().putString(llave, valor).commit()) return
         prefs.edit().putString(llave, antes).commit()

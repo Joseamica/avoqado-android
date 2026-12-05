@@ -15,13 +15,17 @@ class MarcasDelCajonEnDiscoTest {
 
     private class Preferencias {
         /** Lo que contestan los `commit()` en orden; al acabarse, `true`. */
+        var ilegible = false
         val respuestas = ArrayDeque<Boolean>()
         val values = mutableMapOf<String, String?>()
         var commits = 0
 
         fun almacen(): SecureStorage {
             val prefs = mockk<SharedPreferences>()
-            every { prefs.getString(any(), any()) } answers { values[firstArg()] ?: secondArg() }
+            every { prefs.getString(any(), any()) } answers {
+                if (ilegible) throw SecurityException("no se pudo descifrar") // como EncryptedSharedPreferences con un valor dañado
+                values[firstArg()] ?: secondArg()
+            }
             every { prefs.edit() } answers {
                 val changes = mutableMapOf<String, String?>()
                 val editor = mockk<SharedPreferences.Editor>(relaxed = true)
@@ -78,6 +82,16 @@ class MarcasDelCajonEnDiscoTest {
             escribir(p.almacen(), "nuevo")
             assertEquals(llave, "nuevo", p.values[llave])
             assertEquals(1, p.commits)
+        }
+    }
+
+    /** Codex r1 #6: un valor anterior que no se puede descifrar no impide escribir el nuevo. */
+    @Test
+    fun `P1 un valor anterior ilegible no frena la escritura`() {
+        for ((llave, escribir) in escritores) {
+            val p = Preferencias().apply { values[llave] = "dañado"; ilegible = true }
+            escribir(p.almacen(), "nuevo")
+            assertEquals(llave, "nuevo", p.values[llave])
         }
     }
 }
