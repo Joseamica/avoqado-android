@@ -1,0 +1,224 @@
+package com.avoqado.pos.onlineorders.presentation
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado
+import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
+
+/** Toque mínimo de 48 dp (los botones de Material miden 40), como [FolioPorPagarCard]. */
+private val ALTO_MINIMO = 48.dp
+
+/**
+ * Un pedido hecho antes de abrir caja («Se prepara al llegar»): folio en letras separadas, nombre, renglones, total y hasta cuándo vale.
+ * «Ya llegó» abre su cobro (sin red, en gris con «Necesita conexión»; sin permiso de cobro, no se pinta) y «Cancelar pedido» va a
+ * 16 dp debajo, igual que «Cancelar folio». Con desenlace (`Venció`/`Cancelado`) sólo se ve la etiqueta, sin botones.
+ */
+@Composable
+fun GuardadoCard(
+    guardado: GuardadoParaCaja,
+    puedeYaLlego: Boolean,
+    puedeCancelar: Boolean,
+    sinConexion: Boolean,
+    ocupado: Boolean,
+    onYaLlego: () -> Unit,
+    onCancelar: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val espacio = AvoqadoTheme.spacing
+    Card(
+        modifier = modifier.fillMaxWidth().testTag("guardado-${guardado.guardadoId}"),
+        shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        Column(Modifier.padding(espacio.lg), verticalArrangement = Arrangement.spacedBy(espacio.sm)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    buildAnnotatedString {
+                        append("Folio ")
+                        withStyle(SpanStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)) { append(guardado.folio) }
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                guardado.desenlace?.let { d ->
+                    // Etiqueta neutra del tema (nunca rojo): ya no hay nada que hacer con él.
+                    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.testTag("guardado-desenlace-${guardado.guardadoId}")) {
+                        Text(
+                            if (d == DesenlaceDeGuardado.VENCIDO) TextosPedidosEnLinea.VENCIO else TextosPedidosEnLinea.CANCELADO,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = espacio.sm, vertical = espacio.xxs),
+                        )
+                    }
+                }
+            }
+            guardado.nombre?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+            guardado.renglones.forEach { r ->
+                Column {
+                    Text("${r.cantidad} × ${nombreDelRenglon(r)}", style = MaterialTheme.typography.bodyMedium)
+                    r.extras.forEach { (nombre, veces) ->
+                        Text(
+                            if (veces > 1) "+ $nombre × $veces" else "+ $nombre",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = espacio.md),
+                        )
+                    }
+                    r.nota?.takeIf { it.isNotBlank() }?.let { Text(TextosPedidosEnLinea.notaDelPedido(it), style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            Text(formatoPesos(guardado.totalCents), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            guardado.valeHasta?.let {
+                Text(
+                    TextosPedidosEnLinea.valeHastaLas(horaDelNegocio(it)),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (guardado.desenlace == null) {
+                if (puedeYaLlego) {
+                    Button(
+                        onClick = onYaLlego,
+                        enabled = yaLlegoHabilitado(guardado, puedeYaLlego, sinConexion, ocupado),
+                        modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("ya-llego-${guardado.guardadoId}"),
+                    ) { Text(textoDeYaLlego(ocupado, sinConexion)) }
+                }
+                if (puedeCancelar) {
+                    // 16 dp de «Ya llegó» (8 del renglón + 8 de aquí). Sin red en gris y con su porqué: nunca se esconde.
+                    TextButton(
+                        onClick = onCancelar,
+                        enabled = !sinConexion && !ocupado,
+                        modifier = Modifier.padding(top = espacio.sm).heightIn(min = ALTO_MINIMO).testTag("cancelar-guardado-${guardado.guardadoId}"),
+                    ) {
+                        Text(
+                            if (sinConexion) TextosPedidosEnLinea.NECESITA_CONEXION else TextosPedidosEnLinea.CANCELAR_CONFIRMA,
+                            color = if (sinConexion) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** «Se prepara al llegar · N», su nota y las tarjetas (claves `h-al-llegar`, `guardado-…`, `guardados-mas`), dentro de la lista de folios. */
+internal fun LazyListScope.seccionAlLlegar(
+    guardados: List<GuardadoParaCaja>,
+    numero: Int,
+    guardadoHaceMin: Long?,
+    hayMas: Boolean,
+    totalDelServidor: Int,
+    sinConexion: Boolean,
+    cargandoMas: Boolean,
+    ocupados: Set<String>,
+    puedeYaLlego: Boolean,
+    puedeCancelar: Boolean,
+    onYaLlego: (GuardadoParaCaja) -> Unit,
+    onCancelar: (GuardadoParaCaja) -> Unit,
+    onCargarMas: () -> Unit,
+) {
+    item(key = "h-al-llegar") {
+        Column(Modifier.padding(top = AvoqadoTheme.spacing.sm), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xxs)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                Text(
+                    TextosPedidosEnLinea.seccionAlLlegar(numero),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("seccion-al-llegar"),
+                )
+                guardadoHaceMin?.let {
+                    Text(TextosPedidosEnLinea.deHaceMin(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(TextosPedidosEnLinea.NOTA_AL_LLEGAR, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    items(guardados, key = { "guardado-${it.guardadoId}" }) { g ->
+        GuardadoCard(
+            guardado = g,
+            puedeYaLlego = puedeYaLlego,
+            puedeCancelar = puedeCancelar,
+            sinConexion = sinConexion,
+            ocupado = "guardado:${g.guardadoId}" in ocupados,
+            onYaLlego = { onYaLlego(g) },
+            onCancelar = { onCancelar(g) },
+        )
+    }
+    if (hayMas) {
+        item(key = "guardados-mas") {
+            CargarMas(guardados.size, totalDelServidor, sinConexion || cargandoMas, "cargar-mas-al-llegar", onCargarMas)
+        }
+    }
+}
+
+/** «Cambió desde la noche…»: la caja confirma el total nuevo antes de cobrar. Los dos botones se apagan sin red (el VM tampoco manda). */
+@Composable
+internal fun DialogoDeCambioDeTotal(cambio: CambioPendiente, sinConexion: Boolean, onCobrar: () -> Unit, onNo: () -> Unit) {
+    AvoqadoDialog(
+        title = "Folio ${cambio.guardado.folio}",
+        description = textoDeCambioDeTotal(cambio.cambio),
+        onDismiss = onNo,
+        actionButton = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md)) {
+                OutlinedButton(onClick = onNo, modifier = Modifier.weight(1f).heightIn(min = ALTO_MINIMO).testTag("cambio-de-total-no")) {
+                    Text(TextosPedidosEnLinea.NO_COBRAR)
+                }
+                Button(
+                    onClick = onCobrar,
+                    enabled = !sinConexion,
+                    modifier = Modifier.weight(1f).heightIn(min = ALTO_MINIMO).testTag("cambio-de-total-cobrar"),
+                ) { Text(TextosPedidosEnLinea.cobrarMonto(pesosDelServidor(cambio.cambio.ahora))) }
+            }
+        },
+    ) {}
+}
+
+/** «¿Cancelar el pedido W4K7 de Ana? No se le cobra nada.» Siempre pregunta. */
+@Composable
+internal fun DialogoDeCancelarGuardado(guardado: GuardadoParaCaja, sinConexion: Boolean, onSi: () -> Unit, onNo: () -> Unit) {
+    AvoqadoDialog(
+        title = TextosPedidosEnLinea.CANCELAR_CONFIRMA,
+        description = TextosPedidosEnLinea.cancelarGuardadoPregunta(guardado.folio, guardado.nombre),
+        onDismiss = onNo,
+        actionButton = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md)) {
+                OutlinedButton(onClick = onNo, modifier = Modifier.weight(1f).heightIn(min = ALTO_MINIMO).testTag("cancelar-guardado-no")) {
+                    Text(TextosPedidosEnLinea.NO_CANCELAR)
+                }
+                Button(
+                    onClick = onSi,
+                    enabled = !sinConexion,
+                    modifier = Modifier.weight(1f).heightIn(min = ALTO_MINIMO).testTag("cancelar-guardado-si"),
+                ) { Text(TextosPedidosEnLinea.CANCELAR_CONFIRMA) }
+            }
+        },
+    ) {}
+}
