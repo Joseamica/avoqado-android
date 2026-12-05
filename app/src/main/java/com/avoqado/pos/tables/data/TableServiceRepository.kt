@@ -789,11 +789,11 @@ class TableServiceRepository @Inject constructor(
         put("targetTableId", kotlinx.serialization.json.JsonPrimitive(targetTableId))
     }.onFailure { Log.e(TAG, "❌ moveOrder failed: ${it.message}") }
 
-    /** "Asignar": reassigns the OPEN check to another waiter (tips/corte follow). */
-    suspend fun assignOrder(venueId: String, orderId: String, staffId: String): Result<Unit> = runCatching {
+    /** "Asignar": reassigns the OPEN check to another waiter (tips/corte follow). D24: sin red queda [Aplicado.AL_SINCRONIZAR]. */
+    suspend fun assignOrder(venueId: String, orderId: String, staffId: String): Result<Aplicado> = runCatching {
         apiService.assignOrder(venueId, orderId, AssignOrderRequest(staffId))
-        Unit
-    }.orQueueOffline(venueId, "ASSIGN_ORDER", Unit) {
+        Aplicado.AHORA
+    }.orQueueOffline(venueId, "ASSIGN_ORDER", Aplicado.AL_SINCRONIZAR) {
         putOrderRef(orderId)
         put("staffId", kotlinx.serialization.json.JsonPrimitive(staffId))
     }.onFailure { Log.e(TAG, "❌ assignOrder failed: ${it.message}") }
