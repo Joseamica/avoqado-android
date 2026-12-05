@@ -283,7 +283,7 @@ class OnlineOrdersViewModel internal constructor(
     val porCobrar: StateFlow<ListaPorCobrar?> = _porCobrar.asStateFlow()
 
     /** Tienda web (plan o pedidos web abiertos): las cuatro secciones y la pausa. */
-    val muestraTienda: Boolean get() = tienePlan() || hayPedidosAbiertos()
+    val muestraTienda: Boolean get() = tienePlan() || hayPedidosAbiertos() || seccionAlLlegarVisible(_porPagar.value)
 
     /** Canal de reparto (plan) o pedidos de reparto por cobrar ya vistos: la sección «Rappi · por cobrar» (R14). */
     val muestraReparto: Boolean get() = tieneCanalDeReparto() || _porCobrar.value?.pedidos?.isNotEmpty() == true
@@ -409,10 +409,14 @@ class OnlineOrdersViewModel internal constructor(
 
     private fun claveDe(g: GuardadoParaCaja) = "guardado:${g.guardadoId}"
 
+    private fun dejarRevisar(g: GuardadoParaCaja) {
+        _aviso.value = TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA
+        _porRevisar.value = g
+    }
+
     /** Tras «Ya llegó» o cancelar: la página 1 y, si hay búsqueda, otra vez el SERVIDOR (un guardado hallado sólo así no se queda vivo). */
     private suspend fun releerAlLlegar() {
         mutex.withLock { refrescarPorPagar(comoBandeja = false) }
-        buscarEnAlLlegar(_busqueda.value)
     }
 
     fun yaLlego(g: GuardadoParaCaja) {
@@ -422,8 +426,13 @@ class OnlineOrdersViewModel internal constructor(
     /** El `Revisar` del aviso «No se pudo confirmar si ya llegó» (no depende de que la tarjeta siga en la lista). Sin red, nada. */
     fun revisar() {
         val g = _porRevisar.value ?: return
-        mandarYaLlego(g, totalAceptado = null, quitar = null)
+        // Codex r1 #1: lo MISMO que se mandó la última vez (con el total que la caja aceptó), nunca otra vez sin tope.
+        val (total, quitar) = ultimoCuerpo[g.guardadoId] ?: (null to null)
+        mandarYaLlego(g, totalAceptado = total, quitar = quitar)
     }
+
+    /** guardadoId -> el último `totalAceptado`/`quitarBeneficios` mandado (para «Revisar»). */
+    private val ultimoCuerpo = mutableMapOf<String, Pair<String?, List<String>?>>()
 
     /** «Cobrar $90.00»: el MISMO «Ya llegó» con el total que vio la caja (el texto `ahora` tal cual) y lo que se quita. */
     fun cobrarConElTotalNuevo() {
@@ -443,6 +452,7 @@ class OnlineOrdersViewModel internal constructor(
         val clave = claveDe(g)
         if (!puedeYaLlego || _sinConexion.value || clave in _ocupados.value) return false
         _ocupados.value = _ocupados.value + clave
+        ultimoCuerpo[g.guardadoId] = totalAceptado to quitar
         viewModelScope.launch {
             var entregada = false
             try {
@@ -466,31 +476,40 @@ class OnlineOrdersViewModel internal constructor(
         _porRevisar.value = if (r == ResultadoYaLlego.SinRespuesta) g else _porRevisar.value?.takeIf { it.guardadoId != g.guardadoId }
         when (r) {
             is ResultadoYaLlego.Cobrar -> {
-                // La cuenta ya existe: se cobra como cualquier folio. Primero la página 1 (el latido va: la caja está atendiendo).
-                val pedido = mutex.withLock {
-                    refrescarPorPagar(comoBandeja = true)
-                    buscarEnAlLlegar(_busqueda.value)
-                    _porPagar.value?.porPagar?.firstOrNull { it.orderId == r.orderId }
-                } ?: try {
-                    repositorio.pedidoEnLinea(r.orderId).getOrNull()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
+                // Codex r1 #5: este aparato ya abre ese folio (p. ej. un «Cobrar» de su tarjeta): ese cobro sigue, éste no.
+                if (r.orderId in _ocupados.value) return false
+                // Codex r1 #5: desde ya, la llave del folio (la que mira su «Cobrar»): el folio sale en la lista antes de abrir el cobro.
+                _ocupados.value = _ocupados.value + r.orderId
+                val pedido = try {
+                    // La cuenta ya existe: se cobra como cualquier folio. Primero la página 1 (el latido va: la caja está atendiendo).
+                    mutex.withLock {
+                        refrescarPorPagar(comoBandeja = true)
+                        _porPagar.value?.porPagar?.firstOrNull { it.orderId == r.orderId }
+                    } ?: try {
+                        repositorio.pedidoEnLinea(r.orderId).getOrNull()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                } finally {
+                    // Sin espera entre soltarla y `cobrarFolio`, que la vuelve a tomar en el mismo paso.
+                    _ocupados.value = _ocupados.value - r.orderId
                 }
                 if (pedido == null) {
                     // La cuenta nació pero no se pudo leer: no se adivina; «Revisar» vuelve a preguntar y el SERVIDOR dice dónde quedó.
-                    _aviso.value = TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA
-                    _porRevisar.value = g
+                    dejarRevisar(g)
                     return false
                 }
-                val avisoAntes = _aviso.value
                 cobrarFolio(pedido, alTerminar = {
                     _ocupados.value = _ocupados.value - clave
-                    // Otro cobro ya estaba abierto (o se abrió mientras): la cuenta ya existe y espera en «Por pagar».
                     val abierto = _cobroAbierto.value
-                    if (abierto != null && abierto.orderId != r.orderId && _aviso.value == avisoAntes) {
-                        _aviso.value = TextosPedidosEnLinea.folioYaEnPorPagar(r.folio)
+                    when {
+                        abierto?.orderId == r.orderId -> Unit // se abrió su cobro
+                        // Otro cobro ya estaba abierto (o se abrió mientras): la cuenta ya existe y espera en «Por pagar».
+                        abierto != null -> _aviso.value = TextosPedidosEnLinea.folioYaEnPorPagar(r.folio)
+                        // Codex r1 #3 y #5: cualquier otra salida (saldo, sin red, permisos) deja «Revisar», nunca el aviso heredado.
+                        else -> dejarRevisar(g)
                     }
                 })
                 return true
@@ -531,10 +550,7 @@ class OnlineOrdersViewModel internal constructor(
             }
             // Ya había llegado a caja: el «Ya llegó» del MISMO guardado dice dónde quedó (sigue su fila). Si no sale (se fue la red),
             // queda «Revisar», como un «Ya llegó» sin respuesta.
-            if (yaLlegoACaja && !mandarYaLlego(g, totalAceptado = null, quitar = null)) {
-                _aviso.value = TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA
-                _porRevisar.value = g
-            }
+            if (yaLlegoACaja && !mandarYaLlego(g, totalAceptado = null, quitar = null)) dejarRevisar(g)
         }
     }
 
@@ -644,6 +660,8 @@ class OnlineOrdersViewModel internal constructor(
      * pantalla es la bandeja visible Y la persona cobra (`payments:create`): el servidor lo vuelve a comprobar.
      */
     private suspend fun refrescarPorPagar(comoBandeja: Boolean) {
+        // Codex r1 #6: con una búsqueda activa, cada lectura también la repite (un guardado que otra caja convirtió sale de ahí).
+        buscarEnAlLlegar(_busqueda.value)
         // R105 (c): una lectura nueva corta el recorrido de páginas extra de la anterior (y su resultado ya no se publica).
         val generacion = ++generacionDeFolios
         trabajoDeExtras?.cancel()
@@ -954,7 +972,8 @@ class OnlineOrdersViewModel internal constructor(
      */
     suspend fun mientrasSeVe() {
         paginasExtra = 0
-        _aviso.value = null
+        // Codex r1 #4: «Revisar» sobrevive a volver a la app (es la única salida si la tarjeta ya no está).
+        _aviso.value = if (_porRevisar.value != null) TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA else null
         while (true) {
             // Sólo este ciclo (pantalla a la vista) manda la cabecera de latido, y sólo si la ventana se ve (R13).
             refrescar(comoBandeja = ventanaALaVista.value)

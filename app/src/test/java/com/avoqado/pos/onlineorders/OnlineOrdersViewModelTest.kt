@@ -898,6 +898,7 @@ class OnlineOrdersViewModelTest {
         actualizar: Boolean = true,
         cancelar: Boolean = true,
         efectivo: com.avoqado.pos.payment.data.EfectivoDelPedido = com.avoqado.pos.payment.data.EfectivoDelPedido.NINGUNO,
+        permisoCobrar: () -> Boolean = { cobrar },
     ): OnlineOrdersViewModel {
         coEvery { repo.inbox(any(), any(), any()) } returns Result.success(bandeja())
         return OnlineOrdersViewModel(
@@ -906,11 +907,14 @@ class OnlineOrdersViewModelTest {
             permisoCancelar = { cancelar },
             tienePlan = { true },
             hayPedidosAbiertos = { true },
-            permisoCobrar = { cobrar },
+            permisoCobrar = permisoCobrar,
             efectivoDelPedido = { efectivo },
-            leerPorPagar = { _, seccion, _ -> lecturasAL += seccion; lecturaAL },
+            leerPorPagar = { _, seccion, _ -> lecturasAL += seccion; compuertaAL?.await(); lecturaAL },
         )
     }
+
+    /** Si no es null, cada lectura de «Por pagar» espera a que se complete (para mirar la ventana de en medio). */
+    private var compuertaAL: CompletableDeferred<Unit>? = null
 
     private val llave = "guardado:g1"
 
@@ -1024,7 +1028,9 @@ class OnlineOrdersViewModelTest {
         coEvery { repo.saldoDelPedido("o1") } returns Result.failure(IllegalStateException("500"))
         vm2.yaLlego(guardado()); advanceUntilIdleAL()
         assertNull(vm2.cobroAbierto.value)
-        assertEquals(TextosPedidosEnLinea.SALDO_NO_LEIDO, vm2.aviso.value)
+        // Codex r1 #3: desde «Ya llegó» nunca el aviso heredado con «Entendido»: «Revisar».
+        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm2.aviso.value)
+        assertEquals("g1", vm2.porRevisar.value?.guardadoId)
         assertFalse(llave in vm2.ocupados.value)
 
         // Dinero sin confirmar de este aparato (efectivo en la cola): no abre, avisa y suelta la llave.
@@ -1033,7 +1039,8 @@ class OnlineOrdersViewModelTest {
         vm3.descubrirPorPagar()
         vm3.yaLlego(guardado()); advanceUntilIdleAL()
         assertNull(vm3.cobroAbierto.value)
-        assertEquals(TextosPedidosEnLinea.COBRO_EN_EFECTIVO_GUARDADO, vm3.aviso.value)
+        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm3.aviso.value)
+        assertEquals("g1", vm3.porRevisar.value?.guardadoId)
         assertFalse(llave in vm3.ocupados.value)
     }
 
@@ -1428,6 +1435,112 @@ class OnlineOrdersViewModelTest {
         vm.buscarFolio("ana"); advanceUntilIdleAL()
         coVerify(exactly = 0) { repo.porPagar(any(), "alLlegar", any(), any(), any()) }
         assertNull(vm.coincidenciasAlLlegar.value)
+    }
+
+    // MARK: - «Se prepara al llegar» · Codex r1
+
+    @Test
+    fun revisarRepiteElUltimoCuerpo() = runTest(dispatcher) {
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null) } returns
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.CambioDeTotal("90.00", "80.00", listOf("PUNTOS"), false)
+        coEvery { repo.yaLlego("g1", "80.00", listOf("PUNTOS")) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        vm.cobrarConElTotalNuevo(); advanceUntilIdleAL()
+        assertEquals("g1", vm.porRevisar.value?.guardadoId)
+
+        vm.revisar(); advanceUntilIdleAL()
+
+        coVerify(exactly = 2) { repo.yaLlego("g1", "80.00", listOf("PUNTOS")) }
+        coVerify(exactly = 1) { repo.yaLlego("g1", null, null) }
+    }
+
+    @Test
+    fun sinRedYSinCopiaTrasCobrarDejaRevisar() = runTest(dispatcher) {
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null) } coAnswers {
+            lecturaAL = Result.success(listaAL(porPagar = listOf(folioO1)))
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Cobrar("o1", "W4K7")
+        }
+        coEvery { repo.saldoDelPedido("o1") } returns Result.failure(IOException("sin red"))
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertNull(vm.cobroAbierto.value)
+        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm.aviso.value)
+        assertEquals("g1", vm.porRevisar.value?.guardadoId)
+        assertFalse(llave in vm.ocupados.value)
+    }
+
+    @Test
+    fun revisarSobreviveAlVolverALaApp() = runTest(dispatcher) {
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm.aviso.value)
+
+        // La app va a segundo plano y vuelve: el sondeo arranca otra vez.
+        val sondeo = launch { vm.mientrasSeVe() }
+        runCurrent()
+        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm.aviso.value)
+        assertEquals("g1", vm.porRevisar.value?.guardadoId)
+        sondeo.cancel()
+    }
+
+    @Test
+    fun cobrarManualNoSeAdelantaMientrasYaLlegoAbre() = runTest(dispatcher) {
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null) } coAnswers {
+            lecturaAL = Result.success(listaAL(porPagar = listOf(folioO1)))
+            compuertaAL = CompletableDeferred()
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Cobrar("o1", "W4K7")
+        }
+        coEvery { repo.saldoDelPedido("o1") } returns Result.success(com.avoqado.pos.onlineorders.domain.SaldoDelPedido(8400))
+        vm.yaLlego(guardado()); runCurrent()
+        assertTrue("la llave del folio ya se tomó", "o1" in vm.ocupados.value)
+        vm.cobrarFolio(folioO1); runCurrent()
+        compuertaAL!!.complete(Unit); compuertaAL = null
+        advanceUntilIdleAL()
+        assertEquals("o1", vm.cobroAbierto.value?.orderId)
+        coVerify(exactly = 1) { repo.saldoDelPedido("o1") }
+        assertFalse("o1" in vm.ocupados.value)
+        assertFalse(llave in vm.ocupados.value)
+    }
+
+    @Test
+    fun permisoQuitadoAMitadDejaRevisar() = runTest(dispatcher) {
+        var cobra = true
+        val vm = armarAlLlegar(permisoCobrar = { cobra })
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null) } coAnswers {
+            lecturaAL = Result.success(listaAL(porPagar = listOf(folioO1)))
+            cobra = false
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Cobrar("o1", "W4K7")
+        }
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertNull(vm.cobroAbierto.value)
+        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm.aviso.value)
+        assertEquals("g1", vm.porRevisar.value?.guardadoId)
+        assertFalse(llave in vm.ocupados.value)
+        assertFalse("o1" in vm.ocupados.value)
+    }
+
+    @Test
+    fun elSondeoRepiteLaBusqueda() = runTest(dispatcher) {
+        lecturaAL = Result.success(listaAL(listOf(guardado("g1", nombre = "Luis"))))
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.porPagar(false, "alLlegar", null, any(), "W3X") } returns
+            Result.success(listaAL(listOf(guardado("g3", "W3X3", "Ana")), coincidencias = 1))
+        vm.buscarFolio("W3X"); advanceUntilIdleAL()
+        assertEquals(listOf("g3"), vm.coincidenciasAlLlegar.value?.alLlegar?.map { it.guardadoId })
+
+        // Otra caja lo convirtió: la siguiente lectura normal también vuelve a buscar.
+        coEvery { repo.porPagar(false, "alLlegar", null, any(), "W3X") } returns Result.success(listaAL(coincidencias = 0))
+        vm.reintentarFolios(); advanceUntilIdleAL()
+        assertEquals(emptyList<String>(), vm.coincidenciasAlLlegar.value?.alLlegar?.map { it.guardadoId })
     }
 
     /** `advanceUntilIdle` sin el compás infinito de la pantalla (aquí nadie llama `mientrasSeVe`). */

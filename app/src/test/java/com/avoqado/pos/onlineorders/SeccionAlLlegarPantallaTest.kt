@@ -56,7 +56,7 @@ class SeccionAlLlegarPantallaTest {
         CursoresPorPagar(null, null, null), alLlegar = g.toList(),
     )
 
-    private fun armar(lista: ListaPorPagar, tienePlan: Boolean = true): OnlineOrdersViewModel {
+    private fun armar(lista: ListaPorPagar, tienePlan: Boolean = true, vigilanteVio: Boolean = true): OnlineOrdersViewModel {
         val repo = mockk<OnlineOrdersRepository>()
         coEvery { repo.inbox(any(), any(), any()) } returns Result.success(
             Inbox(Instant.parse("2026-12-05T10:00:00Z"), 0, 0, 0, emptyList(), false, false, null),
@@ -66,7 +66,7 @@ class SeccionAlLlegarPantallaTest {
             permisoActualizar = { true },
             permisoCancelar = { true },
             tienePlan = { tienePlan },
-            hayPedidosAbiertos = { true }, // el vigilante lo prende con guardados (`hayAlLlegar`)
+            hayPedidosAbiertos = { vigilanteVio }, // el vigilante lo prende con guardados (`hayAlLlegar`)
             permisoCobrar = { true },
             leerPorPagar = { _, _, _ -> Result.success(lista) },
             foliosGuardados = { lista },
@@ -90,6 +90,16 @@ class SeccionAlLlegarPantallaTest {
     @Test
     fun sinPlanTambienSeVeLaSeccionYNoElTeaser() {
         val vm = armar(lista(guardado("g1", "W4K7")), tienePlan = false)
+        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Se prepara al llegar · 1").assertExists()
+        rule.onNodeWithTag("teaser-pedidos").assertDoesNotExist()
+    }
+
+    @Test
+    fun sinPlanYSinRespuestaDelVigilanteLaListaPropiaQuitaElCandado() {
+        // Codex r1 #7: el vigilante todavía no contesta; la pantalla ya tiene guardados (de su copia o del SERVIDOR).
+        val vm = armar(lista(guardado("g1", "W4K7")), tienePlan = false, vigilanteVio = false)
         rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
         rule.waitForIdle()
         rule.onNodeWithText("Se prepara al llegar · 1").assertExists()
