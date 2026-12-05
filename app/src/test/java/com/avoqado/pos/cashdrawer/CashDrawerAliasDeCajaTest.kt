@@ -198,7 +198,7 @@ class CashDrawerAliasDeCajaTest {
         val sinRed = repo(almacen, cliente(), dao)
         val cajaA = sinRed.openSession(100_000).id
         val llaveA = llaveDeLaApertura(almacen, cajaA)
-        sinRed.closeSession(100_000, null)
+        sinRed.closeSession(cajaA, 100_000, null)
         val cajaB = sinRed.openSession(50_000).id
         val conRed = repo(almacen, cliente(
             "/cash-drawer/current" to (200 to {

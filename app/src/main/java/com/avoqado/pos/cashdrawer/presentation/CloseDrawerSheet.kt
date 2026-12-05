@@ -40,6 +40,9 @@ import com.avoqado.pos.designsystem.theme.Error
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
+/** Lo que dice la hoja mientras el cierre va en camino ([CashDrawerViewModel.cerrandoCaja]). */
+internal const val GUARDANDO_EL_CIERRE = "Guardando el cierre…"
+
 /** Cuántos retiros se listan en la hoja antes de resumir «y N más». */
 private const val RETIROS_VISIBLES = 4
 
@@ -57,19 +60,22 @@ fun CloseDrawerSheet(
      */
     retiros: List<RetiroDelDia> = emptyList(),
     efectivoCobradoCents: Int = 0,
+    /**
+     * El cierre va en camino ([CashDrawerViewModel.cerrandoCaja]): el botón se apaga. Si falla (Codex llave r5 #4: la cola no lo
+     * guardó en WINDOWS), vuelve a prenderse con el importe capturado para reintentar aquí mismo.
+     */
+    cerrando: Boolean = false,
 ) {
     var amountText by remember { mutableStateOf("") }
     var noteText by remember { mutableStateOf("") }
-    var closed by remember { mutableStateOf(false) }
     var sospechaPendiente by remember { mutableStateOf<SospechaDeConteo?>(null) }
 
     // P2 Codex: `toInt()` TRUNCA — $128.14 → 12813.999… → $128.13 y un centavo de faltante inventado. iOS redondea.
     val actualCents = ((amountText.toDoubleOrNull() ?: 0.0) * 100).roundToInt()
 
     fun confirmar() {
-        // Doble toque (visto en /full-testing 27-ago): mandaba DOS cierres; el server
-        // salvaba con su CAS, pero el botón debe apagarse tras el primero.
-        closed = true
+        // Doble toque (visto en /full-testing 27-ago): el botón se apaga con [cerrando] y el ViewModel ignora un segundo cierre en
+        // vuelo ([CashDrawerViewModel.closeSession]).
         val note = noteText.ifBlank { null }
         onConfirm(actualCents, note)
         onClosed?.invoke(actualCents)
@@ -159,7 +165,7 @@ fun CloseDrawerSheet(
                     val sospecha = ConteoSospechoso.evaluar(actualCents, retiros, efectivoCobradoCents)
                     if (sospecha != null) sospechaPendiente = sospecha else confirmar()
                 },
-                enabled = !closed && amountText.isNotBlank() && amountText.toDoubleOrNull() != null,
+                enabled = !cerrando && amountText.isNotBlank() && amountText.toDoubleOrNull() != null,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Error,
@@ -173,6 +179,16 @@ fun CloseDrawerSheet(
                     text = "Cerrar caja",
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            // W2 (prueba en la D3): con el botón gris la cajera sabe que su toque sí entró y no toca otra vez.
+            if (cerrando) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                Text(
+                    text = GUARDANDO_EL_CIERRE,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
