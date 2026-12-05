@@ -3764,6 +3764,10 @@ class CashDrawerRepository @Inject constructor(
     private fun idsRelacionados(sessionId: String): Set<String> =
         idsDeLaCaja(sessionId).toSet() + aliasDeCajas().filter { it.servidor == sessionId }.map { it.local }
 
+    /** El servidor rechazó el CIERRE de esta caja (403…): la fila quedó cerrada en el aparato, pero ese conteo no es el cierre (D6). */
+    fun cierreRechazado(sessionId: String): Boolean =
+        pendientes().any { it.kind == "CLOSE" && it.rechazadaEn != null && it.sessionId in idsRelacionados(sessionId) }
+
     /** Bajo el candado de los escritores, como [pendientesDe] (Codex r1 #1). */
     private fun cajasYaCerradas(): List<CajaYaCerrada> = synchronized(candadoDeLaCola) {
         try {

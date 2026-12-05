@@ -28,7 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.cashdrawer.data.CierreConFondo
 import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
+import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
@@ -83,6 +85,15 @@ fun DailyReportView(
      * Testarudo, 28-sep-2026: un «Faltante $145» que no existía, sin ninguna pista de por qué.
      */
     sinConfirmar: Boolean = false,
+    /**
+     * Cierre con fondo (D6): sólo la pantalla que sale justo al cerrar trae la cuenta, y con ella la orden de retirar. Se calcula con lo que
+     * confirmó la hoja, nunca con la nota; el historial y la reimpresión lo dejan en `null`.
+     */
+    cuentaRecienCerrada: CuentaDelCierre? = null,
+    /** Quién puede sacar el retiro del cajón: si no, la orden dice «Entrega … al gerente». */
+    puedeRetirar: Boolean = true,
+    /** El servidor rechazó este cierre: el recuadro no manda retirar ([CierreConFondo.textoDelRecuadro]). */
+    cierreRechazado: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -312,6 +323,22 @@ fun DailyReportView(
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
             }
 
+            if (cuentaRecienCerrada != null && !isPartial) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
+                ) {
+                    Text(
+                        text = CierreConFondo.textoDelRecuadro(cuentaRecienCerrada, puedeRetirar, conteoNoGuardado, cierreRechazado),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(AvoqadoTheme.spacing.lg),
+                    )
+                }
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+            }
+
             // Cash movements section
             ReportSectionTitle(text = "Movimientos de efectivo")
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
@@ -441,6 +468,11 @@ fun DailyReportView(
                             valueColor = diffColor,
                             isBold = true,
                         )
+                        // Cierre con fondo (D6): dos renglones de registro, leídos de la nota; nunca órdenes.
+                        CierreConFondo.cuentaDeLaNota(session.closingNote)?.let {
+                            ReportRow(label = CierreConFondo.RENGLON_FONDO, value = formatCurrency(it.fondoCents))
+                            ReportRow(label = CierreConFondo.RENGLON_RETIRO, value = formatCurrency(it.retiroCents))
+                        }
                     }
                     if (sinConfirmar) {
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))

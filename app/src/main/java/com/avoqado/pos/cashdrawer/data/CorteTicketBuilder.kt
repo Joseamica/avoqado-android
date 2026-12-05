@@ -388,6 +388,11 @@ object CorteTicketBuilder {
             if (sinConfirmar && diff != 0) p.printTwoColumns(ETIQUETA_POR_CONFIRMAR_TICKET, (if (diff > 0) "+" else "") + money(diff))
             else p.printTwoColumns(etiquetaDeDiferencia(diff, sinConfirmar = false), money(kotlin.math.abs(diff)))
             p.setBold(false)
+            // Cierre con fondo (D6): dos renglones de registro leídos de la nota; el papel nunca da órdenes.
+            CierreConFondo.cuentaDeLaNota(session.closingNote)?.let {
+                p.printTwoColumns(CierreConFondo.RENGLON_FONDO, money(it.fondoCents))
+                p.printTwoColumns(CierreConFondo.RENGLON_RETIRO, money(it.retiroCents))
+            }
             // En dos renglones: cabe en el papel de 58 mm.
             conteoNoGuardado?.split(": ", limit = 2)?.let { partes -> partes.forEachIndexed { i, t -> p.printLine(if (i < partes.lastIndex) "$t:" else t) } }
         }
