@@ -26,6 +26,7 @@ import com.avoqado.pos.pos.data.soloVendedores
 import com.avoqado.pos.pos.data.SavedCartsRepository
 import com.avoqado.pos.pos.data.StaffMember
 import com.avoqado.pos.pos.data.StaffRepository
+import com.avoqado.pos.pos.data.model.AutorizacionDeCuenta
 import com.avoqado.pos.pos.data.model.CambioDePrecio
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -190,6 +191,12 @@ data class CartState(
     val autorizacionDelDescuento: com.avoqado.pos.pos.data.model.AutorizacionDelDescuento? = null,
     /** D2: clientes (por id) a los que en ESTA venta se les quitó su descuento («Quitar» u otro descuento encima): no vuelve solo. */
     val descuentosDeClienteQuitados: Set<String> = emptySet(),
+    /**
+     * 🔴 DINERO (D6, hz:1d10e3f9:D6). El PIN del gerente que pidió al TOCAR un descuento de cuenta quien no tiene «Aplicar
+     * descuentos»: atado a ESE descuento ([AutorizacionDeCuenta.etiqueta]) y hasta su tope. Viaja en el cuerpo de la venta; el SERVIDOR
+     * lo ata a esa venta. No se guarda con el carrito: un carrito restaurado lo vuelve a pedir al cobrar. Muere con la venta.
+     */
+    val autorizacionDeCuenta: AutorizacionDeCuenta? = null,
 ) {
     /** La venta para la máquina de efectivo (Codex código r1 #2): sobrevive a «Restaurar» la copia guardada. */
     val llaveParaLaMaquina: String get() = llaveDeLaMaquina ?: identidadDeVenta
@@ -241,9 +248,32 @@ data class CartState(
             it.couponCode == null && it.source == null && orderDiscountCents > 0 && (it.pideAprobacion || ID_DEL_CATALOGO.matches(it.id))
         }?.id
 
-    /** D2: el token del PIN de ESE descuento, si lo hay. Va en el cuerpo de la venta, nunca en el encabezado ni en la llave. */
+    /**
+     * D2: el token del PIN de ESE descuento, si lo hay. Va en el cuerpo de la venta, nunca en el encabezado ni en la llave.
+     * D6: o el del descuento de cuenta libre, si es de ESTE descuento y alcanza su monto.
+     */
     val autorizacionQueViaja: String?
         get() = autorizacionDelDescuento?.takeIf { it.discountId == descuentoDelClienteQueViaja }?.token
+            ?: autorizacionDeCuenta?.takeIf { pinDeCuentaAlcanza }?.token
+
+    /**
+     * D6 (hz:1d10e3f9:D6): el descuento de CUENTA que el SERVIDOR juzga con «Aplicar descuentos» (`discounts:apply`): el del catálogo,
+     * el manual y la cortesía de toda la cuenta. No el cupón (D5), el referido ni el del cliente (traen `source`), ni el que pide
+     * aprobación (D4: «Aplicar descuentos en TPV» ya lo incluye).
+     */
+    val descuentoDeCuentaLibre: Boolean
+        get() = orderDiscount?.let { it.couponCode == null && it.source == null && !it.pideAprobacion } == true && orderDiscountCents > 0
+
+    /** D6: la etiqueta de la llave del PIN, la misma que lee el SERVIDOR: el id del catálogo que viaja o `manual`. */
+    val etiquetaDeCuenta: String get() = descuentoDeCatalogoQueViaja ?: "manual"
+
+    /** D6: el PIN que trae el carrito es de ESTE descuento y su tope alcanza el monto de AHORA (la cuenta pudo crecer). */
+    val pinDeCuentaAlcanza: Boolean
+        get() = descuentoDeCuentaLibre &&
+            autorizacionDeCuenta?.let { it.etiqueta == etiquetaDeCuenta && orderDiscountCents <= it.topeCents } == true
+
+    /** D6: sin «Aplicar descuentos» ([conPermiso] false) y sin un PIN que alcance, la venta pide el PIN de un gerente al cobrar. */
+    fun descuentoDeCuentaPideGerente(conPermiso: Boolean): Boolean = descuentoDeCuentaLibre && !conPermiso && !pinDeCuentaAlcanza
 
     /**
      * 🔴 DINERO. Las líneas con el precio que decidió el servidor ([aplicarCambiosDePrecio]). Con [cambios] vacío devuelve el
@@ -539,6 +569,18 @@ const val CORTESIA_NO_PAGAR_DESPUES =
     "Este descuento deja la cuenta en \$0: es una cortesía. Cóbrala para que un gerente la autorice con su PIN, o quita el descuento."
 /** D4: el id de una fila del catálogo (cuid v1 del SERVIDOR). Los descuentos que arma la caja llevan prefijo (`manual_`, `cortesia_`…). */
 private val ID_DEL_CATALOGO = Regex("^c[a-z0-9]{24}$")
+
+/** D6: quien no tiene «Aplicar descuentos» toca un descuento de cuenta sin red: el gerente no puede autorizarlo. */
+const val DESCUENTO_DE_CUENTA_SIN_RED =
+    "Sin conexión: este descuento necesita internet para que lo autorice un gerente. Aplícalo cuando vuelva la red."
+
+/** D6: lo mismo con el PIN de gerente apagado en el negocio. */
+const val DESCUENTO_DE_CUENTA_SIN_PERMISO =
+    "Tu puesto no puede aplicar descuentos. Pide a alguien con el permiso «Aplicar descuentos» que lo aplique con su sesión."
+
+/** D6: «Pagar después» con un descuento de cuenta sin el permiso y sin un PIN que alcance (la cuenta creció, carrito restaurado). */
+const val DESCUENTO_NO_PAGAR_DESPUES =
+    "Este descuento lo autoriza un gerente. Vuelve a ponerlo para pedir su código, cobra la venta, o quita el descuento."
 
 /** D4: «Pagar después» con un descuento que pide aprobación, sin el permiso. */
 const val APROBACION_NO_PAGAR_DESPUES =
@@ -2275,6 +2317,17 @@ class CartViewModel @Inject constructor(
     fun applyOrderDiscount(discount: Discount?, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null) {
         if (cobroLoImpide()) return
         if (_cartState.value.items.any { it.locked }) return
+        // D6: sin «Aplicar descuentos», el descuento se pone con el PIN de un gerente (como Square); sin red o sin PIN, se dice.
+        if (discount != null && pedirPinDelDescuentoDeCuenta(discount, motivo)) return
+        ponerDescuentoDeCuenta(discount, motivo, autorizacion = null)
+    }
+
+    /** Pone (o quita) el descuento de cuenta. [autorizacion]: el PIN del gerente para ESTE descuento (D6), o null. */
+    private fun ponerDescuentoDeCuenta(
+        discount: Discount?,
+        motivo: com.avoqado.pos.pos.domain.MotivoElegido?,
+        autorizacion: com.avoqado.pos.pos.data.model.AutorizacionDeCuenta?,
+    ) {
         // D2: quitar el del cliente desde la hoja de descuentos es su «Quitar»; otro descuento encima lo quita y lo dice.
         if (discount == null) quitarDescuentoDelCliente() else quitarElDelClientePorOtro()
         // Otro descuento es otra cuenta: el monto fijo del anterior ya no aplica. f998c8: su motivo tampoco (otro descuento, otro por qué).
@@ -2284,10 +2337,59 @@ class CartViewModel @Inject constructor(
                 descuentoDeCuentaCongelado = null,
                 orderDiscountReason = motivo?.motivo?.takeIf { discount != null },
                 orderDiscountReasonComment = motivo?.comentario?.takeIf { discount != null },
+                autorizacionDeCuenta = autorizacion,
             )
         }
         // D2: quitar un manual (o cupón) que estaba antes deja lugar al del cliente, si no se le quitó en esta venta.
         if (discount == null) ponerDescuentoDelClienteSiToca()
+    }
+
+    private var pidiendoPinDeCuenta = false
+
+    /**
+     * 🔴 DINERO (D6, hz:1d10e3f9:D6, «como Square»). Quien no tiene «Aplicar descuentos» toca un descuento de cuenta (del catálogo o
+     * manual): lo pone un gerente con su PIN, atado a ESE descuento y al monto de ahora (lo que ve el gerente en el teclado). Sin red o
+     * con el PIN apagado no se pone y se dice. No aplica al cupón, al referido ni al del cliente (sus candados), ni a la cortesía de
+     * toda la cuenta ni al que pide aprobación (sus PIN se piden al cobrar, con el de «Aplicar descuentos» si falta). true = se encargó.
+     */
+    private fun pedirPinDelDescuentoDeCuenta(discount: Discount, motivo: com.avoqado.pos.pos.domain.MotivoElegido?): Boolean {
+        if (discount.couponCode != null || discount.source != null || discount.pideAprobacion ||
+            discount.id.startsWith(CORTESIA_DE_CUENTA_PREFIJO) || puedeAplicarDescuentos()
+        ) return false
+        val estado = _cartState.value
+        val conEste = estado.copy(orderDiscount = discount, descuentoDeCuentaCongelado = null)
+        val monto = conEste.orderDiscountCents
+        if (monto <= 0) return false
+        if (!hayConexionConAvoqado()) {
+            _avisoDeDescuento.value = DESCUENTO_DE_CUENTA_SIN_RED
+            return true
+        }
+        val coordinador = managerOverrideCoordinator?.takeIf { pinPrendido() }
+        if (coordinador == null) {
+            _avisoDeDescuento.value = DESCUENTO_DE_CUENTA_SIN_PERMISO
+            return true
+        }
+        if (pidiendoPinDeCuenta) return true
+        val etiqueta = conEste.etiquetaDeCuenta
+        val llave = "descuento-cuenta:$etiqueta:$monto"
+        val venta = estado.identidadDeVenta
+        pidiendoPinDeCuenta = true
+        viewModelScope.launch {
+            val token = try {
+                if (coordinador.preauthorize(PERMISO_DESCUENTO_DEL_CLIENTE, llave, "Descuento: ${discount.name} −${formatCents(monto)}")) {
+                    coordinador.tomarPreautorizado(PERMISO_DESCUENTO_DEL_CLIENTE, llave)
+                } else {
+                    null
+                }
+            } finally {
+                pidiendoPinDeCuenta = false
+            }
+            // Canceló o venció; o ya es otra venta, o el cobro ya se abrió: no se pone nada.
+            if (token == null || _cartState.value.identidadDeVenta != venta || cobroLoImpide()) return@launch
+            if (_cartState.value.items.any { it.locked }) return@launch
+            ponerDescuentoDeCuenta(discount, motivo, com.avoqado.pos.pos.data.model.AutorizacionDeCuenta(token, monto, etiqueta))
+        }
+        return true
     }
 
     fun setOrderNote(note: String?) {
@@ -4008,6 +4110,8 @@ class CartViewModel @Inject constructor(
         // D4: un descuento que pide aprobación, sin el permiso: el PIN del gerente no viaja en «Pagar después» (se pide al COBRAR).
         venta.pideAprobacionDeGerente && !com.avoqado.pos.core.domain.RoleManager(secureStorage).canApproveDiscounts ->
             APROBACION_NO_PAGAR_DESPUES
+        // D6: el descuento de cuenta sin «Aplicar descuentos» ni un PIN que alcance: se le pide al gerente al ponerlo o al cobrar.
+        venta.descuentoDeCuentaPideGerente(puedeAplicarDescuentos()) -> DESCUENTO_NO_PAGAR_DESPUES
         // 🔴 D2 (spec punto 18): el descuento del cliente sin permiso ni PIN suficiente (carrito restaurado por otra sesión, cuenta que
         // creció) no se manda: ni en línea ni a la fila sin red, donde subiría con el descuento sin nadie que lo autorizara.
         !venta.puedeCrearOrdenConDescuentoDelCliente(customerId, puedeAplicarDescuentos()) ->

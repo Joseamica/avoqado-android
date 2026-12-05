@@ -68,6 +68,8 @@ class PaymentFlowConSaldoTest {
         storage.guardarAjustesDeTarjetas("a",GiftCardsApi.json.encodeToString(AjustesDeTarjetas.serializer(),settings))
         every { roles.canReadGiftCards } returns true;every { roles.canRedeemGiftCards } returns true
         every { roles.hasVenuePermission("orders:create") } returns true
+        // D6: de fábrica la cajera tiene «Aplicar descuentos»; las pruebas de D6 se lo quitan.
+        every { roles.canApplyDiscounts } returns true
         coEvery { dao.forVenue(any()) } coAnswers { filasDelEfectivo.values.filter { it.venueId == firstArg<String>() } }
         coEvery { dao.findForVenue(any(), any()) } coAnswers {
             filasDelEfectivo[secondArg<String>()]?.takeIf { it.venueId == firstArg<String>() }

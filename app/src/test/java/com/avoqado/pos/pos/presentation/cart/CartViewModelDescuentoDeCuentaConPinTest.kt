@@ -1,0 +1,276 @@
+package com.avoqado.pos.pos.presentation.cart
+
+import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.areatickets.data.AreaTicketRepository
+import com.avoqado.pos.auth.data.AuthRepository
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
+import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.payment.data.OrderRepository
+import com.avoqado.pos.payment.data.PayLaterQueue
+import com.avoqado.pos.payment.data.model.CreateOrderRequest
+import com.avoqado.pos.payment.data.model.OrderItemRequest
+import com.avoqado.pos.pos.data.ActiveCartState
+import com.avoqado.pos.pos.data.ClassCheckoutSeed
+import com.avoqado.pos.pos.data.DiscountsRepository
+import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.pos.data.SavedCartsRepository
+import com.avoqado.pos.pos.data.StaffMember
+import com.avoqado.pos.pos.data.StaffRepository
+import com.avoqado.pos.pos.data.model.AutorizacionDeCuenta
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.data.model.Discount
+import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.ProductCategory
+import com.avoqado.pos.referrals.domain.usecase.CaptureReferralUseCase
+import com.avoqado.pos.referrals.domain.usecase.ValidateReferralUseCase
+import com.avoqado.pos.tables.data.TableSession
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+
+/**
+ * D6 (hz:1d10e3f9:D6): quien no tiene «Aplicar descuentos» toca un descuento de cuenta (del catálogo o manual) y lo pone un gerente con
+ * su PIN, atado a ESE descuento y al monto de ahora; sin red o con el PIN apagado no se pone y se dice. El token viaja en el cuerpo de
+ * la venta, y la venta de puros importes con descuento crea su orden para que el SERVIDOR la juzgue y la registre.
+ */
+class CartViewModelDescuentoDeCuentaConPinTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private val productsRepository = mockk<ProductsRepository>(relaxed = true)
+    private val discountsRepository = mockk<DiscountsRepository>(relaxed = true)
+    private val authRepository = mockk<AuthRepository>(relaxed = true)
+    private val secureStorage = mockk<SecureStorage>(relaxed = true)
+    private val staffRepository = mockk<StaffRepository>(relaxed = true)
+    private val classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true)
+    private val coordinador = mockk<ManagerOverrideCoordinator>(relaxed = true)
+    private val conectado = MutableStateFlow(true)
+    private val monitor = mockk<ConnectivityMonitor>(relaxed = true)
+
+    private var permisos: List<String> = listOf("orders:create")
+    private var pinPrendido = true
+
+    @Before
+    fun setup() {
+        every { productsRepository.products } returns MutableStateFlow<List<Product>>(emptyList())
+        every { productsRepository.categories } returns MutableStateFlow<List<ProductCategory>>(emptyList())
+        every { productsRepository.isLoading } returns MutableStateFlow(false)
+        every { discountsRepository.discounts } returns MutableStateFlow<List<Discount>>(emptyList())
+        every { authRepository.venueSwitched } returns MutableSharedFlow(extraBufferCapacity = 1)
+        every { classCheckoutSeed.consume() } returns null
+        every { secureStorage.venueId } returns "venue-1"
+        every { secureStorage.userId } returns "user-1"
+        every { secureStorage.userRole } returns "WAITER"
+        every { secureStorage.accessToken } returns "token"
+        every { secureStorage.giftCardRequestsJson } returns null
+        every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-99"
+        every { secureStorage.selectedStaffNameForCurrentVenue } returns "Mesero Prueba"
+        every { secureStorage.venuePermissions } answers { permisos }
+        every { secureStorage.managerPinOverrideEnabled } answers { pinPrendido }
+        every { monitor.isConnected } returns conectado
+        every { monitor.isServerReachable } returns MutableStateFlow(true)
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(listOf(StaffMember(id = "staff-99", firstName = "Mesero", lastName = "Prueba")))
+    }
+
+    private fun carrito(): CartViewModel = CartViewModel(
+        productsRepository = productsRepository,
+        discountsRepository = discountsRepository,
+        savedCartsRepository = SavedCartsRepository(PrefsDeDosCapas().context),
+        authRepository = authRepository,
+        secureStorage = secureStorage,
+        activeCartState = mockk<ActiveCartState>(relaxed = true),
+        orderRepository = mockk<OrderRepository>(relaxed = true),
+        staffRepository = staffRepository,
+        classCheckoutSeed = classCheckoutSeed,
+        validateReferralUseCase = mockk<ValidateReferralUseCase>(relaxed = true),
+        captureReferralUseCase = mockk<CaptureReferralUseCase>(relaxed = true),
+        planManager = PlanManager(secureStorage),
+        tableSession = TableSession(),
+        customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
+        areaTicketRepository = mockk<AreaTicketRepository>(relaxed = true),
+        walletScanRepository = mockk(relaxed = true),
+        connectivityMonitor = monitor,
+        payLaterQueue = mockk<PayLaterQueue>(relaxed = true),
+        managerOverrideCoordinator = coordinador,
+    )
+
+    private val playera = Product(id = "playera", name = "Playera", priceValue = 100.0)
+    private val ID_CATALOGO = "cmn3a6xr8000kn227eg8zeh50"
+    private val diezPorCiento = Discount(id = ID_CATALOGO, name = "10%", value = 10.0, type = "PERCENTAGE", scope = "ORDER")
+    private val manual = Discount(id = "manual_1733300000000", name = "Descuento manual", value = 15.0, type = "FIXED", scope = "ORDER")
+    private val llaveCatalogo = "descuento-cuenta:$ID_CATALOGO:1000"
+
+    private fun pinDelGerente(llave: String, token: String? = "tok-gerente") {
+        coEvery { coordinador.preauthorize("discounts:apply", llave, any()) } returns (token != null)
+        every { coordinador.tomarPreautorizado("discounts:apply", llave) } returns token
+    }
+
+    // MARK: - Sin el permiso: PIN al tocar
+
+    @Test
+    fun `sin permiso el 10 por ciento del catalogo pide el PIN y con el del gerente se pone con su token`() {
+        pinDelGerente(llaveCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+
+        vm.applyOrderDiscount(diezPorCiento)
+
+        val estado = vm.cartState.value
+        assertEquals(ID_CATALOGO, estado.orderDiscount?.id)
+        assertEquals(1000, estado.orderDiscountCents)
+        assertEquals(AutorizacionDeCuenta("tok-gerente", 1000, ID_CATALOGO), estado.autorizacionDeCuenta)
+        assertEquals("tok-gerente", estado.autorizacionQueViaja)
+        assertFalse(estado.descuentoDeCuentaPideGerente(conPermiso = false))
+        coVerify { coordinador.preauthorize("discounts:apply", llaveCatalogo, "Descuento: 10% −\$10.00") }
+    }
+
+    @Test
+    fun `sin permiso el manual pide el PIN con la etiqueta manual`() {
+        val llave = "descuento-cuenta:manual:1500"
+        pinDelGerente(llave, "tok-manual")
+        val vm = carrito().apply { addProduct(playera) }
+
+        vm.applyOrderDiscount(manual)
+
+        assertEquals(AutorizacionDeCuenta("tok-manual", 1500, "manual"), vm.cartState.value.autorizacionDeCuenta)
+        assertEquals("tok-manual", vm.cartState.value.autorizacionQueViaja)
+    }
+
+    @Test
+    fun `sin PIN (cancelado) no se pone`() {
+        pinDelGerente(llaveCatalogo, token = null)
+        val vm = carrito().apply { addProduct(playera) }
+
+        vm.applyOrderDiscount(diezPorCiento)
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+    }
+
+    @Test
+    fun `sin red no se pone ni se pide el PIN y lo dice`() {
+        conectado.value = false
+        val vm = carrito().apply { addProduct(playera) }
+
+        vm.applyOrderDiscount(diezPorCiento)
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertEquals(DESCUENTO_DE_CUENTA_SIN_RED, vm.avisoDeDescuento.value)
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
+    }
+
+    @Test
+    fun `con el PIN apagado en el negocio no se pone y lo dice`() {
+        pinPrendido = false
+        val vm = carrito().apply { addProduct(playera) }
+
+        vm.applyOrderDiscount(diezPorCiento)
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertEquals(DESCUENTO_DE_CUENTA_SIN_PERMISO, vm.avisoDeDescuento.value)
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
+    }
+
+    @Test
+    fun `si la cuenta crece despues del PIN el token ya no viaja y la venta pide gerente`() {
+        pinDelGerente(llaveCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento)
+
+        vm.addProduct(playera) // $200: el 10 % ya es $20 y el gerente autorizó $10
+
+        val estado = vm.cartState.value
+        assertEquals(2000, estado.orderDiscountCents)
+        assertNull(estado.autorizacionQueViaja)
+        assertTrue(estado.descuentoDeCuentaPideGerente(conPermiso = false))
+    }
+
+    // MARK: - Lo que no cambia
+
+    @Test
+    fun `con el permiso se pone como hoy sin PIN`() {
+        permisos = listOf("orders:create", "discounts:apply")
+        val vm = carrito().apply { addProduct(playera) }
+
+        vm.applyOrderDiscount(diezPorCiento)
+
+        assertEquals(ID_CATALOGO, vm.cartState.value.orderDiscount?.id)
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
+    }
+
+    @Test
+    fun `el cupon, el que pide aprobacion y la cortesia de la cuenta no piden este PIN al tocar`() {
+        val vm = carrito().apply { addProduct(playera) }
+
+        vm.applyOrderDiscount(diezPorCiento.copy(id = "d-gerente", requiresApproval = true))
+        assertEquals("d-gerente", vm.cartState.value.orderDiscount?.id)
+        vm.applyOrderDiscount(Discount(id = "cortesia_1733300000000", name = "Cortesía", value = 100.0, type = "PERCENTAGE", scope = "ORDER"))
+        assertEquals("cortesia_1733300000000", vm.cartState.value.orderDiscount?.id)
+
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
+    }
+
+    @Test
+    fun `pagar despues sin permiso ni PIN que alcance se frena`() {
+        val estado = CartState(
+            items = listOf(CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Playera", unitPrice = 10000)),
+            orderDiscount = diezPorCiento,
+        )
+        assertTrue(estado.descuentoDeCuentaPideGerente(conPermiso = false))
+        assertFalse(estado.descuentoDeCuentaPideGerente(conPermiso = true))
+        assertFalse(estado.copy(autorizacionDeCuenta = AutorizacionDeCuenta("t", 1000, ID_CATALOGO)).descuentoDeCuentaPideGerente(false))
+        // Un PIN de OTRO descuento no sirve.
+        assertTrue(estado.copy(autorizacionDeCuenta = AutorizacionDeCuenta("t", 1000, "manual")).descuentoDeCuentaPideGerente(false))
+    }
+
+    // MARK: - Teclado: la venta con descuento crea su orden y lleva el token
+
+    private val importe = OrderItemRequest(productId = null, name = "Otro importe", quantity = 1, unitPrice = 10000)
+
+    @Test
+    fun `Teclado con descuento de cuenta crea su orden y el token viaja en el cuerpo`() {
+        val pedido = CreateOrderRequest(
+            items = listOf(importe), subtotal = 10000, discount = 1000, total = 9000, paymentMethod = "CASH",
+            descuentoDeCatalogoId = ID_CATALOGO, autorizacionDelDescuento = "tok-gerente", descuentoDeCuentaCreaOrden = true,
+        )
+        assertTrue(OrderRepository.aceptaCrearOrden(pedido))
+        val cuerpo = Json.parseToJsonElement(OrderRepository.buildCreateOrderPayload(pedido, staffId = "s1")).jsonObject
+        assertEquals("tok-gerente", cuerpo["autorizacionDelDescuento"]?.jsonPrimitive?.content)
+        assertEquals(ID_CATALOGO, cuerpo["descuentoDeCatalogoId"]?.jsonPrimitive?.content)
+        assertEquals(1000, cuerpo["discount"]?.jsonPrimitive?.content?.toInt())
+        assertNull(cuerpo["descuentoDeCuentaCreaOrden"])
+        // Sin la marca (no puede crear órdenes) o sin importe, sigue por el cobro rápido como hoy.
+        assertFalse(OrderRepository.aceptaCrearOrden(pedido.copy(descuentoDeCuentaCreaOrden = false, descuentoDeCatalogoId = null)))
+        assertFalse(OrderRepository.aceptaCrearOrden(pedido.copy(discount = 0, descuentoDeCatalogoId = null)))
+    }
+
+    @Test
+    fun `descuento de cuenta libre - catalogo y manual si, cupon referido cliente aprobacion o cero no`() {
+        val linea = CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Playera", unitPrice = 10000)
+        fun libre(d: Discount) = CartState(items = listOf(linea), orderDiscount = d).descuentoDeCuentaLibre
+        assertTrue(libre(diezPorCiento))
+        assertTrue(libre(manual))
+        assertFalse(libre(diezPorCiento.copy(source = DESCUENTO_DEL_CLIENTE_SOURCE)))
+        assertFalse(libre(diezPorCiento.copy(requiresApproval = true)))
+        assertFalse(libre(diezPorCiento.copy(value = 0.0)))
+        assertEquals(ID_CATALOGO, CartState(items = listOf(linea), orderDiscount = diezPorCiento).etiquetaDeCuenta)
+        assertEquals("manual", CartState(items = listOf(linea), orderDiscount = manual).etiquetaDeCuenta)
+    }
+}

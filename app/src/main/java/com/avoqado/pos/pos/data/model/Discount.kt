@@ -140,6 +140,17 @@ data class AutorizacionDelDescuento(
 )
 
 /**
+ * D6 (hz:1d10e3f9:D6): el PIN de un gerente para `discounts:apply` que pidió al TOCAR un descuento de cuenta quien no tiene el permiso,
+ * atado a ESE descuento ([etiqueta]: el id del catálogo o `manual`) y hasta [topeCents] (el SERVIDOR lo emitió con
+ * `descuento-cuenta:<etiqueta>:<topeCents>`). Vive en el carrito y viaja en el cuerpo de la venta; el SERVIDOR lo ata a esa venta.
+ */
+data class AutorizacionDeCuenta(
+    val token: String,
+    val topeCents: Int,
+    val etiqueta: String,
+)
+
+/**
  * D13: recorta el descuento [brutoCents] al descuento máximo del catálogo ([maxPesos], en PESOS; `null` = sin tope):
  * `min(bruto, round(maxPesos × 100))`, redondeo half-up como el resto de la aritmética. Un tope en 0 deja el descuento en 0,
  * igual que el servidor. La única fuente del tope: la usan [descuentoDeLineaCents] y [Discount.calculateDiscount].

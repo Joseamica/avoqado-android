@@ -312,6 +312,12 @@ data class CreateOrderRequest(
     /** D4, sólo en el aparato (no viaja): ese descuento pide aprobación, así que la venta lleva ORDEN aunque sean puros importes. */
     val descuentoDeCatalogoPideAprobacion: Boolean = false,
     /**
+     * D6 (hz:1d10e3f9:D6), sólo en el aparato (no viaja): la venta trae un descuento de cuenta (catálogo o manual) y quien cobra puede
+     * crear órdenes, así que lleva ORDEN aunque sean puros importes: `/fast` no lleva el descuento y el SERVIDOR no lo juzgaba ni lo
+     * registraba.
+     */
+    val descuentoDeCuentaCreaOrden: Boolean = false,
+    /**
      * f998c8: el motivo (y comentario) del descuento de la CUENTA. Se OMITE cuando es null. Con motivo, la venta lleva ORDEN aunque
      * sean puros importes ([com.avoqado.pos.payment.data.OrderRepository.aceptaCrearOrden]): `/fast` no lleva descuento ni motivo.
      */
@@ -526,6 +532,21 @@ const val SALDO_NO_LLEVA_PIN_DE_GERENTE =
 /** D15: el SERVIDOR pidió `orders:comp` por una cortesía de producto (permisos guardados viejos). No se creó nada. */
 const val CORTESIA_DE_PRODUCTO_PIDE_PIN =
     "Esta venta regala un producto (cortesía). Vuelve a cobrar para pedir el PIN de un gerente, o quita la cortesía."
+
+/**
+ * D6 (hz:1d10e3f9:D6): el descuento de cuenta de quien no tiene «Aplicar descuentos» necesita el PIN de un gerente (al ponerlo o al
+ * cobrar, si la cuenta creció). Sin red no hay quién lo autorice: la venta no se cobra ni se encola así.
+ */
+const val DESCUENTO_DE_CUENTA_COBRO_SIN_RED =
+    "Sin conexión: el descuento necesita la autorización de un gerente. Quítalo o cobra cuando vuelva la red."
+
+/** D6: el negocio tiene apagado el PIN de gerente; ese descuento sólo lo pone alguien con el permiso, con su propia sesión. */
+const val DESCUENTO_DE_CUENTA_LO_APLICA_UN_GERENTE =
+    "Tu puesto no puede aplicar descuentos. Pide a alguien con el permiso «Aplicar descuentos» que cobre con su sesión, o quita el descuento."
+
+/** D6: el SERVIDOR pidió «Aplicar descuentos» aunque la app no lo esperaba (permisos guardados viejos). No se creó nada. */
+const val DESCUENTO_DE_CUENTA_PIDE_PIN =
+    "Este descuento lo autoriza un gerente. Vuelve a cobrar para pedir su PIN, o quita el descuento."
 
 /** D4: el SERVIDOR pidió la aprobación aunque la app no lo esperaba (catálogo o permisos de otro momento). No se creó nada. */
 const val DESCUENTO_CON_APROBACION_PIDE_PIN =
