@@ -160,6 +160,30 @@ class ConteoSospechosoTest {
         assertTrue(mensaje, mensaje.contains("fondo"))
     }
 
+    // MARK: - Con fondo para mañana (hz:38821b26:D6)
+
+    @Test
+    fun `conteo igual al fondo con efectivo cobrado pregunta`() {
+        val sospecha = ConteoSospechoso.evaluar(100_000, emptyList(), 50_000, fondoCents = 100_000)!!
+        assertEquals(MotivoDeSospecha.MISMO_QUE_FONDO, sospecha.motivo)
+        assertEquals(
+            "Escribiste \$1,000.00, que es justo el fondo. Cuenta todo lo que hay en el cajón, " +
+                "también la venta del día: el POS te dice cuánto retirar.",
+            ConteoSospechoso.mensaje(sospecha),
+        )
+    }
+
+    @Test
+    fun `sin efectivo cobrado no pregunta`() {
+        assertNull(ConteoSospechoso.evaluar(100_000, emptyList(), 0, fondoCents = 100_000))
+    }
+
+    @Test
+    fun `sin fondo no cambia`() {
+        assertNull(ConteoSospechoso.evaluar(100_000, emptyList(), 50_000))
+        assertNull(ConteoSospechoso.evaluar(100_000, emptyList(), 50_000, fondoCents = null))
+    }
+
     @Test
     fun `un retiro sin nota se nombra como retiro`() {
         val retiros = listOf(com.avoqado.pos.cashdrawer.data.RetiroDelDia(null, 50_000))
