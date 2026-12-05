@@ -82,9 +82,10 @@ const val PLAZO_AL_CERRAR_SESION = 5_000L
 /**
  * Espera antes del reintento N: 30 s, 1, 2, 4, 8 min… con tope de 15 min. Ni ráfaga contra un
  * servidor caído, ni horas de silencio. Espejo de `esperaAntesDeReintentar` de iOS.
+ * Los conteos (hz:7dc9092c:D10) la usan con su propia primera espera y su tope.
  */
-fun esperaAntesDeReintentar(intentos: Int): Long =
-    minOf(PRIMERA_ESPERA shl (intentos - 1).coerceIn(0, 10), TOPE_DE_ESPERA)
+fun esperaAntesDeReintentar(intentos: Int, primera: Long = PRIMERA_ESPERA, tope: Long = TOPE_DE_ESPERA): Long =
+    minOf(primera shl (intentos - 1).coerceIn(0, 10), tope)
 
 /**
  * El motor de la merma: registra (siempre en disco ANTES de la red) y drena la cola.

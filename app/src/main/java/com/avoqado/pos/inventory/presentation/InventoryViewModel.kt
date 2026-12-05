@@ -796,7 +796,11 @@ class InventoryViewModel @Inject constructor(
                     // (la primera respuesta se perdió y el conteo ya estaba cancelado, Codex r1); sin red (`0`) no.
                     if (cambio.borrador == null && cambio.respuesta?.code?.let { it in 200..499 } == true) {
                         // Con 2xx se canceló de verdad: el detalle que siga abierto ya no ofrece «Continuar conteo» (Codex r2).
-                        if (cambio.respuesta.code in 200..299 && _selectedDetail.value?.id == cambio.countId) {
+                        // También con el 409 que dice CANCELLED: el 200 se perdió y el reintento lo encontró ya cancelado
+                        // (hz:7dc9092c:D10, Codex plan r1 #7).
+                        val cancelado = cambio.respuesta.code in 200..299 ||
+                            cambio.respuesta.conflictoRevision?.status == "CANCELLED"
+                        if (cancelado && _selectedDetail.value?.id == cambio.countId) {
                             selectCountDetail(null)
                         }
                         viewModelScope.launch { repository.fetchStockCounts() }
@@ -1543,14 +1547,12 @@ class InventoryViewModel @Inject constructor(
                     enviando = false
                 }
                 // hz:7dc9092c:D9 — sólo tras un 2xx se encadena (lo que se tecleó mientras viajaba): tras un 400 eran ~9 PUT por
-                // segundo. Un `0` se le pide UNA vez a la cola: si de verdad no hay red, no manda nada y sale al volver; si
-                // llegó la cabecera y se cortó el cuerpo, nadie más la despertaría (Codex r1).
+                // segundo. Una respuesta pasajera (`0`, 5xx, «se está aplicando») la vuelve a mandar la cola sola, con espera
+                // (hz:7dc9092c:D10): aquí ya no se decide ningún reintento.
                 if (codigo in 200..299 && _activeCount.value?.id == countId &&
                     _pendientesDeEnviar.value.isNotEmpty() && _conflictoDeRevision.value == null
                 ) {
                     enviarPendientes()
-                } else if (codigo == 0) {
-                    coordinator.solicitarSync()
                 }
             }
             return

@@ -24,6 +24,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -1022,6 +1023,308 @@ class InventoryCountSyncCoordinatorTest {
         assertFalse(cierre.completado)
         assertEquals(ConteoEnCurso.CODIGO_REVISION_DESCONOCIDA, store.leer("venue-a")?.conflictoRevision?.code)
         assertEquals("cancel-b", store.cancelacionesPendientes("venue-b").single().countId)
+    }
+
+    // MARK: - hz:7dc9092c:D10 — reintento con espera cuando el servidor contesta a medias
+
+    /** Contesta en orden y repite la última: `enOrden(503, 200)` = un 503 y luego siempre 200. */
+    private fun enOrden(vararg codigos: Int): suspend (String, String, List<StockCountItem>, Int) -> RespuestaHttp {
+        var i = 0
+        return { _, _, _, revision ->
+            when (val code = codigos[minOf(i++, codigos.lastIndex)]) {
+                200 -> RespuestaHttp(200, """{"success":true,"revision":${revision + 1}}""")
+                409 -> applying(revision)
+                else -> RespuestaHttp(code, if (code == 0) "" else """{"message":"error $code"}""")
+            }
+        }
+    }
+
+    @Test
+    fun `D10 un 5xx del avance se reintenta solo con espera creciente y sube una vez`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", revision = 4, lineaId = "line-a"))
+        val transport = FakeTransport(advance = enOrden(503, 503, 200))
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+        assertEquals(1, transport.advances.size)
+
+        advanceTimeBy(4_999); runCurrent()
+        assertEquals("antes de 5 s no sale otra vez", 1, transport.advances.size)
+        advanceTimeBy(1); runCurrent()
+        assertEquals("a los 5 s sale sola", 2, transport.advances.size)
+        advanceTimeBy(9_999); runCurrent()
+        assertEquals("la segunda espera es más larga", 2, transport.advances.size)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(3, transport.advances.size)
+        assertEquals(5, store.leer("venue-a")?.revision)
+        assertTrue(store.leer("venue-a")!!.pendientesDeEnviar.isEmpty())
+
+        advanceTimeBy(60 * 60_000L); runCurrent()
+        assertEquals("subió: ya no se reintenta", 3, transport.advances.size)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `D10 una respuesta cortada con el servidor arriba sale otra vez sola`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", revision = 4, lineaId = "line-a"))
+        val transport = FakeTransport(advance = enOrden(0, 0, 200))
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+        advanceTimeBy(5_000); runCurrent()
+        advanceTimeBy(10_000); runCurrent()
+
+        assertEquals(3, transport.advances.size)
+        assertEquals(5, store.leer("venue-a")?.revision)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `D10 se esta aplicando se reintenta solo`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", revision = 4, lineaId = "line-a"))
+        val transport = FakeTransport(advance = enOrden(409, 200))
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+        advanceTimeBy(5_000); runCurrent()
+
+        assertEquals(2, transport.advances.size)
+        assertEquals(5, store.leer("venue-a")?.revision)
+        assertNull(store.leer("venue-a")?.conflictoRevision)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `D10 un rechazo de negocio, un 403, un 404 y un conflicto no se reintentan solos`() = runTest {
+        for (respuesta in listOf(
+            RespuestaHttp(400, """{"message":"no"}"""),
+            RespuestaHttp(403, """{"message":"sin permiso"}"""),
+            RespuestaHttp(404, """{"message":"ya no"}"""),
+            conflicto(4, 5),
+        )) {
+            val store = FakeStore(borrador("venue-a", "count-a", revision = 4, lineaId = "line-a"))
+            val transport = FakeTransport(advance = { _, _, _, _ -> respuesta })
+            val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+            coordinator.start(backgroundScope)
+            runCurrent()
+            advanceTimeBy(60 * 60_000L); runCurrent()
+
+            assertEquals("${respuesta.code} sale una sola vez", 1, transport.advances.size)
+            coordinator.stop()
+        }
+    }
+
+    @Test
+    fun `D10 la espera de un conteo no repite el 403 de otro`() = runTest {
+        val store = FakeStore(
+            borrador("venue-a", "count-a", revision = 4, lineaId = "line-a"),
+            borrador("venue-b", "count-b", revision = 7, lineaId = "line-b"),
+        )
+        var deA = 0
+        val transport = FakeTransport(advance = { venueId, _, _, revision ->
+            if (venueId == "venue-a") {
+                if (deA++ == 0) RespuestaHttp(503, "{}") else RespuestaHttp(200, """{"success":true,"revision":${revision + 1}}""")
+            } else {
+                RespuestaHttp(403, """{"message":"sin permiso"}""")
+            }
+        })
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+        advanceTimeBy(5_000); runCurrent()
+
+        assertEquals(listOf("venue-a", "venue-b", "venue-a"), transport.advances.map { it.venueId })
+        coordinator.stop()
+    }
+
+    @Test
+    fun `D10 ninguna pasada de la cola manda un conteo que esta en espera`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", revision = 4, lineaId = "line-a"))
+        val servidor = MutableStateFlow(true)
+        val transport = FakeTransport(advance = enOrden(503, 200))
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(servidor = servidor))
+        coordinator.start(backgroundScope)
+        runCurrent()
+
+        // Un 5xx apaga «hay servidor» y el sondeo de 10 s lo vuelve a prender: eso no se salta la espera.
+        servidor.value = false; runCurrent()
+        servidor.value = true; runCurrent()
+        coordinator.solicitarSync(); runCurrent()
+        assertEquals(1, transport.advances.size)
+
+        advanceTimeBy(5_000); runCurrent()
+        assertEquals(2, transport.advances.size)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `D10 al perder la red del aparato se olvida la espera y al volver sale enseguida`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", revision = 4, lineaId = "line-a"))
+        val red = MutableStateFlow(true)
+        val transport = FakeTransport(advance = enOrden(503, 503, 503, 200))
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(red = red))
+        coordinator.start(backgroundScope)
+        runCurrent()
+        advanceTimeBy(5_000); runCurrent()
+        advanceTimeBy(10_000); runCurrent()
+        assertEquals(3, transport.advances.size)
+
+        red.value = false; runCurrent()
+        advanceTimeBy(1_000); runCurrent()
+        red.value = true; runCurrent()
+
+        assertEquals("al volver la red sale como hoy, sin esperar los 20 s", 4, transport.advances.size)
+        assertEquals(5, store.leer("venue-a")?.revision)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `D10 un descarte con 5xx se reintenta solo`() = runTest {
+        val store = FakeStore().apply {
+            agregarCancelacionPendiente(CancelacionPendienteDeConteo(venueId = "venue-a", countId = "count-a", expectedRevision = 4))
+        }
+        var veces = 0
+        val transport = FakeTransport(cancel = { _, _, revision ->
+            if (veces++ == 0) RespuestaHttp(502, "") else RespuestaHttp(200, """{"success":true,"count":{"revision":${revision + 1}}}""")
+        })
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+        assertEquals(1, transport.cancels.size)
+
+        advanceTimeBy(5_000); runCurrent()
+
+        assertEquals(2, transport.cancels.size)
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+        coordinator.stop()
+    }
+
+    @Test
+    fun `D10 stop apaga las esperas`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", revision = 4, lineaId = "line-a"))
+        val transport = FakeTransport(advance = enOrden(503, 200))
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+        coordinator.stop()
+
+        advanceTimeBy(60 * 60_000L); runCurrent()
+
+        assertEquals(1, transport.advances.size)
+    }
+
+    @Test
+    fun `D10 la tecla se salta la espera y su 5xx alarga la espera de la cola`() = runTest {
+        val store = FakeStore(borrador("venue-a", "count-a", revision = 4, lineaId = "line-a"))
+        val transport = FakeTransport(advance = enOrden(503, 503, 200))
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+        assertEquals(1, transport.advances.size)
+
+        // El ENCARGADO cuenta otra línea durante la espera: sale al momento, como hoy.
+        coordinator.sincronizarAvanceAhora("venue-a", "count-a")
+        assertEquals(2, transport.advances.size)
+
+        advanceTimeBy(9_999); runCurrent()
+        assertEquals("el segundo 5xx seguido espera 10 s", 2, transport.advances.size)
+        advanceTimeBy(1); runCurrent()
+        assertEquals("la cola lo manda sola, sin otra tecla", 3, transport.advances.size)
+        assertEquals(5, store.leer("venue-a")?.revision)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `D10 si a los 5 s el servidor sigue caido, el conteo sale en el siguiente flanco`() = runTest {
+        // Codex plan r2 #2: el 503 de B apaga «hay servidor» (ConnectivityInterceptor) y el sondeo de 10 s lo vuelve a prender.
+        // La espera vence sin servidor: B queda vencida y sale en ese flanco. El 403 de A se repite en el flanco, como hoy (D9);
+        // la pasada del temporizador nunca lo repite (prueba de abajo).
+        val store = FakeStore(
+            borrador("venue-a", "count-a", revision = 4, lineaId = "line-a"),
+            borrador("venue-b", "count-b", revision = 7, lineaId = "line-b"),
+        )
+        val servidor = MutableStateFlow(true)
+        var deB = 0
+        val transport = FakeTransport(advance = { venueId, _, _, revision ->
+            if (venueId == "venue-a") {
+                RespuestaHttp(403, """{"message":"sin permiso"}""")
+            } else if (deB++ == 0) {
+                servidor.value = false
+                RespuestaHttp(503, "{}")
+            } else {
+                RespuestaHttp(200, """{"success":true,"revision":${revision + 1}}""")
+            }
+        })
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(servidor = servidor))
+        coordinator.start(backgroundScope)
+        runCurrent()
+        assertEquals(listOf("venue-a", "venue-b"), transport.advances.map { it.venueId })
+
+        advanceTimeBy(5_000); runCurrent()
+        assertEquals("a los 5 s el servidor sigue marcado caído: no sale", 2, transport.advances.size)
+        servidor.value = true; runCurrent()
+
+        assertEquals(listOf("venue-a", "venue-b", "venue-a", "venue-b"), transport.advances.map { it.venueId })
+        assertEquals(8, store.leer("venue-b")?.revision)
+        advanceTimeBy(60 * 60_000L); runCurrent()
+        assertEquals("subió B: nada más sale solo", 4, transport.advances.size)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `D10 un descarte que se reintenta y el servidor rechaza suelta el avance en la misma pasada`() = runTest {
+        // Codex plan r2 #4 con D17: la llave vencida es la del descarte, pero el avance del mismo conteo sale igual.
+        val store = FakeStore(borrador("venue-a", "count-a", 5, "line-a"))
+        store.agregarCancelacionPendiente(CancelacionPendienteDeConteo("venue-a", "count-a", expectedRevision = 4))
+        var veces = 0
+        val transport = FakeTransport(cancel = { _, _, _ ->
+            if (veces++ == 0) RespuestaHttp(429, "{}") else conflicto(expected = 4, current = 5)
+        })
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+        assertEquals(1, transport.cancels.size)
+        assertTrue("la cancelación en cola es barrera", transport.advances.isEmpty())
+
+        advanceTimeBy(5_000); runCurrent()
+
+        assertEquals(2, transport.cancels.size)
+        assertTrue(store.cancelacionesPendientes("venue-a").isEmpty())
+        assertEquals(listOf(AdvanceCall("venue-a", "count-a", 5)), transport.advances)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `D10 una respuesta cortada que llega despues de un corte de red tambien sale sola`() = runTest {
+        // Codex código r1 #1: la red se cae y vuelve mientras el PUT viaja; su `0` llega ya con la red de vuelta y ningún
+        // flanco queda pendiente. Antes lo pedía el ViewModel; ahora arma su espera y sale solo, sin otra tecla.
+        val store = FakeStore(borrador("venue-a", "count-a", revision = 4, lineaId = "line-a"))
+        val red = MutableStateFlow(true)
+        val empezo = CompletableDeferred<Unit>()
+        val liberar = CompletableDeferred<Unit>()
+        var veces = 0
+        val transport = FakeTransport(advance = { _, _, _, revision ->
+            if (veces++ == 0) {
+                empezo.complete(Unit)
+                liberar.await()
+                RespuestaHttp(0, "")
+            } else {
+                RespuestaHttp(200, """{"success":true,"revision":${revision + 1}}""")
+            }
+        })
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(red = red))
+        coordinator.start(backgroundScope)
+        empezo.await()
+        red.value = false; runCurrent()
+        red.value = true; runCurrent()
+        liberar.complete(Unit); runCurrent()
+        assertEquals(1, transport.advances.size)
+
+        advanceTimeBy(5_000); runCurrent()
+
+        assertEquals("sale sola a los 5 s", 2, transport.advances.size)
+        assertEquals(5, store.leer("venue-a")?.revision)
+        coordinator.stop()
     }
 
     private fun borrador(
