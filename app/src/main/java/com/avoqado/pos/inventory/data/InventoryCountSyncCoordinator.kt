@@ -210,7 +210,11 @@ class InventoryCountSyncCoordinator @Inject constructor(
                 .mapNotNull(BorradorDeConteo::countId)
             val countIds = (listOfNotNull(store.leer(venueId)?.countId) + conteosEnMemoria).distinct()
             for (countId in countIds) {
-                if (cancelaciones.none { it.countId == countId }) {
+                // La pasada del reloj sólo toca lo vencido: no toma el candado de un conteo ajeno (Codex código r3 #2). La
+                // misma revisión se repite dentro del candado (r2 #2).
+                if (cancelaciones.none { it.countId == countId } &&
+                    (!soloVencidas || pasajerasSeguidas.containsKey(llaveDeAvance(venueId, countId)))
+                ) {
                     sincronizarAvance(venueId, countId, expectedGeneration, soloVencida = soloVencidas)
                 }
             }
@@ -218,6 +222,7 @@ class InventoryCountSyncCoordinator @Inject constructor(
             for (cancelacion in cancelaciones) {
                 currentCoroutineContext().ensureActive()
                 if (!generacionVigente(expectedGeneration)) return@withLock
+                if (soloVencidas && !pasajerasSeguidas.containsKey(llaveDeDescarte(venueId, cancelacion.countId))) continue
                 if (sincronizarCancelacion(cancelacion, expectedGeneration, soloVencida = soloVencidas)) soltadas += cancelacion.countId
             }
             // hz:7dc9092c:D17 — salió de la cola SIN cancelar (rechazada o soltada): ya no es barrera y el avance de

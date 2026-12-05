@@ -1406,6 +1406,44 @@ class InventoryCountSyncCoordinatorTest {
         coordinator.stop()
     }
 
+    @Test
+    fun `D10 el reloj de un descarte no espera el guardado en vuelo de otro conteo`() = runTest {
+        // Codex código r3 #2: la pasada del reloj sólo toca lo vencido; no toma el candado de un conteo ajeno (A, con un
+        // guardado lento en vuelo) antes de mandar el descarte de B.
+        val store = FakeStore(borrador("venue-a", "count-a", revision = 4, lineaId = "line-a")).apply {
+            agregarCancelacionPendiente(CancelacionPendienteDeConteo(venueId = "venue-b", countId = "count-b", expectedRevision = 7))
+        }
+        val aEnVuelo = CompletableDeferred<Unit>()
+        var deA = 0
+        var deB = 0
+        val transport = FakeTransport(
+            advance = { _, _, _, revision ->
+                if (deA++ > 0) aEnVuelo.await()
+                RespuestaHttp(200, """{"success":true,"revision":${revision + 1}}""")
+            },
+            cancel = { _, _, revision ->
+                if (deB++ == 0) RespuestaHttp(429, "{}") else RespuestaHttp(200, """{"success":true,"count":{"revision":${revision + 1}}}""")
+            },
+        )
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+        assertEquals(1, transport.advances.size)
+        assertEquals(1, transport.cancels.size)
+        store.guardar(borrador("venue-a", "count-a", revision = 5, lineaId = "line-a2"))
+        val tecla = launch { coordinator.sincronizarAvanceAhora("venue-a", "count-a") }
+        runCurrent()
+        assertEquals("el guardado de A sigue en vuelo", 2, transport.advances.size)
+
+        advanceTimeBy(5_000); runCurrent()
+
+        assertEquals("el descarte de B sale a los 5 s aunque A siga en vuelo", 2, transport.cancels.size)
+        assertTrue(store.cancelacionesPendientes("venue-b").isEmpty())
+        aEnVuelo.complete(Unit)
+        tecla.join()
+        coordinator.stop()
+    }
+
     private fun borrador(
         venueId: String,
         countId: String,
