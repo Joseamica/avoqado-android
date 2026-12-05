@@ -2,6 +2,7 @@ package com.avoqado.pos.inventory
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.inventory.data.EnvioDeConteo
 import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.data.SIN_VENUE
@@ -251,6 +252,34 @@ class InventoryRepositoryConteoTest {
         val edad = conHora.getLong("contadoHaceMs")
         assertTrue("diez minutos, medidos con el reloj del aparato: $edad", edad in 600_000L..660_000L)
         assertTrue("sin hora legible no se inventa una edad", !items.getJSONObject(1).has("contadoHaceMs"))
+    }
+
+    // hz:fadcb147:D35 — el número viaja en el PUT y en el cancel; sin número el cuerpo no cambia (las llaves no viajan).
+    @Test
+    fun `D35 el avance, el final y el descarte llevan writeId y writeSeq y sin numero no viajan`() = runBlocking {
+        val envio = EnvioDeConteo("c1", "cabcdefghijklmnopqrstuvwx", base = 4, seq = 3)
+        repeat(4) { server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true,"revision":5}""")) }
+
+        repo.enviarAvance("venue-1", "c1", emptyList(), 4, envio)
+        val avance = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("cabcdefghijklmnopqrstuvwx", avance.getString("writeId"))
+        assertEquals(3, avance.getInt("writeSeq"))
+        assertEquals(4, avance.getInt("expectedRevision"))
+
+        repo.enviarFinal("venue-1", "c1", emptyList(), "nota", 4, envio)
+        val final = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("cabcdefghijklmnopqrstuvwx", final.getString("writeId"))
+        assertEquals(3, final.getInt("writeSeq"))
+
+        repo.cancelStockCount("venue-1", "c1", 4, envio)
+        val cancel = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("cabcdefghijklmnopqrstuvwx", cancel.getString("writeId"))
+        assertEquals(3, cancel.getInt("writeSeq"))
+        assertEquals(4, cancel.getInt("expectedRevision"))
+
+        repo.enviarAvance("venue-1", "c1", emptyList(), 4)
+        val sinNumero = JSONObject(server.takeRequest().body.readUtf8())
+        assertTrue(!sinNumero.has("writeId") && !sinNumero.has("writeSeq"))
     }
 
     @Test

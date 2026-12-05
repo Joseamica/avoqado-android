@@ -106,6 +106,27 @@ interface BorradorDeConteoStore {
         countId: String,
         expectedRevision: Int?,
     ): Boolean = descartarYEncolarCancelacion(countId)
+
+    /**
+     * hz:fadcb147:D35 — lo mismo, y la cancelación lleva el número de [envio] (ya con su orden siguiente): sale detrás de un
+     * guardado cuya respuesta se perdió y el SERVIDOR la acepta encima de él.
+     */
+    fun descartarYEncolarCancelacion(
+        venueId: String,
+        countId: String,
+        expectedRevision: Int?,
+        envio: EnvioDeConteo?,
+    ): Boolean = descartarYEncolarCancelacion(venueId, countId, expectedRevision)
+
+    /**
+     * hz:fadcb147:D35 — el número del siguiente envío de [countId] desde [base], guardado con `commit()` ANTES de tocar la red:
+     * la misma base que el anterior = mismo número con el orden siguiente; otra base u otro conteo = número nuevo con orden 1.
+     * `null` si el disco no dejó guardarlo: ese envío sale sin número, como antes de D35.
+     */
+    fun prepararEnvio(venueId: String, countId: String, base: Int): EnvioDeConteo? = null
+
+    /** hz:fadcb147:D35 — el último número guardado de [countId], o `null`. */
+    fun envioVigente(venueId: String, countId: String): EnvioDeConteo? = null
 }
 
 /**
@@ -378,10 +399,18 @@ class BorradorDeConteoPrefs @Inject constructor(
         venueId: String,
         countId: String,
         expectedRevision: Int?,
+    ): Boolean = descartarYEncolarCancelacion(venueId, countId, expectedRevision, envio = null)
+
+    override fun descartarYEncolarCancelacion(
+        venueId: String,
+        countId: String,
+        expectedRevision: Int?,
+        envio: EnvioDeConteo?,
     ): Boolean = synchronized(lock) {
         if (venueId.isBlank()) return@synchronized false
         val actuales = cancelacionesPendientes(venueId)
-        val editor = prefs.edit().remove(llave("borrador", venueId))
+        // hz:fadcb147:D35 — el número viaja con la cancelación; el del avance ya no sirve.
+        val editor = prefs.edit().remove(llave("borrador", venueId)).remove(llave("envio", venueId))
         if (countId.isNotBlank() && actuales.none { it.countId == countId }) {
             val conflicto = if (expectedRevision == null) conflictoSinRevision(venueId, countId) else null
             editor.putString(
@@ -392,6 +421,8 @@ class BorradorDeConteoPrefs @Inject constructor(
                         countId = countId,
                         expectedRevision = expectedRevision,
                         conflictoRevision = conflicto,
+                        writeId = envio?.writeId,
+                        writeSeq = envio?.seq,
                     ),
                 ),
             )
@@ -400,6 +431,18 @@ class BorradorDeConteoPrefs @Inject constructor(
         if (ok) cache.remove(venueId) else Log.e("📦", "❌ Descartar NO quedó en disco (commit=false)")
         ok
     }
+
+    override fun prepararEnvio(venueId: String, countId: String, base: Int): EnvioDeConteo? = synchronized(lock) {
+        if (venueId.isBlank() || countId.isBlank()) return@synchronized null
+        val previo = envioVigente(venueId, countId)?.takeIf { it.base == base }
+        val envio = previo?.copy(seq = previo.seq + 1) ?: EnvioDeConteo(countId, NumeroDeEnvio.nuevo(), base, 1)
+        val ok = prefs.edit().putString(llave("envio", venueId), ConteoEnCurso.codificarEnvio(envio)).commit()
+        if (!ok) Log.e("📦", "❌ El número del envío NO quedó en disco (commit=false): sale sin número")
+        envio.takeIf { ok }
+    }
+
+    override fun envioVigente(venueId: String, countId: String): EnvioDeConteo? =
+        ConteoEnCurso.decodificarEnvio(prefs.getString(llave("envio", venueId), null))?.takeIf { it.countId == countId }
 
     override fun cancelacionesPendientes(): List<String> =
         secureStorage.venueId?.let { cancelacionesPendientes(it).map(CancelacionPendienteDeConteo::countId) }

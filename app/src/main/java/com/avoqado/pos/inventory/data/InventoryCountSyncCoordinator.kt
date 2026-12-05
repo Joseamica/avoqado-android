@@ -55,6 +55,31 @@ interface InventoryCountTransport {
         countId: String,
         expectedRevision: Int,
     ): RespuestaHttp
+
+    // hz:fadcb147:D35 — los mismos envíos con el número del aparato. Por omisión salen sin él.
+    suspend fun enviarAvance(
+        venueId: String,
+        countId: String,
+        items: List<StockCountItem>,
+        expectedRevision: Int,
+        envio: EnvioDeConteo,
+    ): RespuestaHttp = enviarAvance(venueId, countId, items, expectedRevision)
+
+    suspend fun enviarFinal(
+        venueId: String,
+        countId: String,
+        items: List<StockCountItem>,
+        note: String?,
+        expectedRevision: Int,
+        envio: EnvioDeConteo,
+    ): RespuestaHttp = enviarFinal(venueId, countId, items, note, expectedRevision)
+
+    suspend fun cancelStockCount(
+        venueId: String,
+        countId: String,
+        expectedRevision: Int,
+        envio: EnvioDeConteo,
+    ): RespuestaHttp = cancelStockCount(venueId, countId, expectedRevision)
 }
 
 data class CambioDeSyncDeInventario(
@@ -304,10 +329,17 @@ class InventoryCountSyncCoordinator @Inject constructor(
             ) {
                 return@withLock false
             }
+            val expectedRevision = if (actual != null) actual.revision else revisionConocida
+            // hz:fadcb147:D35 — si el último guardado desde esta misma revisión perdió su respuesta, el descarte sale con su
+            // número (orden siguiente) y el SERVIDOR lo acepta encima. Desde otra revisión, sin número, como siempre.
+            val envio = countId?.let { store.envioVigente(venueId, it) }
+                ?.takeIf { it.base == expectedRevision }
+                ?.let { it.copy(seq = it.seq + 1) }
             store.descartarYEncolarCancelacion(
                 venueId = venueId,
                 countId = countId.orEmpty(),
-                expectedRevision = if (actual != null) actual.revision else revisionConocida,
+                expectedRevision = expectedRevision,
+                envio = envio,
             )
         }
         if (guardado) {
@@ -375,7 +407,14 @@ class InventoryCountSyncCoordinator @Inject constructor(
         val peticion = revision to items
         if (emitir && rechazadoPorNegocio[clave(venueId, countId)] == peticion) return@withLock null
         val sellos = items.associate { it.id to (it.counted to it.countedAt) }
-        val respuesta = remote.enviarAvance(venueId, countId, items, revision)
+        // hz:fadcb147:D35 — sólo lleva número lo que salió del DISCO: así lo guardado con ese número nunca es más viejo que lo
+        // que viajó con él. Una foto de memoria (el disco falló) sale sin número, como antes.
+        val envio = if (draft == seleccionado.durableAlSeleccionar) store.prepararEnvio(venueId, countId, revision) else null
+        val respuesta = if (envio != null) {
+            remote.enviarAvance(venueId, countId, items, revision, envio)
+        } else {
+            remote.enviarAvance(venueId, countId, items, revision)
+        }
         when (respuesta.code) {
             400, 422 -> rechazadoPorNegocio[clave(venueId, countId)] = peticion
             in 200..299 -> rechazadoPorNegocio.remove(clave(venueId, countId))
@@ -393,6 +432,7 @@ class InventoryCountSyncCoordinator @Inject constructor(
             sellos = sellos,
             desdeMemoria = seleccionado.desdeMemoria,
             durableAlSeleccionar = seleccionado.durableAlSeleccionar,
+            conEnvio = envio != null,
         )
         if (emitir) emitirCambio(venueId, countId, respuesta)
         resultado
@@ -413,14 +453,19 @@ class InventoryCountSyncCoordinator @Inject constructor(
         val llave = llaveDeDescarte(vigente.venueId, vigente.countId)
         if (!puedeSalirDeLaCola(llave, soloVencida)) return@withLock false
         val expectedRevision = vigente.expectedRevision ?: return@withLock false
-        val respuesta = remote.cancelStockCount(
-            vigente.venueId,
-            vigente.countId,
-            expectedRevision,
-        )
+        // hz:fadcb147:D35 — el descarte que sale detrás de un guardado cuya respuesta se perdió lleva su número.
+        val writeId = vigente.writeId
+        val writeSeq = vigente.writeSeq
+        val envio = if (writeId != null && writeSeq != null) EnvioDeConteo(vigente.countId, writeId, expectedRevision, writeSeq) else null
+        val conEnvio = envio != null
+        val respuesta = if (envio != null) {
+            remote.cancelStockCount(vigente.venueId, vigente.countId, expectedRevision, envio)
+        } else {
+            remote.cancelStockCount(vigente.venueId, vigente.countId, expectedRevision)
+        }
         if (!generacionVigente(expectedGeneration)) return@withLock false
         val soltada = when {
-            respuesta.code in 200..299 && esRevisionSiguiente(expectedRevision, respuesta.revision) -> {
+            respuesta.code in 200..299 && esAcuse(expectedRevision, respuesta.revision, conEnvio) -> {
                 store.quitarCancelacionPendiente(vigente.venueId, vigente.countId)
                 false
             }
@@ -464,7 +509,14 @@ class InventoryCountSyncCoordinator @Inject constructor(
                 val items = draft.lineas.filter { it.yaSeConto }
                 val nota = draft.nota.takeIf { ConteoEnCurso.notaPendienteDeEnviar(draft) }
                 val sellos = items.associate { it.id to (it.counted to it.countedAt) }
-                put = remote.enviarFinal(venueId, countId, items, nota, revision)
+                // hz:fadcb147:D35 — el final sale del disco: lleva número, y si su respuesta se pierde el siguiente toque de
+                // «Terminar» vuelve a mandarlo con el mismo número y confirma con la revisión que regresó.
+                val envio = store.prepararEnvio(venueId, countId, revision)
+                put = if (envio != null) {
+                    remote.enviarFinal(venueId, countId, items, nota, revision, envio)
+                } else {
+                    remote.enviarFinal(venueId, countId, items, nota, revision)
+                }
                 if (!generacionVigente(g)) return@withLock ResultadoDeCierreCoordinado(put = put)
                 procesarRespuestaPut(
                     venueId = venueId,
@@ -474,6 +526,7 @@ class InventoryCountSyncCoordinator @Inject constructor(
                     sellos = sellos,
                     notaEnviada = nota,
                     esFinal = true,
+                    conEnvio = envio != null,
                 )
                 draft = store.leer(venueId)?.takeIf { it.countId == countId }
                     ?: return@withLock ResultadoDeCierreCoordinado(put = put)
@@ -514,11 +567,12 @@ class InventoryCountSyncCoordinator @Inject constructor(
         sellos: Map<String, Pair<Double, String?>>,
         notaEnviada: String?,
         esFinal: Boolean,
+        conEnvio: Boolean,
     ) {
         when {
             respuesta.code in 200..299 -> {
                 val nuevaRevision = respuesta.revision
-                if (!esRevisionSiguiente(expectedRevision, nuevaRevision)) {
+                if (!esAcuse(expectedRevision, nuevaRevision, conEnvio)) {
                     guardarRevisionDesconocida(venueId, countId)
                 } else {
                     val revisionReconocida = requireNotNull(nuevaRevision)
@@ -552,12 +606,13 @@ class InventoryCountSyncCoordinator @Inject constructor(
         sellos: Map<String, Pair<Double, String?>>,
         desdeMemoria: Boolean,
         durableAlSeleccionar: BorradorDeConteo?,
+        conEnvio: Boolean,
     ): ResultadoDeAvanceCoordinado {
         val key = clave(venueId, countId)
         when {
             respuesta.code in 200..299 -> {
                 val nuevaRevision = respuesta.revision
-                if (!esRevisionSiguiente(expectedRevision, nuevaRevision)) {
+                if (!esAcuse(expectedRevision, nuevaRevision, conEnvio)) {
                     val conflicto = ConflictoRevision(
                         code = ConteoEnCurso.CODIGO_REVISION_DESCONOCIDA,
                         message = ConteoEnCurso.REVISION_DESCONOCIDA,
@@ -822,6 +877,13 @@ class InventoryCountSyncCoordinator @Inject constructor(
 
     private fun esRevisionSiguiente(base: Int, recibida: Int?): Boolean =
         base < Int.MAX_VALUE && recibida == base + 1
+
+    /**
+     * hz:fadcb147:D35 — con número, el SERVIDOR pudo aceptar este envío encima de otros del MISMO número cuya respuesta se
+     * perdió: cualquier revisión mayor que la base es su acuse. Sin número, sólo la siguiente.
+     */
+    private fun esAcuse(base: Int, recibida: Int?, conEnvio: Boolean): Boolean =
+        if (conEnvio) recibida != null && recibida > base else esRevisionSiguiente(base, recibida)
 
     private fun guardarRevisionDesconocida(venueId: String, countId: String) {
         store.guardarConflicto(
