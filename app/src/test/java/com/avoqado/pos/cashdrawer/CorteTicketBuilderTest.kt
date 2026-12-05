@@ -1,6 +1,8 @@
 package com.avoqado.pos.cashdrawer
 
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.CierreConFondo
+import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
 import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.UnpaidAreaTicket
 import com.avoqado.pos.cashdrawer.data.UnpaidAreaTickets
@@ -767,5 +769,55 @@ class CorteTicketBuilderTest {
         assertTrue("la sección salió", s.size > 5)
         s.forEach { assertTrue("«$it» mide ${it.length}", it.length <= 32) }
         assertTrue("el vencido no se pierde por un nombre largo", s.any { it.endsWith("(vencido)") })
+    }
+
+    // MARK: - Cierre con fondo para mañana (hz:38821b26:D6)
+
+    private val conFondo = cerrada.copy(
+        actualAmountCents = 350_050,
+        closingNote = CierreConFondo.notaDelCierre(null, CuentaDelCierre(350_050, 100_000)),
+    )
+    private val propinaEnEfectivo = listOf(CashDrawerRepository.TenderRow("CASH", 60_000, tipsCents = 50_000))
+
+    private fun renglon(t: String, etiqueta: String): String =
+        t.lines().first { it.contains(etiqueta) }.trimEnd()
+
+    @Test
+    fun `corte con fondo registra fondo y retiro sin ordenes`() {
+        val t = papel(session = conFondo)
+        assertTrue(renglon(t, "Fondo para mañana").endsWith("\$1,000.00"))
+        assertTrue(renglon(t, "Retiro calculado").endsWith("\$2,500.50"))
+        assertFalse(t.contains("Retira"))
+        assertFalse(t.contains("Entrega"))
+    }
+
+    @Test
+    fun `conteo corregido despues conserva el calculo`() {
+        val t = papel(session = conFondo.copy(actualAmountCents = 360_050))
+        assertTrue(renglon(t, "Retiro calculado").endsWith("\$2,500.50"))
+    }
+
+    @Test
+    fun `corte con fondo deja el texto de propinas de hoy`() {
+        val con = papel(session = conFondo, tenders = propinaEnEfectivo)
+        val sin = papel(session = cerrada, tenders = propinaEnEfectivo)
+        listOf("estan en el cajon", "le tocan al personal").forEach {
+            assertTrue(it, con.contains(it))
+            assertTrue(it, sin.contains(it))
+        }
+    }
+
+    @Test
+    fun `corte sin fondo no cambia`() {
+        val t = papel(session = cerrada.copy(closingNote = "cambio de turno"), tenders = propinaEnEfectivo)
+        assertFalse(t.contains("Fondo para mañana"))
+        assertFalse(t.contains("Retiro calculado"))
+        assertTrue(t.contains("le tocan al personal"))
+    }
+
+    @Test
+    fun `corte parcial no habla de fondo`() {
+        val t = papel(session = conFondo.copy(closedAt = null), isPartial = true)
+        assertFalse(t.contains("Fondo para mañana"))
     }
 }

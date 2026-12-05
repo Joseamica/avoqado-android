@@ -12,6 +12,9 @@ import com.avoqado.pos.cashdrawer.data.llaveDelRetiro
 import com.avoqado.pos.cashdrawer.data.nombreDeLaSesion
 import com.avoqado.pos.cashdrawer.domain.AccesoAlRetiro
 import com.avoqado.pos.cashdrawer.domain.accesoAlRetiro
+import com.avoqado.pos.cashdrawer.data.CierreConFondo
+import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
+import com.avoqado.pos.cashdrawer.data.PreferenciasDelCierre
 import com.avoqado.pos.cashdrawer.domain.puedeRetirar
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.OverrideResult
@@ -483,11 +486,7 @@ class CashDrawerViewModel @Inject constructor(
 
     /** Cómo puede retirar quien está en la sesión, AHORA: con la lista y el rol de este momento, el interruptor del PIN y la red. */
     private fun accesoAhora(): AccesoAlRetiro = accesoAlRetiro(
-        puedeRetirar(
-            listaVigente = secureStorage.listaDePermisosVigente,
-            tieneElPermiso = roleManager.hasVenuePermission(PERMISO_RETIRAR),
-            rol = roleManager.role,
-        ),
+        puedeRetirarAhora(),
         tpvSettingsRepository.managerPinOverrideEnabled.value,
         conectividad.isOnline(),
     )
@@ -731,7 +730,30 @@ class CashDrawerViewModel @Inject constructor(
          * guardó. La pantalla no enseña el corte y dice [MENSAJE_CAJA_YA_CERRADA]; D6 lo usa para no pedir que se retire nada.
          */
         val yaLaHabiaCerradoOtroAparato: Boolean = false,
+        /** La cuenta que confirmó la hoja (D6): sólo con fondo y con la caja cerrada por este aparato. */
+        val cuenta: CuentaDelCierre? = null,
     )
+
+    /** Lo que este aparato recuerda del «fondo para mañana», por negocio (hz:38821b26:D6). */
+    private val _preferenciasDelCierre = MutableStateFlow(
+        PreferenciasDelCierre.fromJson(secureStorage.venueId?.let { secureStorage.leerTexto(CierreConFondo.llaveDelCierre(it)) }),
+    )
+    val preferenciasDelCierre: StateFlow<PreferenciasDelCierre> = _preferenciasDelCierre.asStateFlow()
+
+    /** Misma regla que «Retirar» (el PIN y la red no cuentan aquí): decide si el papel dice «Retira» o «Entrega al gerente». */
+    fun puedeRetirarAhora(): Boolean = puedeRetirar(
+        listaVigente = secureStorage.listaDePermisosVigente,
+        tieneElPermiso = roleManager.hasVenuePermission(PERMISO_RETIRAR),
+        rol = roleManager.role,
+    )
+
+    /** ¿El servidor rechazó el cierre de esta caja? El corte lo pregunta en cada recomposición: un rechazo tardío también quita la orden. */
+    fun cierreRechazado(sessionId: String): Boolean = repository.cierreRechazado(sessionId)
+
+    private fun guardarPreferencias(p: PreferenciasDelCierre, sucursal: String? = secureStorage.venueId) {
+        _preferenciasDelCierre.value = p
+        sucursal?.let { secureStorage.guardarTexto(CierreConFondo.llaveDelCierre(it), p.toJson()) }
+    }
 
     /** La caja que se está contando: la fija la hoja de cierre al abrirse y es la que se cierra, aunque la mostrada cambie. */
     private var cajaContada: String? = null
@@ -746,23 +768,40 @@ class CashDrawerViewModel @Inject constructor(
     val cerrandoCaja: StateFlow<Boolean> = _cerrandoCaja.asStateFlow()
 
     /** `null` = no se pudo cerrar; el motivo queda en [errorMessage]. Un segundo toque con el cierre en vuelo no hace nada. */
-    suspend fun closeSession(actualAmountCents: Int, note: String?): CorteCerrado? {
+    suspend fun closeSession(actualAmountCents: Int, note: String?, fondoCents: Int? = null): CorteCerrado? {
         if (!_cerrandoCaja.compareAndSet(expect = false, update = true)) return null
+        // La sesión puede vencer durante el cierre y borrar la sucursal: se toma la de ahora, antes de tocar la red.
+        val sucursal = secureStorage.venueId
         return try {
-            cerrarLaCajaContada(actualAmountCents, note)
+            cerrarLaCajaContada(actualAmountCents, note, fondoCents)
         } finally {
+            // Después del cierre (que ya se escribió) y en toda salida, también sin caja contada.
+            recordarLoConfirmado(fondoCents, sucursal)
             _cerrandoCaja.value = false
         }
     }
 
-    private suspend fun cerrarLaCajaContada(actualAmountCents: Int, note: String?): CorteCerrado? {
+    /** Lo último que la persona confirmó en la hoja, sea cual sea el desenlace. Recordar es comodidad: nunca vuelve error un cierre. */
+    private fun recordarLoConfirmado(fondoCents: Int?, sucursal: String?) {
+        runCatching {
+            val antes = _preferenciasDelCierre.value
+            guardarPreferencias(
+                if (fondoCents != null) PreferenciasDelCierre(prendido = true, fondoCents = fondoCents) else antes.copy(prendido = false),
+                sucursal,
+            )
+        }.onFailure { Log.e(TAG, "❌ No se pudieron guardar las preferencias del cierre: ${it.message}") }
+    }
+
+    private suspend fun cerrarLaCajaContada(actualAmountCents: Int, note: String?, fondoCents: Int?): CorteCerrado? {
         val caja = cajaContada ?: run {
             errorMessage.value = "No hay una caja abierta en este aparato."
             return null
         }
         return try {
             // El desenlace viene del cierre mismo, no de releer Room: un sync en medio reescribe la fila (hz:de3ca3e4:D1).
-            val resultado = repository.closeSession(caja, actualAmountCents, note) ?: run {
+            val cuenta = fondoCents?.let { CuentaDelCierre(actualAmountCents, it) }
+            val notaDelCierre = if (cuenta != null) CierreConFondo.notaDelCierre(note, cuenta) else note
+            val resultado = repository.closeSession(caja, actualAmountCents, notaDelCierre) ?: run {
                 errorMessage.value = "La caja que contabas ya no está abierta en este aparato. Revisa la caja y vuelve a contar."
                 return null
             }
@@ -778,7 +817,13 @@ class CashDrawerViewModel @Inject constructor(
             }
             cajaContada = null
             Log.d(TAG, if (yaCerrada) "🔒 La caja ${fila.id} ya la había cerrado otro aparato" else "✅ Session closed")
-            CorteCerrado(sessionId = fila.id, yaLaHabiaCerradoOtroAparato = yaCerrada)
+            // La orden de retirar sólo vale si lo guardado ES lo que se contó aquí: otro aparato la cerró, el servidor rechazó el
+            // cierre, o el repositorio terminó un cierre anterior de la cola (con SU conteo y SU nota) la invalidan.
+            val cierreBueno = !yaCerrada && !repository.cierreRechazado(caja) && !repository.cierreRechazado(fila.id) &&
+                fila.actualAmountCents == actualAmountCents &&
+                (cuenta == null || CierreConFondo.cuentaDeLaNota(fila.closingNote) == cuenta)
+            val cuentaValida = cuenta?.takeIf { cierreBueno }
+            CorteCerrado(sessionId = fila.id, yaLaHabiaCerradoOtroAparato = yaCerrada, cuenta = cuentaValida)
         } catch (e: CashDrawerRepository.CierreNoGuardado) {
             // Codex llave r4 #4: no se cerró nada; la caja sigue abierta y la hoja sigue en pantalla para intentarlo otra vez.
             Log.e(TAG, "❌ El cierre no quedó guardado en la cola")

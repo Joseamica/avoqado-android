@@ -239,7 +239,7 @@ class CashDrawerCierreDeLaCajaContadaTest {
     fun `r6 4 la hoja usa el estado del viewmodel y sigue abierta con su importe si el cierre falla`() {
         val hoja = java.io.File("src/main/java/com/avoqado/pos/cashdrawer/presentation/CloseDrawerSheet.kt").readText()
         val pantalla = java.io.File("src/main/java/com/avoqado/pos/cashdrawer/presentation/CashDrawerScreen.kt").readText()
-        assertTrue(hoja.contains("enabled = !cerrando && amountText"))
+        assertTrue("el botón se apaga con cerrando (D6: la regla vive en CierreConFondo.puedeCerrar)", hoja.contains("enabled = CierreConFondo.puedeCerrar(") && hoja.contains(", cerrando)"))
         assertFalse("sin bandera local que se queda apagada", hoja.contains("var closed"))
         assertEquals("los dos layouts pasan el estado", 2, Regex("""cerrando = viewModel\.cerrandoCaja\.collectAsState\(\)\.value""").findAll(pantalla).count())
         assertEquals("la hoja sólo se cierra con un corte", 2, Regex("""if \(corte != null\) showCloseSheet = false""").findAll(pantalla).count())

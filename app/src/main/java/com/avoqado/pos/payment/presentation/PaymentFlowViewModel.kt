@@ -614,11 +614,18 @@ class PaymentFlowViewModel @Inject constructor(
      * —timeout, socket cerrado— conserva la llave a propósito: ahí el intento
      * lento SÍ pudo aterrizar, y estrenarla crearía una SEGUNDA orden en vez de
      * deduplicar contra la primera. Es la regla 2.4 de offline-first.
+     *
+     * 🔴 hz:ca384958:D14: tampoco un 4xx que NO dijo nuestra API (`rechazoDeLaApi = false`): 408/429, el JSON o la página de un
+     * intermediario, o el 409 que arma la app tras un 201. Tras una respuesta perdida, la orden A pudo crearse; con llave nueva el
+     * siguiente «Reintentar» creaba y cobraba B, y A quedaba abierta (con el premio canjeado, si lo llevaba).
      */
     private fun estrenarLlaveTrasRechazoDeOrden(error: Throwable) {
-        val esRechazoDeNegocio = error is OrderRepository.ServerException && error.code in 400..499
-        if (esRechazoDeNegocio) paymentIdempotencyKey = null
+        if (esNoDeLaApiAlCrear(error)) paymentIdempotencyKey = null
     }
+
+    /** D14: el SERVIDOR dijo «no» a crear esta venta (4xx con su marca). Sólo así la creación queda resuelta y la llave se estrena. */
+    private fun esNoDeLaApiAlCrear(error: Throwable): Boolean =
+        error is OrderRepository.ServerException && error.code in 400..499 && error.rechazoDeLaApi
 
     /**
      * 🔴 D4 (5-nov): la identidad de este intento, en disco ANTES de salir, en la fila de los paquetes de esta venta. Si la app muere, con
@@ -5549,7 +5556,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     cancelarLoCreadoTrasCancelar(orderId = null)
                                     return@fold
                                 }
-                                if (error is OrderRepository.ServerException && error.code in 400..499) onCreacionResuelta(orderExternalId)
+                                if (esNoDeLaApiAlCrear(error)) onCreacionResuelta(orderExternalId) // D14: un 4xx del camino no la resuelve
                                 // 409 de precio: nada se creó ni se cobró. Antes de mirar si es encolable.
                                 val cambios = (error as? OrderRepository.ServerException)?.cambiosDePrecio.orEmpty()
                                 if (cambios.isNotEmpty()) {
@@ -6619,7 +6626,7 @@ class PaymentFlowViewModel @Inject constructor(
                                         cancelarLoCreadoTrasCancelar(orderId = null)
                                         return@fold
                                     }
-                                    if (error is OrderRepository.ServerException && error.code in 400..499) onCreacionResuelta(orderExternalId)
+                                    if (esNoDeLaApiAlCrear(error)) onCreacionResuelta(orderExternalId) // D14: un 4xx del camino no la resuelve
                                 // 409 de precio: nada se creó ni se cobró. Antes de mirar si es encolable.
                                     val cambios = (error as? OrderRepository.ServerException)?.cambiosDePrecio.orEmpty()
                                     if (cambios.isNotEmpty()) {
@@ -7234,6 +7241,9 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun retry() {
+        // D9 (hz:ca384958): la cajera pide intentar otra vez ESTA venta: su orden y su efectivo vuelven a tocar la red aunque la última
+        // se haya quedado sin respuesta (`RendirseRapido`). Con la misma llave: si la primera sí llegó, el SERVIDOR devuelve la misma orden.
+        connectivityMonitor?.pedirReintento(paymentIdempotencyKey)
         (_state.value as? LeyendoLaCuenta)?.let { lectura ->
             if (lectura.paso == Paso.REINTENTAR) {
                 if (parteCobradaMixta != null) leerSaldoDeLaParteCobrada(lectura.aviso)
