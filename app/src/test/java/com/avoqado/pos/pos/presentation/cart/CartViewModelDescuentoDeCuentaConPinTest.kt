@@ -155,6 +155,31 @@ class CartViewModelDescuentoDeCuentaConPinTest {
     }
 
     @Test
+    fun `P1 con el carrito vacio (rebaja en cero) tambien pide el PIN al tocarlo, sin monto, y sin el PIN no dice aplicado`() {
+        pinDelGerente(llaveCatalogo, token = null)
+        val vm = carrito()
+
+        vm.applyOrderDiscount(diezPorCiento)
+
+        coVerify { coordinador.preauthorize("discounts:apply", llaveCatalogo, "Descuento: 10%") }
+        assertNull(vm.cartState.value.orderDiscount)
+    }
+
+    @Test
+    fun `P1 con el carrito vacio y el PIN del gerente se pone y cubre lo que se agregue despues`() {
+        pinDelGerente(llaveCatalogo)
+        val vm = carrito()
+
+        vm.applyOrderDiscount(diezPorCiento)
+        vm.addProduct(playera)
+
+        val estado = vm.cartState.value
+        assertEquals(1000, estado.orderDiscountCents)
+        assertEquals("tok-gerente", estado.autorizacionQueViaja)
+        assertFalse(estado.descuentoDeCuentaPideGerente(conPermiso = false))
+    }
+
+    @Test
     fun `sin PIN (cancelado) no se pone`() {
         pinDelGerente(llaveCatalogo, token = null)
         val vm = carrito().apply { addProduct(playera) }

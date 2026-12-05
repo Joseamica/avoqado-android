@@ -9554,12 +9554,15 @@ class PaymentFlowViewModel @Inject constructor(
             (split != "FULLPAYMENT" || cart.couponCode != null || cart.descuentoDelClienteQueViaja != null ||
                 // D4: `/fast` no lleva el descuento que pide aprobación ni su PIN: la venta crea su orden.
                 (cart.orderDiscount?.pideAprobacion == true && cart.descuentoDeCatalogoQueViaja != null) ||
-                // D6: ni el descuento de cuenta: con orden el SERVIDOR lo juzga y lo registra. Sólo si se pueden crear órdenes (Codex r1 #9).
+                // D6: ni el descuento de cuenta que puso un gerente con su PIN: con orden el SERVIDOR lo juzga y lo registra.
                 descuentoDeCuentaCreaOrden(cart))
 
-    /** D6: la venta de puros importes con descuento de cuenta crea su orden ([esVentaRapidaDividida], `aceptaCrearOrden`). */
+    /**
+     * D6: la venta de puros importes con el descuento de cuenta que autorizó un gerente (su PIN viaja) crea su orden
+     * ([esVentaRapidaDividida], `aceptaCrearOrden`). Quien tiene «Aplicar descuentos» sigue por `/fast` como hoy (Codex r4 #7).
+     */
     private fun descuentoDeCuentaCreaOrden(cart: CartState): Boolean =
-        cart.descuentoDeCuentaLibre && rolesDeSaldo?.hasVenuePermission("orders:create") != false
+        cart.pinDeCuentaVigente && rolesDeSaldo?.hasVenuePermission("orders:create") != false
 
     /** Esta apertura del cobro: una orden de vales armada sólo se reusa dentro de ella (regla 4, `AreaTicketSession.cobroQueLaArmo`). */
     private var cobroDeValesId: String = java.util.UUID.randomUUID().toString()

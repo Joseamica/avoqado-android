@@ -2376,8 +2376,8 @@ class CartViewModel @Inject constructor(
         ) return false
         val estado = _cartState.value
         val conEste = estado.copy(orderDiscount = discount, descuentoDeCuentaCongelado = null)
+        // Codex r4 #9: también en $0 (carrito vacío o sin artículos que apliquen): el % crece con la cuenta y el PIN la cubre.
         val monto = conEste.orderDiscountCents
-        if (monto <= 0) return false
         if (!hayConexionConAvoqado()) {
             _avisoDeDescuento.value = DESCUENTO_DE_CUENTA_SIN_RED
             return true
@@ -2388,13 +2388,15 @@ class CartViewModel @Inject constructor(
             return true
         }
         if (pidiendoPinDeCuenta) return true
-        val etiqueta = conEste.etiquetaDeCuenta
+        // La misma etiqueta que [CartState.etiquetaDeCuenta] tendrá con artículos; aquí sin depender del monto (Codex r4 #9: en $0).
+        val etiqueta = if (ID_DEL_CATALOGO.matches(discount.id)) discount.id else "manual"
         val llave = "descuento-cuenta:$etiqueta"
         val venta = estado.identidadDeVenta
         pidiendoPinDeCuenta = true
         viewModelScope.launch {
             val token = try {
-                if (coordinador.preauthorize(PERMISO_DESCUENTO_DEL_CLIENTE, llave, "Descuento: ${discount.name} −${formatCents(monto)}")) {
+                val contexto = if (monto > 0) "Descuento: ${discount.name} −${formatCents(monto)}" else "Descuento: ${discount.name}"
+                if (coordinador.preauthorize(PERMISO_DESCUENTO_DEL_CLIENTE, llave, contexto)) {
                     coordinador.tomarPreautorizado(PERMISO_DESCUENTO_DEL_CLIENTE, llave)
                 } else {
                     null
