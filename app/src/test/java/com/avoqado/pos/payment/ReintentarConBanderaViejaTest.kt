@@ -13,6 +13,7 @@ import com.avoqado.pos.payment.data.CashPaymentResult
 import com.avoqado.pos.payment.data.OnlineTerminal
 import com.avoqado.pos.payment.data.OrderRepository
 import com.avoqado.pos.payment.data.TerminalListResult
+import com.avoqado.pos.payment.presentation.PaymentFlowViewModel.Companion.TARJETA_SIN_RED
 import com.avoqado.pos.payment.data.TerminalPaymentResult
 import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.data.model.DESCUENTO_CON_APROBACION_LO_APLICA_UN_GERENTE
@@ -22,6 +23,7 @@ import com.avoqado.pos.payment.data.model.DESCUENTO_CON_APROBACION_SIN_RED
 import com.avoqado.pos.payment.data.model.CreateOrderResponse
 import com.avoqado.pos.payment.data.model.OrderData
 import com.avoqado.pos.payment.data.model.PaymentFlowState
+import com.avoqado.pos.payment.presentation.PLAZO_DE_LA_PREGUNTA_AL_SERVIDOR_MS
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.pos.data.model.CartItem
@@ -83,7 +85,10 @@ class ReintentarConBanderaViejaTest {
     private val coordinador = mockk<ManagerOverrideCoordinator>(relaxed = true)
     private val conexion = mockk<ConnectivityMonitor>(relaxed = true)
     private val pinPrendido = MutableStateFlow(true)
+    /** La bandera «el SERVIDOR contesta» (la vieja tras una caída). */
     private val enLinea = MutableStateFlow(true)
+    /** El aparato tiene WiFi o datos: sin ellos no hay a quién preguntarle. */
+    private val conWifi = MutableStateFlow(true)
 
     private lateinit var vm: PaymentFlowViewModel
 
@@ -98,6 +103,8 @@ class ReintentarConBanderaViejaTest {
         coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
             TerminalPaymentResult.Error("Terminal timeout")
         every { cashPaymentRepository.processCashPayment(any(), any()) } returns CashPaymentResult.Success(changeCents = 0)
+        // Ventas en efectivo: no hay cobro con tarjeta en vuelo (el doble relajado inventaría uno y «Cancelar» iría a cancelarlo).
+        every { terminalPaymentService.intentoEnVuelo() } returns null
         coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
         every { secureStorage.venueId } returns "venue-1"
         every { secureStorage.userId } returns "mesero-1"
@@ -106,7 +113,7 @@ class ReintentarConBanderaViejaTest {
         coEvery { printConfigRepository.refresh(any()) } returns Unit
         every { printConfigRepository.getCurrentConfig() } returns PrintConfig()
         every { roles.canCompOrders } returns false
-        every { conexion.isConnected } returns enLinea
+        every { conexion.isConnected } returns conWifi
         every { conexion.isServerReachable } returns enLinea
         every { roles.canApproveDiscounts } returns false
         coEvery { coordinador.preauthorize("orders:comp") } returns true
@@ -173,7 +180,7 @@ class ReintentarConBanderaViejaTest {
 
     /** La salud contesta: igual que `ConnectivityMonitor.consultarSalud`, una respuesta buena apaga la bandera. */
     private fun elServidorVolvio() {
-        coEvery { conexion.elServidorContesta() } answers { enLinea.value = true; true }
+        coEvery { conexion.elServidorContestaEn(any(), any()) } answers { enLinea.value = true; true }
     }
 
     private fun cobrarConBanderaVieja(carrito: CartState) {
@@ -188,12 +195,13 @@ class ReintentarConBanderaViejaTest {
         cobrarConBanderaVieja(conGerencial())
         advanceUntilIdle()
         assertEquals(DESCUENTO_CON_APROBACION_SIN_RED, (vm.state.value as PaymentFlowState.Error).message)
-        coVerify(exactly = 0) { conexion.elServidorContesta() }
+        coVerify(exactly = 0) { conexion.elServidorContestaEn(any(), any()) }
 
         vm.retry()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { conexion.elServidorContesta() }
+        // Con plazo TOTAL (Codex r1 #6) y aunque la última consulta se haya quedado sin respuesta.
+        coVerify(exactly = 1) { conexion.elServidorContestaEn(PLAZO_DE_LA_PREGUNTA_AL_SERVIDOR_MS, true) }
         coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
         // Lo que pase después de crear (apartar, registrar) no es de esta prueba: ya no es el aviso «sin red».
         assertNotEquals(DESCUENTO_CON_APROBACION_SIN_RED, (vm.state.value as? PaymentFlowState.Error)?.message)
@@ -218,14 +226,14 @@ class ReintentarConBanderaViejaTest {
 
     @Test
     fun `P1 sigue sin red de verdad - el mismo aviso, sin PIN, sin crear, sin apartar ni encolar`() = runTest {
-        coEvery { conexion.elServidorContesta() } returns false
+        coEvery { conexion.elServidorContestaEn(any(), any()) } returns false
         cobrarConBanderaVieja(conGerencial())
         advanceUntilIdle()
 
         vm.retry()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { conexion.elServidorContesta() }
+        coVerify(exactly = 1) { conexion.elServidorContestaEn(any(), any()) }
         assertEquals(DESCUENTO_CON_APROBACION_SIN_RED, (vm.state.value as PaymentFlowState.Error).message)
         coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
         nadaSeCreo()
@@ -238,7 +246,7 @@ class ReintentarConBanderaViejaTest {
         // Venta en efectivo: no hay cobro con tarjeta en vuelo (el doble relajado inventaría uno y «Cancelar» iría a cancelarlo).
         every { terminalPaymentService.intentoEnVuelo() } returns null
         val respuesta = CompletableDeferred<Boolean>()
-        coEvery { conexion.elServidorContesta() } coAnswers { respuesta.await().also { if (it) enLinea.value = true } }
+        coEvery { conexion.elServidorContestaEn(any(), any()) } coAnswers { respuesta.await().also { if (it) enLinea.value = true } }
         cobrarConBanderaVieja(conGerencial())
         advanceUntilIdle()
 
@@ -247,7 +255,7 @@ class ReintentarConBanderaViejaTest {
         assertTrue(vm.state.value is PaymentFlowState.Processing)
         vm.retry()
         advanceUntilIdle()
-        coVerify(exactly = 1) { conexion.elServidorContesta() }
+        coVerify(exactly = 1) { conexion.elServidorContestaEn(any(), any()) }
 
         vm.cancelarVenta()
         respuesta.complete(true)
@@ -268,7 +276,139 @@ class ReintentarConBanderaViejaTest {
         vm.retry()
         advanceUntilIdle()
 
-        coVerify(exactly = 0) { conexion.elServidorContesta() }
+        coVerify(exactly = 0) { conexion.elServidorContestaEn(any(), any()) }
         coVerify(exactly = 2) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `sin WiFi en el aparato - Reintentar no pregunta y el aviso sale al instante`() = runTest {
+        conWifi.value = false
+        cobrarConBanderaVieja(conGerencial())
+        advanceUntilIdle()
+
+        vm.retry()
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { conexion.elServidorContestaEn(any(), any()) }
+        assertEquals(DESCUENTO_CON_APROBACION_SIN_RED, (vm.state.value as PaymentFlowState.Error).message)
+        nadaSeCreo()
+    }
+
+    @Test
+    fun `Codex r1 1 - no contesto pero otra consulta encendio la bandera - el aviso, sin crear ni apartar`() = runTest {
+        // CAJERA con el permiso: sin la pregunta, el cobro seguiría directo a crear y apartar el efectivo.
+        every { roles.canApproveDiscounts } returns true
+        coEvery { conexion.elServidorContestaEn(any(), any()) } answers { enLinea.value = true; false }
+        cobrarConBanderaVieja(conGerencial())
+        advanceUntilIdle()
+
+        vm.retry()
+        advanceUntilIdle()
+
+        assertEquals(DESCUENTO_CON_APROBACION_SIN_RED, (vm.state.value as PaymentFlowState.Error).message)
+        nadaSeCreo()
+        nadaSeAparto()
+        nadaSeEncolo()
+    }
+
+    @Test
+    fun `Codex r1 2 - doble toque - una sola pregunta y si no contesta vuelve el aviso, no se queda girando`() = runTest {
+        val respuesta = CompletableDeferred<Boolean>()
+        coEvery { conexion.elServidorContestaEn(any(), any()) } coAnswers { respuesta.await() }
+        cobrarConBanderaVieja(conGerencial())
+        advanceUntilIdle()
+
+        vm.retry()
+        vm.retry()
+        advanceUntilIdle()
+        respuesta.complete(false)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { conexion.elServidorContestaEn(any(), any()) }
+        assertEquals(DESCUENTO_CON_APROBACION_SIN_RED, (vm.state.value as PaymentFlowState.Error).message)
+        nadaSeCreo()
+    }
+
+    @Test
+    fun `Codex r1 3 - otra venta mientras pregunta - la respuesta vieja no hace nada y el primer toque de la nueva sale`() = runTest {
+        every { roles.canApproveDiscounts } returns true
+        val respuesta = CompletableDeferred<Boolean>()
+        coEvery { conexion.elServidorContestaEn(any(), any()) } coAnswers { respuesta.await() }
+        cobrarConBanderaVieja(conGerencial())
+        advanceUntilIdle()
+        vm.retry()
+        advanceUntilIdle()
+        assertTrue(vm.state.value is PaymentFlowState.Processing)
+
+        // La cajera se fue a otra venta (la bandeja, «Ver») y ya volvió la red.
+        enLinea.value = true
+        cobrarEnEfectivo(CartState(items = listOf(playera)))
+        advanceUntilIdle()
+        coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        respuesta.complete(true)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `Codex r1 3 - la pantalla se va mientras pregunta - vuelve el aviso y la respuesta no cobra`() = runTest {
+        every { roles.canApproveDiscounts } returns true
+        val respuesta = CompletableDeferred<Boolean>()
+        coEvery { conexion.elServidorContestaEn(any(), any()) } coAnswers { respuesta.await().also { if (it) enLinea.value = true } }
+        cobrarConBanderaVieja(conGerencial())
+        advanceUntilIdle()
+        vm.retry()
+        advanceUntilIdle()
+
+        vm.alSalirDeLaPantalla()
+        assertEquals(DESCUENTO_CON_APROBACION_SIN_RED, (vm.state.value as PaymentFlowState.Error).message)
+        respuesta.complete(true)
+        advanceUntilIdle()
+
+        nadaSeCreo()
+        nadaSeAparto()
+    }
+
+    @Test
+    fun `Codex r1 4 - Reintentar la lista de terminales y luego efectivo - el efectivo no pregunta`() = runTest {
+        coEvery { terminalPaymentService.fetchOnlineTerminals(any()) } returns TerminalListResult.Error("sin red", sinRed = true)
+        enLinea.value = false
+        vm.startPaymentFlow(conGerencial())
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals(TARJETA_SIN_RED, (vm.state.value as? PaymentFlowState.SelectingTerminal)?.sinLista)
+
+        vm.cancelarVenta()
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        vm.processCashPayment(0)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { conexion.elServidorContestaEn(any(), any()) }
+        assertEquals(DESCUENTO_CON_APROBACION_SIN_RED, (vm.state.value as PaymentFlowState.Error).message)
+    }
+
+    @Test
+    fun `Codex r1 5 - el gerente cierra el PIN - vuelve el aviso con Reintentar, no Procesando`() = runTest {
+        elServidorVolvio()
+        coEvery { coordinador.preauthorize("orders:comp", any(), any()) } returns false
+        cobrarConBanderaVieja(CartState(items = listOf(playera, helado)))
+        advanceUntilIdle()
+
+        vm.retry()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { coordinador.preauthorize("orders:comp", any(), any()) }
+        assertTrue(vm.state.value is PaymentFlowState.Error)
+        nadaSeCreo()
+
+        // Y otro «Reintentar» vuelve a abrir el PIN, ya sin preguntar (la bandera ya está al día).
+        coEvery { coordinador.preauthorize("orders:comp", any(), any()) } returns true
+        vm.retry()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { conexion.elServidorContestaEn(any(), any()) }
+        coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), "token-cortesia") }
     }
 }

@@ -206,8 +206,12 @@ class ConnectivityMonitor @Inject constructor(
      * a más tardar un plazo después (cada espera de conectar o leer dura ≤ [plazoMs]). Cerrarla desde el hilo de quien pregunta no sirve:
      * `disconnect()` espera el candado de la conexión, que el hilo que lee vuelve a tomar en cada byte.
      */
-    suspend fun elServidorContestaEn(plazoMs: Long): Boolean {
-        if (!_isConnected.value || _sinRespuesta.value) return false
+    suspend fun elServidorContestaEn(
+        plazoMs: Long,
+        /** D13 (hz:ca384958): la cajera tocó «Reintentar»: se pregunta aunque la última se haya quedado sin respuesta. */
+        aunqueNadieContestara: Boolean = false,
+    ): Boolean {
+        if (!_isConnected.value || (_sinRespuesta.value && !aunqueNadieContestara)) return false
         val plazo = PlazoDeLaSalud(plazoMs.toInt())
         val consulta = scope.async { consultarSalud(plazo) }
         try {
