@@ -62,6 +62,15 @@ private const val TAG = "💰 CashDrawerRepo"
 /** El retiro no quedó guardado en el aparato (cola o comprobante): se deshizo y no se mandó nada. */
 private const val NO_SE_GUARDO_EL_RETIRO = "No se pudo guardar el retiro en el aparato. Intenta de nuevo."
 
+/** Task 16: la apertura no quedó en la cola del aparato; no se creó la caja local ni se mandó nada. */
+const val NO_SE_GUARDO_LA_APERTURA = "No se pudo guardar la apertura. Intenta de nuevo."
+
+/** La apertura no quedó guardada en el aparato ([NO_SE_GUARDO_LA_APERTURA]): no hay caja local ni nada que mandar. */
+class AperturaNoGuardada : IllegalStateException(NO_SE_GUARDO_LA_APERTURA)
+
+/** M2: el aparato está en «Ninguna» (no lleva caja): no se abre ninguna. */
+class AperturaEnNinguna : IllegalStateException("Este aparato no lleva caja: su efectivo sólo sale en «Cierre del día».")
+
 /** Additive `/cash-drawer/sync` wire contract shared by the producer and its focused test. */
 @Serializable
 internal data class CashDrawerSyncEventDto(
@@ -397,6 +406,8 @@ internal fun clasificarApertura(
     code == 409 -> DesenlaceDeLaApertura.PREGUNTAR_POR_LA_SUYA
     code in RECHAZOS_DE_APERTURA -> DesenlaceDeLaApertura.RECHAZADA
     // Varias cajas: la caja de esta apertura ya no existe en el negocio. Nunca va a existir: rechazo final (visible, no frena la cola).
+    // M4: el `POST /open` contesta 400 `CAJA_NO_EXISTE` (ya cae arriba, en RECHAZOS_DE_APERTURA); este 404 con el código es el de la
+    // recuperación (`GET /current?caja=`), por si alguna vez llega por aquí.
     code == 404 && codigoDelServidor == CODIGO_CAJA_NO_EXISTE -> DesenlaceDeLaApertura.RECHAZADA
     // 404 incluido: el servidor todavía no conoce nada de esta caja.
     else -> DesenlaceDeLaApertura.REINTENTAR
@@ -1149,6 +1160,9 @@ class CashDrawerRepository @Inject constructor(
 
     /** El aparato está en «Ninguna»: no tiene gaveta, así que no toma sesión ni pregunta por una. */
     private fun enNinguna(): Boolean = cajaDelAparato()?.ninguna == true
+
+    /** M2: el aparato está en «Ninguna» (no lleva caja): la pantalla de Caja no ofrece «Abrir caja» y [openSession] no abre. */
+    fun aparatoEnNinguna(): Boolean = runCatching { enNinguna() }.getOrDefault(false)
 
     /** La sesión abierta de la caja de este aparato en [sucursal]; con «Ninguna», nunca hay. */
     private suspend fun sesionAbiertaDelAparato(sucursal: String): CashDrawerSessionEntity? =
@@ -2102,6 +2116,9 @@ class CashDrawerRepository @Inject constructor(
     // MARK: - Open Session
 
     suspend fun openSession(startingAmountCents: Int): CashDrawerSessionEntity {
+        // M2 (revisión de la Task 15): «Ninguna» no tiene gaveta. Abrir aquí mandaba el OPEN sin caja, el SERVIDOR abría la PRINCIPAL
+        // y este aparato no la veía (con «Ninguna» no toma sesión): dejaba abrir otra vez. No se abre nada.
+        if (enNinguna()) throw AperturaEnNinguna()
         // Lo que quedó pendiente de la caja ANTERIOR se manda primero y EN ORDEN (su apertura, sus
         // movimientos, su cierre). Antes esto vivía dentro de `fireApiOpen` y sólo buscaba cerrar la
         // caja previa en el server; ahora también tiene que aterrizar su APERTURA, o el cierre
@@ -2121,8 +2138,6 @@ class CashDrawerRepository @Inject constructor(
             // Varias cajas: la caja en la que está el aparato al abrir; queda en la fila y en la apertura encolada.
             cajaId = cajaActual(),
         )
-        dao.insertSession(session)
-
         // Record OPEN event
         val event = CashDrawerEventEntity(
             id = UUID.randomUUID().toString(),
@@ -2135,14 +2150,6 @@ class CashDrawerRepository @Inject constructor(
             staffName = staffName,
             createdAt = System.currentTimeMillis(),
         )
-        dao.insertEvent(event)
-
-        Log.d(TAG, "✅ Session opened locally: ${session.id}, starting: $startingAmountCents")
-
-        // 🔴 La caja nace LOCAL y así queda anotada, ANTES de la red (efectivo sin red en el turno correcto): un cobro suyo nunca
-        // viaja con un id que el servidor no conoce. Cuando el servidor confirme ESTA apertura, la anotación se vuelve el alias.
-        guardarAliasDeCaja(session.id, null)
-
         // 🔴 LA INTENCIÓN DE ABRIR SE PERSISTE **ANTES** DE TOCAR LA RED (Task 8b, 4-sep).
         //
         // Antes se disparaba UN POST y nada más: si el proceso moría entre el toque y la
@@ -2152,7 +2159,32 @@ class CashDrawerRepository @Inject constructor(
         // proceso ya murió. Ahora la apertura entra a la MISMA cola durable que los ingresos, los
         // retiros y el cierre, y se reproduce en cada sync y al entrar a Caja.
         val op = PendingDrawerOp("OPEN", session.id, startingAmountCents, null, event.id, System.currentTimeMillis(), cajaId = session.cajaId)
-        val quedoGuardada = encolar(op)
+        // 🔴 Task 16 (Codex r2 #7): la COLA se escribe ANTES que la fila. Si el disco no guardó la apertura, no hay caja local: una fila
+        // sin su OPEN encolado era una caja que el servidor nunca iba a conocer y sus cobros salían sin turno. La cajera ve «No se pudo
+        // guardar la apertura. Intenta de nuevo.» y nada quedó a medias. Bajo el candado del replay: nadie reproduce el OPEN antes de
+        // que exista su fila.
+        candadoDelReplay.withLock {
+            if (!runCatching { encolar(op) }.getOrDefault(false)) {
+                runCatching { quitar(op) }
+                Log.e(TAG, "❌ La apertura no quedó en la cola del aparato: no se abre la caja")
+                throw AperturaNoGuardada()
+            }
+            try {
+                dao.insertSession(session)
+                dao.insertEvent(event)
+            } catch (e: Exception) {
+                runCatching { quitar(op) }
+                runCatching { dao.deleteSession(session.id) }
+                Log.e(TAG, "❌ La fila de la apertura no se guardó: se quita de la cola — ${e.message}")
+                throw AperturaNoGuardada()
+            }
+            Log.d(TAG, "✅ Session opened locally: ${session.id}, starting: $startingAmountCents")
+            // 🔴 La caja nace LOCAL y así queda anotada, ANTES de la red (efectivo sin red en el turno correcto): un cobro suyo nunca
+            // viaja con un id que el servidor no conoce. Cuando el servidor confirme ESTA apertura, la anotación se vuelve el alias.
+            guardarAliasDeCaja(session.id, null)
+            // vc-r3 #6: esta apertura gana a la última respuesta del sondeo («cerrada») hasta la siguiente que llegue.
+            cajaDelAparatoStore?.anotarAperturaLocal(session.venueId, session.cajaId)
+        }
 
         // 🔴 YA NO SE DISPARA UN POST DIRECTO (hallazgo C1). El disparo inmediato se saltaba la
         // cola, así que la apertura de la caja NUEVA salía antes que el cierre no aterrizado de la
@@ -2160,12 +2192,9 @@ class CashDrawerRepository @Inject constructor(
         // dinero de la nueva. Se reproduce la cola, que es FIFO y se DETIENE en lo que no confirme.
         // Esta apertura es la última de la cola, así que sale al final — o no sale, que es lo correcto.
         //
-        // 🔴 Y `ademas` va SÓLO si el disco falló (P3-4). Si la apertura quedó guardada, la cola ya
-        // la tiene y volver a inyectarla podía mandarla DOS veces: el replay del sincronizador pudo
-        // ganar el candado mientras tanto, confirmarla y quitarla de la cola, y entonces `ademas`
-        // la resucitaba. Un POST duplicado es literalmente F2 — el defecto que esta tarea existe
-        // para cerrar—, así que ningún camino puede seguir pudiendo mandarlo.
-        val adoptada = reproducirPendientes(ademas = if (quedoGuardada) null else op).adoptadas[session.id]
+        // 🔴 Sin `ademas` (P3-4): la apertura ya está en la cola (si el disco hubiera fallado no llegaríamos aquí), y volver a
+        // inyectarla podía mandarla DOS veces si el replay del sincronizador la confirmaba mientras tanto (F2).
+        val adoptada = reproducirPendientes().adoptadas[session.id]
         return adoptada
             ?: dao.getSession(session.id)
             // 🔴 El replay del sincronizador pudo confirmar ESTA MISMA apertura mientras tanto y
@@ -2871,11 +2900,15 @@ class CashDrawerRepository @Inject constructor(
         mutableListOf()
     }
 
-    private fun guardarPendientes(lista: List<PendingDrawerOp>, sucursal: String = venueId) {
-        secureStorage.setPendingDrawerOpsJson(sucursal, if (lista.isEmpty()) null else json.encodeToString(ListSerializer(PendingDrawerOp.serializer()), lista))
+    /** `false` = el disco no guardó la cola (hz:211a4ce9:D3): sigue la que había, en memoria y en disco. */
+    private fun guardarPendientes(lista: List<PendingDrawerOp>, sucursal: String = venueId): Boolean {
+        val guardada = runCatching {
+            secureStorage.setPendingDrawerOpsJson(sucursal, if (lista.isEmpty()) null else json.encodeToString(ListSerializer(PendingDrawerOp.serializer()), lista))
+        }.onFailure { Log.e(TAG, "❌ La cola del cajón no se guardó en el disco: ${it.message}") }.isSuccess
         // D40: la banda «N por sincronizar» sigue a la cola (es el único escritor de la cola).
         recontarMovimientosPorSubir()
         avisarCambio()
+        return guardada
     }
 
     /**
@@ -2893,8 +2926,9 @@ class CashDrawerRepository @Inject constructor(
         // es una apertura se encola ya con el id del servidor, o viajaría con uno que el servidor no conoce.
         val op = if (op.kind == "OPEN") op else op.copy(sessionId = idDelServidor(op.sessionId, sucursal))
         val lista = pendientesDe(sucursal).filter { !mismaOperacion(it, op) } + op
-        guardarPendientes(lista, sucursal)
-        pendientesDe(sucursal).any { mismaOperacion(it, op) }
+        // hz:211a4ce9:D3: el resultado del disco Y la relectura. En ANDROID la memoria ya traía la operación aunque el disco fallara:
+        // la relectura sola decía «guardada» y el cierre se perdía si el proceso moría antes de mandarlo.
+        guardarPendientes(lista, sucursal) && pendientesDe(sucursal).any { mismaOperacion(it, op) }
     }
 
     private fun quitar(op: PendingDrawerOp, sucursal: String = venueId) = synchronized(candadoDeLaCola) {

@@ -93,6 +93,10 @@ class CashDrawerViewModel @Inject constructor(
     val puedeVerEsperado: Boolean
         get() = roleManager.hasVenuePermission(PERMISO_VER_ESPERADO, ROLES_VER_ESPERADO)
 
+    /** M2: el aparato está en «Ninguna» (no lleva caja): la pantalla no ofrece «Abrir caja». */
+    val aparatoEnNinguna: Boolean
+        get() = runCatching { repository.aparatoEnNinguna() }.getOrDefault(false)
+
     // MARK: - State
 
     private val _currentSession = MutableStateFlow<CashDrawerSessionEntity?>(null)
@@ -433,6 +437,11 @@ class CashDrawerViewModel @Inject constructor(
                     session.startingAmountCents,
                 )
                 Log.d(TAG, "✅ Session opened")
+            } catch (e: com.avoqado.pos.cashdrawer.data.AperturaNoGuardada) {
+                Log.e(TAG, "❌ La apertura no quedó guardada en el aparato: ${e.message}")
+                errorMessage.value = e.message
+            } catch (e: com.avoqado.pos.cashdrawer.data.AperturaEnNinguna) {
+                errorMessage.value = e.message
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Error opening session: ${e.message}")
                 errorMessage.value = "No se pudo abrir la caja. Intenta de nuevo."
@@ -1040,7 +1049,8 @@ class CashDrawerViewModel @Inject constructor(
             loadCurrentSession()
             // `null` si no se pudo consultar — NUNCA `emptyList()`, que significa "no hubo cobros".
             val tenders = runCatching {
-                repository.getTenderBreakdown(session.openedAt, System.currentTimeMillis())
+                // M5 (revisión de la Task 15): el corte es de ESTA sesión; no se deduce por su hora de apertura.
+                repository.getTenderBreakdown(session.openedAt, System.currentTimeMillis(), sesionId = session.id)
             }.getOrNull()
             _tenderBreakdown.value = tenders
             imprimirElCorte(

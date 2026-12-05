@@ -805,7 +805,8 @@ private fun CurrentDrawerContent(
 
     if (session == null) {
         // Empty state
-        EmptyDrawerState(onOpenDrawer = onOpenDrawer)
+        // M2: con el aparato en «Ninguna» no se ofrece «Abrir caja» (abriría la principal en el servidor y aquí no se vería).
+        EmptyDrawerState(onOpenDrawer = onOpenDrawer.takeUnless { viewModel.aparatoEnNinguna })
     } else {
         // Open drawer view
         OpenDrawerContent(
@@ -832,7 +833,7 @@ private fun CurrentDrawerContent(
 // MARK: - Empty State
 
 @Composable
-private fun EmptyDrawerState(onOpenDrawer: () -> Unit) {
+private fun EmptyDrawerState(onOpenDrawer: (() -> Unit)?) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -854,26 +855,32 @@ private fun EmptyDrawerState(onOpenDrawer: () -> Unit) {
         )
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
         Text(
-            text = "Abre un turno de caja para comenzar a registrar movimientos de efectivo.",
+            text = if (onOpenDrawer == null) {
+                "Este aparato está en «Ninguna»: no pide caja; su efectivo sólo sale en «Cierre del día»."
+            } else {
+                "Abre un turno de caja para comenzar a registrar movimientos de efectivo."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
-        Button(
-            onClick = onOpenDrawer,
-            shape = RoundedCornerShape(50),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ),
-            modifier = Modifier.height(48.dp),
-        ) {
-            Text(
-                text = "Abrir caja",
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
+        if (onOpenDrawer != null) {
+            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+            Button(
+                onClick = onOpenDrawer,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier.height(48.dp),
+            ) {
+                Text(
+                    text = "Abrir caja",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
     }
 }
