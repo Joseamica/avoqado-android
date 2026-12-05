@@ -1049,7 +1049,7 @@ class PaymentFlowViewModel @Inject constructor(
      * «Procesando…». Sólo cuenta como candado mientras sigan siendo las de ahora ([preguntaVigente]): «Cancelar», «Salir» u otra venta
      * suben la generación o la venta y la sueltan solas, sin que un toque de la venta siguiente se pierda.
      */
-    private class PreguntaAlServidor(val venta: Int, val generacion: Int, val anterior: PaymentFlowState)
+    private class PreguntaAlServidor(val venta: Int, val generacion: Int, val anterior: PaymentFlowState, val avisoSinRed: String)
 
     private var preguntaAlServidor: PreguntaAlServidor? = null
 
@@ -1085,11 +1085,7 @@ class PaymentFlowViewModel @Inject constructor(
      * aquí: se dijo por qué (PIN apagado, sin red), o espera el PIN y [seguir] reanuda el cobro con el token ya guardado. Cancelar el
      * teclado no manda ni guarda nada. D4: un descuento que pide aprobación no se cobra sin red para nadie (lo subiría la cola sin aprobar).
      */
-    private fun primeroElPinDeCortesia(
-        /** D13 (Codex r1 #1): la pregunta al SERVIDOR no tuvo respuesta: se decide «sin red» aunque la bandera ya haya cambiado. */
-        sinRedForzado: Boolean = false,
-        seguir: () -> Unit,
-    ): Boolean {
+    private fun primeroElPinDeCortesia(seguir: () -> Unit): Boolean {
         if (pidiendoPinDeCortesia || preguntaVigente() != null) return true
         val cart = cartState ?: return false
         // Con la orden ya creada (mesa, parte siguiente de una venta dividida) su descuento ya lo decidió el servidor al crearla.
@@ -1098,13 +1094,13 @@ class PaymentFlowViewModel @Inject constructor(
         // vales no lo mandan al servidor (fuera de la promesa, como en la TPV). D4: con un descuento que pide aprobación la venta
         // rápida sí crea su orden (`esVentaRapidaDividida`); los vales los decide el SERVIDOR (sin PIN).
         if (valesDelCobro() != null || !(hasProductItems(cart) || esVentaRapidaDividida(cart, _splitType.value))) return false
-        val sinRed = sinRedForzado || connectivityMonitor?.let { !(it.isConnected.value && it.isServerReachable.value) } == true
+        val sinRed = connectivityMonitor?.let { !(it.isConnected.value && it.isServerReachable.value) } == true
         // La marca es de ESTA venta y del medio que se reintentó (Codex r1 #4): el efectivo tras reintentar la lista de terminales no pregunta.
         val pidioReintento = reintentoDeLaVenta == (ventaEnCurso to selectedMethod)
         reintentoDeLaVenta = null
         // Sólo con red en el aparato: sin WiFi ni datos no hay a quién preguntarle y el aviso sale al instante, como siempre.
-        if (sinRed && !sinRedForzado && pidioReintento && connectivityMonitor?.isConnected?.value == true && hayQueDecidirSinRed(cart)) {
-            preguntarAlServidorAntesDeDecidir(seguir)
+        if (sinRed && pidioReintento && connectivityMonitor?.isConnected?.value == true && hayQueDecidirSinRed(cart)) {
+            preguntarAlServidorAntesDeDecidir(avisoSinRed(cart), seguir)
             return true
         }
         if (cart.pideAprobacionDeGerente && sinRed) {
@@ -1167,11 +1163,11 @@ class PaymentFlowViewModel @Inject constructor(
      * sigue por el mismo camino (PIN si hace falta, y la venta); si no, el mismo aviso de siempre, sin PIN, sin crear y sin encolar.
      * «Cancelar» u otra venta mientras pregunta: no sale nada.
      */
-    private fun preguntarAlServidorAntesDeDecidir(seguir: () -> Unit) {
+    private fun preguntarAlServidorAntesDeDecidir(avisoSinRed: String, seguir: () -> Unit) {
         val monitor = connectivityMonitor ?: return
         // Codex r1 #5: lo que había en pantalla (el aviso con «Reintentar») regresa antes de seguir: si el gerente cierra el PIN, la cajera
         // queda donde estaba y no en un «Procesando…» sin salida.
-        val pregunta = PreguntaAlServidor(ventaEnCurso, paymentGeneration, _state.value)
+        val pregunta = PreguntaAlServidor(ventaEnCurso, paymentGeneration, _state.value, avisoSinRed)
         preguntaAlServidor = pregunta
         _state.value = PaymentFlowState.Processing(currentBaseAmount() + currentTipCents)
         viewModelScope.launch {
@@ -1181,11 +1177,23 @@ class PaymentFlowViewModel @Inject constructor(
             if (preguntaAlServidor !== pregunta) return@launch
             preguntaAlServidor = null
             if (preguntaSoltada(pregunta)) return@launch
+            // No contestó: el aviso sin red de ESTA venta, el que valía al preguntar, sin volver a leer la bandera (Codex r1 #1) ni los
+            // permisos (Codex r2 #1): nada sigue solo. La marca ya se gastó, así que nunca pregunta en bucle.
+            if (!contesto) {
+                _state.value = PaymentFlowState.Error(pregunta.avisoSinRed, PaymentErrorSource.NETWORK)
+                return@launch
+            }
+            // Contestó: la bandera ya se apagó y el cobro sigue (PIN si hace falta) desde la pantalla que había.
             _state.value = pregunta.anterior
-            // Contestó: la bandera ya se apagó y el cobro sigue (PIN si hace falta). No contestó: el aviso de siempre, aunque mientras tanto
-            // otra consulta haya cambiado la bandera (Codex r1 #1); la marca ya se gastó, así que nunca pregunta en bucle.
-            if (contesto || !primeroElPinDeCortesia(sinRedForzado = true, seguir = seguir)) seguir()
+            seguir()
         }
+    }
+
+    /** D13: el aviso que el cobro daría sin red para este carrito (el mismo que pone [primeroElPinDeCortesia]). */
+    private fun avisoSinRed(cart: CartState): String {
+        if (cart.pideAprobacionDeGerente) return DESCUENTO_CON_APROBACION_SIN_RED
+        val faltaCortesia = rolesDeSaldo?.let { roles -> permisosQueFaltan(cart, roles).firstOrNull { it !in permisosDeGerente } } == PERMISO_DE_CORTESIA
+        return if (faltaCortesia) textoDeCortesia(cart, CORTESIA_DE_PRODUCTO_SIN_RED, CORTESIA_DE_CUENTA_SIN_RED) else DESCUENTO_CON_APROBACION_SIN_RED
     }
 
     private fun preguntaSoltada(pregunta: PreguntaAlServidor): Boolean =
@@ -6209,7 +6217,7 @@ class PaymentFlowViewModel @Inject constructor(
             salirDelFlujo()
             return
         }
-        if (primeroElPinDeCortesia(seguir = reanudarEfectivo)) return
+        if (primeroElPinDeCortesia(reanudarEfectivo)) return
         isProcessingPayment = true
         val permisoCapturado = tomarPermisoDeCortesia()
         // N2: un cobro nuevo deja atrás el «Cancelar» que falló; si no, tras dos fallos de disco «Reintentar» cancelaría la venta
@@ -7361,13 +7369,11 @@ class PaymentFlowViewModel @Inject constructor(
         }
         if (bloquearCobroMixto()) return
         when (selectedMethod) {
-            PaymentMethod.CARD -> {
-                // D13 (hz:ca384958): su PIN o su descuento con aprobación no se deciden con la bandera vieja (`primeroElPinDeCortesia`).
-                // Sólo al volver a mandar el cobro (Codex r1 #4): «Cancelar» de la lista de terminales la quita.
-                reintentoDeLaVenta = ventaEnCurso to PaymentMethod.CARD
-                if (!aplazarCobroHastaLeerLaMesa()) ofrecerTerminales(currentBaseAmount() + currentTipCents)
-            }
+            // D13 (Codex r2 #3/#4): con tarjeta no se arma la pregunta: volver a pedir la lista de terminales ya le pregunta al SERVIDOR
+            // (cualquier respuesta suya apaga la bandera) y sin él la lista dice «Sin conexión…».
+            PaymentMethod.CARD -> if (!aplazarCobroHastaLeerLaMesa()) ofrecerTerminales(currentBaseAmount() + currentTipCents)
             PaymentMethod.CASH -> {
+                // D13 (hz:ca384958): su PIN o su descuento con aprobación no se deciden con la bandera vieja (`primeroElPinDeCortesia`).
                 reintentoDeLaVenta = ventaEnCurso to PaymentMethod.CASH
                 val tendered = lastCashTenderedCents ?: (currentBaseAmount() + currentTipCents)
                 processCashPayment(tendered)

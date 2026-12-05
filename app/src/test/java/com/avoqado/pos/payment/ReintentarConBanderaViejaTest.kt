@@ -411,4 +411,45 @@ class ReintentarConBanderaViejaTest {
         coVerify(exactly = 1) { conexion.elServidorContestaEn(any(), any()) }
         coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), "token-cortesia") }
     }
+
+    @Test
+    fun `Codex r2 1 - le conceden la cortesia mientras pregunta y no contesta - el aviso, sin crear, apartar ni encolar`() = runTest {
+        var concedida = false
+        every { roles.canCompOrders } answers { concedida }
+        // Mientras pregunta llega un refresco que le da el permiso y otra consulta enciende la bandera; la pregunta no contesta.
+        coEvery { conexion.elServidorContestaEn(any(), any()) } answers { concedida = true; enLinea.value = true; false }
+        cobrarConBanderaVieja(CartState(items = listOf(playera, helado)))
+        advanceUntilIdle()
+        assertEquals(CORTESIA_DE_PRODUCTO_SIN_RED, (vm.state.value as PaymentFlowState.Error).message)
+
+        vm.retry()
+        advanceUntilIdle()
+
+        assertEquals(CORTESIA_DE_PRODUCTO_SIN_RED, (vm.state.value as PaymentFlowState.Error).message)
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
+        nadaSeCreo()
+        nadaSeAparto()
+        nadaSeEncolo()
+    }
+
+    @Test
+    fun `Codex r2 3 y 4 - con tarjeta Reintentar vuelve a pedir la lista y no arma la pregunta`() = runTest {
+        enLinea.value = false
+        vm.startPaymentFlow(conGerencial())
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        vm.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertEquals(DESCUENTO_CON_APROBACION_SIN_RED, (vm.state.value as PaymentFlowState.Error).message)
+
+        vm.retry()
+        advanceUntilIdle()
+        assertTrue(vm.state.value is PaymentFlowState.SelectingTerminal)
+        vm.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { conexion.elServidorContestaEn(any(), any()) }
+        assertEquals(DESCUENTO_CON_APROBACION_SIN_RED, (vm.state.value as PaymentFlowState.Error).message)
+        nadaSeCreo()
+    }
 }
