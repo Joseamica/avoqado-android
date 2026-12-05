@@ -314,7 +314,22 @@ class OrderRepository @Inject constructor(
          * sobre la venta; lo demás no prueba que la orden no exista (la respuesta del primer intento pudo perderse).
          */
         fun esRechazoDeLaApi(code: Int, contentType: String?, ngrokError: String?, correlationId: String?, body: String?): Boolean =
-            code in 400..499 && !isTransient4xx(code, contentType, ngrokError, body) && !correlationId.isNullOrBlank()
+            code in 400..499 && code !in SIN_MIRAR_LA_LLAVE && !isTransient4xx(code, contentType, ngrokError, body) &&
+                !correlationId.isNullOrBlank()
+
+        /**
+         * D14 (Codex r1 #1): 401 y 403 los contestan la sesión y los permisos de la ruta ANTES de que el SERVIDOR busque la venta por su
+         * llave (`createOrderWithItems`): no dicen si la orden A existe. Si le quitaron el permiso a la cajera tras una respuesta perdida
+         * y se lo devuelven, la misma llave recupera A en vez de crear B.
+         */
+        private val SIN_MIRAR_LA_LLAVE = setOf(401, 403)
+
+        /** D14 (Codex r1 #2): lo que dice la cajera si la llave ya era de una venta que alguien canceló (ver [createOrder]). */
+        const val VENTA_CANCELADA_CON_ESTA_LLAVE =
+            "Esta venta se canceló desde otro lugar mientras se guardaba. Toca «Reintentar» para guardarla otra vez."
+
+        /** D14: la orden que devolvió el SERVIDOR por la llave ya no se puede cobrar (cancelada o borrada). */
+        fun ordenYaCancelada(status: String?): Boolean = status == "CANCELLED" || status == "DELETED"
 
         /**
          * Extracts paymentId from known mobile payment response shapes.
@@ -1048,11 +1063,19 @@ class OrderRepository @Inject constructor(
             val responseBody = respuesta.body
 
             if (responseCode in 200..299) {
+                val orderResponse = parseCreateOrderResponse(responseBody)
+                // D14 (Codex r1 #2): el SERVIDOR devuelve la orden de esta llave aunque esté cancelada (respuesta perdida y un gerente la
+                // canceló en el panel, o el combo que falló y no soltó su llave). Esa orden no se cobra: es un «no» sobre la llave, así
+                // que el siguiente «Reintentar» estrena otra y crea la venta de nuevo. Una orden cancelada no tiene cobro que deduplicar.
+                if (ordenYaCancelada(orderResponse.data?.status)) {
+                    Log.w("📦", "⚠️ La llave ya era de una orden ${orderResponse.data?.status}: ${orderResponse.data?.id}")
+                    return Result.failure(ServerException(409, VENTA_CANCELADA_CON_ESTA_LLAVE))
+                }
                 if (!CortesiaPersistida.confirmada(payload, responseBody)) {
-                    // D14: la orden SÍ se creó (201); no es un «no» de la API. La llave se conserva: el reintento recibe la misma orden.
+                    // D14: la orden SÍ se creó (201) y no está cancelada; no es un «no» de la API. La llave se conserva: el reintento
+                    // recibe la misma orden.
                     return Result.failure(ServerException(409, CortesiaPersistida.AVISO, rechazoDeLaApi = false))
                 }
-                val orderResponse = parseCreateOrderResponse(responseBody)
                 Log.d("📦", "✅ Order created: ${orderResponse.data?.id}")
                 // D12: la abrió esta caja (con la sucursal de la PETICIÓN); la marca va antes de que nadie la cobre.
                 orderResponse.data?.id?.takeIf { it.isNotBlank() }?.let { cuentasAbiertasAqui?.marcar(venueId, it) }

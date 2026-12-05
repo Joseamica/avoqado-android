@@ -104,4 +104,37 @@ class CreacionCon4xxDelCaminoTest {
         assertEquals(409, e.code)
         assertFalse("la orden A ya existe: la llave se conserva para no crear otra", e.rechazoDeLaApi)
     }
+
+    @Test
+    fun `401 y 403 con la marca no son un no sobre la venta - la ruta los contesta antes de buscar la llave (Codex r1 #1)`() {
+        assertFalse(rechazo(json(403, """{"message":"No tienes permiso"}""", delServidor = true)).rechazoDeLaApi)
+        assertFalse(rechazo(json(401, """{"message":"Sesión vencida"}""", delServidor = true)).rechazoDeLaApi)
+    }
+
+    @Test
+    fun `la llave ya era de una orden CANCELADA - es un no y el siguiente intento estrena llave (Codex r1 #2)`() {
+        for (estado in listOf("CANCELLED", "DELETED")) {
+            val e = rechazo(
+                MockResponse().setResponseCode(201).setHeader("Content-Type", "application/json").setHeader("X-Correlation-ID", "c")
+                    .setBody("""{"success":true,"order":{"id":"orden-A","total":100,"status":"$estado"}}"""),
+            )
+            assertEquals(409, e.code)
+            assertTrue("$estado: la orden A no se cobra; la llave se estrena", e.rechazoDeLaApi)
+            assertEquals(OrderRepository.VENTA_CANCELADA_CON_ESTA_LLAVE, e.message)
+        }
+    }
+
+    @Test
+    fun `regresion - la orden de la llave sigue abierta y se devuelve como hoy`() = runBlocking {
+        val server = MockWebServer().apply { start() }
+        try {
+            val storage = mockk<SecureStorage>(relaxed = true)
+            every { storage.venueId } returns "venue-A"
+            every { storage.accessToken } returns "token-QA"
+            val repository = OrderRepository(storage, OkHttpClient()).apply { baseUrl = server.url("/api/v1").toString().trimEnd('/') }
+            server.enqueue(MockResponse().setResponseCode(201).setHeader("X-Correlation-ID", "c")
+                .setBody("""{"success":true,"order":{"id":"orden-A","total":100,"status":"PENDING"}}"""))
+            assertEquals("orden-A", repository.createOrder(pedido, "staff-A", externalId = "venta-A").getOrThrow().data?.id)
+        } finally { server.shutdown() }
+    }
 }
