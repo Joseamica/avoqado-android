@@ -52,6 +52,7 @@ class CashDrawerCloseCajaTest {
         var avisos: String? = null
         var alias: String? = null
         var yaCerradas: String? = null
+        var porVerificar: String? = null
         val st: SecureStorage = mockk<SecureStorage>(relaxed = true).also { st ->
             every { st.venueId } returns VENUE_ID
             every { st.userId } returns "staff-1"
@@ -65,6 +66,8 @@ class CashDrawerCloseCajaTest {
             every { st.setDrawerSessionAliasesJson(any(), any()) } answers { alias = secondArg() }
             every { st.drawerClosedElsewhereJson(any()) } answers { yaCerradas }
             every { st.setDrawerClosedElsewhereJson(any(), any()) } answers { yaCerradas = secondArg() }
+            every { st.drawerCortesPorVerificarJson(any()) } answers { porVerificar }
+            every { st.setDrawerCortesPorVerificarJson(any(), any()) } answers { porVerificar = secondArg() }
         }
         fun laCola(): List<PendingDrawerOp> = cola
             ?.let { Json { ignoreUnknownKeys = true }.decodeFromString(ListSerializer(PendingDrawerOp.serializer()), it) } ?: emptyList()
@@ -690,6 +693,156 @@ class CashDrawerCloseCajaTest {
                 assertEquals("conteo", fila.closingNote)
             }
         }
+    }
+
+    // MARK: - Ronda 4 (Codex llave r3)
+
+    private fun reintentoCorto(id: String) =
+        200 to """{"success":true,"data":{"sessionId":"$id","status":"CLOSED","closedAt":"${isoDe(haceMinutos(1))}","reintento":true}}"""
+
+    /** #2: el 200 corto saca el cierre de la cola, pero el corte sigue «por confirmar» mientras /history no conteste. */
+    @Test
+    fun `r4 2 el 200 corto deja el corte por confirmar hasta que el historial contesta`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        // `/current` contesta (sin saber): si truena, `syncFromApi` no llega al historial.
+        val rutas = mutableMapOf<String, Pair<Int, String>>()
+        val repo = repo(Almacen(), cliente(mutableListOf()) { rutas }, dao)
+
+        repo.closeSession(barra, 480_000, null) // se pierde: sin red
+        rutas["/cash-drawer/current"] = 503 to ""
+        rutas["/cash-drawer/close"] = reintentoCorto(barra)
+        repo.syncFromApi() // el reintento recibe el 200 corto; /history no contesta
+
+        assertFalse("el cierre ya salió de la cola", repo.tieneCierrePendiente(barra))
+        assertTrue("pero su corte sigue por confirmar", repo.cortePorVerificar(barra))
+        assertTrue(barra in repo.cortesPorVerificar())
+        assertEquals("el conteo local se conserva", 480_000, dao.getSession(barra)?.actualAmountCents)
+
+        rutas["/cash-drawer/history"] = 200 to """{"success":true,"sessions":[${cerradaPorOtro(barra, 4800.00, staff = "staff-1")}]}"""
+        repo.syncFromApi()
+
+        assertFalse("con el corte oficial deja de estar por confirmar", repo.cortePorVerificar(barra))
+    }
+
+    /** Un `FakeCashDrawerDao` cuyo proceso «muere» en la siguiente escritura de una caja. */
+    private class DaoQueMuere : FakeCashDrawerDao() {
+        var morir = false
+        override suspend fun updateSession(session: com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity) {
+            if (morir) { morir = false; throw IllegalStateException("el proceso murió") }
+            super.updateSession(session)
+        }
+    }
+
+    /**
+     * #4, primer orden: el proceso muere DESPUÉS de encolar el cierre y ANTES de cerrar la caja en Room. Queda algo que mandar; al
+     * volver, la cajera cuenta otra vez y la sincronización termina ESE cierre: una sola llave, nunca un segundo cierre.
+     */
+    @Test
+    fun `r4 4 muere entre encolar y cerrar en local y se termina el mismo cierre`() = runTest {
+        val dao = DaoQueMuere()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val almacen = Almacen()
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val rutas = mutableMapOf<String, Pair<Int, String>>()
+        dao.morir = true
+
+        runCatching { repo(almacen, cliente(llamadas) { rutas }, dao).closeSession(barra, 480_000, null) }
+
+        val encolado = almacen.laCola().single { it.kind == "CLOSE" }
+        assertEquals("OPEN", dao.getSession(barra)?.status)
+        assertTrue("murió antes de tocar la red", cierres(llamadas).isEmpty())
+
+        // La app vuelve a abrir, sin red: la cajera ve la caja abierta y cuenta otra vez.
+        val repo = repo(almacen, cliente(llamadas) { rutas }, dao)
+        repo.closeSession(barra, 470_000, null)
+        assertEquals("CLOSED", dao.getSession(barra)?.status)
+        assertEquals("se termina el cierre que ya estaba encolado", 480_000, dao.getSession(barra)?.actualAmountCents)
+        assertEquals(encolado.localId, almacen.laCola().single { it.kind == "CLOSE" }.localId)
+
+        rutas["/cash-drawer/close"] = cerradaConNuestroConteo(barra, 4800.00)
+        repo.reproducirPendientes()
+
+        assertEquals("una sola llave en todo el camino", setOf(encolado.localId), cierres(llamadas).map { llaveDe(it.body) }.toSet())
+        assertFalse(repo.tieneCierrePendiente(barra))
+        assertFalse(repo.laCerroOtroAparato(barra))
+        assertEquals(480_000, dao.getSession(barra)?.actualAmountCents)
+    }
+
+    /** #4, mismo orden, sin que nadie vuelva a contar: la siguiente sincronización cierra la caja en Room con lo encolado. */
+    @Test
+    fun `r4 4 muere entre encolar y cerrar en local y la sincronizacion cierra la caja`() = runTest {
+        val dao = DaoQueMuere()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val almacen = Almacen()
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val rutas = mutableMapOf<String, Pair<Int, String>>()
+        dao.morir = true
+        runCatching { repo(almacen, cliente(llamadas) { rutas }, dao).closeSession(barra, 480_000, null) }
+        val llave = almacen.laCola().single { it.kind == "CLOSE" }.localId
+
+        // El primer envío sí había llegado (otra corrida) y se perdió la respuesta: el SERVIDOR contesta el 200 corto.
+        rutas["/cash-drawer/close"] = reintentoCorto(barra)
+        repo(almacen, cliente(llamadas) { rutas }, dao).reproducirPendientes()
+
+        val fila = dao.getSession(barra)!!
+        assertEquals("CLOSED", fila.status)
+        assertEquals(480_000, fila.actualAmountCents)
+        assertTrue("su evento CLOSE lleva la llave", dao.getSessionEvents(barra).any { it.type == "CLOSE" && it.id == llave })
+        assertEquals(1, cierres(llamadas).size)
+        assertTrue(almacen.laCola().isEmpty())
+    }
+
+    /** #4, segundo orden: muere DESPUÉS de cerrar en local y antes de que el POST salga. La cola lo reenvía con la misma llave. */
+    @Test
+    fun `r4 4 muere tras cerrar en local y la cola lo reenvia`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val almacen = Almacen()
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val rutas = mutableMapOf<String, Pair<Int, String>>()
+        repo(almacen, cliente(llamadas) { rutas }, dao).closeSession(barra, 480_000, null) // sin red: el POST no sale
+
+        rutas["/cash-drawer/close"] = cerradaConNuestroConteo(barra, 4800.00)
+        repo(almacen, cliente(llamadas) { rutas }, dao).reproducirPendientes()
+
+        assertEquals(1, cierres(llamadas).map { llaveDe(it.body) }.toSet().size)
+        assertTrue(almacen.laCola().isEmpty())
+        assertEquals(480_000, dao.getSession(barra)?.actualAmountCents)
+    }
+
+    /** #5: la marca avisa a quien la observe en cuanto nace (la pantalla de Caja la mira con el corte abierto). */
+    @Test
+    fun `r4 5 la marca nueva avisa a quien la observa`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val rutas = mutableMapOf<String, Pair<Int, String>>()
+        val repo = repo(Almacen(), cliente(mutableListOf()) { rutas }, dao)
+        repo.closeSession(barra, 480_000, null) // sin red
+        val antes = repo.cambiosEnCajasYaCerradas.value
+
+        rutas["/cash-drawer/close"] = yaCerrada(barra)
+        repo.reproducirPendientes()
+
+        assertTrue(repo.cambiosEnCajasYaCerradas.value > antes)
+        assertNull("la fila ya no trae el conteo de la cajera", dao.getSession(barra)?.actualAmountCents)
+    }
+
+    /** #6: el historial trae el corte oficial de la caja con la marca: se ve el conteo oficial, no «Sin conteo». */
+    @Test
+    fun `r4 6 el historial trae el conteo oficial de la caja con la marca`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val rutas = mutableMapOf<String, Pair<Int, String>>("/cash-drawer/close" to yaCerrada(barra), "/cash-drawer/current" to (503 to ""))
+        val repo = repo(Almacen(), cliente(mutableListOf()) { rutas }, dao)
+        repo.closeSession(barra, 480_000, null)
+
+        rutas["/cash-drawer/history"] = 200 to """{"success":true,"sessions":[${cerradaPorOtro(barra, 4750.00)}]}"""
+        repo.syncFromApi()
+
+        assertTrue("la marca sigue", repo.laCerroOtroAparato(barra))
+        assertEquals("el conteo oficial", 475_000, dao.getSession(barra)?.actualAmountCents)
+        assertFalse(CorteTicketBuilder.sinConteo(dao.getSession(barra)!!))
     }
 
     /** #4 (Codex t14 r1): la marca durable se guarda ANTES de sacar el cierre de la cola. */

@@ -46,6 +46,8 @@ fun DailyReportView(
     session: CashDrawerSessionEntity,
     /** Lo que dice una caja cerrada sin conteo ([CorteTicketBuilder.textoSinConteo]). */
     textoSinConteo: String = CorteTicketBuilder.SIN_CONTEO,
+    /** Codex llave r3 #6: bajo el conteo OFICIAL de una caja que contó este aparato y cerró otro ([CorteTicketBuilder.conteoNoGuardado]). */
+    conteoNoGuardado: String? = null,
     events: List<CashDrawerEventEntity>,
     venueName: String = "Avoqado",
     // Payment-method breakdown from the server (card + cash + other) for the
@@ -393,6 +395,13 @@ fun DailyReportView(
                             value = formatCurrency(actualCents),
                             isBold = true,
                         )
+                        if (conteoNoGuardado != null) {
+                            Text(
+                                text = conteoNoGuardado,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outlineVariant,

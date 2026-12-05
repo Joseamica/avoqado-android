@@ -212,10 +212,14 @@ class CashDrawerViewModel @Inject constructor(
      * D2 (Codex r1 #4): el cierre de ESTA caja sigue en la cola (cerrado sin internet): su diferencia todavía no es la del servidor.
      * Si no se puede leer la cola, se dice «por confirmar» (nunca un sobrante o faltante sin respaldo).
      */
-    fun cierrePorConfirmar(sessionId: String): Boolean = runCatching { repository.tieneCierrePendiente(sessionId) }.getOrDefault(true)
+    fun cierrePorConfirmar(sessionId: String): Boolean =
+        runCatching { repository.tieneCierrePendiente(sessionId) || repository.cortePorVerificar(sessionId) }.getOrDefault(true)
 
-    /** Lo mismo para toda la lista del historial, en una lectura. Null = no se pudo leer (la lista dice «por confirmar»). */
-    fun cierresPorConfirmar(): Set<String>? = runCatching { repository.cierresPendientes() }.getOrNull()
+    /**
+     * Lo mismo para toda la lista del historial, en una lectura. Null = no se pudo leer (la lista dice «por confirmar»). Codex llave
+     * r3 #2: también los cierres que ya salieron con el 200 corto y cuyo corte oficial todavía no trae el historial.
+     */
+    fun cierresPorConfirmar(): Set<String>? = runCatching { repository.cierresPendientes() + repository.cortesPorVerificar() }.getOrNull()
 
     /** Dos entradas seguidas no mandan dos syncs encimados: el segundo espera al primero. */
     private val candadoDelSync = Mutex()
@@ -280,6 +284,26 @@ class CashDrawerViewModel @Inject constructor(
     fun textoSinConteo(sessionId: String): String = CorteTicketBuilder.textoSinConteo(
         runCatching { repository.laCerroOtroAparato(sessionId) && !repository.seCerroSola(sessionId) }.getOrDefault(false),
     )
+
+    /** Codex llave r3 #6: la línea bajo el conteo OFICIAL de una caja que contó este aparato y cerró otro; `null` si no aplica. */
+    fun conteoNoGuardado(sessionId: String): String? = runCatching {
+        if (repository.laCerroOtroAparato(sessionId)) CorteTicketBuilder.conteoNoGuardado(repository.seCerroSola(sessionId)) else null
+    }.getOrNull()
+
+    /**
+     * Codex llave r3 #5: cambia cada vez que nace (o se ve) una marca de «Tu conteo no se guardó». La pantalla lo observa y llama
+     * [alCambiarLasMarcas]: el aviso sale aunque la cajera siga en el corte de esa caja. No se colecciona en `viewModelScope`:
+     * un colector eterno ahí no termina nunca.
+     */
+    val cambiosEnCajasYaCerradas: StateFlow<Int> get() = repository.cambiosEnCajasYaCerradas
+
+    fun alCambiarLasMarcas() = mostrarElSiguienteAvisoDeCajaYaCerrada()
+
+    /**
+     * La fila de la caja como está ahora en el aparato. Para el corte que está en pantalla: si mientras se veía nació la marca de
+     * «Tu conteo no se guardó», la fila ya no trae ese conteo y el corte deja de verse como suyo.
+     */
+    suspend fun filaActual(sessionId: String): CashDrawerSessionEntity? = runCatching { repository.getSession(sessionId) }.getOrNull()
 
     // La respuesta se anota DENTRO del candado: quien espera ese candado ([sincronizarOUsarLaQueVa]) la lee ya escrita.
     private suspend fun sincronizar(): Boolean =
@@ -907,6 +931,9 @@ class CashDrawerViewModel @Inject constructor(
         isPartial: Boolean,
         sinConfirmar: Boolean,
     ) {
+        // 🔴 Codex llave r3 #5: si la caja tiene la marca de «Tu conteo no se guardó», el papel sale de la fila ACTUAL, nunca de la
+        // copia que la pantalla tenía: su conteo no es el corte (sale «Sin conteo…» o el oficial con la línea de abajo).
+        val session = if (runCatching { repository.laCerroOtroAparato(session.id) }.getOrDefault(false)) filaActual(session.id) ?: session else session
         val printer = printerService.getDefaultPrinter(PrinterRole.RECEIPT)
         if (printer == null) {
             _printCorteResult.value = PrintCorteResult.Failure(
@@ -920,6 +947,7 @@ class CashDrawerViewModel @Inject constructor(
             val data = CorteTicketBuilder.build(
                 session = session,
                 textoSinConteo = textoSinConteo(session.id),
+                conteoNoGuardado = conteoNoGuardado(session.id),
                 events = events,
                 tenders = tenders,
                 venueName = venueName,

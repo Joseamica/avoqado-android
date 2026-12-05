@@ -13,6 +13,8 @@ import com.avoqado.pos.core.data.network.PermissionOverrideRepository
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.printing.data.PrinterService
+import com.avoqado.pos.printing.data.model.PrinterRole
+import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.tpvsettings.data.TerminalNavigationSettings
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
@@ -26,6 +28,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -54,6 +57,7 @@ class CashDrawerCierreDeLaCajaContadaTest {
         coEvery { it.getSession(any()) } returns null
         every { it.avisosDeCajaYaCerradaSinVer() } answers { sinVer.toList() }
         every { it.marcarAvisoVisto(any()) } answers { sinVer.remove(firstArg<String>()); Unit }
+        coEvery { it.getEndOfDayDe(any()) } returns null
     }
     private val ajustes = mockk<TpvSettingsRepository>(relaxed = true).also {
         every { it.managerPinOverrideEnabled } returns MutableStateFlow(true)
@@ -62,9 +66,20 @@ class CashDrawerCierreDeLaCajaContadaTest {
     private val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns VENUE_ID }
     private val pantallas = mutableListOf<CashDrawerViewModel>()
 
+    /** Sin red: el corte no espera la sección de vales (un `StateFlow` relajado de mockk no da un `Boolean`). */
+    private val red = mockk<ConnectivityMonitor>(relaxed = true).also {
+        every { it.isConnected } returns MutableStateFlow(false)
+        every { it.isServerReachable } returns MutableStateFlow(false)
+    }
+    private val papeles = mutableListOf<String>()
+    private val impresora = mockk<PrinterService>(relaxed = true).also {
+        every { it.getDefaultPrinter(PrinterRole.RECEIPT) } returns SavedPrinter(name = "Recibos", connectionType = "wifi", address = "10.0.0.9", port = 9100)
+        coEvery { it.sendPrintData(any(), any()) } coAnswers { papeles += String(firstArg<ByteArray>(), Charsets.ISO_8859_1) }
+    }
+
     private fun vm() = CashDrawerViewModel(
-        repo, mockk<PrinterService>(relaxed = true), mockk<RoleManager>(relaxed = true), ajustes,
-        mockk<ConnectivityMonitor>(relaxed = true), mockk<PermissionOverrideRepository>(relaxed = true),
+        repo, impresora, mockk<RoleManager>(relaxed = true), ajustes,
+        red, mockk<PermissionOverrideRepository>(relaxed = true),
         mockk<ComprobantesDeRetiroPorImprimir>(relaxed = true), storage,
     ).also { pantallas += it; it.esperarSuTrabajo() }
 
@@ -186,5 +201,77 @@ class CashDrawerCierreDeLaCajaContadaTest {
         vm.cerrarAviso()
 
         assertEquals(listOf(cajaA.id), sinVer)
+    }
+
+    // MARK: - Ronda 4 (Codex llave r3)
+
+    /** #2: el cierre ya salió con el 200 corto, pero el historial no trae su corte: la pantalla sigue diciendo «por confirmar». */
+    @Test
+    fun `r4 2 el corte sin verificar sigue por confirmar en la pantalla`() {
+        every { repo.cortePorVerificar(cajaA.id) } returns true
+        every { repo.cierresPendientes() } returns emptySet()
+        every { repo.cortesPorVerificar() } returns setOf(cajaA.id)
+        val vm = vm()
+
+        assertTrue(vm.cierrePorConfirmar(cajaA.id))
+        assertTrue(cajaA.id in vm.cierresPorConfirmar()!!)
+        assertFalse(vm.cierrePorConfirmar(cajaB.id))
+    }
+
+    /**
+     * #5: la marca nace con la cajera en «Corte de caja» de esa caja (la sincronización recibió el 409). El aviso sale en ese
+     * momento, sin volver a entrar, y su copia ya no se imprime como corte: el papel sale de la fila actual, «Sin conteo…».
+     */
+    @Test
+    fun `r4 5 la marca que nace con el corte abierto avisa y no deja imprimir su copia`() {
+        val marcas = MutableStateFlow(0)
+        every { repo.cambiosEnCajasYaCerradas } returns marcas
+        val vm = vm()
+        assertNull(vm.errorMessage.value)
+        val suCopia = cajaA.copy(status = "CLOSED", closedAt = haceMinutos(1), actualAmountCents = 450_000, overShortCents = 0)
+
+        // La sincronización recibe el 409 mientras el corte está en pantalla.
+        sinVer += cajaA.id
+        every { repo.laCerroOtroAparato(cajaA.id) } returns true
+        every { repo.seCerroSola(cajaA.id) } returns false
+        coEvery { repo.getSession(cajaA.id) } returns suCopia.copy(actualAmountCents = null, overShortCents = null, closingNote = "Cerrada en otro aparato")
+        marcas.value++
+        assertEquals("la pantalla observa la marca", 1, vm.cambiosEnCajasYaCerradas.value)
+        vm.alCambiarLasMarcas()
+
+        assertEquals("Esta caja ya la había cerrado otro aparato. Tu conteo no se guardó.", vm.errorMessage.value)
+        assertNull("el corte en pantalla se relee sin su conteo", runBlocking { vm.filaActual(cajaA.id) }?.actualAmountCents)
+
+        vm.printCorte(session = suCopia, events = emptyList(), tenders = emptyList(), venueName = "Un negocio")
+        vm.esperarSuTrabajo()
+
+        val papel = papeles.singleOrNull() ?: error("sin papel: ${vm.printCorteResult.value}")
+        assertTrue(papel, papel.contains("Sin conteo: la cerr"))
+        assertFalse("su conteo no sale como corte", papel.contains("Conteo real"))
+    }
+
+    /** #6: el historial trajo el corte oficial: se enseña ese conteo y debajo, que el de la cajera no se guardó. */
+    @Test
+    fun `r4 6 el conteo oficial lleva la linea de que el tuyo no se guardo`() {
+        every { repo.laCerroOtroAparato(cajaA.id) } returns true
+        every { repo.seCerroSola(cajaA.id) } returns false
+        every { repo.laCerroOtroAparato(cajaB.id) } returns true
+        every { repo.seCerroSola(cajaB.id) } returns true
+        every { repo.laCerroOtroAparato("sin-marca") } returns false
+        val oficial = cajaA.copy(status = "CLOSED", closedAt = haceMinutos(1), actualAmountCents = 475_000, overShortCents = 0, closedByName = "Otro")
+        coEvery { repo.getSession(cajaA.id) } returns oficial
+        val vm = vm()
+
+        assertEquals("Tu conteo no se guardó: la cerró otro aparato.", vm.conteoNoGuardado(cajaA.id))
+        assertEquals("Tu conteo no se guardó: se cerró sola.", vm.conteoNoGuardado(cajaB.id))
+        assertNull(vm.conteoNoGuardado("sin-marca"))
+
+        vm.printCorte(session = oficial, events = emptyList(), tenders = emptyList(), venueName = "Un negocio")
+        vm.esperarSuTrabajo()
+
+        val papel = papeles.singleOrNull() ?: error("sin papel: ${vm.printCorteResult.value}")
+        assertTrue(papel, papel.contains("Conteo real"))
+        assertTrue(papel, papel.contains("Tu conteo no se guard"))
+        assertTrue(papel, papel.contains("la cerr"))
     }
 }

@@ -448,6 +448,15 @@ class SecureStorage @Inject constructor(
         prefs.edit().putString("drawerClosedElsewhere.$venueId", value).commit()
     }
 
+    /**
+     * Cajas cuyo cierre el SERVIDOR confirmó con el 200 corto del reintento (sin importes ni movimientos), POR VENUE (JSON): su
+     * corte sigue «por confirmar» hasta que el historial traiga el oficial (hz:de3ca3e4:D1). Aparte de la cola: el cierre ya salió.
+     */
+    fun drawerCortesPorVerificarJson(venueId: String): String? = prefs.getString("drawerCortesPorVerificar.$venueId", null)
+    fun setDrawerCortesPorVerificarJson(venueId: String, value: String?) {
+        prefs.edit().putString("drawerCortesPorVerificar.$venueId", value).commit()
+    }
+
     var venuePermissions: List<String>
         get() {
             val raw = prefs.getString(KEY_VENUE_PERMISSIONS, null) ?: return emptyList()
