@@ -312,7 +312,7 @@ class FichasDeBarraTest {
         mesas.value = listOf(f, mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9")))) // r7: el destino también está en el plano
         coEvery { repo.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repo.clearTable(any(), any(), any()) } returns Result.success(Unit)
-        coEvery { repo.assignOrder(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repo.mergeOrders(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         val subject = vm()
         try {
@@ -1018,6 +1018,30 @@ class FichasDeBarraTest {
             retrofit2.Response.error<Any>(409, "{}".toResponseBody(null)))
         assertTrue(e.repo.moveOrder("v", "o-a", "m2").isFailure)
         assertEquals(1, e.enCola.size)
+    }
+
+    /** D24 (hz:0c7658c1:D24): «Asignar» dice AHORA sólo con la respuesta del SERVIDOR; sin red se encola y dice AL_SINCRONIZAR. */
+    @Test fun `D24 asignar dice AHORA con respuesta del SERVIDOR y AL_SINCRONIZAR sin red`() = runTest {
+        val e = envios()
+        coEvery { e.api.assignOrder(any(), any(), any()) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
+        assertEquals(com.avoqado.pos.tables.data.Aplicado.AHORA, e.repo.assignOrder("v", "o-a", "staff-2").getOrThrow())
+        assertTrue(e.enCola.isEmpty())
+        coEvery { e.api.assignOrder(any(), any(), any()) } throws java.net.ConnectException("sin red")
+        assertEquals(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR, e.repo.assignOrder("v", "o-a", "staff-2").getOrThrow())
+        assertEquals("ASSIGN_ORDER", e.enCola.single().first)
+        // Un rechazo del SERVIDOR no se encola ni se anuncia: sigue siendo fallo.
+        coEvery { e.api.assignOrder(any(), any(), any()) } throws retrofit2.HttpException(
+            retrofit2.Response.error<Any>(409, "{}".toResponseBody(null)))
+        assertTrue(e.repo.assignOrder("v", "o-a", "staff-2").isFailure)
+        assertEquals(1, e.enCola.size)
+    }
+
+    @Test fun `D24 el texto de asignar en lote no cuenta lo encolado como asignado`() {
+        val t = { n: String, ok: Int, enCola: Int, fail: Int -> com.avoqado.pos.tables.presentation.textoDeAsignarLote(n, ok, enCola, fail) }
+        assertEquals("1 se aplicarán al sincronizar", t("Ana", 0, 1, 0))
+        assertEquals("2 asignadas a Ana, 1 se aplicarán al sincronizar, 1 fallaron", t("Ana", 2, 1, 1))
+        assertEquals("3 asignadas a Ana", t("Ana", 3, 0, 0))
+        assertEquals("0 asignadas a Ana, 1 fallaron", t("Ana", 0, 0, 1))
     }
 
     // MARK: - Ola 9 (Codex r13)
