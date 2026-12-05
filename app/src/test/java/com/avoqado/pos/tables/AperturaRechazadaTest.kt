@@ -251,8 +251,10 @@ class AperturaRechazadaTest {
 
         m.repo.refresh(venue).getOrThrow()
 
-        assertEquals(listOf("real-5"), m.mesa5().openOrders.map { it.id })
+        assertTrue(m.mesa5().openOrders.any { it.id == "real-5" })
         assertNull("Se abrió bien: no hay aviso de rechazo", m.repo.tomarAvisoDeAperturasRechazadas(venue))
+        m.repo.refresh(venue).getOrThrow() // la siguiente lectura (la que pide el acuse) ya la ve ligada
+        assertEquals(listOf("real-5"), m.mesa5().openOrders.map { it.id })
     }
 
     @Test fun `Codex r1-7 si el gerente ya descarto el rechazo, sale sin mandar a buscarlo`() = prueba { drafts ->
@@ -297,6 +299,36 @@ class AperturaRechazadaTest {
 
         assertTrue(m.repo.tables.value.isEmpty())
         assertEquals(avisoDeAperturasRechazadas(listOf("«Mesa 5»")), m.repo.tomarAvisoDeAperturasRechazadas(venue))
+    }
+
+    @Test fun `Codex r2-3 lo que se encola para la cuenta mientras viaja el GET la retiene`() = prueba { drafts ->
+        val m = mundo(drafts)
+        m.abrirSinRed()
+        m.rechazar()
+        coEvery { m.api.getTables(venue) } coAnswers {
+            m.trabajo["local-5"] = TrabajoSinResolver(2, 1, setOf("OPEN_TABLE", "MOVE_ORDER"), 0) // «Mover» quedó en la cola
+            TablesResponse(data = listOf(mesa), capabilities = conCapacidad)
+        }
+
+        m.repo.refresh(venue).getOrThrow()
+
+        assertTrue(m.mesa5().primaryCheck!!.isProvisional)
+        assertNull(m.repo.tomarAvisoDeAperturasRechazadas(venue))
+    }
+
+    @Test fun `Codex r2-4 si el gerente descarta el rechazo mientras viaja el GET, sale sin aviso`() = prueba { drafts ->
+        val m = mundo(drafts)
+        m.abrirSinRed()
+        m.rechazar()
+        coEvery { m.api.getTables(venue) } coAnswers {
+            m.trabajo["local-5"] = TrabajoSinResolver(0, 0, emptySet(), 0)
+            TablesResponse(data = listOf(mesa), capabilities = conCapacidad)
+        }
+
+        m.repo.refresh(venue).getOrThrow()
+
+        assertTrue(m.mesa5().openOrders.isEmpty())
+        assertNull(m.repo.tomarAvisoDeAperturasRechazadas(venue))
     }
 
     @Test fun `texto del aviso - una y varias`() {

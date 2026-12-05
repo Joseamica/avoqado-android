@@ -377,8 +377,8 @@ class TableServiceRepository @Inject constructor(
      * de encolarla) retiene, como en [rondasSiYaNoRetiene] (Codex r1 #1). Un «liberar» (`CLEAR_TABLE`) pendiente no retiene: sólo
      * suelta la mesa, que es lo mismo que hace esto. Lo que no se puede leer, vive.
      */
-    private suspend fun aperturasMuertas(venueId: String): Map<String, AperturaMuerta> =
-        ((cachedFloor(venueId)?.tables ?: _tables.value).flatMap { it.openOrders } + liberadas.flatMap { it.cuentas })
+    private suspend fun aperturasMuertas(venueId: String, antes: List<DiningTable>, marcas: List<LiberadaSinRed>): Map<String, AperturaMuerta> =
+        (antes.flatMap { it.openOrders } + (marcas + liberadas).flatMap { it.cuentas })
             .filter { it.isProvisional }.map { it.id }.distinct()
             .mapNotNull { id -> aperturaMuerta(venueId, id)?.let { id to it } }.toMap()
 
@@ -422,11 +422,10 @@ class TableServiceRepository @Inject constructor(
         // Se anota al pedirlo, sin esperar candados: tras esperar, ya puede estar activa otra sucursal (Codex r5 #1).
         val alPedirlo = loadedVenueId
         return refrescos.withLock { runCatching {
-        val (sueltas, marcas, muertas) = floorWrites.withLock {
+        val (sueltas, marcas) = floorWrites.withLock {
             // Si mientras esperaba su turno el plano cambió a otra sucursal, este refresco ya no aplica: no la vuelve a activar.
             check(loadedVenueId == alPedirlo || loadedVenueId == venueId) { "La sucursal cambió" }
-            // D20: las aperturas muertas ANTES del GET (como las sueltas): su respuesta manda sobre ellas.
-            mirarA(venueId); Triple(sueltasAntesDelGet(venueId), liberadas, aperturasMuertas(venueId))
+            mirarA(venueId); sueltasAntesDelGet(venueId) to liberadas
         }
         // D8: cómo estaba el trabajo de cada cuenta soltada ANTES del GET (una respuesta pedida antes de que suba no la suelta).
         val estadoDeMarcas = marcas.associateWith { estadoDeLaMarca(venueId, it) }
@@ -454,8 +453,11 @@ class TableServiceRepository @Inject constructor(
                     // vuelve a ver como hoy y la siguiente cuenta de esa mesa se abre como siempre.
                     liberadas.associateWith { if (!conVisitaNueva) EstadoDeMarca.ANULADA else estadoDeMarcas[it] ?: EstadoDeMarca.EN_CAMINO })
                 // Codex r5 #5: la cuenta con nombre cuya tarjeta no alcanzó a guardarse (el SERVIDOR aún no la conoce) no se pierde.
-                val (tables, quitadas) = sinAperturasMuertas(venueId,
-                    conAperturasPendientes(venueId, conMarcas, vivas, ligadasA = confirmadasAntes.orEmpty()), mesasActivas, muertas)
+                val conPendientes = conAperturasPendientes(venueId, conMarcas, vivas, ligadasA = confirmadasAntes.orEmpty())
+                // D20: la cola se lee DESPUÉS del GET (Codex r2 #3 y #4: lo encolado o descartado mientras viajaba cuenta). Su respuesta
+                // no cambia nada: el SERVIDOR nunca tuvo una apertura rechazada.
+                val muertas = aperturasMuertas(venueId, antes, marcas)
+                val (tables, quitadas) = sinAperturasMuertas(venueId, conPendientes, mesasActivas, muertas)
                 val vistas = maxOf(ultimaConfirmadaVista, confirmadasAntes?.maxOfOrNull { it.seq } ?: 0)
                 val ownership = TableOwnership(response.settings?.enforceTableOwnership == true,
                     response.viewer?.staffId, response.viewer?.canManageAllTables ?: true, roleManager.canSettleAnyTable)

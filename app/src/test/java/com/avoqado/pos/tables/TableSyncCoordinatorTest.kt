@@ -52,4 +52,16 @@ class TableSyncCoordinatorTest {
         Thread.sleep(200)
         coVerify(exactly = 1) { repository.refresh("v") }
     }
+
+    /** D20 · Codex r2 #1: una relectura que quedó en espera no carga la sucursal anterior si ya se cambió de sucursal. */
+    @Test fun `a queued re-read of another venue is skipped`() = runTest {
+        val storage = mockk<SecureStorage>(); var actual = "a"; every { storage.venueId } answers { actual }
+        val repository = mockk<TableServiceRepository>(relaxed = true)
+        val listo = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { repository.reconciliarMarcasSinRed("a") } coAnswers { actual = "b"; listo.complete(Unit) }
+        val coordinator = TableSyncCoordinator(mockk<SyncOutbox>(), TableSession(), repository, storage, mockk<SyncIntentDao>(relaxed = true))
+        coordinator.handle(SyncAck("a", "REJECTED", errorCode = "INVALID_PAYLOAD"))
+        listo.await(); Thread.sleep(300)
+        coVerify(exactly = 0) { repository.refresh(any()) }
+    }
 }

@@ -44,7 +44,8 @@ class TableSyncCoordinator @Inject constructor(
      * con el búfer lleno, la cola entera. Varios rechazos seguidos piden una sola lectura.
      */
     private val releerPlano = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.CONFLATED).also { canal ->
-        scope.launch { for (venueId in canal) runCatching { repository.refresh(venueId) } }
+        // Codex r2 #1: si mientras esperaba se cambió de sucursal, no se relee la anterior (cargaría su plano en la nueva).
+        scope.launch { for (venueId in canal) if (secureStorage.venueId == venueId) runCatching { repository.refresh(venueId) } }
     }
     private var started = false
 
