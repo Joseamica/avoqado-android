@@ -1961,11 +1961,20 @@ class TableOrderViewModel @Inject constructor(
             showSinRed(DESCUENTO_CON_APROBACION_SIN_RED_MESA)
             return
         }
+        // D6 (hz:1d10e3f9:D6): sin «Aplicar descuentos» lo autoriza un gerente con su PIN (el SERVIDOR contesta 403 `overridable` y
+        // el teclado sale solo), como el manual de la mesa: sin red, o en una cuenta abierta sin red, no hay PIN y no se encola.
+        val conGerente = !pideAprobacion && !com.avoqado.pos.core.domain.RoleManager(secureStorage).canApplyDiscounts
+        if (conGerente && (!connectivityMonitor.isConnected.value || session.isProvisional)) {
+            showSinRed(DESCUENTO_MANUAL_CON_PIN_SIN_RED_MESA)
+            return
+        }
+        val sinCola = pideAprobacion || conGerente
         viewModelScope.launch {
-            mutarCuenta(vId, session) { mutar { repository.applyOrderDiscount(vId, session.orderId, discountId, pideAprobacion, motivo) }}.fold(
+            mutarCuenta(vId, session) { mutar { repository.applyOrderDiscount(vId, session.orderId, discountId, sinCola, motivo) }}.fold(
                 onSuccess = { showMessage("Descuento aplicado"); repository.refresh(vId) },
                 onFailure = { e ->
                     if (pideAprobacion && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_CON_APROBACION_SIN_RED_MESA)
+                    else if (conGerente && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_MANUAL_SIN_RESPUESTA)
                     else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el descuento"))
                 },
             )

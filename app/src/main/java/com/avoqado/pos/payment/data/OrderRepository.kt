@@ -514,7 +514,9 @@ class OrderRepository @Inject constructor(
                 // D4: `/fast` no lleva descuento ni etiqueta: con un descuento que pide aprobación, la venta crea su orden.
                 (request.items.isNotEmpty() && llevaDescuentoDeCatalogo(request) && request.descuentoDeCatalogoPideAprobacion) ||
                 // f998c8: `/fast` manda el neto, sin descuento ni motivo: con un motivo en la cuenta, la venta crea su orden (como D4).
-                (request.items.isNotEmpty() && request.discount > 0 && !request.orderDiscountReason.isNullOrBlank())
+                (request.items.isNotEmpty() && request.discount > 0 && !request.orderDiscountReason.isNullOrBlank()) ||
+                // D6: tampoco lleva el descuento de cuenta: con él la venta crea su orden y el SERVIDOR lo juzga y lo registra.
+                (request.items.isNotEmpty() && request.discount > 0 && request.descuentoDeCuentaCreaOrden)
 
         /** D2: la etiqueta del descuento del cliente sólo viaja con monto (el SERVIDOR exige `montoCents == discount`). */
         private fun llevaDescuentoDelCliente(request: CreateOrderRequest): Boolean =
@@ -822,8 +824,9 @@ class OrderRepository @Inject constructor(
                         put("discountId", request.descuentoDelClienteId)
                         put("montoCents", request.discount)
                     })
-                    request.autorizacionDelDescuento?.takeIf { it.isNotBlank() }?.let { put("autorizacionDelDescuento", it) }
                 }
+                // D2 y D6 (Codex r2 #2): el PIN del descuento del cliente o el del descuento de cuenta libre, siempre en el CUERPO.
+                request.autorizacionDelDescuento?.takeIf { it.isNotBlank() }?.let { put("autorizacionDelDescuento", it) }
                 // D4: el descuento de cuenta del catálogo. Sólo etiqueta (el SERVIDOR revisa su aprobación): el importe sigue siendo `discount`.
                 // ADITIVO: sin él el cuerpo queda byte a byte igual.
                 if (llevaDescuentoDeCatalogo(request)) put("descuentoDeCatalogoId", request.descuentoDeCatalogoId)

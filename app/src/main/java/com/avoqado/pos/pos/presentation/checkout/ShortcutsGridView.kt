@@ -672,6 +672,23 @@ internal fun OrderDiscountsContent(
                 }
             }
 
+            // D6: quien no tiene «Aplicar descuentos» y no puede pedir el PIN (sin red, o PIN apagado): se dice aquí mismo.
+            val avisoDeDescuento by cartViewModel.avisoDeDescuento.collectAsState()
+            avisoDeDescuento?.takeIf {
+                it == com.avoqado.pos.pos.presentation.cart.DESCUENTO_DE_CUENTA_SIN_RED ||
+                    it == com.avoqado.pos.pos.presentation.cart.DESCUENTO_DE_CUENTA_SIN_PERMISO
+            }?.let { aviso ->
+                Text(
+                    text = aviso,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Warning,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Warning.copy(alpha = 0.1f), RoundedCornerShape(AvoqadoTheme.cornerRadius.lg))
+                        .padding(AvoqadoTheme.spacing.lg),
+                )
+            }
+
             // Manual discount button
             OutlinedButton(
                 onClick = { showManualDiscount = !showManualDiscount },

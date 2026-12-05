@@ -1989,10 +1989,11 @@ fun CheckoutScreen(
     }
 
     // D2: el descuento del cliente se quitó por otro, o el cobro se frenó sin permiso ni PIN suficiente (texto del 403).
+    // D6: o un descuento de cuenta no se pudo poner sin «Aplicar descuentos» (sin red o con el PIN apagado).
     val avisoDeDescuento by cartViewModel.avisoDeDescuento.collectAsState()
     avisoDeDescuento?.let { aviso ->
         AvoqadoWarningToast(
-            message = "Descuento del cliente",
+            message = "Descuento",
             subtitle = aviso,
             durationMs = 6000L,
             onDismiss = cartViewModel::consumeAvisoDeDescuento,

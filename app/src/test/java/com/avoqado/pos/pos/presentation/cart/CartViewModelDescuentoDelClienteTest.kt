@@ -722,10 +722,12 @@ class CartViewModelDescuentoDelClienteTest {
 
     @Test
     fun `R1 sin permiso con un manual puesto no se ofrece Usar, se pide el PIN y el cambio se hace hasta que autoriza`() {
-        permisos = listOf("orders:read")
+        // D6: el manual lo puso alguien con «Aplicar descuentos»; después entra quien no lo tiene.
+        permisos = listOf("discounts:apply")
         val vm = carrito()
         vm.addProduct(playera)
         vm.applyOrderDiscount(manual)
+        permisos = listOf("orders:read")
         vm.setSelectedCustomer(cecilia)
 
         val aviso = vm.avisoDescuentoDelCliente.value!!
@@ -770,11 +772,13 @@ class CartViewModelDescuentoDelClienteTest {
 
     @Test
     fun `R1 sin permiso y con el PIN apagado Usar no quita nada`() {
-        permisos = listOf("orders:read")
+        // D6: el manual lo puso alguien con «Aplicar descuentos»; después entra quien no lo tiene.
+        permisos = listOf("discounts:apply")
         pinPrendido = false
         val vm = carrito()
         vm.addProduct(playera)
         vm.applyOrderDiscount(manual)
+        permisos = listOf("orders:read")
         vm.setSelectedCustomer(cecilia)
         assertNull(vm.avisoDescuentoDelCliente.value?.accion)
 
@@ -970,10 +974,12 @@ class CartViewModelDescuentoDelClienteTest {
 
     @Test
     fun `R5 un PIN que llega tarde para el descuento viejo se descarta y no quita el manual`() {
-        permisos = listOf("orders:read")
+        // D6: el manual lo puso alguien con «Aplicar descuentos»; después entra quien no lo tiene.
+        permisos = listOf("discounts:apply")
         val vm = carrito()
         vm.addProduct(playera)
         vm.applyOrderDiscount(manual)
+        permisos = listOf("orders:read")
         vm.setSelectedCustomer(cecilia)
         val gerente = CompletableDeferred<Boolean>()
         coEvery { coordinador.preauthorize("discounts:apply", llaveCecilia, any()) } coAnswers { gerente.await() }

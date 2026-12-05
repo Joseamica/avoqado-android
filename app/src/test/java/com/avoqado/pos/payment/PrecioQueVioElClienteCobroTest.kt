@@ -765,6 +765,9 @@ class PrecioQueVioElClienteCobroTest {
         every { secureStorage.userId } returns "user-1"
         every { secureStorage.venueId } returns "venue-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-99"
+        // D6 (hz:1d10e3f9:D6): quien pone el 10 % de la cuenta en estas pruebas puede aplicar descuentos; sin el permiso el
+        // descuento pediría el PIN del gerente al tocarlo (eso se prueba en CartViewModelDescuentoDeCuentaConPinTest).
+        every { secureStorage.venuePermissions } returns listOf("discounts:apply")
         every { areaTicketRepository.session.current() } returns null
         vm = vm()
     }
