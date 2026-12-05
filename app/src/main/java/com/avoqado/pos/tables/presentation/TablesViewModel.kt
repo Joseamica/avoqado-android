@@ -302,8 +302,11 @@ class TablesViewModel @Inject constructor(
     fun startPolling() {
         // Ola 9 (r13 #3): lo que la pantalla de la cuenta dejó para el plano al cerrarse (p. ej. una anulación que quedó en la cola).
         repository.tomarAvisoDelPlano()?.takeIf { it.isNotBlank() }?.let(::showAviso)
+        avisarAperturasRechazadas()
         if (pollJob?.isActive == true) return
         pollJob = viewModelScope.launch {
+            // D20: el aviso sale junto con el cambio del plano, no en la siguiente vuelta (en la D3 tardaba ~9 s).
+            launch { repository.tables.collect { avisarAperturasRechazadas() } }
             var enPantalla: String? = null
             while (isActive) {
                 val vId = venueId
@@ -317,9 +320,15 @@ class TablesViewModel @Inject constructor(
                     _rememberedTab.value = secureStorage.floorAreaTab(vId)
                     poller.entrar(vId)
                 }
+                avisarAperturasRechazadas()
                 delay(POLL_MS)
             }
         }
+    }
+
+    /** D20 (hz:0c7658c1:D20): una vez, en rojo, las mesas que salieron del plano porque el SERVIDOR rechazó su apertura sin red. */
+    private fun avisarAperturasRechazadas() {
+        repository.tomarAvisoDeAperturasRechazadas(venueId)?.let { (texto, queHacer) -> showError(texto, queHacer) }
     }
 
     fun stopPolling() {
@@ -1016,20 +1025,22 @@ class TablesViewModel @Inject constructor(
         }
     }
 
-    /** Asigna las cuentas de las mesas seleccionadas a otro mesero. */
-    fun bulkAsignar(tables: List<DiningTable>, staffId: String, onDone: (Int, Int) -> Unit) {
+    /** Asigna las cuentas de las mesas seleccionadas a otro mesero. D24: [alEncolar] cuenta las que quedaron en la cola sin red; `ok` sólo las que el SERVIDOR ya hizo. */
+    fun bulkAsignar(tables: List<DiningTable>, staffId: String, alEncolar: (Int) -> Unit = {}, onDone: (Int, Int) -> Unit) {
         val vId = venueId ?: return
         viewModelScope.launch {
             var ok = 0
             var fail = 0
+            var enCola = 0
             tables.forEach { table ->
                 val order = table.primaryCheck ?: return@forEach
                 mutarCuenta(vId, setOf(order.id), revisarSaldo = false) { repository.assignOrder(vId, order.id, staffId) }.fold(
-                    onSuccess = { ok++ },
+                    onSuccess = { aplicado -> if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++ },
                     onFailure = { fail++ },
                 )
             }
             repository.refresh(vId)
+            alEncolar(enCola)
             onDone(ok, fail)
         }
     }
