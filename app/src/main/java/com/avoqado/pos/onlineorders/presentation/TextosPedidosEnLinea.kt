@@ -149,6 +149,8 @@ object TextosPedidosEnLinea {
     fun sinResultados(texto: String) = "No encontramos «$texto»"
     // A3 (A2-m5): la clienta que llega tarde — la cajera sabe qué hacer, igual que en la TPV.
     const val SIN_RESULTADOS_AYUDA = "Si ya venció o ya se pagó, revisa «Por entregar». Si venció, cóbralo en «Cobrar» como venta normal."
+    // Codex r3 #1: sin red la lista es la copia del aparato; el folio pudo pagarse o cambiar. Nunca se sugiere la venta normal.
+    const val SIN_RESULTADOS_SIN_CONEXION = "Sin conexión: la lista puede estar vieja. Búscalo otra vez al volver la conexión."
 
     // Tienda híbrida (etapa 1, A3) — cobrar y cancelar un folio: iOS debe copiarlos igual.
     const val COBRAR_EN_EFECTIVO = "Cobrar en efectivo"

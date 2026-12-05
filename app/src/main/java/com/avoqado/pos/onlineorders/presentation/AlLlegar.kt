@@ -58,6 +58,10 @@ fun quitarLoYaConvertido(coincidencias: ListaPorPagar, lista: ListaPorPagar?): L
     })
 }
 
+/** «No encontramos»: sin red o con la copia del aparato (`guardadoHaceMin`) sólo el texto de sin conexión (Codex r3 #1). */
+fun ayudaSinResultados(sinConexion: Boolean, lista: ListaPorPagar): String =
+    if (sinConexion || lista.guardadoHaceMin != null) TextosPedidosEnLinea.SIN_RESULTADOS_SIN_CONEXION else TextosPedidosEnLinea.SIN_RESULTADOS_AYUDA
+
 fun textoDeYaLlego(ocupado: Boolean, sinConexion: Boolean): String = when {
     ocupado -> TextosPedidosEnLinea.ABRIENDO
     sinConexion -> TextosPedidosEnLinea.NECESITA_CONEXION

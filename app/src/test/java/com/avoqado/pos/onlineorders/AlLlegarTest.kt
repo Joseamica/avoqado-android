@@ -8,6 +8,8 @@ import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.RenglonDeGuardado
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
 import com.avoqado.pos.onlineorders.presentation.EntradaPedidosEnLinea
+import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
+import com.avoqado.pos.onlineorders.presentation.ayudaSinResultados
 import com.avoqado.pos.onlineorders.presentation.entradaDePedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.filtrarGuardados
 import com.avoqado.pos.onlineorders.presentation.nombreDelRenglon
@@ -132,5 +134,15 @@ class AlLlegarTest {
         assertEquals(listOf("g1"), filtrarGuardados(gs, "jose").map { it.guardadoId })
         assertEquals(listOf("g2"), filtrarGuardados(gs, "w9p").map { it.guardadoId })
         assertEquals("con menos de 3 no filtra", 2, filtrarGuardados(gs, "jo").size)
+    }
+
+    @Test
+    fun sinRedOConCopiaVieja_noEncontramosNoSugiereVentaNormal() {
+        val enVivo = lista()
+        assertEquals(TextosPedidosEnLinea.SIN_RESULTADOS_AYUDA, ayudaSinResultados(sinConexion = false, enVivo))
+        // Codex r3 #1: sin red, o con la lista de la copia del aparato, nunca «cóbralo como venta normal».
+        assertEquals(TextosPedidosEnLinea.SIN_RESULTADOS_SIN_CONEXION, ayudaSinResultados(sinConexion = true, enVivo))
+        assertEquals(TextosPedidosEnLinea.SIN_RESULTADOS_SIN_CONEXION, ayudaSinResultados(sinConexion = false, enVivo.copy(guardadoHaceMin = 5)))
+        assertFalse(TextosPedidosEnLinea.SIN_RESULTADOS_SIN_CONEXION.contains("venta normal"))
     }
 }
