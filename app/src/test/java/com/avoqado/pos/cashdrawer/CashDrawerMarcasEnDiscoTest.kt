@@ -176,6 +176,26 @@ class CashDrawerMarcasEnDiscoTest {
         assertTrue(repo.tieneCierrePendiente(barra))
     }
 
+    /** Codex r2 #2: un 403 al reintentar tampoco da por guardada la marca que falta. */
+    @Test
+    fun `P1 un 403 al reintentar no da por guardada la marca que falta`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val almacen = AlmacenDelCierre()
+        every { almacen.st.setDrawerClosedElsewhereJson(any(), any()) } answers {
+            throw SecureStorage.NoSeGuardoEnDisco("drawerClosedElsewhere.$VENUE_ID")
+        }
+        val rutas = mutableMapOf("/cash-drawer/close" to yaCerrada(barra))
+        val repo = repo(almacen, clienteDelCierre(mutableListOf()) { rutas }, dao)
+        assertTrue(runCatching { repo.closeSession(barra, 480_000, null) }.exceptionOrNull() is CashDrawerRepository.CierreNoGuardado)
+
+        rutas["/cash-drawer/close"] = 403 to """{"success":false,"message":"Sin permiso"}"""
+        val error = runCatching { repo.closeSession(barra, 480_000, null) }.exceptionOrNull()
+
+        assertTrue("sigue diciendo que no se guardó: $error", error is CashDrawerRepository.CierreNoGuardado)
+        assertFalse(repo.laCerroOtroAparato(barra))
+    }
+
     /**
      * Codex r1 #3: el 200 corto llega, su marca no se guarda y la hoja queda en «Intenta de nuevo». La sincronización termina ese
      * cierre antes del siguiente toque. El toque da el desenlace (un cierre bueno) sin mandar otro cierre con otra llave.
@@ -207,8 +227,8 @@ class CashDrawerMarcasEnDiscoTest {
     }
 
     /**
-     * Codex r1 #5: el 409 deja la marca sin guardar; en medio, el historial trae el corte OFICIAL. El reintento del 409 ya no borra
-     * ese conteo oficial de la fila.
+     * Codex r1 #5 y r2 #5: el 409 deja la marca sin guardar; en medio, el historial trae el corte OFICIAL. El reintento del 409
+     * corrige otra vez la fila, pero pide el historial al terminar la corrida: al final queda el conteo oficial.
      */
     @Test
     fun `P1 el reintento del 409 no borra el corte oficial que ya trajo el historial`() = runTest {

@@ -2643,7 +2643,8 @@ class CashDrawerRepository @Inject constructor(
             // Un cierre NUESTRO de esa caja sigue en la cola (un segundo «Confirmar»): no se manda otro.
             if (tieneCierrePendiente(cerrada.id)) {
                 // hz:211a4ce9:D3: si su marca no se pudo guardar, «Intenta de nuevo» reproduce la cola (el mismo cierre, misma llave).
-                if (!marcaDelCierreSinGuardar(cerrada.id)) return CierreDeLaCaja(filaDeLaCaja(cerrada.id) ?: cerrada, laCerroOtroAparato = false)
+                // Codex r2 #3: el desenlace sale de la marca en disco (la sincronización pudo guardarla entre las dos lecturas).
+                if (!marcaDelCierreSinGuardar(cerrada.id)) return CierreDeLaCaja(filaDeLaCaja(cerrada.id) ?: cerrada, laCerroOtroAparato = laCerroOtroAparato(cerrada.id))
                 reproducirPendientes()
                 if (marcaDelCierreSinGuardar(cerrada.id)) throw CierreNoGuardado()
                 return CierreDeLaCaja(filaDeLaCaja(cerrada.id) ?: cerrada, laCerroOtroAparato = laCerroOtroAparato(cerrada.id))
@@ -3650,16 +3651,18 @@ class CashDrawerRepository @Inject constructor(
                 DestinoDeLaOperacion.RECHAZADA -> { Log.e(TAG, "🛑 Cierre RECHAZADO por el server ($code) — $body"); true }
                 DestinoDeLaOperacion.YA_CERRADA -> {
                     Log.w(TAG, "🔒 Cierre de $sessionId: el servidor dice que ya estaba cerrada ($code); sale de la cola sin firmar este conteo — $body")
-                    // Codex r1 #5: el corte oficial se pide al terminar la corrida. Y en el reintento de una marca que no se guardó, la
-                    // fila ya se corrigió la primera vez: no se vuelve a tocar, por si en medio el historial ya trajo el corte oficial.
+                    // Codex r1 #5 y r2 #5: el corte oficial se pide al terminar ESTA corrida. La fila se corrige en cada 409 (también en el
+                    // reintento de una marca que no se guardó): si en medio el historial trajo el corte oficial, vuelve con ese pedido.
                     historialTrasElCierre = true
-                    cerradaSinFirmar(sessionId, sola = seCerroSolaSegun(body), corregirLaFila = marcasDeCierres[sessionId] != MarcaDelCierre.SIN_GUARDAR)
+                    cerradaSinFirmar(sessionId, sola = seCerroSolaSegun(body))
                 }
                 DestinoDeLaOperacion.REINTENTAR -> { Log.w(TAG, "🔁 Cierre sin confirmar ($code); sigue en cola — $body"); true }
             }
             when {
                 // Codex r1 #2: un 5xx o un «la está cerrando otra» no dicen nada de la marca: lo que ya se sabía sigue igual.
                 destino == DestinoDeLaOperacion.REINTENTAR -> destino
+                // Codex r2 #2: un rechazo (403…) tampoco guarda la marca que falta: sólo el 409 o el 2xx con su marca en disco.
+                destino == DestinoDeLaOperacion.RECHAZADA -> destino
                 marcaGuardada -> {
                     marcasDeCierres.computeIfPresent(sessionId) { _, _ -> MarcaDelCierre.GUARDADA_DESPUES }
                     destino
@@ -3905,10 +3908,10 @@ class CashDrawerRepository @Inject constructor(
      * El servidor contestó que la caja ya estaba cerrada ([DestinoDeLaOperacion.YA_CERRADA]): queda cerrada aquí, pero sin el conteo
      * de este aparato como si el servidor lo hubiera aceptado. El conteo sigue en su evento CLOSE local, como evidencia.
      */
-    private suspend fun cerradaSinFirmar(sessionId: String, sola: Boolean, corregirLaFila: Boolean = true): Boolean {
+    private suspend fun cerradaSinFirmar(sessionId: String, sola: Boolean): Boolean {
         // Codex llave r4 #5: la fila va ANTES que las marcas, que son las que despiertan la pantalla: quien relee al ver la marca ya
         // encuentra la fila sin este conteo. Si el proceso muere entre las dos, el cierre sigue en la cola y el 409 vuelve a llegar.
-        if (corregirLaFila) enTransaccion {
+        enTransaccion {
             val fila = idsRelacionados(sessionId).firstNotNullOfOrNull { dao.getSession(it) } ?: return@enTransaccion
             dao.updateSession(
                 fila.copy(
