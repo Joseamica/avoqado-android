@@ -56,8 +56,12 @@ class SeccionAlLlegarPantallaTest {
         CursoresPorPagar(null, null, null), alLlegar = g.toList(),
     )
 
-    private fun armar(lista: ListaPorPagar, tienePlan: Boolean = true, vigilanteVio: Boolean = true): OnlineOrdersViewModel {
-        val repo = mockk<OnlineOrdersRepository>()
+    private fun armar(
+        lista: ListaPorPagar,
+        tienePlan: Boolean = true,
+        vigilanteVio: Boolean = true,
+        repo: OnlineOrdersRepository = mockk(),
+    ): OnlineOrdersViewModel {
         coEvery { repo.inbox(any(), any(), any()) } returns Result.success(
             Inbox(Instant.parse("2026-12-05T10:00:00Z"), 0, 0, 0, emptyList(), false, false, null),
         )
@@ -115,6 +119,41 @@ class SeccionAlLlegarPantallaTest {
         rule.waitForIdle()
         rule.onNodeWithTag("ya-llego-g1").assertExists()
         rule.onNodeWithTag("ya-llego-g2").assertDoesNotExist()
+    }
+
+    @Test
+    fun cobrarDelFolioSeApagaMientrasYaLlego() {
+        // Codex r2: un «Ya llegó» en curso apaga el «Cobrar» manual de los folios (y los demás «Ya llegó»); sólo el suyo dice «Abriendo…».
+        val folio = com.avoqado.pos.onlineorders.domain.OnlineOrder(
+            orderId = "o1", onlineOrderId = "oo-1", orderNumber = "W4K7",
+            status = com.avoqado.pos.onlineorders.domain.OnlineOrderStatus.PENDING_ACCEPTANCE, paymentMode = "PAY_AT_PICKUP",
+            paymentStatus = "PENDING", customerName = "Ana", customerPhone = null, note = null,
+            createdAt = Instant.parse("2026-12-05T10:00:00Z"), acceptDeadlineAt = null, estimatedReadyAt = null,
+            totalCents = 8400, remainingCents = 8400, needsPrint = false, items = emptyList(), requiresAcceptance = false,
+        )
+        val l = lista(guardado("g2", "W9P2"), guardado("g3", "Z9Q2", nombre = "Luis"))
+            .copy(showTile = true, porPagar = listOf(folio), counts = ConteosPorPagar(1, 0, 2))
+        val repo = mockk<OnlineOrdersRepository>()
+        coEvery { repo.yaLlego("g2", null, null) } coAnswers { kotlinx.coroutines.CompletableDeferred<ResultadoYaLlego>().await() }
+        val vm = armar(l, repo = repo)
+        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("folio-cobrar-o1").assertIsEnabled()
+        // La tarjeta del guardado queda abajo de la lista (fuera de la ventana de Robolectric): el toque se hace por el ViewModel.
+        rule.runOnIdle { vm.yaLlego(guardado("g2", "W9P2")) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("folio-cobrar-o1").assertIsNotEnabled()
+    }
+
+    @Test
+    fun conOtroYaLlegoEnCaminoLaTarjetaEsperaSinAbriendo() {
+        rule.setContent {
+            GuardadoCard(guardado("g3", "Z9Q2"), puedeYaLlego = true, puedeCancelar = true, sinConexion = false, ocupado = false,
+                onYaLlego = {}, onCancelar = {}, otroEnCurso = true)
+        }
+        rule.onNodeWithTag("ya-llego-g3").assertIsNotEnabled()
+        rule.onNodeWithTag("cancelar-guardado-g3").assertIsNotEnabled()
+        rule.onNodeWithText("Abriendo…").assertDoesNotExist()
     }
 
     private fun tarjeta(g: GuardadoParaCaja, puede: Boolean = true, sinConexion: Boolean = false, ocupado: Boolean = false, onYaLlego: () -> Unit = {}, onCancelar: () -> Unit = {}) {

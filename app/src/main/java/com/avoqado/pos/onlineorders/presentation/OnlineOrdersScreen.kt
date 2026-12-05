@@ -209,7 +209,7 @@ fun OnlineOrdersScreen(
                             texto,
                             accion = if (sinConexion) TextosPedidosEnLinea.NECESITA_CONEXION else TextosPedidosEnLinea.REVISAR,
                             onAccion = viewModel::revisar,
-                            accionActiva = !sinConexion,
+                            accionActiva = !sinConexion && !hayYaLlegoEnCurso(ocupados),
                         )
                     } else {
                         AvisoNeutro(texto, accion = TextosPedidosEnLinea.ENTENDIDO, onAccion = viewModel::cerrarAviso)
@@ -348,7 +348,8 @@ fun OnlineOrdersScreen(
     )
 
     cambioDeTotal?.let {
-        DialogoDeCambioDeTotal(it, sinConexion, onCobrar = viewModel::cobrarConElTotalNuevo, onNo = viewModel::noCobrarElTotalNuevo)
+        DialogoDeCambioDeTotal(it, sinConexion, enCurso = hayYaLlegoEnCurso(ocupados), onCobrar = { viewModel.cobrarConElTotalNuevo(it) },
+            onNo = viewModel::noCobrarElTotalNuevo)
     }
 
     if (pausando) {

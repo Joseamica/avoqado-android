@@ -36,6 +36,28 @@ fun guardadosAVer(lista: ListaPorPagar?, coincidencias: ListaPorPagar?, texto: S
     return locales + coincidencias.alLlegar.filter { vistos.add(it.guardadoId) }
 }
 
+/** Codex r2: UN «Ya llegó» a la vez por pantalla. Su llave lleva el guardado (sólo su botón dice «Abriendo…»). */
+internal const val LLAVE_YA_LLEGO = "ya-llego:"
+
+fun llaveDeYaLlego(guardadoId: String) = LLAVE_YA_LLEGO + guardadoId
+
+/** Mientras uno va en camino se apagan los demás «Ya llegó», «Revisar», «Cancelar pedido», «Cobrar $X» y el «Cobrar» de los folios. */
+fun hayYaLlegoEnCurso(ocupados: Set<String>): Boolean = ocupados.any { it.startsWith(LLAVE_YA_LLEGO) }
+
+/**
+ * Codex r2 #6: la búsqueda no contestó; de lo que encontró antes se quita lo que la lista normal ya dice que cambió: su folio ya está en
+ * «Por pagar»/«Por entregar» (otra caja lo convirtió), o la sección completa (sin más páginas) ya no lo trae.
+ */
+fun quitarLoYaConvertido(coincidencias: ListaPorPagar, lista: ListaPorPagar?): ListaPorPagar {
+    if (lista == null || !lista.disponible) return coincidencias
+    val folios = (lista.porPagar + lista.porEntregar).mapTo(HashSet()) { normalizar(it.orderNumber) }
+    val enLaSeccion = lista.alLlegar.mapTo(HashSet()) { it.guardadoId }
+    val completa = lista.nextCursors.alLlegar == null
+    return coincidencias.copy(alLlegar = coincidencias.alLlegar.filter { g ->
+        normalizar(g.folio) !in folios && (!completa || g.guardadoId in enLaSeccion)
+    })
+}
+
 fun textoDeYaLlego(ocupado: Boolean, sinConexion: Boolean): String = when {
     ocupado -> TextosPedidosEnLinea.ABRIENDO
     sinConexion -> TextosPedidosEnLinea.NECESITA_CONEXION

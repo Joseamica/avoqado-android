@@ -364,7 +364,7 @@ internal fun LazyListScope.seccionesDeFolios(
         }
         items(porPagar, key = { "folio-pagar-${it.orderId}" }) { pedido ->
             FolioPorPagarCard(
-                pedido, false, ahora, sinConexion, puedeActualizar, pedido.orderId in ocupados, {}, {},
+                pedido, false, ahora, sinConexion, puedeActualizar, pedido.orderId in ocupados || hayYaLlegoEnCurso(ocupados), {}, {},
                 puedeCobrar = puedeCobrar, puedeCancelar = puedeCancelar,
                 onCobrar = { onCobrar(pedido) }, onCancelar = { onCancelar(pedido.orderId) },
             )

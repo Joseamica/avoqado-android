@@ -51,6 +51,8 @@ fun GuardadoCard(
     onYaLlego: () -> Unit,
     onCancelar: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Codex r2: el «Ya llegó» de OTRO guardado va en camino: éste espera (en gris, sin «Abriendo…»). */
+    otroEnCurso: Boolean = false,
 ) {
     val espacio = AvoqadoTheme.spacing
     Card(
@@ -107,7 +109,7 @@ fun GuardadoCard(
                 if (puedeYaLlego) {
                     Button(
                         onClick = onYaLlego,
-                        enabled = yaLlegoHabilitado(guardado, puedeYaLlego, sinConexion, ocupado),
+                        enabled = yaLlegoHabilitado(guardado, puedeYaLlego, sinConexion, ocupado || otroEnCurso),
                         modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("ya-llego-${guardado.guardadoId}"),
                     ) { Text(textoDeYaLlego(ocupado, sinConexion)) }
                 }
@@ -115,7 +117,7 @@ fun GuardadoCard(
                     // 16 dp de «Ya llegó» (8 del renglón + 8 de aquí). Sin red en gris y con su porqué: nunca se esconde.
                     TextButton(
                         onClick = onCancelar,
-                        enabled = !sinConexion && !ocupado,
+                        enabled = !sinConexion && !ocupado && !otroEnCurso,
                         modifier = Modifier.padding(top = espacio.sm).heightIn(min = ALTO_MINIMO).testTag("cancelar-guardado-${guardado.guardadoId}"),
                     ) {
                         Text(
@@ -167,7 +169,8 @@ internal fun LazyListScope.seccionAlLlegar(
             puedeYaLlego = puedeYaLlego,
             puedeCancelar = puedeCancelar,
             sinConexion = sinConexion,
-            ocupado = "guardado:${g.guardadoId}" in ocupados,
+            ocupado = llaveDeYaLlego(g.guardadoId) in ocupados || "guardado:${g.guardadoId}" in ocupados,
+            otroEnCurso = hayYaLlegoEnCurso(ocupados),
             onYaLlego = { onYaLlego(g) },
             onCancelar = { onCancelar(g) },
         )
@@ -181,7 +184,7 @@ internal fun LazyListScope.seccionAlLlegar(
 
 /** «Cambió desde la noche…»: la caja confirma el total nuevo antes de cobrar. Los dos botones se apagan sin red (el VM tampoco manda). */
 @Composable
-internal fun DialogoDeCambioDeTotal(cambio: CambioPendiente, sinConexion: Boolean, onCobrar: () -> Unit, onNo: () -> Unit) {
+internal fun DialogoDeCambioDeTotal(cambio: CambioPendiente, sinConexion: Boolean, onCobrar: () -> Unit, onNo: () -> Unit, enCurso: Boolean = false) {
     AvoqadoDialog(
         title = "Folio ${cambio.guardado.folio}",
         description = textoDeCambioDeTotal(cambio.cambio),
@@ -193,7 +196,7 @@ internal fun DialogoDeCambioDeTotal(cambio: CambioPendiente, sinConexion: Boolea
                 }
                 Button(
                     onClick = onCobrar,
-                    enabled = !sinConexion,
+                    enabled = !sinConexion && !enCurso,
                     modifier = Modifier.weight(1f).heightIn(min = ALTO_MINIMO).testTag("cambio-de-total-cobrar"),
                 ) { Text(TextosPedidosEnLinea.cobrarMonto(pesosDelServidor(cambio.cambio.ahora))) }
             }
