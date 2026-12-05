@@ -531,28 +531,9 @@ class TablesViewModel @Inject constructor(
             ?.takeIf { it.isNotBlank() } else null
         if (!sigueOriginal()) return null
         alComprometer() // a partir de la escritura, partirla dejaría la mesa a medias: el intento ya no se abandona
+        val autor = secureStorage.userId // quien tocó; si otra persona entra con su PIN mientras se espera el plano, no se escribe (r5 #2)
         // Colores de mesa por tiempo: UNA lectura del reloj, la misma en la cola y en la tarjeta del plano.
         val abiertaEn = System.currentTimeMillis()
-        syncOutbox.enqueue(
-            vId,
-            com.avoqado.pos.core.data.sync.SyncIntentTypes.OPEN_TABLE,
-            kotlinx.serialization.json.buildJsonObject {
-                put("tableId", kotlinx.serialization.json.JsonPrimitive(table.id))
-                put("covers", kotlinx.serialization.json.JsonPrimitive(covers))
-                put("localOrderId", kotlinx.serialization.json.JsonPrimitive(localOrderId))
-                caja?.let { put("cashDrawerSessionId", kotlinx.serialization.json.JsonPrimitive(it)) }
-                // D8: la mesa la soltó sin red este aparato tras cobrarla: el SERVIDOR no mete esta cuenta en ninguna otra de la mesa.
-                if (visitaNueva) put("visitaNueva", kotlinx.serialization.json.JsonPrimitive(true))
-                // Cuenta con nombre: «Nombre de la cuenta» (el SERVIDOR lo recorta y acepta de 1 a 30).
-                nombreDeCuenta?.let { put("customerName", kotlinx.serialization.json.JsonPrimitive(it)) }
-                // Codex r5 #5: si la app muere antes de guardar la tarjeta, el plano la rearma desde aquí (el SERVIDOR no los lee).
-                if (nombreDeCuenta != null) {
-                    put("folioLocal", kotlinx.serialization.json.JsonPrimitive(folio))
-                    mesero?.let { put("meseroNombre", kotlinx.serialization.json.JsonPrimitive(it)) }
-                }
-            },
-            createdAtLocal = abiertaEn,
-        )
         val opened = TableSession.Active(
                 tableId = table.id,
                 tableNumber = table.number,
@@ -569,14 +550,38 @@ class TablesViewModel @Inject constructor(
                 nombreDeCuenta = nombreDeCuenta,
                 meseroNombre = mesero,
         )
-        if (!tableSession.startIfCurrent(opened, original, vId, sessionEpoch, entradas)) {
-            // Codex código r2 H3: el OPEN_TABLE ya está en la cola y abrirá la cuenta al reproducirse, pero se entró a otra cuenta mientras
-            // se escribía: no se activa ni se navega. El plano dice la verdad (ocupada por esta caja), no una mesa libre.
-            mutar { repository.markTableOccupiedLocally(table.id, covers, vId, opened, abiertaEn) }
-            return null
+        val payload = kotlinx.serialization.json.buildJsonObject {
+                put("tableId", kotlinx.serialization.json.JsonPrimitive(table.id))
+                put("covers", kotlinx.serialization.json.JsonPrimitive(covers))
+                put("localOrderId", kotlinx.serialization.json.JsonPrimitive(localOrderId))
+                caja?.let { put("cashDrawerSessionId", kotlinx.serialization.json.JsonPrimitive(it)) }
+                // D8: la mesa la soltó sin red este aparato tras cobrarla: el SERVIDOR no mete esta cuenta en ninguna otra de la mesa.
+                if (visitaNueva) put("visitaNueva", kotlinx.serialization.json.JsonPrimitive(true))
+                // Cuenta con nombre: «Nombre de la cuenta» (el SERVIDOR lo recorta y acepta de 1 a 30).
+                nombreDeCuenta?.let { put("customerName", kotlinx.serialization.json.JsonPrimitive(it)) }
+                // Codex r5 #5: el plano rearma desde aquí la tarjeta de una cuenta con nombre que una versión anterior encoló sin ella (desde
+                // D16 entran juntas); el SERVIDOR no los lee.
+                if (nombreDeCuenta != null) {
+                    put("folioLocal", kotlinx.serialization.json.JsonPrimitive(folio))
+                    mesero?.let { put("meseroNombre", kotlinx.serialization.json.JsonPrimitive(it)) }
+                }
+            }
+        // D16 (hz:0c7658c1:D16): la fila `OPEN_TABLE` y la tarjeta del plano en UNA transacción: si la app muere a la mitad, no queda
+        // ninguna (la mesa sigue libre y no hay nada en la cola) o quedan las dos. Antes eran dos escrituras y entre ellas la mesa salía
+        // libre con su apertura en la cola. Si falla, no quedó nada: el `catch` de quien llama lo dice.
+        mutar {
+            repository.markTableOccupiedLocally(table.id, covers, vId, opened, abiertaEn) { tarjeta ->
+                syncOutbox.enqueue(vId, com.avoqado.pos.core.data.sync.SyncIntentTypes.OPEN_TABLE, payload, createdAtLocal = abiertaEn,
+                    expectedActorStaffId = autor, tarjetaDelPlano = tarjeta)
+            }
         }
+        // D16 r6 #1: la escritura termina aunque se cierre la pantalla (NonCancellable); si se cerró, no se activa ni se navega y quien
+        // llama suelta el ticket del Hub (`desistir`): queda como r2-H3 (ocupada por esta caja; el `OPEN_TABLE` la abrirá al reproducirse).
+        if (kotlinx.coroutines.currentCoroutineContext()[Job]?.isActive == false) return null
+        // Codex código r2 H3: si se entró a otra cuenta mientras se escribía, no se activa ni se navega; el plano ya dice la verdad
+        // (ocupada por esta caja) y el `OPEN_TABLE` abrirá la cuenta al reproducirse.
+        if (!tableSession.startIfCurrent(opened, original, vId, sessionEpoch, entradas)) return null
         onActivated(opened)
-        mutar { repository.markTableOccupiedLocally(table.id, covers, vId, abiertaEnMillis = abiertaEn) }
         android.util.Log.w("TablesViewModel", if (nombreDeCuenta != null) "🧾 Cuenta sin mesa abierta por la cola en ${table.number} (folio $folio)"
             else "📴 ${etiquetaDeMesa(table.number)} abierta OFFLINE (folio $folio)")
         return opened
