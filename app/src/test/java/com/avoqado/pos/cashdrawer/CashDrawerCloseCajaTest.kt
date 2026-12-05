@@ -190,11 +190,10 @@ class CashDrawerCloseCajaTest {
 
     private val noHayCaja = 404 to """{"success":false,"message":"No hay una caja abierta"}"""
 
-    /** El 409 del contrato: la cerró otro (aparato, panel o cierre automático) y trae SU corte. */
+    /** El 409 del contrato (v3): la cerró otro (aparato, panel o cierre automático); sin importes. */
     private fun yaCerrada(id: String, automatico: Boolean = false) = 409 to """
-        {"success":false,"code":"CAJA_YA_CERRADA","message":"Esta caja ya estaba cerrada",
-         "corte":{"sessionId":"$id","closedAt":"${isoDe(haceMinutos(3))}","actualAmount":4700.00,"expectedAmount":4800.00,
-                  "closedByName":"Otro","cierreAutomatico":$automatico}}
+        {"success":false,"code":"CAJA_YA_CERRADA","message":"Esta caja ya se cerró en otro aparato o desde el panel",
+         "corte":{"sessionId":"$id","closedAt":"${isoDe(haceMinutos(3))}","cierreAutomatico":$automatico}}
     """.trimIndent()
 
     /** El 200 del contrato: la caja tal como quedó con NUESTRO conteo (también el reintento idempotente del mismo cierre). */
@@ -620,6 +619,76 @@ class CashDrawerCloseCajaTest {
             assertFalse(repo.tieneCierrePendiente(barra))
             assertNull(dao.getSession(barra)?.actualAmountCents)
             assertEquals("un solo POST: no hay reintento eterno", 1, cuerposDeCierre(servidor).size)
+        }
+    }
+
+    // MARK: - Ronda 3c: contrato v3 del SERVIDOR (409 y 200 de reintento SIN importes ni `shiftId`)
+
+    /** El 409 v3 tal cual: sólo quién/cuándo; la verdad del corte llega después por el historial. */
+    @Test
+    fun `409 v3 sin importes se cierra sin conteo y sin faltante`() = runBlocking {
+        servidorConCierres(respuesta(yaCerrada(barra))).use { servidor ->
+            val dao = FakeCashDrawerDao()
+            dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+            val repo = repo(Almacen(), clienteHacia(servidor), dao)
+
+            val cierre = repo.closeSession(barra, 480_000, null)!!
+
+            assertTrue(cierre.laCerroOtroAparato)
+            assertFalse(repo.tieneCierrePendiente(barra))
+            val fila = dao.getSession(barra)!!
+            assertEquals("CLOSED", fila.status)
+            assertNull("sin conteo", fila.actualAmountCents)
+            assertNull("sin faltante inventado", fila.overShortCents)
+            assertTrue("el historial dice «Sin conteo»", CorteTicketBuilder.sinConteo(fila))
+        }
+    }
+
+    /** Un 409 al que le falta hasta `corte`: no truena, sigue siendo YA_CERRADA y no se dice «se cerró sola». */
+    @Test
+    fun `409 sin corte no truena`() = runBlocking {
+        servidorConCierres(respuesta(409 to """{"success":false,"code":"CAJA_YA_CERRADA"}""")).use { servidor ->
+            val dao = FakeCashDrawerDao()
+            dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+            val repo = repo(Almacen(), clienteHacia(servidor), dao)
+
+            assertTrue(repo.closeSession(barra, 480_000, null)!!.laCerroOtroAparato)
+            assertFalse(repo.seCerroSola(barra))
+            assertFalse(repo.tieneCierrePendiente(barra))
+        }
+    }
+
+    /**
+     * Respuesta perdida y reintento con la misma llave: el 200 v3 trae sólo `{sessionId, status, closedAt, reintento}`, sin importes
+     * ni `shiftId`. La caja queda confirmada con SU conteo local, sin aviso. También si el 200 llega sin el sobre `data`.
+     */
+    @Test
+    fun `200 v3 del reintento confirma el conteo local`() = runBlocking {
+        val reintento = """{"sessionId":"$barra","status":"CLOSED","closedAt":"${isoDe(haceMinutos(1))}","reintento":true}"""
+        for (cuerpo in listOf("""{"success":true,"data":$reintento}""", reintento)) {
+            servidorConCierres(
+                MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST),
+                respuesta(200 to cuerpo),
+            ).use { servidor ->
+                val dao = FakeCashDrawerDao()
+                dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+                val repo = repo(Almacen(), clienteHacia(servidor), dao)
+
+                repo.closeSession(barra, 480_000, "conteo")
+                assertTrue(repo.tieneCierrePendiente(barra))
+                repo.reproducirPendientes()
+
+                val cuerpos = cuerposDeCierre(servidor)
+                assertEquals(2, cuerpos.size)
+                assertEquals("la misma llave", llaveDe(cuerpos[0]), llaveDe(cuerpos[1]))
+                assertFalse(repo.tieneCierrePendiente(barra))
+                assertFalse(repo.laCerroOtroAparato(barra))
+                assertTrue(repo.avisosDeCajaYaCerradaSinVer().isEmpty())
+                val fila = dao.getSession(barra)!!
+                assertEquals("CLOSED", fila.status)
+                assertEquals("el conteo local se conserva", 480_000, fila.actualAmountCents)
+                assertEquals("conteo", fila.closingNote)
+            }
         }
     }
 
