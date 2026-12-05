@@ -74,6 +74,36 @@ class ExchangePaymentViewModelTest {
         }
     }
 
+    /** Varias cajas (vc-r3 #1): el «Cambio» lleva la caja del aparato con que se ABRIÓ, aunque el sondeo lo mueva antes de confirmar. */
+    @Test fun `el cambio lleva la caja del aparato con que se abrio`() {
+        coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        var vigente: com.avoqado.pos.cashdrawer.data.CajaDelAparato? = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = "caja-barra", nombre = "Barra")
+        every { drawer.cajaDelAparato } returns { vigente }
+        val cuerpos = mutableListOf<String>()
+        coEvery { repo.create(any(), "venue") } answers {
+            cuerpos += firstArg<String>()
+            ExchangeResult("exchange", "COMPLETED", "original", "ORD-1", "new", "ORD-2", 1000, 1250, 250,
+                ExchangeResultSettlement("COLLECT", "CASH", 250), ExchangeResultLines(emptyList(), emptyList()))
+        }
+        val vm = vm()
+        vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 1000, 1000, false))))
+        vigente = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = null, nombre = "Caja principal")
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250L))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "CASH" })
+        assertEquals("caja-barra", Json.parseToJsonElement(cuerpos.single()).jsonObject["cajaDelCobro"]?.jsonPrimitive?.content)
+    }
+
+    @Test fun `sin caja conocida el cambio no manda el campo`() {
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250L))
+        val settlement = ExchangeSettlementInput("COLLECT", "CASH", 250L, null, null, null, null)
+        assertFalse(Json.parseToJsonElement(freezeExchange(draft, settlement, "actor", "device", "2026-12-05T00:00:00Z")).jsonObject.containsKey("cajaDelCobro"))
+        assertEquals("PRINCIPAL", Json.parseToJsonElement(freezeExchange(draft, settlement, "actor", "device", "2026-12-05T00:00:00Z", "PRINCIPAL"))
+            .jsonObject["cajaDelCobro"]?.jsonPrimitive?.content)
+    }
+
     @Test fun `disabled cash cannot create pending even after override changes`() {
         coEvery { store.load("venue", "payment") } returns null
         val vm = vm()

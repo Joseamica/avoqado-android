@@ -42,6 +42,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -113,6 +114,11 @@ private data class OpenDrawerRequest(
     val deviceName: String? = null,
     val localId: String? = null,
     val openedAt: String? = null,
+    /**
+     * Varias cajas (hz:de3ca3e4:D1): la caja que se abre. La principal NO lo manda (null + `encodeDefaults = false`), nunca "": un
+     * SERVIDOR sin varias cajas no lo conoce y abre la principal, como siempre.
+     */
+    val cajaId: String? = null,
 )
 
 /**
@@ -259,6 +265,9 @@ internal const val TOPE_DE_LECTURA_DE_LA_CAJA_S = 15L
 internal fun OkHttpClient.leerConTope(request: Request): Response =
     newCall(request).apply { timeout().timeout(TOPE_DE_LECTURA_DE_LA_CAJA_S, TimeUnit.SECONDS) }.execute()
 
+/** `?caja=` de `/current` para la «Caja principal» (varias cajas, hz:de3ca3e4:D1): en Room y en el API la principal es null. */
+internal const val CAJA_PRINCIPAL = "PRINCIPAL"
+
 /** Ya hay un turno de caja abierto en el negocio. Sobre una APERTURA significa «adopta el mío». */
 internal const val CODIGO_CAJA_YA_ABIERTA = "CASH_SHIFT_ALREADY_OPEN"
 
@@ -277,6 +286,9 @@ internal const val CODIGO_CAJA_YA_CERRADA = "CAJA_YA_CERRADA"
  * «ya hay un turno abierto» en prosa no puede cambiar el destino de una operación de dinero —
  * es la misma trampa del `texto.contains("400")` que ya costó un retiro borrado.
  */
+/** Varias cajas: `GET /current?caja=` o el `POST /open` de una caja que no existe (o es de otra sucursal) en el negocio. */
+internal const val CODIGO_CAJA_NO_EXISTE = "CAJA_NO_EXISTE"
+
 internal fun codigoDeNegocio(cuerpo: String): String? = try {
     Json { ignoreUnknownKeys = true }.parseToJsonElement(cuerpo)
         .jsonObject["code"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -384,6 +396,8 @@ internal fun clasificarApertura(
     // que sólo quiere decir «ya hay un turno abierto, adopta el mío».
     code == 409 -> DesenlaceDeLaApertura.PREGUNTAR_POR_LA_SUYA
     code in RECHAZOS_DE_APERTURA -> DesenlaceDeLaApertura.RECHAZADA
+    // Varias cajas: la caja de esta apertura ya no existe en el negocio. Nunca va a existir: rechazo final (visible, no frena la cola).
+    code == 404 && codigoDelServidor == CODIGO_CAJA_NO_EXISTE -> DesenlaceDeLaApertura.RECHAZADA
     // 404 incluido: el servidor todavía no conoce nada de esta caja.
     else -> DesenlaceDeLaApertura.REINTENTAR
 }
@@ -653,6 +667,12 @@ internal data class PendingDrawerOp(
      * versión anterior (se lee igual y sube como hoy).
      */
     val autor: String? = null,
+    /**
+     * Varias cajas (hz:de3ca3e4:D1), sólo en un `OPEN`: la caja que se abrió, fijada al escribir la operación. La apertura sube y se
+     * recupera (`/current?caja=`) con ESTA caja aunque el aparato ya esté en otra. null = la principal; una cola de una versión
+     * anterior no lo trae y se lee igual (era la principal).
+     */
+    val cajaId: String? = null,
 )
 
 /**
@@ -1105,6 +1125,8 @@ class CashDrawerRepository @Inject constructor(
     private val database: com.avoqado.pos.core.data.local.database.AvoqadoDatabase? = null,
     /** El papel pendiente de cada retiro. null sólo en pruebas que no lo miran; Hilt y Guice inyectan siempre el real. */
     private val comprobantes: ComprobantesDeRetiroPorImprimir? = null,
+    /** Varias cajas (hz:de3ca3e4:D1): la caja del aparato (ajustes y sondeo). null en pruebas = siempre la principal. */
+    private val cajaDelAparatoStore: CajaDelAparatoStore? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
@@ -1114,6 +1136,23 @@ class CashDrawerRepository @Inject constructor(
      * `PaymentSyncService.usarContextoDeSincronizacion`).
      */
     internal var reloj: () -> Long = { System.currentTimeMillis() }
+
+    /**
+     * Varias cajas (hz:de3ca3e4:D1): la caja en la que está HOY este aparato. null = la «Caja principal». Es el ÚNICO lugar donde el
+     * repositorio la lee: mientras el aparato no elige caja, siempre la principal (como hoy); la Task 15 la conecta a la caja del
+     * aparato que manda el SERVIDOR. `var` para que una prueba lo pase a otra caja.
+     */
+    internal var cajaDelAparato: () -> CajaDelAparato? = { cajaDelAparatoStore?.de(venueId) }
+
+    /** La caja de [cajaDelAparato] como la guarda Room: null = la principal. Con «Ninguna» no se usa: ver [enNinguna]. */
+    internal var cajaActual: () -> String? = { cajaDelAparato()?.takeUnless { it.ninguna }?.id }
+
+    /** El aparato está en «Ninguna»: no tiene gaveta, así que no toma sesión ni pregunta por una. */
+    private fun enNinguna(): Boolean = cajaDelAparato()?.ninguna == true
+
+    /** La sesión abierta de la caja de este aparato en [sucursal]; con «Ninguna», nunca hay. */
+    private suspend fun sesionAbiertaDelAparato(sucursal: String): CashDrawerSessionEntity? =
+        if (enNinguna()) null else dao.getOpenSession(sucursal, cajaActual())
 
     private val venueId: String
         get() = secureStorage.venueId ?: ""
@@ -1138,8 +1177,9 @@ class CashDrawerRepository @Inject constructor(
 
     // MARK: - Session Queries
 
+    /** La sesión abierta de la caja en la que está este aparato ([cajaActual]). */
     suspend fun getOpenSession(): CashDrawerSessionEntity? {
-        return dao.getOpenSession(venueId)
+        return sesionAbiertaDelAparato(venueId)
     }
 
     // MARK: - Tender breakdown (corte de caja — all payment methods, not just cash)
@@ -1169,12 +1209,20 @@ class CashDrawerRepository @Inject constructor(
      * "Sin conexión" y un botón de Reintentar teniendo internet, en un corte que simplemente no tuvo
      * ventas (28-ago). La UI no puede mentir sobre por qué falta un dato.
      */
-    suspend fun getTenderBreakdown(fromMillis: Long, toMillis: Long): List<TenderRow>? {
+    suspend fun getTenderBreakdown(fromMillis: Long, toMillis: Long, sesionId: String? = null): List<TenderRow>? {
         if (venueId.isEmpty()) return null
         return try {
             val from = java.time.Instant.ofEpochMilli(fromMillis).toString()
             val to = java.time.Instant.ofEpochMilli(toMillis).toString()
-            val url = "$baseUrl/tender-breakdown?from=${java.net.URLEncoder.encode(from, "UTF-8")}&to=${java.net.URLEncoder.encode(to, "UTF-8")}"
+            // Varias cajas (vc-r1 #10): los pagos de LA sesión que se pinta o reimprime, no los de la caja actual del aparato.
+            // Un id local (UUID sin alias) no lo conoce el SERVIDOR: no viaja.
+            val sesion = (sesionId ?: sesionQueAbrioEn(fromMillis))?.let { idDeCajaParaElServidor(it, venueId) }
+                ?.takeIf { runCatching { UUID.fromString(it) }.isFailure }
+            val url = "$baseUrl/tender-breakdown".toHttpUrl().newBuilder()
+                .addQueryParameter("from", from)
+                .addQueryParameter("to", to)
+                .apply { sesion?.let { addQueryParameter("sesionId", it) } }
+                .build()
             val request = Request.Builder().url(url).get().build()
             val (code, body) = withContext(Dispatchers.IO) {
                 val response = client.leerConTope(request)
@@ -1309,13 +1357,47 @@ class CashDrawerRepository @Inject constructor(
      */
     suspend fun syncFromApi(): Boolean {
         if (venueId.isEmpty()) return false
+        // 🔴 Varias cajas (hz:de3ca3e4:D1): de un solo vuelo. Si ya hay una sincronización en curso, ésta espera a que termine y se
+        // queda con su resultado, sin pedir otra vez `/current` ni `/history`: dos respuestas cruzadas de la misma caja no se aplican.
+        // M1 (revisión de la Task 13): el resultado ajeno sólo vale si fue de la MISMA sucursal y la MISMA caja; si el aparato cambió
+        // de caja mientras esperaba, repite con la suya.
+        while (true) {
+            if (candadoDelSync.tryLock()) {
+                return try {
+                    val clave = claveDelSync()
+                    sincronizarConElServidor(cajaActual(), enNinguna()).also { ultimoVuelo = clave to it }
+                } finally {
+                    candadoDelSync.unlock()
+                }
+            }
+            candadoDelSync.withLock { }
+            val vuelo = ultimoVuelo
+            if (vuelo != null && vuelo.first == claveDelSync()) return vuelo.second
+        }
+    }
+
+    private fun claveDelSync(): String = "$venueId|" + if (enNinguna()) CAJA_NINGUNA else (cajaActual() ?: CAJA_PRINCIPAL)
+
+    private val candadoDelSync = Mutex()
+
+    /** La clave (sucursal|caja) y el resultado del último vuelo de [syncFromApi]. */
+    @Volatile
+    private var ultimoVuelo: Pair<String, Boolean>? = null
+
+    private suspend fun sincronizarConElServidor(cajaPedida: String?, sinCaja: Boolean): Boolean {
         return try {
             reproducirCierresPendientes()
+            // «Ninguna» no tiene caja abierta que preguntar (`/current` no la acepta): sólo el historial.
+            if (sinCaja) {
+                syncHistory()
+                return true
+            }
             // D9: las candidatas se fijan ANTES de preguntar (Codex apps r15 #2: una caja abierta y confirmada mientras viajaba un
-            // «ninguna» viejo no es de las que cerró otro aparato).
+            // «ninguna» viejo no es de las que cerró otro aparato). Varias cajas: todo de UNA caja, la del aparato al empezar; el
+            // «ninguna» de esa caja nunca cierra la sesión de otra.
             val sucursal = venueId
-            val candidatas = cajasQuePudoCerrarOtroAparato()
-            val caja = syncCurrentSession()
+            val candidatas = cajasQuePudoCerrarOtroAparato(cajaPedida)
+            val caja = syncCurrentSession(cajaPedida)
             if (caja is CajaDelServidor.NoHayNinguna && venueId == sucursal) cerrarLasQueCerroOtroAparato(candidatas)
             // D7 (Codex r3 #3): el historial son las cajas CERRADAS. Que tarde o falle no le quita lo confirmado a la caja abierta:
             // si no, el corte parcial salía «SIN CONEXIÓN» con el servidor sano.
@@ -1326,7 +1408,7 @@ class CashDrawerRepository @Inject constructor(
             } catch (e: Exception) {
                 Log.w(TAG, "⚠️ Historial sin respuesta: ${e.message}")
             }
-            caja !is CajaDelServidor.NoSeSupo
+            caja !is CajaDelServidor.NoSeSupo && caja !is CajaDelServidor.NoExiste
         } catch (e: Exception) {
             Log.e(TAG, "❌ Sync from API error: ${e.message}")
             false
@@ -1336,7 +1418,7 @@ class CashDrawerRepository @Inject constructor(
     }
 
     /** `internal` para que una prueba meta la consulta de `/current` justo entre encolar el cierre y cerrarlo aquí (Codex llave r4 #1). */
-    internal suspend fun syncCurrentSession(): CajaDelServidor = pedirCajaAbiertaAlServidor()
+    internal suspend fun syncCurrentSession(caja: String? = cajaActual()): CajaDelServidor = pedirCajaAbiertaAlServidor(caja = caja)
 
     /**
      * 🔴 D9 (iPad, 24-oct-2026; Codex apps r14 #1): `/current` es del NEGOCIO (`findFirst status OPEN`). Si dice que no hay
@@ -1348,9 +1430,9 @@ class CashDrawerRepository @Inject constructor(
      * viajaba la respuesta no es de ésas), sólo si la sucursal no cambió en medio, y el cierre es condicional (sigue OPEN, no pisa
      * un conteo escrito mientras tanto).
      */
-    private suspend fun cajasQuePudoCerrarOtroAparato(): List<String> {
+    private suspend fun cajasQuePudoCerrarOtroAparato(caja: String?): List<String> {
         val conAperturaEnCola = pendientes().filter { it.kind == "OPEN" }.map { it.sessionId }.toSet()
-        return dao.getOpenSessions(venueId).map { it.id }
+        return dao.getOpenSessions(venueId, caja).map { it.id }
             .filter { runCatching { UUID.fromString(it) }.isFailure && it !in conAperturaEnCola }
     }
 
@@ -1388,9 +1470,12 @@ class CashDrawerRepository @Inject constructor(
 
         /** No se pudo saber: 4xx/5xx, cuerpo vacío o ilegible. */
         data object NoSeSupo : CajaDelServidor
+
+        /** Varias cajas: 404 `CAJA_NO_EXISTE`, esa caja no existe en este negocio. Es definitivo: no se reintenta. */
+        data class NoExiste(val mensaje: String) : CajaDelServidor
     }
 
-    /** Codex r14 A4: el número de cada consulta de `/current` y la última aplicada por negocio (sólo bajo [candadoDelCorte]). */
+    /** Codex r14 A4: el número de cada consulta de `/current` y la última aplicada por sucursal y caja (sólo bajo [candadoDelCorte]). */
     private val consultasDeLaCaja = java.util.concurrent.atomic.AtomicLong()
     private val ultimaConsultaAplicada = mutableMapOf<String, Long>()
     private val candadoDelCorte = Mutex()
@@ -1405,9 +1490,15 @@ class CashDrawerRepository @Inject constructor(
         /** Codex r17: cajas que la foto tiene que leer sí o sí (las de una fusión descartada). */
         leerTambien: Set<String> = emptySet(),
         esReconsulta: Boolean = false,
+        /**
+         * Varias cajas (hz:de3ca3e4:D1; vc-r1 #8): la caja por la que se pregunta (null = la principal). Viaja como
+         * `?caja=<id|PRINCIPAL>`, así que la respuesta habla de ESA caja aunque el aparato ya esté en otra. Un SERVIDOR sin varias
+         * cajas ignora el parámetro y contesta la de la sucursal, que es la principal.
+         */
+        caja: String? = opDeLaApertura?.cajaId,
     ): CajaDelServidor {
         val request = Request.Builder()
-            .url("$baseUrl/current")
+            .url("$baseUrl/current".toHttpUrl().newBuilder().addQueryParameter("caja", caja ?: CAJA_PRINCIPAL).build())
             .get()
             .conSello(selloDeLaPasadaEnCurso()) // D80: dentro de una corrida del replay, con su sesión; fuera, como siempre
             .build()
@@ -1420,16 +1511,19 @@ class CashDrawerRepository @Inject constructor(
             response.code to (response.body?.string() ?: "")
         }
 
+        if (code == 404 && codigoDeNegocio(body) == CODIGO_CAJA_NO_EXISTE) return CajaDelServidor.NoExiste(mensajeDeRechazo(code, body))
         if (code !in 200..299 || body.isEmpty()) return CajaDelServidor.NoSeSupo
         // 🔴 Codex r14 A4: una respuesta más vieja que la última aplicada (de este negocio) se descarta: reabriría una caja que la
         // nueva cerró o borraría por tipo lo que la nueva importó. Espejo de iOS. El candado ordena la decisión y la fusión.
         return try {
             candadoDelCorte.withLock {
-                if (numero < (ultimaConsultaAplicada[sucursal] ?: 0L)) {
+                // I1 (revisión de la Task 13): la guarda es por sucursal Y caja: una respuesta de Barra no vuelve vieja una de la principal.
+                val llaveDeLaConsulta = "$sucursal|${caja ?: CAJA_PRINCIPAL}"
+                if (numero < (ultimaConsultaAplicada[llaveDeLaConsulta] ?: 0L)) {
                     Log.w(TAG, "⏭️ Respuesta de la caja más vieja que la última aplicada: se descarta")
                     return@withLock CajaDelServidor.NoSeSupo
                 }
-                ultimaConsultaAplicada[sucursal] = numero
+                ultimaConsultaAplicada[llaveDeLaConsulta] = numero
                 // 🔴 hz:ddfcd1d0:D2: la respuesta es de la sucursal que se PIDIÓ. Si el usuario ya cambió de sucursal, no se guarda
                 // nada de ella: una caja de A adoptada estando en B quedaba como caja de B.
                 if (venueId != sucursal) {
@@ -1446,7 +1540,7 @@ class CashDrawerRepository @Inject constructor(
                 CajaDelServidor.NoSeSupo
             } else {
                 Log.w(TAG, "🔁 La respuesta de la caja alcanzó cajas sin foto (${e.cajas}): se descarta y se reconsulta")
-                pedirCajaAbiertaAlServidor(opDeLaApertura, leerTambien + e.cajas, esReconsulta = true)
+                pedirCajaAbiertaAlServidor(opDeLaApertura, leerTambien + e.cajas, esReconsulta = true, caja = caja)
             }
         }
     }
@@ -1480,10 +1574,15 @@ class CashDrawerRepository @Inject constructor(
                     ?: llave?.let { eco -> pendientes().firstOrNull { it.kind == "OPEN" && it.localId == eco } }
                 val esLaPropia = apertura == null ||
                     esMiPropiaCaja(parseSessionFromApi(sessionObj, sucursal), apertura, deviceName, staffId, llave)
+                // Varias cajas: si la sesión no dice su caja, es la que contestó `/current` al lado (`caja.id`); sin eso, la principal.
+                val cajaDeLaRespuesta = (root["caja"] as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull
                 // Por GET nadie creó nada con mi POST: el alias sólo con la llave igual.
                 val mismaApertura = apertura != null && esLaMismaApertura(apertura, llave, creadaPorMiPOST = false)
                 // Events live inside the session payload (fallback: top-level).
-                val session = adoptServerSession(sessionObj, root["events"]?.jsonArray, apertura?.sessionId, esLaPropia, mismaApertura, llave, fotoDeAntes, sucursal)
+                val session = adoptServerSession(
+                    sessionObj, root["events"]?.jsonArray, apertura?.sessionId, esLaPropia, mismaApertura, llave, fotoDeAntes, sucursal,
+                    cajaSiNoLaDice = cajaDeLaRespuesta,
+                )
                 Log.d(TAG, "✅ Caja del server sincronizada: ${session.id} (¿es mi apertura? $esLaPropia)")
                 CajaDelServidor.Adoptada(session, llave, esLaPropia)
             }
@@ -1589,13 +1688,20 @@ class CashDrawerRepository @Inject constructor(
         fotoDeAntes: FotoDeLasCopias = FotoDeLasCopias.VACIA,
         /** hz:ddfcd1d0:D2: la sucursal para la que se pidió esta caja; es la que lleva si el servidor no manda la suya. */
         sucursalPedida: String = venueId,
+        /** Varias cajas: la caja de esta sesión si el SERVIDOR no la dice (`cashRegisterId` ausente). Ver [parseSessionFromApi]. */
+        cajaSiNoLaDice: String? = null,
     ): CashDrawerSessionEntity = enTransaccion {
         // 🔴 Codex final #1: una lectura con `paymentKeysUnavailable` no se adopta (ni la sesión ni sus movimientos), antes de escribir nada.
         if (traeLlavesNoDisponibles(sessionObj)) throw LecturaSinLlaves(sessionObj["id"]?.jsonPrimitive?.contentOrNull)
         // 🔴 Codex r14 A2: la fusión completa de la caja (promover, insertar, retirar) es UNA transacción: otra escritura (la salida de
         // un apartado, un cobro) espera a que termine, así que el borrado no alcanza una venta que no evaluó, la promoción no deja una
         // venta en una caja borrada, y si la app muere a la mitad no quedan la fila del servidor y su copia a la vez.
-        val parsed = parseSessionFromApi(sessionObj, sucursalPedida)
+        val parsed = parseSessionFromApi(sessionObj, sucursalPedida, cajaSiNoLaDice)
+        // 🔴 Varias cajas (hz:de3ca3e4:D1): la fusión es de UNA caja, la de esta sesión del SERVIDOR. Una caja local de OTRA caja (la
+        // principal y «Barra» abiertas a la vez) nunca se funde, ni se le muda la cola: sólo se consideran las de `parsed.cajaId`, y la
+        // caja local de la apertura sólo si es de la misma caja (o ya no existe en Room).
+        val cajaDeLaSesion = parsed.cajaId
+        val sesionLocal = sesionLocal?.takeIf { id -> dao.getSession(id)?.let { it.cajaId == cajaDeLaSesion } ?: true }
         // 🔴 Codex r3 (hz:ddfcd1d0:D2): TODA la fusión trabaja con la sucursal DE ESTA CAJA, nunca con «la activa». Entre que la
         // respuesta se valida y esta transacción arranca el usuario puede cambiar de sucursal: leyendo aquí la activa, «las cajas
         // abiertas a fundir» eran las de B y la caja abierta de B se fundía en la de A (su retiro se mudaba y B quedaba sin caja).
@@ -1607,7 +1713,7 @@ class CashDrawerRepository @Inject constructor(
         val alcanzadas = buildSet {
             add(parsed.id)
             sesionLocal?.let(::add)
-            if (parsed.status == CashDrawerStatus.OPEN.name && sucursal.isNotEmpty()) addAll(dao.getOpenSessions(sucursal).map { it.id })
+            if (parsed.status == CashDrawerStatus.OPEN.name && sucursal.isNotEmpty()) addAll(dao.getOpenSessions(sucursal, cajaDeLaSesion).map { it.id })
         }
         val sinFoto = alcanzadas intersect fotoDeAntes.sinLeer
         if (sinFoto.isNotEmpty()) {
@@ -1655,7 +1761,7 @@ class CashDrawerRepository @Inject constructor(
         val conAperturaPropia = if (mismaApertura) pendientes().filter { it.kind == "OPEN" }.map { it.sessionId }.toSet() else emptySet()
         val aPromover = if (sucursal.isEmpty()) emptyList() else buildList {
             if (server.status == CashDrawerStatus.OPEN.name) {
-                addAll(dao.getOpenSessions(sucursal).filter { it.id != server.id && it.id !in conAperturaPropia })
+                addAll(dao.getOpenSessions(sucursal, cajaDeLaSesion).filter { it.id != server.id && it.id !in conAperturaPropia })
             }
             sesionLocal?.takeIf { it != server.id && none { s -> s.id == it } }
                 ?.let { id -> dao.getSession(id)?.let { add(it) } }
@@ -1835,7 +1941,9 @@ class CashDrawerRepository @Inject constructor(
         // cierre sin red, una apertura) y la de esta operación, con sus alias. El historial confirmado de las cerradas no se carga; de ésas
         // sólo se apunta cuáles no se leyeron. Una caja que nace o se adopta mientras viaja la petición no está en ninguna de las dos
         // listas: sus ventas son nuevas (r15 #2).
-        val locales = (dao.getOpenSessions(venueId).map { it.id } + pendientes().map { it.sessionId } + tambien).distinct()
+        // Varias cajas: la foto lee las abiertas de TODAS las cajas. Leer de más no funde nada; leer de menos haría pasar por «nacida
+        // durante la petición» una venta de la caja que contesta cuando el aparato está en otra.
+        val locales = (dao.getOpenSessionsDeTodasLasCajas(venueId).map { it.id } + pendientes().map { it.sessionId } + tambien).distinct()
         val alias = aliasDeCajas()
         val cajas = (locales + alias.filter { it.local in locales }.mapNotNull { it.servidor } + alias.filter { it.servidor in locales }.map { it.local }).distinct()
         val ventas = cajas.flatMap { dao.getSessionEvents(it) }.filter { it.type == CashDrawerEventType.CASH_SALE.name }.map { it.id }.toSet()
@@ -1964,7 +2072,9 @@ class CashDrawerRepository @Inject constructor(
                     if (traeLlavesNoDisponibles(obj)) return@forEach
                     // Una caja que el servidor dice de OTRA sucursal que la pedida no entra a este historial.
                     if (!esDeLaSucursal(obj, sucursal)) return@forEach
-                    val session = parseSessionFromApi(obj, sucursal)
+                    // Varias cajas: si el SERVIDOR no dice la caja, la fila conserva la que ya tenía aquí.
+                    val cajaLocal = obj["id"]?.jsonPrimitive?.contentOrNull?.let { dao.getSession(it)?.cajaId }
+                    val session = parseSessionFromApi(obj, sucursal, cajaLocal)
                     // 🔴 El historial SÍ trae los movimientos de cada caja cerrada, y antes se tiraban:
                     // el corte de una caja cerrada se recalculaba con la copia local —incompleta si un
                     // reembolso o una venta los escribió el servidor, VACÍA si la caja se abrió en otro
@@ -1975,7 +2085,7 @@ class CashDrawerRepository @Inject constructor(
                         .toSet()
                     val idsLocales = dao.getSessionEvents(session.id).map { it.id }.toSet()
                     if (idsDelServidor.isNotEmpty() && idsDelServidor != idsLocales) {
-                        adoptServerSession(obj, sucursalPedida = sucursal)
+                        adoptServerSession(obj, sucursalPedida = sucursal, cajaSiNoLaDice = cajaLocal)
                     } else {
                         dao.insertSession(session)
                     }
@@ -2008,6 +2118,8 @@ class CashDrawerRepository @Inject constructor(
             openedAt = System.currentTimeMillis(),
             startingAmountCents = startingAmountCents,
             status = CashDrawerStatus.OPEN.name,
+            // Varias cajas: la caja en la que está el aparato al abrir; queda en la fila y en la apertura encolada.
+            cajaId = cajaActual(),
         )
         dao.insertSession(session)
 
@@ -2039,7 +2151,7 @@ class CashDrawerRepository @Inject constructor(
         // FUERA de todo turno. Encolar en el `catch` habría sido tarde: el `catch` no corre si el
         // proceso ya murió. Ahora la apertura entra a la MISMA cola durable que los ingresos, los
         // retiros y el cierre, y se reproduce en cada sync y al entrar a Caja.
-        val op = PendingDrawerOp("OPEN", session.id, startingAmountCents, null, event.id, System.currentTimeMillis())
+        val op = PendingDrawerOp("OPEN", session.id, startingAmountCents, null, event.id, System.currentTimeMillis(), cajaId = session.cajaId)
         val quedoGuardada = encolar(op)
 
         // 🔴 YA NO SE DISPARA UN POST DIRECTO (hallazgo C1). El disparo inmediato se saltaba la
@@ -2060,7 +2172,7 @@ class CashDrawerRepository @Inject constructor(
             // mudar la caja al id del servidor: la fila local ya no existe con su id viejo. La caja
             // abierta del venue ES ésa. Sin este eslabón se devolvería la caja provisional, con un
             // id y una hora que el servidor ya no usa — el mismo síntoma de F2, sin el POST de más.
-            ?: getOpenSession()
+            ?: dao.getOpenSession(session.venueId, session.cajaId)
             ?: session
     }
 
@@ -2107,6 +2219,7 @@ class CashDrawerRepository @Inject constructor(
                     deviceName = deviceName,
                     localId = op.localId,
                     openedAt = java.time.Instant.ofEpochMilli(horaDeLaApertura(op)).toString(),
+                    cajaId = op.cajaId,
                 ),
             ).toRequestBody("application/json".toMediaType())
             val request = Request.Builder().url("$baseUrl/open").post(requestBody).conSello(selloDeLaPasadaEnCurso()).build()
@@ -2169,7 +2282,10 @@ class CashDrawerRepository @Inject constructor(
         val session = try {
             parseSessionEnvelope(json.decodeFromString<JsonObject>(body))
                 ?.let {
-                    adoptServerSession(it, sesionLocal = op.sessionId, esLaPropia = esLaPropia, mismaApertura = mismaApertura, llaveDelServidor = llave, fotoDeAntes = fotoDeAntes)
+                    adoptServerSession(
+                        it, sesionLocal = op.sessionId, esLaPropia = esLaPropia, mismaApertura = mismaApertura, llaveDelServidor = llave,
+                        fotoDeAntes = fotoDeAntes, cajaSiNoLaDice = op.cajaId,
+                    )
                 }
         } catch (e: Exception) {
             Log.e(TAG, "❌ Parse open session error: ${e.message}")
@@ -2207,7 +2323,12 @@ class CashDrawerRepository @Inject constructor(
             return ResultadoDeLaApertura.Reintentar(llegoALaRed = true)
         }
         return when (respuesta) {
-            is CajaDelServidor.Adoptada -> {
+            // Varias cajas (vc-r1 #8): se preguntó por la caja DE ESTA APERTURA. Si lo que llegó es de otra caja, no es su turno: la
+            // apertura se queda en la cola (nunca se da por adoptada con la sesión de otra caja, o se perdería).
+            is CajaDelServidor.Adoptada -> if (respuesta.session.cajaId != op.cajaId) {
+                Log.w(TAG, "⏭️ /current contestó la caja ${respuesta.session.cajaId} y la apertura es de ${op.cajaId}: se reintenta")
+                ResultadoDeLaApertura.Reintentar(llegoALaRed = true)
+            } else {
                 anotarAdopcion(op, respuesta.session, respuesta.llave)
                 ResultadoDeLaApertura.Adoptada(respuesta.session, ligada = true, esLaPropia = respuesta.esLaPropia)
             }
@@ -2220,6 +2341,13 @@ class CashDrawerRepository @Inject constructor(
                 ResultadoDeLaApertura.Reintentar(llegoALaRed = true)
             }
             CajaDelServidor.NoSeSupo -> ResultadoDeLaApertura.Reintentar(llegoALaRed = true)
+            // Varias cajas: la caja de esta apertura ya no existe. Reintentar sería para siempre: se marca rechazada por el mismo camino
+            // que un rechazo del SERVIDOR (queda visible, no se borra y no es barrera de la cola).
+            is CajaDelServidor.NoExiste -> {
+                Log.e(TAG, "🛑 La caja ${op.cajaId} de esta apertura ya no existe en el negocio: ${respuesta.mensaje}")
+                marcarRechazada(op, respuesta.mensaje)
+                ResultadoDeLaApertura.Rechazada
+            }
         }
     }
 
@@ -2322,10 +2450,12 @@ class CashDrawerRepository @Inject constructor(
     ): ResultadoDelRetiro = withContext(NonCancellable) {
         // Quién y dónde, leídos UNA vez, antes de cualquier espera (H6).
         val sucursal = venueId
+        val caja = cajaActual()
+        val sinCaja = enNinguna()
         val quien = staffId
         val nombre = staffName
         candadoDelReplay.withLock {
-            val session = dao.getOpenSession(sucursal) ?: return@withLock ResultadoDelRetiro.Rechazado("No hay una caja abierta.")
+            val session = (if (sinCaja) null else dao.getOpenSession(sucursal, caja)) ?: return@withLock ResultadoDelRetiro.Rechazado("No hay una caja abierta.")
             val event = CashDrawerEventEntity(
                 id = localId,
                 sessionId = session.id,
@@ -2555,7 +2685,7 @@ class CashDrawerRepository @Inject constructor(
         val capturedVenueId = venueId ?: this.venueId
         val capturedStaffId = staffId ?: this.staffId
         val capturedStaffName = staffName ?: this.staffName
-        val session = dao.getOpenSession(capturedVenueId) ?: return null
+        val session = sesionAbiertaDelAparato(capturedVenueId) ?: return null
         val id = llaveDelCobro?.takeIf { it.isNotBlank() }?.let { idDeLaVentaEnEfectivo(it) } ?: UUID.randomUUID().toString()
         val event = CashDrawerEventEntity(
             id = id,
@@ -3144,6 +3274,16 @@ class CashDrawerRepository @Inject constructor(
         return caja
     }
 
+    /**
+     * La sesión cuyo corte se pide, por su hora de apertura (el corte siempre pide desde `openedAt`). Si dos cajas abrieron en el
+     * mismo milisegundo gana la del aparato. Si no se puede leer Room, el desglose sale sin `sesionId`, como antes.
+     */
+    private suspend fun sesionQueAbrioEn(openedAt: Long): String? = runCatching {
+        val sucursal = venueId
+        val candidatas = (dao.getOpenSessionsDeTodasLasCajas(sucursal) + dao.getClosedSessions(sucursal)).filter { it.openedAt == openedAt }
+        (candidatas.firstOrNull { it.cajaId == cajaActual() } ?: candidatas.firstOrNull())?.id
+    }.getOrNull()
+
     private fun aliasDeCajas(sucursal: String = venueId): List<AliasDeCaja> = leerAliasDeCajas(secureStorage, sucursal)
 
     /** Lo que nombra a una caja y todavía puede mandarse: no se le poda el alias ([aliasTrasPodar]). */
@@ -3644,7 +3784,7 @@ class CashDrawerRepository @Inject constructor(
             Log.w(TAG, "⚠️ El cierre de $sessionId no trajo la caja ($id): el corte queda por confirmar")
             false
         } else {
-            adoptServerSession(caja, fotoDeAntes = fotoDeAntes)
+            adoptServerSession(caja, fotoDeAntes = fotoDeAntes, cajaSiNoLaDice = dao.getSession(sessionId)?.cajaId)
             Log.d(TAG, "✅ Corte de $sessionId tomado del servidor")
             true
         }
@@ -3878,7 +4018,16 @@ class CashDrawerRepository @Inject constructor(
      * y, si no la manda, con la pedida — nunca con «la activa al parsear», que puede haber cambiado mientras llegaba la
      * respuesta (hz:ddfcd1d0:D2).
      */
-    internal fun parseSessionFromApi(obj: JsonObject, sucursalPedida: String = venueId): CashDrawerSessionEntity {
+    internal fun parseSessionFromApi(
+        obj: JsonObject,
+        sucursalPedida: String = venueId,
+        /**
+         * Varias cajas (hz:de3ca3e4:D1): la caja si el objeto no trae `cashRegisterId` (la de `/current?caja=`, la de la apertura, o
+         * la que la fila ya tenía). Sin ella, la principal: un SERVIDOR viejo sólo tiene la principal. Si el campo viene (aunque sea
+         * null), manda el campo.
+         */
+        cajaSiNoLaDice: String? = null,
+    ): CashDrawerSessionEntity {
         val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: UUID.randomUUID().toString()
         // 🔴 `doubleOrNull`, NUNCA `double`.
         //
@@ -3909,6 +4058,7 @@ class CashDrawerRepository @Inject constructor(
             overShortCents = overShortDollars?.let { (it * 100).roundToInt() },
             closingNote = obj["closingNote"]?.jsonPrimitive?.contentOrNull,
             status = status,
+            cajaId = if (obj.containsKey("cashRegisterId")) obj["cashRegisterId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } else cajaSiNoLaDice,
         )
     }
 

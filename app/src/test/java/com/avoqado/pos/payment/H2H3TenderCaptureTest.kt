@@ -433,6 +433,58 @@ class H2H3TenderCaptureTest {
         assertEquals(intents.map { CashDrawerRepository.idDeLaVentaEnEfectivo(it.id) }.toSet(), ventasDelCajon().map { it.id }.toSet())
     }
 
+    // MARK: - Varias cajas (hz:de3ca3e4:D1): la caja del APARATO se congela al EMPEZAR el cobro (vc-r3 #1)
+
+    /** La caja vigente del aparato; el sondeo la cambia a media venta moviendo esta variable. */
+    private var cajaVigente: com.avoqado.pos.cashdrawer.data.CajaDelAparato? = null
+    private val barra = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = "caja-barra", nombre = "Barra")
+    private val principal = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = null, nombre = "Caja principal")
+
+    private fun conCajaDelAparato(caja: com.avoqado.pos.cashdrawer.data.CajaDelAparato?) {
+        cajaVigente = caja
+        every { cashDrawerRepository.cajaDelAparato } returns { cajaVigente }
+    }
+
+    @Test fun `P1 el PAY_CASH lleva la caja con que EMPEZO aunque el sondeo mueva el aparato antes de confirmar`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        conCajaDelAparato(barra)
+        provisional()
+        cajaVigente = principal // el sondeo pasa el aparato a la principal con la venta abierta
+        viewModel.processCashPayment(4500); finishCash()
+        val payload = Json.parseToJsonElement(intents.single().payloadJson).jsonObject
+        assertEquals("caja-barra", payload["cajaDelCobro"]?.jsonPrimitive?.content)
+    }
+
+    @Test fun `P1 dos cobros en la cola, antes y despues de cambiar de caja, llevan cada uno la suya`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        colaQueConservaElMismoId()
+        conCajaDelAparato(barra)
+        provisional()
+        viewModel.processCashPayment(4500); finishCash()
+        cajaVigente = principal
+        provisional()
+        viewModel.processCashPayment(4500); finishCash()
+        assertEquals(listOf("caja-barra", "PRINCIPAL"),
+            intents.map { Json.parseToJsonElement(it.payloadJson).jsonObject["cajaDelCobro"]?.jsonPrimitive?.content })
+    }
+
+    @Test fun `P1 la venta encolada sin red guarda en su fila la caja con que EMPEZO`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        conCajaDelAparato(barra)
+        open()
+        cajaVigente = com.avoqado.pos.cashdrawer.data.CajaDelAparato(nombre = "Ninguna", ninguna = true)
+        viewModel.processCashPayment(4500); finishCash()
+        assertEquals("caja-barra", rows.values.single().cajaDelCobro)
+    }
+
+    @Test fun `sin caja conocida (SERVIDOR viejo) ni la fila ni el PAY_CASH llevan el campo`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        conCajaDelAparato(null)
+        provisional()
+        viewModel.processCashPayment(4500); finishCash()
+        assertFalse(Json.parseToJsonElement(intents.single().payloadJson).jsonObject.containsKey("cajaDelCobro"))
+    }
+
     @Test fun `provisional legacy manual keeps method without fabricated tender`() = runTest {
         provisional()
         val manual = ManualPaymentMethod.values().first()
