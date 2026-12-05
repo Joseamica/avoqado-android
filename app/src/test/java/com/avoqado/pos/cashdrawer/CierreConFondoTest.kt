@@ -1,6 +1,7 @@
 package com.avoqado.pos.cashdrawer
 
 import com.avoqado.pos.cashdrawer.data.CierreConFondo
+import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
 import com.avoqado.pos.cashdrawer.data.PreferenciasDelCierre
 import org.junit.Assert.assertEquals
@@ -135,5 +136,25 @@ class CierreConFondoTest {
         assertNull(CierreConFondo.cuentaDeLaNota("x$frase"))
         assertNull(CierreConFondo.cuentaDeLaNota(frase + "\n"))
         assertEquals(alcanza, CierreConFondo.cuentaDeLaNota(frase))
+    }
+
+    @Test
+    fun `recuadro con conteo guardado da la orden`() {
+        assertEquals(
+            CierreConFondo.textoDespuesDeCerrar(alcanza, true),
+            CierreConFondo.textoDelRecuadro(alcanza, true, null),
+        )
+    }
+
+    @Test
+    fun `recuadro de caja que cerro otro aparato no da orden`() {
+        val texto = CierreConFondo.textoDelRecuadro(alcanza, true, CorteTicketBuilder.conteoNoGuardado(seCerroSola = false))
+        assertEquals("No retires nada: esta caja ya la había cerrado otro aparato.", texto)
+    }
+
+    @Test
+    fun `recuadro de caja que se cerro sola no da orden`() {
+        val texto = CierreConFondo.textoDelRecuadro(alcanza, true, CorteTicketBuilder.conteoNoGuardado(seCerroSola = true))
+        assertEquals("No retires nada: esta caja ya se había cerrado sola.", texto)
     }
 }

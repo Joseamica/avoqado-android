@@ -88,6 +88,19 @@ object CierreConFondo {
             "Entrega ${p(c.retiroCents)} al gerente. Quedan ${p(c.quedaCents)} de fondo para mañana."
     }
 
+    const val NO_RETIRES_SE_CERRO_SOLA = "No retires nada: esta caja ya se había cerrado sola."
+    const val NO_RETIRES_LA_CERRO_OTRO = "No retires nada: esta caja ya la había cerrado otro aparato."
+
+    /**
+     * Lo que dice el recuadro del corte recién cerrado. Si el corte en pantalla ya cambió al oficial porque el conteo de este
+     * aparato no se guardó (la caja se cerró sola u otro aparato la cerró), la orden de retirar ya no vale.
+     */
+    fun textoDelRecuadro(c: CuentaDelCierre, puedeRetirar: Boolean, conteoNoGuardado: String?): String = when (conteoNoGuardado) {
+        null -> textoDespuesDeCerrar(c, puedeRetirar)
+        CorteTicketBuilder.conteoNoGuardado(seCerroSola = true) -> NO_RETIRES_SE_CERRO_SOLA
+        else -> NO_RETIRES_LA_CERRO_OTRO
+    }
+
     fun recordatorioDeApertura(quedoCents: Int): String =
         "Al cerrar, este aparato calculó dejar ${p(quedoCents)} en el cajón. Cuenta y escribe lo que hay."
 
