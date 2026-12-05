@@ -305,6 +305,8 @@ class TablesViewModel @Inject constructor(
         avisarAperturasRechazadas()
         if (pollJob?.isActive == true) return
         pollJob = viewModelScope.launch {
+            // D20: el aviso sale junto con el cambio del plano, no en la siguiente vuelta (en la D3 tardaba ~9 s).
+            launch { repository.tables.collect { avisarAperturasRechazadas() } }
             var enPantalla: String? = null
             while (isActive) {
                 val vId = venueId

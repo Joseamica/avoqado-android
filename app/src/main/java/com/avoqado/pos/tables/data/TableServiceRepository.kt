@@ -484,12 +484,12 @@ class TableServiceRepository @Inject constructor(
                 ultimaConfirmadaVista = vistas
                 tablesVersion = if (ajusteGuardado) versionGuardada else null
                 _floorPlanVersionFromTables.value = response.floorPlanVersion
-                _tables.value = tables
-                _ownership.value = ownership
                 // D20: lo que salió por su apertura rechazada se avisa una vez (después de guardar), si su rechazo sigue por revisar
-                // (Codex r1 #7: si el gerente ya lo descartó, no se le manda a buscarlo).
+                // (Codex r1 #7: si el gerente ya lo descartó, no se le manda a buscarlo). Antes de pintar: el plano lo toma al cambiar.
                 quitadas.filter { muertas.getValue(it).avisar && avisadas.add(venueId to it) }
                     .mapNotNull { nombreDeLaApertura(it, antes, marcas) }.forEach { aperturasRechazadasPorAvisar += venueId to it }
+                _tables.value = tables
+                _ownership.value = ownership
                 tables
             }
         } finally {
