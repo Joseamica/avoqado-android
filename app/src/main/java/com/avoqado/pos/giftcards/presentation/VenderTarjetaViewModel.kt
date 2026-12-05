@@ -19,7 +19,23 @@ import javax.inject.Inject
     private val store: SolicitudesDeTarjetaStore,
     private val almacen: SecureStorage,
     private val red: ConnectivityMonitor,
+    /**
+     * Task 16 (hz:de3ca3e4:D1): la puerta de la caja ANTES de crear la orden de la venta (M3). Default null = sin puerta (pruebas que
+     * arman el VM a mano); Hilt y Guice inyectan siempre el singleton.
+     */
+    private val puertaDeLaCaja: com.avoqado.pos.cashdrawer.data.PuertaDelCobro? = null,
 ) : ViewModel() {
+    private val hojaDeLaCaja = puertaDeLaCaja?.let { com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja(it, viewModelScope) }
+
+    /** La hoja «Abrir caja «X»» o el aviso «La caja «X» está cerrada…» antes de crear la venta de tarjetas. */
+    val puertaDeLaCajaEnPantalla: kotlinx.coroutines.flow.StateFlow<com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado?> =
+        hojaDeLaCaja?.estado ?: MutableStateFlow(null)
+
+    fun abrirCajaDesdeLaVenta(fondoCents: Int) { hojaDeLaCaja?.abrir(fondoCents) }
+
+    /** Cerrar la hoja o el aviso: no se creó la orden y el formulario queda como estaba. */
+    fun cerrarPuertaDeLaCaja() { hojaDeLaCaja?.descartar() }
+
     sealed interface Estado {
         data object Editando : Estado
         data object Enviando : Estado
@@ -84,6 +100,10 @@ import javax.inject.Inject
         }
         val estabaGuardada = pendiente() != null
         val a = (if (estabaGuardada) ajustes else repo.ajustesParaEntrada(v)) ?: return
+        // 🔴 Task 16 (M3): la venta NUEVA pasa por la puerta de la caja ANTES de crear su orden (el SERVIDOR le asigna turno con la caja
+        // del aparato al crearla). Una ya guardada sigue su camino: su orden ya existe o ya salió. Al abrir, la venta sigue sola.
+        val hoja = hojaDeLaCaja
+        if (!estabaGuardada && hoja != null && hoja.revisar(llave) { cobrarDesdePantalla() } == null) return
         val llaveEnVuelo = llave
         if (!store.enVueloDeEsteProceso.add(llaveEnVuelo)) return
         try {

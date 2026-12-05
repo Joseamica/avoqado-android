@@ -72,6 +72,31 @@ class VenderTarjetaViewModelTest {
             it.isAccessible = true; it.set(store, intercalado)
         }
     }
+    /**
+     * Task 16 (M3 de la revisión de la Task 15): la venta de tarjetas pasa por la puerta de la caja ANTES de crear su orden (el SERVIDOR
+     * le asigna turno con la caja del aparato al crearla). Con la caja cerrada y sin poder abrirla, no sale ninguna petición, no se
+     * guarda la solicitud y el formulario se queda como estaba.
+     */
+    @Test fun `P1 con la caja cerrada la venta de tarjetas no crea la orden`() = runBlocking {
+        val puerta = mockk<com.avoqado.pos.cashdrawer.data.PuertaDelCobro> {
+            coEvery { revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(
+                "PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.AvisarCerrada("Caja principal"),
+            )
+        }
+        val client = OkHttpClient.Builder().build()
+        repoActual = GiftCardsRepository(client, almacen)
+        val vm = VenderTarjetaViewModel(repoActual, store, almacen, red, puerta).also { it.alAbrir("a", ajustes); it.cambiar(form) }
+
+        vm.cobrar()
+
+        assertEquals(0, server.requestCount)
+        assertTrue(store.delNegocio("a").isEmpty())
+        assertEquals(VenderTarjetaViewModel.Estado.Editando, vm.estado.value)
+        assertEquals(form, vm.formulario.value)
+        val aviso = vm.puertaDeLaCajaEnPantalla.value as com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Avisando
+        assertEquals("La caja «Caja principal» está cerrada. Pide a un gerente o a la cajera que la abra.", aviso.texto)
+    }
+
     @Test fun `P1 R8 folio anotado antes del reclamo consulta S4 sin repetir POST ni cuerpo`() = runBlocking {
         val original = pendiente().copy(orderId = null, orderNumber = null, cuerpo = "{ \"original\": \"á €\" }")
         assertTrue(store.guardar(original))

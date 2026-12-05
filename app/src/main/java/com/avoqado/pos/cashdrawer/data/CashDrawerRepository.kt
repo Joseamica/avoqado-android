@@ -274,6 +274,22 @@ internal const val TOPE_DE_LECTURA_DE_LA_CAJA_S = 15L
 internal fun OkHttpClient.leerConTope(request: Request): Response =
     newCall(request).apply { timeout().timeout(TOPE_DE_LECTURA_DE_LA_CAJA_S, TimeUnit.SECONDS) }.execute()
 
+/**
+ * Task 16: tope de la lectura de «lo cobrado antes de abrir» para la hoja «Abrir caja». La hoja sale AL MOMENTO y la línea llega
+ * después; si el SERVIDOR no contesta en este tiempo, la línea sale con lo de la cola del aparato (o no sale).
+ */
+internal const val TOPE_ANTES_DE_ABRIR_S = 4L
+
+/**
+ * El inicio del día de negocio (4:00 en la zona del aparato) que contiene [ahora]: antes de las 4:00 es el de ayer. Es el corte con
+ * el que el SERVIDOR suma lo cobrado antes de abrir (`businessDayStart`).
+ */
+internal fun inicioDelDiaDeNegocio(ahora: Long, zona: java.time.ZoneId = java.time.ZoneId.systemDefault()): Long {
+    val momento = java.time.Instant.ofEpochMilli(ahora).atZone(zona)
+    val hoy4 = momento.toLocalDate().atTime(4, 0).atZone(zona)
+    return (if (momento.isBefore(hoy4)) hoy4.minusDays(1) else hoy4).toInstant().toEpochMilli()
+}
+
 /** `?caja=` de `/current` para la «Caja principal» (varias cajas, hz:de3ca3e4:D1): en Room y en el API la principal es null. */
 internal const val CAJA_PRINCIPAL = "PRINCIPAL"
 
@@ -1194,6 +1210,80 @@ class CashDrawerRepository @Inject constructor(
     /** La sesión abierta de la caja en la que está este aparato ([cajaActual]). */
     suspend fun getOpenSession(): CashDrawerSessionEntity? {
         return sesionAbiertaDelAparato(venueId)
+    }
+
+    // MARK: - La puerta del cobro (Task 16, hz:de3ca3e4:D1)
+
+    /**
+     * La sesión (gaveta) vigente de la caja [cajaId] (null = la principal), como la decide [PuertaDeLaCaja.sesionVigente]: una
+     * apertura de ESTE aparato guardada después de la última respuesta del sondeo, o todavía en la cola, gana hasta la siguiente
+     * respuesta; si no, el sondeo cuando ya contestó y habla de esa caja; si no, Room. Nunca toca la red.
+     */
+    suspend fun sesionVigenteDeLaCaja(cajaId: String?): String? {
+        val sucursal = venueId
+        val caja = cajaId?.takeIf { it.isNotBlank() }
+        val enRoom = dao.getOpenSession(sucursal, caja)
+        val almacen = cajaDelAparatoStore
+        val aperturaLocalGana = enRoom != null &&
+            (aperturaEnLaCola(enRoom.id, sucursal) || almacen?.aperturaLocalGana(sucursal, caja) == true)
+        return com.avoqado.pos.cashdrawer.domain.PuertaDeLaCaja.sesionVigente(
+            cajaId = caja,
+            sondeo = almacen?.sondeoContestado(sucursal),
+            sesionEnRoom = enRoom?.id,
+            aperturaLocalGana = aperturaLocalGana,
+            esLaDeRoom = { id -> enRoom != null && (id == enRoom.id || idDeCajaParaElServidor(enRoom.id, sucursal) == id) },
+        )
+    }
+
+    /**
+     * La gaveta de un cobro por la caja con que EMPEZÓ ([cajaDelCobro] = `PRINCIPAL`, `NINGUNA` o el id; sección 2 de la revisión de
+     * la Task 15): nunca la caja actual del aparato. null = el aparato no conocía su caja al empezar: la de hoy, como antes.
+     */
+    suspend fun sesionVigenteDelCobro(cajaDelCobro: String?): String? = when (cajaDelCobro?.takeIf { it.isNotBlank() }) {
+        null -> if (enNinguna()) null else sesionVigenteDeLaCaja(cajaActual())
+        CAJA_NINGUNA -> null
+        CAJA_PRINCIPAL -> sesionVigenteDeLaCaja(null)
+        else -> sesionVigenteDeLaCaja(cajaDelCobro)
+    }
+
+    /** ¿La apertura de [sesion] sigue en la cola sin rechazo (todavía no la confirma el servidor)? */
+    private fun aperturaEnLaCola(sesion: String, sucursal: String): Boolean =
+        runCatching { pendientesDe(sucursal).any { it.kind == "OPEN" && it.sessionId == sesion && it.rechazadaEn == null } }.getOrDefault(false)
+
+    /**
+     * Lo cobrado en efectivo en la caja del aparato antes de abrirla hoy, para la hoja «Abrir caja «X»»: lo que diga el SERVIDOR
+     * (`/current.efectivoAntesDeAbrir`, con un tope corto) y, si no contesta, lo que este aparato cobró sin caja hoy y sigue en su
+     * cola. null = nada, o no se sabe (la hoja va sin línea). Nunca lanza.
+     */
+    suspend fun efectivoAntesDeAbrir(): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? = runCatching {
+        val sucursal = venueId
+        if (sucursal.isBlank() || enNinguna()) return@runCatching null
+        val delCobro = cajaDelAparato()?.paraElCobro ?: CAJA_PRINCIPAL
+        val delServidor = runCatching { leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL) }.getOrNull()
+        if (delServidor != null) return@runCatching delServidor.valor
+        pendingCashSales.efectivoSinCajaDeHoy(sucursal, delCobro, inicioDelDiaDeNegocio(reloj()))
+            ?.let { (cents, desde) -> com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(cents, desde, deEsteAparato = true) }
+    }.getOrNull()
+
+    /** La respuesta del SERVIDOR a «¿qué se cobró antes de abrir?» (`valor` null = nada). null = no contestó a tiempo. */
+    private class AntesDeAbrirDelServidor(val valor: com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir?)
+
+    private suspend fun leerAntesDeAbrir(sucursal: String, caja: String): AntesDeAbrirDelServidor? {
+        val request = Request.Builder()
+            .url("${baseUrlDe(sucursal)}/current".toHttpUrl().newBuilder().addQueryParameter("caja", caja).build())
+            .get()
+            .build()
+        val (code, body) = withContext(Dispatchers.IO) {
+            client.newCall(request).apply { timeout().timeout(TOPE_ANTES_DE_ABRIR_S, TimeUnit.SECONDS) }.execute()
+                .use { it.code to (it.body?.string() ?: "") }
+        }
+        if (code !in 200..299 || body.isBlank()) return null
+        val raiz = json.parseToJsonElement(body).jsonObject
+        val antes = raiz["efectivoAntesDeAbrir"] as? JsonObject ?: return AntesDeAbrirDelServidor(null)
+        val cents = antes["cents"]?.jsonPrimitive?.doubleOrNull?.roundToInt() ?: return AntesDeAbrirDelServidor(null)
+        val desde = antes["desde"]?.jsonPrimitive?.content?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+            ?: return AntesDeAbrirDelServidor(null)
+        return AntesDeAbrirDelServidor(com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(cents, desde, deEsteAparato = false))
     }
 
     // MARK: - Tender breakdown (corte de caja — all payment methods, not just cash)
@@ -3575,6 +3665,8 @@ class CashDrawerRepository @Inject constructor(
                         if (resultado.esLaPropia) {
                             aperturasSinConfirmar -= original.sessionId
                             if (adoptada.id != original.sessionId) renombres[original.sessionId] = adoptada.id
+                            // Task 16 (vc-r3 #6): recién subida, gana a lo que dijo el sondeo hasta su siguiente respuesta.
+                            cajaDelAparatoStore?.anotarAperturaLocal(adoptada.venueId.ifBlank { venueId }, original.cajaId)
                         } else {
                             Log.w(TAG, "🔗 La caja adoptada (${adoptada.id}) no es la de esta apertura: lo de ${original.sessionId} no viaja con su id")
                         }
