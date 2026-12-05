@@ -71,6 +71,7 @@ import com.avoqado.pos.designsystem.theme.SurfaceDark
 import com.avoqado.pos.designsystem.theme.SurfaceVariantDark
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
+import com.avoqado.pos.tables.domain.MesaBorrada
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -227,6 +228,14 @@ fun TablesScreen(
     // La hoja «sin acomodar» no se queda abierta y vacía (se acomodaron todas, o ya no hay plano).
     val hayQueAcomodar = showPlan && layout.unplaced.isNotEmpty()
     LaunchedEffect(hayQueAcomodar) { if (!hayQueAcomodar) showUnplaced = false }
+    // D26: una mesa borrada en el panel con cuenta viva sale del plano: se avisa una vez, con «Ver» que abre «Sin acomodar».
+    LaunchedEffect(showPlan, layout.unplaced) { if (showPlan) viewModel.avisarMesasBorradas(layout.unplaced) }
+    val mesasBorradas by viewModel.mesasBorradas.collectAsState()
+    // Se arma con «Sin acomodar» de ahora: si ya se cobraron o movieron todas, el aviso se va solo (Codex r1 #2).
+    val avisoDeMesaBorrada = if (showPlan) MesaBorrada.aviso(mesasBorradas, layout.unplaced) else null
+    LaunchedEffect(mesasBorradas, avisoDeMesaBorrada) {
+        if (mesasBorradas.isNotEmpty() && avisoDeMesaBorrada == null) viewModel.consumeMesasBorradas()
+    }
 
     // Square's flow: tapping an OCCUPIED table goes STRAIGHT to the
     // table screen (no intermediate sheet); long-press keeps the check
@@ -590,6 +599,20 @@ fun TablesScreen(
             onLongPress = onTableLongPress,
             onDismiss = { showUnplaced = false },
             ajuste = ajusteDeColores,
+        )
+    }
+
+    // Codex r1 #4: espera a que se vaya el aviso de acciones (p. ej. el rojo de D20, «No se pudo abrir…»); no se le encima.
+    avisoDeMesaBorrada?.takeIf { actionMessage == null }?.let { texto ->
+        com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
+            message = texto,
+            onDismiss = { viewModel.consumeMesasBorradas() },
+            primaryLabel = "Ver",
+            onPrimary = {
+                viewModel.consumeMesasBorradas()
+                showUnplaced = true
+            },
+            secondaryLabel = "Cerrar",
         )
     }
 

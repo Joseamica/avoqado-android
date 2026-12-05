@@ -270,6 +270,25 @@ class TablesViewModel @Inject constructor(
         _actionMessage.value = null
     }
 
+    /** D26 (hz:0c7658c1:D26): las mesas borradas en el panel con cuenta viva que el plano debe avisar («Ver» abre «Sin acomodar»). */
+    private val _mesasBorradas = MutableStateFlow<Set<String>>(emptySet())
+    val mesasBorradas: StateFlow<Set<String>> = _mesasBorradas.asStateFlow()
+
+    /**
+     * Lo llama el plano de la tablet cada vez que cambia «Sin acomodar» (el teléfono no: ahí la mesa sigue en la lista de su área). Sólo
+     * con las mesas de la sucursal activa ya cargadas (Codex r1 #1: al cambiar de sucursal el plano arranca con las de la anterior).
+     */
+    fun avisarMesasBorradas(sinAcomodar: List<DiningTable>) {
+        val vId = venueId ?: return
+        if (repository.sucursalCargada != vId) return
+        val nuevas = com.avoqado.pos.tables.domain.MesaBorrada.nuevas(vId, sinAcomodar, com.avoqado.pos.tables.domain.MesaBorrada.avisadasEnEsteAparato)
+        if (nuevas.isNotEmpty()) _mesasBorradas.value = _mesasBorradas.value + nuevas
+    }
+
+    fun consumeMesasBorradas() {
+        _mesasBorradas.value = emptySet()
+    }
+
     private val _selectedTableId = MutableStateFlow<String?>(null)
     val selectedTableId: StateFlow<String?> = _selectedTableId.asStateFlow()
 

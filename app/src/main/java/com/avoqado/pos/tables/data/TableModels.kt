@@ -34,6 +34,11 @@ data class DiningTable(
      * No se dibuja en el plano ni en las pestañas: sus cuentas salen en «Sin mesa». Servidores viejos no lo mandan (= mesa).
      */
     val isTabSlot: Boolean = false,
+    /**
+     * D26 (hz:0c7658c1:D26): el GERENTE borró la mesa en el panel (el SERVIDOR sólo la archiva) y sigue aquí porque tiene una cuenta viva.
+     * Llega sin posición, así que cae en «Sin acomodar». Servidores viejos no lo mandan (= no archivada).
+     */
+    val archived: Boolean = false,
 ) {
     /**
      * ¿Hay dinero vivo en esta mesa? Se mira la CUENTA, no el campo `status`.

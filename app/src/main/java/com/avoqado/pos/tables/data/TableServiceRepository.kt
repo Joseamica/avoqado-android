@@ -176,6 +176,8 @@ class TableServiceRepository @Inject constructor(
 
     private val floorWrites = Mutex()
     @Volatile private var loadedVenueId: String? = null
+    /** D26: la sucursal cuyas mesas están en [tables] (o se están cargando). */
+    val sucursalCargada: String? get() = loadedVenueId
     /** D8: las marcas vivas de la sucursal cargada ([LiberadaSinRed]); se escriben siempre junto con el plano. */
     @Volatile private var liberadas: List<LiberadaSinRed> = emptyList()
     /** D8 (Codex r1 #6): sólo con un servidor que entiende la visita nueva se suelta una mesa sin red (uno viejo podría juntarlas). */
