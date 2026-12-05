@@ -1,8 +1,6 @@
 package com.avoqado.pos.cashdrawer.presentation
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -28,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.avoqado.pos.cashdrawer.data.CierreConFondo
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
@@ -37,8 +34,6 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 fun OpenDrawerSheet(
     onConfirm: (amountCents: Int) -> Unit,
     onDismiss: () -> Unit,
-    /** Lo que el último cierre de este aparato calculó dejar (D6). Sólo se enseña, nunca prellena el campo. */
-    recordatorioCents: Int? = null,
 ) {
     var amountText by remember { mutableStateOf("") }
 
@@ -53,7 +48,6 @@ fun OpenDrawerSheet(
                 // a su ventana, asi que el ajuste va en el contenido.
                 .imePadding()
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = AvoqadoTheme.spacing.lg)
                 .padding(bottom = AvoqadoTheme.spacing.xxxl),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -89,15 +83,6 @@ fun OpenDrawerSheet(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
             )
-
-            if (recordatorioCents != null) {
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                Text(
-                    text = CierreConFondo.recordatorioDeApertura(recordatorioCents),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 

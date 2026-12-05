@@ -98,7 +98,7 @@ class CierreConFondoFlujoTest {
         val corte = runBlocking { vm.closeSession(350050, null, 100000) }!!
         coVerify { repo.closeSession(caja.id, 350050, CierreConFondo.notaDelCierre(null, CuentaDelCierre(350050, 100000))) }
         assertEquals(CuentaDelCierre(350050, 100000), corte.cuenta)
-        val esperadas = PreferenciasDelCierre(prendido = true, fondoCents = 100000, quedoCents = 100000, quedoDeLaCaja = caja.id)
+        val esperadas = PreferenciasDelCierre(prendido = true, fondoCents = 100000)
         assertEquals(esperadas, vm.preferenciasDelCierre.value)
         assertEquals(esperadas, PreferenciasDelCierre.fromJson(guardado[llave]))
     }
@@ -111,41 +111,39 @@ class CierreConFondoFlujoTest {
     }
 
     @Test
-    fun `sin fondo cierra como hoy y olvida lo que quedo`() {
-        conPreferencias(PreferenciasDelCierre(true, 100000, 100000))
+    fun `sin fondo cierra como hoy y apaga el interruptor`() {
+        conPreferencias(PreferenciasDelCierre(true, 100000))
         val vm = vm()
         val corte = runBlocking { vm.closeSession(350050, "x", null) }!!
         coVerify { repo.closeSession(caja.id, 350050, "x") }
         assertNull(corte.cuenta)
-        val esperadas = PreferenciasDelCierre(prendido = false, fondoCents = 100000, quedoCents = null)
+        val esperadas = PreferenciasDelCierre(prendido = false, fondoCents = 100000)
         assertEquals(esperadas, vm.preferenciasDelCierre.value)
         assertEquals(esperadas, PreferenciasDelCierre.fromJson(guardado[llave]))
     }
 
     @Test
-    fun `cierre fallido no toca las preferencias`() {
-        val antes = PreferenciasDelCierre(true, 100000, 100000)
-        conPreferencias(antes)
+    fun `las preferencias son lo que se confirmo aunque el cierre no se pueda hacer`() {
+        conPreferencias(PreferenciasDelCierre(false, 50000))
         coEvery { repo.closeSession(any(), any(), any()) } returns null
         val vm = vm()
-        assertNull(runBlocking { vm.closeSession(350050, null, 50000) })
-        assertEquals(antes, vm.preferenciasDelCierre.value)
-        assertEquals(antes, PreferenciasDelCierre.fromJson(guardado[llave]))
+        assertNull(runBlocking { vm.closeSession(350050, null, 100000) })
+        val esperadas = PreferenciasDelCierre(true, 100000)
+        assertEquals(esperadas, vm.preferenciasDelCierre.value)
+        assertEquals(esperadas, PreferenciasDelCierre.fromJson(guardado[llave]))
     }
 
     @Test
-    fun `no alcanza guarda lo contado como lo que quedo`() {
+    fun `confirmar sin fondo apaga el interruptor y conserva el fondo`() {
+        conPreferencias(PreferenciasDelCierre(true, 100000))
         val vm = vm()
-        runBlocking { vm.closeSession(85025, null, 100000) }
-        val p = vm.preferenciasDelCierre.value
-        assertEquals(85025, p.quedoCents)
-        assertEquals(100000, p.fondoCents)
-        assertEquals(p, PreferenciasDelCierre.fromJson(guardado[llave]))
+        runBlocking { vm.closeSession(350050, null, null) }
+        assertEquals(PreferenciasDelCierre(false, 100000), PreferenciasDelCierre.fromJson(guardado[llave]))
     }
 
     @Test
     fun `abrir caja no toca las preferencias`() {
-        val antes = PreferenciasDelCierre(true, 100000, 100000)
+        val antes = PreferenciasDelCierre(true, 100000)
         conPreferencias(antes)
         val vm = vm()
         vm.openSession(100000)
@@ -155,36 +153,25 @@ class CierreConFondoFlujoTest {
     }
 
     @Test
-    fun `fondo en cero retira todo`() {
-        val vm = vm()
-        runBlocking { vm.closeSession(350050, null, 0) }
-        coVerify { repo.closeSession(caja.id, 350050, CierreConFondo.notaDelCierre(null, CuentaDelCierre(350050, 0))) }
-        assertEquals(0, vm.preferenciasDelCierre.value.quedoCents)
-        assertEquals(0, PreferenciasDelCierre.fromJson(guardado[llave]).quedoCents)
-    }
-
-    @Test
-    fun `caja que ya cerro otro aparato no toca las preferencias ni trae cuenta`() {
-        val antes = PreferenciasDelCierre(false, 50000, 50000)
-        conPreferencias(antes)
+    fun `las preferencias son lo que se confirmo aunque otro aparato ya la hubiera cerrado`() {
+        conPreferencias(PreferenciasDelCierre(false, 50000))
         coEvery { repo.closeSession(any(), any(), any()) } returns CierreDeLaCaja(caja.copy(status = "CLOSED"), true)
         val vm = vm()
         val corte = runBlocking { vm.closeSession(350050, null, 100000) }!!
         assertTrue(corte.yaLaHabiaCerradoOtroAparato)
         assertNull(corte.cuenta)
-        assertEquals(antes, vm.preferenciasDelCierre.value)
-        assertEquals(antes, PreferenciasDelCierre.fromJson(guardado[llave]))
+        val esperadas = PreferenciasDelCierre(true, 100000)
+        assertEquals(esperadas, vm.preferenciasDelCierre.value)
+        assertEquals(esperadas, PreferenciasDelCierre.fromJson(guardado[llave]))
     }
 
     @Test
-    fun `si la cola no guarda el cierre las preferencias quedan igual`() {
-        val antes = PreferenciasDelCierre(true, 100000, 100000)
-        conPreferencias(antes)
+    fun `si la cola no guarda el cierre las preferencias son igual lo confirmado`() {
+        conPreferencias(PreferenciasDelCierre(true, 100000))
         coEvery { repo.closeSession(any(), any(), any()) } throws CashDrawerRepository.CierreNoGuardado()
         val vm = vm()
         assertNull(runBlocking { vm.closeSession(350050, null, 50000) })
-        assertEquals(antes, vm.preferenciasDelCierre.value)
-        assertEquals(antes, PreferenciasDelCierre.fromJson(guardado[llave]))
+        assertEquals(PreferenciasDelCierre(true, 50000), PreferenciasDelCierre.fromJson(guardado[llave]))
     }
 
     @Test
@@ -197,15 +184,15 @@ class CierreConFondoFlujoTest {
     }
 
     @Test
-    fun `cierre rechazado por el servidor no trae cuenta ni toca las preferencias`() {
-        val antes = PreferenciasDelCierre(false, 50000, 50000)
-        conPreferencias(antes)
+    fun `las preferencias son lo que se confirmo aunque el servidor rechace el cierre`() {
+        conPreferencias(PreferenciasDelCierre(false, 50000))
         every { repo.cierreRechazado(caja.id) } returns true
         val vm = vm()
         val corte = runBlocking { vm.closeSession(350050, null, 100000) }!!
         assertNull(corte.cuenta)
-        assertEquals(antes, vm.preferenciasDelCierre.value)
-        assertEquals(antes, PreferenciasDelCierre.fromJson(guardado[llave]))
+        val esperadas = PreferenciasDelCierre(true, 100000)
+        assertEquals(esperadas, vm.preferenciasDelCierre.value)
+        assertEquals(esperadas, PreferenciasDelCierre.fromJson(guardado[llave]))
         every { repo.cierreRechazado(caja.id) } returns false
         assertFalse(vm.cierreRechazado(caja.id))
         every { repo.cierreRechazado(caja.id) } returns true
@@ -213,9 +200,7 @@ class CierreConFondoFlujoTest {
     }
 
     @Test
-    fun `si el repositorio reusa un cierre anterior con otro conteo no hay cuenta ni preferencias`() {
-        val antes = PreferenciasDelCierre(false, 50000, 50000)
-        conPreferencias(antes)
+    fun `si el repositorio reusa un cierre anterior con otro conteo no hay cuenta`() {
         val anterior = CuentaDelCierre(100000, 100000)
         coEvery { repo.closeSession(any(), any(), any()) } returns CierreDeLaCaja(
             caja.copy(status = "CLOSED", actualAmountCents = 100000, closingNote = CierreConFondo.notaDelCierre(null, anterior)), false,
@@ -223,61 +208,7 @@ class CierreConFondoFlujoTest {
         val vm = vm()
         val corte = runBlocking { vm.closeSession(350050, null, 100000) }!!
         assertNull(corte.cuenta)
-        assertEquals(antes, vm.preferenciasDelCierre.value)
-        assertEquals(antes, PreferenciasDelCierre.fromJson(guardado[llave]))
-    }
-
-    @Test
-    fun `cierre rechazado con el interruptor apagado no borra lo recordado`() {
-        val antes = PreferenciasDelCierre(true, 100000, 100000, "caja-previa")
-        conPreferencias(antes)
-        every { repo.cierreRechazado(caja.id) } returns true
-        val vm = vm()
-        runBlocking { vm.closeSession(350050, "x", null) }
-        assertEquals(antes, vm.preferenciasDelCierre.value)
-        assertEquals(antes, PreferenciasDelCierre.fromJson(guardado[llave]))
-    }
-
-    @Test
-    fun `cierre bueno con fondo recuerda de que caja salio`() {
-        val vm = vm()
-        runBlocking { vm.closeSession(350050, null, 100000) }
-        assertEquals(caja.id, vm.preferenciasDelCierre.value.quedoDeLaCaja)
-        assertEquals(caja.id, PreferenciasDelCierre.fromJson(guardado[llave]).quedoDeLaCaja)
-        assertEquals(100000, vm.recordatorioDeApertura())
-    }
-
-    @Test
-    fun `cierre bueno sin fondo olvida lo que quedo y de que caja`() {
-        conPreferencias(PreferenciasDelCierre(true, 100000, 100000, "caja-previa"))
-        val vm = vm()
-        runBlocking { vm.closeSession(350050, null, null) }
-        assertEquals(PreferenciasDelCierre(false, 100000, null, null), PreferenciasDelCierre.fromJson(guardado[llave]))
-    }
-
-    @Test
-    fun `el recordatorio se descarta y se borra si su caja se rechazo despues`() {
-        val vm = vm()
-        runBlocking { vm.closeSession(350050, null, 100000) }
-        every { repo.cierreRechazado(caja.id) } returns true
-        assertNull(vm.recordatorioDeApertura())
-        val p = PreferenciasDelCierre.fromJson(guardado[llave])
-        assertNull(p.quedoCents)
-        assertNull(p.quedoDeLaCaja)
-        assertEquals(100000, p.fondoCents)
-    }
-
-    @Test
-    fun `el recordatorio se descarta si la caja la cerro otro aparato o sola`() {
-        conPreferencias(PreferenciasDelCierre(true, 100000, 100000, "caja-previa"))
-        every { repo.laCerroOtroAparato("caja-previa") } returns true
-        val vm = vm()
-        assertNull(vm.recordatorioDeApertura())
-        assertNull(PreferenciasDelCierre.fromJson(guardado[llave]).quedoCents)
-        conPreferencias(PreferenciasDelCierre(true, 100000, 100000, "caja-sola"))
-        every { repo.seCerroSola("caja-sola") } returns true
-        val vm2 = vm()
-        assertNull(vm2.recordatorioDeApertura())
+        assertEquals(PreferenciasDelCierre(true, 100000), PreferenciasDelCierre.fromJson(guardado[llave]))
     }
 
     @Test

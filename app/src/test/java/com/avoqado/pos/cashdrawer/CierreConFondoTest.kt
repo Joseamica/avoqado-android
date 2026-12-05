@@ -62,10 +62,19 @@ class CierreConFondoTest {
     }
 
     @Test
-    fun `las preferencias viajan con la caja de la que salio lo que quedo`() {
-        val p = PreferenciasDelCierre(true, 100_000, 100_000, "caja-1")
+    fun `las preferencias viajan en json`() {
+        val p = PreferenciasDelCierre(true, 100_000)
         assertEquals(p, PreferenciasDelCierre.fromJson(p.toJson()))
-        assertEquals(PreferenciasDelCierre(true, 5, 7, null), PreferenciasDelCierre.fromJson("{\"prendido\":true,\"fondoCents\":5,\"quedoCents\":7}"))
+    }
+
+    @Test
+    fun `un json viejo con quedoCents se lee con su interruptor y su fondo`() {
+        assertEquals(
+            PreferenciasDelCierre(true, 5),
+            PreferenciasDelCierre.fromJson("{\"prendido\":true,\"fondoCents\":5,\"quedoCents\":7,\"quedoDeLaCaja\":\"c1\"}"),
+        )
+        assertEquals(PreferenciasDelCierre(), PreferenciasDelCierre.fromJson("{roto"))
+        assertEquals(PreferenciasDelCierre(), PreferenciasDelCierre.fromJson(null))
     }
 
     @Test
@@ -114,14 +123,6 @@ class CierreConFondoTest {
     }
 
     @Test
-    fun `recordatorio de apertura`() {
-        assertEquals(
-            "Al cerrar, este aparato calculó dejar \$1,000.00 en el cajón. Cuenta y escribe lo que hay.",
-            CierreConFondo.recordatorioDeApertura(100_000),
-        )
-    }
-
-    @Test
     fun `nota ida y vuelta`() {
         val sola = CierreConFondo.notaDelCierre(null, alcanza)
         assertEquals("Contó \$3,500.50 · Fondo para mañana: \$1,000.00 · Para retirar: \$2,500.50", sola)
@@ -150,7 +151,7 @@ class CierreConFondoTest {
 
     @Test
     fun `preferencias ida y vuelta y json roto`() {
-        val p = PreferenciasDelCierre(true, 100_000, 85_025)
+        val p = PreferenciasDelCierre(true, 100_000)
         assertEquals(p, PreferenciasDelCierre.fromJson(p.toJson()))
         assertEquals(PreferenciasDelCierre(), PreferenciasDelCierre.fromJson("{basura"))
         assertEquals(PreferenciasDelCierre(), PreferenciasDelCierre.fromJson(null))

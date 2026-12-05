@@ -28,16 +28,10 @@ data class CuentaDelCierre(val contadoCents: Int, val fondoCents: Int) {
 data class PreferenciasDelCierre(
     val prendido: Boolean = false,
     val fondoCents: Int? = null,
-    /** Cuánto calculó dejar el último cierre (para el recordatorio al abrir). */
-    val quedoCents: Int? = null,
-    /** El id de la caja cuyo cierre calculó [quedoCents]: el recordatorio sólo vale mientras ESA caja siga bien cerrada. */
-    val quedoDeLaCaja: String? = null,
 ) {
     fun toJson(): String = buildJsonObject {
         put("prendido", JsonPrimitive(prendido))
         put("fondoCents", fondoCents?.let { JsonPrimitive(it) } ?: JsonNull)
-        put("quedoCents", quedoCents?.let { JsonPrimitive(it) } ?: JsonNull)
-        put("quedoDeLaCaja", quedoDeLaCaja?.let { JsonPrimitive(it) } ?: JsonNull)
     }.toString()
 
     companion object {
@@ -49,8 +43,6 @@ data class PreferenciasDelCierre(
                 PreferenciasDelCierre(
                     prendido = o["prendido"]?.jsonPrimitive?.booleanOrNull ?: false,
                     fondoCents = o["fondoCents"]?.jsonPrimitive?.intOrNull,
-                    quedoCents = o["quedoCents"]?.jsonPrimitive?.intOrNull,
-                    quedoDeLaCaja = o["quedoDeLaCaja"]?.jsonPrimitive?.contentOrNull,
                 )
             } catch (e: Exception) {
                 PreferenciasDelCierre()
@@ -123,9 +115,6 @@ object CierreConFondo {
         val cents = Math.round(pesos * 100)
         return if (cents in 0..Int.MAX_VALUE.toLong()) cents.toInt() else null
     }
-
-    fun recordatorioDeApertura(quedoCents: Int): String =
-        "Al cerrar, este aparato calculó dejar ${p(quedoCents)} en el cajón. Cuenta y escribe lo que hay."
 
     fun notaDelCierre(notaTecleada: String?, c: CuentaDelCierre): String {
         val frase = "Contó ${p(c.contadoCents)} · $RENGLON_FONDO: ${p(c.fondoCents)} · Para retirar: ${p(c.retiroCents)}"
