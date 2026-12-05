@@ -146,6 +146,23 @@ class SeccionAlLlegarPantallaTest {
     }
 
     @Test
+    fun sinRespuestaDiceQueHacerYNoHayBotonRevisar() {
+        // Rumbo A: la caja no recuerda el guardado; el aviso dice qué hacer y se cierra con «Entendido».
+        val repo = mockk<OnlineOrdersRepository>()
+        coEvery { repo.yaLlego("g1", null, null) } returns ResultadoYaLlego.SinRespuesta
+        val vm = armar(lista(guardado("g1", "W4K7")), repo = repo)
+        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
+        rule.waitForIdle()
+        rule.runOnIdle { vm.yaLlego(guardado("g1", "W4K7")) }
+        rule.waitForIdle()
+        rule.onNodeWithText("No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por pagar»").assertExists()
+        rule.onNodeWithText("Revisar").assertDoesNotExist()
+        rule.onNodeWithText("Entendido").assertExists().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("No se pudo confirmar si ya llegó", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun conOtroYaLlegoEnCaminoLaTarjetaEsperaSinAbriendo() {
         rule.setContent {
             GuardadoCard(guardado("g3", "Z9Q2"), puedeYaLlego = true, puedeCancelar = true, sinConexion = false, ocupado = false,

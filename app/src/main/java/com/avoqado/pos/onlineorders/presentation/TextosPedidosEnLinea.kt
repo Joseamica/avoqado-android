@@ -253,8 +253,8 @@ object TextosPedidosEnLinea {
     fun cobrarMonto(monto: String) = "Cobrar $monto"
     const val NO_COBRAR = "No cobrar"
     const val YA_NO_ESTA_EN_LA_LISTA = "Este pedido ya no está en la lista"
-    const val NO_SE_PUDO_CONFIRMAR_LLEGADA = "No se pudo confirmar si ya llegó"
-    const val REVISAR = "Revisar"
+    /** Toda salida de «Ya llegó» sin confirmar: tocarlo otra vez es seguro (el SERVIDOR es idempotente por guardado). Igual en la TPV. */
+    const val NO_SE_PUDO_CONFIRMAR_LLEGADA = "No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por pagar»"
     const val SIN_PERMISO_YA_LLEGO = "Tu puesto ya no puede cobrar pedidos en línea"
     const val SIN_PERMISO_CANCELAR_GUARDADO = "Tu puesto ya no puede cancelar pedidos"
     const val CLIENTA_YA_CANCELO = "La clienta ya lo había cancelado"

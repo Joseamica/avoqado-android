@@ -149,7 +149,6 @@ fun OnlineOrdersScreen(
     val puedeCancelarGuardado = viewModel.puedeCancelarGuardado
     val coincidenciasAlLlegar by viewModel.coincidenciasAlLlegar.collectAsState()
     val cambioDeTotal by viewModel.cambioDeTotal.collectAsState()
-    val porRevisar by viewModel.porRevisar.collectAsState()
     val dialogo = rememberDialogoDePedido()
     // La sección sale si el servidor la tiene (aunque haya algo guardado, un «no disponible» la esconde) y hay algo que decir.
     // D661: también mientras haya pagados en línea por abrir, aunque el negocio haya cambiado de modo (`seccionDeFoliosVisible`).
@@ -202,19 +201,8 @@ fun OnlineOrdersScreen(
                         onAccion = { viewModel.pausar(null) },
                     )
                 }
-                aviso?.let { texto ->
-                    if (porRevisar != null && texto == TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA) {
-                        // «Ya llegó» sin respuesta: «Revisar» manda lo mismo del mismo guardado; sin red, en gris con su porqué.
-                        AvisoNeutro(
-                            texto,
-                            accion = if (sinConexion) TextosPedidosEnLinea.NECESITA_CONEXION else TextosPedidosEnLinea.REVISAR,
-                            onAccion = viewModel::revisar,
-                            accionActiva = !sinConexion && !hayYaLlegoEnCurso(ocupados),
-                        )
-                    } else {
-                        AvisoNeutro(texto, accion = TextosPedidosEnLinea.ENTENDIDO, onAccion = viewModel::cerrarAviso)
-                    }
-                }
+                // «Ya llegó» sin confirmar también va aquí, con «Entendido»: el aviso dice qué hacer (la tarjeta sigue con su botón).
+                aviso?.let { texto -> AvisoNeutro(texto, accion = TextosPedidosEnLinea.ENTENDIDO, onAccion = viewModel::cerrarAviso) }
 
                 // Rappi 2b: la sección sale si el servidor la tiene y hay pedidos; sin tienda web, también vacía (con su texto).
                 val reparto = porCobrar?.takeIf { it.disponible && viewModel.muestraReparto && (it.pedidos.isNotEmpty() || !muestraTienda) }

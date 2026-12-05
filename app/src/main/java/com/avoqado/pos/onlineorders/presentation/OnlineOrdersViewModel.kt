@@ -321,7 +321,9 @@ class OnlineOrdersViewModel internal constructor(
         buscarEnAlLlegar(texto)
     }
 
-    // MARK: - «Se prepara al llegar»: «Ya llegó», cambio de total, «Revisar», cancelar y búsqueda en el SERVIDOR
+    // MARK: - «Se prepara al llegar»: «Ya llegó», cambio de total, cancelar y búsqueda en el SERVIDOR
+    // Rumbo A (founder, 5-dic): el SERVIDOR es la única verdad del guardado. «Ya llegó» es idempotente por `guardadoId`, así que la
+    // caja no recuerda nada entre toques (ni un «por revisar» ni el total confirmado) ni depura la búsqueda por su cuenta.
 
     private val _coincidenciasAlLlegar = MutableStateFlow<ListaPorPagar?>(null)
 
@@ -354,12 +356,11 @@ class OnlineOrdersViewModel internal constructor(
             delay(ESPERA_BUSQUEDA_MS) // una petición por pausa al teclear, no una por letra
             val leida = leerAlLlegarSeguro(q, null)
             if (_busqueda.value.trim().take(Q_MAXIMO) != q) return@launch
+            // Sin respuesta: se queda tal cual lo último que contestó el SERVIDOR para esta MISMA `q` (nunca se borra una coincidencia,
+            // Codex r3 #3). Lo que siga viejo unos segundos es inofensivo: su «Ya llegó» lo decide el SERVIDOR.
             if (leida != null) {
                 qDeLasCoincidencias = q
                 _coincidenciasAlLlegar.value = leida
-            } else {
-                // Sin respuesta: se queda lo de esta misma `q`, menos lo que la lista normal ya dice que cambió (Codex r2 #6).
-                _coincidenciasAlLlegar.value = _coincidenciasAlLlegar.value?.let { quitarLoYaConvertido(it, _porPagar.value) }
             }
         }
     }
@@ -405,22 +406,15 @@ class OnlineOrdersViewModel internal constructor(
     /** «Cambió desde la noche: ahora $90.00…»: espera «Cobrar $90.00» o «No cobrar». Nunca se cobra sin que la caja lo confirme. */
     val cambioDeTotal: StateFlow<CambioPendiente?> = _cambioDeTotal.asStateFlow()
 
-    private val _porRevisar = MutableStateFlow<GuardadoParaCaja?>(null)
-
-    /** El guardado del último «Ya llegó» sin respuesta: el aviso lleva «Revisar», que manda lo MISMO con el mismo `guardadoId`. */
-    val porRevisar: StateFlow<GuardadoParaCaja?> = _porRevisar.asStateFlow()
-
     private fun claveDe(g: GuardadoParaCaja) = "guardado:${g.guardadoId}"
 
-    private fun dejarRevisar(g: GuardadoParaCaja) {
-        // Codex r2 #5: si en la espera le quitaron el permiso, «Revisar» no haría nada: se dice por qué y se olvida.
-        if (!puedeYaLlego) {
-            _aviso.value = TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO
-            _porRevisar.value = null
-            return
-        }
-        _aviso.value = TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA
-        _porRevisar.value = g
+    /**
+     * Toda salida de «Ya llegó» que no sabe cómo quedó (sin respuesta, la cuenta nació pero no se pudo leer, el cobro no abrió, el
+     * cancelar que se volvió «Ya llegó» y no salió): «vuelve a tocar «Ya llegó» o búscalo en «Por pagar»». La caja no guarda nada:
+     * tocarlo otra vez es seguro, el SERVIDOR contesta dónde quedó. Si en la espera le quitaron el permiso, se dice eso (Codex r2 #5).
+     */
+    private fun avisarLlegadaSinConfirmar() {
+        _aviso.value = if (puedeYaLlego) TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA else TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO
     }
 
     /** Tras «Ya llegó» o cancelar: la página 1 y, si hay búsqueda, otra vez el SERVIDOR (un guardado hallado sólo así no se queda vivo). */
@@ -428,35 +422,20 @@ class OnlineOrdersViewModel internal constructor(
         mutex.withLock { refrescarPorPagar(comoBandeja = false) }
     }
 
+    /** «Ya llegó» de la tarjeta: SIEMPRE sin cuerpo. Si el total cambió, el SERVIDOR contesta `CAMBIO_DE_TOTAL` y la caja confirma. */
     fun yaLlego(g: GuardadoParaCaja) {
-        mandarConLoConfirmado(g)
-    }
-
-    /** El `Revisar` del aviso «No se pudo confirmar si ya llegó» (no depende de que la tarjeta siga en la lista). Sin red, nada. */
-    fun revisar() {
-        mandarConLoConfirmado(_porRevisar.value ?: return)
-    }
-
-    /** guardadoId -> el último `totalAceptado`/`quitarBeneficios` que la caja CONFIRMÓ en «Cobrar $X» (Codex r2 #1). */
-    private val cuerpoConfirmado = mutableMapOf<String, Pair<String, List<String>>>()
-
-    /** «Ya llegó» y «Revisar» mandan lo que la caja ya confirmó para ESE guardado (nunca otra vez sin tope); si nada, sin cuerpo. */
-    private fun mandarConLoConfirmado(g: GuardadoParaCaja): Boolean {
-        val confirmado = cuerpoConfirmado[g.guardadoId]
-        return mandarYaLlego(g, totalAceptado = confirmado?.first, quitar = confirmado?.second)
+        mandarYaLlego(g, totalAceptado = null, quitar = null)
     }
 
     /**
      * «Cobrar $90.00»: el MISMO «Ya llegó» con el total que vio la caja (el texto `ahora` tal cual) y lo que se quita. Codex r2: sólo si
-     * [visto] (la cotización que pintaba el botón) sigue siendo la vigente; si llegó otra antes del toque, no se confirma nada.
+     * [visto] (la cotización que pintaba el botón) sigue siendo la vigente; si llegó otra antes del toque, no se confirma nada. No se
+     * recuerda: si su respuesta se pierde, el siguiente «Ya llegó» va sin cuerpo y el SERVIDOR vuelve a cotizar o dice dónde quedó.
      */
     fun cobrarConElTotalNuevo(visto: CambioPendiente) {
         val pendiente = _cambioDeTotal.value ?: return
         if (pendiente != visto) return
-        if (mandarYaLlego(pendiente.guardado, pendiente.cambio.ahora, pendiente.cambio.quitar)) {
-            cuerpoConfirmado[pendiente.guardado.guardadoId] = pendiente.cambio.ahora to pendiente.cambio.quitar
-            _cambioDeTotal.value = null
-        }
+        if (mandarYaLlego(pendiente.guardado, pendiente.cambio.ahora, pendiente.cambio.quitar)) _cambioDeTotal.value = null
     }
 
     fun noCobrarElTotalNuevo() {
@@ -492,7 +471,6 @@ class OnlineOrdersViewModel internal constructor(
 
     /** `true` = la llave pasó al cobro del folio, que la suelta al terminar ([abrirCobro] `alTerminar`). */
     private suspend fun atenderYaLlego(g: GuardadoParaCaja, r: ResultadoYaLlego, clave: String): Boolean {
-        _porRevisar.value = _porRevisar.value?.takeIf { it.guardadoId != g.guardadoId }
         when (r) {
             is ResultadoYaLlego.Cobrar -> {
                 // Codex r1 #5: este aparato ya abre ese folio (p. ej. un «Cobrar» de su tarjeta): ese cobro sigue, éste no.
@@ -516,8 +494,9 @@ class OnlineOrdersViewModel internal constructor(
                     _ocupados.value = _ocupados.value - r.orderId
                 }
                 if (pedido == null) {
-                    // La cuenta nació pero no se pudo leer: no se adivina; «Revisar» vuelve a preguntar y el SERVIDOR dice dónde quedó.
-                    dejarRevisar(g)
+                    // La cuenta nació pero no se pudo leer: no se adivina; otro «Ya llegó» vuelve a preguntar y el SERVIDOR dice dónde
+                    // quedó.
+                    avisarLlegadaSinConfirmar()
                     return false
                 }
                 // Lo que deje el cobro es de ESTE intento: un aviso heredado no se confunde con uno suyo.
@@ -530,10 +509,12 @@ class OnlineOrdersViewModel internal constructor(
                         abierto?.orderId == r.orderId -> Unit // se abrió su cobro
                         // Otro cobro ya estaba abierto (o se abrió mientras): la cuenta ya existe y espera en «Por pagar».
                         abierto != null -> _aviso.value = TextosPedidosEnLinea.folioYaEnPorPagar(r.folio)
-                        // Codex r2: un aviso que ya dice qué pasa (efectivo por revisar o en cola, ya pagado…) gana; «Revisar» no lo tapa.
+                        // Codex r2: un aviso que ya dice qué pasa (efectivo por revisar o en cola, ya pagado…) gana; el de sin confirmar
+                        // no lo tapa.
                         dejado != null && dejado !in AVISOS_DE_REINTENTO -> Unit
-                        // Codex r1 #3 y #5: saldo no leído, sin red, permisos o salida en silencio: «Revisar», nunca el aviso heredado.
-                        else -> dejarRevisar(g)
+                        // Codex r1 #3 y #5: saldo no leído, sin red, permisos o salida en silencio: el aviso de sin confirmar, nunca el
+                        // heredado.
+                        else -> avisarLlegadaSinConfirmar()
                     }
                 })
                 return true
@@ -544,7 +525,7 @@ class OnlineOrdersViewModel internal constructor(
             }
             else -> {
                 if (r == ResultadoYaLlego.SinPermiso) negadoYaLlego = true
-                if (r == ResultadoYaLlego.SinRespuesta) dejarRevisar(g) else _aviso.value = textoDeDesenlace(r, g.folio)
+                if (r == ResultadoYaLlego.SinRespuesta) avisarLlegadaSinConfirmar() else _aviso.value = textoDeDesenlace(r, g.folio)
                 releerAlLlegar()
                 return false
             }
@@ -572,9 +553,9 @@ class OnlineOrdersViewModel internal constructor(
             } finally {
                 _ocupados.value = _ocupados.value - clave
             }
-            // Ya había llegado a caja: el «Ya llegó» del MISMO guardado dice dónde quedó (sigue su fila). Si no sale (se fue la red),
-            // queda «Revisar», como un «Ya llegó» sin respuesta.
-            if (yaLlegoACaja && !mandarConLoConfirmado(g)) dejarRevisar(g)
+            // Ya había llegado a caja: el «Ya llegó» del MISMO guardado (sin cuerpo) dice dónde quedó (sigue su fila). Si no sale (se fue
+            // la red), el aviso de sin confirmar, como un «Ya llegó» sin respuesta.
+            if (yaLlegoACaja && !mandarYaLlego(g, totalAceptado = null, quitar = null)) avisarLlegadaSinConfirmar()
         }
     }
 
@@ -996,8 +977,9 @@ class OnlineOrdersViewModel internal constructor(
      */
     suspend fun mientrasSeVe() {
         paginasExtra = 0
-        // Codex r1 #4: «Revisar» sobrevive a volver a la app (es la única salida si la tarjeta ya no está).
-        _aviso.value = if (_porRevisar.value != null) TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA else null
+        // Rumbo A: nada que reponer; un «Ya llegó» sin confirmar no resucita (la tarjeta sigue con su botón, o el folio ya está en
+        // «Por pagar»).
+        _aviso.value = null
         while (true) {
             // Sólo este ciclo (pantalla a la vista) manda la cabecera de latido, y sólo si la ventana se ve (R13).
             refrescar(comoBandeja = ventanaALaVista.value)
@@ -1709,7 +1691,7 @@ class OnlineOrdersViewModel internal constructor(
         private const val Q_MAXIMO = 60
         private const val ESPERA_BUSQUEDA_MS = 300L
 
-        /** Los avisos de un cobro que sólo dicen «intenta otra vez»: tras «Ya llegó» los reemplaza «Revisar», que es ese reintento. */
+        /** Avisos de un cobro que sólo dicen «intenta otra vez»: tras «Ya llegó» los reemplaza el de sin confirmar (dice cómo reintentar). */
         private val AVISOS_DE_REINTENTO = setOf(
             TextosPedidosEnLinea.SALDO_NO_LEIDO,
             TextosPedidosEnLinea.FOLIO_SIN_SALDO_GUARDADO,

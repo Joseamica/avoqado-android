@@ -81,7 +81,10 @@ class AlLlegarTest {
         assertEquals("Folio W4K7: no hay nada por cobrar", textoDeDesenlace(ResultadoYaLlego.Entregar("o1", "W4K7", enCero = true), f))
         assertEquals("Ya quedó pagado: entrégalo", textoDeDesenlace(ResultadoYaLlego.Entregar("o1", "W4K7", enCero = false), f))
         assertEquals("Este pedido ya no está en la lista", textoDeDesenlace(ResultadoYaLlego.YaNoEsta, f))
-        assertEquals("No se pudo confirmar si ya llegó", textoDeDesenlace(ResultadoYaLlego.SinRespuesta, f))
+        assertEquals(
+            "No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por pagar»",
+            textoDeDesenlace(ResultadoYaLlego.SinRespuesta, f),
+        )
         assertEquals("Tu puesto ya no puede cobrar pedidos en línea", textoDeDesenlace(ResultadoYaLlego.SinPermiso, f))
         assertEquals("No se pudo abrir el pedido W4K7: intenta de nuevo", textoDeDesenlace(ResultadoYaLlego.Rechazo("Mensaje del servidor"), f))
         assertNull("Cobrar abre el cobro, no avisa", textoDeDesenlace(ResultadoYaLlego.Cobrar("o1", "W4K7"), f))

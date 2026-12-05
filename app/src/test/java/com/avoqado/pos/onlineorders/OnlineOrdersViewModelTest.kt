@@ -971,14 +971,13 @@ class OnlineOrdersViewModelTest {
         assertEquals("o1", vm.cobroAbierto.value?.orderId)
         coVerify(exactly = 1) { repo.pedidoEnLinea("o1") }
 
-        // Si tampoco se puede leer por su ruta: no se adivina; «Revisar».
+        // Si tampoco se puede leer por su ruta: no se adivina; el aviso de sin confirmar (otro «Ya llegó» es seguro).
         val vm2 = armarAlLlegar()
         vm2.descubrirPorPagar()
         coEvery { repo.pedidoEnLinea("o1") } returns Result.failure(IOException("sin red"))
         vm2.yaLlego(guardado()); advanceUntilIdleAL()
         assertNull(vm2.cobroAbierto.value)
-        assertEquals("No se pudo confirmar si ya llegó", vm2.aviso.value)
-        assertEquals("g1", vm2.porRevisar.value?.guardadoId)
+        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm2.aviso.value)
         assertFalse(llave in vm2.ocupados.value)
     }
 
@@ -1028,19 +1027,17 @@ class OnlineOrdersViewModelTest {
         coEvery { repo.saldoDelPedido("o1") } returns Result.failure(IllegalStateException("500"))
         vm2.yaLlego(guardado()); advanceUntilIdleAL()
         assertNull(vm2.cobroAbierto.value)
-        // Codex r1 #3: desde «Ya llegó» nunca el aviso heredado con «Entendido»: «Revisar».
+        // Codex r1 #3: desde «Ya llegó» nunca el aviso heredado del cobro: el de sin confirmar.
         assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm2.aviso.value)
-        assertEquals("g1", vm2.porRevisar.value?.guardadoId)
         assertFalse(llave in vm2.ocupados.value)
 
-        // Dinero sin confirmar de este aparato (efectivo en la cola): no abre, suelta la llave y su aviso gana (Codex r2: no «Revisar»).
+        // Dinero sin confirmar de este aparato (efectivo en la cola): no abre, suelta la llave y su aviso gana (Codex r2).
         val vm3 = armarAlLlegar(efectivo = com.avoqado.pos.payment.data.EfectivoDelPedido.EN_COLA)
         lecturaAL = Result.success(listaAL(listOf(guardado())))
         vm3.descubrirPorPagar()
         vm3.yaLlego(guardado()); advanceUntilIdleAL()
         assertNull(vm3.cobroAbierto.value)
         assertEquals(TextosPedidosEnLinea.COBRO_EN_EFECTIVO_GUARDADO, vm3.aviso.value)
-        assertNull(vm3.porRevisar.value)
         assertFalse(llave in vm3.ocupados.value)
     }
 
@@ -1120,32 +1117,31 @@ class OnlineOrdersViewModelTest {
     }
 
     @Test
-    fun revisarTrasSinRespuestaSinTarjetaEnLaLista() = runTest(dispatcher) {
+    fun sinRespuestaYLaTarjetaYaNoEstaSeCobraDesdePorPagar() = runTest(dispatcher) {
         val vm = armarAlLlegar()
         vm.descubrirPorPagar()
         coEvery { repo.yaLlego("g1", null, null) } coAnswers {
-            lecturaAL = Result.success(listaAL(porPagar = listOf(folioO1))) // la relectura ya no trae g1
+            lecturaAL = Result.success(listaAL(porPagar = listOf(folioO1))) // la relectura ya no trae g1: su folio está en «Por pagar»
             com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
         }
         vm.yaLlego(guardado()); advanceUntilIdleAL()
-        assertEquals("No se pudo confirmar si ya llegó", vm.aviso.value)
-        assertEquals("g1", vm.porRevisar.value?.guardadoId)
+        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm.aviso.value)
         assertTrue(vm.porPagar.value?.alLlegar.orEmpty().isEmpty())
+        assertEquals(listOf("o1"), vm.porPagar.value?.porPagar?.map { it.orderId })
 
-        coEvery { repo.yaLlego("g1", null, null) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Cobrar("o1", "W4K7")
+        // «búscalo en «Por pagar»»: su «Cobrar» de siempre.
         coEvery { repo.saldoDelPedido("o1") } returns Result.success(com.avoqado.pos.onlineorders.domain.SaldoDelPedido(8400))
-        vm.revisar(); advanceUntilIdleAL()
+        vm.cobrarFolio(folioO1); advanceUntilIdleAL()
         assertEquals("o1", vm.cobroAbierto.value?.orderId)
-        assertNull(vm.porRevisar.value)
 
-        // Quedó pagado en $0 mientras tanto: YA_LLEGO + POR_ENTREGAR.
+        // La tarjeta sigue y quedó pagado en $0 mientras tanto: otro «Ya llegó» → YA_LLEGO + POR_ENTREGAR.
         val vm2 = armarAlLlegar()
         lecturaAL = Result.success(listaAL(listOf(guardado())))
         vm2.descubrirPorPagar()
         coEvery { repo.yaLlego("g1", null, null) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
         vm2.yaLlego(guardado()); advanceUntilIdleAL()
         coEvery { repo.yaLlego("g1", null, null) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Entregar("o1", "W4K7", enCero = false)
-        vm2.revisar(); advanceUntilIdleAL()
+        vm2.yaLlego(guardado()); advanceUntilIdleAL()
         assertEquals("Ya quedó pagado: entrégalo", vm2.aviso.value)
         assertNull(vm2.cobroAbierto.value)
     }
@@ -1391,7 +1387,7 @@ class OnlineOrdersViewModelTest {
     }
 
     @Test
-    fun cancelarYaLlegoSinRedDejaRevisar() = runTest(dispatcher) {
+    fun cancelarYaLlegoSinRedAvisaSinConfirmar() = runTest(dispatcher) {
         val vm = armarAlLlegar()
         vm.descubrirPorPagar()
         val compuerta = CompletableDeferred<com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado>()
@@ -1402,8 +1398,7 @@ class OnlineOrdersViewModelTest {
         assertTrue(vm.sinConexion.value)
         compuerta.complete(com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado.YA_LLEGO); advanceUntilIdleAL()
         coVerify(exactly = 0) { repo.yaLlego(any(), any(), any()) }
-        assertEquals("No se pudo confirmar si ya llegó", vm.aviso.value)
-        assertEquals("g1", vm.porRevisar.value?.guardadoId)
+        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm.aviso.value)
         assertFalse(llave in vm.ocupados.value)
     }
 
@@ -1440,24 +1435,7 @@ class OnlineOrdersViewModelTest {
     // MARK: - «Se prepara al llegar» · Codex r1
 
     @Test
-    fun revisarRepiteElUltimoCuerpo() = runTest(dispatcher) {
-        val vm = armarAlLlegar()
-        vm.descubrirPorPagar()
-        coEvery { repo.yaLlego("g1", null, null) } returns
-            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.CambioDeTotal("90.00", "80.00", listOf("PUNTOS"), false)
-        coEvery { repo.yaLlego("g1", "80.00", listOf("PUNTOS")) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
-        vm.yaLlego(guardado()); advanceUntilIdleAL()
-        vm.cobrarConElTotalNuevo(vm.cambioDeTotal.value!!); advanceUntilIdleAL()
-        assertEquals("g1", vm.porRevisar.value?.guardadoId)
-
-        vm.revisar(); advanceUntilIdleAL()
-
-        coVerify(exactly = 2) { repo.yaLlego("g1", "80.00", listOf("PUNTOS")) }
-        coVerify(exactly = 1) { repo.yaLlego("g1", null, null) }
-    }
-
-    @Test
-    fun sinRedYSinCopiaTrasCobrarDejaRevisar() = runTest(dispatcher) {
+    fun sinRedYSinCopiaTrasCobrarAvisaSinConfirmar() = runTest(dispatcher) {
         val vm = armarAlLlegar()
         vm.descubrirPorPagar()
         coEvery { repo.yaLlego("g1", null, null) } coAnswers {
@@ -1468,24 +1446,7 @@ class OnlineOrdersViewModelTest {
         vm.yaLlego(guardado()); advanceUntilIdleAL()
         assertNull(vm.cobroAbierto.value)
         assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm.aviso.value)
-        assertEquals("g1", vm.porRevisar.value?.guardadoId)
         assertFalse(llave in vm.ocupados.value)
-    }
-
-    @Test
-    fun revisarSobreviveAlVolverALaApp() = runTest(dispatcher) {
-        val vm = armarAlLlegar()
-        vm.descubrirPorPagar()
-        coEvery { repo.yaLlego("g1", null, null) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
-        vm.yaLlego(guardado()); advanceUntilIdleAL()
-        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm.aviso.value)
-
-        // La app va a segundo plano y vuelve: el sondeo arranca otra vez.
-        val sondeo = launch { vm.mientrasSeVe() }
-        runCurrent()
-        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm.aviso.value)
-        assertEquals("g1", vm.porRevisar.value?.guardadoId)
-        sondeo.cancel()
     }
 
     @Test
@@ -1536,7 +1497,7 @@ class OnlineOrdersViewModelTest {
         coEvery { repo.yaLlego("g1", null, null) } coAnswers { compuerta.await() }
         vm.yaLlego(guardado("g1")); runCurrent()
         vm.yaLlego(guardado("g2", "W9P2")); runCurrent()
-        vm.revisar(); vm.cancelarGuardado(guardado("g2", "W9P2")); runCurrent()
+        vm.cancelarGuardado(guardado("g2", "W9P2")); runCurrent()
         coVerify(exactly = 0) { repo.yaLlego("g2", any(), any()) }
         coVerify(exactly = 0) { repo.cancelarGuardado(any()) }
         assertTrue(com.avoqado.pos.onlineorders.presentation.hayYaLlegoEnCurso(vm.ocupados.value))
@@ -1583,23 +1544,7 @@ class OnlineOrdersViewModelTest {
     }
 
     @Test
-    fun yaLlegoUsaElCuerpoConfirmado() = runTest(dispatcher) {
-        val vm = armarAlLlegar()
-        vm.descubrirPorPagar()
-        coEvery { repo.yaLlego("g1", null, null) } returns
-            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.CambioDeTotal("90.00", "80.00", listOf("PUNTOS"), false)
-        coEvery { repo.yaLlego("g1", "80.00", listOf("PUNTOS")) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
-        vm.yaLlego(guardado()); advanceUntilIdleAL()
-        vm.cobrarConElTotalNuevo(vm.cambioDeTotal.value!!); advanceUntilIdleAL()
-
-        // La tarjeta sigue a la vista: «Ya llegó» otra vez manda lo confirmado, nunca sin tope.
-        vm.yaLlego(guardado()); advanceUntilIdleAL()
-        coVerify(exactly = 2) { repo.yaLlego("g1", "80.00", listOf("PUNTOS")) }
-        coVerify(exactly = 1) { repo.yaLlego("g1", null, null) }
-    }
-
-    @Test
-    fun revisarNoPisaAvisoDeEfectivoPorRevisar() = runTest(dispatcher) {
+    fun avisoDeEfectivoPorRevisarGanaAlDeSinConfirmar() = runTest(dispatcher) {
         val vm = armarAlLlegar(efectivo = com.avoqado.pos.payment.data.EfectivoDelPedido.POR_REVISAR)
         vm.descubrirPorPagar()
         coEvery { repo.yaLlego("g1", null, null) } coAnswers {
@@ -1608,7 +1553,6 @@ class OnlineOrdersViewModelTest {
         }
         vm.yaLlego(guardado()); advanceUntilIdleAL()
         assertEquals(TextosPedidosEnLinea.COBRO_EN_EFECTIVO_POR_REVISAR, vm.aviso.value)
-        assertNull(vm.porRevisar.value)
 
         // Ya pagado (saldo 0): su aviso también gana.
         val vm2 = armarAlLlegar()
@@ -1616,11 +1560,10 @@ class OnlineOrdersViewModelTest {
         coEvery { repo.saldoDelPedido("o1") } returns Result.success(com.avoqado.pos.onlineorders.domain.SaldoDelPedido(0))
         vm2.yaLlego(guardado()); advanceUntilIdleAL()
         assertTrue(vm2.aviso.value != null && vm2.aviso.value != TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA)
-        assertNull(vm2.porRevisar.value)
     }
 
     @Test
-    fun busquedaFallidaQuitaLoYaConvertido() = runTest(dispatcher) {
+    fun busquedaFallidaConservaLoQueContestoParaEsaQ() = runTest(dispatcher) {
         lecturaAL = Result.success(listaAL(listOf(guardado("g1", nombre = "Luis"))))
         val vm = armarAlLlegar()
         vm.descubrirPorPagar()
@@ -1628,16 +1571,17 @@ class OnlineOrdersViewModelTest {
             Result.success(listaAL(listOf(guardado("g3", "W3X3", "Ana"), guardado("g4", "W3X4", "Ana"), guardado("g5", "W3X5", "Ana")), coincidencias = 3))
         vm.buscarFolio("W3X"); advanceUntilIdleAL()
 
-        // Otra caja convirtió W3X3 (la lista normal ya lo trae en «Por pagar»), W3X5 ya no está en la sección (completa) y la búsqueda falla.
+        // Otra caja convirtió W3X3 (la lista normal ya lo trae en «Por pagar»), W3X5 ya no está en la sección (completa) y la búsqueda
+        // falla. Rumbo A: la caja no depura por su cuenta; se queda lo último del SERVIDOR para esa `q` (su «Ya llegó» lo decide él).
         lecturaAL = Result.success(listaAL(listOf(guardado("g1", nombre = "Luis"), guardado("g4", "W3X4", "Ana")),
             porPagar = listOf(folioO1.copy(orderNumber = "W3X3"))))
         coEvery { repo.porPagar(false, "alLlegar", null, any(), "W3X") } returns Result.failure(IOException("sin red"))
         vm.reintentarFolios(); advanceUntilIdleAL()
-        assertEquals(listOf("g4"), vm.coincidenciasAlLlegar.value?.alLlegar?.map { it.guardadoId })
+        assertEquals(listOf("g3", "g4", "g5"), vm.coincidenciasAlLlegar.value?.alLlegar?.map { it.guardadoId })
     }
 
     @Test
-    fun permisoQuitadoEnLaEsperaDiceSinPermisoYNoRevisar() = runTest(dispatcher) {
+    fun permisoQuitadoEnLaEsperaDiceSinPermiso() = runTest(dispatcher) {
         var puede = true
         val vm = armarAlLlegar(permisoCobrar = { puede })
         vm.descubrirPorPagar()
@@ -1648,12 +1592,11 @@ class OnlineOrdersViewModelTest {
         }
         vm.yaLlego(guardado()); advanceUntilIdleAL()
         assertNull(vm.cobroAbierto.value)
-        assertEquals(TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO, vm.aviso.value)
-        assertNull("sin permiso no hay «Revisar» que no haga nada", vm.porRevisar.value)
+        assertEquals("nunca el de sin confirmar: otro toque no haría nada", TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO, vm.aviso.value)
         assertFalse(llave in vm.ocupados.value)
         assertFalse("o1" in vm.ocupados.value)
 
-        // Sin respuesta y sin permiso: tampoco «Revisar».
+        // Sin respuesta y sin permiso: tampoco el de sin confirmar.
         puede = true
         val vm2 = armarAlLlegar(permisoCobrar = { puede })
         lecturaAL = Result.success(listaAL(listOf(guardado())))
@@ -1664,7 +1607,168 @@ class OnlineOrdersViewModelTest {
         }
         vm2.yaLlego(guardado()); advanceUntilIdleAL()
         assertEquals(TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO, vm2.aviso.value)
-        assertNull(vm2.porRevisar.value)
+    }
+
+    // MARK: - «Se prepara al llegar» · Rumbo A (founder, 5-dic): el SERVIDOR es la única verdad del guardado; la caja no recuerda nada
+
+    /** El aviso de toda salida sin confirmar de «Ya llegó» (el texto exacto: tocar «Ya llegó» otra vez es seguro, es idempotente). */
+    private val sinConfirmar = "No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por pagar»"
+
+    @Test
+    fun sinRespuestaAvisaYElSiguienteToqueVaSinCuerpoAlMismoGuardado() = runTest(dispatcher) {
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+
+        assertEquals(sinConfirmar, vm.aviso.value)
+        assertTrue("nada en curso: la tarjeta vuelve a tener «Ya llegó»", vm.ocupados.value.isEmpty())
+        val tarjeta = vm.porPagar.value!!.alLlegar.single()
+        assertTrue(
+            com.avoqado.pos.onlineorders.presentation.yaLlegoHabilitado(tarjeta, vm.puedeYaLlego, vm.sinConexion.value, ocupado = false),
+        )
+        // «Entendido» lo cierra y no queda nada por revisar: volver a la pantalla no lo repone.
+        vm.cerrarAviso()
+        val sondeo = launch { vm.mientrasSeVe() }
+        runCurrent()
+        assertNull(vm.aviso.value)
+        sondeo.cancel()
+
+        // Otro toque en la misma tarjeta: el MISMO guardado, sin cuerpo; contesta el SERVIDOR.
+        coEvery { repo.yaLlego("g1", null, null) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SeCancelo
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        coVerify(exactly = 2) { repo.yaLlego("g1", null, null) }
+        coVerify(exactly = 2) { repo.yaLlego(any(), any(), any()) }
+        assertEquals("Este pedido se canceló", vm.aviso.value)
+    }
+
+    @Test
+    fun cobrarConfirmadoConRespuestaPerdidaElSiguienteVaSinCuerpo() = runTest(dispatcher) {
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        val cambio = com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.CambioDeTotal("84.00", "90.00", listOf("PUNTOS"), false)
+        coEvery { repo.yaLlego("g1", null, null) } returns cambio
+        coEvery { repo.yaLlego("g1", "90.00", listOf("PUNTOS")) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        vm.cobrarConElTotalNuevo(vm.cambioDeTotal.value!!); advanceUntilIdleAL()
+        assertEquals(sinConfirmar, vm.aviso.value)
+        assertNull(vm.cambioDeTotal.value)
+
+        // «Ya llegó» otra vez: sin cuerpo (la caja no recuerda lo confirmado). El SERVIDOR vuelve a cotizar: otra vez el diálogo.
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        coVerify(exactly = 2) { repo.yaLlego("g1", null, null) }
+        coVerify(exactly = 1) { repo.yaLlego("g1", "90.00", listOf("PUNTOS")) }
+        assertEquals("nunca se cobra sin confirmar", cambio, vm.cambioDeTotal.value?.cambio)
+        assertNull(vm.cobroAbierto.value)
+
+        // Si la cuenta sí nació con el «Cobrar $90.00» perdido, el SERVIDOR contesta YA_LLEGO + POR_PAGAR: se abre ese folio.
+        vm.noCobrarElTotalNuevo()
+        coEvery { repo.yaLlego("g1", null, null) } coAnswers {
+            lecturaAL = Result.success(listaAL(porPagar = listOf(folioO1)))
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Cobrar("o1", "W4K7")
+        }
+        coEvery { repo.saldoDelPedido("o1") } returns Result.success(com.avoqado.pos.onlineorders.domain.SaldoDelPedido(9000))
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals("o1", vm.cobroAbierto.value?.orderId)
+        assertEquals(9000, vm.cobroAbierto.value?.saldoCents)
+        coVerify(exactly = 3) { repo.yaLlego("g1", null, null) }
+        coVerify(exactly = 1) { repo.yaLlego("g1", "90.00", listOf("PUNTOS")) }
+    }
+
+    @Test
+    fun cuentaNacidaConFolioIlegibleAvisaSinConfirmar() = runTest(dispatcher) {
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null) } coAnswers {
+            lecturaAL = Result.success(listaAL()) // la relectura no trae o1
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Cobrar("o1", "W4K7")
+        }
+        coEvery { repo.pedidoEnLinea("o1") } returns Result.failure(IOException("sin red"))
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertNull(vm.cobroAbierto.value)
+        assertEquals(sinConfirmar, vm.aviso.value)
+        assertTrue(vm.ocupados.value.isEmpty())
+
+        // Volver a tocar «Ya llegó» es seguro: el SERVIDOR contesta el MISMO folio y esta vez se lee.
+        coEvery { repo.pedidoEnLinea("o1") } returns Result.success(folioO1)
+        coEvery { repo.saldoDelPedido("o1") } returns Result.success(com.avoqado.pos.onlineorders.domain.SaldoDelPedido(8400))
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals("o1", vm.cobroAbierto.value?.orderId)
+        coVerify(exactly = 2) { repo.yaLlego("g1", null, null) }
+    }
+
+    @Test
+    fun alTerminarSinAbrirElAvisoDeReintentoPasaASinConfirmarYElEspecificoSeQueda() = runTest(dispatcher) {
+        // Aviso de reintento (no se pudo leer el saldo): el aviso de sin confirmar.
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null) } coAnswers {
+            lecturaAL = Result.success(listaAL(porPagar = listOf(folioO1)))
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Cobrar("o1", "W4K7")
+        }
+        coEvery { repo.saldoDelPedido("o1") } returns Result.failure(IllegalStateException("500"))
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertNull(vm.cobroAbierto.value)
+        assertEquals(sinConfirmar, vm.aviso.value)
+        assertTrue(vm.ocupados.value.isEmpty())
+
+        // Aviso específico (efectivo de este aparato por revisar): se queda; no lo tapa el de sin confirmar.
+        val vm2 = armarAlLlegar(efectivo = com.avoqado.pos.payment.data.EfectivoDelPedido.POR_REVISAR)
+        lecturaAL = Result.success(listaAL(listOf(guardado())))
+        vm2.descubrirPorPagar()
+        vm2.yaLlego(guardado()); advanceUntilIdleAL()
+        assertNull(vm2.cobroAbierto.value)
+        assertEquals(TextosPedidosEnLinea.COBRO_EN_EFECTIVO_POR_REVISAR, vm2.aviso.value)
+        assertTrue(vm2.ocupados.value.isEmpty())
+    }
+
+    @Test
+    fun guardadoHalladoSoloPorElServidorSigueTrasUnaBusquedaFallida() = runTest(dispatcher) {
+        // Codex r3 #3: la lista normal (completa, sin más páginas) es de antes de que existiera g3.
+        lecturaAL = Result.success(listaAL(listOf(guardado("g1", nombre = "Luis"))))
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.porPagar(false, "alLlegar", null, any(), "W3X") } returns
+            Result.success(listaAL(listOf(guardado("g3", "W3X3", "Ana")), coincidencias = 1))
+        vm.buscarFolio("W3X"); advanceUntilIdleAL()
+        assertEquals(
+            listOf("g3"),
+            com.avoqado.pos.onlineorders.presentation.guardadosAVer(vm.porPagar.value, vm.coincidenciasAlLlegar.value, vm.busqueda.value).map { it.guardadoId },
+        )
+
+        // La búsqueda del sondeo no contesta y la lista normal sigue sin g3: la coincidencia se queda.
+        coEvery { repo.porPagar(false, "alLlegar", null, any(), "W3X") } returns Result.failure(IOException("sin red"))
+        vm.reintentarFolios(); advanceUntilIdleAL()
+        assertEquals(
+            listOf("g3"),
+            com.avoqado.pos.onlineorders.presentation.guardadosAVer(vm.porPagar.value, vm.coincidenciasAlLlegar.value, vm.busqueda.value).map { it.guardadoId },
+        )
+    }
+
+    @Test
+    fun volverALaAppTrasSinRespuestaNoReponeElAviso() = runTest(dispatcher) {
+        val vm = armarAlLlegar()
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals(sinConfirmar, vm.aviso.value)
+
+        // La app va a segundo plano y vuelve: nada que reponer (la tarjeta sigue con su «Ya llegó», o el folio ya está en «Por pagar»).
+        val sondeo = launch { vm.mientrasSeVe() }
+        runCurrent()
+        assertNull(vm.aviso.value)
+        sondeo.cancel()
+    }
+
+    @Test
+    fun ningunaSalidaSinConfirmarInvitaACobrarComoVentaNueva() = runTest(dispatcher) {
+        // Codex r3 #1: «cóbralo como venta nueva» sólo sale de un desenlace del SERVIDOR, nunca de un fallo de la caja.
+        assertFalse(sinConfirmar.contains("venta"))
+        assertEquals(sinConfirmar, TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA)
+        assertEquals(
+            sinConfirmar,
+            com.avoqado.pos.onlineorders.presentation.textoDeDesenlace(com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta, "W4K7"),
+        )
     }
 
     /** `advanceUntilIdle` sin el compás infinito de la pantalla (aquí nadie llama `mientrasSeVe`). */

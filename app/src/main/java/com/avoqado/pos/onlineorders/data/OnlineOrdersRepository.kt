@@ -362,7 +362,8 @@ class OnlineOrdersRepository @Inject constructor(
 
     /**
      * El SERVIDOR contesta 200 con un `outcome` para todo desenlace. Cualquier fallo sin respuesta clara (red, tiempo, 5xx, cuerpo
-     * ilegible) es [ResultadoYaLlego.SinRespuesta]: puede haber llegado, y «Revisar» manda lo MISMO con el mismo `guardadoId`.
+     * ilegible) es [ResultadoYaLlego.SinRespuesta]: puede haber llegado, y otro «Ya llegó» del mismo `guardadoId` es seguro (el SERVIDOR
+     * es idempotente: si ya se convirtió contesta `YA_LLEGO` con el folio y su estado).
      * [totalAceptado] va con el texto `ahora` tal como llegó.
      */
     suspend fun yaLlego(guardadoId: String, totalAceptado: String? = null, quitarBeneficios: List<String>? = null): ResultadoYaLlego {
