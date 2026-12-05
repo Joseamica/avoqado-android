@@ -1264,7 +1264,9 @@ class InventoryCountSyncCoordinatorTest {
         assertEquals("a los 5 s el servidor sigue marcado caído: no sale", 2, transport.advances.size)
         servidor.value = true; runCurrent()
 
-        assertEquals(listOf("venue-a", "venue-b", "venue-a", "venue-b"), transport.advances.map { it.venueId })
+        // El flanco y la pasada de lo vencido salen juntas; el orden entre ellas no importa.
+        assertEquals(2, transport.advances.count { it.venueId == "venue-a" })
+        assertEquals(2, transport.advances.count { it.venueId == "venue-b" })
         assertEquals(8, store.leer("venue-b")?.revision)
         advanceTimeBy(60 * 60_000L); runCurrent()
         assertEquals("subió B: nada más sale solo", 4, transport.advances.size)
@@ -1324,6 +1326,83 @@ class InventoryCountSyncCoordinatorTest {
 
         assertEquals("sale sola a los 5 s", 2, transport.advances.size)
         assertEquals(5, store.leer("venue-a")?.revision)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `D10 una espera que vence sin servidor sale al volver aunque la cola siga ocupada con otro conteo`() = runTest {
+        // Codex código r2 #1: A vence con el servidor marcado caído y el servidor vuelve mientras la pasada de reconexión
+        // sigue esperando la respuesta de B. Ese flanco se junta con el anterior y se pierde; A no puede depender de él.
+        val store = FakeStore(borrador("venue-a", "count-a", revision = 4, lineaId = "line-a"))
+        val servidor = MutableStateFlow(true)
+        val bEmpezo = CompletableDeferred<Unit>()
+        val liberarB = CompletableDeferred<Unit>()
+        var deA = 0
+        val transport = FakeTransport(advance = { venueId, _, _, revision ->
+            if (venueId == "venue-a" && deA++ == 0) {
+                RespuestaHttp(0, "")
+            } else {
+                if (venueId == "venue-b") {
+                    bEmpezo.complete(Unit)
+                    liberarB.await()
+                }
+                RespuestaHttp(200, """{"success":true,"revision":${revision + 1}}""")
+            }
+        })
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity(servidor = servidor))
+        coordinator.start(backgroundScope)
+        runCurrent()
+        assertEquals(1, transport.advances.size)
+        store.guardar(borrador("venue-b", "count-b", revision = 7, lineaId = "line-b"))
+
+        advanceTimeBy(1_000)
+        servidor.value = false; runCurrent()
+        servidor.value = true; runCurrent()
+        bEmpezo.await()
+        assertEquals("A sigue en su espera; B salió y no contesta", listOf("venue-a", "venue-b"), transport.advances.map { it.venueId })
+        servidor.value = false; runCurrent()
+        advanceTimeBy(5_000); runCurrent()
+        servidor.value = true; runCurrent()
+        liberarB.complete(Unit); runCurrent()
+        advanceTimeBy(60 * 60_000L); runCurrent()
+
+        assertEquals("A sube sola al volver el servidor", 2, transport.advances.count { it.venueId == "venue-a" })
+        assertEquals(5, store.leer("venue-a")?.revision)
+        coordinator.stop()
+    }
+
+    @Test
+    fun `D10 la pasada del reloj no repite el 403 que la tecla recibio mientras esperaba turno`() = runTest {
+        // Codex código r2 #2: el reloj vence mientras el guardado de la tecla está en vuelo; la pasada eligió el conteo y
+        // espera su candado. La tecla recibe 403: al tomar el candado, la pasada ya no debe mandarlo.
+        val store = FakeStore(borrador("venue-a", "count-a", revision = 4, lineaId = "line-a"))
+        val liberar = CompletableDeferred<Unit>()
+        var veces = 0
+        val transport = FakeTransport(advance = { _, _, _, _ ->
+            when (veces++) {
+                0 -> RespuestaHttp(429, "{}")
+                1 -> {
+                    liberar.await()
+                    RespuestaHttp(403, """{"message":"sin permiso"}""")
+                }
+                else -> RespuestaHttp(403, """{"message":"sin permiso"}""")
+            }
+        })
+        val coordinator = InventoryCountSyncCoordinator(store, transport, connectivity())
+        coordinator.start(backgroundScope)
+        runCurrent()
+        assertEquals(1, transport.advances.size)
+
+        advanceTimeBy(4_000); runCurrent()
+        val tecla = launch { coordinator.sincronizarAvanceAhora("venue-a", "count-a") }
+        runCurrent()
+        assertEquals(2, transport.advances.size)
+        advanceTimeBy(1_000); runCurrent()
+        liberar.complete(Unit); runCurrent()
+        tecla.join()
+        advanceTimeBy(60 * 60_000L); runCurrent()
+
+        assertEquals("el 403 de la tecla no se repite solo", 2, transport.advances.size)
         coordinator.stop()
     }
 

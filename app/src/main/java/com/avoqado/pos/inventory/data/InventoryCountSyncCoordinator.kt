@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -128,10 +129,17 @@ class InventoryCountSyncCoordinator @Inject constructor(
         val estaGeneracion = generation
         sessionJob?.cancel()
         olvidarEsperas()
+        val disponible = combine(
+            connectivityMonitor.isConnected,
+            connectivityMonitor.isServerReachable,
+        ) { red, servidor -> red && servidor }
         val nuevaSesion = scope.launch(start = CoroutineStart.LAZY) {
             launch {
                 vencidas.collect {
-                    if (hayConexion()) drainAll(estaGeneracion, soloVencidas = true)
+                    // Codex código r2 #1: si vence sin servidor, espera a que vuelva (lee el estado, no el flanco: el flanco
+                    // se pierde si llega mientras otra pasada sigue esperando una respuesta).
+                    disponible.first { it }
+                    drainAll(estaGeneracion, soloVencidas = true)
                 }
             }
             launch {
@@ -139,10 +147,7 @@ class InventoryCountSyncCoordinator @Inject constructor(
                 connectivityMonitor.isConnected.collect { if (!it) olvidarEsperas() }
             }
             launch {
-                combine(
-                    connectivityMonitor.isConnected,
-                    connectivityMonitor.isServerReachable,
-                ) { red, servidor -> red && servidor }
+                disponible
                     .distinctUntilChanged()
                     .collect { disponible ->
                         if (disponible) drainAll(estaGeneracion)
@@ -205,18 +210,15 @@ class InventoryCountSyncCoordinator @Inject constructor(
                 .mapNotNull(BorradorDeConteo::countId)
             val countIds = (listOfNotNull(store.leer(venueId)?.countId) + conteosEnMemoria).distinct()
             for (countId in countIds) {
-                if (cancelaciones.none { it.countId == countId } &&
-                    (!soloVencidas || pasajerasSeguidas.containsKey(llaveDeAvance(venueId, countId)))
-                ) {
-                    sincronizarAvance(venueId, countId, expectedGeneration)
+                if (cancelaciones.none { it.countId == countId }) {
+                    sincronizarAvance(venueId, countId, expectedGeneration, soloVencida = soloVencidas)
                 }
             }
             val soltadas = mutableListOf<String>()
             for (cancelacion in cancelaciones) {
                 currentCoroutineContext().ensureActive()
                 if (!generacionVigente(expectedGeneration)) return@withLock
-                if (soloVencidas && !pasajerasSeguidas.containsKey(llaveDeDescarte(venueId, cancelacion.countId))) continue
-                if (sincronizarCancelacion(cancelacion, expectedGeneration)) soltadas += cancelacion.countId
+                if (sincronizarCancelacion(cancelacion, expectedGeneration, soloVencida = soloVencidas)) soltadas += cancelacion.countId
             }
             // hz:7dc9092c:D17 — salió de la cola SIN cancelar (rechazada o soltada): ya no es barrera y el avance de
             // ese conteo sale en esta misma pasada (también en la del temporizador, D10). Una que sí canceló (2xx) no
@@ -336,12 +338,13 @@ class InventoryCountSyncCoordinator @Inject constructor(
         expectedGeneration: Long,
         snapshotEnMemoria: BorradorDeConteo? = null,
         emitir: Boolean = true,
+        soloVencida: Boolean = false,
     ): ResultadoDeAvanceCoordinado? = lockPara(venueId, countId).withLock {
         if (!generacionVigente(expectedGeneration) || !hayConexion()) return@withLock null
         if (store.cancelacionesPendientes(venueId).any { it.countId == countId }) return@withLock null
         val llave = llaveDeAvance(venueId, countId)
         // D10: dentro del candado, para que una pasada que esperaba turno no se salte una espera recién armada.
-        if (emitir && !puedeSalirDeLaCola(llave)) return@withLock null
+        if (emitir && !puedeSalirDeLaCola(llave, soloVencida)) return@withLock null
         val seleccionado = seleccionarBorrador(venueId, countId, snapshotEnMemoria) ?: return@withLock null
         val draft = seleccionado.borrador
         if (draft.conflictoRevision != null) return@withLock null
@@ -394,6 +397,7 @@ class InventoryCountSyncCoordinator @Inject constructor(
     private suspend fun sincronizarCancelacion(
         cancelacion: CancelacionPendienteDeConteo,
         expectedGeneration: Long,
+        soloVencida: Boolean = false,
     ): Boolean = lockPara(cancelacion.venueId, cancelacion.countId).withLock {
         if (!generacionVigente(expectedGeneration)) return@withLock false
         val vigente = store.cancelacionesPendientes(cancelacion.venueId)
@@ -402,7 +406,7 @@ class InventoryCountSyncCoordinator @Inject constructor(
         if (noPuedeSalir(vigente)) return@withLock store.quitarCancelacionPendiente(vigente.venueId, vigente.countId)
         if (!hayConexion()) return@withLock false
         val llave = llaveDeDescarte(vigente.venueId, vigente.countId)
-        if (!puedeSalirDeLaCola(llave)) return@withLock false
+        if (!puedeSalirDeLaCola(llave, soloVencida)) return@withLock false
         val expectedRevision = vigente.expectedRevision ?: return@withLock false
         val respuesta = remote.cancelStockCount(
             vigente.venueId,
@@ -843,8 +847,12 @@ class InventoryCountSyncCoordinator @Inject constructor(
     private fun llaveDeAvance(venueId: String, countId: String) = "avance\u0000" + clave(venueId, countId)
     private fun llaveDeDescarte(venueId: String, countId: String) = "descarte\u0000" + clave(venueId, countId)
 
-    /** D10: sin espera viva. Sólo lo consultan las pasadas de la cola; la tecla de la persona sale siempre. */
-    private fun puedeSalirDeLaCola(llave: String) = esperas[llave]?.isActive != true
+    /**
+     * D10: sin espera viva y, en la pasada del reloj, todavía vencida (Codex código r2 #2: la tecla pudo recibir un 403 mientras
+     * la pasada esperaba el candado). Sólo lo consultan las pasadas de la cola; la tecla de la persona sale siempre.
+     */
+    private fun puedeSalirDeLaCola(llave: String, soloVencida: Boolean) =
+        esperas[llave]?.isActive != true && (!soloVencida || pasajerasSeguidas.containsKey(llave))
 
     /**
      * D10: una pasajera suma un intento y arranca SU temporizador; cualquier otra respuesta la olvida. Una respuesta que llega
