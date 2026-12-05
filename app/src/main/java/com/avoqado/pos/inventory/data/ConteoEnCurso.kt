@@ -209,6 +209,13 @@ object ConteoEnCurso {
     fun notaPendienteDeEnviar(borrador: BorradorDeConteo): Boolean =
         borrador.notaPendienteDeEnviar ?: borrador.nota.isNotBlank()
 
+    /**
+     * hz:7dc9092c:D10 — el servidor no contestó (o se cortó el cuerpo), falló, o pidió esperar («se está aplicando»): la cola
+     * lo vuelve a mandar sola, con espera. Un rechazo de negocio, un permiso, un 404 o un conflicto no son pasajeros.
+     */
+    fun esPasajera(r: RespuestaHttp): Boolean =
+        r.code == 0 || r.code in 500..599 || r.code == 408 || r.code == 429 || r.codigo == CODIGO_APLICANDO
+
     fun puedeReintentarConfirmacion(borrador: BorradorDeConteo): Boolean =
         borrador.revisionConPutFinalConfirmado != null &&
             borrador.revision == borrador.revisionConPutFinalConfirmado &&
