@@ -98,7 +98,7 @@ class CierreConFondoFlujoTest {
         val corte = runBlocking { vm.closeSession(350050, null, 100000) }!!
         coVerify { repo.closeSession(caja.id, 350050, CierreConFondo.notaDelCierre(null, CuentaDelCierre(350050, 100000))) }
         assertEquals(CuentaDelCierre(350050, 100000), corte.cuenta)
-        val esperadas = PreferenciasDelCierre(prendido = true, fondoCents = 100000, quedoCents = 100000)
+        val esperadas = PreferenciasDelCierre(prendido = true, fondoCents = 100000, quedoCents = 100000, quedoDeLaCaja = caja.id)
         assertEquals(esperadas, vm.preferenciasDelCierre.value)
         assertEquals(esperadas, PreferenciasDelCierre.fromJson(guardado[llave]))
     }
@@ -225,6 +225,59 @@ class CierreConFondoFlujoTest {
         assertNull(corte.cuenta)
         assertEquals(antes, vm.preferenciasDelCierre.value)
         assertEquals(antes, PreferenciasDelCierre.fromJson(guardado[llave]))
+    }
+
+    @Test
+    fun `cierre rechazado con el interruptor apagado no borra lo recordado`() {
+        val antes = PreferenciasDelCierre(true, 100000, 100000, "caja-previa")
+        conPreferencias(antes)
+        every { repo.cierreRechazado(caja.id) } returns true
+        val vm = vm()
+        runBlocking { vm.closeSession(350050, "x", null) }
+        assertEquals(antes, vm.preferenciasDelCierre.value)
+        assertEquals(antes, PreferenciasDelCierre.fromJson(guardado[llave]))
+    }
+
+    @Test
+    fun `cierre bueno con fondo recuerda de que caja salio`() {
+        val vm = vm()
+        runBlocking { vm.closeSession(350050, null, 100000) }
+        assertEquals(caja.id, vm.preferenciasDelCierre.value.quedoDeLaCaja)
+        assertEquals(caja.id, PreferenciasDelCierre.fromJson(guardado[llave]).quedoDeLaCaja)
+        assertEquals(100000, vm.recordatorioDeApertura())
+    }
+
+    @Test
+    fun `cierre bueno sin fondo olvida lo que quedo y de que caja`() {
+        conPreferencias(PreferenciasDelCierre(true, 100000, 100000, "caja-previa"))
+        val vm = vm()
+        runBlocking { vm.closeSession(350050, null, null) }
+        assertEquals(PreferenciasDelCierre(false, 100000, null, null), PreferenciasDelCierre.fromJson(guardado[llave]))
+    }
+
+    @Test
+    fun `el recordatorio se descarta y se borra si su caja se rechazo despues`() {
+        val vm = vm()
+        runBlocking { vm.closeSession(350050, null, 100000) }
+        every { repo.cierreRechazado(caja.id) } returns true
+        assertNull(vm.recordatorioDeApertura())
+        val p = PreferenciasDelCierre.fromJson(guardado[llave])
+        assertNull(p.quedoCents)
+        assertNull(p.quedoDeLaCaja)
+        assertEquals(100000, p.fondoCents)
+    }
+
+    @Test
+    fun `el recordatorio se descarta si la caja la cerro otro aparato o sola`() {
+        conPreferencias(PreferenciasDelCierre(true, 100000, 100000, "caja-previa"))
+        every { repo.laCerroOtroAparato("caja-previa") } returns true
+        val vm = vm()
+        assertNull(vm.recordatorioDeApertura())
+        assertNull(PreferenciasDelCierre.fromJson(guardado[llave]).quedoCents)
+        conPreferencias(PreferenciasDelCierre(true, 100000, 100000, "caja-sola"))
+        every { repo.seCerroSola("caja-sola") } returns true
+        val vm2 = vm()
+        assertNull(vm2.recordatorioDeApertura())
     }
 
     @Test

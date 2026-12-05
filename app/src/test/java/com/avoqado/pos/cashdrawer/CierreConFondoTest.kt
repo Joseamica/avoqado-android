@@ -62,6 +62,20 @@ class CierreConFondoTest {
     }
 
     @Test
+    fun `las preferencias viajan con la caja de la que salio lo que quedo`() {
+        val p = PreferenciasDelCierre(true, 100_000, 100_000, "caja-1")
+        assertEquals(p, PreferenciasDelCierre.fromJson(p.toJson()))
+        assertEquals(PreferenciasDelCierre(true, 5, 7, null), PreferenciasDelCierre.fromJson("{\"prendido\":true,\"fondoCents\":5,\"quedoCents\":7}"))
+    }
+
+    @Test
+    fun `la nota sólo vale con importes exactamente como los escribe la app`() {
+        assertNull(CierreConFondo.cuentaDeLaNota("Contó \$001,000.00 · Fondo para mañana: \$1,000.00 · Para retirar: \$0.00"))
+        assertNull(CierreConFondo.cuentaDeLaNota("Contó \$0,500.00 · Fondo para mañana: \$500.00 · Para retirar: \$0.00"))
+        assertEquals(CuentaDelCierre(0, 0), CierreConFondo.cuentaDeLaNota("Contó \$0.00 · Fondo para mañana: \$0.00 · Para retirar: \$0.00"))
+    }
+
+    @Test
     fun `alcanza y dice cuanto retirar`() {
         assertEquals(250_050, alcanza.retiroCents)
         assertEquals(100_000, alcanza.quedaCents)

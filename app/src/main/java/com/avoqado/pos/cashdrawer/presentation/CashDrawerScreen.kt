@@ -223,7 +223,7 @@ private fun TabletCashDrawerLayout(
                 showOpenSheet = false
             },
             onDismiss = { showOpenSheet = false },
-            recordatorioCents = preferenciasDelCierre.quedoCents,
+            recordatorioCents = viewModel.recordatorioDeApertura(),
         )
     }
 
@@ -584,7 +584,7 @@ private fun PhoneCashDrawerLayout(
                 showOpenSheet = false
             },
             onDismiss = { showOpenSheet = false },
-            recordatorioCents = preferenciasDelCierre.quedoCents,
+            recordatorioCents = viewModel.recordatorioDeApertura(),
         )
     }
 

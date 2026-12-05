@@ -30,11 +30,14 @@ data class PreferenciasDelCierre(
     val fondoCents: Int? = null,
     /** Cuánto calculó dejar el último cierre (para el recordatorio al abrir). */
     val quedoCents: Int? = null,
+    /** El id de la caja cuyo cierre calculó [quedoCents]: el recordatorio sólo vale mientras ESA caja siga bien cerrada. */
+    val quedoDeLaCaja: String? = null,
 ) {
     fun toJson(): String = buildJsonObject {
         put("prendido", JsonPrimitive(prendido))
         put("fondoCents", fondoCents?.let { JsonPrimitive(it) } ?: JsonNull)
         put("quedoCents", quedoCents?.let { JsonPrimitive(it) } ?: JsonNull)
+        put("quedoDeLaCaja", quedoDeLaCaja?.let { JsonPrimitive(it) } ?: JsonNull)
     }.toString()
 
     companion object {
@@ -47,6 +50,7 @@ data class PreferenciasDelCierre(
                     prendido = o["prendido"]?.jsonPrimitive?.booleanOrNull ?: false,
                     fondoCents = o["fondoCents"]?.jsonPrimitive?.intOrNull,
                     quedoCents = o["quedoCents"]?.jsonPrimitive?.intOrNull,
+                    quedoDeLaCaja = o["quedoDeLaCaja"]?.jsonPrimitive?.contentOrNull,
                 )
             } catch (e: Exception) {
                 PreferenciasDelCierre()
@@ -142,7 +146,9 @@ object CierreConFondo {
         val (c, y, x) = m.destructured.let { Triple(centavos(it.component1()), centavos(it.component2()), centavos(it.component3())) }
         if (c == null || y == null || x == null) return null
         val cuenta = CuentaDelCierre(c, y)
-        return if (x == cuenta.retiroCents) cuenta else null
+        // Exactamente como lo escribe `pesos()`: sin ceros de más ni comas fuera de lugar.
+        val comoSeEscribe = m.groupValues.drop(1).map { "$" + it } == listOf(p(c), p(y), p(x))
+        return if (comoSeEscribe && x == cuenta.retiroCents) cuenta else null
     }
 
     private fun centavos(s: String): Int? = s.replace(",", "").replace(".", "").toIntOrNull()
