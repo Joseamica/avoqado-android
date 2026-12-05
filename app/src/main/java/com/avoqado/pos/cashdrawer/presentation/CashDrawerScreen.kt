@@ -123,6 +123,8 @@ private fun TabletCashDrawerLayout(
     var reportId by remember { mutableStateOf<String?>(null) }
     // Cierre con fondo (D6): la cuenta que confirmó la hoja, sólo mientras sale el corte recién cerrado (nunca del historial).
     var reportCuenta by remember { mutableStateOf<CuentaDelCierre?>(null) }
+    // Y si QUIEN CERRÓ podía sacar el retiro: se captura al cerrar, no se vuelve a preguntar por quien esté dentro ahora.
+    var reportPuedeRetirar by remember { mutableStateOf(true) }
 
     // Codex llave r3 #5: la marca de «Tu conteo no se guardó» puede nacer con la pantalla abierta (la sincronización recibió el
     // 409): el aviso sale en ese momento. El corte en pantalla se actualiza solo.
@@ -132,10 +134,11 @@ private fun TabletCashDrawerLayout(
     // Show DailyReportView if active
     val idDelCorte = reportId
     if (showDailyReport && idDelCorte != null) {
-        val enPantalla = CorteDeCajaEnPantalla(viewModel, idDelCorte, drawerError, reportCuenta) {
+        val enPantalla = CorteDeCajaEnPantalla(viewModel, idDelCorte, drawerError, reportCuenta, reportPuedeRetirar) {
             showDailyReport = false
             reportId = null
             reportCuenta = null
+            reportPuedeRetirar = true
         }
         if (enPantalla) return
     }
@@ -204,6 +207,7 @@ private fun TabletCashDrawerLayout(
                 onSessionTap = { session ->
                     reportId = session.id
                     reportCuenta = null
+                    reportPuedeRetirar = true
                     showDailyReport = true
                 },
             )
@@ -264,6 +268,7 @@ private fun TabletCashDrawerLayout(
                     if (corte != null && !corte.yaLaHabiaCerradoOtroAparato) {
                         reportId = corte.sessionId
                         reportCuenta = corte.cuenta
+                        reportPuedeRetirar = viewModel.puedeRetirarAhora()
                         showDailyReport = true
                     }
                 }
@@ -284,6 +289,7 @@ private fun CorteDeCajaEnPantalla(
     sessionId: String,
     drawerError: String?,
     cuentaRecienCerrada: CuentaDelCierre?,
+    puedeRetirar: Boolean,
     onDismiss: () -> Unit,
 ): Boolean {
     val fuente = remember(sessionId) { viewModel.corte(sessionId) }
@@ -313,7 +319,7 @@ private fun CorteDeCajaEnPantalla(
         onRetryBreakdown = { viewModel.loadTenderBreakdown(caja.openedAt, caja.closedAt ?: System.currentTimeMillis()) },
         sinConfirmar = corte.estado.porConfirmar,
         cuentaRecienCerrada = cuentaRecienCerrada,
-        puedeRetirar = viewModel.puedeRetirarAhora(),
+        puedeRetirar = puedeRetirar,
         onPrint = { viewModel.printCorte(sessionId = caja.id, tenders = tenderBreakdown, venueName = viewModel.venueName) },
         onDismiss = onDismiss,
     )
@@ -460,6 +466,8 @@ private fun PhoneCashDrawerLayout(
     var reportId by remember { mutableStateOf<String?>(null) }
     // Cierre con fondo (D6): la cuenta que confirmó la hoja, sólo mientras sale el corte recién cerrado (nunca del historial).
     var reportCuenta by remember { mutableStateOf<CuentaDelCierre?>(null) }
+    // Y si QUIEN CERRÓ podía sacar el retiro: se captura al cerrar, no se vuelve a preguntar por quien esté dentro ahora.
+    var reportPuedeRetirar by remember { mutableStateOf(true) }
 
     // Codex llave r3 #5: la marca de «Tu conteo no se guardó» puede nacer con la pantalla abierta (la sincronización recibió el
     // 409): el aviso sale en ese momento. El corte en pantalla se actualiza solo.
@@ -469,10 +477,11 @@ private fun PhoneCashDrawerLayout(
     // Show DailyReportView if active
     val idDelCorte = reportId
     if (showDailyReport && idDelCorte != null) {
-        val enPantalla = CorteDeCajaEnPantalla(viewModel, idDelCorte, drawerError, reportCuenta) {
+        val enPantalla = CorteDeCajaEnPantalla(viewModel, idDelCorte, drawerError, reportCuenta, reportPuedeRetirar) {
             showDailyReport = false
             reportId = null
             reportCuenta = null
+            reportPuedeRetirar = true
         }
         if (enPantalla) return
     }
@@ -515,6 +524,7 @@ private fun PhoneCashDrawerLayout(
                     onSessionTap = { session ->
                         reportId = session.id
                         reportCuenta = null
+                        reportPuedeRetirar = true
                         showDailyReport = true
                     },
                 )
@@ -618,6 +628,7 @@ private fun PhoneCashDrawerLayout(
                     if (corte != null && !corte.yaLaHabiaCerradoOtroAparato) {
                         reportId = corte.sessionId
                         reportCuenta = corte.cuenta
+                        reportPuedeRetirar = viewModel.puedeRetirarAhora()
                         showDailyReport = true
                     }
                 }

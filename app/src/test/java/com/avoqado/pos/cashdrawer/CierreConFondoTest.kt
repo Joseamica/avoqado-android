@@ -147,6 +147,14 @@ class CierreConFondoTest {
     }
 
     @Test
+    fun `recuadro de quien no puede retirar manda entregar al gerente`() {
+        assertEquals(
+            "Entrega \$2,500.50 al gerente. Quedan \$1,000.00 de fondo para mañana.",
+            CierreConFondo.textoDelRecuadro(alcanza, false, null),
+        )
+    }
+
+    @Test
     fun `recuadro de caja que cerro otro aparato no da orden`() {
         val texto = CierreConFondo.textoDelRecuadro(alcanza, true, CorteTicketBuilder.conteoNoGuardado(seCerroSola = false))
         assertEquals("No retires nada: esta caja ya la había cerrado otro aparato.", texto)

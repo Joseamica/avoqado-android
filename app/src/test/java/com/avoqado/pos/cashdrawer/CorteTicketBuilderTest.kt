@@ -779,13 +779,14 @@ class CorteTicketBuilderTest {
     )
     private val propinaEnEfectivo = listOf(CashDrawerRepository.TenderRow("CASH", 60_000, tipsCents = 50_000))
 
+    private fun renglon(t: String, etiqueta: String): String =
+        t.lines().first { it.contains(etiqueta) }.trimEnd()
+
     @Test
     fun `corte con fondo registra fondo y retiro sin ordenes`() {
         val t = papel(session = conFondo)
-        assertTrue(t.contains("Fondo para mañana"))
-        assertTrue(t.contains("\$1,000.00"))
-        assertTrue(t.contains("Retiro calculado"))
-        assertTrue(t.contains("\$2,500.50"))
+        assertTrue(renglon(t, "Fondo para mañana").endsWith("\$1,000.00"))
+        assertTrue(renglon(t, "Retiro calculado").endsWith("\$2,500.50"))
         assertFalse(t.contains("Retira"))
         assertFalse(t.contains("Entrega"))
     }
@@ -793,8 +794,7 @@ class CorteTicketBuilderTest {
     @Test
     fun `conteo corregido despues conserva el calculo`() {
         val t = papel(session = conFondo.copy(actualAmountCents = 360_050))
-        assertTrue(t.contains("Retiro calculado"))
-        assertTrue(t.contains("\$2,500.50"))
+        assertTrue(renglon(t, "Retiro calculado").endsWith("\$2,500.50"))
     }
 
     @Test

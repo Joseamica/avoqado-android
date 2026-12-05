@@ -200,4 +200,16 @@ class CierreConFondoFlujoTest {
         lista = false; rol = ROLES_RETIRAR.first()
         assertTrue(vm().puedeRetirarAhora())
     }
+
+    @Test
+    fun `las dos pantallas capturan la cuenta al cerrar y la borran en el historial`() {
+        val pantalla = java.io.File("src/main/java/com/avoqado/pos/cashdrawer/presentation/CashDrawerScreen.kt").readText()
+        fun veces(texto: String) = Regex(Regex.escape(texto)).findAll(pantalla).count()
+        assertEquals(2, veces("reportCuenta = corte.cuenta"))
+        assertEquals(2, veces("reportPuedeRetirar = viewModel.puedeRetirarAhora()"))
+        // En el historial: la cuenta y el permiso se limpian junto con el id de la caja tocada.
+        val tocadas = Regex("reportId = session\\.id\\s+reportCuenta = null\\s+reportPuedeRetirar = true").findAll(pantalla).count()
+        assertEquals(2, tocadas)
+        assertFalse(pantalla.contains("puedeRetirar = viewModel.puedeRetirarAhora()"))
+    }
 }
