@@ -238,4 +238,36 @@ class CashDrawerCorteDeUnaFuenteTest {
         assertFalse("sin mezclar: no inventa un sobrante con los movimientos viejos: $papel", papel.contains("Sobrante"))
         assertFalse(papel, papel.contains("Faltante"))
     }
+
+    /**
+     * Codex llave r5 #5: la CAJERA entra a Caja con `/current` caído («Sin conexión» en la caja abierta), cuenta $480 y el SERVIDOR
+     * acepta el cierre con su corte completo. El detalle, la tarjeta y el papel salen confirmados («Faltante $20.00»), no «Sin
+     * conexión» ni «Diferencia por confirmar» por aquella consulta vieja.
+     */
+    @Test
+    fun `r6 5 un cierre aceptado con el 200 completo sale confirmado aunque antes fallara current`() {
+        dao.insertSessionBlocking(sesionLocal(caja, openedAt = haceMinutos(120), startingAmountCents = 50_000))
+        val vm = vm() // sin ruta de /current: la consulta falla
+        assertFalse("la caja abierta se ve sin confirmar", vm.confirmadoConServidor.value)
+        assertEquals(caja, vm.currentSession.value?.id)
+        vm.abrirHojaDeCierre()
+        rutas["/cash-drawer/close"] = 200 to """{"success":true,"data":{
+            "id":"$caja","venueId":"$VENUE_ID","deviceName":"Sunmi D3","status":"CLOSED",
+            "openedByStaffId":"staff-1","openedByName":"Ana Ruiz","openedAt":"${isoDe(haceMinutos(120))}","startingAmount":500.00,
+            "closedByStaffId":"staff-1","closedByName":"Ana Ruiz","closedAt":"${isoDe(haceMinutos(1))}",
+            "actualAmount":480.00,"overShort":-20.00,"closingNote":null,"events":[]}}"""
+
+        val cerrada = runBlocking { vm.closeSession(48_000, null) }!!
+
+        val detalle = runBlocking { vm.corte(cerrada.sessionId).first() }!!
+        assertFalse("el detalle sale confirmado", detalle.estado.porConfirmar)
+        assertFalse("la tarjeta también", runBlocking { vm.historial().first() }.single { it.caja.id == caja }.estado.porConfirmar)
+
+        vm.printCorte(cerrada.sessionId, tenders = emptyList(), venueName = "Un negocio")
+        vm.esperarSuTrabajo()
+        val papel = papeles.singleOrNull() ?: error("sin papel: ${vm.printCorteResult.value}")
+        assertFalse("el papel no dice sin conexión: $papel", papel.contains("SIN CONEXI"))
+        assertFalse(papel, papel.contains("por confirmar"))
+        assertTrue(papel, papel.contains("Faltante"))
+    }
 }

@@ -244,6 +244,7 @@ private fun TabletCashDrawerLayout(
             expectedAmountCents = expectedCents,
             retiros = ConteoSospechoso.retirosDelDia(eventsForReport),
             efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
+            cerrando = viewModel.cerrandoCaja.collectAsState().value,
             onConfirm = { actualCents, note ->
                 scope.launch {
                     // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no
@@ -586,6 +587,7 @@ private fun PhoneCashDrawerLayout(
             expectedAmountCents = expectedCents,
             retiros = ConteoSospechoso.retirosDelDia(eventsForReport),
             efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
+            cerrando = viewModel.cerrandoCaja.collectAsState().value,
             onConfirm = { actualCents, note ->
                 scope.launch {
                     // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no

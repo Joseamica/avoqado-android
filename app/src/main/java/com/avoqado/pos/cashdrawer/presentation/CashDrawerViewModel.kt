@@ -36,7 +36,6 @@ import com.avoqado.pos.printing.data.model.PrinterRole
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -214,12 +213,10 @@ class CashDrawerViewModel @Inject constructor(
     /**
      * El corte de una caja, de la ÚNICA fuente ([CashDrawerRepository.corte]; Codex llave r4 #3, #5 y #6): la hoja que se abre al
      * cerrar, el detalle desde Historial y el papel enseñan lo mismo. Vivo: si a media pantalla llega el 409, el 200 corto o el corte
-     * oficial, cambia solo. Si la última consulta al servidor no llegó, también dice «por confirmar».
+     * oficial, cambia solo. «Por confirmar» lo decide esa fuente con lo de ESA caja, no la última consulta de la caja abierta
+     * (Codex llave r5 #5: un `/current` caído antes de un cierre aceptado dejaba el corte oficial en «Sin conexión»).
      */
-    fun corte(sessionId: String): Flow<CashDrawerRepository.CorteDeLaCaja?> =
-        combine(repository.corte(sessionId), confirmadoConServidor) { corte, confirmado ->
-            corte?.let { if (confirmado) it else it.copy(estado = it.estado.copy(porConfirmar = true)) }
-        }
+    fun corte(sessionId: String): Flow<CashDrawerRepository.CorteDeLaCaja?> = repository.corte(sessionId)
 
     /** Las tarjetas del historial, de la misma regla que [corte]. */
     fun historial(): Flow<List<CashDrawerRepository.CajaCerrada>> = repository.historial()
@@ -744,8 +741,21 @@ class CashDrawerViewModel @Inject constructor(
         cajaContada = _currentSession.value?.id
     }
 
-    /** `null` = no se pudo cerrar; el motivo queda en [errorMessage]. */
+    /** El cierre va en camino: la hoja apaga su botón. Al terminar sin cerrar, se prende otra vez con el importe capturado. */
+    private val _cerrandoCaja = MutableStateFlow(false)
+    val cerrandoCaja: StateFlow<Boolean> = _cerrandoCaja.asStateFlow()
+
+    /** `null` = no se pudo cerrar; el motivo queda en [errorMessage]. Un segundo toque con el cierre en vuelo no hace nada. */
     suspend fun closeSession(actualAmountCents: Int, note: String?): CorteCerrado? {
+        if (!_cerrandoCaja.compareAndSet(expect = false, update = true)) return null
+        return try {
+            cerrarLaCajaContada(actualAmountCents, note)
+        } finally {
+            _cerrandoCaja.value = false
+        }
+    }
+
+    private suspend fun cerrarLaCajaContada(actualAmountCents: Int, note: String?): CorteCerrado? {
         val caja = cajaContada ?: run {
             errorMessage.value = "No hay una caja abierta en este aparato."
             return null

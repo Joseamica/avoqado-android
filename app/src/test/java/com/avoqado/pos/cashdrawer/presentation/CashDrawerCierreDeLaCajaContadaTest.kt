@@ -21,12 +21,16 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -207,5 +211,37 @@ class CashDrawerCierreDeLaCajaContadaTest {
         coEvery { repo.closeSession(any(), any(), any()) } answers { CierreDeLaCaja(cajaA.copy(status = "CLOSED"), false) }
         assertEquals("el reintento cierra la misma caja", cajaA.id, runBlocking { vm.closeSession(450_000, null) }?.sessionId)
         coVerify(exactly = 2) { repo.closeSession(cajaA.id, 450_000, null) }
+    }
+
+    /** Codex llave r5 #4: con el cierre en vuelo el botón se apaga y un segundo toque no manda otro; si la cola falla, se prende otra vez. */
+    @Test
+    fun `r6 4 el boton se apaga mientras cierra y vuelve a prenderse si la cola no guardo`() {
+        val vm = vm()
+        vm.abrirHojaDeCierre()
+        val suelta = CompletableDeferred<Unit>()
+        coEvery { repo.closeSession(any(), any(), any()) } coAnswers { suelta.await(); throw CashDrawerRepository.CierreNoGuardado() }
+
+        runBlocking {
+            val primero = async(Dispatchers.Unconfined) { vm.closeSession(450_000, null) }
+            assertTrue("el botón se apaga mientras cierra", vm.cerrandoCaja.value)
+            assertNull("un segundo toque no manda otro cierre", vm.closeSession(450_000, null))
+            suelta.complete(Unit)
+            assertNull(primero.await())
+        }
+
+        assertFalse("la hoja vuelve a prender «Cerrar caja»", vm.cerrandoCaja.value)
+        assertEquals("No se pudo guardar el cierre. Intenta de nuevo.", vm.errorMessage.value)
+        coVerify(exactly = 1) { repo.closeSession(cajaA.id, 450_000, null) }
+    }
+
+    /** La hoja apaga su botón con [CashDrawerViewModel.cerrandoCaja] y no con una bandera propia que nunca se reinicia. */
+    @Test
+    fun `r6 4 la hoja usa el estado del viewmodel y sigue abierta con su importe si el cierre falla`() {
+        val hoja = java.io.File("src/main/java/com/avoqado/pos/cashdrawer/presentation/CloseDrawerSheet.kt").readText()
+        val pantalla = java.io.File("src/main/java/com/avoqado/pos/cashdrawer/presentation/CashDrawerScreen.kt").readText()
+        assertTrue(hoja.contains("enabled = !cerrando && amountText"))
+        assertFalse("sin bandera local que se queda apagada", hoja.contains("var closed"))
+        assertEquals("los dos layouts pasan el estado", 2, Regex("""cerrando = viewModel\.cerrandoCaja\.collectAsState\(\)\.value""").findAll(pantalla).count())
+        assertEquals("la hoja sólo se cierra con un corte", 2, Regex("""if \(corte != null\) showCloseSheet = false""").findAll(pantalla).count())
     }
 }
