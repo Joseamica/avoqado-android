@@ -37,8 +37,9 @@ class InventoryRepositoryRecepcionTest {
 
     @Before
     fun setUp() {
-        server.start()
-        System.setProperty("avoqado.test.baseUrl", server.url("/api/v1").toString().trimEnd('/'))
+        // 127.0.0.1 literal: en GitHub «localhost» tiene dos direcciones y, tras una respuesta cortada, OkHttp prueba la otra.
+        server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+        System.setProperty("avoqado.test.baseUrl", "http://127.0.0.1:${server.port}/api/v1")
         val secure = mockk<SecureStorage>(relaxed = true)
         every { secure.venueId } returns "venue-1"
         val client = OkHttpClient.Builder()
