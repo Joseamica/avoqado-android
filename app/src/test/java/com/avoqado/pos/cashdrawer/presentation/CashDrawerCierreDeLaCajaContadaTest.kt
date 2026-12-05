@@ -161,7 +161,7 @@ class CashDrawerCierreDeLaCajaContadaTest {
     }
 
     /**
-     * Sin red el cajero cerró y se fue; el 404 llegó después. Al entrar a Caja se le dice, y sigue pendiente hasta que toque
+     * Sin red el cajero cerró y se fue; el 409 llegó después. Al entrar a Caja se le dice, y sigue pendiente hasta que toque
      * «Entendido»: si la app se cierra antes (otra pantalla, ViewModel nuevo), vuelve a salir. Después, ya no.
      */
     @Test
@@ -243,5 +243,7 @@ class CashDrawerCierreDeLaCajaContadaTest {
         assertFalse("sin bandera local que se queda apagada", hoja.contains("var closed"))
         assertEquals("los dos layouts pasan el estado", 2, Regex("""cerrando = viewModel\.cerrandoCaja\.collectAsState\(\)\.value""").findAll(pantalla).count())
         assertEquals("la hoja sólo se cierra con un corte", 2, Regex("""if \(corte != null\) showCloseSheet = false""").findAll(pantalla).count())
+        assertEquals("Guardando el cierre…", GUARDANDO_EL_CIERRE)
+        assertTrue("W2: el aviso sale con el botón gris", hoja.contains("if (cerrando) {") && hoja.contains("text = GUARDANDO_EL_CIERRE"))
     }
 }

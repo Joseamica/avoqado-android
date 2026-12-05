@@ -40,6 +40,9 @@ import com.avoqado.pos.designsystem.theme.Error
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
+/** Lo que dice la hoja mientras el cierre va en camino ([CashDrawerViewModel.cerrandoCaja]). */
+internal const val GUARDANDO_EL_CIERRE = "Guardando el cierre…"
+
 /** Cuántos retiros se listan en la hoja antes de resumir «y N más». */
 private const val RETIROS_VISIBLES = 4
 
@@ -176,6 +179,16 @@ fun CloseDrawerSheet(
                     text = "Cerrar caja",
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            // W2 (prueba en la D3): con el botón gris la cajera sabe que su toque sí entró y no toca otra vez.
+            if (cerrando) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                Text(
+                    text = GUARDANDO_EL_CIERRE,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

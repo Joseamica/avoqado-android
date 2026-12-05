@@ -322,10 +322,12 @@ internal fun clasificarRespuestaDelServer(
     // El código de negocio se lee ANTES del 409 genérico, que si no se lo tragaría.
     code == 409 && codigoDelServidor == CODIGO_CIERRE_EN_PROCESO -> DestinoDeLaOperacion.REINTENTAR
     code == 409 && kind == "CLOSE" && codigoDelServidor == CODIGO_CAJA_YA_CERRADA -> DestinoDeLaOperacion.YA_CERRADA
-    // El 404 dice lo contrario según la operación: para un CIERRE es "esa caja no existe en la
-    // sucursal" (nada que reintentar, y este conteo NO quedó: hz:de3ca3e4:D1); para un movimiento
-    // es "aún no conozco esa caja", y descartarlo borraría un retiro real.
-    code == 404 -> if (kind == "CLOSE") DestinoDeLaOperacion.YA_CERRADA else DestinoDeLaOperacion.REINTENTAR
+    // El 404 dice lo contrario según la operación: para un CIERRE es "esa caja ya no está abierta" y se da por hecho, igual que
+    // en develop; para un movimiento es "aún no conozco esa caja", y descartarlo borraría un retiro real.
+    // 🔴 hz:de3ca3e4:D1, orden de publicación: el 404 NO es YA_CERRADA aunque el cierre lleve llave. Si esta app sale antes que el
+    // SERVIDOR nuevo, el reintento de una respuesta perdida recibe 404 del servidor viejo y diría «la cerró otro aparato» en falso.
+    // Sólo el 409 `CAJA_YA_CERRADA` pone la marca.
+    code == 404 -> if (kind == "CLOSE") DestinoDeLaOperacion.CONFIRMADA else DestinoDeLaOperacion.REINTENTAR
     code in RECHAZOS_DEFINITIVOS -> DestinoDeLaOperacion.RECHAZADA
     // Todo lo demás se reintenta: sin red (0), 5xx, 408 y 429 ("vas muy rápido" / "se agotó el
     // tiempo"), 401 (token vencido) y cualquier 4xx que no esté en la lista de arriba.
@@ -3014,8 +3016,26 @@ class CashDrawerRepository @Inject constructor(
             // peticiones no salen con la sesión ni a la sucursal de ella: `AuthInterceptor` las frena (`SesionCambiada`), la
             // operación se queda en la cola sin marcarse ni contar intentos y la sube la pasada de quien entró.
             val sello = selloDeLaPasadaEnCurso() ?: secureStorage.generacion
-            withContext(PasadaConSello(sello)) { reproducirPendientesYaConElCandado(ademas) }
+            withContext(PasadaConSello(sello)) {
+                reproducirPendientesYaConElCandado(ademas).also { pedirElHistorialSiQuedoPorConfirmar() }
+            }
         }
+
+    /** Un cierre de esta corrida recibió el 200 corto (sin su corte): se pide `/history` al terminarla (W1). */
+    @Volatile private var historialTrasElCierre = false
+
+    /** W1: trae el corte oficial ya. Si `/history` falla, el corte sigue «por confirmar» y lo trae la siguiente sincronización. */
+    private suspend fun pedirElHistorialSiQuedoPorConfirmar() {
+        if (!historialTrasElCierre) return
+        historialTrasElCierre = false
+        try {
+            syncHistory()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "⚠️ Historial tras el 200 corto sin respuesta: ${e.message}")
+        }
+    }
 
     /**
      * 🔴 UN SOLO VUELO — F2, medido el 5-sep-2026 en una Samsung SM-X133.
@@ -3535,8 +3555,8 @@ class CashDrawerRepository @Inject constructor(
     }
 
     /**
-     * CONFIRMADA = el server aceptó ESTE cierre (2xx; también el reintento del mismo [localId] cuya respuesta se perdió). YA_CERRADA =
-     * 409 `CAJA_YA_CERRADA` (otro aparato, el panel o el cierre automático) o 404 (la caja no existe en la sucursal): este conteo no
+     * CONFIRMADA = el server aceptó ESTE cierre (2xx; también el reintento del mismo [localId] cuya respuesta se perdió) o contestó
+     * 404, como en develop. YA_CERRADA = sólo el 409 `CAJA_YA_CERRADA` (otro aparato, el panel o el cierre automático): este conteo no
      * quedó y se deja aquí la marca durable antes de volver. REINTENTAR = sin red, 5xx, o 409 porque otra terminal la está cerrando.
      */
     private suspend fun fireApiClose(sessionId: String, actualAmountCents: Int, note: String?, localId: String?): DestinoDeLaOperacion {
@@ -3559,15 +3579,19 @@ class CashDrawerRepository @Inject constructor(
                 response.code to (response.body?.string() ?: "")
             }
 
-            // Un cierre SIN llave (encolado antes de esta versión) no sabe distinguir su respuesta perdida de un cierre ajeno: su 404
-            // se queda como en develop, confirmado con el conteo local, sin marca ni aviso. YA_CERRADA sólo sale de un cierre con llave.
-            val destino = if (localId == null && code == 404) DestinoDeLaOperacion.CONFIRMADA else clasificarRespuestaDelServer("CLOSE", code, codigoDeNegocio(body))
+            // Un 404 se confirma como en develop, con o sin llave ([clasificarRespuestaDelServer]); sólo el 409 pone YA_CERRADA.
+            val destino = clasificarRespuestaDelServer("CLOSE", code, codigoDeNegocio(body))
             destino.also {
                 when (it) {
                     DestinoDeLaOperacion.CONFIRMADA -> {
                         // Codex llave r3 #2: el 200 corto del reintento (sin importes ni movimientos) confirma el cierre, pero el corte
                         // sigue siendo la copia local, que puede no tener lo que otro aparato registró: «por confirmar» hasta /history.
-                        if (code in 200..299 && !adoptarCajaCerrada(sessionId, body, fotoDeAntes)) marcarCortePorVerificar(sessionId)
+                        if (code in 200..299 && !adoptarCajaCerrada(sessionId, body, fotoDeAntes)) {
+                            marcarCortePorVerificar(sessionId)
+                            // W1 (prueba en la D3): el corte oficial se pide al terminar ESTA corrida de la cola, sin esperar a que la
+                            // cajera vuelva a entrar a «Caja» ([pedirElHistorialSiQuedoPorConfirmar]).
+                            historialTrasElCierre = true
+                        }
                         Log.d(TAG, "✅ Cierre aceptado por el server ($sessionId, $code)")
                     }
                     DestinoDeLaOperacion.RECHAZADA -> Log.e(TAG, "🛑 Cierre RECHAZADO por el server ($code) — $body")

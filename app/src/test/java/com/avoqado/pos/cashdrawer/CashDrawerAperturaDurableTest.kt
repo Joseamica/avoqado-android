@@ -342,7 +342,8 @@ class CashDrawerAperturaDurableTest {
         assertEquals(
             "el orden del replay no es el cronológico: ${llamadas.map { it.path }}",
             listOf("open", "pay-out", "close", "open", "pay-in"),
-            llamadas.map { it.path.substringAfterLast('/') },
+            // W1: el 200 sin su corte pide /history al terminar la corrida; es una lectura, no una operación de la cola.
+            llamadas.map { it.path.substringAfterLast('/') }.filterNot { it == "history" },
         )
     }
 
@@ -698,7 +699,7 @@ class CashDrawerAperturaDurableTest {
         assertEquals(DestinoDeLaOperacion.REINTENTAR, clasificarRespuestaDelServer("PAY_OUT", 503))
         assertEquals(DestinoDeLaOperacion.REINTENTAR, clasificarRespuestaDelServer("PAY_OUT", 429))
         assertEquals(DestinoDeLaOperacion.REINTENTAR, clasificarRespuestaDelServer("PAY_OUT", 404))
-        assertEquals("un cierre 404 ya estaba cerrado (otro aparato)", DestinoDeLaOperacion.YA_CERRADA, clasificarRespuestaDelServer("CLOSE", 404))
+        assertEquals("un cierre 404 se confirma, como en develop", DestinoDeLaOperacion.CONFIRMADA, clasificarRespuestaDelServer("CLOSE", 404))
         assertEquals(DestinoDeLaOperacion.RECHAZADA, clasificarRespuestaDelServer("PAY_OUT", 400))
     }
 
@@ -737,7 +738,8 @@ class CashDrawerAperturaDurableTest {
         assertEquals(
             "una cola sin aperturas se reproduce como siempre: retiro y luego cierre",
             listOf("pay-out", "close"),
-            llamadas.map { it.path.substringAfterLast('/') },
+            // W1: el 200 sin su corte pide /history al terminar la corrida; es una lectura, no una operación de la cola.
+            llamadas.map { it.path.substringAfterLast('/') }.filterNot { it == "history" },
         )
         assertTrue("todo se confirmó: ${cola(st)}", cola(st).isEmpty())
     }

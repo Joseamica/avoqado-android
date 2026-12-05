@@ -38,8 +38,8 @@ import java.io.IOException
  * - Si la caja contada nació sin red y a media hoja recibe su id del SERVIDOR (alias), se cierra ESA caja, no la que adopte una
  *   recarga.
  * - El cierre lleva su llave (`localId`) y el SERVIDOR dice quién cerró la caja: 200 = este cierre (también su reintento), 409
- *   `CAJA_YA_CERRADA` = otro aparato, el panel o el cierre automático, 404 = no existe. 409 y 404 son `YA_CERRADA`: la caja queda
- *   cerrada aquí sin firmar este conteo, y la cola no se atora ni reintenta para siempre.
+ *   `CAJA_YA_CERRADA` = otro aparato, el panel o el cierre automático (`YA_CERRADA`: la caja queda cerrada aquí sin firmar este
+ *   conteo). El 404 se confirma como en develop (r7, orden de publicación). La cola no se atora ni reintenta para siempre.
  */
 class CashDrawerCloseCajaTest {
 
@@ -155,7 +155,7 @@ class CashDrawerCloseCajaTest {
     @Test
     fun `clasificacion del cierre con llave`() {
         assertEquals(DestinoDeLaOperacion.YA_CERRADA, clasificarRespuestaDelServer("CLOSE", 409, "CAJA_YA_CERRADA"))
-        assertEquals("404 = la caja no existe: tampoco se reintenta", DestinoDeLaOperacion.YA_CERRADA, clasificarRespuestaDelServer("CLOSE", 404))
+        assertEquals("404: se confirma como en develop (orden de publicación)", DestinoDeLaOperacion.CONFIRMADA, clasificarRespuestaDelServer("CLOSE", 404))
         assertEquals("otro 409 del cierre, como hoy", DestinoDeLaOperacion.RECHAZADA, clasificarRespuestaDelServer("CLOSE", 409, "OTRA_COSA"))
         assertEquals("otro aparato la está cerrando: reintentar", DestinoDeLaOperacion.REINTENTAR, clasificarRespuestaDelServer("CLOSE", 409, "SHIFT_CLOSE_IN_PROGRESS"))
         assertEquals("un movimiento con 409 CAJA_YA_CERRADA no es un cierre", DestinoDeLaOperacion.RECHAZADA, clasificarRespuestaDelServer("PAY_OUT", 409, "CAJA_YA_CERRADA"))
@@ -321,9 +321,12 @@ class CashDrawerCloseCajaTest {
         assertEquals(listOf(barra), repo.avisosDeCajaYaCerradaSinVer())
     }
 
-    /** 404: la caja no existe en la sucursal. YA_CERRADA sin corte, y la cola no la reintenta para siempre. */
+    /**
+     * r7, orden de publicación: un cierre CON llave recibe 404 (el SERVIDOR viejo, al reintento de una respuesta perdida). Igual que
+     * en develop: se confirma con el conteo local, sale de la cola, sin marca ni aviso de «la cerró otro aparato».
+     */
     @Test
-    fun `404 la caja no existe sale de la cola`() = runTest {
+    fun `cierre con llave y 404 se confirma como en develop sin aviso ni marca`() = runTest {
         val dao = FakeCashDrawerDao()
         dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
         val almacen = AlmacenDelCierre()
@@ -333,11 +336,14 @@ class CashDrawerCloseCajaTest {
         val cierre = repo.closeSession(barra, 480_000, null)!!
         repo.reproducirPendientes()
 
-        assertTrue(cierre.laCerroOtroAparato)
+        assertTrue("el cierre llevó su llave", llaveDe(cierres(llamadas).single().body) != null)
+        assertFalse("sin aviso", cierre.laCerroOtroAparato)
+        assertFalse("sin marca", repo.laCerroOtroAparato(barra))
+        assertTrue("sin aviso pendiente", repo.avisosDeCajaYaCerradaSinVer().isEmpty())
         assertFalse(repo.tieneCierrePendiente(barra))
-        assertFalse(repo.seCerroSola(barra))
+        assertTrue(repo.operacionesRechazadas().isEmpty())
+        assertEquals("se conserva el conteo", 480_000, dao.getSession(barra)?.actualAmountCents)
         assertEquals("un solo POST", 1, cierres(llamadas).size)
-        assertTrue("sin pedir el historial", llamadas.none { it.path.endsWith("/cash-drawer/history") })
     }
 
     /** Cualquier otro 409 del cierre se queda como hoy: rechazo visible, sin marca de «ya cerrada». */
@@ -556,7 +562,7 @@ class CashDrawerCloseCajaTest {
     }
 
     @Test
-    fun `MockWebServer 404 es YA_CERRADA sin corte y sale de la cola`() = runBlocking {
+    fun `MockWebServer 404 se confirma con el conteo y sale de la cola`() = runBlocking {
         servidorConCierres(respuesta(noHayCaja)).use { servidor ->
             val dao = FakeCashDrawerDao()
             dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
@@ -565,9 +571,9 @@ class CashDrawerCloseCajaTest {
             val cierre = repo.closeSession(barra, 480_000, null)!!
             repo.reproducirPendientes()
 
-            assertTrue(cierre.laCerroOtroAparato)
+            assertFalse(cierre.laCerroOtroAparato)
             assertFalse(repo.tieneCierrePendiente(barra))
-            assertNull(dao.getSession(barra)?.actualAmountCents)
+            assertEquals(480_000, dao.getSession(barra)?.actualAmountCents)
             assertEquals("un solo POST: no hay reintento eterno", 1, cuerposDeCierre(servidor).size)
         }
     }

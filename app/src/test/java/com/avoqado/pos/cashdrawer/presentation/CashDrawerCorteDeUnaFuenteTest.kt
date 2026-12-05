@@ -270,4 +270,23 @@ class CashDrawerCorteDeUnaFuenteTest {
         assertFalse(papel, papel.contains("por confirmar"))
         assertTrue(papel, papel.contains("Faltante"))
     }
+
+    /** W1 (prueba en la D3): con el 200 corto el corte oficial se pide en ese momento; sin volver a entrar a «Caja», queda confirmado. */
+    @Test
+    fun `r7 W1 el 200 corto pide el historial y el corte se confirma solo`() {
+        val vm = pantallaConLaCajaAbierta()
+        rutas["/cash-drawer/close"] = reintentoCorto()
+        rutas["/cash-drawer/history"] = 200 to """{"success":true,"sessions":[{
+            "id":"$caja","venueId":"$VENUE_ID","deviceName":"Sunmi D3","status":"CLOSED",
+            "openedByStaffId":"staff-1","openedByName":"Ana Ruiz","openedAt":"${isoDe(haceMinutos(120))}","startingAmount":500.00,
+            "closedByStaffId":"staff-1","closedByName":"Ana Ruiz","closedAt":"${isoDe(haceMinutos(1))}",
+            "actualAmount":480.00,"overShort":-20.00,"closingNote":null,"events":[]}]}"""
+
+        val cerrada = runBlocking { vm.closeSession(48_000, null) }!!
+
+        val corte = runBlocking { vm.corte(cerrada.sessionId).first() }!!
+        assertFalse("confirmado sin volver a entrar", corte.estado.porConfirmar)
+        assertEquals(48_000, corte.caja.actualAmountCents)
+        assertTrue("pidió el historial al recibir el 200 corto", llamadas.any { it.path.endsWith("/cash-drawer/history") })
+    }
 }
