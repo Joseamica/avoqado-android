@@ -39,7 +39,7 @@ class PuertaDeLaCajaTest {
     // MARK: - decidir (pura)
 
     @Test
-    fun `decidir - Ninguna, abierta y sin dato pasan; cerrada pide abrir o avisa segun el permiso`() {
+    fun `decidir - Ninguna, abierta y sin dato pasan, cerrada pide abrir o avisa segun el permiso`() {
         assertEquals(DecisionDeCaja.Pasa, PuertaDeLaCaja.decidir(ninguna, abierta = false, puedeAbrir = false))
         assertEquals(DecisionDeCaja.Pasa, PuertaDeLaCaja.decidir(barra, abierta = true, puedeAbrir = false))
         assertEquals("sin dato de caja (SERVIDOR viejo, sin caché): como hoy", DecisionDeCaja.Pasa,
