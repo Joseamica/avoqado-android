@@ -15,6 +15,15 @@ class CierreConFondoTest {
     private val noAlcanza = CuentaDelCierre(85_025, 100_000)
 
     @Test
+    fun `el boton de cerrar con interruptor y fondo`() {
+        assertEquals("prendido y fondo vacío o inválido", false, CierreConFondo.puedeCerrar(350_050, true, null, false))
+        assertEquals("prendido y fondo en cero", true, CierreConFondo.puedeCerrar(350_050, true, 0, false))
+        assertEquals("apagado, como hoy", true, CierreConFondo.puedeCerrar(350_050, false, null, false))
+        assertEquals("sin conteo", false, CierreConFondo.puedeCerrar(null, false, null, false))
+        assertEquals("cerrando", false, CierreConFondo.puedeCerrar(350_050, true, 100_000, true))
+    }
+
+    @Test
     fun `alcanza y dice cuanto retirar`() {
         assertEquals(250_050, alcanza.retiroCents)
         assertEquals(100_000, alcanza.quedaCents)

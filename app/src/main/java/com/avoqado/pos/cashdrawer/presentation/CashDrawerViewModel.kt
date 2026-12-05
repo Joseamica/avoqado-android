@@ -802,10 +802,13 @@ class CashDrawerViewModel @Inject constructor(
             // Sólo un cierre de ESTE aparato recuerda el fondo: si otro ya la había cerrado, este conteo no se guardó.
             if (!yaCerrada) {
                 val antes = _preferenciasDelCierre.value
-                guardarPreferencias(
-                    if (cuenta != null) PreferenciasDelCierre(true, cuenta.fondoCents, cuenta.quedaCents)
-                    else antes.copy(prendido = false, quedoCents = null),
-                )
+                // Recordar el fondo es comodidad: si el aparato no puede guardarlo, el cierre ya aceptado NO se convierte en error.
+                runCatching {
+                    guardarPreferencias(
+                        if (cuenta != null) PreferenciasDelCierre(true, cuenta.fondoCents, cuenta.quedaCents)
+                        else antes.copy(prendido = false, quedoCents = null),
+                    )
+                }.onFailure { Log.e(TAG, "❌ No se pudieron guardar las preferencias del cierre: ${it.message}") }
             }
             CorteCerrado(sessionId = fila.id, yaLaHabiaCerradoOtroAparato = yaCerrada, cuenta = if (yaCerrada) null else cuenta)
         } catch (e: CashDrawerRepository.CierreNoGuardado) {

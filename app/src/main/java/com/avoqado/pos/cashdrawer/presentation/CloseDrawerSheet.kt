@@ -76,15 +76,15 @@ fun CloseDrawerSheet(
     var noteText by remember { mutableStateOf("") }
     var sospechaPendiente by remember { mutableStateOf<SospechaDeConteo?>(null) }
     var conFondo by remember { mutableStateOf(preferencias.prendido) }
-    var fondoText by remember { mutableStateOf(preferencias.fondoCents?.let { "${it / 100}.${"%02d".format(it % 100)}" }.orEmpty()) }
+    var fondoText by remember { mutableStateOf(preferencias.fondoCents?.let { "${it / 100}.${(it % 100).toString().padStart(2, '0')}" }.orEmpty()) }
 
     // P2 Codex: `toInt()` TRUNCA — $128.14 → 12813.999… → $128.13 y un centavo de faltante inventado. iOS redondea.
     val actualCents = ((amountText.toDoubleOrNull() ?: 0.0) * 100).roundToInt()
 
-    val fondoValido = fondoText.isNotBlank() && fondoText.toDoubleOrNull() != null
-    // `null` = interruptor apagado. Prendido, `0` es un fondo válido (se retira todo).
-    val fondoCents: Int? = if (conFondo && fondoValido) ((fondoText.toDoubleOrNull() ?: 0.0) * 100).roundToInt() else null
     val contadoValido = amountText.isNotBlank() && amountText.toDoubleOrNull() != null
+    // Lo tecleado en el campo del fondo (`0` es válido: se retira todo). `fondoCents` es `null` con el interruptor apagado.
+    val fondoTecleado: Int? = if (fondoText.isNotBlank()) fondoText.toDoubleOrNull()?.let { (it * 100).roundToInt() } else null
+    val fondoCents: Int? = if (conFondo) fondoTecleado else null
 
     fun confirmar() {
         // Doble toque (visto en /full-testing 27-ago): el botón se apaga con [cerrando] y el ViewModel ignora un segundo cierre en
@@ -226,7 +226,7 @@ fun CloseDrawerSheet(
                     val sospecha = ConteoSospechoso.evaluar(actualCents, retiros, efectivoCobradoCents, fondoCents)
                     if (sospecha != null) sospechaPendiente = sospecha else confirmar()
                 },
-                enabled = !cerrando && amountText.isNotBlank() && amountText.toDoubleOrNull() != null && (!conFondo || fondoValido),
+                enabled = CierreConFondo.puedeCerrar(if (contadoValido) actualCents else null, conFondo, fondoTecleado, cerrando),
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Error,

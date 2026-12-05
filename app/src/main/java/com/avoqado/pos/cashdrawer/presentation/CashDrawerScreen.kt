@@ -206,6 +206,7 @@ private fun TabletCashDrawerLayout(
     }
 
     // Sheets
+    val preferenciasDelCierre by viewModel.preferenciasDelCierre.collectAsState()
     if (showOpenSheet) {
         OpenDrawerSheet(
             onConfirm = { amountCents ->
@@ -213,7 +214,7 @@ private fun TabletCashDrawerLayout(
                 showOpenSheet = false
             },
             onDismiss = { showOpenSheet = false },
-            recordatorioCents = viewModel.preferenciasDelCierre.collectAsState().value.quedoCents,
+            recordatorioCents = preferenciasDelCierre.quedoCents,
         )
     }
 
@@ -246,7 +247,7 @@ private fun TabletCashDrawerLayout(
             retiros = ConteoSospechoso.retirosDelDia(eventsForReport),
             efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
             cerrando = viewModel.cerrandoCaja.collectAsState().value,
-            preferencias = viewModel.preferenciasDelCierre.collectAsState().value,
+            preferencias = preferenciasDelCierre,
             onConfirm = { actualCents, note, fondoCents ->
                 scope.launch {
                     // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no
@@ -551,6 +552,7 @@ private fun PhoneCashDrawerLayout(
     }
 
     // Sheets
+    val preferenciasDelCierre by viewModel.preferenciasDelCierre.collectAsState()
     if (showOpenSheet) {
         OpenDrawerSheet(
             onConfirm = { amountCents ->
@@ -558,7 +560,7 @@ private fun PhoneCashDrawerLayout(
                 showOpenSheet = false
             },
             onDismiss = { showOpenSheet = false },
-            recordatorioCents = viewModel.preferenciasDelCierre.collectAsState().value.quedoCents,
+            recordatorioCents = preferenciasDelCierre.quedoCents,
         )
     }
 
@@ -591,7 +593,7 @@ private fun PhoneCashDrawerLayout(
             retiros = ConteoSospechoso.retirosDelDia(eventsForReport),
             efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
             cerrando = viewModel.cerrandoCaja.collectAsState().value,
-            preferencias = viewModel.preferenciasDelCierre.collectAsState().value,
+            preferencias = preferenciasDelCierre,
             onConfirm = { actualCents, note, fondoCents ->
                 scope.launch {
                     // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no

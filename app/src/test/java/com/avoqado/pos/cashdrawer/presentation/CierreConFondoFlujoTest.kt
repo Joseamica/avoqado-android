@@ -114,7 +114,9 @@ class CierreConFondoFlujoTest {
         val corte = runBlocking { vm.closeSession(350050, "x", null) }!!
         coVerify { repo.closeSession(caja.id, 350050, "x") }
         assertNull(corte.cuenta)
-        assertEquals(PreferenciasDelCierre(prendido = false, fondoCents = 100000, quedoCents = null), vm.preferenciasDelCierre.value)
+        val esperadas = PreferenciasDelCierre(prendido = false, fondoCents = 100000, quedoCents = null)
+        assertEquals(esperadas, vm.preferenciasDelCierre.value)
+        assertEquals(esperadas, PreferenciasDelCierre.fromJson(guardado[llave]))
     }
 
     @Test
@@ -135,6 +137,7 @@ class CierreConFondoFlujoTest {
         val p = vm.preferenciasDelCierre.value
         assertEquals(85025, p.quedoCents)
         assertEquals(100000, p.fondoCents)
+        assertEquals(p, PreferenciasDelCierre.fromJson(guardado[llave]))
     }
 
     @Test
@@ -154,6 +157,7 @@ class CierreConFondoFlujoTest {
         runBlocking { vm.closeSession(350050, null, 0) }
         coVerify { repo.closeSession(caja.id, 350050, CierreConFondo.notaDelCierre(null, CuentaDelCierre(350050, 0))) }
         assertEquals(0, vm.preferenciasDelCierre.value.quedoCents)
+        assertEquals(0, PreferenciasDelCierre.fromJson(guardado[llave]).quedoCents)
     }
 
     @Test
@@ -167,6 +171,26 @@ class CierreConFondoFlujoTest {
         assertNull(corte.cuenta)
         assertEquals(antes, vm.preferenciasDelCierre.value)
         assertEquals(antes, PreferenciasDelCierre.fromJson(guardado[llave]))
+    }
+
+    @Test
+    fun `si la cola no guarda el cierre las preferencias quedan igual`() {
+        val antes = PreferenciasDelCierre(true, 100000, 100000)
+        conPreferencias(antes)
+        coEvery { repo.closeSession(any(), any(), any()) } throws CashDrawerRepository.CierreNoGuardado()
+        val vm = vm()
+        assertNull(runBlocking { vm.closeSession(350050, null, 50000) })
+        assertEquals(antes, vm.preferenciasDelCierre.value)
+        assertEquals(antes, PreferenciasDelCierre.fromJson(guardado[llave]))
+    }
+
+    @Test
+    fun `si el aparato no puede guardar las preferencias el cierre bueno sigue siendo bueno`() {
+        every { storage.guardarTexto(any(), any()) } throws RuntimeException("keystore")
+        val vm = vm()
+        val corte = runBlocking { vm.closeSession(350050, null, 100000) }
+        assertEquals(CuentaDelCierre(350050, 100000), corte?.cuenta)
+        assertNull(vm.errorMessage.value)
     }
 
     @Test

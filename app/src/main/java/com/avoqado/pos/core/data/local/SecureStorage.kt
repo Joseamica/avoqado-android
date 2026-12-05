@@ -126,7 +126,9 @@ class SecureStorage @Inject constructor(
     fun leerTexto(llave: String): String? = prefs.getString(llave, null)
 
     fun guardarTexto(llave: String, valor: String?) {
-        prefs.edit().apply { if (valor == null) remove(llave) else putString(llave, valor) }.apply()
+        val e = prefs.edit()
+        if (valor == null) e.remove(llave) else e.putString(llave, valor)
+        e.apply()
     }
 
     private fun customerAssignmentKey(actorId: String, venueId: String, paymentId: String) =

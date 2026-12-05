@@ -63,6 +63,10 @@ object CierreConFondo {
     const val AYUDA_INTERRUPTOR = "Cuenta todo el cajón y el POS te dice cuánto retirar."
     const val ETIQUETA_FONDO = "Fondo para mañana (\$)"
 
+    /** «Cerrar caja» se prende con un conteo válido y, si el interruptor está prendido, con un fondo válido (`0` lo es). */
+    fun puedeCerrar(contadoCents: Int?, prendido: Boolean, fondoCents: Int?, cerrando: Boolean): Boolean =
+        !cerrando && contadoCents != null && (!prendido || fondoCents != null)
+
     fun llaveDelCierre(venueId: String): String = "cierreConFondo.$venueId"
 
     private fun p(cents: Int) = ConteoSospechoso.pesos(cents)
