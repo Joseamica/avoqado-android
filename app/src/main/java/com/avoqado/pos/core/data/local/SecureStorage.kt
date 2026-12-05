@@ -122,6 +122,13 @@ class SecureStorage @Inject constructor(
     fun clearPendingCustomerAssignment(pending: PendingCustomerAssignment): Boolean =
         prefs.edit().remove(customerAssignmentKey(pending.actorId, pending.venueId, pending.paymentId)).commit()
 
+    /** Un texto suelto por llave (preferencias del aparato, no dinero: `apply()`). `null` borra. */
+    fun leerTexto(llave: String): String? = prefs.getString(llave, null)
+
+    fun guardarTexto(llave: String, valor: String?) {
+        prefs.edit().apply { if (valor == null) remove(llave) else putString(llave, valor) }.apply()
+    }
+
     private fun customerAssignmentKey(actorId: String, venueId: String, paymentId: String) =
         "pendingCustomerAssignment.$actorId.$venueId.$paymentId"
 

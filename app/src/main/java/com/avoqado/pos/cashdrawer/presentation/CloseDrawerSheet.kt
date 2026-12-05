@@ -16,6 +16,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -30,7 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.cashdrawer.data.CierreConFondo
 import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
+import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
+import com.avoqado.pos.cashdrawer.data.PreferenciasDelCierre
 import com.avoqado.pos.cashdrawer.data.RetiroDelDia
 import com.avoqado.pos.cashdrawer.data.SospechaDeConteo
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -50,7 +54,7 @@ private const val RETIROS_VISIBLES = 4
 @Composable
 fun CloseDrawerSheet(
     expectedAmountCents: Int,
-    onConfirm: (actualAmountCents: Int, note: String?) -> Unit,
+    onConfirm: (actualAmountCents: Int, note: String?, fondoCents: Int?) -> Unit,
     onDismiss: () -> Unit,
     onClosed: ((actualAmountCents: Int) -> Unit)? = null,
     /**
@@ -65,19 +69,28 @@ fun CloseDrawerSheet(
      * guardó en WINDOWS), vuelve a prenderse con el importe capturado para reintentar aquí mismo.
      */
     cerrando: Boolean = false,
+    /** Lo que este aparato recuerda del «fondo para mañana» (D6): el interruptor y el campo empiezan ahí. */
+    preferencias: PreferenciasDelCierre = PreferenciasDelCierre(),
 ) {
     var amountText by remember { mutableStateOf("") }
     var noteText by remember { mutableStateOf("") }
     var sospechaPendiente by remember { mutableStateOf<SospechaDeConteo?>(null) }
+    var conFondo by remember { mutableStateOf(preferencias.prendido) }
+    var fondoText by remember { mutableStateOf(preferencias.fondoCents?.let { "${it / 100}.${"%02d".format(it % 100)}" }.orEmpty()) }
 
     // P2 Codex: `toInt()` TRUNCA — $128.14 → 12813.999… → $128.13 y un centavo de faltante inventado. iOS redondea.
     val actualCents = ((amountText.toDoubleOrNull() ?: 0.0) * 100).roundToInt()
+
+    val fondoValido = fondoText.isNotBlank() && fondoText.toDoubleOrNull() != null
+    // `null` = interruptor apagado. Prendido, `0` es un fondo válido (se retira todo).
+    val fondoCents: Int? = if (conFondo && fondoValido) ((fondoText.toDoubleOrNull() ?: 0.0) * 100).roundToInt() else null
+    val contadoValido = amountText.isNotBlank() && amountText.toDoubleOrNull() != null
 
     fun confirmar() {
         // Doble toque (visto en /full-testing 27-ago): el botón se apaga con [cerrando] y el ViewModel ignora un segundo cierre en
         // vuelo ([CashDrawerViewModel.closeSession]).
         val note = noteText.ifBlank { null }
-        onConfirm(actualCents, note)
+        onConfirm(actualCents, note, fondoCents)
         onClosed?.invoke(actualCents)
     }
 
@@ -119,6 +132,44 @@ fun CloseDrawerSheet(
                 RetirosDelDia(retiros)
             }
 
+            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = CierreConFondo.ETIQUETA_INTERRUPTOR,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = CierreConFondo.AYUDA_INTERRUPTOR,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = conFondo, onCheckedChange = { conFondo = it }, enabled = !cerrando)
+            }
+
+            if (conFondo) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+                OutlinedTextField(
+                    value = fondoText,
+                    onValueChange = { newValue ->
+                        if (newValue.isEmpty() || newValue.matches(Regex("^\\d*\\.?\\d{0,2}$"))) fondoText = newValue
+                    },
+                    label = { Text(CierreConFondo.ETIQUETA_FONDO) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
+                )
+            }
+
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
             // 🔴 CONTEO CIEGO (fase 5 de la unificación de caja). Antes el sheet enseñaba el
@@ -155,6 +206,16 @@ fun CloseDrawerSheet(
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
             )
 
+            if (fondoCents != null && contadoValido) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+                Text(
+                    text = CierreConFondo.textoAntesDeCerrar(CuentaDelCierre(actualCents, fondoCents)),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
             Button(
@@ -162,10 +223,10 @@ fun CloseDrawerSheet(
                     // Un «conteo» que es exactamente lo que acaba de retirar, o el efectivo
                     // cobrado del día, no se manda a ciegas: se pregunta UNA vez. Si insiste,
                     // se cierra con su número — es su conteo y su responsabilidad.
-                    val sospecha = ConteoSospechoso.evaluar(actualCents, retiros, efectivoCobradoCents)
+                    val sospecha = ConteoSospechoso.evaluar(actualCents, retiros, efectivoCobradoCents, fondoCents)
                     if (sospecha != null) sospechaPendiente = sospecha else confirmar()
                 },
-                enabled = !cerrando && amountText.isNotBlank() && amountText.toDoubleOrNull() != null,
+                enabled = !cerrando && amountText.isNotBlank() && amountText.toDoubleOrNull() != null && (!conFondo || fondoValido),
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Error,

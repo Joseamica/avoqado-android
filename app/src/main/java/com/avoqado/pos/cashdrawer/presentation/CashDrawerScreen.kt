@@ -213,6 +213,7 @@ private fun TabletCashDrawerLayout(
                 showOpenSheet = false
             },
             onDismiss = { showOpenSheet = false },
+            recordatorioCents = viewModel.preferenciasDelCierre.collectAsState().value.quedoCents,
         )
     }
 
@@ -245,12 +246,13 @@ private fun TabletCashDrawerLayout(
             retiros = ConteoSospechoso.retirosDelDia(eventsForReport),
             efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
             cerrando = viewModel.cerrandoCaja.collectAsState().value,
-            onConfirm = { actualCents, note ->
+            preferencias = viewModel.preferenciasDelCierre.collectAsState().value,
+            onConfirm = { actualCents, note, fondoCents ->
                 scope.launch {
                     // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no
                     // con una foto tomada antes de cerrar: si lo aceptó, ya trae los movimientos que
                     // sólo él conocía y su diferencia. Sólo se enseña si el cierre se registró.
-                    val corte = viewModel.closeSession(actualCents, note)
+                    val corte = viewModel.closeSession(actualCents, note, fondoCents)
                     // Si otro aparato ya la había cerrado no hay corte que enseñar: el aviso lo dice (errorMessage).
                     if (corte != null) showCloseSheet = false
                     if (corte != null && !corte.yaLaHabiaCerradoOtroAparato) {
@@ -556,6 +558,7 @@ private fun PhoneCashDrawerLayout(
                 showOpenSheet = false
             },
             onDismiss = { showOpenSheet = false },
+            recordatorioCents = viewModel.preferenciasDelCierre.collectAsState().value.quedoCents,
         )
     }
 
@@ -588,12 +591,13 @@ private fun PhoneCashDrawerLayout(
             retiros = ConteoSospechoso.retirosDelDia(eventsForReport),
             efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
             cerrando = viewModel.cerrandoCaja.collectAsState().value,
-            onConfirm = { actualCents, note ->
+            preferencias = viewModel.preferenciasDelCierre.collectAsState().value,
+            onConfirm = { actualCents, note, fondoCents ->
                 scope.launch {
                     // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no
                     // con una foto tomada antes de cerrar: si lo aceptó, ya trae los movimientos que
                     // sólo él conocía y su diferencia. Sólo se enseña si el cierre se registró.
-                    val corte = viewModel.closeSession(actualCents, note)
+                    val corte = viewModel.closeSession(actualCents, note, fondoCents)
                     // Si otro aparato ya la había cerrado no hay corte que enseñar: el aviso lo dice (errorMessage).
                     if (corte != null) showCloseSheet = false
                     if (corte != null && !corte.yaLaHabiaCerradoOtroAparato) {

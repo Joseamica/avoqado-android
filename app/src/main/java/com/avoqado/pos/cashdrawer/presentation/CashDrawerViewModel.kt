@@ -12,6 +12,9 @@ import com.avoqado.pos.cashdrawer.data.llaveDelRetiro
 import com.avoqado.pos.cashdrawer.data.nombreDeLaSesion
 import com.avoqado.pos.cashdrawer.domain.AccesoAlRetiro
 import com.avoqado.pos.cashdrawer.domain.accesoAlRetiro
+import com.avoqado.pos.cashdrawer.data.CierreConFondo
+import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
+import com.avoqado.pos.cashdrawer.data.PreferenciasDelCierre
 import com.avoqado.pos.cashdrawer.domain.puedeRetirar
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.OverrideResult
@@ -483,11 +486,7 @@ class CashDrawerViewModel @Inject constructor(
 
     /** Cómo puede retirar quien está en la sesión, AHORA: con la lista y el rol de este momento, el interruptor del PIN y la red. */
     private fun accesoAhora(): AccesoAlRetiro = accesoAlRetiro(
-        puedeRetirar(
-            listaVigente = secureStorage.listaDePermisosVigente,
-            tieneElPermiso = roleManager.hasVenuePermission(PERMISO_RETIRAR),
-            rol = roleManager.role,
-        ),
+        puedeRetirarAhora(),
         tpvSettingsRepository.managerPinOverrideEnabled.value,
         conectividad.isOnline(),
     )
@@ -731,7 +730,27 @@ class CashDrawerViewModel @Inject constructor(
          * guardó. La pantalla no enseña el corte y dice [MENSAJE_CAJA_YA_CERRADA]; D6 lo usa para no pedir que se retire nada.
          */
         val yaLaHabiaCerradoOtroAparato: Boolean = false,
+        /** La cuenta que confirmó la hoja (D6): sólo con fondo y con la caja cerrada por este aparato. */
+        val cuenta: CuentaDelCierre? = null,
     )
+
+    /** Lo que este aparato recuerda del «fondo para mañana», por negocio (hz:38821b26:D6). */
+    private val _preferenciasDelCierre = MutableStateFlow(
+        PreferenciasDelCierre.fromJson(secureStorage.venueId?.let { secureStorage.leerTexto(CierreConFondo.llaveDelCierre(it)) }),
+    )
+    val preferenciasDelCierre: StateFlow<PreferenciasDelCierre> = _preferenciasDelCierre.asStateFlow()
+
+    /** Misma regla que «Retirar» (el PIN y la red no cuentan aquí): decide si el papel dice «Retira» o «Entrega al gerente». */
+    fun puedeRetirarAhora(): Boolean = puedeRetirar(
+        listaVigente = secureStorage.listaDePermisosVigente,
+        tieneElPermiso = roleManager.hasVenuePermission(PERMISO_RETIRAR),
+        rol = roleManager.role,
+    )
+
+    private fun guardarPreferencias(p: PreferenciasDelCierre) {
+        _preferenciasDelCierre.value = p
+        secureStorage.venueId?.let { secureStorage.guardarTexto(CierreConFondo.llaveDelCierre(it), p.toJson()) }
+    }
 
     /** La caja que se está contando: la fija la hoja de cierre al abrirse y es la que se cierra, aunque la mostrada cambie. */
     private var cajaContada: String? = null
@@ -746,23 +765,25 @@ class CashDrawerViewModel @Inject constructor(
     val cerrandoCaja: StateFlow<Boolean> = _cerrandoCaja.asStateFlow()
 
     /** `null` = no se pudo cerrar; el motivo queda en [errorMessage]. Un segundo toque con el cierre en vuelo no hace nada. */
-    suspend fun closeSession(actualAmountCents: Int, note: String?): CorteCerrado? {
+    suspend fun closeSession(actualAmountCents: Int, note: String?, fondoCents: Int? = null): CorteCerrado? {
         if (!_cerrandoCaja.compareAndSet(expect = false, update = true)) return null
         return try {
-            cerrarLaCajaContada(actualAmountCents, note)
+            cerrarLaCajaContada(actualAmountCents, note, fondoCents)
         } finally {
             _cerrandoCaja.value = false
         }
     }
 
-    private suspend fun cerrarLaCajaContada(actualAmountCents: Int, note: String?): CorteCerrado? {
+    private suspend fun cerrarLaCajaContada(actualAmountCents: Int, note: String?, fondoCents: Int?): CorteCerrado? {
         val caja = cajaContada ?: run {
             errorMessage.value = "No hay una caja abierta en este aparato."
             return null
         }
         return try {
             // El desenlace viene del cierre mismo, no de releer Room: un sync en medio reescribe la fila (hz:de3ca3e4:D1).
-            val resultado = repository.closeSession(caja, actualAmountCents, note) ?: run {
+            val cuenta = fondoCents?.let { CuentaDelCierre(actualAmountCents, it) }
+            val notaDelCierre = if (cuenta != null) CierreConFondo.notaDelCierre(note, cuenta) else note
+            val resultado = repository.closeSession(caja, actualAmountCents, notaDelCierre) ?: run {
                 errorMessage.value = "La caja que contabas ya no está abierta en este aparato. Revisa la caja y vuelve a contar."
                 return null
             }
@@ -778,7 +799,15 @@ class CashDrawerViewModel @Inject constructor(
             }
             cajaContada = null
             Log.d(TAG, if (yaCerrada) "🔒 La caja ${fila.id} ya la había cerrado otro aparato" else "✅ Session closed")
-            CorteCerrado(sessionId = fila.id, yaLaHabiaCerradoOtroAparato = yaCerrada)
+            // Sólo un cierre de ESTE aparato recuerda el fondo: si otro ya la había cerrado, este conteo no se guardó.
+            if (!yaCerrada) {
+                val antes = _preferenciasDelCierre.value
+                guardarPreferencias(
+                    if (cuenta != null) PreferenciasDelCierre(true, cuenta.fondoCents, cuenta.quedaCents)
+                    else antes.copy(prendido = false, quedoCents = null),
+                )
+            }
+            CorteCerrado(sessionId = fila.id, yaLaHabiaCerradoOtroAparato = yaCerrada, cuenta = if (yaCerrada) null else cuenta)
         } catch (e: CashDrawerRepository.CierreNoGuardado) {
             // Codex llave r4 #4: no se cerró nada; la caja sigue abierta y la hoja sigue en pantalla para intentarlo otra vez.
             Log.e(TAG, "❌ El cierre no quedó guardado en la cola")
