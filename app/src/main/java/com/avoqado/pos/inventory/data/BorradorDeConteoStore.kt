@@ -237,7 +237,10 @@ class BorradorDeConteoPrefs @Inject constructor(
                 else -> null
             },
         )
-        escribir(venueId, estampado)
+        // hz:fadcb147:D35 (Codex código r2 #1) — el número de envío vive lo que vive su borrador: si este borrador reemplaza al de
+        // OTRO conteo (o no había), el número del anterior muere en el mismo commit. Si se quedaba, volver a ese conteo desde un
+        // detalle atrasado lo reusaba y el SERVIDOR aceptaba encima una cantidad ya corregida.
+        escribir(venueId, estampado, olvidarEnvio = anterior == null || !mismoConteo)
     }
 
     override fun guardarEdicion(venueId: String, borrador: BorradorDeConteo): Boolean = synchronized(lock) {
@@ -266,10 +269,10 @@ class BorradorDeConteoPrefs @Inject constructor(
         )
     }
 
-    private fun escribir(venueId: String, borrador: BorradorDeConteo): Boolean {
-        val ok = prefs.edit()
-            .putString(llave("borrador", venueId), ConteoEnCurso.codificar(borrador))
-            .commit()
+    private fun escribir(venueId: String, borrador: BorradorDeConteo, olvidarEnvio: Boolean = false): Boolean {
+        val editor = prefs.edit().putString(llave("borrador", venueId), ConteoEnCurso.codificar(borrador))
+        if (olvidarEnvio) editor.remove(llave("envio", venueId))
+        val ok = editor.commit()
         if (ok) cache[venueId] = borrador
         else Log.e("📦", "❌ El borrador NO quedó en disco (commit=false)")
         return ok

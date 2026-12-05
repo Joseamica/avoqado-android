@@ -1770,6 +1770,10 @@ class InventoryCountSyncCoordinatorTest {
         override fun venuesConTrabajo(): List<String> = (porVenue.keys + cancelaciones.keys).distinct().sorted()
         override fun guardar(borrador: BorradorDeConteo): Boolean {
             if (fallarGuardado) return false
+            // Como el real (Codex código r2 #1): reemplazar el borrador de otro conteo (o crear uno) olvida el número del anterior.
+            if (porVenue[borrador.venueId]?.countId != borrador.countId || porVenue[borrador.venueId] == null) {
+                envios.remove(borrador.venueId)
+            }
             porVenue[borrador.venueId] = borrador
             return true
         }

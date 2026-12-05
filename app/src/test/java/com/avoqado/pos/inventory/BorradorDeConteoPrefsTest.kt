@@ -102,6 +102,24 @@ class BorradorDeConteoPrefsTest {
         verify(exactly = 1) { editor.commit() }
     }
 
+    // hz:fadcb147:D35 (Codex código r2 #1): abrir OTRO conteo reemplaza el borrador. Si el número del anterior se quedaba, volver a
+    // él con «Continuar conteo» desde un detalle atrasado lo reusaba y el SERVIDOR aceptaba encima una cantidad ya corregida.
+    @Test
+    fun `P1 D35 un borrador de otro conteo reemplaza al actual y borra su numero en el MISMO commit`() {
+        every { prefs.getString("borrador.$VENUE", any()) } returns ConteoEnCurso.codificar(borrador())
+        assertTrue(store().guardar(VENUE, borrador().copy(countId = "count-2", revision = 0)))
+        verify(exactly = 1) { editor.putString("borrador.$VENUE", any()) }
+        verify(exactly = 1) { editor.remove("envio.$VENUE") }
+        verify(exactly = 1) { editor.commit() }
+    }
+
+    @Test
+    fun `P1 D35 el mismo conteo en la misma revision conserva su numero para el reintento`() {
+        every { prefs.getString("borrador.$VENUE", any()) } returns ConteoEnCurso.codificar(borrador())
+        assertTrue(store().guardar(VENUE, borrador().copy(nota = "estante 4")))
+        verify(exactly = 0) { editor.remove("envio.$VENUE") }
+    }
+
     @Test
     fun `P1 D35 si el disco no guarda el numero el envio sale sin numero`() {
         every { editor.commit() } returns false
