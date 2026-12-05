@@ -2,7 +2,7 @@ package com.avoqado.pos.cashdrawer.presentation
 
 import com.avoqado.pos.cashdrawer.data.EndOfDaySummary
 import com.avoqado.pos.cashdrawer.data.ValesDelDia
-import com.avoqado.pos.core.util.VenueTimeZone
+import com.avoqado.pos.core.util.DiaDeNegocio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -16,10 +16,12 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 const val TOPE_VALES_DEL_CORTE_MS = 3_000L
 
-/** ¿El corte cerró (o se imprime ahora, si es parcial) en el día de HOY del negocio? Los vales que se consultan son los de hoy. */
+/**
+ * ¿El corte cerró (o se imprime ahora, si es parcial) en el día de negocio de HOY (de 4:00 a. m. a 4:00 a. m., hz:117e7d39:D12)?
+ * Los vales que se consultan son los de ese día: una caja cerrada a las 23:50 y reimpresa a la 1:30 lleva los vales de su noche.
+ */
 internal fun corteDeHoy(cierreMillis: Long, ahoraMillis: Long): Boolean =
-    VenueTimeZone.at(java.time.Instant.ofEpochMilli(cierreMillis)).toLocalDate() ==
-        VenueTimeZone.at(java.time.Instant.ofEpochMilli(ahoraMillis)).toLocalDate()
+    DiaDeNegocio.de(java.time.Instant.ofEpochMilli(cierreMillis)) == DiaDeNegocio.de(java.time.Instant.ofEpochMilli(ahoraMillis))
 
 /**
  * Los vales por área sin cobrar que van en el papel de un corte que cerró (o se imprime, si es parcial) en [cierreMillis],

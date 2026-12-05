@@ -71,6 +71,7 @@ import com.avoqado.pos.designsystem.theme.SurfaceDark
 import com.avoqado.pos.designsystem.theme.SurfaceVariantDark
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
+import com.avoqado.pos.tables.domain.MesaBorrada
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -227,6 +228,14 @@ fun TablesScreen(
     // La hoja «sin acomodar» no se queda abierta y vacía (se acomodaron todas, o ya no hay plano).
     val hayQueAcomodar = showPlan && layout.unplaced.isNotEmpty()
     LaunchedEffect(hayQueAcomodar) { if (!hayQueAcomodar) showUnplaced = false }
+    // D26: una mesa borrada en el panel con cuenta viva sale del plano: se avisa una vez, con «Ver» que abre «Sin acomodar».
+    LaunchedEffect(showPlan, layout.unplaced) { if (showPlan) viewModel.avisarMesasBorradas(layout.unplaced) }
+    val mesasBorradas by viewModel.mesasBorradas.collectAsState()
+    // Se arma con «Sin acomodar» de ahora: si ya se cobraron o movieron todas, el aviso se va solo (Codex r1 #2).
+    val avisoDeMesaBorrada = if (showPlan) MesaBorrada.aviso(mesasBorradas, layout.unplaced) else null
+    LaunchedEffect(mesasBorradas, avisoDeMesaBorrada) {
+        if (mesasBorradas.isNotEmpty() && avisoDeMesaBorrada == null) viewModel.consumeMesasBorradas()
+    }
 
     // Square's flow: tapping an OCCUPIED table goes STRAIGHT to the
     // table screen (no intermediate sheet); long-press keeps the check
@@ -407,6 +416,8 @@ fun TablesScreen(
                     message = mensaje,
                     subtitle = actionHint,
                     onDismiss = { viewModel.consumeActionMessage() },
+                    // D20: el aviso con qué hacer sale una sola vez y es largo: 2.2 s no alcanzan para leerlo (visto en la D3).
+                    durationMs = if (actionHint != null) 6000L else 2200L,
                 )
             } else if (actionEsAviso) {
                 // Ola 8: «Se aplicará al sincronizar» es un estado normal de la cola: gris, ni éxito ni error.
@@ -511,8 +522,15 @@ fun TablesScreen(
             error = staffError,
             onStaffSelected = { staff ->
                 showBulkAsignar = false
-                viewModel.bulkAsignar(selectedOccupied, staff.id) { ok, fail ->
-                    viewModel.showMessage("$ok asignadas a ${staff.fullName}" + (if (fail > 0) ", $fail fallaron" else ""))
+                var enCola = 0
+                viewModel.bulkAsignar(selectedOccupied, staff.id, alEncolar = { enCola = it }) { ok, fail ->
+                    val msg = textoDeAsignarLote(staff.fullName, ok, enCola, fail)
+                    // D24: lo encolado (sin red) es aviso neutral, no «asignadas»; un rechazo, fallo.
+                    when {
+                        fail > 0 -> viewModel.showError(msg)
+                        enCola > 0 -> viewModel.showAviso(msg)
+                        else -> viewModel.showMessage(msg)
+                    }
                 }
                 exitSelection()
             },
@@ -537,7 +555,12 @@ fun TablesScreen(
                                 .clickable {
                                     showBulkMover = false
                                     viewModel.bulkMover(source, t.id) { ok, msg ->
-                                        viewModel.showMessage(msg)
+                                        // D19: lo encolado (sin red) es aviso neutral, no «movida»; un rechazo, fallo.
+                                        when {
+                                            !ok -> viewModel.showError(msg)
+                                            msg == com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR -> viewModel.showAviso(msg)
+                                            else -> viewModel.showMessage(msg)
+                                        }
                                     }
                                     exitSelection()
                                 }
@@ -579,6 +602,20 @@ fun TablesScreen(
         )
     }
 
+    // Codex r1 #4: espera a que se vaya el aviso de acciones (p. ej. el rojo de D20, «No se pudo abrir…»); no se le encima.
+    avisoDeMesaBorrada?.takeIf { actionMessage == null }?.let { texto ->
+        com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
+            message = texto,
+            onDismiss = { viewModel.consumeMesasBorradas() },
+            primaryLabel = "Ver",
+            onPrimary = {
+                viewModel.consumeMesasBorradas()
+                showUnplaced = true
+            },
+            secondaryLabel = "Cerrar",
+        )
+    }
+
     if (selectedTableId != null) {
         val selectedOrderId by viewModel.selectedOrderId.collectAsState()
         val table = mesaSeleccionada(tables, selectedTableId, selectedOrderId)
@@ -598,6 +635,11 @@ fun TablesScreen(
         }
     }
 }
+
+/** D24: «2 asignadas a Ana, 1 se aplicará al sincronizar»; sin respuesta del SERVIDOR no se dice «asignadas». */
+internal fun textoDeAsignarLote(nombre: String, ok: Int, enCola: Int, fail: Int): String =
+    listOfNotNull("$ok asignadas a $nombre".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
+        .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
 
 /** Ola 8: el resultado de «Anular» en lote; lo encolado se cuenta aparte (se aplicará al sincronizar), nunca como anulado. */
 internal fun textoDeAnularLote(ok: Int, enCola: Int, fail: Int): String =

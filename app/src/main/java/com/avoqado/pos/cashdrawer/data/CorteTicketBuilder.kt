@@ -62,6 +62,26 @@ object CorteTicketBuilder {
         else -> "Faltante"
     }
 
+    /**
+     * Una caja CERRADA sin conteo (hz:de3ca3e4:D1): se dice esto en vez de «Conteo real $0.00» y NO se calcula sobrante ni faltante,
+     * que sería un descuadre inventado. [SIN_CONTEO_CERRO_OTRO] sólo si la marca durable dice que la cerró otro aparato; un cierre
+     * automático u otra caja sin conteo dice [SIN_CONTEO] (Codex t14 r2 #7).
+     */
+    const val SIN_CONTEO = "Sin conteo"
+    const val SIN_CONTEO_CERRO_OTRO = "Sin conteo: la cerró otro aparato"
+
+    fun textoSinConteo(laCerroOtroAparato: Boolean): String = if (laCerroOtroAparato) SIN_CONTEO_CERRO_OTRO else SIN_CONTEO
+
+    /**
+     * Codex llave r3 #6: la caja que este aparato contó y otro cerró ya trae el corte OFICIAL (del historial). Se enseña ese conteo,
+     * que es la verdad, y debajo esta línea, para que la cajera sepa que el suyo se descartó.
+     */
+    fun conteoNoGuardado(seCerroSola: Boolean): String =
+        if (seCerroSola) "Tu conteo no se guardó: se cerró sola." else "Tu conteo no se guardó: la cerró otro aparato."
+
+    /** Cerrada y sin conteo: ver [SIN_CONTEO]. */
+    fun sinConteo(session: CashDrawerSessionEntity): Boolean = session.closedAt != null && session.actualAmountCents == null
+
     /** La etiqueta corta del papel: cabe en dos columnas de 58 mm con el importe. */
     const val ETIQUETA_POR_CONFIRMAR_TICKET = "Dif. por confirmar"
 
@@ -203,6 +223,10 @@ object CorteTicketBuilder {
          * pendientes sí sale, y lo dice: el papel se archiva y «no se consultó» no puede leerse como «no hubo».
          */
         valesSinCobrar: ValesDelDia? = null,
+        /** Lo que dice una caja cerrada sin conteo ([textoSinConteo]). */
+        textoSinConteo: String = SIN_CONTEO,
+        /** [conteoNoGuardado], bajo el conteo oficial de una caja que contó este aparato y cerró otro. `null` = no aplica. */
+        conteoNoGuardado: String? = null,
     ): ByteArray {
         val fecha = java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy", java.util.Locale("es", "MX"))
         val hora = java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale("es", "MX"))
@@ -355,12 +379,17 @@ object CorteTicketBuilder {
             p.setBold(false)
             p.printLine("Cuenta el cajón y cierra la caja para")
             p.printLine("obtener el corte definitivo.")
+        } else if (sinConteo(session)) {
+            p.printLine(textoSinConteo)
+            p.setBold(false)
         } else {
             p.printTwoColumns("Conteo real", money(actual))
             // D2: sin confirmar, ni sobrante ni faltante: la diferencia con su signo y «por confirmar».
             if (sinConfirmar && diff != 0) p.printTwoColumns(ETIQUETA_POR_CONFIRMAR_TICKET, (if (diff > 0) "+" else "") + money(diff))
             else p.printTwoColumns(etiquetaDeDiferencia(diff, sinConfirmar = false), money(kotlin.math.abs(diff)))
             p.setBold(false)
+            // En dos renglones: cabe en el papel de 58 mm.
+            conteoNoGuardado?.split(": ", limit = 2)?.let { partes -> partes.forEachIndexed { i, t -> p.printLine(if (i < partes.lastIndex) "$t:" else t) } }
         }
         if (valesSinCobrar != null) {
             p.printDivider()

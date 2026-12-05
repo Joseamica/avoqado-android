@@ -277,6 +277,19 @@ interface SyncIntentDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun savePreparationSnapshots(snapshots: List<CachedPayloadEntity>)
 
+    /**
+     * D16 (hz:0c7658c1:D16): abrir una mesa sin red es UNA escritura. La fila `OPEN_TABLE` y la tarjeta del plano guardado
+     * ([tarjeta], `cached_payloads`) entran juntas o ninguna: si la app muere a la mitad, no queda una apertura en la cola con la
+     * mesa libre en el plano.
+     */
+    @androidx.room.Transaction
+    suspend fun insertWithNextSeqYTarjeta(entity: SyncIntentEntity, tarjeta: CachedPayloadEntity): Long {
+        require(entity.type == "OPEN_TABLE")
+        val seq = insertWithNextSeqTransactionQ16(entity)
+        savePreparationSnapshots(listOf(tarjeta))
+        return seq
+    }
+
     /** Intent and its optimistic progress survive together, including a process killed after the commit. */
     @androidx.room.Transaction
     suspend fun insertPreparationWithNextSeq(entity: SyncIntentEntity, snapshots: List<CachedPayloadEntity>): Long {

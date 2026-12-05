@@ -105,7 +105,7 @@ class CashDrawerCajaDeOtraSucursalTest {
 
         assertTrue("ninguna caja de A quedó guardada como de B: ${dao.sessions.values.map { it.id to it.venueId }}", dao.sessions.isEmpty())
         assertTrue(dao.events.isEmpty())
-        assertTrue("el historial de B no enseña cajas de A", repositorio(dao, servidor()).getHistory().isEmpty())
+        assertTrue("el historial de B no enseña cajas de A", repositorio(dao, servidor()).cajasCerradas().isEmpty())
     }
 
     @Test

@@ -969,6 +969,84 @@ class TableOrderCuentaGarantizadaTest {
         } finally { enLinea.viewModelScope.cancel() }
     }
 
+    /** D19 (hz:0c7658c1:D19): «Mover» encolado sin red no dice «Cuenta movida»: dice el aviso neutral, aquí y en el plano. Con red, igual que antes. */
+    @Test fun `D19 mover encolado sin red no se anuncia como movida`() = runTest {
+        val sinRed = vm(provisional = true)
+        coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+        var texto: Pair<Boolean, String>? = null
+        try {
+            sinRed.moveTable("t2") { ok, msg -> texto = ok to msg }
+            advanceUntilIdle()
+            assertEquals(true to com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, texto)
+            io.mockk.verify(exactly = 1) { repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR) }
+            sinRed.mostrarResultado(texto!!.first, texto!!.second)
+            assertFalse(sinRed.actionIsError.value)
+        } finally { sinRed.viewModelScope.cancel() }
+        val conRed = vm(provisional = true)
+        io.mockk.clearMocks(repository, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+        coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+        texto = null
+        try {
+            conRed.moveTable("t2") { ok, msg -> texto = ok to msg }
+            advanceUntilIdle()
+            assertTrue(texto!!.first)
+            assertTrue(texto!!.second, texto!!.second.startsWith("Cuenta movida"))
+            io.mockk.verify(exactly = 0) { repository.avisarAlPlano(any()) }
+        } finally { conRed.viewModelScope.cancel() }
+    }
+
+    @Test fun `D19 mover desde el plano encolado sin red no se anuncia como movida`() = runTest {
+        val f = floor()
+        try {
+            coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+            var texto: Pair<Boolean, String>? = null
+            f.bulkMover(table(provisional = false), "t2") { ok, msg -> texto = ok to msg }
+            advanceUntilIdle()
+            assertEquals(true to com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, texto)
+            coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+            texto = null
+            f.bulkMover(table(provisional = false), "t2") { ok, msg -> texto = ok to msg }
+            advanceUntilIdle()
+            assertEquals(true to "Cuenta movida", texto)
+        } finally { f.viewModelScope.cancel() }
+    }
+
+    /** D24 (hz:0c7658c1:D24): «Asignar» encolado sin red no dice «Cuenta asignada a …»: aviso gris. Con red, igual que antes; un rechazo, fallo. */
+    @Test fun `D24 asignar encolado sin red no se anuncia como asignada`() = runTest {
+        val s = vm(provisional = true)
+        try {
+            coEvery { repository.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+            s.assignWaiter("staff-2", "Ana")
+            advanceUntilIdle()
+            assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, s.actionMessage.value)
+            assertFalse(s.actionIsError.value)
+            coEvery { repository.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+            s.assignWaiter("staff-2", "Ana")
+            advanceUntilIdle()
+            assertEquals("Cuenta asignada a Ana", s.actionMessage.value)
+            assertFalse(s.actionIsError.value)
+            coEvery { repository.assignOrder(any(), any(), any()) } returns Result.failure(java.io.IOException("x"))
+            s.assignWaiter("staff-2", "Ana")
+            advanceUntilIdle()
+            assertTrue(s.actionIsError.value)
+        } finally { s.viewModelScope.cancel() }
+    }
+
+    @Test fun `D24 asignar desde el plano encolado sin red no se cuenta como asignada`() = runTest {
+        val f = floor()
+        try {
+            coEvery { repository.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+            var enCola = -1; var lote: Pair<Int, Int>? = null
+            f.bulkAsignar(listOf(table(provisional = false)), "staff-2", alEncolar = { enCola = it }) { ok, fail -> lote = ok to fail }
+            advanceUntilIdle()
+            assertEquals(1, enCola); assertEquals(0 to 0, lote)
+            coEvery { repository.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+            f.bulkAsignar(listOf(table(provisional = false)), "staff-2", alEncolar = { enCola = it }) { ok, fail -> lote = ok to fail }
+            advanceUntilIdle()
+            assertEquals(0, enCola); assertEquals(1 to 0, lote)
+        } finally { f.viewModelScope.cancel() }
+    }
+
     @Test fun `anulacion masiva desde piso invalida A estacionada sin borrar B`() = runTest {
         val a = vm(provisional = true); val f = floor()
         try {
@@ -1018,7 +1096,7 @@ class TableOrderCuentaGarantizadaTest {
         val a = vm(provisional = true); val f = floor()
         try {
             a.addCustomAmount("Ronda A", 11000); a.sendRound(); advanceUntilIdle(); assertTrue(a.exitToFloor())
-            coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
             var finished = false; f.bulkMover(table(), "t2") { ok, _ -> assertTrue(ok); finished = true }
             advanceUntilIdle(); assertTrue(finished); assertNull(session.current())
             f.startOrdering(table()) {}; assertFalse(session.current()!!.saldoSinRedConocido)

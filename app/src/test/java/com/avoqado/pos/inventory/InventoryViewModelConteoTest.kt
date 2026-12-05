@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -375,6 +376,39 @@ class InventoryViewModelConteoTest {
         assertEquals(2, vm.selectedItemIndex.value)
         assertEquals(setOf("a", "b"), vm.touchedItemIds.value)
         coVerify(exactly = 1) { repository.enviarAvance("full-1", match { it.map { l -> l.id } == listOf("a") }) }
+    }
+
+    // hz:fadcb147:D35 (Codex plan r1 #3 y r2 #6) — el aparato ya sabe que el SERVIDOR va en la revisión 6 y el detalle que se
+    // abrió es de la 4: lo contado y la nota que el aparato ya subió ganan, no el detalle atrasado.
+    @Test
+    fun `P1 D35 retomar con el detalle atrasado conserva lo contado y la nota que el aparato ya subio`() = runTest(scheduler) {
+        val vm = buildViewModel()
+        store.borrador = BorradorDeConteo(
+            venueId = "v", countId = "full-1", type = StockCountType.FULL,
+            lineas = listOf(linea("a", counted = 3.0, countedAt = "t-local"), linea("b")),
+            nota = "Revisado", notaPendienteDeEnviar = false, pendientesDeEnviar = emptySet(), revision = 6, actualizadoEn = 1L,
+        )
+
+        vm.resumeCount(conteoFull("a", "b").copy(note = "vieja"))
+
+        assertEquals("lo que el aparato ya subió no se pierde", 3.0, vm.countItems.value[0].counted, 0.0)
+        assertEquals("Revisado", vm.countNote.value)
+    }
+
+    @Test
+    fun `retomar con el detalle al dia sigue dejando ganar al servidor en lo ya subido`() = runTest(scheduler) {
+        val vm = buildViewModel()
+        store.borrador = BorradorDeConteo(
+            venueId = "v", countId = "full-1", type = StockCountType.FULL,
+            lineas = listOf(linea("a", counted = 3.0, countedAt = "t-local")),
+            nota = "mía", notaPendienteDeEnviar = false, pendientesDeEnviar = emptySet(), revision = 4, actualizadoEn = 1L,
+        )
+        val servidor = conteoFull("a").let { it.copy(note = "de otro", items = listOf(linea("a", counted = 8.0, countedAt = "t-otro"))) }
+
+        vm.resumeCount(servidor)
+
+        assertEquals("otro aparato lo corrigió después", 8.0, vm.countItems.value[0].counted, 0.0)
+        assertEquals("de otro", vm.countNote.value)
     }
 
     @Test
@@ -1571,7 +1605,7 @@ class InventoryViewModelConteoTest {
 
     @Test
     fun `P1 con el coordinador real sin respuesta del servidor no se reintenta en bucle`() = runTest(scheduler) {
-        // Lo mismo con un fallo de RED (código 0): lo reenvía el coordinador al volver la red, no un bucle aquí.
+        // Lo mismo con un fallo de RED (código 0): lo reenvía la cola con espera creciente (hz:7dc9092c:D10), no un bucle aquí.
         val monitor = mockk<ConnectivityMonitor> {
             every { isConnected } returns conectado
             every { isServerReachable } returns servidorAlcanzable
@@ -1591,12 +1625,18 @@ class InventoryViewModelConteoTest {
 
         vm.contar(0, "2")
         scheduler.advanceUntilIdle()
-
         runCurrent()
 
-        // Uno del ViewModel y UNA pasada de la cola (Codex r1 (2): la respuesta cortada con el servidor arriba); nunca un bucle.
+        // hz:7dc9092c:D10 — uno del ViewModel; la cola espera 5 s y luego 10 s: nunca un bucle.
+        assertEquals(1, puts)
+        advanceTimeBy(4_999); runCurrent()
+        assertEquals(1, puts)
+        advanceTimeBy(1); runCurrent()
         assertEquals(2, puts)
+        advanceTimeBy(10_000); runCurrent()
+        assertEquals(3, puts)
         assertEquals(setOf("a"), vm.pendientesDeEnviar.value)
+        coordinator.stop()
     }
 
     @Test
@@ -1623,10 +1663,16 @@ class InventoryViewModelConteoTest {
         vm.contar(0, "2")
         scheduler.advanceUntilIdle()
         runCurrent()
+        assertEquals(1, puts)
+        assertEquals("mientras espera, la banda dice que está guardado aquí", ConteoEnCurso.avisoSinRed(1), vm.bandaDeAviso.value)
+
+        // hz:7dc9092c:D10 — la cola lo vuelve a mandar sola a los 5 s; ya no lo pide el ViewModel.
+        advanceTimeBy(5_000); runCurrent()
 
         assertEquals(2, puts)
         assertTrue(vm.pendientesDeEnviar.value.isEmpty())
         assertNull(vm.bandaDeAviso.value)
+        coordinator.stop()
     }
 
     @Test
@@ -1688,7 +1734,8 @@ class InventoryViewModelConteoTest {
         val cambios = MutableSharedFlow<com.avoqado.pos.inventory.data.CambioDeSyncDeInventario>()
         val coordinator = mockk<InventoryCountSyncCoordinator>(relaxed = true)
         every { coordinator.cambios } returns cambios
-        coEvery { coordinator.descartarManualmente(VENUE, "full-1") } returns true
+        // hz:fadcb147:D26: viaja la revisión del conteo abierto (4), por si no hay borrador.
+        coEvery { coordinator.descartarManualmente(VENUE, "full-1", 4) } returns true
         val vm = buildViewModel(coordinator = coordinator)
         var lecturas = 0
         coEvery { repository.fetchStockCounts() } coAnswers { lecturas++; Result.success(Unit) }
@@ -1716,6 +1763,37 @@ class InventoryViewModelConteoTest {
             ),
         )
         assertEquals("el servidor contestó: se relee la lista", antes + 2, lecturas)
+    }
+
+    @Test
+    fun `D10 un descarte que el servidor ya cancelo cierra el detalle aunque el 200 se haya perdido`() = runTest(scheduler) {
+        // Codex plan r1 #7: la primera respuesta (200) se perdió; el reintento recibe 409 con CANCELLED. Antes se releía la lista
+        // pero el detalle viejo seguía ofreciendo «Continuar conteo».
+        val cambios = MutableSharedFlow<com.avoqado.pos.inventory.data.CambioDeSyncDeInventario>()
+        val coordinator = mockk<InventoryCountSyncCoordinator>(relaxed = true)
+        every { coordinator.cambios } returns cambios
+        val vm = buildViewModel(coordinator = coordinator)
+        val enElServidor = conteoFull("a")
+        vm.selectCountDetail(enElServidor)
+
+        cambios.emit(
+            com.avoqado.pos.inventory.data.CambioDeSyncDeInventario(
+                VENUE, "full-1", null,
+                RespuestaHttp(409, """{"code":"${ConteoEnCurso.CODIGO_CONFLICTO_REVISION}","details":{"status":"CANCELLED"}}"""),
+            ),
+        )
+
+        assertNull(vm.selectedDetail.value)
+
+        // Un 409 de revisión con el conteo todavía «En progreso» (el descarte se rechazó) NO cierra el detalle.
+        vm.selectCountDetail(enElServidor)
+        cambios.emit(
+            com.avoqado.pos.inventory.data.CambioDeSyncDeInventario(
+                VENUE, "full-1", null,
+                RespuestaHttp(409, """{"code":"${ConteoEnCurso.CODIGO_CONFLICTO_REVISION}","details":{"status":"IN_PROGRESS"}}"""),
+            ),
+        )
+        assertEquals("full-1", vm.selectedDetail.value?.id)
     }
 
     // MARK: - hz:7dc9092c:D12 — la copia en conflicto se puede borrar sólo de este aparato

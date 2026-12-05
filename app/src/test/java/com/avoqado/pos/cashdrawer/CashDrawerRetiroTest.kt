@@ -535,7 +535,7 @@ class CashDrawerRetiroTest {
         assertEquals("el ingreso", 1, r.movimientosPorSubir.value)
         r.addPayOut(5_000, "Proveedor", localId = "loc-1")
         assertEquals("el ingreso y el retiro", 2, r.movimientosPorSubir.value)
-        r.closeSession(FONDO_CENTS, null)
+        r.closeSession(r.getOpenSession()!!.id, FONDO_CENTS, null)
         assertEquals("el ingreso, el retiro y el cierre", 3, r.movimientosPorSubir.value)
         assertEquals("lo mismo que cuentan las guardas", r.movimientosSinSubir(VENUE_ID), r.movimientosPorSubir.value)
 

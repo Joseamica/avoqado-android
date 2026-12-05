@@ -52,7 +52,8 @@ object GiftCardsApi {
         val details = root?.get("details") as? JsonObject
         return FalloDeTarjeta(http, root?.texto("code"), root?.texto("message"),
             (root?.get("retryAfter") as? JsonPrimitive)?.intOrNull ?: (details?.get("retryAfter") as? JsonPrimitive)?.intOrNull,
-            (root?.get("saldoDisponible") as? JsonPrimitive)?.doubleOrNull ?: (details?.get("saldoDisponible") as? JsonPrimitive)?.doubleOrNull)
+            (root?.get("saldoDisponible") as? JsonPrimitive)?.doubleOrNull ?: (details?.get("saldoDisponible") as? JsonPrimitive)?.doubleOrNull,
+            premioAhora = if (root?.texto("code") == "STAMP_REWARD_AMOUNT_CHANGED") (details?.get("discount") as? JsonPrimitive)?.doubleOrNull else null)
     }
     fun clasificar(http: Int, contentType: String?, ngrokError: String?, body: String): Respuesta<JsonObject> {
         if (http >= 500 || http == 0) return Respuesta.SinRespuesta

@@ -435,6 +435,14 @@ private fun PeriodSelectorSection(
             }
         }
 
+        // hz:117e7d39:D12: qué es «un día» aquí (lo mismo que el «Resumen de ventas» del panel).
+        Text(
+            text = com.avoqado.pos.core.util.DiaDeNegocio.LEYENDA,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = spacing.lg, end = spacing.lg, bottom = spacing.sm),
+        )
+
         // Upsell note (instructional only — no purchase links)
         if (historyLocked) {
             Row(

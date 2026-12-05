@@ -82,6 +82,7 @@ import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.domain.FloorGeometry
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
 import com.avoqado.pos.tables.domain.FloorTab
+import com.avoqado.pos.tables.domain.MesaBorrada
 import com.avoqado.pos.tables.domain.PlacedTable
 import java.util.Locale
 import kotlin.math.min
@@ -480,14 +481,18 @@ internal fun UnplacedTablesSheet(
                 .padding(bottom = AvoqadoTheme.spacing.xxl),
         ) {
             Text("Sin acomodar", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(
-                text = "Estas mesas no están en el plano. Acomódalas en tu computadora: Configuración › Mesas y plano.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // D26: «Acomódalas en tu computadora» sólo si hay alguna que acomodar; una mesa borrada ya no está en el panel.
+            MesaBorrada.textoDeLaHoja(tables)?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(modifier = Modifier.size(AvoqadoTheme.spacing.md))
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 96.dp),
+                // D26: la línea gris de una mesa borrada no cabe legible en 96 dp.
+                columns = GridCells.Adaptive(minSize = if (tables.any { it.archived }) 160.dp else 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
                 modifier = Modifier
@@ -495,20 +500,30 @@ internal fun UnplacedTablesSheet(
                     .heightIn(max = 420.dp),
             ) {
                 items(tables, key = { it.id }) { t ->
-                    // Tocar una tarjeta hace lo mismo que tocar la mesa; fuera de Acciones, la hoja se cierra primero.
-                    TableCard(
-                        table = t,
-                        onTap = {
-                            if (!selectionMode) onDismiss()
-                            onTap(t)
-                        },
-                        onLongPress = {
-                            onDismiss()
-                            onLongPress(t)
-                        },
-                        selected = t.id in selectedIds,
-                        ajuste = ajuste,
-                    )
+                    Column {
+                        // Tocar una tarjeta hace lo mismo que tocar la mesa; fuera de Acciones, la hoja se cierra primero.
+                        TableCard(
+                            table = t,
+                            onTap = {
+                                if (!selectionMode) onDismiss()
+                                onTap(t)
+                            },
+                            onLongPress = {
+                                onDismiss()
+                                onLongPress(t)
+                            },
+                            selected = t.id in selectedIds,
+                            ajuste = ajuste,
+                        )
+                        MesaBorrada.linea(t)?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = AvoqadoTheme.spacing.xxs),
+                            )
+                        }
+                    }
                 }
             }
         }

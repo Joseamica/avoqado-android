@@ -5,6 +5,7 @@ import com.avoqado.pos.BuildConfig
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.inventory.data.local.InventoryTransferDao
 import com.avoqado.pos.inventory.data.local.InventoryTransferEntity
 import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
@@ -28,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -70,6 +72,31 @@ private data class UpdateStatusRequest(
 data class ReceiveItemRequest(
     val purchaseOrderItemId: String,
     val receivedQuantity: Int,
+)
+
+/**
+ * Un «Confirmar recepcion» que todavía no tiene respuesta definitiva del SERVIDOR (hz:a66e7173:D1, familia 2a v11).
+ *
+ * Viaja con el mismo número (`Idempotency-Key`) en cada reintento o corrección: si el primero ya entró, el SERVIDOR contesta
+ * «ya entró» y no suma otra vez. `enDuda` = algún envío con ese número terminó sin respuesta definitiva (sin red, tiempo
+ * agotado, 5xx, 408, 429 o una respuesta sin el cuerpo JSON del SERVIDOR). Vive en memoria: si la app muere se pierde.
+ */
+data class RecepcionPendiente(
+    val poId: String,
+    val llave: String,
+    val items: List<ReceiveItemRequest>,
+    val enDuda: Boolean = false,
+)
+
+/**
+ * El SERVIDOR ya resolvió ese número (409 «ya entró con otras cantidades» u «orden cambió»): la orden abierta quedó vieja.
+ * La pantalla sale a la lista, ya recargada, para que nadie vuelva a confirmar con otro número (Codex 2a r4 #1 y #2).
+ */
+class RecepcionYaResuelta(message: String) : Exception(message)
+
+/** El envío puede haber entrado o no: se reintenta con el mismo número. */
+class RecepcionEnDuda : Exception(
+    "No se pudo confirmar. Vuelve a tocar «Confirmar recepcion»: si ya entró, no se suma dos veces.",
 )
 
 @Serializable
@@ -121,10 +148,17 @@ data class ActualizarConteoRequest(
     val items: List<LineaContadaRequest>,
     val note: String? = null,
     val expectedRevision: Int? = null,
+    // hz:fadcb147:D35 — el número del envío del aparato; nulos, no viajan (apps viejas y envíos sin número).
+    val writeId: String? = null,
+    val writeSeq: Int? = null,
 )
 
 @Serializable
-private data class EscrituraConRevisionRequest(val expectedRevision: Int? = null)
+private data class EscrituraConRevisionRequest(
+    val expectedRevision: Int? = null,
+    val writeId: String? = null,
+    val writeSeq: Int? = null,
+)
 
 /**
  * Respuesta cruda de un escritor: código HTTP y cuerpo. La clasificación vive en `ConteoEnCurso`.
@@ -195,6 +229,9 @@ private data class MetadatosDeRespuesta(
 /** No hay venue activo. NO es «sin red» (ése es el `0`) — ver [RespuestaHttp]. */
 const val SIN_VENUE = -1
 
+/** Lo más que acepta el servidor por página de `stock-overview` (`inventory.mobile.controller.ts`). Pedir más no sirve. */
+private const val PAGINA_DE_EXISTENCIAS = 100
+
 @Singleton
 class InventoryRepository @Inject constructor(
     private val secureStorage: SecureStorage,
@@ -222,6 +259,22 @@ class InventoryRepository @Inject constructor(
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    /**
+     * hz:fadcb147:D27/D28 — la última lectura de la lista vigente falló por falta de red. Con la lista vacía, la pantalla
+     * dice «Sin conexión…» en vez de «No hay…» (que invitaba a crear un conteo que ya existía). La apaga la siguiente
+     * respuesta del servidor, buena o mala. No se guarda nada en disco (decisión del founder).
+     */
+    private val _existenciasSinRed = MutableStateFlow(false)
+    val existenciasSinRed: StateFlow<Boolean> = _existenciasSinRed.asStateFlow()
+    private val _conteosSinRed = MutableStateFlow(false)
+    val conteosSinRed: StateFlow<Boolean> = _conteosSinRed.asStateFlow()
+    /** Los insumos se leen aparte y pueden fallar solos (Codex r1 #5). */
+    private val _insumosSinRed = MutableStateFlow(false)
+    val insumosSinRed: StateFlow<Boolean> = _insumosSinRed.asStateFlow()
+    /** La lista de conteos está vacía y su lectura va en camino: no se invita a crear uno que quizá ya existe (Codex r1 #4). */
+    private val _conteosCargando = MutableStateFlow(false)
+    val conteosCargando: StateFlow<Boolean> = _conteosCargando.asStateFlow()
+
     fun clearCache() {
         // Lo que venga en camino es de la sucursal que se deja: no se aplica al llegar.
         generacionDeSucursal.incrementAndGet()
@@ -234,6 +287,10 @@ class InventoryRepository @Inject constructor(
         _transfers.value = emptyList()
         _suppliers.value = emptyList()
         _isLoading.value = false
+        _existenciasSinRed.value = false
+        _conteosSinRed.value = false
+        _insumosSinRed.value = false
+        _conteosCargando.value = false
     }
 
     /** El venue activo. La pantalla del conteo llavea con esto su borrador en disco. */
@@ -304,29 +361,63 @@ class InventoryRepository @Inject constructor(
         _isLoading.value = _stockItems.value.isEmpty()
 
         return try {
-            val request = Request.Builder()
-                .url("$base/inventory/stock-overview")
-                .build()
+            // hz:7dc9092c:D8: el servidor pagina (50 por defecto, tope 100) y aquí sólo se pedía la primera página: con más
+            // de 50 productos, la lista, el buscador y «Agregar artículos» del cíclico no veían el resto. Se recorren TODAS
+            // y la lista se publica completa y de una vez: media lista haría creer que lo demás ya no existe. Un renglón
+            // repetido entre páginas (empate de nombre en un servidor sin desempate) cuenta una sola vez.
+            // ponytail: páginas en serie de 100; con miles de productos son decenas de peticiones por recarga. Si pesa:
+            // una página más grande medida en el servidor, o bajar sólo lo cambiado desde la última carga.
+            val todos = LinkedHashMap<String, StockItem>()
+            var pagina = 1
+            var totalDeLaPrimera: Int? = null
+            var yaSeRepitio = false
+            while (true) {
+                val request = Request.Builder()
+                    .url("$base/inventory/stock-overview?page=$pagina&pageSize=$PAGINA_DE_EXISTENCIAS")
+                    .build()
 
-            val (responseCode, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
-                response.code to (response.body?.string() ?: "")
-            }
-            if (sucursal != generacionDeSucursal.get()) return Result.success(Unit)
-            if (responseCode in 200..299 && body.isNotEmpty()) {
+                val (responseCode, body) = withContext(Dispatchers.IO) {
+                    val response = client.newCall(request).execute()
+                    response.code to (response.body?.string() ?: "")
+                }
+                if (sucursal != generacionDeSucursal.get()) return Result.success(Unit)
+                if (responseCode !in 200..299 || body.isEmpty()) {
+                    if (estaConsulta != ultimaConsultaDeExistencias.get()) return Result.success(Unit)
+                    _existenciasSinRed.value = false // contestó el servidor: no es falta de red
+                    // Fallo tipado, datos previos INTACTOS (spec refresco §4.1), también si falla una página intermedia.
+                    Log.e("📦", "❌ Stock overview fetch failed: HTTP $responseCode (página $pagina)")
+                    return Result.failure(Exception("Stock overview HTTP $responseCode"))
+                }
                 val result = json.decodeFromString<StockOverviewResponse>(body)
-                if (!aplicadaDeExistencias.avanzaA(estaConsulta)) return Result.success(Unit) // ya se aplicó una más nueva
-                _stockItems.value = result.items
-                Log.d("📦", "✅ Loaded ${result.items.size} stock items")
-                Result.success(Unit)
-            } else {
+                val paginacion = result.pagination
+                // Codex r1 #1: si el total cambió entre páginas, alguien dio de alta o archivó a media descarga y las
+                // páginas se corrieron (sobraría uno archivado y faltaría uno activo): se empieza otra vez, una sola.
+                // Un renombre no cambia el total y puede saltar uno hasta la siguiente recarga (declarado).
+                val cambioElTotal = paginacion != null && totalDeLaPrimera != null && paginacion.total != totalDeLaPrimera
+                if (cambioElTotal && !yaSeRepitio) {
+                    yaSeRepitio = true
+                    todos.clear()
+                    totalDeLaPrimera = null
+                    pagina = 1
+                    continue
+                }
+                if (totalDeLaPrimera == null) totalDeLaPrimera = paginacion?.total
+                result.items.forEach { todos.putIfAbsent(it.id, it) }
+                if (paginacion == null || result.items.isEmpty() || paginacion.pageSize <= 0 ||
+                    pagina * paginacion.pageSize >= paginacion.total
+                ) break
+                // Codex r1 #4: si ya salió una descarga más nueva, ésta deja de pedir páginas; la nueva publica.
                 if (estaConsulta != ultimaConsultaDeExistencias.get()) return Result.success(Unit)
-                // Fallo tipado, datos previos INTACTOS (spec refresco §4.1).
-                Log.e("📦", "❌ Stock overview fetch failed: HTTP $responseCode")
-                Result.failure(Exception("Stock overview HTTP $responseCode"))
+                pagina++
             }
+            if (!aplicadaDeExistencias.avanzaA(estaConsulta)) return Result.success(Unit) // ya se aplicó una más nueva
+            _stockItems.value = todos.values.toList()
+            _existenciasSinRed.value = false
+            Log.d("📦", "✅ Loaded ${todos.size} stock items ($pagina páginas)")
+            Result.success(Unit)
         } catch (e: Exception) {
             if (estaConsulta != ultimaConsultaDeExistencias.get() || sucursal != generacionDeSucursal.get()) return Result.success(Unit)
+            _existenciasSinRed.value = ServerErrorText.isOffline(e)
             Log.e("📦", "❌ Stock overview fetch error: ${e.message}")
             Result.failure(e)
         } finally {
@@ -379,15 +470,18 @@ class InventoryRepository @Inject constructor(
                     )
                 }
                 rawMaterialIdSet = result.rawMaterials.map { it.id }.toSet()
+                _insumosSinRed.value = false
                 Log.d("📦", "✅ Loaded ${rawMaterialIdSet.size} raw materials")
                 Result.success(Unit)
             } else {
                 if (estaConsulta != ultimaConsultaDeInsumos.get()) return Result.success(Unit)
+                _insumosSinRed.value = false
                 Log.e("📦", "❌ Raw materials fetch failed: HTTP $code")
                 Result.failure(Exception("Raw materials HTTP $code"))
             }
         } catch (e: Exception) {
             if (estaConsulta != ultimaConsultaDeInsumos.get() || sucursal != generacionDeSucursal.get()) return Result.success(Unit)
+            _insumosSinRed.value = ServerErrorText.isOffline(e)
             Log.e("📦", "❌ Raw materials fetch error: ${e.message}")
             Result.failure(e)
         }
@@ -399,6 +493,7 @@ class InventoryRepository @Inject constructor(
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val estaConsulta = ultimaConsultaDeConteos.incrementAndGet()
         val sucursal = generacionDeSucursal.get()
+        _conteosCargando.value = _stockCounts.value.isEmpty()
 
         return try {
             val request = Request.Builder()
@@ -415,16 +510,25 @@ class InventoryRepository @Inject constructor(
             } else if (responseCode in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<StockCountsResponse>(body)
                 // Si ya se aplicó una más nueva, la lista que queda es al menos tan reciente como esta respuesta.
-                if (aplicadaDeConteos.avanzaA(estaConsulta)) _stockCounts.value = result.counts
+                if (aplicadaDeConteos.avanzaA(estaConsulta)) {
+                    _stockCounts.value = result.counts
+                    _conteosSinRed.value = false
+                }
                 Log.d("📦", "✅ Loaded ${result.counts.size} stock counts")
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Stock counts fetch failed: HTTP $responseCode")
+                if (estaConsulta == ultimaConsultaDeConteos.get()) _conteosSinRed.value = false
                 falloDeConteos(estaConsulta, sucursal, Exception("Stock counts HTTP $responseCode"))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Stock counts fetch error: ${e.message}")
+            if (estaConsulta == ultimaConsultaDeConteos.get() && sucursal == generacionDeSucursal.get()) {
+                _conteosSinRed.value = ServerErrorText.isOffline(e)
+            }
             falloDeConteos(estaConsulta, sucursal, e)
+        } finally {
+            if (estaConsulta == ultimaConsultaDeConteos.get()) _conteosCargando.value = false
         }
     }
 
@@ -497,6 +601,7 @@ class InventoryRepository @Inject constructor(
         note: String?,
         expectedRevision: Int?,
         deFondo: Boolean,
+        envio: EnvioDeConteo? = null,
     ): RespuestaHttp {
         // `venueBaseUrl()` va DENTRO del try: lee de `EncryptedSharedPreferences` y puede lanzar
         // (Tink/keystore). La interfaz promete que estos escritores NUNCA lanzan, y quien llama
@@ -509,6 +614,8 @@ class InventoryRepository @Inject constructor(
                     items = items.map { LineaContadaRequest(id = it.id, counted = it.counted, contadoHaceMs = contadoHaceMs(it.countedAt)) },
                     note = note,
                     expectedRevision = expectedRevision,
+                    writeId = envio?.writeId,
+                    writeSeq = envio?.seq,
                 ),
             )
             val request = Request.Builder()
@@ -545,6 +652,15 @@ class InventoryRepository @Inject constructor(
         // NO de fondo: lo dispara un toque del cajero, así que conserva el modal de permisos y el
         // teclado de gerente. Sólo el envío automático se marca de fondo.
         putStockCount(venueId, countId, items, note, expectedRevision, deFondo = false)
+
+    override suspend fun enviarFinal(
+        venueId: String,
+        countId: String,
+        items: List<StockCountItem>,
+        note: String?,
+        expectedRevision: Int,
+        envio: EnvioDeConteo,
+    ): RespuestaHttp = putStockCount(venueId, countId, items, note, expectedRevision, deFondo = false, envio = envio)
 
     suspend fun enviarFinal(countId: String, items: List<StockCountItem>, note: String?): RespuestaHttp {
         val venueId = secureStorage.venueId ?: return RespuestaHttp(SIN_VENUE, "No venue")
@@ -656,6 +772,14 @@ class InventoryRepository @Inject constructor(
             deFondo = true,
         )
 
+    override suspend fun enviarAvance(
+        venueId: String,
+        countId: String,
+        items: List<StockCountItem>,
+        expectedRevision: Int,
+        envio: EnvioDeConteo,
+    ): RespuestaHttp = putStockCount(venueId, countId, items, note = null, expectedRevision = expectedRevision, deFondo = true, envio = envio)
+
     suspend fun enviarAvance(countId: String, items: List<StockCountItem>): RespuestaHttp {
         val venueId = secureStorage.venueId ?: return RespuestaHttp(SIN_VENUE, "No venue")
         return putStockCount(venueId, countId, items, note = null, expectedRevision = null, deFondo = true)
@@ -666,10 +790,24 @@ class InventoryRepository @Inject constructor(
         venueId: String,
         countId: String,
         expectedRevision: Int,
+    ): RespuestaHttp = cancelarConteo(venueId, countId, expectedRevision, envio = null)
+
+    override suspend fun cancelStockCount(
+        venueId: String,
+        countId: String,
+        expectedRevision: Int,
+        envio: EnvioDeConteo,
+    ): RespuestaHttp = cancelarConteo(venueId, countId, expectedRevision, envio)
+
+    private suspend fun cancelarConteo(
+        venueId: String,
+        countId: String,
+        expectedRevision: Int,
+        envio: EnvioDeConteo?,
     ): RespuestaHttp {
         return try {
             val base = venueBaseUrl(venueId) ?: return RespuestaHttp(SIN_VENUE, "No venue")
-            val body = json.encodeToString(EscrituraConRevisionRequest(expectedRevision))
+            val body = json.encodeToString(EscrituraConRevisionRequest(expectedRevision, envio?.writeId, envio?.seq))
             val request = Request.Builder()
                 .url("$base/inventory/stock-counts/$countId/cancel")
                 // De fondo por lo mismo que `enviarAvance`: la cancelación también se reproduce al
@@ -868,8 +1006,43 @@ class InventoryRepository @Inject constructor(
         }
     }
 
+    // MARK: - Recepción con número de envío (hz:a66e7173:D1, 2a)
+
+    private val _recepcionesPendientes = MutableStateFlow<Map<String, RecepcionPendiente>>(emptyMap())
+
+    /** Los envíos de «Confirmar recepcion» sin respuesta definitiva, por orden de compra. */
+    val recepcionesPendientes: StateFlow<Map<String, RecepcionPendiente>> = _recepcionesPendientes.asStateFlow()
+
+    private fun soltarRecepcion(poId: String, llave: String) {
+        _recepcionesPendientes.update { m -> if (m[poId]?.llave == llave) m - poId else m }
+    }
+
+    /** Reemplaza en la lista (y en Room) la orden que trae el acuse; si no se puede leer, se queda la recarga. */
+    private suspend fun ponerOrdenDelAcuse(body: String) {
+        val orden = try {
+            json.decodeFromString(PurchaseOrder.serializer(), org.json.JSONObject(body).getJSONObject("data").toString())
+        } catch (_: Exception) {
+            return
+        }
+        _purchaseOrders.update { lista -> lista.map { if (it.id == orden.id) orden else it } }
+        try {
+            purchaseOrderDao.insert(orden.toEntity())
+        } catch (e: Exception) {
+            Log.e("📦", "❌ Cache PO error: ${e.message}")
+        }
+    }
+
+    private fun ponerEnDuda(poId: String, llave: String) {
+        _recepcionesPendientes.update { m ->
+            val p = m[poId]
+            if (p?.llave == llave) m + (poId to p.copy(enDuda = true)) else m
+        }
+    }
+
     /**
      * Receive items for a purchase order.
+     *
+     * El envío pendiente se guarda ANTES de tocar la red; su número se reusa mientras no haya respuesta definitiva.
      * @param poId Purchase order ID
      * @param items List of items with purchaseOrderItemId and receivedQuantity
      */
@@ -880,14 +1053,26 @@ class InventoryRepository @Inject constructor(
         val base = venueBaseUrl()
             ?: return Result.failure(Exception("No venue selected"))
 
+        // Con un envío guardado, se repite ESE cuerpo con su número: otro cuerpo con el mismo número no se manda nunca
+        // (Codex 2a r6 #2: la hoja abierta podía cambiar el 2 por 3).
+        val previa = _recepcionesPendientes.value[poId]
+        val pendiente = previa ?: RecepcionPendiente(
+            poId = poId,
+            llave = java.util.UUID.randomUUID().toString(),
+            items = items,
+            enDuda = false,
+        )
+        _recepcionesPendientes.update { it + (poId to pendiente) }
+
         return try {
             val requestBody = json.encodeToString(
                 ReceivePORequest.serializer(),
-                ReceivePORequest(items = items),
+                ReceivePORequest(items = pendiente.items),
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
                 .url("$base/purchase-orders/$poId/receive")
+                .header("Idempotency-Key", pendiente.llave)
                 .post(requestBody)
                 .build()
 
@@ -896,22 +1081,52 @@ class InventoryRepository @Inject constructor(
                 response.code to (response.body?.string() ?: "")
             }
 
-            if (code in 200..299) {
-                Log.d("📦", "✅ PO items received: $poId")
-                // Refresh the list to get the latest state
-                fetchPurchaseOrders()
-                Result.success(Unit)
-            } else {
-                Log.e("📦", "❌ Receive PO failed: $code - $body")
-                val message = extractApiMessage(
-                    body = body,
-                    fallback = "Error al recibir mercancía ($code)",
-                )
-                Result.failure(Exception(message))
+            // Sólo el SERVIDOR dice «entró»: un 2xx con `success: true`. Una página de un intermediario o un JSON sin él no
+            // prueba nada (r4 #4, r5 #3, r6 #5).
+            val exito = try {
+                org.json.JSONObject(body).optBoolean("success", false)
+            } catch (_: Exception) {
+                false
             }
+            if (code in 200..299 && exito) {
+                Log.d("📦", "✅ PO items received: $poId")
+                soltarRecepcion(poId, pendiente.llave)
+                // La orden del acuse se guarda YA: si la recarga falla, la lista no vuelve a «Recibido: 0» (r6 #1).
+                ponerOrdenDelAcuse(body)
+                fetchPurchaseOrders()
+                return Result.success(Unit)
+            }
+            Log.e("📦", "❌ Receive PO failed: $code - $body")
+            val delServidor = try {
+                org.json.JSONObject(body).takeIf { it.has("message") || it.has("error") }
+            } catch (_: Exception) {
+                null
+            }
+            if (delServidor == null || code in 200..299 || code >= 500 || code == 408 || code == 429) {
+                ponerEnDuda(poId, pendiente.llave)
+                return Result.failure(RecepcionEnDuda())
+            }
+            when (delServidor.optString("code")) {
+                "RECEIVE_KEY_REUSED", "RECEIVE_ORDER_CHANGED" -> {
+                    soltarRecepcion(poId, pendiente.llave)
+                    fetchPurchaseOrders()
+                    return Result.failure(
+                        RecepcionYaResuelta(extractApiMessage(body, fallback = "La orden cambió. Vuelve a abrirla.")),
+                    )
+                }
+                // Sin duda, un rechazo se porta como hoy. Con duda, ningún otro rechazo prueba que el primer envío no vaya a
+                // entrar (un 400 puede salir antes de revisar el número, o la causa se puede corregir): el número se queda y
+                // el aviso lo enseña hasta que el SERVIDOR diga «entró» o uno de los dos 409 (r6 #3, #4).
+                else -> if (!pendiente.enDuda) soltarRecepcion(poId, pendiente.llave)
+            }
+            Result.failure(Exception(extractApiMessage(body, fallback = "Error al recibir mercancía ($code)")))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            ponerEnDuda(poId, pendiente.llave)
+            throw e
         } catch (e: Exception) {
             Log.e("📦", "❌ Receive PO error: ${e.message}")
-            Result.failure(e)
+            ponerEnDuda(poId, pendiente.llave)
+            Result.failure(RecepcionEnDuda())
         }
     }
 

@@ -184,6 +184,12 @@ data class CartState(
      */
     val renglonesParaVer: List<com.avoqado.pos.payment.data.model.PaymentItem> = emptyList(),
     /**
+     * hz:b0c28cec:D14: los renglones que imprime el TICKET de una cuenta de Mesas abierta SIN red en esta caja (sólo existe aquí: sus
+     * rondas en cola son la cuenta entera). Vacío en todo lo demás, y entonces el ticket imprime [items]. Nunca entra al dinero ni a
+     * la orden: el cobro sigue siendo el renglón de importe de [items]. Lo llena sólo `renglonesDelPapelSinRed`.
+     */
+    val renglonesDelPapel: List<com.avoqado.pos.pos.data.model.CartItem> = emptyList(),
+    /**
      * 🔴 DINERO (D2). El PIN del gerente para el descuento del cliente, atado a cliente, descuento y tope. Sin permiso propio, la
      * venta con el descuento del cliente sólo se crea con éste ([puedeCrearOrdenConDescuentoDelCliente]). Muere con la venta.
      */
@@ -363,16 +369,27 @@ data class CartState(
      */
     val stampRewardCents: Int
         get() = pendingStampReward?.takeIf { premioAplica }?.let {
-            com.avoqado.pos.loyalty.data.premioEstimadoCents(it, items, (subtotalCents - discountCents).coerceAtLeast(0))
+            com.avoqado.pos.loyalty.data.premioEstimadoCents(it, items, baseDelPremioCents)
         } ?: 0
+
+    /** La cuenta ya descontada (subtotal − descuentos de línea, de cuenta y cupón) sobre la que se estima el premio y se ata su corrección. */
+    val baseDelPremioCents: Int get() = (subtotalCents - discountCents).coerceAtLeast(0)
+
+    /**
+     * Tarjeta de sellos fase 1: lo que la caja SABE que le falta a la cuenta para usar el premio («Agrega Cafés para usar el
+     * premio»). null = nada que agregar, o la caja no puede afirmarlo (entonces el premio viaja y decide el SERVIDOR).
+     */
+    val faltanteDelPremio: String?
+        get() = pendingStampReward?.let { com.avoqado.pos.loyalty.data.queFaltaAlPremio(it, items, baseDelPremioCents) }
 
     /**
      * 🔴 El premio sólo se canjea en una venta que CREA orden con productos (`confirmPayment` /
      * `processCashPayment`). El cobro rápido («Otro importe»), la cuenta de mesa y los vales no lo
-     * llevan: restarlo ahí regalaría el descuento sin gastar el premio.
+     * llevan: restarlo ahí regalaría el descuento sin gastar el premio. Y sin la pieza que regala ([faltanteDelPremio]) tampoco: el
+     * servidor lo rechazaría, así que ni se resta ni viaja y la venta se cobra completa.
      */
     val premioAplica: Boolean
-        get() = items.any { it.type is CartItemType.ProductItem } && items.none { it.locked }
+        get() = items.any { it.type is CartItemType.ProductItem } && items.none { it.locked } && faltanteDelPremio == null
     val stampRewardDisplay: String get() = formatCents(stampRewardCents)
 
     val totalCents: Int get() = (subtotalCents - discountCents - stampRewardCents + taxCents).coerceAtLeast(0)
@@ -1666,11 +1683,16 @@ class CartViewModel @Inject constructor(
         }
     }
 
+    /** Cuántas veces se recargó el catálogo con el ⟳: la cuadrícula vuelve a pedir los paquetes con cada una (D15). */
+    private val _recargasDelCatalogo = MutableStateFlow(0)
+    val recargasDelCatalogo: StateFlow<Int> = _recargasDelCatalogo.asStateFlow()
+
     /**
      * El ⟳ de «Cobrar»: productos Y descuentos. Sólo con los productos, un descuento creado en el panel no salía en la ficha
      * del producto («Este artículo no tiene descuentos propios») hasta reabrir la app (30-nov; hz:30fbc2d6:D1).
      */
     fun refreshProducts() {
+        _recargasDelCatalogo.update { it + 1 }
         viewModelScope.launch {
             productsRepository.fetchProducts()
             discountsRepository.fetchDiscounts()

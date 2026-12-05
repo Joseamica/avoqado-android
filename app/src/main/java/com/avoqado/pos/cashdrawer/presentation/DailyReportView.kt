@@ -44,6 +44,10 @@ import kotlin.math.abs
 @Composable
 fun DailyReportView(
     session: CashDrawerSessionEntity,
+    /** Lo que dice una caja cerrada sin conteo ([CorteTicketBuilder.textoSinConteo]). */
+    textoSinConteo: String = CorteTicketBuilder.SIN_CONTEO,
+    /** Codex llave r3 #6: bajo el conteo OFICIAL de una caja que contó este aparato y cerró otro ([CorteTicketBuilder.conteoNoGuardado]). */
+    conteoNoGuardado: String? = null,
     events: List<CashDrawerEventEntity>,
     venueName: String = "Avoqado",
     // Payment-method breakdown from the server (card + cash + other) for the
@@ -385,12 +389,19 @@ fun DailyReportView(
                         color = MaterialTheme.colorScheme.outlineVariant,
                         modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
                     )
-                    if (!isPartial) {
+                    if (!isPartial && !CorteTicketBuilder.sinConteo(session)) {
                         ReportRow(
                             label = "Conteo real",
                             value = formatCurrency(actualCents),
                             isBold = true,
                         )
+                        if (conteoNoGuardado != null) {
+                            Text(
+                                text = conteoNoGuardado,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outlineVariant,
@@ -405,6 +416,13 @@ fun DailyReportView(
                             text = "La caja sigue abierta: el dinero aún no se ha contado. " +
                                 "El faltante o sobrante se calcula al cerrarla.",
                             style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (CorteTicketBuilder.sinConteo(session)) {
+                        // Cerrada sin conteo: ni sobrante ni faltante (hz:de3ca3e4:D1).
+                        Text(
+                            text = textoSinConteo,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {

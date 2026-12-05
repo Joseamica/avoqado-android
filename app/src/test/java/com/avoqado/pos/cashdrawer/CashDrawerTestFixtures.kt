@@ -3,6 +3,9 @@ package com.avoqado.pos.cashdrawer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.cashdrawer.data.CashDrawerDao
+import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.cashdrawer.data.CobroSinReproducir
@@ -541,3 +544,58 @@ internal fun sesionLocal(
     startingAmountCents = startingAmountCents,
     status = status,
 )
+
+// MARK: - El cierre de la caja (Task 14, hz:de3ca3e4:D1)
+
+/** Cola, avisos y alias guardados en memoria, como el `SecureStorage` real. */
+internal class AlmacenDelCierre {
+    var cola: String? = null
+    var avisos: String? = null
+    var alias: String? = null
+    var yaCerradas: String? = null
+    var porVerificar: String? = null
+    val st: SecureStorage = mockk<SecureStorage>(relaxed = true).also { st ->
+        every { st.venueId } returns VENUE_ID
+        every { st.userId } returns "staff-1"
+        every { st.userFirstName } returns "Ana"
+        every { st.userLastName } returns "Ruiz"
+        every { st.pendingDrawerOpsJson(any()) } answers { cola }
+        every { st.setPendingDrawerOpsJson(any(), any()) } answers { cola = secondArg() }
+        every { st.drawerAdoptionNoticesJson(any()) } answers { avisos }
+        every { st.setDrawerAdoptionNoticesJson(any(), any()) } answers { avisos = secondArg() }
+        every { st.drawerSessionAliasesJson(any()) } answers { alias }
+        every { st.setDrawerSessionAliasesJson(any(), any()) } answers { alias = secondArg() }
+        every { st.drawerClosedElsewhereJson(any()) } answers { yaCerradas }
+        every { st.setDrawerClosedElsewhereJson(any(), any()) } answers { yaCerradas = secondArg() }
+        every { st.drawerCortesPorVerificarJson(any()) } answers { porVerificar }
+        every { st.setDrawerCortesPorVerificarJson(any(), any()) } answers { porVerificar = secondArg() }
+    }
+    fun laCola(): List<PendingDrawerOp> = cola
+        ?.let { Json { ignoreUnknownKeys = true }.decodeFromString(ListSerializer(PendingDrawerOp.serializer()), it) } ?: emptyList()
+}
+
+/** Responde por sufijo de path con su código; lo que no está configurado truena como «sin red». Anota todo lo que salió. */
+internal fun clienteDelCierre(
+    llamadas: MutableList<LlamadaCapturada>,
+    rutas: () -> Map<String, Pair<Int, String>>,
+): OkHttpClient = mockk {
+    every { newCall(any()) } answers {
+        val request = firstArg<Request>()
+        val path = request.url.encodedPath
+        llamadas += LlamadaCapturada(path, request.body?.let { c -> okio.Buffer().also { c.writeTo(it) }.readUtf8() } ?: "")
+        // Una ruta con `?query` (una página del historial) gana a la de sólo path.
+        val conQuery = request.url.encodedQuery?.let { "$path?$it" } ?: path
+        val configurada = (rutas().entries.firstOrNull { conQuery.endsWith(it.key) } ?: rutas().entries.firstOrNull { path.endsWith(it.key) })?.value
+        llamadaFalsa().also { call ->
+            if (configurada == null) {
+                every { call.execute() } throws IOException("sin red: $path")
+            } else {
+                every { call.execute() } answers {
+                    Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(configurada.first)
+                        .message(if (configurada.first in 200..299) "OK" else "Error")
+                        .body(configurada.second.toResponseBody("application/json".toMediaType())).build()
+                }
+            }
+        }
+    }
+}

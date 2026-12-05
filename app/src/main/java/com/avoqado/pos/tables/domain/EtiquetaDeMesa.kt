@@ -33,6 +33,22 @@ const val CUENTA_CAMBIO_DE_LUGAR = "Esa cuenta cambió de lugar; vuelve a elegir
 /** Ola 8: un Anular / Unir que quedó en la cola (no hecho todavía): aviso neutral, ni éxito ni error. */
 const val SE_APLICARA_AL_SINCRONIZAR = "Se aplicará al sincronizar"
 
+/** D20: cómo se nombra en el aviso una apertura rechazada: «Mesa 5» o la cuenta «Juan» (ficha de barra). */
+fun nombreEnAvisoDeApertura(numero: String, esFicha: Boolean, nombreDeCuenta: String?): String =
+    nombreDeCuenta?.trim()?.takeIf { esFicha && it.isNotEmpty() }?.let { "la cuenta «$it»" } ?: "«${etiquetaDeMesa(numero)}»"
+
+/**
+ * D20 (hz:0c7658c1:D20): el SERVIDOR rechazó la apertura sin red de [nombres] y su tarjeta salió del plano. Título y qué hacer, con el
+ * tono de los rechazos del POS («Quedó en «Operaciones por revisar»: avísale a un encargado»). Null si no hay ninguna.
+ */
+fun avisoDeAperturasRechazadas(nombres: List<String>): Pair<String, String>? = when (nombres.size) {
+    0 -> null
+    1 -> "No se pudo abrir ${nombres.single()}" to
+        "El servidor la rechazó al volver la conexión. Quedó en «Operaciones por revisar»: avísale a un encargado."
+    else -> "No se pudieron abrir ${nombres.dropLast(1).joinToString(", ")} y ${nombres.last()}" to
+        "El servidor las rechazó al volver la conexión. Quedaron en «Operaciones por revisar»: avísale a un encargado."
+}
+
 /** La etiqueta de la cuenta principal de la mesa; en una tarjeta de «Sin mesa» ([soloLaCuenta]), la de SU cuenta. */
 val DiningTable.etiqueta: String get() = etiquetaDeMesa(number, isTabSlot, primaryCheck?.name)
 
