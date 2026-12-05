@@ -162,6 +162,17 @@ class CierreConFondoFlujoTest {
     }
 
     @Test
+    fun `la sesion que vence durante el cierre igual recuerda lo confirmado`() {
+        val vm = vm()
+        coEvery { repo.closeSession(any(), any(), any()) } coAnswers {
+            every { storage.venueId } returns null
+            null
+        }
+        assertNull(runBlocking { vm.closeSession(350050, null, 100000) })
+        assertEquals(PreferenciasDelCierre(true, 100000), PreferenciasDelCierre.fromJson(guardado[llave]))
+    }
+
+    @Test
     fun `abrir caja no toca las preferencias`() {
         val antes = PreferenciasDelCierre(true, 100000)
         conPreferencias(antes)

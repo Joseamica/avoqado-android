@@ -750,9 +750,9 @@ class CashDrawerViewModel @Inject constructor(
     /** ¿El servidor rechazó el cierre de esta caja? El corte lo pregunta en cada recomposición: un rechazo tardío también quita la orden. */
     fun cierreRechazado(sessionId: String): Boolean = repository.cierreRechazado(sessionId)
 
-    private fun guardarPreferencias(p: PreferenciasDelCierre) {
+    private fun guardarPreferencias(p: PreferenciasDelCierre, sucursal: String? = secureStorage.venueId) {
         _preferenciasDelCierre.value = p
-        secureStorage.venueId?.let { secureStorage.guardarTexto(CierreConFondo.llaveDelCierre(it), p.toJson()) }
+        sucursal?.let { secureStorage.guardarTexto(CierreConFondo.llaveDelCierre(it), p.toJson()) }
     }
 
     /** La caja que se está contando: la fija la hoja de cierre al abrirse y es la que se cierra, aunque la mostrada cambie. */
@@ -770,21 +770,24 @@ class CashDrawerViewModel @Inject constructor(
     /** `null` = no se pudo cerrar; el motivo queda en [errorMessage]. Un segundo toque con el cierre en vuelo no hace nada. */
     suspend fun closeSession(actualAmountCents: Int, note: String?, fondoCents: Int? = null): CorteCerrado? {
         if (!_cerrandoCaja.compareAndSet(expect = false, update = true)) return null
+        // La sesión puede vencer durante el cierre y borrar la sucursal: se toma la de ahora, antes de tocar la red.
+        val sucursal = secureStorage.venueId
         return try {
             cerrarLaCajaContada(actualAmountCents, note, fondoCents)
         } finally {
             // Después del cierre (que ya se escribió) y en toda salida, también sin caja contada.
-            recordarLoConfirmado(fondoCents)
+            recordarLoConfirmado(fondoCents, sucursal)
             _cerrandoCaja.value = false
         }
     }
 
     /** Lo último que la persona confirmó en la hoja, sea cual sea el desenlace. Recordar es comodidad: nunca vuelve error un cierre. */
-    private fun recordarLoConfirmado(fondoCents: Int?) {
+    private fun recordarLoConfirmado(fondoCents: Int?, sucursal: String?) {
         runCatching {
             val antes = _preferenciasDelCierre.value
             guardarPreferencias(
                 if (fondoCents != null) PreferenciasDelCierre(prendido = true, fondoCents = fondoCents) else antes.copy(prendido = false),
+                sucursal,
             )
         }.onFailure { Log.e(TAG, "❌ No se pudieron guardar las preferencias del cierre: ${it.message}") }
     }
