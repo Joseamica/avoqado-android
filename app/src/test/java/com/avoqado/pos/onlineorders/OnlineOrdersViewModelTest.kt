@@ -1510,24 +1510,6 @@ class OnlineOrdersViewModelTest {
     }
 
     @Test
-    fun permisoQuitadoAMitadDejaRevisar() = runTest(dispatcher) {
-        var cobra = true
-        val vm = armarAlLlegar(permisoCobrar = { cobra })
-        vm.descubrirPorPagar()
-        coEvery { repo.yaLlego("g1", null, null) } coAnswers {
-            lecturaAL = Result.success(listaAL(porPagar = listOf(folioO1)))
-            cobra = false
-            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Cobrar("o1", "W4K7")
-        }
-        vm.yaLlego(guardado()); advanceUntilIdleAL()
-        assertNull(vm.cobroAbierto.value)
-        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm.aviso.value)
-        assertEquals("g1", vm.porRevisar.value?.guardadoId)
-        assertFalse(llave in vm.ocupados.value)
-        assertFalse("o1" in vm.ocupados.value)
-    }
-
-    @Test
     fun elSondeoRepiteLaBusqueda() = runTest(dispatcher) {
         lecturaAL = Result.success(listaAL(listOf(guardado("g1", nombre = "Luis"))))
         val vm = armarAlLlegar()
@@ -1652,6 +1634,37 @@ class OnlineOrdersViewModelTest {
         coEvery { repo.porPagar(false, "alLlegar", null, any(), "W3X") } returns Result.failure(IOException("sin red"))
         vm.reintentarFolios(); advanceUntilIdleAL()
         assertEquals(listOf("g4"), vm.coincidenciasAlLlegar.value?.alLlegar?.map { it.guardadoId })
+    }
+
+    @Test
+    fun permisoQuitadoEnLaEsperaDiceSinPermisoYNoRevisar() = runTest(dispatcher) {
+        var puede = true
+        val vm = armarAlLlegar(permisoCobrar = { puede })
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null) } coAnswers {
+            lecturaAL = Result.success(listaAL(porPagar = listOf(folioO1)))
+            puede = false // le quitan el permiso mientras espera
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Cobrar("o1", "W4K7")
+        }
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertNull(vm.cobroAbierto.value)
+        assertEquals(TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO, vm.aviso.value)
+        assertNull("sin permiso no hay «Revisar» que no haga nada", vm.porRevisar.value)
+        assertFalse(llave in vm.ocupados.value)
+        assertFalse("o1" in vm.ocupados.value)
+
+        // Sin respuesta y sin permiso: tampoco «Revisar».
+        puede = true
+        val vm2 = armarAlLlegar(permisoCobrar = { puede })
+        lecturaAL = Result.success(listaAL(listOf(guardado())))
+        vm2.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null) } coAnswers {
+            puede = false
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
+        }
+        vm2.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals(TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO, vm2.aviso.value)
+        assertNull(vm2.porRevisar.value)
     }
 
     /** `advanceUntilIdle` sin el compás infinito de la pantalla (aquí nadie llama `mientrasSeVe`). */

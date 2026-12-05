@@ -413,6 +413,12 @@ class OnlineOrdersViewModel internal constructor(
     private fun claveDe(g: GuardadoParaCaja) = "guardado:${g.guardadoId}"
 
     private fun dejarRevisar(g: GuardadoParaCaja) {
+        // Codex r2 #5: si en la espera le quitaron el permiso, «Revisar» no haría nada: se dice por qué y se olvida.
+        if (!puedeYaLlego) {
+            _aviso.value = TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO
+            _porRevisar.value = null
+            return
+        }
         _aviso.value = TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA
         _porRevisar.value = g
     }
@@ -486,7 +492,7 @@ class OnlineOrdersViewModel internal constructor(
 
     /** `true` = la llave pasó al cobro del folio, que la suelta al terminar ([abrirCobro] `alTerminar`). */
     private suspend fun atenderYaLlego(g: GuardadoParaCaja, r: ResultadoYaLlego, clave: String): Boolean {
-        _porRevisar.value = if (r == ResultadoYaLlego.SinRespuesta) g else _porRevisar.value?.takeIf { it.guardadoId != g.guardadoId }
+        _porRevisar.value = _porRevisar.value?.takeIf { it.guardadoId != g.guardadoId }
         when (r) {
             is ResultadoYaLlego.Cobrar -> {
                 // Codex r1 #5: este aparato ya abre ese folio (p. ej. un «Cobrar» de su tarjeta): ese cobro sigue, éste no.
@@ -538,7 +544,7 @@ class OnlineOrdersViewModel internal constructor(
             }
             else -> {
                 if (r == ResultadoYaLlego.SinPermiso) negadoYaLlego = true
-                _aviso.value = textoDeDesenlace(r, g.folio)
+                if (r == ResultadoYaLlego.SinRespuesta) dejarRevisar(g) else _aviso.value = textoDeDesenlace(r, g.folio)
                 releerAlLlegar()
                 return false
             }
