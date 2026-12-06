@@ -84,6 +84,8 @@ fun FolioPorPagarCard(
     onCancelar: () -> Unit = {},
     /** A5: lo cobrado con tarjeta en ESTE aparato que la lista del servidor todavía no cuenta; null = nada. */
     cobradoConTarjetaCents: Long? = null,
+    /** hz:23731050:D2: ESTE folio se está abriendo para cobrar ([llaveDeAbriendo] en `ocupados`): su «Cobrar» dice «Abriendo…». */
+    abriendo: Boolean = false,
 ) {
     val espacio = AvoqadoTheme.spacing
     Card(
@@ -216,7 +218,7 @@ fun FolioPorPagarCard(
                             onClick = onCobrar,
                             enabled = !ocupado,
                             modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-cobrar-${pedido.orderId}"),
-                        ) { Text(textoDeCobro(sinConexion)) }
+                        ) { Text(textoDeCobro(sinConexion, abriendo)) }
                     }
                 }
                 if (muestraCancelarFolio(pedido, puedeCancelar, sinConexion)) {
@@ -371,6 +373,7 @@ internal fun LazyListScope.seccionesDeFolios(
                 pedido, false, ahora, sinConexion, puedeActualizar, pedido.orderId in ocupados || hayYaLlegoEnCurso(ocupados), {}, {},
                 puedeCobrar = puedeCobrar, puedeCancelar = puedeCancelar,
                 onCobrar = { onCobrar(pedido) }, onCancelar = { onCancelar(pedido.orderId) },
+                abriendo = llaveDeAbriendo(pedido.orderId) in ocupados,
             )
         }
         if (hayMasPorPagar) {
