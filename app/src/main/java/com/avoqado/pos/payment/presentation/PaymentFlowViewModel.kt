@@ -5117,10 +5117,10 @@ class PaymentFlowViewModel @Inject constructor(
             }
         }
         if (parteMixtaInvalida()) return
-        if (cuenta != null) {
-            manualMethod = null
-            selectedTender = null
-        }
+        // Tocar «Tarjeta» o «Efectivo» deja atrás la forma de «Ya pagó de otra forma» que se eligió antes (D7 r15 #1: tras un 409 de
+        // precio que regresa a elegir, el comprobante de la tarjeta decía «Transferencia» y perdía marca y últimos 4).
+        manualMethod = null
+        selectedTender = null
         selectedMethod = method
         val baseAmount = currentBaseAmount()
         val total = baseAmount + currentTipCents

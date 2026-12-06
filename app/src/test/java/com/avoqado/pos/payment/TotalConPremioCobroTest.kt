@@ -203,6 +203,7 @@ class TotalConPremioCobroTest {
         assertFalse("la transferencia no", pedidos[0].preciosDeExtras)
         assertTrue("la tarjeta se cobra en la caja", pedidos[1].preciosDeExtras)
         assertEquals("café $45 + pan $70 − $10 − premio $45", 6000, pedidos[1].stampRewardExpectedTotal)
+        assertNull("r15 #1: el comprobante de la tarjeta ya no dice «Transferencia»", vm.manualMethodLabel)
     }
 
     @Test
@@ -482,6 +483,31 @@ class TotalConPremioCobroTest {
 
         assertEquals(5000, pedidos.single().stampRewardExpectedTotal)
         assertEquals(listOf(5000), cobrados)
+    }
+
+    @Test
+    fun `A-T0_13b r15 #2 - con el extra EN el carrito, el 201 que lo anuncia no cambia apartado, pay ni cambio`() = runTest {
+        val cafeConShot = cafe.copy(selectedModifiers = listOf(SelectedModifier("g1", "Extra", "m-shot", "Shot", 1000)))
+        val extraBajo = CambioDePrecio(externalId = "l-cafe", productId = "p-cafe", catalogAt = cat, displayedUnitPriceCents = 1000, unitPriceCents = 500, modifierId = "m-shot")
+        cuandoSeCreaLaOrden(creada(cambios = listOf(extraBajo)))
+        val cobrados = cobradoEnEfectivo()
+        val apartados = mutableListOf<Int>()
+        val cambios = mutableListOf<Int?>()
+        coEvery {
+            cashPaymentRepository.reservarCobro(any(), any(), any(), captureNullable(cambios), any(), any(), any(), any(), any(), any(), any(),
+                capture(apartados), any(), any(), venueId = any(), lineasDelTicket = any())
+        } returns Unit
+
+        // café $45 + shot $10 + pan $60 − $10 − premio $45 = $60, y el SERVIDOR lo validó: el shot ya no se resta otra vez.
+        vm.startPaymentFlow(CartState(items = listOf(cafeConShot, pan), pendingStampReward = premio))
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        vm.processCashPayment(10_000)
+        advanceUntilIdle()
+
+        assertEquals(6000, pedidos.single().stampRewardExpectedTotal)
+        assertEquals("apartado", listOf(6000), apartados)
+        assertEquals("cambio de $100", listOf<Int?>(4000), cambios)
+        assertEquals("/pay", listOf(6000), cobrados)
     }
 
     @Test
