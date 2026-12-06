@@ -7,8 +7,6 @@ object TextosCambio {
     const val ELIGE_METODO = "Elige cómo se paga la diferencia"
     const val ELIGE_DEVOLUCION = "Elige cómo se devuelve la diferencia"
     const val SIN_TERMINALES = "No hay terminales conectadas. Abre la app en la terminal e inténtalo de nuevo."
-    /** D2: el tipo de pago del negocio que se tocó ya no está (el dueño lo apagó o lo quitó del punto de venta). */
-    const val TIPO_DE_PAGO_NO_DISPONIBLE = "Ese tipo de pago ya no está disponible. Elige otro."
     /** D2: debajo de «¿Lo cobraste en una terminal de Avoqado?» al cobrar la diferencia con una tarjeta del negocio. */
     const val CONSEJO_TERMINAL_CAMBIO = "Para cobrar la diferencia con la terminal de Avoqado, toca «Tarjeta»."
     const val PIN_EFECTIVO = "Necesitarás que un encargado autorice la devolución en efectivo con su código."

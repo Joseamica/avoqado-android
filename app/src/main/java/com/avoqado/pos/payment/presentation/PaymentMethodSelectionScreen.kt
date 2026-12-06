@@ -1041,6 +1041,8 @@ internal fun AvisoDeTerminalDeAvoqadoDialog(
     preparando: Boolean = false,
     /** El Cambio (D2) pone el suyo: el de Cobrar habla de «Mesas». */
     consejo: String = com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado.CONSEJO,
+    /** El Cambio (D2) manda su monto ya escrito: sus centavos son `Long` y no caben en [amountCents]. */
+    montoConFormato: String? = null,
 ) {
     val aviso = com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado
     val enWindows = LocalEsEscritorio.current
@@ -1064,7 +1066,7 @@ internal fun AvisoDeTerminalDeAvoqadoDialog(
                         when {
                             preparando -> "Fue otra terminal · Preparar pago"
                             revisarUltimoPago -> "Fue otra terminal · Revisar último pago"
-                            else -> aviso.registrar(formatAmount(amountCents))
+                            else -> aviso.registrar(montoConFormato ?: formatAmount(amountCents))
                         },
                         style = MaterialTheme.typography.titleSmall,
                     )

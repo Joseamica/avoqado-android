@@ -91,41 +91,37 @@ class ExchangePaymentViewModelTest {
         assertNull(settlement["tenderTypeId"])
     }
 
-    @Test fun `D2 al tocar un tipo se manda con la lista vigente - revisión nueva o, si ya no está, no se manda`() {
-        tenderFlow.value = listOf(tender("t-transfer", "Transferencia", revision = 1), tender("t-vale", "Vale local", "OTHER", 1))
+    @Test fun `D2 un tipo que cambió bajo la hoja no se manda con el nombre viejo`() {
+        tenderFlow.value = listOf(tender("t-vale", "Vale local", "OTHER", 1))
         coEvery { store.load("venue", "payment") } returns null
-        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
-        coEvery { store.remove(any()) } just Runs
-        var sentBody: String? = null
-        coEvery { repo.create(any(), "venue") } answers { sentBody = firstArg(); collectResult("TENDER") }
         val vm = vm()
         vm.open(Transaction("payment"))
         val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
         vm.begin(draft)
-        coVerify(atLeast = 2) { tenders.refresh() }
-        val seen = vm.options(draft).filter { it.method == "TENDER" }
-        // El dueño quita «Vale local» del punto de venta y edita «Transferencia» mientras la hoja está abierta.
-        tenderFlow.value = listOf(tender("t-transfer", "Transferencia", revision = 2))
-        vm.choose(seen.single { it.tenderTypeId == "t-vale" })
-        assertEquals(TextosCambio.TIPO_DE_PAGO_NO_DISPONIBLE, vm.message.value)
+        val seen = vm.options(draft).single { it.method == "TENDER" }
+        // El dueño lo renombra mientras la hoja está abierta: la hoja ya enseña el nombre nuevo y el toque viejo no manda nada.
+        tenderFlow.value = listOf(tender("t-vale", "Vale empresa", "OTHER", 2))
+        vm.choose(seen)
         coVerify(exactly = 0) { repo.create(any(), any()) }
-        assertNotNull(vm.draft.value)
-        vm.choose(seen.single { it.tenderTypeId == "t-transfer" })
-        val settlement = Json.parseToJsonElement(requireNotNull(sentBody)).jsonObject.getValue("settlement").jsonObject
-        assertEquals(2, settlement.getValue("tenderRevision").jsonPrimitive.int)
+        assertEquals("Vale empresa", vm.options(draft).single { it.method == "TENDER" }.label)
     }
 
-    @Test fun `D2 una lista vieja que llega tarde no pisa la nueva - el refresco anterior se cancela`() {
+    @Test fun `D2 si el SERVIDOR rechaza el tipo (editado o apagado), nada queda pendiente y la hoja trae la lista vigente`() {
+        tenderFlow.value = listOf(tender("t-transfer", "Transferencia", revision = 1))
         coEvery { store.load("venue", "payment") } returns null
-        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
-        var cancelled = 0
-        coEvery { tenders.refresh() } coAnswers {
-            try { gate.await(); tenderFlow.value } catch (e: kotlinx.coroutines.CancellationException) { cancelled++; throw e }
-        }
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        coEvery { repo.create(any(), "venue") } throws ExchangeApiException(400, "VALIDATION_ERROR", "El tipo de pago cambió. Elige otra vez.")
         val vm = vm()
         vm.open(Transaction("payment"))
-        vm.begin(ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250)))
-        assertEquals(1, cancelled)
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
+        vm.begin(draft)
+        coVerify(exactly = 2) { tenders.refresh() }
+        vm.choose(vm.options(draft).single { it.method == "TENDER" })
+        assertEquals(ExchangeSendPhase.EDITING, vm.state.value.phase)
+        assertEquals("El tipo de pago cambió. Elige otra vez.", vm.state.value.message)
+        coVerify(exactly = 1) { store.remove(any()) }
+        coVerify(exactly = 3) { tenders.refresh() }
     }
 
     @Test fun `D2 una tarjeta del negocio pregunta antes si fue una terminal de Avoqado y la transferencia no`() {

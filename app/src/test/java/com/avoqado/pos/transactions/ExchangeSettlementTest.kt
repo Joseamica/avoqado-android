@@ -45,6 +45,9 @@ class ExchangeSettlementTest {
         val cash = result.copy(settlement = result.settlement.copy(method = "CASH"))
         assertEquals(TextosCambio.EFECTIVO, exchangeReceipt(cash, "Tienda", "Ana", java.util.Date(), "Transferencia").exchange?.methodLabel)
     }
+    @Test fun `D2 la pregunta de la tarjeta escribe el monto grande sin desbordarse`() {
+        assertEquals("$23,000,000.00", exchangeMoney(2_300_000_000L))
+    }
     @Test fun `payout caps capacity and only cash above same money needs permission`() {
         val options = listOf(PayoutOption("CASH", 500, 200, true), PayoutOption("BANK_TRANSFER", 300, 300, false))
         assertFalse(ExchangeSettlement.payoutOptions(options, 200, false, true).first().requiresPin)

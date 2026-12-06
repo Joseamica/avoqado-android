@@ -157,7 +157,7 @@ fun ExchangeScreen(viewModel: ExchangeViewModel, onClose: () -> Unit,
         val pendiente = draft
         if (pendiente == null || send.locked) cardTenderToConfirm = null
         else com.avoqado.pos.payment.presentation.AvisoDeTerminalDeAvoqadoDialog(
-            amountCents = pendiente.settlement.expectedDifferenceCents.toInt(), revisarUltimoPago = false,
+            amountCents = 0, montoConFormato = exchangeMoney(pendiente.settlement.expectedDifferenceCents), revisarUltimoPago = false,
             onRegistrar = { cardTenderToConfirm = null; payments.choose(option) }, onNoRegistrar = { cardTenderToConfirm = null },
             consejo = TextosCambio.CONSEJO_TERMINAL_CAMBIO)
     }

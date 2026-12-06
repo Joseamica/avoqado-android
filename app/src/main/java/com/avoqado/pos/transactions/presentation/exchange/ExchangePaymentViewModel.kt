@@ -103,7 +103,6 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     private var transaction: Transaction? = null
     private var actorName = ""
     private var openJob: Job? = null
-    private var refreshJob: Job? = null
     private var generation = 0L
 
     fun open(sale: Transaction, force: Boolean = false) {
@@ -152,13 +151,13 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     }
 
     /**
-     * Con red, trae la lista vigente; un fallo conserva la guardada en el aparato (`TenderTypeRepository`). Una sola a la vez: la
-     * anterior se cancela para que una respuesta vieja que llegue al final no pise la nueva.
+     * Con red, trae la lista vigente; un fallo conserva la guardada en el aparato (`TenderTypeRepository`). Se manda el tipo como lo
+     * vio la cajera (su revisión): si el dueño lo editó o lo apagó, el SERVIDOR lo rechaza (400, definitivo) y no se cobra.
+     * ponytail: un tipo sólo escondido del punto de venta conserva su revisión y el SERVIDOR lo acepta, igual que en Cobrar; si
+     * algún día importa, que el SERVIDOR revise `showOnPos` al registrar el Cambio.
      */
     private fun refreshTenders() {
-        if (!monitor.isOnline()) return
-        refreshJob?.cancel()
-        refreshJob = viewModelScope.launch { tenders.refresh() }
+        if (monitor.isOnline()) viewModelScope.launch { tenders.refresh() }
     }
 
     /** [online] llega del observador de red de la pantalla, para que la opción reaccione al volver la red. */
@@ -220,9 +219,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
 
     fun choose(option: ExchangeSettlementOption) {
         val value = _draft.value ?: return
-        if (!allowed() || option.disabledReason != null) return
-        if (option.method == "TENDER") { if (value.settlement.kind == "COLLECT") perform { sendTender(value, option) }; return }
-        if (option !in options(value)) return
+        if (!allowed() || option.disabledReason != null || option !in options(value)) return
         perform {
             if (option.method == "CARD_TERMINAL") {
                 when (val list = terminal.fetchOnlineTerminals()) {
@@ -235,18 +232,6 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
                 }
             } else send(value, option)
         }
-    }
-
-    /**
-     * D2: antes de mandar, la lista vigente del SERVIDOR (no la que pintó la hoja): si el dueño editó el tipo, va su revisión nueva;
-     * si lo apagó o lo quitó del punto de venta, no se manda y la hoja enseña la lista nueva. Sin respuesta, la guardada: el
-     * SERVIDOR rechaza una revisión vieja (400, definitivo) y nunca se reintenta a ciegas.
-     */
-    private suspend fun sendTender(value: ExchangeDraft, option: ExchangeSettlementOption) {
-        refreshJob?.cancel()
-        val current = ExchangeSettlement.collectOptions(tenders.refresh()).firstOrNull { it.tenderTypeId == option.tenderTypeId }
-        if (current == null) { _message.value = TextosCambio.TIPO_DE_PAGO_NO_DISPONIBLE; return }
-        send(value, current)
     }
 
     fun chooseTerminal(id: String) {
@@ -276,6 +261,8 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
         _draft.value = null; _terminals.value = emptyList()
         tenderLabel = label
         submission.submit(pending)
+        // Rechazo definitivo de un tipo del negocio (lo editaron o lo apagaron): la próxima hoja ya trae la lista vigente.
+        if (label != null && state.value.phase == ExchangeSendPhase.EDITING) refreshTenders()
         askPhoneIfServerAsked()
         if (state.value.phase == ExchangeSendPhase.READY_CARD && allowed()) card.run()
     }
