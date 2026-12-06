@@ -127,7 +127,7 @@ class ClassSessionApi @Inject constructor(
         } else {
             Log.e(tag, "${req.method} ${req.url} -> $code: ${body.take(300)}")
             when (code) {
-                403 -> error(if (esCandadoDePlan(body)) SIN_PLAN else "No tienes permiso para esta acción")
+                403 -> error("No tienes permiso para esta acción")
                 404 -> error("Sesión no encontrada")
                 // 409/422 y demás: el server manda el motivo EXACTO en español
                 // ("ya hay una clase a esa hora", "requiere N min de

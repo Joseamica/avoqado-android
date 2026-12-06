@@ -265,4 +265,19 @@ class ClassSessionDetalleSinRedTest {
 
         coVerify(exactly = 2) { clientes.fetchCustomers(any()) }
     }
+
+    @Test
+    fun `con la consulta de clientes en camino, abrir Agregar asistente no pide otra`() = runTest(scheduler) {
+        coEvery { repo.fetchOne("s1", any()) } returns Result.success(clase(inscritos = 2))
+        val enCamino = CompletableDeferred<Result<List<com.avoqado.pos.customers.data.model.Customer>>>()
+        val clientes = mockk<CustomersRepository>()
+        coEvery { clientes.fetchCustomers(any()) } coAnswers { enCamino.await() }
+        val vm = vm(clientes)
+        advanceUntilIdle()
+
+        vm.cargarClientesSiFaltan()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { clientes.fetchCustomers(any()) }
+    }
 }

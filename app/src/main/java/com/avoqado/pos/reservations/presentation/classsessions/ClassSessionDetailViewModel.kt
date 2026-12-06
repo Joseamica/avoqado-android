@@ -70,6 +70,7 @@ class ClassSessionDetailViewModel @Inject constructor(
      * regresaría a 0 tras la primera lectura.
      */
     private var lecturasPedidas = 0
+    private var clientesEnCamino = false
     private var claseEnPantalla = 0
     private var avisoEnPantalla = 0
 
@@ -112,7 +113,7 @@ class ClassSessionDetailViewModel @Inject constructor(
 
     init {
         refresh()
-        viewModelScope.launch { customersRepository.fetchCustomers().onSuccess { _customers.value = it } }
+        pedirClientes()
         viewModelScope.launch { staffRepository.getActiveStaff().onSuccess { _staff.value = it } }
         // Recarga reactiva: la disparó un cambio, no un dedo.
         viewModelScope.launch { repository.changes.collect { refresh(background = true) } }
@@ -294,8 +295,21 @@ class ClassSessionDetailViewModel @Inject constructor(
      * se quedaba vacío tras recuperar la clase. Lo pide el toque de RECEPCIÓN, así que va en primer plano.
      */
     fun cargarClientesSiFaltan() {
-        if (_customers.value.isNotEmpty()) return
-        viewModelScope.launch { customersRepository.fetchCustomers().onSuccess { _customers.value = it } }
+        // Con la primera consulta todavía en camino no se pide otra: sin permiso de clientes, cada 403 abriría su propio
+        // PIN de gerente (Codex r3 #4).
+        if (_customers.value.isNotEmpty() || clientesEnCamino) return
+        pedirClientes()
+    }
+
+    private fun pedirClientes() {
+        clientesEnCamino = true
+        viewModelScope.launch {
+            try {
+                customersRepository.fetchCustomers().onSuccess { _customers.value = it }
+            } finally {
+                clientesEnCamino = false
+            }
+        }
     }
 
     companion object {
