@@ -6,6 +6,7 @@ import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.DescuentoCongelado
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.DiscountsResponse
+import com.avoqado.pos.pos.data.descuentosDelCatalogo
 import com.avoqado.pos.pos.data.model.textoDeCompraMinima
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -191,5 +192,49 @@ class CompraMinimaDelDescuentoTest {
         assertEquals(0, v.orderDiscountCents)
         assertTrue(v.descuentoDeCuentaDormido)
         assertEquals("Compra mínima $25,000,000.00 · faltan $24,999,800.00", textoDeCompraMinima(enorme, 2_499_980_000L))
+    }
+
+    // MARK: - Codex r4 (6-dic)
+
+    @Test
+    fun `P1 Codex r4 3 - un descuento cuyo catalogo dice sin minimo lleva la marca y el catalogo de despues no lo cambia`() {
+        val sinMinimoLeido = arribaDe500.copy(minPurchaseAmount = null, minimoLeido = true)
+        val v = venta(linea(200), descuento = sinMinimoLeido)
+        assertEquals(2000, v.orderDiscountCents)
+        assertTrue(v.compraMinimaRevisada)
+        // El DUEÑO le pone $500 de mínimo con la venta abierta: se cobra lo que vio la CAJERA (sin 400 del SERVIDOR).
+        assertTrue(v.conMinimoDelCatalogo(listOf(arribaDe500)) === v)
+        // Un carrito viejo cuyo descuento no tiene mínimo en el catálogo queda leído (y con la marca).
+        val viejo = venta(linea(200), descuento = arribaDe500.copy(minPurchaseAmount = null))
+        val alDia = viejo.conMinimoDelCatalogo(listOf(sinMinimoLeido))
+        assertTrue(alDia.orderDiscount!!.minimoLeido)
+        assertEquals(2000, alDia.orderDiscountCents)
+        assertTrue(alDia.compraMinimaRevisada)
+    }
+
+    @Test
+    fun `P1 Codex r4 3 - el catalogo que baja del SERVIDOR marca el minimo como leido y un carrito guardado de antes no`() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val respuesta = json.decodeFromString<DiscountsResponse>(
+            """{"data":[{"id":"cmxd19aaa000001wa5k0e16cr","name":"10 %","value":10,"minPurchaseAmount":null},""" +
+                """{"id":"cmxd19aaa000002wa5k0e16cr","name":"Apagado","value":5,"active":false}]}""",
+        )
+        val catalogo = descuentosDelCatalogo(respuesta.data)
+        assertEquals(1, catalogo.size)
+        assertTrue(catalogo.single().minimoLeido)
+        val guardadoDeAntes = json.decodeFromString<Discount>("""{"id":"cmxd19aaa000001wa5k0e16cr","name":"10 %","value":10}""")
+        assertFalse(guardadoDeAntes.minimoLeido)
+        assertFalse(guardadoDeAntes.conoceSuMinimo)
+        // Lo que guarda la app nueva vuelve con la marca.
+        assertTrue(json.decodeFromString<Discount>(json.encodeToString(Discount.serializer(), catalogo.single())).minimoLeido)
+    }
+
+    @Test
+    fun `P1 Codex r4 1 - con el minimo sin revisar la venta de puros importes no puede ir por fast`() {
+        val viejo = venta(linea(200), descuento = arribaDe500.copy(minPurchaseAmount = null))
+        assertTrue(viejo.descuentoDeCatalogoSinMinimoRevisado)
+        assertFalse(venta(linea(800)).descuentoDeCatalogoSinMinimoRevisado)
+        assertFalse(venta(linea(200), descuento = arribaDe500.copy(minPurchaseAmount = null, minimoLeido = true)).descuentoDeCatalogoSinMinimoRevisado)
+        assertFalse(CartState(items = listOf(linea(800))).descuentoDeCatalogoSinMinimoRevisado)
     }
 }

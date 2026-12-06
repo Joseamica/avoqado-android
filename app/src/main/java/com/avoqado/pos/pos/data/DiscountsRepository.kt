@@ -28,6 +28,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.cancellation.CancellationException
 
+/** D19 (Codex r4 #3): los activos del catálogo, con su «Compra mínima» marcada como leída (también la red y el caché). */
+internal fun descuentosDelCatalogo(data: List<Discount>): List<Discount> = data.filter { it.active }.map { it.copy(minimoLeido = true) }
+
 @Singleton
 class DiscountsRepository @Inject constructor(
     private val secureStorage: SecureStorage,
@@ -56,7 +59,7 @@ class DiscountsRepository @Inject constructor(
             if (response.isSuccessful) {
                 val body = response.body?.string() ?: return
                 val result = json.decodeFromString<DiscountsResponse>(body)
-                _discounts.value = result.data.filter { it.active }
+                _discounts.value = descuentosDelCatalogo(result.data)
                 // Offline-first: el picker de Descuentos necesita el catálogo sin red.
                 payloadCache.save("discounts", venue, body)
                 Log.d("📦", "✅ Loaded ${_discounts.value.size} discounts")
@@ -68,7 +71,7 @@ class DiscountsRepository @Inject constructor(
             if (_discounts.value.isEmpty()) {
                 payloadCache.load("discounts", venue)?.let { cached ->
                     runCatching { json.decodeFromString<DiscountsResponse>(cached.json) }.getOrNull()?.let { result ->
-                        _discounts.value = result.data.filter { it.active }
+                        _discounts.value = descuentosDelCatalogo(result.data)
                         Log.w("📦", "⚠️ Descuentos sin red — cache (hace ${cached.ageMinutes} min)")
                     }
                 }

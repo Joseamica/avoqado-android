@@ -281,7 +281,13 @@ data class CartState(
      * ese descuento (`minPurchaseAmount` no null): un carrito guardado por la app de antes y cobrado antes de que llegue el catálogo
      * (Codex r3 #3) va sin la marca y el SERVIDOR lo revisa con su catálogo.
      */
-    val compraMinimaRevisada: Boolean get() = descuentoDeCatalogoQueViaja != null && orderDiscount?.minPurchaseAmount != null
+    val compraMinimaRevisada: Boolean get() = descuentoDeCatalogoQueViaja != null && orderDiscount?.conoceSuMinimo == true
+
+    /**
+     * D19 (Codex r4 #1): viaja la etiqueta del catálogo y el carrito NO conoce su mínimo (carrito guardado de antes, cobrado antes de
+     * que llegue el catálogo). Con puros importes la venta crea su orden en vez de ir por `/fast`, para que el SERVIDOR lo revise.
+     */
+    val descuentoDeCatalogoSinMinimoRevisado: Boolean get() = descuentoDeCatalogoQueViaja != null && !compraMinimaRevisada
 
     /** D6: la etiqueta de la llave del PIN, la misma que lee el SERVIDOR: el id del catálogo que viaja o `manual`. */
     val etiquetaDeCuenta: String get() = descuentoDeCatalogoQueViaja ?: "manual"
@@ -414,9 +420,10 @@ data class CartState(
      * cliente, que comparte el id del catálogo pero no tiene mínimo (Codex r2 #6).
      */
     fun conMinimoDelCatalogo(catalogo: List<Discount>): CartState {
-        val puesto = orderDiscount?.takeIf { it.minPurchaseAmount == null && !descuentoEsDelCliente } ?: return this
-        val minimo = catalogo.firstOrNull { it.id == puesto.id }?.minPurchaseAmount ?: return this
-        return copy(orderDiscount = puesto.copy(minPurchaseAmount = minimo))
+        // Codex r4 #3: sólo el que NO lo conoce; uno leído «sin mínimo» se queda como lo vio la CAJERA aunque el DUEÑO le ponga uno.
+        val puesto = orderDiscount?.takeIf { !it.conoceSuMinimo && !descuentoEsDelCliente } ?: return this
+        val vivo = catalogo.firstOrNull { it.id == puesto.id } ?: return this
+        return copy(orderDiscount = puesto.copy(minPurchaseAmount = vivo.minPurchaseAmount, minimoLeido = true))
     }
 
     /** Lo que se pinta como "Descuento": línea + orden, juntos. */

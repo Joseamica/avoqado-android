@@ -55,13 +55,21 @@ data class Discount(
     val requiresApproval: Boolean = false,
     /**
      * D19 (hz:a3cf9914:D19): «Compra mínima» del catálogo, en PESOS (`null` o ausente = sin mínimo). Bajo el mínimo el descuento de
-     * cuenta no rebaja ni viaja ([com.avoqado.pos.pos.presentation.cart.CartState.orderDiscountCents]). Rumbo A (founder, 6-dic): el
-     * carrito es la única autoridad para esta versión y las siguientes; el SERVIDOR sólo lo revisa a las versiones de antes de D19.
+     * cuenta no rebaja ni viaja ([com.avoqado.pos.pos.presentation.cart.CartState.orderDiscountCents]). Rumbo A' (founder, 6-dic): el
+     * carrito decide y la venta lo avisa al SERVIDOR con `compraMinimaRevisada` ([com.avoqado.pos.pos.presentation.cart.CartState.compraMinimaRevisada]).
      */
     val minPurchaseAmount: Double? = null,
+    /**
+     * D19 (Codex r4 #3): el mínimo de ESTE descuento ya se leyó del catálogo, aunque sea «sin mínimo» (`null`). Lo pone
+     * [com.avoqado.pos.pos.data.descuentosDelCatalogo]. Ausente = false: un carrito guardado por la app de antes, que no sabe si hay mínimo.
+     */
+    val minimoLeido: Boolean = false,
 ) {
     /** D4: un % o fijo que pide aprobación de un gerente (una cortesía la decide `orders:comp`). */
     val pideAprobacion: Boolean get() = requiresApproval && !type.equals("COMP", ignoreCase = true)
+
+    /** D19: el carrito sabe cuál es la «Compra mínima» de este descuento (la leyó, o la trae: sólo la app con D19 la guarda). */
+    val conoceSuMinimo: Boolean get() = minimoLeido || minPurchaseAmount != null
 
     val discountScope: DiscountScope
         get() = when (scope.uppercase()) {
