@@ -378,8 +378,18 @@ class PaymentSyncServiceTest {
     @Test
     fun `P1 recrear la orden con un rechazo de negocio de la API sigue yendo a revision`() {
         val result = PaymentSyncService.classifyOrderCreation(
-            400, """{"success":false,"message":"Producto inexistente"}""", "application/json; charset=utf-8", null)
+            400, """{"success":false,"message":"Producto inexistente"}""", "application/json; charset=utf-8", null, "c0rr3l4c10n")
         assertTrue("un 4xx JSON de la API es permanente: $result", result is PaymentSyncService.OrderResolution.PermanentFailure)
+    }
+
+    // Codex r1 #1: un proxy que contesta 404 con SU propio JSON (o con texto que empieza con «[») no trae X-Correlation-ID, que el
+    // SERVIDOR pone en cada respuesta (D14): no dice nada de la venta.
+    @Test
+    fun `P1 recrear la orden con JSON de un intermediario sin la marca del servidor se reintenta`() {
+        val json = PaymentSyncService.classifyOrderCreation(404, """{"error":"upstream not found"}""", "application/json", null, null)
+        val corchete = PaymentSyncService.classifyOrderCreation(403, "[proxy] upstream blocked", "text/plain", null, null)
+        assertTrue("JSON sin X-Correlation-ID: $json", json is PaymentSyncService.OrderResolution.RetryableFailure)
+        assertTrue("texto con corchete: $corchete", corchete is PaymentSyncService.OrderResolution.RetryableFailure)
     }
 
     @Test
