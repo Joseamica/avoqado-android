@@ -1028,7 +1028,8 @@ class PaymentFlowViewModel @Inject constructor(
 
     /**
      * Varias cajas (hz:de3ca3e4:D1): la caja del APARATO al empezar este cobro, como viaja en `cajaDelCobro` (`PRINCIPAL`, `NINGUNA` o el
-     * id). La fija [startPaymentFlow] y no la cambia el sondeo. null = el aparato no la conoce (SERVIDOR viejo): el cuerpo no la lleva.
+     * id). La fija [startPaymentFlow] y no la cambia el sondeo, salvo en la venta de tarjetas, que la relee al confirmar el efectivo
+     * ([cajaDelAparatoAlConfirmar], vc-r6 #3). null = el aparato no la conoce (SERVIDOR viejo): el cuerpo no la lleva.
      * No es la gaveta (`cajaCapturada`, la sesión del cajón).
      */
     internal var cajaDelAparatoDelCobro: String? = null
@@ -1036,6 +1037,17 @@ class PaymentFlowViewModel @Inject constructor(
 
     private fun leerCajaDelAparato(): String? =
         runCatching { cashDrawerRepository.cajaDelAparato()?.paraElCobro?.takeIf { it.isNotBlank() } }.getOrNull()
+
+    /**
+     * La caja del aparato con que se confirma el efectivo, leída antes de la primera suspensión. vc-r6 #3 (founder, ronda 7: «A»): la
+     * venta de tarjetas (desde «Pedidos» o el cobro directo) cobra con la caja que el aparato tiene AL TOCAR «Efectivo», como Square,
+     * nunca con la de cuando se abrió la pantalla de pago. Las demás ventas, con la de cuando EMPEZARON ([startPaymentFlow], vc-r3 #1).
+     * Un reintento de la misma venta (ya con su efectivo apartado) conserva la del primer toque: ese POST pudo haber llegado.
+     */
+    private fun cajaDelAparatoAlConfirmar(): String? {
+        if (cuentaDeTarjetas.value && apartadosDeEstaVenta.isEmpty()) cajaDelAparatoDelCobro = leerCajaDelAparato()
+        return cajaDelAparatoDelCobro
+    }
 
     /**
      * La gaveta de ESTE cobro, por la caja del aparato con que EMPEZÓ ([cajaDelAparato], la capturada), nunca la caja actual (sección 2
@@ -4551,6 +4563,7 @@ class PaymentFlowViewModel @Inject constructor(
         // Redondeo de efectivo: el modo del negocio se CONGELA al abrir el cobro; si el dueño lo cambia a media venta, esta venta no.
         modoDeRedondeoDelCobro = leerModoDeRedondeo()
         // Varias cajas (vc-r3 #1): la caja del aparato se CONGELA al empezar; si el sondeo lo mueve a media venta, esta venta no.
+        // La venta de tarjetas la vuelve a leer al confirmar el efectivo ([cajaDelAparatoAlConfirmar], vc-r6 #3).
         cajaDelAparatoDelCobro = cajaRevisada?.takeIf { apertura != null && it.first == apertura }?.second ?: leerCajaDelAparato()
         cajaRevisada = null
         paymentGeneration++
@@ -5598,7 +5611,7 @@ class PaymentFlowViewModel @Inject constructor(
         // Ronda final (A3): y si lo que cambió es la VENTA, nada de ésta se escribe en la nueva.
         val venta = ventaEnCurso
         // M1 (revisión de la Task 15): la caja del aparato de ESTA venta, con el resto de lo capturado (otra venta pudo empezar).
-        val cajaDelAparatoCapturada = cajaDelAparatoDelCobro
+        val cajaDelAparatoCapturada = cajaDelAparatoAlConfirmar()
 
         viewModelScope.launch {
             try {
@@ -6359,8 +6372,8 @@ class PaymentFlowViewModel @Inject constructor(
         val generacion = paymentGeneration
         // 🔴 Ronda final: la venta y SUS apartados, fotografiados ANTES de la primera suspensión (A1, A3).
         val venta = ventaEnCurso
-        // M1 (revisión de la Task 15): y la caja del aparato con que EMPEZÓ, igual que el redondeo.
-        val cajaDelAparatoCapturada = cajaDelAparatoDelCobro
+        // M1 (revisión de la Task 15): y la caja del aparato con que EMPEZÓ, igual que el redondeo (la venta de tarjetas: la de ahora).
+        val cajaDelAparatoCapturada = cajaDelAparatoAlConfirmar()
         val anterioresDeEstaVenta = apartadosDeEstaVenta.toList()
         val requiereConexionParaApartar = anterioresDeEstaVenta.isEmpty() && esParteMixta(total - tipCapturado)
         val mesaCapturada = mesaCapturada(venueCapturado)
