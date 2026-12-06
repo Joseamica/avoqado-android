@@ -98,9 +98,50 @@ class ExchangePaymentViewModelTest {
 
     // MARK: - Task 16: la puerta de la caja antes de COBRAR la diferencia
 
+    /**
+     * vc-r3-final #7: la puerta y el envío leen la MISMA caja, la congelada al abrir el Cambio (`cajaDelCambio`). Puerta real sobre el
+     * cajón falso: **CAJERA** abre el Cambio con el aparato en «Ninguna» → **DUEÑO** lo pasa a la principal, cerrada → ella cobra la
+     * diferencia en efectivo. Antes la puerta leía la caja de HOY y pedía abrir la principal, aunque el envío iba sin caja.
+     */
+    @Test fun `P1 la puerta del cambio decide con la caja con que se abrio y no con la de hoy`() {
+        val cuerpos = cobroDelCambio()
+        var vigente: com.avoqado.pos.cashdrawer.data.CajaDelAparato? = com.avoqado.pos.cashdrawer.data.CajaDelAparato(nombre = "Ninguna", ninguna = true)
+        every { drawer.cajaDelAparato } returns { vigente }
+        coEvery { drawer.sesionVigenteDeLaCaja(any()) } returns null
+        coEvery { drawer.sesionVigenteDelCobro(any()) } returns null
+        val roles = mockk<com.avoqado.pos.core.domain.RoleManager> { every { canManageCashDrawer } returns true }
+        val vm = vmConPuerta(com.avoqado.pos.cashdrawer.data.PuertaDelCobro(drawer, roles))
+        vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 1000, 1000, false))))
+        vigente = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = null, nombre = "Caja principal")
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250L))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "CASH" })
+        assertNull("no pide abrir una caja que no es la del cambio", vm.puertaDeLaCajaEnPantalla.value)
+        assertEquals("NINGUNA", Json.parseToJsonElement(cuerpos.single()).jsonObject["cajaDelCobro"]?.jsonPrimitive?.content)
+    }
+
+    /** P2: al revés. Se abrió con «Barra» y el aparato pasó a la principal; «Barra» está cerrada: avisa (abrir aquí abriría la de HOY). */
+    @Test fun `P2 si la caja del cambio ya no es la del aparato y esta cerrada avisa y no cobra`() {
+        val cuerpos = cobroDelCambio()
+        var vigente: com.avoqado.pos.cashdrawer.data.CajaDelAparato? = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = "caja-barra", nombre = "Barra")
+        every { drawer.cajaDelAparato } returns { vigente }
+        coEvery { drawer.sesionVigenteDeLaCaja(any()) } returns null
+        coEvery { drawer.sesionVigenteDeLaCaja(null) } returns "c123456789012345678901234"
+        val roles = mockk<com.avoqado.pos.core.domain.RoleManager> { every { canManageCashDrawer } returns true }
+        val vm = vmConPuerta(com.avoqado.pos.cashdrawer.data.PuertaDelCobro(drawer, roles))
+        vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 1000, 1000, false))))
+        vigente = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = null, nombre = "Caja principal")
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250L))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "CASH" })
+        assertTrue(vm.puertaDeLaCajaEnPantalla.value is com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Avisando)
+        assertTrue("no se mandó nada", cuerpos.isEmpty())
+    }
+
     private fun conPuerta(decision: com.avoqado.pos.cashdrawer.domain.DecisionDeCaja) =
         mockk<com.avoqado.pos.cashdrawer.data.PuertaDelCobro>().also { p ->
             coEvery { p.revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", decision)
+            coEvery { p.revisar(any()) } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", decision)
             coEvery { p.efectivoAntesDeAbrir() } returns null
             coEvery { p.sesionDelCobro(any()) } returns "c123456789012345678901234"
             coEvery { p.abrir(any()) } just Runs
@@ -136,7 +177,8 @@ class ExchangePaymentViewModelTest {
         coVerify(exactly = 0) { repo.create(any(), any()) }
         assertNotNull("el cambio sigue en la elección de pago", vm.draft.value)
 
-        coEvery { puerta.revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
+        // vc-r3-final #7: la puerta del Cambio revisa con la caja congelada (`revisar(caja)`).
+        coEvery { puerta.revisar(any()) } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
         vm.abrirCajaDesdeElCambio(50_000)
         coVerify(exactly = 1) { puerta.abrir(50_000) }
         assertNull(vm.puertaDeLaCajaEnPantalla.value)
@@ -173,6 +215,7 @@ class ExchangePaymentViewModelTest {
         vm.begin(draft)
         vm.choose(vm.options(draft).single { it.method == "CASH" })
         coVerify(exactly = 0) { puerta.revisar() }
+        coVerify(exactly = 0) { puerta.revisar(any()) }
         coVerify(exactly = 1) { repo.create(any(), "venue") }
     }
 

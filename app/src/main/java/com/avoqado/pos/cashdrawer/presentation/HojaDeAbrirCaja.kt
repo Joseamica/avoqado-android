@@ -57,12 +57,26 @@ class HojaDeAbrirCaja(private val puerta: PuertaDelCobro, private val scope: Cor
      * estado ya trae la hoja o el aviso. Mientras la hoja de ESA misma llave siga abierta, no vuelve a preguntar (girar la pantalla)
      * y sólo se queda con el [alAbrir] más nuevo.
      */
-    suspend fun revisar(llave: Any?, alAbrir: suspend () -> Unit): PuertaDelCobro.Revision? {
+    suspend fun revisar(llave: Any?, alAbrir: suspend () -> Unit): PuertaDelCobro.Revision? =
+        revisarCon(llave, alAbrir) { puerta.revisar() }
+
+    /**
+     * vc-r3-final #7 y #8: igual, pero con la caja con que EMPEZÓ el cobro ([cajaDelCobro], congelada), la misma que lee el envío
+     * ([PuertaDelCobro.revisar] con caja).
+     */
+    suspend fun revisarConLaCaja(llave: Any?, cajaDelCobro: String?, alAbrir: suspend () -> Unit): PuertaDelCobro.Revision? =
+        revisarCon(llave, alAbrir) { puerta.revisar(cajaDelCobro) }
+
+    private suspend fun revisarCon(
+        llave: Any?,
+        alAbrir: suspend () -> Unit,
+        decidir: suspend () -> PuertaDelCobro.Revision,
+    ): PuertaDelCobro.Revision? {
         _estado.value?.takeIf { it.llave == llave }?.let { pendiente ->
             if (pendiente is Estado.Pidiendo) this.alAbrir = alAbrir
             return null
         }
-        val revision = puerta.revisar()
+        val revision = decidir()
         return when (val d = revision.decision) {
             DecisionDeCaja.Pasa -> {
                 if (_estado.value?.llave == llave) _estado.value = null

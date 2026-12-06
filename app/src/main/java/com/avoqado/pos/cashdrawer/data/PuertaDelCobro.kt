@@ -22,8 +22,27 @@ class PuertaDelCobro @Inject constructor(
     /** Lo que decidió la puerta y la caja del aparato con la que decidió (`cajaDelCobro`: `PRINCIPAL`, `NINGUNA`, el id o null). */
     data class Revision(val cajaDelCobro: String?, val decision: DecisionDeCaja)
 
-    suspend fun revisar(): Revision {
-        val delAparato = runCatching { caja.cajaDelAparato() }.getOrNull()
+    suspend fun revisar(): Revision = decidirCon(runCatching { caja.cajaDelAparato() }.getOrNull(), seAbreAqui = true)
+
+    /**
+     * vc-r3-final #7 y #8: la puerta con la caja con que EMPEZÓ el cobro ([cajaDelCobro], congelada), para que la puerta y el envío
+     * lean la misma. null = no se conocía: la de hoy, como [revisar] (el envío también usa la de hoy). Si el aparato cambió de caja a
+     * media venta: «Ninguna» pasa; otra caja cerrada sólo avisa, porque abrir desde la hoja abre la caja de HOY, no la del cobro.
+     */
+    suspend fun revisar(cajaDelCobro: String?): Revision {
+        val congelada = cajaDelCobro?.takeIf { it.isNotBlank() } ?: return revisar()
+        val hoy = runCatching { caja.cajaDelAparato() }.getOrNull()
+        if (hoy?.paraElCobro == congelada) return decidirCon(hoy, seAbreAqui = true)
+        // ponytail: el aparato sólo conoce el nombre de SU caja de hoy; el de otra caja no se sabe y el aviso dice «del cobro».
+        val delCobro = when (congelada) {
+            CAJA_NINGUNA -> CajaDelAparato(nombre = "", ninguna = true)
+            CAJA_PRINCIPAL -> CajaDelAparato(nombre = "")
+            else -> CajaDelAparato(id = congelada, nombre = "del cobro")
+        }
+        return decidirCon(delCobro, seAbreAqui = false)
+    }
+
+    private suspend fun decidirCon(delAparato: CajaDelAparato?, seAbreAqui: Boolean): Revision {
         val abierta = if (delAparato == null || delAparato.ninguna) false else try {
             caja.sesionVigenteDeLaCaja(delAparato.id?.takeIf { it.isNotBlank() }) != null
         } catch (e: CancellationException) {
@@ -32,7 +51,7 @@ class PuertaDelCobro @Inject constructor(
             // Room ilegible: no se frena una venta por un fallo interno; el SERVIDOR la ubica con su red de seguridad.
             true
         }
-        val puedeAbrir = runCatching { roles.canManageCashDrawer }.getOrDefault(false)
+        val puedeAbrir = seAbreAqui && runCatching { roles.canManageCashDrawer }.getOrDefault(false)
         return Revision(delAparato?.paraElCobro, PuertaDeLaCaja.decidir(delAparato, abierta, puedeAbrir))
     }
 

@@ -227,7 +227,8 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
             _busy.value = true
             viewModelScope.launch {
                 val pasa = try {
-                    hoja.revisar(value to option) { choose(option) } != null
+                    // vc-r3-final #7: la puerta revisa la caja con que EMPEZÓ el Cambio ([cajaDelCambio]), la misma que lee cada envío.
+                    hoja.revisarConLaCaja(value to option, cajaDelCambio) { choose(option) } != null
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { true }
                 finally { _busy.value = false }
