@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
@@ -39,6 +41,20 @@ data class CajaDelAparato(
 }
 
 internal const val CAJA_NINGUNA = "NINGUNA"
+
+/**
+ * vc-r5 #5 (founder, ronda 6: «B, un solo dueño en cada cruce»): lo último que contestó el sondeo, con la marca de cuando se PIDIÓ, y
+ * las aperturas y cierres de ESTE aparato con la suya, por sucursal y en el disco. Las marcas son hora real del aparato.
+ */
+@Serializable
+internal data class MarcasDeLaCaja(
+    val sondeo: CajaDelAparato? = null,
+    val pedidoEn: Long = 0L,
+    /** caja (`PRINCIPAL` o el id) → marca de la apertura propia. */
+    val aperturas: Map<String, Long> = emptyMap(),
+    /** gaveta → marca del cierre propio. */
+    val cierres: Map<String, Long> = emptyMap(),
+)
 
 /**
  * Lo que este aparato sabe de su caja, por sucursal. Fuentes, en orden de llegada: `deviceTerminal.caja` de los ajustes y luego la
@@ -82,39 +98,56 @@ class CajaDelAparatoStore internal constructor(
     private val respuestasDelSondeo = ConcurrentHashMap<String, Long>()
 
     /**
-     * vc-r4 #6: el reloj de las marcas, en memoria como ellas. Cada pedido del sondeo ([marcaDelSondeo]) y cada apertura o cierre
-     * de ESTE aparato toman el siguiente número. Una respuesta vale por cuándo se PIDIÓ, no por cuándo llegó: la que salió antes de
-     * la última apertura o cierre propio no le gana aunque llegue después.
+     * vc-r4 #6: el reloj de las marcas. Cada pedido del sondeo ([marcaDelSondeo]) y cada apertura o cierre de ESTE aparato toman la
+     * siguiente. Una respuesta vale por cuándo se PIDIÓ, no por cuándo llegó: la que salió antes de la última apertura o cierre propio
+     * no le gana aunque llegue después. vc-r5 #5: la marca es la hora real del aparato (nunca repite ni retrocede en el proceso), así
+     * que se compara con las del disco tras reiniciar.
      */
     private val reloj = AtomicLong()
+
+    private fun marca(): Long = reloj.updateAndGet { maxOf(it + 1, System.currentTimeMillis()) }
 
     /** El pedido del sondeo más nuevo que ya contestó, por sucursal (0 = ninguno todavía). */
     private val ultimoPedidoContestado = ConcurrentHashMap<String, Long>()
 
-    /** La última `cajaDelAparato` que contestó el sondeo en ESTE proceso, por sucursal (la del disco puede ser de ayer). */
+    /** La última `cajaDelAparato` que contestó el sondeo, por sucursal; tras reiniciar, la del disco ([MarcasDeLaCaja]). */
     private val ultimaDelSondeo = ConcurrentHashMap<String, CajaDelAparato>()
+
+    /** vc-r5 #5: las sucursales cuyas marcas ya volvieron del disco en este proceso, y lo último que se escribió de cada una. */
+    private val hidratadas = ConcurrentHashMap.newKeySet<String>()
+    private val enDisco = ConcurrentHashMap<String, MarcasDeLaCaja>()
+    private val candadoDelDisco = Mutex()
 
     /** «sucursal|caja» → la marca del [reloj] de cuando se guardó (o subió) una apertura de ESTE aparato. */
     private val aperturasLocales = ConcurrentHashMap<String, Long>()
 
     fun generacion(venueId: String): Long = respuestasDelSondeo[venueId] ?: 0L
 
-    /** Lo que contestó el sondeo en este proceso; null = todavía no contesta (entonces manda Room). */
-    fun sondeoContestado(venueId: String): CajaDelAparato? = ultimaDelSondeo[venueId]
+    /**
+     * Lo último que contestó el sondeo; null = nunca ha contestado (entonces manda Room). vc-r5 #5: también tras reiniciar sin red, de
+     * lo guardado en el disco: una gaveta que cerró otro aparato no revive por estar abierta en Room.
+     */
+    suspend fun sondeoContestado(venueId: String): CajaDelAparato? {
+        hidratar(venueId)
+        return ultimaDelSondeo[venueId]
+    }
 
     /**
      * Este aparato guardó (o acaba de subir) una apertura de [cajaId] (null = la principal): gana a lo que dijo el sondeo hasta que
-     * conteste un pedido hecho DESPUÉS (vc-r3 #6, vc-r4 #6). Vive en memoria: tras reiniciar, manda la cola (apertura sin subir) o el
-     * sondeo.
+     * conteste un pedido hecho DESPUÉS (vc-r3 #6, vc-r4 #6). vc-r5 #5: se guarda en el disco y sigue ganando tras reiniciar.
      */
-    fun anotarAperturaLocal(venueId: String, cajaId: String?) {
+    suspend fun anotarAperturaLocal(venueId: String, cajaId: String?) {
         if (venueId.isBlank()) return
-        aperturasLocales[llaveDeApertura(venueId, cajaId)] = reloj.incrementAndGet()
+        hidratar(venueId)
+        aperturasLocales[llaveDeApertura(venueId, cajaId)] = marca()
+        escribirMarcas(venueId)
     }
 
     /** ¿Ningún pedido del sondeo hecho después de que este aparato guardó o subió su apertura de [cajaId] ha contestado? */
-    fun aperturaLocalGana(venueId: String, cajaId: String?): Boolean =
-        aperturasLocales[llaveDeApertura(venueId, cajaId)]?.let { it > ultimoContestado(venueId) } == true
+    suspend fun aperturaLocalGana(venueId: String, cajaId: String?): Boolean {
+        hidratar(venueId)
+        return aperturasLocales[llaveDeApertura(venueId, cajaId)]?.let { it > ultimoContestado(venueId) } == true
+    }
 
     /** «sucursal|sesión» → la marca del [reloj] de cuando este aparato cerró (o subió el cierre de) esa gaveta. */
     private val cierresLocales = ConcurrentHashMap<String, Long>()
@@ -122,17 +155,21 @@ class CajaDelAparatoStore internal constructor(
     /**
      * vc-r3-final #1, simétrico a [anotarAperturaLocal]: este aparato cerró (o acaba de subir el cierre de) la gaveta [sesionId]. Un
      * «abierta [sesionId]» del sondeo pedido ANTES ya no vale, aunque llegue después (vc-r4 #6), hasta que conteste un pedido hecho
-     * después. Vive en memoria.
+     * después. vc-r5 #5: se guarda en el disco y sigue ganando tras reiniciar.
      */
-    fun anotarCierreLocal(venueId: String, sesionId: String?) {
+    suspend fun anotarCierreLocal(venueId: String, sesionId: String?) {
         val id = sesionId?.takeIf { it.isNotBlank() } ?: return
         if (venueId.isBlank()) return
-        cierresLocales["$venueId|$id"] = reloj.incrementAndGet()
+        hidratar(venueId)
+        cierresLocales["$venueId|$id"] = marca()
+        escribirMarcas(venueId)
     }
 
     /** ¿Ningún pedido del sondeo hecho después de que este aparato cerró o subió el cierre de [sesionId] ha contestado? */
-    fun cierreLocalGana(venueId: String, sesionId: String): Boolean =
-        cierresLocales["$venueId|$sesionId"]?.let { it > ultimoContestado(venueId) } == true
+    suspend fun cierreLocalGana(venueId: String, sesionId: String): Boolean {
+        hidratar(venueId)
+        return cierresLocales["$venueId|$sesionId"]?.let { it > ultimoContestado(venueId) } == true
+    }
 
     private fun ultimoContestado(venueId: String): Long = ultimoPedidoContestado[venueId] ?: 0L
 
@@ -205,7 +242,7 @@ class CajaDelAparatoStore internal constructor(
     }
 
     /** vc-r4 #6: la marca del pedido del sondeo que está por salir. Se toma ANTES de pedir y vuelve en [delSondeo]. */
-    fun marcaDelSondeo(): Long = reloj.incrementAndGet()
+    fun marcaDelSondeo(): Long = marca()
 
     /**
      * La `cajaDelAparato` del sondeo: la verdad más nueva, gaveta incluida. Llega en cada vuelta (~15–20 s). [pedidoEn] es la
@@ -213,10 +250,45 @@ class CajaDelAparatoStore internal constructor(
      */
     suspend fun delSondeo(venueId: String, caja: CajaDelAparato, pedidoEn: Long? = null) {
         if (venueId.isBlank()) return
+        hidratar(venueId)
         respuestasDelSondeo.merge(venueId, 1L, Long::plus)
-        ultimoPedidoContestado.merge(venueId, pedidoEn ?: reloj.incrementAndGet()) { a, b -> maxOf(a, b) }
+        ultimoPedidoContestado.merge(venueId, pedidoEn ?: marca()) { a, b -> maxOf(a, b) }
         ultimaDelSondeo[venueId] = caja
         guardar(venueId, caja, confirmada = true)
+        // vc-r5 #5: al disco sólo si cambió o si una marca propia es más nueva que lo escrito (el sondeo se repite cada ~15–20 s).
+        val escrito = enDisco[venueId]
+        if (escrito == null || escrito.sondeo != caja || marcasPropias(venueId).any { it > escrito.pedidoEn }) escribirMarcas(venueId)
+    }
+
+    /** vc-r5 #5: la primera vez por sucursal en este proceso, lo que contestó el sondeo y las marcas propias vuelven del disco. */
+    private suspend fun hidratar(venueId: String) {
+        if (venueId.isBlank() || venueId in hidratadas) return
+        val d = runCatching { leer(llaveDeLasMarcas(venueId))?.let { json.decodeFromString(MarcasDeLaCaja.serializer(), it) } }.getOrNull()
+        if (d != null) {
+            d.sondeo?.let { ultimaDelSondeo.putIfAbsent(venueId, it) }
+            ultimoPedidoContestado.merge(venueId, d.pedidoEn) { a, b -> maxOf(a, b) }
+            d.aperturas.forEach { (k, v) -> aperturasLocales.merge("$venueId|$k", v) { a, b -> maxOf(a, b) } }
+            d.cierres.forEach { (k, v) -> cierresLocales.merge("$venueId|$k", v) { a, b -> maxOf(a, b) } }
+            // Lo que se marque de aquí en adelante va después de todo lo guardado, aunque el reloj del aparato haya retrocedido.
+            val mayor = maxOf(d.pedidoEn, d.aperturas.values.maxOrNull() ?: 0L, d.cierres.values.maxOrNull() ?: 0L)
+            reloj.accumulateAndGet(mayor) { a, b -> maxOf(a, b) }
+            enDisco.putIfAbsent(venueId, d)
+        }
+        hidratadas.add(venueId)
+    }
+
+    private fun marcasPropias(venueId: String): List<Long> =
+        (aperturasLocales.entries + cierresLocales.entries).filter { it.key.startsWith("$venueId|") }.map { it.value }
+
+    /** Escribe lo último del sondeo y las marcas propias que todavía ganan (las de antes del último pedido ya no ganan nunca). */
+    private suspend fun escribirMarcas(venueId: String) {
+        candadoDelDisco.withLock {
+            val hasta = ultimoContestado(venueId)
+            fun vivas(de: Map<String, Long>) = de.filter { (k, v) -> k.startsWith("$venueId|") && v > hasta }.mapKeys { it.key.substringAfter('|') }
+            val d = MarcasDeLaCaja(ultimaDelSondeo[venueId], hasta, vivas(aperturasLocales), vivas(cierresLocales))
+            runCatching { escribir(llaveDeLasMarcas(venueId), json.encodeToString(MarcasDeLaCaja.serializer(), d)) }
+                .onSuccess { enDisco[venueId] = d }
+        }
     }
 
     /** I1: el disco se escribe sólo cuando la caja CAMBIA (el sondeo la repite en cada vuelta y el archivo se reescribe entero). */
@@ -234,4 +306,6 @@ class CajaDelAparatoStore internal constructor(
     private fun llave(venueId: String) = "caja_del_aparato_$venueId"
 
     private fun llaveConfirmada(venueId: String) = "caja_del_aparato_confirmada_$venueId"
+
+    private fun llaveDeLasMarcas(venueId: String) = "caja_del_aparato_sondeo_$venueId"
 }

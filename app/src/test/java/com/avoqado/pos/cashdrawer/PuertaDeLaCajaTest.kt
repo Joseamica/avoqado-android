@@ -91,6 +91,9 @@ class PuertaDeLaCajaTest {
 
     private fun almacen() = CajaDelAparatoStore(leer = { null }, escribir = { _, _ -> })
 
+    /** vc-r5 #5: un almacén sobre un «disco» que sobrevive: otro almacén sobre el mismo mapa es el POS que reinició. */
+    private fun almacenEn(disco: MutableMap<String, String>) = CajaDelAparatoStore(leer = { disco[it] }, escribir = { k, v -> disco[k] = v })
+
     private fun repo(
         dao: FakeCashDrawerDao,
         store: CajaDelAparatoStore,
@@ -260,6 +263,80 @@ class PuertaDeLaCajaTest {
         assertEquals(DecisionDeCaja.Pasa, PuertaDelCobro(repo, roles(true)).revisar().decision)
         store.delSondeo(VENUE_ID, principal) // pedida después: otro aparato la cerró
         assertNull("una respuesta pedida después de abrir manda", repo.sesionVigenteDeLaCaja(null))
+    }
+
+    // MARK: - vc-r5 #5: tras reiniciar sin red, lo último que dijo el SERVIDOR sigue mandando
+
+    /**
+     * La CAJERA tiene su gaveta s1 abierta con $500 → el GERENTE la cierra en otro aparato y el sondeo de este POS guarda «cerrada» →
+     * se cae la red y el POS se reinicia → «Cobrar $80» no entra a «Efectivo»: pide «Abrir caja «Caja principal»» (el MESERO, el aviso).
+     */
+    @Test
+    fun `tras reiniciar sin red la caja que cerro otro aparato pide abrir`() = runTest {
+        val disco = mutableMapOf<String, String>()
+        val dao = FakeCashDrawerDao().apply { sessions["s1"] = sesionLocal("s1", openedAt = haceMinutos(60), startingAmountCents = 50_000) }
+        val almacenDelCierre = AlmacenDelCierre()
+        val antes = almacenEn(disco)
+        antes.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
+        antes.delSondeo(VENUE_ID, principal) // otro aparato la cerró
+        assertNull(repo(dao, antes, almacen = almacenDelCierre).sesionVigenteDeLaCaja(null))
+
+        val repo = repo(dao, almacenEn(disco), almacen = almacenDelCierre) // reinició sin red: nada en memoria
+        assertNull(repo.sesionVigenteDeLaCaja(null))
+        assertNull(repo.sesionVigenteDelCobro("PRINCIPAL"))
+        assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), PuertaDelCobro(repo, roles(true)).revisar().decision)
+        assertEquals(DecisionDeCaja.AvisarCerrada("Caja principal"), PuertaDelCobro(repo, roles(false)).revisar().decision)
+        assertEquals("Room sigue igual hasta entrar a «Caja»", "OPEN", dao.sessions.getValue("s1").status)
+    }
+
+    /** Al revés: la CAJERA abre sin red DESPUÉS del último «cerrada» del sondeo y el POS se reinicia → la caja sigue abierta. */
+    @Test
+    fun `tras reiniciar sin red la apertura propia hecha despues del ultimo sondeo sigue abierta`() = runTest {
+        val disco = mutableMapOf<String, String>()
+        val dao = FakeCashDrawerDao()
+        val almacenDelCierre = AlmacenDelCierre()
+        val antes = almacenEn(disco)
+        antes.delSondeo(VENUE_ID, principal)
+        val local = repo(dao, antes, almacen = almacenDelCierre).openSession(50_000) // sin red: se guarda y se encola
+
+        val repo = repo(dao, almacenEn(disco), almacen = almacenDelCierre)
+        assertEquals(local.id, repo.sesionVigenteDeLaCaja(null))
+        assertEquals(DecisionDeCaja.Pasa, PuertaDelCobro(repo, roles(true)).revisar().decision)
+    }
+
+    /** Y ya subida (fuera de la cola) antes de otra respuesta del sondeo: tras reiniciar, la apertura propia sigue ganando. */
+    @Test
+    fun `tras reiniciar la apertura propia ya subida gana al ultimo sondeo pedido antes`() = runTest {
+        val disco = mutableMapOf<String, String>()
+        val dao = FakeCashDrawerDao()
+        val almacenDelCierre = AlmacenDelCierre()
+        val antes = almacenEn(disco)
+        antes.delSondeo(VENUE_ID, principal)
+        repo(dao, antes, client = cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)), almacen = almacenDelCierre)
+            .openSession(FONDO_CENTS)
+
+        val despues = almacenEn(disco)
+        val repo = repo(dao, despues, almacen = almacenDelCierre)
+        assertEquals("srv-1", repo.sesionVigenteDeLaCaja(null))
+        despues.delSondeo(VENUE_ID, principal) // pedida después de reiniciar: otro aparato la cerró
+        assertNull("una respuesta pedida después manda", repo.sesionVigenteDeLaCaja(null))
+    }
+
+    /** El cierre propio ya subido después del último «abierta s1»: tras reiniciar sin red, s1 no revive. */
+    @Test
+    fun `tras reiniciar el cierre propio ya subido gana al ultimo abierta del sondeo`() = runTest {
+        val disco = mutableMapOf<String, String>()
+        val dao = FakeCashDrawerDao().apply { sessions["s1"] = sesionLocal("s1", openedAt = haceMinutos(60)) }
+        val almacenDelCierre = AlmacenDelCierre()
+        val antes = almacenEn(disco)
+        antes.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
+        repo(dao, antes, almacen = almacenDelCierre).closeSession("s1", FONDO_CENTS, null)
+        almacenDelCierre.cola = null // el cierre subió
+        antes.anotarCierreLocal(VENUE_ID, "s1")
+
+        val repo = repo(dao, almacenEn(disco), almacen = almacenDelCierre)
+        assertNull(repo.sesionVigenteDelCobro("PRINCIPAL"))
+        assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), PuertaDelCobro(repo, roles(true)).revisar().decision)
     }
 
     /**
