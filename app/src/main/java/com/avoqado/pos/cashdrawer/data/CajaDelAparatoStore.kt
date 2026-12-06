@@ -105,6 +105,23 @@ class CajaDelAparatoStore internal constructor(
     fun aperturaLocalGana(venueId: String, cajaId: String?): Boolean =
         aperturasLocales[llaveDeApertura(venueId, cajaId)]?.let { it == generacion(venueId) } == true
 
+    /** «sucursal|sesión» → la respuesta del sondeo que había cuando este aparato cerró (o subió el cierre de) esa gaveta. */
+    private val cierresLocales = ConcurrentHashMap<String, Long>()
+
+    /**
+     * vc-r3-final #1, simétrico a [anotarAperturaLocal]: este aparato cerró (o acaba de subir el cierre de) la gaveta [sesionId]. Un
+     * «abierta [sesionId]» del sondeo que llegó ANTES ya no vale hasta la siguiente respuesta. Vive en memoria.
+     */
+    fun anotarCierreLocal(venueId: String, sesionId: String?) {
+        val id = sesionId?.takeIf { it.isNotBlank() } ?: return
+        if (venueId.isBlank()) return
+        cierresLocales["$venueId|$id"] = generacion(venueId)
+    }
+
+    /** ¿Ninguna respuesta del sondeo llegó desde que este aparato cerró o subió el cierre de [sesionId]? */
+    fun cierreLocalGana(venueId: String, sesionId: String): Boolean =
+        cierresLocales["$venueId|$sesionId"]?.let { it == generacion(venueId) } == true
+
     private fun llaveDeApertura(venueId: String, cajaId: String?) = "$venueId|" + (cajaId?.takeIf { it.isNotBlank() } ?: CAJA_PRINCIPAL)
 
     private fun publicar(venueId: String, caja: CajaDelAparato?) {

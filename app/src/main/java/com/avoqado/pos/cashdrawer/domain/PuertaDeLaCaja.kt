@@ -50,7 +50,9 @@ object PuertaDeLaCaja {
      * - una apertura de ESTE aparato guardada después de la última respuesta del sondeo, o todavía en la cola, gana
      *   ([aperturaLocalGana]) hasta la siguiente respuesta que llegue después de subirla;
      * - si no, manda el sondeo cuando ya contestó y habla de ESA caja: su `abierta` (la de Room sólo si es la misma: [esLaDeRoom]);
-     * - si el sondeo no ha contestado o habla de otra caja, Room.
+     * - si el sondeo no ha contestado o habla de otra caja, Room;
+     * - vc-r3-final #1: si este aparato cerró la gaveta que el sondeo dice abierta DESPUÉS de esa respuesta (cierre en la cola, o
+     *   subido sin respuesta nueva: [cierreLocalGana]), ese «abierta» ya no vale y manda Room.
      */
     fun sesionVigente(
         cajaId: String?,
@@ -58,10 +60,12 @@ object PuertaDeLaCaja {
         sesionEnRoom: String?,
         aperturaLocalGana: Boolean,
         esLaDeRoom: (String) -> Boolean = { it == sesionEnRoom },
+        cierreLocalGana: Boolean = false,
     ): String? {
         if (sesionEnRoom != null && aperturaLocalGana) return sesionEnRoom
         if (sondeo == null || sondeo.ninguna || normal(sondeo.id) != normal(cajaId)) return sesionEnRoom
         val delSondeo = sondeo.abierta?.sesionId?.takeIf { it.isNotBlank() } ?: return null
+        if (cierreLocalGana) return sesionEnRoom
         return if (sesionEnRoom != null && esLaDeRoom(delSondeo)) sesionEnRoom else delSondeo
     }
 

@@ -1248,13 +1248,34 @@ class CashDrawerRepository @Inject constructor(
         val almacen = cajaDelAparatoStore
         val aperturaLocalGana = enRoom != null &&
             (aperturaEnLaCola(enRoom.id, sucursal) || almacen?.aperturaLocalGana(sucursal, caja) == true)
+        val sondeo = almacen?.sondeoContestado(sucursal)
+        val abiertaSegunElSondeo = sondeo?.takeIf { !it.ninguna && it.id?.takeIf { id -> id.isNotBlank() } == caja }
+            ?.abierta?.sesionId?.takeIf { it.isNotBlank() }
         return com.avoqado.pos.cashdrawer.domain.PuertaDeLaCaja.sesionVigente(
             cajaId = caja,
-            sondeo = almacen?.sondeoContestado(sucursal),
+            sondeo = sondeo,
             sesionEnRoom = enRoom?.id,
             aperturaLocalGana = aperturaLocalGana,
             esLaDeRoom = { id -> enRoom != null && (id == enRoom.id || idDeCajaParaElServidor(enRoom.id, sucursal) == id) },
+            cierreLocalGana = abiertaSegunElSondeo != null && cierreLocalGana(abiertaSegunElSondeo, sucursal),
         )
+    }
+
+    /**
+     * vc-r3-final #1: ¿este aparato cerró la gaveta [sesion] después de la última respuesta del sondeo? Sí si aquí está CERRADA y su
+     * cierre sigue en la cola sin rechazo, o lo acaba de subir y no ha llegado otra respuesta ([CajaDelAparatoStore.cierreLocalGana]).
+     */
+    private suspend fun cierreLocalGana(sesion: String, sucursal: String): Boolean = try {
+        val ids = idsRelacionados(sesion)
+        val cerradaAqui = ids.any { id -> dao.getSession(id)?.let { it.status == CashDrawerStatus.CLOSED.name && it.venueId == sucursal } == true }
+        cerradaAqui && (
+            pendientesDe(sucursal).any { it.kind == "CLOSE" && it.rechazadaEn == null && it.sessionId in ids } ||
+                ids.any { cajaDelAparatoStore?.cierreLocalGana(sucursal, it) == true }
+            )
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     /**
@@ -2952,6 +2973,8 @@ class CashDrawerRepository @Inject constructor(
                 // nunca se mandará no puede verse como hecho. La caja sigue abierta y la cajera lo intenta otra vez.
                 .also { if (!encolar(it)) throw CierreNoGuardado() }
         val updated = cerrarEnLocalSegun(op) ?: filaDeLaCaja(session.id) ?: session
+        // vc-r3-final #1: este cierre gana al último «abierta» del sondeo (la cola lo cubre mientras no sube; al subir se re-anota).
+        cajaDelAparatoStore?.anotarCierreLocal(session.venueId.ifBlank { venueId }, session.id)
         Log.d(TAG, "✅ Session closed locally: ${session.id}, actual: ${op.amountCents}")
         // Pasa por la cola: primero los ingresos/retiros pendientes de esta caja, y sólo entonces el cierre.
         reproducirPendientes()
@@ -3807,6 +3830,11 @@ class CashDrawerRepository @Inject constructor(
                 "CLOSE" -> fireApiClose(idDelServidor(op.sessionId), op.amountCents, op.note, op.localId).also { if (it == DestinoDeLaOperacion.RECHAZADA) marcarRechazada(op, "El servidor no aceptó el cierre de esta caja.") }
                 // Codex t14 r2 #5: igual que el cierre, el movimiento sale con el id del servidor si su caja ya lo tiene.
                 else -> reproducirMovimiento(op.copy(sessionId = idDelServidor(op.sessionId)))
+            }
+            if (op.kind == "CLOSE" && (destino == DestinoDeLaOperacion.CONFIRMADA || destino == DestinoDeLaOperacion.YA_CERRADA)) {
+                // vc-r3-final #1: recién subido, el cierre gana al «abierta» del sondeo hasta su siguiente respuesta.
+                cajaDelAparatoStore?.anotarCierreLocal(venueId, original.sessionId)
+                cajaDelAparatoStore?.anotarCierreLocal(venueId, idDelServidor(op.sessionId))
             }
             when (destino) {
                 DestinoDeLaOperacion.CONFIRMADA -> { quitar(op); confirmados++ }

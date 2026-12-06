@@ -185,6 +185,41 @@ class PuertaDeLaCajaTest {
         assertNull("s1 cerrada: no se cuelga de s2", repo.sesionVigenteDelCobro("PRINCIPAL"))
     }
 
+    // MARK: - vc-r3-final #1: el cierre local gana al último «abierta» del sondeo
+
+    /**
+     * El sondeo dice «abierta s1». La CAJERA hace el corte de s1 en este aparato (sin red: el cierre queda en la cola) y vuelve a
+     * «Cobrar» antes de otra respuesta: la puerta pide abrir (el MESERO recibe el aviso) y el cobro nunca captura s1. Una respuesta
+     * vieja «abierta s1» mientras el cierre sigue en la cola no lo cambia. Ya subido, gana sólo hasta la siguiente respuesta.
+     */
+    @Test
+    fun `tras cerrar su caja el ultimo sondeo abierta no deja cobrar contra ella`() = runTest {
+        val dao = FakeCashDrawerDao().apply { sessions["s1"] = sesionLocal("s1", openedAt = haceMinutos(60)) }
+        val store = almacen()
+        val almacenDelCierre = AlmacenDelCierre()
+        val repo = repo(dao, store, almacen = almacenDelCierre)
+        store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
+        assertEquals("s1", repo.sesionVigenteDelCobro("PRINCIPAL"))
+
+        repo.closeSession("s1", FONDO_CENTS, null)
+        assertEquals("CLOSED", dao.sessions.getValue("s1").status)
+        assertTrue("el cierre sigue en la cola", repo.tieneCierrePendiente("s1"))
+
+        assertNull(repo.sesionVigenteDelCobro("PRINCIPAL"))
+        assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), PuertaDelCobro(repo, roles(true)).revisar().decision)
+        assertEquals(DecisionDeCaja.AvisarCerrada("Caja principal"), PuertaDelCobro(repo, roles(false)).revisar().decision)
+
+        store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
+        assertNull("con el cierre en la cola, una respuesta vieja no revive s1", repo.sesionVigenteDelCobro("PRINCIPAL"))
+
+        // Ya subido (sale de la cola) y anotado al subir: gana hasta la siguiente respuesta del sondeo, que vuelve a mandar.
+        almacenDelCierre.cola = null
+        store.anotarCierreLocal(VENUE_ID, "s1")
+        assertNull(repo.sesionVigenteDelCobro("PRINCIPAL"))
+        store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
+        assertEquals("la siguiente respuesta manda", "s1", repo.sesionVigenteDeLaCaja(null))
+    }
+
     // MARK: - vc-r3-final #3: la puerta sólo actúa cuando el SERVIDOR confirma «varias cajas»
 
     /**
