@@ -1098,6 +1098,13 @@ class TableServiceRepository @Inject constructor(
         pideAprobacion: Boolean = false,
         /** f998c8: el motivo que eligió la caja. Viaja en el cuerpo y, sin red, en el payload de `APPLY_DISCOUNT` (opcional). */
         motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,
+        /**
+         * hz:a3cf9914:D15: los renglones que el mesero VEÍA en la cuenta al tocar «Aplicar» (id del SERVIDOR, o el `externalId`
+         * `sync:<intent>:<idx>` de lo enviado sin red). Sólo viaja en el intent: si otra caja agrega productos antes de que vuelva la
+         * red, la cortesía encolada regala lo que él vio y no lo que haya al llegar. En línea no hace falta (el SERVIDOR los fija al
+         * aplicarla). Vacío = no viaja (el payload queda byte a byte igual que antes).
+         */
+        baseItemIds: List<String> = emptyList(),
     ): Result<Unit> {
         val enLinea = runCatching {
             apiService.applyOrderDiscount(
@@ -1114,6 +1121,11 @@ class TableServiceRepository @Inject constructor(
             motivo?.let { m ->
                 put("reason", kotlinx.serialization.json.JsonPrimitive(m.motivo))
                 m.comentario?.let { put("reasonComment", kotlinx.serialization.json.JsonPrimitive(it)) }
+            }
+            // D15: ADITIVO y opcional. Un SERVIDOR viejo lo ignora (la cortesía queda como hoy).
+            val base = baseItemIds.filter { it.isNotBlank() }.distinct()
+            if (base.isNotEmpty()) {
+                put("baseItemIds", kotlinx.serialization.json.JsonArray(base.map { kotlinx.serialization.json.JsonPrimitive(it) }))
             }
         }
         return resultado.onFailure { Log.e(TAG, "❌ applyOrderDiscount failed: ${it.message}") }

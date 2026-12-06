@@ -41,7 +41,7 @@ class TableOrderAvisoSinRedTest {
 
     private fun vm(permisos: List<String> = emptyList()): TableOrderViewModel {
         every { repository.tables } returns MutableStateFlow(emptyList())
-        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IllegalStateException("sin detalle en esta prueba"))
         every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
         every { syncOutbox.acks } returns MutableSharedFlow()
@@ -83,7 +83,7 @@ class TableOrderAvisoSinRedTest {
         assertEquals(DESCUENTO_CON_APROBACION_SIN_RED_MESA, s.actionMessage.value)
         assertTrue(sinRed(s))
         assertFalse(s.actionIsError.value)
-        coVerify(exactly = 0) { repository.applyOrderDiscount(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -95,7 +95,7 @@ class TableOrderAvisoSinRedTest {
 
         assertEquals(DESCUENTO_MANUAL_CON_PIN_SIN_RED_MESA, s.actionMessage.value)
         assertTrue(sinRed(s))
-        coVerify(exactly = 0) { repository.applyOrderDiscount(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -105,13 +105,13 @@ class TableOrderAvisoSinRedTest {
         advanceUntilIdle()
         sinPermiso.applyDiscount("d-10")
         advanceUntilIdle()
-        coVerify(exactly = 1) { repository.applyOrderDiscount("venue-1", "o1", "d-10", true, null) }
+        coVerify(exactly = 1) { repository.applyOrderDiscount("venue-1", "o1", "d-10", true, null, any()) }
 
         val conPermiso = vm(permisos = listOf("discounts:apply"))
         advanceUntilIdle()
         conPermiso.applyDiscount("d-10")
         advanceUntilIdle()
-        coVerify(exactly = 1) { repository.applyOrderDiscount("venue-1", "o1", "d-10", false, null) }
+        coVerify(exactly = 1) { repository.applyOrderDiscount("venue-1", "o1", "d-10", false, null, any()) }
     }
 
     @Test
