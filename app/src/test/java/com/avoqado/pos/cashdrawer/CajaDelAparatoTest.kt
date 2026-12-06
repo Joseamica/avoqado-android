@@ -91,7 +91,8 @@ class CajaDelAparatoTest {
     @Test
     fun `I1 dos sondeos iguales escriben el disco una sola vez`() = runBlocking {
         val escrituras = mutableListOf<String>()
-        val store = CajaDelAparatoStore(leer = { null }, escribir = { k, _ -> escrituras += k })
+        // vc-r3-final #3: la marca «confirmada» va en su propia llave; aquí se cuentan las escrituras de la caja.
+        val store = CajaDelAparatoStore(leer = { null }, escribir = { k, _ -> if (k == "caja_del_aparato_v1") escrituras += k })
         store.delSondeo("v1", barra)
         store.delSondeo("v1", barra)
         assertEquals(1, escrituras.size)

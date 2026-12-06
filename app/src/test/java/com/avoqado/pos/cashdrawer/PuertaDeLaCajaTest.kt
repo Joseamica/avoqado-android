@@ -20,6 +20,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -182,6 +183,68 @@ class PuertaDeLaCajaTest {
 
         dao.sessions["s1"] = dao.sessions.getValue("s1").copy(status = "CLOSED")
         assertNull("s1 cerrada: no se cuelga de s2", repo.sesionVigenteDelCobro("PRINCIPAL"))
+    }
+
+    // MARK: - vc-r3-final #3: la puerta sólo actúa cuando el SERVIDOR confirma «varias cajas»
+
+    /**
+     * Con la versión mínima en null el SERVIDOR manda «Caja principal» en los ajustes y el sondeo no manda la caja. El GERENTE abrió
+     * la principal en OTRO aparato; el MESERO toca «Cobrar» en esta tablet sin esa gaveta en Room: pasa, como hoy. Con una gaveta en
+     * Room, el cobro la captura (como hoy). Cuando el sondeo ya confirma «varias cajas», la puerta sí actúa.
+     */
+    @Test
+    fun `sin varias cajas confirmadas la puerta pasa como hoy aunque Room no tenga la gaveta`() = runTest {
+        val dao = FakeCashDrawerDao()
+        val store = almacen()
+        val repo = repo(dao, store)
+
+        store.deAjustes(VENUE_ID, null, "Caja principal", ninguna = false, efectiva = true)
+        val revision = PuertaDelCobro(repo, roles(false)).revisar()
+        assertEquals("la principal de los ajustes no confirma nada", DecisionDeCaja.Pasa, revision.decision)
+        assertNull("sin caja confirmada el cobro no la manda, como hoy", revision.cajaDelCobro)
+
+        store.deAjustes(VENUE_ID, null, "Caja principal", ninguna = false, efectiva = false)
+        assertEquals(DecisionDeCaja.Pasa, PuertaDelCobro(repo, roles(true)).revisar().decision)
+
+        dao.sessions["s1"] = sesionLocal("s1", openedAt = haceMinutos(60))
+        assertEquals("la gaveta de Room, como hoy", "s1", repo.sesionVigenteDelCobro(null))
+        dao.sessions.clear()
+
+        store.delSondeo(VENUE_ID, principal)
+        assertEquals(DecisionDeCaja.AvisarCerrada("Caja principal"), PuertaDelCobro(repo, roles(false)).revisar().decision)
+    }
+
+    /** Una caja extra o «Ninguna» como la efectiva de los ajustes sí confirma: sólo llegan así con varias cajas. */
+    @Test
+    fun `una caja extra o Ninguna efectivas en los ajustes confirman varias cajas`() = runTest {
+        val store = almacen()
+        val repo = repo(FakeCashDrawerDao(), store)
+        store.deAjustes(VENUE_ID, "caja-barra", "Barra", ninguna = false, efectiva = true)
+        assertEquals(DecisionDeCaja.PedirAbrir("Barra"), PuertaDelCobro(repo, roles(true)).revisar().decision)
+
+        store.deAjustes(VENUE_ID, null, "Ninguna", ninguna = true, efectiva = true)
+        assertTrue(repo.aparatoEnNinguna())
+        assertEquals(DecisionDeCaja.Pasa, PuertaDelCobro(repo, roles(true)).revisar().decision)
+
+        store.deAjustes(VENUE_ID, null, "Caja principal", ninguna = false, efectiva = false)
+        assertFalse("la ficha dice otra caja que el servidor no le aplica: como hoy", repo.aparatoEnNinguna())
+        assertNull(PuertaDelCobro(repo, roles(true)).revisar().cajaDelCobro)
+    }
+
+    /** «Ninguna» guardada en el disco sin la marca (de antes) se porta como la principal; la confirmada sobrevive a reiniciar. */
+    @Test
+    fun `Ninguna guardada sin confirmar se porta como la principal en Mas y en el cobro`() = runTest {
+        val disco = mutableMapOf("caja_del_aparato_$VENUE_ID" to """{"id":null,"nombre":"Ninguna","ninguna":true}""")
+        fun store() = CajaDelAparatoStore(leer = { disco[it] }, escribir = { k, v -> disco[k] = v })
+        val almacen = AlmacenDelCierre()
+        val sinMarca = store()
+        assertFalse(repo(FakeCashDrawerDao(), sinMarca).aparatoEnNinguna())
+        assertFalse("«Más» enseña «Caja» como hoy", RoleManager(almacen.st, sinMarca).aparatoEnNinguna)
+
+        sinMarca.delSondeo(VENUE_ID, ninguna)
+        val trasReiniciar = store()
+        assertTrue(repo(FakeCashDrawerDao(), trasReiniciar).aparatoEnNinguna())
+        assertTrue(RoleManager(almacen.st, trasReiniciar).aparatoEnNinguna)
     }
 
     // MARK: - Lo cobrado antes de abrir (la línea de la hoja)

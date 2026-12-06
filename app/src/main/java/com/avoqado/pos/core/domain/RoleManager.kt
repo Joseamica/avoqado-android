@@ -19,7 +19,7 @@ class RoleManager internal constructor(
     /** Hilt y Guice: la caja del aparato sale del almacén de la sucursal de la sesión. */
     @Inject
     constructor(secureStorage: SecureStorage, cajas: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore) :
-        this(secureStorage, { cajas.de(secureStorage.venueId ?: "")?.ninguna == true })
+        this(secureStorage, { cajas.confirmadaDe(secureStorage.venueId ?: "")?.ninguna == true })
 
     val role: String
         get() = secureStorage.userRole?.uppercase() ?: "VIEWER"

@@ -637,7 +637,9 @@ class TpvSettingsRepository internal constructor(
             // Varias cajas (hz:de3ca3e4:D1): la caja de ESTE aparato. Sin el campo (SERVIDOR viejo o aparato sin varias cajas) no se
             // toca nada y el aparato sigue en la principal, como hoy.
             result.data.deviceTerminal?.caja?.let { c ->
-                cajaDelAparatoStore?.deAjustes(venueId, c.id, c.nombre, c.ninguna, generacionAlPedir = respuestasDelSondeoAlPedir)
+                cajaDelAparatoStore?.deAjustes(
+                    venueId, c.id, c.nombre, c.ninguna, generacionAlPedir = respuestasDelSondeoAlPedir, efectiva = c.efectiva,
+                )
             }
 
             // La lista vigente de permisos (r3 #4): sin el campo (servidor viejo) no se toca nada. Bajo el boleto (H4): una respuesta

@@ -1167,9 +1167,11 @@ class CashDrawerRepository @Inject constructor(
     /**
      * Varias cajas (hz:de3ca3e4:D1): la caja en la que está HOY este aparato. null = la «Caja principal». Es el ÚNICO lugar donde el
      * repositorio la lee: mientras el aparato no elige caja, siempre la principal (como hoy); la Task 15 la conecta a la caja del
-     * aparato que manda el SERVIDOR. `var` para que una prueba lo pase a otra caja.
+     * aparato que manda el SERVIDOR. 🔴 vc-r3-final #3: sólo cuando el SERVIDOR ya confirmó «varias cajas»
+     * ([CajaDelAparatoStore.confirmadaDe]); con la versión mínima en null, null = la principal y la gaveta de Room, como hoy.
+     * `var` para que una prueba lo pase a otra caja.
      */
-    internal var cajaDelAparato: () -> CajaDelAparato? = { cajaDelAparatoStore?.de(venueId) }
+    internal var cajaDelAparato: () -> CajaDelAparato? = { cajaDelAparatoStore?.confirmadaDe(venueId) }
 
     /** La caja de [cajaDelAparato] como la guarda Room: null = la principal. Con «Ninguna» no se usa: ver [enNinguna]. */
     internal var cajaActual: () -> String? = { cajaDelAparato()?.takeUnless { it.ninguna }?.id }

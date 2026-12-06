@@ -62,8 +62,12 @@ class CajaDelAparatoStore internal constructor(
     )
 
     private val json = Json { ignoreUnknownKeys = true }
-    /** Por sucursal; la caja va envuelta porque ConcurrentHashMap no guarda null («nada guardado» también se recuerda). */
-    private class Leida(val caja: CajaDelAparato?)
+    /**
+     * Por sucursal; la caja va envuelta porque ConcurrentHashMap no guarda null («nada guardado» también se recuerda).
+     * [confirmada] (vc-r3-final #3): el SERVIDOR ya trata a este aparato con varias cajas. Sólo así actúan la puerta del cobro, la
+     * caja extra y «Ninguna»; si no, todo sigue en la principal, como hoy (con la versión mínima en null el sondeo nunca la manda).
+     */
+    private class Leida(val caja: CajaDelAparato?, val confirmada: Boolean = false)
     private val porSucursal = ConcurrentHashMap<String, Leida>()
     private val _cajaDelAparato = MutableStateFlow<CajaDelAparato?>(null)
 
@@ -118,11 +122,27 @@ class CajaDelAparatoStore internal constructor(
         return porSucursal[venueId]?.caja
     }
 
+    /**
+     * vc-r3-final #3: ¿el SERVIDOR ya confirmó que este aparato está en «varias cajas»? Lo confirma la `cajaDelAparato` del sondeo
+     * (sólo se la manda a una app que su versión mínima ya habilitó) o unos ajustes que dicen una caja extra o «Ninguna» como la
+     * efectiva. «Caja principal» en los ajustes NO confirma: es lo mismo que recibe un aparato fuera de varias cajas.
+     */
+    fun confirmada(venueId: String): Boolean {
+        if (venueId.isBlank()) return false
+        de(venueId)
+        return porSucursal[venueId]?.confirmada == true
+    }
+
+    /** La caja del aparato sólo si el SERVIDOR ya confirmó «varias cajas» ([confirmada]); si no, null = la principal, como hoy. */
+    fun confirmadaDe(venueId: String): CajaDelAparato? = de(venueId)?.takeIf { confirmada(venueId) }
+
     suspend fun cargar(venueId: String): CajaDelAparato? {
         if (venueId.isBlank()) return null
         porSucursal[venueId]?.let { publicar(venueId, it.caja); return it.caja }
         val guardada = runCatching { leer(llave(venueId))?.let { json.decodeFromString(CajaDelAparato.serializer(), it) } }.getOrNull()
-        porSucursal.putIfAbsent(venueId, Leida(guardada))
+        // Lo guardado antes de esta marca (o sin ella) no está confirmado: la siguiente respuesta del sondeo lo confirma.
+        val confirmada = guardada != null && runCatching { leer(llaveConfirmada(venueId)) == "1" }.getOrDefault(false)
+        porSucursal.putIfAbsent(venueId, Leida(guardada, confirmada))
         return porSucursal[venueId]?.caja.also { publicar(venueId, it) }
     }
 
@@ -132,11 +152,25 @@ class CajaDelAparatoStore internal constructor(
      * [generacionAlPedir] = [generacion] cuando salió la petición de ajustes (I2): si mientras viajaba llegó una respuesta del
      * sondeo, ésa es más nueva y la de los ajustes no se aplica. null = no se sabe (se aplica, como antes).
      */
-    suspend fun deAjustes(venueId: String, id: String?, nombre: String, ninguna: Boolean, generacionAlPedir: Long? = null) {
+    suspend fun deAjustes(
+        venueId: String,
+        id: String?,
+        nombre: String,
+        ninguna: Boolean,
+        generacionAlPedir: Long? = null,
+        /** `deviceTerminal.caja.efectiva`; null = no se sabe (no cambia lo confirmado). */
+        efectiva: Boolean? = null,
+    ) {
         if (generacionAlPedir != null && generacionAlPedir != generacion(venueId)) return
         val antes = if (porSucursal.containsKey(venueId)) porSucursal[venueId]?.caja else cargar(venueId)
         val misma = antes != null && antes.ninguna == ninguna && antes.id == id
-        guardar(venueId, CajaDelAparato(id = id, nombre = nombre, ninguna = ninguna, abierta = if (misma) antes?.abierta else null))
+        val estabaConfirmada = porSucursal[venueId]?.confirmada == true
+        val confirmada = when {
+            efectiva == false -> false // la ficha dice otra caja que el SERVIDOR no le aplica: fuera de varias cajas
+            efectiva == true && (ninguna || !id.isNullOrBlank()) -> true // una extra o «Ninguna» sólo llega con varias cajas
+            else -> estabaConfirmada // la principal: lo mismo dentro y fuera de varias cajas, no decide
+        }
+        guardar(venueId, CajaDelAparato(id = id, nombre = nombre, ninguna = ninguna, abierta = if (misma) antes?.abierta else null), confirmada)
     }
 
     /** La `cajaDelAparato` del sondeo: la verdad más nueva, gaveta incluida. Llega en cada vuelta (~15–20 s). */
@@ -144,18 +178,22 @@ class CajaDelAparatoStore internal constructor(
         if (venueId.isBlank()) return
         respuestasDelSondeo.merge(venueId, 1L, Long::plus)
         ultimaDelSondeo[venueId] = caja
-        guardar(venueId, caja)
+        guardar(venueId, caja, confirmada = true)
     }
 
     /** I1: el disco se escribe sólo cuando la caja CAMBIA (el sondeo la repite en cada vuelta y el archivo se reescribe entero). */
-    private suspend fun guardar(venueId: String, caja: CajaDelAparato) {
+    private suspend fun guardar(venueId: String, caja: CajaDelAparato, confirmada: Boolean) {
         if (venueId.isBlank()) return
-        val igual = porSucursal[venueId]?.caja == caja
-        porSucursal[venueId] = Leida(caja)
+        val antes = porSucursal[venueId]
+        val igual = antes?.caja == caja
+        val mismaMarca = antes?.confirmada == confirmada
+        porSucursal[venueId] = Leida(caja, confirmada)
         publicar(venueId, caja)
-        if (igual) return
-        runCatching { escribir(llave(venueId), json.encodeToString(CajaDelAparato.serializer(), caja)) }
+        if (!igual) runCatching { escribir(llave(venueId), json.encodeToString(CajaDelAparato.serializer(), caja)) }
+        if (!mismaMarca) runCatching { escribir(llaveConfirmada(venueId), if (confirmada) "1" else "0") }
     }
 
     private fun llave(venueId: String) = "caja_del_aparato_$venueId"
+
+    private fun llaveConfirmada(venueId: String) = "caja_del_aparato_confirmada_$venueId"
 }
