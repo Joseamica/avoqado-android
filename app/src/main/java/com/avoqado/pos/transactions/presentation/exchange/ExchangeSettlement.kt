@@ -1,10 +1,20 @@
 package com.avoqado.pos.transactions.presentation.exchange
 
+import com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado
+import com.avoqado.pos.payment.domain.ManualPaymentChoice
+import com.avoqado.pos.payment.domain.TenderTypeOption
+import com.avoqado.pos.payment.presentation.metodosDelNegocioEnColumna
 import com.avoqado.pos.transactions.data.model.PayoutOption
 import com.avoqado.pos.transactions.data.model.Transaction
 
+/**
+ * Con `method = "TENDER"` es un tipo de pago del negocio: viaja su `{id, revisión}` y el SERVIDOR resuelve lo demás.
+ * [askAvoqadoTerminal]: una tarjeta del negocio (crédito o débito) pregunta antes si se cobró en una terminal de Avoqado, como
+ * en Cobrar (`AvisoDeTerminalDeAvoqado`): si ya entró por «Pago rápido», registrarla aquí la contaría dos veces.
+ */
 data class ExchangeSettlementOption(val method: String, val label: String, val requiresPin: Boolean = false,
-    val cashFromNonCash: Boolean? = null, val disabledReason: String? = null)
+    val cashFromNonCash: Boolean? = null, val disabledReason: String? = null,
+    val tenderTypeId: String? = null, val tenderRevision: Int? = null, val askAvoqadoTerminal: Boolean = false)
 
 /**
  * A quién se le abona el saldo a favor. El de la venta llega sin teléfono ([phoneChecked] falso: lo revisa el servidor); el que
@@ -13,8 +23,17 @@ data class ExchangeSettlementOption(val method: String, val label: String, val r
 data class ExchangeStoreCreditCustomer(val id: String, val name: String, val phone: String? = null, val phoneChecked: Boolean = false)
 
 object ExchangeSettlement {
-    fun collectOptions() = listOf(ExchangeSettlementOption("CASH", TextosCambio.EFECTIVO),
-        ExchangeSettlementOption("CARD_TERMINAL", TextosCambio.TARJETA))
+    /**
+     * Cobrar la diferencia (D2): Efectivo, Tarjeta y los tipos de pago del negocio que Cobrar pone en su columna (sin el «Efectivo»
+     * del negocio, que ya tiene su botón). Sólo se usa con red: el Cambio no arranca sin ella.
+     */
+    fun collectOptions(tenders: List<TenderTypeOption> = emptyList()) = listOf(ExchangeSettlementOption("CASH", TextosCambio.EFECTIVO),
+        CARD) + metodosDelNegocioEnColumna(tenders).map {
+            ExchangeSettlementOption("TENDER", it.name, tenderTypeId = it.id, tenderRevision = it.revision,
+                askAvoqadoTerminal = AvisoDeTerminalDeAvoqado.aplica(ManualPaymentChoice.Tender(it)))
+        }
+
+    val CARD = ExchangeSettlementOption("CARD_TERMINAL", TextosCambio.TARJETA)
 
     fun payoutOptions(options: List<PayoutOption>?, amountCents: Long, canRefundToCash: Boolean,
         managerPinOverrideEnabled: Boolean, storeCreditOnly: Boolean = false, hasDefect: Boolean = false,
