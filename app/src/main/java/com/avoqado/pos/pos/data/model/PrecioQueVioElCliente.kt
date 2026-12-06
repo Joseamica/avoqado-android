@@ -23,6 +23,8 @@ data class CambioDePrecio(
     val catalogAt: String? = null,
     val displayedUnitPriceCents: Int,
     val unitPriceCents: Int,
+    /** D7 (hz:ca384958:D7): con valor, el cambio es de ESE extra del renglón (sus precios son los del extra), no del producto. */
+    val modifierId: String? = null,
 )
 
 const val TITULO_AVISO_DE_PRECIO = "Revisa el precio"
@@ -110,3 +112,67 @@ data class DescuentoCongelado(val cents: Int, val huellas: Map<String, String>) 
         fun de(cents: Int, items: List<CartItem>) = DescuentoCongelado(cents, items.associate { it.id to huella(it) })
     }
 }
+
+/** D7 B (hz:ca384958:D7): la definición vigente de un descuento de catálogo, como la manda el 409 `ORDER_TOTAL_CHANGED` (pesos). */
+data class DescuentoVigente(val id: String, val name: String?, val type: String, val value: Double, val maxDiscountAmount: Double?)
+
+/**
+ * 🔴 DINERO. D7 B: el 409 `ORDER_TOTAL_CHANGED` al crear una venta con premio. El SERVIDOR calculó otro total que el que vio el cliente
+ * y NO creó nada (ni gastó el premio). Centavos donde dice `Cents`. [premioCents] sólo si el premio se aplicó; [motivoDelPremio] sólo si no.
+ */
+data class TotalCambiado(
+    val amountDueCents: Int,
+    val premioAplicado: Boolean,
+    val premioCents: Int?,
+    val motivoDelPremio: String?,
+    val descuentos: List<DescuentoVigente>,
+    val cambiosDePrecio: List<CambioDePrecio>,
+)
+
+/**
+ * D7 B: pone en cada renglón la definición vigente de SU descuento de catálogo (por `itemDiscountId`) y dice qué productos cambiaron de
+ * importe. Los renglones sin descuento, o con uno que el SERVIDOR no nombró, quedan igual.
+ */
+fun conDescuentosVigentes(items: List<CartItem>, vigentes: List<DescuentoVigente>): Pair<List<CartItem>, List<String>> {
+    val cambiados = mutableListOf<String>()
+    val nuevos = items.map { item ->
+        val v = item.itemDiscountId?.let { id -> vigentes.firstOrNull { it.id == id } } ?: return@map item
+        val corregido = item.copy(
+            itemDiscountType = v.type,
+            itemDiscountValue = v.value,
+            itemDiscountName = v.name ?: item.itemDiscountName,
+            itemDiscountMax = v.maxDiscountAmount,
+        )
+        if (corregido.itemDiscountCents != item.itemDiscountCents) cambiados += item.name
+        corregido
+    }
+    return nuevos to cambiados.distinct()
+}
+
+/** D7 B: el renglón del premio en el aviso: cambió su monto o ya no aplica. null = el premio quedó igual. */
+fun lineaDelPremio(etiqueta: String?, antesCents: Int, total: TotalCambiado): String? = when {
+    !total.premioAplicado -> "No se aplicó el premio: ${total.motivoDelPremio?.trim()?.trimEnd('.') ?: "ya no aplica a esta venta"}."
+    total.premioCents != null && total.premioCents != antesCents ->
+        "El premio ${etiqueta ?: ""}".trimEnd() + " ahora descuenta ${formatMoneyFromCents(total.premioCents)}."
+    else -> null
+}
+
+/**
+ * D7 B: el aviso tras el 409 `ORDER_TOTAL_CHANGED`: los precios, los descuentos y el premio que cambiaron, y siempre «Total nuevo». Si no
+ * hay nada que nombrar (centavos de un combo, un descuento de cuenta), «El total cambió.».
+ */
+fun avisoDelTotalNuevo(cambiosDePrecio: List<CambioDePrecio>, descuentosCambiados: List<String>, lineaDelPremio: String?, totalNuevoCents: Int): String {
+    val renglones = mutableListOf<String>()
+    cambiosDePrecio.filter { it.displayedUnitPriceCents != it.unitPriceCents }.takeIf { it.isNotEmpty() }
+        ?.let { renglones += avisoDeCambioDePrecio(it) }
+    when (descuentosCambiados.size) {
+        0 -> Unit
+        1 -> renglones += "El descuento de ${descuentosCambiados[0]} cambió."
+        else -> renglones += "Cambiaron los descuentos de ${descuentosCambiados.dropLast(1).joinToString(", ")} y ${descuentosCambiados.last()}."
+    }
+    lineaDelPremio?.let { renglones += it }
+    if (renglones.isEmpty()) renglones += "El total cambió."
+    renglones += "Total nuevo: ${formatMoneyFromCents(totalNuevoCents)}."
+    return renglones.joinToString("\n")
+}
+

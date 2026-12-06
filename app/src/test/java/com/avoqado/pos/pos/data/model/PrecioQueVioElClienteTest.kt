@@ -201,4 +201,173 @@ class PrecioQueVioElClienteTest {
         "Café bajó de precio: ahora cuesta \$45.00.",
         avisoDePrecioDeLaCreacion(listOf(cambio("e1", 5000, 4500)), totalNuevoCents = 4500, totalAntesCents = null),
     )
+
+    // MARK: - D7 B (hz:ca384958:D7): el 409 `ORDER_TOTAL_CHANGED` de una venta con premio
+
+    private val totalCambiadoJson = """{"success":false,"message":"El total de la venta cambió.","code":"ORDER_TOTAL_CHANGED",
+        "details":{"amountDue":40,"expectedTotal":50,"stampReward":{"applied":true,"discount":45},
+        "discounts":[{"id":"d-pan","name":"Pan del día","type":"FIXED_AMOUNT","value":20,"maxDiscountAmount":null},{"id":"roto"}],
+        "priceChanges":[{"externalId":"e1","productId":"p1","productName":"Café","displayedUnitPriceCents":5000,"unitPriceCents":4500}]}}"""
+
+    @Test fun `D7 B se lee el 409 del total cambiado, en centavos`() {
+        val t = OrderRepository.leerTotalCambiado(totalCambiadoJson)!!
+        assertEquals(4000, t.amountDueCents)
+        assertTrue(t.premioAplicado)
+        assertEquals(4500, t.premioCents)
+        assertNull(t.motivoDelPremio)
+        assertEquals(listOf(DescuentoVigente("d-pan", "Pan del día", "FIXED_AMOUNT", 20.0, null)), t.descuentos)
+        assertEquals(listOf(CambioDePrecio("e1", "p1", "Café", null, 5000, 4500)), t.cambiosDePrecio)
+    }
+
+    @Test fun `D7 B el premio que ya no aplica trae su motivo y no su monto`() {
+        val t = OrderRepository.leerTotalCambiado(
+            """{"code":"ORDER_TOTAL_CHANGED","details":{"amountDue":85.5,"stampReward":{"applied":false,"reason":"Este premio ya venció.","code":"X"}}}""",
+        )!!
+        assertEquals(8550, t.amountDueCents)
+        assertEquals(false, t.premioAplicado)
+        assertNull(t.premioCents)
+        assertEquals("Este premio ya venció.", t.motivoDelPremio)
+        assertEquals(emptyList<DescuentoVigente>(), t.descuentos)
+    }
+
+    @Test fun `D7 B otro código, un proxy o números ilegibles no son el 409 del total`() {
+        assertNull(OrderRepository.leerTotalCambiado(totalCambiadoJson.replace("ORDER_TOTAL_CHANGED", "ORDER_PRICE_CHANGED")))
+        assertNull(OrderRepository.leerTotalCambiado("<html>proxy</html>"))
+        assertNull(OrderRepository.leerTotalCambiado("""{"code":"ORDER_TOTAL_CHANGED","details":{"stampReward":{"applied":true,"discount":45}}}"""))
+        assertNull(OrderRepository.leerTotalCambiado("""{"code":"ORDER_TOTAL_CHANGED","details":{"amountDue":40}}"""))
+        assertNull(OrderRepository.leerTotalCambiado("""{"code":"ORDER_TOTAL_CHANGED","details":{"amountDue":40,"stampReward":{"applied":true}}}"""))
+        // El 409 del precio sigue leyéndose sólo como precio.
+        assertEquals(emptyList<CambioDePrecio>(), OrderRepository.leerCambiosDePrecio(totalCambiadoJson))
+    }
+
+    @Test fun `D7 B el pedido con premio lleva el total que vio el cliente y sin premio nunca`() {
+        fun cuerpo(premio: String?, total: Int?, cola: Boolean = false) = Json.parseToJsonElement(
+            OrderRepository.buildCreateOrderPayload(
+                request = com.avoqado.pos.payment.data.model.CreateOrderRequest(
+                    items = emptyList(), subtotal = 0, total = 0, paymentMethod = "CASH", stampRewardExpectedTotal = total,
+                ),
+                staffId = "s1",
+                stampRewardId = premio,
+                stampRewardExpectedDiscount = 4500,
+                isOfflineReplay = cola,
+            ),
+        ) as kotlinx.serialization.json.JsonObject
+        assertEquals("5000", cuerpo("rw1", 5000)["stampRewardExpectedTotal"].toString())
+        assertEquals("0", cuerpo("rw1", 0)["stampRewardExpectedTotal"].toString())
+        assertNull(cuerpo("rw1", null)["stampRewardExpectedTotal"])
+        assertNull(cuerpo(null, 5000)["stampRewardExpectedTotal"])
+        assertNull("la venta que ya ocurrió (la cola) nunca se rechaza por total", cuerpo("rw1", 5000, cola = true)["stampRewardExpectedTotal"])
+    }
+
+    private fun conPremio(vararg items: CartItem) = CartState(
+        items = items.toList(),
+        pendingStampReward = com.avoqado.pos.loyalty.data.PremioPorAplicar(id = "rw1", etiqueta = "Café gratis", tipo = "FIXED_AMOUNT", valor = 5.0),
+    )
+
+    @Test fun `D7 v9 el total viaja sólo con premio estimado, cobrado en el mostrador y sin combo ni promoción`() {
+        assertEquals(10000, totalQueVioElCliente(conPremio(linea("cafe", 4500), linea("pan", 6000)), cobradoPorFuera = false))
+        assertNull("«Ya pagó de otra forma» o un tipo que no abre el cajón", totalQueVioElCliente(conPremio(linea("cafe", 4500)), cobradoPorFuera = true))
+        assertNull("sin premio", totalQueVioElCliente(CartState(items = listOf(linea("cafe", 4500))), cobradoPorFuera = false))
+        val delCombo = linea("cafe", 4500).copy(promotionInstanceId = "pi1", promotionLineCents = 4500)
+        assertNull("r7 #4: el combo o la promoción se queda como hoy", totalQueVioElCliente(conPremio(delCombo, linea("pan", 6000)), cobradoPorFuera = false))
+        val copiaVieja = linea("cafe", 4500).copy(promotionInstanceId = "pi1")
+        assertNull("r7 #5: la copia guardada de antes con promoción, también", totalQueVioElCliente(conPremio(copiaVieja), cobradoPorFuera = false))
+    }
+
+    private fun pan(descuento: String? = "d-pan", tipo: String = "FIXED_AMOUNT", valor: Double = 10.0) = CartItem(
+        id = "pan", type = CartItemType.ProductItem("p-pan"), name = "Pan", unitPrice = 6000,
+        itemDiscountId = descuento, itemDiscountType = tipo, itemDiscountValue = valor, itemDiscountName = "Pan del día",
+    )
+
+    @Test fun `D7 B cada renglón toma la definición vigente de su descuento y se dice qué producto cambió`() {
+        val cafe = linea("cafe", 4500)
+        val (items, cambiados) = conDescuentosVigentes(listOf(cafe, pan()), listOf(DescuentoVigente("d-pan", "Pan del día", "FIXED_AMOUNT", 20.0, null)))
+        assertSame(cafe, items[0])
+        assertEquals(2000, items[1].itemDiscountCents)
+        assertEquals(listOf("Pan"), cambiados)
+        // La misma definición: no cambió nada que decir.
+        val (_, igual) = conDescuentosVigentes(listOf(pan()), listOf(DescuentoVigente("d-pan", null, "FIXED_AMOUNT", 10.0, null)))
+        assertEquals(emptyList<String>(), igual)
+    }
+
+    @Test fun `D7 B el aviso nombra precios, descuentos y premio, y siempre dice el total nuevo`() {
+        assertEquals(
+            "El descuento de Pan cambió.\nTotal nuevo: \$40.00.",
+            avisoDelTotalNuevo(emptyList(), listOf("Pan"), null, 4000),
+        )
+        assertEquals(
+            "Cambiaron los descuentos de Pan, Café y Té.\nTotal nuevo: \$40.00.",
+            avisoDelTotalNuevo(emptyList(), listOf("Pan", "Café", "Té"), null, 4000),
+        )
+        assertEquals("El total cambió.\nTotal nuevo: \$40.01.", avisoDelTotalNuevo(emptyList(), emptyList(), null, 4001))
+        assertEquals(
+            "Café bajó de precio: ahora cuesta \$45.00.\nEl premio Café gratis ahora descuenta \$40.00.\nTotal nuevo: \$55.00.",
+            avisoDelTotalNuevo(listOf(cambio("e1", 5000, 4500)), emptyList(), "El premio Café gratis ahora descuenta \$40.00.", 5500),
+        )
+    }
+
+    @Test fun `D7 B el renglón del premio`() {
+        val aplicado = TotalCambiado(4000, true, 4500, null, emptyList(), emptyList())
+        assertNull(lineaDelPremio("Café gratis", 4500, aplicado))
+        assertEquals("El premio Café gratis ahora descuenta \$40.00.", lineaDelPremio("Café gratis", 4500, aplicado.copy(premioCents = 4000)))
+        assertEquals(
+            "No se aplicó el premio: Este premio ya venció.",
+            lineaDelPremio("Café gratis", 4500, aplicado.copy(premioAplicado = false, premioCents = null, motivoDelPremio = "Este premio ya venció.")),
+        )
+    }
+
+    // MARK: - D7 (hz:ca384958:D7): el cambio de precio de un EXTRA (`modifierId`), en su origen
+
+    private fun cafeConExtras(cantidad: Int = 1) = linea("e1", 4500).copy(
+        quantity = cantidad,
+        selectedModifiers = listOf(
+            SelectedModifier("g1", "Leche", "m-avena", "Avena", 100),
+            SelectedModifier("g2", "Extra", "m-shot", "Shot", 1500),
+        ),
+    )
+
+    private fun cambioDeExtra(id: String?, modifierId: String, de: Int, a: Int) =
+        CambioDePrecio(id, "p1", "Café", "2026-10-17T15:00:00.000Z", de, a, modifierId = modifierId)
+
+    @Test fun `D7 el cambio de un extra cambia ESE extra y no el precio del renglón`() {
+        val r = aplicarCambiosDePrecio(listOf(cafeConExtras(cantidad = 2)), listOf(cambioDeExtra("e1", "m-avena", 100, 50)))
+        assertEquals(4500, r[0].unitPrice)
+        assertEquals(listOf(50, 1500), r[0].selectedModifiers.map { it.priceInCents })
+        assertEquals((4500 + 50 + 1500) * 2, r[0].lineBeforeDiscountCents)
+    }
+
+    @Test fun `D7 el producto y un extra del mismo renglón se corrigen los dos, en cualquier orden`() {
+        val cambios = listOf(cambioDeExtra("e1", "m-shot", 1500, 1000), cambio("e1", 4500, 4000))
+        for (orden in listOf(cambios, cambios.reversed())) {
+            val r = aplicarCambiosDePrecio(listOf(cafeConExtras()), orden)
+            assertEquals(4000, r[0].unitPrice)
+            assertEquals(listOf(100, 1000), r[0].selectedModifiers.map { it.priceInCents })
+        }
+    }
+
+    @Test fun `D7 el aviso del extra no dice que cambió el producto`() = assertEquals(
+        "Un extra de Café bajó de precio: ahora cuesta \$0.50.\nCafé cambió de precio: ahora cuesta \$50.00.",
+        avisoDeCambioDePrecio(listOf(cambioDeExtra("e1", "m-avena", 100, 50), cambio("e1", 4500, 5000))),
+    )
+
+    @Test fun `D7 acumular conserva el cambio del producto y el del extra del mismo renglón`() {
+        assertEquals(
+            listOf(cambio("e1", 4500, 4000), cambioDeExtra("e1", "m-avena", 100, 50)),
+            acumularCambiosDePrecio(listOf(cambio("e1", 4500, 4000)), listOf(cambioDeExtra("e1", "m-avena", 100, 50))),
+        )
+        // El mismo extra dos veces: el primer precio mostrado y el último cobrado.
+        assertEquals(
+            listOf(cambioDeExtra("e1", "m-avena", 100, 50)),
+            acumularCambiosDePrecio(listOf(cambioDeExtra("e1", "m-avena", 100, 80)), listOf(cambioDeExtra("e1", "m-avena", 80, 50))),
+        )
+    }
+
+    @Test fun `D7 el 409 de precio y el del total traen el modifierId del extra`() {
+        val cuerpo = """{"code":"ORDER_PRICE_CHANGED","details":{"priceChanges":[{"externalId":"e1","productId":"p1","productName":"Café",
+            "modifierId":"m-avena","displayedUnitPriceCents":100,"unitPriceCents":50}]}}"""
+        assertEquals("m-avena", OrderRepository.leerCambiosDePrecio(cuerpo).single().modifierId)
+        val total = OrderRepository.leerTotalCambiado(cuerpo.replace("ORDER_PRICE_CHANGED", "ORDER_TOTAL_CHANGED")
+            .replace("\"details\":{", "\"details\":{\"amountDue\":45.5,\"stampReward\":{\"applied\":false,\"reason\":\"x\"},"))!!
+        assertEquals("m-avena", total.cambiosDePrecio.single().modifierId)
+    }
 }

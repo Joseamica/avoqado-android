@@ -278,6 +278,11 @@ data class CreateOrderRequest(
     val tip: Int = 0,
     val total: Int,
     val paymentMethod: String,
+    /**
+     * D7 B (hz:ca384958:D7): el total que vio el cliente, en centavos y sin propina. Viaja SÓLO con el premio y nunca en la cola: el
+     * SERVIDOR canjea dentro de la creación y, si calcula otro total, no crea nada y contesta 409 `ORDER_TOTAL_CHANGED`.
+     */
+    val stampRewardExpectedTotal: Int? = null,
     val rating: Int? = null,
     val note: String? = null,
     val splitType: String? = null,

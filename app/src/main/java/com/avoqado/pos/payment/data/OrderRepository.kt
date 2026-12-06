@@ -17,6 +17,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -203,6 +204,8 @@ class OrderRepository @Inject constructor(
          * app tras un 201 sin la cortesía confirmada. Quien cobra conserva la llave y la creación sigue incierta. Los demás, true.
          */
         val rechazoDeLaApi: Boolean = true,
+        /** D7 B (hz:ca384958:D7): el 409 `ORDER_TOTAL_CHANGED` de crear una venta con premio. null en cualquier otro rechazo. */
+        val totalCambiado: com.avoqado.pos.pos.data.model.TotalCambiado? = null,
     ) : Exception(message)
 
     /**
@@ -242,6 +245,47 @@ class OrderRepository @Inject constructor(
             val lista = (raiz["details"] as? JsonObject)?.get("priceChanges") as? JsonArray ?: return emptyList()
             return lista.mapNotNull { runCatching { errorParserJson.decodeFromJsonElement(CambioDePrecio.serializer(), it) }.getOrNull() }
         }
+
+        private const val CODIGO_TOTAL_CAMBIADO = "ORDER_TOTAL_CHANGED"
+
+        /**
+         * 🔴 DINERO. D7 B: el 409 `ORDER_TOTAL_CHANGED` al crear una venta con premio (pesos en el cuerpo, centavos en el modelo). PURA. Sólo
+         * con ese `code` y los números legibles (`amountDue`, `stampReward`); otro código, un proxy o basura dan null y el rechazo se lee
+         * como siempre. Un descuento o un precio ilegible se salta.
+         */
+        fun leerTotalCambiado(body: String): com.avoqado.pos.pos.data.model.TotalCambiado? = runCatching {
+            val raiz = errorParserJson.parseToJsonElement(body) as? JsonObject ?: return null
+            if ((raiz["code"] as? JsonPrimitive)?.contentOrNull != CODIGO_TOTAL_CAMBIADO) return null
+            val d = raiz["details"] as? JsonObject ?: return null
+            val falta = (d["amountDue"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it >= 0 } ?: return null
+            val premio = d["stampReward"] as? JsonObject ?: return null
+            val aplicado = (premio["applied"] as? JsonPrimitive)?.booleanOrNull ?: return null
+            val premioCents = if (aplicado) {
+                (premio["discount"] as? JsonPrimitive)?.doubleOrNull?.let { kotlin.math.round(it * 100).toInt() } ?: return null
+            } else {
+                null
+            }
+            fun texto(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            com.avoqado.pos.pos.data.model.TotalCambiado(
+                amountDueCents = kotlin.math.round(falta * 100).toInt(),
+                premioAplicado = aplicado,
+                premioCents = premioCents,
+                motivoDelPremio = if (aplicado) null else texto(premio, "reason"),
+                descuentos = ((d["discounts"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull { e ->
+                    val o = e as? JsonObject ?: return@mapNotNull null
+                    com.avoqado.pos.pos.data.model.DescuentoVigente(
+                        id = texto(o, "id") ?: return@mapNotNull null,
+                        name = texto(o, "name"),
+                        type = texto(o, "type") ?: return@mapNotNull null,
+                        value = (o["value"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null,
+                        maxDiscountAmount = (o["maxDiscountAmount"] as? JsonPrimitive)?.doubleOrNull,
+                    )
+                },
+                cambiosDePrecio = ((d["priceChanges"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull {
+                    runCatching { errorParserJson.decodeFromJsonElement(CambioDePrecio.serializer(), it) }.getOrNull()
+                },
+            )
+        }.getOrNull()
 
         private val idExtractorJson = Json { ignoreUnknownKeys = true }
         private val errorParserJson = Json { ignoreUnknownKeys = true }
@@ -1098,6 +1142,7 @@ class OrderRepository @Inject constructor(
                     ServerException(
                         responseCode, message, leerCambiosDePrecio(responseBody), requerido = permisoRequerido(responseCode, responseBody),
                         rechazoDeLaApi = esRechazoDeLaApi(responseCode, respuesta.contentType, respuesta.ngrokError, respuesta.correlationId, responseBody),
+                        totalCambiado = if (responseCode == 409) leerTotalCambiado(responseBody) else null,
                     ),
                 )
             }

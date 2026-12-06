@@ -26,6 +26,7 @@ import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.SavedCart
+import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
 import com.avoqado.pos.pos.data.model.buildOrderItemRequests
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
@@ -103,6 +104,46 @@ class PrecioMostradoEnElPedidoTest {
     fun `con precio manual viaja el del catálogo`() {
         val l = pedido(CartItem(id = "e1", type = CartItemType.ProductItem("p1"), name = "Café", unitPrice = 4500, priceAdjustment = 4000, catalogAt = cat)).linea()
         assertEquals(4500, l.getValue("displayedUnitPrice").jsonPrimitive.int)
+    }
+
+    // MARK: - D7 (hz:ca384958:D7): el precio de cada EXTRA que vio el cliente
+
+    private fun cafeConExtras(catalogAt: String? = cat) = CartItem(
+        id = "e1", type = CartItemType.ProductItem("p1"), name = "Café", unitPrice = 4500, catalogAt = catalogAt,
+        selectedModifiers = listOf(
+            SelectedModifier("g1", "Leche", "m-avena", "Avena", 100),
+            SelectedModifier("g2", "Extra", "m-shot", "Shot", 0),
+            SelectedModifier("g3", "Sin id", "", "Sin id", 700),
+        ),
+    )
+
+    /** La venta con premio que manda el total que vio el cliente (v9: sólo ahí viaja el precio de los extras). */
+    private fun pedidoConPremio(linea: CartItem, total: Int? = 4600, isOfflineReplay: Boolean = false): JsonObject {
+        val request = CreateOrderRequest(
+            items = buildOrderItemRequests(listOf(linea)), subtotal = 0, total = 0, paymentMethod = "CASH", stampRewardExpectedTotal = total,
+        )
+        return Json.parseToJsonElement(
+            OrderRepository.buildCreateOrderPayload(
+                request, "staff", stampRewardId = "rw1", stampRewardExpectedDiscount = 500, isOfflineReplay = isOfflineReplay,
+            ),
+        ).jsonObject
+    }
+
+    @Test
+    fun `D7 la venta con premio y total manda el precio de cada extra que mostró`() {
+        val precios = pedidoConPremio(cafeConExtras()).linea().getValue("displayedModifierPrices").jsonObject
+        assertEquals(setOf("m-avena", "m-shot"), precios.keys)
+        assertEquals(100, precios.getValue("m-avena").jsonPrimitive.int)
+        assertEquals(0, precios.getValue("m-shot").jsonPrimitive.int)
+    }
+
+    @Test
+    fun `D7 sin el total, en la cola, sin catalogAt o sin extras no viaja la llave (el pedido sale como hoy)`() {
+        assertFalse(pedido(cafeConExtras()).linea().containsKey("displayedModifierPrices"))
+        assertFalse(pedidoConPremio(cafeConExtras(), total = null).linea().containsKey("displayedModifierPrices"))
+        assertFalse(pedidoConPremio(cafeConExtras(), isOfflineReplay = true).linea().containsKey("displayedModifierPrices"))
+        assertFalse(pedidoConPremio(cafeConExtras(catalogAt = null)).linea().containsKey("displayedModifierPrices"))
+        assertFalse(pedidoConPremio(cafeConExtras().copy(selectedModifiers = emptyList())).linea().containsKey("displayedModifierPrices"))
     }
 
     // MARK: - D12: el «Ajuste de precio» viaja como adjustedUnitPrice
