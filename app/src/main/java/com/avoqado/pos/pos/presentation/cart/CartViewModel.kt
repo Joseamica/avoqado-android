@@ -275,20 +275,6 @@ data class CartState(
             it.couponCode == null && it.source == null && !it.pideAprobacion && !it.id.startsWith(CORTESIA_DE_CUENTA_PREFIJO)
         } == true && orderDiscountCents > 0
 
-    /**
-     * D19 · rumbo A' (founder, 6-dic): «este carrito ya revisó la «Compra mínima» del descuento del catálogo que viaja». Viaja en el
-     * cuerpo (`compraMinimaRevisada`) y con ella el SERVIDOR no vuelve a revisar el mínimo. Sólo si el carrito CONOCE el mínimo de
-     * ese descuento (`minPurchaseAmount` no null): un carrito guardado por la app de antes y cobrado antes de que llegue el catálogo
-     * (Codex r3 #3) va sin la marca y el SERVIDOR lo revisa con su catálogo.
-     */
-    val compraMinimaRevisada: Boolean get() = descuentoDeCatalogoQueViaja != null && orderDiscount?.conoceSuMinimo == true
-
-    /**
-     * D19 (Codex r4 #1): viaja la etiqueta del catálogo y el carrito NO conoce su mínimo (carrito guardado de antes, cobrado antes de
-     * que llegue el catálogo). Con puros importes la venta crea su orden en vez de ir por `/fast`, para que el SERVIDOR lo revise.
-     */
-    val descuentoDeCatalogoSinMinimoRevisado: Boolean get() = descuentoDeCatalogoQueViaja != null && !compraMinimaRevisada
-
     /** D6: la etiqueta de la llave del PIN, la misma que lee el SERVIDOR: el id del catálogo que viaja o `manual`. */
     val etiquetaDeCuenta: String get() = descuentoDeCatalogoQueViaja ?: "manual"
 
@@ -420,10 +406,9 @@ data class CartState(
      * cliente, que comparte el id del catálogo pero no tiene mínimo (Codex r2 #6).
      */
     fun conMinimoDelCatalogo(catalogo: List<Discount>): CartState {
-        // Codex r4 #3: sólo el que NO lo conoce; uno leído «sin mínimo» se queda como lo vio la CAJERA aunque el DUEÑO le ponga uno.
-        val puesto = orderDiscount?.takeIf { !it.conoceSuMinimo && !descuentoEsDelCliente } ?: return this
-        val vivo = catalogo.firstOrNull { it.id == puesto.id } ?: return this
-        return copy(orderDiscount = puesto.copy(minPurchaseAmount = vivo.minPurchaseAmount, minimoLeido = true))
+        val puesto = orderDiscount?.takeIf { it.minPurchaseAmount == null && !descuentoEsDelCliente } ?: return this
+        val minimo = catalogo.firstOrNull { it.id == puesto.id }?.minPurchaseAmount ?: return this
+        return copy(orderDiscount = puesto.copy(minPurchaseAmount = minimo))
     }
 
     /** Lo que se pinta como "Descuento": línea + orden, juntos. */
@@ -719,8 +704,7 @@ internal const val REFERRAL_DISCOUNT_SOURCE = "REFERRAL_NEW_CUSTOMER"
 
 /**
  * Al restaurar un carrito, el descuento de CUENTA. D13: el del catálogo VIVO (tipo, valor, tope y mínimo) manda sobre la foto
- * guardada. D19 (Codex r3 #5): el del CLIENTE no toma el mínimo del catálogo (como en [CartState.conMinimoDelCatalogo]); el
- * SERVIDOR tampoco se lo revisa. Un referido no vuelve. Sin catálogo cargado, se queda lo guardado.
+ * guardada. D19 (Codex r3 #5): el del CLIENTE no toma el mínimo del catálogo (como en [CartState.conMinimoDelCatalogo]). Un referido no vuelve. Sin catálogo cargado, se queda lo guardado.
  */
 internal fun descuentoDeCuentaRestaurado(guardado: Discount?, catalogoVivo: Map<String, Discount>): Discount? =
     guardado?.takeIf { it.source != REFERRAL_DISCOUNT_SOURCE }?.let { g ->
@@ -4283,7 +4267,6 @@ class CartViewModel @Inject constructor(
                 descuentoDelClienteId = venta.descuentoDelClienteQueViaja,
                 autorizacionDelDescuento = venta.autorizacionQueViaja,
                 descuentoDeCatalogoId = venta.descuentoDeCatalogoQueViaja,
-                compraMinimaRevisada = venta.compraMinimaRevisada,
                 descuentoDeCatalogoPideAprobacion = venta.orderDiscount?.pideAprobacion == true,
                 // f998c8: el motivo del descuento de la cuenta (o la razón de la cortesía de la cuenta), sólo si es del descuento de ahora.
                 orderDiscountReason = venta.motivoDeCuentaQueViaja,

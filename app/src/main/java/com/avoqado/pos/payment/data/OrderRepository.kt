@@ -870,11 +870,7 @@ class OrderRepository @Inject constructor(
                 request.autorizacionDelDescuento?.takeIf { it.isNotBlank() }?.let { put("autorizacionDelDescuento", it) }
                 // D4: el descuento de cuenta del catálogo. Sólo etiqueta (el SERVIDOR revisa su aprobación): el importe sigue siendo `discount`.
                 // ADITIVO: sin él el cuerpo queda byte a byte igual.
-                if (llevaDescuentoDeCatalogo(request)) {
-                    put("descuentoDeCatalogoId", request.descuentoDeCatalogoId)
-                    // D19 · rumbo A': «mi carrito ya revisó la «Compra mínima» de esta etiqueta»; el SERVIDOR no la vuelve a revisar. ADITIVO.
-                    if (request.compraMinimaRevisada) put("compraMinimaRevisada", true)
-                }
+                if (llevaDescuentoDeCatalogo(request)) put("descuentoDeCatalogoId", request.descuentoDeCatalogoId)
                 // f998c8: el motivo del descuento de la cuenta, sólo con importe. ADITIVO: sin motivo el cuerpo queda byte a byte igual.
                 if (request.discount > 0) {
                     request.orderDiscountReason?.takeIf { it.isNotBlank() }?.let { motivo ->

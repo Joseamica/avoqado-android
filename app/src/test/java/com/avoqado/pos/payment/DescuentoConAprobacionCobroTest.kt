@@ -45,7 +45,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -391,8 +390,7 @@ class DescuentoConAprobacionCobroTest {
 
     // MARK: - D6 (hz:1d10e3f9:D6): descuento de cuenta sin «Aplicar descuentos»
 
-    // Bajó del catálogo (`descuentosDelCatalogo`): trae su «Compra mínima» leída, aunque no tenga (D19, Codex r4 #3).
-    private val diezDelCatalogo = Discount(id = "cmn3a6xr8000kn227eg8zeh50", name = "10%", value = 10.0, minimoLeido = true)
+    private val diezDelCatalogo = Discount(id = "cmn3a6xr8000kn227eg8zeh50", name = "10%", value = 10.0)
     private val otroImporte = CartItem(id = "o1", type = CartItemType.CustomAmount, name = "Otro importe", unitPrice = 10000)
 
     @Test
@@ -456,21 +454,6 @@ class DescuentoConAprobacionCobroTest {
         advanceUntilIdle()
 
         coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
-    }
-
-    @Test
-    fun `D19 Codex r4 1 - Teclado con un descuento de un carrito guardado de antes (minimo sin leer) crea su orden y no va por FAST`() = runTest {
-        val pedidos = mutableListOf<com.avoqado.pos.payment.data.model.CreateOrderRequest>()
-        coEvery { orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), any(), any()) } returns creada()
-        cobrarEnEfectivo(CartState(items = listOf(otroImporte), orderDiscount = diezDelCatalogo.copy(minimoLeido = false)))
-        advanceUntilIdle()
-
-        coVerify(exactly = 0) {
-            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
-        }
-        assertEquals(diezDelCatalogo.id, pedidos.single().descuentoDeCatalogoId)
-        // Sin la marca: el SERVIDOR revisa el mínimo con SU catálogo.
-        assertFalse(pedidos.single().compraMinimaRevisada)
     }
 
     private val pinDelGerente get() = com.avoqado.pos.pos.data.model.AutorizacionDeCuenta("tok-tocar", diezDelCatalogo.id)
