@@ -219,7 +219,11 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
 
     fun choose(option: ExchangeSettlementOption) {
         val value = _draft.value ?: return
-        if (!allowed() || option.disabledReason != null || option !in options(value)) return
+        // D2: un tipo del negocio va tal como lo vio la cajera aunque la lista ya cambió: el SERVIDOR revisa su id y su revisión
+        // (editado o apagado = 400 definitivo, con su texto). Nunca se descarta en silencio un pago que la cajera ya confirmó.
+        val asSeen = option.method == "TENDER" && option.tenderTypeId != null && option.tenderRevision != null &&
+            value.settlement.kind == "COLLECT"
+        if (!allowed() || option.disabledReason != null || (option !in options(value) && !asSeen)) return
         perform {
             if (option.method == "CARD_TERMINAL") {
                 when (val list = terminal.fetchOnlineTerminals()) {
@@ -261,8 +265,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
         _draft.value = null; _terminals.value = emptyList()
         tenderLabel = label
         submission.submit(pending)
-        // Rechazo definitivo de un tipo del negocio (lo editaron o lo apagaron): la próxima hoja ya trae la lista vigente.
-        if (label != null && state.value.phase == ExchangeSendPhase.EDITING) refreshTenders()
+        refreshIfTenderRejected()
         askPhoneIfServerAsked()
         if (state.value.phase == ExchangeSendPhase.READY_CARD && allowed()) card.run()
     }
@@ -277,6 +280,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
                 catch (_: Exception) { _message.value = TextosCambio.RECUPERACION_FALLIDA; return@perform }
             }
             submission.retry()
+            refreshIfTenderRejected()
             askPhoneIfServerAsked()
             if (state.value.phase == ExchangeSendPhase.READY_CARD && allowed()) card.run()
         }
@@ -299,9 +303,16 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
         }
     }
 
+    /** Rechazo definitivo de un tipo del negocio (lo editaron o lo apagaron): la próxima hoja ya trae la lista vigente. */
+    private fun refreshIfTenderRejected() {
+        if (tenderLabel != null && state.value.phase == ExchangeSendPhase.EDITING) refreshTenders()
+    }
+
     private fun perform(action: suspend () -> Unit) {
         if (_busy.value) return
         _busy.value = true
+        // Un intento nuevo borra el aviso del anterior («El cambio necesita conexión»…): la pantalla enseña su resultado.
+        _message.value = null
         viewModelScope.launch {
             try { action() }
             catch (e: CancellationException) { throw e }

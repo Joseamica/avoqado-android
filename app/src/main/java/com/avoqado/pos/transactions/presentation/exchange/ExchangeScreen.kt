@@ -127,10 +127,13 @@ fun ExchangeScreen(viewModel: ExchangeViewModel, onClose: () -> Unit,
                 if (terminals.isNotEmpty()) terminals.forEach { terminal ->
                     PrimaryButton(terminal.name, { payments.chooseTerminal(terminal.terminalId) }, enabled = !busy, fullWidth = true)
                 } else options.forEach { option ->
+                    // D2: cada botón es de SU opción; si la lista cambia bajo el dedo, el botón viejo se quita y no registra otra.
+                    key(option.method, option.tenderTypeId, option.tenderRevision) {
                     if (option.requiresPin) Text(TextosCambio.PIN_EFECTIVO, style = MaterialTheme.typography.bodySmall)
                     PrimaryButton(option.label, { if (option.askAvoqadoTerminal) cardTenderToConfirm = option else payments.choose(option) },
                         enabled = !busy && option.disabledReason == null, fullWidth = true)
                     option.disabledReason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
                 }
                 // «Saldo a favor para: Ana López · 55 1234 5678 [Cambiar]» (spec §4): sólo si el saldo a favor se puede dar aquí.
                 if (terminals.isEmpty() && options.any { it.method == "STORE_CREDIT" && it.disabledReason != TextosCambio.SALDO_PIDE_A_AVOQADO }) {

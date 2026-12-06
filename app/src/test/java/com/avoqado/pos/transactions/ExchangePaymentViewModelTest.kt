@@ -91,19 +91,60 @@ class ExchangePaymentViewModelTest {
         assertNull(settlement["tenderTypeId"])
     }
 
-    @Test fun `D2 un tipo que cambió bajo la hoja no se manda con el nombre viejo`() {
+    @Test fun `D2 un tipo que cambió bajo la hoja se manda como lo vio la cajera y el SERVIDOR decide`() {
         tenderFlow.value = listOf(tender("t-vale", "Vale local", "OTHER", 1))
         coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        var sentBody: String? = null
+        coEvery { repo.create(any(), "venue") } answers {
+            sentBody = firstArg(); throw ExchangeApiException(400, "VALIDATION_ERROR", "El tipo de pago cambió. Elige otra vez.")
+        }
         val vm = vm()
         vm.open(Transaction("payment"))
         val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
         vm.begin(draft)
         val seen = vm.options(draft).single { it.method == "TENDER" }
-        // El dueño lo renombra mientras la hoja está abierta: la hoja ya enseña el nombre nuevo y el toque viejo no manda nada.
+        // El dueño lo renombra o lo apaga con la pregunta de la tarjeta abierta: la cajera confirma y no se descarta en silencio.
         tenderFlow.value = listOf(tender("t-vale", "Vale empresa", "OTHER", 2))
         vm.choose(seen)
-        coVerify(exactly = 0) { repo.create(any(), any()) }
-        assertEquals("Vale empresa", vm.options(draft).single { it.method == "TENDER" }.label)
+        val settlement = Json.parseToJsonElement(requireNotNull(sentBody)).jsonObject.getValue("settlement").jsonObject
+        assertEquals(1, settlement.getValue("tenderRevision").jsonPrimitive.int)
+        assertEquals(ExchangeSendPhase.EDITING, vm.state.value.phase)
+        assertEquals("El tipo de pago cambió. Elige otra vez.", vm.state.value.message)
+    }
+
+    @Test fun `D2 un intento nuevo borra el aviso de sin conexión del anterior`() {
+        tenderFlow.value = listOf(tender("t-transfer", "Transferencia"))
+        coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        coEvery { repo.create(any(), "venue") } returns collectResult("TENDER")
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
+        vm.begin(draft)
+        val transfer = vm.options(draft).single { it.method == "TENDER" }
+        every { monitor.isOnline() } returns false
+        vm.choose(transfer)
+        assertEquals(TextosCambio.SIN_CONEXION, vm.message.value)
+        every { monitor.isOnline() } returns true
+        vm.choose(transfer)
+        assertEquals(ExchangeSendPhase.COMPLETED, vm.state.value.phase)
+        assertNull(vm.message.value)
+    }
+
+    @Test fun `D2 si el rechazo del tipo llega al reintentar, la hoja también trae la lista vigente`() {
+        val body = """{"staffId":"actor","settlement":{"kind":"COLLECT","method":"TENDER","expectedDifferenceCents":250,"tenderTypeId":"t-transfer","tenderRevision":1}}"""
+        coEvery { store.load("venue", "payment") } returns PendingExchange("venue", "payment", "ORD-1", "Ana", body, tenderLabel = "Transferencia")
+        coEvery { store.remove(any()) } just Runs
+        coEvery { repo.create(body, "venue") } throws ExchangeApiException(400, "VALIDATION_ERROR", "El tipo de pago cambió. Elige otra vez.")
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        coVerify(exactly = 1) { tenders.refresh() }
+        vm.retry()
+        assertEquals(ExchangeSendPhase.EDITING, vm.state.value.phase)
+        coVerify(exactly = 2) { tenders.refresh() }
     }
 
     @Test fun `D2 si el SERVIDOR rechaza el tipo (editado o apagado), nada queda pendiente y la hoja trae la lista vigente`() {

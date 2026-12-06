@@ -65,6 +65,9 @@ class TenderTypeRepository @Inject constructor(
 
     // Se consulta y se publica bajo el mismo candado que cambia la sesión en SecureStorage.
     private var sesionPublicada: SesionDelCatalogo? = null
+    // D2: el número de cada refresco; sólo publica el más nuevo que ya contestó (una respuesta vieja que llega tarde se tira).
+    private var ultimoPedido = 0L
+    private var pedidoPublicado = 0L
     private val _tenderTypes = MutableStateFlow<List<TenderTypeOption>>(emptyList())
     val tenderTypes: StateFlow<List<TenderTypeOption>> = _tenderTypes.asStateFlow()
 
@@ -77,11 +80,11 @@ class TenderTypeRepository @Inject constructor(
 
     /** Refresca desde el server. Un fallo de red conserva el último catálogo de esta sucursal. */
     suspend fun refresh(): List<TenderTypeOption> {
-        val (sesion, token) = synchronized(secureStorage) {
+        val (sesion, token, pedido) = synchronized(secureStorage) {
             val (sello, access) = secureStorage.selloYAccess()
             val actual = SesionDelCatalogo(sello, secureStorage.venueId)
             cargarCacheSiCambio(actual)
-            actual to access
+            Triple(actual, access, ++ultimoPedido)
         }
         val venueId = sesion.venueId
         if (venueId == null || token == null) return catalogoVigente()
@@ -106,7 +109,8 @@ class TenderTypeRepository @Inject constructor(
             synchronized(secureStorage) {
                 val actual = sesionActual()
                 cargarCacheSiCambio(actual)
-                if (actual == sesion) {
+                if (actual == sesion && pedido > pedidoPublicado) {
+                    pedidoPublicado = pedido
                     saveToDisk(venueId, body)
                     _tenderTypes.value = parsed
                     Log.d(TAG, "✅ ${parsed.size} tipos de pago para $venueId")
