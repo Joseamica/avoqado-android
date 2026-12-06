@@ -230,7 +230,7 @@ data class Transaction(
     /**
      * Ventas (founder, 5-dic): la mesa o la cuenta de la venta, con la regla del plano («Mesa 5», «Bar 1», la ficha «Juan»). Null si
      * no fue en el local (mostrador, para llevar —también la que empezó en una mesa—, SERVIDOR viejo): el título queda como antes.
-     * Una mesa que el dueño quitó del plano ya llega del SERVIDOR con el número con que se vendió («5», no «5 (archivada)»).
+     * Una mesa que el dueño quitó del plano sale con su nombre de hoy («Mesa 5 (archivada 2)»), igual que el ticket reimpreso (founder, 5-dic, «A»).
      */
     val mesaVisible: String?
         get() = if (orderType != null && orderType != "DINE_IN") null
