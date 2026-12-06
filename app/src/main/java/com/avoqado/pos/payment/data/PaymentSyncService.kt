@@ -165,7 +165,7 @@ class PaymentSyncService @Inject constructor(
             // (MAX_RETRIES → «por revisar»). Mandarlo a revisión al primer intento dejaba el efectivo cobrado sin subir solo.
             // Codex r1 #1: y un 4xx sin `X-Correlation-ID` (el SERVIDOR la pone en CADA respuesta, D14) tampoco lo contestó nuestra API.
             code in 400..499 && (OrderRepository.isTransient4xx(code, contentType, ngrokError, body) || correlationId.isNullOrBlank()) ->
-                OrderResolution.RetryableFailure("Respuesta $code de la red, no del servidor de Avoqado")
+                OrderResolution.RetryableFailure("Respuesta $code de la red, no del servidor de Avoqado", delCamino = true)
             code in 400..499 -> OrderResolution.PermanentFailure("Order recreate failed ($code): $body")
             else -> OrderResolution.RetryableFailure("Order recreate server error ($code)")
         }
@@ -364,7 +364,8 @@ class PaymentSyncService @Inject constructor(
 
     internal sealed interface OrderResolution {
         data class Ready(val orderId: String) : OrderResolution
-        data class RetryableFailure(val message: String) : OrderResolution
+        /** [delCamino] = un 4xx que no contestó nuestra API (hz:77672fb6:D2): antes iba a revisión al instante y no frenaba la pasada. */
+        data class RetryableFailure(val message: String, val delCamino: Boolean = false) : OrderResolution
         data class PermanentFailure(val message: String) : OrderResolution
         data object AuthExpired : OrderResolution
         /** D67: la red se cortó (sin red, conexión rechazada o cortada a media petición): pendiente sin gastar reintentos. */
@@ -1479,9 +1480,10 @@ class PaymentSyncService @Inject constructor(
                     }
                     is OrderResolution.RetryableFailure -> {
                         handleNetworkError(payment, result.message)
-                        // Codex r1 #3: si con éste se agotó el tope, la fila ya quedó «por revisar» y no traba la fila: la pasada sigue
-                        // con el cobro siguiente, como antes con el rechazo permanente.
-                        return payment.retryCount < MAX_RETRIES
+                        // Codex r1 #3: si un 4xx del camino agotó el tope, la fila ya quedó «por revisar» y la pasada sigue con el cobro
+                        // siguiente, como antes con el rechazo permanente. Un 5xx o un error siguen deteniéndola (Codex r2 #5: el servidor
+                        // caído no debe mandar a revisión otras filas en la misma pasada).
+                        return !(result.delCamino && payment.retryCount >= MAX_RETRIES)
                     }
                 }
             }

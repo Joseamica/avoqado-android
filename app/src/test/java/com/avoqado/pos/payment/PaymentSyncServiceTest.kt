@@ -354,9 +354,15 @@ class PaymentSyncServiceTest {
     // externalId), nunca a revisión. Igual que `handleSyncResult` ya hacía con el /pay.
 
     @Test
+    fun `P2 un 5xx al recrear no es del camino`() {
+        val r = PaymentSyncService.classifyOrderCreation(503, "upstream down")
+        assertEquals(PaymentSyncService.OrderResolution.RetryableFailure("Order recreate server error (503)", delCamino = false), r)
+    }
+
+    @Test
     fun `P1 recrear la orden con 408 se reintenta, no va a revision`() {
         val result = PaymentSyncService.classifyOrderCreation(408, """{"message":"Request Timeout"}""", "application/json", null)
-        assertTrue("408 es transitorio: $result", result is PaymentSyncService.OrderResolution.RetryableFailure)
+        assertTrue("408 es transitorio y del camino: $result", (result as? PaymentSyncService.OrderResolution.RetryableFailure)?.delCamino == true)
     }
 
     @Test
