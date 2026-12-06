@@ -69,6 +69,9 @@ import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.data.model.ClassSession
 import com.avoqado.pos.reservations.data.model.ClassSessionAttendee
+import com.avoqado.pos.reservations.data.model.ClassSessionStatus
+import com.avoqado.pos.reservations.data.model.ReservationStatus
+import com.avoqado.pos.reservations.presentation.components.ReservationStatusBadge
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowOverlays
 import kotlinx.coroutines.launch
@@ -109,6 +112,15 @@ fun ClassSessionDetailScreen(
         )
     }
 
+    // La clase se canceló con la pantalla abierta: lo que estaba abierto para cambiarla se cierra (hz:3306cf47:D1).
+    LaunchedEffect(session?.status) {
+        if (session?.status == ClassSessionStatus.CANCELLED) {
+            showAdd = false
+            showCancelConfirm = false
+            attendeeToRemove = null
+        }
+    }
+
     // Walk-in "Inscribir y cobrar": seat reserved + cart seeded → jump to register.
     LaunchedEffect(Unit) {
         viewModel.navigateToCheckout.collect {
@@ -123,7 +135,7 @@ fun ClassSessionDetailScreen(
             AvoqadoFullscreenHeader(
                 title = session?.title ?: "Clase",
                 onNav = onClose,
-                primaryActionText = "Editar",
+                primaryActionText = if (session?.status == ClassSessionStatus.CANCELLED) null else "Editar",
                 onPrimaryAction = onEdit,
                 primaryActionEnabled = session != null,
                 showDivider = true,
@@ -138,6 +150,10 @@ fun ClassSessionDetailScreen(
         } else {
             Column(Modifier.padding(padding).fillMaxSize()) {
                 Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
+                    // Cancelada: se dice arriba y la clase queda de sólo lectura, como en el DASHBOARD (hz:3306cf47:D1).
+                    if (s.status == ClassSessionStatus.CANCELLED) {
+                        ReservationStatusBadge(ReservationStatus.CANCELLED, Modifier.padding(bottom = AvoqadoTheme.spacing.xs))
+                    }
                     Text(formatRange(s, viewModel.zone), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("${s.enrolled}/${s.capacity} asistentes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
@@ -231,9 +247,11 @@ private fun DetailsTab(session: ClassSession, zone: ZoneId, onCancel: () -> Unit
         InfoRow("Capacidad", "${session.capacity}")
         InfoRow("Staff", session.assignedStaff?.displayName ?: "Cualquiera")
         InfoRow("Notas", session.internalNotes ?: "Sin notas")
-        Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
-        TextButton(onClick = onCancel) {
-            Text("Cancelar sesión", color = MaterialTheme.colorScheme.error)
+        if (session.status != ClassSessionStatus.CANCELLED) {
+            Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
+            TextButton(onClick = onCancel) {
+                Text("Cancelar sesión", color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }
@@ -253,14 +271,17 @@ private fun AttendeesTab(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(AvoqadoTheme.spacing.lg),
         verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
     ) {
-        item {
-            val full = session.enrolled >= session.capacity
-            PrimaryButton(
-                text = if (full) "Sesión llena" else "Agregar asistente",
-                onClick = onAdd,
-                enabled = !full,
-                fullWidth = true,
-            )
+        val cancelled = session.status == ClassSessionStatus.CANCELLED
+        if (!cancelled) {
+            item {
+                val full = session.enrolled >= session.capacity
+                PrimaryButton(
+                    text = if (full) "Sesión llena" else "Agregar asistente",
+                    onClick = onAdd,
+                    enabled = !full,
+                    fullWidth = true,
+                )
+            }
         }
         items(session.reservations, key = { it.id }) { attendee ->
             Row(
@@ -280,12 +301,14 @@ private fun AttendeesTab(
                     Text(attendee.displayName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                     Text(attendee.displayContact ?: "Invitado", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(
-                    Icons.Filled.DeleteOutline,
-                    contentDescription = "Eliminar",
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.clickable { onRemove(attendee) },
-                )
+                if (!cancelled) {
+                    Icon(
+                        Icons.Filled.DeleteOutline,
+                        contentDescription = "Eliminar",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.clickable { onRemove(attendee) },
+                    )
+                }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
