@@ -9255,6 +9255,8 @@ class PaymentFlowViewModel @Inject constructor(
             autorizacionDelDescuento = cart.autorizacionQueViaja,
             // D4: la etiqueta del descuento de cuenta del catálogo (el importe sigue en `discount`).
             descuentoDeCatalogoId = cart.descuentoDeCatalogoQueViaja,
+            // D19 · rumbo A': el carrito ya revisó el mínimo de ESA etiqueta (sólo si lo conocía).
+            compraMinimaRevisada = cart.compraMinimaRevisada,
             descuentoDeCatalogoPideAprobacion = cart.orderDiscount?.pideAprobacion == true,
             descuentoDeCuentaCreaOrden = descuentoDeCuentaCreaOrden(cart),
             // f998c8: el motivo del descuento de la cuenta (o la razón de la cortesía de la cuenta), sólo si es del descuento de ahora.

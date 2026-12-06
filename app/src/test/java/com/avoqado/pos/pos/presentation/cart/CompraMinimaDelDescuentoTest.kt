@@ -38,7 +38,7 @@ class CompraMinimaDelDescuentoTest {
         assertEquals(0, v.orderDiscountCents)
         assertEquals(20000, v.totalCents)
         assertNull(v.descuentoDeCatalogoQueViaja)
-        assertEquals(30000, v.faltaParaElMinimoDeCuentaCents)
+        assertEquals(30000L, v.faltaParaElMinimoDeCuentaCents)
     }
 
     @Test
@@ -47,7 +47,7 @@ class CompraMinimaDelDescuentoTest {
         assertEquals(5000, v.orderDiscountCents)
         assertEquals(45000, v.totalCents)
         assertEquals(arribaDe500.id, v.descuentoDeCatalogoQueViaja)
-        assertEquals(0, v.faltaParaElMinimoDeCuentaCents)
+        assertEquals(0L, v.faltaParaElMinimoDeCuentaCents)
     }
 
     @Test
@@ -56,7 +56,7 @@ class CompraMinimaDelDescuentoTest {
         assertEquals(6000, completa.orderDiscountCents)
         val bajo = completa.copy(items = completa.items.take(1))
         assertEquals(0, bajo.orderDiscountCents)
-        assertEquals(20000, bajo.faltaParaElMinimoDeCuentaCents)
+        assertEquals(20000L, bajo.faltaParaElMinimoDeCuentaCents)
         assertEquals(6000, bajo.copy(items = completa.items).orderDiscountCents)
     }
 
@@ -64,7 +64,7 @@ class CompraMinimaDelDescuentoTest {
     fun `P1 la base es lo que queda tras las cortesias - subtotal de $520 con una cortesia de $40 no llega`() {
         val v = venta(linea(480), linea(40, cortesia = true))
         assertEquals(0, v.orderDiscountCents)
-        assertEquals(2000, v.faltaParaElMinimoDeCuentaCents)
+        assertEquals(2000L, v.faltaParaElMinimoDeCuentaCents)
     }
 
     @Test
@@ -79,7 +79,7 @@ class CompraMinimaDelDescuentoTest {
         val lineas = listOf(linea(200))
         val v = CartState(items = lineas, orderDiscount = arribaDe500, descuentoDeCuentaCongelado = DescuentoCongelado.de(2000, lineas))
         assertEquals(2000, v.orderDiscountCents)
-        assertEquals(0, v.faltaParaElMinimoDeCuentaCents)
+        assertEquals(0L, v.faltaParaElMinimoDeCuentaCents)
     }
 
     @Test
@@ -91,9 +91,9 @@ class CompraMinimaDelDescuentoTest {
     @Test
     fun `el selector sabe cuanto le falta a cada descuento con la venta de ahora`() {
         val v = CartState(items = listOf(linea(200)))
-        assertEquals(30000, v.faltaParaElMinimoCents(arribaDe500))
-        assertEquals(0, v.faltaParaElMinimoCents(arribaDe500.copy(minPurchaseAmount = null)))
-        assertEquals("Compra mínima $500.00 · faltan $300.00", textoDeCompraMinima(arribaDe500, 30000))
+        assertEquals(30000L, v.faltaParaElMinimoCents(arribaDe500))
+        assertEquals(0L, v.faltaParaElMinimoCents(arribaDe500.copy(minPurchaseAmount = null)))
+        assertEquals("Compra mínima $500.00 · faltan $300.00", textoDeCompraMinima(arribaDe500, 30000L))
     }
 
     @Test
@@ -140,5 +140,56 @@ class CompraMinimaDelDescuentoTest {
         assertEquals(500.0, lista[0].minPurchaseAmount)
         assertNull(lista[1].minPurchaseAmount)
         assertNull(json.decodeFromString<Discount>("""{"id":"d3","name":"C","value":5}""").minPurchaseAmount)
+    }
+
+    // MARK: - Rumbo A' (6-dic) y Codex r3 #3, #5 y #6
+
+    @Test
+    fun `P1 rumbo A - la marca compraMinimaRevisada sale solo si el carrito conocia el minimo del descuento que viaja`() {
+        assertTrue(venta(linea(500)).compraMinimaRevisada)
+        assertTrue(venta(linea(800)).compraMinimaRevisada)
+        // Dormido: no viaja la etiqueta, no hay nada que avisar.
+        assertFalse(venta(linea(200)).compraMinimaRevisada)
+        // Sin mínimo conocido en el carrito: sin la marca, el SERVIDOR revisa con SU catálogo (nada si de verdad no tiene).
+        assertFalse(venta(linea(200), descuento = arribaDe500.copy(minPurchaseAmount = null)).compraMinimaRevisada)
+        // El del cliente no viaja como etiqueta del catálogo.
+        val delCliente = arribaDe500.copy(minPurchaseAmount = null, source = DESCUENTO_DEL_CLIENTE_SOURCE)
+        assertFalse(venta(linea(800), descuento = delCliente).compraMinimaRevisada)
+        assertFalse(CartState(items = listOf(linea(800))).compraMinimaRevisada)
+    }
+
+    @Test
+    fun `P1 Codex r3 3 - un carrito guardado antes de actualizar y cobrado antes de que llegue el catalogo va SIN la marca`() {
+        // La app de antes no guardaba el mínimo: el carrito no lo conoce, rebaja, y el SERVIDOR lo frena en esa venta.
+        val viejo = venta(linea(200), descuento = arribaDe500.copy(minPurchaseAmount = null))
+        assertEquals(2000, viejo.orderDiscountCents)
+        assertEquals(arribaDe500.id, viejo.descuentoDeCatalogoQueViaja)
+        assertFalse(viejo.compraMinimaRevisada)
+    }
+
+    @Test
+    fun `P1 Codex r3 5 - al restaurar, el descuento del cliente no toma el minimo del catalogo, el del catalogo si`() {
+        val sinMinimo = arribaDe500.copy(minPurchaseAmount = null)
+        val catalogo = mapOf(arribaDe500.id to arribaDe500)
+        val delCliente = descuentoDeCuentaRestaurado(sinMinimo.copy(source = DESCUENTO_DEL_CLIENTE_SOURCE), catalogo)
+        assertNull(delCliente?.minPurchaseAmount)
+        assertEquals(DESCUENTO_DEL_CLIENTE_SOURCE, delCliente?.source)
+        assertEquals(2000, venta(linea(200), descuento = delCliente!!).orderDiscountCents)
+        // Regresión D13: el del catálogo se refresca con el vivo (también su mínimo).
+        assertEquals(500.0, descuentoDeCuentaRestaurado(sinMinimo, catalogo)?.minPurchaseAmount)
+        // Sin catálogo cargado se queda lo guardado; un referido no vuelve.
+        assertTrue(descuentoDeCuentaRestaurado(sinMinimo, emptyMap()) === sinMinimo)
+        assertNull(descuentoDeCuentaRestaurado(sinMinimo.copy(source = REFERRAL_DISCOUNT_SOURCE), catalogo))
+        assertNull(descuentoDeCuentaRestaurado(null, catalogo))
+    }
+
+    @Test
+    fun `P1 Codex r3 6 - un minimo enorme no se desborda y el descuento sigue dormido`() {
+        val enorme = arribaDe500.copy(minPurchaseAmount = 25_000_000.0)
+        val v = venta(linea(200), descuento = enorme)
+        assertEquals(2_499_980_000L, v.faltaParaElMinimoDeCuentaCents)
+        assertEquals(0, v.orderDiscountCents)
+        assertTrue(v.descuentoDeCuentaDormido)
+        assertEquals("Compra mínima $25,000,000.00 · faltan $24,999,800.00", textoDeCompraMinima(enorme, 2_499_980_000L))
     }
 }

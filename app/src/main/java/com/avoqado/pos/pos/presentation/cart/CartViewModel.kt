@@ -275,6 +275,14 @@ data class CartState(
             it.couponCode == null && it.source == null && !it.pideAprobacion && !it.id.startsWith(CORTESIA_DE_CUENTA_PREFIJO)
         } == true && orderDiscountCents > 0
 
+    /**
+     * D19 · rumbo A' (founder, 6-dic): «este carrito ya revisó la «Compra mínima» del descuento del catálogo que viaja». Viaja en el
+     * cuerpo (`compraMinimaRevisada`) y con ella el SERVIDOR no vuelve a revisar el mínimo. Sólo si el carrito CONOCE el mínimo de
+     * ese descuento (`minPurchaseAmount` no null): un carrito guardado por la app de antes y cobrado antes de que llegue el catálogo
+     * (Codex r3 #3) va sin la marca y el SERVIDOR lo revisa con su catálogo.
+     */
+    val compraMinimaRevisada: Boolean get() = descuentoDeCatalogoQueViaja != null && orderDiscount?.minPurchaseAmount != null
+
     /** D6: la etiqueta de la llave del PIN, la misma que lee el SERVIDOR: el id del catálogo que viaja o `manual`. */
     val etiquetaDeCuenta: String get() = descuentoDeCatalogoQueViaja ?: "manual"
 
@@ -381,17 +389,18 @@ data class CartState(
      * D19: cuánto le falta a la venta de ahora para la «Compra mínima» de [descuento] (0 si no tiene o ya llega). La base es la del
      * SERVIDOR y la TPV: lo que queda de los productos tras sus rebajas de renglón y cortesías, en centavos.
      */
-    fun faltaParaElMinimoCents(descuento: Discount): Int {
-        val minimo = descuento.minPurchaseAmount?.takeIf { it > 0 } ?: return 0
-        val minimoCents = java.math.BigDecimal.valueOf(minimo).movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toInt()
-        return (minimoCents - netoTrasDescuentosDeLineaCents).coerceAtLeast(0)
+    fun faltaParaElMinimoCents(descuento: Discount): Long {
+        val minimo = descuento.minPurchaseAmount?.takeIf { it > 0 } ?: return 0L
+        // Codex r3 #6: en Long; un mínimo de $25,000,000 no cabe en un Int y quedaba en 0.
+        val minimoCents = java.math.BigDecimal.valueOf(minimo).movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toLong()
+        return (minimoCents - netoTrasDescuentosDeLineaCents).coerceAtLeast(0L)
     }
 
     /** D19: lo que le falta al descuento de cuenta puesto (0 sin descuento, si ya llega, o si manda el congelado de una orden ya creada). */
-    val faltaParaElMinimoDeCuentaCents: Int
+    val faltaParaElMinimoDeCuentaCents: Long
         get() {
-            val descuento = orderDiscount ?: return 0
-            if (items.any { it.locked } || descuentoDeCuentaCongelado?.vigentePara(items) == true) return 0
+            val descuento = orderDiscount ?: return 0L
+            if (items.any { it.locked } || descuentoDeCuentaCongelado?.vigentePara(items) == true) return 0L
             return faltaParaElMinimoCents(descuento)
         }
 
@@ -697,6 +706,24 @@ data class SaldoDeVales(val orderId: String, val saldoCents: Int)
  * `REFERRAL_NEW_CUSTOMER` (el referido): cambiar o quitar al cliente quita sólo lo que lleva esta marca.
  */
 const val DESCUENTO_DEL_CLIENTE_SOURCE = "DESCUENTO_DEL_CLIENTE"
+
+/** El descuento del referido: nunca vuelve al restaurar un carrito sin validarse en vivo. */
+internal const val REFERRAL_DISCOUNT_SOURCE = "REFERRAL_NEW_CUSTOMER"
+
+/**
+ * Al restaurar un carrito, el descuento de CUENTA. D13: el del catálogo VIVO (tipo, valor, tope y mínimo) manda sobre la foto
+ * guardada. D19 (Codex r3 #5): el del CLIENTE no toma el mínimo del catálogo (como en [CartState.conMinimoDelCatalogo]); el
+ * SERVIDOR tampoco se lo revisa. Un referido no vuelve. Sin catálogo cargado, se queda lo guardado.
+ */
+internal fun descuentoDeCuentaRestaurado(guardado: Discount?, catalogoVivo: Map<String, Discount>): Discount? =
+    guardado?.takeIf { it.source != REFERRAL_DISCOUNT_SOURCE }?.let { g ->
+        catalogoVivo[g.id]?.let { vivo ->
+            vivo.copy(
+                source = g.source,
+                minPurchaseAmount = if (g.source == DESCUENTO_DEL_CLIENTE_SOURCE) g.minPurchaseAmount else vivo.minPurchaseAmount,
+            )
+        } ?: g
+    }
 
 /** El permiso que pide el descuento del cliente (y su PIN). */
 const val PERMISO_DESCUENTO_DEL_CLIENTE = "discounts:apply"
@@ -3217,7 +3244,6 @@ class CartViewModel @Inject constructor(
     // MARK: - Referral capture (Plan 5B)
 
     /** Constant tag for the order discount when it came from a referral. Su hermana: [DESCUENTO_DEL_CLIENTE_SOURCE] (D2). */
-    private val REFERRAL_DISCOUNT_SOURCE = "REFERRAL_NEW_CUSTOMER"
 
     /**
      * El cajero eligió (o quitó) al cliente de esta venta. Es el ÚNICO camino
@@ -3889,9 +3915,7 @@ class CartViewModel @Inject constructor(
         }
         // Referral-sourced discounts must NOT survive a restore without a live
         // validation — the referrer would never be credited for the new sale.
-        val restoredDiscount = savedCart.orderDiscount?.takeIf { it.source != REFERRAL_DISCOUNT_SOURCE }
-            // D13: igual que en las líneas, el descuento de cuenta del catálogo se refresca con el vivo (tipo, valor y tope).
-            ?.let { guardado -> catalogoVivo[guardado.id]?.copy(source = guardado.source) ?: guardado }
+        val restoredDiscount = descuentoDeCuentaRestaurado(savedCart.orderDiscount, catalogoVivo)
         clearReferral()
         _cartState.value = CartState(
             items = items,
@@ -4252,6 +4276,7 @@ class CartViewModel @Inject constructor(
                 descuentoDelClienteId = venta.descuentoDelClienteQueViaja,
                 autorizacionDelDescuento = venta.autorizacionQueViaja,
                 descuentoDeCatalogoId = venta.descuentoDeCatalogoQueViaja,
+                compraMinimaRevisada = venta.compraMinimaRevisada,
                 descuentoDeCatalogoPideAprobacion = venta.orderDiscount?.pideAprobacion == true,
                 // f998c8: el motivo del descuento de la cuenta (o la razón de la cortesía de la cuenta), sólo si es del descuento de ahora.
                 orderDiscountReason = venta.motivoDeCuentaQueViaja,

@@ -76,6 +76,16 @@ class DescuentoDeCuentaQueRegalaCableTest {
         assertEquals(true, body.opt("cortesiaDeCuentaConPin"))
     }
 
+    @Test fun `D19 rumbo A - la marca de compra minima viaja solo con la etiqueta del catalogo y si el carrito la reviso`() {
+        val conEtiqueta = pedido(1000).copy(descuentoDeCatalogoId = "cmxd19aaa000001wa5k0e16cr")
+        val revisada = JSONObject(OrderRepository.buildCreateOrderPayload(conEtiqueta.copy(compraMinimaRevisada = true), staffId = "s1"))
+        assertEquals(true, revisada.opt("compraMinimaRevisada"))
+        assertFalse(JSONObject(OrderRepository.buildCreateOrderPayload(conEtiqueta, staffId = "s1")).has("compraMinimaRevisada"))
+        // Sin etiqueta (descuento manual o sin descuento) el cuerpo queda byte a byte igual.
+        val sinEtiqueta = pedido(1000).copy(compraMinimaRevisada = true)
+        assertFalse(JSONObject(OrderRepository.buildCreateOrderPayload(sinEtiqueta, staffId = "s1")).has("compraMinimaRevisada"))
+    }
+
     @Test fun `sin descuento de cuenta el cuerpo queda como siempre`() {
         val body = JSONObject(OrderRepository.buildCreateOrderPayload(pedido(0), staffId = "s1"))
         assertFalse(body.has("cortesiaDeCuentaConPin"))

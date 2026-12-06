@@ -133,7 +133,7 @@ data class Discount(
 }
 
 /** D19: «Compra mínima $500.00 · faltan $300.00», el texto del selector y del carrito con un descuento que todavía no llega. */
-fun textoDeCompraMinima(discount: Discount, faltaCents: Int): String =
+fun textoDeCompraMinima(discount: Discount, faltaCents: Long): String =
     "Compra mínima ${formatMoney(discount.minPurchaseAmount ?: 0.0)} · faltan ${formatMoney(faltaCents / 100.0)}"
 
 /**

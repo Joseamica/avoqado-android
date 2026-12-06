@@ -875,7 +875,7 @@ private fun DiscountCard(
     isApplied: Boolean,
     onClick: () -> Unit,
     /** D19: con la venta de ahora no llega a su «Compra mínima»: en gris y sin tocar (puesto, sí se puede quitar). */
-    faltaParaElMinimoCents: Int = 0,
+    faltaParaElMinimoCents: Long = 0L,
 ) {
     val noLlega = faltaParaElMinimoCents > 0 && !isApplied
     // Puesto pero dormido: el marco dice «es el elegido» en ámbar, no en verde de «aplicado».

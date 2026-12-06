@@ -309,6 +309,11 @@ data class CreateOrderRequest(
      * Etiqueta junto a [discount], que no cambia: el SERVIDOR revisa si pide aprobación. Null = el cuerpo no cambia.
      */
     val descuentoDeCatalogoId: String? = null,
+    /**
+     * D19 · rumbo A' ([com.avoqado.pos.pos.presentation.cart.CartState.compraMinimaRevisada]): viaja como `compraMinimaRevisada: true`
+     * sólo junto a [descuentoDeCatalogoId]; con ella el SERVIDOR no vuelve a revisar la «Compra mínima». false = el cuerpo no cambia.
+     */
+    val compraMinimaRevisada: Boolean = false,
     /** D4, sólo en el aparato (no viaja): ese descuento pide aprobación, así que la venta lleva ORDEN aunque sean puros importes. */
     val descuentoDeCatalogoPideAprobacion: Boolean = false,
     /**
