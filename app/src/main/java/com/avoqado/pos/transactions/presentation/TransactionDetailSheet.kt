@@ -305,7 +305,7 @@ private fun LoadedDetailView(
 
         // Fixed header
         Text(
-            text = "Venta de ${transaction.totalDisplay}",
+            text = transaction.tituloDelDetalle,
             fontSize = metrics.bodySize,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -799,86 +799,100 @@ private fun ItemsSection(transaction: Transaction) {
         Spacer(modifier = Modifier.height(12.dp))
 
         // Items
-        transaction.items.forEach { item ->
-            val isItemComped = isCourtesyTransaction && item.amount > 0
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // D16 (3-nov): la miniatura en todo renglón, como Square. Sin foto, o si no carga (sin red), salen las
-                // iniciales de lo que dice el renglón; antes sólo se dibujaba con foto y los renglones quedaban chuecos.
-                MiniaturaConIniciales(
-                    url = item.productImageUrl,
-                    nombre = item.productName,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(6.dp)),
+        // «Ventas» (founder, 5-dic): con tiempos, los productos van agrupados en el orden del negocio («Inmediato», «Aperitivos»…).
+        // Sin tiempos (mostrador, SERVIDOR viejo) la lista queda como antes.
+        val grupos = transaction.productosPorTiempo ?: listOf(null to transaction.items)
+        grupos.forEach { (tiempo, suyos) ->
+            if (tiempo != null) {
+                Text(
+                    text = tiempo,
+                    fontSize = metrics.smallSize,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp),
                 )
-
-                // Name + modifiers
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+            }
+            suyos.forEach { item ->
+                val isItemComped = isCourtesyTransaction && item.amount > 0
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    // D16 (3-nov): la miniatura en todo renglón, como Square. Sin foto, o si no carga (sin red), salen las
+                    // iniciales de lo que dice el renglón; antes sólo se dibujaba con foto y los renglones quedaban chuecos.
+                    MiniaturaConIniciales(
+                        url = item.productImageUrl,
+                        nombre = item.productName,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(6.dp)),
+                    )
+
+                    // Name + modifiers
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        Text(
-                            text = item.productName,
-                            fontSize = metrics.bodySize,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        if (isItemComped) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             Text(
-                                text = "Cortesía",
+                                text = item.productName,
+                                fontSize = metrics.bodySize,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (isItemComped) {
+                                Text(
+                                    text = "Cortesía",
+                                    fontSize = metrics.smallSize,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFF10B981),
+                                    modifier = Modifier
+                                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        if (item.modifiers.isNotEmpty()) {
+                            Text(
+                                text = juntarExtrasRepetidos(item.modifiers.mapNotNull { it.name }.filter { it.isNotBlank() }).joinToString(", "),
                                 fontSize = metrics.smallSize,
-                                fontWeight = FontWeight.Medium,
-                                color = Color(0xFF10B981),
-                                modifier = Modifier
-                                    .border(1.dp, Color(0xFF10B981).copy(alpha = 0.4f), RoundedCornerShape(999.dp))
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                    if (item.modifiers.isNotEmpty()) {
-                        Text(
-                            text = juntarExtrasRepetidos(item.modifiers.mapNotNull { it.name }.filter { it.isNotBlank() }).joinToString(", "),
-                            fontSize = metrics.smallSize,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
 
-                // Price
-                if (isItemComped) {
-                    Column(horizontalAlignment = Alignment.End) {
+                    // Price
+                    if (isItemComped) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = item.formattedTotal,
+                                fontSize = metrics.smallSize,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textDecoration = TextDecoration.LineThrough,
+                            )
+                            Text(
+                                text = "$0.00",
+                                fontSize = metrics.bodySize,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF10B981),
+                            )
+                        }
+                    } else {
                         Text(
                             text = item.formattedTotal,
-                            fontSize = metrics.smallSize,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textDecoration = TextDecoration.LineThrough,
-                        )
-                        Text(
-                            text = "$0.00",
                             fontSize = metrics.bodySize,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF10B981),
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                } else {
-                    Text(
-                        text = item.formattedTotal,
-                        fontSize = metrics.bodySize,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
                 }
-            }
 
-            ThinDivider()
+                ThinDivider()
+            }
         }
     }
 }

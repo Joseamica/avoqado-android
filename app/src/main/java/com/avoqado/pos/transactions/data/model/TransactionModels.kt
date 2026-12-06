@@ -226,6 +226,31 @@ data class Transaction(
     val totalAmount: Double get() = amount + tipAmount
 
     val totalDisplay: String get() = formatMoney(totalAmount)
+
+    /**
+     * Ventas (founder, 5-dic): la mesa o la cuenta de la venta, con la regla del plano («Mesa 5», «Bar 1», la ficha «Juan»). Null si
+     * no fue de una mesa (mostrador, para llevar, SERVIDOR viejo): el título queda como antes.
+     */
+    val mesaVisible: String?
+        get() = etiqueta?.trim()?.takeIf { it.isNotEmpty() }
+            ?: tableNumber?.trim()?.takeIf { it.isNotEmpty() }?.let { com.avoqado.pos.tables.domain.etiquetaDeMesa(it) }
+
+    /** El renglón de la lista de Ventas: «$450.00 · Mesa 5». El importe va primero para que un nombre largo se corte y él no. */
+    val tituloEnLaLista: String get() = listOfNotNull(totalDisplay, mesaVisible).joinToString(" · ")
+
+    /**
+     * Los productos por tiempo, en el orden del negocio (lo manda el SERVIDOR en [TransactionItem.courseOrder]); dentro de cada tiempo,
+     * como vienen. Null si la venta no trae tiempos (mostrador, SERVIDOR viejo): el detalle los pinta como antes.
+     */
+    val productosPorTiempo: List<Pair<String, List<TransactionItem>>>?
+        get() = items.takeIf { lista -> lista.any { it.courseLabel != null } }
+            ?.groupBy { it.courseLabel ?: com.avoqado.pos.kds.domain.TextosDeCocina.INMEDIATO }
+            ?.entries
+            ?.sortedBy { (_, suyos) -> suyos.minOf { it.courseOrder ?: Int.MAX_VALUE } }
+            ?.map { (tiempo, suyos) -> tiempo to suyos }
+
+    /** La cabecera del detalle: «Venta de $450.00 · Mesa 5». */
+    val tituloDelDetalle: String get() = listOfNotNull("Venta de $totalDisplay", mesaVisible).joinToString(" · ")
     val remainingRefundableDisplay: String get() = formatMoney(remainingRefundable)
     val formattedAmount: String get() = formatMoney(amount)
     val formattedTip: String get() = formatMoney(tipAmount)
@@ -338,6 +363,10 @@ data class TransactionItem(
     val notExchangeableReason: String? = null,
     val restockable: Boolean? = null,
     val currentListPriceCents: Long? = null,
+    /** «Ventas» (SERVIDOR aditivo, 5-dic): el tiempo del producto («Aperitivos»; «Inmediato» sin tiempo). Ausente si la venta no trae tiempos. */
+    val courseLabel: String? = null,
+    /** Su lugar en el orden del negocio (0 = Inmediato). Ausente si la venta no trae tiempos. */
+    val courseOrder: Int? = null,
 ) {
     val name: String get() = productName
     val formattedTotal: String get() = formatMoney(amount)
