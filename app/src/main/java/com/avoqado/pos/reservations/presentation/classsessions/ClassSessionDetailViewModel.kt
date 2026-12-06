@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.customers.data.model.Customer
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.ZoneId
@@ -53,6 +55,26 @@ class ClassSessionDetailViewModel @Inject constructor(
 
     private val _session = MutableStateFlow<ClassSession?>(null)
     val session: StateFlow<ClassSession?> = _session.asStateFlow()
+
+    /**
+     * D3 (hz:3306cf47:D3): por qué no se pudo leer la clase, mientras no haya ninguna en pantalla ([session] `null`). La
+     * pantalla lo dice con «Reintentar»; antes se quedaba en «Cargando clase...» para siempre. Con una clase ya en pantalla,
+     * una recarga que falla no cambia nada (como antes).
+     */
+    data class Aviso(val fallo: FalloDeLectura, val texto: String)
+
+    private val _aviso = MutableStateFlow<Aviso?>(null)
+    val aviso: StateFlow<Aviso?> = _aviso.asStateFlow()
+
+    /**
+     * Una lectura de la clase a la vez ([refresh]) y una consulta de clientes a la vez ([cargarClientesSiFaltan]). Sólo se
+     * tocan en el hilo principal. Van ANTES del `init` a propósito: un inicializador declarado después corre después del
+     * `init` y las regresaría a `false` con la primera lectura en camino.
+     */
+    private var leyendo = false
+    private var otraLectura = false
+    private var clientesEnCamino = false
+    private var clientesFaltanPorLaRed = false
 
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
     val customers: StateFlow<List<Customer>> = _customers.asStateFlow()
@@ -108,10 +130,18 @@ class ClassSessionDetailViewModel @Inject constructor(
 
     init {
         refresh()
-        viewModelScope.launch { customersRepository.fetchCustomers().onSuccess { _customers.value = it } }
+        pedirClientes()
         viewModelScope.launch { staffRepository.getActiveStaff().onSuccess { _staff.value = it } }
         // Recarga reactiva: la disparó un cambio, no un dedo.
         viewModelScope.launch { repository.changes.collect { refresh(background = true) } }
+        // D3: con red y el aviso «Sin conexión» en pantalla, la clase se pide sola, una vez por cada vez que se juntan las dos
+        // cosas: también si la red volvió ANTES de que fallara la lectura. En segundo plano: nadie la tocó, así que un 403 no
+        // abre el PIN de gerente (quizá ya sobre otra pantalla); lo dice el aviso.
+        viewModelScope.launch {
+            combine(isOnline, _aviso) { online, aviso -> online && aviso?.fallo == FalloDeLectura.SIN_RED }
+                .distinctUntilChanged()
+                .collect { pedirla -> if (pedirla) refresh(background = true) }
+        }
     }
 
     /**
@@ -121,13 +151,59 @@ class ClassSessionDetailViewModel @Inject constructor(
      */
     fun refresh(background: Boolean = false) {
         if (sessionId.isBlank()) return
+        // D3 (founder, 6-dic: «una lectura a la vez»). «Reintentar», la recarga al volver la red y la de un cambio nunca van
+        // juntas: si algo pide la clase mientras otra lectura va en camino, se pide UNA vez más al terminar, en segundo plano
+        // (sin PIN). Así cada respuesta es la lectura más nueva del SERVIDOR (no hay una vieja que llegue tarde) y dos toques
+        // en «Reintentar» no abren dos PIN de gerente.
+        if (leyendo) {
+            otraLectura = true
+            return
+        }
+        leyendo = true
         viewModelScope.launch {
-            repository.fetchOne(sessionId, background = background).onSuccess {
-                if (it.status == ClassSessionStatus.CANCELLED) claseCancelada = true
-                _session.value = if (claseCancelada) it.copy(status = ClassSessionStatus.CANCELLED) else it
-                if (claseCancelada) undo.closePrompt()
+            var enFondo = background
+            try {
+                do {
+                    otraLectura = false
+                    repository.fetchOne(sessionId, background = enFondo).fold(onSuccess = ::mostrar, onFailure = ::avisar)
+                    enFondo = true
+                } while (otraLectura)
+            } finally {
+                leyendo = false
             }
         }
+    }
+
+    /**
+     * «Reintentar» del aviso: en segundo plano, así que NUNCA abre el PIN de gerente. La persona puede cambiarse de pestaña
+     * (la app guarda este ViewModel vivo) o salir antes de la respuesta, y un PIN encima de «Cobrar» o del Calendario no es lo
+     * que pidió (Codex r5 #2, r6 #4, r9, r10). Si de verdad le falta un permiso, lo dice el aviso, y el PIN sale al volver a
+     * abrir la clase, como antes de D3.
+     */
+    fun reintentar() = refresh(background = true)
+
+    private fun mostrar(clase: ClassSession) {
+        // D1: una clase cancelada no se reactiva (también si sólo lo dijo el 409 de «Sí llegó»).
+        if (clase.status == ClassSessionStatus.CANCELLED) claseCancelada = true
+        _session.value = if (claseCancelada) clase.copy(status = ClassSessionStatus.CANCELLED) else clase
+        _aviso.value = null
+        if (claseCancelada) undo.closePrompt()
+    }
+
+    private fun avisar(error: Throwable) {
+        // Con una clase ya en pantalla, una lectura que falla no cambia nada (como antes).
+        if (_session.value != null) return
+        // «Sin conexión» lo decide ESTA petición, no la bandera del aparato (memoria bandera-de-conexion-vieja-no-decide-el-texto).
+        val fallo = FalloDeLectura.de(error)
+        _aviso.value = Aviso(
+            fallo,
+            if (fallo == FalloDeLectura.SIN_RED) {
+                SIN_RED
+            } else {
+                // `ClassSessionApi` ya trae el motivo en español («Sesión no encontrada»); un JSON roto, no.
+                (error as? IllegalStateException)?.message ?: "Vuelve a intentarlo en un momento."
+            },
+        )
     }
 
     fun addCustomer(customer: Customer) {
@@ -252,6 +328,41 @@ class ClassSessionDetailViewModel @Inject constructor(
             return
         }
         submit(success) { repository.addAttendee(sessionId, request) }
+    }
+
+    /**
+     * D3: al abrir «Agregar asistente», los clientes si no llegaron al abrir la clase (sin red). Si no, «Cliente existente»
+     * se quedaba vacío tras recuperar la clase. Lo pide el toque de RECEPCIÓN, así que va en primer plano.
+     */
+    /**
+     * Al abrir «Agregar asistente»: los clientes se vuelven a pedir SÓLO si la última consulta falló por la RED (D3: la clase
+     * pudo volver sola y la lista no), en segundo plano: un 403 no abre el PIN de gerente, ni con la hoja ya cerrada (Codex r8
+     * #1). Nada se pide solo y un 403 no se repite (Codex r3 #4, r5 #1, r6 #1, r7 #1 y #2). Nunca dos a la vez. La consulta
+     * al abrir la clase sigue como antes (en primer plano).
+     */
+    fun cargarClientesSiFaltan() {
+        if (clientesEnCamino || !clientesFaltanPorLaRed) return
+        pedirClientes(background = true)
+    }
+
+    private fun pedirClientes(background: Boolean = false) {
+        clientesEnCamino = true
+        viewModelScope.launch {
+            try {
+                customersRepository.fetchCustomers(background = background)
+                    .onSuccess {
+                        _customers.value = it
+                        clientesFaltanPorLaRed = false
+                    }
+                    .onFailure { clientesFaltanPorLaRed = FalloDeLectura.de(it) == FalloDeLectura.SIN_RED }
+            } finally {
+                clientesEnCamino = false
+            }
+        }
+    }
+
+    companion object {
+        const val SIN_RED = "La clase se verá sola al volver la red."
     }
 
     private fun <T> submit(success: String, block: suspend () -> Result<T>) {

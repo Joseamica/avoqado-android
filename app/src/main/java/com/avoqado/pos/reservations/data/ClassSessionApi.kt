@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
+import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.leerCancelable
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -57,7 +58,8 @@ class ClassSessionApi @Inject constructor(
             .build()
     }.mapCatching { json.decodeFromString(ListSerializer(ClassSession.serializer()), it) }
 
-    suspend fun get(sessionId: String, background: Boolean = false): Result<ClassSession> = call(background) {
+    /** D3 (Codex r9): se corta DE VERDAD al salir del detalle (como el Calendario, D26): su 403 ya no abre el PIN encima de otra pantalla. */
+    suspend fun get(sessionId: String, background: Boolean = false): Result<ClassSession> = call(background, cancelable = true) {
         Request.Builder().url("${base() ?: error("No venue")}/$sessionId").get().build()
     }.mapCatching { json.decodeFromString(ClassSession.serializer(), it) }
 
@@ -127,7 +129,13 @@ class ClassSessionApi @Inject constructor(
         } else {
             Log.e(tag, "${req.method} ${req.url} -> $code: ${body.take(300)}")
             when (code) {
-                403 -> error("No tienes permiso para esta acción")
+                // Un 403 que no es nuestro (Cloudflare, el proxy de la red) es la conexión, no el puesto: lo mismo que decide
+                // `ForbiddenInterceptor` (D3, Codex r7 #3).
+                403 -> if (RespuestaProhibida.esDenegacionPropia(body)) {
+                    error("No tienes permiso para esta acción")
+                } else {
+                    throw java.io.IOException("La red del local no dejó pasar la conexión con Avoqado")
+                }
                 404 -> error("Sesión no encontrada")
                 // 409/422 y demás: el server manda el motivo EXACTO en español
                 // ("ya hay una clase a esa hora", "requiere N min de
