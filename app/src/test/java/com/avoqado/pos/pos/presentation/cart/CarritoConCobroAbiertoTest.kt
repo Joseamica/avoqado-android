@@ -590,7 +590,7 @@ class CarritoConCobroAbiertoTest {
     }
 
     @Test
-    fun `P1 D19 Codex r6 2 - el minimo que llega del catalogo con el cobro abierto no cambia la foto y se aplica al cerrarlo`() {
+    fun `P1 D19 Codex r7 1 - un minimo nuevo del panel no toca la venta abierta, ni con el cobro abierto ni al cerrarlo (D13)`() {
         val sinMinimo = Discount(id = "cmxd19aaa000001wa5k0e16cr", name = "10 % arriba de $500", value = 10.0)
         val catalogo = MutableStateFlow(listOf(sinMinimo))
         every { discountsRepository.discounts } returns catalogo
@@ -600,20 +600,71 @@ class CarritoConCobroAbiertoTest {
 
         catalogo.value = listOf(sinMinimo.copy(minPurchaseAmount = 500.0))
         assertEquals("la venta fotografiada cambió con el cobro abierto", foto, vm.cartState.value)
-
         vm.cerrarCobro()
-        assertEquals(500.0, vm.cartState.value.orderDiscount?.minPurchaseAmount)
-        assertEquals(0, vm.cartState.value.orderDiscountCents)
+        assertNull(vm.cartState.value.orderDiscount?.minPurchaseAmount)
+        assertEquals(350, vm.cartState.value.orderDiscountCents)
     }
 
     @Test
-    fun `D19 regresion - con el cobro cerrado el minimo del catalogo llega al carrito como siempre`() {
+    fun `D19 r7 - con el cobro cerrado, un minimo nuevo del panel tampoco toca la venta abierta`() {
         val sinMinimo = Discount(id = "cmxd19aaa000001wa5k0e16cr", name = "10 % arriba de $500", value = 10.0)
         val catalogo = MutableStateFlow(listOf(sinMinimo))
         every { discountsRepository.discounts } returns catalogo
         val vm = carrito().apply { addProduct(cafe); applyOrderDiscount(sinMinimo) }
         catalogo.value = listOf(sinMinimo.copy(minPurchaseAmount = 500.0))
+        assertEquals(350, vm.cartState.value.orderDiscountCents)
+    }
+
+    @Test
+    fun `P1 D19 Codex r7 3 - por producto, lo que falta conserva sus renglones y su descuento aunque quede bajo el minimo`() {
+        val arribaDe500 = Discount(id = "cmxd19aaa000001wa5k0e16cr", name = "10 % arriba de $500", value = 10.0, minPurchaseAmount = 500.0)
+        every { discountsRepository.discounts } returns MutableStateFlow(listOf(arribaDe500))
+        val vm = carrito().apply {
+            listOf("A", "B", "C").forEach { addProduct(cafe.copy(id = "p$it", name = it, priceValue = 200.0)) }
+            applyOrderDiscount(arribaDe500)
+        }
+        assertEquals(54000, vm.cartState.value.totalCents)
+        val a = vm.cartState.value.items.first { it.name == "A" }.id
+
+        vm.aplicarCobroConfirmado(splitType = "BYPRODUCT", paidItemIds = setOf(a), remainingBalanceCents = 36000, saldoDelServidor = true)
+
+        assertEquals(listOf("B", "C"), vm.cartState.value.items.map { it.name })
+        assertEquals(4000, vm.cartState.value.orderDiscountCents)
+        assertEquals(36000, vm.cartState.value.totalCents)
+    }
+
+    @Test
+    fun `D19 r7 - por producto, si dormia al primer cobro lo que falta sigue sin descuento`() {
+        val arribaDe500 = Discount(id = "cmxd19aaa000001wa5k0e16cr", name = "10 % arriba de $500", value = 10.0, minPurchaseAmount = 500.0)
+        every { discountsRepository.discounts } returns MutableStateFlow(listOf(arribaDe500))
+        val vm = carrito().apply {
+            listOf("A", "B", "C").forEach { addProduct(cafe.copy(id = "p$it", name = it, priceValue = 150.0)) }
+            applyOrderDiscount(arribaDe500)
+        }
+        assertEquals(45000, vm.cartState.value.totalCents)
+        val a = vm.cartState.value.items.first { it.name == "A" }.id
+
+        vm.aplicarCobroConfirmado(splitType = "BYPRODUCT", paidItemIds = setOf(a), remainingBalanceCents = 30000, saldoDelServidor = true)
+
+        assertEquals(listOf("B", "C"), vm.cartState.value.items.map { it.name })
+        assertEquals(0, vm.cartState.value.orderDiscountCents)
+        assertEquals(30000, vm.cartState.value.totalCents)
+    }
+
+    @Test
+    fun `P1 D19 Codex r7 5 - Recuperar venta toma el minimo que la caja ya conoce, como Carritos guardados`() {
+        val sinMinimo = Discount(id = "cmxd19aaa000001wa5k0e16cr", name = "10 % arriba de $500", value = 10.0)
+        val catalogo = MutableStateFlow(listOf(sinMinimo))
+        every { discountsRepository.discounts } returns catalogo
+        val vm = carrito().apply { addProduct(cafe.copy(priceValue = 200.0)); applyOrderDiscount(sinMinimo) }
+        val foto = vm.fotoDeLaVenta()   // la venta que dejó la app de antes, sin el mínimo
+        vm.clearCart()
+        catalogo.value = listOf(sinMinimo.copy(minPurchaseAmount = 500.0))
+
+        assertTrue(vm.restaurarFoto(foto))
+
         assertEquals(500.0, vm.cartState.value.orderDiscount?.minPurchaseAmount)
         assertEquals(0, vm.cartState.value.orderDiscountCents)
+        assertEquals(20000, vm.cartState.value.totalCents)
     }
 }

@@ -400,16 +400,25 @@ data class CartState(
     val descuentoDeCuentaDormido: Boolean get() = faltaParaElMinimoDeCuentaCents > 0
 
     /**
-     * D19 (Codex r1 #5): un carrito guardado por la app de antes trae el descuento sin su «Compra mínima»; si se restauró antes de que
-     * llegara el catálogo, seguía rebajando sin mínimo. Sólo LLENA el mínimo que falta: nunca despierta un descuento dormido a media
-     * venta (Codex r2 #5 y #7: el cobro ya abierto o «Por producto» se quedarían con el importe viejo) y nunca toca el descuento del
-     * cliente, que comparte el id del catálogo pero no tiene mínimo (Codex r2 #6).
+     * D19 (Codex r1 #5 y r7 #5): una venta que vuelve de la app de antes («Recuperar venta») trae el descuento sin su «Compra mínima».
+     * Sólo al RESTAURAR, y sólo LLENA el mínimo que falta: nunca toca una venta abierta (D13: el mínimo nuevo del panel cuenta para la
+     * venta siguiente; Codex r7 #1) ni el descuento del cliente, que comparte el id del catálogo pero no tiene mínimo (Codex r2 #6).
      */
     fun conMinimoDelCatalogo(catalogo: List<Discount>): CartState {
         val puesto = orderDiscount?.takeIf { it.minPurchaseAmount == null && !descuentoEsDelCliente } ?: return this
         val minimo = catalogo.firstOrNull { it.id == puesto.id }?.minPurchaseAmount ?: return this
         return copy(orderDiscount = puesto.copy(minPurchaseAmount = minimo))
     }
+
+    /**
+     * 🔴 DINERO (D19, ajuste r7 del 6-dic). El mínimo se mide sólo ANTES del primer cobro. Desde que la venta tiene un abono, el descuento
+     * queda como se cobró: si aplicaba, sigue aplicado en lo que falta aunque lo que falta quede bajo el mínimo (cada producto paga su
+     * parte, como Square al dividir por artículo); si dormía, sigue dormido (lo que falta sólo baja). Antes «Por producto» volvía a
+     * medir el mínimo con lo que quedaba y lo colapsaba en «Saldo pendiente» (Codex r7 #3).
+     */
+    fun conMinimoYaMedido(): CartState =
+        orderDiscount?.takeIf { it.minPurchaseAmount != null && !descuentoDeCuentaDormido }
+            ?.let { copy(orderDiscount = it.copy(minPurchaseAmount = null)) } ?: this
 
     /** Lo que se pinta como "Descuento": línea + orden, juntos. */
     val discountCents: Int get() = itemDiscountCents + orderDiscountCents
@@ -478,7 +487,7 @@ data class CartState(
     val razonSinPorProducto: String?
         get() = when {
             items.any { it.promotionInstanceId != null } &&
-                ((orderDiscount != null && !descuentoDeCuentaDormido) || descuentoDeCuentaCongelado != null || (pendingStampReward != null && premioAplica)) ->
+                (orderDiscount != null || descuentoDeCuentaCongelado != null || (pendingStampReward != null && premioAplica)) ->
                 POR_PRODUCTO_CON_PROMOCION
             // Codex D10 r3: con «producto gratis» el SERVIDOR pone el regalo ENTERO en un renglón que la tablet no puede
             // seguir con certeza (empates por un id que aquí no existe, precios que el SERVIDOR corrige, y tras la primera
@@ -954,8 +963,6 @@ class CartViewModel @Inject constructor(
         _avisoDelCobroAbierto.value = null   // decía «cancela el cobro»: ya no aplica (Codex r2 #11)
         vendedoresPorAplicar?.let { vendedoresPorAplicar = null; aplicarVendedores(it, alCerrarElCobro = true) }
         if (cocinaPorAplicar) { cocinaPorAplicar = false; freezePreparationForPendingProducts() }
-        // D19 (Codex r6 #2): el mínimo del catálogo que llegó con el cobro abierto.
-        _cartState.update { it.conMinimoDelCatalogo(discountsRepository.discounts.value) }
         // Mientras estuvo abierto, el carrito vivo no se pintaba en la pantalla del cliente (Codex r5 #7: la venta de tarjetas).
         if (estabaAbierto) refreshCustomerDisplay()
         // D4: lo que la venta intentó cobrar ya no está en pantalla: desde ahora lo decide su evidencia (también su duda).
@@ -1704,10 +1711,6 @@ class CartViewModel @Inject constructor(
             discountsRepository.fetchDiscounts()
             fetchStaff()
         }
-        // D19 (Codex r1 #5): cada vez que llega el catálogo, el descuento puesto toma su «Compra mínima» vigente. Con el cobro abierto
-        // (D9) la venta fotografiada no cambia: se aplica en `cerrarCobro()` (Codex r6 #2: «Pagar con saldo» la rechazaba por distinta).
-        discountsRepository.discounts.onEach { catalogo -> if (!cobroAbierto) _cartState.update { it.conMinimoDelCatalogo(catalogo) } }
-            .launchIn(viewModelScope)
     }
 
     private fun defaultCartState(): CartState {
@@ -2840,7 +2843,8 @@ class CartViewModel @Inject constructor(
             return CobroAplicado(RamaCobro.PAGO_COMPLETO, false, null, aplicadoAlCarritoActual = false)
         }
         val referralPendiente = snapshotReferralPendiente()
-        _cartState.update { it.copy(carritoGuardadoId = null) }
+        // D19 (ajuste r7): desde este abono el mínimo ya no se vuelve a medir. ANTES de los precios corregidos: se mide lo que se cobró.
+        _cartState.update { it.copy(carritoGuardadoId = null).conMinimoYaMedido() }
         // 🔴 «Se cobra el precio que vio el cliente»: el carrito de ESTA venta queda con el precio de la orden, y su descuento de
         // cuenta como quedó en ella. ANTES de quitar lo pagado: la huella es de la venta completa, y lo que quede es un subconjunto.
         if (cambiosDePrecio.isNotEmpty()) {
@@ -4568,7 +4572,8 @@ class CartViewModel @Inject constructor(
         duenos.forEach { it.third() }
         // El cliente primero (sus efectos tocan el carrito vacío de ahora) y luego la venta tal como era: marca, PIN y «quitados» (D2).
         setSelectedCustomer(foto.clienteId, foto.clienteNombre, foto.clienteDescuento)
-        _cartState.value = foto.aCartState()
+        // D19 (Codex r7 #5): como «Carritos guardados», la venta que vuelve toma el mínimo que la caja ya conoce.
+        _cartState.value = foto.aCartState().conMinimoDelCatalogo(discountsRepository.discounts.value)
         _pendingSplitOrder.value = null
         return true
     }

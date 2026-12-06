@@ -1,9 +1,6 @@
 package com.avoqado.pos.pos.presentation.cart
 
 import com.avoqado.pos.areatickets.presentation.areaTicketIssueBlocker
-import com.avoqado.pos.payment.presentation.SplitConfig
-import com.avoqado.pos.payment.presentation.SplitType
-import com.avoqado.pos.pos.presentation.checkout.porProductoAlConfirmar
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.DescuentoCongelado
@@ -100,7 +97,7 @@ class CompraMinimaDelDescuentoTest {
     }
 
     @Test
-    fun `P1 Codex r1 5 - un carrito guardado sin el minimo lo toma del catalogo en cuanto llega`() {
+    fun `P1 Codex r1 5 - una venta guardada sin el minimo lo toma del catalogo al restaurarse`() {
         val viejo = venta(linea(200), descuento = arribaDe500.copy(minPurchaseAmount = null))
         assertEquals(2000, viejo.orderDiscountCents)
         val alDia = viejo.conMinimoDelCatalogo(listOf(arribaDe500))
@@ -123,15 +120,17 @@ class CompraMinimaDelDescuentoTest {
     }
 
     @Test
-    fun `Codex r1 7 - dormido no estorba al vale ni a Por producto, puesto y activo si`() {
+    fun `Codex r1 7 y r7 2 - dormido no estorba al vale, y con promocion, Por producto en gris con cualquier descuento puesto, como develop`() {
         val dormido = venta(linea(200))
         assertNull(areaTicketIssueBlocker(dormido))
         assertNotNull(areaTicketIssueBlocker(venta(linea(500))))
         val combo = linea(200, "c").copy(promotionInstanceId = "inst-1")
         val otra = linea(100, "d")
-        assertNull(venta(combo, otra).razonSinPorProducto)
+        // Aunque duerma: el lector o el «Sí» del cliente pueden despertarlo con la hoja abierta, y el reparto ya no sería el del SERVIDOR.
+        assertEquals(POR_PRODUCTO_CON_PROMOCION, venta(combo, otra).razonSinPorProducto)
         val comboGrande = linea(600, "c").copy(promotionInstanceId = "inst-1")
-        assertNotNull(venta(comboGrande, otra).razonSinPorProducto)
+        assertEquals(POR_PRODUCTO_CON_PROMOCION, venta(comboGrande, otra).razonSinPorProducto)
+        assertNull(venta(combo, otra).copy(orderDiscount = null).razonSinPorProducto)
     }
 
     @Test
@@ -182,16 +181,26 @@ class CompraMinimaDelDescuentoTest {
     }
 
     @Test
-    fun `P1 Codex r6 1 - Por producto se revisa al confirmar si un producto que llego desperto el descuento`() {
-        val combo = linea(300, "c").copy(promotionInstanceId = "inst-1")
-        val alAbrir = venta(combo, linea(100, "d"))
-        val porProducto = SplitConfig(type = SplitType.BY_PRODUCT, selectedItemIds = listOf("c"))
-        assertNull(porProductoAlConfirmar(porProducto, alAbrir))
-        // Con la hoja abierta, el lector mete $150: el descuento despierta y, con la promoción, ya no se puede por producto.
-        val alConfirmar = alAbrir.copy(items = alAbrir.items + linea(150, "e"))
-        assertEquals(POR_PRODUCTO_CON_PROMOCION, porProductoAlConfirmar(porProducto, alConfirmar))
-        // Regresión: por monto o en partes iguales sigue igual.
-        assertNull(porProductoAlConfirmar(SplitConfig(type = SplitType.EQUAL_PARTS), alConfirmar))
-        assertNull(porProductoAlConfirmar(SplitConfig(type = SplitType.CUSTOM_AMOUNT, customAmountCents = 10000), alConfirmar))
+    fun `P1 D19 r7 - tras el primer cobro, el descuento que aplicaba sigue aplicado aunque lo que falta quede bajo el minimo`() {
+        val medido = venta(linea(200, "a"), linea(200, "b"), linea(200, "c")).conMinimoYaMedido()
+        assertEquals(6000, medido.orderDiscountCents)
+        assertNull(medido.orderDiscount?.minPurchaseAmount)
+        // Se cobró A por producto: lo que falta ($400) ya no llega a $500 y aun así cada producto conserva su 10 % (como Square).
+        val loQueFalta = medido.copy(items = medido.items.drop(1))
+        assertEquals(4000, loQueFalta.orderDiscountCents)
+        assertFalse(loQueFalta.descuentoDeCuentaDormido)
+        // Sin medirlo, se habría dormido (Codex r7 #3: el carrito lo colapsaba en «Saldo pendiente»).
+        assertEquals(0, venta(linea(200, "b"), linea(200, "c")).orderDiscountCents)
+    }
+
+    @Test
+    fun `D19 r7 - si dormia al primer cobro sigue dormido, y sin descuento o sin minimo no cambia nada`() {
+        val dormida = venta(linea(150, "a"), linea(150, "b"), linea(150, "c"))
+        assertTrue(dormida.conMinimoYaMedido() === dormida)
+        assertEquals(0, dormida.copy(items = dormida.items.drop(1)).conMinimoYaMedido().orderDiscountCents)
+        val sinDescuento = CartState(items = listOf(linea(600)))
+        assertTrue(sinDescuento.conMinimoYaMedido() === sinDescuento)
+        val sinMinimo = venta(linea(200), descuento = arribaDe500.copy(minPurchaseAmount = null))
+        assertTrue(sinMinimo.conMinimoYaMedido() === sinMinimo)
     }
 }

@@ -464,8 +464,6 @@ fun CheckoutScreen(
     // La tarjeta digital que el cajero acaba de escanear, si escaneó una.
     var scannedCustomerCard by remember { mutableStateOf<com.avoqado.pos.loyalty.data.WalletScanResponse?>(null) }
     var showSplitPayment by remember { mutableStateOf(false) }
-    // D19 (Codex r6 #1): por qué «Por producto» ya no sale al confirmar (la venta cambió con la hoja abierta).
-    var porProductoYaNo by remember { mutableStateOf<String?>(null) }
     // "Dividir la cuenta" from the table panel: auto-open the split sheet once
     // on arrival (flag consumed so re-compositions don't re-open it).
     LaunchedEffect(tableSessionActive?.openSplitOnArrival) {
@@ -2573,18 +2571,13 @@ fun CheckoutScreen(
             onDismiss = { showSplitPayment = false },
             onConfirm = { splitConfig ->
                 showSplitPayment = false
-                porProductoYaNo = porProductoAlConfirmar(splitConfig, cartViewModel.cartState.value)
                 // D9: si otro abrió el cobro con la hoja abierta (el «No, gracias» del cliente), su división no cambia: se avisa.
-                if (porProductoYaNo == null && !cartViewModel.avisarSiElCobroEstaAbierto()) {
+                if (!cartViewModel.avisarSiElCobroEstaAbierto()) {
                     pendingSplitConfig = splitConfig
                     proceedToPayment()   // ahí se suelta la sugerencia de un cobro dividido
                 }
             },
         )
-    }
-
-    porProductoYaNo?.let { razon ->
-        AvoqadoWarningToast(message = "No se puede dividir por producto", subtitle = razon, onDismiss = { porProductoYaNo = null })
     }
 
     // Save cart success toast
@@ -3609,14 +3602,6 @@ private fun AvisoBuscandoCliente() {
 }
 
 internal fun codigoEntraALaVenta(cobroAbierto: Boolean, emitiendoVale: Boolean): Boolean = !cobroAbierto && !emitiendoVale
-
-/**
- * D19 (Codex r6 #1): «Por producto» se revisa otra vez al confirmar, con la venta de AHORA. Con la hoja abierta, un producto que llegó
- * (el lector, el «Sí» del cliente en su pantalla) pudo despertar el descuento de la cuenta dormido bajo su «Compra mínima», y con una
- * promoción ese reparto ya no es el del SERVIDOR (D10). Null si se puede seguir. PURA.
- */
-internal fun porProductoAlConfirmar(config: SplitConfig, venta: com.avoqado.pos.pos.presentation.cart.CartState): String? =
-    venta.razonSinPorProducto.takeIf { config.type == com.avoqado.pos.payment.presentation.SplitType.BY_PRODUCT }
 
 /**
  * La tarjeta digital leída se liga a la venta sólo si la venta y su cliente siguen siendo los de cuando se escaneó (Codex, cliente en

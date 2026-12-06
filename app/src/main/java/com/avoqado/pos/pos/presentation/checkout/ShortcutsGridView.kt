@@ -737,12 +737,15 @@ internal fun OrderDiscountsContent(
                 )
 
                 orderDiscounts.forEach { discount ->
+                    // D19 (Codex r7 #4): el aplicado se pinta con el descuento de la VENTA, el mismo que el encabezado y el cobro (D13: un
+                    // mínimo nuevo del panel no toca la venta abierta); con el del catálogo decía «aplicado» y «faltan $150» a la vez.
+                    val puesto = cartState.orderDiscount?.takeIf { it.id == discount.id }
                     DiscountCard(
-                        discount = discount,
-                        isApplied = cartState.orderDiscount?.id == discount.id,
-                        faltaParaElMinimoCents = cartState.faltaParaElMinimoCents(discount),
+                        discount = puesto ?: discount,
+                        isApplied = puesto != null,
+                        faltaParaElMinimoCents = if (puesto != null) cartState.faltaParaElMinimoDeCuentaCents else cartState.faltaParaElMinimoCents(discount),
                         onClick = {
-                            if (cartState.orderDiscount?.id == discount.id) {
+                            if (puesto != null) {
                                 cartViewModel.applyOrderDiscount(null)
                             } else {
                                 aplicar(discount)
