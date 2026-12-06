@@ -227,6 +227,50 @@ class PuertaDeLaCajaTest {
         assertEquals("la siguiente respuesta manda", "s1", repo.sesionVigenteDeLaCaja(null))
     }
 
+    /**
+     * vc-r4 #6: una respuesta del sondeo vale por cuándo se PIDIÓ, no por cuándo llegó. El sondeo sale (el SERVIDOR todavía ve s1
+     * abierta) → la CAJERA firma el corte de s1 con $5,000 y el cierre sube → llega TARDE esa respuesta, «abierta s1» → la CAJERA
+     * toca «Cobrar $80»: le sale «Abrir caja» y el cobro nunca captura s1. Una respuesta pedida después del cierre sí manda.
+     */
+    @Test
+    fun `una respuesta del sondeo pedida antes del cierre no revive la caja aunque llegue despues`() = runTest {
+        val dao = FakeCashDrawerDao().apply { sessions["s1"] = sesionLocal("s1", openedAt = haceMinutos(60)) }
+        val store = almacen()
+        val almacenDelCierre = AlmacenDelCierre()
+        val repo = repo(dao, store, almacen = almacenDelCierre)
+        store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
+        val pedidaAntesDelCierre = store.marcaDelSondeo()
+
+        repo.closeSession("s1", FONDO_CENTS, null)
+        almacenDelCierre.cola = null // el cierre subió
+        store.anotarCierreLocal(VENUE_ID, "s1")
+
+        store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")), pedidoEn = pedidaAntesDelCierre)
+        assertNull("la foto de antes del cierre no revive s1", repo.sesionVigenteDelCobro("PRINCIPAL"))
+        assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), PuertaDelCobro(repo, roles(true)).revisar().decision)
+
+        store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
+        assertEquals("una respuesta pedida después del cierre manda", "s1", repo.sesionVigenteDeLaCaja(null))
+    }
+
+    /** vc-r4 #6, al revés: una respuesta «cerrada» pedida antes de que subiera la apertura no la esconde aunque llegue después. */
+    @Test
+    fun `una respuesta del sondeo pedida antes de subir la apertura no la esconde aunque llegue despues`() = runTest {
+        val dao = FakeCashDrawerDao()
+        val store = almacen()
+        store.delSondeo(VENUE_ID, principal)
+        val repo = repo(dao, store, client = cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)))
+        val pedidaAntesDeAbrir = store.marcaDelSondeo()
+
+        repo.openSession(FONDO_CENTS)
+
+        store.delSondeo(VENUE_ID, principal, pedidoEn = pedidaAntesDeAbrir)
+        assertEquals("la foto de antes de abrir no la esconde", "srv-1", repo.sesionVigenteDeLaCaja(null))
+        assertEquals(DecisionDeCaja.Pasa, PuertaDelCobro(repo, roles(true)).revisar().decision)
+        store.delSondeo(VENUE_ID, principal) // pedida después: otro aparato la cerró
+        assertNull("una respuesta pedida después de abrir manda", repo.sesionVigenteDeLaCaja(null))
+    }
+
     // MARK: - vc-r3-final #3: la puerta sólo actúa cuando el SERVIDOR confirma «varias cajas»
 
     /**
