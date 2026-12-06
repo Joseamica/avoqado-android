@@ -83,6 +83,13 @@ class PaymentSyncService @Inject constructor(
     companion object {
         private const val TAG = "🔄 PaymentSync"
         private const val MAX_RETRIES = 10
+        /**
+         * hz:77672fb6:D6 (B, founder 6-dic): un 408/429 o un 4xx de un intermediario no dice nada de la venta. Con el despertar se
+         * reintenta cada 30 s, y con el tope de siempre llegaba a «por revisar» en ~3.5 min. Con éste, en ≈ 30 min (2 + 4 + 8 + 16 s
+         * y 59 × 30 s), como Square, que vence los cobros sin red por tiempo y no por intentos. El contador es el mismo: tras más de
+         * [MAX_RETRIES] intentos del camino, un 5xx o un corte la mandan a revisión al primer fallo.
+         */
+        private const val MAX_RETRIES_DEL_CAMINO = 63
         /** D67: un corte de red gasta a lo más un intento por ventana (10 intentos ≈ 30 min de cortes seguidos). */
         internal const val VENTANA_DE_CORTES_MS = 3L * 60 * 1000
         private const val SYNC_INTERVAL_MS = 15L * 60 * 1000  // 15 minutes
@@ -161,8 +168,8 @@ class PaymentSyncService @Inject constructor(
             }
             code == 401 -> OrderResolution.AuthExpired
             // hz:77672fb6:D2: 408/429 y el 4xx de un INTERMEDIARIO (portal cautivo, proxy, túnel caído) no dicen nada de la venta.
-            // Se reintenta con el MISMO pedido congelado (lleva su externalId: el SERVIDOR deduplica), con el tope de siempre
-            // (MAX_RETRIES → «por revisar»). Mandarlo a revisión al primer intento dejaba el efectivo cobrado sin subir solo.
+            // Se reintenta con el MISMO pedido congelado (lleva su externalId: el SERVIDOR deduplica), con el tope del camino
+            // (MAX_RETRIES_DEL_CAMINO → «por revisar», D6). Mandarlo a revisión al primer intento dejaba el efectivo cobrado sin subir solo.
             // Codex r1 #1: y un 4xx sin `X-Correlation-ID` (el SERVIDOR la pone en CADA respuesta, D14) tampoco lo contestó nuestra API.
             code in 400..499 && (OrderRepository.isTransient4xx(code, contentType, ngrokError, body) || correlationId.isNullOrBlank()) ->
                 OrderResolution.RetryableFailure("Respuesta $code de la red, no del servidor de Avoqado", delCamino = true)
@@ -316,6 +323,14 @@ class PaymentSyncService @Inject constructor(
     )
     private var timerJob: Job? = null
     private var connectivityJob: Job? = null
+    /** hz:77672fb6:D6: el despertar de la cola ([reprogramarDespertar]). No guarda la hora de ninguna pausa: la lee de la base cada vez. */
+    private var despertarJob: Job? = null
+    /**
+     * D6: hasta qué hora (reloj de [ahora]) cada pausa vencida ya pidió su pasada. No dice cuándo vence una pausa (eso sólo lo dice la
+     * fila): sólo evita pedir dos veces por el mismo vencimiento (Codex r5 #3) o volver a pedir por una fila que una barrera detiene.
+     * Avanza sólo cuando el despertar pide la pasada, bajo el candado. Vuelve a 0 al arrancar el servicio.
+     */
+    private var atendidoHasta = 0L
 
     /**
      * D67 (Codex r3 #1, misma familia por tercera vez): la generación de sesión con que arrancó la pasada. Los envíos de la cola
@@ -415,6 +430,7 @@ class PaymentSyncService @Inject constructor(
         // terminar ésa: ver `invokeOnCompletion` en [syncNow]).
         if (isStarted) { syncNow(); return }
         isStarted = true
+        atendidoHasta = 0L
         Log.d(TAG, "Starting payment sync service")
 
         val scope = syncScope
@@ -449,6 +465,7 @@ class PaymentSyncService @Inject constructor(
         Log.d(TAG, "Stopping payment sync service")
         timerJob?.cancel()
         connectivityJob?.cancel()
+        despertarJob?.cancel()
         stoppingJob?.cancel()
         pendingCountJob?.cancel()
         failedCountJob?.cancel()
@@ -496,6 +513,81 @@ class PaymentSyncService @Inject constructor(
                 }
             }
         }
+    }
+
+    // MARK: - Despertar al vencer la pausa
+
+    /**
+     * hz:77672fb6:D6: tras un fallo contado (408/429 de un intermediario, 5xx, corte fuera de la ventana de D67) la venta queda en su
+     * pausa entre reintentos (2, 4, 8, 16 y luego 30 s) y la pasada se corta. Nada la despertaba al vencer: esperaba al reloj de 15 min,
+     * a que volviera la red, a otra venta o a «Reintentar» (medido en la SAMSUNG: 11 min 25 s con el internet ya bien).
+     *
+     * Un solo reloj (founder, tras 4 rondas de Codex con la hora guardada en memoria, que se perdía, la heredaba otra persona o se
+     * corría con la hora del aparato): la pausa vive sólo en la fila (`retryCount`, `lastRetryAt`) y el despertar la lee de la base.
+     * - Lo reprograma el FINALIZADOR de cada pasada, bajo el mismo candado con que suelta el turno (Codex r5 #3 y #4), también la que
+     *   falla, la cancelada o la que otra reemplazó (r4 #1): cancela el anterior y lee la base de nuevo.
+     * - Decide bajo el candado y con la hora de DESPUÉS de leer (r5 #5). Si hay una pausa vencida que todavía no pidió su pasada
+     *   ([atendidoHasta]), la pide; si no, duerme hasta la más próxima y vuelve a leer. Si leer falla, vuelve a intentar en 30 s (r5 #1).
+     * - Pide UNA pasada de siempre con [syncNow], como el reloj de 15 min, sólo si sigue vigente (r2 #3), hay red y el SERVIDOR está
+     *   vivo (r1 #4, r2 #4) y no hay ninguna pasada, ni una ya terminada cuyo finalizador no ha corrido (r1 #5, r3 #2, r5 #4): ésa
+     *   reprograma al terminar. Si no la pide, la pausa sigue sin atender (r5 #2): la próxima lectura la vuelve a considerar. Sin red ni
+     *   SERVIDOR no insiste: lo cubre el aviso de reconexión.
+     * - Sin tormenta: cada pausa la crea un intento contado (con tope, luego «por revisar») y cada vencimiento pide a lo más una pasada;
+     *   si una barrera le impide a esa pasada intentar la fila, ya no se vuelve a pedir.
+     *
+     * Con otra persona adentro se porta como el reloj de 15 min: la pasada sale con la sesión vigente y D80 la sella. Si la hora del
+     * aparato se atrasó y el último intento quedó en el futuro, la fila no cuenta como en pausa (Codex apps r7 #2): el despertar no la
+     * cuenta y la intenta la siguiente pasada de siempre.
+     */
+    @Synchronized
+    private fun reprogramarDespertar(scope: CoroutineScope, cycle: Long) {
+        if (!isStarted || syncCycle != cycle || syncScope !== scope) return
+        despertarJob?.cancel()
+        // UNDISPATCHED: empieza a leer AQUÍ, antes de que nadie vea terminada la pasada.
+        despertarJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            while (true) {
+                val filas = try {
+                    dao.pendientesConReintentos()
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (e: Exception) { Log.e(TAG, "El despertar no pudo leer la cola: ${e.message}"); delay(MAX_BACKOFF_MS); continue }
+                val falta = synchronized(this@PaymentSyncService) {
+                    // Sigue siendo el vigente: cada reprogramación, `stop()` y el cambio de alcance lo cancelan bajo este candado. No se
+                    // compara con [despertarJob]: la primera vuelta corre antes de que `launch` lo devuelva.
+                    if (!isActive || !isStarted || syncCycle != cycle || syncScope !== scope) return@launch
+                    val ahora = ahora()
+                    if (atendidoHasta > ahora) atendidoHasta = ahora // la hora del aparato se atrasó
+                    val falta = faltaParaDespertar(filas, atendidoHasta, ahora) ?: return@launch
+                    if (falta > 0) return@synchronized falta
+                    if (syncJob == null && connectivityMonitor.isConnected.value && connectivityMonitor.isServerReachable.value) {
+                        atendidoHasta = ahora
+                        Log.d(TAG, "⏰ Venció la pausa entre reintentos: la cola se despierta sola")
+                        syncNow()
+                    }
+                    return@launch
+                }
+                delay(falta)
+            }
+        }
+    }
+
+    /**
+     * D6: cuánto le falta a la pausa más próxima de [filas] (ms), `0` si alguna venció después de [atendido] y hasta [ahora], o `null`
+     * si no hay ninguna por atender. Lo único que dice si una venta está en su pausa es su fila.
+     */
+    private fun faltaParaDespertar(filas: List<PendingPaymentEntity>, atendido: Long, ahora: Long): Long? {
+        var falta: Long? = null
+        for (fila in filas) {
+            val ultimo = fila.lastRetryAt ?: continue
+            if (ultimo > ahora) continue // hora del aparato atrasada: no es pausa (ver arriba)
+            val vence = ultimo + calculateBackoff(fila.retryCount)
+            val esta = when {
+                vence > ahora -> vence - ahora
+                vence > atendido -> 0L
+                else -> continue
+            }
+            falta = minOf(falta ?: esta, esta)
+        }
+        return falta
     }
 
     /**
@@ -562,7 +654,7 @@ class PaymentSyncService @Inject constructor(
             contexto.venue == payment.venueId && !contexto.actor.isNullOrBlank() &&
             connectivityMonitor.isConnected.value
         if (!vigente()) return Recuperacion.Pausa
-        if (payment.retryCount > 0 && System.currentTimeMillis() - (payment.lastRetryAt ?: 0) in 0 until calculateBackoff(payment.retryCount)) return retenida
+        if (pausaRestante(payment) != null) return retenida
         if (syncOutbox.trabajoSinResolverDeLaOrden(payment.venueId, identidades).enCamino > 0) return retenida
         if (!vigente() || dao.findForVenue(payment.venueId, payment.id) != payment) return retenida
         val (code, body) = try {
@@ -761,16 +853,20 @@ class PaymentSyncService @Inject constructor(
         job.invokeOnCompletion { cause ->
             synchronized(this@PaymentSyncService) {
                 // stop/new owner may already have replaced it; an old finalizer owns nothing now.
-                if (syncJob !== job) return@synchronized
-                syncJob = null
-                // D80: despierta la pasada que pidió la sesión VIGENTE, aunque no sea la de la pasada que termina (entró otra persona y
-                // pidió la suya con `start()`). Un pedido de una sesión que ya salió no despierta nada, como antes.
-                val pedida = syncRequested
-                val wake = pedida != null && syncContext() == pedida && cause == null && !job.isCancelled &&
-                    syncScope === scope && scope.isActive && syncCycle == cycle
-                syncRequested = null
-                // The Job is REALLY completed and released here, never merely in its still-active finally.
-                if (wake) syncNow()
+                if (syncJob === job) {
+                    syncJob = null
+                    // D80: despierta la pasada que pidió la sesión VIGENTE, aunque no sea la de la pasada que termina (entró otra persona y
+                    // pidió la suya con `start()`). Un pedido de una sesión que ya salió no despierta nada, como antes.
+                    val pedida = syncRequested
+                    val wake = pedida != null && syncContext() == pedida && cause == null && !job.isCancelled &&
+                        syncScope === scope && scope.isActive && syncCycle == cycle
+                    syncRequested = null
+                    // The Job is REALLY completed and released here, never merely in its still-active finally.
+                    if (wake) syncNow()
+                }
+                // D6: bajo el MISMO candado que suelta el turno (Codex r5 #3 y #4), y también si otra pasada ya la reemplazó (r4 #1):
+                // cancela el despertar anterior y vuelve a leer la base.
+                reprogramarDespertar(scope, cycle)
             }
         }
         job.start()
@@ -916,16 +1012,11 @@ class PaymentSyncService @Inject constructor(
                     }
                 }
 
-                // FIFO: si el más viejo sigue en backoff, no adelantamos
-                // cobros posteriores y esperamos el próximo trigger.
-                if (payment.retryCount > 0) {
-                    val backoff = calculateBackoff(payment.retryCount)
-                    val timeSinceLastRetry = System.currentTimeMillis() - (payment.lastRetryAt ?: 0)
-                    // Codex apps r7 #2: un último intento EN EL FUTURO (se corrigió la hora del aparato) no es una espera: se reintenta.
-                    if (timeSinceLastRetry in 0 until backoff) {
-                        Log.d(TAG, "Stopping drain at ${payment.id} — backoff not elapsed")
-                        return Drenado(resueltos, cortada = true)
-                    }
+                // FIFO: si el más viejo sigue en backoff, no adelantamos cobros posteriores; al vencer lo despierta el despertador
+                // (D6), además de los disparos de siempre.
+                if (pausaRestante(payment) != null) {
+                    Log.d(TAG, "Stopping drain at ${payment.id} — backoff not elapsed")
+                    return Drenado(resueltos, cortada = true)
                 }
 
                 if (ConciliacionDelCobro.leerCaptura(payment.q15CaptureJson, payment.venueId, payment.id) == null) {
@@ -1435,6 +1526,20 @@ class PaymentSyncService @Inject constructor(
         )
     }
 
+    /** El reloj de la pausa entre reintentos: con él se guarda `lastRetryAt` y se mide cuánto falta. Costura de prueba (hz:77672fb6:D6). */
+    internal var ahora: () -> Long = { System.currentTimeMillis() }
+
+    /**
+     * Cuánto le falta a la pausa entre reintentos de [fila] (de 1 ms a la pausa entera), o `null` si no está en pausa. Un último
+     * intento EN EL FUTURO (se corrigió la hora del aparato) no es una espera: se reintenta (Codex apps r7 #2).
+     */
+    private fun pausaRestante(fila: PendingPaymentEntity): Long? {
+        if (fila.retryCount <= 0) return null
+        val pausa = calculateBackoff(fila.retryCount)
+        val desde = ahora() - (fila.lastRetryAt ?: 0)
+        return if (desde in 0 until pausa) pausa - desde else null
+    }
+
     // MARK: - Single Payment Sync
 
     /** [alResolverOrden] recibe la orden que creó `/orders`, para bloquear su cuenta si el envío termina retenido (Codex N1). */
@@ -1479,11 +1584,12 @@ class PaymentSyncService @Inject constructor(
                         return false
                     }
                     is OrderResolution.RetryableFailure -> {
-                        handleNetworkError(payment, result.message)
+                        val tope = if (result.delCamino) MAX_RETRIES_DEL_CAMINO else MAX_RETRIES
+                        handleNetworkError(payment, result.message, tope)
                         // Codex r1 #3: si un 4xx del camino agotó el tope, la fila ya quedó «por revisar» y la pasada sigue con el cobro
                         // siguiente, como antes con el rechazo permanente. Un 5xx o un error siguen deteniéndola (Codex r2 #5: el servidor
                         // caído no debe mandar a revisión otras filas en la misma pasada).
-                        return !(result.delCamino && payment.retryCount >= MAX_RETRIES)
+                        return !(result.delCamino && payment.retryCount >= tope)
                     }
                 }
             }
@@ -1692,8 +1798,9 @@ class PaymentSyncService @Inject constructor(
             // túnel caído) no dice nada de la venta: es red, no negocio. Mandarlo
             // a cuarentena marcaba un cobro legítimo como fallido permanente.
             OrderRepository.isTransient4xx(code, contentType, ngrokError, body) -> {
-                handleNetworkError(payment, "Respuesta $code de la red, no del servidor de Avoqado")
-                true
+                handleNetworkError(payment, "Respuesta $code de la red, no del servidor de Avoqado", MAX_RETRIES_DEL_CAMINO)
+                // Codex r4 #5: como al recrear la orden, si agotó el tope del camino la fila ya quedó «por revisar» y la pasada sigue.
+                payment.retryCount < MAX_RETRIES_DEL_CAMINO
             }
             code in 400..499 -> {
                 // Rechazo de NEGOCIO de nuestra API — permanente, a cuarentena.
@@ -1720,13 +1827,13 @@ class PaymentSyncService @Inject constructor(
         (reason as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
     }.getOrNull()
 
-    private suspend fun handleNetworkError(payment: PendingPaymentEntity, error: String) {
-        if (payment.retryCount >= MAX_RETRIES) {
+    private suspend fun handleNetworkError(payment: PendingPaymentEntity, error: String, tope: Int = MAX_RETRIES) {
+        if (payment.retryCount >= tope) {
             Log.e(TAG, "❌ Payment ${payment.id} exceeded max retries — marking FAILED")
             dao.updateStatusWithError(payment.id, PaymentSyncStatus.FAILED.name, error)
         } else {
-            Log.w(TAG, "⚠️ Payment ${payment.id} retry ${payment.retryCount + 1}/$MAX_RETRIES: $error")
-            dao.incrementRetry(payment.id)
+            Log.w(TAG, "⚠️ Payment ${payment.id} retry ${payment.retryCount + 1}/$tope: $error")
+            dao.incrementRetry(payment.id, ahora())
         }
     }
 
@@ -1738,7 +1845,7 @@ class PaymentSyncService @Inject constructor(
      * revisar» y suelta la cola. Viaja con su llave: reenviarlo no duplica.
      */
     private suspend fun sinRespuesta(payment: PendingPaymentEntity, error: String) {
-        val desdeElUltimo = System.currentTimeMillis() - (payment.lastRetryAt ?: 0)
+        val desdeElUltimo = ahora() - (payment.lastRetryAt ?: 0)
         if (payment.retryCount > 0 && desdeElUltimo in 0 until VENTANA_DE_CORTES_MS) {
             Log.w(TAG, "⚠️ Corte de red al subir ${payment.id}: queda pendiente sin gastar otro intento ($error)")
             dao.updateStatus(payment.id, PaymentSyncStatus.PENDING.name)
