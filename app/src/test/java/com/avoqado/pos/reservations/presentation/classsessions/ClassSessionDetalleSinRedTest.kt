@@ -62,9 +62,11 @@ class ClassSessionDetalleSinRedTest {
         every { it.changes } returns MutableSharedFlow()
     }
 
-    private fun vm() = ClassSessionDetailViewModel(
+    private fun vm(
+        clientes: CustomersRepository = mockk<CustomersRepository>().also { coEvery { it.fetchCustomers(any()) } returns Result.success(emptyList()) },
+    ) = ClassSessionDetailViewModel(
         repository = repo,
-        customersRepository = mockk<CustomersRepository>().also { coEvery { it.fetchCustomers(any()) } returns Result.success(emptyList()) },
+        customersRepository = clientes,
         staffRepository = mockk<StaffRepository>().also { coEvery { it.getActiveStaff(any()) } returns Result.success(emptyList()) },
         secureStorage = mockk<SecureStorage>(relaxed = true).also { every { it.venueTimezone } returns "America/Mexico_City" },
         classCheckoutSeed = ClassCheckoutSeed(),
@@ -84,6 +86,9 @@ class ClassSessionDetalleSinRedTest {
         // La bandera dice «en línea» (vieja): lo decide la petición que falló, no la bandera.
         val vm = vm()
         advanceUntilIdle()
+        // Con la bandera en «en línea», el aviso pide la clase UNA vez más, sola (la red pudo volver antes del fallo); no más.
+        coVerify(exactly = 1) { repo.fetchOne("s1", false) }
+        coVerify(exactly = 1) { repo.fetchOne("s1", true) }
 
         assertNull(vm.session.value)
         assertEquals(FalloDeLectura.SIN_RED, vm.aviso.value?.fallo)
@@ -123,7 +128,7 @@ class ClassSessionDetalleSinRedTest {
 
     @Test
     fun `con la red de siempre no hay recarga extra al abrir`() = runTest(scheduler) {
-        coEvery { repo.fetchOne("s1", any()) } returns sinRed
+        coEvery { repo.fetchOne("s1", any()) } returns Result.success(clase(inscritos = 2))
         vm()
         advanceUntilIdle()
 
@@ -191,10 +196,73 @@ class ClassSessionDetalleSinRedTest {
         vm.refresh(background = true)
         nueva.complete(sinRed)
         advanceUntilIdle()
+        assertEquals(ClassSessionDetailViewModel.SIN_RED, vm.aviso.value?.texto)
         vieja.complete(Result.success(clase(inscritos = 4)))
         advanceUntilIdle()
 
         assertEquals(4, vm.session.value?.enrolled)
         assertNull(vm.aviso.value)
+    }
+
+    @Test
+    fun `la red vuelve ANTES de que falle la lectura - igual se pide sola`() = runTest(scheduler) {
+        val lenta = CompletableDeferred<Result<ClassSession>>()
+        coEvery { repo.fetchOne("s1", false) } coAnswers { lenta.await() }
+        coEvery { repo.fetchOne("s1", true) } returns Result.success(clase(inscritos = 3))
+        servidor.value = false
+        val vm = vm()
+        advanceUntilIdle()
+
+        servidor.value = true // la red vuelve mientras la primera lectura sigue en el aire
+        advanceUntilIdle()
+        lenta.complete(sinRed) // y luego falla
+        advanceUntilIdle()
+
+        assertEquals(3, vm.session.value?.enrolled)
+        assertNull(vm.aviso.value)
+        coVerify(exactly = 1) { repo.fetchOne("s1", true) }
+    }
+
+    @Test
+    fun `con red y un fallo que no es de red - no se reintenta solo`() = runTest(scheduler) {
+        coEvery { repo.fetchOne("s1", any()) } returns Result.failure(IllegalStateException("No tienes permiso para esta acción"))
+        vm()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repo.fetchOne("s1", any()) }
+    }
+
+    @Test
+    fun `un fallo viejo no tapa el motivo de uno mas nuevo`() = runTest(scheduler) {
+        val vieja = CompletableDeferred<Result<ClassSession>>()
+        val nueva = CompletableDeferred<Result<ClassSession>>()
+        coEvery { repo.fetchOne("s1", any()) } returns sinRed
+        servidor.value = false // sin la bandera, la recarga sola no se mete en la cuenta
+        val vm = vm()
+        advanceUntilIdle()
+        coEvery { repo.fetchOne("s1", any()) } coAnswers { vieja.await() } coAndThen { nueva.await() }
+
+        vm.refresh() // «Reintentar»
+        vm.refresh() // «Reintentar» otra vez
+        nueva.complete(Result.failure(IllegalStateException("No tienes permiso para esta acción")))
+        advanceUntilIdle()
+        vieja.complete(sinRed)
+        advanceUntilIdle()
+
+        assertEquals("No tienes permiso para esta acción", vm.aviso.value?.texto)
+    }
+
+    @Test
+    fun `al abrir Agregar asistente pide los clientes si no llegaron`() = runTest(scheduler) {
+        coEvery { repo.fetchOne("s1", any()) } returns sinRed
+        val clientes = mockk<CustomersRepository>()
+        coEvery { clientes.fetchCustomers(any()) } returns Result.failure(UnknownHostException("sin red"))
+        val vm = vm(clientes)
+        advanceUntilIdle()
+
+        vm.cargarClientesSiFaltan()
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { clientes.fetchCustomers(any()) }
     }
 }

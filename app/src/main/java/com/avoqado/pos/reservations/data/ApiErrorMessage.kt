@@ -20,3 +20,12 @@ internal fun apiErrorMessage(code: Int, body: String): String {
     }.getOrNull()
     return message?.takeIf { it.isNotBlank() } ?: "HTTP $code: ${body.take(200)}"
 }
+
+/**
+ * D3: un 403 del candado de PLAN (trae `featureCode`, como «venció la prueba») no es falta de permiso de la persona: el
+ * texto «No tienes permiso» la mandaba con el gerente por algo que sólo arregla el dueño.
+ */
+internal fun esCandadoDePlan(body: String): Boolean =
+    runCatching { lenientJson.parseToJsonElement(body).jsonObject["featureCode"] != null }.getOrDefault(false)
+
+internal const val SIN_PLAN = "Esta función no está incluida en el plan del negocio."

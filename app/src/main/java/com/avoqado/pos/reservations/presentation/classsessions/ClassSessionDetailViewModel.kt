@@ -29,7 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.ZoneId
@@ -65,12 +65,13 @@ class ClassSessionDetailViewModel @Inject constructor(
     val aviso: StateFlow<Aviso?> = _aviso.asStateFlow()
 
     /**
-     * Cuántas lecturas se han pedido y cuál es la más nueva que ya se enseñó; ver [refresh]. Sólo se tocan en el hilo
-     * principal. Van ANTES del `init` a propósito: un inicializador declarado después corre después del `init` y los
+     * Cuántas lecturas se han pedido, y la más nueva cuya clase o cuyo aviso ya se enseñó; ver [refresh]. Sólo se tocan en
+     * el hilo principal. Van ANTES del `init` a propósito: un inicializador declarado después corre después del `init` y los
      * regresaría a 0 tras la primera lectura.
      */
     private var lecturasPedidas = 0
-    private var lecturaEnPantalla = 0
+    private var claseEnPantalla = 0
+    private var avisoEnPantalla = 0
 
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
     val customers: StateFlow<List<Customer>> = _customers.asStateFlow()
@@ -115,9 +116,14 @@ class ClassSessionDetailViewModel @Inject constructor(
         viewModelScope.launch { staffRepository.getActiveStaff().onSuccess { _staff.value = it } }
         // Recarga reactiva: la disparó un cambio, no un dedo.
         viewModelScope.launch { repository.changes.collect { refresh(background = true) } }
-        // D3: al VOLVER la red (un cambio, no el valor de ahora), la clase que no se pudo leer se pide sola. En segundo plano:
-        // nadie la tocó, así que un 403 no abre el PIN de gerente (quizá ya sobre otra pantalla); lo dice el aviso.
-        viewModelScope.launch { isOnline.drop(1).collect { online -> if (online && _aviso.value != null) refresh(background = true) } }
+        // D3: con red y el aviso «Sin conexión» en pantalla, la clase se pide sola, una vez por cada vez que se juntan las dos
+        // cosas: también si la red volvió ANTES de que fallara la lectura. En segundo plano: nadie la tocó, así que un 403 no
+        // abre el PIN de gerente (quizá ya sobre otra pantalla); lo dice el aviso.
+        viewModelScope.launch {
+            combine(isOnline, _aviso) { online, aviso -> online && aviso?.fallo == FalloDeLectura.SIN_RED }
+                .distinctUntilChanged()
+                .collect { pedirla -> if (pedirla) refresh(background = true) }
+        }
     }
 
     /**
@@ -127,20 +133,21 @@ class ClassSessionDetailViewModel @Inject constructor(
      */
     fun refresh(background: Boolean = false) {
         if (sessionId.isBlank()) return
-        // D3: «Reintentar», la recarga al volver la red y la de un cambio pueden ir a la vez. Una respuesta que llega después
-        // de otra más NUEVA ya enseñada se descarta (no regresa «Sesión llena» con un lugar ya libre); si la nueva falló, la
-        // vieja buena sí se enseña.
+        // D3: «Reintentar», la recarga al volver la red y la de un cambio pueden ir a la vez. Una clase que llega después de
+        // otra más NUEVA ya enseñada se descarta (no regresa «Sesión llena» con un lugar ya libre), y un fallo, después de un
+        // aviso más nuevo (no tapa «No tienes permiso» con «Sin conexión»). Si la nueva falló, la clase vieja buena sí se enseña.
         val lectura = ++lecturasPedidas
         viewModelScope.launch {
             repository.fetchOne(sessionId, background = background).fold(
                 onSuccess = {
-                    if (lectura < lecturaEnPantalla) return@fold
-                    lecturaEnPantalla = lectura
+                    if (lectura < claseEnPantalla) return@fold
+                    claseEnPantalla = lectura
                     _session.value = it
                     _aviso.value = null
                 },
                 onFailure = { error ->
-                    if (_session.value != null) return@fold
+                    if (_session.value != null || lectura < avisoEnPantalla) return@fold
+                    avisoEnPantalla = lectura
                     // «Sin conexión» lo decide ESTA petición, no la bandera del aparato (memoria
                     // bandera-de-conexion-vieja-no-decide-el-texto).
                     val fallo = FalloDeLectura.de(error)
@@ -280,6 +287,15 @@ class ClassSessionDetailViewModel @Inject constructor(
             return
         }
         submit(success) { repository.addAttendee(sessionId, request) }
+    }
+
+    /**
+     * D3: al abrir «Agregar asistente», los clientes si no llegaron al abrir la clase (sin red). Si no, «Cliente existente»
+     * se quedaba vacío tras recuperar la clase. Lo pide el toque de RECEPCIÓN, así que va en primer plano.
+     */
+    fun cargarClientesSiFaltan() {
+        if (_customers.value.isNotEmpty()) return
+        viewModelScope.launch { customersRepository.fetchCustomers().onSuccess { _customers.value = it } }
     }
 
     companion object {

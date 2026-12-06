@@ -134,21 +134,7 @@ fun ClassSessionDetailScreen(
         val s = session
         val a = aviso
         if (s == null) {
-            Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
-                if (a == null) {
-                    Text("Cargando clase...")
-                } else {
-                    // D3: la lectura falló: se dice con «Reintentar», nunca se queda girando.
-                    AvisoDeLecturaFallida(
-                        fallo = a.fallo,
-                        textos = TextosDeLecturaFallida(
-                            titulo = if (a.fallo == FalloDeLectura.SIN_RED) "Sin conexión" else "No se pudo cargar la clase",
-                            texto = a.texto,
-                        ),
-                        onReintentar = { viewModel.refresh() },
-                    )
-                }
-            }
+            CargandoOAviso(a, onReintentar = { viewModel.refresh() }, modifier = Modifier.padding(padding))
         } else {
             Column(Modifier.padding(padding).fillMaxSize()) {
                 Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
@@ -363,6 +349,7 @@ private fun AddAttendeeSheet(
 ) {
     val customers by viewModel.customers.collectAsStateWithLifecycle()
     val session by viewModel.session.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { viewModel.cargarClientesSiFaltan() }
     // Cap "Lugares" at the seats actually left; the server still re-checks.
     val available = session?.let { (it.capacity - it.enrolled).coerceAtLeast(1) } ?: 1
     var tab by remember { mutableIntStateOf(0) }
@@ -506,12 +493,16 @@ fun ClassSessionEditScreen(
             )
         },
     ) { padding ->
-        Column(
+        val s = session
+        if (s == null) {
+            // D3: sin la clase, nada que editar: «Cargando clase...» o el fallo con «Reintentar».
+            CargandoOAviso(aviso, onReintentar = { viewModel.refresh() }, modifier = Modifier.padding(padding))
+        } else Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(AvoqadoTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg),
         ) {
-            aviso?.let { Text(it.texto, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            session?.let { InfoRow("Clase", it.title); InfoRow("Fecha y hora", formatRange(it, viewModel.zone)) }
+            InfoRow("Clase", s.title)
+            InfoRow("Fecha y hora", formatRange(s, viewModel.zone))
             Text("Capacidad", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md), verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(selected = false, onClick = { capacity = (capacity - 1).coerceAtLeast(session?.enrolled ?: 1) }, label = { Text("-") })
@@ -535,6 +526,25 @@ fun ClassSessionEditScreen(
 
     success?.let {
         AvoqadoSuccessToast(message = it, onDismiss = { success = null; onClose() })
+    }
+}
+
+/** D3: sin clase en pantalla, «Cargando clase...» o, si la lectura falló, el motivo con «Reintentar»; nunca se queda girando. */
+@Composable
+private fun CargandoOAviso(aviso: ClassSessionDetailViewModel.Aviso?, onReintentar: () -> Unit, modifier: Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (aviso == null) {
+            Text("Cargando clase...")
+        } else {
+            AvisoDeLecturaFallida(
+                fallo = aviso.fallo,
+                textos = TextosDeLecturaFallida(
+                    titulo = if (aviso.fallo == FalloDeLectura.SIN_RED) "Sin conexión" else "No se pudo cargar la clase",
+                    texto = aviso.texto,
+                ),
+                onReintentar = onReintentar,
+            )
+        }
     }
 }
 
