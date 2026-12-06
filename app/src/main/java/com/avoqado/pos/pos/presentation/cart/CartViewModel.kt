@@ -278,11 +278,28 @@ data class CartState(
     /** D6: la etiqueta de la llave del PIN, la misma que lee el SERVIDOR: el id del catálogo que viaja o `manual`. */
     val etiquetaDeCuenta: String get() = descuentoDeCatalogoQueViaja ?: "manual"
 
-    /** D6: el PIN que trae el carrito es de ESTE descuento y tiene menos de 6 días (el SERVIDOR lo vence a los 7). */
+    /**
+     * D6: el PIN que trae el carrito es de ESTE descuento y tiene menos de 6 días (el SERVIDOR lo vence a los 7). D21: y de ESTE carrito
+     * con ESTE valor (el SERVIDOR sólo lo gasta así).
+     */
     val pinDeCuentaVigente: Boolean
         get() = descuentoDeCuentaLibre && autorizacionDeCuenta?.let {
-            it.etiqueta == etiquetaDeCuenta && System.currentTimeMillis() - it.emitidoEnMs < com.avoqado.pos.pos.data.model.PIN_DE_CUENTA_VIGENCIA_MS
+            it.etiqueta == etiquetaDeCuenta && it.venta == identidadDeVenta && it.valor == orderDiscount?.let(::valorDelPinDeCuenta) &&
+                System.currentTimeMillis() - it.emitidoEnMs < com.avoqado.pos.pos.data.model.PIN_DE_CUENTA_VIGENCIA_MS
         } == true
+
+    /** D21: el carrito que pidió el PIN que viaja; va en el cuerpo (`ventaDelDescuento`) sólo junto a ese PIN. */
+    val ventaDelDescuentoQueViaja: String? get() = autorizacionDeCuenta?.takeIf { pinDeCuentaVigente }?.venta
+
+    /**
+     * Las líneas que quedan tras quitar renglones. Si no queda ninguna, se sueltan la reserva (la clase sembrada) y, D21 (Codex plan
+     * r1 #3 y r2 #2), el PIN del descuento de cuenta: el siguiente CLIENTE no hereda la aprobación del gerente.
+     */
+    fun conRenglones(restantes: List<CartItem>): CartState = copy(
+        items = restantes,
+        reservationId = if (restantes.isEmpty()) null else reservationId,
+        autorizacionDeCuenta = if (restantes.isEmpty()) null else autorizacionDeCuenta,
+    )
 
     /**
      * 🔴 DINERO (D6). Sin «Aplicar descuentos» ([conPermiso] false) y sin un PIN vigente de ESTE descuento (carrito restaurado, otra
@@ -702,6 +719,21 @@ internal fun CartState.loQueReemplazaElDelCliente(): List<String>? = listOfNotNu
 ).takeIf { it.isNotEmpty() }
 
 /** D2: lo que descontaría [d] (el descuento del cliente) en esta cuenta; el de ahora si ya está puesto (con su monto congelado). */
+/**
+ * 🔴 DINERO (D21, hz:a3cf9914:D21). El valor del descuento de cuenta en la llave del PIN: `p<diezmilésimas de %>` hacia ARRIBA (el
+ * manual admite más decimales que el catálogo: el límite del SERVIDOR nunca queda bajo lo que cobra la caja, Codex plan r2 #1) o
+ * `m<centavos>` con el mismo redondeo de [Discount.calculateDiscount].
+ */
+internal fun valorDelPinDeCuenta(d: Discount): String {
+    val valor = java.math.BigDecimal.valueOf(d.value)
+    return when (d.discountType) {
+        com.avoqado.pos.pos.data.model.DiscountType.PERCENTAGE ->
+            "p" + valor.multiply(java.math.BigDecimal(10000)).setScale(0, java.math.RoundingMode.CEILING).toPlainString()
+        com.avoqado.pos.pos.data.model.DiscountType.FIXED ->
+            "m" + valor.multiply(java.math.BigDecimal(100)).setScale(0, java.math.RoundingMode.HALF_UP).toPlainString()
+    }
+}
+
 internal fun CartState.montoDelDescuentoDelCliente(d: Discount): Int =
     if (descuentoEsDelCliente) orderDiscountCents else copy(orderDiscount = d, descuentoDeCuentaCongelado = null).orderDiscountCents
 
@@ -2195,13 +2227,7 @@ class CartViewModel @Inject constructor(
     }
 
     private fun quitarLineasDePromocion(instanceId: String) {
-        _cartState.update { state ->
-            val restantes = state.items.filterNot { it.promotionInstanceId == instanceId }
-            state.copy(
-                items = restantes,
-                reservationId = if (restantes.isEmpty()) null else state.reservationId,
-            )
-        }
+        _cartState.update { state -> state.conRenglones(state.items.filterNot { it.promotionInstanceId == instanceId }) }
         Log.d("🎁", "Promoción quitada: instancia $instanceId")
     }
 
@@ -2238,17 +2264,9 @@ class CartViewModel @Inject constructor(
             }
             return
         }
-        _cartState.update { state ->
-            val updatedItems = state.items.filter { it.id != itemId }
-            // When an item removal leaves the cart empty, clear the reservationId.
-            // The cart doesn't track which line was the seeded class, so clearing
-            // on empty prevents a stale link to an unrelated order; a partially-emptied
-            // cart preserves the link.
-            state.copy(
-                items = updatedItems,
-                reservationId = if (updatedItems.isEmpty()) null else state.reservationId
-            )
-        }
+        // Vaciar el carrito suelta la reserva y el PIN de cuenta ([CartState.conRenglones]): la clase sembrada no se sabe qué línea
+        // era, y el siguiente cliente no hereda la aprobación del gerente.
+        _cartState.update { state -> state.conRenglones(state.items.filter { it.id != itemId }) }
     }
 
     /**
@@ -2324,15 +2342,7 @@ class CartViewModel @Inject constructor(
         _cartState.update { state ->
             val item = state.items.find { it.id == itemId } ?: return@update state
             if (item.quantity <= 1) {
-                val updatedItems = state.items.filter { it.id != itemId }
-                // When an item removal leaves the cart empty, clear the reservationId.
-                // The cart doesn't track which line was the seeded class, so clearing
-                // on empty prevents a stale link to an unrelated order; a partially-emptied
-                // cart preserves the link.
-                state.copy(
-                    items = updatedItems,
-                    reservationId = if (updatedItems.isEmpty()) null else state.reservationId
-                )
+                state.conRenglones(state.items.filter { it.id != itemId })
             } else {
                 state.copy(
                     items = state.items.map {
@@ -2402,8 +2412,10 @@ class CartViewModel @Inject constructor(
         if (pidiendoPinDeCuenta) return true
         // La misma etiqueta que [CartState.etiquetaDeCuenta] tendrá con artículos; aquí sin depender del monto (Codex r4 #9: en $0).
         val etiqueta = if (ID_DEL_CATALOGO.matches(discount.id)) discount.id else "manual"
-        val llave = "descuento-cuenta:$etiqueta"
+        // D21 (hz:a3cf9914:D21): atado a ESTE carrito y a ESTE valor; el SERVIDOR sólo lo gasta en esta venta con este valor.
         val venta = estado.identidadDeVenta
+        val valor = valorDelPinDeCuenta(discount)
+        val llave = "descuento-venta:$etiqueta:$venta:$valor"
         pidiendoPinDeCuenta = true
         viewModelScope.launch {
             val token = try {
@@ -2419,7 +2431,7 @@ class CartViewModel @Inject constructor(
             // Canceló o venció; o ya es otra venta, o el cobro ya se abrió: no se pone nada.
             if (token == null || _cartState.value.identidadDeVenta != venta || cobroLoImpide()) return@launch
             if (_cartState.value.items.any { it.locked }) return@launch
-            ponerDescuentoDeCuenta(discount, motivo, com.avoqado.pos.pos.data.model.AutorizacionDeCuenta(token, etiqueta))
+            ponerDescuentoDeCuenta(discount, motivo, AutorizacionDeCuenta(token, etiqueta, venta = venta, valor = valor))
         }
         return true
     }
@@ -4214,6 +4226,7 @@ class CartViewModel @Inject constructor(
                 couponCode = venta.couponCode,
                 descuentoDelClienteId = venta.descuentoDelClienteQueViaja,
                 autorizacionDelDescuento = venta.autorizacionQueViaja,
+                ventaDelDescuento = venta.ventaDelDescuentoQueViaja,
                 descuentoDeCatalogoId = venta.descuentoDeCatalogoQueViaja,
                 descuentoDeCatalogoPideAprobacion = venta.orderDiscount?.pideAprobacion == true,
                 // f998c8: el motivo del descuento de la cuenta (o la razón de la cortesía de la cuenta), sólo si es del descuento de ahora.

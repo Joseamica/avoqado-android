@@ -141,13 +141,17 @@ data class AutorizacionDelDescuento(
 
 /**
  * D6 (hz:1d10e3f9:D6): el PIN de un gerente para `discounts:apply` que pidió al TOCAR un descuento de cuenta quien no tiene el permiso,
- * atado a ESE descuento ([etiqueta]: el id del catálogo o `manual`; el SERVIDOR lo emitió con `descuento-cuenta:<etiqueta>`), sin
- * monto, como Square: la cuenta puede crecer. Vive en el carrito (nunca en disco) y viaja en el cuerpo de la venta, que lo reclama.
+ * atado a ESE descuento ([etiqueta]: el id del catálogo o `manual`), sin monto, como Square: la cuenta puede crecer. Vive en el carrito
+ * (nunca en disco) y viaja en el cuerpo de la venta, que lo reclama.
+ * D21 (hz:a3cf9914:D21): también atado a ESE carrito ([venta], su identidad) y a ESE valor ([valor]: `p<diezmilésimas de %>` o
+ * `m<centavos>`); el SERVIDOR lo emitió con `descuento-venta:<etiqueta>:<venta>:<valor>` y sólo lo gasta esa venta con ese valor.
  * [emitidoEnMs]: el SERVIDOR lo vence a los 7 días; la caja deja de usarlo a los 6 ([PIN_DE_CUENTA_VIGENCIA_MS]).
  */
 data class AutorizacionDeCuenta(
     val token: String,
     val etiqueta: String,
+    val venta: String,
+    val valor: String,
     val emitidoEnMs: Long = System.currentTimeMillis(),
 )
 
