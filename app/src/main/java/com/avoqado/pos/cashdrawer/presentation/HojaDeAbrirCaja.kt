@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * La hoja «Abrir caja «X»» y el aviso «La caja «X» está cerrada…» de un cobro que empieza el POS (Task 16, hz:de3ca3e4:D1). Una
@@ -32,6 +33,11 @@ class HojaDeAbrirCaja(private val puerta: PuertaDelCobro, private val scope: Cor
             val antes: EfectivoAntesDeAbrir? = null,
             val abriendo: Boolean = false,
             val error: String? = null,
+            /**
+             * vc-r3-final #4: todavía no se sabe lo cobrado antes de abrir (la consulta tiene su tope de 4 s y, sin respuesta, la cola
+             * del aparato). Mientras, el botón dice «Revisando…» y no abre: la CAJERA no puede meter en el fondo lo que se suma solo.
+             */
+            val revisando: Boolean = true,
         ) : Estado {
             val titulo: String get() = PuertaDeLaCaja.tituloAbrir(nombre)
             val linea: String? get() = PuertaDeLaCaja.lineaAntesDeAbrir(antes)
@@ -76,18 +82,29 @@ class HojaDeAbrirCaja(private val puerta: PuertaDelCobro, private val scope: Cor
         }
     }
 
-    /** La línea «antes de abrir» llega DESPUÉS de pintar la hoja: la puerta no espera a la red. */
+    /**
+     * La línea «antes de abrir» llega DESPUÉS de pintar la hoja: la puerta no espera a la red. Con o sin línea, al llegar la respuesta
+     * (o vencer el tope) el botón se habilita (vc-r3-final #4). El repositorio ya pone el tope de 4 s a la consulta y, sin respuesta,
+     * usa la cola del aparato; [TOPE_DE_LA_REVISION_MS] es el cinturón para que la hoja nunca se quede en «Revisando…».
+     */
     private fun cargarLoDeAntes(llave: Any?) {
         scope.launch {
-            val antes = runCatching { puerta.efectivoAntesDeAbrir() }.getOrNull() ?: return@launch
+            val antes = try {
+                withTimeoutOrNull(TOPE_DE_LA_REVISION_MS) { puerta.efectivoAntesDeAbrir() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             val actual = _estado.value as? Estado.Pidiendo ?: return@launch
-            if (actual.llave == llave && actual.antes == null) _estado.value = actual.copy(antes = antes)
+            if (actual.llave != llave || !actual.revisando) return@launch
+            _estado.value = actual.copy(antes = actual.antes ?: antes, revisando = false)
         }
     }
 
     fun abrir(fondoCents: Int) {
         val pidiendo = _estado.value as? Estado.Pidiendo ?: return
-        if (pidiendo.abriendo) return
+        if (pidiendo.abriendo || pidiendo.revisando) return
         _estado.value = pidiendo.copy(abriendo = true, error = null)
         scope.launch {
             val error = try {
@@ -120,5 +137,10 @@ class HojaDeAbrirCaja(private val puerta: PuertaDelCobro, private val scope: Cor
     fun descartar() {
         _estado.value = null
         alAbrir = null
+    }
+
+    companion object {
+        /** El tope de la consulta del repositorio (4 s) más un margen: después de esto la hoja abre sin la línea. */
+        internal const val TOPE_DE_LA_REVISION_MS = 6_000L
     }
 }

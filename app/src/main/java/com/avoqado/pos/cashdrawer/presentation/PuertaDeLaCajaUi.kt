@@ -27,6 +27,7 @@ fun PuertaDeLaCajaUi(
             etiquetaDelCampo = estado.etiquetaDelFondo ?: "Monto inicial ($)",
             abriendo = estado.abriendo,
             error = estado.error,
+            revisando = estado.revisando,
         )
         is HojaDeAbrirCaja.Estado.Avisando -> AvoqadoDialog(
             title = "Caja cerrada",

@@ -40,6 +40,8 @@ fun OpenDrawerSheet(
     etiquetaDelCampo: String = "Monto inicial ($)",
     abriendo: Boolean = false,
     error: String? = null,
+    /** vc-r3-final #4: todavía no se sabe lo cobrado antes de abrir: el botón dice «Revisando…» y no se puede tocar. */
+    revisando: Boolean = false,
 ) {
     var amountText by remember { mutableStateOf("") }
 
@@ -116,7 +118,7 @@ fun OpenDrawerSheet(
                     val cents = (amount * 100).roundToInt() // Codex 3ª: toInt() truncaba centavos al abrir
                     onConfirm(cents)
                 },
-                enabled = !abriendo && amountText.isNotBlank() && (amountText.toDoubleOrNull() ?: 0.0) >= 0,
+                enabled = !abriendo && !revisando && amountText.isNotBlank() && (amountText.toDoubleOrNull() ?: 0.0) >= 0,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -127,7 +129,7 @@ fun OpenDrawerSheet(
                     .height(48.dp),
             ) {
                 Text(
-                    text = "Abrir caja",
+                    text = if (revisando) "Revisando…" else "Abrir caja",
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
