@@ -318,6 +318,12 @@ class PaymentSyncService @Inject constructor(
     private var connectivityJob: Job? = null
     /** hz:77672fb6:D6: el único despertar programado para cuando vence la pausa de la fila que detuvo la pasada. */
     private var despertarJob: Job? = null
+    /**
+     * D6: hasta cuándo debe despertarse la cola (reloj de [ahora]). Lo fija la última pasada COMPLETA y sobrevive a las que fallan,
+     * a las que ceden el turno a una pedida y a un despertar que no pudo arrancar (Codex r3 #1): la siguiente pasada que termine lo
+     * vuelve a armar. Se borra con el ciclo.
+     */
+    private var venceElDespertar: Long? = null
 
     /**
      * D67 (Codex r3 #1, misma familia por tercera vez): la generación de sesión con que arrancó la pasada. Los envíos de la cola
@@ -349,6 +355,7 @@ class PaymentSyncService @Inject constructor(
     internal fun usarContextoDeSincronizacion(contexto: kotlin.coroutines.CoroutineContext) {
         syncCycle++
         syncRequested = null
+        venceElDespertar = null
         syncJob = null
         syncScope.cancel()
         syncScope = CoroutineScope(SupervisorJob() + contexto)
@@ -446,6 +453,7 @@ class PaymentSyncService @Inject constructor(
         isStarted = false
         syncCycle++
         syncRequested = null
+        venceElDespertar = null
         val stoppingJob = syncJob
         syncJob = null
         Log.d(TAG, "Stopping payment sync service")
@@ -518,19 +526,23 @@ class PaymentSyncService @Inject constructor(
      * pasada de siempre (el FIFO, la pausa y las barreras no cambian). Sin tormenta: cada intento fallido alarga la pausa (2, 4, 8…
      * 30 s) y en el tope la fila va a revisión y deja de estar en pausa, así que ya no se programa nada.
      *
-     * Lo programa el FINALIZADOR de una pasada que terminó sin error (Codex r2 #1: desde dentro, la alarma corta la veía activa y se
-     * descartaba), y esa pasada reemplaza o cancela el anterior aunque no programe otro (r1 #6); una pasada con error no lo toca
-     * (r2 #2). Al vencer, bajo el candado: sigue siendo el despertar vigente (r2 #3), hay red y SERVIDOR vivo leídos ahí (r2 #4),
-     * mismo ciclo, alcance y sesión, y no hay pasada en curso (r1 #5: ésa reprograma al terminar). Arranca la pasada sellada con la
-     * generación de la que lo pidió: si entretanto entró otra persona, D80 no deja salir nada con su sesión (r1 #1, r2 #5).
+     * Lo arma el FINALIZADOR de cada pasada que no cede el turno (Codex r2 #1: desde dentro, la alarma corta la veía activa y se
+     * descartaba) con [venceElDespertar]: una pasada completa lo fija (y lo borra si nada quedó en pausa, r1 #6); una con error lo
+     * conserva (r2 #2, r3 #1) y, si ya venció, espera la pausa máxima, así un error local que no se quita no hace tormenta. Al vencer,
+     * bajo el candado: sigue siendo el despertar vigente (r2 #3), hay red y SERVIDOR vivo leídos ahí (r2 #4), mismo ciclo, alcance y
+     * sesión, y no hay pasada sin finalizar (r1 #5 y r3 #2: ésa lo vuelve a armar). Arranca la pasada sellada con la generación de la
+     * que lo pidió: si entretanto entró otra persona, D80 no deja salir nada con su sesión (r1 #1, r2 #5).
      */
     @Synchronized
-    private fun programarDespertar(vence: Long?, scope: CoroutineScope, cycle: Long, contexto: SyncContext, sello: Long) {
+    private fun programarDespertar(completa: Boolean, scope: CoroutineScope, cycle: Long, contexto: SyncContext, sello: Long) {
         if (!isStarted || syncCycle != cycle || syncScope !== scope) return
         despertarJob?.cancel()
         despertarJob = null
-        if (vence == null || syncContext() != contexto) return
-        val espera = (vence - ahora()).coerceAtLeast(1)
+        val fijado = venceElDespertar
+        if (fijado == null || syncContext() != contexto) return
+        val ahora = ahora()
+        val vence = if (completa || fijado > ahora) fijado else ahora + calculateBackoff(MAX_RETRIES)
+        val espera = (vence - ahora).coerceAtLeast(1)
         Log.d(TAG, "⏰ La cola se despierta sola en $espera ms, al vencer la pausa entre reintentos")
         // UNDISPATCHED: la cuenta empieza AQUÍ, no cuando el despachador lo atienda.
         despertarJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -541,7 +553,7 @@ class PaymentSyncService @Inject constructor(
                     despertarJob = null
                     if (isStarted && syncCycle == cycle && syncScope === scope && syncContext() == contexto &&
                         connectivityMonitor.isConnected.value && connectivityMonitor.isServerReachable.value &&
-                        syncJob?.isActive != true
+                        syncJob == null // `null` sólo lo deja el finalizador: una pasada ya terminada pero sin finalizar cuenta (r3 #2)
                     ) arrancarPasada(sello)
                 }
             }
@@ -828,10 +840,13 @@ class PaymentSyncService @Inject constructor(
                 val wake = pedida != null && syncContext() == pedida && cause == null && !job.isCancelled &&
                     syncScope === scope && scope.isActive && syncCycle == cycle
                 syncRequested = null
+                // D6: sólo una pasada completa sabe qué quedó en pausa; la que falló conserva el despertar de antes.
+                val terminoSinCancelar = cause == null && !job.isCancelled && syncScope === scope && syncCycle == cycle
+                if (terminoSinCancelar && pedido.completa) venceElDespertar = pedido.vence
                 // The Job is REALLY completed and released here, never merely in its still-active finally.
                 if (wake) syncNow()
-                // D6: ya sin pasada activa. La pedida por `syncRequested` vuelve a mirar la cola y decide al terminar.
-                else if (cause == null && !job.isCancelled && pedido.completa) programarDespertar(pedido.vence, scope, cycle, context, sello)
+                // D6: ya sin pasada activa. La pedida por `syncRequested` hereda el despertar y lo arma al terminar.
+                else if (terminoSinCancelar) programarDespertar(pedido.completa, scope, cycle, context, sello)
             }
         }
         job.start()

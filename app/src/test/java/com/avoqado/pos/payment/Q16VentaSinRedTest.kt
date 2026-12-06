@@ -788,4 +788,60 @@ class Q16VentaSinRedTest {
             f.service.stop()
         }
     }
+
+    @Test fun `C21 la pasada que cede el turno y la pedida que falla no pierden el despertar`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            val puerta = CompletableDeferred<Unit>()
+            coEvery { f.drawer.sincronizarCajonPrimero() } coAnswers { if (!puerta.isCompleted) puerta.await(); true }
+            var limpiezas = 0
+            coEvery { f.dao.deleteSynced(any()) } coAnswers { if (++limpiezas == 2) throw IllegalStateException("disco ocupado") }
+            f.service.start() // la pasada que va a recibir el 408 se queda en el cajón
+            f.service.syncNow() // y mientras tanto alguien pide otra (otra venta, «Sí, se cobró»)
+            puerta.complete(Unit)
+            runBlocking { f.service.esperarSincronizacionActualQ16() } // 408 y cede el turno
+            // La pedida arranca en el hilo donde terminó la primera (tras su envío): se espera a que truene y a su final.
+            val hasta = System.currentTimeMillis() + 5_000L
+            while (limpiezas < 2 && System.currentTimeMillis() < hasta) Thread.sleep(5)
+            runBlocking { f.service.esperarSincronizacionActualQ16() }
+            assertEquals(2, limpiezas)
+            assertEquals(1, f.intentos(key))
+            falso.rechazosDelCamino.clear()
+            f.avanzar(reloj, 1_999L)
+            assertEquals("PENDING", f.row(key)["syncStatus"])
+            f.avanzar(reloj, 1L)
+            assertEquals("se despierta al vencer la pausa aunque la última pasada fallara", "SYNCED", f.row(key)["syncStatus"])
+            f.service.stop()
+        }
+    }
+
+    @Test fun `C22 un despertar que encuentra una pasada en curso que luego falla vuelve a armarse sin tormenta`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() } // despertar a los 2 s
+            falso.rechazosDelCamino.clear()
+            val puerta = CompletableDeferred<Unit>()
+            coEvery { f.drawer.sincronizarCajonPrimero() } coAnswers { if (!puerta.isCompleted) puerta.await(); true }
+            var falla = true
+            coEvery { f.dao.deleteSynced(any()) } coAnswers { if (falla) { falla = false; throw IllegalStateException("disco ocupado") } }
+            reloj.advanceTimeBy(1_000L)
+            f.service.syncNow() // otra pasada arranca y se queda en el cajón
+            reloj.advanceTimeBy(1_000L); reloj.runCurrent() // vence la pausa con esa pasada en curso: el despertar no arranca otra
+            puerta.complete(Unit) // y esa pasada truena al limpiar, con la pausa ya vencida
+            runBlocking { f.service.esperarSincronizacionActualQ16() }
+            assertEquals("PENDING", f.row(key)["syncStatus"])
+            io.mockk.clearMocks(f.dao, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+            f.avanzar(reloj, 29_999L)
+            io.mockk.coVerify(exactly = 0) { f.dao.deleteSynced(any()) } // ni una pasada antes de la pausa máxima
+            f.avanzar(reloj, 1L)
+            assertEquals("vuelve a intentar a los 30 s, no a los 15 min", "SYNCED", f.row(key)["syncStatus"])
+            f.service.stop()
+        }
+    }
 }
