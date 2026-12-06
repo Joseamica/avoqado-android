@@ -194,10 +194,12 @@ class CompraMinimaDelDescuentoTest {
     }
 
     @Test
-    fun `D19 r7 - si dormia al primer cobro sigue dormido, y sin descuento o sin minimo no cambia nada`() {
-        val dormida = venta(linea(150, "a"), linea(150, "b"), linea(150, "c"))
-        assertTrue(dormida.conMinimoYaMedido() === dormida)
-        assertEquals(0, dormida.copy(items = dormida.items.drop(1)).conMinimoYaMedido().orderDiscountCents)
+    fun `D19 r8 3 - si dormia al primer cobro sale de la venta con su motivo, y sin descuento o sin minimo no cambia nada`() {
+        val dormida = venta(linea(150, "a"), linea(150, "b"), linea(150, "c")).copy(orderDiscountReason = "Queja del cliente")
+        val medida = dormida.conMinimoYaMedido()
+        assertNull(medida.orderDiscount)
+        assertNull(medida.orderDiscountReason)
+        assertEquals(45000, medida.totalCents)
         val sinDescuento = CartState(items = listOf(linea(600)))
         assertTrue(sinDescuento.conMinimoYaMedido() === sinDescuento)
         val sinMinimo = venta(linea(200), descuento = arribaDe500.copy(minPurchaseAmount = null))

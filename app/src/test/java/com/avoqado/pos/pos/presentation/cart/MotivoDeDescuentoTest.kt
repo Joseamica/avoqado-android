@@ -217,4 +217,16 @@ class MotivoDeDescuentoTest {
         val foto = Json { ignoreUnknownKeys = true }.decodeFromString(com.avoqado.pos.giftcards.domain.FotoDeLaVenta.serializer(), vieja)
         assertNull(foto.orderDiscountReason)
     }
+
+    @Test
+    fun `P1 D19 Codex r8 5 - un descuento de la cuenta dormido y sin motivo tambien lo pide antes de cobrar, y el motivo no viaja mientras duerme`() {
+        // Una venta de $100 con «10 % arriba de $500» restaurada de antes del motivo: duerme, pero «Revisa el precio» puede despertarla
+        // dentro del cobro, que ya no vuelve a preguntar.
+        val dormida = CartState(items = listOf(linea()), orderDiscount = diezPorCiento.copy(minPurchaseAmount = 500.0))
+        assertTrue(dormida.descuentoDeCuentaDormido)
+        assertEquals(listOf("Cuenta · 10% frecuente"), dormida.descuentosSinMotivo(prendido))
+        val conMotivo = dormida.copy(orderDiscountReason = "Queja del cliente")
+        assertTrue(conMotivo.descuentosSinMotivo(prendido).isEmpty())
+        assertNull(conMotivo.motivoDeCuentaQueViaja)
+    }
 }

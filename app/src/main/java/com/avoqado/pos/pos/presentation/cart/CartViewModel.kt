@@ -400,9 +400,11 @@ data class CartState(
     val descuentoDeCuentaDormido: Boolean get() = faltaParaElMinimoDeCuentaCents > 0
 
     /**
-     * D19 (Codex r1 #5 y r7 #5): una venta que vuelve de la app de antes («Recuperar venta») trae el descuento sin su «Compra mínima».
-     * Sólo al RESTAURAR, y sólo LLENA el mínimo que falta: nunca toca una venta abierta (D13: el mínimo nuevo del panel cuenta para la
-     * venta siguiente; Codex r7 #1) ni el descuento del cliente, que comparte el id del catálogo pero no tiene mínimo (Codex r2 #6).
+     * D19 (Codex r1 #5 y r7 #5): una venta que vuelve de la app de antes («Recuperar venta», una foto sin [FotoDeLaVenta.minimoConocido])
+     * trae el descuento sin su «Compra mínima». Sólo al RESTAURAR esa foto, y sólo LLENA el mínimo que falta: nunca toca una venta abierta
+     * (D13: el mínimo nuevo del panel cuenta para la venta siguiente; Codex r7 #1 y r8 #2) ni el descuento del cliente, que comparte el id
+     * del catálogo pero no tiene mínimo (Codex r2 #6). «Carritos guardados» es otra regla, de antes: toma el descuento VIVO entero
+     * ([descuentoDeCuentaRestaurado]).
      */
     fun conMinimoDelCatalogo(catalogo: List<Discount>): CartState {
         val puesto = orderDiscount?.takeIf { it.minPurchaseAmount == null && !descuentoEsDelCliente } ?: return this
@@ -412,13 +414,16 @@ data class CartState(
 
     /**
      * 🔴 DINERO (D19, ajuste r7 del 6-dic). El mínimo se mide sólo ANTES del primer cobro. Desde que la venta tiene un abono, el descuento
-     * queda como se cobró: si aplicaba, sigue aplicado en lo que falta aunque lo que falta quede bajo el mínimo (cada producto paga su
-     * parte, como Square al dividir por artículo); si dormía, sigue dormido (lo que falta sólo baja). Antes «Por producto» volvía a
-     * medir el mínimo con lo que quedaba y lo colapsaba en «Saldo pendiente» (Codex r7 #3).
+     * queda como se cobró y ya no hay mínimo que medir: si aplicaba, sigue aplicado en lo que falta aunque lo que falta quede bajo el
+     * mínimo (cada producto paga su parte, como Square al dividir por artículo; antes «Por producto» lo colapsaba en «Saldo pendiente»,
+     * Codex r7 #3); si dormía, sale de la venta con su motivo: no rebajó lo cobrado y no puede despertar con lo que falta (subir una
+     * cantidad, quitar una cortesía; Codex r8 #3).
      */
-    fun conMinimoYaMedido(): CartState =
-        orderDiscount?.takeIf { it.minPurchaseAmount != null && !descuentoDeCuentaDormido }
-            ?.let { copy(orderDiscount = it.copy(minPurchaseAmount = null)) } ?: this
+    fun conMinimoYaMedido(): CartState {
+        val descuento = orderDiscount?.takeIf { it.minPurchaseAmount != null } ?: return this
+        return if (descuentoDeCuentaDormido) copy(orderDiscount = null, orderDiscountReason = null, orderDiscountReasonComment = null)
+        else copy(orderDiscount = descuento.copy(minPurchaseAmount = null))
+    }
 
     /** Lo que se pinta como "Descuento": línea + orden, juntos. */
     val discountCents: Int get() = itemDiscountCents + orderDiscountCents
@@ -2843,8 +2848,7 @@ class CartViewModel @Inject constructor(
             return CobroAplicado(RamaCobro.PAGO_COMPLETO, false, null, aplicadoAlCarritoActual = false)
         }
         val referralPendiente = snapshotReferralPendiente()
-        // D19 (ajuste r7): desde este abono el mínimo ya no se vuelve a medir. ANTES de los precios corregidos: se mide lo que se cobró.
-        _cartState.update { it.copy(carritoGuardadoId = null).conMinimoYaMedido() }
+        _cartState.update { it.copy(carritoGuardadoId = null) }
         // 🔴 «Se cobra el precio que vio el cliente»: el carrito de ESTA venta queda con el precio de la orden, y su descuento de
         // cuenta como quedó en ella. ANTES de quitar lo pagado: la huella es de la venta completa, y lo que quede es un subconjunto.
         if (cambiosDePrecio.isNotEmpty()) {
@@ -2852,6 +2856,10 @@ class CartViewModel @Inject constructor(
                 it.copy(items = aplicarCambiosDePrecio(it.items, cambiosDePrecio), descuentoDeCuentaCongelado = descuentoDeCuentaCongelado)
             }
         }
+        // D19 (ajuste r7): desde este abono el mínimo ya no se vuelve a medir. DESPUÉS de los precios corregidos y ANTES de quitar lo
+        // pagado: se mide la venta completa con el precio que se cobró (Codex r8 #1: con el precio viejo, «Revisa el precio» dejaba dormido
+        // un descuento que sí se cobró, y lo que faltaba se colapsaba en «Saldo pendiente»).
+        _cartState.update { it.conMinimoYaMedido() }
         // 🔴 El premio ya se canjeó (o no) sobre la ORDEN entera al crearla. Lo que quede por cobrar
         // descuenta lo que el servidor CONFIRMÓ, nunca un estimado nuevo sobre los renglones que quedan
         // (hallazgo P1 de Codex, 27-sep): un monto fijo con lo confirmado, o nada si lo rechazó.
@@ -4573,7 +4581,8 @@ class CartViewModel @Inject constructor(
         // El cliente primero (sus efectos tocan el carrito vacío de ahora) y luego la venta tal como era: marca, PIN y «quitados» (D2).
         setSelectedCustomer(foto.clienteId, foto.clienteNombre, foto.clienteDescuento)
         // D19 (Codex r7 #5): como «Carritos guardados», la venta que vuelve toma el mínimo que la caja ya conoce.
-        _cartState.value = foto.aCartState().conMinimoDelCatalogo(discountsRepository.discounts.value)
+        // D19 (Codex r8 #2): sólo una foto de la app de antes toma el mínimo del catálogo; la de esta versión vuelve tal cual (D13).
+        _cartState.value = foto.aCartState().let { if (foto.minimoConocido) it else it.conMinimoDelCatalogo(discountsRepository.discounts.value) }
         _pendingSplitOrder.value = null
         return true
     }

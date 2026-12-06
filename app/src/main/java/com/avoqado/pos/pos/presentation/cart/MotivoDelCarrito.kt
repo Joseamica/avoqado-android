@@ -24,9 +24,12 @@ val CartItem.descuentoPideMotivo: Boolean
  * su motivo).
  */
 val CartState.cuentaPideMotivo: Boolean
+    get() = cuentaLaEligioUnaPersona && orderDiscountCents > 0
+
+private val CartState.cuentaLaEligioUnaPersona: Boolean
     get() = orderDiscount?.let {
         it.couponCode.isNullOrBlank() && it.source == null && !it.id.startsWith(CORTESIA_DE_CUENTA_PREFIJO)
-    } == true && orderDiscountCents > 0
+    } == true
 
 /** El id con que nace la cortesía de toda la cuenta (`ShortcutsGridView`, «Cortesía»). */
 const val CORTESIA_DE_CUENTA_PREFIJO = "cortesia_"
@@ -54,7 +57,10 @@ fun CartState.descuentosSinMotivo(motivos: MotivosDeDescuento): List<String> {
         val cual = if (item.priceAdjustment != null) "Ajuste de precio" else item.itemDiscountName ?: "Descuento"
         "${item.name} · $cual"
     }
-    val cuenta = if (cuentaPideMotivo && orderDiscountReason.isNullOrBlank()) listOf("Cuenta · ${orderDiscount?.name ?: "Descuento"}") else emptyList()
+    // D19 (Codex r8 #5): también el dormido. «Revisa el precio» puede despertarlo dentro del cobro, que ya no vuelve a preguntar; su motivo
+    // no viaja mientras duerme ([motivoDeCuentaQueViaja]).
+    val cuentaSinMotivo = cuentaLaEligioUnaPersona && (orderDiscountCents > 0 || descuentoDeCuentaDormido) && orderDiscountReason.isNullOrBlank()
+    val cuenta = if (cuentaSinMotivo) listOf("Cuenta · ${orderDiscount?.name ?: "Descuento"}") else emptyList()
     return lineas + cuenta
 }
 
