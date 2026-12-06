@@ -336,4 +336,21 @@ class CashDrawerRepositoryCajasTest {
         assertEquals(barra, dao.sessions["srv-B"]?.cajaId)
         assertEquals("srv-B", dao.events["ev-B"]?.sessionId)
     }
+
+    // MARK: - vc-r3-final #6: la venta se anota en la caja con que EMPEZÓ el cobro
+
+    @Test
+    fun `P1 la venta se anota en la caja del cobro y no en la de hoy`() = runTest {
+        val dao = FakeCashDrawerDao().apply { conLaPrincipalAbierta() }
+        val repo = repo(dao, Servidor())
+        // Hoy el aparato está en «Ninguna»; el cobro empezó en la principal (abierta) y su pago viajó con PRINCIPAL.
+        repo.cajaDelAparato = { com.avoqado.pos.cashdrawer.data.CajaDelAparato(nombre = "Ninguna", ninguna = true) }
+        repo.addCashSale(8_000, orderId = null, llaveDelCobro = "llave-1", cajaDelCobro = "PRINCIPAL")
+        assertEquals("srv-P", dao.events.values.single { it.type == "CASH_SALE" }.sessionId)
+
+        // Y al revés: el cobro empezó en «Ninguna» y hoy el aparato está en la principal: no se anota en ninguna gaveta.
+        repo.cajaDelAparato = { null }
+        repo.addCashSale(8_000, orderId = null, llaveDelCobro = "llave-2", cajaDelCobro = "NINGUNA")
+        assertEquals(1, dao.events.values.count { it.type == "CASH_SALE" })
+    }
 }

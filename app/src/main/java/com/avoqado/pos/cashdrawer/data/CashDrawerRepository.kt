@@ -2860,11 +2860,22 @@ class CashDrawerRepository @Inject constructor(
         llaveDelCobro: String? = null,
         /** Redondeo de efectivo: la parte de [amountCents] que es ajuste de caja (con signo); [amountCents] ya la incluye. */
         roundingCents: Int = 0,
+        /**
+         * 🔴 vc-r3-final #6: la caja del aparato con que EMPEZÓ el cobro (`PRINCIPAL`, `NINGUNA` o el id), la misma que viajó en el pago.
+         * La venta se anota en la gaveta de ESA caja, nunca en la de hoy: si el DUEÑO cambió el aparato a media venta, un cobro sin caja
+         * sumaba a la principal. null = el aparato no la conocía: la de hoy, como antes.
+         */
+        cajaDelCobro: String? = null,
     ): CashDrawerEventEntity? {
         val capturedVenueId = venueId ?: this.venueId
         val capturedStaffId = staffId ?: this.staffId
         val capturedStaffName = staffName ?: this.staffName
-        val session = sesionAbiertaDelAparato(capturedVenueId) ?: return null
+        val session = when (val caja = cajaDelCobro?.takeIf { it.isNotBlank() }) {
+            null -> sesionAbiertaDelAparato(capturedVenueId)
+            CAJA_NINGUNA -> null
+            CAJA_PRINCIPAL -> dao.getOpenSession(capturedVenueId, null)
+            else -> dao.getOpenSession(capturedVenueId, caja)
+        } ?: return null
         val id = llaveDelCobro?.takeIf { it.isNotBlank() }?.let { idDeLaVentaEnEfectivo(it) } ?: UUID.randomUUID().toString()
         val event = CashDrawerEventEntity(
             id = id,

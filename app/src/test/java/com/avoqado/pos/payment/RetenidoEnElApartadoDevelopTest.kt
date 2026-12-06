@@ -226,7 +226,7 @@ class RetenidoEnElApartadoDevelopTest {
             assertEquals(nueva, vm.state.value)
             assertEquals(1, f.cajon.events.size)
             assertEquals("A queda completa en SU cajon aunque B este en pantalla", RETENIDO, f.cajon.events.values.single().amountCents)
-            coVerify(exactly = 0) { f.drawer.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+            coVerify(exactly = 0) { f.drawer.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
         }
     }
 
@@ -234,7 +234,7 @@ class RetenidoEnElApartadoDevelopTest {
         Fixture().use { f ->
             val vm = f.vm()
             val anotado = CompletableDeferred<Int>()
-            coEvery { f.drawer.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } answers {
+            coEvery { f.drawer.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } answers {
                 anotado.complete(firstArg()); null
             }
             vm.startPaymentFlow(carrito(RETENIDO), resumeOrderId = ORDEN, origen = OrigenDelCobro.PEDIDO_EN_LINEA)
@@ -253,7 +253,7 @@ class RetenidoEnElApartadoDevelopTest {
             assertEquals(nueva, vm.state.value)
             assertEquals("sin apartado el escritor legado tambien conserva terceros", RETENIDO, importe)
             assertTrue("la salida del apartado no anota este tipo: no hay dos escritores", f.cajon.events.isEmpty())
-            coVerify(exactly = 1) { f.drawer.addCashSale(any(), ORDEN, VENUE, "staff-1", any(), llaveDelCobro = any()) }
+            coVerify(exactly = 1) { f.drawer.addCashSale(any(), ORDEN, VENUE, "staff-1", any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
         }
     }
 

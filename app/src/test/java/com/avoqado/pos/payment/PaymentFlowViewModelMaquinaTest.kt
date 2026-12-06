@@ -420,7 +420,7 @@ class PaymentFlowViewModelMaquinaTest {
         assertEquals(ColaDelCobro.Maquina(ref), exito.colaDelCobro)
         assertEquals(0, vm.consumeCompletion()!!.remainingBalanceCents)
         coVerify(exactly = 0) { printerService.openCashDrawer(any()) }
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     @Test

@@ -177,9 +177,9 @@ class H2H3TenderCaptureTest {
         }
         val realDrawer = CashDrawerRepository(drawerDao, secureStorage, client, sinCobrosEnCola(), conectividadDePrueba())
         drawerDao.sessions["drawer-A"] = sesionLocal("drawer-A", openedAt = 1L)
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } coAnswers {
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } coAnswers {
             drawerStarted = true
-            try { realDrawer.addCashSale(firstArg(), secondArg(), arg(2), arg(3), arg(4), arg(5)) }
+            try { realDrawer.addCashSale(firstArg(), secondArg(), arg(2), arg(3), arg(4), arg(5), arg(6), arg(7)) }
             finally { drawerFinished.complete(Unit) }
         }
         coEvery { kdsRepository.createOrder(any(), any(), any(), any()) } returns Result.success(Unit)
@@ -487,6 +487,21 @@ class H2H3TenderCaptureTest {
         assertEquals("caja-barra", rows.values.single().cajaDelCobro)
     }
 
+    /**
+     * vc-r3-final #6: **CAJERA** empieza un cobro con el aparato en «Ninguna» → **DUEÑO** lo pasa a la principal, ya abierta → ella
+     * termina con «Efectivo» del catálogo. El pago va sin caja, y la anotación local tampoco suma los $45 a la principal.
+     */
+    @Test fun `P1 la venta del catalogo que empezo en Ninguna no suma a la principal aunque el aparato cambie a media venta`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        conCajaDelAparato(com.avoqado.pos.cashdrawer.data.CajaDelAparato(nombre = "Ninguna", ninguna = true))
+        open()
+        cajaVigente = principal
+        viewModel.confirmManualChoice(ManualPaymentChoice.Tender(tender(true)))
+        finishCash()
+        assertTrue("la principal no recibe la venta de un cobro sin caja", ventasDelCajon().isEmpty())
+        assertEquals("NINGUNA", rows.values.single().cajaDelCobro)
+    }
+
     @Test fun `sin caja conocida (SERVIDOR viejo) ni la fila ni el PAY_CASH llevan el campo`() = runTest {
         coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
         conCajaDelAparato(null)
@@ -712,7 +727,7 @@ class H2H3TenderCaptureTest {
         assertEquals("la cajera de A, aunque la sesión ya sea de Bea", "Ana Original", event.staffName); assertEquals(4500, event.amountCents)
         assertTrue(drawerDao.events.values.none { it.venueId == "venue-B" })
         assertTrue("sin el POST de compatibilidad (N3)", drawerPushes.isEmpty())
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
     @Test fun `zero cash still creates no event or push`() = runTest {
         viewModel.processCashPayment(0); finishCash(); assertDrawer(0)
