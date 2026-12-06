@@ -57,8 +57,9 @@ class PagarDespuesFilaTest {
         PayLaterQueue(disco.context, ordenes, storage, SavedCartsRepository(copias.context), mockk(relaxed = true), marcas)
             .apply { io = Dispatchers.Unconfined }
 
-    private fun responde(code: Int, body: String, contentType: String = "application/json") {
-        coEvery { ordenes.enviarPagarDespues(any(), any()) } returns OrderRepository.RespuestaCruda(code, contentType, null, body)
+    /** [cid] = el `X-Correlation-ID` que el SERVIDOR pone en cada respuesta; null = la contestó un intermediario (hz:77672fb6:D3). */
+    private fun responde(code: Int, body: String, contentType: String = "application/json", cid: String? = "cid") {
+        coEvery { ordenes.enviarPagarDespues(any(), any()) } returns OrderRepository.RespuestaCruda(code, contentType, null, body, cid)
     }
 
     private fun creada(total: String? = "100.0") =
@@ -66,7 +67,8 @@ class PagarDespuesFilaTest {
 
     // MARK: - Cómo se lee la respuesta
 
-    private fun lee(code: Int, body: String, ct: String = "application/json") = OrderRepository.leerPagarDespues(code, ct, null, body)
+    private fun lee(code: Int, body: String, ct: String = "application/json", cid: String? = "cid") =
+        OrderRepository.leerPagarDespues(code, ct, null, cid, body)
 
     @Test
     fun `un 2xx sin order id no es una cuenta creada - sigue pendiente`() {
@@ -91,6 +93,19 @@ class PagarDespuesFilaTest {
         assertTrue(lee(408, """{"message":"x"}""") is DesenlacePagarDespues.Pendiente)
         assertTrue(lee(429, """{"message":"x"}""") is DesenlacePagarDespues.Pendiente)
         assertTrue(lee(404, "<html>ngrok</html>", "text/html") is DesenlacePagarDespues.Pendiente)
+    }
+
+    @Test
+    fun `D3 un 4xx en JSON sin X-Correlation-ID lo contesto un intermediario - sigue pendiente, no es un rechazo`() {
+        // hz:77672fb6:D3: el 404 en JSON de un proxy no prueba que la cuenta no exista (la respuesta del primer intento pudo perderse).
+        for (code in listOf(400, 403, 404, 409)) {
+            assertTrue("$code sin marca", lee(code, """{"message":"Not Found"}""", cid = null) is DesenlacePagarDespues.Pendiente)
+            assertTrue("$code con marca vacía", lee(code, """{"message":"Not Found"}""", cid = " ") is DesenlacePagarDespues.Pendiente)
+        }
+        // Con la marca del SERVIDOR, el mismo 404 sí es un rechazo de la API; y el 401 sigue siendo la sesión, con o sin marca.
+        assertTrue(lee(404, """{"message":"Cliente no encontrado"}""") is DesenlacePagarDespues.Rechazada)
+        assertTrue(lee(403, """{"message":"Sin permiso"}""") is DesenlacePagarDespues.Rechazada)
+        assertTrue(lee(401, """{"message":"Token has expired"}""", cid = null) is DesenlacePagarDespues.SesionVencida)
     }
 
     @Test
@@ -129,6 +144,34 @@ class PagarDespuesFilaTest {
 
             assertTrue("la petición se cortó: sin respuesta, no un 403", error is java.io.IOException)
             assertEquals(2, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `D3 el cable - enviarPagarDespues lee el X-Correlation-ID del SERVIDOR, y sin el queda null`() = runTest {
+        val server = okhttp3.mockwebserver.MockWebServer().apply { start() }
+        try {
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(404).setHeader("X-Correlation-ID", "abc-123")
+                .setHeader("Content-Type", "application/json").setBody("""{"message":"Cliente no encontrado"}"""))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(404)
+                .setHeader("Content-Type", "application/json").setBody("""{"message":"Not Found"}"""))
+            every { storage.accessToken } returns "token-QA"
+            val repositorio = OrderRepository(storage, okhttp3.OkHttpClient()).apply {
+                baseUrl = server.url("/api/v1").toString().trimEnd('/')
+            }
+
+            val deLaApi = repositorio.enviarPagarDespues("venue-A", """{"externalId":"pay-later:1"}""")
+            val delCamino = repositorio.enviarPagarDespues("venue-A", """{"externalId":"pay-later:1"}""")
+
+            assertEquals("abc-123", deLaApi.correlationId)
+            assertNull(delCamino.correlationId)
+            val leer = { r: OrderRepository.RespuestaCruda ->
+                OrderRepository.leerPagarDespues(r.code, r.contentType, r.ngrokError, r.correlationId, r.body)
+            }
+            assertTrue(leer(deLaApi) is DesenlacePagarDespues.Rechazada)
+            assertTrue(leer(delCamino) is DesenlacePagarDespues.Pendiente)
         } finally {
             server.shutdown()
         }
@@ -405,6 +448,21 @@ class PagarDespuesFilaTest {
     }
 
     @Test
+    fun `D3 el 404 en JSON de un intermediario deja la fila pendiente con su llave y no pregunta por la llave`() = runTest {
+        val q = cola()
+        q.guardar(fila())
+        responde(404, """{"message":"Not Found"}""", cid = null)
+
+        q.drenar()
+
+        val pendiente = fila(q, "pay-later:1")!!
+        assertEquals(Estado.PENDIENTE, pendiente.estado)
+        assertEquals("Error 404", pendiente.motivo)
+        assertTrue("la fila sigue con su cuerpo (misma llave)", pendiente.cuerpo.contains("pay-later:1"))
+        coVerify(exactly = 0) { ordenes.cerrarLlaveDePagarDespues(any(), any()) }
+    }
+
+    @Test
     fun `sin respuesta corta la pasada, un 5xx sigue con la siguiente`() = runTest {
         val q = cola()
         q.guardar(fila("pay-later:a", creada = 1))
@@ -486,7 +544,7 @@ class PagarDespuesFilaTest {
         llavePagarDespues = "pay-later:1", cobroIniciadoEn = 5L, venueId = "venue-A")
 
     private fun cierra(code: Int, body: String, contentType: String = "application/json") {
-        coEvery { ordenes.cerrarLlaveDePagarDespues(any(), any()) } returns OrderRepository.RespuestaCruda(code, contentType, null, body)
+        coEvery { ordenes.cerrarLlaveDePagarDespues(any(), any()) } returns OrderRepository.RespuestaCruda(code, contentType, null, correlationId = "cid", body = body)
     }
 
     private fun colaConGuardados(): Pair<PayLaterQueue, SavedCartsRepository> {
