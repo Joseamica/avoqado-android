@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.customers.data.model.Customer
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.ZoneId
@@ -51,6 +53,16 @@ class ClassSessionDetailViewModel @Inject constructor(
 
     private val _session = MutableStateFlow<ClassSession?>(null)
     val session: StateFlow<ClassSession?> = _session.asStateFlow()
+
+    /**
+     * D3 (hz:3306cf47:D3): por qué la clase en pantalla no está al día, o `null` si lo está. Con [session] es la copia que ya
+     * vio el Calendario (sólo para ver: nada se cambia); sin [session], no hay nada que enseñar y la pantalla ofrece
+     * «Reintentar». Antes la pantalla se quedaba en «Cargando clase...» para siempre.
+     */
+    data class Aviso(val fallo: FalloDeLectura, val texto: String)
+
+    private val _aviso = MutableStateFlow<Aviso?>(null)
+    val aviso: StateFlow<Aviso?> = _aviso.asStateFlow()
 
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
     val customers: StateFlow<List<Customer>> = _customers.asStateFlow()
@@ -95,6 +107,8 @@ class ClassSessionDetailViewModel @Inject constructor(
         viewModelScope.launch { staffRepository.getActiveStaff().onSuccess { _staff.value = it } }
         // Recarga reactiva: la disparó un cambio, no un dedo.
         viewModelScope.launch { repository.changes.collect { refresh(background = true) } }
+        // D3: al VOLVER la red (un cambio, no el valor de ahora), lo que no estaba al día se vuelve a pedir solo.
+        viewModelScope.launch { isOnline.drop(1).collect { online -> if (online && _aviso.value != null) refresh() } }
     }
 
     /**
@@ -105,7 +119,30 @@ class ClassSessionDetailViewModel @Inject constructor(
     fun refresh(background: Boolean = false) {
         if (sessionId.isBlank()) return
         viewModelScope.launch {
-            repository.fetchOne(sessionId, background = background).onSuccess { _session.value = it }
+            repository.fetchOne(sessionId, background = background).fold(
+                onSuccess = {
+                    _session.value = it
+                    _aviso.value = null
+                },
+                onFailure = { error ->
+                    // Con la clase al día en pantalla, una recarga que falla no cambia nada (como antes).
+                    if (_session.value != null && _aviso.value == null) return@fold
+                    // «Sin conexión» lo decide ESTA petición, no la bandera del aparato (memoria
+                    // bandera-de-conexion-vieja-no-decide-el-texto): un 403 o un 404 dicen su motivo y no enseñan la copia.
+                    val fallo = FalloDeLectura.de(error)
+                    val copia = if (fallo == FalloDeLectura.SIN_RED) repository.ultimaVista(sessionId) else null
+                    _session.value = copia
+                    _aviso.value = Aviso(
+                        fallo,
+                        when {
+                            copia != null -> SIN_RED_CON_COPIA
+                            fallo == FalloDeLectura.SIN_RED -> SIN_RED_SIN_COPIA
+                            // `ClassSessionApi` ya trae el motivo en español («Sesión no encontrada»); un JSON roto, no.
+                            else -> (error as? IllegalStateException)?.message ?: "Vuelve a intentarlo en un momento."
+                        },
+                    )
+                },
+            )
         }
     }
 
@@ -231,6 +268,11 @@ class ClassSessionDetailViewModel @Inject constructor(
             return
         }
         submit(success) { repository.addAttendee(sessionId, request) }
+    }
+
+    companion object {
+        const val SIN_RED_CON_COPIA = "Sin conexión: es lo último que se vio. Para cambiar algo, espera a que vuelva la red."
+        const val SIN_RED_SIN_COPIA = "La clase se verá sola al volver la red."
     }
 
     private fun <T> submit(success: String, block: suspend () -> Result<T>) {

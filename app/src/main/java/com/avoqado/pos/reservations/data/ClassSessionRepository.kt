@@ -26,6 +26,14 @@ class ClassSessionRepository @Inject constructor(
     )
     val changes: SharedFlow<Unit> = _changes.asSharedFlow()
 
+    /**
+     * D3 (hz:3306cf47:D3): la última copia buena de cada clase (del Calendario o del detalle). Sin red, el detalle la enseña
+     * como «lo último que se vio» en vez de quedarse en «Cargando clase...». Sólo en memoria: muere con la app.
+     */
+    private val ultimasVistas = java.util.concurrent.ConcurrentHashMap<String, ClassSession>()
+
+    fun ultimaVista(sessionId: String): ClassSession? = ultimasVistas[sessionId]
+
     suspend fun fetchList(
         dateFrom: String,
         dateTo: String,
@@ -33,9 +41,10 @@ class ClassSessionRepository @Inject constructor(
         rafaga: String? = null,
     ): Result<List<ClassSession>> =
         api.list(dateFrom = dateFrom, dateTo = dateTo, background = background, rafaga = rafaga)
+            .onSuccess { lista -> lista.forEach { ultimasVistas[it.id] = it } }
 
     suspend fun fetchOne(sessionId: String, background: Boolean = false): Result<ClassSession> =
-        api.get(sessionId, background = background)
+        api.get(sessionId, background = background).onSuccess { ultimasVistas[it.id] = it }
 
     suspend fun create(request: CreateClassSessionRequest): Result<ClassSession> =
         mutate { api.create(request) }

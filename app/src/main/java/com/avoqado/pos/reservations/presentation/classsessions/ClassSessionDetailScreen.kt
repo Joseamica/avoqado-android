@@ -58,7 +58,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -84,6 +87,7 @@ fun ClassSessionDetailScreen(
     viewModel: ClassSessionDetailViewModel = hiltViewModel(),
 ) {
     val session by viewModel.session.collectAsStateWithLifecycle()
+    val aviso by viewModel.aviso.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val undoUi by viewModel.undo.ui.collectAsStateWithLifecycle()
@@ -121,19 +125,46 @@ fun ClassSessionDetailScreen(
                 onNav = onClose,
                 primaryActionText = "Editar",
                 onPrimaryAction = onEdit,
-                primaryActionEnabled = session != null,
+                // D3: la copia sin red es sólo para ver.
+                primaryActionEnabled = session != null && aviso == null,
                 showDivider = true,
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         val s = session
+        val a = aviso
         if (s == null) {
             Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Cargando clase...")
+                if (a == null) {
+                    Text("Cargando clase...")
+                } else {
+                    // D3: la lectura falló y no hay copia del Calendario: se dice, nunca se queda girando.
+                    AvisoDeLecturaFallida(
+                        fallo = a.fallo,
+                        textos = TextosDeLecturaFallida(
+                            titulo = if (a.fallo == FalloDeLectura.SIN_RED) "Sin conexión" else "No se pudo cargar la clase",
+                            texto = a.texto,
+                        ),
+                        onReintentar = { viewModel.refresh() },
+                    )
+                }
             }
         } else {
+            val soloLectura = a != null
             Column(Modifier.padding(padding).fillMaxSize()) {
+                if (a != null) {
+                    // D3: la copia que vio el Calendario, sin red. En gris, nunca en rojo: sin red es un estado normal.
+                    Text(
+                        a.texto,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+                    )
+                }
                 Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
                     Text(formatRange(s, viewModel.zone), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("${s.enrolled}/${s.capacity} asistentes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -143,15 +174,16 @@ fun ClassSessionDetailScreen(
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Asistentes (${s.enrolled}/${s.capacity})") })
                 }
                 if (selectedTab == 0) {
-                    DetailsTab(s, viewModel.zone, onCancel = { showCancelConfirm = true })
+                    DetailsTab(s, viewModel.zone, soloLectura = soloLectura, onCancel = { showCancelConfirm = true })
                 } else {
                     AttendeesTab(
                         s,
+                        soloLectura = soloLectura,
                         onAdd = { showAdd = true },
                         onRemove = { attendeeToRemove = it },
                         canUndo = viewModel::canUndo,
                         onUndo = viewModel::undoNoShow,
-                        online = isOnline,
+                        online = isOnline && !soloLectura,
                         undoBusyId = undoUi.busyId,
                     )
                 }
@@ -215,7 +247,7 @@ fun ClassSessionDetailScreen(
 }
 
 @Composable
-private fun DetailsTab(session: ClassSession, zone: ZoneId, onCancel: () -> Unit) {
+private fun DetailsTab(session: ClassSession, zone: ZoneId, soloLectura: Boolean, onCancel: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -229,8 +261,10 @@ private fun DetailsTab(session: ClassSession, zone: ZoneId, onCancel: () -> Unit
         InfoRow("Staff", session.assignedStaff?.displayName ?: "Cualquiera")
         InfoRow("Notas", session.internalNotes ?: "Sin notas")
         Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
-        TextButton(onClick = onCancel) {
-            Text("Cancelar sesión", color = MaterialTheme.colorScheme.error)
+        if (!soloLectura) {
+            TextButton(onClick = onCancel) {
+                Text("Cancelar sesión", color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }
@@ -238,6 +272,7 @@ private fun DetailsTab(session: ClassSession, zone: ZoneId, onCancel: () -> Unit
 @Composable
 private fun AttendeesTab(
     session: ClassSession,
+    soloLectura: Boolean,
     onAdd: () -> Unit,
     onRemove: (ClassSessionAttendee) -> Unit,
     canUndo: (ClassSessionAttendee) -> Boolean,
@@ -255,7 +290,7 @@ private fun AttendeesTab(
             PrimaryButton(
                 text = if (full) "Sesión llena" else "Agregar asistente",
                 onClick = onAdd,
-                enabled = !full,
+                enabled = !full && !soloLectura,
                 fullWidth = true,
             )
         }
@@ -277,12 +312,14 @@ private fun AttendeesTab(
                     Text(attendee.displayName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                     Text(attendee.displayContact ?: "Invitado", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(
-                    Icons.Filled.DeleteOutline,
-                    contentDescription = "Eliminar",
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.clickable { onRemove(attendee) },
-                )
+                if (!soloLectura) {
+                    Icon(
+                        Icons.Filled.DeleteOutline,
+                        contentDescription = "Eliminar",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.clickable { onRemove(attendee) },
+                    )
+                }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
@@ -465,6 +502,7 @@ fun ClassSessionEditScreen(
     val session by viewModel.session.collectAsStateWithLifecycle()
     val staff by viewModel.staff.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val aviso by viewModel.aviso.collectAsStateWithLifecycle()
     var capacity by remember(session?.id) { mutableStateOf(session?.capacity ?: 1) }
     var selectedStaffId by remember(session?.id) { mutableStateOf(session?.assignedStaffId) }
     var selectedStaffName by remember(session?.id) { mutableStateOf(session?.assignedStaff?.displayName) }
@@ -483,7 +521,7 @@ fun ClassSessionEditScreen(
                 onNav = onClose,
                 primaryActionText = "Guardar",
                 onPrimaryAction = { viewModel.update(capacity, selectedStaffId, notes) },
-                primaryActionEnabled = session != null,
+                primaryActionEnabled = session != null && aviso == null,
                 showDivider = true,
             )
         },
@@ -492,6 +530,7 @@ fun ClassSessionEditScreen(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(AvoqadoTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg),
         ) {
+            aviso?.let { Text(it.texto, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             session?.let { InfoRow("Clase", it.title); InfoRow("Fecha y hora", formatRange(it, viewModel.zone)) }
             Text("Capacidad", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md), verticalAlignment = Alignment.CenterVertically) {
