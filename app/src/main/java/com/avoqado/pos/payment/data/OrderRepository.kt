@@ -930,8 +930,9 @@ class OrderRepository @Inject constructor(
          *
          * hz:77672fb6:D3: un 4xx sólo es [DesenlacePagarDespues.Rechazada] si lo contestó NUESTRA API, con su `X-Correlation-ID`, como al
          * crear la venta ([esRechazoDeLaApi]). El 404 en JSON de un intermediario no dice que la cuenta no exista (la respuesta del primer
-         * intento pudo perderse): queda pendiente con su llave y la duda. El 403 de la API sigue siendo un rechazo, como hoy: la fila lo
-         * resuelve preguntando por la llave (`PayLaterQueue.trasElRechazo`).
+         * intento pudo perderse): queda pendiente con su llave y la duda. El 403 queda como hoy, con o sin marca (Codex D3 r1 #3): la fila
+         * lo resuelve preguntando por la llave (`PayLaterQueue.trasElRechazo`), y un 403 en JSON que se reintentara abriría el aviso
+         * global de permisos (`ForbiddenInterceptor`) en cada pasada.
          */
         fun leerPagarDespues(code: Int, contentType: String?, ngrokError: String?, correlationId: String?, body: String): DesenlacePagarDespues {
             if (code in 200..299) {
@@ -947,7 +948,7 @@ class OrderRepository @Inject constructor(
             val mensaje = extractErrorMessage(body) ?: "Error al crear orden ($code)"
             if (code == 401) return DesenlacePagarDespues.SesionVencida(mensaje)
             // 5xx, una redirección que no se siguió, 408/429 o un intermediario: nada de eso dice algo de la cuenta.
-            if (code !in 400..499 || isTransient4xx(code, contentType, ngrokError, body) || correlationId.isNullOrBlank()) {
+            if (code !in 400..499 || isTransient4xx(code, contentType, ngrokError, body) || (code != 403 && correlationId.isNullOrBlank())) {
                 return DesenlacePagarDespues.Pendiente("Error $code")
             }
             return DesenlacePagarDespues.Rechazada(code, mensaje, leerCambiosDePrecio(body))

@@ -98,14 +98,17 @@ class PagarDespuesFilaTest {
     @Test
     fun `D3 un 4xx en JSON sin X-Correlation-ID lo contesto un intermediario - sigue pendiente, no es un rechazo`() {
         // hz:77672fb6:D3: el 404 en JSON de un proxy no prueba que la cuenta no exista (la respuesta del primer intento pudo perderse).
-        for (code in listOf(400, 403, 404, 409)) {
+        for (code in listOf(400, 404, 409, 422)) {
             assertTrue("$code sin marca", lee(code, """{"message":"Not Found"}""", cid = null) is DesenlacePagarDespues.Pendiente)
             assertTrue("$code con marca vacía", lee(code, """{"message":"Not Found"}""", cid = " ") is DesenlacePagarDespues.Pendiente)
         }
         // Con la marca del SERVIDOR, el mismo 404 sí es un rechazo de la API; y el 401 sigue siendo la sesión, con o sin marca.
         assertTrue(lee(404, """{"message":"Cliente no encontrado"}""") is DesenlacePagarDespues.Rechazada)
-        assertTrue(lee(403, """{"message":"Sin permiso"}""") is DesenlacePagarDespues.Rechazada)
         assertTrue(lee(401, """{"message":"Token has expired"}""", cid = null) is DesenlacePagarDespues.SesionVencida)
+        // Codex D3 r1 #3: el 403 queda como hoy, con o sin marca: la fila pregunta por la llave y no se reintenta (un 403 en JSON
+        // reintentado abriría el aviso global de permisos en cada pasada).
+        assertTrue(lee(403, """{"message":"Sin permiso"}""") is DesenlacePagarDespues.Rechazada)
+        assertTrue(lee(403, """{"message":"Sin permiso"}""", cid = null) is DesenlacePagarDespues.Rechazada)
     }
 
     @Test
@@ -449,16 +452,19 @@ class PagarDespuesFilaTest {
 
     @Test
     fun `D3 el 404 en JSON de un intermediario deja la fila pendiente con su llave y no pregunta por la llave`() = runTest {
-        val q = cola()
-        q.guardar(fila())
+        // Con su venta (Codex D3 r1 #1): con un rechazo, esta fila sí preguntaría por la llave y volvería a Carritos guardados.
+        val (q, guardados) = colaConGuardados()
+        q.guardar(fila(estado = Estado.PENDIENTE, copia = "copia-1").copy(venta = ventaDeAna))
         responde(404, """{"message":"Not Found"}""", cid = null)
+        cierra(200, """{"success":true,"released":true}""")
 
         q.drenar()
 
         val pendiente = fila(q, "pay-later:1")!!
         assertEquals(Estado.PENDIENTE, pendiente.estado)
         assertEquals("Error 404", pendiente.motivo)
-        assertTrue("la fila sigue con su cuerpo (misma llave)", pendiente.cuerpo.contains("pay-later:1"))
+        assertEquals("la venta conserva su llave", "pay-later:1", pendiente.venta?.llavePagarDespues)
+        assertTrue("nada vuelve a Carritos guardados", guardados.savedCarts.value.isEmpty())
         coVerify(exactly = 0) { ordenes.cerrarLlaveDePagarDespues(any(), any()) }
     }
 
