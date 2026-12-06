@@ -229,4 +229,16 @@ class MotivoDeDescuentoTest {
         assertTrue(conMotivo.descuentosSinMotivo(prendido).isEmpty())
         assertNull(conMotivo.motivoDeCuentaQueViaja)
     }
+
+    @Test
+    fun `P1 D19 Codex r9 1 - el motivo elegido en la ventana se guarda en el descuento dormido y la ventana ya no vuelve a salir`() {
+        // CAJERA toca «Cobrar» → «Falta el motivo del descuento» → elige «Queja del cliente» y «Continuar». Antes la ventana volvía a
+        // salir: lo detectaba `descuentosSinMotivo` pero `conMotivoEnLoQueFalta` sólo lo guardaba si el descuento rebajaba.
+        val dormida = CartState(items = listOf(linea()), orderDiscount = diezPorCiento.copy(minPurchaseAmount = 500.0))
+        val trasLaVentana = dormida.conMotivoEnLoQueFalta(MotivoElegido("Queja del cliente", "llegó tarde"))
+        assertTrue(trasLaVentana.descuentosSinMotivo(prendido).isEmpty())
+        assertEquals("Queja del cliente", trasLaVentana.orderDiscountReason)
+        assertEquals("llegó tarde", trasLaVentana.orderDiscountReasonComment)
+        assertNull(trasLaVentana.motivoDeCuentaQueViaja)
+    }
 }
