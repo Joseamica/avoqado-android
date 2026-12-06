@@ -593,6 +593,8 @@ class OrderRepository @Inject constructor(
             /** Redondeo de efectivo: el ajuste de caja (con signo) y su modo. Sólo viajan con `r ≠ 0`: sin él, el cuerpo es el de hoy. */
             cashRoundingCents: Int = 0,
             cashRoundingMode: String? = null,
+            /** Varias cajas (hz:de3ca3e4:D1): `PRINCIPAL`, `NINGUNA` o el id de la caja del aparato al empezar. null = no viaja. */
+            cajaDelCobro: String? = null,
         ): String = buildString {
             append("{")
             append("\"venueId\":\"$venueId\",")
@@ -614,8 +616,13 @@ class OrderRepository @Inject constructor(
             append("\"idempotencyKey\":\"$idempotencyKey\"")
             customerId?.trim()?.takeIf { it.isNotEmpty() }?.let { append(",\"customerId\":\"$it\"") }
             append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
+            append(campoDeLaCaja(cajaDelCobro))
             append("}")
         }
+
+        /** `,"cajaDelCobro":"…"` si se conoce la caja del aparato; vacío si no (el cuerpo queda byte a byte como hoy). */
+        internal fun campoDeLaCaja(cajaDelCobro: String?): String =
+            cajaDelCobro?.takeIf { it.isNotBlank() }?.let { ",\"cajaDelCobro\":${JsonPrimitive(it)}" }.orEmpty()
 
         /** `,"cashRoundingCents":8,"cashRoundingMode":"UP"` con `r ≠ 0` y modo; vacío si no (el cuerpo queda byte a byte como hoy). */
         internal fun camposDeRedondeo(cashRoundingCents: Int, cashRoundingMode: String?): String =
@@ -1304,6 +1311,8 @@ class OrderRepository @Inject constructor(
         /** Redondeo de efectivo: el ajuste de caja y su modo, decididos por el POS (0/null = sin). */
         cashRoundingCents: Int = 0,
         cashRoundingMode: String? = null,
+        /** Varias cajas: la caja del aparato al empezar el cobro (`cajaDelCobro`). null = no viaja. */
+        cajaDelCobro: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1322,6 +1331,7 @@ class OrderRepository @Inject constructor(
                 customerId = customerId,
                 cashRoundingCents = cashRoundingCents,
                 cashRoundingMode = cashRoundingMode,
+                cajaDelCobro = cajaDelCobro,
             )
 
             val request = Request.Builder()
@@ -1478,6 +1488,8 @@ class OrderRepository @Inject constructor(
          * `ORDER_BALANCE_CHANGED` sin registrar nada. Nunca con [capturaPrevia] (lo ya recibido no se rechaza). null = no viaja.
          */
         expectedRemainingCents: Int? = null,
+        /** Varias cajas: la caja del aparato al empezar el cobro (`cajaDelCobro`). null = no viaja. */
+        cajaDelCobro: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1513,6 +1525,7 @@ class OrderRepository @Inject constructor(
                 expectedRemainingCents?.takeIf { !capturaPrevia && it >= 0 }?.let { append("\"expectedRemainingCents\":$it,") }
                 append("\"idempotencyKey\":\"$idempotencyKey\"")
                 append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
+                append(campoDeLaCaja(cajaDelCobro))
                 append("}")
             }
 

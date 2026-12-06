@@ -249,6 +249,9 @@ class PaymentSyncService @Inject constructor(
             // venta cuyo turno ya cerró queda aparte con aviso en vez de caer en el turno nuevo. Sólo cuenta con
             // `isOfflineReplay`, que este cuerpo siempre lleva. Al final y sólo si viene: sin caja, el cuerpo es el de hoy.
             cajaParaElServidor?.let { put("cashDrawerSessionId", it) }
+            // Varias cajas (hz:de3ca3e4:D1): la caja del APARATO con la que empezó el cobro, guardada en la fila antes de la red. Una
+            // fila de antes de v26 no la tiene y sube sin el campo (el SERVIDOR la da por la principal, como hoy).
+            payment.cajaDelCobro?.takeIf { it.isNotBlank() }?.let { put("cajaDelCobro", it) }
             // D1 «fotocopia del ticket»: la copia del papel de esta parte, sólo en `/pay` (el contrato no la lleva a `/fast`). Una
             // columna ilegible no viaja: es texto del ticket y nunca puede frenar el cobro. Sin copia, el cuerpo es el de hoy.
             if (esCobroDeOrden) {

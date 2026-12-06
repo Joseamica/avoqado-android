@@ -216,7 +216,7 @@ class PaymentFlowViewModelTest {
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "fast-pay-1", receiptAccessKey = null))
 
         coEvery {
-            cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any())
+            cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any())
         } returns null
 
         coEvery {
@@ -3705,7 +3705,7 @@ class PaymentFlowViewModelTest {
         )
         advanceUntilIdle()
 
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     /** El efectivo real SÍ tiene que seguir entrando al arqueo. */
@@ -3733,7 +3733,7 @@ class PaymentFlowViewModelTest {
         // Rediseño r9: con apartado de efectivo puro (el repositorio de cobros de esta prueba lo acepta) la venta entra al arqueo
         // por su salida de `EN_VUELO` (`SalidaDelApartadoRoomTest`), no por el ViewModel.
         coVerify(exactly = 1) { cashPaymentRepository.reservarCobro(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), lineasDelTicket = any()) }
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     @Test
@@ -3775,7 +3775,7 @@ class PaymentFlowViewModelTest {
         assertEquals(400, success.totalAmount)
         // Rediseño r9: el cajón lo anota la salida de `EN_VUELO` con la MISMA función (`OrderRepository.importeCobradoEnEfectivo`),
         // fijada con su 2xx en `CashDrawerVentaDadaPorCobradaTest`.
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     @Test
@@ -4157,7 +4157,7 @@ class PaymentFlowViewModelTest {
         assertEquals(29500, exito.changeAmount)
         assertEquals("venta 175 + propina 20 + Rappi 10", 20500, exito.totalAmount)
         // Con apartado puro, SalidaDelApartado anota los 20500 (RetenidoEnElApartadoDevelopTest); el VM no los duplica.
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
         val llaveDelApartado = slot<String>()
         coVerify(exactly = 1) {
             cashPaymentRepository.reservarCobro(
@@ -4379,7 +4379,7 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashPreset(tenderedCents = 0)
         advanceUntilIdle()
 
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     @Test

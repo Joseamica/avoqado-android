@@ -64,7 +64,7 @@ class PaymentLegacyCourtesyContinuationTest {
             // Q16's small table/decoder omits persisted fields. Use the REAL
             // schema19 export for this full-source contract, keeping its owned
             // connection, server, service and production Q15 result SQL.
-            val entities = JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/25.json").readText())
+            val entities = JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/26.json").readText())
                 .getJSONObject("database").getJSONArray("entities")
             for (name in listOf("pending_payments", "sales_notice_acknowledgements")) {
                 val entity = (0 until entities.length()).map { entities.getJSONObject(it) }.single { it.getString("tableName") == name }
@@ -543,6 +543,7 @@ class PaymentLegacyCourtesyContinuationTest {
             "q15ReviewRole" to p.q15ReviewRole, "capturedOrderRef" to p.capturedOrderRef, "cashDrawerSessionId" to p.cashDrawerSessionId,
             "lineasDelTicketJson" to p.lineasDelTicketJson,
             "cashRoundingCents" to p.cashRoundingCents, "cashRoundingMode" to p.cashRoundingMode,
+            "cajaDelCobro" to p.cajaDelCobro,
         )
         private fun decode(r: Map<String, Any?>): PendingPaymentEntity {
             fun i(k: String) = (r[k] as? Number)?.toInt()
@@ -558,7 +559,7 @@ class PaymentLegacyCourtesyContinuationTest {
                 q15Reason = s("q15Reason"), q15DetectedAt = l("q15DetectedAt"), q15ReviewedAt = l("q15ReviewedAt"),
                 q15ReviewedBy = s("q15ReviewedBy"), q15ReviewRole = s("q15ReviewRole"), capturedOrderRef = s("capturedOrderRef"),
                 cashDrawerSessionId = s("cashDrawerSessionId"), lineasDelTicketJson = s("lineasDelTicketJson"),
-                cashRoundingCents = i("cashRoundingCents") ?: 0, cashRoundingMode = s("cashRoundingMode"))
+                cashRoundingCents = i("cashRoundingCents") ?: 0, cashRoundingMode = s("cashRoundingMode"), cajaDelCobro = s("cajaDelCobro"))
         }
         private fun mutations(): List<Pair<String, (PendingPaymentEntity) -> PendingPaymentEntity>> = listOf(
             "id" to { it.copy(id = OTHER) }, "venueId" to { it.copy(venueId = OTHER) }, "staffId" to { it.copy(staffId = OTHER) },
@@ -577,6 +578,7 @@ class PaymentLegacyCourtesyContinuationTest {
             "capturedOrderRef" to { it.copy(capturedOrderRef = ORDER) }, "cashDrawerSessionId" to { it.copy(cashDrawerSessionId = OTHER) },
             "lineasDelTicketJson" to { it.copy(lineasDelTicketJson = "{}") },
             "cashRoundingCents" to { it.copy(cashRoundingCents = 8, cashRoundingMode = "UP") }, "cashRoundingMode" to { it.copy(cashRoundingMode = "DOWN") },
+            "cajaDelCobro" to { it.copy(cajaDelCobro = "caja-barra") },
         )
     }
 }

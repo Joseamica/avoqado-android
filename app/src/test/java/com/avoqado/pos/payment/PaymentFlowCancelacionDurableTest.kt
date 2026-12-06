@@ -126,7 +126,7 @@ class PaymentFlowCancelacionDurableTest {
         // Un `Result<Unit>` de un mock relajado no es `Result.success(Unit)`: su `fold` revienta
         // con ClassCastException al cerrar la venta.
         coEvery { kdsRepository.createOrder(any(), any(), any(), any()) } returns Result.success(Unit)
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
 
         // El coordinador REAL, con disco en memoria y transporte falso, corriendo en el despachador
         // de pruebas (Main). Sin `start()`: sin reloj de fondo que haga girar a `advanceUntilIdle`.

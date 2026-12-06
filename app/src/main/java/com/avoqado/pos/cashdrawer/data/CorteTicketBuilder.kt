@@ -185,6 +185,41 @@ object CorteTicketBuilder {
         )
     }
 
+    /**
+     * 🔴 CONTRATO CON EL SERVIDOR (`NOTA_ANTES_DE_ABRIR` en `avoqado-server/src/services/shared/cashDrawerPosting.ts`), como
+     * [PREFIJO_REEMBOLSO]: la nota de la venta en efectivo que se cobró ANTES de abrir la caja y el SERVIDOR sumó a la apertura del
+     * mismo día («Antes de abrir la caja · 09:11»). Varias cajas, hz:de3ca3e4:D1.
+     */
+    const val PREFIJO_ANTES_DE_ABRIR = "Antes de abrir la caja · "
+
+    /** Lo cobrado antes de abrir la caja que ya va dentro del esperado: su suma y la hora del primero («09:11»). */
+    data class AntesDeAbrir(val cents: Int, val desde: String)
+
+    /**
+     * Suma los movimientos cuya nota empieza con [PREFIJO_ANTES_DE_ABRIR] (con su signo, como el esperado). La hora es la más temprana
+     * del día de negocio: antes de las 4:00 cuenta como el final del día (las 01:10 van después de las 23:50). null = no hubo.
+     */
+    fun antesDeAbrir(events: List<CashDrawerEventEntity>): AntesDeAbrir? {
+        val delPrefijo = events.filter { it.note?.startsWith(PREFIJO_ANTES_DE_ABRIR) == true }
+        if (delPrefijo.isEmpty()) return null
+        val cents = delPrefijo.sumOf { if (it.type == CashDrawerEventType.PAY_OUT.name) -it.amountCents else it.amountCents }
+        if (cents == 0) return null
+        val horas = delPrefijo.mapNotNull { e -> e.note?.removePrefix(PREFIJO_ANTES_DE_ABRIR)?.trim()?.takeIf { HORA_HH_MM.matches(it) } }
+        val desde = horas.minByOrNull { h -> h.substringBefore(':').toInt().let { if (it < 4) it + 24 else it } * 60 + h.substringAfter(':').toInt() }
+            ?: return AntesDeAbrir(cents, "--:--")
+        return AntesDeAbrir(cents, desde)
+    }
+
+    private val HORA_HH_MM = Regex("""\d{2}:\d{2}""")
+
+    /** «Incluye $326.00 cobrados antes de abrir la caja (09:11)»: va justo arriba de la diferencia. */
+    fun lineaAntesDeAbrir(a: AntesDeAbrir): String =
+        "Incluye ${com.avoqado.pos.core.util.formatMoneyFromCents(a.cents)} cobrados antes de abrir la caja (${a.desde})"
+
+    /** «Caja: Barra»: sólo cuando la caja NO es la principal (la principal no lleva renglón: así sale hoy). */
+    fun lineaDeLaCaja(session: CashDrawerSessionEntity, nombreDeLaCaja: String?): String? =
+        if (session.cajaId.isNullOrBlank()) null else nombreDeLaCaja?.takeIf { it.isNotBlank() }?.let { "Caja: $it" }
+
     /** «+$0.08» / «-$0.42» del renglón «Redondeo de efectivo» (ASCII en el papel, como los demás importes). */
     fun importeDelRedondeo(cents: Int): String =
         (if (cents > 0) "+" else "") + com.avoqado.pos.core.util.formatMoneyFromCents(cents)
@@ -227,6 +262,8 @@ object CorteTicketBuilder {
         textoSinConteo: String = SIN_CONTEO,
         /** [conteoNoGuardado], bajo el conteo oficial de una caja que contó este aparato y cerró otro. `null` = no aplica. */
         conteoNoGuardado: String? = null,
+        /** Varias cajas: el nombre de la caja del corte; sólo se imprime si NO es la principal ([lineaDeLaCaja]). */
+        nombreDeLaCaja: String? = null,
     ): ByteArray {
         val fecha = java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy", java.util.Locale("es", "MX"))
         val hora = java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale("es", "MX"))
@@ -275,6 +312,7 @@ object CorteTicketBuilder {
             },
         )
         p.printLine("Operador: ${session.openedByName}")
+        lineaDeLaCaja(session, nombreDeLaCaja)?.let { p.printLine(it) }
         p.printDivider()
 
         p.setAlignment(ESCPOSPrinter.TextAlignment.LEFT)
@@ -384,6 +422,12 @@ object CorteTicketBuilder {
             p.setBold(false)
         } else {
             p.printTwoColumns("Conteo real", money(actual))
+            // Varias cajas: lo cobrado antes de abrir ya está en el esperado; se dice justo arriba de la diferencia (envuelto al papel).
+            antesDeAbrir(events)?.let { a ->
+                p.setBold(false)
+                com.avoqado.pos.printing.receiptlayout.ReceiptText.wrap(lineaAntesDeAbrir(a), paperWidth.charsPerLine).forEach { p.printLine(it) }
+                p.setBold(true)
+            }
             // D2: sin confirmar, ni sobrante ni faltante: la diferencia con su signo y «por confirmar».
             if (sinConfirmar && diff != 0) p.printTwoColumns(ETIQUETA_POR_CONFIRMAR_TICKET, (if (diff > 0) "+" else "") + money(diff))
             else p.printTwoColumns(etiquetaDeDiferencia(diff, sinConfirmar = false), money(kotlin.math.abs(diff)))

@@ -520,6 +520,8 @@ class DeviceCapabilitySyncCoordinator internal constructor(
     private val clock: CoordinatorClock,
     private val jitter: PollJitter,
     private val customerDisplaySync: CustomerDisplaySync? = null,
+    /** Varias cajas (hz:de3ca3e4:D1): donde se guarda la caja que manda el sondeo. null en pruebas que no la miran. */
+    private val cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore? = null,
 ) : DefaultLifecycleObserver {
 
     @Inject
@@ -530,6 +532,7 @@ class DeviceCapabilitySyncCoordinator internal constructor(
         secureStorage: SecureStorage,
         connectivityMonitor: ConnectivityMonitor,
         customerDisplaySync: CustomerDisplaySync,
+        cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore,
     ) : this(
         remote = RepositoryDeviceCapabilityRemote(repository),
         processor = processor,
@@ -543,6 +546,7 @@ class DeviceCapabilitySyncCoordinator internal constructor(
             Random.Default.nextLong(from = baseMs, until = maximumMs + 1L)
         },
         customerDisplaySync = customerDisplaySync,
+        cajaDelAparatoStore = cajaDelAparatoStore,
     )
 
     private val wakeups = Channel<Unit>(Channel.CONFLATED)
@@ -683,6 +687,8 @@ class DeviceCapabilitySyncCoordinator internal constructor(
         // ConnectivityInterceptor cambie serverReachable=false y despierte el
         // loop cancelando este tick. Si el PUT fuera primero, esa cancelación
         // podría impedir leer/aplicar una intención ya creada.
+        // vc-r4 #6: la marca de ESTE pedido, antes de que salga: su respuesta no le gana a una apertura o un cierre propio posterior.
+        val pedidoDelSondeo = cajaDelAparatoStore?.marcaDelSondeo(session.venueId)
         val pollOutcome = remote.fetchDisplayModeRequest(session.venueId)
         currentCoroutineContext().ensureActive()
         // La terminal y el sobre del poll (huellas, capacidad, «repórtame») cuando el poll sí respondió.
@@ -726,6 +732,16 @@ class DeviceCapabilitySyncCoordinator internal constructor(
         polled?.let { (terminalId, signals) ->
             lastDesignCapability = signals.designCapability
             designCapabilityKnown = true
+            // Varias cajas: la huella nueva SÓLO actualiza la caja guardada. No pide `/current` ni `/history`: un MESERO sin
+            // `payments:read` no gana ningún 403 por cada apertura o cierre de su caja.
+            signals.cajaDelAparato?.let { caja ->
+                try {
+                    cajaDelAparatoStore?.delSondeo(session.venueId, caja, pedidoEn = pedidoDelSondeo)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                }
+            }
             val sync = customerDisplaySync ?: return@let
             try {
                 if (sync.afterPoll(session.venueId, terminalId, signals)) shouldRetrySoon = true

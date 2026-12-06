@@ -96,13 +96,16 @@ internal open class FakeCashDrawerDao : CashDrawerDao {
     val sessions = LinkedHashMap<String, CashDrawerSessionEntity>()
     val events = LinkedHashMap<String, CashDrawerEventEntity>()
 
-    override suspend fun getOpenSession(venueId: String): CashDrawerSessionEntity? =
+    override suspend fun getOpenSession(venueId: String, cajaId: String?): CashDrawerSessionEntity? =
         sessions.values
-            .filter { it.venueId == venueId && it.status == "OPEN" }
+            .filter { it.venueId == venueId && it.cajaId == cajaId && it.status == "OPEN" }
             .sortedWith(compareByDescending<CashDrawerSessionEntity> { it.openedAt }.thenByDescending { it.id })
             .firstOrNull()
 
-    override suspend fun getOpenSessions(venueId: String): List<CashDrawerSessionEntity> =
+    override suspend fun getOpenSessions(venueId: String, cajaId: String?): List<CashDrawerSessionEntity> =
+        sessions.values.filter { it.venueId == venueId && it.cajaId == cajaId && it.status == "OPEN" }
+
+    override suspend fun getOpenSessionsDeTodasLasCajas(venueId: String): List<CashDrawerSessionEntity> =
         sessions.values.filter { it.venueId == venueId && it.status == "OPEN" }
 
     override suspend fun getSession(sessionId: String): CashDrawerSessionEntity? = sessions[sessionId]
@@ -273,6 +276,8 @@ internal fun sinCobrosEnCola(): PendingCashSales = mockk {
     coEvery { cajasReferenciadas(any()) } returns emptySet()
     // Rediseño r9: ningún apartado de efectivo cuya venta proteger por su pareja exacta.
     coEvery { paresExactos(any(), any(), any()) } returns emptyMap()
+    // vc-r3-final #2: nada cobrado sin caja antes de abrir.
+    coEvery { cobrosSinCajaPorSubir(any(), any(), any()) } returns 0
 }
 
 /** Un cobro en efectivo que sigue esperando a reproducirse, como lo ve el cajón. */
@@ -292,6 +297,8 @@ internal fun cobrosEnCola(vararg cobros: CobroSinReproducir): PendingCashSales =
     coEvery { cajasDeCobrosPorSubir(any()) } returns emptyList()
     coEvery { cajasReferenciadas(any()) } returns emptySet()
     coEvery { paresExactos(any(), any(), any()) } returns emptyMap()
+    // vc-r3-final #2: nada cobrado sin caja antes de abrir.
+    coEvery { cobrosSinCajaPorSubir(any(), any(), any()) } returns 0
 }
 
 /**
@@ -468,9 +475,12 @@ internal fun sesionJson(
      * anterior a N1, o caja abierta por una app sin llave): el cliente cae a la regla heurística.
      */
     localId: String? = null,
+    /** Varias cajas: `cashRegisterId` de la sesión. `null` = el campo NO viene (SERVIDOR viejo o `formatSession` sin él). */
+    cashRegisterId: String? = null,
 ) = """
     {"success":true,"data":{
       "id":"$id","venueId":"venue-1","deviceName":"Sunmi D3","status":"OPEN",
+      ${if (cashRegisterId == null) "" else "\"cashRegisterId\":\"$cashRegisterId\","}
       "openedByStaffId":"staff-1","openedByName":"$openedByName",
       "openedAt":"${isoDe(openedAt)}","startingAmount":$startingAmount,
       "closedByStaffId":null,"closedByName":null,"closedAt":null,
@@ -534,6 +544,7 @@ internal fun sesionLocal(
     openedAt: Long,
     startingAmountCents: Int = FONDO_CENTS,
     status: String = "OPEN",
+    cajaId: String? = null,
 ) = CashDrawerSessionEntity(
     id = id,
     venueId = VENUE_ID,
@@ -543,6 +554,7 @@ internal fun sesionLocal(
     openedAt = openedAt,
     startingAmountCents = startingAmountCents,
     status = status,
+    cajaId = cajaId,
 )
 
 // MARK: - El cierre de la caja (Task 14, hz:de3ca3e4:D1)
