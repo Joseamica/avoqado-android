@@ -1303,10 +1303,28 @@ class CashDrawerRepository @Inject constructor(
         if (sucursal.isBlank() || enNinguna()) return@runCatching null
         val delCobro = cajaDelAparato()?.paraElCobro ?: CAJA_PRINCIPAL
         val delServidor = runCatching { leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL) }.getOrNull()
-        if (delServidor != null) return@runCatching delServidor.valor
-        pendingCashSales.efectivoSinCajaDeHoy(sucursal, delCobro, inicioDelDiaDeNegocio(reloj()))
-            ?.let { (cents, desde) -> com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(cents, desde, deEsteAparato = true) }
+        val enLaCola = runCatching { pendingCashSales.efectivoSinCajaDeHoy(sucursal, delCobro, inicioDelDiaDeNegocio(reloj())) }.getOrNull()
+        juntarAntesDeAbrir(delServidor?.let { it.valor }, servidorContesto = delServidor != null, enLaCola)
     }.getOrNull()
+
+    /**
+     * vc-r3-final #2 (D): lo del SERVIDOR más lo que ESTE aparato todavía tiene en la cola (el SERVIDOR aún no lo ve). Lo de la cola se
+     * marca aparte para que la hoja no diga «se suman solos» de algo que sigue sin subir. Sin respuesta del SERVIDOR, sólo la cola.
+     * ponytail: un cobro que está subiendo justo ahora puede contarse en los dos lados unos segundos (sólo es el texto de la hoja).
+     */
+    private fun juntarAntesDeAbrir(
+        delServidor: com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir?,
+        servidorContesto: Boolean,
+        enLaCola: Pair<Int, Long>?,
+    ): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? {
+        val (colaCents, colaDesde) = enLaCola ?: return delServidor.takeIf { servidorContesto }
+        if (delServidor == null) return com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(colaCents, colaDesde, deEsteAparato = true)
+        return delServidor.copy(
+            cents = delServidor.cents + colaCents,
+            desdeMillis = minOf(delServidor.desdeMillis, colaDesde),
+            enLaColaCents = colaCents,
+        )
+    }
 
     /** La respuesta del SERVIDOR a «¿qué se cobró antes de abrir?» (`valor` null = nada). null = no contestó a tiempo. */
     private class AntesDeAbrirDelServidor(val valor: com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir?)
@@ -3532,15 +3550,37 @@ class CashDrawerRepository @Inject constructor(
      * alias). Un fallo al leer las colas no retiene el cierre: es la barrera de DATOS, no de errores (igual que
      * [sincronizarCajonPrimero]); el cierre sale como hoy y lo registra el log.
      */
-    private suspend fun cobrosPorSubirDe(caja: String): Int = try {
+    private suspend fun cobrosPorSubirDe(caja: String, cierre: PendingDrawerOp): Int = try {
         val alias = aliasDeCajas()
         pendingCashSales.cajasDeCobrosPorSubir(venueId).count { delCobro ->
             delCobro == caja || alias.firstOrNull { it.local == delCobro }?.servidor == caja
-        }
+        } + cobrosSinCajaAntesDelCierre(caja, cierre, alias)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
         Log.e(TAG, "❌ No se pudieron leer los cobros de la caja $caja; su cierre no se retiene: ${e.message}")
+        0
+    }
+
+    /**
+     * 🔴 vc-r3-final #2: los cobros SIN caja de ESA caja cobrados el mismo día de negocio y antes del cierre (lo de antes de abrir) que
+     * siguen en la cola ([PendingCashSales.cobrosSinCajaPorSubir]). Sin la sesión en el aparato no se sabe de qué caja ni de qué día es:
+     * 0, como antes. Un fallo al leer tampoco retiene.
+     */
+    private suspend fun cobrosSinCajaAntesDelCierre(caja: String, cierre: PendingDrawerOp, alias: List<AliasDeCaja>): Int = try {
+        // La caja puede llegar con el id del SERVIDOR (recién confirmada en esta corrida) y la fila seguir con el provisional.
+        val sesion = dao.getSession(caja) ?: dao.getSession(cierre.sessionId)
+            ?: alias.firstOrNull { it.servidor == caja }?.local?.let { dao.getSession(it) }
+        if (sesion == null) 0 else pendingCashSales.cobrosSinCajaPorSubir(
+            venueId,
+            cajaDelCobro = sesion.cajaId?.takeIf { it.isNotBlank() } ?: CAJA_PRINCIPAL,
+            desdeMillis = inicioDelDiaDeNegocio(sesion.openedAt),
+            hastaMillis = cierre.at,
+        )
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "❌ No se pudieron leer los cobros sin caja de $caja; su cierre no los espera: ${e.message}")
         0
     }
 
@@ -3836,7 +3876,7 @@ class CashDrawerRepository @Inject constructor(
             // cobros, con tope de [PASES_DEL_CIERRE] pases con el servidor contestando. Ver [elCierreEspera]. Mientras espera, la corrida se
             // DETIENE (C1): la apertura de la caja siguiente no puede adelantársele.
             if (op.kind == "CLOSE") {
-                val porSubir = cobrosPorSubirDe(op.sessionId)
+                val porSubir = cobrosPorSubirDe(op.sessionId, original)
                 // 🔴 El pase se cuenta AQUÍ, en la corrida que tiene el cierre retenido de verdad y bajo su candado (Codex apps
                 // r10–r11): la petición del sincronizador sólo deja la evidencia ([solicitarPaseConServidor]).
                 val pases = if (porSubir > 0) pasesTrasLaPeticion(original) else original.pasesConServidor

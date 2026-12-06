@@ -276,6 +276,9 @@ internal fun sinCobrosEnCola(): PendingCashSales = mockk {
     coEvery { cajasReferenciadas(any()) } returns emptySet()
     // Rediseño r9: ningún apartado de efectivo cuya venta proteger por su pareja exacta.
     coEvery { paresExactos(any(), any(), any()) } returns emptyMap()
+    // vc-r3-final #2: nada cobrado sin caja antes de abrir.
+    coEvery { efectivoSinCajaDeHoy(any(), any(), any()) } returns null
+    coEvery { cobrosSinCajaPorSubir(any(), any(), any(), any()) } returns 0
 }
 
 /** Un cobro en efectivo que sigue esperando a reproducirse, como lo ve el cajón. */
@@ -295,6 +298,9 @@ internal fun cobrosEnCola(vararg cobros: CobroSinReproducir): PendingCashSales =
     coEvery { cajasDeCobrosPorSubir(any()) } returns emptyList()
     coEvery { cajasReferenciadas(any()) } returns emptySet()
     coEvery { paresExactos(any(), any(), any()) } returns emptyMap()
+    // vc-r3-final #2: nada cobrado sin caja antes de abrir.
+    coEvery { efectivoSinCajaDeHoy(any(), any(), any()) } returns null
+    coEvery { cobrosSinCajaPorSubir(any(), any(), any(), any()) } returns 0
 }
 
 /**

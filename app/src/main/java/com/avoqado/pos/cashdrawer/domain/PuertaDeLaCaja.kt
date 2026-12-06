@@ -78,10 +78,14 @@ object PuertaDeLaCaja {
         if (antes == null || antes.cents <= 0) return null
         val monto = formatMoneyFromCents(antes.cents)
         val hora = horaCorta(antes.desdeMillis, zona)
-        return if (antes.deEsteAparato) {
-            "Este aparato ya cobró $monto en efectivo antes de abrir (desde las $hora). Se suman solos: cuenta el fondo sin esos $monto."
-        } else {
-            "Hoy ya se cobraron $monto en efectivo en esta caja antes de abrir (desde las $hora). Se suman solos: cuenta el fondo sin esos $monto."
+        // vc-r3-final #2 (D): «se suman solos» sólo si el SERVIDOR ya los tiene; lo que sigue en la cola se suma al subir.
+        return when {
+            antes.deEsteAparato ->
+                "Este aparato ya cobró $monto en efectivo antes de abrir (desde las $hora). Se suman a la caja al subir y no cambian tu fondo: cuéntalo sin esos $monto."
+            antes.enLaColaCents > 0 ->
+                "Hoy ya se cobraron $monto en efectivo en esta caja antes de abrir (desde las $hora); ${formatMoneyFromCents(antes.enLaColaCents)} de este aparato se suman al subir. No cambian tu fondo: cuéntalo sin esos $monto."
+            else ->
+                "Hoy ya se cobraron $monto en efectivo en esta caja antes de abrir (desde las $hora). Se suman solos: cuenta el fondo sin esos $monto."
         }
     }
 
@@ -94,5 +98,9 @@ object PuertaDeLaCaja {
     internal fun horaCorta(millis: Long, zona: ZoneId): String = HORA.format(Instant.ofEpochMilli(millis).atZone(zona))
 }
 
-/** Lo cobrado en efectivo en esta caja antes de abrirla hoy: del SERVIDOR (`/current.efectivoAntesDeAbrir`) o, sin red, de la cola. */
-data class EfectivoAntesDeAbrir(val cents: Int, val desdeMillis: Long, val deEsteAparato: Boolean)
+/**
+ * Lo cobrado en efectivo en esta caja antes de abrirla hoy: del SERVIDOR (`/current.efectivoAntesDeAbrir`) más lo que este aparato aún
+ * tiene en la cola. [deEsteAparato]: todo viene de la cola (el SERVIDOR no contestó o no tenía nada). [enLaColaCents]: con respuesta
+ * del SERVIDOR, la parte de [cents] que todavía no sube (vc-r3-final #2).
+ */
+data class EfectivoAntesDeAbrir(val cents: Int, val desdeMillis: Long, val deEsteAparato: Boolean, val enLaColaCents: Int = 0)

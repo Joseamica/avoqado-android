@@ -299,6 +299,26 @@ class PendingCashSales @Inject constructor(
             intentDao.pendingPayloads(venueId, SyncIntentTypes.PAY_CASH).mapNotNull { cajaDelPayload(it.payloadJson) }
 
     /**
+     * 🔴 vc-r3-final #2 (regla del mercado C): cuántos cobros de [cajaDelCobro] SIN caja (sin `cashDrawerSessionId`; los de antes de
+     * abrir) cobrados en [desdeMillis, hastaMillis) todavía pueden subir, de las dos colas. El cierre de esa caja los espera: el SERVIDOR
+     * los suma a la caja que abrió después («antes de abrir») sólo si llegan ANTES de que cierre; después del cierre ya no, y el corte
+     * firmaba un sobrante falso. «Ninguna» no es de ninguna caja. El rechazo definitivo (FAILED) y lo que espera a una persona no
+     * cuentan ([todaviaPuedeSubir]); del outbox, sólo lo PENDIENTE sin marca. Todos los métodos, como [cajasDeCobrosPorSubir].
+     */
+    suspend fun cobrosSinCajaPorSubir(venueId: String, cajaDelCobro: String, desdeMillis: Long, hastaMillis: Long): Int {
+        fun esDeLaCaja(caja: String?) = (caja?.takeIf { it.isNotBlank() } ?: CAJA_PRINCIPAL) == cajaDelCobro
+        fun enVentana(t: Long) = t >= desdeMillis && t < hastaMillis
+        val deLaCola = pendingPaymentDao.forVenue(venueId).count {
+            todaviaPuedeSubir(it) && it.cashDrawerSessionId.isNullOrBlank() && enVentana(it.createdAt) && esDeLaCaja(it.cajaDelCobro)
+        }
+        val deMesas = intentDao.pendingPayloads(venueId, SyncIntentTypes.PAY_CASH).count { p ->
+            p.q15Reason == null && cajaDelPayload(p.payloadJson) == null && enVentana(p.createdAt) &&
+                esDeLaCaja(runCatching { (json.parseToJsonElement(p.payloadJson) as JsonObject)["cajaDelCobro"]?.jsonPrimitive?.contentOrNull }.getOrNull())
+        }
+        return deLaCola + deMesas
+    }
+
+    /**
      * Task 16 (hz:de3ca3e4:D1): lo que ESTE aparato cobró en efectivo SIN caja (sin `cashDrawerSessionId`) desde [desdeMillis] en la
      * caja [cajaDelCobro] (`PRINCIPAL` o el id; una fila sin caja anotada, de antes de varias cajas, cuenta como la principal) y que
      * sigue en sus colas. Es la línea «Este aparato ya cobró…» de la hoja «Abrir caja» cuando el SERVIDOR no contesta. Devuelve

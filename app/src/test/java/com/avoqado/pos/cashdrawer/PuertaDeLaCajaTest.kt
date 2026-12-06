@@ -83,9 +83,14 @@ class PuertaDeLaCajaTest {
             PuertaDeLaCaja.lineaAntesDeAbrir(delServidor, zona),
         )
         assertEquals("Fondo (sin los \$326.00)", PuertaDeLaCaja.etiquetaDelFondo(delServidor))
+        // vc-r3-final #2 (D): lo que sigue en la cola no «se suma solo»: se suma al subir y no cambia el fondo.
         assertEquals(
-            "Este aparato ya cobró \$326.00 en efectivo antes de abrir (desde las 9:11). Se suman solos: cuenta el fondo sin esos \$326.00.",
+            "Este aparato ya cobró \$326.00 en efectivo antes de abrir (desde las 9:11). Se suman a la caja al subir y no cambian tu fondo: cuéntalo sin esos \$326.00.",
             PuertaDeLaCaja.lineaAntesDeAbrir(delServidor.copy(deEsteAparato = true), zona),
+        )
+        assertEquals(
+            "Hoy ya se cobraron \$326.00 en efectivo en esta caja antes de abrir (desde las 9:11); \$100.00 de este aparato se suman al subir. No cambian tu fondo: cuéntalo sin esos \$326.00.",
+            PuertaDeLaCaja.lineaAntesDeAbrir(delServidor.copy(enLaColaCents = 10_000), zona),
         )
         assertNull("sin dato, sin línea", PuertaDeLaCaja.lineaAntesDeAbrir(null, zona))
         assertNull(PuertaDeLaCaja.etiquetaDelFondo(null))
@@ -304,6 +309,17 @@ class PuertaDeLaCajaTest {
         val cola = sinCobrosEnCola().also { coEvery { it.efectivoSinCajaDeHoy(VENUE_ID, "PRINCIPAL", any()) } returns (5_000 to 123L) }
         val sinRed = repo(dao, store, pendientes = cola)
         assertEquals(EfectivoAntesDeAbrir(5_000, 123L, deEsteAparato = true), sinRed.efectivoAntesDeAbrir())
+
+        // vc-r3-final #2 (D): con respuesta del SERVIDOR, lo que sigue en la cola se suma aparte (el SERVIDOR aún no lo ve).
+        val conServidorYCola = repo(dao, store, pendientes = cola, client = cashDrawerClient(
+            "/cash-drawer/current" to """{"success":true,"data":null,"caja":{"id":null,"nombre":"Caja principal","ninguna":false},""" +
+                """"efectivoAntesDeAbrir":{"cents":32600,"desde":"2026-12-05T15:11:00.000Z"},"ultimaCerradaId":null}""",
+        ))
+        assertEquals(EfectivoAntesDeAbrir(37_600, 123L, deEsteAparato = false, enLaColaCents = 5_000), conServidorYCola.efectivoAntesDeAbrir())
+        val servidorSinNadaYCola = repo(dao, store, pendientes = cola, client = cashDrawerClient(
+            "/cash-drawer/current" to """{"success":true,"data":null,"efectivoAntesDeAbrir":null}""",
+        ))
+        assertEquals(EfectivoAntesDeAbrir(5_000, 123L, deEsteAparato = true), servidorSinNadaYCola.efectivoAntesDeAbrir())
 
         val ningunaStore = almacen().apply { delSondeo(VENUE_ID, ninguna) }
         assertNull("«Ninguna» no tiene hoja", repo(dao, ningunaStore, pendientes = cola).efectivoAntesDeAbrir())
