@@ -30,7 +30,130 @@ class ExchangePaymentViewModelTest {
         every { storeCreditAvailable } returns kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(true)
     }
     private val customers = mockk<com.avoqado.pos.customers.data.CustomersRepository>()
-    private fun vm()=ExchangePaymentViewModel(repo,store,secure,mockk(relaxed=true),drawer,mockk(relaxed=true),mockk(relaxed=true),mockk(relaxed=true),monitor,settings,customers)
+    private val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed=true)
+    private val printer = mockk<com.avoqado.pos.printing.data.PrinterService>(relaxed=true)
+    private val tenderFlow = kotlinx.coroutines.flow.MutableStateFlow<List<com.avoqado.pos.payment.domain.TenderTypeOption>>(emptyList())
+    private val tenders = mockk<com.avoqado.pos.payment.data.TenderTypeRepository> {
+        every { tenderTypes } returns tenderFlow
+        coEvery { refresh() } answers { tenderFlow.value }
+    }
+    private fun vm()=ExchangePaymentViewModel(repo,store,secure,mockk(relaxed=true),drawer,terminal,mockk(relaxed=true),printer,monitor,settings,customers,tenders)
+
+    private fun tender(id: String, name: String, base: String = "BANK_TRANSFER", revision: Int = 2) =
+        com.avoqado.pos.payment.domain.TenderTypeOption(id, revision, name, true, base, true, "MORE", 3)
+    private fun collectResult(method: String) = ExchangeResult("exchange", "COMPLETED", "original", "ORD-1", "new", "ORD-2", 1000, 1250,
+        250, ExchangeResultSettlement("COLLECT", method, 250), ExchangeResultLines(emptyList(), emptyList()))
+
+    @Test fun `D2 la diferencia se cobra con un tipo de pago del negocio y el ticket lo nombra`() {
+        tenderFlow.value = listOf(tender("t-transfer", "Transferencia"))
+        coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        var sentBody: String? = null
+        coEvery { repo.create(any(), "venue") } answers { sentBody = firstArg(); collectResult("TENDER") }
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "TENDER" })
+        val settlement = Json.parseToJsonElement(requireNotNull(sentBody)).jsonObject.getValue("settlement").jsonObject
+        assertEquals("TENDER", settlement.getValue("method").jsonPrimitive.content)
+        assertEquals("t-transfer", settlement.getValue("tenderTypeId").jsonPrimitive.content)
+        assertEquals(2, settlement.getValue("tenderRevision").jsonPrimitive.int)
+        assertNull(settlement["cashDrawerSessionId"])
+        assertNull(settlement["terminalId"])
+        assertEquals(ExchangeSendPhase.COMPLETED, vm.state.value.phase)
+        coVerify(exactly = 0) { drawer.getOpenSession() }
+        val receipt = slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { printer.manualPrintReceipt(capture(receipt)) } returns com.avoqado.pos.printing.data.PrinterService.PrintOutcome.Printed(1)
+        vm.print()
+        assertEquals("Transferencia", receipt.captured.exchange?.methodLabel)
+    }
+
+    @Test fun `D2 con tipos del negocio en la lista, la terminal sigue cobrando con tarjeta`() {
+        tenderFlow.value = listOf(tender("t-transfer", "Transferencia"))
+        coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        coEvery { terminal.fetchOnlineTerminals() } returns com.avoqado.pos.payment.data.TerminalListResult.Success(listOf(
+            com.avoqado.pos.payment.data.OnlineTerminal("T1", "Caja 1"), com.avoqado.pos.payment.data.OnlineTerminal("T2", "Caja 2")))
+        var sentBody: String? = null
+        coEvery { repo.create(any(), "venue") } answers { sentBody = firstArg(); collectResult("CARD_TERMINAL") }
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "CARD_TERMINAL" })
+        vm.chooseTerminal("T2")
+        val settlement = Json.parseToJsonElement(requireNotNull(sentBody)).jsonObject.getValue("settlement").jsonObject
+        assertEquals("CARD_TERMINAL", settlement.getValue("method").jsonPrimitive.content)
+        assertEquals("T2", settlement.getValue("terminalId").jsonPrimitive.content)
+        assertNull(settlement["tenderTypeId"])
+    }
+
+    @Test fun `D2 al tocar un tipo se manda con la lista vigente - revisión nueva o, si ya no está, no se manda`() {
+        tenderFlow.value = listOf(tender("t-transfer", "Transferencia", revision = 1), tender("t-vale", "Vale local", "OTHER", 1))
+        coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        var sentBody: String? = null
+        coEvery { repo.create(any(), "venue") } answers { sentBody = firstArg(); collectResult("TENDER") }
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
+        vm.begin(draft)
+        coVerify(atLeast = 2) { tenders.refresh() }
+        val seen = vm.options(draft).filter { it.method == "TENDER" }
+        // El dueño quita «Vale local» del punto de venta y edita «Transferencia» mientras la hoja está abierta.
+        tenderFlow.value = listOf(tender("t-transfer", "Transferencia", revision = 2))
+        vm.choose(seen.single { it.tenderTypeId == "t-vale" })
+        assertEquals(TextosCambio.TIPO_DE_PAGO_NO_DISPONIBLE, vm.message.value)
+        coVerify(exactly = 0) { repo.create(any(), any()) }
+        assertNotNull(vm.draft.value)
+        vm.choose(seen.single { it.tenderTypeId == "t-transfer" })
+        val settlement = Json.parseToJsonElement(requireNotNull(sentBody)).jsonObject.getValue("settlement").jsonObject
+        assertEquals(2, settlement.getValue("tenderRevision").jsonPrimitive.int)
+    }
+
+    @Test fun `D2 una lista vieja que llega tarde no pisa la nueva - el refresco anterior se cancela`() {
+        coEvery { store.load("venue", "payment") } returns null
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var cancelled = 0
+        coEvery { tenders.refresh() } coAnswers {
+            try { gate.await(); tenderFlow.value } catch (e: kotlinx.coroutines.CancellationException) { cancelled++; throw e }
+        }
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        vm.begin(ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250)))
+        assertEquals(1, cancelled)
+    }
+
+    @Test fun `D2 una tarjeta del negocio pregunta antes si fue una terminal de Avoqado y la transferencia no`() {
+        tenderFlow.value = listOf(tender("t-credit", "Tarjeta de crédito", "CREDIT_CARD"), tender("t-transfer", "Transferencia"))
+        coEvery { store.load("venue", "payment") } returns null
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
+        assertEquals(mapOf("Tarjeta de crédito" to true, "Transferencia" to false),
+            vm.options(draft).filter { it.method == "TENDER" }.associate { it.label to it.askAvoqadoTerminal })
+    }
+
+    @Test fun `D2 si la app murió a media venta, el ticket del cambio recuperado nombra el tipo de pago`() {
+        // El dueño lo renombró o lo apagó mientras la app estaba cerrada: el ticket nombra lo que vio la cajera.
+        tenderFlow.value = listOf(tender("t-transfer", "Transferencia SPEI", revision = 3))
+        val body = """{"staffId":"actor","settlement":{"kind":"COLLECT","method":"TENDER","expectedDifferenceCents":250,"tenderTypeId":"t-transfer","tenderRevision":2}}"""
+        coEvery { store.load("venue", "payment") } returns PendingExchange("venue", "payment", "ORD-1", "Ana", body, tenderLabel = "Transferencia")
+        coEvery { store.remove(any()) } just Runs
+        coEvery { repo.create(body, "venue") } returns collectResult("TENDER")
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        vm.retry()
+        assertEquals(ExchangeSendPhase.COMPLETED, vm.state.value.phase)
+        val receipt = slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { printer.manualPrintReceipt(capture(receipt)) } returns com.avoqado.pos.printing.data.PrinterService.PrintOutcome.Printed(1)
+        vm.print()
+        assertEquals("Transferencia", receipt.captured.exchange?.methodLabel)
+    }
 
     @Test fun `cash collection and payout send with only a confirmed open drawer from this venue`() {
         val confirmed = CashDrawerSessionEntity("c123456789012345678901234", "venue", null, "actor", "Ana", 0L, 0)

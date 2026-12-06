@@ -1,5 +1,6 @@
 package com.avoqado.pos.transactions
 
+import com.avoqado.pos.payment.domain.TenderTypeOption
 import com.avoqado.pos.transactions.data.model.PayoutOption
 import com.avoqado.pos.transactions.presentation.exchange.*
 import org.junit.Assert.*
@@ -16,8 +17,33 @@ class ExchangeSettlementTest {
             assertEquals(if (amount == 501L) true else null, option.cashFromNonCash)
         }
     }
-    @Test fun `collect offers cash and card only`() {
+    @Test fun `collect offers cash and card when the business has no payment types`() {
         assertEquals(listOf("CASH", "CARD_TERMINAL"), ExchangeSettlement.collectOptions().map { it.method })
+    }
+    @Test fun `D2 collect also offers the business payment types like Cobrar, without the business cash`() {
+        fun tender(id: String, name: String, base: String, section: String, order: Int) =
+            TenderTypeOption(id, 3, name, true, base, true, section, order)
+        val options = ExchangeSettlement.collectOptions(listOf(
+            tender("t-transfer", "Transferencia", "BANK_TRANSFER", "MORE", 3),
+            tender("t-cash", "Efectivo", "CASH", "PRIMARY", 0),
+            tender("t-debit", "Tarjeta de débito", "DEBIT_CARD", "PRIMARY", 2),
+            tender("t-credit", "Tarjeta de crédito", "CREDIT_CARD", "PRIMARY", 1),
+        ))
+        assertEquals(listOf(TextosCambio.EFECTIVO, TextosCambio.TARJETA, "Tarjeta de crédito", "Tarjeta de débito", "Transferencia"),
+            options.map { it.label })
+        assertEquals(listOf("CASH", "CARD_TERMINAL", "TENDER", "TENDER", "TENDER"), options.map { it.method })
+        assertEquals(listOf(null, null, "t-credit", "t-debit", "t-transfer"), options.map { it.tenderTypeId })
+        assertEquals(listOf(null, null, 3, 3, 3), options.map { it.tenderRevision })
+        assertEquals(listOf(false, false, true, true, false), options.map { it.askAvoqadoTerminal })
+    }
+    @Test fun `D2 the receipt names the business payment type`() {
+        val result = com.avoqado.pos.transactions.data.ExchangeResult("e", "COMPLETED", "o", "ORD-1", "n", "ORD-2", 100, 300, 200,
+            com.avoqado.pos.transactions.data.ExchangeResultSettlement("COLLECT", "TENDER", 200),
+            com.avoqado.pos.transactions.data.ExchangeResultLines(emptyList(), emptyList()))
+        assertEquals("Transferencia", exchangeReceipt(result, "Tienda", "Ana", java.util.Date(), "Transferencia").exchange?.methodLabel)
+        assertNull(exchangeReceipt(result, "Tienda", "Ana", java.util.Date()).exchange?.methodLabel)
+        val cash = result.copy(settlement = result.settlement.copy(method = "CASH"))
+        assertEquals(TextosCambio.EFECTIVO, exchangeReceipt(cash, "Tienda", "Ana", java.util.Date(), "Transferencia").exchange?.methodLabel)
     }
     @Test fun `payout caps capacity and only cash above same money needs permission`() {
         val options = listOf(PayoutOption("CASH", 500, 200, true), PayoutOption("BANK_TRANSFER", 300, 300, false))

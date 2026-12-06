@@ -1033,12 +1033,14 @@ fun PaymentMethodSelectionScreen(
  * y deja al mesero en el cobro, como estaba. En Windows Enter y Espacio no pican «registrar» (registra dinero).
  */
 @Composable
-private fun AvisoDeTerminalDeAvoqadoDialog(
+internal fun AvisoDeTerminalDeAvoqadoDialog(
     amountCents: Int,
     revisarUltimoPago: Boolean,
     onRegistrar: () -> Unit,
     onNoRegistrar: () -> Unit,
     preparando: Boolean = false,
+    /** El Cambio (D2) pone el suyo: el de Cobrar habla de «Mesas». */
+    consejo: String = com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado.CONSEJO,
 ) {
     val aviso = com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado
     val enWindows = LocalEsEscritorio.current
@@ -1071,7 +1073,7 @@ private fun AvisoDeTerminalDeAvoqadoDialog(
         },
     ) {
         Text(
-            text = aviso.CONSEJO,
+            text = consejo,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
