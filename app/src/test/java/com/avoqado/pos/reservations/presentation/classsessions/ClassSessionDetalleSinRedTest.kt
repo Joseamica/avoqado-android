@@ -63,7 +63,7 @@ class ClassSessionDetalleSinRedTest {
     }
 
     private fun vm(
-        clientes: CustomersRepository = mockk<CustomersRepository>().also { coEvery { it.fetchCustomers(any()) } returns Result.success(emptyList()) },
+        clientes: CustomersRepository = mockk<CustomersRepository>().also { coEvery { it.fetchCustomers(any(), any()) } returns Result.success(emptyList()) },
     ) = ClassSessionDetailViewModel(
         repository = repo,
         customersRepository = clientes,
@@ -164,47 +164,6 @@ class ClassSessionDetalleSinRedTest {
     }
 
     @Test
-    fun `una respuesta vieja que llega tarde no pisa a la nueva`() = runTest(scheduler) {
-        val vieja = CompletableDeferred<Result<ClassSession>>()
-        val nueva = CompletableDeferred<Result<ClassSession>>()
-        coEvery { repo.fetchOne("s1", any()) } returns sinRed
-        val vm = vm()
-        advanceUntilIdle()
-        coEvery { repo.fetchOne("s1", any()) } coAnswers { vieja.await() } coAndThen { nueva.await() }
-
-        vm.refresh() // p. ej. «Reintentar»
-        vm.refresh(background = true) // p. ej. la recarga al volver la red
-        nueva.complete(Result.success(clase(inscritos = 9))) // la clase ya con un lugar libre
-        advanceUntilIdle()
-        vieja.complete(Result.success(clase(inscritos = 10))) // la de antes, llena
-        advanceUntilIdle()
-
-        assertEquals(9, vm.session.value?.enrolled)
-        assertTrue(vm.session.value?.isFull == false)
-    }
-
-    @Test
-    fun `si la lectura nueva falla, la vieja buena si se ensena`() = runTest(scheduler) {
-        val vieja = CompletableDeferred<Result<ClassSession>>()
-        val nueva = CompletableDeferred<Result<ClassSession>>()
-        coEvery { repo.fetchOne("s1", any()) } returns sinRed
-        val vm = vm()
-        advanceUntilIdle()
-        coEvery { repo.fetchOne("s1", any()) } coAnswers { vieja.await() } coAndThen { nueva.await() }
-
-        vm.refresh()
-        vm.refresh(background = true)
-        nueva.complete(sinRed)
-        advanceUntilIdle()
-        assertEquals(ClassSessionDetailViewModel.SIN_RED, vm.aviso.value?.texto)
-        vieja.complete(Result.success(clase(inscritos = 4)))
-        advanceUntilIdle()
-
-        assertEquals(4, vm.session.value?.enrolled)
-        assertNull(vm.aviso.value)
-    }
-
-    @Test
     fun `la red vuelve ANTES de que falle la lectura - igual se pide sola`() = runTest(scheduler) {
         val lenta = CompletableDeferred<Result<ClassSession>>()
         coEvery { repo.fetchOne("s1", false) } coAnswers { lenta.await() }
@@ -233,37 +192,54 @@ class ClassSessionDetalleSinRedTest {
     }
 
     @Test
-    fun `un fallo viejo no tapa el motivo de uno mas nuevo`() = runTest(scheduler) {
-        val vieja = CompletableDeferred<Result<ClassSession>>()
-        val nueva = CompletableDeferred<Result<ClassSession>>()
+    fun `una lectura a la vez - dos toques en Reintentar y un cambio, una sola lectura mas al terminar y en segundo plano`() = runTest(scheduler) {
         coEvery { repo.fetchOne("s1", any()) } returns sinRed
         servidor.value = false // sin la bandera, la recarga sola no se mete en la cuenta
         val vm = vm()
         advanceUntilIdle()
-        coEvery { repo.fetchOne("s1", any()) } coAnswers { vieja.await() } coAndThen { nueva.await() }
+        val enCamino = CompletableDeferred<Result<ClassSession>>()
+        coEvery { repo.fetchOne("s1", false) } coAnswers { enCamino.await() }
+        coEvery { repo.fetchOne("s1", true) } returns sinRed
 
         vm.refresh() // «Reintentar»
-        vm.refresh() // «Reintentar» otra vez
-        nueva.complete(Result.failure(IllegalStateException("No tienes permiso para esta acción")))
-        advanceUntilIdle()
-        vieja.complete(sinRed)
+        vm.refresh() // «Reintentar» otra vez: no sale otra en primer plano (otro PIN)
+        vm.refresh(background = true) // un cambio
+        enCamino.complete(sinRed)
         advanceUntilIdle()
 
-        assertEquals("No tienes permiso para esta acción", vm.aviso.value?.texto)
+        coVerify(exactly = 2) { repo.fetchOne("s1", false) } // la de abrir + el primer «Reintentar»
+        coVerify(exactly = 1) { repo.fetchOne("s1", true) } // UNA más por los otros dos, sin PIN
+    }
+
+    @Test
+    fun `un cambio mientras se lee - se ensena la lectura de despues del cambio`() = runTest(scheduler) {
+        coEvery { repo.fetchOne("s1", any()) } returns Result.success(clase(inscritos = 9))
+        val vm = vm()
+        advanceUntilIdle()
+        val llena = CompletableDeferred<Result<ClassSession>>()
+        coEvery { repo.fetchOne("s1", any()) } coAnswers { llena.await() } coAndThen { Result.success(clase(inscritos = 9)) }
+
+        vm.refresh(background = true) // tras inscribir
+        vm.refresh(background = true) // una CLIENTA cancela su lugar mientras tanto
+        llena.complete(Result.success(clase(inscritos = 10)))
+        advanceUntilIdle()
+
+        assertEquals(9, vm.session.value?.enrolled)
+        assertTrue(vm.session.value?.isFull == false)
     }
 
     @Test
     fun `al abrir Agregar asistente pide los clientes si no llegaron`() = runTest(scheduler) {
         coEvery { repo.fetchOne("s1", any()) } returns sinRed
         val clientes = mockk<CustomersRepository>()
-        coEvery { clientes.fetchCustomers(any()) } returns Result.failure(UnknownHostException("sin red"))
+        coEvery { clientes.fetchCustomers(any(), any()) } returns Result.failure(UnknownHostException("sin red"))
         val vm = vm(clientes)
         advanceUntilIdle()
 
         vm.cargarClientesSiFaltan()
         advanceUntilIdle()
 
-        coVerify(exactly = 2) { clientes.fetchCustomers(any()) }
+        coVerify(exactly = 2) { clientes.fetchCustomers(any(), any()) }
     }
 
     @Test
@@ -271,13 +247,67 @@ class ClassSessionDetalleSinRedTest {
         coEvery { repo.fetchOne("s1", any()) } returns Result.success(clase(inscritos = 2))
         val enCamino = CompletableDeferred<Result<List<com.avoqado.pos.customers.data.model.Customer>>>()
         val clientes = mockk<CustomersRepository>()
-        coEvery { clientes.fetchCustomers(any()) } coAnswers { enCamino.await() }
+        coEvery { clientes.fetchCustomers(any(), any()) } coAnswers { enCamino.await() }
         val vm = vm(clientes)
         advanceUntilIdle()
 
         vm.cargarClientesSiFaltan()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { clientes.fetchCustomers(any()) }
+        coVerify(exactly = 1) { clientes.fetchCustomers(any(), any()) }
+    }
+
+    @Test
+    fun `un toque en Reintentar mientras va la recarga sola - la siguiente va en primer plano, una sola vez`() = runTest(scheduler) {
+        coEvery { repo.fetchOne("s1", any()) } returns sinRed
+        servidor.value = false
+        val vm = vm()
+        advanceUntilIdle()
+        val sola = CompletableDeferred<Result<ClassSession>>()
+        coEvery { repo.fetchOne("s1", true) } coAnswers { sola.await() }
+
+        vm.refresh(background = true) // la recarga sola (la red volvió)
+        vm.refresh() // RECEPCIÓN toca «Reintentar»: puede pedir el PIN
+        vm.refresh() // y otra vez: no es un segundo PIN
+        sola.complete(sinRed)
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { repo.fetchOne("s1", false) } // la de abrir + UNA por los toques
+        coVerify(exactly = 1) { repo.fetchOne("s1", true) }
+    }
+
+    @Test
+    fun `clientes - si la consulta falla por la red con la hoja abierta, no se pide sola, y al volver a abrir la hoja si`() = runTest(scheduler) {
+        coEvery { repo.fetchOne("s1", any()) } returns Result.success(clase(inscritos = 2))
+        val enCamino = CompletableDeferred<Result<List<com.avoqado.pos.customers.data.model.Customer>>>()
+        val clientes = mockk<CustomersRepository>()
+        coEvery { clientes.fetchCustomers(any(), any()) } coAnswers { enCamino.await() } coAndThen { Result.success(emptyList()) }
+        val vm = vm(clientes)
+        advanceUntilIdle()
+
+        vm.cargarClientesSiFaltan() // abre la hoja con la primera en camino: no sale otra
+        enCamino.complete(Result.failure(UnknownHostException("sin red")))
+        advanceUntilIdle()
+        coVerify(exactly = 1) { clientes.fetchCustomers(any(), any()) } // nada se pide solo
+
+        vm.cargarClientesSiFaltan() // la vuelve a abrir
+        advanceUntilIdle()
+        coVerify(exactly = 2) { clientes.fetchCustomers(any(), any()) }
+        // En segundo plano: si es un 403, no abre el PIN (tampoco con la hoja ya cerrada).
+        coVerify(exactly = 1) { clientes.fetchCustomers(any(), true) }
+    }
+
+    @Test
+    fun `clientes - un 403 (PIN cancelado) no se repite, tampoco al abrir Agregar asistente`() = runTest(scheduler) {
+        coEvery { repo.fetchOne("s1", any()) } returns Result.success(clase(inscritos = 2))
+        val clientes = mockk<CustomersRepository>()
+        coEvery { clientes.fetchCustomers(any(), any()) } returns Result.failure(IllegalStateException("No tienes permiso para esta acción"))
+        val vm = vm(clientes)
+        advanceUntilIdle()
+
+        vm.cargarClientesSiFaltan() // para inscribir a un invitado: sin otro PIN
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { clientes.fetchCustomers(any(), any()) }
     }
 }
