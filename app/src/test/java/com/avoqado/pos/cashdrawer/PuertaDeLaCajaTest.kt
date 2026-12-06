@@ -394,16 +394,4 @@ class PuertaDeLaCajaTest {
         assertEquals("la hoja dice \$326, no \$652", 32_600, conServidor.efectivoAntesDeAbrir()?.cents)
         assertNull("sin respuesta del SERVIDOR, sin línea", repo(dao, store, pendientes = cola).efectivoAntesDeAbrir())
     }
-
-    @Test
-    fun `el dia de negocio empieza a las 4`() {
-        val zona = ZoneId.of("America/Mexico_City")
-        val a3 = ZonedDateTime.of(2026, 12, 5, 3, 0, 0, 0, zona).toInstant().toEpochMilli()
-        val a10 = ZonedDateTime.of(2026, 12, 5, 10, 0, 0, 0, zona).toInstant().toEpochMilli()
-        val hoy4 = ZonedDateTime.of(2026, 12, 5, 4, 0, 0, 0, zona).toInstant().toEpochMilli()
-        assertEquals(hoy4, com.avoqado.pos.cashdrawer.data.inicioDelDiaDeNegocio(a10, zona))
-        assertEquals(ZonedDateTime.of(2026, 12, 4, 4, 0, 0, 0, zona).toInstant().toEpochMilli(),
-            com.avoqado.pos.cashdrawer.data.inicioDelDiaDeNegocio(a3, zona))
-        assertTrue(hoy4 < a10)
-    }
 }

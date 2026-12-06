@@ -469,6 +469,35 @@ class CashDrawerBarreraDelCierreTest {
         assertEquals(1, repo.cierreEsperaVentas.value)
     }
 
+    /**
+     * vc-r4 #5: sucursal en Tijuana y aparato con la hora de la Ciudad de México. **CAJERA** cobra $326 en efectivo SIN RED con la caja
+     * cerrada a la 1:50 (hora de Tijuana) → abre a las 2:00 → cierra a las 2:15 → vuelve la red. El cierre contaba sólo lo cobrado desde
+     * las 4:00 del día de negocio en la zona del APARATO (en la Ciudad de México ya eran las 4:00 al abrir): el cobro quedaba fuera y el
+     * cierre salía antes que él, con un sobrante falso de $326. Ahora espera a todo cobro sin caja de esa caja hecho antes del cierre.
+     */
+    @Test
+    fun `P1 el cierre espera al cobro sin caja aunque el aparato tenga otra zona horaria que la sucursal`() = runTest {
+        val tijuana = java.time.ZoneId.of("America/Tijuana")
+        val hoy = java.time.LocalDate.now(tijuana)
+        fun aLas(h: Int, m: Int) = hoy.atTime(h, m).atZone(tijuana).toInstant().toEpochMilli()
+        val zonaDelAparato = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/Mexico_City"))
+        try {
+            val almacen = AlmacenDeLaCaja(colaCon(cierreEn("srv-1", 82_600, at = aLas(2, 15))))
+            val dao = FakeCashDrawerDao().apply { sessions["srv-1"] = sesionLocal("srv-1", openedAt = aLas(2, 0), status = "CLOSED") }
+            val cobro = cobroEncolado("antes", 32_600, createdAt = aLas(1, 50)).copy(cajaDelCobro = "PRINCIPAL")
+            val llamadas = mutableListOf<LlamadaCapturada>()
+            val repo = repoDeLaCaja(almacen, llamadas, colaDeCobros(cobros = listOf(cobro)), dao = dao)
+
+            repo.reproducirPendientes()
+
+            assertFalse("el cierre salió antes que el cobro de la 1:50: $llamadas", seMandoElCierre(llamadas))
+            assertEquals(1, repo.cierreEsperaVentas.value)
+        } finally {
+            java.util.TimeZone.setDefault(zonaDelAparato)
+        }
+    }
+
     /** P2: un cobro de antes de abrir RECHAZADO (FAILED, cuarentena) no traba el cierre; tampoco uno de «Ninguna» ni de otra caja. */
     @Test
     fun `P2 un cobro sin caja rechazado, de Ninguna o de otra caja no traba el cierre`() = runTest {

@@ -280,16 +280,6 @@ internal fun OkHttpClient.leerConTope(request: Request): Response =
  */
 internal const val TOPE_ANTES_DE_ABRIR_S = 4L
 
-/**
- * El inicio del día de negocio (4:00 en la zona del aparato) que contiene [ahora]: antes de las 4:00 es el de ayer. Es el corte con
- * el que el SERVIDOR suma lo cobrado antes de abrir (`businessDayStart`).
- */
-internal fun inicioDelDiaDeNegocio(ahora: Long, zona: java.time.ZoneId = java.time.ZoneId.systemDefault()): Long {
-    val momento = java.time.Instant.ofEpochMilli(ahora).atZone(zona)
-    val hoy4 = momento.toLocalDate().atTime(4, 0).atZone(zona)
-    return (if (momento.isBefore(hoy4)) hoy4.minusDays(1) else hoy4).toInstant().toEpochMilli()
-}
-
 /** `?caja=` de `/current` para la «Caja principal» (varias cajas, hz:de3ca3e4:D1): en Room y en el API la principal es null. */
 internal const val CAJA_PRINCIPAL = "PRINCIPAL"
 
@@ -3539,9 +3529,10 @@ class CashDrawerRepository @Inject constructor(
     }
 
     /**
-     * 🔴 vc-r3-final #2: los cobros SIN caja de ESA caja cobrados el mismo día de negocio y antes del cierre (lo de antes de abrir) que
-     * siguen en la cola ([PendingCashSales.cobrosSinCajaPorSubir]). Sin la sesión en el aparato no se sabe de qué caja ni de qué día es:
-     * 0, como antes. Un fallo al leer tampoco retiene.
+     * 🔴 vc-r3-final #2: los cobros SIN caja de ESA caja hechos antes del cierre (lo de antes de abrir) que siguen en la cola
+     * ([PendingCashSales.cobrosSinCajaPorSubir]). vc-r4 #5: sin días de negocio ni zonas horarias (la del aparato puede no ser la de la
+     * sucursal); el cobro y el cierre llevan el mismo reloj del aparato. Sin la sesión en el aparato no se sabe de qué caja es: 0, como
+     * antes. Un fallo al leer tampoco retiene.
      */
     private suspend fun cobrosSinCajaAntesDelCierre(caja: String, cierre: PendingDrawerOp, alias: List<AliasDeCaja>): Int = try {
         // La caja puede llegar con el id del SERVIDOR (recién confirmada en esta corrida) y la fila seguir con el provisional.
@@ -3550,7 +3541,6 @@ class CashDrawerRepository @Inject constructor(
         if (sesion == null) 0 else pendingCashSales.cobrosSinCajaPorSubir(
             venueId,
             cajaDelCobro = sesion.cajaId?.takeIf { it.isNotBlank() } ?: CAJA_PRINCIPAL,
-            desdeMillis = inicioDelDiaDeNegocio(sesion.openedAt),
             hastaMillis = cierre.at,
         )
     } catch (e: kotlinx.coroutines.CancellationException) {

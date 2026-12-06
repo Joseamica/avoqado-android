@@ -300,14 +300,15 @@ class PendingCashSales @Inject constructor(
 
     /**
      * 🔴 vc-r3-final #2 (regla del mercado C): cuántos cobros de [cajaDelCobro] SIN caja (sin `cashDrawerSessionId`; los de antes de
-     * abrir) cobrados en [desdeMillis, hastaMillis) todavía pueden subir, de las dos colas. El cierre de esa caja los espera: el SERVIDOR
+     * abrir) cobrados antes de [hastaMillis] (el cierre, con el mismo reloj del aparato; vc-r4 #5: sin días de negocio ni zonas
+     * horarias) todavía pueden subir, de las dos colas. El cierre de esa caja los espera: el SERVIDOR
      * los suma a la caja que abrió después («antes de abrir») sólo si llegan ANTES de que cierre; después del cierre ya no, y el corte
      * firmaba un sobrante falso. «Ninguna» no es de ninguna caja. El rechazo definitivo (FAILED) y lo que espera a una persona no
      * cuentan ([todaviaPuedeSubir]); del outbox, sólo lo PENDIENTE sin marca. Todos los métodos, como [cajasDeCobrosPorSubir].
      */
-    suspend fun cobrosSinCajaPorSubir(venueId: String, cajaDelCobro: String, desdeMillis: Long, hastaMillis: Long): Int {
+    suspend fun cobrosSinCajaPorSubir(venueId: String, cajaDelCobro: String, hastaMillis: Long): Int {
         fun esDeLaCaja(caja: String?) = (caja?.takeIf { it.isNotBlank() } ?: CAJA_PRINCIPAL) == cajaDelCobro
-        fun enVentana(t: Long) = t >= desdeMillis && t < hastaMillis
+        fun enVentana(t: Long) = t < hastaMillis
         val deLaCola = pendingPaymentDao.forVenue(venueId).count {
             todaviaPuedeSubir(it) && it.cashDrawerSessionId.isNullOrBlank() && enVentana(it.createdAt) && esDeLaCaja(it.cajaDelCobro)
         }
