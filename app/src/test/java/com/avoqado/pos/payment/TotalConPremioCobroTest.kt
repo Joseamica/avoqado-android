@@ -183,6 +183,29 @@ class TotalConPremioCobroTest {
     }
 
     @Test
+    fun `A-T0_2 r14 #1 - «Transferencia», el 409 de precio la regresa a elegir y cambia a tarjeta - la tarjeta manda el total y los extras`() = runTest {
+        val panSubio = CambioDePrecio(externalId = "l-pan", productId = "p-pan", catalogAt = cat, displayedUnitPriceCents = 6000, unitPriceCents = 7000)
+        cuandoSeCreaLaOrden(
+            Respuesta(Result.failure(OrderRepository.ServerException(409, "El precio cambió.", cambiosDePrecio = listOf(panSubio)))),
+            creada(),
+        )
+        cobradoEnEfectivo()
+        montoEnLaTerminal()
+
+        vm.startPaymentFlow(base)
+        vm.confirmManualChoice(ManualPaymentChoice.Fixed(ManualPaymentMethod.entries.first()))
+        advanceUntilIdle()
+        assertTrue("${vm.state.value}", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+        tarjeta()
+        advanceUntilIdle()
+
+        assertEquals(2, pedidos.size)
+        assertFalse("la transferencia no", pedidos[0].preciosDeExtras)
+        assertTrue("la tarjeta se cobra en la caja", pedidos[1].preciosDeExtras)
+        assertEquals("café $45 + pan $70 − $10 − premio $45", 6000, pedidos[1].stampRewardExpectedTotal)
+    }
+
+    @Test
     fun `A-T0_2 un tipo del catálogo que no abre el cajón tampoco`() = runTest {
         cuandoSeCreaLaOrden(creada())
         cobradoEnEfectivo()
@@ -492,25 +515,31 @@ class TotalConPremioCobroTest {
     }
 
     @Test
-    fun `A-T0_20 r13 #2 - la consulta de terminales del cobro anterior llega tarde y no tapa la lista del cobro nuevo`() = runTest {
-        val vieja = CompletableDeferred<TerminalListResult>()
+    fun `A-T0_20 r13 #2 y r14 #2 - las consultas de terminales del cobro anterior llegan tarde y no vacían ni tapan la lista del nuevo`() = runTest {
+        val viejas = CompletableDeferred<Unit>()
+        val pax = TerminalListResult.Success(listOf(OnlineTerminal(terminalId = "t1", name = "Terminal 1", isOnline = true, hasSocket = true)))
         var consultas = 0
         coEvery { terminalPaymentService.fetchOnlineTerminals(any()) } coAnswers {
-            if (++consultas == 1) vieja.await()
-            else TerminalListResult.Success(listOf(OnlineTerminal(terminalId = "t1", name = "Terminal 1", isOnline = true, hasSocket = true)))
+            when (++consultas) {
+                1 -> { viejas.await(); TerminalListResult.Success(emptyList()) } // la sonda del primer arranque
+                2 -> { viejas.await(); TerminalListResult.Error("Error de conexión") } // la del primer selector
+                else -> pax
+            }
         }
 
         vm.startPaymentFlow(base)
-        vm.selectPaymentMethod(PaymentMethod.CARD) // la primera consulta se queda esperando
+        vm.selectPaymentMethod(PaymentMethod.CARD)
         advanceUntilIdle()
         vm.startPaymentFlow(base.copy(renglonesRevisados = setOf("l-cafe", "l-pan"))) // el cobro de nuevo, tras la corrección
         vm.selectPaymentMethod(PaymentMethod.CARD)
         advanceUntilIdle()
-        vieja.complete(TerminalListResult.Error("Error de conexión"))
+        assertTrue("las dos del cobro nuevo ya contestaron", consultas >= 4)
+        viejas.complete(Unit)
         advanceUntilIdle()
 
-        val selector = vm.state.value as PaymentFlowState.SelectingTerminal
-        assertNull(selector.sinLista)
+        assertNull((vm.state.value as PaymentFlowState.SelectingTerminal).sinLista)
+        assertEquals(listOf("t1"), vm.onlineTerminals.value.map { it.terminalId })
+        assertEquals(PaymentFlowViewModel.TerminalAvailability.AVAILABLE, vm.terminalAvailability.value)
     }
 
     // MARK: - Andamiaje

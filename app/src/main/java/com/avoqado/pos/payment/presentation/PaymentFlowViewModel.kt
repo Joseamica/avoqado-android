@@ -1082,20 +1082,18 @@ class PaymentFlowViewModel @Inject constructor(
 
     /**
      * D7: el pedido de mostrador con premio lleva el total que vio el cliente (o null, y sale como hoy) y, si se cobra en la caja, el
-     * precio de sus extras (r13 #1: cobrado por fuera, ninguno de los dos).
+     * precio de sus extras (r13 #1: cobrado por fuera, ninguno de los dos). La tarjeta siempre se cobra en la caja: su alta pasa
+     * `porFuera = false` y nunca lee la forma «Ya pagó de otra forma» que pudo quedar elegida antes (r14 #1).
      */
-    private fun conTotalQueVioElCliente(
-        pedido: CreateOrderRequest,
-        cart: CartState,
-        manual: com.avoqado.pos.payment.domain.ManualPaymentMethod?,
-        tender: com.avoqado.pos.payment.domain.TenderTypeOption?,
-    ): CreateOrderRequest {
-        val porFuera = manual != null || (tender != null && tender.opensCashDrawer != true)
-        return pedido.copy(
+    private fun conTotalQueVioElCliente(pedido: CreateOrderRequest, cart: CartState, porFuera: Boolean): CreateOrderRequest =
+        pedido.copy(
             stampRewardExpectedTotal = com.avoqado.pos.pos.data.model.totalQueVioElCliente(cart, cobradoPorFuera = porFuera),
             preciosDeExtras = !porFuera,
         )
-    }
+
+    /** D7: el efectivo de «Ya pagó de otra forma» o de un tipo del catálogo que no abre el cajón ya entró por fuera de la caja. */
+    private fun cobradoPorFuera(manual: com.avoqado.pos.payment.domain.ManualPaymentMethod?, tender: com.avoqado.pos.payment.domain.TenderTypeOption?) =
+        manual != null || (tender != null && tender.opensCashDrawer != true)
 
     /**
      * hz:e0b12f00:D2 y D4: los tokens del PIN de gerente de ESTE intento, por permiso (un uso; valen 60 s en el servidor). Nunca se
@@ -5277,8 +5275,11 @@ class PaymentFlowViewModel @Inject constructor(
      */
     fun probeTerminalAvailability(background: Boolean = true) {
         _terminalAvailability.value = TerminalAvailability.CHECKING
+        val consulta = ++consultaDeTerminales
         viewModelScope.launch {
-            when (val result = terminalPaymentService.fetchOnlineTerminals(background = background)) {
+            val result = terminalPaymentService.fetchOnlineTerminals(background = background)
+            if (consulta != consultaDeTerminales) return@launch // D7 (r14 #2): una sonda vieja no pisa la lista del cobro nuevo
+            when (result) {
                 is TerminalListResult.Success -> publicarTerminales(result.terminals)
                 is TerminalListResult.Error -> {
                     // Fail OPEN: can't verify (network) shouldn't block a working
@@ -5301,7 +5302,10 @@ class PaymentFlowViewModel @Inject constructor(
      * su fracaso impide exactamente lo que el cajero pidió, así que NO va marcada
      * como de fondo: aquí el 403 debe verse.
      */
-    /** D7 (r13 #2): la consulta de terminales más reciente; sólo ella escribe «sin lista» (una vieja no tapa la lista del cobro nuevo). */
+    /**
+     * D7 (r13 #2, r14 #2): la consulta de terminales más reciente, sea la sonda del arranque o la del selector; sólo ella escribe la
+     * lista, la disponibilidad y «sin lista» (una vieja no tapa ni vacía la lista del cobro nuevo).
+     */
     private var consultaDeTerminales = 0
 
     private fun fetchTerminals() {
@@ -5584,7 +5588,7 @@ class PaymentFlowViewModel @Inject constructor(
         val total = currentBaseAmount() + tipCapturado
         // La hora de la venta se captura UNA vez, con el pedido (igual que en `processCashPayment`): la cola la hereda.
         val pedidoCapturado = conTotalQueVioElCliente(
-            buildOrderRequest(cart).copy(createdAtLocal = System.currentTimeMillis()), cart, manualCapturado, tenderCapturado,
+            buildOrderRequest(cart).copy(createdAtLocal = System.currentTimeMillis()), cart, porFuera = false,
         )
         // D1: el papel de esta parte, con lo demás capturado (null si no es parte de una venta dividida).
         val papelCapturado = papelDeLaParte()
@@ -6364,7 +6368,7 @@ class PaymentFlowViewModel @Inject constructor(
         val modoCapturado = modoDelIntento?.name?.takeIf { redondeoCapturado != 0 }
         // La hora de la venta se captura UNA vez, con el pedido: la reserva y la cola la heredan (`createdAtLocal`).
         val pedidoCapturado = cart?.let {
-            conTotalQueVioElCliente(buildOrderRequest(it).copy(createdAtLocal = System.currentTimeMillis()), it, manualCapturado, tenderCapturado)
+            conTotalQueVioElCliente(buildOrderRequest(it).copy(createdAtLocal = System.currentTimeMillis()), it, cobradoPorFuera(manualCapturado, tenderCapturado))
         }
         // D1: el papel de esta parte, con lo demás capturado y ANTES de la reserva (null si no es parte de una venta dividida).
         val papelCapturado = papelDeLaParte()
