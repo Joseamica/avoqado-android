@@ -469,18 +469,14 @@ class SecureStorage @Inject constructor(
      * reescribe la fila de la caja con el corte del otro aparato, y la marca no puede irse con ella.
      */
     fun drawerClosedElsewhereJson(venueId: String): String? = prefs.getString("drawerClosedElsewhere.$venueId", null)
-    fun setDrawerClosedElsewhereJson(venueId: String, value: String?) {
-        prefs.edit().putString("drawerClosedElsewhere.$venueId", value).commit()
-    }
+    fun setDrawerClosedElsewhereJson(venueId: String, value: String?) = guardarDelCajon("drawerClosedElsewhere.$venueId", value)
 
     /**
      * Cajas cuyo cierre el SERVIDOR confirmó con el 200 corto del reintento (sin importes ni movimientos), POR VENUE (JSON): su
      * corte sigue «por confirmar» hasta que el historial traiga el oficial (hz:de3ca3e4:D1). Aparte de la cola: el cierre ya salió.
      */
     fun drawerCortesPorVerificarJson(venueId: String): String? = prefs.getString("drawerCortesPorVerificar.$venueId", null)
-    fun setDrawerCortesPorVerificarJson(venueId: String, value: String?) {
-        prefs.edit().putString("drawerCortesPorVerificar.$venueId", value).commit()
-    }
+    fun setDrawerCortesPorVerificarJson(venueId: String, value: String?) = guardarDelCajon("drawerCortesPorVerificar.$venueId", value)
 
     var venuePermissions: List<String>
         get() {
