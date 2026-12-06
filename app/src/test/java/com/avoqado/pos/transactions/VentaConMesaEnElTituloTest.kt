@@ -47,6 +47,30 @@ class VentaConMesaEnElTituloTest {
         }
     }
 
+    @Test fun `Codex r1 - para llevar que empezo en una mesa no dice la mesa`() {
+        val venta = Transaction(id = "p12", amount = 80.0, orderType = "TAKEOUT", tableNumber = "5")
+        assertNull(venta.mesaVisible)
+        assertEquals("\$80.00", venta.tituloEnLaLista)
+        assertEquals("Mesa 5", Transaction(id = "p13", amount = 80.0, orderType = "DINE_IN", tableNumber = "5").mesaVisible)
+    }
+
+    @Test fun `Codex r1 - una mesa quitada del plano se ve con el numero con que se vendio`() {
+        assertEquals("Mesa 5", Transaction(id = "p14", tableNumber = "5 (archivada)").mesaVisible)
+        assertEquals("Mesa 5", Transaction(id = "p15", tableNumber = "5 (archivada 2)").mesaVisible)
+        assertEquals("Bar 1", Transaction(id = "p16", tableNumber = "Bar 1 (archivada)").mesaVisible)
+    }
+
+    @Test fun `Codex r1 - dos tiempos con el mismo nombre pero distinto lugar no se juntan`() {
+        val venta = Transaction(
+            id = "p17",
+            items = listOf(producto("Agua", "Inmediato", 0), producto("Pozole", "Inmediato", 1), producto("Pan", "Inmediato", 0)),
+        )
+        assertEquals(
+            listOf("Inmediato" to listOf("Agua", "Pan"), "Inmediato" to listOf("Pozole")),
+            venta.productosPorTiempo!!.map { (tiempo, suyos) -> tiempo to suyos.map { it.productName } },
+        )
+    }
+
     private fun producto(nombre: String, tiempo: String? = null, orden: Int? = null) =
         TransactionItem(id = nombre, productName = nombre, courseLabel = tiempo, courseOrder = orden)
 

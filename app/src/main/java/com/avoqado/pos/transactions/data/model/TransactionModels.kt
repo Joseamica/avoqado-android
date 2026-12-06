@@ -229,11 +229,14 @@ data class Transaction(
 
     /**
      * Ventas (founder, 5-dic): la mesa o la cuenta de la venta, con la regla del plano («Mesa 5», «Bar 1», la ficha «Juan»). Null si
-     * no fue de una mesa (mostrador, para llevar, SERVIDOR viejo): el título queda como antes.
+     * no fue en el local (mostrador, para llevar —también la que empezó en una mesa—, SERVIDOR viejo): el título queda como antes.
+     * Una mesa que el dueño quitó del plano se guarda como «5 (archivada)»: se enseña con el número con que se vendió (Codex r1 #2).
      */
     val mesaVisible: String?
-        get() = etiqueta?.trim()?.takeIf { it.isNotEmpty() }
-            ?: tableNumber?.trim()?.takeIf { it.isNotEmpty() }?.let { com.avoqado.pos.tables.domain.etiquetaDeMesa(it) }
+        get() = if (orderType != null && orderType != "DINE_IN") null
+        else etiqueta?.trim()?.takeIf { it.isNotEmpty() }
+            ?: tableNumber?.replace(MARCA_DE_ARCHIVADA, "")?.trim()?.takeIf { it.isNotEmpty() }
+                ?.let { com.avoqado.pos.tables.domain.etiquetaDeMesa(it) }
 
     /** El renglón de la lista de Ventas: «$450.00 · Mesa 5». El importe va primero para que un nombre largo se corte y él no. */
     val tituloEnLaLista: String get() = listOfNotNull(totalDisplay, mesaVisible).joinToString(" · ")
@@ -244,10 +247,11 @@ data class Transaction(
      */
     val productosPorTiempo: List<Pair<String, List<TransactionItem>>>?
         get() = items.takeIf { lista -> lista.any { it.courseLabel != null } }
-            ?.groupBy { it.courseLabel ?: com.avoqado.pos.kds.domain.TextosDeCocina.INMEDIATO }
+            // Un grupo por tiempo: el SERVIDOR le da a cada tiempo un lugar único en la venta y un solo nombre (Codex r1 #3/#4).
+            ?.groupBy { (it.courseOrder ?: Int.MAX_VALUE) to (it.courseLabel ?: com.avoqado.pos.kds.domain.TextosDeCocina.INMEDIATO) }
             ?.entries
-            ?.sortedBy { (_, suyos) -> suyos.minOf { it.courseOrder ?: Int.MAX_VALUE } }
-            ?.map { (tiempo, suyos) -> tiempo to suyos }
+            ?.sortedBy { it.key.first }
+            ?.map { (llave, suyos) -> llave.second to suyos }
 
     /** La cabecera del detalle: «Venta de $450.00 · Mesa 5». */
     val tituloDelDetalle: String get() = listOfNotNull("Venta de $totalDisplay", mesaVisible).joinToString(" · ")
@@ -319,6 +323,9 @@ data class Transaction(
     val dateShortDisplay: String?
         get() = parsedDateTime?.format(DateTimeFormatter.ofPattern("dd/MM/yy, HH:mm"))
 }
+
+/** La marca con que el plano libera el número de una mesa quitada: «5 (archivada)», «5 (archivada 2)». */
+private val MARCA_DE_ARCHIVADA = Regex("""\s*\(archivada(?: \d+)?\)$""")
 
 @Serializable
 data class TransactionItem(
