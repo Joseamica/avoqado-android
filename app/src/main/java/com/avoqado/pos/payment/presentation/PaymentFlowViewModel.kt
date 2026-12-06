@@ -5057,8 +5057,15 @@ class PaymentFlowViewModel @Inject constructor(
     private fun vigenciaDelToqueMixto(): () -> Boolean {
         // D7 (r11 #4, r12 #5): el toque es de ESTA apertura; si se abrió otro cobro o éste se cerró por el total, ya no vale.
         val apertura = ventaEnCurso
+        // D7 r16 #1 y #2: también sin foto, el toque vale sólo si la pantalla y el cobro siguen donde estaban al tocar. Un «Tarjeta» que
+        // vuelve del disco después de registrar «Transferencia», o el segundo toque de efectivo de un doble toque, ya no actúan.
+        val faseDelToque = _state.value
+        val procesandoAlTocar = isProcessingPayment
         val foto = capturarParteMixta(createdOrderId, secureStorage.venueId.orEmpty())
-            ?: return { !otraVenta(apertura) && !cerradoPorElTotal && estadoDeLaCuenta.value?.esRepartible() != true }
+            ?: return {
+                !otraVenta(apertura) && !cerradoPorElTotal && estadoDeLaCuenta.value?.esRepartible() != true &&
+                    faseDelToque === _state.value && procesandoAlTocar == isProcessingPayment
+            }
         val revision = tableSession.revisionActual()
         val sesion = secureStorage.generacion
         val fase = _state.value

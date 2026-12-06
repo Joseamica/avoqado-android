@@ -110,9 +110,11 @@ class PaymentFlowViewModelMaquinaTest {
     }
     /** D7 (A-T0.18): con una puerta, la lectura del disco se queda esperando hasta abrirla. */
     private var puertaDelDisco: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    /** D7 r16: una puerta por lectura, en orden (la primera lectura toma la primera); sin puertas, la de arriba. */
+    private val puertasPorLectura = ArrayDeque<kotlinx.coroutines.CompletableDeferred<Unit>>()
     private val dao = object : CobroEnMaquinaSobreSqlite() {
         override suspend fun bloqueanLaVenta(llaveDeVenta: String): Int {
-            puertaDelDisco?.await()
+            (puertasPorLectura.removeFirstOrNull() ?: puertaDelDisco)?.await()
             return super.bloqueanLaVenta(llaveDeVenta)
         }
     }
@@ -688,6 +690,58 @@ class PaymentFlowViewModelMaquinaTest {
         runCurrent()
 
         assertTrue("${vm.state.value}", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+    }
+
+    @Test
+    fun `D7 r16 #1 - el toque de Tarjeta que llega del disco despues de registrar Transferencia no cambia el metodo ni la pantalla`() = runTest {
+        val vm = vm(activa = false)   // máquina desemparejada: cada toque lee el disco
+        every { cashPaymentRepository.processCashPayment(any(), any()) } answers {
+            com.avoqado.pos.payment.data.CashPaymentResult.Success(changeCents = secondArg<Int>() - firstArg<Int>())
+        }
+        val creando = kotlinx.coroutines.CompletableDeferred<Result<com.avoqado.pos.payment.data.model.CreateOrderResponse>>()
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any()) } coAnswers { creando.await() }
+        vm.startPaymentFlow(CartState(nacioEnEstaCaja = true, items = listOf(cafe)))
+        runCurrent()
+        val lecturaDeLaTarjeta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        puertasPorLectura.add(lecturaDeLaTarjeta)
+
+        vm.selectPaymentMethod(PaymentMethod.CARD) // se queda leyendo el disco
+        runCurrent()
+        vm.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER))
+        runCurrent()
+        lecturaDeLaTarjeta.complete(Unit)
+        runCurrent()
+
+        assertEquals("Transferencia", vm.manualMethodLabel)
+        assertTrue("${vm.state.value}", vm.state.value !is PaymentFlowState.SelectingTerminal)
+    }
+
+    @Test
+    fun `D7 r16 #2 - dos toques de efectivo que esperan al disco crean la venta una sola vez`() = runTest {
+        val vm = vm(activa = false)
+        every { cashPaymentRepository.processCashPayment(any(), any()) } answers {
+            com.avoqado.pos.payment.data.CashPaymentResult.Success(changeCents = secondArg<Int>() - firstArg<Int>())
+        }
+        val creando = kotlinx.coroutines.CompletableDeferred<Result<com.avoqado.pos.payment.data.model.CreateOrderResponse>>()
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any()) } coAnswers { creando.await() }
+        vm.startPaymentFlow(CartState(nacioEnEstaCaja = true, items = listOf(cafe)))
+        runCurrent()
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        runCurrent()
+        val primera = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val segunda = kotlinx.coroutines.CompletableDeferred<Unit>()
+        puertasPorLectura.add(primera)
+        puertasPorLectura.add(segunda)
+
+        vm.processCashPayment(20_000)
+        vm.processCashPayment(20_000) // el doble toque, mientras la primera lee el disco
+        runCurrent()
+        primera.complete(Unit)
+        segunda.complete(Unit)
+        runCurrent()
+
+        // Cada toque que pasa la revisión cobra su efectivo (y crea su venta): sólo el primero.
+        verify(exactly = 1) { cashPaymentRepository.processCashPayment(any(), 20_000) }
     }
 
     @Test
