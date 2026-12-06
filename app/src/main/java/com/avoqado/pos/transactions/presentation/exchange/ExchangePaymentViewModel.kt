@@ -16,6 +16,7 @@ import com.avoqado.pos.customers.domain.erroresDeContacto
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.payment.data.*
+import com.avoqado.pos.payment.domain.TenderTypeOption
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.transactions.data.*
 import com.avoqado.pos.transactions.data.model.Transaction
@@ -73,7 +74,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     private val secure: SecureStorage, private val outbox: SyncOutbox, private val drawer: CashDrawerRepository,
     private val terminal: TerminalPaymentService, private val role: RoleManager, private val printer: PrinterService,
     private val monitor: ConnectivityMonitor, private val settings: TpvSettingsRepository,
-    private val customers: CustomersRepository) : ViewModel() {
+    private val customers: CustomersRepository, private val tenders: TenderTypeRepository) : ViewModel() {
     private val submission = ExchangeSubmission(repository, store)
     private val card = ExchangeCardCharge(terminal, submission)
     val state = submission.state
@@ -87,6 +88,10 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     val draft = _draft.asStateFlow()
     private val _terminals = MutableStateFlow<List<OnlineTerminal>>(emptyList())
     val terminals = _terminals.asStateFlow()
+    /** Los tipos de pago del negocio (D2): la pantalla los observa para que la hoja cambie al refrescarse. */
+    val tenderTypes = tenders.tenderTypes
+    /** El nombre del tipo de pago con que se cobró la diferencia, para el ticket (el SERVIDOR sólo contesta `TENDER`). */
+    private var tenderLabel: String? = null
     /** Saldo a favor: a quién se abona. Por default, el cliente de la venta; «Cambiar» lo reemplaza (spec §4). */
     private val _storeCreditCustomer = MutableStateFlow<ExchangeStoreCreditCustomer?>(null)
     val storeCreditCustomer = _storeCreditCustomer.asStateFlow()
@@ -111,6 +116,8 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
         _message.value = null; _draft.value = null; _terminals.value = emptyList()
         _storeCreditCustomer.value = sale.customerId?.let { ExchangeStoreCreditCustomer(it, sale.customerName.orEmpty()) }
         storeCreditRecord = null
+        tenderLabel = null
+        refreshTenders()
         // O-3 (A5): su teléfono, de lo que manda el servidor; si mientras tanto se escogió a otra o se abrió otra venta, se tira.
         if (sale.customerId != null && monitor.isOnline()) viewModelScope.launch {
             val ficha = fichaDeLaClientaDeLaVenta(customers, sale) ?: return@launch
@@ -120,7 +127,10 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
                 phoneChecked = true)
         }
         openJob = viewModelScope.launch {
-            try { submission.open(requireNotNull(capturedVenue), sale.id) { turn == generation } }
+            try {
+                submission.open(requireNotNull(capturedVenue), sale.id) { turn == generation }
+                if (turn == generation) tenderLabel = submission.pending?.tenderLabel
+            }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { if (turn == generation) _message.value = TextosCambio.RECUPERACION_FALLIDA }
             finally { if (turn == generation) _ready.value = true }
@@ -140,9 +150,19 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
         return true
     }
 
+    /**
+     * Con red, trae la lista vigente; un fallo conserva la guardada en el aparato (`TenderTypeRepository`). Se manda el tipo como lo
+     * vio la cajera (su revisión): si el dueño lo editó, lo apagó o lo escondió del punto de venta, el SERVIDOR lo rechaza (400,
+     * definitivo) y no se registra; la cajera elige otro (founder, «a», hz:8ad87344:D2). También si ya lo cobró en otra terminal.
+     */
+    private fun refreshTenders() {
+        if (monitor.isOnline()) viewModelScope.launch { tenders.refresh() }
+    }
+
     /** [online] llega del observador de red de la pantalla, para que la opción reaccione al volver la red. */
-    fun options(value: ExchangeDraft, online: Boolean = monitor.isOnline()): List<ExchangeSettlementOption> =
-        if (value.settlement.kind == "COLLECT") ExchangeSettlement.collectOptions()
+    fun options(value: ExchangeDraft, online: Boolean = monitor.isOnline(),
+        tenderTypes: List<TenderTypeOption> = tenders.tenderTypes.value): List<ExchangeSettlementOption> =
+        if (value.settlement.kind == "COLLECT") ExchangeSettlement.collectOptions(tenderTypes)
         else ExchangeSettlement.payoutOptions(transaction?.payoutOptions,
             -value.settlement.expectedDifferenceCents, role.canRefundToCash, settings.managerPinOverrideEnabled.value,
             settings.storeCreditOnly.value, value.returned.any { it.reason == ExchangeReason.DEFECT.name },
@@ -192,12 +212,17 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
         if (!_ready.value || _busy.value || state.value.locked || !allowed()) return
         _message.value = null
         _draft.value = value
+        if (value.settlement.kind == "COLLECT") refreshTenders()
         if (value.settlement.kind == "EVEN") perform { send(value, null) }
     }
 
     fun choose(option: ExchangeSettlementOption) {
         val value = _draft.value ?: return
-        if (!allowed() || option.disabledReason != null || option !in options(value)) return
+        // D2: un tipo del negocio va tal como lo vio la cajera aunque la lista ya cambió: el SERVIDOR revisa su id y su revisión
+        // (editado o apagado = 400 definitivo, con su texto). Nunca se descarta en silencio un pago que la cajera ya confirmó.
+        val asSeen = option.method == "TENDER" && option.tenderTypeId != null && option.tenderRevision != null &&
+            value.settlement.kind == "COLLECT"
+        if (!allowed() || option.disabledReason != null || (option !in options(value) && !asSeen)) return
         perform {
             if (option.method == "CARD_TERMINAL") {
                 when (val list = terminal.fetchOnlineTerminals()) {
@@ -215,7 +240,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     fun chooseTerminal(id: String) {
         val value = _draft.value ?: return
         if (_terminals.value.none { it.terminalId == id } || !allowed()) return
-        perform { send(value, ExchangeSettlement.collectOptions().last(), id) }
+        perform { send(value, ExchangeSettlement.CARD, id) }
     }
 
     fun dismissChoice() { if (!_busy.value) { _draft.value = null; _terminals.value = emptyList() } }
@@ -231,11 +256,15 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
         if (!allowed()) return
         val settlement = ExchangeSettlementInput(value.settlement.kind, option?.method,
             value.settlement.expectedDifferenceCents, session, terminalId, option?.cashFromNonCash,
-            _storeCreditCustomer.value?.id?.takeIf { option?.method == "STORE_CREDIT" })
+            _storeCreditCustomer.value?.id?.takeIf { option?.method == "STORE_CREDIT" },
+            option?.tenderTypeId?.takeIf { option.method == "TENDER" }, option?.tenderRevision?.takeIf { option.method == "TENDER" })
+        val label = option?.label?.takeIf { option.method == "TENDER" }
         val pending = PendingExchange(requireNotNull(venue), value.originalPaymentId, transaction!!.orderNumber.orEmpty(), actorName,
-            freezeExchange(value, settlement, requireNotNull(actor), outbox.deviceId, Instant.now().toString()))
+            freezeExchange(value, settlement, requireNotNull(actor), outbox.deviceId, Instant.now().toString()), tenderLabel = label)
         _draft.value = null; _terminals.value = emptyList()
+        tenderLabel = label
         submission.submit(pending)
+        refreshIfTenderRejected()
         askPhoneIfServerAsked()
         if (state.value.phase == ExchangeSendPhase.READY_CARD && allowed()) card.run()
     }
@@ -245,11 +274,12 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
         perform {
             _message.value = null
             if (submission.pending == null) {
-                try { submission.open(requireNotNull(venue), transaction!!.id) }
+                try { submission.open(requireNotNull(venue), transaction!!.id); tenderLabel = submission.pending?.tenderLabel }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { _message.value = TextosCambio.RECUPERACION_FALLIDA; return@perform }
             }
             submission.retry()
+            refreshIfTenderRejected()
             askPhoneIfServerAsked()
             if (state.value.phase == ExchangeSendPhase.READY_CARD && allowed()) card.run()
         }
@@ -260,7 +290,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
         if (!current()) { _message.value = TextosCambio.SESION_CAMBIO; return }
         perform {
             try {
-            val outcome = printer.manualPrintReceipt(exchangeReceipt(result, secure.venueName.orEmpty(), actorName, Date()))
+            val outcome = printer.manualPrintReceipt(exchangeReceipt(result, secure.venueName.orEmpty(), actorName, Date(), tenderLabel))
             _message.value = when (outcome) {
                 is PrinterService.PrintOutcome.Printed -> TextosCambio.TICKET_IMPRESO
                 is PrinterService.PrintOutcome.OutOfPaper -> TextosCambio.IMPRESORA_SIN_PAPEL
@@ -272,9 +302,16 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
         }
     }
 
+    /** Rechazo definitivo de un tipo del negocio (lo editaron o lo apagaron): la próxima hoja ya trae la lista vigente. */
+    private fun refreshIfTenderRejected() {
+        if (tenderLabel != null && state.value.phase == ExchangeSendPhase.EDITING) refreshTenders()
+    }
+
     private fun perform(action: suspend () -> Unit) {
         if (_busy.value) return
         _busy.value = true
+        // Un intento nuevo borra el aviso del anterior («El cambio necesita conexión»…): la pantalla enseña su resultado.
+        _message.value = null
         viewModelScope.launch {
             try { action() }
             catch (e: CancellationException) { throw e }

@@ -119,7 +119,7 @@ class PagarDespuesCarritoTest {
     private fun responde(code: Int, body: String) {
         coEvery { ordenes.enviarPagarDespues(any(), any()) } answers {
             enviados += secondArg<String>()
-            OrderRepository.RespuestaCruda(code, "application/json", null, body)
+            OrderRepository.RespuestaCruda(code, "application/json", null, correlationId = "cid", body = body)
         }
     }
 
@@ -299,7 +299,7 @@ class PagarDespuesCarritoTest {
         val resultado = async { vm.createPayLaterOrder("cli-1") }
         runCurrent()
         vm.addProduct(pan)
-        respuesta.complete(OrderRepository.RespuestaCruda(400, "application/json", null, """{"message":"Producto inválido"}"""))
+        respuesta.complete(OrderRepository.RespuestaCruda(400, "application/json", null, correlationId = "cid", body = """{"message":"Producto inválido"}"""))
 
         assertEquals(
             ResultadoPagarDespues.Error("La venta de Ana no se pudo dejar para después: quedó en Carritos guardados."),
@@ -324,7 +324,7 @@ class PagarDespuesCarritoTest {
         runCurrent()
         vm.addProduct(pan)
         every { secureStorage.venueId } returns "venue-2"
-        respuesta.complete(OrderRepository.RespuestaCruda(400, "application/json", null, """{"message":"Producto inválido"}"""))
+        respuesta.complete(OrderRepository.RespuestaCruda(400, "application/json", null, correlationId = "cid", body = """{"message":"Producto inválido"}"""))
         resultado.await()
 
         assertEquals(listOf("venue-1"), guardados.savedCarts.value.map { it.venueId })
@@ -441,7 +441,7 @@ class PagarDespuesCarritoTest {
         runCurrent()
         vm.addProduct(pan)
         copias.discoSano = false
-        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, """{"message":"El precio cambió."}"""))
+        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, correlationId = "cid", body = """{"message":"El precio cambió."}"""))
 
         assertEquals(
             ResultadoPagarDespues.Error("La venta de Ana no se pudo dejar para después ni guardar: quedó en Pendientes por revisar."),
@@ -469,7 +469,7 @@ class PagarDespuesCarritoTest {
         var filasAlGuardarLaCopia: List<PayLaterRow.Estado>? = null
         copias.alEscribir = { filasAlGuardarLaCopia = fila.filas.value.map { it.estado } }
 
-        respuesta.complete(OrderRepository.RespuestaCruda(400, "application/json", null, """{"message":"Producto inválido"}"""))
+        respuesta.complete(OrderRepository.RespuestaCruda(400, "application/json", null, correlationId = "cid", body = """{"message":"Producto inválido"}"""))
 
         assertEquals(ResultadoPagarDespues.Error("La venta de Ana no se pudo dejar para después: quedó en Carritos guardados."), resultado.await())
         assertEquals("al guardar la copia, la cuenta seguía en disco", listOf(PayLaterRow.Estado.RECUPERAR), filasAlGuardarLaCopia)
@@ -522,7 +522,7 @@ class PagarDespuesCarritoTest {
         runCurrent()
         vm.addProduct(pan)
         copias.alEscribir = { copias.alEscribir = null; disco.discoSano = false }
-        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, """{"message":"El precio cambió."}"""))
+        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, correlationId = "cid", body = """{"message":"El precio cambió."}"""))
         assertEquals(ResultadoPagarDespues.Error("La venta de Ana no se pudo dejar para después: quedó en Carritos guardados."), resultado.await())
         assertEquals("el borrado falló: queda la fila", PayLaterRow.Estado.RECUPERAR, fila.filas.value.single().estado)
         disco.discoSano = true
@@ -564,7 +564,7 @@ class PagarDespuesCarritoTest {
         runCurrent()
         // La fila pasa bien a RECUPERAR; el disco falla justo en la escritura siguiente (su borrado).
         disco.alEscribir = { disco.alEscribir = { disco.alEscribir = null; disco.discoSano = false } }
-        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, """{"message":"El precio cambió."}"""))
+        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, correlationId = "cid", body = """{"message":"El precio cambió."}"""))
         val aviso = resultado.await()
         disco.discoSano = true
 
@@ -618,7 +618,7 @@ class PagarDespuesCarritoTest {
             val muere = { if (++escrituras == muereEn) throw LaAppMurio() }
             disco.alEscribir = muere
             copias.alEscribir = muere
-            respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, """{"message":"El precio cambió."}"""))
+            respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, correlationId = "cid", body = """{"message":"El precio cambió."}"""))
             resultado.await()
 
             val guardados2 = SavedCartsRepository(copias.trasReiniciar().context)
@@ -649,7 +649,7 @@ class PagarDespuesCarritoTest {
             if (escrituras == 2) vm.addProduct(pan)
             if (escrituras >= 3) disco.discoSano = false
         }
-        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, """{"message":"El precio cambió."}"""))
+        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, correlationId = "cid", body = """{"message":"El precio cambió."}"""))
         val aviso = resultado.await()
         disco.alEscribir = null
 
@@ -673,7 +673,7 @@ class PagarDespuesCarritoTest {
         runCurrent()
         var escrituras = 0
         disco.alEscribir = { if (++escrituras == 2) vm.addProduct(pan) } // la 2a de la cola es el borrado
-        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, """{"message":"El precio cambió."}"""))
+        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, correlationId = "cid", body = """{"message":"El precio cambió."}"""))
 
         assertEquals(ResultadoPagarDespues.Error(pagarDespuesACarritosGuardados("Ana")), resultado.await())
         disco.alEscribir = null
@@ -752,7 +752,7 @@ class PagarDespuesCarritoTest {
             })
         }
         copias.alEscribir = { escritura(copias, "copia".takeIf { copias.guardado["carts"] != copias.enDisco["carts"] }) }
-        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, """{"message":"El precio cambió."}"""))
+        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, correlationId = "cid", body = """{"message":"El precio cambió."}"""))
         resultado.await()
         disco.alEscribir = null
         copias.alEscribir = null
@@ -818,7 +818,7 @@ class PagarDespuesCarritoTest {
         val resultado = async { vm.createPayLaterOrder("cli-1") }
         runCurrent()
         disco.discoSano = false
-        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, """{"message":"El precio cambió."}"""))
+        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, correlationId = "cid", body = """{"message":"El precio cambió."}"""))
 
         assertEquals(ResultadoPagarDespues.Error("No se pudo guardar la cuenta en el aparato. Intenta de nuevo."), resultado.await())
         assertTrue("la venta sigue en la fila, no en el carrito", vm.cartState.value.isEmpty)
@@ -1053,7 +1053,7 @@ class PagarDespuesCarritoTest {
         runCurrent()
         vm.addProduct(pan)
         copias.discoSano = false
-        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, """{"message":"El precio cambió."}"""))
+        respuesta.complete(OrderRepository.RespuestaCruda(409, "application/json", null, correlationId = "cid", body = """{"message":"El precio cambió."}"""))
         resultado.await()
         val llave = fila.filas.value.single().id
 
@@ -1485,6 +1485,25 @@ class PagarDespuesCarritoTest {
 
         assertEquals(1, enviados.size)
         assertNull(vm.cartState.value.creacionIncierta)
+        assertEquals(listOf("Café"), vm.cartState.value.items.map { it.name })
+    }
+
+    @Test
+    fun `D3 con premio, el 404 en JSON de un intermediario no limpia la marca - no se sabe si la cuenta se creo`() = runTest {
+        // hz:77672fb6:D3: sin el X-Correlation-ID del SERVIDOR, el 404 lo contestó un proxy: igual que sin respuesta.
+        val vm = createViewModel()
+        ventaDeAna(vm)
+        vm.setPendingStampReward(com.avoqado.pos.loyalty.data.PremioPorAplicar("rw1", "Café gratis", "FIXED_AMOUNT", 30.0))
+        coEvery { ordenes.enviarPagarDespues(any(), any()) } answers {
+            enviados += secondArg<String>()
+            OrderRepository.RespuestaCruda(404, "application/json", null, """{"message":"Not Found"}""", correlationId = null)
+        }
+
+        assertEquals(ResultadoPagarDespues.Error(PAGAR_DESPUES_PREMIO_SIN_RED), vm.createPayLaterOrder("cli-1"))
+
+        val llave = vm.cartState.value.llavePagarDespues
+        assertNotNull("la venta conserva su llave", llave)
+        assertEquals("sin saber si se creó, el saldo de tarjeta no se ofrece para esta venta", llave, vm.cartState.value.creacionIncierta)
         assertEquals(listOf("Café"), vm.cartState.value.items.map { it.name })
     }
 

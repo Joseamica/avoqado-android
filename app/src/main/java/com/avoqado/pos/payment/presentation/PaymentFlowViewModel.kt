@@ -211,6 +211,12 @@ fun textoDeCuentaCambiada(aviso: PaymentFlowViewModel.CuentaDeValesCambio, carri
 /** hz:bdd815fd:D4: cuánto espera la relectura de los vales tras «la cuenta cambió» antes de salir con el saldo del rechazo. */
 const val RELEER_VALES_TRAS_CAMBIO_MS = 5_000L
 
+/**
+ * D13 (Codex r1 #6): lo más que espera la cajera en «Procesando…» al tocar «Reintentar» con la bandera vieja: resolver, conectar y leer la
+ * salud del SERVIDOR, todo junto. Al vencer cuenta como «no contestó» y sale el aviso «Sin conexión…» de siempre.
+ */
+const val PLAZO_DE_LA_PREGUNTA_AL_SERVIDOR_MS = 8_000L
+
 /** D39 (D3, 26-nov): el cobro de una cuenta con canje de esta caja se quedó sin respuesta; «Reintentar» manda la misma llave. */
 const val COBRO_SIN_RESPUESTA_SOLO_CON_RED =
     "No se sabe si el pago entró. Toca «Reintentar» con conexión: si ya había entrado, no se cobra otra vez."
@@ -726,7 +732,9 @@ class PaymentFlowViewModel @Inject constructor(
         // Encargo 1afe04 (Codex r2 #2 y r3): con un descuento que pide aprobación o un «Ajuste de precio» el apartado se guarda igual
         // (si la app muere tras crear la venta, el efectivo no se pierde), pero NO se da por cobrado solo: sin red esa venta no se
         // cobra ni se encola (D4 r2 #1), así que subirlo al reiniciar la registraría sin aprobar. Queda «sin confirmar» para una persona.
-        val seDaPorCobrada = !((cart.pideAprobacionDeGerente || pideAprobacionPorElServidor) && ordenExistente == null)
+        // D13 (Codex r3 #1): la cortesía con PIN, igual (D15: sin red no se encola; su token no va a disco).
+        val seDaPorCobrada = !((cart.pideAprobacionDeGerente || pideAprobacionPorElServidor || cortesiaDeProductoConPin(cart)) &&
+            ordenExistente == null)
         try {
             cashPaymentRepository.reservarCobro(
                 orderRequest = pedido,
@@ -1038,6 +1046,25 @@ class PaymentFlowViewModel @Inject constructor(
     private val permisosDeGerente = linkedMapOf<String, String>()
     private var pidiendoPinDeCortesia = false
 
+    /**
+     * D13 (hz:ca384958): la venta ([ventaEnCurso]) cuya cajera tocó «Reintentar». Tras una caída, la bandera «sin servidor» sólo se
+     * apaga con una respuesta buena o con el ping de cada 10 s: con ella, [primeroElPinDeCortesia] decía «Sin conexión» sin intentar.
+     * Con esta marca, si la bandera dice «sin red», se le pregunta UNA vez al SERVIDOR antes de decidir. Se gasta al usarla.
+     */
+    private var reintentoDeLaVenta: Pair<Int, PaymentMethod?>? = null
+
+    /**
+     * D13 (Codex r1 #2/#3/#5): la pregunta al SERVIDOR en curso: de qué venta y generación del cobro es, y qué había en pantalla antes de
+     * «Procesando…». Sólo cuenta como candado mientras sigan siendo las de ahora ([preguntaVigente]): «Cancelar», «Salir» u otra venta
+     * suben la generación o la venta y la sueltan solas, sin que un toque de la venta siguiente se pierda.
+     */
+    private class PreguntaAlServidor(val venta: Int, val generacion: Int, val anterior: PaymentFlowState, val avisoSinRed: String)
+
+    private var preguntaAlServidor: PreguntaAlServidor? = null
+
+    private fun preguntaVigente(): PreguntaAlServidor? =
+        preguntaAlServidor?.takeIf { it.venta == ventaEnCurso && it.generacion == paymentGeneration }
+
     /** hz:e0b12f00:D2 (Codex r1 #1): el SERVIDOR dijo que el descuento de esta venta regala aunque la app no lo esperaba. */
     private var pideCortesiaPorElServidor = false
 
@@ -1068,7 +1095,7 @@ class PaymentFlowViewModel @Inject constructor(
      * teclado no manda ni guarda nada. D4: un descuento que pide aprobación no se cobra sin red para nadie (lo subiría la cola sin aprobar).
      */
     private fun primeroElPinDeCortesia(seguir: () -> Unit): Boolean {
-        if (pidiendoPinDeCortesia) return true
+        if (pidiendoPinDeCortesia || preguntaVigente() != null) return true
         val cart = cartState ?: return false
         // Con la orden ya creada (mesa, parte siguiente de una venta dividida) su descuento ya lo decidió el servidor al crearla.
         if (!createdOrderId.isNullOrBlank()) return false
@@ -1077,6 +1104,14 @@ class PaymentFlowViewModel @Inject constructor(
         // rápida sí crea su orden (`esVentaRapidaDividida`); los vales los decide el SERVIDOR (sin PIN).
         if (valesDelCobro() != null || !(hasProductItems(cart) || esVentaRapidaDividida(cart, _splitType.value))) return false
         val sinRed = connectivityMonitor?.let { !(it.isConnected.value && it.isServerReachable.value) } == true
+        // La marca es de ESTA venta y del medio que se reintentó (Codex r1 #4): el efectivo tras reintentar la lista de terminales no pregunta.
+        val pidioReintento = reintentoDeLaVenta == (ventaEnCurso to selectedMethod)
+        reintentoDeLaVenta = null
+        // Sólo con red en el aparato: sin WiFi ni datos no hay a quién preguntarle y el aviso sale al instante, como siempre.
+        if (sinRed && pidioReintento && connectivityMonitor?.isConnected?.value == true && hayQueDecidirSinRed(cart)) {
+            preguntarAlServidorAntesDeDecidir(avisoSinRed(cart), seguir)
+            return true
+        }
         if (cart.pideAprobacionDeGerente && sinRed) {
             _state.value = PaymentFlowState.Error(DESCUENTO_CON_APROBACION_SIN_RED, PaymentErrorSource.NETWORK)
             return true
@@ -1121,6 +1156,63 @@ class PaymentFlowViewModel @Inject constructor(
             seguir()
         }
         return true
+    }
+
+    /** D13: ¿con la bandera «sin red» este cobro se detendría por su descuento con aprobación o por un PIN de gerente? */
+    private fun hayQueDecidirSinRed(cart: CartState): Boolean {
+        if (cart.pideAprobacionDeGerente) return true
+        val roles = rolesDeSaldo ?: return false
+        return permisosQueFaltan(cart, roles).any { it !in permisosDeGerente } &&
+            tpvSettingsRepository.managerPinOverrideEnabled.value && managerOverrideCoordinator != null
+    }
+
+    /**
+     * D13 (hz:ca384958): la cajera tocó «Reintentar» y la bandera todavía dice «sin red». Se le pregunta UNA vez a la salud profunda
+     * del SERVIDOR (`elServidorContesta`, que apaga la bandera si contesta bien) mientras ella ve «Procesando…». Si contesta, el cobro
+     * sigue por el mismo camino (PIN si hace falta, y la venta); si no, el mismo aviso de siempre, sin PIN, sin crear y sin encolar.
+     * «Cancelar» u otra venta mientras pregunta: no sale nada.
+     */
+    private fun preguntarAlServidorAntesDeDecidir(avisoSinRed: String, seguir: () -> Unit) {
+        val monitor = connectivityMonitor ?: return
+        // Codex r1 #5: lo que había en pantalla (el aviso con «Reintentar») regresa antes de seguir: si el gerente cierra el PIN, la cajera
+        // queda donde estaba y no en un «Procesando…» sin salida.
+        val pregunta = PreguntaAlServidor(ventaEnCurso, paymentGeneration, _state.value, avisoSinRed)
+        preguntaAlServidor = pregunta
+        _state.value = PaymentFlowState.Processing(currentBaseAmount() + currentTipCents)
+        viewModelScope.launch {
+            // Codex r1 #6: plazo TOTAL (resolver, conectar y leer); al vencer cuenta como «no».
+            val contesto = monitor.elServidorContestaEn(PLAZO_DE_LA_PREGUNTA_AL_SERVIDOR_MS, aunqueNadieContestara = true)
+            // Codex r1 #2/#3: la soltaron «Cancelar», «Salir», otra venta o la salida de la pantalla: no sale nada.
+            if (preguntaAlServidor !== pregunta) return@launch
+            preguntaAlServidor = null
+            if (preguntaSoltada(pregunta)) return@launch
+            // No contestó: el aviso sin red de ESTA venta, el que valía al preguntar, sin volver a leer la bandera (Codex r1 #1) ni los
+            // permisos (Codex r2 #1): nada sigue solo. La marca ya se gastó, así que nunca pregunta en bucle.
+            if (!contesto) {
+                _state.value = PaymentFlowState.Error(pregunta.avisoSinRed, PaymentErrorSource.NETWORK)
+                return@launch
+            }
+            // Contestó: la bandera ya se apagó y el cobro sigue (PIN si hace falta) desde la pantalla que había.
+            _state.value = pregunta.anterior
+            seguir()
+        }
+    }
+
+    /** D13: el aviso que el cobro daría sin red para este carrito (el mismo que pone [primeroElPinDeCortesia]). */
+    private fun avisoSinRed(cart: CartState): String {
+        if (cart.pideAprobacionDeGerente) return DESCUENTO_CON_APROBACION_SIN_RED
+        val faltaCortesia = rolesDeSaldo?.let { roles -> permisosQueFaltan(cart, roles).firstOrNull { it !in permisosDeGerente } } == PERMISO_DE_CORTESIA
+        return if (faltaCortesia) textoDeCortesia(cart, CORTESIA_DE_PRODUCTO_SIN_RED, CORTESIA_DE_CUENTA_SIN_RED) else DESCUENTO_CON_APROBACION_SIN_RED
+    }
+
+    private fun preguntaSoltada(pregunta: PreguntaAlServidor): Boolean =
+        pregunta.venta != ventaEnCurso || pregunta.generacion != paymentGeneration || _state.value !is PaymentFlowState.Processing
+
+    /** D13 (Codex r1 #3): la pantalla del cobro se fue a media pregunta: su respuesta ya no hace nada y el aviso vuelve a su lugar. */
+    private fun soltarPreguntaAlServidor() {
+        val pregunta = preguntaAlServidor ?: return
+        preguntaAlServidor = null
+        if (!preguntaSoltada(pregunta)) _state.value = pregunta.anterior
     }
 
     /** D4: los nombres de los descuentos de esta venta que piden aprobación, para el teclado del gerente. */
@@ -1414,6 +1506,7 @@ class PaymentFlowViewModel @Inject constructor(
      * desenlace (o la siguiente venta) lo termina.
      */
     fun alSalirDeLaPantalla() {
+        soltarPreguntaAlServidor()
         // C1: con efectivo de esta venta apartado tampoco: lo termina su desenlace («Cancelar», el cobro, otra venta o `onCleared`).
         if (!isProcessingPayment && apartadosDeEstaVenta.isEmpty()) terminarPermiso(cobrado = false)
     }
@@ -4151,6 +4244,10 @@ class PaymentFlowViewModel @Inject constructor(
                 // con un 403 «No tienes permiso».
                 if (rolesDeSaldo?.let { permisosQueFaltan(snapshot, it).isNotEmpty() } == true)
                     return DesenlaceDeCobro.NoSalio(SALDO_NO_LLEVA_PIN_DE_GERENTE).also { resultadoDeSaldo.value = it }
+                // 🔴 D6: el descuento de cuenta sin «Aplicar descuentos» ni el PIN vigente que se pidió al ponerlo no sale.
+                if (snapshot.descuentoDeCuentaPideGerente(rolesDeSaldo?.canApplyDiscounts == true))
+                    return DesenlaceDeCobro.NoSalio(com.avoqado.pos.pos.presentation.cart.DESCUENTO_DE_CUENTA_PIDE_GERENTE)
+                        .also { resultadoDeSaldo.value = it }
                 if (!snapshot.puedeCrearOrdenConDescuentoDelCliente(attachedCustomerId, rolesDeSaldo?.canApplyDiscounts == true)) {
                     alFrenarPorDescuentoDelCliente()
                     return DesenlaceDeCobro.NoSalio(
@@ -7243,6 +7340,8 @@ class PaymentFlowViewModel @Inject constructor(
     fun retry() {
         // D9 (hz:ca384958): la cajera pide intentar otra vez ESTA venta: su orden y su efectivo vuelven a tocar la red aunque la última
         // se haya quedado sin respuesta (`RendirseRapido`). Con la misma llave: si la primera sí llegó, el SERVIDOR devuelve la misma orden.
+        // D13 (Codex r1 #2): mientras se le pregunta al SERVIDOR, otro toque no hace nada (ni otra pregunta ni otra marca).
+        if (preguntaVigente() != null) return
         connectivityMonitor?.pedirReintento(paymentIdempotencyKey)
         (_state.value as? LeyendoLaCuenta)?.let { lectura ->
             if (lectura.paso == Paso.REINTENTAR) {
@@ -7283,8 +7382,12 @@ class PaymentFlowViewModel @Inject constructor(
         }
         if (bloquearCobroMixto()) return
         when (selectedMethod) {
+            // D13 (Codex r2 #3/#4): con tarjeta no se arma la pregunta: volver a pedir la lista de terminales ya le pregunta al SERVIDOR
+            // (cualquier respuesta suya apaga la bandera) y sin él la lista dice «Sin conexión…».
             PaymentMethod.CARD -> if (!aplazarCobroHastaLeerLaMesa()) ofrecerTerminales(currentBaseAmount() + currentTipCents)
             PaymentMethod.CASH -> {
+                // D13 (hz:ca384958): su PIN o su descuento con aprobación no se deciden con la bandera vieja (`primeroElPinDeCortesia`).
+                reintentoDeLaVenta = ventaEnCurso to PaymentMethod.CASH
                 val tendered = lastCashTenderedCents ?: (currentBaseAmount() + currentTipCents)
                 processCashPayment(tendered)
             }
@@ -7965,6 +8068,7 @@ class PaymentFlowViewModel @Inject constructor(
             // internet y, sin red, ya no se podía volver a cobrar.
             estado is PaymentFlowState.SelectingTerminal && estado.sinLista == TARJETA_SIN_RED -> {
                 selectedMethod = null
+                reintentoDeLaVenta = null // D13 (Codex r1 #4): el siguiente toque es un «Cobrar» nuevo, no un «Reintentar»
                 _state.value = PaymentFlowState.SelectingPaymentMethod(currentBaseAmount() + currentTipCents)
             }
 
@@ -9152,6 +9256,7 @@ class PaymentFlowViewModel @Inject constructor(
             // D4: la etiqueta del descuento de cuenta del catálogo (el importe sigue en `discount`).
             descuentoDeCatalogoId = cart.descuentoDeCatalogoQueViaja,
             descuentoDeCatalogoPideAprobacion = cart.orderDiscount?.pideAprobacion == true,
+            descuentoDeCuentaCreaOrden = descuentoDeCuentaCreaOrden(cart),
             // f998c8: el motivo del descuento de la cuenta (o la razón de la cortesía de la cuenta), sólo si es del descuento de ahora.
             orderDiscountReason = cart.motivoDeCuentaQueViaja,
             orderDiscountReasonComment = cart.comentarioDeCuentaQueViaja,
@@ -9558,7 +9663,16 @@ class PaymentFlowViewModel @Inject constructor(
         cart != null && cart.items.isNotEmpty() &&
             (split != "FULLPAYMENT" || cart.couponCode != null || cart.descuentoDelClienteQueViaja != null ||
                 // D4: `/fast` no lleva el descuento que pide aprobación ni su PIN: la venta crea su orden.
-                (cart.orderDiscount?.pideAprobacion == true && cart.descuentoDeCatalogoQueViaja != null))
+                (cart.orderDiscount?.pideAprobacion == true && cart.descuentoDeCatalogoQueViaja != null) ||
+                // D6: ni el descuento de cuenta que puso un gerente con su PIN: con orden el SERVIDOR lo juzga y lo registra.
+                descuentoDeCuentaCreaOrden(cart))
+
+    /**
+     * D6: la venta de puros importes con el descuento de cuenta que autorizó un gerente (su PIN viaja) crea su orden
+     * ([esVentaRapidaDividida], `aceptaCrearOrden`). Quien tiene «Aplicar descuentos» sigue por `/fast` como hoy (Codex r4 #7).
+     */
+    private fun descuentoDeCuentaCreaOrden(cart: CartState): Boolean =
+        cart.pinDeCuentaVigente && rolesDeSaldo?.hasVenuePermission("orders:create") != false
 
     /** Esta apertura del cobro: una orden de vales armada sólo se reusa dentro de ella (regla 4, `AreaTicketSession.cobroQueLaArmo`). */
     private var cobroDeValesId: String = java.util.UUID.randomUUID().toString()

@@ -93,6 +93,15 @@ class OrderPayloadDescuentoDelClienteTest {
     }
 
     @Test
+    fun `D6 el PIN del descuento de cuenta libre viaja en el cuerpo aunque no sea el del cliente (Codex r2 #2)`() {
+        val c = cuerpo(pedido(delCliente = null, token = "tok-cuenta"))
+
+        assertEquals("tok-cuenta", c["autorizacionDelDescuento"]!!.jsonPrimitive.content)
+        assertNull("sin etiqueta del cliente", c["descuentoDelCliente"])
+        assertEquals(1000, c["discount"]!!.jsonPrimitive.int)
+    }
+
+    @Test
     fun `7a createOrder lleva el token en el cuerpo y nunca en X-Permission-Override`() = runBlocking {
         conRepositorio { server, repositorio ->
             server.enqueue(creada())
@@ -228,7 +237,8 @@ class OrderPayloadDescuentoDelClienteTest {
 
     @Test
     fun `7d un descuento manual arma el cuerpo exactamente como antes`() {
-        val manual = pedido(delCliente = null, token = "tok-suelto")
+        // D6: un PIN de cuenta sí viaja (prueba «D6 el PIN del descuento de cuenta libre…»); sin PIN, el cuerpo es el de antes.
+        val manual = pedido(delCliente = null, token = null)
         assertEquals(
             """{"items":[{"productId":"playera","quantity":1}],"staffId":"s-1","orderType":"TAKEOUT","source":"AVOQADO_ANDROID",""" +
                 """"externalId":"venta-1","subtotal":10000,"tip":0,"total":9000,"discount":1000,"cortesiaDeCuentaConPin":true,""" +
