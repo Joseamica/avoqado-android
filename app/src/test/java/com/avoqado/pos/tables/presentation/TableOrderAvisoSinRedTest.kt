@@ -9,6 +9,7 @@ import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.tables.data.TableRoundDraftStore
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -38,8 +39,10 @@ class TableOrderAvisoSinRedTest {
     private val tableSession = TableSession()
     private val enLinea = MutableStateFlow(false)
 
-    private fun vm(): TableOrderViewModel {
+    private fun vm(permisos: List<String> = emptyList()): TableOrderViewModel {
         every { repository.tables } returns MutableStateFlow(emptyList())
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IllegalStateException("sin detalle en esta prueba"))
         every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
         every { syncOutbox.acks } returns MutableSharedFlow()
         every { syncOutbox.pendingCount } returns MutableStateFlow(0)
@@ -56,7 +59,10 @@ class TableOrderAvisoSinRedTest {
         return TableOrderViewModel(
             repository = repository, tableSession = tableSession, printConfigRepository = printConfig,
             comandaPrinter = mockk(relaxed = true), printerService = mockk(relaxed = true),
-            secureStorage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns "venue-1" },
+            secureStorage = mockk<SecureStorage>(relaxed = true).also {
+                every { it.venueId } returns "venue-1"
+                every { it.venuePermissions } returns permisos
+            },
             syncOutbox = syncOutbox, productsRepository = mockk(relaxed = true), connectivityMonitor = connectivity,
             timeEntryRepository = mockk(relaxed = true), comandaDispatcher = mockk(relaxed = true),
             comandasPendientesStore = mockk(relaxed = true),
@@ -78,6 +84,34 @@ class TableOrderAvisoSinRedTest {
         assertTrue(sinRed(s))
         assertFalse(s.actionIsError.value)
         coVerify(exactly = 0) { repository.applyOrderDiscount(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `D6 descuento del catalogo sin Aplicar descuentos y sin red - aviso gris, no se encola ni se manda`() = runTest {
+        val s = vm()
+        advanceUntilIdle()
+        s.applyDiscount("d-10")
+        advanceUntilIdle()
+
+        assertEquals(DESCUENTO_MANUAL_CON_PIN_SIN_RED_MESA, s.actionMessage.value)
+        assertTrue(sinRed(s))
+        coVerify(exactly = 0) { repository.applyOrderDiscount(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `D6 en linea sin el permiso - va al SERVIDOR sin cola (su 403 abre el PIN) - con el permiso, con cola como hoy`() = runTest {
+        enLinea.value = true
+        val sinPermiso = vm()
+        advanceUntilIdle()
+        sinPermiso.applyDiscount("d-10")
+        advanceUntilIdle()
+        coVerify(exactly = 1) { repository.applyOrderDiscount("venue-1", "o1", "d-10", true, null) }
+
+        val conPermiso = vm(permisos = listOf("discounts:apply"))
+        advanceUntilIdle()
+        conPermiso.applyDiscount("d-10")
+        advanceUntilIdle()
+        coVerify(exactly = 1) { repository.applyOrderDiscount("venue-1", "o1", "d-10", false, null) }
     }
 
     @Test

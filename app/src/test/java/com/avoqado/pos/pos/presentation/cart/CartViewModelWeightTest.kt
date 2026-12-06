@@ -91,6 +91,8 @@ class CartViewModelWeightTest {
         every { authRepository.venueSwitched } returns venueSwitchedFlow
         every { classCheckoutSeed.consume() } returns null
         every { secureStorage.venueId } returns "venue-1"
+        // D6: quien cobra en estas pruebas tiene «Aplicar descuentos» (de fábrica en el piso).
+        every { secureStorage.venuePermissions } returns listOf("discounts:apply")
         every { secureStorage.userId } returns "user-1"
         every { secureStorage.userFirstName } returns "Jose"
         every { secureStorage.userLastName } returns "Tester"
