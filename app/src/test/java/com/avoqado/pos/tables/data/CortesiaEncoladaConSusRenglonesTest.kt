@@ -20,7 +20,7 @@ import org.junit.Test
  * hz:a3cf9914:D15: una cortesía del catálogo dada SIN red en Mesas viaja con los renglones que el mesero veía (`baseItemIds`):
  * si otra caja agrega productos antes de que vuelva la red, el SERVIDOR regala sólo esos y no lo que haya al llegar.
  * - Sin red: el intent lleva `baseItemIds` (id del SERVIDOR o el `externalId` de lo enviado sin red), sin repetidos ni vacíos.
- * - Sin renglones: el payload queda como antes (un SERVIDOR viejo, o una cuenta vacía, no cambian).
+ * - Sin renglones en pantalla: viaja la lista vacía (el SERVIDOR no regala lo que la caja no veía). Más de 500: no viaja.
  * - En línea: el POST no cambia (el SERVIDOR fija los renglones al aplicarla) y no se encola nada.
  */
 class CortesiaEncoladaConSusRenglonesTest {
@@ -57,15 +57,24 @@ class CortesiaEncoladaConSusRenglonesTest {
         assertEquals(listOf("renglon-a", "sync:intent-7:0", "renglon-b"), payload["baseItemIds"]!!.jsonArray.map { it.jsonPrimitive.content })
     }
 
-    @Test fun `regresion - sin renglones el payload queda como antes`() = runTest {
+    @Test fun `P1 sin red con la cuenta vacia en pantalla - viaja la lista vacia y no se regala lo que no se veia`() = runTest {
         val m = mundo()
         coEvery { m.api.applyOrderDiscount(any(), any(), any()) } throws java.net.ConnectException("sin red")
 
         m.repo.applyOrderDiscount(venue, "orden-1", "d-10")
 
         val (_, payload) = m.encolados.single()
-        assertNull(payload["baseItemIds"])
+        assertEquals(emptyList<String>(), payload["baseItemIds"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals("d-10", payload["discountId"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `P2 mas de 500 renglones - no viaja la lista (el SERVIDOR la rechazaria) y queda como antes`() = runTest {
+        val m = mundo()
+        coEvery { m.api.applyOrderDiscount(any(), any(), any()) } throws java.net.ConnectException("sin red")
+
+        m.repo.applyOrderDiscount(venue, "orden-1", "d-10", baseItemIds = List(501) { "r-$it" })
+
+        assertNull(m.encolados.single().second["baseItemIds"])
     }
 
     @Test fun `regresion - en linea el POST no cambia y no se encola nada`() = runTest {

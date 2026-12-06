@@ -13,6 +13,9 @@ import javax.inject.Singleton
 
 private const val TAG = "TableServiceRepository"
 
+/** D15: tope de renglones de `baseItemIds` que acepta el SERVIDOR (`TOPE_BASE_DE_LA_COLA` en sync.mobile.service.ts). */
+private const val TOPE_BASE_DE_LA_COLA = 500
+
 /**
  * Ola 8 (Codex r12 #3): cómo quedó un Anular / Unir. [AHORA]: el SERVIDOR contestó 2xx. [AL_SINCRONIZAR]: se guardó en la cola (detrás del
  * trabajo de la cuenta, o sin red); su resultado real llega con la cola, y si se rechaza, a la cuarentena. Sólo [AHORA] se anuncia como hecho.
@@ -1102,7 +1105,7 @@ class TableServiceRepository @Inject constructor(
          * hz:a3cf9914:D15: los renglones que el mesero VEÍA en la cuenta al tocar «Aplicar» (id del SERVIDOR, o el `externalId`
          * `sync:<intent>:<idx>` de lo enviado sin red). Sólo viaja en el intent: si otra caja agrega productos antes de que vuelva la
          * red, la cortesía encolada regala lo que él vio y no lo que haya al llegar. En línea no hace falta (el SERVIDOR los fija al
-         * aplicarla). Vacío = no viaja (el payload queda byte a byte igual que antes).
+         * aplicarla). Vacía también viaja (la caja no veía productos). Más de 500 no viaja (tope del SERVIDOR).
          */
         baseItemIds: List<String> = emptyList(),
     ): Result<Unit> {
@@ -1123,8 +1126,10 @@ class TableServiceRepository @Inject constructor(
                 m.comentario?.let { put("reasonComment", kotlinx.serialization.json.JsonPrimitive(it)) }
             }
             // D15: ADITIVO y opcional. Un SERVIDOR viejo lo ignora (la cortesía queda como hoy).
+            // Viaja SIEMPRE, también vacía (Codex r1 #1): sin lista el SERVIDOR regalaría lo que haya al llegar, aunque la caja no lo
+            // viera (una cuenta cuyo detalle no cargó). Más de 500 renglones no viaja: el SERVIDOR la rechazaría por tope.
             val base = baseItemIds.filter { it.isNotBlank() }.distinct()
-            if (base.isNotEmpty()) {
+            if (base.size <= TOPE_BASE_DE_LA_COLA) {
                 put("baseItemIds", kotlinx.serialization.json.JsonArray(base.map { kotlinx.serialization.json.JsonPrimitive(it) }))
             }
         }
