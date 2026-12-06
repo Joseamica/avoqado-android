@@ -1969,8 +1969,11 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         val sinCola = pideAprobacion || conGerente
+        // hz:a3cf9914:D15: lo que el mesero ve AHORA (cuenta del SERVIDOR + lo enviado sin red), tomado al tocar y no al encolar: si la
+        // cortesía sube después de que otra caja agregó productos, el SERVIDOR regala sólo estos renglones.
+        val loQueVe = splittableItems.value.map { it.id }
         viewModelScope.launch {
-            mutarCuenta(vId, session) { mutar { repository.applyOrderDiscount(vId, session.orderId, discountId, sinCola, motivo) }}.fold(
+            mutarCuenta(vId, session) { mutar { repository.applyOrderDiscount(vId, session.orderId, discountId, sinCola, motivo, loQueVe) }}.fold(
                 onSuccess = { showMessage("Descuento aplicado"); repository.refresh(vId) },
                 onFailure = { e ->
                     if (pideAprobacion && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_CON_APROBACION_SIN_RED_MESA)
