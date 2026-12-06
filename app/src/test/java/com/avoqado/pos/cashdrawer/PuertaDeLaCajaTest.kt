@@ -233,7 +233,7 @@ class PuertaDeLaCajaTest {
         val almacenDelCierre = AlmacenDelCierre()
         val repo = repo(dao, store, almacen = almacenDelCierre)
         store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
-        val pedidaAntesDelCierre = store.marcaDelSondeo()
+        val pedidaAntesDelCierre = store.marcaDelSondeo(VENUE_ID)
 
         repo.closeSession("s1", FONDO_CENTS, null)
         almacenDelCierre.cola = null // el cierre subió
@@ -254,7 +254,7 @@ class PuertaDeLaCajaTest {
         val store = almacen()
         store.delSondeo(VENUE_ID, principal)
         val repo = repo(dao, store, client = cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)))
-        val pedidaAntesDeAbrir = store.marcaDelSondeo()
+        val pedidaAntesDeAbrir = store.marcaDelSondeo(VENUE_ID)
 
         repo.openSession(FONDO_CENTS)
 
@@ -337,6 +337,66 @@ class PuertaDeLaCajaTest {
         val repo = repo(dao, almacenEn(disco), almacen = almacenDelCierre)
         assertNull(repo.sesionVigenteDelCobro("PRINCIPAL"))
         assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), PuertaDelCobro(repo, roles(true)).revisar().decision)
+    }
+
+    // MARK: - vc-r6 #4 y #5 (founder, ronda 7: «A»): un solo dueño de «¿está abierta y en qué gaveta?» en el aparato
+
+    /**
+     * vc-r6 #4: la **CAJERA** abre con $500 y la apertura sube → el **GERENTE** la cierra en otro aparato → el POS reinicia con el reloj
+     * atrasado → el primer sondeo trae «cerrada» → se va la red → «Cobrar $80» pide «Abrir caja «Caja principal»». El orden lo da un
+     * contador que sigue desde lo guardado en el disco, no el reloj, y el primer pedido tras reiniciar se numera después de leerlo.
+     */
+    @Test
+    fun `tras reiniciar con el reloj atrasado el primer sondeo cerrada gana a la apertura ya subida`() = runTest {
+        val disco = mutableMapOf<String, String>()
+        // Lo numerado antes de reiniciar va una hora adelante del reloj de ahora: el reloj del aparato retrocedió.
+        disco["caja_del_aparato_sondeo_$VENUE_ID"] = """{"pedidoEn":${System.currentTimeMillis() + 3_600_000}}"""
+        val dao = FakeCashDrawerDao()
+        val almacenDelCierre = AlmacenDelCierre()
+        val antes = almacenEn(disco)
+        antes.delSondeo(VENUE_ID, principal)
+        repo(dao, antes, client = cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)), almacen = almacenDelCierre)
+            .openSession(50_000)
+        // El GERENTE cierra srv-1 en otro aparato y el POS se reinicia.
+
+        val despues = almacenEn(disco)
+        val pedido = despues.marcaDelSondeo(VENUE_ID)
+        despues.delSondeo(VENUE_ID, principal, pedidoEn = pedido) // el primer sondeo tras reiniciar: «cerrada»
+        val repo = repo(dao, despues, almacen = almacenDelCierre) // y se va la red
+
+        assertNull(repo.sesionVigenteDeLaCaja(null))
+        assertNull(repo.sesionVigenteDelCobro("PRINCIPAL"))
+        assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), PuertaDelCobro(repo, roles(true)).revisar().decision)
+    }
+
+    /**
+     * vc-r6 #5: el **GERENTE** cierra s1 en otro aparato y el sondeo dice «cerrada», con s1 todavía abierta en Room → sin red, la
+     * **CAJERA** abre con $500 desde «Cobrar» y luego cierra esa gaveta nueva en «Caja» → el siguiente «Cobrar $80» pide «Abrir caja
+     * «Caja principal»»: s1 no hereda la apertura de la gaveta nueva. Tampoco tras reiniciar.
+     */
+    @Test
+    fun `abrir y cerrar sin red no revive la gaveta anterior que el sondeo dio por cerrada`() = runTest {
+        val disco = mutableMapOf<String, String>()
+        val dao = FakeCashDrawerDao().apply { sessions["s1"] = sesionLocal("s1", openedAt = haceMinutos(60), startingAmountCents = 50_000) }
+        val almacenDelCierre = AlmacenDelCierre()
+        val store = almacenEn(disco)
+        val repo = repo(dao, store, almacen = almacenDelCierre)
+        store.delSondeo(VENUE_ID, principal) // el GERENTE cerró s1 en otro aparato
+        val puerta = PuertaDelCobro(repo, roles(true))
+        assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), puerta.revisar().decision)
+
+        puerta.abrir(50_000) // sin red: la gaveta nueva se guarda y se encola
+        val nueva = repo.sesionVigenteDelCobro("PRINCIPAL")
+        assertTrue("la gaveta nueva no es s1: $nueva", nueva != null && nueva != "s1")
+        repo.closeSession(nueva!!, 50_000, null) // sin red: su cierre queda en la cola
+
+        assertNull("s1 no hereda la apertura de la gaveta nueva", repo.sesionVigenteDelCobro("PRINCIPAL"))
+        assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), puerta.revisar().decision)
+        assertEquals("Room sigue igual hasta entrar a «Caja»", "OPEN", dao.sessions.getValue("s1").status)
+
+        val trasReiniciar = repo(dao, almacenEn(disco), almacen = almacenDelCierre)
+        assertNull("tampoco tras reiniciar", trasReiniciar.sesionVigenteDelCobro("PRINCIPAL"))
+        assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), PuertaDelCobro(trasReiniciar, roles(true)).revisar().decision)
     }
 
     /**

@@ -688,7 +688,7 @@ class DeviceCapabilitySyncCoordinator internal constructor(
         // loop cancelando este tick. Si el PUT fuera primero, esa cancelación
         // podría impedir leer/aplicar una intención ya creada.
         // vc-r4 #6: la marca de ESTE pedido, antes de que salga: su respuesta no le gana a una apertura o un cierre propio posterior.
-        val pedidoDelSondeo = cajaDelAparatoStore?.marcaDelSondeo()
+        val pedidoDelSondeo = cajaDelAparatoStore?.marcaDelSondeo(session.venueId)
         val pollOutcome = remote.fetchDisplayModeRequest(session.venueId)
         currentCoroutineContext().ensureActive()
         // La terminal y el sobre del poll (huellas, capacidad, «repórtame») cuando el poll sí respondió.

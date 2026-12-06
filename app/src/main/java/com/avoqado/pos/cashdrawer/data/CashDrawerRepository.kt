@@ -1236,16 +1236,22 @@ class CashDrawerRepository @Inject constructor(
         val caja = cajaId?.takeIf { it.isNotBlank() }
         val enRoom = dao.getOpenSession(sucursal, caja)
         val almacen = cajaDelAparatoStore
-        val aperturaLocalGana = enRoom != null &&
-            (aperturaEnLaCola(enRoom.id, sucursal) || almacen?.aperturaLocalGana(sucursal, caja) == true)
+        // vc-r6 #5: lo propio posterior es una GAVETA (con su alias), no la caja: la abierta aquí cuya apertura sigue en la cola o se
+        // anotó después de la última respuesta del sondeo. Otra fila de Room de la misma caja que el sondeo ya dio por cerrada no hereda
+        // esa prioridad, y la propia se encuentra aunque Room ponga otra primero (la hora de una apertura sin red es la del aparato).
+        val propia = if (enRoom == null) null else dao.getOpenSessions(sucursal, caja)
+            .sortedWith(compareByDescending<CashDrawerSessionEntity> { it.openedAt }.thenByDescending { it.id })
+            .firstOrNull { s ->
+                aperturaEnLaCola(s.id, sucursal) || almacen != null && idsRelacionados(s.id).any { almacen.aperturaLocalGana(sucursal, it) }
+            }
         val sondeo = almacen?.sondeoContestado(sucursal)
         val abiertaSegunElSondeo = sondeo?.takeIf { !it.ninguna && it.id?.takeIf { id -> id.isNotBlank() } == caja }
             ?.abierta?.sesionId?.takeIf { it.isNotBlank() }
         return com.avoqado.pos.cashdrawer.domain.PuertaDeLaCaja.sesionVigente(
             cajaId = caja,
             sondeo = sondeo,
-            sesionEnRoom = enRoom?.id,
-            aperturaLocalGana = aperturaLocalGana,
+            sesionEnRoom = (propia ?: enRoom)?.id,
+            aperturaLocalGana = propia != null,
             esLaDeRoom = { id -> enRoom != null && (id == enRoom.id || idDeCajaParaElServidor(enRoom.id, sucursal) == id) },
             cierreLocalGana = abiertaSegunElSondeo != null && cierreLocalGana(abiertaSegunElSondeo, sucursal),
         )
@@ -2333,8 +2339,8 @@ class CashDrawerRepository @Inject constructor(
             // 🔴 La caja nace LOCAL y así queda anotada, ANTES de la red (efectivo sin red en el turno correcto): un cobro suyo nunca
             // viaja con un id que el servidor no conoce. Cuando el servidor confirme ESTA apertura, la anotación se vuelve el alias.
             guardarAliasDeCaja(session.id, null)
-            // vc-r3 #6: esta apertura gana a la última respuesta del sondeo («cerrada») hasta la siguiente que llegue.
-            cajaDelAparatoStore?.anotarAperturaLocal(session.venueId, session.cajaId)
+            // vc-r3 #6: esta apertura gana a la última respuesta del sondeo («cerrada») hasta la siguiente que llegue. vc-r6 #5: ESTA gaveta.
+            cajaDelAparatoStore?.anotarAperturaLocal(session.venueId, session.id)
         }
         return session
     }
@@ -3785,7 +3791,7 @@ class CashDrawerRepository @Inject constructor(
                             aperturasSinConfirmar -= original.sessionId
                             if (adoptada.id != original.sessionId) renombres[original.sessionId] = adoptada.id
                             // Task 16 (vc-r3 #6): recién subida, gana a lo que dijo el sondeo hasta su siguiente respuesta.
-                            cajaDelAparatoStore?.anotarAperturaLocal(adoptada.venueId.ifBlank { venueId }, original.cajaId)
+                            cajaDelAparatoStore?.anotarAperturaLocal(adoptada.venueId.ifBlank { venueId }, adoptada.id)
                         } else {
                             Log.w(TAG, "🔗 La caja adoptada (${adoptada.id}) no es la de esta apertura: lo de ${original.sessionId} no viaja con su id")
                         }
