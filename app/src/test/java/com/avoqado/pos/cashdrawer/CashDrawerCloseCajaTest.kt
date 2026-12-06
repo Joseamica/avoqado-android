@@ -1,10 +1,13 @@
 package com.avoqado.pos.cashdrawer
 
+import com.avoqado.pos.cashdrawer.data.CajaDelAparato
+import com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.NOTA_SE_CERRO_SOLA
 import com.avoqado.pos.cashdrawer.data.DestinoDeLaOperacion
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
+import com.avoqado.pos.cashdrawer.data.SesionAbierta
 import com.avoqado.pos.cashdrawer.data.clasificarRespuestaDelServer
 import com.avoqado.pos.core.data.local.SecureStorage
 import io.mockk.every
@@ -900,5 +903,57 @@ class CashDrawerCloseCajaTest {
         repo.closeSession(barra, 480_000, null)
 
         assertTrue("al sacar el cierre la marca ya estaba guardada: $marcaAlSacarElCierre", marcaAlSacarElCierre?.contains(barra) == true)
+    }
+
+    // MARK: - vc-r6 #1 (founder, ronda 7: «A»): mientras la TPV cierra la caja, el cierre del POS espera en la cola
+
+    /**
+     * El **GERENTE** confirma el corte en la **TPV** (el turno queda «cerrando», sin firmar) → la **CAJERA** confirma $4,500 en el POS
+     * → el SERVIDOR le contesta 409 `SHIFT_CLOSE_IN_PROGRESS`. No es final: el conteo se queda en la cola con su llave, sin la marca
+     * «la cerró otro aparato» y sin anotarse como subido (un sondeo pedido antes no queda vencido por él). Si la TPV falla y suelta la
+     * caja, el siguiente reintento, con la MISMA llave, recibe 200 y cierra con el conteo de la cajera.
+     */
+    @Test
+    fun `el cierre con 409 SHIFT_CLOSE_IN_PROGRESS espera en la cola y su reintento con 200 lo confirma`() = runTest {
+        val dao = FakeCashDrawerDao()
+        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
+        val almacen = AlmacenDelCierre()
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        var cierre: Pair<Int, String>? = null // sin red
+        val store = CajaDelAparatoStore(leer = { null }, escribir = { _, _ -> })
+        val repo = CashDrawerRepository(
+            dao = dao, secureStorage = almacen.st, client = clienteDelCierre(llamadas) { cierre?.let { mapOf("/cash-drawer/close" to it) } ?: emptyMap() },
+            pendingCashSales = sinCobrosEnCola(), conectividad = conectividadDePrueba(), cajaDelAparatoStore = store,
+        )
+        val abiertaSegunElSondeo = CajaDelAparato(id = null, nombre = "Caja principal", abierta = SesionAbierta(barra))
+
+        repo.closeSession(barra, 450_000, null) // sin red: se cierra aquí y el conteo queda en la cola
+        val pedidoAntesDeLa409 = store.marcaDelSondeo(VENUE_ID)
+
+        cierre = 409 to """{"success":false,"code":"SHIFT_CLOSE_IN_PROGRESS","message":"El cierre de turno ya está en proceso."}"""
+        repo.reproducirPendientes()
+
+        assertTrue("el conteo sigue en la cola", repo.tieneCierrePendiente(barra))
+        assertFalse("no es «la cerró otro aparato»", repo.laCerroOtroAparato(barra))
+        assertTrue("sin aviso por ver", repo.avisosDeCajaYaCerradaSinVer().isEmpty())
+        assertTrue("no es un rechazo", repo.operacionesRechazadas().isEmpty())
+        assertTrue("el corte sigue «por confirmar»", repo.corteDe(barra)!!.estado.porConfirmar)
+        store.delSondeo(VENUE_ID, abiertaSegunElSondeo, pedidoEn = pedidoAntesDeLa409)
+        assertFalse("la 409 no anotó el cierre como subido", store.cierreLocalGana(VENUE_ID, barra))
+        val llave = llaveDe(cierres(llamadas).last().body)
+        assertTrue("el cierre llevó su llave", llave != null)
+
+        // La TPV soltó la caja: el siguiente reintento cierra con el conteo de la cajera.
+        val pedidoAntesDel200 = store.marcaDelSondeo(VENUE_ID)
+        cierre = cerradaConNuestroConteo(barra, 4500.00)
+        repo.reproducirPendientes()
+
+        assertFalse("sale de la cola", repo.tieneCierrePendiente(barra))
+        assertFalse(repo.laCerroOtroAparato(barra))
+        assertEquals("la misma llave", llave, llaveDe(cierres(llamadas).last().body))
+        assertEquals("CLOSED", dao.getSession(barra)?.status)
+        assertEquals(450_000, dao.getSession(barra)?.actualAmountCents)
+        store.delSondeo(VENUE_ID, abiertaSegunElSondeo, pedidoEn = pedidoAntesDel200)
+        assertTrue("el 200 sí lo anota como subido", store.cierreLocalGana(VENUE_ID, barra))
     }
 }
