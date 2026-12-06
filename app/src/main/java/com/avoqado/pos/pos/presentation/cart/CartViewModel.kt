@@ -372,8 +372,43 @@ data class CartState(
             if (items.any { it.locked }) return 0
             descuentoDeCuentaCongelado?.takeIf { it.vigentePara(items) }
                 ?.let { return it.cents.coerceAtMost(netoTrasDescuentosDeLineaCents) }
+            // 🔴 DINERO (D19): bajo su «Compra mínima» el descuento duerme: no rebaja, no viaja (etiqueta, PIN) y vuelve solo al llegar.
+            if (faltaParaElMinimoCents(descuento) > 0) return 0
             return descuento.calculateDiscount(netoTrasDescuentosDeLineaCents)
         }
+
+    /**
+     * D19: cuánto le falta a la venta de ahora para la «Compra mínima» de [descuento] (0 si no tiene o ya llega). La base es la del
+     * SERVIDOR y la TPV: lo que queda de los productos tras sus rebajas de renglón y cortesías, en centavos.
+     */
+    fun faltaParaElMinimoCents(descuento: Discount): Int {
+        val minimo = descuento.minPurchaseAmount?.takeIf { it > 0 } ?: return 0
+        val minimoCents = java.math.BigDecimal.valueOf(minimo).movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toInt()
+        return (minimoCents - netoTrasDescuentosDeLineaCents).coerceAtLeast(0)
+    }
+
+    /** D19: lo que le falta al descuento de cuenta puesto (0 sin descuento, si ya llega, o si manda el congelado de una orden ya creada). */
+    val faltaParaElMinimoDeCuentaCents: Int
+        get() {
+            val descuento = orderDiscount ?: return 0
+            if (items.any { it.locked } || descuentoDeCuentaCongelado?.vigentePara(items) == true) return 0
+            return faltaParaElMinimoCents(descuento)
+        }
+
+    /** D19: puesto pero sin llegar a su mínimo: rebaja $0, no viaja y no cuenta como descuento para vales, «Por producto» ni el PIN. */
+    val descuentoDeCuentaDormido: Boolean get() = faltaParaElMinimoDeCuentaCents > 0
+
+    /**
+     * D19 (Codex r1 #5): un carrito guardado por la app de antes trae el descuento sin su «Compra mínima»; si se restauró antes de que
+     * llegara el catálogo, seguía rebajando sin mínimo. Sólo LLENA el mínimo que falta: nunca despierta un descuento dormido a media
+     * venta (Codex r2 #5 y #7: el cobro ya abierto o «Por producto» se quedarían con el importe viejo) y nunca toca el descuento del
+     * cliente, que comparte el id del catálogo pero no tiene mínimo (Codex r2 #6).
+     */
+    fun conMinimoDelCatalogo(catalogo: List<Discount>): CartState {
+        val puesto = orderDiscount?.takeIf { it.minPurchaseAmount == null && !descuentoEsDelCliente } ?: return this
+        val minimo = catalogo.firstOrNull { it.id == puesto.id }?.minPurchaseAmount ?: return this
+        return copy(orderDiscount = puesto.copy(minPurchaseAmount = minimo))
+    }
 
     /** Lo que se pinta como "Descuento": línea + orden, juntos. */
     val discountCents: Int get() = itemDiscountCents + orderDiscountCents
@@ -442,7 +477,7 @@ data class CartState(
     val razonSinPorProducto: String?
         get() = when {
             items.any { it.promotionInstanceId != null } &&
-                (orderDiscount != null || descuentoDeCuentaCongelado != null || (pendingStampReward != null && premioAplica)) ->
+                ((orderDiscount != null && !descuentoDeCuentaDormido) || descuentoDeCuentaCongelado != null || (pendingStampReward != null && premioAplica)) ->
                 POR_PRODUCTO_CON_PROMOCION
             // Codex D10 r3: con «producto gratis» el SERVIDOR pone el regalo ENTERO en un renglón que la tablet no puede
             // seguir con certeza (empates por un id que aquí no existe, precios que el SERVIDOR corrige, y tras la primera
@@ -1649,6 +1684,8 @@ class CartViewModel @Inject constructor(
             discountsRepository.fetchDiscounts()
             fetchStaff()
         }
+        // D19 (Codex r1 #5): cada vez que llega el catálogo, el descuento puesto toma su «Compra mínima» vigente.
+        discountsRepository.discounts.onEach { catalogo -> _cartState.update { it.conMinimoDelCatalogo(catalogo) } }.launchIn(viewModelScope)
     }
 
     private fun defaultCartState(): CartState {

@@ -59,6 +59,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -621,25 +622,36 @@ internal fun OrderDiscountsContent(
         ) {
             // Applied discount info
             cartState.orderDiscount?.let { discount ->
+                // D19 (Codex r1 #6): dormido (no llega a su mínimo) no se pinta como «aplicado» ni en verde.
+                val dormido = cartState.descuentoDeCuentaDormido
+                val tono = if (dormido) Warning else Success
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Success.copy(alpha = 0.1f), RoundedCornerShape(AvoqadoTheme.cornerRadius.lg))
+                        .background(tono.copy(alpha = 0.1f), RoundedCornerShape(AvoqadoTheme.cornerRadius.lg))
                         .padding(AvoqadoTheme.spacing.lg),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
                 ) {
                     Icon(
-                        Icons.Filled.CheckCircle,
+                        if (dormido) Icons.Filled.Schedule else Icons.Filled.CheckCircle,
                         contentDescription = null,
-                        tint = Success,
+                        tint = tono,
                         modifier = Modifier.size(20.dp),
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${discount.name} aplicado",
+                            text = if (dormido) "${discount.name} · todavía no aplica" else "${discount.name} aplicado",
                             style = MaterialTheme.typography.bodyMedium,
                         )
+                        // D19: puesto pero sin llegar a su mínimo: no rebaja todavía y vuelve solo al llegar.
+                        cartState.faltaParaElMinimoDeCuentaCents.takeIf { it > 0 }?.let { falta ->
+                            Text(
+                                text = com.avoqado.pos.pos.data.model.textoDeCompraMinima(discount, falta),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Warning,
+                            )
+                        }
                         // f998c8: el motivo que se eligió, a la vista.
                         cartState.motivoDeCuentaQueViaja?.let { motivo ->
                             Text(
@@ -653,7 +665,7 @@ internal fun OrderDiscountsContent(
                         text = "-${discount.displayValue}",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = Success,
+                        color = tono,
                     )
                     Box(
                         modifier = Modifier
@@ -728,6 +740,7 @@ internal fun OrderDiscountsContent(
                     DiscountCard(
                         discount = discount,
                         isApplied = cartState.orderDiscount?.id == discount.id,
+                        faltaParaElMinimoCents = cartState.faltaParaElMinimoCents(discount),
                         onClick = {
                             if (cartState.orderDiscount?.id == discount.id) {
                                 cartViewModel.applyOrderDiscount(null)
@@ -861,21 +874,27 @@ private fun DiscountCard(
     discount: Discount,
     isApplied: Boolean,
     onClick: () -> Unit,
+    /** D19: con la venta de ahora no llega a su «Compra mínima»: en gris y sin tocar (puesto, sí se puede quitar). */
+    faltaParaElMinimoCents: Int = 0,
 ) {
+    val noLlega = faltaParaElMinimoCents > 0 && !isApplied
+    // Puesto pero dormido: el marco dice «es el elegido» en ámbar, no en verde de «aplicado».
+    val tono = if (faltaParaElMinimoCents > 0) Warning else Success
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .alpha(if (noLlega) 0.5f else 1f)
             .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.lg))
             .background(
-                if (isApplied) Success.copy(alpha = 0.08f)
+                if (isApplied) tono.copy(alpha = 0.08f)
                 else MaterialTheme.colorScheme.surfaceVariant,
             )
             .border(
                 width = if (isApplied) 1.dp else 0.dp,
-                color = if (isApplied) Success else Color.Transparent,
+                color = if (isApplied) tono else Color.Transparent,
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
             )
-            .clickable(onClick = onClick)
+            .clickable(enabled = !noLlega, onClick = onClick)
             .padding(AvoqadoTheme.spacing.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -886,20 +905,24 @@ private fun DiscountCard(
                 fontWeight = FontWeight.Medium,
             )
             Text(
-                text = when (discount.discountScope) {
-                    com.avoqado.pos.pos.data.model.DiscountScope.ORDER -> "Aplica a toda la orden"
-                    com.avoqado.pos.pos.data.model.DiscountScope.ITEM -> "Aplica a artículos especificos"
-                    com.avoqado.pos.pos.data.model.DiscountScope.CATEGORY -> "Aplica a categorías"
+                text = if (faltaParaElMinimoCents > 0) {
+                    com.avoqado.pos.pos.data.model.textoDeCompraMinima(discount, faltaParaElMinimoCents)
+                } else {
+                    when (discount.discountScope) {
+                        com.avoqado.pos.pos.data.model.DiscountScope.ORDER -> "Aplica a toda la orden"
+                        com.avoqado.pos.pos.data.model.DiscountScope.ITEM -> "Aplica a artículos especificos"
+                        com.avoqado.pos.pos.data.model.DiscountScope.CATEGORY -> "Aplica a categorías"
+                    }
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (faltaParaElMinimoCents > 0) Warning else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Text(
             text = discount.displayValue,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = if (isApplied) Success else MaterialTheme.colorScheme.onSurface,
+            color = if (isApplied) tono else MaterialTheme.colorScheme.onSurface,
         )
     }
 }

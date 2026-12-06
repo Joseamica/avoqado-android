@@ -53,6 +53,11 @@ data class Discount(
      * SERVIDOR lo vuelve a revisar. Ausente = false (servidor viejo, carrito guardado de antes).
      */
     val requiresApproval: Boolean = false,
+    /**
+     * D19 (hz:a3cf9914:D19): «Compra mínima» del catálogo, en PESOS (`null` o ausente = sin mínimo). Bajo el mínimo el descuento de
+     * cuenta no rebaja ni viaja ([com.avoqado.pos.pos.presentation.cart.CartState.orderDiscountCents]); el SERVIDOR lo vuelve a revisar.
+     */
+    val minPurchaseAmount: Double? = null,
 ) {
     /** D4: un % o fijo que pide aprobación de un gerente (una cortesía la decide `orders:comp`). */
     val pideAprobacion: Boolean get() = requiresApproval && !type.equals("COMP", ignoreCase = true)
@@ -125,6 +130,10 @@ data class Discount(
         return bruto.max(BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP).toInt().coerceAtMost(subtotalCents.coerceAtLeast(0))
     }
 }
+
+/** D19: «Compra mínima $500.00 · faltan $300.00», el texto del selector y del carrito con un descuento que todavía no llega. */
+fun textoDeCompraMinima(discount: Discount, faltaCents: Int): String =
+    "Compra mínima ${formatMoney(discount.minPurchaseAmount ?: 0.0)} · faltan ${formatMoney(faltaCents / 100.0)}"
 
 /**
  * D2 (descuento del cliente): el PIN de un gerente para `discounts:apply`, atado a ESE cliente, ESE descuento y hasta [topeCents]
