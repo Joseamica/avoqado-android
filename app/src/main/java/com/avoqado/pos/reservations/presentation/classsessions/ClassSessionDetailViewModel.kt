@@ -13,6 +13,7 @@ import com.avoqado.pos.pos.data.StaffRepository
 import com.avoqado.pos.reservations.data.ClassSessionRepository
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.AddAttendeeRequest
+import com.avoqado.pos.reservations.data.model.ClassSessionStatus
 import com.avoqado.pos.reservations.data.model.ClassSession
 import com.avoqado.pos.reservations.data.model.ClassSessionAttendee
 import com.avoqado.pos.reservations.data.model.UpdateClassSessionRequest
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
@@ -76,11 +78,26 @@ class ClassSessionDetailViewModel @Inject constructor(
     val isOnline: StateFlow<Boolean> = combine(connectivity.isConnected, connectivity.isServerReachable) { red, servidor -> red && servidor }
         .stateIn(viewModelScope, SharingStarted.Eagerly, connectivity.isFullyConnected)
 
+    /** El SERVIDOR ya dijo (por el 409 de «Sí llegó» o en una lectura) que esta clase se canceló; una clase cancelada no se reactiva, así que una lectura que salió antes y llega tarde no la deshace. */
+    private var claseCancelada = false
+
     /** Al corregirse (o si ya no aplicaba), la lista se vuelve a pedir: la persona pasa de «No se presentó» a los asistentes. */
-    val undo = UndoNoShowFlow(reservationRepository, viewModelScope, { secureStorage.venueTimezone }, onStale = { refresh() }) { refresh() }
+    val undo = UndoNoShowFlow(
+        reservationRepository,
+        viewModelScope,
+        { secureStorage.venueTimezone },
+        onStale = { refresh() },
+        onUndone = { refresh() },
+        onClassCancelled = {
+            claseCancelada = true
+            _session.update { it?.copy(status = ClassSessionStatus.CANCELLED) }
+        },
+        classCancelled = { claseCancelada },
+    )
 
     /** Con permiso de editar reservaciones; nunca en la falta de un pase (se corrige desde su app). */
-    fun canUndo(noShow: ClassSessionAttendee): Boolean = capability.canUpdate && noShow.aggregatorBooking == null
+    fun canUndo(noShow: ClassSessionAttendee): Boolean =
+        capability.canUpdate && noShow.aggregatorBooking == null && _session.value?.status != ClassSessionStatus.CANCELLED
 
     fun undoNoShow(noShow: ClassSessionAttendee) {
         val s = _session.value ?: return
@@ -105,7 +122,11 @@ class ClassSessionDetailViewModel @Inject constructor(
     fun refresh(background: Boolean = false) {
         if (sessionId.isBlank()) return
         viewModelScope.launch {
-            repository.fetchOne(sessionId, background = background).onSuccess { _session.value = it }
+            repository.fetchOne(sessionId, background = background).onSuccess {
+                if (it.status == ClassSessionStatus.CANCELLED) claseCancelada = true
+                _session.value = if (claseCancelada) it.copy(status = ClassSessionStatus.CANCELLED) else it
+                if (claseCancelada) undo.closePrompt()
+            }
         }
     }
 
