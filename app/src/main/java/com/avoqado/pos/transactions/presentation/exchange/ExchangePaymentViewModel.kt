@@ -152,9 +152,8 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
 
     /**
      * Con red, trae la lista vigente; un fallo conserva la guardada en el aparato (`TenderTypeRepository`). Se manda el tipo como lo
-     * vio la cajera (su revisión): si el dueño lo editó o lo apagó, el SERVIDOR lo rechaza (400, definitivo) y no se cobra.
-     * ponytail: un tipo sólo escondido del punto de venta conserva su revisión y el SERVIDOR lo acepta, igual que en Cobrar; si
-     * algún día importa, que el SERVIDOR revise `showOnPos` al registrar el Cambio.
+     * vio la cajera (su revisión): si el dueño lo editó, lo apagó o lo escondió del punto de venta, el SERVIDOR lo rechaza (400,
+     * definitivo) y no se registra; la cajera elige otro (founder, «a», hz:8ad87344:D2). También si ya lo cobró en otra terminal.
      */
     private fun refreshTenders() {
         if (monitor.isOnline()) viewModelScope.launch { tenders.refresh() }

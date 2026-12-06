@@ -78,7 +78,13 @@ class TenderTypeRepository @Inject constructor(
         }
     }
 
-    /** Refresca desde el server. Un fallo de red conserva el último catálogo de esta sucursal. */
+    /**
+     * Refresca desde el server. Un fallo de red conserva el último catálogo de esta sucursal.
+     * Sólo publica la respuesta del pedido más nuevo que contestó (D2): una lista vieja que llega tarde no pisa la nueva.
+     * ponytail: el número es de cuándo SALIÓ el pedido, no de cuándo el SERVIDOR leyó el catálogo; dos pedidos cruzados con una
+     * edición en medio pueden dejar la lista vieja hasta el siguiente refresco. No cobra mal: el SERVIDOR rechaza la revisión
+     * vieja y la pantalla refresca. Si importa, que el SERVIDOR mande la hora de lectura y se compare ésa.
+     */
     suspend fun refresh(): List<TenderTypeOption> {
         val (sesion, token, pedido) = synchronized(secureStorage) {
             val (sello, access) = secureStorage.selloYAccess()
