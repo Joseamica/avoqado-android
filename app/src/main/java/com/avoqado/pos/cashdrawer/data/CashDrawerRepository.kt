@@ -3778,6 +3778,8 @@ class CashDrawerRepository @Inject constructor(
                     Log.w(TAG, "⏳ La apertura de ${original.sessionId} falló hace menos de 30 s: se espera antes de reintentar")
                     break
                 }
+                // vc-r7 #3: la marca de cuando SALE la apertura. Su acuse no le gana a un sondeo pedido después, aunque llegue antes.
+                val enviadaEn = cajaDelAparatoStore?.marcaDelEnvio(venueId)
                 when (val resultado = enviarApertura(op)) {
                     is ResultadoDeLaApertura.Adoptada -> {
                         val adoptada = resultado.session
@@ -3790,8 +3792,8 @@ class CashDrawerRepository @Inject constructor(
                         if (resultado.esLaPropia) {
                             aperturasSinConfirmar -= original.sessionId
                             if (adoptada.id != original.sessionId) renombres[original.sessionId] = adoptada.id
-                            // Task 16 (vc-r3 #6): recién subida, gana a lo que dijo el sondeo hasta su siguiente respuesta.
-                            cajaDelAparatoStore?.anotarAperturaLocal(adoptada.venueId.ifBlank { venueId }, adoptada.id)
+                            // Task 16 (vc-r3 #6): recién subida, gana a lo que dijo un sondeo pedido ANTES de que saliera (vc-r7 #3).
+                            cajaDelAparatoStore?.anotarAperturaLocal(adoptada.venueId.ifBlank { venueId }, adoptada.id, enviadaEn)
                         } else {
                             Log.w(TAG, "🔗 La caja adoptada (${adoptada.id}) no es la de esta apertura: lo de ${original.sessionId} no viaja con su id")
                         }

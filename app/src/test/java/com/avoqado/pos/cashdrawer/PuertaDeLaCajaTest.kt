@@ -399,6 +399,40 @@ class PuertaDeLaCajaTest {
         assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), PuertaDelCobro(trasReiniciar, roles(true)).revisar().decision)
     }
 
+    // MARK: - vc-r7 #3 (founder, ronda 8: «A»): el acuse de «Abrir caja» vale por cuándo SALIÓ la apertura, no por cuándo llegó
+
+    /**
+     * La **CAJERA** abre con $500 y la respuesta se demora → mientras viaja, el **GERENTE** firma esa gaveta (srv-1) en otro aparato y
+     * abre otra con $300 (srv-2) → el sondeo, pedido DESPUÉS de que salió la apertura, ya trae srv-2 → llega la respuesta vieja (srv-1)
+     * → se va la red → «Cobrar $80» va a srv-2, la abierta según la respuesta más nueva. No cae en la gaveta firmada ni pide abrir.
+     */
+    @Test
+    fun `la respuesta tardia de abrir caja no revive la gaveta que el sondeo ya cambio`() = runTest {
+        val dao = FakeCashDrawerDao()
+        val store = almacen().apply { delSondeo(VENUE_ID, principal) }
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        var demorada = true
+        var hayRed = true
+        val cliente = clienteDelCierre(llamadas) {
+            if (demorada && llamadas.lastOrNull()?.path?.endsWith("/cash-drawer/open") == true) {
+                demorada = false
+                // La apertura ya salió y su respuesta viaja: el sondeo, pedido ahora, trae la gaveta que abrió el GERENTE.
+                kotlinx.coroutines.runBlocking {
+                    store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("srv-2")), pedidoEn = store.marcaDelSondeo(VENUE_ID))
+                }
+            }
+            if (hayRed) mapOf("/cash-drawer/open" to (200 to sesionJson("srv-1", aperturaDelServer))) else emptyMap()
+        }
+        val repo = repo(dao, store, client = cliente)
+
+        val adoptada = repo.openSession(50_000) // llega la respuesta vieja
+        assertEquals("srv-1", adoptada.id)
+        hayRed = false
+
+        assertEquals("el cobro va a la gaveta del sondeo, no a la firmada", "srv-2", repo.sesionVigenteDelCobro("PRINCIPAL"))
+        assertEquals(DecisionDeCaja.Pasa, PuertaDelCobro(repo, roles(true)).revisar().decision)
+    }
+
     /**
      * vc-r4 #2: ¿la gaveta del cobro ya la conoce el SERVIDOR? La CAJERA abre la principal con $500 desde la hoja sin que el SERVIDOR
      * conteste (la apertura queda en la cola con su id local) → no. Al subirla y adoptar la del SERVIDOR → sí. Sin gaveta → nada que

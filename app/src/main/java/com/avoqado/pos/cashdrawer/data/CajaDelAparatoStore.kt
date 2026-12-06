@@ -139,11 +139,13 @@ class CajaDelAparatoStore internal constructor(
      * pedido hecho DESPUÉS (vc-r3 #6, vc-r4 #6). vc-r5 #5: se guarda en el disco y sigue ganando tras reiniciar. vc-r6 #5: la marca es
      * de ESA gaveta, nunca de la caja en general: al cerrarla, otra fila de Room de la misma caja no hereda su prioridad.
      */
-    suspend fun anotarAperturaLocal(venueId: String, sesionId: String?) {
+    suspend fun anotarAperturaLocal(venueId: String, sesionId: String?, enviadaEn: Long? = null) {
         val id = sesionId?.takeIf { it.isNotBlank() } ?: return
         if (venueId.isBlank()) return
         hidratar(venueId)
-        aperturasLocales["$venueId|$id"] = marca()
+        // vc-r7 #3: el acuse de una apertura vale por cuándo SALIÓ ([enviadaEn], de [marcaDelEnvio]), no por cuándo llegó: un sondeo
+        // pedido después de que salió ya la sabe, y una respuesta tardía no le gana.
+        aperturasLocales.merge("$venueId|$id", enviadaEn ?: marca()) { a, b -> maxOf(a, b) }
         escribirMarcas(venueId)
     }
 
@@ -251,6 +253,9 @@ class CajaDelAparatoStore internal constructor(
         hidratar(venueId)
         return marca()
     }
+
+    /** vc-r7 #3: la marca de una apertura de este aparato que está por salir al SERVIDOR; vuelve en [anotarAperturaLocal] al adoptarla. */
+    suspend fun marcaDelEnvio(venueId: String): Long = marcaDelSondeo(venueId)
 
     /**
      * La `cajaDelAparato` del sondeo: la verdad más nueva, gaveta incluida. Llega en cada vuelta (~15–20 s). [pedidoEn] es la
