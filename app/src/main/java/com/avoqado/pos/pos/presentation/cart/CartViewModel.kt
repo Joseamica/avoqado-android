@@ -734,6 +734,14 @@ internal fun valorDelPinDeCuenta(d: Discount): String {
     }
 }
 
+/** D21 r1 #2: lo que el GERENTE autoriza, legible aunque el carrito esté vacío («12.5 %», «$15.00»); [Discount.displayValue] trunca el %. */
+internal fun valorLegibleDelPinDeCuenta(d: Discount): String = when (d.discountType) {
+    com.avoqado.pos.pos.data.model.DiscountType.PERCENTAGE ->
+        java.math.BigDecimal.valueOf(d.value).stripTrailingZeros().toPlainString() + " %"
+    com.avoqado.pos.pos.data.model.DiscountType.FIXED ->
+        formatCents(java.math.BigDecimal.valueOf(d.value).multiply(java.math.BigDecimal(100)).setScale(0, java.math.RoundingMode.HALF_UP).toInt())
+}
+
 internal fun CartState.montoDelDescuentoDelCliente(d: Discount): Int =
     if (descuentoEsDelCliente) orderDiscountCents else copy(orderDiscount = d, descuentoDeCuentaCongelado = null).orderDiscountCents
 
@@ -2419,7 +2427,10 @@ class CartViewModel @Inject constructor(
         pidiendoPinDeCuenta = true
         viewModelScope.launch {
             val token = try {
-                val contexto = if (monto > 0) "Descuento: ${discount.name} −${formatCents(monto)}" else "Descuento: ${discount.name}"
+                // D21 r1 #2: el teclado dice el VALOR que se ata al PIN (con el carrito vacío también) y, si difiere, lo que rebaja hoy.
+                val legible = valorLegibleDelPinDeCuenta(discount)
+                val ahora = formatCents(monto).takeIf { monto > 0 && it != legible }?.let { " (ahora −$it)" }.orEmpty()
+                val contexto = "Descuento: ${discount.name} · $legible$ahora"
                 if (coordinador.preauthorize(PERMISO_DESCUENTO_DEL_CLIENTE, llave, contexto)) {
                     coordinador.tomarPreautorizado(PERMISO_DESCUENTO_DEL_CLIENTE, llave)
                 } else {
@@ -3270,6 +3281,9 @@ class CartViewModel @Inject constructor(
                     orderDiscount = e.orderDiscount.takeUnless { e.descuentoEsDelCliente },
                     descuentoDeCuentaCongelado = e.descuentoDeCuentaCongelado.takeUnless { e.descuentoEsDelCliente },
                     autorizacionDelDescuento = e.autorizacionDelDescuento?.takeIf { it.customerId == id },
+                    // D21 r1 #1: el PIN del descuento de cuenta se dio viendo a ESE cliente; cambiarlo o quitarlo lo pide otra vez.
+                    // Ponerle cliente a una venta sin cliente lo conserva (límite declarado A5 de la promesa).
+                    autorizacionDeCuenta = e.autorizacionDeCuenta.takeIf { previous == null },
                 )
             }
             // 🔴 El premio es de UN cliente: con otro, el servidor no lo aplica y el carrito ya

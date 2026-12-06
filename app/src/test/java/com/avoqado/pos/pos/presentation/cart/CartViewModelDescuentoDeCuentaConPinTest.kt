@@ -148,7 +148,7 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         assertEquals(ID_CATALOGO, estado.autorizacionDeCuenta?.etiqueta)
         assertEquals("tok-gerente", estado.autorizacionQueViaja)
         assertFalse(estado.descuentoDeCuentaPideGerente(conPermiso = false))
-        coVerify { coordinador.preauthorize("discounts:apply", llaveCatalogo(vm), "Descuento: 10% −\$10.00") }
+        coVerify { coordinador.preauthorize("discounts:apply", llaveCatalogo(vm), "Descuento: 10% · 10 % (ahora −\$10.00)") }
     }
 
     @Test
@@ -159,7 +159,7 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         vm.applyOrderDiscount(manual)
 
         assertEquals("manual", vm.cartState.value.autorizacionDeCuenta?.etiqueta)
-        coVerify { coordinador.preauthorize("discounts:apply", llaveManual(vm), "Descuento: Descuento manual −\$15.00") }
+        coVerify { coordinador.preauthorize("discounts:apply", llaveManual(vm), "Descuento: Descuento manual · \$15.00") }
         assertEquals("tok-manual", vm.cartState.value.autorizacionQueViaja)
     }
 
@@ -170,7 +170,7 @@ class CartViewModelDescuentoDeCuentaConPinTest {
 
         vm.applyOrderDiscount(diezPorCiento)
 
-        coVerify { coordinador.preauthorize("discounts:apply", llaveCatalogo(vm), "Descuento: 10%") }
+        coVerify { coordinador.preauthorize("discounts:apply", llaveCatalogo(vm), "Descuento: 10% · 10 %") }
         assertNull(vm.cartState.value.orderDiscount)
     }
 
@@ -433,5 +433,44 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         assertNull(sinPin["ventaDelDescuento"])
         // Con el permiso (sin PIN) tampoco viaja.
         assertNull(estado.copy(autorizacionDeCuenta = null).ventaDelDescuentoQueViaja)
+    }
+
+    @Test
+    fun `D21 r1 2 - con el carrito vacio el GERENTE lee el valor que autoriza (monto fijo y porcentaje con decimales)`() {
+        pinDelGerente("descuento-venta:manual:", token = null)
+        val vm = carrito()
+        vm.applyOrderDiscount(manual)
+        coVerify { coordinador.preauthorize("discounts:apply", llaveManual(vm), "Descuento: Descuento manual · \$15.00") }
+
+        val vm2 = carrito().apply { addProduct(Product(id = "chico", name = "Chico", priceValue = 10.0)) }
+        vm2.applyOrderDiscount(manual)
+        // $15 sobre una cuenta de $10: hoy rebaja $10, pero el PIN cubre $15 si la cuenta crece.
+        coVerify { coordinador.preauthorize("discounts:apply", llaveManual(vm2), "Descuento: Descuento manual · \$15.00 (ahora −\$10.00)") }
+
+        pinDelGerente(prefijoCatalogo, token = null)
+        val doceYMedio = diezPorCiento.copy(name = "Promo", value = 12.5)
+        val vm3 = carrito()
+        vm3.applyOrderDiscount(doceYMedio)
+        coVerify { coordinador.preauthorize("discounts:apply", match { it.endsWith(":p125000") }, "Descuento: Promo · 12.5 %") }
+    }
+
+    @Test
+    fun `D21 r1 1 - cambiar de cliente (o quitarlo) borra el PIN, ponerle cliente despues del PIN lo conserva`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento)
+        vm.setSelectedCustomer("cli-ana", "Ana")
+        assertEquals("tok-gerente", vm.cartState.value.autorizacionQueViaja)
+
+        vm.setSelectedCustomer("cli-luis", "Luis")
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+        assertNull(vm.cartState.value.ventaDelDescuentoQueViaja)
+        assertTrue(vm.cartState.value.descuentoDeCuentaPideGerente(conPermiso = false))
+
+        val vm2 = carrito().apply { addProduct(playera) }
+        vm2.setSelectedCustomer("cli-ana", "Ana")
+        vm2.applyOrderDiscount(diezPorCiento)
+        vm2.setSelectedCustomer(null)
+        assertNull(vm2.cartState.value.autorizacionDeCuenta)
     }
 }
