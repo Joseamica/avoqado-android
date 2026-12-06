@@ -77,10 +77,32 @@ data class Discount(
             else -> DiscountType.PERCENTAGE
         }
 
+    /**
+     * hz:a3cf9914:D14: una cortesía del catálogo regala lo que queda de la cuenta (el SERVIDOR la calcula como el 100 % de la base y
+     * luego el tope). Su `value` guardado no cuenta: el DASHBOARD la crea con 100, y al editarla puede quedar en 0 o con el importe de
+     * un fijo anterior. Para el carrito es siempre un 100 %.
+     */
+    val esCortesia: Boolean get() = type.equals("COMP", ignoreCase = true)
+
+    /** El % o los pesos que de verdad descuenta: una cortesía es 100 % (ver [esCortesia]). */
+    private val valorEfectivo: Double get() = if (esCortesia) 100.0 else value
+
     val displayValue: String
         get() = when (discountType) {
-            DiscountType.PERCENTAGE -> "${value.toInt()}%"
+            DiscountType.PERCENTAGE -> "${valorEfectivo.toInt()}%"
             DiscountType.FIXED -> formatMoney(value)
+        }
+
+    /**
+     * Lo que se lee debajo del nombre en «Descuentos › Disponibles» de MESAS (hz:a3cf9914:D14). Una cortesía dice lo que hace en
+     * lugar de un importe: antes salía su `value` como pesos («$100.00» o «$0.00») y al aplicarla se descontaba la cuenta entera.
+     * Con tope en el catálogo, el SERVIDOR regala lo que queda hasta ese tope (D13): entonces dice «hasta $X».
+     */
+    val valorEnDisponibles: String
+        get() = when {
+            !esCortesia -> displayValue
+            maxDiscountAmount != null -> "Cortesía · hasta ${formatMoney(maxDiscountAmount)}"
+            else -> "Cortesía · toda la cuenta"
         }
 
     /**
@@ -116,7 +138,7 @@ data class Discount(
         // Espejo de `calcularDescuentoExactoCents` del servidor: todo en BigDecimal (con Double, 375¢ × 9.2 % daba 34 por
         // 3449.9999…), el tope del catálogo (pesos → centavos) ANTES de redondear, centavos half-up al final, y nunca más que la base.
         val base = BigDecimal(subtotalCents.coerceAtLeast(0))
-        val valor = BigDecimal.valueOf(value)
+        val valor = BigDecimal.valueOf(valorEfectivo)
         var bruto = when (discountType) {
             DiscountType.PERCENTAGE -> base.multiply(valor).divide(BigDecimal(100))
             DiscountType.FIXED -> valor.multiply(BigDecimal(100)).min(base)
