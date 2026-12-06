@@ -125,8 +125,7 @@ fun ClassSessionDetailScreen(
                 onNav = onClose,
                 primaryActionText = "Editar",
                 onPrimaryAction = onEdit,
-                // D3: la copia sin red es sólo para ver.
-                primaryActionEnabled = session != null && aviso == null,
+                primaryActionEnabled = session != null,
                 showDivider = true,
             )
         },
@@ -139,7 +138,7 @@ fun ClassSessionDetailScreen(
                 if (a == null) {
                     Text("Cargando clase...")
                 } else {
-                    // D3: la lectura falló y no hay copia del Calendario: se dice, nunca se queda girando.
+                    // D3: la lectura falló: se dice con «Reintentar», nunca se queda girando.
                     AvisoDeLecturaFallida(
                         fallo = a.fallo,
                         textos = TextosDeLecturaFallida(
@@ -151,20 +150,7 @@ fun ClassSessionDetailScreen(
                 }
             }
         } else {
-            val soloLectura = a != null
             Column(Modifier.padding(padding).fillMaxSize()) {
-                if (a != null) {
-                    // D3: la copia que vio el Calendario, sin red. En gris, nunca en rojo: sin red es un estado normal.
-                    Text(
-                        a.texto,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
-                    )
-                }
                 Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
                     Text(formatRange(s, viewModel.zone), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("${s.enrolled}/${s.capacity} asistentes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -174,16 +160,15 @@ fun ClassSessionDetailScreen(
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Asistentes (${s.enrolled}/${s.capacity})") })
                 }
                 if (selectedTab == 0) {
-                    DetailsTab(s, viewModel.zone, soloLectura = soloLectura, onCancel = { showCancelConfirm = true })
+                    DetailsTab(s, viewModel.zone, onCancel = { showCancelConfirm = true })
                 } else {
                     AttendeesTab(
                         s,
-                        soloLectura = soloLectura,
                         onAdd = { showAdd = true },
                         onRemove = { attendeeToRemove = it },
                         canUndo = viewModel::canUndo,
                         onUndo = viewModel::undoNoShow,
-                        online = isOnline && !soloLectura,
+                        online = isOnline,
                         undoBusyId = undoUi.busyId,
                     )
                 }
@@ -247,7 +232,7 @@ fun ClassSessionDetailScreen(
 }
 
 @Composable
-private fun DetailsTab(session: ClassSession, zone: ZoneId, soloLectura: Boolean, onCancel: () -> Unit) {
+private fun DetailsTab(session: ClassSession, zone: ZoneId, onCancel: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -261,10 +246,8 @@ private fun DetailsTab(session: ClassSession, zone: ZoneId, soloLectura: Boolean
         InfoRow("Staff", session.assignedStaff?.displayName ?: "Cualquiera")
         InfoRow("Notas", session.internalNotes ?: "Sin notas")
         Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
-        if (!soloLectura) {
-            TextButton(onClick = onCancel) {
-                Text("Cancelar sesión", color = MaterialTheme.colorScheme.error)
-            }
+        TextButton(onClick = onCancel) {
+            Text("Cancelar sesión", color = MaterialTheme.colorScheme.error)
         }
     }
 }
@@ -272,7 +255,6 @@ private fun DetailsTab(session: ClassSession, zone: ZoneId, soloLectura: Boolean
 @Composable
 private fun AttendeesTab(
     session: ClassSession,
-    soloLectura: Boolean,
     onAdd: () -> Unit,
     onRemove: (ClassSessionAttendee) -> Unit,
     canUndo: (ClassSessionAttendee) -> Boolean,
@@ -290,7 +272,7 @@ private fun AttendeesTab(
             PrimaryButton(
                 text = if (full) "Sesión llena" else "Agregar asistente",
                 onClick = onAdd,
-                enabled = !full && !soloLectura,
+                enabled = !full,
                 fullWidth = true,
             )
         }
@@ -312,14 +294,12 @@ private fun AttendeesTab(
                     Text(attendee.displayName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                     Text(attendee.displayContact ?: "Invitado", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (!soloLectura) {
-                    Icon(
-                        Icons.Filled.DeleteOutline,
-                        contentDescription = "Eliminar",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.clickable { onRemove(attendee) },
-                    )
-                }
+                Icon(
+                    Icons.Filled.DeleteOutline,
+                    contentDescription = "Eliminar",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.clickable { onRemove(attendee) },
+                )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
@@ -521,7 +501,7 @@ fun ClassSessionEditScreen(
                 onNav = onClose,
                 primaryActionText = "Guardar",
                 onPrimaryAction = { viewModel.update(capacity, selectedStaffId, notes) },
-                primaryActionEnabled = session != null && aviso == null,
+                primaryActionEnabled = session != null,
                 showDivider = true,
             )
         },

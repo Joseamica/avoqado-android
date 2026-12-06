@@ -55,14 +55,22 @@ class ClassSessionDetailViewModel @Inject constructor(
     val session: StateFlow<ClassSession?> = _session.asStateFlow()
 
     /**
-     * D3 (hz:3306cf47:D3): por qué la clase en pantalla no está al día, o `null` si lo está. Con [session] es la copia que ya
-     * vio el Calendario (sólo para ver: nada se cambia); sin [session], no hay nada que enseñar y la pantalla ofrece
-     * «Reintentar». Antes la pantalla se quedaba en «Cargando clase...» para siempre.
+     * D3 (hz:3306cf47:D3): por qué no se pudo leer la clase, mientras no haya ninguna en pantalla ([session] `null`). La
+     * pantalla lo dice con «Reintentar»; antes se quedaba en «Cargando clase...» para siempre. Con una clase ya en pantalla,
+     * una recarga que falla no cambia nada (como antes).
      */
     data class Aviso(val fallo: FalloDeLectura, val texto: String)
 
     private val _aviso = MutableStateFlow<Aviso?>(null)
     val aviso: StateFlow<Aviso?> = _aviso.asStateFlow()
+
+    /**
+     * Cuántas lecturas se han pedido y cuál es la más nueva que ya se enseñó; ver [refresh]. Sólo se tocan en el hilo
+     * principal. Van ANTES del `init` a propósito: un inicializador declarado después corre después del `init` y los
+     * regresaría a 0 tras la primera lectura.
+     */
+    private var lecturasPedidas = 0
+    private var lecturaEnPantalla = 0
 
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
     val customers: StateFlow<List<Customer>> = _customers.asStateFlow()
@@ -107,8 +115,9 @@ class ClassSessionDetailViewModel @Inject constructor(
         viewModelScope.launch { staffRepository.getActiveStaff().onSuccess { _staff.value = it } }
         // Recarga reactiva: la disparó un cambio, no un dedo.
         viewModelScope.launch { repository.changes.collect { refresh(background = true) } }
-        // D3: al VOLVER la red (un cambio, no el valor de ahora), lo que no estaba al día se vuelve a pedir solo.
-        viewModelScope.launch { isOnline.drop(1).collect { online -> if (online && _aviso.value != null) refresh() } }
+        // D3: al VOLVER la red (un cambio, no el valor de ahora), la clase que no se pudo leer se pide sola. En segundo plano:
+        // nadie la tocó, así que un 403 no abre el PIN de gerente (quizá ya sobre otra pantalla); lo dice el aviso.
+        viewModelScope.launch { isOnline.drop(1).collect { online -> if (online && _aviso.value != null) refresh(background = true) } }
     }
 
     /**
@@ -118,27 +127,30 @@ class ClassSessionDetailViewModel @Inject constructor(
      */
     fun refresh(background: Boolean = false) {
         if (sessionId.isBlank()) return
+        // D3: «Reintentar», la recarga al volver la red y la de un cambio pueden ir a la vez. Una respuesta que llega después
+        // de otra más NUEVA ya enseñada se descarta (no regresa «Sesión llena» con un lugar ya libre); si la nueva falló, la
+        // vieja buena sí se enseña.
+        val lectura = ++lecturasPedidas
         viewModelScope.launch {
             repository.fetchOne(sessionId, background = background).fold(
                 onSuccess = {
+                    if (lectura < lecturaEnPantalla) return@fold
+                    lecturaEnPantalla = lectura
                     _session.value = it
                     _aviso.value = null
                 },
                 onFailure = { error ->
-                    // Con la clase al día en pantalla, una recarga que falla no cambia nada (como antes).
-                    if (_session.value != null && _aviso.value == null) return@fold
+                    if (_session.value != null) return@fold
                     // «Sin conexión» lo decide ESTA petición, no la bandera del aparato (memoria
-                    // bandera-de-conexion-vieja-no-decide-el-texto): un 403 o un 404 dicen su motivo y no enseñan la copia.
+                    // bandera-de-conexion-vieja-no-decide-el-texto).
                     val fallo = FalloDeLectura.de(error)
-                    val copia = if (fallo == FalloDeLectura.SIN_RED) repository.ultimaVista(sessionId) else null
-                    _session.value = copia
                     _aviso.value = Aviso(
                         fallo,
-                        when {
-                            copia != null -> SIN_RED_CON_COPIA
-                            fallo == FalloDeLectura.SIN_RED -> SIN_RED_SIN_COPIA
+                        if (fallo == FalloDeLectura.SIN_RED) {
+                            SIN_RED
+                        } else {
                             // `ClassSessionApi` ya trae el motivo en español («Sesión no encontrada»); un JSON roto, no.
-                            else -> (error as? IllegalStateException)?.message ?: "Vuelve a intentarlo en un momento."
+                            (error as? IllegalStateException)?.message ?: "Vuelve a intentarlo en un momento."
                         },
                     )
                 },
@@ -271,8 +283,7 @@ class ClassSessionDetailViewModel @Inject constructor(
     }
 
     companion object {
-        const val SIN_RED_CON_COPIA = "Sin conexión: es lo último que se vio. Para cambiar algo, espera a que vuelva la red."
-        const val SIN_RED_SIN_COPIA = "La clase se verá sola al volver la red."
+        const val SIN_RED = "La clase se verá sola al volver la red."
     }
 
     private fun <T> submit(success: String, block: suspend () -> Result<T>) {

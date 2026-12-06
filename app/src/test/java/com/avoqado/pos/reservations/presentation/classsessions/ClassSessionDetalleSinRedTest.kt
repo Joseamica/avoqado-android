@@ -8,7 +8,6 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.pos.data.ClassCheckoutSeed
 import com.avoqado.pos.pos.data.StaffRepository
-import com.avoqado.pos.reservations.data.ClassSessionApi
 import com.avoqado.pos.reservations.data.ClassSessionRepository
 import com.avoqado.pos.reservations.data.model.ClassSession
 import com.avoqado.pos.reservations.domain.ReservationsCapability
@@ -16,6 +15,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,13 +27,14 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.net.UnknownHostException
 
 /**
- * D3 (hz:3306cf47:D3): sin red, el detalle de una clase se quedaba en «Cargando clase...» para siempre. Ahora enseña la
- * copia del Calendario (sólo para ver) o dice qué pasó con «Reintentar», y se recarga solo al volver la red.
+ * D3 (hz:3306cf47:D3): sin red, el detalle de una clase se quedaba en «Cargando clase...» para siempre. Ahora dice qué
+ * pasó con «Reintentar» y se recarga solo (en segundo plano) al volver la red.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ClassSessionDetalleSinRedTest {
@@ -59,7 +60,6 @@ class ClassSessionDetalleSinRedTest {
 
     private val repo: ClassSessionRepository = mockk<ClassSessionRepository>().also {
         every { it.changes } returns MutableSharedFlow()
-        every { it.ultimaVista("s1") } returns null
     }
 
     private fun vm() = ClassSessionDetailViewModel(
@@ -79,33 +79,19 @@ class ClassSessionDetalleSinRedTest {
     )
 
     @Test
-    fun `sin red con la clase en el Calendario - ensena esa copia con su aviso`() = runTest(scheduler) {
-        val copia = clase(inscritos = 3)
-        every { repo.ultimaVista("s1") } returns copia
+    fun `sin red - dice Sin conexion aunque la bandera diga en linea, nunca se queda cargando`() = runTest(scheduler) {
         coEvery { repo.fetchOne("s1", any()) } returns sinRed
         // La bandera dice «en línea» (vieja): lo decide la petición que falló, no la bandera.
         val vm = vm()
         advanceUntilIdle()
 
-        assertSame(copia, vm.session.value)
-        assertEquals(FalloDeLectura.SIN_RED, vm.aviso.value?.fallo)
-        assertEquals(ClassSessionDetailViewModel.SIN_RED_CON_COPIA, vm.aviso.value?.texto)
-    }
-
-    @Test
-    fun `sin red y sin copia - dice que se vera al volver la red, nunca se queda cargando`() = runTest(scheduler) {
-        coEvery { repo.fetchOne("s1", any()) } returns sinRed
-        val vm = vm()
-        advanceUntilIdle()
-
         assertNull(vm.session.value)
         assertEquals(FalloDeLectura.SIN_RED, vm.aviso.value?.fallo)
-        assertEquals(ClassSessionDetailViewModel.SIN_RED_SIN_COPIA, vm.aviso.value?.texto)
+        assertEquals(ClassSessionDetailViewModel.SIN_RED, vm.aviso.value?.texto)
     }
 
     @Test
-    fun `el servidor contesto que no - dice su motivo y no ensena la copia aunque la bandera diga sin red`() = runTest(scheduler) {
-        every { repo.ultimaVista("s1") } returns clase(inscritos = 3)
+    fun `el servidor contesto que no - dice su motivo aunque la bandera diga sin red`() = runTest(scheduler) {
         coEvery { repo.fetchOne("s1", any()) } returns Result.failure(IllegalStateException("Sesión no encontrada"))
         servidor.value = false
         val vm = vm()
@@ -117,25 +103,35 @@ class ClassSessionDetalleSinRedTest {
     }
 
     @Test
-    fun `al volver la red se recarga sola y quita el aviso`() = runTest(scheduler) {
+    fun `al volver la red se recarga sola en segundo plano y quita el aviso`() = runTest(scheduler) {
         val alDia = clase(inscritos = 5)
-        every { repo.ultimaVista("s1") } returns clase(inscritos = 3)
-        coEvery { repo.fetchOne("s1", any()) } returnsMany listOf(sinRed, Result.success(alDia))
+        coEvery { repo.fetchOne("s1", false) } returns sinRed
+        coEvery { repo.fetchOne("s1", true) } returns Result.success(alDia)
         servidor.value = false
         val vm = vm()
         advanceUntilIdle()
-        assertEquals(3, vm.session.value?.enrolled)
+        assertEquals(FalloDeLectura.SIN_RED, vm.aviso.value?.fallo)
 
         servidor.value = true
         advanceUntilIdle()
 
         assertSame(alDia, vm.session.value)
         assertNull(vm.aviso.value)
-        coVerify(exactly = 2) { repo.fetchOne("s1", any()) }
+        // En segundo plano: nadie la tocó, un 403 no abre el PIN de gerente encima de otra pantalla.
+        coVerify(exactly = 1) { repo.fetchOne("s1", true) }
     }
 
     @Test
-    fun `Reintentar sin red sigue diciendo lo mismo`() = runTest(scheduler) {
+    fun `con la red de siempre no hay recarga extra al abrir`() = runTest(scheduler) {
+        coEvery { repo.fetchOne("s1", any()) } returns sinRed
+        vm()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repo.fetchOne("s1", any()) }
+    }
+
+    @Test
+    fun `Reintentar vuelve a pedir la clase y, sin red, sigue diciendo lo mismo`() = runTest(scheduler) {
         coEvery { repo.fetchOne("s1", any()) } returns sinRed
         val vm = vm()
         advanceUntilIdle()
@@ -143,8 +139,9 @@ class ClassSessionDetalleSinRedTest {
         vm.refresh()
         advanceUntilIdle()
 
+        coVerify(exactly = 2) { repo.fetchOne("s1", false) }
         assertNull(vm.session.value)
-        assertEquals(ClassSessionDetailViewModel.SIN_RED_SIN_COPIA, vm.aviso.value?.texto)
+        assertEquals(ClassSessionDetailViewModel.SIN_RED, vm.aviso.value?.texto)
     }
 
     @Test
@@ -162,18 +159,42 @@ class ClassSessionDetalleSinRedTest {
     }
 
     @Test
-    fun `el repositorio guarda la ultima copia buena del Calendario y del detalle`() = runTest(scheduler) {
-        val api = mockk<ClassSessionApi>()
-        val repositorio = ClassSessionRepository(api, mockk(relaxed = true))
-        coEvery { api.list(any(), any(), any(), any(), any(), any()) } returns Result.success(listOf(clase(inscritos = 3)))
-        coEvery { api.get("s1", any()) } returnsMany listOf(Result.success(clase(inscritos = 5)), sinRed)
+    fun `una respuesta vieja que llega tarde no pisa a la nueva`() = runTest(scheduler) {
+        val vieja = CompletableDeferred<Result<ClassSession>>()
+        val nueva = CompletableDeferred<Result<ClassSession>>()
+        coEvery { repo.fetchOne("s1", any()) } returns sinRed
+        val vm = vm()
+        advanceUntilIdle()
+        coEvery { repo.fetchOne("s1", any()) } coAnswers { vieja.await() } coAndThen { nueva.await() }
 
-        assertNull(repositorio.ultimaVista("s1"))
-        repositorio.fetchList("2026-12-06", "2026-12-06")
-        assertEquals(3, repositorio.ultimaVista("s1")?.enrolled)
-        repositorio.fetchOne("s1")
-        assertEquals(5, repositorio.ultimaVista("s1")?.enrolled)
-        repositorio.fetchOne("s1")
-        assertEquals("una falla no borra la copia", 5, repositorio.ultimaVista("s1")?.enrolled)
+        vm.refresh() // p. ej. «Reintentar»
+        vm.refresh(background = true) // p. ej. la recarga al volver la red
+        nueva.complete(Result.success(clase(inscritos = 9))) // la clase ya con un lugar libre
+        advanceUntilIdle()
+        vieja.complete(Result.success(clase(inscritos = 10))) // la de antes, llena
+        advanceUntilIdle()
+
+        assertEquals(9, vm.session.value?.enrolled)
+        assertTrue(vm.session.value?.isFull == false)
+    }
+
+    @Test
+    fun `si la lectura nueva falla, la vieja buena si se ensena`() = runTest(scheduler) {
+        val vieja = CompletableDeferred<Result<ClassSession>>()
+        val nueva = CompletableDeferred<Result<ClassSession>>()
+        coEvery { repo.fetchOne("s1", any()) } returns sinRed
+        val vm = vm()
+        advanceUntilIdle()
+        coEvery { repo.fetchOne("s1", any()) } coAnswers { vieja.await() } coAndThen { nueva.await() }
+
+        vm.refresh()
+        vm.refresh(background = true)
+        nueva.complete(sinRed)
+        advanceUntilIdle()
+        vieja.complete(Result.success(clase(inscritos = 4)))
+        advanceUntilIdle()
+
+        assertEquals(4, vm.session.value?.enrolled)
+        assertNull(vm.aviso.value)
     }
 }
