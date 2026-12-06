@@ -1094,6 +1094,7 @@ class TableServiceRepository @Inject constructor(
         venueId: String,
         orderId: String,
         discountId: String,
+        /** true = lo autoriza el SERVIDOR con un PIN (D4 con aprobación; D6 sin «Aplicar descuentos»): sin red no se encola. */
         pideAprobacion: Boolean = false,
         /** f998c8: el motivo que eligió la caja. Viaja en el cuerpo y, sin red, en el payload de `APPLY_DISCOUNT` (opcional). */
         motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,

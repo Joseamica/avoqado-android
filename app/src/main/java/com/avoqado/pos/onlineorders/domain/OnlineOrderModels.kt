@@ -145,10 +145,59 @@ data class ListaPorCobrar(
 )
 
 /** Conteos exactos del servidor de «Por pagar» y «Por entregar» (no los de la página leída). */
-data class ConteosPorPagar(val toPay: Int, val toDeliver: Int)
+data class ConteosPorPagar(
+    val toPay: Int,
+    val toDeliver: Int,
+    /** «Se prepara al llegar»: guardados sin vencer. Con servidor viejo, 0. */
+    val alLlegar: Int = 0,
+    /** Sólo con búsqueda (`q`): cuántos guardados coinciden en el servidor. */
+    val alLlegarCoincidencias: Int? = null,
+)
 
 /** Cursores de «Cargar más» por sección; null = no hay más. */
-data class CursoresPorPagar(val toPay: String?, val toDeliver: String?)
+data class CursoresPorPagar(val toPay: String?, val toDeliver: String?, val alLlegar: String? = null)
+
+/** Un pedido hecho antes de abrir caja («Se prepara al llegar»). Todavía no es cuenta: nace al tocar «Ya llegó». */
+data class GuardadoParaCaja(
+    val guardadoId: String,
+    val folio: String,
+    val nombre: String?,
+    val totalCents: Long,
+    val renglones: List<RenglonDeGuardado>,
+    val valeHasta: Instant?,
+    val abrimos: Instant?,
+    val createdAt: Instant?,
+    val desenlace: DesenlaceDeGuardado?,
+)
+
+/** [nombre] nulo = el producto ya no está en el catálogo; los extras sin nombre se omiten al leer. */
+data class RenglonDeGuardado(val nombre: String?, val cantidad: Int, val nota: String?, val extras: List<Pair<String, Int>>)
+
+enum class DesenlaceDeGuardado { VENCIDO, CANCELADO }
+
+/** Lo que contestó «Ya llegó» (el SERVIDOR contesta 200 con un `outcome` para todo desenlace). Cada caso tiene su texto fijo. */
+sealed interface ResultadoYaLlego {
+    /** `OK` sin pagar · `YA_LLEGO` + `POR_PAGAR`: la cuenta existe y se cobra. */
+    data class Cobrar(val orderId: String, val folio: String) : ResultadoYaLlego
+    /** `OK` pagado ([enCero]: total en $0) · `YA_LLEGO` + `POR_ENTREGAR`. */
+    data class Entregar(val orderId: String, val folio: String, val enCero: Boolean) : ResultadoYaLlego
+    data object YaEntregado : ResultadoYaLlego
+    data object SeCancelo : ResultadoYaLlego
+    data object Vencido : ResultadoYaLlego
+    /** [antes]/[ahora] en pesos tal como llegaron (texto, nunca `Double`): [ahora] vuelve como `totalAceptado`. */
+    data class CambioDeTotal(val antes: String, val ahora: String, val quitar: List<String>, val fichaInactiva: Boolean) : ResultadoYaLlego
+    data class NoDisponible(val productos: List<String>) : ResultadoYaLlego
+    data object NoSePuede : ResultadoYaLlego
+    /** Un `outcome` que esta versión no conoce: la cuenta pudo nacer, nunca se invita a cobrarlo como venta nueva. */
+    data object Desconocido : ResultadoYaLlego
+    data object YaNoEsta : ResultadoYaLlego
+    /** Sin red, tiempo agotado, 5xx o cuerpo ilegible: no se sabe si llegó. */
+    data object SinRespuesta : ResultadoYaLlego
+    data object SinPermiso : ResultadoYaLlego
+    data class Rechazo(val mensaje: String) : ResultadoYaLlego
+}
+
+enum class ResultadoCancelarGuardado { CANCELADO, CANCELADO_POR_CLIENTA, YA_LLEGO, VENCIDO, YA_NO_ESTA, SIN_RESPUESTA, SIN_PERMISO, RECHAZO }
 
 /**
  * Tienda híbrida: folios que se pagan en caja ([porPagar], con [OnlineOrder.remainingCents] = «Falta $X» y
@@ -165,6 +214,8 @@ data class ListaPorPagar(
     val porEntregar: List<OnlineOrder>,
     val nextCursors: CursoresPorPagar,
     val guardadoHaceMin: Long? = null,
+    /** «Se prepara al llegar»: vacía con un servidor viejo. */
+    val alLlegar: List<GuardadoParaCaja> = emptyList(),
     /**
      * R101: lo escondido tras una acción confirmada, guardado en la MISMA copia que la lista (sólo lo trae `porPagarGuardado()`): al
      * reiniciar no vuelven botones viejos.

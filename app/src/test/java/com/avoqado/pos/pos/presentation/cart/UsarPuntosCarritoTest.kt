@@ -101,7 +101,7 @@ class UsarPuntosCarritoTest {
     )
 
     private fun responde(code: Int, body: String) {
-        coEvery { ordenes.enviarPagarDespues(any(), any()) } returns OrderRepository.RespuestaCruda(code, "application/json", null, body)
+        coEvery { ordenes.enviarPagarDespues(any(), any()) } returns OrderRepository.RespuestaCruda(code, "application/json", null, correlationId = "cid", body = body)
     }
 
     private fun ventaDeAna(vm: CartViewModel) {

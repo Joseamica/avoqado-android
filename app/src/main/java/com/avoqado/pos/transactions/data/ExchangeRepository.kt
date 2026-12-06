@@ -24,7 +24,9 @@ class ExchangeApiException(val statusCode: Int, val code: String?, override val 
 data class ExchangeSettlementInput(val kind: String, val method: String?, val expectedDifferenceCents: Long,
     val cashDrawerSessionId: String? = null, val terminalId: String? = null, val cashFromNonCash: Boolean? = null,
     /** Saldo a favor: a quién se le abona. Sólo con `STORE_CREDIT`; nulo no viaja (el servidor lo rechaza con otro medio). */
-    val customerId: String? = null)
+    val customerId: String? = null,
+    /** Tipo de pago del negocio (D2): sólo con `TENDER`, siempre los dos juntos; nulos no viajan. */
+    val tenderTypeId: String? = null, val tenderRevision: Int? = null)
 
 @Serializable
 data class ExchangeCreateBody(val idempotencyKey: String, val originalPaymentId: String,

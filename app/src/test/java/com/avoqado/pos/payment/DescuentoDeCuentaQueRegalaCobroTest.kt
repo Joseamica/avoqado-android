@@ -101,6 +101,8 @@ class DescuentoDeCuentaQueRegalaCobroTest {
         coEvery { printConfigRepository.refresh(any()) } returns Unit
         every { printConfigRepository.getCurrentConfig() } returns PrintConfig()
         every { roles.canCompOrders } returns false
+        // D6: de fábrica la cajera tiene «Aplicar descuentos»; las pruebas de D6 se lo quitan.
+        every { roles.canApplyDiscounts } returns true
         every { conexion.isConnected } returns enLinea
         every { conexion.isServerReachable } returns enLinea
         coEvery { coordinador.preauthorize("orders:comp") } returns true

@@ -141,6 +141,8 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Robolectric (pruebas de pantallas Compose en la JVM) lee el manifiesto y los recursos de la app.
+        unitTests.isIncludeAndroidResources = true
         // Un solo proceso para toda la suite junta memoria de clase en clase (154 MB → 562 MB medido el 28-oct, y
         // creciendo con cada prueba nueva): reiniciarlo cada 150 clases la acota, por grande que sea la suite.
         unitTests.all {
@@ -244,6 +246,11 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.turbine)
     testImplementation(libs.sqlite.jdbc)
+    // Pantallas Compose en la JVM (SeccionAlLlegarPantallaTest): Robolectric + el probador de Compose; su actividad vive en el manifiesto de debug.
+    testImplementation("org.robolectric:robolectric:4.13")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     // `org.json` del SDK es un stub en los tests JVM (`unitTests.isReturnDefaultValues`): devuelve
     // valores por default en vez de parsear. Sin la implementación real, un test de parseo pasaría
     // con el código roto — que es exactamente lo que no queremos de un test.

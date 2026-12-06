@@ -26,7 +26,7 @@ internal fun yaPagadoCents(pedido: OnlineOrder): Long = (pedido.totalCents - ped
 fun numeroDeSeccion(conteo: Int, mostrados: Int, hayMas: Boolean): Int = if (hayMas) max(conteo, mostrados) else mostrados
 
 /** La insignia de «Pedidos en línea» en «Más»: lo que espera una persona (aceptar, cobrar o, D661, abrir un pagado en línea). */
-fun numeroDelMenu(porAceptar: Int, porPagar: Int, porAbrir: Int = 0): Int = porAceptar + porPagar + porAbrir
+fun numeroDelMenu(porAceptar: Int, porPagar: Int, porAbrir: Int = 0, alLlegar: Int = 0): Int = porAceptar + porPagar + porAbrir + alLlegar
 
 /**
  * La sección de folios sale si el servidor la tiene (un «no disponible» la esconde aunque haya algo guardado) y hay algo que decir.
@@ -48,7 +48,7 @@ fun textoDeAbrir(tarjeta: TarjetaPorAbrir, sinConexion: Boolean, ocupado: Boolea
     else -> TextosPedidosEnLinea.ABRIR_Y_COBRAR
 }
 
-private fun normalizar(texto: String): String =
+internal fun normalizar(texto: String): String =
     Normalizer.normalize(texto, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
 
 /**

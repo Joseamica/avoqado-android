@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -104,6 +105,9 @@ class DescuentoConAprobacionCobroTest {
         every { conexion.isConnected } returns enLinea
         every { conexion.isServerReachable } returns enLinea
         every { roles.canApproveDiscounts } returns false
+        // D6: la cajera de estas pruebas sí tiene «Aplicar descuentos» (de fábrica); las de D6 se lo quitan.
+        every { roles.canApplyDiscounts } returns true
+        every { roles.hasVenuePermission("orders:create") } returns true
         coEvery { coordinador.preauthorize("orders:comp") } returns true
         every { coordinador.tomarPreautorizado("orders:comp") } returns "token-cortesia"
         coEvery { coordinador.preauthorize("tpv-orders:discount", any(), any()) } returns true
@@ -383,4 +387,74 @@ class DescuentoConAprobacionCobroTest {
             orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
         }
     }
+
+    // MARK: - D6 (hz:1d10e3f9:D6): descuento de cuenta sin «Aplicar descuentos»
+
+    private val diezDelCatalogo = Discount(id = "cmn3a6xr8000kn227eg8zeh50", name = "10%", value = 10.0)
+    private val otroImporte = CartItem(id = "o1", type = CartItemType.CustomAmount, name = "Otro importe", unitPrice = 10000)
+
+    @Test
+    fun `D6 con el PIN que se pidio al tocar no pide otro, viaja en el cuerpo y se da por cobrado como siempre`() = runTest {
+        every { roles.canApplyDiscounts } returns false
+        val pedidos = mutableListOf<com.avoqado.pos.payment.data.model.CreateOrderRequest>()
+        coEvery { orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), any(), any()) } returns creada()
+        val conPin = CartState(
+            items = listOf(playera), orderDiscount = diezDelCatalogo,
+            autorizacionDeCuenta = com.avoqado.pos.pos.data.model.AutorizacionDeCuenta("tok-tocar", diezDelCatalogo.id),
+        )
+        cobrarEnEfectivo(conPin)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
+        assertEquals("tok-tocar", pedidos.single().autorizacionDelDescuento)
+        seAparto(seDaPorCobrada = true)
+    }
+
+    @Test
+    fun `D6 un PIN de 6 dias ya no viaja (el SERVIDOR lo vence a los 7)`() = runTest {
+        every { roles.canApplyDiscounts } returns false
+        val pedidos = mutableListOf<com.avoqado.pos.payment.data.model.CreateOrderRequest>()
+        coEvery { orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), any(), any()) } returns creada()
+        val viejo = com.avoqado.pos.pos.data.model.AutorizacionDeCuenta(
+            "tok-viejo", diezDelCatalogo.id, emitidoEnMs = System.currentTimeMillis() - com.avoqado.pos.pos.data.model.PIN_DE_CUENTA_VIGENCIA_MS,
+        )
+        cobrarEnEfectivo(CartState(items = listOf(playera), orderDiscount = diezDelCatalogo, autorizacionDeCuenta = viejo))
+        advanceUntilIdle()
+
+        assertNull(pedidos.single().autorizacionDelDescuento)
+    }
+
+    @Test
+    fun `D6 Teclado con el descuento que autorizo un gerente crea su orden (no va por FAST)`() = runTest {
+        every { roles.canApplyDiscounts } returns false
+        val pedidos = mutableListOf<com.avoqado.pos.payment.data.model.CreateOrderRequest>()
+        coEvery { orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), any(), any()) } returns creada()
+        cobrarEnEfectivo(CartState(items = listOf(otroImporte), orderDiscount = diezDelCatalogo, autorizacionDeCuenta = pinDelGerente))
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) {
+            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+        }
+        assertEquals(1000, pedidos.single().discount)
+        assertTrue(pedidos.single().descuentoDeCuentaCreaOrden)
+    }
+
+    @Test
+    fun `D6 Teclado sin Crear ordenes sigue por FAST como hoy`() = runTest {
+        every { roles.hasVenuePermission("orders:create") } returns false
+        cobrarEnEfectivo(CartState(items = listOf(otroImporte), orderDiscount = diezDelCatalogo, autorizacionDeCuenta = pinDelGerente))
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `D6 Teclado con el permiso propio sigue por FAST como hoy (quien tiene el permiso no nota nada)`() = runTest {
+        cobrarEnEfectivo(CartState(items = listOf(otroImporte), orderDiscount = diezDelCatalogo))
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    private val pinDelGerente get() = com.avoqado.pos.pos.data.model.AutorizacionDeCuenta("tok-tocar", diezDelCatalogo.id)
 }
