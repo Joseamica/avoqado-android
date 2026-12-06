@@ -9,6 +9,7 @@ import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import com.avoqado.pos.cashdrawer.domain.PuertaDeLaCaja
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,7 +22,16 @@ import kotlinx.coroutines.withTimeoutOrNull
  * cerrada, deja el estado para que la pantalla pinte la hoja o el aviso, y no se crea nada. Al abrir, corre lo que el cobro dejó
  * pendiente (la venta sigue sola con el mismo importe). Cerrar la hoja sin abrir no crea orden ni pago.
  */
-class HojaDeAbrirCaja(private val puerta: PuertaDelCobro, private val scope: CoroutineScope) {
+class HojaDeAbrirCaja(
+    private val puerta: PuertaDelCobro,
+    private val scope: CoroutineScope,
+    /**
+     * vc-r4 #2: el cobro manda su efectivo DIRECTO al SERVIDOR, sin la cola que espera a la apertura (el «Cambio»: un cambio sin gaveta
+     * queda fuera de toda caja). Entonces no sigue hasta que el SERVIDOR confirma la apertura de su caja, como en r3; sin respuesta lo
+     * dice y no cobra. Los cobros que van por la cola (Cobrar, Vender tarjeta) siguen sin esperar (vc-r3-final #5).
+     */
+    private val directoAlServidor: Boolean = false,
+) {
 
     sealed interface Estado {
         /** A qué cobro pertenece (la apertura del cobro, la venta…): la misma llave no vuelve a pedir la caja. */
@@ -44,13 +54,16 @@ class HojaDeAbrirCaja(private val puerta: PuertaDelCobro, private val scope: Cor
             val etiquetaDelFondo: String? get() = PuertaDeLaCaja.etiquetaDelFondo(antes)
         }
 
-        data class Avisando(override val llave: Any?, val texto: String) : Estado
+        data class Avisando(override val llave: Any?, val texto: String, val titulo: String = "Caja cerrada") : Estado
     }
 
     private val _estado = MutableStateFlow<Estado?>(null)
     val estado: StateFlow<Estado?> = _estado.asStateFlow()
 
     private var alAbrir: (suspend () -> Unit)? = null
+
+    /** La caja con que la puerta pidió abrir (`cajaDelCobro`): la que espera la confirmación del SERVIDOR (vc-r4 #2). */
+    private var cajaQueSeAbre: String? = null
 
     /**
      * La puerta para el cobro [llave]. Devuelve la revisión si PASA (con la caja del aparato con que decidió); null si no pasa: el
@@ -79,11 +92,18 @@ class HojaDeAbrirCaja(private val puerta: PuertaDelCobro, private val scope: Cor
         val revision = decidir()
         return when (val d = revision.decision) {
             DecisionDeCaja.Pasa -> {
+                // vc-r4 #2: la caja está abierta aquí, pero su apertura puede seguir en la cola (abierta sin red o desde otra hoja).
+                if (directoAlServidor && !laAperturaLlegoAlServidor(revision.cajaDelCobro)) {
+                    this.alAbrir = null
+                    _estado.value = sinServidor(llave)
+                    return null
+                }
                 if (_estado.value?.llave == llave) _estado.value = null
                 revision
             }
             is DecisionDeCaja.PedirAbrir -> {
                 this.alAbrir = alAbrir
+                cajaQueSeAbre = revision.cajaDelCobro
                 _estado.value = Estado.Pidiendo(llave, d.nombre)
                 cargarLoDeAntes(llave)
                 null
@@ -140,14 +160,40 @@ class HojaDeAbrirCaja(private val puerta: PuertaDelCobro, private val scope: Cor
                 _estado.value = actual.copy(abriendo = false, error = error)
                 return@launch
             }
-            _estado.value = null
-            // vc-r3-final #5: la apertura ya quedó en el aparato; la venta no espera a que el SERVIDOR la reciba.
-            scope.launch { runCatching { puerta.subirLaApertura() } }
+            if (directoAlServidor) {
+                // vc-r4 #2: la hoja sigue en «Abriendo…» hasta que el SERVIDOR confirma la apertura (o vence el tope).
+                val llego = laAperturaLlegoAlServidor(cajaQueSeAbre)
+                val ahora = _estado.value as? Estado.Pidiendo
+                if (ahora == null || ahora.llave != pidiendo.llave) return@launch
+                if (!llego) {
+                    alAbrir = null
+                    _estado.value = sinServidor(pidiendo.llave)
+                    return@launch
+                }
+                _estado.value = null
+            } else {
+                _estado.value = null
+                // vc-r3-final #5: la apertura ya quedó en el aparato; la venta no espera a que el SERVIDOR la reciba.
+                scope.launch { runCatching { puerta.subirLaApertura() } }
+            }
             val sigue = alAbrir
             alAbrir = null
             sigue?.invoke()
         }
     }
+
+    /**
+     * vc-r4 #2: si el SERVIDOR todavía no conoce la gaveta, sube la cola y espera su respuesta hasta [TOPE_DE_LA_APERTURA_MS]. La subida
+     * corre en el scope de la hoja: vencer el tope sólo deja de esperarla, nunca la corta a media respuesta.
+     */
+    private suspend fun laAperturaLlegoAlServidor(cajaDelCobro: String?): Boolean {
+        if (puerta.aperturaEnElServidor(cajaDelCobro)) return true
+        val subida = scope.async { runCatching { puerta.subirLaApertura() } }
+        withTimeoutOrNull(TOPE_DE_LA_APERTURA_MS) { subida.await() }
+        return puerta.aperturaEnElServidor(cajaDelCobro)
+    }
+
+    private fun sinServidor(llave: Any?) = Estado.Avisando(llave, TEXTO_APERTURA_SIN_SERVIDOR, TITULO_APERTURA_SIN_SERVIDOR)
 
     /** Cerrar la hoja (o el aviso) sin abrir: nada se creó y el carrito sigue como estaba. */
     fun descartar() {
@@ -158,5 +204,13 @@ class HojaDeAbrirCaja(private val puerta: PuertaDelCobro, private val scope: Cor
     companion object {
         /** El tope de la consulta del repositorio (4 s) más un margen: después de esto la hoja abre sin la línea. */
         internal const val TOPE_DE_LA_REVISION_MS = 6_000L
+
+        /** vc-r4 #2: lo más que la hoja espera a que el SERVIDOR confirme la apertura de un cobro directo. */
+        internal const val TOPE_DE_LA_APERTURA_MS = 15_000L
+
+        const val TITULO_APERTURA_SIN_SERVIDOR = "La caja aún no llega al servidor"
+        const val TEXTO_APERTURA_SIN_SERVIDOR =
+            "La caja quedó abierta en este aparato, pero todavía no llega al servidor y este cobro necesita que llegue. " +
+                "Revisa la conexión e inténtalo de nuevo."
     }
 }

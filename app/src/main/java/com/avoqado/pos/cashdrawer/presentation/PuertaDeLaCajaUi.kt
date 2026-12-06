@@ -30,7 +30,7 @@ fun PuertaDeLaCajaUi(
             revisando = estado.revisando,
         )
         is HojaDeAbrirCaja.Estado.Avisando -> AvoqadoDialog(
-            title = "Caja cerrada",
+            title = estado.titulo,
             onDismiss = onCerrar,
             actionButton = { PrimaryButton(text = "Entendido", onClick = onCerrar, fullWidth = true) },
         ) {

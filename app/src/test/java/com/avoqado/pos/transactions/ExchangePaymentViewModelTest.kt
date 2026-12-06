@@ -145,6 +145,8 @@ class ExchangePaymentViewModelTest {
             coEvery { p.efectivoAntesDeAbrir() } returns null
             coEvery { p.sesionDelCobro(any()) } returns "c123456789012345678901234"
             coEvery { p.abrir(any()) } just Runs
+            coEvery { p.subirLaApertura() } just Runs
+            coEvery { p.aperturaEnElServidor(any()) } returns true
         }
 
     private fun vmConPuerta(p: com.avoqado.pos.cashdrawer.data.PuertaDelCobro) =
@@ -185,6 +187,45 @@ class ExchangePaymentViewModelTest {
         val settlement = Json.parseToJsonElement(cuerpos.single()).jsonObject.getValue("settlement").jsonObject
         assertEquals("la gaveta de la caja con que se abrió el cambio", "c123456789012345678901234",
             settlement["cashDrawerSessionId"]?.jsonPrimitive?.contentOrNull)
+    }
+
+    /**
+     * vc-r4 #2: el Cambio manda su efectivo DIRECTO al SERVIDOR, que deja fuera de toda caja un cambio sin gaveta. La CAJERA cambia
+     * una prenda de $300 por otra de $380 → abre «Caja principal» con $500 desde la hoja → la apertura no llega al SERVIDOR → no se
+     * manda el cambio de $80: le sale el aviso y el cambio sigue en la elección de pago. Cuando el SERVIDOR la confirma, el mismo
+     * «Efectivo» sí cobra.
+     */
+    @Test fun `P1 el cambio no cobra la diferencia hasta que el servidor confirma la apertura`() {
+        val cuerpos = cobroDelCambio()
+        val puerta = conPuerta(com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.PedirAbrir("Caja principal"))
+        coEvery { puerta.aperturaEnElServidor(any()) } returns false
+        val vm = vmConPuerta(puerta)
+        vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 30_000, 30_000, false))))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 8_000L))
+        vm.begin(draft)
+        val efectivo = vm.options(draft).single { it.method == "CASH" }
+        vm.choose(efectivo)
+        coEvery { puerta.revisar(any()) } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
+
+        vm.abrirCajaDesdeElCambio(50_000)
+
+        coVerify(exactly = 1) { puerta.abrir(50_000) }
+        assertTrue("no se mandó el cambio de $80", cuerpos.isEmpty())
+        val aviso = vm.puertaDeLaCajaEnPantalla.value as com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Avisando
+        assertEquals(com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.TEXTO_APERTURA_SIN_SERVIDOR, aviso.texto)
+        assertNotNull("el cambio sigue en la elección de pago", vm.draft.value)
+
+        // Vuelve a tocar «Efectivo» sin que el SERVIDOR conteste: tampoco sale.
+        vm.cerrarPuertaDeLaCaja()
+        vm.choose(efectivo)
+        assertTrue(cuerpos.isEmpty())
+        assertTrue(vm.puertaDeLaCajaEnPantalla.value is com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Avisando)
+
+        coEvery { puerta.aperturaEnElServidor(any()) } returns true
+        vm.cerrarPuertaDeLaCaja()
+        vm.choose(efectivo)
+        val settlement = Json.parseToJsonElement(cuerpos.single()).jsonObject.getValue("settlement").jsonObject
+        assertEquals("c123456789012345678901234", settlement["cashDrawerSessionId"]?.jsonPrimitive?.contentOrNull)
     }
 
     @Test fun `P1 cerrar la hoja del cambio no guarda ni manda nada`() {

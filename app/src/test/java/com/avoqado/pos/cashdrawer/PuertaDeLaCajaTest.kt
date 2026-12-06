@@ -271,6 +271,32 @@ class PuertaDeLaCajaTest {
         assertNull("una respuesta pedida después de abrir manda", repo.sesionVigenteDeLaCaja(null))
     }
 
+    /**
+     * vc-r4 #2: ¿la gaveta del cobro ya la conoce el SERVIDOR? La CAJERA abre la principal con $500 desde la hoja sin que el SERVIDOR
+     * conteste (la apertura queda en la cola con su id local) → no. Al subirla y adoptar la del SERVIDOR → sí. Sin gaveta → nada que
+     * esperar.
+     */
+    @Test
+    fun `la apertura en el servidor se sabe por la gaveta del cobro`() = runTest {
+        val dao = FakeCashDrawerDao()
+        val store = almacen()
+        var servidorContesta = false
+        val cliente = clienteDelCierre(mutableListOf()) {
+            if (servidorContesta) mapOf("/cash-drawer/open" to (200 to sesionJson("c123456789012345678901234", aperturaDelServer))) else emptyMap()
+        }
+        val repo = repo(dao, store, client = cliente)
+        val puerta = PuertaDelCobro(repo, roles(true))
+        assertTrue("sin gaveta no hay nada que esperar", puerta.aperturaEnElServidor("PRINCIPAL"))
+
+        puerta.abrir(50_000)
+        assertTrue("la apertura sigue en la cola", repo.sesionVigenteDelCobro("PRINCIPAL") != null)
+        assertFalse(puerta.aperturaEnElServidor("PRINCIPAL"))
+
+        servidorContesta = true
+        puerta.subirLaApertura()
+        assertTrue(puerta.aperturaEnElServidor("PRINCIPAL"))
+    }
+
     // MARK: - vc-r3-final #3: la puerta sólo actúa cuando el SERVIDOR confirma «varias cajas»
 
     /**

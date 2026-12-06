@@ -79,7 +79,10 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
      * Default null = sin puerta (pruebas que arman el VM a mano); Hilt y Guice inyectan siempre el singleton.
      */
     private val puertaDeLaCaja: com.avoqado.pos.cashdrawer.data.PuertaDelCobro? = null) : ViewModel() {
-    private val hojaDeLaCaja = puertaDeLaCaja?.let { com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja(it, viewModelScope) }
+    // vc-r4 #2: el efectivo del Cambio va DIRECTO al SERVIDOR: espera a que la apertura de su caja llegue antes de cobrar.
+    private val hojaDeLaCaja = puertaDeLaCaja?.let {
+        com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja(it, viewModelScope, directoAlServidor = true)
+    }
 
     /** La hoja «Abrir caja «X»» o el aviso «La caja «X» está cerrada…» antes de cobrar la diferencia del cambio. */
     val puertaDeLaCajaEnPantalla: kotlinx.coroutines.flow.StateFlow<com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado?> =

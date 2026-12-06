@@ -68,6 +68,20 @@ class PuertaDelCobro @Inject constructor(
         caja.abrirSinEsperarAlServidor(fondoCents)
     }
 
+    /**
+     * vc-r4 #2: ¿el SERVIDOR ya conoce la gaveta de la caja del cobro [cajaDelCobro]? No mientras su apertura siga en la cola (id
+     * local sin alias: [CashDrawerRepository.idDeCajaParaElServidor]). Sin gaveta no hay nada que esperar. Sólo lee, no sube nada; un
+     * fallo interno no frena la venta, como [decidirCon].
+     */
+    suspend fun aperturaEnElServidor(cajaDelCobro: String?): Boolean = try {
+        val sesion = sesionDelCobro(cajaDelCobro)
+        sesion == null || caja.idDeCajaParaElServidor(sesion) != null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        true
+    }
+
     /** Sube la cola del cajón (la apertura, antes que la venta, por la barrera de siempre). Nunca lanza. */
     suspend fun subirLaApertura() {
         caja.sincronizarCajonPrimero()
