@@ -122,6 +122,31 @@ class VenderTarjetaViewModelTest {
         assertEquals(VenderTarjetaViewModel.Estado.Cobro("o", "caja-barra"), reanudada.estado.value)
     }
 
+    /**
+     * vc-r4 #3: la CAJERA vende una tarjeta de $500 en «Barra», deja la cuenta pendiente y el DUEÑO pasa el aparato a «Ninguna» → ella
+     * la abre desde «Pedidos» y toca «Cobrar $500»: el cobro lleva la caja guardada de la venta, no la de hoy. Lo que llega por la
+     * entrada (la venta de tarjetas en curso) manda; otra cuenta u otra sucursal no heredan nada.
+     */
+    @Test fun `P1 la venta de tarjetas reanudada desde Pedidos cobra con su caja guardada`() = runBlocking {
+        val puerta = mockk<com.avoqado.pos.cashdrawer.data.PuertaDelCobro> {
+            coEvery { revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(
+                "caja-barra", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa,
+            )
+        }
+        vm()
+        server.enqueue(exito())
+        VenderTarjetaViewModel(repoActual, store, almacen, red, puerta).also { it.alAbrir("a", ajustes); it.cambiar(form) }.cobrar()
+
+        val pedidos = com.avoqado.pos.payment.presentation.CobroDeCuentaViewModel(
+            mockk(), almacen, red, mockk(relaxed = true), store,
+        )
+        assertEquals("caja-barra", pedidos.cajaDelCobro("o", pasada = null))
+        assertEquals("la que trae la entrada manda", "PRINCIPAL", pedidos.cajaDelCobro("o", pasada = "PRINCIPAL"))
+        assertNull("otra cuenta no hereda nada", pedidos.cajaDelCobro("otra", pasada = null))
+        fake.values["venueId"] = "b"
+        assertNull("otra sucursal no hereda nada", pedidos.cajaDelCobro("o", pasada = null))
+    }
+
     @Test fun `P1 R8 folio anotado antes del reclamo consulta S4 sin repetir POST ni cuerpo`() = runBlocking {
         val original = pendiente().copy(orderId = null, orderNumber = null, cuerpo = "{ \"original\": \"á €\" }")
         assertTrue(store.guardar(original))
