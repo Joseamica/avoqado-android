@@ -283,6 +283,12 @@ data class CreateOrderRequest(
      * SERVIDOR canjea dentro de la creación y, si calcula otro total, no crea nada y contesta 409 `ORDER_TOTAL_CHANGED`.
      */
     val stampRewardExpectedTotal: Int? = null,
+    /**
+     * D7 (r13 #1): la venta de mostrador con premio cobrada en la caja (no «Ya pagó de otra forma» ni un tipo sin cajón) manda el
+     * precio de cada extra que vio el cliente (`displayedModifierPrices`), con o sin el total. No viaja ni se guarda: sólo lo lee
+     * `createOrder` al armar el cuerpo. Cobrado por fuera, el dinero ya entró: un extra corregido cambiaría lo que se registra.
+     */
+    @kotlinx.serialization.Transient val preciosDeExtras: Boolean = false,
     val rating: Int? = null,
     val note: String? = null,
     val splitType: String? = null,

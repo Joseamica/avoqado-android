@@ -1,6 +1,7 @@
 package com.avoqado.pos.pos.data.model
 
 import com.avoqado.pos.core.util.formatMoneyFromCents
+import com.avoqado.pos.pos.presentation.cart.CartState
 import kotlinx.serialization.Serializable
 
 /*
@@ -36,13 +37,18 @@ const val TITULO_AVISO_DE_PRECIO = "Revisa el precio"
 const val MENSAJE_RESERVA_SIN_RETIRAR = "No se pudo guardar en el aparato que el cobro anterior no se hizo. Vuelve a intentar."
 
 /**
- * Corrige `unitPrice` SÓLO de la línea de producto que el servidor nombró (`id == externalId`); todo lo demás queda intacto.
+ * Corrige SÓLO la línea de producto que el servidor nombró (`id == externalId`); todo lo demás queda intacto. Sin `modifierId`, su
+ * `unitPrice`; con él (D7, hz:ca384958:D7), el precio de ESE extra de la línea, nunca el del producto.
  * 🔴 Por identidad de línea, nunca por `productId`: el mismo producto puede ir en dos líneas con precios mostrados distintos.
  */
 fun aplicarCambiosDePrecio(items: List<CartItem>, cambios: List<CambioDePrecio>): List<CartItem> = items.map { item ->
     if (item.type !is CartItemType.ProductItem) return@map item
-    val cambio = cambios.firstOrNull { it.externalId == item.id } ?: return@map item
-    item.copy(unitPrice = cambio.unitPriceCents)
+    val deLaLinea = cambios.filter { it.externalId == item.id }.ifEmpty { return@map item }
+    val extras = deLaLinea.filter { it.modifierId != null }.associate { it.modifierId to it.unitPriceCents }
+    item.copy(
+        unitPrice = deLaLinea.firstOrNull { it.modifierId == null }?.unitPriceCents ?: item.unitPrice,
+        selectedModifiers = item.selectedModifiers.map { m -> extras[m.modifierId]?.let { m.copy(priceInCents = it) } ?: m },
+    )
 }
 
 /**
@@ -51,9 +57,11 @@ fun aplicarCambiosDePrecio(items: List<CartItem>, cambios: List<CambioDePrecio>)
  * cambio correcto es $Y: diste $X de más».
  */
 fun avisoDeCambioDePrecio(cambios: List<CambioDePrecio>, totalNuevoCents: Int? = null, cambioDeMasCents: Int = 0, cambioCorrectoCents: Int? = null): String {
-    val renglones = cambios.distinctBy { it.productId to it.unitPriceCents }.map { c ->
+    val renglones = cambios.distinctBy { Triple(it.productId, it.modifierId, it.unitPriceCents) }.map { c ->
         val verbo = if (c.unitPriceCents < c.displayedUnitPriceCents) "bajó" else "cambió"
-        "${c.productName} $verbo de precio: ahora cuesta ${formatMoneyFromCents(c.unitPriceCents)}."
+        // El SERVIDOR no manda el nombre del extra: se nombra por su producto.
+        val quien = if (c.modifierId != null) "Un extra de ${c.productName}" else c.productName
+        "$quien $verbo de precio: ahora cuesta ${formatMoneyFromCents(c.unitPriceCents)}."
     }.toMutableList()
     if (cambioDeMasCents > 0) renglones += "Devuelve ${formatMoneyFromCents(cambioDeMasCents)} más de cambio."
     if (cambioDeMasCents < 0 && cambioCorrectoCents != null) {
@@ -64,13 +72,13 @@ fun avisoDeCambioDePrecio(cambios: List<CambioDePrecio>, totalNuevoCents: Int? =
 }
 
 /**
- * Junta las correcciones de UNA venta (p. ej. un 409 y luego el 201 del reintento): una entrada por `externalId`, con el ÚLTIMO
+ * Junta las correcciones de UNA venta (p. ej. un 409 y luego el 201 del reintento): una entrada por `externalId` y extra, con el ÚLTIMO
  * precio cobrado y el PRIMER precio mostrado —el que vio el cajero; el intermedio nunca lo vio—. Los cambios sin `externalId`
  * no se correlacionan y se suman tal cual. Igual que `acumular` de iOS.
  */
 fun acumularCambiosDePrecio(acumulados: List<CambioDePrecio>, nuevos: List<CambioDePrecio>): List<CambioDePrecio> =
     nuevos.fold(acumulados) { lista, c ->
-        val i = c.externalId?.let { id -> lista.indexOfFirst { it.externalId == id } } ?: -1
+        val i = c.externalId?.let { id -> lista.indexOfFirst { it.externalId == id && it.modifierId == c.modifierId } } ?: -1
         if (i < 0) lista + c else lista.toMutableList().also { it[i] = c.copy(displayedUnitPriceCents = lista[i].displayedUnitPriceCents) }
     }
 
@@ -149,19 +157,37 @@ fun conDescuentosVigentes(items: List<CartItem>, vigentes: List<DescuentoVigente
     return nuevos to cambiados.distinct()
 }
 
-/** D7 B: el renglón del premio en el aviso: cambió su monto o ya no aplica. null = el premio quedó igual. */
-fun lineaDelPremio(etiqueta: String?, antesCents: Int, total: TotalCambiado): String? = when {
-    !total.premioAplicado -> "No se aplicó el premio: ${total.motivoDelPremio?.trim()?.trimEnd('.') ?: "ya no aplica a esta venta"}."
-    total.premioCents != null && total.premioCents != antesCents ->
-        "El premio ${etiqueta ?: ""}".trimEnd() + " ahora descuenta ${formatMoneyFromCents(total.premioCents)}."
-    else -> null
+/**
+ * D7 (hz:ca384958:D7): la corrección del 409 `ORDER_TOTAL_CHANGED` que el cobro le entrega al CARRITO, atada a SU venta: otra venta
+ * en pantalla no la toma. Sus `cambiosDePrecio` ya vienen juntados con los de esta venta (`acumularCambiosDePrecio`).
+ */
+data class TotalCambiadoDelCobro(val identidadDeVenta: String, val total: TotalCambiado)
+
+/**
+ * 🔴 DINERO. D7: el total que vio el cliente (centavos, sin propina) que viaja con la venta de mostrador para que el SERVIDOR lo revise
+ * antes de crear; null = no viaja y la venta sale como hoy. Sólo con un premio que se descuenta ya en la caja, cobrado en el mostrador
+ * ([cobradoPorFuera] = «Ya pagó de otra forma» o un tipo que no abre el cajón), sin renglones de promoción (el SERVIDOR los reparte a
+ * su modo), con la hora del catálogo en todo producto (sin ella no puede nombrar un precio cambiado) y **una sola vez por venta**: si
+ * ya la revisó un 409 ([CartState.yaRevisado]), los cobros siguientes salen como hoy.
+ */
+fun totalQueVioElCliente(cart: CartState, cobradoPorFuera: Boolean): Int? = cart.totalCents.takeIf {
+    !cobradoPorFuera && cart.pendingStampReward != null && cart.premioAplica && cart.stampRewardCents > 0 && !cart.yaRevisado &&
+        cart.items.none { it.promotionInstanceId != null } &&
+        cart.items.filter { it.type is CartItemType.ProductItem }.all { it.catalogAt != null }
 }
 
 /**
- * D7 B: el aviso tras el 409 `ORDER_TOTAL_CHANGED`: los precios, los descuentos y el premio que cambiaron, y siempre «Total nuevo». Si no
- * hay nada que nombrar (centavos de un combo, un descuento de cuenta), «El total cambió.».
+ * D7: el aviso del CARRITO tras el 409 `ORDER_TOTAL_CHANGED`: los precios y los descuentos que cambiaron; «El premio se revisa al
+ * cobrar.» si el SERVIDOR dijo que no aplica ([premioSeRevisa]) o si no hay nada más que nombrar (lo distinto fue el premio: el
+ * siguiente cobro sale como hoy y el SERVIDOR decide); y el total del carrito, «nuevo» sólo si cambió.
  */
-fun avisoDelTotalNuevo(cambiosDePrecio: List<CambioDePrecio>, descuentosCambiados: List<String>, lineaDelPremio: String?, totalNuevoCents: Int): String {
+fun avisoDelTotalNuevo(
+    cambiosDePrecio: List<CambioDePrecio>,
+    descuentosCambiados: List<String>,
+    premioSeRevisa: Boolean,
+    totalAntesCents: Int,
+    totalNuevoCents: Int,
+): String {
     val renglones = mutableListOf<String>()
     cambiosDePrecio.filter { it.displayedUnitPriceCents != it.unitPriceCents }.takeIf { it.isNotEmpty() }
         ?.let { renglones += avisoDeCambioDePrecio(it) }
@@ -170,9 +196,7 @@ fun avisoDelTotalNuevo(cambiosDePrecio: List<CambioDePrecio>, descuentosCambiado
         1 -> renglones += "El descuento de ${descuentosCambiados[0]} cambió."
         else -> renglones += "Cambiaron los descuentos de ${descuentosCambiados.dropLast(1).joinToString(", ")} y ${descuentosCambiados.last()}."
     }
-    lineaDelPremio?.let { renglones += it }
-    if (renglones.isEmpty()) renglones += "El total cambió."
-    renglones += "Total nuevo: ${formatMoneyFromCents(totalNuevoCents)}."
+    if (premioSeRevisa || renglones.isEmpty()) renglones += "El premio se revisa al cobrar."
+    renglones += if (totalNuevoCents != totalAntesCents) "Total nuevo: ${formatMoneyFromCents(totalNuevoCents)}." else "Total: ${formatMoneyFromCents(totalNuevoCents)}."
     return renglones.joinToString("\n")
 }
-

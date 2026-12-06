@@ -117,33 +117,57 @@ class PrecioMostradoEnElPedidoTest {
         ),
     )
 
-    /** La venta con premio que manda el total que vio el cliente (v9: sólo ahí viaja el precio de los extras). */
-    private fun pedidoConPremio(linea: CartItem, total: Int? = 4600, isOfflineReplay: Boolean = false): JsonObject {
+    /** El alta del mostrador con premio (`createOrder`): con o sin el total, manda el precio de los extras (v14). */
+    private fun pedidoConPremio(linea: CartItem, total: Int? = 4600, isOfflineReplay: Boolean = false, delMostrador: Boolean = true): JsonObject {
         val request = CreateOrderRequest(
             items = buildOrderItemRequests(listOf(linea)), subtotal = 0, total = 0, paymentMethod = "CASH", stampRewardExpectedTotal = total,
         )
         return Json.parseToJsonElement(
             OrderRepository.buildCreateOrderPayload(
                 request, "staff", stampRewardId = "rw1", stampRewardExpectedDiscount = 500, isOfflineReplay = isOfflineReplay,
+                preciosDeExtras = delMostrador,
             ),
         ).jsonObject
     }
 
     @Test
-    fun `D7 la venta con premio y total manda el precio de cada extra que mostró`() {
-        val precios = pedidoConPremio(cafeConExtras()).linea().getValue("displayedModifierPrices").jsonObject
-        assertEquals(setOf("m-avena", "m-shot"), precios.keys)
-        assertEquals(100, precios.getValue("m-avena").jsonPrimitive.int)
-        assertEquals(0, precios.getValue("m-shot").jsonPrimitive.int)
+    fun `D7 la venta con premio manda el precio de cada extra que mostró, con y sin el total (r12 #1)`() {
+        for (total in listOf(4600, null)) {
+            val precios = pedidoConPremio(cafeConExtras(), total = total).linea().getValue("displayedModifierPrices").jsonObject
+            assertEquals(setOf("m-avena", "m-shot"), precios.keys)
+            assertEquals(100, precios.getValue("m-avena").jsonPrimitive.int)
+            assertEquals(0, precios.getValue("m-shot").jsonPrimitive.int)
+        }
     }
 
     @Test
-    fun `D7 sin el total, en la cola, sin catalogAt o sin extras no viaja la llave (el pedido sale como hoy)`() {
+    fun `D7 sin premio, fuera del mostrador, en la cola, sin catalogAt o sin extras no viaja la llave (el pedido sale como hoy)`() {
         assertFalse(pedido(cafeConExtras()).linea().containsKey("displayedModifierPrices"))
-        assertFalse(pedidoConPremio(cafeConExtras(), total = null).linea().containsKey("displayedModifierPrices"))
+        assertFalse("saldo de regalo, «Pagar después», máquina", pedidoConPremio(cafeConExtras(), delMostrador = false).linea().containsKey("displayedModifierPrices"))
         assertFalse(pedidoConPremio(cafeConExtras(), isOfflineReplay = true).linea().containsKey("displayedModifierPrices"))
         assertFalse(pedidoConPremio(cafeConExtras(catalogAt = null)).linea().containsKey("displayedModifierPrices"))
         assertFalse(pedidoConPremio(cafeConExtras().copy(selectedModifiers = emptyList())).linea().containsKey("displayedModifierPrices"))
+    }
+
+    @Test
+    fun `D7 r13 #1 por el alta real, los extras viajan sólo si el pedido los pide (cobrado por fuera no)`() = kotlinx.coroutines.runBlocking {
+        val server = okhttp3.mockwebserver.MockWebServer().apply { start() }
+        try {
+            val storage = mockk<SecureStorage>(relaxed = true)
+            every { storage.venueId } returns "venue-A"
+            every { storage.accessToken } returns "token-QA"
+            val repository = OrderRepository(storage, okhttp3.OkHttpClient()).apply { baseUrl = server.url("/api/v1").toString().trimEnd('/') }
+            for (enLaCaja in listOf(true, false)) {
+                server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(201).setBody("""{"success":true,"data":{"id":"orden-A","total":46}}"""))
+                val request = CreateOrderRequest(
+                    items = buildOrderItemRequests(listOf(cafeConExtras())), subtotal = 4600, total = 4600, paymentMethod = "CASH",
+                    preciosDeExtras = enLaCaja,
+                )
+                repository.createOrder(request, "staff-A", externalId = "venta-$enLaCaja", stampRewardId = "rw1", stampRewardExpectedDiscount = 500)
+                val linea = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject.getValue("items").jsonArray[0].jsonObject
+                assertEquals("en la caja = $enLaCaja", enLaCaja, linea.containsKey("displayedModifierPrices"))
+            }
+        } finally { server.shutdown() }
     }
 
     // MARK: - D12: el «Ajuste de precio» viaja como adjustedUnitPrice

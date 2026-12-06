@@ -1749,7 +1749,7 @@ fun CheckoutScreen(
     LaunchedEffect(showPaymentFlow, aperturaDeTarjetas) {
         if (showPaymentFlow || aperturaDeTarjetas != null) cartViewModel.abrirCobro()
         else {
-            cartViewModel.cerrarCobro()
+            cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
             // D9: «Inscribir y cobrar» que llegó con el cobro abierto se quedó guardado; entra ahora sólo si el carrito quedó
             // vacío (el cobro terminó). Si no —cancelaron un cobro ajeno—, entra al volver a Mostrador, como siempre (Codex r7).
             if (cartViewModel.cartState.value.isEmpty) cartViewModel.consumePendingClassSeed()
@@ -2312,7 +2312,7 @@ fun CheckoutScreen(
                 alFrenarPorDescuentoDelCliente = cartViewModel::releerAvisoDelDescuento,
                 pruebaPreseleccionada = tarjetaPreseleccionada,
                 onCuentaConSaldo = { id ->
-                    showPaymentFlow = false; cartViewModel.cerrarCobro(); paymentCartSnapshot = null
+                    showPaymentFlow = false; cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado()); paymentCartSnapshot = null
                     cartViewModel.releaseChargingOrder(); pendingSplitConfig = SplitConfig(); tarjetaPreseleccionada = null
                     cuentaConSaldoVisible = id
                 },
@@ -2455,7 +2455,7 @@ fun CheckoutScreen(
                 onDone = {
                     cuentaConSaldoVisible = cuentaConSaldoPendiente; cuentaConSaldoPendiente = null; tarjetaPreseleccionada = null
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro()
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
                     paymentCartSnapshot = null
                     // Se congela al abrir el cobro y se suelta al cerrarlo: el
                     // próximo lo vuelve a resolver contra el carrito de entonces,
@@ -2469,7 +2469,7 @@ fun CheckoutScreen(
                 onCancel = {
                     tarjetaPreseleccionada = null
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro()
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
                     paymentCartSnapshot = null
                     // Se congela al abrir el cobro y se suelta al cerrarlo: el
                     // próximo lo vuelve a resolver contra el carrito de entonces,
@@ -2493,7 +2493,7 @@ fun CheckoutScreen(
                     // D1 (founder «B»): sin conexión no se divide; el cobro sigue abierto para cobrar todo junto.
                     if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro()
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
                     paymentCartSnapshot = null
                     cartViewModel.releaseChargingOrder()
                     pendingSplitConfig = SplitConfig()
@@ -2508,7 +2508,7 @@ fun CheckoutScreen(
                 // mientras ya le pedían la calificación de la venta siguiente.
                 onPreviousChargeResolved = { message ->
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro()
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
                     paymentCartSnapshot = null
                     // Se congela al abrir el cobro y se suelta al cerrarlo: el
                     // próximo lo vuelve a resolver contra el carrito de entonces,
@@ -2585,6 +2585,17 @@ fun CheckoutScreen(
         AvoqadoSuccessToast(
             message = "¡Carrito guardado!",
             onDismiss = { showSavedSnackbar = false },
+        )
+    }
+
+    // D7 (hz:ca384958:D7): el SERVIDOR revisó el total de la venta con premio y el carrito ya tomó lo nuevo.
+    val avisoDelTotal by cartViewModel.avisoDelTotal.collectAsState()
+    avisoDelTotal?.let { aviso ->
+        AvoqadoWarningToast(
+            message = "Revisa el total",
+            subtitle = aviso,
+            onDismiss = { cartViewModel.descartarAvisoDelTotal() },
+            secondaryLabel = "Entendido",
         )
     }
 

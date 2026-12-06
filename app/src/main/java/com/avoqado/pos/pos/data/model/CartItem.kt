@@ -47,12 +47,6 @@ data class CartItem(
      *  hace que se quiten juntas. Es también la llave de idempotencia que el
      *  server usa (`@@unique(orderId, instanceId)`). */
     val promotionInstanceId: String? = null,
-    /**
-     * D7 (hz:ca384958:D7): la parte EXACTA del neto de la promoción que le toca a este renglón, ya por cantidad y sin extras
-     * (`montosDePromocion`). Así el carrito suma lo mismo que el motor de promociones del SERVIDOR (un 3×2 de $50 vale $100.00, no
-     * 3 × $33.33). null = no es de promoción, o un carrito guardado antes de esto.
-     */
-    val promotionLineCents: Int? = null,
     /** Para etiquetar "Combo del día" en el carrito sin volver al catálogo. */
     val promotionName: String? = null,
     /** Qué promoción del catálogo es. La Task 8 lo manda como

@@ -34,6 +34,8 @@ data class FotoDeLaVenta(
     val descuentosDeClienteQuitados: Set<String> = emptySet(),
     /** Codex código POS r7 #1: la venta ya mandó un cobro con tarjeta (pegajoso): la foto restaurada tampoco va a la máquina. */
     val intentoConTarjeta: Boolean = false,
+    /** D7 (hz:ca384958:D7): la venta recuperada sigue revisada (sus cobros salen sin el total). */
+    val renglonesRevisados: Set<String> = emptySet(),
 )
 
 fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = FotoDeLaVenta(
@@ -48,6 +50,7 @@ fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = F
     creacionIncierta = creacionIncierta, llavePagarDespues = llavePagarDespues, clienteId = cliente?.id, clienteNombre = cliente?.name,
     clienteDescuento = cliente?.descuentoDelCliente, autorizacionDelDescuento = autorizacionDelDescuento,
     descuentosDeClienteQuitados = descuentosDeClienteQuitados.toSet(), intentoConTarjeta = intentoConTarjeta,
+    renglonesRevisados = renglonesRevisados.toSet(),
 )
 
 fun FotoDeLaVenta.aCartState(): CartState = CartState(
@@ -61,5 +64,5 @@ fun FotoDeLaVenta.aCartState(): CartState = CartState(
     descuentoDeCuentaCongelado = descuentoDeCuentaCongelado?.copy(huellas = descuentoDeCuentaCongelado.huellas.toMap()),
     creacionIncierta = creacionIncierta, llavePagarDespues = llavePagarDespues,
     autorizacionDelDescuento = autorizacionDelDescuento, descuentosDeClienteQuitados = descuentosDeClienteQuitados.toSet(),
-    intentoConTarjeta = intentoConTarjeta,
+    intentoConTarjeta = intentoConTarjeta, renglonesRevisados = renglonesRevisados.toSet(),
 )

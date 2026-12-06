@@ -108,7 +108,14 @@ class PaymentFlowViewModelMaquinaTest {
             ),
         )
     }
-    private val dao = CobroEnMaquinaSobreSqlite()
+    /** D7 (A-T0.18): con una puerta, la lectura del disco se queda esperando hasta abrirla. */
+    private var puertaDelDisco: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    private val dao = object : CobroEnMaquinaSobreSqlite() {
+        override suspend fun bloqueanLaVenta(llaveDeVenta: String): Int {
+            puertaDelDisco?.await()
+            return super.bloqueanLaVenta(llaveDeVenta)
+        }
+    }
     private val prefs = MaquinaDeEfectivoPrefs(AjustesDeLaMaquinaTest.contextoConPreferencias())
     /** El `deviceId` de esta PC para el SERVIDOR (lo aprendió su primer POST, r3 #7). */
     private val estaPc = "cterm00000000000000esta1"
@@ -662,6 +669,25 @@ class PaymentFlowViewModelMaquinaTest {
 
         assertNull(canal.paycash())
         assertTrue("no quedó fila: nada salió", dao.todas().isEmpty())
+    }
+
+    @Test
+    fun `D7 A-T0_18 r12 #5 - el toque de Tarjeta que espera al disco no vale si entretanto se abrio otro cobro`() = runTest {
+        val vm = vm()
+        val venta = CartState(nacioEnEstaCaja = true, items = listOf(cafe))
+        vm.startPaymentFlow(venta)
+        runCurrent()
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        puertaDelDisco = puerta
+
+        vm.selectPaymentMethod(PaymentMethod.CARD) // se queda leyendo el disco
+        runCurrent()
+        vm.startPaymentFlow(venta) // el cobro de nuevo (tras el 409, «Cobrar $40»)
+        runCurrent()
+        puerta.complete(Unit)
+        runCurrent()
+
+        assertTrue("${vm.state.value}", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
     }
 
     @Test

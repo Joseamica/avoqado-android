@@ -504,7 +504,7 @@ class CartPromotionTest {
     }
 
     @Test
-    fun `un 3x2 cobra el neto del server al centavo, tambien tras guardar y restaurar (D7)`() {
+    fun `un 3x2 pinea el neto del server y deja a la vista la desviacion del carrito`() {
         // Server: 3 entran, 2 se cobran, $50 c/u → neto 10000, EXACTO.
         val tresPorDos = Promotion(
             id = "promo-3x2",
@@ -533,18 +533,16 @@ class CartPromotionTest {
         assertEquals(10000, estimadoDePromocion(tresPorDos, emptyMap()))
 
         vm.aplicarPromocion(tresPorDos, emptyMap())
-        // D7 (hz:ca384958:D7): el renglón vale su parte EXACTA del neto (`promotionLineCents`), no 3 × round(10000/3) = 9999.
-        // Con un premio, el SERVIDOR revisa el total al centavo: 9999 contra 10000 era un 409 sin salida.
-        val linea = vm.cartState.value.items.single()
-        assertEquals(3333, linea.unitPrice) // lo que se pinta: «3 × $33.33»
-        assertEquals(10000, linea.totalPrice)
-        assertEquals(10000, vm.cartState.value.totalCents)
-
-        val guardados = mutableListOf<SavedCart>()
-        every { savedCartsRepository.saveCart(any()) } answers { guardados += firstArg<SavedCart>(); true }
-        assertTrue(vm.saveCurrentCart("Mesa 5"))
-        vm.restoreSavedCart(guardados.single())
-        assertEquals("restaurar no regresa el centavo", 10000, vm.cartState.value.totalCents)
+        // 🔴 Pero el carrito cobra 3 × round(10000/3) = 9999: `CartItem` sólo
+        // sabe `unitPrice × quantity` y 10000 no es múltiplo de 3. La cota es
+        // `Σ floor(cantidad/2)` = 1 centavo aquí. Se fija a propósito: si
+        // alguien cambia el reparto, este número cambia y hay que volver a
+        // mirarlo, en vez de que la desviación crezca sin que nadie se entere.
+        val cobrado = vm.cartState.value.totalCents
+        assertEquals(3333, vm.cartState.value.items.single().unitPrice)
+        assertEquals(9999, cobrado)
+        val desviacion = kotlin.math.abs(10000 - cobrado)
+        assertTrue("desviación $desviacion > cota Σ floor(cantidad/2)", desviacion <= 3 / 2)
     }
 
     private fun grupoDeUnaOpcion(

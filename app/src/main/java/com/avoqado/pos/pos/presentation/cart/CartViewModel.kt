@@ -152,6 +152,11 @@ data class CartState(
     val carritoGuardadoId: String? = null,
     val vinoDeCarritoGuardado: Boolean = false,
     val creacionIncierta: String? = null,
+    /**
+     * 🔴 DINERO. D7 (hz:ca384958:D7): los renglones (`CartItem.id`) que había cuando un 409 `ORDER_TOTAL_CHANGED` revisó esta venta. Mientras
+     * le quede alguno ([yaRevisado]), sus cobros salen como hoy, sin el total: una sola revisión por venta. La foto de la venta lo conserva.
+     */
+    val renglonesRevisados: Set<String> = emptySet(),
     /** Identidad de la venta en memoria; guardar una copia no la cambia. */
     val identidadDeVenta: String = UUID.randomUUID().toString(),
     /** Máquina de efectivo (Codex código r1 #2): la de la copia restaurada ([SavedCart.llaveDeLaMaquina]); null = [identidadDeVenta]. */
@@ -433,6 +438,8 @@ data class CartState(
 
     val totalCents: Int get() = (subtotalCents - discountCents - stampRewardCents + taxCents).coerceAtLeast(0)
     val isEmpty: Boolean get() = items.isEmpty()
+    /** D7: un 409 de total ya revisó esta venta (le queda algún renglón de entonces). */
+    val yaRevisado: Boolean get() = items.any { it.id in renglonesRevisados }
 
     /**
      * D10 (27-oct, founder «Sí, gris en esos casos»): por qué «Por producto» sale en gris, o null si se puede. En estas dos
@@ -895,8 +902,14 @@ class CartViewModel @Inject constructor(
     val avisoDelCobroAbierto: StateFlow<String?> = _avisoDelCobroAbierto.asStateFlow()
     fun consumeAvisoDelCobroAbierto() { _avisoDelCobroAbierto.value = null }
 
-    fun cerrarCobro() {
+    /**
+     * Cierra el cobro. [correccion] = lo que dejó un 409 `ORDER_TOTAL_CHANGED` (D7, hz:ca384958:D7; `PaymentFlowViewModel.tomarTotalCambiado`):
+     * sin default, así que toda salida del cobro la pasa. Se toma SÓLO si el cobro seguía abierto (con él abierto el carrito no pudo
+     * cambiar) y antes de volver a pintar la pantalla del cliente; con el cobro ya cerrado se descarta (la cajera pudo cambiar la venta).
+     */
+    fun cerrarCobro(correccion: com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro?) {
         val estabaAbierto = cobroAbierto
+        if (estabaAbierto && correccion != null) delCobro { aplicarTotalCambiado(correccion) }
         cobroAbierto = false
         _avisoDelCobroAbierto.value = null   // decía «cancela el cobro»: ya no aplica (Codex r2 #11)
         vendedoresPorAplicar?.let { vendedoresPorAplicar = null; aplicarVendedores(it, alCerrarElCobro = true) }
@@ -1521,6 +1534,30 @@ class CartViewModel @Inject constructor(
      */
     private val _avisoDelPremio = MutableStateFlow<String?>(null)
     val avisoDelPremio: StateFlow<String?> = _avisoDelPremio.asStateFlow()
+
+    /** D7: «Revisa el total», tras un 409 `ORDER_TOTAL_CHANGED` que el carrito ya tomó. Se queda hasta «Entendido». */
+    private val _avisoDelTotal = MutableStateFlow<String?>(null)
+    val avisoDelTotal: StateFlow<String?> = _avisoDelTotal.asStateFlow()
+    fun descartarAvisoDelTotal() { _avisoDelTotal.value = null }
+
+    /**
+     * 🔴 DINERO. D7 (hz:ca384958:D7), «una sola revisión por venta»: el SERVIDOR no creó la venta porque su total no era el que vio el
+     * cliente. El carrito toma lo que el SERVIDOR dijo que cambió (precios, también de extras, y la definición de cada descuento de
+     * renglón), recalcula con su regla de siempre (la cuenta en % sola) y queda revisado: sus cobros siguientes salen como hoy, sin el
+     * total, y el premio (que no se toca) lo decide el SERVIDOR con el aviso de premio de hoy. Otra venta en pantalla: nada.
+     */
+    private fun aplicarTotalCambiado(c: com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro) {
+        val antes = _cartState.value
+        if (antes.identidadDeVenta != c.identidadDeVenta) return
+        val conPrecios = antes.conPreciosDelServidor(c.total.cambiosDePrecio, congelar = false)
+        val (items, descuentosCambiados) = com.avoqado.pos.pos.data.model.conDescuentosVigentes(conPrecios.items, c.total.descuentos)
+        val despues = conPrecios.copy(items = items, renglonesRevisados = items.map { it.id }.toSet())
+        _cartState.value = despues
+        refreshProducts()
+        _avisoDelTotal.value = com.avoqado.pos.pos.data.model.avisoDelTotalNuevo(
+            c.total.cambiosDePrecio, descuentosCambiados, premioSeRevisa = !c.total.premioAplicado, antes.totalCents, despues.totalCents,
+        )
+    }
 
     fun descartarAvisoDelPremio() {
         _avisoDelPremio.value = null

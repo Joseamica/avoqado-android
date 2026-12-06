@@ -749,6 +749,12 @@ class OrderRepository @Inject constructor(
             isOfflineReplay: Boolean = false,
             /** Epoch ms del aparato al CAPTURAR la venta (una sola vez). Viaja sólo con [isOfflineReplay]. */
             createdAtLocal: Long? = null,
+            /**
+             * D7 (hz:ca384958:D7): el precio de cada extra que vio el cliente (`displayedModifierPrices`) en los renglones con `catalogAt`.
+             * Sólo el alta del mostrador con premio ([createOrder]), con o sin el total: el SERVIDOR respeta el precio que se vio también en
+             * el cobro siguiente de una venta ya revisada. Los demás pedidos salen byte a byte como hoy.
+             */
+            preciosDeExtras: Boolean = false,
         ): String {
             return buildJsonObject {
                 put(
@@ -833,6 +839,9 @@ class OrderRepository @Inject constructor(
                                         if (displayed != null && horaDelCatalogo != null) {
                                             put("displayedUnitPrice", displayed)
                                             put("catalogAt", horaDelCatalogo)
+                                            item.modifiers.filter { it.modifierId.isNotBlank() }.distinctBy { it.modifierId }
+                                                .takeIf { preciosDeExtras && !isOfflineReplay && it.isNotEmpty() }
+                                                ?.let { extras -> put("displayedModifierPrices", buildJsonObject { extras.forEach { put(it.modifierId, it.price) } }) }
                                         }
                                         // D12: el «Ajuste de precio» (la cola sin red arma el pedido por aquí también).
                                         item.adjustedUnitPrice?.takeIf { !item.isCortesia }?.let { put("adjustedUnitPrice", it) }
@@ -943,6 +952,9 @@ class OrderRepository @Inject constructor(
                     // lo deja en la bitácora en vez de dejar la cuenta debiendo en silencio.
                     stampRewardExpectedDiscount?.takeIf { d -> d > 0 || (d == 0 && stampRewardExpectedZeroExplicit) }
                         ?.let { d -> put("stampRewardExpectedDiscount", d) }
+                    // D7 (hz:ca384958:D7): el total que vio el cliente. Si el SERVIDOR calcula otro, no crea nada y contesta 409
+                    // `ORDER_TOTAL_CHANGED`. Nunca en la cola: esa venta ya ocurrió.
+                    request.stampRewardExpectedTotal?.takeIf { it >= 0 && !isOfflineReplay }?.let { put("stampRewardExpectedTotal", it) }
                 }
                 request.splitType?.let { put("splitType", it) }
                 request.note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it) }
@@ -1095,6 +1107,7 @@ class OrderRepository @Inject constructor(
                 externalId = externalId,
                 stampRewardId = stampRewardId,
                 stampRewardExpectedDiscount = stampRewardExpectedDiscount,
+                preciosDeExtras = stampRewardId != null && request.preciosDeExtras,
             )
             val body = payload.toRequestBody("application/json".toMediaType())
 
