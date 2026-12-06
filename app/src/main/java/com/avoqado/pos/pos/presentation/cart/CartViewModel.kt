@@ -954,6 +954,8 @@ class CartViewModel @Inject constructor(
         _avisoDelCobroAbierto.value = null   // decía «cancela el cobro»: ya no aplica (Codex r2 #11)
         vendedoresPorAplicar?.let { vendedoresPorAplicar = null; aplicarVendedores(it, alCerrarElCobro = true) }
         if (cocinaPorAplicar) { cocinaPorAplicar = false; freezePreparationForPendingProducts() }
+        // D19 (Codex r6 #2): el mínimo del catálogo que llegó con el cobro abierto.
+        _cartState.update { it.conMinimoDelCatalogo(discountsRepository.discounts.value) }
         // Mientras estuvo abierto, el carrito vivo no se pintaba en la pantalla del cliente (Codex r5 #7: la venta de tarjetas).
         if (estabaAbierto) refreshCustomerDisplay()
         // D4: lo que la venta intentó cobrar ya no está en pantalla: desde ahora lo decide su evidencia (también su duda).
@@ -1702,8 +1704,10 @@ class CartViewModel @Inject constructor(
             discountsRepository.fetchDiscounts()
             fetchStaff()
         }
-        // D19 (Codex r1 #5): cada vez que llega el catálogo, el descuento puesto toma su «Compra mínima» vigente.
-        discountsRepository.discounts.onEach { catalogo -> _cartState.update { it.conMinimoDelCatalogo(catalogo) } }.launchIn(viewModelScope)
+        // D19 (Codex r1 #5): cada vez que llega el catálogo, el descuento puesto toma su «Compra mínima» vigente. Con el cobro abierto
+        // (D9) la venta fotografiada no cambia: se aplica en `cerrarCobro()` (Codex r6 #2: «Pagar con saldo» la rechazaba por distinta).
+        discountsRepository.discounts.onEach { catalogo -> if (!cobroAbierto) _cartState.update { it.conMinimoDelCatalogo(catalogo) } }
+            .launchIn(viewModelScope)
     }
 
     private fun defaultCartState(): CartState {

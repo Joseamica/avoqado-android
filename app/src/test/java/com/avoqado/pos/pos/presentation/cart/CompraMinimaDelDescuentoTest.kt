@@ -1,6 +1,9 @@
 package com.avoqado.pos.pos.presentation.cart
 
 import com.avoqado.pos.areatickets.presentation.areaTicketIssueBlocker
+import com.avoqado.pos.payment.presentation.SplitConfig
+import com.avoqado.pos.payment.presentation.SplitType
+import com.avoqado.pos.pos.presentation.checkout.porProductoAlConfirmar
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.DescuentoCongelado
@@ -176,5 +179,19 @@ class CompraMinimaDelDescuentoTest {
         assertEquals(0, v.orderDiscountCents)
         assertTrue(v.descuentoDeCuentaDormido)
         assertEquals("Compra mínima $25,000,000.00 · faltan $24,999,800.00", textoDeCompraMinima(enorme, 2_499_980_000L))
+    }
+
+    @Test
+    fun `P1 Codex r6 1 - Por producto se revisa al confirmar si un producto que llego desperto el descuento`() {
+        val combo = linea(300, "c").copy(promotionInstanceId = "inst-1")
+        val alAbrir = venta(combo, linea(100, "d"))
+        val porProducto = SplitConfig(type = SplitType.BY_PRODUCT, selectedItemIds = listOf("c"))
+        assertNull(porProductoAlConfirmar(porProducto, alAbrir))
+        // Con la hoja abierta, el lector mete $150: el descuento despierta y, con la promoción, ya no se puede por producto.
+        val alConfirmar = alAbrir.copy(items = alAbrir.items + linea(150, "e"))
+        assertEquals(POR_PRODUCTO_CON_PROMOCION, porProductoAlConfirmar(porProducto, alConfirmar))
+        // Regresión: por monto o en partes iguales sigue igual.
+        assertNull(porProductoAlConfirmar(SplitConfig(type = SplitType.EQUAL_PARTS), alConfirmar))
+        assertNull(porProductoAlConfirmar(SplitConfig(type = SplitType.CUSTOM_AMOUNT, customAmountCents = 10000), alConfirmar))
     }
 }

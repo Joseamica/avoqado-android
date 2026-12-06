@@ -588,4 +588,32 @@ class CarritoConCobroAbiertoTest {
         assertEquals("res-bea", vm.cartState.value.reservationId)
         assertEquals(listOf(norte), semilla.enEspera.value)
     }
+
+    @Test
+    fun `P1 D19 Codex r6 2 - el minimo que llega del catalogo con el cobro abierto no cambia la foto y se aplica al cerrarlo`() {
+        val sinMinimo = Discount(id = "cmxd19aaa000001wa5k0e16cr", name = "10 % arriba de $500", value = 10.0)
+        val catalogo = MutableStateFlow(listOf(sinMinimo))
+        every { discountsRepository.discounts } returns catalogo
+        val vm = carrito().apply { addProduct(cafe); applyOrderDiscount(sinMinimo); abrirCobro() }
+        val foto = vm.cartState.value
+        assertEquals(350, foto.orderDiscountCents)
+
+        catalogo.value = listOf(sinMinimo.copy(minPurchaseAmount = 500.0))
+        assertEquals("la venta fotografiada cambió con el cobro abierto", foto, vm.cartState.value)
+
+        vm.cerrarCobro()
+        assertEquals(500.0, vm.cartState.value.orderDiscount?.minPurchaseAmount)
+        assertEquals(0, vm.cartState.value.orderDiscountCents)
+    }
+
+    @Test
+    fun `D19 regresion - con el cobro cerrado el minimo del catalogo llega al carrito como siempre`() {
+        val sinMinimo = Discount(id = "cmxd19aaa000001wa5k0e16cr", name = "10 % arriba de $500", value = 10.0)
+        val catalogo = MutableStateFlow(listOf(sinMinimo))
+        every { discountsRepository.discounts } returns catalogo
+        val vm = carrito().apply { addProduct(cafe); applyOrderDiscount(sinMinimo) }
+        catalogo.value = listOf(sinMinimo.copy(minPurchaseAmount = 500.0))
+        assertEquals(500.0, vm.cartState.value.orderDiscount?.minPurchaseAmount)
+        assertEquals(0, vm.cartState.value.orderDiscountCents)
+    }
 }
