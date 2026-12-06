@@ -127,6 +127,8 @@ class HojaDeAbrirCaja(private val puerta: PuertaDelCobro, private val scope: Cor
                 return@launch
             }
             _estado.value = null
+            // vc-r3-final #5: la apertura ya quedó en el aparato; la venta no espera a que el SERVIDOR la reciba.
+            scope.launch { runCatching { puerta.subirLaApertura() } }
             val sigue = alAbrir
             alAbrir = null
             sigue?.invoke()

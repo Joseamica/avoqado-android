@@ -41,8 +41,16 @@ class PuertaDelCobro @Inject constructor(
 
     suspend fun efectivoAntesDeAbrir(): EfectivoAntesDeAbrir? = caja.efectivoAntesDeAbrir()
 
-    /** Abre la caja del aparato desde el cobro: se guarda y encola ANTES de tocar la red (ver [CashDrawerRepository.openSession]). */
+    /**
+     * Abre la caja del aparato desde el cobro: se guarda y encola en el aparato y regresa sin esperar al SERVIDOR (vc-r3-final #5,
+     * [CashDrawerRepository.abrirSinEsperarAlServidor]). La subida la pide quien llama, aparte: [subirLaApertura].
+     */
     suspend fun abrir(fondoCents: Int) {
-        caja.openSession(fondoCents)
+        caja.abrirSinEsperarAlServidor(fondoCents)
+    }
+
+    /** Sube la cola del cajón (la apertura, antes que la venta, por la barrera de siempre). Nunca lanza. */
+    suspend fun subirLaApertura() {
+        caja.sincronizarCajonPrimero()
     }
 }

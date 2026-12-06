@@ -2259,6 +2259,40 @@ class CashDrawerRepository @Inject constructor(
         // que el replay no se cruce con la caja que estamos abriendo.
         reproducirPendientes()
 
+        val session = guardarApertura(startingAmountCents)
+
+        // 🔴 YA NO SE DISPARA UN POST DIRECTO (hallazgo C1). El disparo inmediato se saltaba la
+        // cola, así que la apertura de la caja NUEVA salía antes que el cierre no aterrizado de la
+        // ANTERIOR: el servidor ligaba las dos y el arqueo de la vieja quedaba firmado con el
+        // dinero de la nueva. Se reproduce la cola, que es FIFO y se DETIENE en lo que no confirme.
+        // Esta apertura es la última de la cola, así que sale al final — o no sale, que es lo correcto.
+        //
+        // 🔴 Sin `ademas` (P3-4): la apertura ya está en la cola (si el disco hubiera fallado no llegaríamos aquí), y volver a
+        // inyectarla podía mandarla DOS veces si el replay del sincronizador la confirmaba mientras tanto (F2).
+        val adoptada = reproducirPendientes().adoptadas[session.id]
+        return adoptada
+            ?: dao.getSession(session.id)
+            // 🔴 El replay del sincronizador pudo confirmar ESTA MISMA apertura mientras tanto y
+            // mudar la caja al id del servidor: la fila local ya no existe con su id viejo. La caja
+            // abierta del venue ES ésa. Sin este eslabón se devolvería la caja provisional, con un
+            // id y una hora que el servidor ya no usa — el mismo síntoma de F2, sin el POST de más.
+            ?: dao.getOpenSession(session.venueId, session.cajaId)
+            ?: session
+    }
+
+    /**
+     * 🔴 vc-r3-final #5 (hz:de3ca3e4:D1): abrir desde la hoja de un COBRO. Guarda la caja y su apertura en el aparato (cola primero) y
+     * regresa sin tocar la red: con el SERVIDOR colgado el cliente ya no espera para pagar. La subida va aparte, por la cola
+     * ([sincronizarCajonPrimero]), y la barrera de siempre manda la apertura antes que la venta. Lo pendiente de una caja ANTERIOR
+     * tampoco se espera aquí: sigue en la cola, delante de esta apertura (el mismo estado que abrir sin red).
+     */
+    suspend fun abrirSinEsperarAlServidor(startingAmountCents: Int): CashDrawerSessionEntity {
+        if (enNinguna()) throw AperturaEnNinguna()
+        return guardarApertura(startingAmountCents)
+    }
+
+    /** La caja nueva y su apertura, guardadas en el aparato (la cola antes que la fila). No toca la red. */
+    private suspend fun guardarApertura(startingAmountCents: Int): CashDrawerSessionEntity {
         val session = CashDrawerSessionEntity(
             id = UUID.randomUUID().toString(),
             venueId = venueId,
@@ -2318,24 +2352,7 @@ class CashDrawerRepository @Inject constructor(
             // vc-r3 #6: esta apertura gana a la última respuesta del sondeo («cerrada») hasta la siguiente que llegue.
             cajaDelAparatoStore?.anotarAperturaLocal(session.venueId, session.cajaId)
         }
-
-        // 🔴 YA NO SE DISPARA UN POST DIRECTO (hallazgo C1). El disparo inmediato se saltaba la
-        // cola, así que la apertura de la caja NUEVA salía antes que el cierre no aterrizado de la
-        // ANTERIOR: el servidor ligaba las dos y el arqueo de la vieja quedaba firmado con el
-        // dinero de la nueva. Se reproduce la cola, que es FIFO y se DETIENE en lo que no confirme.
-        // Esta apertura es la última de la cola, así que sale al final — o no sale, que es lo correcto.
-        //
-        // 🔴 Sin `ademas` (P3-4): la apertura ya está en la cola (si el disco hubiera fallado no llegaríamos aquí), y volver a
-        // inyectarla podía mandarla DOS veces si el replay del sincronizador la confirmaba mientras tanto (F2).
-        val adoptada = reproducirPendientes().adoptadas[session.id]
-        return adoptada
-            ?: dao.getSession(session.id)
-            // 🔴 El replay del sincronizador pudo confirmar ESTA MISMA apertura mientras tanto y
-            // mudar la caja al id del servidor: la fila local ya no existe con su id viejo. La caja
-            // abierta del venue ES ésa. Sin este eslabón se devolvería la caja provisional, con un
-            // id y una hora que el servidor ya no usa — el mismo síntoma de F2, sin el POST de más.
-            ?: dao.getOpenSession(session.venueId, session.cajaId)
-            ?: session
+        return session
     }
 
     /** Lo que pasó con UNA apertura. `ligada = true` ⇒ el servidor NO creó mi caja: adopté la suya. */
