@@ -64,9 +64,24 @@ fun filtrarFolios(lista: List<OnlineOrder>, texto: String): List<OnlineOrder> {
     }
 }
 
-/** A3: el botón de cobrar un folio dice lo único que se puede sin red (la tarjeta y la tarjeta de regalo necesitan conexión). */
-fun textoDeCobro(sinConexion: Boolean): String =
-    if (sinConexion) TextosPedidosEnLinea.COBRAR_EN_EFECTIVO else TextosPedidosEnLinea.COBRAR
+/**
+ * hz:23731050:D2: la marca de «este folio se está abriendo para cobrar». Va en `ocupados` JUNTO a su orderId (lo toman y lo sueltan
+ * en el mismo paso `atenderYaLlego` y `abrirCobro`); cancelar, reimprimir o «Listo» ocupan el orderId sin esta marca.
+ */
+internal const val LLAVE_ABRIENDO = "abriendo:"
+
+fun llaveDeAbriendo(orderId: String) = LLAVE_ABRIENDO + orderId
+
+/**
+ * A3: el botón de cobrar un folio dice lo único que se puede sin red (la tarjeta y la tarjeta de regalo necesitan conexión).
+ * hz:23731050:D2: con red, mientras ESE folio se abre ([llaveDeAbriendo]; también el que nació de «Ya llegó») dice «Abriendo…». Sin
+ * red sigue diciendo «Cobrar en efectivo» (en gris mientras abre), como antes.
+ */
+fun textoDeCobro(sinConexion: Boolean, abriendo: Boolean = false): String = when {
+    sinConexion -> TextosPedidosEnLinea.COBRAR_EN_EFECTIVO
+    abriendo -> TextosPedidosEnLinea.ABRIENDO
+    else -> TextosPedidosEnLinea.COBRAR
+}
 
 /** A3: «Cancelar folio» no existe en un folio con dinero ni sin `orders:cancel-unpaid`; sin red vuelve con la conexión. */
 fun muestraCancelarFolio(pedido: OnlineOrder, puedeCancelar: Boolean, sinConexion: Boolean): Boolean =

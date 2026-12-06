@@ -301,6 +301,9 @@ class CobroDeFolioTest {
     fun `el boton dice Cobrar en efectivo sin red`() {
         assertEquals("Cobrar", textoDeCobro(sinConexion = false))
         assertEquals("Cobrar en efectivo", textoDeCobro(sinConexion = true))
+        // hz:23731050:D2: con red, mientras ese folio se abre, «Abriendo…»; sin red no cambia (Codex D2 r1 #2).
+        assertEquals("Abriendo…", textoDeCobro(sinConexion = false, abriendo = true))
+        assertEquals("Cobrar en efectivo", textoDeCobro(sinConexion = true, abriendo = true))
     }
 
     @Test
