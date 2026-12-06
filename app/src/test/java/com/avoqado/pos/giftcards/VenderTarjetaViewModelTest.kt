@@ -98,53 +98,21 @@ class VenderTarjetaViewModelTest {
     }
 
     /**
-     * vc-r3-final #8: la caja con que la primera puerta dejó pasar la venta de tarjetas llega hasta el cobro: va en el estado `Cobro`
-     * (la pantalla se la pasa a «Cobro de cuenta») y queda guardada en la solicitud, para que una venta reanudada cobre con la misma.
+     * vc-r5 #4 (founder, ronda 6: «B, un solo dueño en cada cruce»): la venta de tarjetas ya no guarda la caja de su primera puerta.
+     * El cobro de la cuenta usa la caja que el aparato tenga AL COBRAR, como Square, venga de «Vender tarjeta» o de «Pedidos».
      */
-    @Test fun `P1 la caja de la primera puerta llega al cobro y queda guardada para reanudar`() = runBlocking {
+    @Test fun `P1 la venta de tarjetas no guarda la caja de su primera puerta`() = runBlocking {
         val puerta = mockk<com.avoqado.pos.cashdrawer.data.PuertaDelCobro> {
             coEvery { revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(
-                "caja-barra", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa,
+                "PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa,
             )
         }
         vm()
         server.enqueue(exito())
-        val primera = VenderTarjetaViewModel(repoActual, store, almacen, red, puerta).also { it.alAbrir("a", ajustes); it.cambiar(form) }
-        primera.cobrar()
-        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o", "caja-barra"), primera.estado.value)
-        assertEquals("caja-barra", store.delNegocio("a").single().cajaDelCobro)
-
-        // Reanudada desde «Ventas guardadas» (sin primera puerta): la caja guardada, no la de hoy.
-        server.enqueue(s4("PENDING"))
-        val reanudada = VenderTarjetaViewModel(repoActual, store, almacen, red, puerta).also { it.alAbrir("a", ajustes) }
-        assertTrue(reanudada.reanudar(primera.llave))
-        reanudada.cobrar()
-        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o", "caja-barra"), reanudada.estado.value)
-    }
-
-    /**
-     * vc-r4 #3: la CAJERA vende una tarjeta de $500 en «Barra», deja la cuenta pendiente y el DUEÑO pasa el aparato a «Ninguna» → ella
-     * la abre desde «Pedidos» y toca «Cobrar $500»: el cobro lleva la caja guardada de la venta, no la de hoy. Lo que llega por la
-     * entrada (la venta de tarjetas en curso) manda; otra cuenta u otra sucursal no heredan nada.
-     */
-    @Test fun `P1 la venta de tarjetas reanudada desde Pedidos cobra con su caja guardada`() = runBlocking {
-        val puerta = mockk<com.avoqado.pos.cashdrawer.data.PuertaDelCobro> {
-            coEvery { revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(
-                "caja-barra", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa,
-            )
-        }
-        vm()
-        server.enqueue(exito())
-        VenderTarjetaViewModel(repoActual, store, almacen, red, puerta).also { it.alAbrir("a", ajustes); it.cambiar(form) }.cobrar()
-
-        val pedidos = com.avoqado.pos.payment.presentation.CobroDeCuentaViewModel(
-            mockk(), almacen, red, mockk(relaxed = true), store,
-        )
-        assertEquals("caja-barra", pedidos.cajaDelCobro("o", pasada = null))
-        assertEquals("la que trae la entrada manda", "PRINCIPAL", pedidos.cajaDelCobro("o", pasada = "PRINCIPAL"))
-        assertNull("otra cuenta no hereda nada", pedidos.cajaDelCobro("otra", pasada = null))
-        fake.values["venueId"] = "b"
-        assertNull("otra sucursal no hereda nada", pedidos.cajaDelCobro("o", pasada = null))
+        val venta = VenderTarjetaViewModel(repoActual, store, almacen, red, puerta).also { it.alAbrir("a", ajustes); it.cambiar(form) }
+        venta.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o"), venta.estado.value)
+        assertFalse("la solicitud guardada no lleva caja", fake.values.values.any { it.toString().contains("cajaDelCobro") })
     }
 
     @Test fun `P1 R8 folio anotado antes del reclamo consulta S4 sin repetir POST ni cuerpo`() = runBlocking {

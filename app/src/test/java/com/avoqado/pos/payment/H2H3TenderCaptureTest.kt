@@ -112,7 +112,6 @@ class H2H3TenderCaptureTest {
      */
     private val puerta = mockk<com.avoqado.pos.cashdrawer.data.PuertaDelCobro>().also { p ->
         coEvery { p.revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(null, com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
-        coEvery { p.revisar(any()) } answers { com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(firstArg(), com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa) }
         coEvery { p.sesionDelCobro(any()) } coAnswers { cashDrawerRepository.getOpenSession()?.id?.takeIf { it.isNotBlank() } }
         coEvery { p.efectivoAntesDeAbrir() } returns null
     }
@@ -621,16 +620,31 @@ class H2H3TenderCaptureTest {
     }
 
     /**
-     * vc-r3-final #8: un cobro que hereda la caja de una puerta anterior («Vender tarjeta» → «Cobro de cuenta») revisa ESA caja y la
-     * congela, aunque el aparato ya esté en otra.
+     * vc-r5 #4 (founder, ronda 6: «B, un solo dueño en cada cruce»): **CAJERA** vende una tarjeta con el aparato en «Caja principal»
+     * (su puerta pasó ahí) → **DUEÑO** pasa el aparato a «Ninguna» → ella toca «Cobrar» en la cuenta. El cobro usa la caja que el
+     * aparato tiene AL COBRAR, como Square: cae en «Sin caja» (límite declarado) y nada truena.
      */
-    @Test fun `P1 el cobro con caja heredada revisa esa caja y la congela aunque el aparato este en otra`() = runTest {
+    @Test fun `P1 venta empezada en la principal con el aparato cambiado a Ninguna cobra sin caja y nada truena`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
         conCajaDelAparato(principal)
-        assertTrue(viewModel.pasaLaPuertaDeLaCaja("apertura-1", cajaDelCobro = "caja-barra"))
-        coVerify(exactly = 1) { puerta.revisar("caja-barra") }
-        coVerify(exactly = 0) { puerta.revisar() }
-        viewModel.startPaymentFlow(otroImporte(), apertura = "apertura-1")
-        assertEquals("caja-barra", viewModel.cajaDelAparatoDelCobro)
+        coEvery { puerta.revisar() } answers {
+            com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(cajaVigente?.paraElCobro, com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
+        }
+        coEvery { puerta.sesionDelCobro("NINGUNA") } returns null // como la puerta de verdad: «Ninguna» no lleva gaveta
+        cajaVigente = com.avoqado.pos.cashdrawer.data.CajaDelAparato(nombre = "Ninguna", ninguna = true)
+        assertTrue(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
+        coVerify(exactly = 0) { puerta.revisar(any()) }
+        viewModel.setSplitConfig("CUSTOMAMOUNT", customAmountCents = 4000)
+        viewModel.startPaymentFlow(CartState(items = listOf(
+            CartItem(id = "p40", type = CartItemType.ProductItem("product-40"), name = "Producto A", unitPrice = 4000),
+        )), customerId = "customer-A", apertura = "apertura-1")
+        viewModel.submitTip(0)
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        assertEquals("NINGUNA", viewModel.cajaDelAparatoDelCobro)
+        viewModel.processCashPayment(4000); finishCash()
+        assertEquals("NINGUNA", rows.values.single().cajaDelCobro)
+        assertNull("sin gaveta", rows.values.single().cashDrawerSessionId)
+        assertTrue("la principal no recibe la venta", ventasDelCajon().isEmpty())
     }
 
     @Test fun `provisional legacy manual keeps method without fabricated tender`() = runTest {

@@ -367,16 +367,11 @@ class PaymentFlowViewModel @Inject constructor(
      * de pantalla). true = cobra; false = la pantalla pinta [puertaDeLaCajaEnPantalla] y no empieza nada. La misma apertura ya en
      * curso no vuelve a preguntar (girar la pantalla), y no hay segunda revisión al confirmar el efectivo. Nunca espera a la red.
      */
-    suspend fun pasaLaPuertaDeLaCaja(apertura: String?, cajaDelCobro: String? = null): Boolean {
-        val heredada = cajaDelCobro?.takeIf { it.isNotBlank() }
-        val hoja = hojaDeLaCaja ?: run {
-            if (heredada != null) cajaRevisada = apertura?.let { it to heredada }
-            return true
-        }
+    suspend fun pasaLaPuertaDeLaCaja(apertura: String?): Boolean {
+        val hoja = hojaDeLaCaja ?: return true
         if (apertura != null && apertura == aperturaEnCurso) return true
-        // vc-r3-final #8: una venta que ya pasó una puerta (la venta de tarjetas) se revisa y se congela con ESA caja, no la de hoy.
-        val revision = (if (heredada != null) hoja.revisarConLaCaja(apertura, heredada) { _cajaAbiertaDesdeElCobro.value++ }
-            else hoja.revisar(apertura) { _cajaAbiertaDesdeElCobro.value++ }) ?: return false
+        // vc-r5 #4: siempre la caja del aparato AL COBRAR (como Square), también en la cuenta de una venta de tarjetas.
+        val revision = hoja.revisar(apertura) { _cajaAbiertaDesdeElCobro.value++ } ?: return false
         cajaRevisada = apertura?.let { it to revision.cajaDelCobro }
         return true
     }

@@ -12,11 +12,6 @@ import kotlinx.serialization.json.*
     val deMostrador: Boolean = false,
     /** Tienda híbrida (A1): cobro con saldo de un folio de la bandeja. Al confirmarse deja la marca «aquí ya se cobró con saldo». */
     val deFolio: Boolean = false,
-    /**
-     * vc-r3-final #8: la caja del aparato con que la puerta dejó pasar esta venta (`cajaDelCobro`: `PRINCIPAL`, `NINGUNA` o el id). Su
-     * cobro la hereda, también al reanudarla. null = sin puerta o venta de antes: el cobro revisa la caja de hoy, como antes.
-     */
-    val cajaDelCobro: String? = null,
 ) { override fun toString() = "SolicitudDeTarjeta(****)" }
 object SolicitudesDeTarjeta {
     const val TOPE = 50

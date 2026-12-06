@@ -147,15 +147,6 @@ class CobroDeCuentaViewModel @Inject constructor(
     private val aviso = MutableStateFlow<String?>(null)
     val mensaje = aviso.asStateFlow()
     val solicitudes = store.solicitudes
-
-    /**
-     * vc-r4 #3: la caja con que se cobra esta cuenta. La que trae la entrada (la venta de tarjetas en curso) manda; si no trae ninguna
-     * («Pedidos», el plano, el checkout), la que quedó guardada en la venta de tarjetas de ESTA cuenta y sucursal (vc-r3-final #8). null
-     * = ninguna: el cobro revisa la caja de hoy, como siempre.
-     */
-    fun cajaDelCobro(orderId: String, pasada: String?): String? = pasada?.takeIf { it.isNotBlank() } ?: storage.venueId?.let { venue ->
-        store.delNegocio(venue).firstOrNull { it.tipo == "GIFT_CARD_SALE" && it.orderId == orderId }?.cajaDelCobro?.takeIf { it.isNotBlank() }
-    }
     val venueActual: String? get() = storage.venueId
     val puedeCobrar: Boolean get() = roles.hasVenuePermission("payments:create")
     val puedeCancelar: Boolean get() = roles.hasVenuePermission("orders:cancel-unpaid")
@@ -781,8 +772,6 @@ fun CobroDeCuentaScreen(
      * el mismo número del botón). No consulta la red. null = como siempre.
      */
     saldoSinRed: Int? = null,
-    /** vc-r3-final #8: la caja con que una puerta anterior ya dejó pasar esta venta (la venta de tarjetas); el cobro revisa ESA. */
-    cajaDelCobro: String? = null,
 ) {
     if (saldoSinRed != null) { CobroDesdeLaCopia(orderId, saldoSinRed, onSalir, viewModel); return }
     val conectado by viewModel.conectado.collectAsState()
@@ -815,13 +804,11 @@ fun CobroDeCuentaScreen(
         }
         val cuenta = detalle
         val cents = cuenta?.let(::restanteCents)
-        // vc-r4 #3: cualquier entrada que reanuda una venta de tarjetas cobra con la caja guardada en ella.
-        val cajaDeLaCuenta = remember(orderId, cajaDelCobro) { viewModel.cajaDelCobro(orderId, cajaDelCobro) }
         if (cobrar && cuenta != null && cents != null && (cents > 0 || cierraEnCero(cuenta))) {
             val cart = remember(cuenta.id, cents) { CartState(items = listOf(CartItem(
                 type = CartItemType.CustomAmount, name = if (cuenta.esCuentaDeTarjetas) TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Saldo pendiente", unitPrice = cents))) }
             PaymentFlowScreen(cartState = cart, resumeOrderId = cuenta.id,
-                cuentaDeTarjetas = cuenta.esCuentaDeTarjetas, desdeCuentasAbiertas = true, cajaDelCobro = cajaDeLaCuenta,
+                cuentaDeTarjetas = cuenta.esCuentaDeTarjetas, desdeCuentasAbiertas = true,
                 // D13: la foto de antes de leer esta cuenta, con los pagos que trajo ESTA misma cuenta (de donde sale el saldo que se cobra);
                 // lo que llegue después lo frena la puerta del efectivo.
                 dineroConocido = viewModel.dineroConocido.copy(pagosContados = cuenta.payments.filter { it.status == "COMPLETED" }.map { it.id }.toSet()),
@@ -896,14 +883,13 @@ private fun CobroDesdeLaCopia(orderId: String, cents: Int, onSalir: (CierreDeCue
         }
         val cart = remember(orderId, cents) { CartState(items = listOf(CartItem(
             type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = cents))) }
-        val cajaDeLaCuenta = remember(orderId) { viewModel.cajaDelCobro(orderId, null) } // vc-r4 #3
         // Como el cobro en línea: si se resolvió un cobro anterior de OTRA venta, este cobro se cierra y su aviso se queda a la vista.
         avisoLocal?.let { texto ->
             Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
                 AvoqadoFullscreenHeader(title = "Cuenta abierta", onNav = { salir() }, showDivider = true)
                 Text(texto, Modifier.padding(AvoqadoTheme.spacing.lg))
             }
-        } ?: PaymentFlowScreen(cartState = cart, resumeOrderId = orderId, desdeCuentasAbiertas = true, cajaDelCobro = cajaDeLaCuenta,
+        } ?: PaymentFlowScreen(cartState = cart, resumeOrderId = orderId, desdeCuentasAbiertas = true,
             origen = com.avoqado.pos.payment.domain.OrigenDelCobro.CUENTA_ABIERTA_DESDE_LA_COPIA,
             antesDeRecibirEfectivo = { viewModel.revalidarCobroSinRed(orderId, cents) },
             alNoPasarLaPuerta = viewModel::alNoPasarLaPuerta,

@@ -44,7 +44,6 @@ fun VenderTarjetaScreen(
     }
     val scope = rememberCoroutineScope()
     var cuenta by rememberSaveable { mutableStateOf<String?>(null) }
-    var cajaDelCobro by rememberSaveable { mutableStateOf<String?>(null) }
     var mensaje by rememberSaveable { mutableStateOf<String?>(null) }
     var montos by rememberSaveable { mutableStateOf(listOf("")) }
     val invalidos = form.invalidos(ajustes)
@@ -58,7 +57,7 @@ fun VenderTarjetaScreen(
     )
     LaunchedEffect(estado) {
         when (val e = estado) {
-            is VenderTarjetaViewModel.Estado.Cobro -> { cajaDelCobro = e.cajaDelCobro; cuenta = e.orderId }
+            is VenderTarjetaViewModel.Estado.Cobro -> cuenta = e.orderId
             is VenderTarjetaViewModel.Estado.ResultadoPendiente -> onResultadoPendiente(e.orderId)
             else -> Unit
         }
@@ -154,7 +153,7 @@ fun VenderTarjetaScreen(
         }
     }
     cuenta?.let { id ->
-        CobroDeCuentaScreen(orderId = id, cajaDelCobro = cajaDelCobro, onSalir = { cierre ->
+        CobroDeCuentaScreen(orderId = id, onSalir = { cierre ->
             cuenta = null
             if (cierre == com.avoqado.pos.payment.presentation.CierreDeCuenta.PAGADA) onResultadoPendiente(id)
             if (cierre == com.avoqado.pos.payment.presentation.CierreDeCuenta.CANCELADA) onCuentaCancelada()
