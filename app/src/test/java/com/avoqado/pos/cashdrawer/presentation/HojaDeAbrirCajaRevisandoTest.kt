@@ -29,7 +29,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class HojaDeAbrirCajaRevisandoTest {
 
-    private val antes = EfectivoAntesDeAbrir(32_600, 1_796_483_460_000L, deEsteAparato = false)
+    private val antes = EfectivoAntesDeAbrir(32_600, 1_796_483_460_000L)
 
     private fun puerta(respuesta: suspend () -> EfectivoAntesDeAbrir?) = mockk<PuertaDelCobro>().also { p ->
         coEvery { p.revisar() } returns PuertaDelCobro.Revision("PRINCIPAL", DecisionDeCaja.PedirAbrir("Caja principal"))

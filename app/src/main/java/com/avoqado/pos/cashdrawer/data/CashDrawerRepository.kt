@@ -276,7 +276,7 @@ internal fun OkHttpClient.leerConTope(request: Request): Response =
 
 /**
  * Task 16: tope de la lectura de «lo cobrado antes de abrir» para la hoja «Abrir caja». La hoja sale AL MOMENTO y la línea llega
- * después; si el SERVIDOR no contesta en este tiempo, la línea sale con lo de la cola del aparato (o no sale).
+ * después; si el SERVIDOR no contesta en este tiempo, la hoja va sin línea (vc-r4 #4).
  */
 internal const val TOPE_ANTES_DE_ABRIR_S = 4L
 
@@ -1294,42 +1294,18 @@ class CashDrawerRepository @Inject constructor(
         runCatching { pendientesDe(sucursal).any { it.kind == "OPEN" && it.sessionId == sesion && it.rechazadaEn == null } }.getOrDefault(false)
 
     /**
-     * Lo cobrado en efectivo en la caja del aparato antes de abrirla hoy, para la hoja «Abrir caja «X»»: lo que diga el SERVIDOR
-     * (`/current.efectivoAntesDeAbrir`, con un tope corto) y, si no contesta, lo que este aparato cobró sin caja hoy y sigue en su
-     * cola. null = nada, o no se sabe (la hoja va sin línea). Nunca lanza.
+     * Lo cobrado en efectivo en la caja del aparato antes de abrirla hoy, para la hoja «Abrir caja «X»»: SÓLO lo que diga el SERVIDOR
+     * (`/current.efectivoAntesDeAbrir`, con un tope corto). La app no suma lo de su cola (vc-r4 #4, founder: opción C): eso lo suma el
+     * SERVIDOR cuando le llega. null = nada, o no contestó (la hoja va sin línea). Nunca lanza.
      */
     suspend fun efectivoAntesDeAbrir(): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? = runCatching {
         val sucursal = venueId
         if (sucursal.isBlank() || enNinguna()) return@runCatching null
-        val delCobro = cajaDelAparato()?.paraElCobro ?: CAJA_PRINCIPAL
-        val delServidor = runCatching { leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL) }.getOrNull()
-        val enLaCola = runCatching { pendingCashSales.efectivoSinCajaDeHoy(sucursal, delCobro, inicioDelDiaDeNegocio(reloj())) }.getOrNull()
-        juntarAntesDeAbrir(delServidor?.let { it.valor }, servidorContesto = delServidor != null, enLaCola)
+        leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL)
     }.getOrNull()
 
-    /**
-     * vc-r3-final #2 (D): lo del SERVIDOR más lo que ESTE aparato todavía tiene en la cola (el SERVIDOR aún no lo ve). Lo de la cola se
-     * marca aparte para que la hoja no diga «se suman solos» de algo que sigue sin subir. Sin respuesta del SERVIDOR, sólo la cola.
-     * ponytail: un cobro que está subiendo justo ahora puede contarse en los dos lados unos segundos (sólo es el texto de la hoja).
-     */
-    private fun juntarAntesDeAbrir(
-        delServidor: com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir?,
-        servidorContesto: Boolean,
-        enLaCola: Pair<Int, Long>?,
-    ): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? {
-        val (colaCents, colaDesde) = enLaCola ?: return delServidor.takeIf { servidorContesto }
-        if (delServidor == null) return com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(colaCents, colaDesde, deEsteAparato = true)
-        return delServidor.copy(
-            cents = delServidor.cents + colaCents,
-            desdeMillis = minOf(delServidor.desdeMillis, colaDesde),
-            enLaColaCents = colaCents,
-        )
-    }
-
-    /** La respuesta del SERVIDOR a «¿qué se cobró antes de abrir?» (`valor` null = nada). null = no contestó a tiempo. */
-    private class AntesDeAbrirDelServidor(val valor: com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir?)
-
-    private suspend fun leerAntesDeAbrir(sucursal: String, caja: String): AntesDeAbrirDelServidor? {
+    /** La respuesta del SERVIDOR a «¿qué se cobró antes de abrir?». null = nada, o no contestó a tiempo. */
+    private suspend fun leerAntesDeAbrir(sucursal: String, caja: String): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? {
         val request = Request.Builder()
             .url("${baseUrlDe(sucursal)}/current".toHttpUrl().newBuilder().addQueryParameter("caja", caja).build())
             .get()
@@ -1340,11 +1316,11 @@ class CashDrawerRepository @Inject constructor(
         }
         if (code !in 200..299 || body.isBlank()) return null
         val raiz = json.parseToJsonElement(body).jsonObject
-        val antes = raiz["efectivoAntesDeAbrir"] as? JsonObject ?: return AntesDeAbrirDelServidor(null)
-        val cents = antes["cents"]?.jsonPrimitive?.doubleOrNull?.roundToInt() ?: return AntesDeAbrirDelServidor(null)
+        val antes = raiz["efectivoAntesDeAbrir"] as? JsonObject ?: return null
+        val cents = antes["cents"]?.jsonPrimitive?.doubleOrNull?.roundToInt() ?: return null
         val desde = antes["desde"]?.jsonPrimitive?.content?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
-            ?: return AntesDeAbrirDelServidor(null)
-        return AntesDeAbrirDelServidor(com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(cents, desde, deEsteAparato = false))
+            ?: return null
+        return com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(cents, desde)
     }
 
     // MARK: - Tender breakdown (corte de caja — all payment methods, not just cash)

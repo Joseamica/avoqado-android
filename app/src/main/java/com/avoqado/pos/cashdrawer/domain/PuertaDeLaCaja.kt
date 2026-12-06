@@ -78,15 +78,7 @@ object PuertaDeLaCaja {
         if (antes == null || antes.cents <= 0) return null
         val monto = formatMoneyFromCents(antes.cents)
         val hora = horaCorta(antes.desdeMillis, zona)
-        // vc-r3-final #2 (D): «se suman solos» sólo si el SERVIDOR ya los tiene; lo que sigue en la cola se suma al subir.
-        return when {
-            antes.deEsteAparato ->
-                "Este aparato ya cobró $monto en efectivo antes de abrir (desde las $hora). Se suman a la caja al subir y no cambian tu fondo: cuéntalo sin esos $monto."
-            antes.enLaColaCents > 0 ->
-                "Hoy ya se cobraron $monto en efectivo en esta caja antes de abrir (desde las $hora); ${formatMoneyFromCents(antes.enLaColaCents)} de este aparato se suman al subir. No cambian tu fondo: cuéntalo sin esos $monto."
-            else ->
-                "Hoy ya se cobraron $monto en efectivo en esta caja antes de abrir (desde las $hora). Se suman solos: cuenta el fondo sin esos $monto."
-        }
+        return "Hoy ya se cobraron $monto en efectivo en esta caja antes de abrir (desde las $hora). Se suman solos: cuenta el fondo sin esos $monto."
     }
 
     /** El nombre del campo del fondo: «Fondo (sin los $X)» si hay algo antes de abrir; si no, null (la hoja deja el suyo). */
@@ -99,8 +91,7 @@ object PuertaDeLaCaja {
 }
 
 /**
- * Lo cobrado en efectivo en esta caja antes de abrirla hoy: del SERVIDOR (`/current.efectivoAntesDeAbrir`) más lo que este aparato aún
- * tiene en la cola. [deEsteAparato]: todo viene de la cola (el SERVIDOR no contestó o no tenía nada). [enLaColaCents]: con respuesta
- * del SERVIDOR, la parte de [cents] que todavía no sube (vc-r3-final #2).
+ * Lo cobrado en efectivo en esta caja antes de abrirla hoy, tal como lo dice el SERVIDOR (`/current.efectivoAntesDeAbrir`). La app no
+ * le suma lo de su cola (vc-r4 #4, founder: opción C).
  */
-data class EfectivoAntesDeAbrir(val cents: Int, val desdeMillis: Long, val deEsteAparato: Boolean, val enLaColaCents: Int = 0)
+data class EfectivoAntesDeAbrir(val cents: Int, val desdeMillis: Long)

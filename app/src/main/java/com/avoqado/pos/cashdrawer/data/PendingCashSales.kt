@@ -319,42 +319,6 @@ class PendingCashSales @Inject constructor(
     }
 
     /**
-     * Task 16 (hz:de3ca3e4:D1): lo que ESTE aparato cobró en efectivo SIN caja (sin `cashDrawerSessionId`) desde [desdeMillis] en la
-     * caja [cajaDelCobro] (`PRINCIPAL` o el id; una fila sin caja anotada, de antes de varias cajas, cuenta como la principal) y que
-     * sigue en sus colas. Es la línea «Este aparato ya cobró…» de la hoja «Abrir caja» cuando el SERVIDOR no contesta. Devuelve
-     * (centavos, hora del primero) o null si no hay nada. Sólo efectivo puro (ni tipos del catálogo ni métodos a mano).
-     */
-    suspend fun efectivoSinCajaDeHoy(venueId: String, cajaDelCobro: String, desdeMillis: Long): Pair<Int, Long>? {
-        fun esDeLaCaja(caja: String?) = (caja?.takeIf { it.isNotBlank() } ?: CAJA_PRINCIPAL) == cajaDelCobro
-        var cents = 0
-        var desde: Long? = null
-        fun sumar(total: Int, hora: Long) {
-            if (total <= 0) return
-            cents += total
-            desde = desde?.let { minOf(it, hora) } ?: hora
-        }
-        pendingPaymentDao.forVenue(venueId)
-            .filter { todaviaPuedeSubir(it) && it.method == METODO_EFECTIVO && it.tenderTypeId == null }
-            .filter { it.cashDrawerSessionId.isNullOrBlank() && it.createdAt >= desdeMillis && esDeLaCaja(it.cajaDelCobro) }
-            .forEach { sumar(it.amountCents + it.tipCents + it.cashRoundingCents, it.createdAt) }
-        intentDao.pendingPayloads(venueId, SyncIntentTypes.PAY_CASH)
-            .filter { it.createdAt >= desdeMillis && it.q15Reason == null && cajaDelPayload(it.payloadJson) == null }
-            .forEach { pendiente ->
-                runCatching {
-                    val obj = json.parseToJsonElement(pendiente.payloadJson) as JsonObject
-                    if (obj["method"] != null || obj["tenderTypeId"] != null) return@runCatching
-                    if (!esDeLaCaja(obj["cajaDelCobro"]?.jsonPrimitive?.contentOrNull)) return@runCatching
-                    sumar(
-                        (obj["amountCents"]?.jsonPrimitive?.intOrNull ?: 0) + (obj["tipCents"]?.jsonPrimitive?.intOrNull ?: 0) +
-                            (obj["cashRoundingCents"]?.jsonPrimitive?.intOrNull ?: 0),
-                        pendiente.createdAt,
-                    )
-                }
-            }
-        return desde?.let { cents to it }
-    }
-
-    /**
      * La poda del alias (`CashDrawerRepository.aliasTrasPodar`): toda caja que nombra algo que todavía se puede mandar — los
      * cobros en cualquier estado menos SYNCED (FAILED incluido: el gerente lo reintenta, Codex r3 #4) y los `PAY_CASH` /
      * `OPEN_TABLE` pendientes del outbox.

@@ -44,8 +44,8 @@ class HojaDeAbrirCaja(
             val abriendo: Boolean = false,
             val error: String? = null,
             /**
-             * vc-r3-final #4: todavía no se sabe lo cobrado antes de abrir (la consulta tiene su tope de 4 s y, sin respuesta, la cola
-             * del aparato). Mientras, el botón dice «Revisando…» y no abre: la CAJERA no puede meter en el fondo lo que se suma solo.
+             * vc-r3-final #4: todavía no se sabe lo cobrado antes de abrir (la consulta al SERVIDOR tiene su tope de 4 s; sin respuesta,
+             * sin línea). Mientras, el botón dice «Revisando…» y no abre: la CAJERA no puede meter en el fondo lo que se suma solo.
              */
             val revisando: Boolean = true,
         ) : Estado {
@@ -119,7 +119,7 @@ class HojaDeAbrirCaja(
     /**
      * La línea «antes de abrir» llega DESPUÉS de pintar la hoja: la puerta no espera a la red. Con o sin línea, al llegar la respuesta
      * (o vencer el tope) el botón se habilita (vc-r3-final #4). El repositorio ya pone el tope de 4 s a la consulta y, sin respuesta,
-     * usa la cola del aparato; [TOPE_DE_LA_REVISION_MS] es el cinturón para que la hoja nunca se quede en «Revisando…».
+     * la hoja va sin línea (vc-r4 #4); [TOPE_DE_LA_REVISION_MS] es el cinturón para que la hoja nunca se quede en «Revisando…».
      */
     private fun cargarLoDeAntes(llave: Any?) {
         scope.launch {

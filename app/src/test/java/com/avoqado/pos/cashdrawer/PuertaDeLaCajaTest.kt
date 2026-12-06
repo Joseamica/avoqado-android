@@ -77,21 +77,12 @@ class PuertaDeLaCajaTest {
     fun `la linea antes de abrir y el campo del fondo con los textos exactos`() {
         val zona = ZoneId.of("America/Mexico_City")
         val a911 = ZonedDateTime.of(2026, 12, 5, 9, 11, 0, 0, zona).toInstant().toEpochMilli()
-        val delServidor = EfectivoAntesDeAbrir(32_600, a911, deEsteAparato = false)
+        val delServidor = EfectivoAntesDeAbrir(32_600, a911)
         assertEquals(
             "Hoy ya se cobraron \$326.00 en efectivo en esta caja antes de abrir (desde las 9:11). Se suman solos: cuenta el fondo sin esos \$326.00.",
             PuertaDeLaCaja.lineaAntesDeAbrir(delServidor, zona),
         )
         assertEquals("Fondo (sin los \$326.00)", PuertaDeLaCaja.etiquetaDelFondo(delServidor))
-        // vc-r3-final #2 (D): lo que sigue en la cola no «se suma solo»: se suma al subir y no cambia el fondo.
-        assertEquals(
-            "Este aparato ya cobró \$326.00 en efectivo antes de abrir (desde las 9:11). Se suman a la caja al subir y no cambian tu fondo: cuéntalo sin esos \$326.00.",
-            PuertaDeLaCaja.lineaAntesDeAbrir(delServidor.copy(deEsteAparato = true), zona),
-        )
-        assertEquals(
-            "Hoy ya se cobraron \$326.00 en efectivo en esta caja antes de abrir (desde las 9:11); \$100.00 de este aparato se suman al subir. No cambian tu fondo: cuéntalo sin esos \$326.00.",
-            PuertaDeLaCaja.lineaAntesDeAbrir(delServidor.copy(enLaColaCents = 10_000), zona),
-        )
         assertNull("sin dato, sin línea", PuertaDeLaCaja.lineaAntesDeAbrir(null, zona))
         assertNull(PuertaDeLaCaja.etiquetaDelFondo(null))
     }
@@ -362,66 +353,46 @@ class PuertaDeLaCajaTest {
     // MARK: - Lo cobrado antes de abrir (la línea de la hoja)
 
     @Test
-    fun `antes de abrir - lo dice el servidor y, si no contesta, lo de la cola de este aparato`() = runTest {
+    fun `antes de abrir - lo dice el servidor y, si no contesta, sin linea`() = runTest {
         val dao = FakeCashDrawerDao()
         val store = almacen().apply { delSondeo(VENUE_ID, principal) }
         val conServidor = repo(dao, store, client = cashDrawerClient(
             "/cash-drawer/current" to """{"success":true,"data":null,"caja":{"id":null,"nombre":"Caja principal","ninguna":false},""" +
                 """"efectivoAntesDeAbrir":{"cents":32600,"desde":"2026-12-05T15:11:00.000Z"},"ultimaCerradaId":null}""",
         ))
-        assertEquals(EfectivoAntesDeAbrir(32_600, 1_796_483_460_000L, deEsteAparato = false), conServidor.efectivoAntesDeAbrir())
+        assertEquals(EfectivoAntesDeAbrir(32_600, 1_796_483_460_000L), conServidor.efectivoAntesDeAbrir())
 
         val sinNada = repo(dao, store, client = cashDrawerClient(
             "/cash-drawer/current" to """{"success":true,"data":null,"efectivoAntesDeAbrir":null}""",
         ))
         assertNull("el servidor dice que nada: sin línea", sinNada.efectivoAntesDeAbrir())
 
-        val cola = sinCobrosEnCola().also { coEvery { it.efectivoSinCajaDeHoy(VENUE_ID, "PRINCIPAL", any()) } returns (5_000 to 123L) }
-        val sinRed = repo(dao, store, pendientes = cola)
-        assertEquals(EfectivoAntesDeAbrir(5_000, 123L, deEsteAparato = true), sinRed.efectivoAntesDeAbrir())
+        assertNull("sin respuesta del SERVIDOR, sin línea", repo(dao, store).efectivoAntesDeAbrir())
 
-        // vc-r3-final #2 (D): con respuesta del SERVIDOR, lo que sigue en la cola se suma aparte (el SERVIDOR aún no lo ve).
-        val conServidorYCola = repo(dao, store, pendientes = cola, client = cashDrawerClient(
+        val ningunaStore = almacen().apply { delSondeo(VENUE_ID, ninguna) }
+        assertNull("«Ninguna» no tiene hoja", repo(dao, ningunaStore, client = cashDrawerClient(
+            "/cash-drawer/current" to """{"success":true,"data":null,"efectivoAntesDeAbrir":{"cents":32600,"desde":"2026-12-05T15:11:00.000Z"}}""",
+        )).efectivoAntesDeAbrir())
+    }
+
+    /**
+     * vc-r4 #4 (founder, opción C): **CAJERA** cobró $326 en efectivo con la caja cerrada; el SERVIDOR ya lo tiene y la fila sigue en la
+     * cola de este aparato → abre la hoja «Abrir caja» → el SERVIDOR dice $326. La hoja dice $326, no $652: la app nueva no suma lo de
+     * su cola (eso lo suma sólo el SERVIDOR). Sin respuesta del SERVIDOR, la hoja va sin línea.
+     */
+    @Test
+    fun `antes de abrir la hoja usa solo lo que dice el servidor aunque la cola tenga lo mismo`() = runTest {
+        val dao = FakeCashDrawerDao()
+        val store = almacen().apply { delSondeo(VENUE_ID, principal) }
+        val cola = colaDeCobros(cobros = listOf(
+            cobroEncolado("antes", 32_600, createdAt = System.currentTimeMillis() - 1_000).copy(cajaDelCobro = "PRINCIPAL"),
+        ))
+        val conServidor = repo(dao, store, pendientes = cola, client = cashDrawerClient(
             "/cash-drawer/current" to """{"success":true,"data":null,"caja":{"id":null,"nombre":"Caja principal","ninguna":false},""" +
                 """"efectivoAntesDeAbrir":{"cents":32600,"desde":"2026-12-05T15:11:00.000Z"},"ultimaCerradaId":null}""",
         ))
-        assertEquals(EfectivoAntesDeAbrir(37_600, 123L, deEsteAparato = false, enLaColaCents = 5_000), conServidorYCola.efectivoAntesDeAbrir())
-        val servidorSinNadaYCola = repo(dao, store, pendientes = cola, client = cashDrawerClient(
-            "/cash-drawer/current" to """{"success":true,"data":null,"efectivoAntesDeAbrir":null}""",
-        ))
-        assertEquals(EfectivoAntesDeAbrir(5_000, 123L, deEsteAparato = true), servidorSinNadaYCola.efectivoAntesDeAbrir())
-
-        val ningunaStore = almacen().apply { delSondeo(VENUE_ID, ninguna) }
-        assertNull("«Ninguna» no tiene hoja", repo(dao, ningunaStore, pendientes = cola).efectivoAntesDeAbrir())
-    }
-
-    @Test
-    fun `efectivo sin caja de hoy - solo el efectivo puro de esta caja, sin gaveta y desde el inicio del dia`() = runTest {
-        val desde = 1_000_000L
-        fun cobro(id: String, cents: Int, creado: Long = desde + 10, caja: String? = "PRINCIPAL", sesion: String? = null,
-                  metodo: String = "CASH", tender: String? = null) = PendingPaymentEntity(
-            id = id, venueId = VENUE_ID, staffId = "staff-1", amountCents = cents, tipCents = 0, method = metodo, paymentType = "FAST",
-            createdAt = creado, cajaDelCobro = caja, cashDrawerSessionId = sesion, tenderTypeId = tender,
-        )
-        val pagos = mockk<PendingPaymentDao> {
-            coEvery { forVenue(VENUE_ID) } returns listOf(
-                cobro("a", 30_000, creado = desde + 50),
-                cobro("b", 2_600, creado = desde + 20, caja = null), // de antes de varias cajas: cuenta como la principal
-                cobro("c", 9_999, sesion = "s1"),
-                cobro("d", 9_999, caja = "caja-barra"),
-                cobro("e", 9_999, creado = desde - 1),
-                cobro("f", 9_999, metodo = "CARD"),
-                cobro("g", 9_999, tender = "tipo-1"),
-            )
-        }
-        val intents = mockk<SyncIntentDao> {
-            coEvery { pendingPayloads(VENUE_ID, any()) } returns listOf(
-                SyncIntentPayload("""{"amountCents":1000,"tipCents":0,"cajaDelCobro":"PRINCIPAL"}""", createdAt = desde + 5, id = "i1"),
-                SyncIntentPayload("""{"amountCents":1000,"cashDrawerSessionId":"s1","cajaDelCobro":"PRINCIPAL"}""", createdAt = desde + 5, id = "i2"),
-            )
-        }
-        assertEquals(33_600 to desde + 5, PendingCashSales(intents, pagos).efectivoSinCajaDeHoy(VENUE_ID, "PRINCIPAL", desde))
-        assertNull(PendingCashSales(intents, pagos).efectivoSinCajaDeHoy(VENUE_ID, "caja-terraza", desde))
+        assertEquals("la hoja dice \$326, no \$652", 32_600, conServidor.efectivoAntesDeAbrir()?.cents)
+        assertNull("sin respuesta del SERVIDOR, sin línea", repo(dao, store, pendientes = cola).efectivoAntesDeAbrir())
     }
 
     @Test
