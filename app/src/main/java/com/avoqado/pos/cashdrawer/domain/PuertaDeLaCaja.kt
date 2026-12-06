@@ -59,8 +59,8 @@ object PuertaDeLaCaja {
         sondeo: CajaDelAparato?,
         sesionEnRoom: String?,
         aperturaLocalGana: Boolean,
-        esLaDeRoom: (String) -> Boolean = { it == sesionEnRoom },
         cierreLocalGana: Boolean = false,
+        esLaDeRoom: (String) -> Boolean = { it == sesionEnRoom },
     ): String? {
         if (sesionEnRoom != null && aperturaLocalGana) return sesionEnRoom
         if (sondeo == null || sondeo.ninguna || normal(sondeo.id) != normal(cajaId)) return sesionEnRoom

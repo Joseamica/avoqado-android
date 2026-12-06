@@ -67,6 +67,8 @@ class PuertaDeLaCajaTest {
         assertEquals("abierta en otro aparato: la del sondeo", "s9", PuertaDeLaCaja.sesionVigente(null, abiertaS9, null, false))
         assertEquals("la de Room si es la misma (su alias)", "local-1",
             PuertaDeLaCaja.sesionVigente(null, abiertaS9, "local-1", false) { it == "s9" })
+        assertNull("vc-r3-final #1: un cierre local más nuevo que la respuesta le gana a su «abierta»",
+            PuertaDeLaCaja.sesionVigente(null, abiertaS9, null, false, cierreLocalGana = true))
     }
 
     // MARK: - La línea «antes de abrir»
