@@ -55,7 +55,8 @@ data class Discount(
     val requiresApproval: Boolean = false,
     /**
      * D19 (hz:a3cf9914:D19): «Compra mínima» del catálogo, en PESOS (`null` o ausente = sin mínimo). Bajo el mínimo el descuento de
-     * cuenta no rebaja ni viaja ([com.avoqado.pos.pos.presentation.cart.CartState.orderDiscountCents]); el SERVIDOR lo vuelve a revisar.
+     * cuenta no rebaja ni viaja ([com.avoqado.pos.pos.presentation.cart.CartState.orderDiscountCents]). Rumbo A (founder, 6-dic): el
+     * carrito es la única autoridad para esta versión y las siguientes; el SERVIDOR sólo lo revisa a las versiones de antes de D19.
      */
     val minPurchaseAmount: Double? = null,
 ) {
