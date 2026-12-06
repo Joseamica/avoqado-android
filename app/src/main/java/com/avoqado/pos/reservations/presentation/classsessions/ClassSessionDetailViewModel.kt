@@ -72,9 +72,7 @@ class ClassSessionDetailViewModel @Inject constructor(
      * `init` y las regresaría a `false` con la primera lectura en camino.
      */
     private var leyendo = false
-    private var leyendoEnFondo = false
     private var otraLectura = false
-    private var otraEnPrimerPlano = false
     private var clientesEnCamino = false
     private var clientesFaltanPorLaRed = false
 
@@ -159,9 +157,6 @@ class ClassSessionDetailViewModel @Inject constructor(
         // en «Reintentar» no abren dos PIN de gerente.
         if (leyendo) {
             otraLectura = true
-            // Si la persona toca mientras va una lectura SOLA, la que sigue va en primer plano (puede pedir el PIN, una vez;
-            // Codex r6 #4). Si la que va ya es suya, la que sigue va sola: no abre un segundo PIN.
-            if (!background && leyendoEnFondo) otraEnPrimerPlano = true
             return
         }
         leyendo = true
@@ -170,16 +165,22 @@ class ClassSessionDetailViewModel @Inject constructor(
             try {
                 do {
                     otraLectura = false
-                    otraEnPrimerPlano = false
-                    leyendoEnFondo = enFondo
                     repository.fetchOne(sessionId, background = enFondo).fold(onSuccess = ::mostrar, onFailure = ::avisar)
-                    enFondo = !otraEnPrimerPlano
+                    enFondo = true
                 } while (otraLectura)
             } finally {
                 leyendo = false
             }
         }
     }
+
+    /**
+     * «Reintentar» del aviso: en segundo plano, así que NUNCA abre el PIN de gerente. La persona puede cambiarse de pestaña
+     * (la app guarda este ViewModel vivo) o salir antes de la respuesta, y un PIN encima de «Cobrar» o del Calendario no es lo
+     * que pidió (Codex r5 #2, r6 #4, r9, r10). Si de verdad le falta un permiso, lo dice el aviso, y el PIN sale al volver a
+     * abrir la clase, como antes de D3.
+     */
+    fun reintentar() = refresh(background = true)
 
     private fun mostrar(clase: ClassSession) {
         // D1: una clase cancelada no se reactiva (también si sólo lo dijo el 409 de «Sí llegó»).

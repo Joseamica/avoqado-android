@@ -146,7 +146,7 @@ fun ClassSessionDetailScreen(
         val s = session
         val a = aviso
         if (s == null) {
-            CargandoOAviso(a, onReintentar = { viewModel.refresh() }, modifier = Modifier.padding(padding))
+            CargandoOAviso(a, onReintentar = viewModel::reintentar, modifier = Modifier.padding(padding))
         } else {
             Column(Modifier.padding(padding).fillMaxSize()) {
                 Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
@@ -519,7 +519,7 @@ fun ClassSessionEditScreen(
         val s = session
         if (s == null) {
             // D3: sin la clase, nada que editar: «Cargando clase...» o el fallo con «Reintentar».
-            CargandoOAviso(aviso, onReintentar = { viewModel.refresh() }, modifier = Modifier.padding(padding))
+            CargandoOAviso(aviso, onReintentar = viewModel::reintentar, modifier = Modifier.padding(padding))
         } else Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(AvoqadoTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg),

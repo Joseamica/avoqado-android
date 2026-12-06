@@ -136,15 +136,16 @@ class ClassSessionDetalleSinRedTest {
     }
 
     @Test
-    fun `Reintentar vuelve a pedir la clase y, sin red, sigue diciendo lo mismo`() = runTest(scheduler) {
+    fun `Reintentar vuelve a pedir la clase en segundo plano (nunca abre el PIN) y, sin red, sigue diciendo lo mismo`() = runTest(scheduler) {
         coEvery { repo.fetchOne("s1", any()) } returns sinRed
         val vm = vm()
         advanceUntilIdle()
 
-        vm.refresh()
+        vm.reintentar()
         advanceUntilIdle()
 
-        coVerify(exactly = 2) { repo.fetchOne("s1", false) }
+        coVerify(exactly = 1) { repo.fetchOne("s1", false) } // sólo la de abrir la clase puede pedir el PIN
+        coVerify(exactly = 2) { repo.fetchOne("s1", true) } // la recarga sola + «Reintentar»
         assertNull(vm.session.value)
         assertEquals(ClassSessionDetailViewModel.SIN_RED, vm.aviso.value?.texto)
     }
@@ -192,23 +193,22 @@ class ClassSessionDetalleSinRedTest {
     }
 
     @Test
-    fun `una lectura a la vez - dos toques en Reintentar y un cambio, una sola lectura mas al terminar y en segundo plano`() = runTest(scheduler) {
+    fun `una lectura a la vez - dos toques en Reintentar y un cambio, una sola lectura mas al terminar`() = runTest(scheduler) {
         coEvery { repo.fetchOne("s1", any()) } returns sinRed
         servidor.value = false // sin la bandera, la recarga sola no se mete en la cuenta
         val vm = vm()
         advanceUntilIdle()
         val enCamino = CompletableDeferred<Result<ClassSession>>()
-        coEvery { repo.fetchOne("s1", false) } coAnswers { enCamino.await() }
-        coEvery { repo.fetchOne("s1", true) } returns sinRed
+        coEvery { repo.fetchOne("s1", true) } coAnswers { enCamino.await() } coAndThen { sinRed }
 
-        vm.refresh() // «Reintentar»
-        vm.refresh() // «Reintentar» otra vez: no sale otra en primer plano (otro PIN)
+        vm.reintentar()
+        vm.reintentar() // otra vez: no sale otra a la vez
         vm.refresh(background = true) // un cambio
         enCamino.complete(sinRed)
         advanceUntilIdle()
 
-        coVerify(exactly = 2) { repo.fetchOne("s1", false) } // la de abrir + el primer «Reintentar»
-        coVerify(exactly = 1) { repo.fetchOne("s1", true) } // UNA más por los otros dos, sin PIN
+        coVerify(exactly = 1) { repo.fetchOne("s1", false) } // la de abrir
+        coVerify(exactly = 2) { repo.fetchOne("s1", true) } // el primer «Reintentar» + UNA más por los otros dos
     }
 
     @Test
@@ -255,25 +255,6 @@ class ClassSessionDetalleSinRedTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) { clientes.fetchCustomers(any(), any()) }
-    }
-
-    @Test
-    fun `un toque en Reintentar mientras va la recarga sola - la siguiente va en primer plano, una sola vez`() = runTest(scheduler) {
-        coEvery { repo.fetchOne("s1", any()) } returns sinRed
-        servidor.value = false
-        val vm = vm()
-        advanceUntilIdle()
-        val sola = CompletableDeferred<Result<ClassSession>>()
-        coEvery { repo.fetchOne("s1", true) } coAnswers { sola.await() }
-
-        vm.refresh(background = true) // la recarga sola (la red volvió)
-        vm.refresh() // RECEPCIÓN toca «Reintentar»: puede pedir el PIN
-        vm.refresh() // y otra vez: no es un segundo PIN
-        sola.complete(sinRed)
-        advanceUntilIdle()
-
-        coVerify(exactly = 2) { repo.fetchOne("s1", false) } // la de abrir + UNA por los toques
-        coVerify(exactly = 1) { repo.fetchOne("s1", true) }
     }
 
     @Test
