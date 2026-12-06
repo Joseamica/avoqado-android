@@ -887,4 +887,74 @@ class Q16VentaSinRedTest {
             f.service.stop()
         }
     }
+
+    // Codex r5 #1: un tropiezo al leer las pausas no borra el despertar: vuelve a leer a los 30 s.
+    @Test fun `C25 si leer las pausas falla una vez el despertar vuelve a leer y la sube`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            var tropiezos = 1
+            coEvery { f.dao.pendientesConReintentos() } answers {
+                if (tropiezos-- > 0) throw IllegalStateException("disco ocupado")
+                f.query("SELECT * FROM pending_payments WHERE syncStatus='PENDING' AND retryCount>0").map(f::decode)
+            }
+            runBlocking { f.service.primera() } // el 408, y la lectura del despertar truena
+            falso.rechazosDelCamino.clear()
+            f.avanzar(reloj, 29_999L)
+            assertEquals("PENDING", f.row(key)["syncStatus"])
+            f.avanzar(reloj, 1L)
+            assertEquals("vuelve a leer a los 30 s y la sube, sin esperar al reloj de 15 min", "SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
+        }
+    }
+
+    // Codex r5 #2: una pasada que arranca justo al vencer la pausa (antes de que corra el despertar) y truena antes de leer la cola no se
+    // traga el reintento: esa pausa sigue sin atender y la pide el finalizador.
+    @Test fun `C26 una pasada que arranca al vencer la pausa y falla antes de leer la cola no se traga el reintento`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() }
+            falso.rechazosDelCamino.clear()
+            var falla = true
+            coEvery { f.dao.deleteSynced(any()) } coAnswers { if (falla) { falla = false; throw IllegalStateException("disco ocupado") } }
+            reloj.advanceTimeBy(2_000L) // vence la pausa; el despertar todavía no corre
+            runBlocking { f.service.syncNow(); f.service.esperarSincronizacionActualQ16() } // otra venta: una pasada que truena al limpiar
+            f.avanzar(reloj, 0L)
+            assertEquals("SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
+        }
+    }
+
+    // Codex r5 #5: decide con la hora de DESPUÉS de leer la cola: si leer tarda más de lo que le faltaba a la pausa, despierta al terminar.
+    @Test fun `C27 si leer la cola tarda mas que la pausa la sube al terminar de leer`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            var demora = 0L // cada lectura de las pausas tarda 3 s de reloj de pared
+            f.service.ahora = { 1_800_000_000_000L + reloj.currentTime + demora }
+            coEvery { f.dao.pendientesConReintentos() } answers {
+                demora += 3_000L
+                f.query("SELECT * FROM pending_payments WHERE syncStatus='PENDING' AND retryCount>0").map(f::decode)
+            }
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            coEvery { f.dao.incrementRetry(any(), any()) } answers {
+                f.sql("UPDATE pending_payments SET syncStatus='PENDING',retryCount=retryCount+1,lastRetryAt=:t WHERE id=:id",
+                    mapOf("id" to firstArg<String>(), "t" to secondArg<Long>()))
+                falso.rechazosDelCamino.clear(); Unit // el intermediario ya contesta bien
+            }
+            runBlocking { f.service.primera() }
+            f.avanzar(reloj, 0L) // sin mover el reloj virtual
+            assertEquals(1, f.intentos(key))
+            assertEquals("SYNCED", f.row(key)["syncStatus"])
+            f.service.stop()
+        }
+    }
 }

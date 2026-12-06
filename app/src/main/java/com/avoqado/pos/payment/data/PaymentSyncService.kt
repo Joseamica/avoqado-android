@@ -323,8 +323,14 @@ class PaymentSyncService @Inject constructor(
     )
     private var timerJob: Job? = null
     private var connectivityJob: Job? = null
-    /** hz:77672fb6:D6: el despertar de la cola ([reprogramarDespertar]). No guarda ninguna hora: la lee de la base cada vez. */
+    /** hz:77672fb6:D6: el despertar de la cola ([reprogramarDespertar]). No guarda la hora de ninguna pausa: la lee de la base cada vez. */
     private var despertarJob: Job? = null
+    /**
+     * D6: hasta qué hora (reloj de [ahora]) cada pausa vencida ya pidió su pasada. No dice cuándo vence una pausa (eso sólo lo dice la
+     * fila): sólo evita pedir dos veces por el mismo vencimiento (Codex r5 #3) o volver a pedir por una fila que una barrera detiene.
+     * Avanza sólo cuando el despertar pide la pasada, bajo el candado. Vuelve a 0 al arrancar el servicio.
+     */
+    private var atendidoHasta = 0L
 
     /**
      * D67 (Codex r3 #1, misma familia por tercera vez): la generación de sesión con que arrancó la pasada. Los envíos de la cola
@@ -424,6 +430,7 @@ class PaymentSyncService @Inject constructor(
         // terminar ésa: ver `invokeOnCompletion` en [syncNow]).
         if (isStarted) { syncNow(); return }
         isStarted = true
+        atendidoHasta = 0L
         Log.d(TAG, "Starting payment sync service")
 
         val scope = syncScope
@@ -517,64 +524,65 @@ class PaymentSyncService @Inject constructor(
      *
      * Un solo reloj (founder, tras 4 rondas de Codex con la hora guardada en memoria, que se perdía, la heredaba otra persona o se
      * corría con la hora del aparato): la pausa vive sólo en la fila (`retryCount`, `lastRetryAt`) y el despertar la lee de la base.
-     * - Lo reprograma el FINALIZADOR de cada pasada, también la que falla, la cancelada o la reemplazada (Codex r4 #1): cancela el
-     *   anterior y lee la base de nuevo. Mientras corre una pasada no hace falta: ésa puede intentar la fila y al terminar reprograma.
-     * - Si una pausa venció mientras corría la pasada que termina (al guardar su intento, Codex r1 #3, o detrás de su corte), pide
-     *   otra enseguida; si no, duerme hasta la pausa más próxima y al despertar vuelve a leer la base.
-     * - Al vencer pide UNA pasada de siempre con [syncNow], como el reloj de 15 min, sólo si sigue siendo el despertar vigente
-     *   (r2 #3), hay red y el SERVIDOR está vivo (r1 #4, r2 #4) y no hay otra pasada (r1 #5: ésa reprograma al terminar). Sin red ni
+     * - Lo reprograma el FINALIZADOR de cada pasada, bajo el mismo candado con que suelta el turno (Codex r5 #3 y #4), también la que
+     *   falla, la cancelada o la que otra reemplazó (r4 #1): cancela el anterior y lee la base de nuevo.
+     * - Decide bajo el candado y con la hora de DESPUÉS de leer (r5 #5). Si hay una pausa vencida que todavía no pidió su pasada
+     *   ([atendidoHasta]), la pide; si no, duerme hasta la más próxima y vuelve a leer. Si leer falla, vuelve a intentar en 30 s (r5 #1).
+     * - Pide UNA pasada de siempre con [syncNow], como el reloj de 15 min, sólo si sigue vigente (r2 #3), hay red y el SERVIDOR está
+     *   vivo (r1 #4, r2 #4) y no hay ninguna pasada, ni una ya terminada cuyo finalizador no ha corrido (r1 #5, r3 #2, r5 #4): ésa
+     *   reprograma al terminar. Si no la pide, la pausa sigue sin atender (r5 #2): la próxima lectura la vuelve a considerar. Sin red ni
      *   SERVIDOR no insiste: lo cubre el aviso de reconexión.
-     * - Sin tormenta: cada pausa la crea un intento contado (con tope, luego «por revisar») y cada pausa vencida pide a lo más una
-     *   pasada; si una barrera le impide a esa pasada intentar la fila, ya no se vuelve a pedir.
+     * - Sin tormenta: cada pausa la crea un intento contado (con tope, luego «por revisar») y cada vencimiento pide a lo más una pasada;
+     *   si una barrera le impide a esa pasada intentar la fila, ya no se vuelve a pedir.
      *
      * Con otra persona adentro se porta como el reloj de 15 min: la pasada sale con la sesión vigente y D80 la sella. Si la hora del
      * aparato se atrasó y el último intento quedó en el futuro, la fila no cuenta como en pausa (Codex apps r7 #2): el despertar no la
      * cuenta y la intenta la siguiente pasada de siempre.
-     *
-     * [desde]: cuándo empezó la pasada que termina; lo que venció antes ya lo vio ella.
      */
     @Synchronized
-    private fun reprogramarDespertar(desde: Long, scope: CoroutineScope, cycle: Long) {
+    private fun reprogramarDespertar(scope: CoroutineScope, cycle: Long) {
         if (!isStarted || syncCycle != cycle || syncScope !== scope) return
         despertarJob?.cancel()
-        // UNDISPATCHED: lee la base y arma su espera AQUÍ, antes de que nadie vea terminada la pasada.
+        // UNDISPATCHED: empieza a leer AQUÍ, antes de que nadie vea terminada la pasada.
         despertarJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            var visto = desde
             while (true) {
-                val ahora = ahora()
-                val falta = try {
-                    faltaParaDespertar(visto, ahora)
+                val filas = try {
+                    dao.pendientesConReintentos()
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (e: Exception) { Log.e(TAG, "El despertar no pudo leer la cola: ${e.message}"); null } ?: return@launch
-                if (falta > 0) { delay(falta); visto = ahora; continue }
-                synchronized(this@PaymentSyncService) {
+                catch (e: Exception) { Log.e(TAG, "El despertar no pudo leer la cola: ${e.message}"); delay(MAX_BACKOFF_MS); continue }
+                val falta = synchronized(this@PaymentSyncService) {
                     // Sigue siendo el vigente: cada reprogramación, `stop()` y el cambio de alcance lo cancelan bajo este candado. No se
-                    // compara con [despertarJob]: si la pausa ya venció, esto corre antes de que `launch` lo devuelva.
-                    if (isActive && isStarted && syncCycle == cycle && syncScope === scope && syncJob?.isActive != true &&
-                        connectivityMonitor.isConnected.value && connectivityMonitor.isServerReachable.value
-                    ) {
+                    // compara con [despertarJob]: la primera vuelta corre antes de que `launch` lo devuelva.
+                    if (!isActive || !isStarted || syncCycle != cycle || syncScope !== scope) return@launch
+                    val ahora = ahora()
+                    if (atendidoHasta > ahora) atendidoHasta = ahora // la hora del aparato se atrasó
+                    val falta = faltaParaDespertar(filas, atendidoHasta, ahora) ?: return@launch
+                    if (falta > 0) return@synchronized falta
+                    if (syncJob == null && connectivityMonitor.isConnected.value && connectivityMonitor.isServerReachable.value) {
+                        atendidoHasta = ahora
                         Log.d(TAG, "⏰ Venció la pausa entre reintentos: la cola se despierta sola")
                         syncNow()
                     }
+                    return@launch
                 }
-                return@launch
+                delay(falta)
             }
         }
     }
 
     /**
-     * D6: cuánto le falta a la pausa más próxima de una venta pendiente (ms), `0` si alguna venció después de [visto] y hasta [ahora], o
-     * `null` si no hay ninguna por atender. Lee la base: lo único que dice si una venta está en su pausa es su fila.
+     * D6: cuánto le falta a la pausa más próxima de [filas] (ms), `0` si alguna venció después de [atendido] y hasta [ahora], o `null`
+     * si no hay ninguna por atender. Lo único que dice si una venta está en su pausa es su fila.
      */
-    private suspend fun faltaParaDespertar(visto: Long, ahora: Long): Long? {
+    private fun faltaParaDespertar(filas: List<PendingPaymentEntity>, atendido: Long, ahora: Long): Long? {
         var falta: Long? = null
-        for (fila in dao.pendientesConReintentos()) {
+        for (fila in filas) {
             val ultimo = fila.lastRetryAt ?: continue
             if (ultimo > ahora) continue // hora del aparato atrasada: no es pausa (ver arriba)
             val vence = ultimo + calculateBackoff(fila.retryCount)
             val esta = when {
                 vence > ahora -> vence - ahora
-                vence > visto -> 0L
+                vence > atendido -> 0L
                 else -> continue
             }
             falta = minOf(falta ?: esta, esta)
@@ -775,7 +783,6 @@ class PaymentSyncService @Inject constructor(
         syncRequested = null
         val sello = secureStorage.generacion
         selloDeLaPasada = sello
-        val desde = ahora() // D6: lo que venza desde aquí lo atiende el despertar que reprograma su finalizador
         // Install the owner and completion hook before the body can finish, even on an immediate dispatcher.
         // D80: la pasada lleva su sello en el contexto ([com.avoqado.pos.core.data.network.PasadaConSello]): el replay del cajón y
         // el outbox de Mesas que corre aquí mandan con la MISMA sesión que sus cobros, no con la de quien entre a media pasada.
@@ -846,19 +853,21 @@ class PaymentSyncService @Inject constructor(
         job.invokeOnCompletion { cause ->
             synchronized(this@PaymentSyncService) {
                 // stop/new owner may already have replaced it; an old finalizer owns nothing now.
-                if (syncJob !== job) return@synchronized
-                syncJob = null
-                // D80: despierta la pasada que pidió la sesión VIGENTE, aunque no sea la de la pasada que termina (entró otra persona y
-                // pidió la suya con `start()`). Un pedido de una sesión que ya salió no despierta nada, como antes.
-                val pedida = syncRequested
-                val wake = pedida != null && syncContext() == pedida && cause == null && !job.isCancelled &&
-                    syncScope === scope && scope.isActive && syncCycle == cycle
-                syncRequested = null
-                // The Job is REALLY completed and released here, never merely in its still-active finally.
-                if (wake) syncNow()
+                if (syncJob === job) {
+                    syncJob = null
+                    // D80: despierta la pasada que pidió la sesión VIGENTE, aunque no sea la de la pasada que termina (entró otra persona y
+                    // pidió la suya con `start()`). Un pedido de una sesión que ya salió no despierta nada, como antes.
+                    val pedida = syncRequested
+                    val wake = pedida != null && syncContext() == pedida && cause == null && !job.isCancelled &&
+                        syncScope === scope && scope.isActive && syncCycle == cycle
+                    syncRequested = null
+                    // The Job is REALLY completed and released here, never merely in its still-active finally.
+                    if (wake) syncNow()
+                }
+                // D6: bajo el MISMO candado que suelta el turno (Codex r5 #3 y #4), y también si otra pasada ya la reemplazó (r4 #1):
+                // cancela el despertar anterior y vuelve a leer la base.
+                reprogramarDespertar(scope, cycle)
             }
-            // D6: siempre, también si otra pasada ya la reemplazó (Codex r4 #1): el despertar vuelve a leer la base.
-            reprogramarDespertar(desde, scope, cycle)
         }
         job.start()
     }
