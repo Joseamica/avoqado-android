@@ -18,6 +18,9 @@ class CortesiaDelCatalogoTest {
         assertEquals("Cortesía · toda la cuenta", cortesia(150.0).valorEnDisponibles)
     }
 
+    @Test fun `en Disponibles una cortesia con tope dice hasta cuanto regala`() =
+        assertEquals("Cortesía · hasta $200.00", cortesia(100.0, tope = 200.0).valorEnDisponibles)
+
     @Test fun `en Disponibles un porcentaje y un fijo siguen igual`() {
         assertEquals("10%", Discount(id = "p", name = "p", value = 10.0, type = "PERCENTAGE").valorEnDisponibles)
         assertEquals("$100.00", Discount(id = "f", name = "f", value = 100.0, type = "FIXED_AMOUNT").valorEnDisponibles)

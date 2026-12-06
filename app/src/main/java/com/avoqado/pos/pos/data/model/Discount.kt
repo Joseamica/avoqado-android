@@ -96,8 +96,14 @@ data class Discount(
     /**
      * Lo que se lee debajo del nombre en «Descuentos › Disponibles» de MESAS (hz:a3cf9914:D14). Una cortesía dice lo que hace en
      * lugar de un importe: antes salía su `value` como pesos («$100.00» o «$0.00») y al aplicarla se descontaba la cuenta entera.
+     * Con tope en el catálogo, el SERVIDOR regala lo que queda hasta ese tope (D13): entonces dice «hasta $X».
      */
-    val valorEnDisponibles: String get() = if (esCortesia) "Cortesía · toda la cuenta" else displayValue
+    val valorEnDisponibles: String
+        get() = when {
+            !esCortesia -> displayValue
+            maxDiscountAmount != null -> "Cortesía · hasta ${formatMoney(maxDiscountAmount)}"
+            else -> "Cortesía · toda la cuenta"
+        }
 
     /**
      * Per-item applicability check used by the cart's item-level discount
