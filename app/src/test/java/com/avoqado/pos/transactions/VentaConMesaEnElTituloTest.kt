@@ -54,12 +54,6 @@ class VentaConMesaEnElTituloTest {
         assertEquals("Mesa 5", Transaction(id = "p13", amount = 80.0, orderType = "DINE_IN", tableNumber = "5").mesaVisible)
     }
 
-    @Test fun `Codex r1 - una mesa quitada del plano se ve con el numero con que se vendio`() {
-        assertEquals("Mesa 5", Transaction(id = "p14", tableNumber = "5 (archivada)").mesaVisible)
-        assertEquals("Mesa 5", Transaction(id = "p15", tableNumber = "5 (archivada 2)").mesaVisible)
-        assertEquals("Bar 1", Transaction(id = "p16", tableNumber = "Bar 1 (archivada)").mesaVisible)
-    }
-
     @Test fun `Codex r1 - dos tiempos con el mismo nombre pero distinto lugar no se juntan`() {
         val venta = Transaction(
             id = "p17",

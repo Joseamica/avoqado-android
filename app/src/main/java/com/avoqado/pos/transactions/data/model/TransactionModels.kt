@@ -230,13 +230,12 @@ data class Transaction(
     /**
      * Ventas (founder, 5-dic): la mesa o la cuenta de la venta, con la regla del plano («Mesa 5», «Bar 1», la ficha «Juan»). Null si
      * no fue en el local (mostrador, para llevar —también la que empezó en una mesa—, SERVIDOR viejo): el título queda como antes.
-     * Una mesa que el dueño quitó del plano se guarda como «5 (archivada)»: se enseña con el número con que se vendió (Codex r1 #2).
+     * Una mesa que el dueño quitó del plano ya llega del SERVIDOR con el número con que se vendió («5», no «5 (archivada)»).
      */
     val mesaVisible: String?
         get() = if (orderType != null && orderType != "DINE_IN") null
         else etiqueta?.trim()?.takeIf { it.isNotEmpty() }
-            ?: tableNumber?.replace(MARCA_DE_ARCHIVADA, "")?.trim()?.takeIf { it.isNotEmpty() }
-                ?.let { com.avoqado.pos.tables.domain.etiquetaDeMesa(it) }
+            ?: tableNumber?.trim()?.takeIf { it.isNotEmpty() }?.let { com.avoqado.pos.tables.domain.etiquetaDeMesa(it) }
 
     /** El renglón de la lista de Ventas: «$450.00 · Mesa 5». El importe va primero para que un nombre largo se corte y él no. */
     val tituloEnLaLista: String get() = listOfNotNull(totalDisplay, mesaVisible).joinToString(" · ")
@@ -323,9 +322,6 @@ data class Transaction(
     val dateShortDisplay: String?
         get() = parsedDateTime?.format(DateTimeFormatter.ofPattern("dd/MM/yy, HH:mm"))
 }
-
-/** La marca con que el plano libera el número de una mesa quitada: «5 (archivada)», «5 (archivada 2)». */
-private val MARCA_DE_ARCHIVADA = Regex("""\s*\(archivada(?: \d+)?\)$""")
 
 @Serializable
 data class TransactionItem(
