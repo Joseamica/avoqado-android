@@ -29,6 +29,11 @@ class UndoNoShowFlow(
     private val timezone: (venueId: String?) -> String?,
     /** El SERVIDOR dijo que ya no aplica (otra persona la corrigió o cambió de estado): la pantalla se vuelve a leer. */
     private val onStale: suspend () -> Unit = {},
+    /** El SERVIDOR dijo que la clase de esta reserva se canceló: la pantalla lo marca aunque la recarga falle. */
+    private val onClassCancelled: () -> Unit = {},
+    /** La pantalla ya sabe que la clase se canceló: una vista previa que llega tarde no abre la confirmación. */
+    private val classCancelled: () -> Boolean = { false },
+    // Va último: las pantallas lo pasan como lambda final.
     private val onUndone: suspend (UndoNoShowResult) -> Unit = {},
 ) {
     /** [venueId]: la sucursal contra la que va el POST (la del aviso de la franja; null = la de la sesión). */
@@ -70,16 +75,21 @@ class UndoNoShowFlow(
             val preview = repository.previewUndoNoShow(reservationId, venueId)
             val plan = preview.getOrNull()
             if (plan == null) {
-                _ui.value = failed(reservationId, venueId, preview.exceptionOrNull())
+                // Si ya se sabe que la clase se canceló, eso es lo que se dice (no «vuelve a tocar» un botón que ya no está).
+                _ui.value = if (classCancelled()) claseCancelada() else failed(reservationId, venueId, preview.exceptionOrNull())
                 return@launch
             }
             val t = title ?: repository.fetchOne(reservationId, venueId).getOrNull()?.let { UndoNoShowTexts.title(it, timezone(venueId)) }
                 ?: UndoNoShowTexts.TITLE_FALLBACK
-            _ui.value = Ui(
-                prompt = Prompt(reservationId, t, UndoNoShowTexts.rows(plan), plan.pending.map(UndoNoShowTexts::pending), venueId),
-            )
+            _ui.value = if (classCancelled()) {
+                claseCancelada()
+            } else {
+                Ui(prompt = Prompt(reservationId, t, UndoNoShowTexts.rows(plan), plan.pending.map(UndoNoShowTexts::pending), venueId))
+            }
         }
     }
+
+    private fun claseCancelada() = Ui(notice = Notice(UndoNoShowTexts.ERROR_TITLE, UndoNoShowTexts.CLASS_CANCELLED))
 
     fun confirm() {
         val now = _ui.value
@@ -100,6 +110,9 @@ class UndoNoShowFlow(
     }
 
     companion object {
+        /** 409 del SERVIDOR: la clase de esta reserva se canceló; su `message` ya viene en español. */
+        private const val CLASE_CANCELADA = "RESERVATION_NOT_CHECKINABLE"
+
         /**
          * «Marcar resuelto» que no salió: sin red o la red se cortó ⇒ en ámbar con el texto de «Marcar resuelto» sin red
          * (el de corte nombra «Sí llegó»); otro rechazo ⇒ título y texto humanizado. Nunca el texto crudo en rojo.
@@ -112,6 +125,11 @@ class UndoNoShowFlow(
             }
     }
 
+    /** La clase se canceló con la confirmación abierta: se cierra (si ya va en camino, su resultado se ve) (hz:3306cf47:D1). */
+    fun closePrompt() {
+        _ui.update { if (it.busyId != null) it else it.copy(prompt = null) }
+    }
+
     /** Cerrar lo que esté a la vista (no mientras algo va en camino: su resultado tiene que verse). */
     fun dismiss() {
         _ui.update { if (it.busyId != null) it else Ui() }
@@ -121,6 +139,14 @@ class UndoNoShowFlow(
         if (e is ReservationApiException && e.code == "NO_SHOW_UNDO_PASS_BOOKING") return Ui(blocked = UndoNoShowTexts.PASS_BOOKING)
         if (e is ReservationRepository.OfflineRequiredException) {
             return Ui(notice = Notice(UndoNoShowTexts.OFFLINE_TITLE, e.message, warning = true))
+        }
+        // La clase se canceló (D17 del SERVIDOR): sólo sale con la reserva todavía en «No asistió», así que no hay corrección
+        // perdida que buscar. Se dice de una vez con su motivo, que viene en español (hz:3306cf47:D1).
+        if (e is ReservationApiException && e.status == 409 && e.code == CLASE_CANCELADA) {
+            onClassCancelled()
+            repository.notifyChanged()
+            onStale()
+            return Ui(notice = Notice(UndoNoShowTexts.ERROR_TITLE, ServerErrorText.humanize(e.message)))
         }
         // Antes de decir nada se vuelve a leer: la respuesta pudo perderse con la corrección ya hecha, u otro aparato o
         // el kiosco la corrigió (el 409 NOT_APPLICABLE). Si ya está «Llegó» con su corrección, eso es lo que pasó.
