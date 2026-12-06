@@ -151,6 +151,9 @@ object TextosPedidosEnLinea {
     const val SIN_RESULTADOS_AYUDA = "Si ya venció o ya se pagó, revisa «Por entregar». Si venció, cóbralo en «Cobrar» como venta normal."
     // Codex r3 #1: sin red la lista es la copia del aparato; el folio pudo pagarse o cambiar. Nunca se sugiere la venta normal.
     const val SIN_RESULTADOS_SIN_CONEXION = "Sin conexión: la lista puede estar vieja. Búscalo otra vez al volver la conexión."
+    // Codex r4 #1 (rumbo A): con la sección de guardados a la vista, la «venta normal» sólo se sugiere cuando el SERVIDOR ya contestó
+    // la búsqueda de ESE texto; mientras espera o si falló, esto.
+    const val SIN_RESULTADOS_SIN_CONFIRMAR = "Falta confirmarlo con el servidor: espera un momento o búscalo otra vez."
 
     // Tienda híbrida (etapa 1, A3) — cobrar y cancelar un folio: iOS debe copiarlos igual.
     const val COBRAR_EN_EFECTIVO = "Cobrar en efectivo"

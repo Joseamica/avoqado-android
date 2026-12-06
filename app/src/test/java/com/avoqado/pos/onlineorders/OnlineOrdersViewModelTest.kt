@@ -1609,6 +1609,25 @@ class OnlineOrdersViewModelTest {
         assertEquals(TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO, vm2.aviso.value)
     }
 
+    @Test
+    fun permisoQuitadoConElCambioDeTotalAbiertoDiceSinPermisoYCierra() = runTest(dispatcher) {
+        // Codex r4: le quitan el permiso con «Cobrar $90.00» a la vista: el toque no se queda en silencio.
+        var puede = true
+        val vm = armarAlLlegar(permisoCobrar = { puede })
+        vm.descubrirPorPagar()
+        val cambio = com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.CambioDeTotal("84.00", "90.00", listOf("PUNTOS"), false)
+        coEvery { repo.yaLlego("g1", null, null) } returns cambio
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals(cambio, vm.cambioDeTotal.value?.cambio)
+
+        puede = false
+        vm.cobrarConElTotalNuevo(vm.cambioDeTotal.value!!); advanceUntilIdleAL()
+        assertNull("el diálogo se cierra", vm.cambioDeTotal.value)
+        assertEquals(TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO, vm.aviso.value)
+        coVerify(exactly = 0) { repo.yaLlego("g1", "90.00", any()) }
+        assertNull(vm.cobroAbierto.value)
+    }
+
     // MARK: - «Se prepara al llegar» · Rumbo A (founder, 5-dic): el SERVIDOR es la única verdad del guardado; la caja no recuerda nada
 
     /** El aviso de toda salida sin confirmar de «Ya llegó» (el texto exacto: tocar «Ya llegó» otra vez es seguro, es idempotente). */

@@ -10,6 +10,7 @@ import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
 import com.avoqado.pos.onlineorders.presentation.EntradaPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.ayudaSinResultados
+import com.avoqado.pos.onlineorders.presentation.busquedaConfirmadaPorElServidor
 import com.avoqado.pos.onlineorders.presentation.entradaDePedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.filtrarGuardados
 import com.avoqado.pos.onlineorders.presentation.nombreDelRenglon
@@ -147,5 +148,20 @@ class AlLlegarTest {
         assertEquals(TextosPedidosEnLinea.SIN_RESULTADOS_SIN_CONEXION, ayudaSinResultados(sinConexion = true, enVivo))
         assertEquals(TextosPedidosEnLinea.SIN_RESULTADOS_SIN_CONEXION, ayudaSinResultados(sinConexion = false, enVivo.copy(guardadoHaceMin = 5)))
         assertFalse(TextosPedidosEnLinea.SIN_RESULTADOS_SIN_CONEXION.contains("venta normal"))
+    }
+
+    @Test
+    fun busquedaSinRespuestaDelServidor_noEncontramosNoSugiereVentaNormal() {
+        val enVivo = lista()
+        // Codex r4 #1: con la red aparente, mientras el SERVIDOR no contesta la búsqueda de ESE texto (esperando o falló).
+        assertEquals(TextosPedidosEnLinea.SIN_RESULTADOS_SIN_CONFIRMAR, ayudaSinResultados(sinConexion = false, enVivo, servidorContesto = false))
+        assertFalse(TextosPedidosEnLinea.SIN_RESULTADOS_SIN_CONFIRMAR.contains("venta normal"))
+        // Sin red gana el texto de sin conexión.
+        assertEquals(TextosPedidosEnLinea.SIN_RESULTADOS_SIN_CONEXION, ayudaSinResultados(sinConexion = true, enVivo, servidorContesto = false))
+        // Con la sección de guardados a la vista, cuenta sólo si ya hay respuesta del SERVIDOR; sin la sección, no se busca allá.
+        val conGuardados = lista(listOf(guardado()))
+        assertFalse(busquedaConfirmadaPorElServidor(conGuardados, coincidencias = null))
+        assertTrue(busquedaConfirmadaPorElServidor(conGuardados, coincidencias = lista()))
+        assertTrue(busquedaConfirmadaPorElServidor(lista(), coincidencias = null))
     }
 }

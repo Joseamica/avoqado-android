@@ -435,6 +435,12 @@ class OnlineOrdersViewModel internal constructor(
     fun cobrarConElTotalNuevo(visto: CambioPendiente) {
         val pendiente = _cambioDeTotal.value ?: return
         if (pendiente != visto) return
+        // Codex r4: si en la espera le quitaron el permiso, «Cobrar $X» no haría nada; se dice por qué y se cierra el diálogo.
+        if (!puedeYaLlego) {
+            _cambioDeTotal.value = null
+            _aviso.value = TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO
+            return
+        }
         if (mandarYaLlego(pendiente.guardado, pendiente.cambio.ahora, pendiente.cambio.quitar)) _cambioDeTotal.value = null
     }
 
