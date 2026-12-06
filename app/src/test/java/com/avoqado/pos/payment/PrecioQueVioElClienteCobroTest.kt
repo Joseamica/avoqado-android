@@ -510,8 +510,8 @@ class PrecioQueVioElClienteCobroTest {
         val carrito = carritoConDosProductos(soloUno = true, precio = 100.0, descuento = diezPorCiento)
         val e1 = carrito.cartState.value.items.single().id
         coEvery { ordenesDelCarrito.enviarPagarDespues(any(), any()) } returns OrderRepository.RespuestaCruda(
-            409, "application/json", null,
-            """{"code":"ORDER_PRICE_CHANGED","message":"El precio cambió.","details":{"priceChanges":[""" +
+            409, "application/json", null, correlationId = "cid",
+            body = """{"code":"ORDER_PRICE_CHANGED","message":"El precio cambió.","details":{"priceChanges":[""" +
                 """{"externalId":"$e1","productId":"p1","productName":"Café","catalogAt":"$catalogo","displayedUnitPriceCents":10000,"unitPriceCents":12500}]}}""",
         )
 

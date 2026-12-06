@@ -124,7 +124,8 @@ class OrderRepository @Inject constructor(
             .build()
         return withContext(Dispatchers.IO) {
             payLaterClient.newCall(request).execute().use {
-                RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty())
+                RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty(),
+                    it.header("X-Correlation-ID"))
             }
         }
     }
@@ -139,7 +140,8 @@ class OrderRepository @Inject constructor(
             .build()
         return withContext(Dispatchers.IO) {
             payLaterClient.newCall(request).execute().use {
-                RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty())
+                RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty(),
+                    it.header("X-Correlation-ID"))
             }
         }
     }
@@ -925,8 +927,14 @@ class OrderRepository @Inject constructor(
          * Cómo se lee la respuesta al crear una cuenta de «Pagar después». PURA. Un 2xx sólo es la cuenta si trae `order.id`
          * (R2-1): la página 200 de un portal no prueba nada y la fila sigue con su llave. El total va en pesos y se compara en
          * centavos; ilegible ⇒ null («importe desconocido»), nunca otra llave.
+         *
+         * hz:77672fb6:D3: un 4xx sólo es [DesenlacePagarDespues.Rechazada] si lo contestó NUESTRA API, con su `X-Correlation-ID`, como al
+         * crear la venta ([esRechazoDeLaApi]). El 404 en JSON de un intermediario no dice que la cuenta no exista (la respuesta del primer
+         * intento pudo perderse): queda pendiente con su llave y la duda. El 403 queda como hoy, con o sin marca (Codex D3 r1 #3): la fila
+         * lo resuelve preguntando por la llave (`PayLaterQueue.trasElRechazo`), y un 403 en JSON que se reintentara abriría el aviso
+         * global de permisos (`ForbiddenInterceptor`) en cada pasada.
          */
-        fun leerPagarDespues(code: Int, contentType: String?, ngrokError: String?, body: String): DesenlacePagarDespues {
+        fun leerPagarDespues(code: Int, contentType: String?, ngrokError: String?, correlationId: String?, body: String): DesenlacePagarDespues {
             if (code in 200..299) {
                 val raiz = runCatching { errorParserJson.parseToJsonElement(body) as? JsonObject }.getOrNull()
                 val orden = (raiz?.get("data") as? JsonObject) ?: (raiz?.get("order") as? JsonObject)
@@ -940,7 +948,7 @@ class OrderRepository @Inject constructor(
             val mensaje = extractErrorMessage(body) ?: "Error al crear orden ($code)"
             if (code == 401) return DesenlacePagarDespues.SesionVencida(mensaje)
             // 5xx, una redirección que no se siguió, 408/429 o un intermediario: nada de eso dice algo de la cuenta.
-            if (code !in 400..499 || isTransient4xx(code, contentType, ngrokError, body)) {
+            if (code !in 400..499 || isTransient4xx(code, contentType, ngrokError, body) || (code != 403 && correlationId.isNullOrBlank())) {
                 return DesenlacePagarDespues.Pendiente("Error $code")
             }
             return DesenlacePagarDespues.Rechazada(code, mensaje, leerCambiosDePrecio(body))
@@ -1170,8 +1178,17 @@ class OrderRepository @Inject constructor(
         }
     }
 
-    /** Lo que contestó el servidor, tal cual (cancelar una orden, crear una de «Pagar después»). */
-    data class RespuestaCruda(val code: Int, val contentType: String?, val ngrokError: String?, val body: String)
+    /**
+     * Lo que contestó el servidor, tal cual (cancelar una orden, crear una de «Pagar después»). [correlationId] es el `X-Correlation-ID`
+     * que el SERVIDOR pone en cada respuesta (hz:77672fb6:D3): sin él, un 4xx no lo contestó nuestra API ([esRechazoDeLaApi]).
+     */
+    data class RespuestaCruda(
+        val code: Int,
+        val contentType: String?,
+        val ngrokError: String?,
+        val body: String,
+        val correlationId: String? = null,
+    )
 
 
     /**
