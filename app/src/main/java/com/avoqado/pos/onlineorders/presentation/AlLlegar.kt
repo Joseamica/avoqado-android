@@ -44,20 +44,9 @@ fun llaveDeYaLlego(guardadoId: String) = LLAVE_YA_LLEGO + guardadoId
 /** Mientras uno va en camino se apagan los demás «Ya llegó», «Cancelar pedido», «Cobrar $X» y el «Cobrar» de los folios. */
 fun hayYaLlegoEnCurso(ocupados: Set<String>): Boolean = ocupados.any { it.startsWith(LLAVE_YA_LLEGO) }
 
-/**
- * «No encontramos»: sin red o con la copia del aparato (`guardadoHaceMin`) sólo el texto de sin conexión (Codex r3 #1). Con la red
- * aparente pero sin que el SERVIDOR haya contestado la búsqueda de ESTE texto ([servidorContesto] false: esperando o falló), tampoco
- * se sugiere la venta normal (Codex r4 #1): esa invitación sólo sale de lo que dijo el SERVIDOR.
- */
-fun ayudaSinResultados(sinConexion: Boolean, lista: ListaPorPagar, servidorContesto: Boolean = true): String = when {
-    sinConexion || lista.guardadoHaceMin != null -> TextosPedidosEnLinea.SIN_RESULTADOS_SIN_CONEXION
-    !servidorContesto -> TextosPedidosEnLinea.SIN_RESULTADOS_SIN_CONFIRMAR
-    else -> TextosPedidosEnLinea.SIN_RESULTADOS_AYUDA
-}
-
-/** ¿Ya contestó el SERVIDOR la búsqueda de guardados de este texto? Sin la sección a la vista no se busca allá: cuenta como sí. */
-fun busquedaConfirmadaPorElServidor(lista: ListaPorPagar?, coincidencias: ListaPorPagar?): Boolean =
-    !seccionAlLlegarVisible(lista) || coincidencias != null
+/** «No encontramos»: sin red o con la copia del aparato (`guardadoHaceMin`) sólo el texto de sin conexión (Codex r3 #1). */
+fun ayudaSinResultados(sinConexion: Boolean, lista: ListaPorPagar): String =
+    if (sinConexion || lista.guardadoHaceMin != null) TextosPedidosEnLinea.SIN_RESULTADOS_SIN_CONEXION else TextosPedidosEnLinea.SIN_RESULTADOS_AYUDA
 
 fun textoDeYaLlego(ocupado: Boolean, sinConexion: Boolean): String = when {
     ocupado -> TextosPedidosEnLinea.ABRIENDO

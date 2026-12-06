@@ -147,13 +147,11 @@ object TextosPedidosEnLinea {
     const val POR_PAGAR_VACIO = "No hay pedidos por pagar"
     const val POR_PAGAR_VACIO_AYUDA = "Cuando alguien pida por el QR, aparece aquí con su folio y su nombre."
     fun sinResultados(texto: String) = "No encontramos «$texto»"
-    // A3 (A2-m5): la clienta que llega tarde — la cajera sabe qué hacer, igual que en la TPV.
-    const val SIN_RESULTADOS_AYUDA = "Si ya venció o ya se pagó, revisa «Por entregar». Si venció, cóbralo en «Cobrar» como venta normal."
+    // A3 (A2-m5) + rumbo A (Codex r5): una búsqueda sin resultados nunca invita a «venta normal» (puede ser una lista vieja o un
+    // folio que se acaba de convertir); esa invitación sólo sale de lo que el SERVIDOR contesta al tocar el folio.
+    const val SIN_RESULTADOS_AYUDA = "Revisa que esté bien escrito. Si ya se pagó, búscalo en «Por entregar»."
     // Codex r3 #1: sin red la lista es la copia del aparato; el folio pudo pagarse o cambiar. Nunca se sugiere la venta normal.
     const val SIN_RESULTADOS_SIN_CONEXION = "Sin conexión: la lista puede estar vieja. Búscalo otra vez al volver la conexión."
-    // Codex r4 #1 (rumbo A): con la sección de guardados a la vista, la «venta normal» sólo se sugiere cuando el SERVIDOR ya contestó
-    // la búsqueda de ESE texto; mientras espera o si falló, esto.
-    const val SIN_RESULTADOS_SIN_CONFIRMAR = "Falta confirmarlo con el servidor: espera un momento o búscalo otra vez."
 
     // Tienda híbrida (etapa 1, A3) — cobrar y cancelar un folio: iOS debe copiarlos igual.
     const val COBRAR_EN_EFECTIVO = "Cobrar en efectivo"

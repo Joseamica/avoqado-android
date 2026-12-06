@@ -348,7 +348,7 @@ internal fun LazyListScope.seccionesDeFolios(
             item(key = "folios-sin-resultados") {
                 Mensaje(
                     TextosPedidosEnLinea.sinResultados(busqueda.trim()),
-                    ayudaSinResultados(sinConexion, lista, busquedaConfirmadaPorElServidor(lista, coincidenciasAlLlegar)),
+                    ayudaSinResultados(sinConexion, lista),
                     "folios-sin-resultados",
                 )
             }
