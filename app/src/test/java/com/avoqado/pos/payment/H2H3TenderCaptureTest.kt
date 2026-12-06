@@ -112,6 +112,7 @@ class H2H3TenderCaptureTest {
      */
     private val puerta = mockk<com.avoqado.pos.cashdrawer.data.PuertaDelCobro>().also { p ->
         coEvery { p.revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(null, com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
+        coEvery { p.revisar(any()) } answers { com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(firstArg(), com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa) }
         coEvery { p.sesionDelCobro(any()) } coAnswers { cashDrawerRepository.getOpenSession()?.id?.takeIf { it.isNotBlank() } }
         coEvery { p.efectivoAntesDeAbrir() } returns null
     }
@@ -615,6 +616,19 @@ class H2H3TenderCaptureTest {
         coEvery { puerta.revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("caja-barra", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
         conCajaDelAparato(principal)
         assertTrue(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
+        viewModel.startPaymentFlow(otroImporte(), apertura = "apertura-1")
+        assertEquals("caja-barra", viewModel.cajaDelAparatoDelCobro)
+    }
+
+    /**
+     * vc-r3-final #8: un cobro que hereda la caja de una puerta anterior («Vender tarjeta» → «Cobro de cuenta») revisa ESA caja y la
+     * congela, aunque el aparato ya esté en otra.
+     */
+    @Test fun `P1 el cobro con caja heredada revisa esa caja y la congela aunque el aparato este en otra`() = runTest {
+        conCajaDelAparato(principal)
+        assertTrue(viewModel.pasaLaPuertaDeLaCaja("apertura-1", cajaDelCobro = "caja-barra"))
+        coVerify(exactly = 1) { puerta.revisar("caja-barra") }
+        coVerify(exactly = 0) { puerta.revisar() }
         viewModel.startPaymentFlow(otroImporte(), apertura = "apertura-1")
         assertEquals("caja-barra", viewModel.cajaDelAparatoDelCobro)
     }

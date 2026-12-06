@@ -159,6 +159,8 @@ fun PaymentFlowScreen(
     saldoLeidoDeLaCuenta: Int? = null,
     /** D39 r10: el efectivo no se guarda en el aparato si se cae la red. Ver `PaymentFlowViewModel.startPaymentFlow`. */
     soloConConexion: Boolean = false,
+    /** vc-r3-final #8: la caja con que una puerta anterior ya dejó pasar esta venta (venta de tarjetas). null = la caja de hoy. */
+    cajaDelCobro: String? = null,
 ) {
     val scopeDeSaldo = rememberCoroutineScope()
     // C5: la máquina de efectivo de esta PC (sólo WINDOWS). null = todo como hoy.
@@ -452,7 +454,7 @@ fun PaymentFlowScreen(
     val cajaAbiertaDesdeElCobro by viewModel.cajaAbiertaDesdeElCobro.collectAsState()
     LaunchedEffect(aperturaDelCobro, cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas, cajaAbiertaDesdeElCobro) {
         if (viewModel.esElCobroEnCurso(aperturaDelCobro)) { aperturaIniciada = true; return@LaunchedEffect }
-        if (!viewModel.pasaLaPuertaDeLaCaja(aperturaDelCobro)) return@LaunchedEffect
+        if (!viewModel.pasaLaPuertaDeLaCaja(aperturaDelCobro, cajaDelCobro)) return@LaunchedEffect
         viewModel.setSplitConfig(
             type = splitConfig.type.toApiSplitType(),
             selectedItemIds = splitConfig.selectedItemIds,

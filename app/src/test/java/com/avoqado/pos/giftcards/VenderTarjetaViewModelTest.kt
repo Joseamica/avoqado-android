@@ -97,6 +97,31 @@ class VenderTarjetaViewModelTest {
         assertEquals("La caja «Caja principal» está cerrada. Pide a un gerente o a la cajera que la abra.", aviso.texto)
     }
 
+    /**
+     * vc-r3-final #8: la caja con que la primera puerta dejó pasar la venta de tarjetas llega hasta el cobro: va en el estado `Cobro`
+     * (la pantalla se la pasa a «Cobro de cuenta») y queda guardada en la solicitud, para que una venta reanudada cobre con la misma.
+     */
+    @Test fun `P1 la caja de la primera puerta llega al cobro y queda guardada para reanudar`() = runBlocking {
+        val puerta = mockk<com.avoqado.pos.cashdrawer.data.PuertaDelCobro> {
+            coEvery { revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(
+                "caja-barra", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa,
+            )
+        }
+        vm()
+        server.enqueue(exito())
+        val primera = VenderTarjetaViewModel(repoActual, store, almacen, red, puerta).also { it.alAbrir("a", ajustes); it.cambiar(form) }
+        primera.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o", "caja-barra"), primera.estado.value)
+        assertEquals("caja-barra", store.delNegocio("a").single().cajaDelCobro)
+
+        // Reanudada desde «Ventas guardadas» (sin primera puerta): la caja guardada, no la de hoy.
+        server.enqueue(s4("PENDING"))
+        val reanudada = VenderTarjetaViewModel(repoActual, store, almacen, red, puerta).also { it.alAbrir("a", ajustes) }
+        assertTrue(reanudada.reanudar(primera.llave))
+        reanudada.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o", "caja-barra"), reanudada.estado.value)
+    }
+
     @Test fun `P1 R8 folio anotado antes del reclamo consulta S4 sin repetir POST ni cuerpo`() = runBlocking {
         val original = pendiente().copy(orderId = null, orderNumber = null, cuerpo = "{ \"original\": \"á €\" }")
         assertTrue(store.guardar(original))

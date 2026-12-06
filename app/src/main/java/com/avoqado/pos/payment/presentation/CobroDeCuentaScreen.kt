@@ -772,6 +772,8 @@ fun CobroDeCuentaScreen(
      * el mismo número del botón). No consulta la red. null = como siempre.
      */
     saldoSinRed: Int? = null,
+    /** vc-r3-final #8: la caja con que una puerta anterior ya dejó pasar esta venta (la venta de tarjetas); el cobro revisa ESA. */
+    cajaDelCobro: String? = null,
 ) {
     if (saldoSinRed != null) { CobroDesdeLaCopia(orderId, saldoSinRed, onSalir, viewModel); return }
     val conectado by viewModel.conectado.collectAsState()
@@ -808,7 +810,7 @@ fun CobroDeCuentaScreen(
             val cart = remember(cuenta.id, cents) { CartState(items = listOf(CartItem(
                 type = CartItemType.CustomAmount, name = if (cuenta.esCuentaDeTarjetas) TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Saldo pendiente", unitPrice = cents))) }
             PaymentFlowScreen(cartState = cart, resumeOrderId = cuenta.id,
-                cuentaDeTarjetas = cuenta.esCuentaDeTarjetas, desdeCuentasAbiertas = true,
+                cuentaDeTarjetas = cuenta.esCuentaDeTarjetas, desdeCuentasAbiertas = true, cajaDelCobro = cajaDelCobro,
                 // D13: la foto de antes de leer esta cuenta, con los pagos que trajo ESTA misma cuenta (de donde sale el saldo que se cobra);
                 // lo que llegue después lo frena la puerta del efectivo.
                 dineroConocido = viewModel.dineroConocido.copy(pagosContados = cuenta.payments.filter { it.status == "COMPLETED" }.map { it.id }.toSet()),

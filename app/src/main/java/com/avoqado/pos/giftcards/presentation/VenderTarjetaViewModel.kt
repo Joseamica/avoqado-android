@@ -40,7 +40,8 @@ import javax.inject.Inject
         data object Editando : Estado
         data object Enviando : Estado
         data class Error(val texto: String) : Estado
-        data class Cobro(val orderId: String) : Estado
+        /** [cajaDelCobro]: la caja con que la puerta dejó pasar la venta (vc-r3-final #8); el cobro la hereda. */
+        data class Cobro(val orderId: String, val cajaDelCobro: String? = null) : Estado
         data class ResultadoPendiente(val orderId: String) : Estado
     }
     private val valor = MutableStateFlow<Estado>(Estado.Editando)
@@ -78,7 +79,7 @@ import javax.inject.Inject
         valor.value = Estado.Editando
         return true
     }
-    private fun mostrarCuenta(venueId: String, orderId: String, estados: List<String?>) {
+    private fun mostrarCuenta(venueId: String, orderId: String, estados: List<String?>, cajaDelCobro: String?) {
         if (almacen.venueId != venueId) { valor.value = Estado.Error(TextosDeTarjetas.SIN_RED); return }
         valor.value = when {
             estados.isNotEmpty() && estados.all { it == "ACTIVE" } -> Estado.ResultadoPendiente(orderId)
@@ -86,7 +87,7 @@ import javax.inject.Inject
                 if (!store.quitar(llave)) Estado.Error(TextosDeTarjetas.NO_SE_PUDO_GUARDAR)
                 else { llave = UUID.randomUUID().toString(); Estado.Editando }
             }
-            else -> Estado.Cobro(orderId)
+            else -> Estado.Cobro(orderId, cajaDelCobro)
         }
     }
     // La pantalla puede dejar de esperar; la creación conserva su dueño hasta terminar.
@@ -103,7 +104,10 @@ import javax.inject.Inject
         // 🔴 Task 16 (M3): la venta NUEVA pasa por la puerta de la caja ANTES de crear su orden (el SERVIDOR le asigna turno con la caja
         // del aparato al crearla). Una ya guardada sigue su camino: su orden ya existe o ya salió. Al abrir, la venta sigue sola.
         val hoja = hojaDeLaCaja
-        if (!estabaGuardada && hoja != null && hoja.revisar(llave) { cobrarDesdePantalla() } == null) return
+        // vc-r3-final #8: la caja con que esta puerta deja pasar la venta viaja con ella hasta el cobro (y queda en la solicitud).
+        val cajaDeLaPuerta = if (!estabaGuardada && hoja != null) {
+            (hoja.revisar(llave) { cobrarDesdePantalla() } ?: return).cajaDelCobro
+        } else null
         val llaveEnVuelo = llave
         if (!store.enVueloDeEsteProceso.add(llaveEnVuelo)) return
         try {
@@ -115,7 +119,7 @@ import javax.inject.Inject
             if (previa?.orderId != null) {
                 valor.value = Estado.Enviando
                 when (val r = repo.cuenta(v, previa.orderId)) {
-                    is Respuesta.Ok -> mostrarCuenta(v, previa.orderId, r.valor.sobres.map { it.status })
+                    is Respuesta.Ok -> mostrarCuenta(v, previa.orderId, r.valor.sobres.map { it.status }, previa.cajaDelCobro)
                     is Respuesta.Rechazo -> valor.value = Estado.Error(r.fallo.message ?: TextosDeTarjetas.SIN_RED)
                     Respuesta.SinRespuesta -> valor.value = Estado.Error(TextosDeTarjetas.SIN_RED)
                 }
@@ -127,7 +131,7 @@ import javax.inject.Inject
                 val nombre = listOfNotNull(almacen.userFirstName, almacen.userLastName).joinToString(" ").trim()
                 SolicitudDeTarjeta(tipo = "GIFT_CARD_SALE", llave = llave, venueId = v,
                     creadaEn = System.currentTimeMillis(), cuerpo = campos.value.cuerpo(llave, autor, nombre),
-                    iniciadoPor = autor, iniciadoPorNombre = nombre).also {
+                    iniciadoPor = autor, iniciadoPorNombre = nombre, cajaDelCobro = cajaDeLaPuerta).also {
                     if (!store.guardar(it)) { valor.value = Estado.Error(TextosDeTarjetas.NO_SE_PUDO_GUARDAR); return }
                 }
             }
@@ -137,7 +141,7 @@ import javax.inject.Inject
                     if (!store.anotarOrden(llave, r.valor.orderId, r.valor.orderNumber)) {
                         valor.value = Estado.Error(TextosDeTarjetas.NO_SE_PUDO_GUARDAR); return
                     }
-                    mostrarCuenta(v, r.valor.orderId, r.valor.sobres.map { it.status })
+                    mostrarCuenta(v, r.valor.orderId, r.valor.sobres.map { it.status }, s.cajaDelCobro)
                 }
                 is Respuesta.Rechazo -> {
                     if (r.fallo.http != 401) store.quitar(llave)
