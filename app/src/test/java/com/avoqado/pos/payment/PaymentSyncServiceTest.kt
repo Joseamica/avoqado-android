@@ -349,6 +349,45 @@ class PaymentSyncServiceTest {
         )
     }
 
+    // hz:77672fb6:D2 (Codex D14 r1 #5): al recrear la venta de un efectivo encolado, un 408/429 o un 4xx de un INTERMEDIARIO
+    // (portal cautivo, proxy, túnel caído) no dice nada de la venta: se reintenta con la MISMA llave (el pedido congelado lleva su
+    // externalId), nunca a revisión. Igual que `handleSyncResult` ya hacía con el /pay.
+
+    @Test
+    fun `P1 recrear la orden con 408 se reintenta, no va a revision`() {
+        val result = PaymentSyncService.classifyOrderCreation(408, """{"message":"Request Timeout"}""", "application/json", null)
+        assertTrue("408 es transitorio: $result", result is PaymentSyncService.OrderResolution.RetryableFailure)
+    }
+
+    @Test
+    fun `P1 recrear la orden con 429 se reintenta, no va a revision`() {
+        val result = PaymentSyncService.classifyOrderCreation(429, """{"message":"Too Many Requests"}""", "application/json", null)
+        assertTrue("429 es transitorio: $result", result is PaymentSyncService.OrderResolution.RetryableFailure)
+    }
+
+    @Test
+    fun `P1 recrear la orden con un 4xx de intermediario se reintenta`() {
+        val html = PaymentSyncService.classifyOrderCreation(403, "<!DOCTYPE html><html>Portal</html>", "text/html; charset=utf-8", null)
+        val ngrok = PaymentSyncService.classifyOrderCreation(404, "Tunnel not found", "text/plain", "ERR_NGROK_3200")
+        val vacio = PaymentSyncService.classifyOrderCreation(400, "", null, null)
+        assertTrue("HTML de un portal: $html", html is PaymentSyncService.OrderResolution.RetryableFailure)
+        assertTrue("túnel caído: $ngrok", ngrok is PaymentSyncService.OrderResolution.RetryableFailure)
+        assertTrue("cuerpo vacío: $vacio", vacio is PaymentSyncService.OrderResolution.RetryableFailure)
+    }
+
+    @Test
+    fun `P1 recrear la orden con un rechazo de negocio de la API sigue yendo a revision`() {
+        val result = PaymentSyncService.classifyOrderCreation(
+            400, """{"success":false,"message":"Producto inexistente"}""", "application/json; charset=utf-8", null)
+        assertTrue("un 4xx JSON de la API es permanente: $result", result is PaymentSyncService.OrderResolution.PermanentFailure)
+    }
+
+    @Test
+    fun `P2 recrear la orden con 401 sigue pausando la cola sin gastar intento`() {
+        val result = PaymentSyncService.classifyOrderCreation(401, "", null, null)
+        assertEquals(PaymentSyncService.OrderResolution.AuthExpired, result)
+    }
+
     // MARK: - Count tracking
 
     @Test

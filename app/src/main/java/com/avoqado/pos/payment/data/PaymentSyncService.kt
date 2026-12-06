@@ -141,7 +141,12 @@ class PaymentSyncService @Inject constructor(
          * read both — OrderRepository.parseCreateOrderResponse learned this on day one and
          * this parser never did, which is why a successful creation looked like a failure.
          */
-        internal fun classifyOrderCreation(code: Int, body: String): OrderResolution = when {
+        internal fun classifyOrderCreation(
+            code: Int,
+            body: String,
+            contentType: String? = null,
+            ngrokError: String? = null,
+        ): OrderResolution = when {
             code in 200..299 -> {
                 val orderId = extractOrderId(body)
                 if (orderId.isNullOrBlank()) {
@@ -154,6 +159,11 @@ class PaymentSyncService @Inject constructor(
                 }
             }
             code == 401 -> OrderResolution.AuthExpired
+            // hz:77672fb6:D2: 408/429 y el 4xx de un INTERMEDIARIO (portal cautivo, proxy, túnel caído) no dicen nada de la venta.
+            // Se reintenta con el MISMO pedido congelado (lleva su externalId: el SERVIDOR deduplica), con el tope de siempre
+            // (MAX_RETRIES → «por revisar»). Mandarlo a revisión al primer intento dejaba el efectivo cobrado sin subir solo.
+            OrderRepository.isTransient4xx(code, contentType, ngrokError, body) ->
+                OrderResolution.RetryableFailure("Respuesta $code de la red, no del servidor de Avoqado")
             code in 400..499 -> OrderResolution.PermanentFailure("Order recreate failed ($code): $body")
             else -> OrderResolution.RetryableFailure("Order recreate server error ($code)")
         }
@@ -1550,15 +1560,19 @@ class PaymentSyncService @Inject constructor(
             .build()
 
         return try {
-            val (code, body) = withContext(Dispatchers.IO) {
+            val (code, body, headers) = withContext(Dispatchers.IO) {
                 val response = client.newCall(request).execute()
-                response.code to (response.body?.string() ?: "")
+                Triple(
+                    response.code,
+                    response.body?.string() ?: "",
+                    response.header("content-type") to response.header("ngrok-error-code"),
+                )
             }
 
             if (code in 200..299 && !CortesiaPersistida.confirmada(orderRequestJson, body)) {
                 return OrderResolution.PermanentFailure(CortesiaPersistida.AVISO)
             }
-            classifyOrderCreation(code, body).also {
+            classifyOrderCreation(code, body, headers.first, headers.second).also {
                 if (it is OrderResolution.Ready) {
                     Log.d(TAG, "✅ Recreated order for queued payment ${payment.id}: ${it.orderId}")
                 }
