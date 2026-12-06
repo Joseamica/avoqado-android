@@ -595,17 +595,51 @@ class Q16VentaSinRedTest {
     }
 
     // Codex r1 #3: con el tope ya agotado, el 429 la manda a revisión como antes el rechazo, y la venta de atrás sube en la MISMA pasada.
+    // hz:77672fb6:D6 (B): el tope del camino es el largo, 63 intentos (≈ 30 min).
     @Test fun `C13 con el tope agotado el 429 del camino la manda a revision y no frena la venta siguiente`() = runTest {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val falso = f.arrancar()
             val a = f.venta("venta-A"); val b = f.venta("venta-B")
-            f.sql("UPDATE pending_payments SET createdAt=1, retryCount=10, lastRetryAt=0 WHERE id=:id", mapOf("id" to a))
+            f.sql("UPDATE pending_payments SET createdAt=1, retryCount=63, lastRetryAt=0 WHERE id=:id", mapOf("id" to a))
             f.sql("UPDATE pending_payments SET createdAt=2 WHERE id=:id", mapOf("id" to b))
             falso.rechazosDelCamino["venta-A"] = 429
             f.service.primera()
             assertEquals("FAILED", f.row(a)["syncStatus"])
             assertEquals(listOf("venta-A", "venta-B"), falso.de("orders").map { it.getString("externalId") })
             assertEquals(1, falso.pagos.size)
+        }
+    }
+
+    // hz:77672fb6:D6 (B): el tope largo es SÓLO del camino. Con 10 intentos gastados, un 408 al crear o al cobrar sigue pendiente;
+    // un 5xx del SERVIDOR sigue yendo a revisión con el tope de siempre.
+    @Test fun `C23 con 10 intentos gastados un 408 del camino sigue pendiente y un 5xx va a revision, al crear y al cobrar`() = runTest {
+        data class Caso(val nombre: String, val arma: (ServidorFalso) -> Unit, val estado: String)
+        for (caso in listOf(
+            Caso("408 al crear", { it.rechazosDelCamino["venta-A"] = 408 }, "PENDING"),
+            Caso("503 al crear", { it.rechazoDeOrden = 503 }, "FAILED"),
+            Caso("408 al cobrar", { it.cobrosCaidos = 408 }, "PENDING"),
+            Caso("503 al cobrar", { it.cobrosCaidos = 503 }, "FAILED"),
+        )) Q16PrecioCapturadoTest.Fixture().use { f ->
+            val falso = f.arrancar()
+            val key = f.venta("venta-A")
+            f.sql("UPDATE pending_payments SET retryCount=10, lastRetryAt=0 WHERE id=:id", mapOf("id" to key))
+            caso.arma(falso)
+            f.service.primera()
+            assertEquals(caso.nombre, caso.estado, f.row(key)["syncStatus"])
+            if (caso.estado == "PENDING") assertEquals(caso.nombre, 11, (f.row(key)["retryCount"] as Number).toInt())
+            assertTrue(caso.nombre, falso.pagos.isEmpty())
+        }
+    }
+
+    @Test fun `C24 un 408 al cobrar con el tope del camino agotado va a revision`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val falso = f.arrancar()
+            val key = f.venta("venta-A")
+            f.sql("UPDATE pending_payments SET retryCount=63, lastRetryAt=0 WHERE id=:id", mapOf("id" to key))
+            falso.cobrosCaidos = 408
+            f.service.primera()
+            assertEquals("FAILED", f.row(key)["syncStatus"])
+            assertTrue(falso.pagos.isEmpty())
         }
     }
 
@@ -648,6 +682,8 @@ class Q16VentaSinRedTest {
         }
     }
 
+    // hz:77672fb6:D6 (B, founder): un 408/429 del camino sigue reintentando cada 30 s hasta ≈ 30 min (63 intentos) antes de ir a
+    // revisión, como Square, que vence por tiempo y no por intentos. Con el tope de siempre (10) se iba a revisión a los 3.5 min.
     @Test fun `C15 con 408 sostenido cada reintento espera su pausa creciente y en el tope ya no se despierta`() {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val reloj = TestCoroutineScheduler()
@@ -655,7 +691,7 @@ class Q16VentaSinRedTest {
             val key = runBlocking { f.venta("venta-A") }
             falso.rechazosDelCamino["venta-A"] = 408
             runBlocking { f.service.primera() }
-            for (intento in 1..10) {
+            for (intento in 1..63) {
                 assertEquals(intento, f.intentos(key)); assertEquals("PENDING", f.row(key)["syncStatus"])
                 val pausa = minOf(1_000L shl intento, 30_000L)
                 val envios = falso.de("orders").size
@@ -664,9 +700,9 @@ class Q16VentaSinRedTest {
                 f.avanzar(reloj, 1)
                 assertTrue("intento $intento: sale al vencer su pausa", falso.de("orders").size > envios)
             }
-            // 11.º intento (MAX_RETRIES = 10): a revisión, como con D2; ~3.5 min de 408 seguidos con la red arriba.
+            // 64.º intento (MAX_RETRIES_DEL_CAMINO = 63): a revisión; 2 + 4 + 8 + 16 s y 59 × 30 s = 30 min de 408 seguidos.
             assertEquals("FAILED", f.row(key)["syncStatus"])
-            assertEquals(210_000L, reloj.currentTime)
+            assertEquals(1_800_000L, reloj.currentTime)
             val envios = falso.de("orders").size
             f.avanzar(reloj, 10 * 60_000L) // menos que el reloj de 15 min desde el arranque
             assertEquals("en el tope ya no se programa nada", envios, falso.de("orders").size)

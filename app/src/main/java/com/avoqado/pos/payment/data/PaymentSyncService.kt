@@ -83,6 +83,13 @@ class PaymentSyncService @Inject constructor(
     companion object {
         private const val TAG = "🔄 PaymentSync"
         private const val MAX_RETRIES = 10
+        /**
+         * hz:77672fb6:D6 (B, founder 6-dic): un 408/429 o un 4xx de un intermediario no dice nada de la venta. Con el despertar se
+         * reintenta cada 30 s, y con el tope de siempre llegaba a «por revisar» en ~3.5 min. Con éste, en ≈ 30 min (2 + 4 + 8 + 16 s
+         * y 59 × 30 s), como Square, que vence los cobros sin red por tiempo y no por intentos. El contador es el mismo: tras más de
+         * [MAX_RETRIES] intentos del camino, un 5xx o un corte la mandan a revisión al primer fallo.
+         */
+        private const val MAX_RETRIES_DEL_CAMINO = 63
         /** D67: un corte de red gasta a lo más un intento por ventana (10 intentos ≈ 30 min de cortes seguidos). */
         internal const val VENTANA_DE_CORTES_MS = 3L * 60 * 1000
         private const val SYNC_INTERVAL_MS = 15L * 60 * 1000  // 15 minutes
@@ -161,8 +168,8 @@ class PaymentSyncService @Inject constructor(
             }
             code == 401 -> OrderResolution.AuthExpired
             // hz:77672fb6:D2: 408/429 y el 4xx de un INTERMEDIARIO (portal cautivo, proxy, túnel caído) no dicen nada de la venta.
-            // Se reintenta con el MISMO pedido congelado (lleva su externalId: el SERVIDOR deduplica), con el tope de siempre
-            // (MAX_RETRIES → «por revisar»). Mandarlo a revisión al primer intento dejaba el efectivo cobrado sin subir solo.
+            // Se reintenta con el MISMO pedido congelado (lleva su externalId: el SERVIDOR deduplica), con el tope del camino
+            // (MAX_RETRIES_DEL_CAMINO → «por revisar», D6). Mandarlo a revisión al primer intento dejaba el efectivo cobrado sin subir solo.
             // Codex r1 #1: y un 4xx sin `X-Correlation-ID` (el SERVIDOR la pone en CADA respuesta, D14) tampoco lo contestó nuestra API.
             code in 400..499 && (OrderRepository.isTransient4xx(code, contentType, ngrokError, body) || correlationId.isNullOrBlank()) ->
                 OrderResolution.RetryableFailure("Respuesta $code de la red, no del servidor de Avoqado", delCamino = true)
@@ -1576,11 +1583,12 @@ class PaymentSyncService @Inject constructor(
                         return false
                     }
                     is OrderResolution.RetryableFailure -> {
-                        handleNetworkError(payment, result.message)
+                        val tope = if (result.delCamino) MAX_RETRIES_DEL_CAMINO else MAX_RETRIES
+                        handleNetworkError(payment, result.message, tope)
                         // Codex r1 #3: si un 4xx del camino agotó el tope, la fila ya quedó «por revisar» y la pasada sigue con el cobro
                         // siguiente, como antes con el rechazo permanente. Un 5xx o un error siguen deteniéndola (Codex r2 #5: el servidor
                         // caído no debe mandar a revisión otras filas en la misma pasada).
-                        return !(result.delCamino && payment.retryCount >= MAX_RETRIES)
+                        return !(result.delCamino && payment.retryCount >= tope)
                     }
                 }
             }
@@ -1789,7 +1797,7 @@ class PaymentSyncService @Inject constructor(
             // túnel caído) no dice nada de la venta: es red, no negocio. Mandarlo
             // a cuarentena marcaba un cobro legítimo como fallido permanente.
             OrderRepository.isTransient4xx(code, contentType, ngrokError, body) -> {
-                handleNetworkError(payment, "Respuesta $code de la red, no del servidor de Avoqado")
+                handleNetworkError(payment, "Respuesta $code de la red, no del servidor de Avoqado", MAX_RETRIES_DEL_CAMINO)
                 true
             }
             code in 400..499 -> {
@@ -1817,12 +1825,12 @@ class PaymentSyncService @Inject constructor(
         (reason as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
     }.getOrNull()
 
-    private suspend fun handleNetworkError(payment: PendingPaymentEntity, error: String) {
-        if (payment.retryCount >= MAX_RETRIES) {
+    private suspend fun handleNetworkError(payment: PendingPaymentEntity, error: String, tope: Int = MAX_RETRIES) {
+        if (payment.retryCount >= tope) {
             Log.e(TAG, "❌ Payment ${payment.id} exceeded max retries — marking FAILED")
             dao.updateStatusWithError(payment.id, PaymentSyncStatus.FAILED.name, error)
         } else {
-            Log.w(TAG, "⚠️ Payment ${payment.id} retry ${payment.retryCount + 1}/$MAX_RETRIES: $error")
+            Log.w(TAG, "⚠️ Payment ${payment.id} retry ${payment.retryCount + 1}/$tope: $error")
             dao.incrementRetry(payment.id, ahora())
         }
     }
