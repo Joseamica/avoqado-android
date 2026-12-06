@@ -222,7 +222,9 @@ class CashDrawerCorteDeUnaFuenteTest {
         vm.alEntrar()
         vm.esperarSuTrabajo()
 
-        val oficial = vistos.cuando { !it.estado.porConfirmar }
+        // La sincronización escribe la caja y DESPUÉS sus movimientos (el DAO falso no tiene transacción): la pantalla puede ver un
+        // paso intermedio. Se espera al corte oficial ya con sus movimientos; lo que no puede pasar nunca lo cuida el papel de abajo.
+        val oficial = vistos.cuando { !it.estado.porConfirmar && it.movimientos.any { m -> m.id == "srv-entrada-1" } }
         assertEquals("la pantalla cambió sola al conteo oficial", 55_000, oficial.caja.actualAmountCents)
         assertTrue("con sus movimientos", oficial.movimientos.any { it.id == "srv-entrada-1" })
         assertFalse("ya no está por confirmar", oficial.estado.porConfirmar)
