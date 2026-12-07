@@ -65,6 +65,9 @@ class TenderTypeRepository @Inject constructor(
 
     // Se consulta y se publica bajo el mismo candado que cambia la sesión en SecureStorage.
     private var sesionPublicada: SesionDelCatalogo? = null
+    // D2: el número de cada refresco; sólo publica el más nuevo que ya contestó (una respuesta vieja que llega tarde se tira).
+    private var ultimoPedido = 0L
+    private var pedidoPublicado = 0L
     private val _tenderTypes = MutableStateFlow<List<TenderTypeOption>>(emptyList())
     val tenderTypes: StateFlow<List<TenderTypeOption>> = _tenderTypes.asStateFlow()
 
@@ -75,13 +78,19 @@ class TenderTypeRepository @Inject constructor(
         }
     }
 
-    /** Refresca desde el server. Un fallo de red conserva el último catálogo de esta sucursal. */
+    /**
+     * Refresca desde el server. Un fallo de red conserva el último catálogo de esta sucursal.
+     * Sólo publica la respuesta del pedido más nuevo que contestó (D2): una lista vieja que llega tarde no pisa la nueva.
+     * ponytail: el número es de cuándo SALIÓ el pedido, no de cuándo el SERVIDOR leyó el catálogo; dos pedidos cruzados con una
+     * edición en medio pueden dejar la lista vieja hasta el siguiente refresco. No cobra mal: el SERVIDOR rechaza la revisión
+     * vieja y la pantalla refresca. Si importa, que el SERVIDOR mande la hora de lectura y se compare ésa.
+     */
     suspend fun refresh(): List<TenderTypeOption> {
-        val (sesion, token) = synchronized(secureStorage) {
+        val (sesion, token, pedido) = synchronized(secureStorage) {
             val (sello, access) = secureStorage.selloYAccess()
             val actual = SesionDelCatalogo(sello, secureStorage.venueId)
             cargarCacheSiCambio(actual)
-            actual to access
+            Triple(actual, access, ++ultimoPedido)
         }
         val venueId = sesion.venueId
         if (venueId == null || token == null) return catalogoVigente()
@@ -106,7 +115,8 @@ class TenderTypeRepository @Inject constructor(
             synchronized(secureStorage) {
                 val actual = sesionActual()
                 cargarCacheSiCambio(actual)
-                if (actual == sesion) {
+                if (actual == sesion && pedido > pedidoPublicado) {
+                    pedidoPublicado = pedido
                     saveToDisk(venueId, body)
                     _tenderTypes.value = parsed
                     Log.d(TAG, "✅ ${parsed.size} tipos de pago para $venueId")

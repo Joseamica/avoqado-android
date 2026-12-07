@@ -312,6 +312,12 @@ data class CreateOrderRequest(
     /** D4, sólo en el aparato (no viaja): ese descuento pide aprobación, así que la venta lleva ORDEN aunque sean puros importes. */
     val descuentoDeCatalogoPideAprobacion: Boolean = false,
     /**
+     * D6 (hz:1d10e3f9:D6), sólo en el aparato (no viaja): la venta trae un descuento de cuenta (catálogo o manual) y quien cobra puede
+     * crear órdenes, así que lleva ORDEN aunque sean puros importes: `/fast` no lleva el descuento y el SERVIDOR no lo juzgaba ni lo
+     * registraba.
+     */
+    val descuentoDeCuentaCreaOrden: Boolean = false,
+    /**
      * f998c8: el motivo (y comentario) del descuento de la CUENTA. Se OMITE cuando es null. Con motivo, la venta lleva ORDEN aunque
      * sean puros importes ([com.avoqado.pos.payment.data.OrderRepository.aceptaCrearOrden]): `/fast` no lleva descuento ni motivo.
      */

@@ -62,6 +62,8 @@ class TopeDeDescuentoEnElCarritoTest {
         every { authRepository.venueSwitched } returns MutableSharedFlow(extraBufferCapacity = 1)
         every { classCheckoutSeed.consume() } returns null
         every { secureStorage.venueId } returns "venue-1"
+        // D6: quien cobra en estas pruebas tiene «Aplicar descuentos» (de fábrica en el piso).
+        every { secureStorage.venuePermissions } returns listOf("discounts:apply")
         every { secureStorage.userId } returns "user-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-99"
         every { secureStorage.selectedStaffNameForCurrentVenue } returns "Jose Tester"

@@ -1217,7 +1217,7 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** D4: los nombres de los descuentos de esta venta que piden aprobación, para el teclado del gerente. */
     private fun nombresQuePidenAprobacion(cart: CartState): String? =
-        (listOfNotNull(cart.orderDiscount?.takeIf { it.pideAprobacion }?.name) +
+        (listOfNotNull(cart.orderDiscount?.takeIf { it.pideAprobacion && !cart.descuentoDeCuentaDormido }?.name) +
             cart.items.filter { it.itemDiscountPideAprobacion && !it.isCortesia }.mapNotNull { it.itemDiscountName } +
             // Encargo 1afe04: el encargado ve también que aprueba un «Ajuste de precio».
             listOfNotNull(AJUSTE_DE_PRECIO.takeIf { cart.llevaAjusteDePrecio }))
@@ -4244,6 +4244,10 @@ class PaymentFlowViewModel @Inject constructor(
                 // con un 403 «No tienes permiso».
                 if (rolesDeSaldo?.let { permisosQueFaltan(snapshot, it).isNotEmpty() } == true)
                     return DesenlaceDeCobro.NoSalio(SALDO_NO_LLEVA_PIN_DE_GERENTE).also { resultadoDeSaldo.value = it }
+                // 🔴 D6: el descuento de cuenta sin «Aplicar descuentos» ni el PIN vigente que se pidió al ponerlo no sale.
+                if (snapshot.descuentoDeCuentaPideGerente(rolesDeSaldo?.canApplyDiscounts == true))
+                    return DesenlaceDeCobro.NoSalio(com.avoqado.pos.pos.presentation.cart.DESCUENTO_DE_CUENTA_PIDE_GERENTE)
+                        .also { resultadoDeSaldo.value = it }
                 if (!snapshot.puedeCrearOrdenConDescuentoDelCliente(attachedCustomerId, rolesDeSaldo?.canApplyDiscounts == true)) {
                     alFrenarPorDescuentoDelCliente()
                     return DesenlaceDeCobro.NoSalio(
@@ -9252,6 +9256,7 @@ class PaymentFlowViewModel @Inject constructor(
             // D4: la etiqueta del descuento de cuenta del catálogo (el importe sigue en `discount`).
             descuentoDeCatalogoId = cart.descuentoDeCatalogoQueViaja,
             descuentoDeCatalogoPideAprobacion = cart.orderDiscount?.pideAprobacion == true,
+            descuentoDeCuentaCreaOrden = descuentoDeCuentaCreaOrden(cart),
             // f998c8: el motivo del descuento de la cuenta (o la razón de la cortesía de la cuenta), sólo si es del descuento de ahora.
             orderDiscountReason = cart.motivoDeCuentaQueViaja,
             orderDiscountReasonComment = cart.comentarioDeCuentaQueViaja,
@@ -9658,7 +9663,16 @@ class PaymentFlowViewModel @Inject constructor(
         cart != null && cart.items.isNotEmpty() &&
             (split != "FULLPAYMENT" || cart.couponCode != null || cart.descuentoDelClienteQueViaja != null ||
                 // D4: `/fast` no lleva el descuento que pide aprobación ni su PIN: la venta crea su orden.
-                (cart.orderDiscount?.pideAprobacion == true && cart.descuentoDeCatalogoQueViaja != null))
+                (cart.orderDiscount?.pideAprobacion == true && cart.descuentoDeCatalogoQueViaja != null) ||
+                // D6: ni el descuento de cuenta que puso un gerente con su PIN: con orden el SERVIDOR lo juzga y lo registra.
+                descuentoDeCuentaCreaOrden(cart))
+
+    /**
+     * D6: la venta de puros importes con el descuento de cuenta que autorizó un gerente (su PIN viaja) crea su orden
+     * ([esVentaRapidaDividida], `aceptaCrearOrden`). Quien tiene «Aplicar descuentos» sigue por `/fast` como hoy (Codex r4 #7).
+     */
+    private fun descuentoDeCuentaCreaOrden(cart: CartState): Boolean =
+        cart.pinDeCuentaVigente && rolesDeSaldo?.hasVenuePermission("orders:create") != false
 
     /** Esta apertura del cobro: una orden de vales armada sólo se reusa dentro de ella (regla 4, `AreaTicketSession.cobroQueLaArmo`). */
     private var cobroDeValesId: String = java.util.UUID.randomUUID().toString()

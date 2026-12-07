@@ -53,6 +53,12 @@ data class Discount(
      * SERVIDOR lo vuelve a revisar. Ausente = false (servidor viejo, carrito guardado de antes).
      */
     val requiresApproval: Boolean = false,
+    /**
+     * D19 (hz:a3cf9914:D19): «Compra mínima» del catálogo, en PESOS (`null` o ausente = sin mínimo). Bajo el mínimo el descuento de
+     * cuenta no rebaja ni viaja ([com.avoqado.pos.pos.presentation.cart.CartState.orderDiscountCents]). Rumbo C (founder, 6-dic,
+     * como Square): el carrito es la única autoridad; el SERVIDOR no revisa el mínimo de un descuento que llega como importe.
+     */
+    val minPurchaseAmount: Double? = null,
 ) {
     /** D4: un % o fijo que pide aprobación de un gerente (una cortesía la decide `orders:comp`). */
     val pideAprobacion: Boolean get() = requiresApproval && !type.equals("COMP", ignoreCase = true)
@@ -148,6 +154,10 @@ data class Discount(
     }
 }
 
+/** D19: «Compra mínima $500.00 · faltan $300.00», el texto del selector y del carrito con un descuento que todavía no llega. */
+fun textoDeCompraMinima(discount: Discount, faltaCents: Long): String =
+    "Compra mínima ${formatMoney(discount.minPurchaseAmount ?: 0.0)} · faltan ${formatMoney(faltaCents / 100.0)}"
+
 /**
  * D2 (descuento del cliente): el PIN de un gerente para `discounts:apply`, atado a ESE cliente, ESE descuento y hasta [topeCents]
  * (el monto que vio el gerente; el servidor lo emitió con `descuento-cliente:<customerId>:<discountId>:<topeCents>`). Vive en el
@@ -160,6 +170,21 @@ data class AutorizacionDelDescuento(
     val customerId: String,
     val discountId: String,
 )
+
+/**
+ * D6 (hz:1d10e3f9:D6): el PIN de un gerente para `discounts:apply` que pidió al TOCAR un descuento de cuenta quien no tiene el permiso,
+ * atado a ESE descuento ([etiqueta]: el id del catálogo o `manual`; el SERVIDOR lo emitió con `descuento-cuenta:<etiqueta>`), sin
+ * monto, como Square: la cuenta puede crecer. Vive en el carrito (nunca en disco) y viaja en el cuerpo de la venta, que lo reclama.
+ * [emitidoEnMs]: el SERVIDOR lo vence a los 7 días; la caja deja de usarlo a los 6 ([PIN_DE_CUENTA_VIGENCIA_MS]).
+ */
+data class AutorizacionDeCuenta(
+    val token: String,
+    val etiqueta: String,
+    val emitidoEnMs: Long = System.currentTimeMillis(),
+)
+
+/** D6 (Codex r3 #4): un PIN de cuenta de 6 días o más ya no viaja; quitar y volver a poner el descuento pide otro. */
+const val PIN_DE_CUENTA_VIGENCIA_MS: Long = 6L * 24 * 60 * 60 * 1000
 
 /**
  * D13: recorta el descuento [brutoCents] al descuento máximo del catálogo ([maxPesos], en PESOS; `null` = sin tope):

@@ -1057,7 +1057,8 @@ internal fun valeQueYaNoSirve(ticket: AreaTicket, ahora: Instant = Instant.now()
  */
 internal fun areaTicketIssueBlocker(cart: CartState): String? {
     val renglon = cart.items.any { it.isCortesia || it.priceAdjustment != null || it.promotionInstanceId != null }
-    val cuenta = cart.orderDiscount != null || cart.pendingStampReward != null || cart.orderTaxPercent != null
+    // D19 (Codex r1 #7): un descuento de cuenta dormido (no llega a su mínimo) rebaja $0: no estorba al vale.
+    val cuenta = (cart.orderDiscount != null && !cart.descuentoDeCuentaDormido) || cart.pendingStampReward != null || cart.orderTaxPercent != null
     return if (renglon || cuenta) {
         "El vale sólo puede llevar productos del área a su precio. Quita cortesías, precios manuales, " +
             "promociones, descuentos de cuenta, impuestos agregados o premios; se aplican al cobrar."

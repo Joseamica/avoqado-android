@@ -85,8 +85,13 @@ class FotoDeLaVentaTest {
             // restaura de la foto es otra venta (y con la máquina activa el saldo no se ofrece: sólo la máquina o la tarjeta).
             "llaveDeLaMaquina" -
             // Máquina de efectivo (Codex código POS r8 #2): «nació en esta caja» NUNCA viaja: lo que vuelve de una foto es «restaurado».
-            "nacioEnEstaCaja"
-        val deFoto = FotoDeLaVenta::class.java.declaredFields.filterNot { it.isSynthetic || java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet() - setOf("clienteId", "clienteNombre", "clienteDescuento")
+            "nacioEnEstaCaja" -
+            // D6 (Codex r3 #2 y #9): el PIN del gerente del descuento de cuenta sirve a la venta donde se pidió: no se fotografía y la
+            // venta restaurada lo vuelve a pedir («Este descuento lo autoriza un gerente…»).
+            "autorizacionDeCuenta"
+        val deFoto = FotoDeLaVenta::class.java.declaredFields.filterNot { it.isSynthetic || java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet() - setOf("clienteId", "clienteNombre", "clienteDescuento") -
+            // D19 (Codex r8 #2): dice de qué app es la FOTO (si ya conocía la «Compra mínima»), no es un dato del carrito.
+            "minimoConocido"
         assertEquals(delCarrito, deFoto)
     }
 }

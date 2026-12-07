@@ -68,6 +68,8 @@ class PaymentFlowConSaldoTest {
         storage.guardarAjustesDeTarjetas("a",GiftCardsApi.json.encodeToString(AjustesDeTarjetas.serializer(),settings))
         every { roles.canReadGiftCards } returns true;every { roles.canRedeemGiftCards } returns true
         every { roles.hasVenuePermission("orders:create") } returns true
+        // D6: de fábrica la cajera tiene «Aplicar descuentos»; las pruebas de D6 se lo quitan.
+        every { roles.canApplyDiscounts } returns true
         coEvery { dao.forVenue(any()) } coAnswers { filasDelEfectivo.values.filter { it.venueId == firstArg<String>() } }
         coEvery { dao.findForVenue(any(), any()) } coAnswers {
             filasDelEfectivo[secondArg<String>()]?.takeIf { it.venueId == firstArg<String>() }
@@ -244,6 +246,25 @@ class PaymentFlowConSaldoTest {
         server.enqueue(response())
         assertTrue(vm().cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
         assertTrue(server.takeRequest(1,TimeUnit.SECONDS)!!.path!!.endsWith("/gift-cards/pay-new-order"))
+    }
+    /**
+     * D6 (hz:1d10e3f9:D6): un descuento de cuenta sin «Aplicar descuentos» ni el PIN vigente que se pidió al ponerlo (carrito restaurado,
+     * otra sesión) no crea la cuenta con saldo. Con el PIN del gerente, el token viaja en el CUERPO de `pay-new-order`.
+     */
+    @Test fun descuentoDeCuentaSinPermisoNiPinNoCreaLaCuentaConSaldoYConPinViajaEnElCuerpo()=runTest {
+        every { roles.canApplyDiscounts } returns false
+        val diez=Discount(id="cmn3a6xr8000kn227eg8zeh50",name="10%",value=10.0)
+        cart=cart.copy(orderDiscount=diez)
+        val r=vm().cobrarConSaldo(identified,8000)
+        assertEquals(DesenlaceDeCobro.NoSalio(com.avoqado.pos.pos.presentation.cart.DESCUENTO_DE_CUENTA_PIDE_GERENTE),r)
+        assertEquals(0,server.requestCount);assertEquals(0,cleared);assertFalse(cart.isEmpty)
+
+        cart=cart.copy(autorizacionDeCuenta=com.avoqado.pos.pos.data.model.AutorizacionDeCuenta("tok-cuenta",diez.id))
+        server.enqueue(response())
+        assertTrue(vm().cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        val req=server.takeRequest(1,TimeUnit.SECONDS)!!
+        assertTrue(req.path!!.endsWith("/gift-cards/pay-new-order"))
+        assertTrue(req.body.readUtf8().contains("\"autorizacionDelDescuento\":\"tok-cuenta\""))
     }
     /**
      * D15 (Codex r1 #2): `pay-new-order` no lleva el PIN de un gerente. Una venta que regala un producto, de una sesión sin el permiso de

@@ -30,6 +30,9 @@ class ServidorFalso : Dispatcher() {
     /** Precio con que el servidor valora la orden al crearla (cambió mientras no había red); null = el del pedido. */
     var precio: Int? = null
     var rechazoDeOrden: Int? = null
+    /** hz:77672fb6:D2: `externalId` → código con que un INTERMEDIARIO (proxy, límite de peticiones) contesta `/orders` sin llegar al
+     *  servidor: JSON propio y SIN `X-Correlation-ID`, que el servidor de verdad pone en cada respuesta. No crea nada. */
+    val rechazosDelCamino = mutableMapOf<String, Int>()
     /** Llaves cuyo `/pay` responde 2xx SIN el pago (identidad desconocida ⇒ la fila queda retenida, no aplicada). */
     val sinIdentidad = mutableSetOf<String>()
     /** Código con que responde `/sync/recovery` (500 persistente, sesión…); null = responde bien. */
@@ -58,7 +61,14 @@ class ServidorFalso : Dispatcher() {
             }
             path.endsWith("/orders") -> {
                 peticiones += "orders" to body
-                rechazoDeOrden?.let { return MockResponse().setResponseCode(it).setBody("""{"success":false,"message":"Producto no encontrado"}""") }
+                rechazosDelCamino[body.optString("externalId")]?.let {
+                    return MockResponse().setResponseCode(it).setHeader("Content-Type", "application/json").setBody("""{"message":"Too Many Requests"}""")
+                }
+                rechazoDeOrden?.let {
+                    // El servidor de verdad pone `X-Correlation-ID` en CADA respuesta (`requestLogger.ts`, D14).
+                    return MockResponse().setResponseCode(it).setHeader("Content-Type", "application/json; charset=utf-8")
+                        .setHeader("X-Correlation-ID", "c0rr3l4c10n").setBody("""{"success":false,"message":"Producto no encontrado"}""")
+                }
                 if (corteOrden == Corte.ANTES_DEL_COMMIT) return corte
                 val id = ordenes.getOrPut(body.getString("externalId")) { "orden-${ordenes.size + 1}" }
                 mercancia.getOrPut(id) { precio ?: (body.optInt("total") - body.optInt("tip")) }
@@ -562,6 +572,40 @@ class Q16VentaSinRedTest {
             assertEquals(antes["original"], fila["original"]); assertEquals(antes["q15CaptureJson"], fila["q15CaptureJson"])
             assertEquals("ORDER", JSONObject(fila["original"] as String).getString("kind"))
             assertEquals(listOf(key), f.query("SELECT id FROM pending_payments WHERE syncStatus='FAILED' AND q15Reason IS NULL").map { it["id"] })
+        }
+    }
+
+    // hz:77672fb6:D2 (Codex D14 r1 #5): un 429 del camino al recrear la venta no la manda a revisión; se reintenta con el MISMO
+    // pedido (su externalId) y al pasar sube UNA sola orden y UN solo pago.
+    @Test fun `C12 un 429 del camino al recrear la venta la deja pendiente y el reintento sube una sola orden`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val falso = f.arrancar()
+            val key = f.venta("venta-A")
+            falso.rechazosDelCamino["venta-A"] = 429
+            f.service.primera()
+            val fila = f.row(key)
+            assertEquals("PENDING", fila["syncStatus"]); assertEquals(1, (fila["retryCount"] as Number).toInt())
+            assertTrue(falso.ordenes.isEmpty()); assertTrue(falso.pagos.isEmpty())
+
+            falso.rechazosDelCamino.clear(); f.sql("UPDATE pending_payments SET lastRetryAt=0")
+            f.service.vuelta()
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            assertEquals(listOf("venta-A", "venta-A"), falso.de("orders").map { it.getString("externalId") })
+        }
+    }
+
+    // Codex r1 #3: con el tope ya agotado, el 429 la manda a revisión como antes el rechazo, y la venta de atrás sube en la MISMA pasada.
+    @Test fun `C13 con el tope agotado el 429 del camino la manda a revision y no frena la venta siguiente`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val falso = f.arrancar()
+            val a = f.venta("venta-A"); val b = f.venta("venta-B")
+            f.sql("UPDATE pending_payments SET createdAt=1, retryCount=10, lastRetryAt=0 WHERE id=:id", mapOf("id" to a))
+            f.sql("UPDATE pending_payments SET createdAt=2 WHERE id=:id", mapOf("id" to b))
+            falso.rechazosDelCamino["venta-A"] = 429
+            f.service.primera()
+            assertEquals("FAILED", f.row(a)["syncStatus"])
+            assertEquals(listOf("venta-A", "venta-B"), falso.de("orders").map { it.getString("externalId") })
+            assertEquals(1, falso.pagos.size)
         }
     }
 }

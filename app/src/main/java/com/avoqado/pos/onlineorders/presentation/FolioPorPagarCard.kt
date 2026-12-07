@@ -44,6 +44,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.DiscountText
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.designsystem.theme.Warning
+import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.TarjetaPorAbrir
@@ -83,6 +84,8 @@ fun FolioPorPagarCard(
     onCancelar: () -> Unit = {},
     /** A5: lo cobrado con tarjeta en ESTE aparato que la lista del servidor todavía no cuenta; null = nada. */
     cobradoConTarjetaCents: Long? = null,
+    /** hz:23731050:D2: ESTE folio se está abriendo para cobrar ([llaveDeAbriendo] en `ocupados`): su «Cobrar» dice «Abriendo…». */
+    abriendo: Boolean = false,
 ) {
     val espacio = AvoqadoTheme.spacing
     Card(
@@ -215,7 +218,7 @@ fun FolioPorPagarCard(
                             onClick = onCobrar,
                             enabled = !ocupado,
                             modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-cobrar-${pedido.orderId}"),
-                        ) { Text(textoDeCobro(sinConexion)) }
+                        ) { Text(textoDeCobro(sinConexion, abriendo)) }
                     }
                 }
                 if (muestraCancelarFolio(pedido, puedeCancelar, sinConexion)) {
@@ -282,6 +285,12 @@ internal fun LazyListScope.seccionesDeFolios(
     onCancelar: (orderId: String) -> Unit = {},
     // D661: «Abrir y cobrar» un pagado con tarjeta en línea (sólo con `orders:update`, igual que aceptar).
     onAbrirYCobrar: (orderId: String) -> Unit = {},
+    // «Se prepara al llegar»: lo que encontró el SERVIDOR con la búsqueda, los permisos y las dos acciones de cada guardado.
+    coincidenciasAlLlegar: ListaPorPagar? = null,
+    puedeYaLlego: Boolean = false,
+    puedeCancelarGuardado: Boolean = false,
+    onYaLlego: (GuardadoParaCaja) -> Unit = {},
+    onCancelarGuardado: (GuardadoParaCaja) -> Unit = {},
 ) {
     if (lista == null) {
         if (!error && leyendo) {
@@ -325,19 +334,25 @@ internal fun LazyListScope.seccionesDeFolios(
     val porEntregar = if (busca) filtrarFolios(lista.porEntregar, busqueda) else lista.porEntregar
     val hayMasPorPagar = lista.nextCursors.toPay != null
     val hayMasPorEntregar = lista.nextCursors.toDeliver != null
+    val guardados = guardadosAVer(lista, coincidenciasAlLlegar, busqueda)
+    val hayMasAlLlegar = (if (busca && coincidenciasAlLlegar != null) coincidenciasAlLlegar.nextCursors.alLlegar else lista.nextCursors.alLlegar) != null
 
-    if (busca && porPagar.isEmpty() && porEntregar.isEmpty()) {
+    if (busca && porPagar.isEmpty() && porEntregar.isEmpty() && guardados.isEmpty()) {
         // Con más páginas por traer, el folio pudo quedar en una que no se ha cargado: nunca se dice «no encontramos».
-        if (hayMasPorPagar || hayMasPorEntregar) {
+        if (hayMasPorPagar || hayMasPorEntregar || hayMasAlLlegar) {
             item(key = "folios-sin-resultados") {
                 Mensaje(
-                    TextosPedidosEnLinea.sinResultadosEntre(lista.porPagar.size + lista.porEntregar.size),
+                    TextosPedidosEnLinea.sinResultadosEntre(lista.porPagar.size + lista.porEntregar.size + lista.alLlegar.size),
                     TextosPedidosEnLinea.SIN_RESULTADOS_ENTRE_AYUDA, "folios-sin-resultados-parciales",
                 )
             }
         } else {
             item(key = "folios-sin-resultados") {
-                Mensaje(TextosPedidosEnLinea.sinResultados(busqueda.trim()), TextosPedidosEnLinea.SIN_RESULTADOS_AYUDA, "folios-sin-resultados")
+                Mensaje(
+                    TextosPedidosEnLinea.sinResultados(busqueda.trim()),
+                    ayudaSinResultados(sinConexion, lista),
+                    "folios-sin-resultados",
+                )
             }
             return
         }
@@ -355,9 +370,10 @@ internal fun LazyListScope.seccionesDeFolios(
         }
         items(porPagar, key = { "folio-pagar-${it.orderId}" }) { pedido ->
             FolioPorPagarCard(
-                pedido, false, ahora, sinConexion, puedeActualizar, pedido.orderId in ocupados, {}, {},
+                pedido, false, ahora, sinConexion, puedeActualizar, pedido.orderId in ocupados || hayYaLlegoEnCurso(ocupados), {}, {},
                 puedeCobrar = puedeCobrar, puedeCancelar = puedeCancelar,
                 onCobrar = { onCobrar(pedido) }, onCancelar = { onCancelar(pedido.orderId) },
+                abriendo = llaveDeAbriendo(pedido.orderId) in ocupados,
             )
         }
         if (hayMasPorPagar) {
@@ -384,6 +400,23 @@ internal fun LazyListScope.seccionesDeFolios(
                 CargarMas(lista.porEntregar.size, lista.counts.toDeliver, sinConexion || cargandoMas, "cargar-mas-por-entregar") { onCargarMas(OnlineOrdersViewModel.SECCION_POR_ENTREGAR) }
             }
         }
+    }
+    // «Se prepara al llegar» va al final: no suena ni va a cocina; espera a que la clienta llegue. Su número es el conteo del SERVIDOR.
+    if (guardados.isNotEmpty() || (busca && hayMasAlLlegar)) {
+        seccionAlLlegar(
+            guardados = guardados,
+            numero = if (busca) guardados.size else if (hayMasAlLlegar) maxOf(lista.counts.alLlegar, guardados.size) else lista.counts.alLlegar,
+            guardadoHaceMin = if (porPagar.isEmpty() && porEntregar.isEmpty()) lista.guardadoHaceMin else null,
+            hayMas = hayMasAlLlegar,
+            totalDelServidor = lista.counts.alLlegar,
+            sinConexion = sinConexion,
+            cargandoMas = cargandoMas,
+            ocupados = ocupados,
+            puedeYaLlego = puedeYaLlego,
+            puedeCancelar = puedeCancelarGuardado,
+            onYaLlego = onYaLlego,
+            onCancelar = onCancelarGuardado,
+        ) { onCargarMas(OnlineOrdersViewModel.SECCION_AL_LLEGAR) }
     }
 }
 
@@ -462,7 +495,7 @@ private fun BuscadorDeFolios(texto: String, onCambio: (String) -> Unit) {
 }
 
 @Composable
-private fun CabeceraDeFolios(titulo: String, numero: Int, guardadoHaceMin: Long?, etiqueta: String) {
+internal fun CabeceraDeFolios(titulo: String, numero: Int, guardadoHaceMin: Long?, etiqueta: String) {
     Row(
         Modifier.padding(top = AvoqadoTheme.spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
@@ -477,7 +510,7 @@ private fun CabeceraDeFolios(titulo: String, numero: Int, guardadoHaceMin: Long?
 }
 
 @Composable
-private fun Mensaje(titulo: String, ayuda: String, etiqueta: String) {
+internal fun Mensaje(titulo: String, ayuda: String, etiqueta: String) {
     Column(Modifier.fillMaxWidth().testTag(etiqueta), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
         Text(titulo, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
         Text(ayuda, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -485,7 +518,7 @@ private fun Mensaje(titulo: String, ayuda: String, etiqueta: String) {
 }
 
 @Composable
-private fun CargarMas(mostrados: Int, total: Int, apagado: Boolean, etiqueta: String, onClick: () -> Unit) {
+internal fun CargarMas(mostrados: Int, total: Int, apagado: Boolean, etiqueta: String, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             TextosPedidosEnLinea.mostrandoDe(mostrados, maxOf(total, mostrados)),

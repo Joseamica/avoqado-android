@@ -43,6 +43,8 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
     }
     @Before fun prepare() {
         every {storage.venueId} answers {venue};every {storage.giftCardRequestsJson} answers {raw}
+        // D6: el mesero de estas pruebas tiene «Aplicar descuentos»: el descuento de la mesa no pide PIN ni deja de encolarse.
+        every {storage.venuePermissions} returns listOf("discounts:apply")
         every {repo.tables} returns MutableStateFlow(listOf(table,source));every {repo.isLoading} returns MutableStateFlow(false)
         every {repo.ownership} returns MutableStateFlow(TableServiceRepository.TableOwnership())
         every {outbox.acks} returns MutableSharedFlow();every {outbox.pendingCount} returns MutableStateFlow(0)

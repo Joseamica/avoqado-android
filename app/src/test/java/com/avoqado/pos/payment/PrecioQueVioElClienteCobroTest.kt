@@ -510,8 +510,8 @@ class PrecioQueVioElClienteCobroTest {
         val carrito = carritoConDosProductos(soloUno = true, precio = 100.0, descuento = diezPorCiento)
         val e1 = carrito.cartState.value.items.single().id
         coEvery { ordenesDelCarrito.enviarPagarDespues(any(), any()) } returns OrderRepository.RespuestaCruda(
-            409, "application/json", null,
-            """{"code":"ORDER_PRICE_CHANGED","message":"El precio cambió.","details":{"priceChanges":[""" +
+            409, "application/json", null, correlationId = "cid",
+            body = """{"code":"ORDER_PRICE_CHANGED","message":"El precio cambió.","details":{"priceChanges":[""" +
                 """{"externalId":"$e1","productId":"p1","productName":"Café","catalogAt":"$catalogo","displayedUnitPriceCents":10000,"unitPriceCents":12500}]}}""",
         )
 
@@ -765,6 +765,9 @@ class PrecioQueVioElClienteCobroTest {
         every { secureStorage.userId } returns "user-1"
         every { secureStorage.venueId } returns "venue-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-99"
+        // D6 (hz:1d10e3f9:D6): quien pone el 10 % de la cuenta en estas pruebas puede aplicar descuentos; sin el permiso el
+        // descuento pediría el PIN del gerente al tocarlo (eso se prueba en CartViewModelDescuentoDeCuentaConPinTest).
+        every { secureStorage.venuePermissions } returns listOf("discounts:apply")
         every { areaTicketRepository.session.current() } returns null
         vm = vm()
     }
