@@ -158,9 +158,58 @@ class MoreMenuViewModelCambiarUsuarioTest {
 
             coVerify(exactly = 0) { auth.switchVenue(any()) }
             assertEquals(
-                "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de establecimiento.",
+                "Sin conexión: hay 1 cambio de reservas por subir. Se sube solo al volver el internet; toca «Reintentar» para subirlo y cambiar de establecimiento.",
                 vm.sessionGuardMessage.value,
             )
+            assertTrue(vm.puedeReintentarSalida.value)
+        }
+    }
+
+    @Test
+    fun `P1 cambiar de sucursal sube primero lo de reservas y cambia si ya subio`() = runTest {
+        // hz:ea4f509b:D6 (founder, 7-dic: «Subir primero y luego salir»).
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            var filas = listOf(
+                com.avoqado.pos.reservations.data.PendingReservationActionEntity(
+                    rowId = 1, reservationId = "r1", action = "UPDATE", payloadJson = "{}",
+                ),
+            )
+            val retrier = mockk<com.avoqado.pos.reservations.data.ReservationActionsRetrier> {
+                coEvery { subirAntesDeSalir(any()) } answers { filas = emptyList(); false }
+            }
+            val vm = construir(cola(), f.service, leerFilas = { filas }, retrier = retrier)
+
+            vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro"))
+
+            coVerify(exactly = 1) { retrier.subirAntesDeSalir(any()) }
+            coVerify(exactly = 1) { auth.switchVenue(any()) }
+        }
+    }
+
+    @Test
+    fun `P1 Reintentar vuelve a subir y cambia de sucursal cuando ya hay red`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            var filas = listOf(
+                com.avoqado.pos.reservations.data.PendingReservationActionEntity(
+                    rowId = 1, reservationId = "r1", action = "UPDATE", payloadJson = "{}",
+                ),
+            )
+            var hayRed = false
+            val retrier = mockk<com.avoqado.pos.reservations.data.ReservationActionsRetrier> {
+                coEvery { subirAntesDeSalir(any()) } answers { if (hayRed) { filas = emptyList(); false } else true }
+            }
+            val vm = construir(cola(), f.service, leerFilas = { filas }, retrier = retrier)
+
+            vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro"))
+            coVerify(exactly = 0) { auth.switchVenue(any()) }
+
+            hayRed = true
+            vm.reintentarSalida()
+
+            coVerify(exactly = 2) { retrier.subirAntesDeSalir(any()) }
+            coVerify(exactly = 1) { auth.switchVenue(any()) }
         }
     }
 
@@ -300,6 +349,9 @@ class MoreMenuViewModelCambiarUsuarioTest {
         puedeResolver: Boolean = false,
         avisos: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
         filasDeReservas: List<com.avoqado.pos.reservations.data.PendingReservationActionEntity> = emptyList(),
+        /** hz:ea4f509b:D6 (P): si viene, lee las filas en cada consulta (cambian al subirse). */
+        leerFilas: (() -> List<com.avoqado.pos.reservations.data.PendingReservationActionEntity>)? = null,
+        retrier: com.avoqado.pos.reservations.data.ReservationActionsRetrier? = null,
     ): MoreMenuViewModel {
         val tpv = mockk<TpvSettingsRepository>(relaxed = true) {
             every { terminalNavigation } returns MutableStateFlow(TerminalNavigationSettings.DEFAULT)
@@ -330,9 +382,10 @@ class MoreMenuViewModelCambiarUsuarioTest {
             tpvSettingsRepository = tpv,
             vigilanteDePedidos = mockk(relaxed = true),
             pedidosEnLineaRepository = mockk(relaxed = true) { coEvery { porCobrarGuardado() } returns null },
-            pendingReservationDao = mockk { coEvery { all() } returns filasDeReservas },
+            pendingReservationDao = mockk { coEvery { all() } answers { leerFilas?.invoke() ?: filasDeReservas } },
             cashDrawerRepository = null,
             avisosDeCambioDeMesa = avisos,
+            reservationActionsRetrier = retrier,
         )
     }
 }

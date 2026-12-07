@@ -73,6 +73,8 @@ class AppState @Inject constructor(
     private val maquinaDeEfectivo: com.avoqado.pos.maquina.MaquinaDeEfectivo? = null,
     /** hz:52819893:D4: los cambios por entregar de las mesas se olvidan al cerrar la sesión. Default para las pruebas de JVM. */
     private val avisosDeCambioDeMesa: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+    /** hz:ea4f509b:D6 (founder, 7-dic: «Subir primero y luego salir»): lo de reservas se intenta subir antes de contar. */
+    private val reservationActionsRetrier: com.avoqado.pos.reservations.data.ReservationActionsRetrier? = null,
 ) : ViewModel() {
 
     /**
@@ -504,6 +506,16 @@ class AppState @Inject constructor(
     private val _sessionGuardMessage = MutableStateFlow<String?>(null)
     val sessionGuardMessage: StateFlow<String?> = _sessionGuardMessage.asStateFlow()
 
+    /** hz:ea4f509b:D6 (P): el aviso de la salida trae «Reintentar» (lo de reservas que no subió). */
+    private val _puedeReintentarSalida = MutableStateFlow(false)
+    val puedeReintentarSalida: StateFlow<Boolean> = _puedeReintentarSalida.asStateFlow()
+
+    fun reintentarSalida() {
+        _sessionGuardMessage.value = null
+        _puedeReintentarSalida.value = false
+        onLogout()
+    }
+
     private val _reservationsEnabled = MutableStateFlow(secureStorage.reservationsEnabled)
 
     // Bumped on login/logout/venue-switch so the visibleTabs combine re-emits
@@ -672,6 +684,7 @@ class AppState @Inject constructor(
         val sello = secureStorage.generacion
         viewModelScope.launch {
             val venueId = secureStorage.venueId
+            val sinRed = subirLoDeReservas(venueId)
             // D52 (Codex r1 #4): los cobros de aquí y los de otras sucursales salen de UNA foto, no de restar dos lecturas.
             val cobros = venueId?.let { paymentSyncService.frenoPorSucursal(it) }
             val deOtras = cobros?.deOtras.orEmpty()
@@ -693,8 +706,11 @@ class AppState @Inject constructor(
             if (deAqui > 0) {
                 // D34: lo rechazado frena igual, pero el texto dice qué hacer según quién puede resolverlo.
                 val conRechazo = rechazadasPorRevisar(paymentSyncService, syncOutbox, pendingGrantQueue, venueId).coerceAtMost(deAqui)
+                val deReservas = reservationRepository.pendingKioskArrivals(venueId) + reservationRepository.pendientesDelPersonal()
+                _puedeReintentarSalida.value = conRechazo == 0 && deReservas > 0
                 _sessionGuardMessage.value = when {
                     conRechazo > 0 -> textoDelFrenoConRechazos(deAqui, conRechazo, roleManager.canResolveQuarantine, "cerrar sesión")
+                    deReservas > 0 -> textoDelFrenoDeReservas(deAqui, deReservas.coerceAtMost(deAqui), sinRed, "cerrar sesión")
                     deAqui == 1 ->
                         "Hay 1 operación offline pendiente o en conciliación. Sincronízala o resuélvela antes de cerrar sesión para no perder su contexto."
                     else ->
@@ -739,6 +755,19 @@ class AppState @Inject constructor(
 
     fun clearSessionGuard() {
         _sessionGuardMessage.value = null
+        _puedeReintentarSalida.value = false
+    }
+
+    /**
+     * hz:ea4f509b:D6 (founder, 7-dic: «Subir primero y luego salir») · Si hay cambios de reservas sin subir, primero se mandan
+     * (con «Subiendo cambios de reservas…» a pantalla completa, hasta 8 s) y luego se cuenta. `true` si algo se quedó sin red.
+     */
+    private suspend fun subirLoDeReservas(venueId: String?): Boolean {
+        val hay = reservationRepository.pendingKioskArrivals(venueId) + reservationRepository.pendientesDelPersonal()
+        if (hay == 0) return false
+        val retrier = reservationActionsRetrier ?: return true
+        venueSwitchState.begin("Subiendo cambios de reservas…")
+        return try { retrier.subirAntesDeSalir() } finally { venueSwitchState.end() }
     }
 }
 
@@ -824,3 +853,21 @@ internal fun textoDelFrenoConRechazos(total: Int, rechazadas: Int, puedeResolver
  * revisar», con «Marcar resuelta».
  */
 private const val DONDE_SE_RESUELVE = "Ventas › Pendientes › «Otras operaciones y revisiones anteriores»"
+
+/**
+ * hz:ea4f509b:D6 (founder, 7-dic: «Subir primero y luego salir») · Lo que dice la salida cuando lo de reservas no subió: de qué son
+ * (en «Ventas › Pendientes» no salen) y que «Reintentar» lo sube. Nunca sólo «Entendido».
+ */
+internal fun textoDelFrenoDeReservas(total: Int, deReservas: Int, sinRed: Boolean, antesDe: String): String {
+    val uno = total == 1
+    val que = when {
+        total == deReservas -> if (uno) "1 cambio de reservas por subir" else "$total cambios de reservas por subir"
+        else -> "$total ${if (uno) "cambio" else "cambios"} por subir ($deReservas de reservas)"
+    }
+    val lo = if (uno) "lo" else "los"
+    return if (sinRed) {
+        "Sin conexión: hay $que. ${if (uno) "Se sube solo" else "Se suben solos"} al volver el internet; toca «Reintentar» para subir$lo y $antesDe."
+    } else {
+        "No se pudo subir: hay $que y el servidor no $lo aceptó todavía. Toca «Reintentar» en un momento para subir$lo y $antesDe."
+    }
+}

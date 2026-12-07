@@ -9,13 +9,17 @@ import com.avoqado.pos.kiosk.data.KioskTap
 import com.avoqado.pos.reservations.data.model.CancelReservationRequest
 import com.avoqado.pos.reservations.data.model.CreateReservationRequest
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
-import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
 import com.avoqado.pos.reservations.domain.ReservationAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.serialization.json.jsonObject
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,13 +53,37 @@ class ReservationActionsRetrier @Inject constructor(
     // dejaría de listarse o se listaría antes de tiempo.
     private val maxAttempts = ReservationRepository.MAX_ATTEMPTS
 
+    /** ¿La última vuelta dejó algo porque no hubo red o el SERVIDOR no contestó? (hz:ea4f509b:D6) */
+    @Volatile private var quedoSinRed = false
+    private var alcance: CoroutineScope? = null
+
     fun start(scope: CoroutineScope) {
         if (job?.isActive == true) return
+        alcance = scope
         job = scope.launch {
-            connectivity.isOnlineFlow.collectLatest { online ->
-                if (online) drain()
+            launch {
+                connectivity.isOnlineFlow.collectLatest { online ->
+                    if (online) drain()
+                }
+            }
+            // hz:nube0000:naad377e (r3 #2): con el WiFi arriba y el SERVIDOR de vuelta, nada despertaba la cola: la red nunca
+            // «volvió» para el aparato. Lo que se quedó por eso se vuelve a intentar solo. Un 5xx no entra: gasta intento.
+            while (true) {
+                delay(REINTENTO_SIN_RESPUESTA_MS)
+                if (quedoSinRed && connectivity.isOnline()) drain()
             }
         }
+    }
+
+    /**
+     * hz:ea4f509b:D6 (founder, 7-dic: «Subir primero y luego salir») · «Cerrar sesión» y «Cambiar sucursal» mandan la cola antes
+     * de contar. Devuelve `true` si algo se quedó por falta de red o porque el SERVIDOR no contestó dentro de [plazoMs]. La vuelta
+     * corre en el alcance de la app: si se acaba el plazo se deja de esperar, pero una petición en camino no se corta (cortarla
+     * podía dejar un alta hecha en el SERVIDOR sin enterarse, y repetirla).
+     */
+    suspend fun subirAntesDeSalir(plazoMs: Long = PLAZO_AL_SALIR_MS): Boolean {
+        val vuelta = (alcance ?: CoroutineScope(currentCoroutineContext())).async { drain(); quedoSinRed }
+        return withTimeoutOrNull(plazoMs) { vuelta.await() } ?: true
     }
 
     /**
@@ -66,6 +94,7 @@ class ReservationActionsRetrier @Inject constructor(
         val pending = pendingDao.all().filter { only == null || it.action == only }
         val kiosk = mutableMapOf<Long, KioskTap.Outcome>()
         var kioskSinRed = false
+        var sinRed = false
         var anySuccess = false
         // hz:ea4f509b:D6 (Codex r2 #5): una acción que se queda pendiente frena las siguientes de SU reserva en esta vuelta (si
         // no, la llegada entraba antes que la nota guardada antes y el SERVIDOR rechazaba la nota). Las demás reservas siguen.
@@ -203,11 +232,11 @@ class ReservationActionsRetrier @Inject constructor(
                     api.create(req, background = true).map { Unit }
                 }
                 ReservationAction.UPDATE -> {
-                    val req = json.decodeFromString(
-                        UpdateReservationRequest.serializer(),
-                        entry.payloadJson ?: error("Missing update payload for ${entry.rowId}"),
-                    )
-                    api.update(entry.reservationId, req, background = true).map { Unit }
+                    // hz:ea4f509b:D6 (founder, 7-dic: «Mandar sólo lo cambiado»): sale tal cual se guardó, con el `null` de lo que la
+                    // gerente vació. Una edición guardada por la versión anterior (el formulario sin los null) sale igual que antes.
+                    // Algo que no es un objeto no se puede leer: `jsonObject` lanza IllegalStateException y va a revisión.
+                    val body = json.parseToJsonElement(entry.payloadJson ?: error("Missing update payload for ${entry.rowId}")).jsonObject
+                    api.update(entry.reservationId, body, background = true).map { Unit }
                 }
             } } catch (e: CancellationException) {
                 throw e
@@ -226,7 +255,10 @@ class ReservationActionsRetrier @Inject constructor(
                 }
                 // hz:ea4f509b:D6 · Sin red o corte a media petición (también `SesionSinRenovar`): la red vuelve sola, no
                 // gasta intento. Antes cinco vueltas sin internet mandaban a revisión algo que el SERVIDOR nunca vio.
-                esSinRed(error) -> frenar(frenadas, entry)
+                esSinRed(error) -> {
+                    sinRed = true
+                    frenar(frenadas, entry)
+                }
                 // Un «no» de negocio (400, 403, 404, 409, 422…) no se arregla reintentando: a «Operaciones por revisar» AL
                 // PRIMER intento, con su texto, como las llegadas del kiosco (`KioskTap.Outcome.Refused`). Antes gastaba los
                 // cinco intentos y la gerente se enteraba vueltas después de haber salido de la pantalla.
@@ -244,6 +276,8 @@ class ReservationActionsRetrier @Inject constructor(
         // ReservationActionsRetrier (post once per drain with >=1 success; an
         // all-failure drain posts nothing) so stale screens refresh exactly once.
         if (anySuccess) reservationRepository.notifyChanged()
+        // Una vuelta sólo del kiosco no borra lo que quedó del personal.
+        quedoSinRed = sinRed || kioskSinRed || (only != null && quedoSinRed)
         kiosk
     }
 
@@ -309,6 +343,10 @@ class ReservationActionsRetrier @Inject constructor(
     companion object {
         /** hz:ea4f509b:D6 (Codex r3 #1): el motivo en revisión de una fila guardada que ya no se puede leer. */
         const val NO_SE_PUDO_LEER = "No se pudo leer este cambio guardado en el aparato. Revisa la reserva y vuelve a hacerlo si hace falta."
+        /** Cuánto espera «Cerrar sesión» o «Cambiar sucursal» a que suba lo de reservas antes de contar. */
+        const val PLAZO_AL_SALIR_MS = 8_000L
+        /** Cada cuánto se vuelve a intentar lo que se quedó porque el SERVIDOR no contestó (Square: 26–44 s, visto 6-dic). */
+        const val REINTENTO_SIN_RESPUESTA_MS = 30_000L
         private val PASAJEROS_4XX = setOf(401, 408, 429)
         private val CODIGOS_PASAJEROS = setOf("VERSION_CONFLICT")
         // Dos escrituras a la vez sobre la misma reserva, que el SERVIDOR manda SIN código (Codex r1 #1): el 409 de

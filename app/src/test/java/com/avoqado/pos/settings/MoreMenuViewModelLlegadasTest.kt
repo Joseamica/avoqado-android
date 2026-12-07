@@ -50,8 +50,9 @@ class MoreMenuViewModelLlegadasTest {
         vm.switchVenue(StoredVenue(id = "v2", name = "Sucursal Centro"))
 
         coVerify(exactly = 0) { auth.switchVenue(any()) }
+        // hz:ea4f509b:D6 (P): la llegada viaja en la cola de reservas; el aviso lo dice así y trae «Reintentar».
         val aviso = vm.sessionGuardMessage.value.orEmpty()
-        assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación offline"))
+        assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.startsWith("Sin conexión: hay 1 cambio de reservas por subir"))
     }
 
     /** Retiro con gerente (Task 9, Codex r3 #12): el replay usa la sesión vigente; relevar con un retiro sin subir lo dejaría a nombre de otro. */

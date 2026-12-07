@@ -19,6 +19,9 @@ import com.avoqado.pos.reservations.data.WaitlistRepository
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.domain.CreateReservationDraft
+import com.avoqado.pos.reservations.domain.cambiosParaGuardar
+import com.avoqado.pos.reservations.domain.conLoTocadoDe
+import com.avoqado.pos.reservations.domain.llavesQueCambian
 import com.avoqado.pos.tables.data.Table
 import com.avoqado.pos.tables.data.TablesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -26,7 +29,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
@@ -34,7 +36,6 @@ import java.time.ZoneId
 import javax.inject.Inject
 
 /** hz:ea4f509b:D6 · Lo que «Editar» espera la lectura del SERVIDOR antes de llenarse con la última copia que vio la app. */
-private const val ESPERA_DE_LA_FICHA_MS = 5_000L
 
 @HiltViewModel
 class CreateReservationViewModel @Inject constructor(
@@ -123,6 +124,19 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     private var editingId: String? = null
+
+    /**
+     * hz:ea4f509b:D6 (founder, 7-dic: «Mandar sólo lo cambiado») · Las llaves de la edición que cambió la GERENTE con un
+     * toque. Lo que la app acomoda sola (la ficha que llega, el catálogo que limpia al profesionista) no entra.
+     */
+    private val tocadas = mutableSetOf<String>()
+
+    /** Todo lo que hace la gerente en el formulario pasa por aquí; lo que acomoda la app usa `_draft.update`. */
+    private fun cambiar(transform: (CreateReservationDraft) -> CreateReservationDraft) {
+        val antes = _draft.value
+        _draft.update(transform)
+        if (_isEditing.value) tocadas += _draft.value.llavesQueCambian(antes)
+    }
     private var promoteWaitlistId: String? = null
 
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
@@ -179,30 +193,14 @@ class CreateReservationViewModel @Inject constructor(
         if (editId != null) {
             editingId = editId
             _isEditing.value = true
-            // hz:ea4f509b:D6 · Sin red el formulario salía vacío aunque la ficha estuviera en pantalla. La lectura del SERVIDOR
-            // sigue mandando; la última copia que vio la app sólo llena el formulario si esa lectura falla o tarda más de 5 s
-            // (sin red, o el SERVIDOR que no contesta). Con red nunca se ofrece la copia para guardar: el guardado manda el
-            // formulario completo y le pisaría a otra persona lo que cambió mientras tanto (Codex r1 #3, r2 #1 y #2).
-            val copia = repository.lastKnown(editId)
-            val vacio = _draft.value
+            // hz:ea4f509b:D6 (founder, 7-dic: «Mandar sólo lo cambiado») · El formulario sale al instante con la última copia que
+            // vio la app (sin red salía vacío). «Guardar» manda sólo lo que cambió la gerente, así que la copia ya no le pisa nada a
+            // nadie. La ficha del SERVIDOR llega después y reemplaza lo que ella no tocó, sin tocar lo que sí cambió.
+            repository.lastKnown(editId)?.let { copia -> _draft.update { seedFromReservation(it, copia) } }
             viewModelScope.launch {
-                var sembrado: CreateReservationDraft? = null
-                fun sembrarCopia() {
-                    if (copia == null || sembrado != null) return
-                    // Sólo sobre el formulario aún vacío: nunca encima de algo que la gerente ya escribió.
-                    val s = seedFromReservation(vacio, copia)
-                    if (_draft.compareAndSet(vacio, s)) sembrado = s
+                repository.fetchOne(editId).onSuccess { r ->
+                    _draft.update { d -> seedFromReservation(d, r).conLoTocadoDe(d, tocadas) }
                 }
-                val espera = launch { delay(ESPERA_DE_LA_FICHA_MS); sembrarCopia() }
-                val leida = repository.fetchOne(editId)
-                espera.cancel()
-                leida.onSuccess { r ->
-                    // Una lectura tardía reemplaza la copia sólo si la gerente no cambió nada de lo que se manda.
-                    _draft.update { d ->
-                        val s = sembrado
-                        if (s == null || d.toUpdateRequest() == s.toUpdateRequest()) seedFromReservation(d, r) else d
-                    }
-                }.onFailure { sembrarCopia() }
             }
             return
         }
@@ -276,12 +274,10 @@ class CreateReservationViewModel @Inject constructor(
         else t.withMinute(rounded).withSecond(0).withNano(0)
     }
 
-    fun update(transform: (CreateReservationDraft) -> CreateReservationDraft) {
-        _draft.update(transform)
-    }
+    fun update(transform: (CreateReservationDraft) -> CreateReservationDraft) = cambiar(transform)
 
     fun selectProduct(product: Product) {
-        _draft.update {
+        cambiar {
             it.copy(
                 productId = product.id,
                 productName = product.name,
@@ -297,7 +293,7 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     fun selectStaff(member: StaffMember?) {
-        _draft.update {
+        cambiar {
             it.copy(
                 assignedStaffId = member?.id,
                 assignedStaffName = member?.fullName,
@@ -308,18 +304,18 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     fun selectDate(date: LocalDate) {
-        _draft.update { it.copy(date = date) }
+        cambiar { it.copy(date = date) }
         if (usesStaffAwareAppointment()) _requiresSlotReselection.value = true
         loadSlots()
     }
 
     fun selectTime(time: LocalTime) {
-        _draft.update { it.copy(time = time) }
+        cambiar { it.copy(time = time) }
         _requiresSlotReselection.value = false
     }
 
     fun updatePartySize(partySize: Int) {
-        _draft.update { it.copy(partySize = partySize.coerceIn(1, 50)) }
+        cambiar { it.copy(partySize = partySize.coerceIn(1, 50)) }
         if (usesStaffAwareAppointment()) _requiresSlotReselection.value = true
         loadSlots()
     }
@@ -448,8 +444,13 @@ class CreateReservationViewModel @Inject constructor(
             _isSubmitting.value = true
             val requestDraft = d
             val useBaseWindow = usesStaffAwareAppointment(requestDraft)
-            val r = if (_isEditing.value && editingId != null) {
-                repository.updateReservation(editingId!!, requestDraft.toUpdateRequest())
+            val cambios = if (_isEditing.value) requestDraft.cambiosParaGuardar(tocadas) else null
+            val sinCambios = cambios?.isEmpty() == true && editingId?.let { repository.lastKnown(it) } != null
+            val r = if (sinCambios) {
+                // Nada que mandar: «Guardar» cierra como siempre, sin pedirle nada al SERVIDOR.
+                Result.success(repository.lastKnown(editingId!!)!!)
+            } else if (_isEditing.value && editingId != null) {
+                repository.updateReservation(editingId!!, cambios!!)
             } else {
                 repository.createReservation(
                     requestDraft.toRequest(

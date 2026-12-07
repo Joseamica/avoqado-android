@@ -12,7 +12,6 @@ import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
 import com.avoqado.pos.reservations.data.model.UndoNoShowPlan
 import com.avoqado.pos.reservations.data.model.UndoNoShowResult
-import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import kotlinx.coroutines.channels.BufferOverflow
@@ -24,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -66,7 +66,7 @@ class ReservationRepository @Inject constructor(
         _changes.tryEmit(Unit)
     }
 
-    val pendingActionsCount: Flow<Int> = pendingDao.pendingCount()
+    val pendingActionsCount: Flow<Int> = pendingDao.pendingCount(MAX_ATTEMPTS)
 
     /** Acciones que agotaron los reintentos y esperan resolución manual. */
     val quarantinedCount: Flow<Int> = pendingDao.exhaustedCount(MAX_ATTEMPTS)
@@ -224,18 +224,19 @@ class ReservationRepository @Inject constructor(
         return result
     }
 
-    suspend fun updateReservation(id: String, request: UpdateReservationRequest): Result<Reservation?> {
+    /** [cambios]: sólo lo que cambió la gerente (hz:ea4f509b:D6, founder 7-dic). Sin red se guarda tal cual y sale igual. */
+    suspend fun updateReservation(id: String, cambios: JsonObject): Result<Reservation?> {
         if (!connectivity.isOnline()) {
             pendingDao.enqueue(
                 PendingReservationActionEntity(
                     reservationId = id,
                     action = ReservationAction.UPDATE.name,
-                    payloadJson = ActionPayload.Update(request).toJson(json),
+                    payloadJson = cambios.toString(),
                 ),
             )
             return Result.failure(OfflineEnqueuedException(ReservationAction.UPDATE))
         }
-        val result = api.update(id, request).onSuccess { recordar(it) }.map { it as Reservation? }
+        val result = api.update(id, cambios).onSuccess { recordar(it) }.map { it as Reservation? }
         if (result.isSuccess) _changes.tryEmit(Unit)
         return result
     }
@@ -272,10 +273,6 @@ class ReservationRepository @Inject constructor(
                 json.encodeToString(CreateReservationRequest.serializer(), request)
         }
 
-        data class Update(val request: UpdateReservationRequest) : ActionPayload {
-            override fun toJson(json: Json): String =
-                json.encodeToString(UpdateReservationRequest.serializer(), request)
-        }
     }
 
     /**

@@ -10,6 +10,14 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -264,6 +272,116 @@ class ReservationActionsRetrierRechazoTest {
 
         coVerify(exactly = 1) { dao.incrementAttempt(960L, "HTTP 429") }
         coVerify(exactly = 1) { api.checkIn("rD", background = true) }
+    }
+
+    // MARK: - Founder, 7-dic: A («Mandar sólo lo cambiado») y P («Subir primero y luego salir»)
+
+    @Test
+    fun `P1 una edicion manda tal cual las llaves que cambio la gerente, con su null`() = runTest {
+        val parcial = """{"internalNotes":null,"partySize":3}"""
+        coEvery { dao.all() } returns listOf(row(970, ReservationAction.UPDATE, parcial, reservationId = "rE"))
+        val enviado = slot<JsonObject>()
+        coEvery { api.update("rE", capture(enviado), background = true) } returns Result.success(stub("rE"))
+
+        retrier.drain()
+
+        assertEquals(Json.parseToJsonElement(parcial), enviado.captured)
+        coVerify(exactly = 1) { dao.delete(970L) }
+    }
+
+    @Test
+    fun `P2 una edicion guardada por la version anterior sale con las mismas llaves`() = runTest {
+        // Antes se guardaba el formulario completo sin los null: sigue saliendo igual tras actualizar la app.
+        val vieja = """{"customerId":"cust-1","partySize":2,"productId":"prod-1","internalNotes":"VIP"}"""
+        coEvery { dao.all() } returns listOf(row(971, ReservationAction.UPDATE, vieja, reservationId = "rF"))
+        val enviado = slot<JsonObject>()
+        coEvery { api.update("rF", capture(enviado), background = true) } returns Result.success(stub("rF"))
+
+        retrier.drain()
+
+        assertEquals(Json.parseToJsonElement(vieja), enviado.captured)
+    }
+
+    @Test
+    fun `P2 una edicion guardada que no es un objeto va a revision`() = runTest {
+        coEvery { dao.all() } returns listOf(row(972, ReservationAction.UPDATE, "[1]", reservationId = "rG"))
+
+        retrier.drain()
+
+        coVerify(exactly = 1) { dao.quarantine(972L, ReservationRepository.MAX_ATTEMPTS, ReservationActionsRetrier.NO_SE_PUDO_LEER) }
+        coVerify(exactly = 0) { api.update(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 subir antes de salir manda la cola y dice que no quedo nada por falta de red`() = runTest {
+        coEvery { dao.all() } returns listOf(row(980, ReservationAction.UPDATE, updatePayload, reservationId = "rH"))
+        coEvery { api.update("rH", any(), background = true) } returns Result.success(stub("rH"))
+
+        val quedoSinRed = retrier.subirAntesDeSalir()
+
+        assertFalse(quedoSinRed)
+        coVerify(exactly = 1) { dao.delete(980L) }
+    }
+
+    @Test
+    fun `P1 subir antes de salir sin red lo dice`() = runTest {
+        coEvery { dao.all() } returns listOf(row(981, ReservationAction.UPDATE, updatePayload, reservationId = "rI"))
+        coEvery { api.update("rI", any(), background = true) } returns Result.failure(SocketTimeoutException("timeout"))
+
+        assertTrue(retrier.subirAntesDeSalir())
+        coVerify(exactly = 0) { dao.incrementAttempt(any(), any()) }
+    }
+
+    @Test
+    fun `P2 si el SERVIDOR no contesta dentro del plazo cuenta como sin red`() = runTest {
+        coEvery { dao.all() } returns listOf(row(982, ReservationAction.UPDATE, updatePayload, reservationId = "rJ"))
+        coEvery { api.update("rJ", any(), background = true) } coAnswers { kotlinx.coroutines.delay(60_000); Result.success(stub("rJ")) }
+
+        assertTrue(retrier.subirAntesDeSalir(plazoMs = 8_000))
+        coVerify(exactly = 0) { dao.delete(any()) }
+    }
+
+    @Test
+    fun `P1 lo que se quedo porque el SERVIDOR no contesto se vuelve a intentar solo con la red arriba`() = runTest {
+        // Tarjeta hz:nube0000:naad377e (r3 #2): con el WiFi arriba y el SERVIDOR de vuelta nada despertaba la cola.
+        val red: ConnectivityMonitor = mockk {
+            every { isOnlineFlow } returns MutableStateFlow(true)
+            every { isOnline() } returns true
+        }
+        val conRed = ReservationActionsRetrier(dao, api, red, mockk(relaxed = true), mockk(), mockk())
+        coEvery { dao.all() } returns listOf(row(990, ReservationAction.UPDATE, updatePayload, reservationId = "rK"))
+        coEvery { api.update("rK", any(), background = true) } returnsMany listOf(
+            Result.failure(SocketTimeoutException("timeout")),
+            Result.success(stub("rK")),
+        )
+
+        conRed.start(backgroundScope)
+        runCurrent()
+        coVerify(exactly = 1) { api.update("rK", any(), background = true) }
+
+        advanceTimeBy(ReservationActionsRetrier.REINTENTO_SIN_RESPUESTA_MS + 1)
+        runCurrent()
+        coVerify(exactly = 2) { api.update("rK", any(), background = true) }
+        coVerify(exactly = 1) { dao.delete(990L) }
+    }
+
+    @Test
+    fun `P2 un error del SERVIDOR no se reintenta cada 30 s`() = runTest {
+        // Un 5xx gasta intento: reintentarlo cada 30 s lo mandaria a revision en minutos durante una caida del SERVIDOR.
+        val red: ConnectivityMonitor = mockk {
+            every { isOnlineFlow } returns MutableStateFlow(true)
+            every { isOnline() } returns true
+        }
+        val conRed = ReservationActionsRetrier(dao, api, red, mockk(relaxed = true), mockk(), mockk())
+        coEvery { dao.all() } returns listOf(row(991, ReservationAction.UPDATE, updatePayload, reservationId = "rL"))
+        coEvery { api.update("rL", any(), background = true) } returns Result.failure(ReservationApiException(503, "HTTP 503"))
+
+        conRed.start(backgroundScope)
+        runCurrent()
+        advanceTimeBy(3 * ReservationActionsRetrier.REINTENTO_SIN_RESPUESTA_MS)
+        runCurrent()
+
+        coVerify(exactly = 1) { dao.incrementAttempt(991L, "HTTP 503") }
     }
 
     private fun row(id: Long, action: ReservationAction, payload: String? = null, reservationId: String = "r$id", attempts: Int = 0) =

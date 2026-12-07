@@ -13,7 +13,6 @@ import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
 import com.avoqado.pos.reservations.data.model.UndoNoShowPlan
 import com.avoqado.pos.reservations.data.model.UndoNoShowResult
-import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
@@ -148,8 +147,13 @@ class ReservationApi @Inject constructor(
         Request.Builder().url(base() ?: error("No venue")).post(payload).build()
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
-    suspend fun update(id: String, body: UpdateReservationRequest, background: Boolean = false): Result<Reservation> = call(background) {
-        val payload = json.encodeToString(UpdateReservationRequest.serializer(), body).toRequestBody(jsonMedia)
+    /**
+     * hz:ea4f509b:D6 (founder, 7-dic: «Mandar sólo lo cambiado») · [body] trae sólo las llaves que cambió la gerente, con
+     * `null` en la que vació. Lo que no tocó no viaja y el SERVIDOR lo conserva (antes viajaba el formulario completo y le
+     * pisaba a otra persona lo que cambió mientras tanto).
+     */
+    suspend fun update(id: String, body: JsonObject, background: Boolean = false): Result<Reservation> = call(background) {
+        val payload = json.encodeToString(JsonObject.serializer(), body).toRequestBody(jsonMedia)
         Request.Builder().url("${base() ?: error("No venue")}/$id").put(payload).build()
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 

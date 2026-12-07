@@ -67,6 +67,8 @@ class MoreMenuViewModel @Inject constructor(
     private val cobrosEnMaquinaDao: com.avoqado.pos.maquina.CobroEnMaquinaDao? = null,
     /** hz:52819893:D4: el relevo por PIN olvida los cambios por entregar de las mesas. Default para las pruebas que lo construyen a mano. */
     private val avisosDeCambioDeMesa: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+    /** hz:ea4f509b:D6 (founder, 7-dic: «Subir primero y luego salir»): lo de reservas se intenta subir antes de contar. */
+    private val reservationActionsRetrier: com.avoqado.pos.reservations.data.ReservationActionsRetrier? = null,
 ) : ViewModel() {
 
     // MARK: - Pedidos en línea (A3)
@@ -187,6 +189,17 @@ class MoreMenuViewModel @Inject constructor(
     private val _sessionGuardMessage = MutableStateFlow<String?>(null)
     val sessionGuardMessage: StateFlow<String?> = _sessionGuardMessage.asStateFlow()
 
+    /** hz:ea4f509b:D6 (P): el aviso de la salida trae «Reintentar» (lo de reservas que no subió). */
+    private val _puedeReintentarSalida = MutableStateFlow(false)
+    val puedeReintentarSalida: StateFlow<Boolean> = _puedeReintentarSalida.asStateFlow()
+    private var salidaPendiente: (() -> Unit)? = null
+
+    fun reintentarSalida() {
+        val salida = salidaPendiente ?: return
+        clearSessionGuard()
+        salida()
+    }
+
     val currentVenueId: String?
         get() = secureStorage.venueId
 
@@ -291,6 +304,8 @@ class MoreMenuViewModel @Inject constructor(
         if (venue.id == secureStorage.venueId) return
         viewModelScope.launch {
             val currentVenueId = secureStorage.venueId
+            // hz:ea4f509b:D6 (founder, 7-dic: «Subir primero y luego salir»): lo de reservas se manda antes de contar.
+            val sinRed = subirLoDeReservas(currentVenueId)
             val filasDeReservas = pendingReservationDao.all()
             // D52: sólo frena lo de la sucursal que se deja: lo de otra ya espera a la suya, y cambiar hacia ella es la salida.
             val blocking = (currentVenueId?.let { paymentSyncService.bloqueantesDeLaSucursal(it) } ?: paymentSyncService.blockingWorkCount()) +
@@ -321,6 +336,17 @@ class MoreMenuViewModel @Inject constructor(
             if (conRechazo > 0) {
                 _sessionGuardMessage.value = com.avoqado.pos.auth.presentation.textoDelFrenoConRechazos(
                     blocking, conRechazo, roleManager.canResolveQuarantine, "cambiar de establecimiento",
+                )
+                return@launch
+            }
+            val deReservas = com.avoqado.pos.kiosk.data.KioskTap.pendingFor(
+                filasDeReservas, currentVenueId, com.avoqado.pos.reservations.data.ReservationRepository.MAX_ATTEMPTS,
+            ) + com.avoqado.pos.reservations.data.ReservationRepository.pendientesDelPersonal(filasDeReservas)
+            if (blocking > 0 && deReservas > 0) {
+                salidaPendiente = { switchVenue(venue, onSwitched) }
+                _puedeReintentarSalida.value = true
+                _sessionGuardMessage.value = com.avoqado.pos.auth.presentation.textoDelFrenoDeReservas(
+                    blocking, deReservas.coerceAtMost(blocking), sinRed, "cambiar de establecimiento",
                 )
                 return@launch
             }
@@ -360,6 +386,20 @@ class MoreMenuViewModel @Inject constructor(
 
     fun clearSessionGuard() {
         _sessionGuardMessage.value = null
+        _puedeReintentarSalida.value = false
+        salidaPendiente = null
+    }
+
+    /** Igual que en `AppState.onLogout`: si hay cambios de reservas, se suben primero. `true` si algo se quedó sin red. */
+    private suspend fun subirLoDeReservas(venueId: String?): Boolean {
+        val filas = pendingReservationDao.all()
+        val hay = com.avoqado.pos.kiosk.data.KioskTap.pendingFor(
+            filas, venueId, com.avoqado.pos.reservations.data.ReservationRepository.MAX_ATTEMPTS,
+        ) + com.avoqado.pos.reservations.data.ReservationRepository.pendientesDelPersonal(filas)
+        if (hay == 0) return false
+        val retrier = reservationActionsRetrier ?: return true
+        venueSwitchState.begin("Subiendo cambios de reservas…")
+        return try { retrier.subirAntesDeSalir() } finally { venueSwitchState.end() }
     }
     /**
      * Cambiar de usuario con PIN, sin cerrar sesión.

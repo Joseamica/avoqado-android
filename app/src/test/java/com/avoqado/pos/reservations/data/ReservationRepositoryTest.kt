@@ -135,9 +135,23 @@ class ReservationRepositoryTest {
         every { connectivity.isOnline() } returns true
         coEvery { api.update("r1", any()) } returns Result.success(stub("r1").copy(partySize = 3))
 
-        repo.updateReservation("r1", com.avoqado.pos.reservations.data.model.UpdateReservationRequest(partySize = 3))
+        repo.updateReservation("r1", kotlinx.serialization.json.Json.parseToJsonElement("""{"partySize":3}""") as kotlinx.serialization.json.JsonObject)
 
         assertEquals(3, repo.lastKnown("r1")?.partySize)
+    }
+
+    @Test
+    fun `P1 sin red la edicion se guarda tal cual, solo con lo que cambio la gerente`() = runTest {
+        // hz:ea4f509b:D6 (founder, 7-dic: «Mandar sólo lo cambiado»): el null de la nota vaciada viaja; lo no tocado no.
+        every { connectivity.isOnline() } returns false
+        val cambios = kotlinx.serialization.json.Json.parseToJsonElement("""{"internalNotes":null,"partySize":3}""")
+            as kotlinx.serialization.json.JsonObject
+
+        repo.updateReservation("r1", cambios)
+
+        coVerify(exactly = 1) {
+            pendingDao.enqueue(match { it.action == "UPDATE" && it.payloadJson == """{"internalNotes":null,"partySize":3}""" })
+        }
     }
 
     private fun stub(id: String) = Reservation(

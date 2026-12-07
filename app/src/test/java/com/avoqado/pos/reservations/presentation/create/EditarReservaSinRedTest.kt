@@ -13,6 +13,11 @@ import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.tables.data.TablesRepository
+import com.avoqado.pos.reservations.domain.ReservationAction
+import io.mockk.coVerify
+import io.mockk.slot
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -100,37 +105,115 @@ class EditarReservaSinRedTest {
     }
 
     @Test
-    fun `P1 con red el formulario espera la lectura del SERVIDOR y no ofrece la copia vieja para guardar`() = runTest(dispatcher) {
-        // Codex r2 #1: con la copia sembrada al instante, «Guardar» podía mandar la nota vieja mientras la lectura venía en
-        // camino y pisarle a otra persona la que acababa de escribir. Con red, la copia no se usa.
+    fun `P1 la copia del aparato sale al instante aunque haya red`() = runTest(dispatcher) {
+        // Founder, 7-dic («Mandar sólo lo cambiado»): «Guardar» ya no manda el formulario completo, así que la copia no le
+        // pisa nada a nadie y no hace falta esperar 5 s con el formulario vacío.
         every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana")
         coEvery { repository.fetchOne("r1") } coAnswers { delay(1_000); Result.success(reserva(partySize = 2, notes = "Pasillo")) }
 
         val viewModel = vm()
         advanceTimeBy(500)
         runCurrent()
-        assertEquals(null, viewModel.draft.value.internalNotes)
-        assertFalse(viewModel.draft.value.canSubmit)
+        assertEquals("Ventana", viewModel.draft.value.internalNotes)
+        assertTrue(viewModel.draft.value.canSubmit)
 
         advanceUntilIdle()
         assertEquals("Pasillo", viewModel.draft.value.internalNotes)
     }
 
     @Test
-    fun `P1 si el SERVIDOR no contesta en 5 s sale la copia y la lectura tardia no pisa lo que la gerente cambio`() = runTest(dispatcher) {
+    fun `P1 la ficha que llega tarde reemplaza lo no tocado y conserva lo que la gerente cambio`() = runTest(dispatcher) {
         every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana")
         coEvery { repository.fetchOne("r1") } coAnswers { delay(8_000); Result.success(reserva(partySize = 4, notes = "Pasillo")) }
 
         val viewModel = vm()
-        advanceTimeBy(5_001)
         runCurrent()
-        assertEquals(2, viewModel.draft.value.partySize)
-        assertEquals("Ventana", viewModel.draft.value.internalNotes)
-
         viewModel.updatePartySize(3)
         advanceUntilIdle()
+
         assertEquals(3, viewModel.draft.value.partySize)
-        assertEquals("Ventana", viewModel.draft.value.internalNotes)
+        assertEquals("Pasillo", viewModel.draft.value.internalNotes)
+    }
+
+    @Test
+    fun `P1 guardar manda solo lo que cambio la gerente`() = runTest(dispatcher) {
+        every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana")
+        coEvery { repository.fetchOne("r1") } returns Result.failure(IOException("Unable to resolve host"))
+        val enviado = slot<JsonObject>()
+        coEvery { repository.updateReservation("r1", capture(enviado)) } returns
+            Result.failure(ReservationRepository.OfflineEnqueuedException(ReservationAction.UPDATE))
+
+        val viewModel = vm()
+        advanceUntilIdle()
+        viewModel.updatePartySize(3)
+        viewModel.submit()
+        advanceUntilIdle()
+
+        assertEquals(Json.parseToJsonElement("""{"partySize":3}"""), enviado.captured)
+    }
+
+    @Test
+    fun `P1 lo que trae la ficha del SERVIDOR no cuenta como cambio de la gerente`() = runTest(dispatcher) {
+        every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana")
+        coEvery { repository.fetchOne("r1") } returns Result.success(reserva(partySize = 4, notes = "Pasillo"))
+        val enviado = slot<JsonObject>()
+        coEvery { repository.updateReservation("r1", capture(enviado)) } returns Result.success(reserva(partySize = 4, notes = "Otra"))
+
+        val viewModel = vm()
+        advanceUntilIdle()
+        viewModel.update { it.copy(internalNotes = "Otra") }
+        viewModel.submit()
+        advanceUntilIdle()
+
+        assertEquals(Json.parseToJsonElement("""{"internalNotes":"Otra"}"""), enviado.captured)
+    }
+
+    @Test
+    fun `P2 el profesionista que limpia el catalogo no viaja como cambio`() = runTest(dispatcher) {
+        // El servicio de la reserva ya no lo da su profesionista: la app lo quita del formulario, pero la gerente no lo
+        // cambió y el SERVIDOR lo conserva.
+        every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana").copy(assignedStaffId = "s1")
+        coEvery { repository.fetchOne("r1") } returns Result.failure(IOException("Unable to resolve host"))
+        every { products.getProduct("prod-1") } returns
+            com.avoqado.pos.pos.data.model.Product(id = "prod-1", name = "Clase de prueba", type = "APPOINTMENTS_SERVICE")
+        coEvery { repository.reservationSettings() } returns Result.success(
+            com.avoqado.pos.reservations.data.model.ReservationSettingsContract(
+                scheduling = com.avoqado.pos.reservations.data.model.ReservationSchedulingContract(capacityMode = "per_staff"),
+            ),
+        )
+        coEvery { staff.getActiveStaff() } returns Result.success(listOf(com.avoqado.pos.pos.data.StaffMember(id = "s1")))
+        coEvery { repository.productStaff("prod-1") } returns Result.success(
+            com.avoqado.pos.reservations.data.model.ProductStaffContract(
+                productId = "prod-1",
+                staff = listOf(com.avoqado.pos.reservations.data.model.ProductStaffMemberContract("sv2", "s2")),
+            ),
+        )
+        val enviado = slot<JsonObject>()
+        coEvery { repository.updateReservation("r1", capture(enviado)) } returns
+            Result.failure(ReservationRepository.OfflineEnqueuedException(ReservationAction.UPDATE))
+
+        val viewModel = vm()
+        advanceUntilIdle()
+        assertEquals(null, viewModel.draft.value.assignedStaffId)
+        viewModel.update { it.copy(internalNotes = "Otra") }
+        viewModel.submit()
+        advanceUntilIdle()
+
+        assertEquals(Json.parseToJsonElement("""{"internalNotes":"Otra"}"""), enviado.captured)
+    }
+
+    @Test
+    fun `P2 guardar sin cambiar nada no manda nada`() = runTest(dispatcher) {
+        every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana")
+        coEvery { repository.fetchOne("r1") } returns Result.failure(IOException("Unable to resolve host"))
+
+        val viewModel = vm()
+        advanceUntilIdle()
+        viewModel.submit()
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { repository.updateReservation(any(), any()) }
+        assertTrue(viewModel.result.value?.isSuccess == true)
     }
 
     @Test

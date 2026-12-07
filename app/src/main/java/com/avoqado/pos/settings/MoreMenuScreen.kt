@@ -160,6 +160,7 @@ fun MoreMenuScreen(
     val roleLabel by viewModel.roleLabel.collectAsState()
     val isSwitching by viewModel.isSwitching.collectAsState()
     val sessionGuardMessage by viewModel.sessionGuardMessage.collectAsState()
+    val puedeReintentarSalida by viewModel.puedeReintentarSalida.collectAsState()
     val currentMode by viewModel.posModeManager.currentMode.collectAsState()
     // D3: el recuadro «Vales» sólo con los vales prendidos y un servidor que ya conoce el papel del aparato. Abre la MISMA
     // hoja de la primera vez (vive arriba del NavHost); sin permiso se ve en gris con la razón.
@@ -1276,19 +1277,11 @@ fun MoreMenuScreen(
     }
 
     sessionGuardMessage?.let { message ->
-        com.avoqado.pos.designsystem.components.AvoqadoDialog(
-            title = "Sincronización pendiente",
-            description = message,
-            onDismiss = viewModel::clearSessionGuard,
-            dismissOnClickOutside = false,
-            actionButton = {
-                com.avoqado.pos.designsystem.components.PrimaryButton(
-                    text = "Entendido",
-                    onClick = viewModel::clearSessionGuard,
-                    fullWidth = true,
-                )
-            },
-        ) {}
+        AvisoDeSincronizacionPendiente(
+            mensaje = message,
+            onReintentar = viewModel::reintentarSalida.takeIf { puedeReintentarSalida },
+            onCerrar = viewModel::clearSessionGuard,
+        )
     }
 
     // Venue Switcher Sheet
@@ -1902,4 +1895,31 @@ private fun MenuRow(
     if (showDivider) {
         HorizontalDivider(modifier = Modifier.padding(start = dividerInset))
     }
+}
+
+
+/**
+ * El freno de «Cerrar sesión» y «Cambiar sucursal». hz:ea4f509b:D6 (founder, 7-dic: «Subir primero y luego salir»): si lo que frena
+ * son cambios de reservas sin subir, trae «Reintentar» (los vuelve a subir y, si ya subieron, sale), nunca sólo «Entendido».
+ */
+@Composable
+internal fun AvisoDeSincronizacionPendiente(mensaje: String, onReintentar: (() -> Unit)?, onCerrar: () -> Unit) {
+    com.avoqado.pos.designsystem.components.AvoqadoDialog(
+        title = "Sincronización pendiente",
+        description = mensaje,
+        onDismiss = onCerrar,
+        dismissOnClickOutside = false,
+        actionButton = {
+            if (onReintentar == null) {
+                com.avoqado.pos.designsystem.components.PrimaryButton(text = "Entendido", onClick = onCerrar, fullWidth = true)
+            } else {
+                androidx.compose.foundation.layout.Column {
+                    com.avoqado.pos.designsystem.components.PrimaryButton(text = "Reintentar", onClick = onReintentar, fullWidth = true)
+                    androidx.compose.material3.TextButton(onClick = onCerrar, modifier = Modifier.fillMaxWidth()) {
+                        androidx.compose.material3.Text("Cerrar")
+                    }
+                }
+            }
+        },
+    ) {}
 }

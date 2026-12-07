@@ -61,6 +61,8 @@ fun PantallaDelCandado(
     onEntrar: suspend (String) -> Unit,
     onCerrarSesion: () -> Unit,
     onCerrarAviso: () -> Unit,
+    /** hz:ea4f509b:D6: el freno por cambios de reservas sin subir trae «Reintentar». */
+    onReintentar: (() -> Unit)? = null,
 ) {
     var pin by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -203,7 +205,10 @@ fun PantallaDelCandado(
                 ) {
                     Column(modifier = Modifier.padding(AvoqadoTheme.spacing.md), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(aviso, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        TextButton(onClick = onCerrarAviso) { Text("Entendido") }
+                        Row {
+                            onReintentar?.let { TextButton(onClick = it) { Text("Reintentar") } }
+                            TextButton(onClick = onCerrarAviso) { Text(if (onReintentar == null) "Entendido" else "Cerrar") }
+                        }
                     }
                 }
             }

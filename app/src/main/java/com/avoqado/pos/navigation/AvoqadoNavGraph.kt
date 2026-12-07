@@ -159,6 +159,7 @@ fun AvoqadoNavGraph(
     }
     val q15HistoryUnavailable by appState.q15HistoryUnavailable.collectAsState()
     val sessionGuardMessage by appState.sessionGuardMessage.collectAsState()
+    val puedeReintentarSalida by appState.puedeReintentarSalida.collectAsState()
     val visibleTabs by appState.visibleTabs.collectAsState()
     val mainNavigation by appState.mainNavigation.collectAsState()
     val isSwitchingContext by appState.venueSwitchState.isSwitching.collectAsState()
@@ -289,7 +290,9 @@ fun AvoqadoNavGraph(
                     estado = estadoDelCandado,
                     encabezado = listOfNotNull("Pantalla bloqueada", secureStorageDelCandado.venueDisplayName).joinToString(" · "),
                     // «Cerrar sesión» del candado hace lo mismo que el de Más, con sus frenos y avisos aquí, visibles.
-                    avisoDeSesion = sessionGuardMessage,
+                    // hz:ea4f509b:D6: mientras sube lo de reservas antes de salir, el candado lo dice (la pantalla de carga queda debajo).
+                    avisoDeSesion = if (isSwitchingContext) switchMessage else sessionGuardMessage,
+                    onReintentar = appState::reintentarSalida.takeIf { puedeReintentarSalida && !isSwitchingContext },
                     onEntrar = { pin ->
                         // Entró otra persona: el MISMO refresco de pestañas que «Cambiar usuario».
                         if (candado.destapar(pin) == com.avoqado.pos.bloqueo.ResultadoDelDestape.ENTRO_OTRA_PERSONA) {
@@ -306,19 +309,11 @@ fun AvoqadoNavGraph(
         }
 
         sessionGuardMessage?.takeIf { !(isLoggedIn && estadoDelCandado.tapada) }?.let { message ->
-            com.avoqado.pos.designsystem.components.AvoqadoDialog(
-                title = "Sincronización pendiente",
-                description = message,
-                onDismiss = appState::clearSessionGuard,
-                dismissOnClickOutside = false,
-                actionButton = {
-                    com.avoqado.pos.designsystem.components.PrimaryButton(
-                        text = "Entendido",
-                        onClick = appState::clearSessionGuard,
-                        fullWidth = true,
-                    )
-                },
-            ) {}
+            com.avoqado.pos.settings.AvisoDeSincronizacionPendiente(
+                mensaje = message,
+                onReintentar = appState::reintentarSalida.takeIf { puedeReintentarSalida },
+                onCerrar = appState::clearSessionGuard,
+            )
         }
     }
 }

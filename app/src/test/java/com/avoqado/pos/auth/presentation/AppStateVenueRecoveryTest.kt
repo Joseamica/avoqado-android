@@ -22,6 +22,7 @@ import com.avoqado.pos.tpvsettings.data.TerminalNavigationSettings
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.clearMocks
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -731,8 +732,81 @@ class AppStateVenueRecoveryTest {
         advanceUntilIdle()
 
         org.junit.Assert.assertFalse(cerro)
-        val aviso = appState.sessionGuardMessage.value.orEmpty()
-        org.junit.Assert.assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación offline"))
+        assertEquals(
+            "Sin conexión: hay 1 cambio de reservas por subir. Se sube solo al volver el internet; toca «Reintentar» para subirlo y cerrar sesión.",
+            appState.sessionGuardMessage.value,
+        )
+        org.junit.Assert.assertTrue(appState.puedeReintentarSalida.value)
+    }
+
+    @Test
+    fun `P1 cerrar sesion sube primero lo de reservas y deja salir si ya subio`() = runTest {
+        // hz:ea4f509b:D6 (founder, 7-dic: «Subir primero y luego salir»): con el SERVIDOR de vuelta y el WiFi sin cambiar, la
+        // cola no despertaba y la gerente quedaba atorada en «Sincronización pendiente» con sólo «Entendido».
+        var cerro = false
+        var quedan = 1
+        val retrier = mockk<com.avoqado.pos.reservations.data.ReservationActionsRetrier> {
+            coEvery { subirAntesDeSalir(any()) } answers { quedan = 0; false }
+        }
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = { every { clearSession() } answers { cerro = true } },
+            contarCambiosDeReserva = { quedan }, retrier = retrier,
+        )
+        advanceUntilIdle()
+
+        appState.onLogout()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { retrier.subirAntesDeSalir(any()) }
+        org.junit.Assert.assertTrue(cerro)
+    }
+
+    @Test
+    fun `P1 sin red cerrar sesion dice cuantos cambios faltan y Reintentar vuelve a subir`() = runTest {
+        var cerro = false
+        var quedan = 1
+        var hayRed = false
+        val retrier = mockk<com.avoqado.pos.reservations.data.ReservationActionsRetrier> {
+            coEvery { subirAntesDeSalir(any()) } answers { if (hayRed) { quedan = 0; false } else true }
+        }
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = { every { clearSession() } answers { cerro = true } },
+            contarCambiosDeReserva = { quedan }, retrier = retrier,
+        )
+        advanceUntilIdle()
+
+        appState.onLogout()
+        advanceUntilIdle()
+        org.junit.Assert.assertFalse(cerro)
+        org.junit.Assert.assertTrue(appState.sessionGuardMessage.value.orEmpty().startsWith("Sin conexión: hay 1 cambio de reservas por subir"))
+        org.junit.Assert.assertTrue(appState.puedeReintentarSalida.value)
+
+        hayRed = true
+        appState.reintentarSalida()
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { retrier.subirAntesDeSalir(any()) }
+        org.junit.Assert.assertTrue(cerro)
+    }
+
+    @Test
+    fun `P2 sin cambios de reserva cerrar sesion no espera a la cola`() = runTest {
+        var cerro = false
+        val retrier = mockk<com.avoqado.pos.reservations.data.ReservationActionsRetrier>()
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = { every { clearSession() } answers { cerro = true } },
+            retrier = retrier,
+        )
+        advanceUntilIdle()
+
+        appState.onLogout()
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { retrier.subirAntesDeSalir(any()) }
+        org.junit.Assert.assertTrue(cerro)
     }
 
     @Test
@@ -749,8 +823,9 @@ class AppStateVenueRecoveryTest {
         advanceUntilIdle()
 
         org.junit.Assert.assertFalse(cerro)
+        // hz:ea4f509b:D6 (P): la llegada viaja en la misma cola de reservas; sin red se dice así y con «Reintentar».
         val aviso = appState.sessionGuardMessage.value.orEmpty()
-        org.junit.Assert.assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación offline"))
+        org.junit.Assert.assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.startsWith("Sin conexión: hay 1 cambio de reservas por subir"))
     }
 
     /** D34: el freno se queda, pero a un mesero no se le dice «resuélvela»: no puede «Marcar resuelta». */
@@ -1023,6 +1098,9 @@ class AppStateVenueRecoveryTest {
         /** D17: si viene, el arranque espera aquí (renovación del token) antes de pedir `/settings`. */
         reparacion: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
         avisosDeCambio: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+        /** hz:ea4f509b:D6 (P): si viene, cuenta los cambios de reserva en cada lectura (cambian al subirse). */
+        contarCambiosDeReserva: (() -> Int)? = null,
+        retrier: com.avoqado.pos.reservations.data.ReservationActionsRetrier? = null,
     ): AppState {
         val secureStorage = storageReal ?: mockk<SecureStorage>(relaxed = true) {
             every { isLoggedIn } returns true
@@ -1059,7 +1137,7 @@ class AppStateVenueRecoveryTest {
         val reservationRepository = mockk<ReservationRepository>(relaxed = true) {
             every { quarantinedCount } returns MutableStateFlow(0)
             coEvery { pendingKioskArrivals(any()) } returns llegadasDelKiosco
-            coEvery { pendientesDelPersonal() } returns cambiosDeReserva
+            coEvery { pendientesDelPersonal() } answers { contarCambiosDeReserva?.invoke() ?: cambiosDeReserva }
         }
         val posModeManager = mockk<PosModeManager>(relaxed = true) {
             every { currentMode } returns modo
@@ -1113,6 +1191,7 @@ class AppStateVenueRecoveryTest {
                 coEvery { pendientes(any()) } returns cobrosEnMaquina
             },
             avisosDeCambioDeMesa = avisosDeCambio,
+            reservationActionsRetrier = retrier,
         )
         if (resolverReal == null) return plantilla
         // La fábrica generada ejecuta también la inyección de miembros de Hilt.
