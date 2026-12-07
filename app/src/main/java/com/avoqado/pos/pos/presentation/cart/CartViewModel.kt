@@ -614,6 +614,10 @@ const val DESCUENTO_DE_CUENTA_SIN_PERMISO =
 const val DESCUENTO_DE_CUENTA_PIDE_GERENTE =
     "Este descuento lo autoriza un gerente. Quítalo y vuelve a ponerlo para pedir su código."
 
+/** D21 r2 #1: el cliente de la venta cambió mientras el gerente tecleaba su PIN: no se pone en la venta del otro. */
+const val DESCUENTO_DE_CUENTA_CAMBIO_EL_CLIENTE =
+    "Cambió el cliente mientras el gerente autorizaba. Vuelve a tocar el descuento para pedir su código."
+
 /** D4: «Pagar después» con un descuento que pide aprobación, sin el permiso. */
 const val APROBACION_NO_PAGAR_DESPUES =
     "Este descuento necesita la aprobación de un gerente. Cobra la venta para que la autorice con su PIN, o quita el descuento."
@@ -739,7 +743,8 @@ internal fun valorLegibleDelPinDeCuenta(d: Discount): String = when (d.discountT
     com.avoqado.pos.pos.data.model.DiscountType.PERCENTAGE ->
         java.math.BigDecimal.valueOf(d.value).stripTrailingZeros().toPlainString() + " %"
     com.avoqado.pos.pos.data.model.DiscountType.FIXED ->
-        formatCents(java.math.BigDecimal.valueOf(d.value).multiply(java.math.BigDecimal(100)).setScale(0, java.math.RoundingMode.HALF_UP).toInt())
+        // D21 r2 #2: sin pasar por centavos en Int (un monto enorme se desbordaba y el GERENTE leía otro).
+        formatMoney(java.math.BigDecimal.valueOf(d.value).setScale(2, java.math.RoundingMode.HALF_UP).toDouble())
 }
 
 internal fun CartState.montoDelDescuentoDelCliente(d: Discount): Int =
@@ -2424,6 +2429,8 @@ class CartViewModel @Inject constructor(
         val venta = estado.identidadDeVenta
         val valor = valorDelPinDeCuenta(discount)
         val llave = "descuento-venta:$etiqueta:$venta:$valor"
+        // D21 r2 #1: el cliente que veía el GERENTE al teclear (una tarjeta escaneada a la vez puede cambiarlo).
+        val clienteAlPedir = _selectedCustomer.value?.id
         pidiendoPinDeCuenta = true
         viewModelScope.launch {
             val token = try {
@@ -2442,6 +2449,11 @@ class CartViewModel @Inject constructor(
             // Canceló o venció; o ya es otra venta, o el cobro ya se abrió: no se pone nada.
             if (token == null || _cartState.value.identidadDeVenta != venta || cobroLoImpide()) return@launch
             if (_cartState.value.items.any { it.locked }) return@launch
+            // D21 r2 #1: como cambiarlo después del PIN (A7): otro cliente o ninguno no se queda con él; ponerle uno sí.
+            if (clienteAlPedir != null && _selectedCustomer.value?.id != clienteAlPedir) {
+                _avisoDeDescuento.value = DESCUENTO_DE_CUENTA_CAMBIO_EL_CLIENTE
+                return@launch
+            }
             ponerDescuentoDeCuenta(discount, motivo, AutorizacionDeCuenta(token, etiqueta, venta = venta, valor = valor))
         }
         return true

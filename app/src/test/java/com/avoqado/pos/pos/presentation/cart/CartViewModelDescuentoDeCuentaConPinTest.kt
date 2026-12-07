@@ -122,9 +122,10 @@ class CartViewModelDescuentoDeCuentaConPinTest {
 
     /** El gerente pone su PIN para la llave que pida la caja (D21: lleva el carrito, así que se casa por prefijo y se guarda). */
     private val llavesPedidas = mutableListOf<String>()
-    private fun pinDelGerente(prefijo: String, token: String? = "tok-gerente") {
+    private fun pinDelGerente(prefijo: String, token: String? = "tok-gerente", mientrasTeclea: () -> Unit = {}) {
         coEvery { coordinador.preauthorize("discounts:apply", match { it.startsWith(prefijo) }, any()) } answers {
             llavesPedidas += secondArg<String>()
+            mientrasTeclea()
             token != null
         }
         every { coordinador.tomarPreautorizado("discounts:apply", match { it.startsWith(prefijo) }) } returns token
@@ -472,5 +473,40 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         vm2.applyOrderDiscount(diezPorCiento)
         vm2.setSelectedCustomer(null)
         assertNull(vm2.cartState.value.autorizacionDeCuenta)
+    }
+
+    @Test
+    fun `D21 r2 1 - el cliente cambia mientras el GERENTE teclea - su PIN no se pone en la venta del otro y se dice`() {
+        lateinit var vm: CartViewModel
+        pinDelGerente(prefijoCatalogo, mientrasTeclea = { vm.setSelectedCustomer("cli-luis", "Luis") })
+        vm = carrito().apply { addProduct(playera) }
+        vm.setSelectedCustomer("cli-ana", "Ana")
+
+        vm.applyOrderDiscount(diezPorCiento)
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+        assertEquals(DESCUENTO_DE_CUENTA_CAMBIO_EL_CLIENTE, vm.avisoDeDescuento.value)
+
+        // Quitar el cliente mientras teclea, igual.
+        lateinit var vm2: CartViewModel
+        pinDelGerente(prefijoCatalogo, mientrasTeclea = { vm2.setSelectedCustomer(null) })
+        vm2 = carrito().apply { addProduct(playera) }
+        vm2.setSelectedCustomer("cli-ana", "Ana")
+        vm2.applyOrderDiscount(diezPorCiento)
+        assertNull(vm2.cartState.value.autorizacionDeCuenta)
+
+        // Ponerle cliente a una venta sin cliente mientras teclea lo conserva (como después del PIN, A5).
+        lateinit var vm3: CartViewModel
+        pinDelGerente(prefijoCatalogo, mientrasTeclea = { vm3.setSelectedCustomer("cli-ana", "Ana") })
+        vm3 = carrito().apply { addProduct(playera) }
+        vm3.applyOrderDiscount(diezPorCiento)
+        assertEquals("tok-gerente", vm3.cartState.value.autorizacionQueViaja)
+    }
+
+    @Test
+    fun `D21 r2 2 - un monto fijo enorme se lee tal cual en el teclado del GERENTE (sin desbordar)`() {
+        assertEquals("\$30,000,000.00", valorLegibleDelPinDeCuenta(manual.copy(value = 30_000_000.0)))
+        assertEquals("\$15.50", valorLegibleDelPinDeCuenta(manual.copy(value = 15.5)))
     }
 }
