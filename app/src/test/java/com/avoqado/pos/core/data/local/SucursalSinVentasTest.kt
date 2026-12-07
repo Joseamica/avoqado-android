@@ -3,6 +3,7 @@ package com.avoqado.pos.core.data.local
 import android.content.SharedPreferences
 import com.avoqado.pos.auth.data.model.RefreshResponse
 import com.avoqado.pos.auth.data.model.VenueData
+import com.avoqado.pos.auth.data.model.marca
 import com.avoqado.pos.payment.PrefsEnMemoria
 import io.mockk.mockk
 import kotlinx.serialization.json.Json

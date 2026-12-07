@@ -130,7 +130,7 @@ class AlmacenNoVendeTest {
     // MARK: - Codex r3 #1: la marca llega con «Cobrar» ya abierto (primera renovación con la red lenta)
 
     @Test
-    fun `P1 la marca llega con Cobrar abierto: Efectivo, Tarjeta, la terminal o confirmar ya no cobran`() = runTest {
+    fun `P1 la marca llega con Cobrar abierto y Efectivo, Tarjeta, la terminal o confirmar ya no cobran`() = runTest {
         val toques: List<Pair<String, (PaymentFlowViewModel) -> Unit>> = listOf(
             "efectivo" to { it.processCashPayment(10000) },
             "elegir efectivo" to { it.selectPaymentMethod(PaymentMethod.CASH) },
