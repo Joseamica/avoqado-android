@@ -34,6 +34,11 @@ data class FotoDeLaVenta(
     val descuentosDeClienteQuitados: Set<String> = emptySet(),
     /** Codex código POS r7 #1: la venta ya mandó un cobro con tarjeta (pegajoso): la foto restaurada tampoco va a la máquina. */
     val intentoConTarjeta: Boolean = false,
+    /**
+     * D19 (Codex r8 #2): la foto la tomó una app que ya conoce la «Compra mínima». Si es así, su descuento vuelve tal cual (D13: un mínimo
+     * nuevo del panel no toca una venta empezada). Falso en una foto de la app de antes, que viene sin el mínimo y lo toma del catálogo.
+     */
+    val minimoConocido: Boolean = false,
 )
 
 fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = FotoDeLaVenta(
@@ -48,6 +53,7 @@ fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = F
     creacionIncierta = creacionIncierta, llavePagarDespues = llavePagarDespues, clienteId = cliente?.id, clienteNombre = cliente?.name,
     clienteDescuento = cliente?.descuentoDelCliente, autorizacionDelDescuento = autorizacionDelDescuento,
     descuentosDeClienteQuitados = descuentosDeClienteQuitados.toSet(), intentoConTarjeta = intentoConTarjeta,
+    minimoConocido = true,
 )
 
 fun FotoDeLaVenta.aCartState(): CartState = CartState(

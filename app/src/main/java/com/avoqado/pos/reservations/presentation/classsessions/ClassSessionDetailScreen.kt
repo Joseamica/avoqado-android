@@ -58,7 +58,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -87,6 +90,7 @@ fun ClassSessionDetailScreen(
     viewModel: ClassSessionDetailViewModel = hiltViewModel(),
 ) {
     val session by viewModel.session.collectAsStateWithLifecycle()
+    val aviso by viewModel.aviso.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val undoUi by viewModel.undo.ui.collectAsStateWithLifecycle()
@@ -140,10 +144,9 @@ fun ClassSessionDetailScreen(
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         val s = session
+        val a = aviso
         if (s == null) {
-            Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Cargando clase...")
-            }
+            CargandoOAviso(a, onReintentar = viewModel::reintentar, modifier = Modifier.padding(padding))
         } else {
             Column(Modifier.padding(padding).fillMaxSize()) {
                 Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
@@ -369,6 +372,7 @@ private fun AddAttendeeSheet(
 ) {
     val customers by viewModel.customers.collectAsStateWithLifecycle()
     val session by viewModel.session.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { viewModel.cargarClientesSiFaltan() }
     // Cap "Lugares" at the seats actually left; the server still re-checks.
     val available = session?.let { (it.capacity - it.enrolled).coerceAtLeast(1) } ?: 1
     var tab by remember { mutableIntStateOf(0) }
@@ -488,6 +492,7 @@ fun ClassSessionEditScreen(
     val session by viewModel.session.collectAsStateWithLifecycle()
     val staff by viewModel.staff.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val aviso by viewModel.aviso.collectAsStateWithLifecycle()
     var capacity by remember(session?.id) { mutableStateOf(session?.capacity ?: 1) }
     var selectedStaffId by remember(session?.id) { mutableStateOf(session?.assignedStaffId) }
     var selectedStaffName by remember(session?.id) { mutableStateOf(session?.assignedStaff?.displayName) }
@@ -511,11 +516,16 @@ fun ClassSessionEditScreen(
             )
         },
     ) { padding ->
-        Column(
+        val s = session
+        if (s == null) {
+            // D3: sin la clase, nada que editar: «Cargando clase...» o el fallo con «Reintentar».
+            CargandoOAviso(aviso, onReintentar = viewModel::reintentar, modifier = Modifier.padding(padding))
+        } else Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(AvoqadoTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg),
         ) {
-            session?.let { InfoRow("Clase", it.title); InfoRow("Fecha y hora", formatRange(it, viewModel.zone)) }
+            InfoRow("Clase", s.title)
+            InfoRow("Fecha y hora", formatRange(s, viewModel.zone))
             Text("Capacidad", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md), verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(selected = false, onClick = { capacity = (capacity - 1).coerceAtLeast(session?.enrolled ?: 1) }, label = { Text("-") })
@@ -539,6 +549,25 @@ fun ClassSessionEditScreen(
 
     success?.let {
         AvoqadoSuccessToast(message = it, onDismiss = { success = null; onClose() })
+    }
+}
+
+/** D3: sin clase en pantalla, «Cargando clase...» o, si la lectura falló, el motivo con «Reintentar»; nunca se queda girando. */
+@Composable
+private fun CargandoOAviso(aviso: ClassSessionDetailViewModel.Aviso?, onReintentar: () -> Unit, modifier: Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (aviso == null) {
+            Text("Cargando clase...")
+        } else {
+            AvisoDeLecturaFallida(
+                fallo = aviso.fallo,
+                textos = TextosDeLecturaFallida(
+                    titulo = if (aviso.fallo == FalloDeLectura.SIN_RED) "Sin conexión" else "No se pudo cargar la clase",
+                    texto = aviso.texto,
+                ),
+                onReintentar = onReintentar,
+            )
+        }
     }
 }
 
