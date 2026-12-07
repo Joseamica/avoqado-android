@@ -595,6 +595,8 @@ class OrderRepository @Inject constructor(
             cashRoundingMode: String? = null,
             /** Varias cajas (hz:de3ca3e4:D1): `PRINCIPAL`, `NINGUNA` o el id de la caja del aparato al empezar. null = no viaja. */
             cajaDelCobro: String? = null,
+            /** vc-r7 #2: la gaveta capturada al tocar, con el id del servidor. En blanco o de más de 64 no viaja (sería un 400). */
+            cashDrawerSessionId: String? = null,
         ): String = buildString {
             append("{")
             append("\"venueId\":\"$venueId\",")
@@ -615,6 +617,7 @@ class OrderRepository @Inject constructor(
             append("\"source\":\"AVOQADO_ANDROID\",")
             append("\"idempotencyKey\":\"$idempotencyKey\"")
             customerId?.trim()?.takeIf { it.isNotEmpty() }?.let { append(",\"customerId\":\"$it\"") }
+            cashDrawerSessionId?.takeIf { it.isNotBlank() && it.length <= 64 }?.let { append(",\"cashDrawerSessionId\":${JsonPrimitive(it)}") }
             append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
             append(campoDeLaCaja(cajaDelCobro))
             append("}")
@@ -1313,6 +1316,8 @@ class OrderRepository @Inject constructor(
         cashRoundingMode: String? = null,
         /** Varias cajas: la caja del aparato al empezar el cobro (`cajaDelCobro`). null = no viaja. */
         cajaDelCobro: String? = null,
+        /** vc-r7 #2: la gaveta capturada al tocar, ya con el id del servidor; el SERVIDOR no la cambia por la abierta al recibirlo. */
+        cashDrawerSessionId: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1332,6 +1337,7 @@ class OrderRepository @Inject constructor(
                 cashRoundingCents = cashRoundingCents,
                 cashRoundingMode = cashRoundingMode,
                 cajaDelCobro = cajaDelCobro,
+                cashDrawerSessionId = cashDrawerSessionId,
             )
 
             val request = Request.Builder()
@@ -1475,8 +1481,9 @@ class OrderRepository @Inject constructor(
          */
         lineasDelTicket: String? = null,
         /**
-         * D12 (Codex r1 #4): la caja de la venta, YA con el id del servidor (`CashDrawerRepository.idDeCajaParaElServidor`). Viaja sólo
-         * con [capturaPrevia], igual que en el replay: el servidor saca de ahí el turno del efectivo ya recibido. null = no viaja.
+         * D12 (Codex r1 #4): la caja de la venta, YA con el id del servidor (`CashDrawerRepository.idDeCajaParaElServidor`). vc-r7 #2:
+         * viaja también en línea (sin [capturaPrevia]): es la gaveta capturada al tocar, y el SERVIDOR no la cambia por la que esté
+         * abierta al recibir el cobro. null = no viaja.
          */
         cashDrawerSessionId: String? = null,
         /** Redondeo de efectivo: el ajuste de caja y su modo, decididos por el POS (0/null = sin; el cuerpo queda como hoy). */
@@ -1516,7 +1523,7 @@ class OrderRepository @Inject constructor(
                 append("\"source\":\"AVOQADO_ANDROID\",")
                 if (capturaPrevia) append("\"isOfflineReplay\":true,")
                 // Un id inválido para el servidor no viaja (sería un 400 permanente), como `PaymentSyncService.cajaDelCobroParaElServidor`.
-                cashDrawerSessionId?.takeIf { capturaPrevia && it.isNotBlank() && it.length <= 64 }
+                cashDrawerSessionId?.takeIf { it.isNotBlank() && it.length <= 64 }
                     ?.let { append("\"cashDrawerSessionId\":${JsonPrimitive(it)},") }
                 // Un OBJETO JSON (sus textos ya vienen escapados): se pega como valor. Se vuelve a leer antes, porque un texto roto
                 // dejaría el body inválido y el cobro rebotaría por una copia que es sólo texto del ticket: sin objeto, no viaja.

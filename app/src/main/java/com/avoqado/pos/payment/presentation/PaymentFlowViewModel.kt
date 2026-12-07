@@ -6089,6 +6089,8 @@ class PaymentFlowViewModel @Inject constructor(
                         tenderType = tenderCapturado,
                         capturedVenueId = venueCapturado,
                         lineasDelTicket = papel?.copia(subtotal),
+                        // vc-r7 #2: la gaveta capturada al confirmar, con el id del servidor (como en `processCashPayment`).
+                        cashDrawerSessionId = runCatching { cashDrawerRepository.idDeCajaParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()?.takeIf { it.isNotBlank() },
                         cajaDelCobro = cajaDelAparato,
                     )
                     payResult.fold(
@@ -6404,10 +6406,9 @@ class PaymentFlowViewModel @Inject constructor(
                         return@launch
                     }
                     // D12 (Codex r1 #4): la caja va con el id del servidor desde el PRIMER envío, traducida UNA vez. Leerla nunca detiene
-                    // el cobro: si falla, va sin caja.
-                    val cajaParaElServidor = if (desdeLaCopia) {
-                        runCatching { cashDrawerRepository.idDeCajaParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()
-                    } else null
+                    // el cobro: si falla, va sin caja. vc-r7 #2: también en línea (`/pay` y `/fast`): la gaveta del toque, no la que el
+                    // SERVIDOR tenga abierta al recibirlo. «Ninguna» no tiene gaveta: no viaja.
+                    val cajaParaElServidor = runCatching { cashDrawerRepository.idDeCajaParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()?.takeIf { it.isNotBlank() }
 
                     if (cart != null && valesCapturados != null) {
                         // Corrección del agregado 4: con el billete en la mano, la orden de ESTOS vales se cobra aunque ya haya otra venta.
@@ -6927,6 +6928,7 @@ class PaymentFlowViewModel @Inject constructor(
                             cashRoundingCents = redondeoCapturado,
                             cashRoundingMode = modoCapturado,
                             cajaDelCobro = cajaDelAparatoCapturada,
+                            cashDrawerSessionId = cajaParaElServidor,
                         )
                         fastResult.fold(
                             onSuccess = { fast ->

@@ -7082,8 +7082,9 @@ class PaymentFlowViewModelTest {
         coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any()) }
     }
 
+    /** vc-r7 #2 (founder, ronda 8: «A»): un cobro NORMAL tampoco es captura previa, pero ya manda su gaveta (la del toque). */
     @Test
-    fun `un cobro NORMAL no manda caja en el primer envio`() = runTest {
+    fun `un cobro NORMAL manda su gaveta en el primer envio sin ser captura previa`() = runTest {
         conLaCajaDeLaCopia()
         alCobrarEnEfectivo(cobroRegistrado(amount = 6000, retenido = 6000))
         viewModel.startPaymentFlow(carritoDeLaCopia(), resumeOrderId = "o1")
@@ -7092,7 +7093,7 @@ class PaymentFlowViewModelTest {
 
         coVerify(exactly = 1) {
             orderRepository.recordCashPayment("o1", 6000, any(), 0, any(), any(), null, null, capturedVenueId = any(),
-                capturaPrevia = false, lineasDelTicket = any(), cashDrawerSessionId = null)
+                capturaPrevia = false, lineasDelTicket = any(), cashDrawerSessionId = "caja-servidor")
         }
         coVerify(exactly = 1) {
             cashPaymentRepository.reservarCobro(
@@ -7102,7 +7103,7 @@ class PaymentFlowViewModelTest {
                 enLugarDe = any(), lineasDelTicket = any(), restanteEsperadoCents = null,
             )
         }
-        verify(exactly = 0) { cashDrawerRepository.idDeCajaParaElServidor(any(), any()) }
+        verify(exactly = 1) { cashDrawerRepository.idDeCajaParaElServidor("caja-local", "venue-1") }
     }
 
     // MARK: - Final fix (F1, I-2): el cobro CON RED de este aparato pone al día la copia de «Pedidos»

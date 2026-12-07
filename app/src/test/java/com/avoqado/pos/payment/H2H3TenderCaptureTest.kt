@@ -708,6 +708,71 @@ class H2H3TenderCaptureTest {
         assertEquals("la gaveta de la principal", "drawer-A", fila.cashDrawerSessionId)
     }
 
+    // MARK: - vc-r7 #2 (founder, ronda 8: «A»): el envío EN LÍNEA de /pay y /fast lleva la gaveta capturada al tocar
+
+    /** La gaveta abierta según el cajón; cambia a drawer-B en cuanto el cobro traduce la suya (el sondeo ya trae la nueva). */
+    private var gavetaAbierta = "drawer-A"
+
+    /**
+     * La gaveta que la puerta da al tocar es drawer-A; en cuanto el cobro la traduce al id del servidor, el **GERENTE** firma drawer-A y
+     * abre drawer-B. El cuerpo que sale con ese argumento lo prueban `CajaDeLaVentaEnElReplayTest` (`/pay` y `/fast`).
+     */
+    private fun conGavetaQueCambiaAlEnviar() {
+        coEvery { cashDrawerRepository.getOpenSession() } answers { sesionLocal(gavetaAbierta, openedAt = 1L) }
+        every { cashDrawerRepository.idDeCajaParaElServidor(any(), any()) } answers { gavetaAbierta = "drawer-B"; firstArg() }
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                importeAceptadoCents = any(), capturaPrevia = any(), lineasDelTicket = any(), cashDrawerSessionId = any(),
+                cashRoundingCents = any(), cashRoundingMode = any(), expectedRemainingCents = any(), cajaDelCobro = any())
+        } returns Result.failure(IOException("sin red"))
+        coEvery {
+            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                cashRoundingCents = any(), cashRoundingMode = any(), cajaDelCobro = any(), cashDrawerSessionId = any())
+        } returns Result.failure(IOException("sin red"))
+    }
+
+    private fun fastCon(caja: String, gaveta: String?) = coVerify(exactly = 1) {
+        orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+            cashRoundingCents = any(), cashRoundingMode = any(), cajaDelCobro = caja, cashDrawerSessionId = gaveta)
+    }
+
+    /**
+     * **CAJERA** confirma $45 en «Efectivo» de la cuenta abierta (la gaveta abierta es drawer-A) → antes de que salga el primer envío
+     * el **GERENTE** firma drawer-A y abre drawer-B → el `/pay` en línea lleva drawer-A: el SERVIDOR no la suma a la apertura nueva.
+     */
+    @Test fun `P1 el pay en linea lleva la gaveta capturada al tocar aunque el sondeo ya cambio de gaveta`() = runTest {
+        conGavetaQueCambiaAlEnviar()
+        conCajaDelAparato(principal)
+        open(orderId = "order-A")
+        viewModel.processCashPayment(4500); finishCash()
+        coVerify(exactly = 1) {
+            orderRepository.recordCashPayment("order-A", any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                importeAceptadoCents = any(), capturaPrevia = false, lineasDelTicket = any(), cashDrawerSessionId = "drawer-A",
+                cashRoundingCents = any(), cashRoundingMode = any(), expectedRemainingCents = any(), cajaDelCobro = "PRINCIPAL")
+        }
+    }
+
+    /** Lo mismo en la venta rápida: el `/fast` en línea lleva la gaveta del toque (drawer-A), no la que abrió el GERENTE después. */
+    @Test fun `P1 el fast en linea lleva la gaveta capturada al tocar aunque el sondeo ya cambio de gaveta`() = runTest {
+        conGavetaQueCambiaAlEnviar()
+        conCajaDelAparato(principal)
+        viewModel.startPaymentFlow(otroImporte(4500))
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        viewModel.processCashPayment(4500); finishCash()
+        fastCon("PRINCIPAL", "drawer-A")
+    }
+
+    /** Con el aparato en «Ninguna» no hay gaveta: el `/fast` en línea no la lleva (sí su `cajaDelCobro`). */
+    @Test fun `con la caja Ninguna el fast en linea no lleva gaveta`() = runTest {
+        conGavetaQueCambiaAlEnviar()
+        conCajaDelAparato(ningunaCaja)
+        coEvery { puerta.sesionDelCobro("NINGUNA") } returns null
+        viewModel.startPaymentFlow(otroImporte(4500))
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        viewModel.processCashPayment(4500); finishCash()
+        fastCon("NINGUNA", null)
+    }
+
     @Test fun `provisional legacy manual keeps method without fabricated tender`() = runTest {
         provisional()
         val manual = ManualPaymentMethod.values().first()
