@@ -3,6 +3,7 @@ package com.avoqado.pos.timeclock.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.timeclock.data.model.StaffData
 import com.avoqado.pos.timeclock.data.model.StaffIdentifyRequest
 import com.avoqado.pos.timeclock.data.model.StaffIdentifyResponse
@@ -33,7 +34,8 @@ class TimeEntryRepository @Inject constructor(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val pinRegex = Regex("^\\d{4,10}$")
 
-    suspend fun identifyStaff(pin: String): Result<StaffData> {
+    /** [huella]: el PIN viene de la cajita y sólo vale como esa persona (hz:45c542ef:D1). Sin ella, el cuerpo es el de siempre. */
+    suspend fun identifyStaff(pin: String, huella: HuellaDelPin? = null): Result<StaffData> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue"))
         val normalizedPin = pin.trim()
 
@@ -42,7 +44,7 @@ class TimeEntryRepository @Inject constructor(
         }
 
         return try {
-            val body = json.encodeToString(StaffIdentifyRequest.serializer(), StaffIdentifyRequest(normalizedPin))
+            val body = json.encodeToString(StaffIdentifyRequest.serializer(), StaffIdentifyRequest(normalizedPin, huella?.paraStaffVenueId, huella?.huellaRevision))
                 .toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
@@ -72,8 +74,8 @@ class TimeEntryRepository @Inject constructor(
         }
     }
 
-    suspend fun clockIn(pin: String, note: String? = null): Result<Unit> =
-        postTimeAction("clock-in", pin, note = note).map { }
+    suspend fun clockIn(pin: String, note: String? = null, huella: HuellaDelPin? = null): Result<Unit> =
+        postTimeAction("clock-in", pin, note = note, huella = huella).map { }
 
     /**
      * Marca Entrada con la foto de entrada (JPEG) cuando el negocio la pide: viaja en base64 en la misma petición y el
@@ -83,16 +85,16 @@ class TimeEntryRepository @Inject constructor(
      * Devuelve si el servidor de verdad GUARDÓ la foto: si su almacén falla, registra la entrada sin ella, y el acuse no
      * puede decir «con tu foto» (visto en el banco del encargo b0c1a1).
      */
-    suspend fun clockInConSelfie(pin: String, note: String?, selfieJpeg: ByteArray?): Result<Boolean> =
-        postTimeAction("clock-in", pin, note = note, selfieJpeg = selfieJpeg).map { body ->
+    suspend fun clockInConSelfie(pin: String, note: String?, selfieJpeg: ByteArray?, huella: HuellaDelPin? = null): Result<Boolean> =
+        postTimeAction("clock-in", pin, note = note, selfieJpeg = selfieJpeg, huella = huella).map { body ->
             selfieJpeg != null && fotoGuardada(body)
         }
-    suspend fun clockOut(pin: String, note: String? = null): Result<Unit> =
-        postTimeAction("clock-out", pin, note = note).map { }
-    suspend fun startBreak(pin: String, breakType: String? = null): Result<Unit> =
-        postTimeAction("break/start", pin, breakType).map { }
-    suspend fun endBreak(pin: String, note: String? = null): Result<Unit> =
-        postTimeAction("break/end", pin, note = note).map { }
+    suspend fun clockOut(pin: String, note: String? = null, huella: HuellaDelPin? = null): Result<Unit> =
+        postTimeAction("clock-out", pin, note = note, huella = huella).map { }
+    suspend fun startBreak(pin: String, breakType: String? = null, huella: HuellaDelPin? = null): Result<Unit> =
+        postTimeAction("break/start", pin, breakType, huella = huella).map { }
+    suspend fun endBreak(pin: String, note: String? = null, huella: HuellaDelPin? = null): Result<Unit> =
+        postTimeAction("break/end", pin, note = note, huella = huella).map { }
 
     private suspend fun postTimeAction(
         action: String,
@@ -100,6 +102,7 @@ class TimeEntryRepository @Inject constructor(
         breakType: String? = null,
         note: String? = null,
         selfieJpeg: ByteArray? = null,
+        huella: HuellaDelPin? = null,
     ): Result<String> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue"))
         val normalizedPin = pin.trim()
@@ -111,6 +114,10 @@ class TimeEntryRepository @Inject constructor(
         return try {
             val bodyJson = buildJsonObject {
                 put("pin", normalizedPin)
+                if (huella != null) {
+                    put("paraStaffVenueId", huella.paraStaffVenueId)
+                    put("huellaRevision", huella.huellaRevision)
+                }
                 if (breakType != null) put("breakType", breakType)
                 if (note != null) put("note", note)
                 if (selfieJpeg != null) put("checkInPhoto", java.util.Base64.getEncoder().encodeToString(selfieJpeg))

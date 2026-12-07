@@ -92,6 +92,11 @@ sealed class LoginResult {
 @Serializable
 data class SwitchUserRequest(
     val pin: String,
+    // Huella en lugar del PIN (hz:45c542ef:D1): sin huella el cuerpo es el de hoy; el `Json` compartido escribe los default, por eso NEVER.
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val paraStaffVenueId: String? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val huellaRevision: String? = null,
 )
 
 /** Bloqueo de pantalla (hz:5e806e4b): destapar con un PIN. [puedeRelevo]: si no es de la titular, ¿puede entrar otra persona? */
@@ -99,6 +104,11 @@ data class SwitchUserRequest(
 data class ScreenUnlockRequest(
     val pin: String,
     val puedeRelevo: Boolean,
+    // Huella en lugar del PIN (hz:45c542ef:D1): ver [SwitchUserRequest].
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val paraStaffVenueId: String? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val huellaRevision: String? = null,
 )
 
 /**

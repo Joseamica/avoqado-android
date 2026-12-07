@@ -746,4 +746,24 @@ class CashDrawerRetiroFlujoTest {
         assertEquals("No se pudo reimprimir el retiro. Revisa la impresora y vuelve a intentarlo.", vm.avisoDelRetiro.value)
         assertFalse(vm.retiroReimpreso.value)
     }
+
+    @Test
+    fun `con paraStaffVenueId lo manda, sin él el retiro pide el PIN como hoy`() {
+        coEvery { override.requestToken(any(), any(), any(), any(), any()) } returns OverrideResult.Granted("tok-1", "Daniel", "sv-9")
+        val vm = vm()
+        vm.tocarRetiro()
+        val h = hoja(vm)
+        vm.confirmarRetiro(500_000, "Bajada")
+        val huella = com.avoqado.pos.dactilar.HuellaDelPin("csv0000000000000000000001", "crv0000000000000000000001")
+
+        runBlocking { vm.teclearPinDelRetiro("1234", huella) }
+
+        coVerify { override.requestToken(VENUE_ID, "1234", "cash-drawer:pay-out", "pay-out:${h.localId}:500000", huella) }
+        val vm2 = vm()
+        vm2.tocarRetiro()
+        val h2 = hoja(vm2)
+        vm2.confirmarRetiro(600_000, "Otra")
+        runBlocking { vm2.teclearPinDelRetiro("1234") }
+        coVerify { override.requestToken(VENUE_ID, "1234", "cash-drawer:pay-out", "pay-out:${h2.localId}:600000", null) }
+    }
 }

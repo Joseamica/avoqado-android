@@ -84,7 +84,7 @@ class PinTrasRenovarSesionTest {
         server.enqueue(renovado())
         server.enqueue(concedido())
 
-        assertEquals(OverrideResult.Granted("tok-1", "Daniel"), pedir())
+        assertEquals(OverrideResult.Granted("tok-1", "Daniel", "sv-9"), pedir())
 
         val primero = server.takeRequest()
         val renovacion = server.takeRequest()

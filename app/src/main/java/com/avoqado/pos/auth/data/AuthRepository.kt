@@ -224,7 +224,8 @@ class AuthRepository @Inject constructor(
      * 🔴 Sin red no se cambia de usuario, y se dice. No se guarda ningún verificador de PIN en el
      * aparato: cuatro dígitos se rompen probando diez mil veces.
      */
-    suspend fun switchUser(pin: String): SwitchUserResult {
+    /** [huella]: el PIN viene de la cajita de esa persona (hz:45c542ef:D1); sin ella, el cuerpo es el de hoy. */
+    suspend fun switchUser(pin: String, huella: com.avoqado.pos.dactilar.HuellaDelPin? = null): SwitchUserResult {
         val venueId = secureStorage.venueId
         if (venueId.isNullOrBlank()) {
             Log.e("🔐", "switchUser sin venue local")
@@ -240,7 +241,7 @@ class AuthRepository @Inject constructor(
             enRelevo(pin) { derivado ->
                 // hz:4e87da3e:D15: tope total sólo a la llamada (nunca a la instalación): con el SERVIDOR mudo la CAJERA esperaba ~40 s.
                 // Si vence, la caja se queda con quien estaba; perder la respuesta es seguro desde D2 (la sesión nueva queda pendiente).
-                val response = kotlinx.coroutines.withTimeoutOrNull(PLAZO_DEL_PIN_MS) { apiService.switchUser(venueId, SwitchUserRequest(pin)) }
+                val response = kotlinx.coroutines.withTimeoutOrNull(PLAZO_DEL_PIN_MS) { apiService.switchUser(venueId, SwitchUserRequest(pin, huella?.paraStaffVenueId, huella?.huellaRevision)) }
                     ?: throw java.net.SocketTimeoutException("switch-user sin respuesta en $PLAZO_DEL_PIN_MS ms")
                 instalarRelevo(response, sello, derivado)
             }
@@ -389,14 +390,18 @@ class AuthRepository @Inject constructor(
      * «Cambiar usuario» de hoy y aquí se instala con [instalarRelevo]. Sin respuesta (sin red, DNS, plazo vencido) o con 5xx ⇒
      * [com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta]; cualquier otra respuesta se respeta.
      */
-    suspend fun destaparPantalla(pin: String, puedeRelevo: Boolean): com.avoqado.pos.bloqueo.RespuestaDelServidor {
+    suspend fun destaparPantalla(
+        pin: String,
+        puedeRelevo: Boolean,
+        huella: com.avoqado.pos.dactilar.HuellaDelPin? = null,
+    ): com.avoqado.pos.bloqueo.RespuestaDelServidor {
         val venueId = secureStorage.venueId
             ?: return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("Vuelve a iniciar sesión para continuar.")
         val sello = secureStorage.generacion
         return try {
             // Sólo con [puedeRelevo] el SERVIDOR puede relevar (y cerrar la sesión de quien la tiene): sólo entonces cuenta.
             enRelevo(pin, esRelevo = puedeRelevo) { derivado ->
-                val r = apiService.screenUnlock(venueId, com.avoqado.pos.auth.data.model.ScreenUnlockRequest(pin, puedeRelevo))
+                val r = apiService.screenUnlock(venueId, com.avoqado.pos.auth.data.model.ScreenUnlockRequest(pin, puedeRelevo, huella?.paraStaffVenueId, huella?.huellaRevision))
                 when (r.result) {
                     "UNLOCKED" -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(r.pinVersion)
                     "SWITCHED" -> when (val entro = instalarRelevo(r.comoLogin(), sello, derivado)) {

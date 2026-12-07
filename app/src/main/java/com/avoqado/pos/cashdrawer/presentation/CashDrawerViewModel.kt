@@ -468,10 +468,10 @@ class CashDrawerViewModel @Inject constructor(
     }
 
     /** El gerente teclea su PIN. Lo que no sea `Granted` se queda en el teclado, que ya sabe pintarlo. */
-    suspend fun teclearPinDelRetiro(pin: String): OverrideResult {
+    suspend fun teclearPinDelRetiro(pin: String, huella: com.avoqado.pos.dactilar.HuellaDelPin? = null): OverrideResult {
         val p = _retiro.value as? RetiroUi.PidiendoPin ?: return OverrideResult.Failed("Este retiro ya no espera autorización.")
         val r = permissionOverrideRepository.requestToken(
-            secureStorage.venueId.orEmpty(), pin, PERMISO_RETIRAR, llaveDelRetiro(p.hoja.localId, p.amountCents),
+            secureStorage.venueId.orEmpty(), pin, PERMISO_RETIRAR, llaveDelRetiro(p.hoja.localId, p.amountCents), huella,
         )
         // Sólo si sigue abierto ESTE teclado: si lo cancelaron con el PIN en camino, no se manda nada.
         if (r is OverrideResult.Granted && _retiro.value === p) {

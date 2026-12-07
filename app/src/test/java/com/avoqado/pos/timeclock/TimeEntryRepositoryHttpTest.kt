@@ -2,6 +2,7 @@ package com.avoqado.pos.timeclock
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import io.mockk.every
 import io.mockk.mockk
@@ -103,5 +104,70 @@ class TimeEntryRepositoryHttpTest {
         }
         assertEquals("control y cinco peticiones protegidas", 6, server.requestCount)
         assertTrue("el registro HTTP no contiene el PIN ni su clave", lines.none { pin in it || "\"pin\"" in it })
+    }
+
+    private val personaDelDedo = "csv0000000000000000000001"
+    private val revisionDelDedo = "crv0000000000000000000001"
+
+    private fun cliente(): OkHttpClient = OkHttpClient.Builder().addInterceptor { chain ->
+        val original = chain.request()
+        chain.proceed(original.newBuilder().url(server.url(original.url.encodedPath)).build())
+    }.build()
+
+    /** Las cinco rutas del checador: con la pareja de la huella la mandan; sin ella, el cuerpo es el de hoy, byte a byte. */
+    @Test
+    fun `con paraStaffVenueId lo manda, sin él el cuerpo es el de hoy - las cinco del checador`() = runBlocking {
+        val storage = mockk<SecureStorage>()
+        every { storage.venueId } returns "venue-1"
+        val pin = "81726394" // Ficticio, sólo para transporte local.
+        val huella = HuellaDelPin(personaDelDedo, revisionDelDedo)
+        val repository = TimeEntryRepository(storage, cliente())
+        server.enqueue(MockResponse().setBody("""{"success":true,"staff":{"id":"staff-1","firstName":"Ana","lastName":"Prueba"},"currentEntry":null}"""))
+        repeat(4) { server.enqueue(MockResponse().setBody("""{"success":true}""")) }
+        repository.identifyStaff(pin, huella)
+        repository.clockIn(pin, "entrada", huella)
+        repository.clockOut(pin, "salida", huella)
+        repository.startBreak(pin, "MEAL", huella)
+        repository.endBreak(pin, "regreso", huella)
+        val par = """"paraStaffVenueId":"$personaDelDedo","huellaRevision":"$revisionDelDedo""""
+        val con = listOf(
+            """{"pin":"$pin",$par}""",
+            """{"pin":"$pin",$par,"note":"entrada"}""",
+            """{"pin":"$pin",$par,"note":"salida"}""",
+            """{"pin":"$pin",$par,"breakType":"MEAL"}""",
+            """{"pin":"$pin",$par,"note":"regreso"}""",
+        )
+        con.forEach { assertEquals(it, server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()) }
+
+        server.enqueue(MockResponse().setBody("""{"success":true,"staff":{"id":"staff-1","firstName":"Ana","lastName":"Prueba"},"currentEntry":null}"""))
+        repeat(4) { server.enqueue(MockResponse().setBody("""{"success":true}""")) }
+        repository.identifyStaff(pin)
+        repository.clockIn(pin, "entrada")
+        repository.clockOut(pin, "salida")
+        repository.startBreak(pin, "MEAL")
+        repository.endBreak(pin, "regreso")
+        val sin = listOf(
+            """{"pin":"$pin"}""",
+            """{"pin":"$pin","note":"entrada"}""",
+            """{"pin":"$pin","note":"salida"}""",
+            """{"pin":"$pin","breakType":"MEAL"}""",
+            """{"pin":"$pin","note":"regreso"}""",
+        )
+        sin.forEach { assertEquals(it, server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()) }
+    }
+
+    @Test
+    fun `la entrada con foto también lleva la pareja de la huella y sin ella no`() = runBlocking {
+        val storage = mockk<SecureStorage>()
+        every { storage.venueId } returns "venue-1"
+        val repository = TimeEntryRepository(storage, cliente())
+        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+        repository.clockInConSelfie("81726394", null, byteArrayOf(1, 2), HuellaDelPin(personaDelDedo, revisionDelDedo))
+        repository.clockInConSelfie("81726394", null, byteArrayOf(1, 2))
+        val con = Json.parseToJsonElement(server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        val sin = Json.parseToJsonElement(server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertEquals(setOf("pin", "paraStaffVenueId", "huellaRevision", "checkInPhoto"), con.keys)
+        assertEquals(setOf("pin", "checkInPhoto"), sin.keys)
     }
 }

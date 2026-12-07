@@ -3,7 +3,14 @@ package com.avoqado.pos.timeclock.data.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class StaffIdentifyRequest(val pin: String)
+data class StaffIdentifyRequest(
+    val pin: String,
+    // Huella en lugar del PIN (hz:45c542ef:D1): sin huella el cuerpo es el de hoy (el `Json` del checador escribe los default).
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val paraStaffVenueId: String? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val huellaRevision: String? = null,
+)
 
 @Serializable
 data class StaffIdentifyResponse(

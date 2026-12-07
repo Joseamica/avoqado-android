@@ -24,6 +24,8 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import okhttp3.MediaType.Companion.toMediaType
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
@@ -334,5 +336,67 @@ class AuthRepositorySwitchUserTest {
         assertEquals(SwitchUserResult.Error("Sin conexión. Para cambiar de usuario necesitas internet."), r)
         assertEquals(PLAZO_DEL_PIN_MS, currentTime)
         verify(exactly = 0) { secureStorage.instalarSiSigue(any(), any()) }
+    }
+
+    /** El `@Body` real: ApiService de Retrofit con el `Json` compartido de producción sobre un MockWebServer. */
+    private fun apiReal(server: okhttp3.mockwebserver.MockWebServer): ApiService =
+        retrofit2.Retrofit.Builder()
+            .baseUrl(server.url("/"))
+            .addConverterFactory(
+                com.avoqado.pos.core.di.NetworkModule.provideJson()
+                    .asConverterFactory("application/json".toMediaType()),
+            )
+            .build()
+            .create(ApiService::class.java)
+
+    @Test
+    fun `con paraStaffVenueId lo manda, sin él el cuerpo es el de hoy - switch-user y screen-unlock`() = runTest {
+        val server = okhttp3.mockwebserver.MockWebServer().apply { start() }
+        try {
+            val api = apiReal(server)
+            val persona = "csv0000000000000000000001"
+            val revision = "crv0000000000000000000001"
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"success":true}"""))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"success":true}"""))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"result":"UNLOCKED"}"""))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"result":"UNLOCKED"}"""))
+
+            api.switchUser("v1", SwitchUserRequest("1234", persona, revision))
+            api.switchUser("v1", SwitchUserRequest("1234"))
+            api.screenUnlock("v1", com.avoqado.pos.auth.data.model.ScreenUnlockRequest("1234", true, persona, revision))
+            api.screenUnlock("v1", com.avoqado.pos.auth.data.model.ScreenUnlockRequest("1234", true))
+
+            fun cuerpo() = server.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)!!.body.readUtf8()
+            assertEquals("""{"pin":"1234","paraStaffVenueId":"$persona","huellaRevision":"$revision"}""", cuerpo())
+            assertEquals("""{"pin":"1234"}""", cuerpo())
+            assertEquals("""{"pin":"1234","puedeRelevo":true,"paraStaffVenueId":"$persona","huellaRevision":"$revision"}""", cuerpo())
+            assertEquals("""{"pin":"1234","puedeRelevo":true}""", cuerpo())
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `el repositorio pasa la huella a switch-user y a screen-unlock`() = runTest {
+        val huella = com.avoqado.pos.dactilar.HuellaDelPin("csv0000000000000000000001", "crv0000000000000000000001")
+        every { secureStorage.venueId } returns "venue-1"
+        val enviados = mutableListOf<SwitchUserRequest>()
+        coEvery { apiService.switchUser(any(), capture(enviados)) } throws java.io.IOException("sin red")
+        coEvery { apiService.screenUnlock(any(), any()) } throws java.io.IOException("sin red")
+
+        repository.switchUser("1234", huella)
+        repository.switchUser("1234")
+        repository.destaparPantalla("1234", false, huella)
+
+        assertEquals(
+            listOf(SwitchUserRequest("1234", huella.paraStaffVenueId, huella.huellaRevision), SwitchUserRequest("1234")),
+            enviados,
+        )
+        coVerify {
+            apiService.screenUnlock(
+                "venue-1",
+                com.avoqado.pos.auth.data.model.ScreenUnlockRequest("1234", false, huella.paraStaffVenueId, huella.huellaRevision),
+            )
+        }
     }
 }

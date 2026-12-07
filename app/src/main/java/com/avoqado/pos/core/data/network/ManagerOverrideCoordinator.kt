@@ -419,7 +419,13 @@ open class ManagerOverrideCoordinator @Inject constructor(
      *   fila instaló el suyo antes de que la pantalla se redibujara), no se pide NINGÚN token: el PIN que el encargado
      *   tecleó para A no autoriza a B. `null` = el vivo (pruebas y llamadas viejas).
      */
-    open suspend fun submitPin(venueId: String, pin: String, promptId: Long? = null): OverrideResult {
+    open suspend fun submitPin(
+        venueId: String,
+        pin: String,
+        promptId: Long? = null,
+        /** hz:45c542ef:D1: el PIN viene de la cajita de esa persona (sus tokens salen todos con la misma huella). */
+        huella: com.avoqado.pos.dactilar.HuellaDelPin? = null,
+    ): OverrideResult {
         // 🔴 UNA sola lectura: grupo, permiso e identidad salen del MISMO
         // objeto, así que no pueden pertenecer a esperas distintas.
         val awaiting = pending
@@ -430,18 +436,18 @@ open class ManagerOverrideCoordinator @Inject constructor(
         }
         return awaiting.grupo.envio.withLock {
             // Mientras esperaba su turno, el envío anterior pudo terminar de repartir o el teclado cerrarse.
-            if (pending !== awaiting) OverrideResult.Failed(YA_NO_ESPERA) else enviar(awaiting, venueId, pin)
+            if (pending !== awaiting) OverrideResult.Failed(YA_NO_ESPERA) else enviar(awaiting, venueId, pin, huella)
         }
     }
 
-    private suspend fun enviar(awaiting: Waiting, venueId: String, pin: String): OverrideResult {
+    private suspend fun enviar(awaiting: Waiting, venueId: String, pin: String, huella: com.avoqado.pos.dactilar.HuellaDelPin?): OverrideResult {
         val grupo = awaiting.grupo
         var autorizacion: OverrideResult.Granted? = null
         try {
             while (true) {
                 val turno = siguienteTurno(grupo) ?: break
                 // El PIN viaja una vez por token: el servidor lo valida y lo audita cada vez. Nunca se guarda.
-                val result = repository.requestToken(venueId, pin, grupo.permission, grupo.operationKey)
+                val result = repository.requestToken(venueId, pin, grupo.permission, grupo.operationKey, huella)
                 if (result is OverrideResult.Granted) {
                     // Entregar y soltar se deciden bajo el MISMO candado (Codex código r1 #1): si mientras viajaba este
                     // token se canceló o venció el teclado, ya se soltó a todas y el token se tira sin usarse.

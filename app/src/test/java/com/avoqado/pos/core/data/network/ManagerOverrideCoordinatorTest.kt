@@ -415,4 +415,24 @@ class ManagerOverrideCoordinatorTest {
             result,
         )
     }
+
+    @Test
+    fun `con paraStaffVenueId lo manda al repositorio y el Granted trae authorizedById`() {
+        val repo = mockk<PermissionOverrideRepository>()
+        val huellas = mutableListOf<com.avoqado.pos.dactilar.HuellaDelPin?>()
+        coEvery { repo.requestToken(any(), any(), any(), any(), any()) } answers {
+            huellas.add(arg(4))
+            OverrideResult.Granted("tok", "Laura", "sv-7")
+        }
+        val coordinator = TestCoordinator(repo)
+        val huella = com.avoqado.pos.dactilar.HuellaDelPin("csv0000000000000000000001", "crv0000000000000000000001")
+        val listo = CountDownLatch(1)
+        thread { coordinator.awaitToken("orders:merge"); listo.countDown() }
+        coordinator.esperarTeclado()
+        val resultado = runBlocking { coordinator.submitPin("venue_1", "1234", huella = huella) }
+        assertTrue(listo.await(3, TimeUnit.SECONDS))
+
+        assertEquals(listOf<com.avoqado.pos.dactilar.HuellaDelPin?>(huella), huellas)
+        assertEquals("sv-7", (resultado as OverrideResult.Granted).authorizedById)
+    }
 }
