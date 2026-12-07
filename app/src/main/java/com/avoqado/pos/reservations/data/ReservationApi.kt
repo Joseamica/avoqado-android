@@ -229,9 +229,25 @@ class ReservationApiException(
     override val message: String,
     val code: String? = null,
     val preview: String? = null,
+    /**
+     * hz:ea4f509b:D6 (Codex r5 #8) · ¿La contestó el SERVIDOR de Avoqado? Su error siempre trae JSON con `message`; la página HTML de
+     * un intermediario (Cloudflare, un proxy) no, y un «no» suyo no dice nada de la reserva.
+     */
+    val propia: Boolean = true,
 ) : Exception(message)
 
-private fun reservationApiException(status: Int, body: String): ReservationApiException {
+/**
+ * hz:ea4f509b:D6 (Codex r5 #4 y #7) · Falló ANTES de mandar: no resolvió el nombre, no conectó o no se renovó la sesión. Si OkHttp
+ * ya había mandado un primer intento y lo repitió por otra ruta, ése queda en `suppressed` y ya no se sabe.
+ */
+internal fun nuncaSalio(error: Throwable?): Boolean = error is com.avoqado.pos.core.data.network.SesionSinRenovar ||
+    ((error is java.net.UnknownHostException || error is java.net.ConnectException) && error.suppressed.isEmpty())
+
+/** Un 502 o 504 lo contesta el intermediario que se cansó de esperar: el SERVIDOR pudo haberlo guardado. */
+internal fun contestoElIntermediario(error: Throwable?): Boolean =
+    error is ReservationApiException && (error.status == 502 || error.status == 504)
+
+internal fun reservationApiException(status: Int, body: String): ReservationApiException {
     val payload = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
     val details = payload?.get("details") as? JsonObject
     val previewElement = details?.get("preview")
@@ -249,5 +265,6 @@ private fun reservationApiException(status: Int, body: String): ReservationApiEx
         message = apiErrorMessage(status, body),
         code = payload?.get("code")?.jsonPrimitive?.contentOrNull,
         preview = preview,
+        propia = com.avoqado.pos.core.data.network.RespuestaProhibida.esDenegacionPropia(body),
     )
 }

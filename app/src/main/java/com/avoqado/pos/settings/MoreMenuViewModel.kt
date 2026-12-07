@@ -420,7 +420,7 @@ class MoreMenuViewModel @Inject constructor(
      * entrar. Su reintento manda al autor original. Cerrar sesión y cambiar de sucursal sí lo cuentan.
      */
     suspend fun switchUser(pin: String): SwitchUserResult {
-        val blocking = sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository)
+        val blocking = sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, reservationActionsRetrier)
         if (blocking > 0) {
             return SwitchUserResult.Error(
                 if (blocking == 1) {
@@ -456,9 +456,12 @@ internal suspend fun sinEnviarParaElRelevo(
     cola: SyncOutbox,
     almacen: SecureStorage,
     cajon: com.avoqado.pos.cashdrawer.data.CashDrawerRepository?,
+    // hz:ea4f509b:D6 (Codex r5 #11): mientras sigue la subida que lanzó «Cerrar sesión» o «Cambiar sucursal», lo de reservas saldría
+    // con la sesión de quien entra.
+    reservas: com.avoqado.pos.reservations.data.ReservationActionsRetrier? = null,
 ): Int {
     val venueId = almacen.venueId
-    return pagos.sinEnviarParaElRelevo() +
+    return pagos.sinEnviarParaElRelevo() + (reservas?.frenoDelRelevo() ?: 0) +
         (venueId?.let { cola.sinEnviarCount(it) } ?: 0) +
         almacen.areaTicketRecoveryCount(venueId) +
         // Codex r3 #12: el replay del cajón usa la sesión vigente; con un retiro sin subir, saldría a nombre de quien entra.

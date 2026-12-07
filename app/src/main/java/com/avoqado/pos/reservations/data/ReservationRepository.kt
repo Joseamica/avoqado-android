@@ -91,6 +91,15 @@ class ReservationRepository @Inject constructor(
      */
     suspend fun pendientesDelPersonal(): Int = pendientesDelPersonal(pendingDao.all())
 
+    /**
+     * Codex r5 #10 · Lo pone [ReservationActionsRetrier] al nacer: sube lo guardado sin red de una reserva. Una acción con red sobre
+     * ella lo llama antes para no adelantarse (si no, la llegada entraba primero y el SERVIDOR rechazaba luego la nota guardada).
+     */
+    @Volatile internal var subirPendientesDe: (suspend (String) -> Unit)? = null
+
+    private suspend fun tienePendientes(reservationId: String): Boolean =
+        pendingDao.all().any { it.reservationId == reservationId && pendientesDelPersonal(listOf(it)) > 0 }
+
     /** El gerente la resolvió a mano (volvió a agendar, llamó al cliente) y la descarta. */
     suspend fun dismissQuarantined(rowId: Long) = pendingDao.delete(rowId)
 
@@ -134,6 +143,11 @@ class ReservationRepository @Inject constructor(
             )
             return Result.failure(OfflineEnqueuedException(action))
         }
+        if (tienePendientes(reservationId)) {
+            subirPendientesDe?.invoke(reservationId)
+            // No subió (el SERVIDOR no contestó o pidió esperar): no se adelanta. Lo que fue a revisión ya no frena.
+            if (tienePendientes(reservationId)) return Result.failure(CambioAnteriorPorSubirException())
+        }
         val result = when (action) {
             ReservationAction.CONFIRM -> api.confirm(reservationId).map { it as Reservation? }
             ReservationAction.CHECK_IN -> api.checkIn(reservationId).map { it as Reservation? }
@@ -175,6 +189,9 @@ class ReservationRepository @Inject constructor(
 
     /** Lo que sólo funciona con red: no se guardó nada, la pantalla lo dice y el botón queda en gris. */
     class OfflineRequiredException(message: String) : Exception(message)
+
+    /** Codex r5 #10: no se mandó nada; antes tiene que subir lo que esta reserva guardó sin red. */
+    class CambioAnteriorPorSubirException : Exception(CAMBIO_ANTERIOR_POR_SUBIR)
 
     /** Horas reservables del día en la zona del venue (server = fuente de verdad). */
     suspend fun availableSlots(
@@ -266,6 +283,9 @@ class ReservationRepository @Inject constructor(
 
         /** El id local de un alta que una versión anterior guardó sin red (todavía no tiene id del SERVIDOR). */
         const val PENDING_NEW = "PENDING_NEW"
+
+        const val CAMBIO_ANTERIOR_POR_SUBIR =
+            "Primero tiene que subir un cambio de esta reserva que se guardó sin conexión. Inténtalo otra vez en un momento."
 
         const val SIN_RED_EDITAR_O_CREAR =
             "Sin conexión: para cambiar o crear una reserva necesitas internet. Llegadas, confirmar y cancelar sí funcionan sin conexión."

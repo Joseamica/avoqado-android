@@ -6,7 +6,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ServerErrorText
-import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.customers.data.model.CreateCustomerRequest
@@ -543,8 +542,6 @@ class CreateReservationViewModel @Inject constructor(
         const val EDICION_SIN_CONFIRMAR =
             "No pudimos confirmar el cambio por la conexión. Lo que escribiste sigue aquí: toca «Guardar» otra vez cuando vuelva el internet (guardarlo dos veces no lo duplica)."
 
-        private val INTERMEDIARIO_SIN_RESPUESTA = setOf(502, 504)
-
         /**
          * hz:ea4f509b:D6 · Qué se le dice a la gerente según cómo falló. Sin red antes de mandar (o la sesión que no se renovó): no
          * se guardó nada. Un corte a media petición: no se sabe. Un alta no lleva llave en el SERVIDOR, así que no se repite sola.
@@ -553,11 +550,11 @@ class CreateReservationViewModel @Inject constructor(
          * intento: lo deja en `suppressed`). Un 502 o 504 lo contesta el intermediario: el SERVIDOR pudo haberlo guardado.
          */
         fun avisoAlGuardar(error: Throwable?, editando: Boolean): AvisoAlGuardar? = when {
-            error is com.avoqado.pos.reservations.data.ReservationRepository.OfflineRequiredException || error is SesionSinRenovar ||
-                ((error is java.net.UnknownHostException || error is java.net.ConnectException) && error.suppressed.isEmpty()) ->
+            error is com.avoqado.pos.reservations.data.ReservationRepository.OfflineRequiredException ||
+                com.avoqado.pos.reservations.data.nuncaSalio(error) ->
                 AvisoAlGuardar("Sin conexión", com.avoqado.pos.reservations.data.ReservationRepository.SIN_RED_EDITAR_O_CREAR)
             ServerErrorText.isOffline(error) || error is java.net.ProtocolException ||
-                (error is com.avoqado.pos.reservations.data.ReservationApiException && error.status in INTERMEDIARIO_SIN_RESPUESTA) ->
+                com.avoqado.pos.reservations.data.contestoElIntermediario(error) ->
                 AvisoAlGuardar("Sin confirmar", if (editando) EDICION_SIN_CONFIRMAR else ALTA_SIN_CONFIRMAR)
             else -> null
         }

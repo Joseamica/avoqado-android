@@ -473,6 +473,110 @@ class ReservationActionsRetrierRechazoTest {
         assertEquals(ReservationActionsRetrier.Salida.SIN_RED, r.subirAntesDeSalir())
     }
 
+    // MARK: - Founder, 7-dic: «que los huecos sean sólo extremadamente raros» (r5 #7, #8, #10 y #11)
+
+    @Test
+    fun `P1 r5-7 un alta vieja que pudo haber llegado va a revision y no se repite sola`() = runTest {
+        // Un alta no lleva llave en el SERVIDOR: si se cortó a media petición o contestó el intermediario (502/504), repetirla
+        // podía crear otro folio. Lo que nunca salió (no resolvió el nombre, no conectó) sí se queda para la siguiente vuelta.
+        val alta = payloadFor(ReservationAction.CREATE)
+        val nuevo = ReservationRepository.PENDING_NEW
+        coEvery { dao.all() } returns listOf(
+            row(1030, ReservationAction.CREATE, alta, reservationId = nuevo),
+            row(1031, ReservationAction.CREATE, alta, reservationId = nuevo),
+            row(1032, ReservationAction.CREATE, alta, reservationId = nuevo),
+            row(1033, ReservationAction.CREATE, alta, reservationId = nuevo),
+            row(1034, ReservationAction.CREATE, alta, reservationId = nuevo),
+            row(1035, ReservationAction.CREATE, alta, reservationId = nuevo),
+        )
+        val conectoAntes = java.net.ConnectException("Failed to connect").apply { addSuppressed(java.net.SocketException("Connection reset")) }
+        coEvery { api.create(any(), background = true) } returnsMany listOf(
+            Result.failure(SocketTimeoutException("timeout")),
+            Result.failure(ReservationApiException(504, "HTTP 504")),
+            Result.failure(ReservationApiException(502, "HTTP 502")),
+            Result.failure(conectoAntes),
+            Result.failure(java.net.UnknownHostException("Unable to resolve host")),
+            Result.failure(java.net.ConnectException("Failed to connect")),
+        )
+
+        retrier.drain()
+
+        listOf(1030L, 1031L, 1032L, 1033L).forEach {
+            coVerify(exactly = 1) { dao.quarantine(it, ReservationRepository.MAX_ATTEMPTS, ReservationActionsRetrier.ALTA_SIN_CONFIRMAR) }
+        }
+        coVerify(exactly = 0) { dao.quarantine(1034L, any(), any()) }
+        coVerify(exactly = 0) { dao.quarantine(1035L, any(), any()) }
+        coVerify(exactly = 0) { dao.incrementAttempt(any(), any()) }
+    }
+
+    @Test
+    fun `P1 r5-8 un 403 en HTML de un intermediario gasta intento y no va a revision, el nuestro si`() = runTest {
+        coEvery { dao.all() } returns listOf(row(1036, ReservationAction.CHECK_IN), row(1037, ReservationAction.CHECK_IN))
+        coEvery { api.checkIn("r1036", background = true) } returns
+            Result.failure(reservationApiException(403, "<html><body><h1>403 Forbidden</h1></body></html>"))
+        coEvery { api.checkIn("r1037", background = true) } returns
+            Result.failure(reservationApiException(403, """{"error":"Forbidden","message":"No tienes permiso para esta acción"}"""))
+
+        retrier.drain()
+
+        coVerify(exactly = 1) { dao.incrementAttempt(1036L, any()) }
+        coVerify(exactly = 0) { dao.quarantine(1036L, any(), any()) }
+        coVerify(exactly = 1) { dao.quarantine(1037L, ReservationRepository.MAX_ATTEMPTS, "No tienes permiso para esta acción") }
+    }
+
+    @Test
+    fun `P1 r5-10 con red la llegada espera a que suba la edicion guardada antes de su misma reserva`() = runTest {
+        // Antes el toque con red iba directo: la llegada entraba primero y el SERVIDOR rechazaba luego la nota (CHECKED_IN).
+        val filas = mutableListOf(row(1038, ReservationAction.UPDATE, updatePayload, reservationId = "rL"), row(1039, ReservationAction.CONFIRM, reservationId = "rM"))
+        coEvery { dao.all() } answers { filas.toList() }
+        coEvery { dao.delete(any()) } answers { val id = firstArg<Long>(); filas.removeAll { it.rowId == id }; Unit }
+        val enLinea: ConnectivityMonitor = mockk { every { isOnline() } returns true }
+        val repo = ReservationRepository(api, dao, enLinea)
+        ReservationActionsRetrier(dao, api, connectivity, repo, mockk(), mockk())
+        val orden = mutableListOf<String>()
+        coEvery { api.update("rL", any(), background = true) } answers { orden += "nota"; Result.success(stub("rL")) }
+        coEvery { api.checkIn("rL") } answers { orden += "llegada"; Result.success(stub("rL")) }
+
+        val r = repo.runAction("rL", ReservationAction.CHECK_IN)
+
+        assertEquals(true, r.isSuccess)
+        assertEquals(listOf("nota", "llegada"), orden)
+        coVerify(exactly = 0) { api.confirm("rM", background = true) } // sólo lo de ESA reserva: la otra no hace esperar
+    }
+
+    @Test
+    fun `P1 r5-10 si la edicion de su reserva no sube, la llegada con red no se adelanta`() = runTest {
+        val filas = listOf(row(1041, ReservationAction.UPDATE, updatePayload, reservationId = "rN"))
+        coEvery { dao.all() } returns filas
+        val enLinea: ConnectivityMonitor = mockk { every { isOnline() } returns true }
+        val repo = ReservationRepository(api, dao, enLinea)
+        ReservationActionsRetrier(dao, api, connectivity, repo, mockk(), mockk())
+        coEvery { api.update("rN", any(), background = true) } returns Result.failure(ReservationApiException(503, "HTTP 503"))
+
+        val r = repo.runAction("rN", ReservationAction.CHECK_IN)
+
+        assertEquals(ReservationRepository.CAMBIO_ANTERIOR_POR_SUBIR, r.exceptionOrNull()?.message)
+        coVerify(exactly = 0) { api.checkIn(any()) }
+    }
+
+    @Test
+    fun `P1 r5-11 mientras sigue la subida de la salida el relevo espera y otro toque no lanza otra vuelta`() = runTest {
+        // A los 8 s la pantalla deja de esperar, pero la subida sigue con la sesión de quien salía: nadie entra con su PIN hasta
+        // que acabe, y «Reintentar» o «Cerrar sesión» otra vez esperan ESA vuelta, no forman otra detrás.
+        coEvery { dao.all() } returns listOf(row(1042, ReservationAction.CHECK_IN, reservationId = "rO"))
+        val suelta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { api.checkIn("rO", background = true) } coAnswers { suelta.await(); Result.success(stub("rO")) }
+
+        assertEquals(ReservationActionsRetrier.Salida.SUBIENDO, retrier.subirAntesDeSalir(plazoMs = 8_000))
+        assertEquals(1, retrier.frenoDelRelevo())
+        assertEquals(ReservationActionsRetrier.Salida.SUBIENDO, retrier.subirAntesDeSalir(plazoMs = 8_000))
+        suelta.complete(Unit)
+        runCurrent()
+
+        assertEquals(0, retrier.frenoDelRelevo())
+        coVerify(exactly = 1) { api.checkIn("rO", background = true) }
+    }
+
     private fun telefono(id: Long) = PendingReservationActionEntity(
         rowId = id,
         reservationId = "kiosco",

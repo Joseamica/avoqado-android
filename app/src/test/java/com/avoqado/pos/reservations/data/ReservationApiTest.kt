@@ -321,5 +321,24 @@ class ReservationApiTest {
         assertEquals(409, error.status)
         assertEquals("OVER_CAPACITY_CONFIRMATION_REQUIRED", error.code)
         assertEquals("2 de 1", error.preview)
+        assertTrue(error.propia)
+    }
+
+    @Test
+    fun `P1 cancelar una reserva que ya estaba cancelada - el 200 del SERVIDOR cuenta como hecho`() = runTest {
+        // SERVIDOR (hz:ea4f509b:D2): repetir el DELETE de una reserva ya cancelada contesta 200 con `yaEstabaCancelada` (antes 400).
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true,"yaEstabaCancelada":true}"""))
+
+        assertTrue(api.cancel("res-1", CancelReservationRequest(), background = true).isSuccess)
+    }
+
+    @Test
+    fun `P1 r5-8 un 403 en HTML de un intermediario no es nuestro`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(403).setHeader("Content-Type", "text/html").setBody("<html><body>403 Forbidden</body></html>"))
+
+        val error = api.checkIn("res-1", background = true).exceptionOrNull() as ReservationApiException
+
+        assertEquals(403, error.status)
+        assertFalse(error.propia)
     }
 }

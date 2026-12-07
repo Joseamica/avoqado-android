@@ -13,6 +13,7 @@ import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
 import com.avoqado.pos.reservations.domain.ReservationAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.combine
@@ -64,6 +65,15 @@ class ReservationActionsRetrier @Inject constructor(
     @Volatile private var quedoSinRed = false
     private var alcance: CoroutineScope? = null
 
+    /** La vuelta que lanzó «Cerrar sesión» o «Cambiar sucursal»: sigue aunque la pantalla ya no la espere (r5 #11). */
+    @Volatile private var vueltaDeSalida: Deferred<Boolean>? = null
+
+    init {
+        // Codex r5 #10: una acción con red sobre una reserva que tiene algo guardado sin red sube primero eso, en orden. Va por
+        // aquí y no por Hilt: el repositorio no puede pedir al reintentador (él ya depende del repositorio).
+        reservationRepository.subirPendientesDe = { id -> drain(reserva = id) }
+    }
+
     fun start(scope: CoroutineScope) {
         if (job?.isActive == true) return
         alcance = scope
@@ -90,10 +100,19 @@ class ReservationActionsRetrier @Inject constructor(
      * petición en camino no se corta.
      */
     suspend fun subirAntesDeSalir(plazoMs: Long = PLAZO_AL_SALIR_MS): Salida {
-        val vuelta = (alcance ?: CoroutineScope(currentCoroutineContext())).async { drain(); quedoSinRed }
+        // Codex r5 #11: otro «Cerrar sesión» o «Reintentar» mientras sigue la vuelta espera ESA, no forma otra detrás del candado.
+        val vuelta = vueltaDeSalida?.takeIf { it.isActive }
+            ?: (alcance ?: CoroutineScope(currentCoroutineContext())).async { drain(); quedoSinRed }.also { vueltaDeSalida = it }
         val sinRed = withTimeoutOrNull(plazoMs) { vuelta.await() } ?: return Salida.SUBIENDO
         return if (sinRed) Salida.SIN_RED else Salida.TERMINO
     }
+
+    /**
+     * Codex r5 #11 · Mientras siga la vuelta de la salida, nadie entra con su PIN («Cambiar usuario» o el candado): lo que falta
+     * saldría con la sesión de quien entra. Cuenta como lo que frena el relevo; quien estaba puede volver a entrar.
+     */
+    suspend fun frenoDelRelevo(): Int =
+        if (vueltaDeSalida?.isActive == true) ReservationRepository.pendientesDelPersonal(pendingDao.all()).coerceAtLeast(1) else 0
 
     /** Cómo acabó [subirAntesDeSalir]. Lo que quede después de [TERMINO] lo rechazó o no lo aceptó todavía el SERVIDOR. */
     enum class Salida { TERMINO, SIN_RED, SUBIENDO }
@@ -104,9 +123,11 @@ class ReservationActionsRetrier @Inject constructor(
      *
      * [porLaRed]: la despertó la red o el SERVIDOR de vuelta, no una persona. Ahí una fila que el SERVIDOR contestó mal hace
      * menos de [ESPERA_TRAS_UNA_RESPUESTA_MS] espera (Codex r5 #6); «Reintentar», un toque del kiosco o abrir la app no.
+     *
+     * [reserva]: sólo lo de esa reserva (Codex r5 #10: lo que tiene que subir antes de una acción con red sobre ella).
      */
-    suspend fun drain(only: String? = null, porLaRed: Boolean = false): Map<Long, KioskTap.Outcome> = mutex.withLock {
-        val pending = pendingDao.all().filter { only == null || it.action == only }
+    suspend fun drain(only: String? = null, porLaRed: Boolean = false, reserva: String? = null): Map<Long, KioskTap.Outcome> = mutex.withLock {
+        val pending = pendingDao.all().filter { (only == null || it.action == only) && (reserva == null || it.reservationId == reserva) }
         val kiosk = mutableMapOf<Long, KioskTap.Outcome>()
         // Codex r5 #12: `kioskParado` corta las llegadas que siguen en esta vuelta; `kioskSinRed` dice si fue por la red. Un
         // 429 o un 5xx también cortan, pero al salir no se dicen «Sin conexión».
@@ -285,6 +306,12 @@ class ReservationActionsRetrier @Inject constructor(
                     falloContestado.remove(entry.rowId)
                     anySuccess = true
                 }
+                // Codex r5 #7: un alta no lleva llave en el SERVIDOR. Si pudo haber llegado (corte a media petición, o un 502/504
+                // del intermediario), repetirla podía crear otro folio sin que nadie tocara nada: a revisión, para mirar el
+                // calendario. Lo que nunca salió (sin nombre, sin conectar) sí espera a la siguiente vuelta.
+                action == ReservationAction.CREATE &&
+                    ((error is IOException && !nuncaSalio(error)) || contestoElIntermediario(error)) ->
+                    pendingDao.quarantine(entry.rowId, maxAttempts, ALTA_SIN_CONFIRMAR)
                 // hz:ea4f509b:D6 · Sin red o corte a media petición (también `SesionSinRenovar`): la red vuelve sola, no
                 // gasta intento. Antes cinco vueltas sin internet mandaban a revisión algo que el SERVIDOR nunca vio.
                 esSinRed(error) -> {
@@ -309,8 +336,8 @@ class ReservationActionsRetrier @Inject constructor(
         // ReservationActionsRetrier (post once per drain with >=1 success; an
         // all-failure drain posts nothing) so stale screens refresh exactly once.
         if (anySuccess) reservationRepository.notifyChanged()
-        // Una vuelta sólo del kiosco no borra lo que quedó del personal.
-        quedoSinRed = sinRed || kioskSinRed || (only != null && quedoSinRed)
+        // Una vuelta sólo del kiosco (o de una reserva) no borra lo que quedó del resto.
+        quedoSinRed = sinRed || kioskSinRed || ((only != null || reserva != null) && quedoSinRed)
         kiosk
     }
 
@@ -357,7 +384,8 @@ class ReservationActionsRetrier @Inject constructor(
      * mira el código del negocio: `CREDIT_PACK_PARTY_SIZE_LOCKED`, `DEPOSIT_PENDING_EDIT_LOCKED` o el que venga caen igual.
      */
     private fun esRechazoDefinitivo(error: Throwable): Boolean =
-        error is ReservationApiException && error.status in 400..499 && error.status !in PASAJEROS_4XX &&
+        // Codex r5 #8: sólo si lo contestó el SERVIDOR (`propia`); la página HTML de un intermediario no decide sobre la reserva.
+        error is ReservationApiException && error.propia && error.status in 400..499 && error.status !in PASAJEROS_4XX &&
             error.code !in CODIGOS_PASAJEROS && MENSAJES_PASAJEROS.none { error.message?.contains(it) == true }
 
     /** Las altas comparten el id local `PENDING_NEW` y son reservas distintas: una no frena a otra. */
@@ -376,6 +404,9 @@ class ReservationActionsRetrier @Inject constructor(
     companion object {
         /** hz:ea4f509b:D6 (Codex r3 #1): el motivo en revisión de una fila guardada que ya no se puede leer. */
         const val NO_SE_PUDO_LEER = "No se pudo leer este cambio guardado en el aparato. Revisa la reserva y vuelve a hacerlo si hace falta."
+        /** Codex r5 #7: el motivo en revisión de un alta vieja que pudo haber llegado al SERVIDOR sin que se supiera. */
+        const val ALTA_SIN_CONFIRMAR =
+            "Sin confirmar: se cortó la conexión mientras se creaba esta reserva. Revisa el calendario: si no aparece, créala otra vez."
         /** Cuánto espera «Cerrar sesión» o «Cambiar sucursal» a que suba lo de reservas antes de contar. */
         const val PLAZO_AL_SALIR_MS = 8_000L
         /**

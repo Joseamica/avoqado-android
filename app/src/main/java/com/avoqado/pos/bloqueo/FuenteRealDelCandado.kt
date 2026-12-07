@@ -42,6 +42,7 @@ class FuenteRealDelCandado @Inject constructor(
     private val solicitudesDeTarjeta: SolicitudesDeTarjetaStore,
     private val maquina: MaquinaDeEfectivo,
     private val cobrosEnMaquinaDao: CobroEnMaquinaDao,
+    private val reservationActionsRetrier: com.avoqado.pos.reservations.data.ReservationActionsRetrier? = null,
 ) : FuenteDelCandado {
     override fun ajuste() = tpvSettingsRepository.bloqueoDePantalla.value
     override fun sesion() = secureStorage.sesionDelCandado
@@ -81,7 +82,7 @@ class FuenteRealDelCandado @Inject constructor(
     private fun esperaSuResolucion(fila: CobroEnMaquinaEntity) = !fila.esDeOtraPc() && !fila.esIncidenciaSinDuda()
 
     override suspend fun sinEnviarParaElRelevo() =
-        com.avoqado.pos.settings.sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository)
+        com.avoqado.pos.settings.sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, reservationActionsRetrier)
 
     override suspend fun prepararRelevo() = wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
 
