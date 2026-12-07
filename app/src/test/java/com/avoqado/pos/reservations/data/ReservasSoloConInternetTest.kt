@@ -156,13 +156,15 @@ class ReservasSoloConInternetTest {
     }
 
     @Test
-    fun `el SERVIDOR dice que ya estaba en ese estado - se relee y es exito`() = runTest {
+    fun `el SERVIDOR dice que ya estaba en ese estado - se relee y es Ya estaba asi, no un exito que reimprima`() = runTest {
         conRed()
         coEvery { api.checkIn("r1") } returns
             Result.failure(ReservationApiException(400, "No se puede cambiar de CHECKED_IN a CHECKED_IN"))
         coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CHECKED_IN))
 
-        assertEquals(ReservationStatus.CHECKED_IN, repo.runAction("r1", ReservationAction.CHECK_IN).getOrNull()?.status)
+        val e = repo.runAction("r1", ReservationAction.CHECK_IN).exceptionOrNull() as ReservationRepository.AlreadyDoneException
+        assertEquals("Ya estaba así: no se cambió nada.", e.message)
+        assertEquals(ReservationStatus.CHECKED_IN, e.current.status)
     }
 
     @Test

@@ -66,13 +66,6 @@ class CalendarViewModel @Inject constructor(
             initialValue = true,
         )
 
-    val pendingActionsCount: StateFlow<Int> = repository.pendingActionsCount
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = 0,
-        )
-
     private var fetchJob: Job? = null
 
     /** La carga en camino la pidió la persona (no es una recarga automática). Vale mientras [fetchJob] siga activa. */

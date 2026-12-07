@@ -112,4 +112,63 @@ class CreateReservationViewModelTest {
         assertNull(viewModel.slotLoadError.value)
         assertEquals(emptyList<Any>(), viewModel.availableSlots.value)
     }
+
+    // MARK: - D6 · A: «Editar» sin red no sale vacío
+
+    private fun vmEditando(repository: ReservationRepository): CreateReservationViewModel {
+        val productsRepository: ProductsRepository = mockk(relaxed = true)
+        val secureStorage: SecureStorage = mockk(relaxed = true)
+        every { productsRepository.products } returns MutableStateFlow(emptyList())
+        every { secureStorage.venueTimezone } returns "America/Mexico_City"
+        return CreateReservationViewModel(
+            repository,
+            mockk(relaxed = true),
+            productsRepository,
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            secureStorage,
+            SavedStateHandle(mapOf("editingId" to "r1")),
+        )
+    }
+
+    @Test
+    fun `editar sin red dice que para editar hace falta internet y Reintentar la vuelve a pedir`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        coEvery { repository.fetchOne("r1") } returnsMany listOf(
+            Result.failure(java.net.UnknownHostException("sin red")),
+            Result.success(
+                com.avoqado.pos.reservations.data.model.Reservation(
+                    id = "r1", venueId = "v", confirmationCode = "X", cancelSecret = "s",
+                    status = com.avoqado.pos.reservations.data.model.ReservationStatus.CONFIRMED,
+                    channel = com.avoqado.pos.reservations.data.model.ReservationChannel.DASHBOARD,
+                    startsAt = "2026-11-20T16:00:00.000Z", endsAt = "2026-11-20T17:00:00.000Z",
+                    duration = 60, createdAt = "x", updatedAt = "x", guestName = "Ana",
+                ),
+            ),
+        )
+        val vm = vmEditando(repository)
+        advanceUntilIdle()
+
+        assertEquals("Sin conexión: para editar necesitas internet. Inténtalo cuando regrese.", vm.editLoadError.value)
+        assertEquals(false, vm.editLoaded.value)
+
+        vm.retryEditLoad()
+        advanceUntilIdle()
+
+        assertNull(vm.editLoadError.value)
+        assertEquals(true, vm.editLoaded.value)
+    }
+
+    @Test
+    fun `editar con otro error dice que no se pudo cargar`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        coEvery { repository.fetchOne("r1") } returns
+            Result.failure(com.avoqado.pos.reservations.data.ReservationApiException(404, "Reserva no encontrada"))
+        val vm = vmEditando(repository)
+        advanceUntilIdle()
+
+        assertEquals("Reserva no encontrada", vm.editLoadError.value)
+        assertEquals(false, vm.editLoaded.value)
+    }
 }

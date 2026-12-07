@@ -58,6 +58,14 @@ class CreateReservationViewModel @Inject constructor(
     private val _isEditing = MutableStateFlow(false)
     val isEditing: StateFlow<Boolean> = _isEditing.asStateFlow()
 
+    /** D6 · A: al editar, si ya se leyó la reserva. Sin ella no se pinta un formulario vacío ni se puede «Guardar». */
+    private val _editLoaded = MutableStateFlow(true)
+    val editLoaded: StateFlow<Boolean> = _editLoaded.asStateFlow()
+
+    /** Por qué no se pudo leer la reserva a editar (sin red: «para editar necesitas internet»), con «Reintentar». */
+    private val _editLoadError = MutableStateFlow<String?>(null)
+    val editLoadError: StateFlow<String?> = _editLoadError.asStateFlow()
+
     // Slots REALMENTE reservables del día seleccionado — el server aplica
     // horario de operación, intervalo, pacing y aviso mínimo, así que el
     // picker no ofrece horas imposibles. null = cargando. En modo legacy la
@@ -175,11 +183,8 @@ class CreateReservationViewModel @Inject constructor(
         if (editId != null) {
             editingId = editId
             _isEditing.value = true
-            viewModelScope.launch {
-                repository.fetchOne(editId).onSuccess { r ->
-                    _draft.update { d -> seedFromReservation(d, r) }
-                }
-            }
+            _editLoaded.value = false
+            retryEditLoad()
             return
         }
 
@@ -387,8 +392,27 @@ class CreateReservationViewModel @Inject constructor(
         _customerError.value = null
     }
 
+    fun retryEditLoad() {
+        val id = editingId ?: return
+        _editLoadError.value = null
+        viewModelScope.launch {
+            repository.fetchOne(id)
+                .onSuccess { r ->
+                    _draft.update { d -> seedFromReservation(d, r) }
+                    _editLoaded.value = true
+                }
+                .onFailure { e ->
+                    _editLoadError.value = if (com.avoqado.pos.core.data.network.ServerErrorText.isOffline(e)) {
+                        ReservationRepository.mensajeSinRed(com.avoqado.pos.reservations.domain.ReservationAction.UPDATE)
+                    } else {
+                        com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo cargar la reserva. Reintenta.")
+                    }
+                }
+        }
+    }
+
     fun submit(allowOverCapacity: Boolean = false) {
-        if (_isSubmitting.value) return
+        if (_isSubmitting.value || !_editLoaded.value) return
         _overCapacityConfirmation.value = null
         // 🔴 Cada intento arranca LIMPIO. El gate del final (que protege el
         // fallo de promoción de waitlist de ESTE intento) veía el failure

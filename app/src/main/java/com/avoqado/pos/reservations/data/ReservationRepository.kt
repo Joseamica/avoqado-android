@@ -9,6 +9,7 @@ import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationFilters
 import com.avoqado.pos.reservations.data.model.ReservationListResponse
 import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
+import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
 import com.avoqado.pos.reservations.data.model.UndoNoShowPlan
 import com.avoqado.pos.reservations.data.model.UndoNoShowResult
@@ -23,8 +24,13 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.json.Json
+import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
 import javax.inject.Inject
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 import javax.inject.Singleton
 
 data class ReservationTimeSlot(
@@ -41,8 +47,6 @@ class ReservationRepository @Inject constructor(
     private val pendingDao: PendingReservationActionDao,
     private val connectivity: ConnectivityMonitor,
 ) {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
-
     private val _lastList = MutableStateFlow<ReservationListResponse?>(null)
     val lastList: StateFlow<ReservationListResponse?> = _lastList.asStateFlow()
 
@@ -58,24 +62,17 @@ class ReservationRepository @Inject constructor(
     )
     val changes: SharedFlow<Unit> = _changes.asSharedFlow()
 
-    /**
-     * Lets external callers (e.g. [ReservationActionsRetrier] after an offline-queue drain)
-     * signal that server state changed without going through a mutation method here.
-     */
+    /** Para quien cambia algo del SERVIDOR por fuera de este repositorio (el «Sí llegó» de la cuarentena). */
     fun notifyChanged() {
         _changes.tryEmit(Unit)
     }
 
-    val pendingActionsCount: Flow<Int> = pendingDao.pendingCount()
+    // MARK: - D6 · A (founder, 7-dic, como Square): las filas que dejó la cola de una versión anterior ya NO se mandan.
+    // Todas esperan a una persona en «Operaciones por revisar», con su motivo ([motivoDeRevision]); nada se borra solo.
 
-    /** Acciones que agotaron los reintentos y esperan resolución manual. */
-    val quarantinedCount: Flow<Int> = pendingDao.exhaustedCount(MAX_ATTEMPTS)
+    val quarantinedCount: Flow<Int> = pendingDao.pendingCount()
 
-    suspend fun quarantinedActions(): List<PendingReservationActionEntity> = pendingDao.exhausted(MAX_ATTEMPTS)
-
-    /** Llegadas del kiosco guardadas sin red que todavía se van a mandar con esta sucursal (Modo Autoservicio 0.e). */
-    suspend fun pendingKioskArrivals(venueId: String?): Int =
-        com.avoqado.pos.kiosk.data.KioskTap.pendingFor(pendingDao.all(), venueId, MAX_ATTEMPTS)
+    suspend fun quarantinedActions(): List<PendingReservationActionEntity> = pendingDao.all()
 
     /** El gerente la resolvió a mano (volvió a agendar, llamó al cliente) y la descarta. */
     suspend fun dismissQuarantined(rowId: Long) = pendingDao.delete(rowId)
@@ -102,21 +99,18 @@ class ReservationRepository @Inject constructor(
     suspend fun fetchOne(id: String, venueId: String? = null, background: Boolean = false): Result<Reservation> =
         api.get(id, venueId, background)
 
+    /**
+     * D6 · A: sólo con internet. Sin red no se manda ni se guarda nada ([OfflineRequiredException]). Con una respuesta dudosa
+     * (se cortó, tiempo agotado, SERVIDOR colgado) se vuelve a leer la reserva: si el cambio quedó es éxito, si no
+     * [NotSavedException], y si tampoco se puede leer [UnknownOutcomeException]. Repetir es seguro: el SERVIDOR rechaza
+     * pasar de X a X, y ese rechazo se relee ([AlreadyDoneException]).
+     */
     suspend fun runAction(
         reservationId: String,
         action: ReservationAction,
         payload: ActionPayload? = null,
     ): Result<Reservation?> {
-        if (!connectivity.isOnline()) {
-            pendingDao.enqueue(
-                PendingReservationActionEntity(
-                    reservationId = reservationId,
-                    action = action.name,
-                    payloadJson = payload?.toJson(json),
-                ),
-            )
-            return Result.failure(OfflineEnqueuedException(action))
-        }
+        if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(action)))
         val result = when (action) {
             ReservationAction.CONFIRM -> api.confirm(reservationId).map { it as Reservation? }
             ReservationAction.CHECK_IN -> api.checkIn(reservationId).map { it as Reservation? }
@@ -133,12 +127,44 @@ class ReservationRepository @Inject constructor(
             ReservationAction.CREATE -> error("CREATE is not a runAction transition; call createReservation()")
             ReservationAction.UPDATE -> error("UPDATE is not a runAction transition; call updateReservation()")
         }
-        if (result.isSuccess) _changes.tryEmit(Unit)
-        return result
+        val e = result.exceptionOrNull() ?: return result.also { _changes.tryEmit(Unit) }
+        return when {
+            nuncaSalio(e) -> Result.failure(OfflineRequiredException(mensajeSinRed(action)))
+            esDudosa(e) -> releer(reservationId, action, payload, e, dudosa = true)
+            e is ReservationApiException && (e.status == 400 || e.status == 409) ->
+                releer(reservationId, action, payload, e, dudosa = false)
+            else -> result
+        }
+    }
+
+    /** [dudosa]: no se sabe si el cambio entró. Si no, es un 400/409 que puede ser «ya estaba así». */
+    private suspend fun releer(
+        id: String,
+        action: ReservationAction,
+        payload: ActionPayload?,
+        original: Throwable,
+        dudosa: Boolean,
+    ): Result<Reservation?> {
+        val actual = api.releer(id).getOrElse {
+            return Result.failure(if (dudosa) UnknownOutcomeException(SIN_SABER_SI_SE_GUARDO) else original)
+        }
+        val quedo = if (action == ReservationAction.RESCHEDULE) {
+            (payload as? ActionPayload.Reschedule)?.let { mismoInstante(actual.startsAt, it.startsAt) } == true
+        } else {
+            actual.status == destino(action)
+        }
+        if (quedo) _changes.tryEmit(Unit)
+        return when {
+            quedo && dudosa -> Result.success(actual)
+            // Ya estaba así (otro aparato, o un intento anterior sí entró): se enseña, sin repetir efectos (la comanda).
+            quedo -> Result.failure(AlreadyDoneException(actual))
+            dudosa -> Result.failure(NotSavedException(actual))
+            else -> Result.failure(original)
+        }
     }
 
     // MARK: - D4 · «Sí llegó»: SOLO EN LÍNEA a propósito. Mueve el paquete y el depósito en el SERVIDOR; sin red no se
-    // llama ni se encola (no es un valor de `ReservationAction`: rompería los `when` exhaustivos y el reintentador).
+    // llama (no es un valor de `ReservationAction`: rompería los `when` exhaustivos).
 
     // [venueId] en las tres: la sucursal del aviso de la franja (null = la de la sesión).
 
@@ -155,9 +181,6 @@ class ReservationRepository @Inject constructor(
 
     private suspend fun <T> enLinea(sinRed: String, block: suspend () -> Result<T>): Result<T> =
         if (connectivity.isOnline()) block() else Result.failure(OfflineRequiredException(sinRed))
-
-    /** Lo que sólo funciona con red: no se guardó nada, la pantalla lo dice y el botón queda en gris. */
-    class OfflineRequiredException(message: String) : Exception(message)
 
     /** Horas reservables del día en la zona del venue (server = fuente de verdad). */
     suspend fun availableSlots(
@@ -185,45 +208,33 @@ class ReservationRepository @Inject constructor(
 
     suspend fun productStaff(productId: String): Result<ProductStaffContract> = api.productStaff(productId)
 
-    suspend fun createReservation(request: CreateReservationRequest): Result<Reservation?> {
-        if (!connectivity.isOnline()) {
-            pendingDao.enqueue(
-                PendingReservationActionEntity(
-                    reservationId = "PENDING_NEW",
-                    action = ReservationAction.CREATE.name,
-                    payloadJson = ActionPayload.Create(request).toJson(json),
-                ),
-            )
-            return Result.failure(OfflineEnqueuedException(ReservationAction.CREATE))
-        }
-        val result = api.create(request).map { it as Reservation? }
-        if (result.isSuccess) _changes.tryEmit(Unit)
-        return result
-    }
+    /** D6 · A: crear y editar también sólo con internet. Una respuesta dudosa no se adivina: se dice que no sabemos. */
+    suspend fun createReservation(request: CreateReservationRequest): Result<Reservation?> =
+        escribir(ReservationAction.CREATE, SIN_SABER_SI_SE_CREO) { api.create(request) }
 
-    suspend fun updateReservation(id: String, request: UpdateReservationRequest): Result<Reservation?> {
-        if (!connectivity.isOnline()) {
-            pendingDao.enqueue(
-                PendingReservationActionEntity(
-                    reservationId = id,
-                    action = ReservationAction.UPDATE.name,
-                    payloadJson = ActionPayload.Update(request).toJson(json),
-                ),
-            )
-            return Result.failure(OfflineEnqueuedException(ReservationAction.UPDATE))
-        }
-        val result = api.update(id, request).map { it as Reservation? }
-        if (result.isSuccess) _changes.tryEmit(Unit)
-        return result
+    suspend fun updateReservation(id: String, request: UpdateReservationRequest): Result<Reservation?> =
+        escribir(ReservationAction.UPDATE, SIN_SABER_SI_SE_GUARDO) { api.update(id, request) }
+
+    private suspend fun escribir(
+        action: ReservationAction,
+        sinSaber: String,
+        block: suspend () -> Result<Reservation>,
+    ): Result<Reservation?> {
+        if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(action)))
+        val r = block()
+        val e = r.exceptionOrNull() ?: return r.map { it as Reservation? }.also { _changes.tryEmit(Unit) }
+        return Result.failure(
+            when {
+                nuncaSalio(e) -> OfflineRequiredException(mensajeSinRed(action))
+                esDudosa(e) -> UnknownOutcomeException(sinSaber)
+                else -> e
+            },
+        )
     }
 
     sealed interface ActionPayload {
-        fun toJson(json: Json): String
-
         data class Cancel(val reason: String?) : ActionPayload {
             fun toRequest() = CancelReservationRequest(reason)
-            override fun toJson(json: Json): String =
-                json.encodeToString(CancelReservationRequest.serializer(), CancelReservationRequest(reason))
         }
 
         data class Reschedule(
@@ -240,46 +251,81 @@ class ReservationRepository @Inject constructor(
                 customMessage,
                 allowOverCapacity,
             )
-            override fun toJson(json: Json): String =
-                json.encodeToString(RescheduleRequest.serializer(), toRequest())
-        }
-
-        data class Create(val request: CreateReservationRequest) : ActionPayload {
-            override fun toJson(json: Json): String =
-                json.encodeToString(CreateReservationRequest.serializer(), request)
-        }
-
-        data class Update(val request: UpdateReservationRequest) : ActionPayload {
-            override fun toJson(json: Json): String =
-                json.encodeToString(UpdateReservationRequest.serializer(), request)
         }
     }
 
-    /**
-     * La acción SE GUARDÓ y se enviará al reconectar. Viaja como `failure` porque
-     * no hay reserva actualizada que devolver, pero NO es un fallo: la pantalla
-     * tiene que decirlo así.
-     *
-     * Antes el mensaje era "Action CONFIRM enqueued for retry" y las pantallas lo
-     * pintaban tal cual en el hueco del error. El mesero leía un error en inglés,
-     * veía la reserva sin cambiar, y volvía a tocar — encolando la acción otra vez.
-     */
-    class OfflineEnqueuedException(val action: ReservationAction) :
-        Exception(mensajeEncolado(action))
+    /** Lo que dice la red, no un rechazo: la pantalla lo pinta neutro (gris), nunca en rojo, y la reserva no cambió sola. */
+    open class AvisoNeutro(message: String) : Exception(message)
+
+    /** Sólo funciona con red: no se mandó ni se guardó nada. */
+    class OfflineRequiredException(message: String) : AvisoNeutro(message)
+
+    /** La respuesta se perdió y la relectura dice que NO quedó: [current] es la reserva como está ahora. */
+    class NotSavedException(val current: Reservation) : AvisoNeutro(NO_SE_GUARDO)
+
+    /** El SERVIDOR dijo que no porque ya estaba así: [current] es la reserva como está ahora. */
+    class AlreadyDoneException(val current: Reservation) : AvisoNeutro(YA_ESTABA)
+
+    /** La respuesta se perdió y tampoco se pudo releer. */
+    class UnknownOutcomeException(message: String) : AvisoNeutro(message)
 
     companion object {
-        /** Espejo del límite del reintentador: pasado esto, va a cuarentena. */
+        /** Las filas viejas: con menos intentos que éstos nunca tuvieron respuesta final; con éstos, el SERVIDOR las rechazó. */
         const val MAX_ATTEMPTS = 5
 
-        fun mensajeEncolado(action: ReservationAction): String = when (action) {
-            ReservationAction.CONFIRM -> "Sin conexión: se confirmará al volver el internet."
-            ReservationAction.CHECK_IN -> "Sin conexión: la llegada se registrará al volver el internet."
-            ReservationAction.COMPLETE -> "Sin conexión: se marcará como completada al volver el internet."
-            ReservationAction.NO_SHOW -> "Sin conexión: se marcará como no presentado al volver el internet."
-            ReservationAction.CANCEL -> "Sin conexión: se cancelará al volver el internet."
-            ReservationAction.RESCHEDULE -> "Sin conexión: se reagendará al volver el internet."
-            ReservationAction.CREATE -> "Sin conexión: la reserva se creará al volver el internet."
-            ReservationAction.UPDATE -> "Sin conexión: los cambios se guardarán al volver el internet."
+        const val NO_SE_GUARDO = "No se guardó. Puedes intentarlo otra vez."
+        const val YA_ESTABA = "Ya estaba así: no se cambió nada."
+        const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa la reserva cuando regrese el internet."
+        const val SIN_SABER_SI_SE_CREO = "Sin conexión: no sabemos si se creó. Revisa la agenda antes de crearla otra vez."
+        const val REVISAR_VERSION_ANTERIOR =
+            "Se guardó sin internet en una versión anterior: revisa la reserva y repítelo si hace falta."
+
+        fun mensajeSinRed(action: ReservationAction): String {
+            val para = when (action) {
+                ReservationAction.CONFIRM -> "confirmar la reserva"
+                ReservationAction.CHECK_IN -> "marcar la llegada"
+                ReservationAction.COMPLETE -> "completar la reserva"
+                ReservationAction.NO_SHOW -> "marcar «No se presentó»"
+                ReservationAction.CANCEL -> "cancelar la reserva"
+                ReservationAction.RESCHEDULE -> "reagendar"
+                ReservationAction.CREATE -> "crear una reserva"
+                ReservationAction.UPDATE -> "editar"
+            }
+            return "Sin conexión: para $para necesitas internet. Inténtalo cuando regrese."
+        }
+
+        /** Por qué una fila vieja espera a una persona: nunca tuvo respuesta, o lo que dijo el SERVIDOR al rechazarla. */
+        fun motivoDeRevision(entry: PendingReservationActionEntity): String? =
+            if (entry.attemptCount < MAX_ATTEMPTS) REVISAR_VERSION_ANTERIOR else entry.lastError?.takeIf { it.isNotBlank() }
+
+        private fun destino(action: ReservationAction): ReservationStatus? = when (action) {
+            ReservationAction.CONFIRM -> ReservationStatus.CONFIRMED
+            ReservationAction.CHECK_IN -> ReservationStatus.CHECKED_IN
+            ReservationAction.COMPLETE -> ReservationStatus.COMPLETED
+            ReservationAction.NO_SHOW -> ReservationStatus.NO_SHOW
+            ReservationAction.CANCEL -> ReservationStatus.CANCELLED
+            else -> null
+        }
+
+        private fun mismoInstante(a: String, b: String): Boolean =
+            runCatching { java.time.Instant.parse(a) == java.time.Instant.parse(b) }.getOrDefault(false)
+
+        /**
+         * Seguro no salió del aparato: no conectó (o `RendirseRapido` ni lo intentó). Si OkHttp ya había intentado antes con
+         * otra conexión (`suppressed`), ese intento pudo llegar: entonces es dudosa.
+         */
+        private fun nuncaSalio(e: Throwable): Boolean = e.suppressed.isEmpty() && (
+            e is ConnectException || e is UnknownHostException || e is NoRouteToHostException ||
+                e is SSLHandshakeException || e is SSLPeerUnverifiedException
+            )
+
+        /** Pudo llegar o no: cualquier otra falla de red, un 2xx que no se pudo leer, o un 408/5xx de un intermediario. */
+        private fun esDudosa(e: Throwable): Boolean = when (e) {
+            is com.avoqado.pos.core.data.network.SesionSinRenovar -> false // no salió: la pantalla ya tiene su texto
+            is IOException -> true
+            is kotlinx.serialization.SerializationException -> true
+            is ReservationApiException -> e.status == 408 || e.status >= 500
+            else -> false
         }
     }
 }

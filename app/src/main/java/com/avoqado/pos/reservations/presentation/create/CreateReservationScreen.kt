@@ -86,22 +86,26 @@ fun CreateReservationScreen(
     val eligibleStaffAvailable by viewModel.eligibleStaffAvailable.collectAsStateWithLifecycle()
     val requiresSlotReselection by viewModel.requiresSlotReselection.collectAsStateWithLifecycle()
     val overCapacityConfirmation by viewModel.overCapacityConfirmation.collectAsStateWithLifecycle()
+    val editLoaded by viewModel.editLoaded.collectAsStateWithLifecycle()
+    val editLoadError by viewModel.editLoadError.collectAsStateWithLifecycle()
 
     var showSuccess by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<String?>(null) }
-    // 🔴 Sin red la reserva SÍ se guardó. Va en su propio aviso porque el
-    // diálogo de error se titula "No se pudo guardar", y ese título contradecía
-    // al cuerpo ("se creará al volver el internet") en la misma ventana: el
-    // mesero leía el título, daba por fallada la reserva y la volvía a crear.
-    var queuedMessage by remember { mutableStateOf<String?>(null) }
+    // D6 · A: sin red, o sin saber si se guardó, es un aviso de la red con su propio título; el de error («No se pudo
+    // guardar») haría creer que falló algo que pudo haber entrado.
+    var aviso by remember { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(result) {
         result?.onSuccess { showSuccess = true }
         // Failure branch was silently dropped: the button just re-enabled
         // and nothing happened (fields ARE preserved in the VM's draft).
         result?.onFailure { error ->
-            val queued = error as? com.avoqado.pos.reservations.data.ReservationRepository.OfflineEnqueuedException
-            if (queued != null) {
-                queuedMessage = queued.message
+            if (error is com.avoqado.pos.reservations.data.ReservationRepository.AvisoNeutro) {
+                val titulo = when {
+                    error !is com.avoqado.pos.reservations.data.ReservationRepository.UnknownOutcomeException -> "Sin conexión"
+                    isEditing -> "No sabemos si se guardó"
+                    else -> "No sabemos si se creó"
+                }
+                aviso = titulo to error.message.orEmpty()
             } else {
                 submitError = com.avoqado.pos.core.data.network.ServerErrorText.humanize(
                     error.message,
@@ -114,7 +118,11 @@ fun CreateReservationScreen(
     var activeSheet by remember { mutableStateOf<CreateSheet?>(null) }
 
     val title = if (isEditing) "Editar reserva" else "Crear cita"
-    val actionLabel = if (isEditing) "Guardar" else "Crear"
+    val actionLabel = when {
+        isSubmitting -> com.avoqado.pos.reservations.presentation.detail.GUARDANDO
+        isEditing -> "Guardar"
+        else -> "Crear"
+    }
     val staffAwareAppointment = staffAware && draft.productType == "APPOINTMENTS_SERVICE"
     val canSubmit = draft.canSubmit && (
         isEditing || !staffAwareAppointment || (eligibleStaffAvailable && !requiresSlotReselection)
@@ -128,7 +136,7 @@ fun CreateReservationScreen(
                 onNav = onClose,
                 primaryActionText = actionLabel,
                 onPrimaryAction = { viewModel.submit() },
-                primaryActionEnabled = canSubmit && !isSubmitting,
+                primaryActionEnabled = canSubmit && !isSubmitting && editLoaded,
                 showDivider = true,
             )
         },
@@ -155,42 +163,59 @@ fun CreateReservationScreen(
                 }
             }
 
-            PickerRow(
-                sectionLabel = "Cliente",
-                icon = Icons.Filled.Person,
-                primaryText = customerSummary(draft),
-                placeholder = "Seleccionar cliente",
-                secondaryText = customerSubtitle(draft),
-                onClick = { activeSheet = CreateSheet.CUSTOMER },
-            )
+            // D6 · A: al editar, sin la reserva leída no se pintan renglones vacíos (el D6 original): se dice por qué.
+            if (!editLoaded) {
+                Text(
+                    text = editLoadError ?: "Cargando la reserva…",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
+                )
+                if (editLoadError != null) {
+                    PrimaryButton(
+                        text = "Reintentar",
+                        onClick = viewModel::retryEditLoad,
+                        modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
+                    )
+                }
+            } else {
+                PickerRow(
+                    sectionLabel = "Cliente",
+                    icon = Icons.Filled.Person,
+                    primaryText = customerSummary(draft),
+                    placeholder = "Seleccionar cliente",
+                    secondaryText = customerSubtitle(draft),
+                    onClick = { activeSheet = CreateSheet.CUSTOMER },
+                )
 
-            PickerRow(
-                sectionLabel = "Servicio",
-                icon = Icons.Filled.Inventory2,
-                primaryText = draft.productName,
-                placeholder = "Seleccionar servicio",
-                secondaryText = draft.productName?.let { "${draft.durationMinutes} min" },
-                onClick = { activeSheet = CreateSheet.SERVICE },
-            )
+                PickerRow(
+                    sectionLabel = "Servicio",
+                    icon = Icons.Filled.Inventory2,
+                    primaryText = draft.productName,
+                    placeholder = "Seleccionar servicio",
+                    secondaryText = draft.productName?.let { "${draft.durationMinutes} min" },
+                    onClick = { activeSheet = CreateSheet.SERVICE },
+                )
 
-            PickerRow(
-                sectionLabel = "Fecha y hora",
-                icon = Icons.Filled.Schedule,
-                primaryText = dateTimeSummary(draft),
-                placeholder = dateTimeSummary(draft),
-                enabled = !isEditing,
-                hint = "Para cambiar fecha u hora usa Reprogramar".takeIf { isEditing },
-                onClick = { activeSheet = CreateSheet.DATE_TIME },
-            )
+                PickerRow(
+                    sectionLabel = "Fecha y hora",
+                    icon = Icons.Filled.Schedule,
+                    primaryText = dateTimeSummary(draft),
+                    placeholder = dateTimeSummary(draft),
+                    enabled = !isEditing,
+                    hint = "Para cambiar fecha u hora usa Reprogramar".takeIf { isEditing },
+                    onClick = { activeSheet = CreateSheet.DATE_TIME },
+                )
 
-            PickerRow(
-                sectionLabel = "Detalles",
-                icon = Icons.Filled.Tune,
-                primaryText = detailsSummary(draft),
-                placeholder = detailsSummary(draft),
-                secondaryText = detailsSecondary(draft),
-                onClick = { activeSheet = CreateSheet.DETAILS },
-            )
+                PickerRow(
+                    sectionLabel = "Detalles",
+                    icon = Icons.Filled.Tune,
+                    primaryText = detailsSummary(draft),
+                    placeholder = detailsSummary(draft),
+                    secondaryText = detailsSecondary(draft),
+                    onClick = { activeSheet = CreateSheet.DETAILS },
+                )
+            }
 
             Spacer(Modifier.height(AvoqadoTheme.spacing.xxl))
         }
@@ -210,13 +235,13 @@ fun CreateReservationScreen(
         }
     }
 
-    if (queuedMessage != null) {
+    aviso?.let { (titulo, texto) ->
         AvoqadoDialog(
-            title = "Guardado sin conexión",
-            description = queuedMessage ?: "",
-            onDismiss = { queuedMessage = null },
+            title = titulo,
+            description = texto,
+            onDismiss = { aviso = null },
             actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { queuedMessage = null })
+                PrimaryButton(text = "Entendido", onClick = { aviso = null })
             },
             content = {},
         )

@@ -120,11 +120,12 @@ fun RescheduleConfirmSheet(
                                     shape = RoundedCornerShape(50),
                                     enabled = !isSubmitting,
                                 ) { Text("Cancelar", style = MaterialTheme.typography.titleMedium) }
+                                // D6 · A: mientras espera al SERVIDOR, en gris y diciendo «Guardando…» (red lenta).
                                 PrimaryButton(
-                                    text = "Reprogramar cita",
+                                    text = if (isSubmitting) GUARDANDO else "Reprogramar cita",
                                     onClick = { onConfirm(selected, message.ifBlank { null }) },
                                     modifier = Modifier.weight(1f),
-                                    isLoading = isSubmitting,
+                                    enabled = !isSubmitting,
                                     fullWidth = true,
                                 )
                             }

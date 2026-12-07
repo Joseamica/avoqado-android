@@ -118,7 +118,7 @@ class ReservationDetailViewModel @Inject constructor(
         // on the same reservation (e.g. confirm + no-show racing).
         if (_state.value.pendingAction != null) return
         val before = _state.value.reservation
-        _state.update { it.copy(pendingAction = action, error = null, errorSinRed = false, queuedMessage = null, justCompletedAction = null) }
+        _state.update { it.copy(pendingAction = action, error = null, errorSinRed = false, justCompletedAction = null) }
         viewModelScope.launch {
             val r = repository.runAction(reservationId, action, payload)
             val apiError = r.exceptionOrNull() as? ReservationApiException
@@ -135,34 +135,28 @@ class ReservationDetailViewModel @Inject constructor(
                 _state.update { it.copy(reservation = before, pendingAction = null, error = null) }
                 return@launch
             }
-            val queued = r.exceptionOrNull() as? ReservationRepository.OfflineEnqueuedException
+            val aviso = r.exceptionOrNull() as? ReservationRepository.AvisoNeutro
             _state.update { current ->
                 when {
                     r.isSuccess -> {
                         val updated = r.getOrNull() ?: before
                         current.copy(reservation = updated, pendingAction = null, justCompletedAction = action)
                     }
-                    // Sin red la acción SÍ se guardó: se avisa, no se acusa un error.
-                    queued != null -> current.copy(
-                        reservation = before,
+                    // D6 · A: sin red, «No se guardó», «Ya estaba así» o «no sabemos si se guardó» son avisos de la red, no
+                    // errores: en gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer.
+                    aviso != null -> current.copy(
+                        reservation = (aviso as? ReservationRepository.NotSavedException)?.current
+                            ?: (aviso as? ReservationRepository.AlreadyDoneException)?.current
+                            ?: before,
                         pendingAction = null,
-                        queuedMessage = queued.message,
+                        errorSinRed = true,
+                        error = aviso.message,
                     )
-                    // La red se cortó A MEDIA petición (el aparato aún creía tener red): pudo llegar o no. No se encola a
-                    // ciegas ni se dice «error»: se pide revisar antes de repetir (na15bdb8, Codex r1 #4).
                     r.exceptionOrNull() is SesionSinRenovar -> current.copy(
                         reservation = before,
                         pendingAction = null,
                         errorSinRed = !(r.exceptionOrNull() as SesionSinRenovar).motivo.startsWith("servidor:"),
                         error = ServerErrorText.humanize(r.exceptionOrNull()),
-                    )
-                    // Una respuesta cortada a la mitad (`ProtocolException`, «unexpected end of stream») tampoco dice si se
-                    // guardó (Codex r2 #1).
-                    ServerErrorText.isOffline(r.exceptionOrNull()) || r.exceptionOrNull() is java.net.ProtocolException -> current.copy(
-                        reservation = before,
-                        pendingAction = null,
-                        errorSinRed = true,
-                        error = TEXTO_SIN_CONFIRMAR,
                     )
                     else -> current.copy(
                         reservation = before,
@@ -223,7 +217,6 @@ class ReservationDetailViewModel @Inject constructor(
     }
 
     fun consumeError() = _state.update { it.copy(error = null, errorSinRed = false) }
-    fun consumeQueuedMessage() = _state.update { it.copy(queuedMessage = null) }
     fun consumeJustCompleted() = _state.update { it.copy(justCompletedAction = null) }
 
     /**
@@ -288,8 +281,5 @@ class ReservationDetailViewModel @Inject constructor(
 
         /** Sin red al abrir: la cita no se puede leer. Reagendar pide verla con internet (no se escribe sobre una copia vieja). */
         const val TEXTO_SIN_RED_AL_CARGAR = "Sin conexión: no se pudo abrir la cita. Ábrela de nuevo cuando vuelva el internet."
-
-        /** La red se cortó a media petición: el cambio pudo llegar o no. */
-        const val TEXTO_SIN_CONFIRMAR = "No pudimos confirmar el cambio. Revisa la cita antes de volver a intentarlo."
     }
 }

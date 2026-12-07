@@ -6,13 +6,9 @@ import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.domain.PermisosRealesDelServer
 import com.avoqado.pos.core.domain.RoleManager
-import com.avoqado.pos.kiosk.FakeReservationDao
-import com.avoqado.pos.kiosk.data.KioskCheckInApi
 import com.avoqado.pos.kiosk.data.KioskTap
 import com.avoqado.pos.payment.data.PaymentSyncService
-import com.avoqado.pos.reservations.data.PendingReservationActionDao
 import com.avoqado.pos.reservations.data.PendingReservationActionEntity
-import com.avoqado.pos.reservations.data.ReservationActionsRetrier
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.NoShowCorrection
 import com.avoqado.pos.reservations.data.model.NoShowCorrectionRef
@@ -47,8 +43,8 @@ import java.io.IOException
  *
  * 1. Una llegada del kiosco que el servidor rechazó porque su «No asistió» le ganó: el gerente puede tocar «Sí llegó»
  *    ahí mismo, y al corregirse la fila se va.
- * 2. Cuando el SERVIDOR corrigió solo la llegada y dejó un pendiente, el aparato lo guarda como aviso ANTES de borrar la
- *    fila de la cola; un reintento con la misma corrección no crea otro; «Marcar resuelta» lo cierra en el servidor.
+ * 2. El aviso que dejó una versión anterior cuando el SERVIDOR corrigió solo la llegada: «Marcar resuelta» lo cierra.
+ * 3. D6 · A: las filas que dejó la cola vieja esperan a una persona, con su motivo.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class QuarantineUndoNoShowTest {
@@ -149,93 +145,24 @@ class QuarantineUndoNoShowTest {
 
     // MARK: - El aviso de la corrección automática
 
-    private val dao = FakeReservationDao()
-    private val kioskApi = mockk<KioskCheckInApi>()
-
-    private fun retrier(d: PendingReservationActionDao = dao) =
-        ReservationActionsRetrier(d, mockk(), mockk(relaxed = true), mockk(relaxed = true), kioskApi, secureStorage)
-
-    private suspend fun llegada(): Long = dao.insert(
-        PendingReservationActionEntity(
-            reservationId = "r1",
-            action = KioskTap.ACTION,
-            payloadJson = KioskTap.payload("v1", C, 720_000, name = "Karla R."), // tocó 12 min antes del cierre: 08:49
-        ),
-    )
-
-    private fun avisos() = dao.rows.filter { it.action == KioskTap.CORRECTION }
+    // MARK: - D6 · A: las filas que dejó la cola de una versión anterior (ya no se mandan)
 
     @Test
-    fun `exito del kiosco con pendiente - entra un aviso a la franja y la llegada sale de la cola`() = runTest(scheduler) {
-        llegada()
-        coEvery { kioskApi.checkInReservation(any(), any(), any(), any()) } returns
-            Result.success(KioskTap.Correction("c1", listOf("CLASS_UNPAID")))
+    fun `fila vieja que nunca tuvo respuesta - dice que se guardo en una version anterior`() = runTest(scheduler) {
+        val vieja = fila(action = "CHECK_IN", lastError = null).copy(attemptCount = 0)
 
-        retrier().drain(KioskTap.ACTION)
-
-        assertTrue("la llegada salió de la cola", dao.rows.none { it.action == KioskTap.ACTION })
-        val aviso = avisos().single()
-        assertEquals("r1", aviso.reservationId)
-        assertEquals("guarda la sucursal de la llegada", "v1", KioskTap.parseCorrection(aviso.payloadJson)?.venueId)
-        assertEquals("ya está en la franja (no se vuelve a mandar)", MAX, aviso.attemptCount)
-        val vm = vm()
         assertEquals(
-            listOf(
-                // Neutro: la `correction` no dice si la hizo el kiosco o una persona antes de que saliera la fila.
-                "Karla R. llegó a las 08:49 sin conexión; su «No se presentó» ya quedó como «Llegó».",
-                "Pendiente: Esta clase no estaba pagada: cóbrala en caja",
-            ),
-            vm.correctionNoticeLines(aviso),
+            "Se guardó sin internet en una versión anterior: revisa la reserva y repítelo si hace falta.",
+            vm().reservationRejectionReason(vieja),
         )
+        assertEquals("La llegada no quedó registrada. Márcala a mano si el cliente sí llegó.", vm().reservationResolutionHint(vieja))
     }
 
     @Test
-    fun `el aviso se guarda ANTES de borrar la fila - y el reintento con la misma correccion no crea otro`() = runTest(scheduler) {
-        llegada()
-        coEvery { kioskApi.checkInReservation(any(), any(), any(), any()) } returns
-            Result.success(KioskTap.Correction("c1", listOf("CLASS_UNPAID")))
-        // El proceso muere justo al borrar la fila: el aviso ya tiene que estar guardado.
-        val muere = object : PendingReservationActionDao by dao {
-            var vivo = false
-            override suspend fun delete(rowId: Long) {
-                if (!vivo) throw IllegalStateException("el proceso murió")
-                dao.delete(rowId)
-            }
-        }
+    fun `fila vieja que se intento sin respuesta final - avisa que pudo haber llegado`() = runTest(scheduler) {
+        val intentada = fila(action = "CANCEL", lastError = "timeout").copy(attemptCount = 2)
 
-        runCatching { retrier(muere).drain(KioskTap.ACTION) }
-        assertEquals(1, avisos().size)
-        assertEquals("la fila sigue para reintentar", 1, dao.rows.count { it.action == KioskTap.ACTION })
-
-        muere.vivo = true
-        retrier(muere).drain(KioskTap.ACTION) // respuesta repetida: la misma corrección
-
-        assertEquals(1, avisos().size)
-        assertTrue(dao.rows.none { it.action == KioskTap.ACTION })
-    }
-
-    @Test
-    fun `sin pendiente no hay aviso`() = runTest(scheduler) {
-        llegada()
-        coEvery { kioskApi.checkInReservation(any(), any(), any(), any()) } returns Result.success(KioskTap.Correction("c1", emptyList()))
-
-        retrier().drain(KioskTap.ACTION)
-
-        assertTrue(avisos().isEmpty())
-        assertTrue(dao.rows.isEmpty())
-    }
-
-    @Test
-    fun `el aviso no se vuelve a mandar en el siguiente drain`() = runTest(scheduler) {
-        llegada()
-        coEvery { kioskApi.checkInReservation(any(), any(), any(), any()) } returns
-            Result.success(KioskTap.Correction("c1", listOf("CLASS_UNPAID")))
-        retrier().drain(KioskTap.ACTION)
-
-        retrier().drain()
-
-        coVerify(exactly = 1) { kioskApi.checkInReservation(any(), any(), any(), any()) }
-        assertEquals(1, avisos().size)
+        assertEquals("Pudo haber llegado al servidor: revisa la reserva antes de repetirla.", vm().reservationResolutionHint(intentada))
     }
 
     @Test

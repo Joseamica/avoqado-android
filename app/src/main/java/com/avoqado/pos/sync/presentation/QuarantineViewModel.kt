@@ -546,11 +546,23 @@ class QuarantineViewModel @Inject constructor(
      * deja a alguien sin lugar, y una cancelación que no llegó deja una mesa
      * bloqueada toda la noche.
      */
-    /** Lo que dijo el server, si lo dijo. Es más útil que cualquier guía nuestra. */
+    /**
+     * Lo que dijo el server, si lo dijo: es más útil que cualquier guía nuestra. D6 · A: una fila que nunca tuvo respuesta final
+     * la dejó la cola de una versión anterior, y ya no se manda.
+     */
     fun reservationRejectionReason(entry: PendingReservationActionEntity): String? =
-        entry.lastError?.takeIf { it.isNotBlank() }?.let { ServerErrorText.humanize(it) }
+        ReservationRepository.motivoDeRevision(entry)?.let {
+            if (entry.attemptCount < ReservationRepository.MAX_ATTEMPTS) it else ServerErrorText.humanize(it)
+        }
 
-    fun reservationResolutionHint(entry: PendingReservationActionEntity): String = when (entry.action) {
+    fun reservationResolutionHint(entry: PendingReservationActionEntity): String = when {
+        // Se intentó sin respuesta final: pudo haber llegado. Repetirla a ciegas podría hacerla dos veces.
+        entry.attemptCount in 1 until ReservationRepository.MAX_ATTEMPTS ->
+            "Pudo haber llegado al servidor: revisa la reserva antes de repetirla."
+        else -> reservationResolutionHintPorAccion(entry)
+    }
+
+    private fun reservationResolutionHintPorAccion(entry: PendingReservationActionEntity): String = when (entry.action) {
         "CREATE" -> "La reserva NUNCA se creó en el sistema. Agéndala de nuevo antes de descartarla, o el cliente llegará sin lugar."
         "CANCEL" -> "La cancelación no llegó: la reserva sigue ocupando el horario. Cancélala a mano para liberarlo."
         "RESCHEDULE" -> "El cambio de horario no se aplicó. La reserva sigue en su hora original — reagéndala o avisa al cliente."

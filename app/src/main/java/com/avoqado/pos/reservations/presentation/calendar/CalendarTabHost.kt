@@ -67,7 +67,6 @@ fun CalendarTabHost(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val venueZone = remember(viewModel) { viewModel.venueZoneId }
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
-    val pending by viewModel.pendingActionsCount.collectAsStateWithLifecycle()
 
     var pendingSlot by remember { mutableStateOf<Pair<LocalDate, LocalTime>?>(null) }
     var showSheetForNow by remember { mutableStateOf(false) }
@@ -147,13 +146,14 @@ fun CalendarTabHost(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (!isOnline) {
-                Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                // D6 · A: sin red es un estado normal, no un error: gris, y sin «acciones pendientes» (ya no hay cola).
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
                     Text(
-                        text = if (pending > 0) "Sin conexión — $pending acciones pendientes" else "Sin conexión",
+                        text = "Sin conexión",
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(8.dp),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelMedium,
                         textAlign = TextAlign.Center,
                     )

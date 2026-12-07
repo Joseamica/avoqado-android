@@ -268,6 +268,52 @@ class ReservationDetailViewModelTest {
         coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
     }
 
+    /** D6 · A: «Llegó» desde una pantalla vieja (el kiosco ya la marcó): se dice «Ya estaba así» y NO se reimprime la comanda. */
+    @Test
+    fun `check-in que ya estaba hecho - aviso en gris, la reserva releida y sin comanda`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk()
+        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns
+            Result.failure(ReservationRepository.AlreadyDoneException(stub(ReservationStatus.CHECKED_IN)))
+        val station = StationInfo(id = "st1", name = "Estación 1", printerId = "pr1", active = true)
+        val config = PrintConfig(stations = listOf(station), defaultStationId = "st1")
+        val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
+        val vm = buildVm(repo, printConfigRepository = defaultPrintConfigRepository(config), comandaPrinter = comandaPrinter)
+        advanceUntilIdle()
+
+        vm.runAction(ReservationAction.CHECK_IN)
+        advanceUntilIdle()
+
+        val s = vm.state.value
+        assertEquals(ReservationStatus.CHECKED_IN, s.reservation?.status)
+        assertEquals("Ya estaba así: no se cambió nada.", s.error)
+        assertTrue("es un aviso neutro, no un error en rojo", s.errorSinRed)
+        assertNull(s.justCompletedAction)
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `sin saber si se guardo - aviso en gris y la reserva como estaba`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk()
+        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+        coEvery { repo.runAction("r1", ReservationAction.COMPLETE, null) } returns Result.failure(
+            ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO),
+        )
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+
+        vm.runAction(ReservationAction.COMPLETE)
+        advanceUntilIdle()
+
+        val s = vm.state.value
+        assertEquals(ReservationStatus.CONFIRMED, s.reservation?.status)
+        assertEquals("Sin conexión: no sabemos si se guardó. Revisa la reserva cuando regrese el internet.", s.error)
+        assertTrue(s.errorSinRed)
+        assertNull(s.pendingAction)
+    }
+
     @Test
     fun `check-in still succeeds when the print side effect throws`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()

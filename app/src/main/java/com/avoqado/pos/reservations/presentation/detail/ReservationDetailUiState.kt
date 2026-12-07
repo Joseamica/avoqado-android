@@ -13,11 +13,11 @@ data class ReservationDetailUiState(
     val capability: ReservationsCapability = ReservationsCapability(false, false, false, false),
     val pendingAction: ReservationAction? = null,
     val error: String? = null,
-    /** na15bdb8: el `error` es falta de red (estado normal, no falla): se pinta neutro, nunca en rojo. */
+    /**
+     * na15bdb8 y D6 · A: el `error` es un aviso de la red o de que ya estaba así (estado normal, no falla): se pinta neutro,
+     * nunca en rojo.
+     */
     val errorSinRed: Boolean = false,
-    // Aviso de "se guardó, se enviará al reconectar". Separado de `error` a
-    // propósito: pintarlo en rojo haría que el mesero reintente y duplique.
-    val queuedMessage: String? = null,
     val justCompletedAction: ReservationAction? = null,
     /** D4: «Marcar resuelto» del pendiente en camino (un solo POST). */
     val resolvingPending: Boolean = false,

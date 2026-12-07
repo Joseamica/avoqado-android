@@ -67,10 +67,11 @@ fun CancelReservationSheet(
             )
             // A failed cancel used to be invisible: state.error was set on this
             // sheet's VM instance but never rendered — the button just reverted.
+            // D6 · A: sin red o «no sabemos si se guardó» es un aviso neutro, nunca en rojo.
             state.error?.let { err ->
                 Text(
                     err,
-                    color = MaterialTheme.colorScheme.error,
+                    color = if (state.errorSinRed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(top = 8.dp),
                 )
@@ -89,7 +90,7 @@ fun CancelReservationSheet(
                 shape = RoundedCornerShape(50),
             ) {
                 Text(
-                    if (state.pendingAction == ReservationAction.CANCEL) "Cancelando..." else "Confirmar cancelación",
+                    if (state.pendingAction == ReservationAction.CANCEL) GUARDANDO else "Confirmar cancelación",
                 )
             }
             Spacer(Modifier.padding(8.dp))

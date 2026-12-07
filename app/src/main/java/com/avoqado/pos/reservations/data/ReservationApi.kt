@@ -128,27 +128,35 @@ class ReservationApi @Inject constructor(
         Request.Builder().url("${base(venueId) ?: error("No venue")}/$id").get().build()
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
+    /**
+     * D6 · A: relee la reserva tras una respuesta dudosa. Sola (sin el PIN de gerente en un 403) y rindiéndose rápido como la
+     * escritura: si el SERVIDOR no contestó hace un momento, ni lo intenta.
+     */
+    suspend fun releer(id: String): Result<Reservation> = call(background = true, rapido = true) {
+        Request.Builder().url("${base() ?: error("No venue")}/$id").get().build()
+    }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
+
     suspend fun confirm(id: String, background: Boolean = false) = stateTransition(id, "confirm", background)
     suspend fun checkIn(id: String, background: Boolean = false) = stateTransition(id, "check-in", background)
     suspend fun complete(id: String, background: Boolean = false) = stateTransition(id, "complete", background)
     suspend fun noShow(id: String, background: Boolean = false) = stateTransition(id, "no-show", background)
 
-    suspend fun reschedule(id: String, body: RescheduleRequest, background: Boolean = false): Result<Reservation> = call(background) {
+    suspend fun reschedule(id: String, body: RescheduleRequest, background: Boolean = false): Result<Reservation> = call(background, rapido = true) {
         val payload = json.encodeToString(RescheduleRequest.serializer(), body).toRequestBody(jsonMedia)
         Request.Builder().url("${base() ?: error("No venue")}/$id/reschedule").post(payload).build()
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
-    suspend fun cancel(id: String, body: CancelReservationRequest, background: Boolean = false): Result<Unit> = call(background) {
+    suspend fun cancel(id: String, body: CancelReservationRequest, background: Boolean = false): Result<Unit> = call(background, rapido = true) {
         val payload = json.encodeToString(CancelReservationRequest.serializer(), body).toRequestBody(jsonMedia)
         Request.Builder().url("${base() ?: error("No venue")}/$id").delete(payload).build()
     }.map { Unit }
 
-    suspend fun create(body: CreateReservationRequest, background: Boolean = false): Result<Reservation> = call(background) {
+    suspend fun create(body: CreateReservationRequest, background: Boolean = false): Result<Reservation> = call(background, rapido = true) {
         val payload = json.encodeToString(CreateReservationRequest.serializer(), body).toRequestBody(jsonMedia)
         Request.Builder().url(base() ?: error("No venue")).post(payload).build()
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
-    suspend fun update(id: String, body: UpdateReservationRequest, background: Boolean = false): Result<Reservation> = call(background) {
+    suspend fun update(id: String, body: UpdateReservationRequest, background: Boolean = false): Result<Reservation> = call(background, rapido = true) {
         val payload = json.encodeToString(UpdateReservationRequest.serializer(), body).toRequestBody(jsonMedia)
         Request.Builder().url("${base() ?: error("No venue")}/$id").put(payload).build()
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
@@ -179,13 +187,13 @@ class ReservationApi @Inject constructor(
             .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(jsonMedia)).build()
     }.mapCatching { json.parseToJsonElement(it).jsonObject["resolvedAt"]?.jsonPrimitive?.contentOrNull }
 
-    private suspend fun stateTransition(id: String, action: String, background: Boolean = false): Result<Reservation> = call(background) {
+    private suspend fun stateTransition(id: String, action: String, background: Boolean = false): Result<Reservation> = call(background, rapido = true) {
         Request.Builder().url("${base() ?: error("No venue")}/$id/$action").post(ByteArray(0).toRequestBody(jsonMedia)).build()
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
     /**
      * @param background la petición corre SOLA (carga inicial de una pantalla, el
-     * tick de 30 s, la recarga tras un cambio ajeno, el reintento del retrier).
+     * tick de 30 s, la recarga tras un cambio ajeno, la relectura tras una respuesta dudosa).
      * Nadie la pidió, así que su 403 no puede saltar como modal encima de lo que
      * el usuario esté haciendo — la pantalla ya tiene su error en línea y los
      * reintentos ya tienen su cuarentena.
@@ -198,16 +206,17 @@ class ReservationApi @Inject constructor(
          * el PIN de gerente. Las escrituras siguen como antes (no se corta un POST a medias).
          */
         cancelable: Boolean = false,
+        /**
+         * D6 · A: las escrituras de una reserva (y su relectura) se rinden rápido (`RendirseRapido`: 5 s conectar, 10 s leer):
+         * sin cola que las salve, la recepción no espera 30 + 30 s a un SERVIDOR colgado.
+         */
+        rapido: Boolean = false,
         crossinline buildRequest: () -> Request,
     ): Result<String> = runCatching {
-        val built = buildRequest()
-        val req = if (background) {
-            built.newBuilder()
-                .header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1")
-                .build()
-        } else {
-            built
-        }
+        val req = buildRequest().newBuilder().apply {
+            if (background) header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1")
+            if (rapido) header(com.avoqado.pos.core.data.network.RendirseRapido.HEADER, "1")
+        }.build()
         val (code, body) = if (cancelable) {
             client.leerCancelable(req)
         } else {
