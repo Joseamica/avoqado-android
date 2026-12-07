@@ -363,7 +363,7 @@ internal class FakeReservationDao : PendingReservationActionDao {
     }
 
     override suspend fun all() = rows.sortedBy { it.createdAt }.toList()
-    override fun pendingCount(maxAttempts: Int): Flow<Int> = flowOf(rows.count { it.attemptCount < maxAttempts })
+    override fun observeAll(): Flow<List<PendingReservationActionEntity>> = flowOf(rows.toList())
     override suspend fun exhausted(maxAttempts: Int) = rows.filter { it.attemptCount >= maxAttempts }
     override fun exhaustedCount(maxAttempts: Int): Flow<Int> = flowOf(rows.count { it.attemptCount >= maxAttempts })
     override suspend fun delete(rowId: Long) { rows.removeAll { it.rowId == rowId } }

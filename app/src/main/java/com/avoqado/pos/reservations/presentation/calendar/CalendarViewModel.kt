@@ -66,7 +66,7 @@ class CalendarViewModel @Inject constructor(
             initialValue = true,
         )
 
-    val pendingActionsCount: StateFlow<Int> = repository.pendingActionsCount
+    val pendingActionsCount: StateFlow<Int> = repository.pendingActionsCount(secureStorage.venueId)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),

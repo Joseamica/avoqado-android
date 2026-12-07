@@ -293,6 +293,7 @@ fun AvoqadoNavGraph(
                     // hz:ea4f509b:D6: mientras sube lo de reservas antes de salir, el candado lo dice (la pantalla de carga queda debajo).
                     avisoDeSesion = if (isSwitchingContext) switchMessage else sessionGuardMessage,
                     onReintentar = appState::reintentarSalida.takeIf { puedeReintentarSalida && !isSwitchingContext },
+                    ocupado = isSwitchingContext,
                     onEntrar = { pin ->
                         // Entró otra persona: el MISMO refresco de pestañas que «Cambiar usuario».
                         if (candado.destapar(pin) == com.avoqado.pos.bloqueo.ResultadoDelDestape.ENTRO_OTRA_PERSONA) {

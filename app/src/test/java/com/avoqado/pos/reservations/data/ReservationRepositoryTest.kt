@@ -115,43 +115,64 @@ class ReservationRepositoryTest {
         assertTrue(repo.fetchOne("r1", venueId = "vA").isSuccess)
     }
 
-    /** hz:ea4f509b:D6: lo que «Editar» enseña sin red. Una lectura fallida no borra la copia buena. */
+    // MARK: - hz:ea4f509b:D6 (founder, 7-dic: «Editar/crear con internet»)
+
     @Test
-    fun `P1 la ultima copia leida del servidor se conserva para editar sin red`() = runTest {
-        coEvery { api.get("r1", null, false) } returnsMany listOf(
-            Result.success(stub("r1").copy(partySize = 2)),
-            Result.failure(java.io.IOException("Unable to resolve host")),
+    fun `P1 sin red crear no se guarda en la cola y dice que necesita internet`() = runTest {
+        every { connectivity.isOnline() } returns false
+
+        val r = repo.createReservation(
+            com.avoqado.pos.reservations.data.model.CreateReservationRequest(
+                startsAt = "2026-12-08T18:00:00Z", endsAt = "2026-12-08T19:00:00Z", duration = 60, guestName = "Ana", partySize = 2,
+            ),
         )
 
-        assertEquals(null, repo.lastKnown("r1"))
-        repo.fetchOne("r1")
-        repo.fetchOne("r1")
-
-        assertEquals(2, repo.lastKnown("r1")?.partySize)
+        assertTrue(r.exceptionOrNull() is ReservationRepository.OfflineRequiredException)
+        assertEquals(ReservationRepository.SIN_RED_EDITAR_O_CREAR, r.exceptionOrNull()?.message)
+        coVerify(exactly = 0) { pendingDao.enqueue(any()) }
+        coVerify(exactly = 0) { api.create(any(), any()) }
     }
 
     @Test
-    fun `P2 una edicion aceptada en linea actualiza la copia del aparato`() = runTest {
-        every { connectivity.isOnline() } returns true
-        coEvery { api.update("r1", any()) } returns Result.success(stub("r1").copy(partySize = 3))
-
-        repo.updateReservation("r1", kotlinx.serialization.json.Json.parseToJsonElement("""{"partySize":3}""") as kotlinx.serialization.json.JsonObject)
-
-        assertEquals(3, repo.lastKnown("r1")?.partySize)
-    }
-
-    @Test
-    fun `P1 sin red la edicion se guarda tal cual, solo con lo que cambio la gerente`() = runTest {
-        // hz:ea4f509b:D6 (founder, 7-dic: «Mandar sólo lo cambiado»): el null de la nota vaciada viaja; lo no tocado no.
+    fun `P1 sin red editar no se guarda en la cola y dice que necesita internet`() = runTest {
         every { connectivity.isOnline() } returns false
-        val cambios = kotlinx.serialization.json.Json.parseToJsonElement("""{"internalNotes":null,"partySize":3}""")
-            as kotlinx.serialization.json.JsonObject
 
-        repo.updateReservation("r1", cambios)
+        val r = repo.updateReservation("r1", com.avoqado.pos.reservations.data.model.UpdateReservationRequest(partySize = 3))
 
-        coVerify(exactly = 1) {
-            pendingDao.enqueue(match { it.action == "UPDATE" && it.payloadJson == """{"internalNotes":null,"partySize":3}""" })
-        }
+        assertTrue(r.exceptionOrNull() is ReservationRepository.OfflineRequiredException)
+        assertEquals(ReservationRepository.SIN_RED_EDITAR_O_CREAR, r.exceptionOrNull()?.message)
+        coVerify(exactly = 0) { pendingDao.enqueue(any()) }
+        coVerify(exactly = 0) { api.update(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P2 con red editar va directo al servidor`() = runTest {
+        every { connectivity.isOnline() } returns true
+        val req = com.avoqado.pos.reservations.data.model.UpdateReservationRequest(partySize = 3)
+        coEvery { api.update("r1", req) } returns Result.success(stub("r1").copy(partySize = 3))
+
+        assertEquals(3, repo.updateReservation("r1", req).getOrNull()?.partySize)
+        coVerify(exactly = 0) { pendingDao.enqueue(any()) }
+    }
+
+    @Test
+    fun `P2 lo que falta por subir cuenta lo del personal y solo las llegadas de esta sucursal`() = runTest {
+        // Codex r4 #10: el calendario contaba las llegadas del kiosco guardadas para otra sucursal.
+        val filas = listOf(
+            PendingReservationActionEntity(rowId = 1, reservationId = "r1", action = "CHECK_IN"),
+            PendingReservationActionEntity(
+                rowId = 2, reservationId = "r2", action = com.avoqado.pos.kiosk.data.KioskTap.ACTION,
+                payloadJson = com.avoqado.pos.kiosk.data.KioskTap.payload("vA", "2026-12-08T19:20:00.000Z", 900_000),
+            ),
+            PendingReservationActionEntity(
+                rowId = 3, reservationId = "r3", action = com.avoqado.pos.kiosk.data.KioskTap.ACTION,
+                payloadJson = com.avoqado.pos.kiosk.data.KioskTap.payload("vB", "2026-12-08T19:20:00.000Z", 900_000),
+            ),
+            PendingReservationActionEntity(rowId = 4, reservationId = "r4", action = "CANCEL", attemptCount = ReservationRepository.MAX_ATTEMPTS),
+        )
+        every { pendingDao.observeAll() } returns kotlinx.coroutines.flow.flowOf(filas)
+
+        assertEquals(2, repo.pendingActionsCount("vA").first())
     }
 
     private fun stub(id: String) = Reservation(

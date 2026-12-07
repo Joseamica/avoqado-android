@@ -90,6 +90,10 @@ class CreateReservationViewModelTest {
             staffRepository,
             waitlistRepository,
             secureStorage,
+            mockk<com.avoqado.pos.core.util.ConnectivityMonitor> {
+                every { isConnected } returns MutableStateFlow(true)
+                every { isServerReachable } returns MutableStateFlow(true)
+            },
             SavedStateHandle(),
         )
         advanceUntilIdle()

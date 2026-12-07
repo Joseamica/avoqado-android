@@ -146,13 +146,14 @@ fun CalendarTabHost(
             Modifier.padding(padding).fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // hz:ea4f509b:D6: con red también se dice lo que falta subir (el freno de «Cerrar sesión» lo cuenta y aquí no salía).
+            // hz:ea4f509b:D6: con red también se dice lo que falta subir (el freno de «Cerrar sesión» lo cuenta y aquí no salía). Sin
+            // prometer «se suben solos»: lo que el SERVIDOR contestó con error espera a la siguiente vuelta de la red o a reabrir la app.
             if (!isOnline || pending > 0) {
                 val cambios = if (pending == 1) "1 cambio por subir" else "$pending cambios por subir"
                 Surface(color = if (isOnline) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer) {
                     Text(
                         text = when {
-                            isOnline -> "$cambios: se suben solos"
+                            isOnline -> cambios
                             pending > 0 -> "Sin conexión — $cambios"
                             else -> "Sin conexión"
                         },

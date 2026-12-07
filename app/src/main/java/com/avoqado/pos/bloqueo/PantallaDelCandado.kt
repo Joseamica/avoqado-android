@@ -49,6 +49,10 @@ import kotlinx.coroutines.launch
  * aprobados (Bloqueada, OtraPersona, Main y SinPermiso).
  */
 
+/** ¿El candado deja escribir y mandar un PIN? No mientras manda uno, en la espera de 3 rechazados ni mientras sube lo de reservas. */
+internal fun aceptaPin(estado: EstadoDelCandado, ocupado: Boolean): Boolean =
+    !estado.enviando && estado.esperaSegundos <= 0 && !ocupado
+
 /**
  * El candado: teclado de PIN que se usa con el dedo o el mouse (en WINDOWS el teclado físico se descarta) y cabe en la ventana; si
  * es chica, se desplaza. «Cerrar sesión» siempre a la vista, con el aviso de su freno ([avisoDeSesion]) aquí mismo.
@@ -63,12 +67,14 @@ fun PantallaDelCandado(
     onCerrarAviso: () -> Unit,
     /** hz:ea4f509b:D6: el freno por cambios de reservas sin subir trae «Reintentar». */
     onReintentar: (() -> Unit)? = null,
+    /** hz:ea4f509b:D6 (Codex r4 #7 y #9): sube lo de reservas antes de salir; nadie entra ni vuelve a tocar «Cerrar sesión». */
+    ocupado: Boolean = false,
 ) {
     var pin by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val enEspera = estado.esperaSegundos > 0
     // Con la espera de 3 PIN rechazados, dígitos y «Entrar» en gris con la cuenta regresiva; «Cerrar sesión» siempre activo.
-    val puedeEntrar = pin.length in 4..10 && !estado.enviando && !enEspera
+    val puedeEntrar = pin.length in 4..10 && aceptaPin(estado, ocupado)
     val entrar: () -> Unit = entrar@{
         if (!puedeEntrar) return@entrar
         // Se manda el PIN que se confirmó y se borra de la pantalla en el mismo toque (como «Cambiar usuario»).
@@ -126,7 +132,7 @@ fun PantallaDelCandado(
                 PinPadView(
                     pin = pin,
                     leerPin = { pin },
-                    onPinChange = { if (!estado.enviando && !enEspera) pin = it },
+                    onPinChange = { if (aceptaPin(estado, ocupado)) pin = it },
                     maxLength = 10,
                     minLength = 4,
                     compact = true,
@@ -205,14 +211,16 @@ fun PantallaDelCandado(
                 ) {
                     Column(modifier = Modifier.padding(AvoqadoTheme.spacing.md), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(aviso, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row {
+                        if (!ocupado) Row {
                             onReintentar?.let { TextButton(onClick = it) { Text("Reintentar") } }
                             TextButton(onClick = onCerrarAviso) { Text(if (onReintentar == null) "Entendido" else "Cerrar") }
                         }
                     }
                 }
             }
-            TextButton(onClick = onCerrarSesion, modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm)) { Text("Cerrar sesión") }
+            TextButton(onClick = onCerrarSesion, enabled = !ocupado, modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm)) {
+                Text("Cerrar sesión")
+            }
         }
     }
 }

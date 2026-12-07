@@ -176,11 +176,36 @@ class MoreMenuViewModelCambiarUsuarioTest {
                 ),
             )
             val retrier = mockk<com.avoqado.pos.reservations.data.ReservationActionsRetrier> {
-                coEvery { subirAntesDeSalir(any()) } answers { filas = emptyList(); false }
+                coEvery { subirAntesDeSalir(any()) } answers { filas = emptyList(); com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.TERMINO }
             }
             val vm = construir(cola(), f.service, leerFilas = { filas }, retrier = retrier)
 
             vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro"))
+
+            coVerify(exactly = 1) { retrier.subirAntesDeSalir(any()) }
+            coVerify(exactly = 1) { auth.switchVenue(any()) }
+        }
+    }
+
+    @Test
+    fun `P2 tocar dos veces cambiar de sucursal mientras sube lo de reservas sube una sola vez`() = runTest {
+        // Codex r4 #9.
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            var filas = listOf(
+                com.avoqado.pos.reservations.data.PendingReservationActionEntity(rowId = 1, reservationId = "r1", action = "CHECK_IN"),
+            )
+            val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val retrier = mockk<com.avoqado.pos.reservations.data.ReservationActionsRetrier> {
+                coEvery { subirAntesDeSalir(any()) } coAnswers {
+                    puerta.await(); filas = emptyList(); com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.TERMINO
+                }
+            }
+            val vm = construir(cola(), f.service, leerFilas = { filas }, retrier = retrier)
+
+            vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro"))
+            vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro"))
+            puerta.complete(Unit)
 
             coVerify(exactly = 1) { retrier.subirAntesDeSalir(any()) }
             coVerify(exactly = 1) { auth.switchVenue(any()) }
@@ -198,7 +223,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             )
             var hayRed = false
             val retrier = mockk<com.avoqado.pos.reservations.data.ReservationActionsRetrier> {
-                coEvery { subirAntesDeSalir(any()) } answers { if (hayRed) { filas = emptyList(); false } else true }
+                coEvery { subirAntesDeSalir(any()) } answers { if (hayRed) { filas = emptyList(); com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.TERMINO } else com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.SIN_RED }
             }
             val vm = construir(cola(), f.service, leerFilas = { filas }, retrier = retrier)
 

@@ -2,9 +2,12 @@ package com.avoqado.pos.reservations.presentation.create
 
 import androidx.lifecycle.SavedStateHandle
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.SesionSinRenovar
+import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.StaffRepository
+import com.avoqado.pos.reservations.data.ReservationApiException
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.WaitlistRepository
 import com.avoqado.pos.reservations.data.model.CustomerLite
@@ -13,34 +16,32 @@ import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.tables.data.TablesRepository
-import com.avoqado.pos.reservations.domain.ReservationAction
-import io.mockk.coVerify
-import io.mockk.slot
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
+import java.net.SocketTimeoutException
 
-/** hz:ea4f509b:D6 · Sin red, «Editar reserva» sale lleno con lo último que la app vio de esa reserva. */
+/**
+ * hz:ea4f509b:D6 (founder, 7-dic: «Editar/crear con internet») · «Editar reserva» y «Nueva reserva» sólo guardan con red. Sin red
+ * el formulario lo dice y «Guardar» queda en gris; un corte a media petición se dice como «Sin confirmar» y lo escrito se queda.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EditarReservaSinRedTest {
     private val dispatcher = StandardTestDispatcher()
@@ -50,12 +51,18 @@ class EditarReservaSinRedTest {
     private val tables: TablesRepository = mockk(relaxed = true)
     private val staff: StaffRepository = mockk(relaxed = true)
     private val secureStorage: SecureStorage = mockk(relaxed = true)
+    private val red = MutableStateFlow(true)
+    private val servidor = MutableStateFlow(true)
+    private val connectivity: ConnectivityMonitor = mockk {
+        every { isConnected } returns red
+        every { isServerReachable } returns servidor
+    }
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         every { products.products } returns MutableStateFlow(emptyList())
-        every { products.getProduct(any()) } returns null // catálogo sin bajar: el formulario se queda con lo de la reserva
+        every { products.getProduct(any()) } returns null
         every { secureStorage.venueTimezone } returns "America/Mexico_City"
         val sinRed = IOException("Unable to resolve host")
         coEvery { customers.fetchCustomers() } returns Result.failure(sinRed)
@@ -68,175 +75,143 @@ class EditarReservaSinRedTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun vm() = CreateReservationViewModel(
-        repository, customers, products, tables, staff, mockk<WaitlistRepository>(relaxed = true), secureStorage,
+    private fun editar() = CreateReservationViewModel(
+        repository, customers, products, tables, staff, mockk<WaitlistRepository>(relaxed = true), secureStorage, connectivity,
         SavedStateHandle(mapOf("editingId" to "r1")),
     )
 
-    @Test
-    fun `P1 sin red el formulario de editar sale lleno con la copia del aparato`() = runTest(dispatcher) {
-        every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana")
-        coEvery { repository.fetchOne("r1") } returns Result.failure(IOException("Unable to resolve host"))
-
-        val viewModel = vm()
-        advanceUntilIdle()
-
-        val d = viewModel.draft.value
-        assertTrue(viewModel.isEditing.value)
-        assertEquals("cust-1", d.customerId)
-        assertEquals("Ana López", d.customerName)
-        assertEquals("prod-1", d.productId)
-        assertEquals("Clase de prueba", d.productName)
-        assertEquals(2, d.partySize)
-        assertEquals("Ventana", d.internalNotes)
-        assertTrue(d.canSubmit)
-    }
+    private fun crear() = CreateReservationViewModel(
+        repository, customers, products, tables, staff, mockk<WaitlistRepository>(relaxed = true), secureStorage, connectivity,
+        SavedStateHandle(mapOf("walkin" to "true")),
+    )
 
     @Test
-    fun `P1 con red la copia del servidor reemplaza a la del aparato si la gerente no toco nada`() = runTest(dispatcher) {
-        every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana")
-        coEvery { repository.fetchOne("r1") } returns Result.success(reserva(partySize = 4, notes = "Pasillo"))
+    fun `P1 sin red editar no lee ni deja guardar y lo dice`() = runTest(dispatcher) {
+        red.value = false
 
-        val viewModel = vm()
+        val viewModel = editar()
         advanceUntilIdle()
 
-        assertEquals(4, viewModel.draft.value.partySize)
-        assertEquals("Pasillo", viewModel.draft.value.internalNotes)
-    }
-
-    @Test
-    fun `P1 la copia del aparato sale al instante aunque haya red`() = runTest(dispatcher) {
-        // Founder, 7-dic («Mandar sólo lo cambiado»): «Guardar» ya no manda el formulario completo, así que la copia no le
-        // pisa nada a nadie y no hace falta esperar 5 s con el formulario vacío.
-        every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana")
-        coEvery { repository.fetchOne("r1") } coAnswers { delay(1_000); Result.success(reserva(partySize = 2, notes = "Pasillo")) }
-
-        val viewModel = vm()
-        advanceTimeBy(500)
-        runCurrent()
-        assertEquals("Ventana", viewModel.draft.value.internalNotes)
-        assertTrue(viewModel.draft.value.canSubmit)
-
-        advanceUntilIdle()
-        assertEquals("Pasillo", viewModel.draft.value.internalNotes)
-    }
-
-    @Test
-    fun `P1 la ficha que llega tarde reemplaza lo no tocado y conserva lo que la gerente cambio`() = runTest(dispatcher) {
-        every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana")
-        coEvery { repository.fetchOne("r1") } coAnswers { delay(8_000); Result.success(reserva(partySize = 4, notes = "Pasillo")) }
-
-        val viewModel = vm()
-        runCurrent()
-        viewModel.updatePartySize(3)
-        advanceUntilIdle()
-
-        assertEquals(3, viewModel.draft.value.partySize)
-        assertEquals("Pasillo", viewModel.draft.value.internalNotes)
-    }
-
-    @Test
-    fun `P1 guardar manda solo lo que cambio la gerente`() = runTest(dispatcher) {
-        every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana")
-        coEvery { repository.fetchOne("r1") } returns Result.failure(IOException("Unable to resolve host"))
-        val enviado = slot<JsonObject>()
-        coEvery { repository.updateReservation("r1", capture(enviado)) } returns
-            Result.failure(ReservationRepository.OfflineEnqueuedException(ReservationAction.UPDATE))
-
-        val viewModel = vm()
-        advanceUntilIdle()
-        viewModel.updatePartySize(3)
+        assertTrue(viewModel.sinRed.value)
+        assertFalse(viewModel.cargada.value)
         viewModel.submit()
         advanceUntilIdle()
-
-        assertEquals(Json.parseToJsonElement("""{"partySize":3}"""), enviado.captured)
-    }
-
-    @Test
-    fun `P1 lo que trae la ficha del SERVIDOR no cuenta como cambio de la gerente`() = runTest(dispatcher) {
-        every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana")
-        coEvery { repository.fetchOne("r1") } returns Result.success(reserva(partySize = 4, notes = "Pasillo"))
-        val enviado = slot<JsonObject>()
-        coEvery { repository.updateReservation("r1", capture(enviado)) } returns Result.success(reserva(partySize = 4, notes = "Otra"))
-
-        val viewModel = vm()
-        advanceUntilIdle()
-        viewModel.update { it.copy(internalNotes = "Otra") }
-        viewModel.submit()
-        advanceUntilIdle()
-
-        assertEquals(Json.parseToJsonElement("""{"internalNotes":"Otra"}"""), enviado.captured)
-    }
-
-    @Test
-    fun `P2 el profesionista que limpia el catalogo no viaja como cambio`() = runTest(dispatcher) {
-        // El servicio de la reserva ya no lo da su profesionista: la app lo quita del formulario, pero la gerente no lo
-        // cambió y el SERVIDOR lo conserva.
-        every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana").copy(assignedStaffId = "s1")
-        coEvery { repository.fetchOne("r1") } returns Result.failure(IOException("Unable to resolve host"))
-        every { products.getProduct("prod-1") } returns
-            com.avoqado.pos.pos.data.model.Product(id = "prod-1", name = "Clase de prueba", type = "APPOINTMENTS_SERVICE")
-        coEvery { repository.reservationSettings() } returns Result.success(
-            com.avoqado.pos.reservations.data.model.ReservationSettingsContract(
-                scheduling = com.avoqado.pos.reservations.data.model.ReservationSchedulingContract(capacityMode = "per_staff"),
-            ),
-        )
-        coEvery { staff.getActiveStaff() } returns Result.success(listOf(com.avoqado.pos.pos.data.StaffMember(id = "s1")))
-        coEvery { repository.productStaff("prod-1") } returns Result.success(
-            com.avoqado.pos.reservations.data.model.ProductStaffContract(
-                productId = "prod-1",
-                staff = listOf(com.avoqado.pos.reservations.data.model.ProductStaffMemberContract("sv2", "s2")),
-            ),
-        )
-        val enviado = slot<JsonObject>()
-        coEvery { repository.updateReservation("r1", capture(enviado)) } returns
-            Result.failure(ReservationRepository.OfflineEnqueuedException(ReservationAction.UPDATE))
-
-        val viewModel = vm()
-        advanceUntilIdle()
-        assertEquals(null, viewModel.draft.value.assignedStaffId)
-        viewModel.update { it.copy(internalNotes = "Otra") }
-        viewModel.submit()
-        advanceUntilIdle()
-
-        assertEquals(Json.parseToJsonElement("""{"internalNotes":"Otra"}"""), enviado.captured)
-    }
-
-    @Test
-    fun `P2 guardar sin cambiar nada no manda nada`() = runTest(dispatcher) {
-        every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana")
-        coEvery { repository.fetchOne("r1") } returns Result.failure(IOException("Unable to resolve host"))
-
-        val viewModel = vm()
-        advanceUntilIdle()
-        viewModel.submit()
-        advanceUntilIdle()
-
+        coVerify(exactly = 0) { repository.fetchOne(any(), any(), any()) }
         coVerify(exactly = 0) { repository.updateReservation(any(), any()) }
+    }
+
+    @Test
+    fun `P1 al volver la red se lee la reserva y ya se puede guardar`() = runTest(dispatcher) {
+        red.value = false
+        coEvery { repository.fetchOne("r1") } returns Result.success(reserva(partySize = 2, notes = "Ventana"))
+        val viewModel = editar()
+        advanceUntilIdle()
+
+        red.value = true
+        advanceUntilIdle()
+
+        assertFalse(viewModel.sinRed.value)
+        assertTrue(viewModel.cargada.value)
+        assertEquals(2, viewModel.draft.value.partySize)
+        assertEquals("Ventana", viewModel.draft.value.internalNotes)
+    }
+
+    @Test
+    fun `P1 cuando vuelve solo el SERVIDOR tambien se vuelve a leer`() = runTest(dispatcher) {
+        servidor.value = false
+        coEvery { repository.fetchOne("r1") } returns Result.success(reserva(partySize = 2, notes = "Ventana"))
+        val viewModel = editar()
+        advanceUntilIdle()
+        assertFalse(viewModel.cargada.value)
+
+        servidor.value = true
+        advanceUntilIdle()
+
+        assertTrue(viewModel.cargada.value)
+    }
+
+    @Test
+    fun `P2 si el SERVIDOR contesta con error al leer lo dice y no deja guardar`() = runTest(dispatcher) {
+        coEvery { repository.fetchOne("r1") } returns Result.failure(ReservationApiException(500, "Error interno"))
+
+        val viewModel = editar()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.cargada.value)
+        assertTrue(viewModel.errorDeCarga.value != null)
+        viewModel.submit()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { repository.updateReservation(any(), any()) }
+    }
+
+    @Test
+    fun `P1 con red editar guarda como siempre`() = runTest(dispatcher) {
+        coEvery { repository.fetchOne("r1") } returns Result.success(reserva(partySize = 2, notes = "Ventana"))
+        coEvery { repository.updateReservation("r1", any()) } returns Result.success(reserva(partySize = 3, notes = "Ventana"))
+        val viewModel = editar()
+        advanceUntilIdle()
+
+        viewModel.updatePartySize(3)
+        viewModel.submit()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repository.updateReservation("r1", match { it.partySize == 3 && it.internalNotes == "Ventana" }) }
         assertTrue(viewModel.result.value?.isSuccess == true)
     }
 
     @Test
-    fun `P2 si el SERVIDOR tarda y la gerente no toco nada, la lectura tardia reemplaza la copia`() = runTest(dispatcher) {
-        every { repository.lastKnown("r1") } returns reserva(partySize = 2, notes = "Ventana")
-        coEvery { repository.fetchOne("r1") } coAnswers { delay(8_000); Result.success(reserva(partySize = 4, notes = "Pasillo")) }
-
-        val viewModel = vm()
+    fun `P1 si la red se cae al guardar la edicion se dice sin confirmar y lo escrito se queda`() = runTest(dispatcher) {
+        coEvery { repository.fetchOne("r1") } returns Result.success(reserva(partySize = 2, notes = "Ventana"))
+        coEvery { repository.updateReservation("r1", any()) } returns Result.failure(SocketTimeoutException("timeout"))
+        val viewModel = editar()
         advanceUntilIdle()
 
-        assertEquals(4, viewModel.draft.value.partySize)
-        assertEquals("Pasillo", viewModel.draft.value.internalNotes)
+        viewModel.updatePartySize(3)
+        viewModel.submit()
+        advanceUntilIdle()
+
+        val aviso = viewModel.result.value?.exceptionOrNull() as CreateReservationViewModel.AvisoAlGuardar
+        assertEquals("Sin confirmar", aviso.titulo)
+        assertEquals(CreateReservationViewModel.EDICION_SIN_CONFIRMAR, aviso.message)
+        assertEquals(3, viewModel.draft.value.partySize)
+        assertFalse(viewModel.isSubmitting.value)
     }
 
     @Test
-    fun `P2 sin copia en el aparato y con red se llena con la del servidor como antes`() = runTest(dispatcher) {
-        every { repository.lastKnown("r1") } returns null
-        coEvery { repository.fetchOne("r1") } returns Result.success(reserva(partySize = 4, notes = "Pasillo"))
-
-        val viewModel = vm()
+    fun `P1 si se pierde la respuesta de un alta no se repite sola y dice que revise el calendario`() = runTest(dispatcher) {
+        coEvery { repository.createReservation(any()) } returns Result.failure(SocketTimeoutException("timeout"))
+        val viewModel = crear()
         advanceUntilIdle()
 
-        assertEquals(4, viewModel.draft.value.partySize)
+        viewModel.submit()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repository.createReservation(any()) }
+        val aviso = viewModel.result.value?.exceptionOrNull() as CreateReservationViewModel.AvisoAlGuardar
+        assertEquals("Sin confirmar", aviso.titulo)
+        assertEquals(CreateReservationViewModel.ALTA_SIN_CONFIRMAR, aviso.message)
+    }
+
+    @Test
+    fun `P1 sin red crear no se guarda y lo dice con su titulo`() = runTest(dispatcher) {
+        coEvery { repository.createReservation(any()) } returns
+            Result.failure(ReservationRepository.OfflineRequiredException(ReservationRepository.SIN_RED_EDITAR_O_CREAR))
+        val viewModel = crear()
+        advanceUntilIdle()
+
+        viewModel.submit()
+        advanceUntilIdle()
+
+        val aviso = viewModel.result.value?.exceptionOrNull() as CreateReservationViewModel.AvisoAlGuardar
+        assertEquals("Sin conexión", aviso.titulo)
+        assertEquals(ReservationRepository.SIN_RED_EDITAR_O_CREAR, aviso.message)
+    }
+
+    @Test
+    fun `P2 que crear diga sin red solo depende de la red`() {
+        assertTrue(CreateReservationViewModel.avisoAlGuardar(SesionSinRenovar("sin red"), editando = false)!!.titulo == "Sin conexión")
+        assertNull(CreateReservationViewModel.avisoAlGuardar(ReservationApiException(409, "Horario lleno"), editando = false))
+        assertNull(CreateReservationViewModel.avisoAlGuardar(null, editando = true))
     }
 
     private fun reserva(partySize: Int, notes: String) = Reservation(

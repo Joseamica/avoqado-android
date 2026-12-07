@@ -678,13 +678,17 @@ class AppState @Inject constructor(
         refreshPlanAndSettings(replaceInFlight = true, sesionNueva = true)
     }
 
+    /** hz:ea4f509b:D6 (Codex r4 #9): un segundo «Cerrar sesión» mientras sube lo de reservas no arranca otro cierre. */
+    private var cierre: Job? = null
+
     fun onLogout() {
+        if (cierre?.isActive == true) return
         // D4: el cierre a mano espera (revisar pendientes, vaciar la merma). Si mientras tanto entró otra persona con su
         // PIN, este cierre ya no es suyo: no se le detiene nada ni se le borra la sesión (Codex plan r1 #6).
         val sello = secureStorage.generacion
-        viewModelScope.launch {
+        cierre = viewModelScope.launch {
             val venueId = secureStorage.venueId
-            val sinRed = subirLoDeReservas(venueId)
+            val subida = subirLoDeReservas(venueId)
             // D52 (Codex r1 #4): los cobros de aquí y los de otras sucursales salen de UNA foto, no de restar dos lecturas.
             val cobros = venueId?.let { paymentSyncService.frenoPorSucursal(it) }
             val deOtras = cobros?.deOtras.orEmpty()
@@ -710,7 +714,7 @@ class AppState @Inject constructor(
                 _puedeReintentarSalida.value = conRechazo == 0 && deReservas > 0
                 _sessionGuardMessage.value = when {
                     conRechazo > 0 -> textoDelFrenoConRechazos(deAqui, conRechazo, roleManager.canResolveQuarantine, "cerrar sesión")
-                    deReservas > 0 -> textoDelFrenoDeReservas(deAqui, deReservas.coerceAtMost(deAqui), sinRed, "cerrar sesión")
+                    deReservas > 0 -> textoDelFrenoDeReservas(deAqui, deReservas.coerceAtMost(deAqui), subida, "cerrar sesión")
                     deAqui == 1 ->
                         "Hay 1 operación offline pendiente o en conciliación. Sincronízala o resuélvela antes de cerrar sesión para no perder su contexto."
                     else ->
@@ -760,12 +764,12 @@ class AppState @Inject constructor(
 
     /**
      * hz:ea4f509b:D6 (founder, 7-dic: «Subir primero y luego salir») · Si hay cambios de reservas sin subir, primero se mandan
-     * (con «Subiendo cambios de reservas…» a pantalla completa, hasta 8 s) y luego se cuenta. `true` si algo se quedó sin red.
+     * (con «Subiendo cambios de reservas…» a pantalla completa, hasta 8 s) y luego se cuenta.
      */
-    private suspend fun subirLoDeReservas(venueId: String?): Boolean {
+    private suspend fun subirLoDeReservas(venueId: String?): com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida {
         val hay = reservationRepository.pendingKioskArrivals(venueId) + reservationRepository.pendientesDelPersonal()
-        if (hay == 0) return false
-        val retrier = reservationActionsRetrier ?: return true
+        if (hay == 0) return com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.TERMINO
+        val retrier = reservationActionsRetrier ?: return com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.SIN_RED
         venueSwitchState.begin("Subiendo cambios de reservas…")
         return try { retrier.subirAntesDeSalir() } finally { venueSwitchState.end() }
     }
@@ -858,16 +862,25 @@ private const val DONDE_SE_RESUELVE = "Ventas › Pendientes › «Otras operaci
  * hz:ea4f509b:D6 (founder, 7-dic: «Subir primero y luego salir») · Lo que dice la salida cuando lo de reservas no subió: de qué son
  * (en «Ventas › Pendientes» no salen) y que «Reintentar» lo sube. Nunca sólo «Entendido».
  */
-internal fun textoDelFrenoDeReservas(total: Int, deReservas: Int, sinRed: Boolean, antesDe: String): String {
+internal fun textoDelFrenoDeReservas(
+    total: Int,
+    deReservas: Int,
+    como: com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida,
+    antesDe: String,
+): String {
     val uno = total == 1
     val que = when {
         total == deReservas -> if (uno) "1 cambio de reservas por subir" else "$total cambios de reservas por subir"
         else -> "$total ${if (uno) "cambio" else "cambios"} por subir ($deReservas de reservas)"
     }
     val lo = if (uno) "lo" else "los"
-    return if (sinRed) {
-        "Sin conexión: hay $que. ${if (uno) "Se sube solo" else "Se suben solos"} al volver el internet; toca «Reintentar» para subir$lo y $antesDe."
-    } else {
-        "No se pudo subir: hay $que y el servidor no $lo aceptó todavía. Toca «Reintentar» en un momento para subir$lo y $antesDe."
+    return when (como) {
+        com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.SIN_RED ->
+            "Sin conexión: hay $que. ${if (uno) "Se sube solo" else "Se suben solos"} al volver el internet; toca «Reintentar» para subir$lo y $antesDe."
+        // Codex r4 #8: a los 8 s la petición puede seguir en camino; no es «Sin conexión».
+        com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.SUBIENDO ->
+            "Todavía se ${if (uno) "está" else "están"} subiendo: hay $que. Toca «Reintentar» en un momento para subir$lo y $antesDe."
+        com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.TERMINO ->
+            "No se pudo subir: hay $que y el servidor no $lo aceptó todavía. Toca «Reintentar» en un momento para subir$lo y $antesDe."
     }
 }

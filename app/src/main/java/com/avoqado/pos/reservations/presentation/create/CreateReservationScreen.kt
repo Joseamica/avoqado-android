@@ -86,28 +86,25 @@ fun CreateReservationScreen(
     val eligibleStaffAvailable by viewModel.eligibleStaffAvailable.collectAsStateWithLifecycle()
     val requiresSlotReselection by viewModel.requiresSlotReselection.collectAsStateWithLifecycle()
     val overCapacityConfirmation by viewModel.overCapacityConfirmation.collectAsStateWithLifecycle()
+    val sinRed by viewModel.sinRed.collectAsStateWithLifecycle()
+    val cargada by viewModel.cargada.collectAsStateWithLifecycle()
+    val errorDeCarga by viewModel.errorDeCarga.collectAsStateWithLifecycle()
 
     var showSuccess by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<String?>(null) }
-    // 🔴 Sin red la reserva SÍ se guardó. Va en su propio aviso porque el
-    // diálogo de error se titula "No se pudo guardar", y ese título contradecía
-    // al cuerpo ("se creará al volver el internet") en la misma ventana: el
-    // mesero leía el título, daba por fallada la reserva y la volvía a crear.
-    var queuedMessage by remember { mutableStateOf<String?>(null) }
+    var submitErrorTitle by remember { mutableStateOf("No se pudo guardar") }
     LaunchedEffect(result) {
         result?.onSuccess { showSuccess = true }
         // Failure branch was silently dropped: the button just re-enabled
         // and nothing happened (fields ARE preserved in the VM's draft).
         result?.onFailure { error ->
-            val queued = error as? com.avoqado.pos.reservations.data.ReservationRepository.OfflineEnqueuedException
-            if (queued != null) {
-                queuedMessage = queued.message
-            } else {
-                submitError = com.avoqado.pos.core.data.network.ServerErrorText.humanize(
-                    error.message,
-                    "No se pudo guardar la reserva. Intenta de nuevo.",
-                )
-            }
+            // hz:ea4f509b:D6: sin red no se guarda nada, y un corte a media petición no se sabe: cada uno con su título.
+            val aviso = error as? CreateReservationViewModel.AvisoAlGuardar
+            submitErrorTitle = aviso?.titulo ?: "No se pudo guardar"
+            submitError = aviso?.message ?: com.avoqado.pos.core.data.network.ServerErrorText.humanize(
+                error.message,
+                "No se pudo guardar la reserva. Intenta de nuevo.",
+            )
         }
     }
 
@@ -128,7 +125,7 @@ fun CreateReservationScreen(
                 onNav = onClose,
                 primaryActionText = actionLabel,
                 onPrimaryAction = { viewModel.submit() },
-                primaryActionEnabled = canSubmit && !isSubmitting,
+                primaryActionEnabled = canSubmit && !isSubmitting && !sinRed && cargada,
                 showDivider = true,
             )
         },
@@ -141,6 +138,21 @@ fun CreateReservationScreen(
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
         ) {
             Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+
+            // hz:ea4f509b:D6 (founder, 7-dic): por qué «Crear»/«Guardar» está en gris sin red, o mientras se lee la reserva.
+            val aviso = when {
+                sinRed -> com.avoqado.pos.reservations.data.ReservationRepository.SIN_RED_EDITAR_O_CREAR
+                !cargada -> errorDeCarga ?: "Cargando la reserva…"
+                else -> null
+            }
+            aviso?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
+                )
+            }
 
             // Por qué "Crear" está apagado. Sin esto el botón se ve muerto y nada en
             // pantalla lo conecta con los renglones que faltan por llenar.
@@ -157,6 +169,7 @@ fun CreateReservationScreen(
 
             PickerRow(
                 sectionLabel = "Cliente",
+                enabled = cargada,
                 icon = Icons.Filled.Person,
                 primaryText = customerSummary(draft),
                 placeholder = "Seleccionar cliente",
@@ -166,6 +179,7 @@ fun CreateReservationScreen(
 
             PickerRow(
                 sectionLabel = "Servicio",
+                enabled = cargada,
                 icon = Icons.Filled.Inventory2,
                 primaryText = draft.productName,
                 placeholder = "Seleccionar servicio",
@@ -185,6 +199,7 @@ fun CreateReservationScreen(
 
             PickerRow(
                 sectionLabel = "Detalles",
+                enabled = cargada,
                 icon = Icons.Filled.Tune,
                 primaryText = detailsSummary(draft),
                 placeholder = detailsSummary(draft),
@@ -210,21 +225,9 @@ fun CreateReservationScreen(
         }
     }
 
-    if (queuedMessage != null) {
-        AvoqadoDialog(
-            title = "Guardado sin conexión",
-            description = queuedMessage ?: "",
-            onDismiss = { queuedMessage = null },
-            actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { queuedMessage = null })
-            },
-            content = {},
-        )
-    }
-
     if (submitError != null) {
         AvoqadoDialog(
-            title = "No se pudo guardar",
+            title = submitErrorTitle,
             description = submitError ?: "",
             onDismiss = { submitError = null },
             actionButton = {

@@ -5,6 +5,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.SesionSinRenovar
+import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.customers.data.model.CreateCustomerRequest
 import com.avoqado.pos.customers.data.model.Customer
@@ -19,13 +22,13 @@ import com.avoqado.pos.reservations.data.WaitlistRepository
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.domain.CreateReservationDraft
-import com.avoqado.pos.reservations.domain.cambiosParaGuardar
-import com.avoqado.pos.reservations.domain.conLoTocadoDe
-import com.avoqado.pos.reservations.domain.llavesQueCambian
 import com.avoqado.pos.tables.data.Table
 import com.avoqado.pos.tables.data.TablesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -34,8 +37,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import javax.inject.Inject
-
-/** hz:ea4f509b:D6 · Lo que «Editar» espera la lectura del SERVIDOR antes de llenarse con la última copia que vio la app. */
 
 @HiltViewModel
 class CreateReservationViewModel @Inject constructor(
@@ -46,8 +47,24 @@ class CreateReservationViewModel @Inject constructor(
     private val staffRepository: StaffRepository,
     private val waitlistRepository: WaitlistRepository,
     private val secureStorage: SecureStorage,
+    private val connectivity: ConnectivityMonitor,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
+
+    /**
+     * hz:ea4f509b:D6 (founder, 7-dic: «Editar/crear con internet») · Sin red (o con el SERVIDOR sin contestar) crear y editar no
+     * se guardan: el formulario lo dice arriba y «Crear»/«Guardar» queda en gris. Lo escrito se queda para cuando vuelva.
+     */
+    val sinRed: StateFlow<Boolean> = combine(connectivity.isConnected, connectivity.isServerReachable) { red, servidor -> !(red && servidor) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, !(connectivity.isConnected.value && connectivity.isServerReachable.value))
+
+    /** Editar: la reserva ya se leyó del SERVIDOR. Antes, sin leerla, el formulario salía vacío y «Guardar» mandaba ese vacío. */
+    private val _cargada = MutableStateFlow(true)
+    val cargada: StateFlow<Boolean> = _cargada.asStateFlow()
+
+    /** Editar: el SERVIDOR contestó, pero no la dio (sin red lo dice [sinRed]). */
+    private val _errorDeCarga = MutableStateFlow<String?>(null)
+    val errorDeCarga: StateFlow<String?> = _errorDeCarga.asStateFlow()
 
     val zone: ZoneId get() = ZoneId.of(secureStorage.venueTimezone ?: "America/Mexico_City")
 
@@ -124,19 +141,6 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     private var editingId: String? = null
-
-    /**
-     * hz:ea4f509b:D6 (founder, 7-dic: «Mandar sólo lo cambiado») · Las llaves de la edición que cambió la GERENTE con un
-     * toque. Lo que la app acomoda sola (la ficha que llega, el catálogo que limpia al profesionista) no entra.
-     */
-    private val tocadas = mutableSetOf<String>()
-
-    /** Todo lo que hace la gerente en el formulario pasa por aquí; lo que acomoda la app usa `_draft.update`. */
-    private fun cambiar(transform: (CreateReservationDraft) -> CreateReservationDraft) {
-        val antes = _draft.value
-        _draft.update(transform)
-        if (_isEditing.value) tocadas += _draft.value.llavesQueCambian(antes)
-    }
     private var promoteWaitlistId: String? = null
 
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
@@ -193,13 +197,22 @@ class CreateReservationViewModel @Inject constructor(
         if (editId != null) {
             editingId = editId
             _isEditing.value = true
-            // hz:ea4f509b:D6 (founder, 7-dic: «Mandar sólo lo cambiado») · El formulario sale al instante con la última copia que
-            // vio la app (sin red salía vacío). «Guardar» manda sólo lo que cambió la gerente, así que la copia ya no le pisa nada a
-            // nadie. La ficha del SERVIDOR llega después y reemplaza lo que ella no tocó, sin tocar lo que sí cambió.
-            repository.lastKnown(editId)?.let { copia -> _draft.update { seedFromReservation(it, copia) } }
+            _cargada.value = false
+            // Se lee con red, y otra vez cuando vuelve si no se pudo (sin red no se intenta: no se guardaría nada).
             viewModelScope.launch {
-                repository.fetchOne(editId).onSuccess { r ->
-                    _draft.update { d -> seedFromReservation(d, r).conLoTocadoDe(d, tocadas) }
+                sinRed.collect { apagado ->
+                    if (apagado || _cargada.value) return@collect
+                    repository.fetchOne(editId)
+                        .onSuccess { r ->
+                            _draft.update { d -> seedFromReservation(d, r) }
+                            _errorDeCarga.value = null
+                            _cargada.value = true
+                        }
+                        .onFailure { e ->
+                            if (!ServerErrorText.isOffline(e)) {
+                                _errorDeCarga.value = ServerErrorText.humanize(e, "No se pudo cargar la reserva. Ciérrala y vuelve a abrirla.")
+                            }
+                        }
                 }
             }
             return
@@ -274,10 +287,12 @@ class CreateReservationViewModel @Inject constructor(
         else t.withMinute(rounded).withSecond(0).withNano(0)
     }
 
-    fun update(transform: (CreateReservationDraft) -> CreateReservationDraft) = cambiar(transform)
+    fun update(transform: (CreateReservationDraft) -> CreateReservationDraft) {
+        _draft.update(transform)
+    }
 
     fun selectProduct(product: Product) {
-        cambiar {
+        _draft.update {
             it.copy(
                 productId = product.id,
                 productName = product.name,
@@ -293,7 +308,7 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     fun selectStaff(member: StaffMember?) {
-        cambiar {
+        _draft.update {
             it.copy(
                 assignedStaffId = member?.id,
                 assignedStaffName = member?.fullName,
@@ -304,18 +319,18 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     fun selectDate(date: LocalDate) {
-        cambiar { it.copy(date = date) }
+        _draft.update { it.copy(date = date) }
         if (usesStaffAwareAppointment()) _requiresSlotReselection.value = true
         loadSlots()
     }
 
     fun selectTime(time: LocalTime) {
-        cambiar { it.copy(time = time) }
+        _draft.update { it.copy(time = time) }
         _requiresSlotReselection.value = false
     }
 
     fun updatePartySize(partySize: Int) {
-        cambiar { it.copy(partySize = partySize.coerceIn(1, 50)) }
+        _draft.update { it.copy(partySize = partySize.coerceIn(1, 50)) }
         if (usesStaffAwareAppointment()) _requiresSlotReselection.value = true
         loadSlots()
     }
@@ -409,6 +424,7 @@ class CreateReservationViewModel @Inject constructor(
 
     fun submit(allowOverCapacity: Boolean = false) {
         if (_isSubmitting.value) return
+        if (!_cargada.value) return
         _overCapacityConfirmation.value = null
         // 🔴 Cada intento arranca LIMPIO. El gate del final (que protege el
         // fallo de promoción de waitlist de ESTE intento) veía el failure
@@ -444,13 +460,8 @@ class CreateReservationViewModel @Inject constructor(
             _isSubmitting.value = true
             val requestDraft = d
             val useBaseWindow = usesStaffAwareAppointment(requestDraft)
-            val cambios = if (_isEditing.value) requestDraft.cambiosParaGuardar(tocadas) else null
-            val sinCambios = cambios?.isEmpty() == true && editingId?.let { repository.lastKnown(it) } != null
-            val r = if (sinCambios) {
-                // Nada que mandar: «Guardar» cierra como siempre, sin pedirle nada al SERVIDOR.
-                Result.success(repository.lastKnown(editingId!!)!!)
-            } else if (_isEditing.value && editingId != null) {
-                repository.updateReservation(editingId!!, cambios!!)
+            val r = if (_isEditing.value && editingId != null) {
+                repository.updateReservation(editingId!!, requestDraft.toUpdateRequest())
             } else {
                 repository.createReservation(
                     requestDraft.toRequest(
@@ -459,6 +470,11 @@ class CreateReservationViewModel @Inject constructor(
                         allowOverCapacity = allowOverCapacity,
                     ),
                 )
+            }
+            avisoAlGuardar(r.exceptionOrNull(), editando = _isEditing.value)?.let {
+                _isSubmitting.value = false
+                _result.value = Result.failure(it)
+                return@launch
             }
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED") {
@@ -508,5 +524,27 @@ class CreateReservationViewModel @Inject constructor(
 
     fun dismissOverCapacityConfirmation() {
         _overCapacityConfirmation.value = null
+    }
+
+    /** Un aviso de guardar con su título: «No se pudo guardar» no es verdad cuando no se sabe si se guardó. */
+    class AvisoAlGuardar(val titulo: String, message: String) : Exception(message)
+
+    companion object {
+        const val ALTA_SIN_CONFIRMAR =
+            "No pudimos confirmar si la reserva se creó. Revisa el calendario antes de tocar «Crear» otra vez: si ya aparece, no la vuelvas a crear."
+        const val EDICION_SIN_CONFIRMAR =
+            "No pudimos confirmar el cambio por la conexión. Lo que escribiste sigue aquí: toca «Guardar» otra vez cuando vuelva el internet (guardarlo dos veces no lo duplica)."
+
+        /**
+         * hz:ea4f509b:D6 · Qué se le dice a la gerente según cómo falló. Sin red antes de mandar (o la sesión que no se renovó): no
+         * se guardó nada. Un corte a media petición: no se sabe. Un alta no lleva llave en el SERVIDOR, así que no se repite sola.
+         */
+        fun avisoAlGuardar(error: Throwable?, editando: Boolean): AvisoAlGuardar? = when {
+            error is com.avoqado.pos.reservations.data.ReservationRepository.OfflineRequiredException || error is SesionSinRenovar ->
+                AvisoAlGuardar("Sin conexión", com.avoqado.pos.reservations.data.ReservationRepository.SIN_RED_EDITAR_O_CREAR)
+            ServerErrorText.isOffline(error) || error is java.net.ProtocolException ->
+                AvisoAlGuardar("Sin confirmar", if (editando) EDICION_SIN_CONFIRMAR else ALTA_SIN_CONFIRMAR)
+            else -> null
+        }
     }
 }

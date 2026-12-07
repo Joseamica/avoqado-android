@@ -42,9 +42,9 @@ interface PendingReservationActionDao {
     @Query("SELECT * FROM pending_reservation_action ORDER BY createdAt ASC")
     suspend fun all(): List<PendingReservationActionEntity>
 
-    /** hz:ea4f509b:D6: lo que todavía va a subir solo; lo que fue a revisión no cuenta (lo enseña «Operaciones por revisar»). */
-    @Query("SELECT COUNT(*) FROM pending_reservation_action WHERE attemptCount < :maxAttempts")
-    fun pendingCount(maxAttempts: Int): Flow<Int>
+    /** hz:ea4f509b:D6: la cola viva, para contar lo que falta por subir con las reglas de [ReservationRepository.pendingActionsCount]. */
+    @Query("SELECT * FROM pending_reservation_action ORDER BY createdAt ASC")
+    fun observeAll(): Flow<List<PendingReservationActionEntity>>
 
     /** Las que agotaron los reintentos y esperan a que alguien las resuelva. */
     @Query("SELECT * FROM pending_reservation_action WHERE attemptCount >= :maxAttempts ORDER BY createdAt ASC")

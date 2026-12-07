@@ -1,7 +1,6 @@
 package com.avoqado.pos.reservations.data
 
 import com.avoqado.pos.core.util.ConnectivityMonitor
-import com.avoqado.pos.reservations.data.model.CreateReservationRequest
 import com.avoqado.pos.reservations.domain.ReservationAction
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -80,23 +79,17 @@ class ReservationOfflineQueueTest {
     }
 
     @Test
-    fun `dos reservas distintas NO se confunden entre si`() = runTest {
+    fun `dos cancelaciones de reservas distintas NO se confunden entre si`() = runTest {
         sinRed()
         val capturadas = mutableListOf<PendingReservationActionEntity>()
         coEvery { dao.enqueue(capture(capturadas)) } returns 1L
 
-        repository.createReservation(crear("Ana"))
-        repository.createReservation(crear("Beto"))
+        // hz:ea4f509b:D6 (founder, 7-dic): crear y editar ya no se guardan sin red; lo del día sí.
+        repository.runAction("rAna", ReservationAction.CANCEL, ReservationRepository.ActionPayload.Cancel("avisó"))
+        repository.runAction("rBeto", ReservationAction.CANCEL, ReservationRepository.ActionPayload.Cancel("avisó"))
 
-        // Mismo reservationId placeholder y misma acción: lo único que las
-        // distingue es el payload. Si se dedupĺicara sin él, la reserva de Beto
-        // borraría la de Ana y un cliente se quedaría sin mesa.
         assertEquals(2, capturadas.size)
-        assertEquals(capturadas[0].reservationId, capturadas[1].reservationId)
-        assertTrue(
-            "el payload debe distinguirlas",
-            capturadas[0].payloadJson != capturadas[1].payloadJson,
-        )
+        assertTrue("cada una con su reserva", capturadas[0].reservationId != capturadas[1].reservationId)
     }
 
     @Test
@@ -129,12 +122,4 @@ class ReservationOfflineQueueTest {
         assertFalse(r.exceptionOrNull() is ReservationRepository.OfflineEnqueuedException)
         coVerify(exactly = 0) { dao.enqueue(any()) }
     }
-
-    private fun crear(nombre: String) = CreateReservationRequest(
-        startsAt = "2026-08-10T18:00:00Z",
-        endsAt = "2026-08-10T19:00:00Z",
-        partySize = 2,
-        duration = 60,
-        guestName = nombre,
-    )
 }

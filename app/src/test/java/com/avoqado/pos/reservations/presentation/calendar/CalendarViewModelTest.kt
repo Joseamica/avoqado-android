@@ -46,10 +46,11 @@ class CalendarViewModelTest {
     @Test
     fun `initial fetch covers selected day`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
-        every { repo.pendingActionsCount } returns kotlinx.coroutines.flow.flowOf(0)
+        every { repo.pendingActionsCount(any()) } returns kotlinx.coroutines.flow.flowOf(0)
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
         val storage: SecureStorage = mockk()
         every { storage.venueTimezone } returns "America/Mexico_City"
+        every { storage.venueId } returns "v"
         every { storage.calendarViewForCurrentVenue } returns null
         every { storage.showClassSessionsForCurrentVenue } returns false
         coEvery { repo.fetchCalendar(any(), any(), any(), any()) } returns Result.success(listOf(stub("r1", ReservationStatus.CONFIRMED)))
@@ -71,10 +72,11 @@ class CalendarViewModelTest {
     @Test
     fun `setDate triggers re-fetch`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
-        every { repo.pendingActionsCount } returns kotlinx.coroutines.flow.flowOf(0)
+        every { repo.pendingActionsCount(any()) } returns kotlinx.coroutines.flow.flowOf(0)
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
         val storage: SecureStorage = mockk()
         every { storage.venueTimezone } returns "America/Mexico_City"
+        every { storage.venueId } returns "v"
         every { storage.calendarViewForCurrentVenue } returns null
         every { storage.showClassSessionsForCurrentVenue } returns false
         coEvery { repo.fetchCalendar(any(), any(), any(), any()) } returnsMany listOf(
@@ -100,10 +102,11 @@ class CalendarViewModelTest {
     @Test
     fun `reservas y clases de una carga llevan la misma marca de rafaga y la siguiente carga otra`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
-        every { repo.pendingActionsCount } returns kotlinx.coroutines.flow.flowOf(0)
+        every { repo.pendingActionsCount(any()) } returns kotlinx.coroutines.flow.flowOf(0)
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
         val storage: SecureStorage = mockk()
         every { storage.venueTimezone } returns "America/Mexico_City"
+        every { storage.venueId } returns "v"
         every { storage.calendarViewForCurrentVenue } returns null
         every { storage.showClassSessionsForCurrentVenue } returns false
         val marcasReservas = mutableListOf<String?>()
@@ -135,10 +138,11 @@ class CalendarViewModelTest {
     @Test
     fun `una recarga automatica no reemplaza la carga que pidio la persona`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
-        every { repo.pendingActionsCount } returns kotlinx.coroutines.flow.flowOf(0)
+        every { repo.pendingActionsCount(any()) } returns kotlinx.coroutines.flow.flowOf(0)
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
         val storage: SecureStorage = mockk()
         every { storage.venueTimezone } returns "America/Mexico_City"
+        every { storage.venueId } returns "v"
         every { storage.calendarViewForCurrentVenue } returns null
         every { storage.showClassSessionsForCurrentVenue } returns false
         val gerente = kotlinx.coroutines.CompletableDeferred<Result<List<Reservation>>>()
@@ -174,11 +178,12 @@ class CalendarViewModelTest {
     @Test
     fun `drag reschedule over capacity retries only after operator consent`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
-        every { repo.pendingActionsCount } returns kotlinx.coroutines.flow.flowOf(0)
+        every { repo.pendingActionsCount(any()) } returns kotlinx.coroutines.flow.flowOf(0)
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
         coEvery { repo.fetchCalendar(any(), any(), any(), any()) } returns Result.success(emptyList())
         val storage: SecureStorage = mockk()
         every { storage.venueTimezone } returns "America/Mexico_City"
+        every { storage.venueId } returns "v"
         every { storage.calendarViewForCurrentVenue } returns null
         every { storage.showClassSessionsForCurrentVenue } returns false
         val connectivity: ConnectivityMonitor = mockk(relaxed = true)

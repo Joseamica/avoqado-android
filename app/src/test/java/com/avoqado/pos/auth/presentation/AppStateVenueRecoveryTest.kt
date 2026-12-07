@@ -746,7 +746,7 @@ class AppStateVenueRecoveryTest {
         var cerro = false
         var quedan = 1
         val retrier = mockk<com.avoqado.pos.reservations.data.ReservationActionsRetrier> {
-            coEvery { subirAntesDeSalir(any()) } answers { quedan = 0; false }
+            coEvery { subirAntesDeSalir(any()) } answers { quedan = 0; com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.TERMINO }
         }
         val appState = createAppState(
             true, {}, {}, {}, onOutboxStart = {},
@@ -768,7 +768,7 @@ class AppStateVenueRecoveryTest {
         var quedan = 1
         var hayRed = false
         val retrier = mockk<com.avoqado.pos.reservations.data.ReservationActionsRetrier> {
-            coEvery { subirAntesDeSalir(any()) } answers { if (hayRed) { quedan = 0; false } else true }
+            coEvery { subirAntesDeSalir(any()) } answers { if (hayRed) { quedan = 0; com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.TERMINO } else com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.SIN_RED }
         }
         val appState = createAppState(
             true, {}, {}, {}, onOutboxStart = {},
@@ -789,6 +789,35 @@ class AppStateVenueRecoveryTest {
 
         coVerify(exactly = 2) { retrier.subirAntesDeSalir(any()) }
         org.junit.Assert.assertTrue(cerro)
+    }
+
+    @Test
+    fun `P2 tocar dos veces cerrar sesion mientras sube lo de reservas sube una sola vez`() = runTest {
+        // Codex r4 #9: el candado deja tocar «Cerrar sesión» otra vez mientras sube.
+        var cerro = 0
+        var quedan = 1
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val retrier = mockk<com.avoqado.pos.reservations.data.ReservationActionsRetrier> {
+            coEvery { subirAntesDeSalir(any()) } coAnswers {
+                puerta.await(); quedan = 0; com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.TERMINO
+            }
+        }
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = { every { clearSession() } answers { cerro++ } },
+            contarCambiosDeReserva = { quedan }, retrier = retrier,
+        )
+        advanceUntilIdle()
+
+        appState.onLogout()
+        advanceUntilIdle()
+        appState.onLogout()
+        advanceUntilIdle()
+        puerta.complete(Unit)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { retrier.subirAntesDeSalir(any()) }
+        assertEquals(1, cerro)
     }
 
     @Test

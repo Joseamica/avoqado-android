@@ -300,12 +300,16 @@ class MoreMenuViewModel @Inject constructor(
 
 
 
+    /** hz:ea4f509b:D6 (Codex r4 #9): un segundo toque mientras sube lo de reservas no arranca otro cambio. */
+    private var cambio: kotlinx.coroutines.Job? = null
+
     fun switchVenue(venue: StoredVenue, onSwitched: () -> Unit = {}) {
         if (venue.id == secureStorage.venueId) return
-        viewModelScope.launch {
+        if (cambio?.isActive == true) return
+        cambio = viewModelScope.launch {
             val currentVenueId = secureStorage.venueId
             // hz:ea4f509b:D6 (founder, 7-dic: «Subir primero y luego salir»): lo de reservas se manda antes de contar.
-            val sinRed = subirLoDeReservas(currentVenueId)
+            val subida = subirLoDeReservas(currentVenueId)
             val filasDeReservas = pendingReservationDao.all()
             // D52: sólo frena lo de la sucursal que se deja: lo de otra ya espera a la suya, y cambiar hacia ella es la salida.
             val blocking = (currentVenueId?.let { paymentSyncService.bloqueantesDeLaSucursal(it) } ?: paymentSyncService.blockingWorkCount()) +
@@ -346,7 +350,7 @@ class MoreMenuViewModel @Inject constructor(
                 salidaPendiente = { switchVenue(venue, onSwitched) }
                 _puedeReintentarSalida.value = true
                 _sessionGuardMessage.value = com.avoqado.pos.auth.presentation.textoDelFrenoDeReservas(
-                    blocking, deReservas.coerceAtMost(blocking), sinRed, "cambiar de establecimiento",
+                    blocking, deReservas.coerceAtMost(blocking), subida, "cambiar de establecimiento",
                 )
                 return@launch
             }
@@ -390,14 +394,14 @@ class MoreMenuViewModel @Inject constructor(
         salidaPendiente = null
     }
 
-    /** Igual que en `AppState.onLogout`: si hay cambios de reservas, se suben primero. `true` si algo se quedó sin red. */
-    private suspend fun subirLoDeReservas(venueId: String?): Boolean {
+    /** Igual que en `AppState.onLogout`: si hay cambios de reservas, se suben primero. */
+    private suspend fun subirLoDeReservas(venueId: String?): com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida {
         val filas = pendingReservationDao.all()
         val hay = com.avoqado.pos.kiosk.data.KioskTap.pendingFor(
             filas, venueId, com.avoqado.pos.reservations.data.ReservationRepository.MAX_ATTEMPTS,
         ) + com.avoqado.pos.reservations.data.ReservationRepository.pendientesDelPersonal(filas)
-        if (hay == 0) return false
-        val retrier = reservationActionsRetrier ?: return true
+        if (hay == 0) return com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.TERMINO
+        val retrier = reservationActionsRetrier ?: return com.avoqado.pos.reservations.data.ReservationActionsRetrier.Salida.SIN_RED
         venueSwitchState.begin("Subiendo cambios de reservas…")
         return try { retrier.subirAntesDeSalir() } finally { venueSwitchState.end() }
     }
