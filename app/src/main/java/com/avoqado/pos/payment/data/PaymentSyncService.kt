@@ -132,14 +132,11 @@ class PaymentSyncService @Inject constructor(
         internal suspend fun alReconectar(
             plenamenteConectado: Flow<Boolean>,
             esperaMs: Long = ESPERA_DE_ESTABILIZACION_MS,
-            /** D6 (Codex r8 #1): cada caída que este mismo escucha ve; la que dispara [accion] al volver. */
-            alCaer: () -> Unit = {},
             accion: suspend () -> Unit,
         ) {
             var estuvoCaido = false
             plenamenteConectado.collect { conectado ->
                 if (!conectado) {
-                    alCaer()
                     estuvoCaido = true
                 } else if (estuvoCaido) {
                     estuvoCaido = false
@@ -336,12 +333,6 @@ class PaymentSyncService @Inject constructor(
      */
     private val otroDisparo = Channel<Unit>(Channel.CONFLATED)
     /**
-     * D6 (Codex r8 #1): la red o el SERVIDOR se cayeron y el aviso de reconexión todavía no termina sus
-     * [ESPERA_DE_ESTABILIZACION_MS]: la pasada que espera una pausa no da su vuelta sola (la ruta puede seguir contestando 503); la da
-     * la reconexión, como hoy. Lo escribe el escucha de la red, bajo el candado.
-     */
-    private var redPorEstabilizar = false
-    /**
      * D6: hasta cuándo (según [ahora]) espera la pasada la pausa de su venta; `null` si no espera. Sólo lo lee
      * [esperarSincronizacionActualQ16] (pruebas): se pone ya con el plazo armado, y uno vencido no cuenta (la pasada que lo dejó
      * puede seguir en otro hilo tras la red).
@@ -456,7 +447,6 @@ class PaymentSyncService @Inject constructor(
         // terminar ésa: ver `invokeOnCompletion` en [syncNow]).
         if (isStarted) { syncNow(); return }
         isStarted = true
-        redPorEstabilizar = false
         Log.d(TAG, "Starting payment sync service")
 
         val scope = syncScope
@@ -529,13 +519,12 @@ class PaymentSyncService @Inject constructor(
                     connectivityMonitor.isConnected,
                     connectivityMonitor.isServerReachable,
                 ) { network, server -> network && server },
-                alCaer = { synchronized(this@PaymentSyncService) { redPorEstabilizar = true } },
             ) {
                 // 🔴 `syncNow()` arranca por el CAJÓN. Sin esa línea, esta reconexión mandaba los
                 // cobros y dejaba la apertura en la cola — el defecto F1 completo.
                 Log.d(TAG, "Network reconnected — triggering sync")
                 synchronized(this@PaymentSyncService) {
-                    if (isStarted && syncCycle == cycle && syncScope === scope) { redPorEstabilizar = false; syncNow() }
+                    if (isStarted && syncCycle == cycle && syncScope === scope) syncNow()
                 }
             }
         }
@@ -560,34 +549,54 @@ class PaymentSyncService @Inject constructor(
      * - Sin tormenta: sólo se espera una pausa que dejó un intento contado (con tope y luego «por revisar»), y una vuelta que truena
      *   termina la pasada como hoy. `stop()` y el cambio de alcance la cancelan en plena espera.
      */
-    private suspend fun esperarSuPausa(plazo: Job, hasta: Long, scope: CoroutineScope, cycle: Long, contexto: SyncContext, sello: Long): Boolean {
+    /**
+     * D6: espera la [PausaArmada] y dice si la pasada da otra vuelta: `null` = termina, como hoy; `true` = la pidió un disparo (cuenta
+     * pase del cierre, como cada disparo en `develop`); `false` = venció la pausa (no cuenta pase: Codex r8 #2 y r9 #3–#4).
+     * Si la red o el SERVIDOR cayeron mientras tanto, termina: la vuelta la da la reconexión tras su espera, como hoy (Codex r8 #1, r9 #1–#2).
+     */
+    private suspend fun esperarSuPausa(armada: PausaArmada, scope: CoroutineScope, cycle: Long, contexto: SyncContext, sello: Long): Boolean? {
         Log.d(TAG, "⏳ La venta está en su pausa entre reintentos: la pasada la espera y vuelve a intentar")
+        var porAviso = false
+        var cayo = false
         try {
-            enSuPausaHasta.value = hasta // el plazo ya corre (lo arrancó la pasada): una prueba puede mover el reloj
+            enSuPausaHasta.value = armada.hasta // el plazo ya corre (lo arrancó la pasada): una prueba puede mover el reloj
             select<Unit> {
-                plazo.onJoin {}
-                otroDisparo.onReceive {}
+                armada.caida.onJoin {} // primero: con la caída y el plazo listos a la vez, gana la caída
+                otroDisparo.onReceive { porAviso = true }
+                armada.plazo.onJoin {}
             }
+            cayo = armada.caida.isCompleted // antes de cancelarlo: un vigía cancelado también cuenta como terminado
         } finally {
             enSuPausaHasta.value = null
-            plazo.cancel()
+            armada.cancelar()
         }
         return synchronized(this) {
-            val sigue = isStarted && syncCycle == cycle && syncScope === scope && syncContext() == contexto &&
-                secureStorage.generacion == sello && !redPorEstabilizar &&
+            val sigue = !cayo &&
+                isStarted && syncCycle == cycle && syncScope === scope && syncContext() == contexto &&
+                secureStorage.generacion == sello &&
                 connectivityMonitor.isConnected.value && connectivityMonitor.isServerReachable.value
-            if (sigue) {
-                // Esta vuelta atiende lo que se pidió mientras esperaba, también el aviso que llegó junto con el que la despertó
-                // (Codex r8 #5: si se quedaba en el canal, la siguiente espera daba otra vuelta de más).
-                syncRequested = null
-                otroDisparo.tryReceive()
-            }
-            sigue
+            if (!sigue) return@synchronized null
+            // Esta vuelta atiende lo que se pidió mientras esperaba, también el aviso que llegó junto con el que la despertó
+            // (Codex r8 #5: si se quedaba en el canal, la siguiente espera daba otra vuelta de más).
+            val pedida = porAviso || syncRequested != null || otroDisparo.tryReceive().isSuccess
+            syncRequested = null
+            pedida
         }
     }
 
-    /** D6: el plazo de una pausa, corriendo desde que el drenado se cortó. UNDISPATCHED: queda armado antes de seguir. */
-    private fun CoroutineScope.arrancarPlazo(pausa: Long): Job = launch(start = CoroutineStart.UNDISPATCHED) { delay(pausa) }
+    /** D6: la pausa de una venta, armada en cuanto el drenado se cortó: su plazo y el vigía de caídas de la red o del SERVIDOR. */
+    private class PausaArmada(val plazo: Job, val caida: Job, val hasta: Long) {
+        fun cancelar() { plazo.cancel(); caida.cancel() }
+    }
+
+    /** UNDISPATCHED: el plazo y el vigía quedan armados antes de seguir con la consulta de salud del cierre (Codex r8 #3). */
+    private fun CoroutineScope.armarPausa(pausa: Long): PausaArmada = PausaArmada(
+        plazo = launch(start = CoroutineStart.UNDISPATCHED) { delay(pausa) },
+        caida = launch(start = CoroutineStart.UNDISPATCHED) {
+            combine(connectivityMonitor.isConnected, connectivityMonitor.isServerReachable) { red, servidor -> red && servidor }.first { !it }
+        },
+        hasta = ahora() + pausa,
+    )
 
     /**
      * Q16: intenta soltar o adoptar una fila retenida. Una escritura que no se logra (CAS) o un alias ilegible SUBEN y
@@ -804,8 +813,8 @@ class PaymentSyncService @Inject constructor(
                 // cobros de A, cierre de A, apertura B, cobros de B — en ese orden y sin esperar al siguiente ciclo.
                 // D6: si el drenado se corta en una venta que está en su pausa entre reintentos, esta MISMA pasada la espera y da
                 // otra vuelta ([esperarSuPausa]).
-                var plazo: Job? = null
-                var hasta = 0L
+                var armada: PausaArmada? = null
+                var porDisparo = true // la primera vuelta la pidió un disparo
                 try { do {
                     val esperan = mutableSetOf<String>()
                     val bloqueadas = mutableSetOf<String>()
@@ -817,7 +826,6 @@ class PaymentSyncService @Inject constructor(
                     var corrioElDrenado = false
                     var ultimaBarrera: Pair<Boolean, Set<String>> = true to emptySet()
                     var pausa: Long? = null // D6: la de la venta en que se cortó el drenado
-                    var cajaDeLaPausa: String? = null
                     for (vuelta in 1..MAX_VUELTAS) {
                         val vivasAntes = cajon.operacionesVivasDelCajon()
                         val sinCajaPuedenSalir = cajon.sincronizarCajonPrimero()
@@ -846,26 +854,28 @@ class PaymentSyncService @Inject constructor(
                         darPorCobradasLasAbandonadas()
                         val drenado = drenarCobros(sinCajaPuedenSalir, cajasEsperando, esperan, bloqueadas, consultasQ15)
                         if (retenidos.isNotEmpty() && drenado.corrio) corrioElDrenado = true
-                        if (drenado.cortada) { pausa = drenado.pausa; cajaDeLaPausa = drenado.cajaDeLaPausa; break }
+                        if (drenado.cortada) { pausa = drenado.pausa; break }
                         if (!avanzoElCajon && delOutbox == 0 && drenado.resueltos == 0) break
                         if (vuelta < MAX_VUELTAS) {
                             Log.d(TAG, "🔁 La vuelta $vuelta avanzó (cajón=$avanzoElCajon, outbox=$delOutbox, cobros=${drenado.resueltos}): otra vuelta caja → cobros")
                         }
                     }
-                    // D6 (Codex r8 #3): el plazo corre desde que el drenado se cortó, no desde que termina la consulta de salud del cierre.
-                    plazo = pausa?.let { hasta = ahora() + it; arrancarPlazo(it) }
-                    // D6 (Codex r8 #2): una vuelta que se cortó en la pausa de una venta de OTRA caja no llegó a las ventas del cierre
-                    // retenido: no le cuenta un pase. Con una vuelta cada 2–30 s, el cierre se firmaba sin haberlas intentado subir.
-                    if (pausa == null || retenidos.any { esDeLaCaja(cajaDeLaPausa, it) }) {
+                    // D6 (Codex r8 #3): la pausa corre desde que el drenado se cortó, no desde que termina la consulta de salud del cierre.
+                    armada = pausa?.let { armarPausa(it) }
+                    // D6 (Codex r8 #2, r9 #3–#4): el pase del cierre lo cuenta una vuelta que pidió un disparo, como en `develop`; las
+                    // vueltas al vencer una pausa (cada 2–30 s) no, para que el cierre no se firme sin haber intentado subir sus ventas.
+                    if (porDisparo) {
                         contarPaseDelCierre(retenidos, corrioElDrenado) {
                             val respaldo = drenarCobros(ultimaBarrera.first, ultimaBarrera.second, esperan, bloqueadas, consultasQ15)
                             // D6 (Codex r8 #4): si el drenado de respaldo deja una venta en su pausa, la pasada también la espera.
-                            if (plazo == null) respaldo.pausa?.let { p -> pausa = p; hasta = ahora() + p; plazo = arrancarPlazo(p) }
+                            if (armada == null) armada = respaldo.pausa?.let { armarPausa(it) }
                             respaldo.corrio
                         }
                     }
-                } while (plazo != null && esperarSuPausa(plazo!!, hasta, scope, cycle, context, sello))
-                } finally { plazo?.cancel() }
+                    val otraVuelta = armada?.let { esperarSuPausa(it, scope, cycle, context, sello) }
+                    porDisparo = otraVuelta == true
+                } while (otraVuelta != null)
+                } finally { armada?.cancelar() }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
@@ -918,17 +928,7 @@ class PaymentSyncService @Inject constructor(
      * sin eso, la sincronización no intentó subir nada y no le cuenta un pase al cierre ([contarPaseDelCierre]). [pausa] (D6) = se
      * cortó en una venta que está en su pausa entre reintentos: cuánto le falta (0 = ya venció); la pasada la espera ([esperarSuPausa]).
      */
-    private data class Drenado(
-        val resueltos: Int, val cortada: Boolean, val corrio: Boolean = true, val pausa: Long? = null,
-        /** D6: la caja de la venta que quedó en su pausa ([pausa]). */
-        val cajaDeLaPausa: String? = null,
-    )
-
-    /** D6 (Codex r8 #2): la venta de [caja] es de la caja del [cierre], con el id local o el del servidor (como `cobrosPorSubirDe`). */
-    private fun esDeLaCaja(caja: String?, cierre: com.avoqado.pos.cashdrawer.data.PendingDrawerOp): Boolean {
-        fun ids(id: String?) = setOfNotNull(id, cajon.idDeCajaParaElServidor(id)).filterTo(HashSet()) { it.isNotBlank() }
-        return ids(caja).any { it in ids(cierre.sessionId) }
-    }
+    private data class Drenado(val resueltos: Int, val cortada: Boolean, val corrio: Boolean = true, val pausa: Long? = null)
 
     /**
      * 🔴 EL TOPE DEL CIERRE QUE ESPERA A SUS VENTAS CUENTA INTENTOS, NO MINUTOS (founder, 24-oct-2026). Cuatro rondas de Codex
@@ -1046,7 +1046,7 @@ class PaymentSyncService @Inject constructor(
                 // FIFO: si el más viejo sigue en backoff, no adelantamos cobros posteriores; la pasada espera su pausa (D6).
                 pausaRestante(payment)?.let { falta ->
                     Log.d(TAG, "Stopping drain at ${payment.id} — backoff not elapsed")
-                    return Drenado(resueltos, cortada = true, pausa = falta, cajaDeLaPausa = cajaDeLaFila)
+                    return Drenado(resueltos, cortada = true, pausa = falta)
                 }
 
                 if (ConciliacionDelCobro.leerCaptura(payment.q15CaptureJson, payment.venueId, payment.id) == null) {
@@ -1082,7 +1082,7 @@ class PaymentSyncService @Inject constructor(
                     // contó (sesión vencida, un corte dentro de su ventana) termina la pasada como hoy.
                     val pausa = fila?.takeIf { it.syncStatus == PaymentSyncStatus.PENDING.name && it.retryCount > payment.retryCount }
                         ?.let { pausaRestante(it) ?: 0L }
-                    return Drenado(resueltos, cortada = true, pausa = pausa, cajaDeLaPausa = cajaDeLaFila)
+                    return Drenado(resueltos, cortada = true, pausa = pausa)
                 }
                 resueltos++
             }

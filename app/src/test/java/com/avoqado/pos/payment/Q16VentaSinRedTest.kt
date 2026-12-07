@@ -989,10 +989,10 @@ class Q16VentaSinRedTest {
 
     private fun cierreDe(caja: String) = com.avoqado.pos.cashdrawer.data.PendingDrawerOp("CLOSE", caja, 0, localId = "cierre-$caja", at = 1)
 
-    // D6 (Codex r8 #2): con el cierre de la caja B esperando su venta, las vueltas que se cortan en la pausa de una venta de la caja A
-    // (delante en la fila) no llegan a la de B: no le cuentan pases. Antes, con una vuelta cada 2–30 s, el corte de B se firmaba sin haber
-    // intentado subir su venta. Al subir la de A la pasada llega a B y ahí sí cuenta.
-    @Test fun `C34 la pausa de una venta de otra caja no le cuenta pases al cierre que espera`() {
+    // D6 (Codex r8 #2, r9 #3–#4): con un cierre esperando sus ventas, las vueltas que da la pasada al vencer una pausa (cada 2–30 s) no le
+    // cuentan pases, sea de la caja que sea; los cuenta cada disparo, como en `develop`. Antes (v9) con una vuelta cada pocos segundos el
+    // corte se firmaba sin haber intentado subir las ventas que esperaba.
+    @Test fun `C34 las vueltas al vencer la pausa no le cuentan pases al cierre y un disparo si`() {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val reloj = TestCoroutineScheduler()
             val falso = f.conReloj(reloj)
@@ -1000,27 +1000,30 @@ class Q16VentaSinRedTest {
             f.service.servidorContesta = { true }
             val a = runBlocking { f.venta("venta-A", caja = "caja-A") }
             falso.rechazosDelCamino["venta-A"] = 408
-            runBlocking { f.service.primera() }
-            f.avanzar(reloj, 2_000L); f.avanzar(reloj, 4_000L); f.avanzar(reloj, 8_000L) // tres vueltas más, cortadas en A
-            assertEquals(4, f.intentos(a))
-            io.mockk.verify(exactly = 0) { f.drawer.solicitarPaseConServidor(any()) }
-            falso.rechazosDelCamino.clear()
-            f.avanzar(reloj, 16_000L) // A sube: la pasada recorre la cola completa y el pase sí cuenta
-            assertEquals("SYNCED", f.row(a)["syncStatus"])
+            runBlocking { f.service.primera() } // el disparo de arranque cuenta, como en `develop`
             io.mockk.verify(exactly = 1) { f.drawer.solicitarPaseConServidor(any()) }
+            f.avanzar(reloj, 2_000L); f.avanzar(reloj, 4_000L); f.avanzar(reloj, 8_000L) // tres vueltas solas, cortadas en A
+            assertEquals(4, f.intentos(a))
+            io.mockk.verify(exactly = 1) { f.drawer.solicitarPaseConServidor(any()) }
+            f.avanzar(reloj, 5_000L)
+            runBlocking { f.service.vuelta() } // otra venta o el reloj de 15 min: despierta la pasada y cuenta
+            io.mockk.verify(exactly = 2) { f.drawer.solicitarPaseConServidor(any()) }
+            assertEquals("el disparo no adelantó la pausa de A", 4, f.intentos(a))
             f.service.stop()
         }
     }
 
-    @Test fun `C35 la pausa de una venta de la caja que cierra si le cuenta el pase al cierre`() {
+    @Test fun `C35 la pausa de una venta de la caja que cierra tampoco suma pases en sus vueltas solas`() {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val reloj = TestCoroutineScheduler()
             val falso = f.conReloj(reloj)
             io.mockk.every { f.drawer.cierreQueEspera() } returns cierreDe("caja-B")
             f.service.servidorContesta = { true }
-            runBlocking { f.venta("venta-B", caja = "caja-B") }
+            val b = runBlocking { f.venta("venta-B", caja = "caja-B") }
             falso.rechazosDelCamino["venta-B"] = 408
             runBlocking { f.service.primera() }
+            f.avanzar(reloj, 2_000L); f.avanzar(reloj, 4_000L)
+            assertEquals(3, f.intentos(b))
             io.mockk.verify(exactly = 1) { f.drawer.solicitarPaseConServidor(listOf(cierreDe("caja-B"))) }
             f.service.stop()
         }
@@ -1070,7 +1073,10 @@ class Q16VentaSinRedTest {
             f.avanzar(reloj, 500L)
             io.mockk.every { f.storage.generacion } returns 1L // cierre automático y otra persona entra
             val envios = falso.de("orders").size
+            io.mockk.clearMocks(f.drawer, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
             runBlocking { f.service.start(); f.service.esperarSincronizacionActualQ16() } // `AppState.onLoginSuccess` de quien entró
+            // La pasada de quien entró arrancó ya (empieza por el cajón), no al vencer la espera de la anterior.
+            io.mockk.coVerify(exactly = 1) { f.drawer.sincronizarCajonPrimero() }
             assertEquals("la pausa se respeta también para quien entró", envios, falso.de("orders").size)
             f.avanzar(reloj, 1_499L)
             assertEquals(envios, falso.de("orders").size)
