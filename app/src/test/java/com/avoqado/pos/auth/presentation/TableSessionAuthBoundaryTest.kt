@@ -94,6 +94,28 @@ class TableSessionAuthBoundaryTest {
             assertFalse(restore().saldoSinRedConocido)
         } finally { app.viewModelScope.cancel() }
     }
+    @Test fun `al cerrarse la sesión del aparato se vacían lista y cajita y el secreto se queda`() = runTest {
+        // hz:45c542ef:D1: la lista y los PINs no sobreviven a la sesión del aparato; la activación de la caja sí.
+        val almacen = com.avoqado.pos.dactilar.AlmacenEnMemoria().apply {
+            escribir(com.avoqado.pos.dactilar.LlavesDactilares.lista(venue), "lista")
+            escribir(com.avoqado.pos.dactilar.LlavesDactilares.pines(venue), "pines")
+            escribir(com.avoqado.pos.dactilar.LlavesDactilares.caja(venue), "secreto")
+        }
+        val sincronizador = mockk<com.avoqado.pos.dactilar.SincronizadorDeHuellas>(relaxed = true)
+        val app = createAppState(storage, tableCoordinator, true, {}, {}, {}, onOutboxStart = {},
+            sincronizadorDeHuellas = sincronizador, almacenDactilar = almacen)
+        try {
+            advanceUntilIdle()
+            io.mockk.verify { sincronizador.arrancar(venue) }
+
+            invalidated.emit(1L); runCurrent()
+
+            io.mockk.verify { sincronizador.detener() }
+            assertNull(almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.lista(venue)))
+            assertNull(almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.pines(venue)))
+            assertEquals("secreto", almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.caja(venue)))
+        } finally { app.viewModelScope.cancel() }
+    }
     private fun createAppState(
         ownedStorage: SecureStorage,
         tableCoordinator: TableSyncCoordinator,
@@ -109,6 +131,8 @@ class TableSessionAuthBoundaryTest {
             mockk<com.avoqado.pos.printing.routing.PrintConfigRepository>(relaxed = true) {
                 every { config } returns MutableStateFlow(com.avoqado.pos.printing.routing.PrintConfig())
             },
+        sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
+        almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
     ): AppState {
         val secureStorage = ownedStorage
         val authRepository = mockk<AuthRepository>(relaxed = true) {
@@ -172,6 +196,8 @@ class TableSessionAuthBoundaryTest {
             venueSwitchState = mockk<VenueSwitchState>(relaxed = true),
             connectivityMonitor = connectivityMonitor,
             printConfigRepository = printConfigRepository,
+            sincronizadorDeHuellas = sincronizadorDeHuellas,
+            almacenDactilar = almacenDactilar,
         )
     }
 

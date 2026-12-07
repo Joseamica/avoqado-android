@@ -16,14 +16,21 @@ object LlavesDactilares {
     fun lista(venueId: String) = "lista:$venueId"
     fun pines(venueId: String) = "pines:$venueId"
 
-    /** El secreto con que el SERVIDOR reconoce a ESTA caja. Vaciar el almacén lo borra. */
+    /**
+     * El secreto con que el SERVIDOR reconoce a ESTA caja en esa sucursal. [AlmacenDactilar.vaciar] lo conserva (la activación vive
+     * en el SERVIDOR); sólo lo escribe y lo borra `DactilarRepository` (al activar y con un `HUELLA_APARATO` de esa sucursal).
+     */
     fun caja(venueId: String) = "caja:$venueId"
+
+    /** Lo que [AlmacenDactilar.vaciar] no borra: el lector y el secreto de cada sucursal. */
+    fun seConserva(llave: String) = llave == LECTOR_RUTA || llave.startsWith("caja:")
 }
 
 /**
  * Lo que esta caja guarda de las huellas (la lista de la sucursal, la cajita de PINs, el secreto de la caja y su lector). Es del
- * APARATO, no de quien entró: `saveLogin`, cambiar de usuario y el candado no lo tocan. Sólo se vacía al terminar la sesión del
- * aparato, al cambiar de sucursal o con un rechazo definitivo del SERVIDOR.
+ * APARATO, no de quien entró: `saveLogin`, cambiar de usuario y el candado no lo tocan. La lista y la cajita sólo se vacían al terminar
+ * la sesión del aparato, al cambiar de sucursal o con un rechazo definitivo del SERVIDOR; el lector y el secreto de cada sucursal
+ * sobreviven a eso ([LlavesDactilares.seConserva]).
  *
  * 🔴 La [epoca] sube SÓLO en [vaciar]. Toda escritura que empezó en una época y termina en otra (una descarga lenta, un PIN que se
  * confirma justo al cerrar la sesión) no escribe: [escribirEnEpoca]. Nunca se usa la generación de la sesión: `saveLogin` la sube
@@ -37,7 +44,7 @@ interface AlmacenDactilar {
 
     fun epoca(): Long
 
-    /** Borra todo menos [LlavesDactilares.LECTOR_RUTA] y sube la época. */
+    /** Borra las listas y las cajitas (todo menos lo que [LlavesDactilares.seConserva]: el lector y cada secreto) y sube la época. */
     fun vaciar()
 
     /** [escribir] sólo si [epocaEsperada] sigue siendo la del almacén. La versión real lo hace sin que un [vaciar] se meta entre las dos cosas. */
@@ -59,8 +66,8 @@ interface AlmacenDactilar {
  *   si quedó.
  * - Un archivo que no se pudo abrir NO se da por perdido hasta reiniciar: se vuelve a intentar en el siguiente acceso, con una
  *   pausa corta ([PAUSA_TRAS_FALLAR_AL_ABRIR_MS]), porque en WINDOWS un antivirus que sostiene el archivo es cosa de unos segundos.
- * - Un [vaciar] que no llegó al disco deja la época arriba, hace que [leer] no devuelva nada de lo viejo (menos el lector) y se
- *   reintenta en la siguiente escritura, antes de ella ([disponible] dice false mientras tanto).
+ * - Un [vaciar] que no llegó al disco deja la época arriba, hace que [leer] no devuelva nada de lo viejo (menos lo que se conserva)
+ *   y se reintenta en la siguiente escritura, antes de ella ([disponible] dice false mientras tanto).
  */
 class AlmacenDactilarCifrado internal constructor(
     private val ahora: () -> Long = System::currentTimeMillis,
@@ -85,7 +92,7 @@ class AlmacenDactilarCifrado internal constructor(
     override val disponible: Boolean get() = !vaciadoSinConfirmar && prefs() != null
 
     override fun leer(llave: String): String? {
-        if (vaciadoSinConfirmar && llave != LlavesDactilares.LECTOR_RUTA) return null   // lo viejo sigue en el disco: no se lee
+        if (vaciadoSinConfirmar && !LlavesDactilares.seConserva(llave)) return null   // lo viejo sigue en el disco: no se lee
         return try {
             prefs()?.getString(llave, null)
         } catch (e: Exception) {
@@ -157,14 +164,14 @@ class AlmacenDactilarCifrado internal constructor(
     /** Si un vaciado quedó a medias, se termina ANTES de escribir; si todavía no puede, no se escribe encima de lo viejo. */
     private fun listoParaEscribir(): Boolean = !vaciadoSinConfirmar || vaciarEnElDisco()
 
-    /** Borra todo menos el lector y deja la época, en UN solo commit. Con el candado tomado. */
+    /** Borra todo menos lo que se conserva y deja la época, en UN solo commit. Con el candado tomado. */
     private fun vaciarEnElDisco(): Boolean {
         val p = prefs()
         val quedo = p != null && try {
             cargarEpoca()
-            val lector = p.getString(LlavesDactilares.LECTOR_RUTA, null)
+            val conservar = p.all.filterKeys(LlavesDactilares::seConserva)
             val editor = p.edit().clear().putLong(LlavesDactilares.EPOCA, epocaActual)   // clear() va antes que los put
-            if (lector != null) editor.putString(LlavesDactilares.LECTOR_RUTA, lector)
+            conservar.forEach { (llave, valor) -> if (valor is String) editor.putString(llave, valor) }
             editor.commit()
         } catch (e: Exception) {
             false

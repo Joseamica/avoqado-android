@@ -338,13 +338,13 @@ class HuellasDeLaSucursalTest {
         assertTrue(h.identificar(venue, sonda) is Identificacion.Persona)
         p.commitFalla = true
 
-        real.vaciar()   // HUELLA_APARATO, y el disco no contesta
+        real.vaciar()   // se cerró la sesión del aparato, y el disco no contesta
 
         assertEquals(emptyList<HuellaDeLaSucursal>(), h.de(venue))
         assertEquals(0, h.version(venue))
         assertEquals("la caja ya no reconoce dedos", Identificacion.NoReconocida, h.identificar(venue, sonda))
         assertNull("ni escribe el PIN de nadie", laCajita.pinDe(venue, "sv-a", "rev-a"))
-        assertNull(real.leer(LlavesDactilares.caja(venue)))
+        assertEquals("el secreto de la caja no se vacía", "secreto", real.leer(LlavesDactilares.caja(venue)))
         assertEquals("y «Lector de huellas» no dice que todo está bien", NoSePudoGuardar, h.estado.value)
         assertFalse("sin disco no se guarda otra lista", h.reemplazar(venue, 4, listOf(huella("b", listOf(1))), 1, real.epoca()))
         assertEquals(NoSePudoGuardar, h.estado.value)
@@ -354,9 +354,9 @@ class HuellasDeLaSucursalTest {
 
         assertEquals(Bien, h.estado.value)
         assertEquals(listOf("sv-b"), h.de(venue).map { it.staffVenueId })
-        assertNull("lo viejo se terminó de borrar al volver el disco", real.leer(LlavesDactilares.caja(venue)))
-        assertNull(laCajita.pinDe(venue, "sv-a", "rev-a"))
-        assertNull(AlmacenDactilarCifrado { p.reiniciar().prefs }.leer(LlavesDactilares.caja(venue)))
+        assertNull("lo viejo se terminó de borrar al volver el disco", laCajita.pinDe(venue, "sv-a", "rev-a"))
+        assertNull(AlmacenDactilarCifrado { p.reiniciar().prefs }.leer(LlavesDactilares.pines(venue)))
+        assertEquals("menos el secreto de la caja", "secreto", AlmacenDactilarCifrado { p.reiniciar().prefs }.leer(LlavesDactilares.caja(venue)))
     }
 
     @Test fun `un almacen que no abre dice que no se pudo guardar, y cuando abre vuelve todo a la normalidad`() {

@@ -31,6 +31,10 @@ class AlmacenDactilarEnElInyectorTest {
             val almacen = inyector.getInstance(AlmacenDactilar::class.java)
             assertIs<AlmacenDactilarCifrado>(almacen)
             assertSame(almacen, inyector.getInstance(AlmacenDactilar::class.java), "es @Singleton")
+            // Lo que habla con el SERVIDOR (activar, repartir, registrar, quitar) se arma con el inyector real, una sola vez.
+            val sincronizador = inyector.getInstance(com.avoqado.pos.dactilar.SincronizadorDeHuellas::class.java)
+            assertSame(sincronizador, inyector.getInstance(com.avoqado.pos.dactilar.SincronizadorDeHuellas::class.java))
+            assertSame(sincronizador.caja, inyector.getInstance(com.avoqado.pos.dactilar.DactilarRepository::class.java).caja)
             val huella = HuellaDeLaSucursal(
                 "sv-1", "st-1", "Cajera de prueba", "CASHIER", "rev-1", ParametrosDactilares.FORMATO,
                 listOf(Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3))),

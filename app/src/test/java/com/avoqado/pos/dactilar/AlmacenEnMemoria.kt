@@ -1,12 +1,24 @@
 package com.avoqado.pos.dactilar
 
-/** Un [AlmacenDactilar] de prueba: lo que guarda es su mapa, y `guarda = false` es el disco que se niega. */
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Un [AlmacenDactilar] de prueba: lo que guarda es su mapa, `guarda = false` es el disco que se niega y `abierto = false` el archivo
+ * que no se pudo abrir ([disponible]). El mapa aguanta que el «SERVIDOR» de una prueba lo toque desde su hilo a media petición.
+ */
 internal class AlmacenEnMemoria : AlmacenDactilar {
-    val datos = mutableMapOf<String, String>()
+    val datos: MutableMap<String, String> = ConcurrentHashMap()
     var guarda = true
+    var abierto = true
+
+    @Volatile
     var escrituras = 0
         private set
+
+    @Volatile
     private var epocaActual = 0L
+
+    override val disponible: Boolean get() = abierto
 
     override fun leer(llave: String): String? = datos[llave]
 
@@ -20,7 +32,7 @@ internal class AlmacenEnMemoria : AlmacenDactilar {
     override fun epoca(): Long = epocaActual
 
     override fun vaciar() {
-        datos.keys.removeAll { it != LlavesDactilares.LECTOR_RUTA }   // el lector es de la computadora: se conserva
+        datos.keys.removeAll { !LlavesDactilares.seConserva(it) }   // el lector y el secreto de cada sucursal se quedan
         epocaActual++
     }
 }

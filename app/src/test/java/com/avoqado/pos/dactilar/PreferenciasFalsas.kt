@@ -20,6 +20,7 @@ internal class PreferenciasFalsas(val disco: MutableMap<String, Any> = mutableMa
     val prefs: SharedPreferences = mockk<SharedPreferences>().also { p ->
         every { p.getString(any(), any()) } answers { memoria[firstArg()] as String? ?: secondArg() }
         every { p.getLong(any(), any()) } answers { memoria[firstArg()] as Long? ?: secondArg() }
+        every { p.all } answers { memoria.toMap() }
         every { p.edit() } answers {
             val cambios = mutableMapOf<String, Any?>() // null = borrar
             var limpiar = false

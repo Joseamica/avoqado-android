@@ -1,0 +1,220 @@
+package com.avoqado.pos.dactilar
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.SocketPolicy
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/** La caja baja la lista de huellas de la sucursal: sola cada minuto con el lector listo, o cuando alguien la pide (hz:45c542ef:D1). */
+class SincronizadorDeHuellasTest {
+    private val s = ServidorDeHuellas()
+    private val almacen = AlmacenEnMemoria()
+    private val huellas = HuellasDeLaSucursal(almacen, SinComparar, CajitaDePines(almacen))
+    private val repo = DactilarRepository(s.api(), almacen)
+    private val lector = LectorDePrueba()
+    private var t = 1_000_000L
+    private val alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sinc = SincronizadorDeHuellas(repo, huellas, almacen, lector, reloj = { t }, alcance = alcance)
+    private val v1 = "v1"
+
+    @After
+    fun apagar() {
+        sinc.detener()
+        alcance.cancel()
+        s.apagar()
+    }
+
+    private object SinComparar : ComparadorDeHuellas {
+        override fun plantilla(img: ImagenDeHuella): ByteArray = error("no se usa")
+        override fun puntaje(a: ByteArray, b: ByteArray): Double = error("no se usa")
+    }
+
+    private class LectorDePrueba : LectorDeHuellas {
+        override val estado = MutableStateFlow<EstadoDelLector>(EstadoDelLector.SinLector)
+        override suspend fun capturar(timeoutMs: Long): ImagenDeHuella? = null
+    }
+
+    private fun huella(id: String) =
+        HuellaDeLaSucursal("sv-$id", "st-$id", "Persona $id", "CASHIER", "rev-$id", ParametrosDactilares.FORMATO, listOf("AQ=="))
+
+    private fun huellaJson(id: String) =
+        """{"staffVenueId":"sv-$id","staffId":"st-$id","nombre":"Persona $id","rol":"CASHIER","revision":"rev-$id",""" +
+            """"formato":"${ParametrosDactilares.FORMATO}","plantillas":["AQ=="]}"""
+
+    private fun lista(version: Int, vararg ids: String, total: Int = ids.size) =
+        ServidorDeHuellas.bien("""{"version":$version,"total":$total,"huellas":[${ids.joinToString(",") { huellaJson(it) }}]}""")
+
+    /** Una caja activada con la lista [version] ya guardada. */
+    private fun cajaCon(version: Int, vararg ids: String) {
+        almacen.escribir(LlavesDactilares.caja(v1), "secreto-1")
+        assertTrue(huellas.reemplazar(v1, version, ids.map(::huella), ids.size, almacen.epoca()))
+    }
+
+    private fun ids() = huellas.foto(v1).huellas.map { it.staffVenueId }
+
+    @Test fun `con la misma versión no reemplaza nada`() = runBlocking {
+        cajaCon(3, "a")
+        val escrituras = almacen.escrituras
+        s.contesta(ServidorDeHuellas.bien("""{"version":3,"sinCambios":true}"""))
+
+        assertTrue("la lista de la caja está al día", sinc.pedirAhora(v1))
+
+        val pedido = s.pedido()
+        assertEquals("/api/v1/mobile/venues/v1/dactilar?version=3", pedido.path)
+        assertEquals("secreto-1", pedido.getHeader(DactilarRepository.ENCABEZADO_CAJA))
+        assertEquals(escrituras, almacen.escrituras)
+        assertEquals(3, huellas.version(v1))
+        assertEquals(EstadoDeLaCaja.Activada, sinc.caja.value)
+    }
+
+    @Test fun `con otra versión reemplaza la lista`() = runBlocking {
+        cajaCon(3, "a")
+        s.contesta(lista(4, "a", "b"))
+
+        assertTrue(sinc.pedirAhora(v1))
+
+        assertEquals(4, huellas.version(v1))
+        assertEquals(listOf("sv-a", "sv-b"), ids())
+    }
+
+    @Test fun `una lista que no trae todas las que contó el SERVIDOR no se sella`() = runBlocking {
+        cajaCon(3, "a")
+        s.contesta(lista(5, "a", total = 2))
+
+        assertFalse(sinc.pedirAhora(v1))
+
+        assertEquals("se queda con la que tenía y la vuelve a pedir", 3, huellas.version(v1))
+    }
+
+    @Test fun `pedirAhora no pregunta dos veces en 30 s salvo forzar`() = runBlocking {
+        cajaCon(3, "a")
+        repeat(3) { s.contesta(ServidorDeHuellas.bien("""{"version":3,"sinCambios":true}""")) }
+
+        assertTrue(sinc.pedirAhora(v1))
+        t += ParametrosDactilares.REFRESCO_AL_FALLAR_MS - 1
+        assertFalse(sinc.pedirAhora(v1))
+        assertEquals(1, s.servidor.requestCount)
+
+        assertTrue("forzar sí pregunta", sinc.pedirAhora(v1, forzar = true))
+        assertEquals(2, s.servidor.requestCount)
+
+        t += ParametrosDactilares.REFRESCO_AL_FALLAR_MS
+        assertTrue(sinc.pedirAhora(v1))
+        assertEquals(3, s.servidor.requestCount)
+    }
+
+    @Test fun `sin red se queda con lo que tenía`() = runBlocking {
+        cajaCon(3, "a")
+        sinc.arrancar(v1)   // la sesión arranca (sin lector listo no sondea solo)
+        s.contesta(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+
+        assertFalse("no contestó", sinc.pedirAhora(v1))
+
+        assertEquals("se queda con su versión", 3, huellas.version(v1))
+        assertEquals("y con su lista", listOf("sv-a"), ids())
+        assertEquals("sin red sigue activada: reconoce con su lista", EstadoDeLaCaja.Activada, sinc.caja.value)
+    }
+
+    @Test fun `una caja sin activar no pregunta`() = runBlocking {
+        assertFalse(sinc.pedirAhora(v1))
+
+        assertNull(s.servidor.takeRequest(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun `HUELLA_APARATO borra lista y cajita en ese momento`() = runBlocking {
+        cajaCon(3, "a")
+        CajitaDePines(almacen).guardarSiEsSuyo(v1, huella("a"), "1234", QuienEntro.Staff("st-a"), almacen.epoca())
+        s.contesta(ServidorDeHuellas.rechazo("HUELLA_APARATO", ServidorDeHuellas.APARATO))
+
+        assertFalse(sinc.pedirAhora(v1))
+
+        assertEquals(emptyList<String>(), ids())
+        assertNull(CajitaDePines(almacen).pinDe(v1, "sv-a", "rev-a"))
+        assertEquals("la línea del dedo ya no se enseña", EstadoDeLaCaja.SinActivar, sinc.caja.value)
+    }
+
+    @Test fun `HUELLA_NO_DISPONIBLE deja la caja sin huellas y conserva el secreto`() = runBlocking {
+        cajaCon(3, "a")
+        s.contesta(ServidorDeHuellas.rechazo("HUELLA_NO_DISPONIBLE", ServidorDeHuellas.NO_DISPONIBLE))
+
+        assertFalse(sinc.pedirAhora(v1))
+
+        assertEquals(emptyList<String>(), ids())
+        assertEquals(EstadoDeLaCaja.NoDisponible, sinc.caja.value)
+        assertEquals("secreto-1", almacen.leer(LlavesDactilares.caja(v1)))
+
+        s.contesta(lista(4, "a"))
+        assertTrue("al volver la llave del SERVIDOR baja la lista sin reactivar", sinc.pedirAhora(v1, forzar = true))
+        assertEquals(listOf("sv-a"), ids())
+        assertEquals(EstadoDeLaCaja.Activada, sinc.caja.value)
+    }
+
+    @Test fun `una descarga que termina después de cambiar de sucursal no escribe`() = runBlocking {
+        cajaCon(3, "a")
+        s.contesta {
+            almacen.vaciar()   // se cambió de sucursal mientras bajaba
+            lista(4, "a", "b")
+        }
+
+        assertFalse(sinc.pedirAhora(v1))
+
+        assertNull(almacen.leer(LlavesDactilares.lista(v1)))
+        assertEquals(emptyList<String>(), ids())
+    }
+
+    @Test fun `nunca dos descargas a la vez`() = runBlocking {
+        cajaCon(3, "a")
+        val enVuelo = AtomicInteger()
+        val maximo = AtomicInteger()
+        val soltar = CountDownLatch(1)
+        repeat(2) {
+            s.contesta {
+                maximo.accumulateAndGet(enVuelo.incrementAndGet()) { a, b -> maxOf(a, b) }
+                soltar.await(5, TimeUnit.SECONDS)
+                enVuelo.decrementAndGet()
+                lista(4, "a", "b")
+            }
+        }
+
+        val dos = List(2) { async(Dispatchers.IO) { sinc.pedirAhora(v1, forzar = true) } }
+        assertNotNull(s.servidor.takeRequest(5, TimeUnit.SECONDS))
+        assertNull("la segunda espera a que termine la primera", s.servidor.takeRequest(300, TimeUnit.MILLISECONDS))
+        soltar.countDown()
+        dos.awaitAll()
+
+        assertEquals(2, s.servidor.requestCount)
+        assertEquals(1, maximo.get())
+        assertEquals(4, huellas.version(v1))
+    }
+
+    @Test fun `sólo sondea con el lector listo`() = runBlocking {
+        cajaCon(3, "a")
+        s.contesta(ServidorDeHuellas.bien("""{"version":3,"sinCambios":true}"""))
+
+        sinc.arrancar(v1)
+        assertEquals("al arrancar usa su lista guardada: activada aun sin red", EstadoDeLaCaja.Activada, sinc.caja.value)
+        assertNull("sin lector no pregunta", s.servidor.takeRequest(300, TimeUnit.MILLISECONDS))
+
+        lector.estado.value = EstadoDelLector.Listo
+        assertNotNull("con el lector listo, pregunta enseguida", s.servidor.takeRequest(5, TimeUnit.SECONDS))
+
+        sinc.arrancar(v1)   // otra vez la misma sucursal: no vuelve a empezar
+        assertNull(s.servidor.takeRequest(300, TimeUnit.MILLISECONDS))
+    }
+}

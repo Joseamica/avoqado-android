@@ -73,6 +73,10 @@ class AppState @Inject constructor(
     private val maquinaDeEfectivo: com.avoqado.pos.maquina.MaquinaDeEfectivo? = null,
     /** hz:52819893:D4: los cambios por entregar de las mesas se olvidan al cerrar la sesión. Default para las pruebas de JVM. */
     private val avisosDeCambioDeMesa: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+    /** Huella (hz:45c542ef:D1): baja la lista de la sucursal mientras hay sesión. Default para las pruebas de JVM. */
+    private val sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
+    /** Huella: la lista y los PINs se vacían al terminar la sesión del aparato (el secreto de la caja se queda). Default para las pruebas de JVM. */
+    private val almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
 ) : ViewModel() {
 
     /**
@@ -219,6 +223,8 @@ class AppState @Inject constructor(
             // sucursal sólo cambia a cuál apunta. Su lazo atrapa todo menos la cancelación (N6: al cerrar sesión no hay
             // «tropezó» falso).
             if (::replayDeEntregasKds.isInitialized) replayDeEntregasKds.iniciar(viewModelScope, venueId)
+            // Huella (hz:45c542ef:D1): la lista de la sucursal se baja sola con el lector listo. Idempotente por venue.
+            sincronizadorDeHuellas?.arrancar(venueId)
         }
     }
 
@@ -351,6 +357,9 @@ class AppState @Inject constructor(
                 tableSyncCoordinator.onSessionInvalidated()
                 stopInventorySync()
                 detenerRedLocal()
+                // Huella (hz:45c542ef:D1): la lista y los PINs no sobreviven a la sesión del aparato; el secreto de la caja sí.
+                sincronizadorDeHuellas?.detener()
+                almacenDactilar?.vaciar()
                 _isLoggedIn.value = false
                 notifyDeviceSessionChanged()
             }

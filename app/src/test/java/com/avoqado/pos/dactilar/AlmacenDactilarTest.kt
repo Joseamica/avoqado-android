@@ -32,26 +32,43 @@ class AlmacenDactilarTest {
         assertNull(p.reiniciar().prefs.getString("lista:v1", null))
     }
 
-    @Test fun `vaciar borra todo, también el secreto de la caja, menos el lector, y sube la época`() {
+    @Test fun `vaciar borra listas y cajitas y sube la época`() {
         val p = PreferenciasFalsas()
         val almacen = AlmacenDactilarCifrado { p.prefs }
         almacen.escribir(LlavesDactilares.lista("v1"), "lista")
         almacen.escribir(LlavesDactilares.pines("v1"), "pines")
-        almacen.escribir(LlavesDactilares.caja("v1"), "secreto")
-        almacen.escribir(LlavesDactilares.LECTOR_RUTA, "ruta")
+        almacen.escribir(LlavesDactilares.lista("v2"), "lista 2")
         val antes = almacen.epoca()
 
         almacen.vaciar()
 
-        listOf(LlavesDactilares.lista("v1"), LlavesDactilares.pines("v1"), LlavesDactilares.caja("v1"))
+        listOf(LlavesDactilares.lista("v1"), LlavesDactilares.pines("v1"), LlavesDactilares.lista("v2"))
             .forEach { assertNull(it, almacen.leer(it)) }
-        assertEquals("el lector es de la computadora, no de la sesión", "ruta", almacen.leer(LlavesDactilares.LECTOR_RUTA))
         assertEquals(antes + 1, almacen.epoca())
         val reabierto = AlmacenDactilarCifrado { p.reiniciar().prefs }
         assertEquals("la época se guarda: sobrevive a cerrar la app", antes + 1, reabierto.epoca())
-        assertEquals("y el lector también", "ruta", reabierto.leer(LlavesDactilares.LECTOR_RUTA))
         assertNull(reabierto.leer(LlavesDactilares.lista("v1")))
         assertTrue("escribir después de vaciar sí funciona", almacen.escribir("lista:v1", "otra"))
+    }
+
+    @Test fun `vaciar conserva el secreto de cada sucursal y el lector`() {
+        val p = PreferenciasFalsas()
+        val almacen = AlmacenDactilarCifrado { p.prefs }
+        almacen.escribir(LlavesDactilares.caja("v1"), "secreto 1")
+        almacen.escribir(LlavesDactilares.caja("v2"), "secreto 2")
+        almacen.escribir(LlavesDactilares.LECTOR_RUTA, "ruta")
+        almacen.escribir(LlavesDactilares.lista("v1"), "lista")
+
+        almacen.vaciar()   // se cerró la sesión del aparato o se cambió de sucursal: la caja sigue activada en el SERVIDOR
+
+        assertEquals("secreto 1", almacen.leer(LlavesDactilares.caja("v1")))
+        assertEquals("secreto 2", almacen.leer(LlavesDactilares.caja("v2")))
+        assertEquals("el lector es de la computadora, no de la sesión", "ruta", almacen.leer(LlavesDactilares.LECTOR_RUTA))
+        val reabierto = AlmacenDactilarCifrado { p.reiniciar().prefs }
+        assertEquals("y sobreviven a cerrar la app", "secreto 1", reabierto.leer(LlavesDactilares.caja("v1")))
+        assertEquals("secreto 2", reabierto.leer(LlavesDactilares.caja("v2")))
+        assertEquals("ruta", reabierto.leer(LlavesDactilares.LECTOR_RUTA))
+        assertNull(reabierto.leer(LlavesDactilares.lista("v1")))
     }
 
     @Test fun `vaciar sin lector elegido tampoco inventa uno`() {
@@ -142,7 +159,7 @@ class AlmacenDactilarTest {
         assertEquals("la época sube aunque el disco no conteste", antes + 1, almacen.epoca())
         assertFalse(almacen.disponible)
         assertNull("lo viejo sigue en el disco y no se lee", almacen.leer(LlavesDactilares.lista("v1")))
-        assertNull(almacen.leer(LlavesDactilares.caja("v1")))
+        assertEquals("el secreto de la caja no se vacía: se sigue leyendo", "secreto viejo", almacen.leer(LlavesDactilares.caja("v1")))
         assertEquals("el lector no se vació y se sigue leyendo", "ruta", almacen.leer(LlavesDactilares.LECTOR_RUTA))
         assertFalse("sigue sin disco: no se escribe encima de lo viejo", almacen.escribir(LlavesDactilares.lista("v1"), "nueva"))
         assertFalse(almacen.escribirEnEpoca(almacen.epoca(), LlavesDactilares.lista("v1"), "nueva"))
@@ -152,9 +169,9 @@ class AlmacenDactilarTest {
 
         assertTrue(almacen.disponible)
         assertEquals("nueva", almacen.leer(LlavesDactilares.lista("v1")))
-        assertNull("el secreto viejo se fue con el vaciado", almacen.leer(LlavesDactilares.caja("v1")))
+        assertEquals("el secreto se quedó al terminar el vaciado", "secreto viejo", almacen.leer(LlavesDactilares.caja("v1")))
         val reabierto = AlmacenDactilarCifrado { p.reiniciar().prefs }
-        assertNull("y tampoco vuelve al reiniciar", reabierto.leer(LlavesDactilares.caja("v1")))
+        assertEquals("y sigue al reiniciar", "secreto viejo", reabierto.leer(LlavesDactilares.caja("v1")))
         assertEquals("nueva", reabierto.leer(LlavesDactilares.lista("v1")))
         assertEquals("ruta", reabierto.leer(LlavesDactilares.LECTOR_RUTA))
         assertEquals(antes + 1, reabierto.epoca())
@@ -208,7 +225,7 @@ class AlmacenDactilarTest {
     }
 
     @Test fun `con el archivo cerrado, escribir dice false y vaciar sube la época y se termina cuando abre`() {
-        val p = PreferenciasFalsas(mutableMapOf("lista:v1" to "uno", "caja:v1" to "secreto", "epoca" to 5L))
+        val p = PreferenciasFalsas(mutableMapOf("lista:v1" to "uno", "pines:v1" to "pines", "caja:v1" to "secreto", "epoca" to 5L))
         var t = 0L
         var fallaAlAbrir = true
         val almacen = AlmacenDactilarCifrado(ahora = { t }) { if (fallaAlAbrir) error("ocupado") else p.prefs }
@@ -225,7 +242,8 @@ class AlmacenDactilarTest {
 
         assertTrue(almacen.disponible)
         assertEquals("nueva", almacen.leer("lista:v1"))
-        assertNull("lo que había en el disco antes del vaciado ya no está", almacen.leer("caja:v1"))
+        assertNull("lo que había en el disco antes del vaciado ya no está", almacen.leer("pines:v1"))
+        assertEquals("menos el secreto de la caja", "secreto", almacen.leer("caja:v1"))
         assertTrue("la época nunca baja de la que ya estaba en el disco", almacen.epoca() >= 5L)
     }
 }
