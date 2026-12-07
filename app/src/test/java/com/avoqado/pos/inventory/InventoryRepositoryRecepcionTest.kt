@@ -4,16 +4,23 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
 import com.avoqado.pos.inventory.data.RecepcionEnDuda
+import com.avoqado.pos.inventory.data.RecepcionRechazada
 import com.avoqado.pos.inventory.data.RecepcionYaResuelta
+import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
+import com.avoqado.pos.inventory.data.local.PurchaseOrderEntity
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -31,6 +38,7 @@ import java.util.concurrent.TimeUnit
 class InventoryRepositoryRecepcionTest {
     private val server = MockWebServer()
     private lateinit var repo: InventoryRepository
+    private val purchaseOrderDao = mockk<PurchaseOrderDao>(relaxed = true)
 
     // hz:b269897f:D1: cada renglón lleva los «Ya recibidos» que vio ALMACÉN al capturar.
     private val dos = listOf(ReceiveItemRequest(purchaseOrderItemId = "item-1", receivedQuantity = 2, quantityReceivedBefore = 0))
@@ -48,7 +56,7 @@ class InventoryRepositoryRecepcionTest {
             .readTimeout(1, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
             .build()
-        repo = InventoryRepository(secure, client, mockk(relaxed = true), mockk(relaxed = true))
+        repo = InventoryRepository(secure, client, purchaseOrderDao, mockk(relaxed = true))
     }
 
     @After
@@ -144,7 +152,7 @@ class InventoryRepositoryRecepcionTest {
         assertEquals("Ese envío ya había entrado con otras cantidades. Revisa «Ya recibidos».", r.exceptionOrNull()!!.message)
         assertNull(repo.recepcionesPendientes.value["po-1"])
         // Sólo «La orden cambió» deja captura para proponer (hz:b269897f:D1).
-        assertNull(repo.tomarRecepcionRechazada("po-1"))
+        assertNull(repo.recepcionRechazada("po-1"))
     }
 
     @Test
@@ -178,9 +186,10 @@ class InventoryRepositoryRecepcionTest {
         assertTrue(r.exceptionOrNull() is RecepcionYaResuelta)
         assertEquals("La orden cambió. Vuelve a abrirla.", r.exceptionOrNull()!!.message)
         assertNull(repo.recepcionesPendientes.value["po-1"])
-        // Lo que viajó (el envío en duda), no lo que trajo el segundo toque; y se toma una sola vez.
-        assertEquals(dos, repo.tomarRecepcionRechazada("po-1"))
-        assertNull(repo.tomarRecepcionRechazada("po-1"))
+        // Lo que viajó (el envío en duda), no lo que trajo el segundo toque. Leerla no la gasta: cerrar y volver a abrir la
+        // hoja la propone igual (codex r5 #4).
+        assertEquals(dos, repo.recepcionRechazada("po-1")!!.items)
+        assertEquals(dos, repo.recepcionRechazada("po-1")!!.items)
     }
 
     @Test
@@ -193,7 +202,7 @@ class InventoryRepositoryRecepcionTest {
         server.enqueue(MockResponse().setBody("""{"success":true}"""))
         listaDeOrdenes()
         assertTrue(repo.receivePurchaseOrder("po-1", tres).isSuccess)
-        assertNull(repo.tomarRecepcionRechazada("po-1"))
+        assertNull(repo.recepcionRechazada("po-1"))
     }
 
     @Test
@@ -273,5 +282,66 @@ class InventoryRepositoryRecepcionTest {
         recepcion()
 
         assertEquals(2, repo.purchaseOrders.value.single().items.single().receivedQuantity)
+    }
+
+    private val ordenCambio = """{"message":"La orden cambió. Vuelve a abrirla.","code":"RECEIVE_ORDER_CHANGED"}"""
+
+    @Test
+    fun `D1 r5 3 si la recarga tras el 409 falla la captura no siembra la hoja`() = runBlocking {
+        server.enqueue(error(409, ordenCambio))
+        server.enqueue(MockResponse().setResponseCode(503))
+        repo.receivePurchaseOrder("po-1", dos)
+        recepcion()
+
+        assertEquals(RecepcionRechazada(dos, ordenAlDia = false), repo.recepcionRechazada("po-1"))
+    }
+
+    @Test
+    fun `D1 r5 3 con la recarga buena tras el 409 la captura siembra la hoja`() = runBlocking {
+        server.enqueue(error(409, ordenCambio))
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(1)}]}"""))
+        repo.receivePurchaseOrder("po-1", dos)
+        recepcion()
+
+        assertEquals(RecepcionRechazada(dos, ordenAlDia = true), repo.recepcionRechazada("po-1"))
+    }
+
+    @Test
+    fun `D1 r5 3 al abrir la hoja se vuelve a leer la orden y sin ella no hay orden con que proponer`() = runBlocking {
+        server.enqueue(error(409, ordenCambio))
+        server.enqueue(MockResponse().setResponseCode(503))
+        repo.receivePurchaseOrder("po-1", dos)
+        recepcion()
+        server.takeRequest(2, TimeUnit.SECONDS)
+
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertNull(repo.recargarOrdenRechazada("po-1"))
+        assertFalse(repo.recepcionRechazada("po-1")!!.ordenAlDia)
+
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(1)}]}"""))
+        assertEquals(1, repo.recargarOrdenRechazada("po-1")!!.items.single().receivedQuantity)
+        assertTrue(repo.recepcionRechazada("po-1")!!.ordenAlDia)
+    }
+
+    @Test
+    fun `D1 r5 3 sin red la recarga no se queda colgada en la copia del aparato`() = runBlocking {
+        // Room nunca termina su Flow: leerlo con collect dejaba «Enviando...» (y luego el botón) girando para siempre.
+        every { purchaseOrderDao.getByVenue(any()) } returns flow<List<PurchaseOrderEntity>> {
+            emit(emptyList())
+            awaitCancellation()
+        }
+        server.enqueue(error(409, ordenCambio))
+        // Corta la lectura de la lista ya enviada (en la conexión reusada, DISCONNECT_AT_START contestaría un 200 vacío).
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+
+        var inicio = System.nanoTime()
+        val r = withTimeoutOrNull(5_000) { repo.receivePurchaseOrder("po-1", dos) }
+        assertTrue("tardó ${(System.nanoTime() - inicio) / 1_000_000} ms", System.nanoTime() - inicio < 2_000_000_000L)
+        assertTrue(r!!.exceptionOrNull() is RecepcionYaResuelta)
+
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        inicio = System.nanoTime()
+        withTimeoutOrNull(5_000) { repo.recargarOrdenRechazada("po-1") }
+        assertTrue("tardó ${(System.nanoTime() - inicio) / 1_000_000} ms", System.nanoTime() - inicio < 2_000_000_000L)
     }
 }

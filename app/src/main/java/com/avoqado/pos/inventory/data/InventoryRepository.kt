@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -98,6 +99,12 @@ data class RecepcionPendiente(
  * La pantalla sale a la lista, ya recargada, para que nadie vuelva a confirmar con otro número (Codex 2a r4 #1 y #2).
  */
 class RecepcionYaResuelta(message: String) : Exception(message)
+
+/**
+ * Lo que el SERVIDOR rechazó con «La orden cambió» en una orden (hz:b269897f:D1). `ordenAlDia` = la lista se leyó bien DESPUÉS
+ * del 409: sólo entonces la hoja «Recibir» propone con la orden que se ve; si no, la vuelve a leer antes (codex r5 #3).
+ */
+data class RecepcionRechazada(val items: List<ReceiveItemRequest>, val ordenAlDia: Boolean)
 
 /** El envío puede haber entrado o no: se reintenta con el mismo número. */
 class RecepcionEnDuda : Exception(
@@ -1022,12 +1029,23 @@ class InventoryRepository @Inject constructor(
         _recepcionesPendientes.update { m -> if (m[poId]?.llave == llave) m - poId else m }
     }
 
-    // El cuerpo que el SERVIDOR rechazó con «La orden cambió», por orden (hz:b269897f:D1, codex r4 #2). Vive en memoria, como el
-    // envío en duda: la hoja «Recibir» de esa orden lo toma al abrirse para proponer lo capturado en los renglones que no cambiaron.
-    private val recepcionesRechazadas = java.util.concurrent.ConcurrentHashMap<String, List<ReceiveItemRequest>>()
+    // El cuerpo que el SERVIDOR rechazó con «La orden cambió», por orden (hz:b269897f:D1, codex r4 #2): la hoja «Recibir» lo propone
+    // en los renglones que no cambiaron. Vive en memoria, como el envío en duda, y sólo se va cuando una recepción de ESA orden
+    // sale bien: cerrar y volver a abrir la hoja, o salir de la orden, no lo gastan (codex r5 #4).
+    private val recepcionesRechazadas = java.util.concurrent.ConcurrentHashMap<String, RecepcionRechazada>()
 
-    /** Lo devuelve una sola vez: quien lo toma (la hoja al abrirse) se queda con él. */
-    fun tomarRecepcionRechazada(poId: String): List<ReceiveItemRequest>? = recepcionesRechazadas.remove(poId)
+    fun recepcionRechazada(poId: String): RecepcionRechazada? = recepcionesRechazadas[poId]
+
+    /**
+     * Vuelve a leer la lista para una orden cuya recarga falló tras «La orden cambió». Devuelve la orden recién leída, o null si
+     * no se pudo: con la vieja, la hoja propondría lo que otro ya recibió (codex r5 #3).
+     */
+    suspend fun recargarOrdenRechazada(poId: String): PurchaseOrder? {
+        if (fetchPurchaseOrders().isFailure) return null
+        val orden = _purchaseOrders.value.firstOrNull { it.id == poId } ?: return null
+        recepcionesRechazadas.computeIfPresent(poId) { _, r -> r.copy(ordenAlDia = true) }
+        return orden
+    }
 
     /** Reemplaza en la lista (y en Room) la orden que trae el acuse; si no se puede leer, se queda la recarga. */
     private suspend fun ponerOrdenDelAcuse(body: String) {
@@ -1122,9 +1140,12 @@ class InventoryRepository @Inject constructor(
             when (delServidor.optString("code")) {
                 "RECEIVE_KEY_REUSED", "RECEIVE_ORDER_CHANGED" -> {
                     soltarRecepcion(poId, pendiente.llave)
-                    // Lo que viajó (también el envío en duda que se repitió), para volver a proponerlo sin lo que cambió.
-                    if (delServidor.optString("code") == "RECEIVE_ORDER_CHANGED") recepcionesRechazadas[poId] = pendiente.items
-                    fetchPurchaseOrders()
+                    val recargada = fetchPurchaseOrders().isSuccess
+                    // Lo que viajó (también el envío en duda que se repitió), para volverlo a proponer sin lo que cambió. Con la
+                    // lista sin recargar, la hoja la vuelve a leer antes de proponer (codex r5 #3).
+                    if (delServidor.optString("code") == "RECEIVE_ORDER_CHANGED") {
+                        recepcionesRechazadas[poId] = RecepcionRechazada(pendiente.items, ordenAlDia = recargada)
+                    }
                     return Result.failure(
                         RecepcionYaResuelta(extractApiMessage(body, fallback = "La orden cambió. Vuelve a abrirla.")),
                     )
@@ -1148,9 +1169,9 @@ class InventoryRepository @Inject constructor(
     private suspend fun loadCachedPurchaseOrders() {
         val venueId = secureStorage.venueId ?: return
         try {
-            purchaseOrderDao.getByVenue(venueId).collect { entities ->
-                _purchaseOrders.value = entities.map { it.toDomain() }
-            }
+            // Una sola lectura: el Flow de Room nunca termina, y con collect toda recarga sin red se quedaba esperando para
+            // siempre (también la de «La orden cambió», hz:b269897f:D1 codex r5 #3).
+            _purchaseOrders.value = purchaseOrderDao.getByVenue(venueId).first().map { it.toDomain() }
         } catch (e: Exception) {
             Log.e("📦", "❌ Cache read error: ${e.message}")
         }

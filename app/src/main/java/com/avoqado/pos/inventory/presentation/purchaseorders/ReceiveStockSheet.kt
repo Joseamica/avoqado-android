@@ -67,7 +67,10 @@ fun renglonesQueCambiaron(order: PurchaseOrder, rechazado: List<ReceiveItemReque
 
 // MARK: - Receive Stock Sheet
 
-/** @param rechazado lo que el SERVIDOR rechazó con «La orden cambió» en esta orden, si hay (hz:b269897f:D1). */
+/**
+ * @param rechazado lo que el SERVIDOR rechazó con «La orden cambió» en esta orden, si hay (hz:b269897f:D1).
+ * @param sinRecargar tras ese 409 la orden no se pudo volver a leer: la hoja lo dice y no propone nada (codex r5 #3).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReceiveStockSheet(
@@ -75,7 +78,29 @@ fun ReceiveStockSheet(
     viewModel: InventoryViewModel,
     onDismiss: () -> Unit,
     rechazado: List<ReceiveItemRequest>? = null,
+    sinRecargar: Boolean = false,
 ) {
+    if (sinRecargar) {
+        AvoqadoModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            com.avoqado.pos.designsystem.components.ImmersiveWindow()
+            Column(modifier = Modifier.fillMaxWidth().padding(AvoqadoTheme.spacing.lg)) {
+                Text(
+                    text = "Recibir mercancia",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+                AvisoAmbar("No se pudo recargar la orden. Revisa tu conexión y vuelve a tocar «Recibir mercancía».")
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
+            }
+        }
+        return
+    }
     val isSaving by viewModel.isSaving.collectAsState()
 
     // La orden tal como se vio al abrir la hoja: sus «Ya recibidos» viajan como `quantityReceivedBefore`. Si la orden se
@@ -133,19 +158,7 @@ fun ReceiveStockSheet(
 
             if (porCapturar.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
-                    color = Warning.copy(alpha = 0.12f),
-                ) {
-                    Text(
-                        text = "Vuelve a capturar: " + porCapturar.joinToString(", ") { "«$it»" },
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(AvoqadoTheme.spacing.md),
-                    )
-                }
+                AvisoAmbar("Vuelve a capturar: " + porCapturar.joinToString(", ") { "«$it»" })
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
@@ -243,6 +256,24 @@ fun ReceiveStockSheet(
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
         }
+    }
+}
+
+/** Aviso en ámbar, no en rojo: no es un error, es lo que la persona tiene que saber antes de capturar (hz:b269897f:D1). */
+@Composable
+private fun AvisoAmbar(texto: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
+        color = Warning.copy(alpha = 0.12f),
+    ) {
+        Text(
+            text = texto,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(AvoqadoTheme.spacing.md),
+        )
     }
 }
 

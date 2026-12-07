@@ -404,9 +404,6 @@ class InventoryViewModel @Inject constructor(
     }
 
     fun selectPurchaseOrder(po: PurchaseOrder?) {
-        // Salir de la orden descarta la captura que «La orden cambió» dejó para proponer (hz:b269897f:D1). El 409 mismo
-        // regresa a la lista sin pasar por aquí, para que la orden reabierta la proponga.
-        if (po == null) _selectedPurchaseOrder.value?.let { repository.tomarRecepcionRechazada(it.id) }
         _selectedPurchaseOrder.value = po
     }
 
@@ -525,8 +522,27 @@ class InventoryViewModel @Inject constructor(
     private var recepcionEnVuelo = false
 
 
-    /** Lo que el SERVIDOR rechazó con «La orden cambió» en esa orden; la hoja «Recibir» lo toma al abrirse (hz:b269897f:D1). */
-    fun tomarRecepcionRechazada(poId: String): List<ReceiveItemRequest>? = repository.tomarRecepcionRechazada(poId)
+    /**
+     * «Recibir mercancía»: abre la hoja con lo que «La orden cambió» dejó en esa orden (hz:b269897f:D1). Si la lista no se recargó
+     * bien tras el 409, primero vuelve a leer la orden y la hoja propone con ella; si tampoco se puede, `sinRecargar` y la hoja
+     * no propone nada (codex r5 #3).
+     */
+    fun abrirRecepcion(poId: String, abrir: (rechazado: List<ReceiveItemRequest>?, sinRecargar: Boolean) -> Unit) {
+        val rechazada = repository.recepcionRechazada(poId)
+        if (rechazada == null || rechazada.ordenAlDia) return abrir(rechazada?.items, false)
+        if (_isSaving.value) return
+        viewModelScope.launch {
+            _isSaving.value = true // el botón gira mientras se lee
+            val fresca = try {
+                repository.recargarOrdenRechazada(poId)
+            } finally {
+                _isSaving.value = false
+            }
+            if (_selectedPurchaseOrder.value?.id != poId) return@launch // salió de la orden mientras se leía
+            if (fresca != null) _selectedPurchaseOrder.value = fresca
+            if (fresca?.canReceiveStock != false) abrir(rechazada.items, fresca == null)
+        }
+    }
 
     /** «Confirmar» del aviso: manda el cuerpo guardado, tal cual, con su mismo número. */
     fun confirmarRecepcionPendiente(poId: String) {
