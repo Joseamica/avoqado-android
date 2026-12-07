@@ -102,20 +102,23 @@ class ReagendarSinRedTest {
     }
 
     @Test
-    fun `sin red el reagendar queda guardado y el aviso lo dice en espanol`() = runTest(dispatcher) {
+    fun `P1 sin red reagendar no se guarda y dice en neutro que necesita internet`() = runTest(dispatcher) {
+        // hz:ea4f509b:D6 (7-dic): reagendar va con internet, como editar. Antes se guardaba y salía después contra un horario
+        // que ya pudo ocuparse.
         val repo: ReservationRepository = mockk(relaxed = true)
         every { repo.changes } returns MutableSharedFlow()
         coEvery { repo.fetchOne("r1", any()) } returns Result.success(cita())
         coEvery { repo.runAction("r1", com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar) } returns
-            Result.failure(ReservationRepository.OfflineEnqueuedException(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE))
+            Result.failure(ReservationRepository.OfflineRequiredException(ReservationRepository.SIN_RED_EDITAR_O_CREAR))
 
         val v = vm(repo)
         advanceUntilIdle()
         v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
         advanceUntilIdle()
 
-        assertEquals("Sin conexión: se reagendará al volver el internet.", v.state.value.queuedMessage)
-        assertEquals(null, v.state.value.error)
+        assertEquals(ReservationRepository.SIN_RED_EDITAR_O_CREAR, v.state.value.error)
+        assertEquals("sin red no es una falla: va neutro", true, v.state.value.errorSinRed)
+        assertEquals(null, v.state.value.queuedMessage)
     }
 
     @Test

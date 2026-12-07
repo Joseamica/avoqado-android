@@ -122,6 +122,9 @@ class ReservationRepository @Inject constructor(
         payload: ActionPayload? = null,
     ): Result<Reservation?> {
         if (!connectivity.isOnline()) {
+            // hz:ea4f509b:D6 (7-dic): reagendar va con internet, como editar: cambia la hora y sin red no se sabe si el horario
+            // nuevo sigue libre. Lo que una versión anterior dejó guardado sí sale (el reintentador lo manda).
+            if (action == ReservationAction.RESCHEDULE) return Result.failure(OfflineRequiredException(SIN_RED_EDITAR_O_CREAR))
             pendingDao.enqueue(
                 PendingReservationActionEntity(
                     reservationId = reservationId,

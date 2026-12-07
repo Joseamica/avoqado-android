@@ -148,6 +148,13 @@ class ReservationDetailViewModel @Inject constructor(
                         pendingAction = null,
                         queuedMessage = queued.message,
                     )
+                    // hz:ea4f509b:D6 (7-dic): reagendar sin red no se guarda; se dice en neutro que necesita internet.
+                    r.exceptionOrNull() is ReservationRepository.OfflineRequiredException -> current.copy(
+                        reservation = before,
+                        pendingAction = null,
+                        errorSinRed = true,
+                        error = r.exceptionOrNull()?.message,
+                    )
                     // La red se cortó A MEDIA petición (el aparato aún creía tener red): pudo llegar o no. No se encola a
                     // ciegas ni se dice «error»: se pide revisar antes de repetir (na15bdb8, Codex r1 #4).
                     r.exceptionOrNull() is SesionSinRenovar -> current.copy(

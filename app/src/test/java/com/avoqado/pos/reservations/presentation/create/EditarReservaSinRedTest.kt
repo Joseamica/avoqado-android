@@ -214,6 +214,50 @@ class EditarReservaSinRedTest {
         assertNull(CreateReservationViewModel.avisoAlGuardar(null, editando = true))
     }
 
+    // MARK: - Codex r5 (founder, 7-dic: «Arreglar los raros»)
+
+    @Test
+    fun `P1 r5-3 si la lectura se corta con internet sale Reintentar y vuelve a leer`() = runTest(dispatcher) {
+        // Llegaron los encabezados (el SERVIDOR quedó «alcanzable») y el cuerpo se quedó parado hasta el tiempo límite: la red
+        // no cambia, así que nada volvía a leer y «Cargando la reserva…» se quedaba fijo.
+        coEvery { repository.fetchOne("r1") } returnsMany listOf(
+            Result.failure(SocketTimeoutException("timeout")),
+            Result.success(reserva(partySize = 2, notes = "Ventana")),
+        )
+        val viewModel = editar()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.cargada.value)
+        assertEquals(CreateReservationViewModel.NO_SE_LEYO_LA_RESERVA, viewModel.errorDeCarga.value)
+
+        viewModel.reintentarCarga()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.cargada.value)
+        assertNull(viewModel.errorDeCarga.value)
+        assertEquals(2, viewModel.draft.value.partySize)
+    }
+
+    @Test
+    fun `P1 r5-4 un 504 o 502 del intermediario se dice sin confirmar`() {
+        val alta = CreateReservationViewModel.avisoAlGuardar(ReservationApiException(504, "Gateway Timeout"), editando = false)!!
+        assertEquals("Sin confirmar", alta.titulo)
+        assertEquals(CreateReservationViewModel.ALTA_SIN_CONFIRMAR, alta.message)
+        assertEquals("Sin confirmar", CreateReservationViewModel.avisoAlGuardar(ReservationApiException(502, "Bad Gateway"), editando = true)!!.titulo)
+        // Un 503 o un 500 dicen que no lo aceptó: «No se pudo guardar» con su texto, como hoy.
+        assertNull(CreateReservationViewModel.avisoAlGuardar(ReservationApiException(503, "Service Unavailable"), editando = false))
+    }
+
+    @Test
+    fun `P1 r5-4 si no se pudo resolver el nombre ni conectar no salio nada y se dice sin conexion`() {
+        assertEquals("Sin conexión", CreateReservationViewModel.avisoAlGuardar(java.net.UnknownHostException("api"), editando = false)!!.titulo)
+        assertEquals("Sin conexión", CreateReservationViewModel.avisoAlGuardar(java.net.ConnectException("refused"), editando = true)!!.titulo)
+        // OkHttp ya había mandado un intento antes de fallar al reconectar: ése pudo llegar.
+        val trasReintento = java.net.ConnectException("refused").apply { addSuppressed(java.net.SocketException("Connection reset")) }
+        assertEquals("Sin confirmar", CreateReservationViewModel.avisoAlGuardar(trasReintento, editando = false)!!.titulo)
+        assertEquals("Sin confirmar", CreateReservationViewModel.avisoAlGuardar(SocketTimeoutException("timeout"), editando = false)!!.titulo)
+    }
+
     private fun reserva(partySize: Int, notes: String) = Reservation(
         id = "r1", venueId = "v", confirmationCode = "X", cancelSecret = "s",
         status = ReservationStatus.CONFIRMED, channel = ReservationChannel.DASHBOARD,

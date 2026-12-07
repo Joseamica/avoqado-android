@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.presentation.components.ActionSheetCenter
 import com.avoqado.pos.reservations.presentation.components.ActionSheetItem
@@ -166,8 +167,10 @@ fun CalendarTabHost(
                     )
                 }
             }
+            // hz:ea4f509b:D6 (7-dic): reagendar va con internet. Sin red, arrastrar una cita no abre la confirmación: se dice por qué.
             val openReschedule: (Reservation, ZonedDateTime, ZonedDateTime) -> Unit = { r, s, e ->
-                pendingReschedule = Triple(r, s, e)
+                if (isOnline) pendingReschedule = Triple(r, s, e)
+                else scope.launch { snackbar.showSnackbar(ReservationRepository.SIN_RED_EDITAR_O_CREAR) }
             }
             when (state.view) {
                 CalendarView.DAY -> CalendarDayView(

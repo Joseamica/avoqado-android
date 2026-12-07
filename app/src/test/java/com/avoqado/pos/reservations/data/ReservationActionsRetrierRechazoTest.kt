@@ -381,6 +381,107 @@ class ReservationActionsRetrierRechazoTest {
         coVerify(exactly = 1) { api.checkIn("rL", background = true) }
     }
 
+    // MARK: - Codex r5 (founder, 7-dic: «Arreglar los raros»)
+
+    @Test
+    fun `P1 r5-5 si el SERVIDOR cae y vuelve mientras la cola sube, al terminar la vuelta se vuelve a subir`() = runTest {
+        val servidor = MutableStateFlow(true)
+        val red: ConnectivityMonitor = mockk {
+            every { isConnected } returns MutableStateFlow(true)
+            every { isServerReachable } returns servidor
+            every { isOnline() } answers { servidor.value }
+        }
+        val conRed = ReservationActionsRetrier(dao, api, red, mockk(relaxed = true), mockk(), mockk())
+        coEvery { dao.all() } returns listOf(
+            row(1001, ReservationAction.CHECK_IN, reservationId = "rA"),
+            row(1002, ReservationAction.CHECK_IN, reservationId = "rB"),
+        )
+        coEvery { api.checkIn("rA", background = true) } returns Result.failure(SocketTimeoutException("timeout"))
+        val enCamino = kotlinx.coroutines.CompletableDeferred<Result<Reservation>>()
+        coEvery { api.checkIn("rB", background = true) } coAnswers { enCamino.await() }
+
+        conRed.start(backgroundScope)
+        runCurrent()
+        coVerify(exactly = 1) { api.checkIn("rA", background = true) }
+
+        // Con la de B en camino, el SERVIDOR cae y vuelve.
+        servidor.value = false
+        runCurrent()
+        servidor.value = true
+        runCurrent()
+        enCamino.complete(Result.success(stub("rB")))
+        runCurrent()
+
+        coVerify(exactly = 2) { api.checkIn("rA", background = true) }
+    }
+
+    @Test
+    fun `P1 r5-6 un 503 de la ruta con el ping bueno no encadena reintentos y una vuelta de verdad si reintenta`() = runTest {
+        val servidor = MutableStateFlow(true)
+        val red: ConnectivityMonitor = mockk {
+            every { isConnected } returns MutableStateFlow(true)
+            every { isServerReachable } returns servidor
+            every { isOnline() } answers { servidor.value }
+        }
+        val conRed = ReservationActionsRetrier(dao, api, red, mockk(relaxed = true), mockk(), mockk())
+        var reloj = 1_000_000L
+        conRed.ahora = { reloj }
+        coEvery { dao.all() } returns listOf(row(1010, ReservationAction.CANCEL, reservationId = "rC"))
+        coEvery { api.cancel("rC", any(), background = true) } returns Result.failure(ReservationApiException(503, "HTTP 503"))
+
+        conRed.start(backgroundScope)
+        runCurrent()
+        coVerify(exactly = 1) { api.cancel("rC", any(), background = true) }
+
+        // El 503 apagó la bandera y el ping de 10 s la volvió a prender: no es que la ruta haya vuelto.
+        reloj += 10_000
+        servidor.value = false
+        runCurrent()
+        servidor.value = true
+        runCurrent()
+        coVerify(exactly = 1) { api.cancel("rC", any(), background = true) }
+
+        // Pasada la espera, una vuelta del SERVIDOR sí lo vuelve a intentar.
+        reloj += ReservationActionsRetrier.ESPERA_TRAS_UNA_RESPUESTA_MS
+        servidor.value = false
+        runCurrent()
+        servidor.value = true
+        runCurrent()
+        coVerify(exactly = 2) { api.cancel("rC", any(), background = true) }
+    }
+
+    @Test
+    fun `P1 r5-12 un 429 de una llegada del kiosco al salir no dice sin conexion`() = runTest {
+        val kiosco: com.avoqado.pos.kiosk.data.KioskCheckInApi = mockk()
+        val storage: com.avoqado.pos.core.data.local.SecureStorage = mockk { every { venueId } returns "v1" }
+        val r = ReservationActionsRetrier(dao, api, connectivity, mockk(relaxed = true), kiosco, storage)
+        coEvery { dao.all() } returns listOf(telefono(1020))
+        coEvery { kiosco.checkIn(any(), any(), any(), any()) } returns
+            Result.failure(com.avoqado.pos.kiosk.data.KioskCheckInApi.TooManyAttempts())
+
+        assertEquals(ReservationActionsRetrier.Salida.TERMINO, r.subirAntesDeSalir())
+    }
+
+    @Test
+    fun `P2 r5-12 sin red una llegada del kiosco al salir si dice sin conexion`() = runTest {
+        val kiosco: com.avoqado.pos.kiosk.data.KioskCheckInApi = mockk()
+        val storage: com.avoqado.pos.core.data.local.SecureStorage = mockk { every { venueId } returns "v1" }
+        val r = ReservationActionsRetrier(dao, api, connectivity, mockk(relaxed = true), kiosco, storage)
+        coEvery { dao.all() } returns listOf(telefono(1021))
+        coEvery { kiosco.checkIn(any(), any(), any(), any()) } returns Result.failure(IOException("Unable to resolve host"))
+
+        assertEquals(ReservationActionsRetrier.Salida.SIN_RED, r.subirAntesDeSalir())
+    }
+
+    private fun telefono(id: Long) = PendingReservationActionEntity(
+        rowId = id,
+        reservationId = "kiosco",
+        action = com.avoqado.pos.kiosk.data.KioskPhone.ACTION,
+        payloadJson = com.avoqado.pos.kiosk.data.KioskPhone.payload(
+            com.avoqado.pos.kiosk.data.KioskPhone.Saved("v1", "+525512345678", "2026-12-07T18:00:00Z", "op-12345678"),
+        ),
+    )
+
     private fun row(id: Long, action: ReservationAction, payload: String? = null, reservationId: String = "r$id", attempts: Int = 0) =
         PendingReservationActionEntity(rowId = id, reservationId = reservationId, action = action.name, payloadJson = payload, attemptCount = attempts)
 

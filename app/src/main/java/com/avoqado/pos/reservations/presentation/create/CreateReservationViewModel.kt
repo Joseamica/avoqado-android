@@ -62,9 +62,14 @@ class CreateReservationViewModel @Inject constructor(
     private val _cargada = MutableStateFlow(true)
     val cargada: StateFlow<Boolean> = _cargada.asStateFlow()
 
-    /** Editar: el SERVIDOR contestó, pero no la dio (sin red lo dice [sinRed]). */
+    /** Editar: con red no se pudo leer (el SERVIDOR no la dio o la lectura se cortó). Sin red lo dice [sinRed]. */
     private val _errorDeCarga = MutableStateFlow<String?>(null)
     val errorDeCarga: StateFlow<String?> = _errorDeCarga.asStateFlow()
+
+    /** Codex r5 #3: cada «Reintentar» vuelve a leer, aunque la red no haya cambiado. */
+    private val intentoDeCarga = MutableStateFlow(0)
+
+    fun reintentarCarga() = intentoDeCarga.update { it + 1 }
 
     val zone: ZoneId get() = ZoneId.of(secureStorage.venueTimezone ?: "America/Mexico_City")
 
@@ -198,20 +203,22 @@ class CreateReservationViewModel @Inject constructor(
             editingId = editId
             _isEditing.value = true
             _cargada.value = false
-            // Se lee con red, y otra vez cuando vuelve si no se pudo (sin red no se intenta: no se guardaría nada).
+            // Se lee con red, otra vez cuando vuelve si no se pudo (sin red no se intenta: no se guardaría nada) y con «Reintentar».
+            // Codex r5 #3: una lectura que se corta con la red «arriba» (encabezados sí, cuerpo no) no cambia la red: sin el botón,
+            // «Cargando la reserva…» se quedaba para siempre.
             viewModelScope.launch {
-                sinRed.collect { apagado ->
+                combine(sinRed, intentoDeCarga) { apagado, _ -> apagado }.collect { apagado ->
                     if (apagado || _cargada.value) return@collect
+                    _errorDeCarga.value = null
                     repository.fetchOne(editId)
                         .onSuccess { r ->
                             _draft.update { d -> seedFromReservation(d, r) }
-                            _errorDeCarga.value = null
                             _cargada.value = true
                         }
                         .onFailure { e ->
-                            if (!ServerErrorText.isOffline(e)) {
-                                _errorDeCarga.value = ServerErrorText.humanize(e, "No se pudo cargar la reserva. Ciérrala y vuelve a abrirla.")
-                            }
+                            _errorDeCarga.value =
+                                if (ServerErrorText.isOffline(e) || e is java.net.ProtocolException) NO_SE_LEYO_LA_RESERVA
+                                else ServerErrorText.humanize(e, "No se pudo cargar la reserva. Toca «Reintentar».")
                         }
                 }
             }
@@ -532,17 +539,25 @@ class CreateReservationViewModel @Inject constructor(
     companion object {
         const val ALTA_SIN_CONFIRMAR =
             "No pudimos confirmar si la reserva se creó. Revisa el calendario antes de tocar «Crear» otra vez: si ya aparece, no la vuelvas a crear."
+        const val NO_SE_LEYO_LA_RESERVA = "No se pudo leer la reserva: la conexión se cortó. Toca «Reintentar»."
         const val EDICION_SIN_CONFIRMAR =
             "No pudimos confirmar el cambio por la conexión. Lo que escribiste sigue aquí: toca «Guardar» otra vez cuando vuelva el internet (guardarlo dos veces no lo duplica)."
+
+        private val INTERMEDIARIO_SIN_RESPUESTA = setOf(502, 504)
 
         /**
          * hz:ea4f509b:D6 · Qué se le dice a la gerente según cómo falló. Sin red antes de mandar (o la sesión que no se renovó): no
          * se guardó nada. Un corte a media petición: no se sabe. Un alta no lleva llave en el SERVIDOR, así que no se repite sola.
+         *
+         * Codex r5 #4: no resolver el nombre o no poder conectar es «antes de mandar» (salvo que OkHttp ya hubiera mandado un primer
+         * intento: lo deja en `suppressed`). Un 502 o 504 lo contesta el intermediario: el SERVIDOR pudo haberlo guardado.
          */
         fun avisoAlGuardar(error: Throwable?, editando: Boolean): AvisoAlGuardar? = when {
-            error is com.avoqado.pos.reservations.data.ReservationRepository.OfflineRequiredException || error is SesionSinRenovar ->
+            error is com.avoqado.pos.reservations.data.ReservationRepository.OfflineRequiredException || error is SesionSinRenovar ||
+                ((error is java.net.UnknownHostException || error is java.net.ConnectException) && error.suppressed.isEmpty()) ->
                 AvisoAlGuardar("Sin conexión", com.avoqado.pos.reservations.data.ReservationRepository.SIN_RED_EDITAR_O_CREAR)
-            ServerErrorText.isOffline(error) || error is java.net.ProtocolException ->
+            ServerErrorText.isOffline(error) || error is java.net.ProtocolException ||
+                (error is com.avoqado.pos.reservations.data.ReservationApiException && error.status in INTERMEDIARIO_SIN_RESPUESTA) ->
                 AvisoAlGuardar("Sin confirmar", if (editando) EDICION_SIN_CONFIRMAR else ALTA_SIN_CONFIRMAR)
             else -> null
         }

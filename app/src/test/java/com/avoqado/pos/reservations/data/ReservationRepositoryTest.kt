@@ -146,6 +146,23 @@ class ReservationRepositoryTest {
     }
 
     @Test
+    fun `P1 sin red reagendar no se guarda en la cola y dice que necesita internet`() = runTest {
+        // hz:ea4f509b:D6 (7-dic): reagendar cambia la hora, y sin red no se sabe si el nuevo horario sigue libre.
+        every { connectivity.isOnline() } returns false
+
+        val r = repo.runAction(
+            "r1",
+            ReservationAction.RESCHEDULE,
+            ReservationRepository.ActionPayload.Reschedule(startsAt = "2026-12-08T18:00:00Z", endsAt = "2026-12-08T19:00:00Z"),
+        )
+
+        assertTrue(r.exceptionOrNull() is ReservationRepository.OfflineRequiredException)
+        assertEquals(ReservationRepository.SIN_RED_EDITAR_O_CREAR, r.exceptionOrNull()?.message)
+        coVerify(exactly = 0) { pendingDao.enqueue(any()) }
+        coVerify(exactly = 0) { api.reschedule(any(), any(), any()) }
+    }
+
+    @Test
     fun `P2 con red editar va directo al servidor`() = runTest {
         every { connectivity.isOnline() } returns true
         val req = com.avoqado.pos.reservations.data.model.UpdateReservationRequest(partySize = 3)
