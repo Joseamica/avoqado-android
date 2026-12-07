@@ -41,9 +41,9 @@ fun CancelReservationSheet(
     LaunchedEffect(state.justCompletedAction) {
         if (state.justCompletedAction == ReservationAction.CANCEL) onDismiss()
     }
-    // D6 · A (Codex A1 #7): otra recepción ya la canceló («Ya estaba así»): la hoja se cierra y el aviso sale en la ficha.
+    // D6 · B (Codex A2 #3 y #4): si la reserva ya no se puede cancelar (otra recepción la canceló, o ya llegó), el botón se apaga y
+    // la hoja se queda abierta con su aviso; antes se cerraba sola y el aviso se perdía.
     val yaNoSePuede = state.reservation?.let { !ReservationStateMachine.canExecute(it.status, ReservationAction.CANCEL) } == true
-    LaunchedEffect(yaNoSePuede) { if (yaNoSePuede) onDismiss() }
 
     AvoqadoModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
@@ -71,7 +71,7 @@ fun CancelReservationSheet(
             )
             // A failed cancel used to be invisible: state.error was set on this
             // sheet's VM instance but never rendered — the button just reverted.
-            // D6 · A: sin red o «no sabemos si se guardó» es un aviso neutro, nunca en rojo.
+            // D6: sin red o «no sabemos si se guardó» es un aviso neutro, nunca en rojo.
             state.error?.let { err ->
                 Text(
                     err,

@@ -17,6 +17,8 @@ import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -315,6 +317,14 @@ class QuarantineViewModel @Inject constructor(
             val failed = (paymentSyncService.failedPayments().filter { it.venueId == venueId || it.venueId.isBlank() } +
                 paymentSyncService.retenidasSinOtraVista()).distinctBy { it.id }
             val reservations = reservationRepository.quarantinedActions()
+            // D6 · B (Codex A2 #7): el alta vieja de una clienta registrada sólo guardó su `customerId`; su nombre se lee de su
+            // ficha (en paralelo, con su propio tope) antes de enseñar la lista.
+            val sinNombre = reservations.mapNotNull { altaDe(it) }
+                .filter { it.guestName.isNullOrBlank() && it.guestPhone.isNullOrBlank() }
+                .mapNotNull { it.customerId }.distinct().filter { !nombresDeClientes.containsKey(it) }
+            kotlinx.coroutines.coroutineScope {
+                sinNombre.map { id -> async { id to reservationRepository.nombreDelCliente(id) } }.awaitAll()
+            }.forEach { (id, nombre) -> if (nombre != null) nombresDeClientes[id] = nombre }
             // D52: lo pendiente de OTRAS sucursales de este aparato, con su nombre; se resuelve sólo con su sucursal abierta.
             val nombres = secureStorage.venuesList.associate { it.id to it.name }
             val deOtras = paymentSyncService.pendientesDeOtrasSucursales(venueId).map { CobroDeOtraSucursal(it, nombres[it.venueId]) }
@@ -556,37 +566,62 @@ class QuarantineViewModel @Inject constructor(
         }
 
     fun reservationResolutionHint(entry: PendingReservationActionEntity): String = when {
-        // Codex A1 #6: la versión anterior pudo mandar el alta y cerrarse antes de anotar el intento. Repetirla a ciegas
-        // haría otra cita: primero se busca.
-        entry.action == "CREATE" && entry.attemptCount < ReservationRepository.MAX_ATTEMPTS ->
-            "Pudo haberse creado: búscala en la agenda y, si no aparece, agéndala de nuevo."
-        // Se intentó sin respuesta final: pudo haber llegado. Repetirla a ciegas podría hacerla dos veces.
-        entry.attemptCount in 1 until ReservationRepository.MAX_ATTEMPTS ->
+        // Codex A1 #6 y A2 #7: la versión anterior pudo mandar el alta y cerrarse antes de anotar el intento, y contaba como
+        // intento un tiempo agotado: ningún número de intentos prueba que no quedó. Repetirla a ciegas haría otra cita.
+        entry.action == "CREATE" -> "Pudo haberse creado: búscala en la agenda y, si no aparece, agéndala de nuevo."
+        // Se intentó sin respuesta final (en una reserva, también con todos los intentos): pudo haber llegado.
+        entry.attemptCount >= 1 && (entry.attemptCount < ReservationRepository.MAX_ATTEMPTS || entry.action in accionesDeReserva) ->
             "Pudo haber llegado al servidor: revisa la reserva antes de repetirla."
         else -> reservationResolutionHintPorAccion(entry)
     }
 
-    /** Para quién y a qué hora era un alta vieja (hora de la sucursal), para buscarla en la agenda. */
-    fun reservationRequestLine(entry: PendingReservationActionEntity): String? {
-        if (entry.action != "CREATE") return null
-        val alta = runCatching {
+    private val accionesDeReserva = com.avoqado.pos.reservations.domain.ReservationAction.entries.map { it.name }.toSet()
+
+    /** customerId → nombre, leído en [load] para las altas viejas de clientas registradas. */
+    private val nombresDeClientes = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun altaDe(entry: PendingReservationActionEntity): com.avoqado.pos.reservations.data.model.CreateReservationRequest? =
+        if (entry.action != "CREATE") null else runCatching {
             jsonDeFilas.decodeFromString(
                 com.avoqado.pos.reservations.data.model.CreateReservationRequest.serializer(),
                 entry.payloadJson ?: return null,
             )
-        }.getOrNull() ?: return null
-        val hora = runCatching {
-            com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.parse(alta.startsAt), zonaDe(null))
-                .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm"))
         }.getOrNull()
-        val quien = alta.guestName?.takeIf { it.isNotBlank() } ?: alta.guestPhone?.takeIf { it.isNotBlank() }
-        return listOfNotNull(quien, hora).takeIf { it.isNotEmpty() }?.joinToString(" · ", prefix = "Era para ")
+
+    /** Para quién y a qué hora era un alta vieja, para buscarla en la agenda. */
+    fun reservationRequestLine(entry: PendingReservationActionEntity): String? {
+        val alta = altaDe(entry) ?: return null
+        val quien = alta.guestName?.takeIf { it.isNotBlank() }
+            ?: alta.guestPhone?.takeIf { it.isNotBlank() }
+            ?: alta.customerId?.let { nombresDeClientes[it] ?: "un cliente registrado" }
+        return listOfNotNull(quien, horaEnCadaZona(alta.startsAt)).takeIf { it.isNotEmpty() }?.joinToString(" · ", prefix = "Era para ")
+    }
+
+    /**
+     * Codex A2 #7: la fila vieja no guardó su sucursal. Si las sucursales del usuario están en una sola zona, su hora; si no, la
+     * hora en cada zona («10:00 en Centro o 11:00 en Cancún»), sin adivinar cuál era. La de la sucursal abierta va primero.
+     */
+    private fun horaEnCadaZona(startsAt: String): String? {
+        val instante = runCatching { java.time.Instant.parse(startsAt) }.getOrNull() ?: return null
+        val sucursales = secureStorage.venuesList
+        val activa = zonaDe(null) ?: com.avoqado.pos.core.util.VenueTimeZone.DEFAULT_TZ
+        val zonas = (
+            listOf(activa to (sucursales.firstOrNull { it.id == secureStorage.venueId }?.name ?: "esta sucursal")) +
+                sucursales.mapNotNull { v -> v.timezone?.takeIf { it.isNotBlank() }?.let { it to v.name } }
+            ).distinctBy { it.first }
+        val conFecha = java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm")
+        val primera = com.avoqado.pos.core.util.VenueTimeZone.at(instante, activa)
+        if (zonas.size == 1) return primera.format(conFecha)
+        return zonas.joinToString(" o ") { (zona, nombre) ->
+            val t = com.avoqado.pos.core.util.VenueTimeZone.at(instante, zona)
+            val hora = if (zona == activa || t.toLocalDate() != primera.toLocalDate()) t.format(conFecha) else t.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+            "$hora en $nombre"
+        }
     }
 
     private val jsonDeFilas = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
 
     private fun reservationResolutionHintPorAccion(entry: PendingReservationActionEntity): String = when (entry.action) {
-        "CREATE" -> "La reserva NUNCA se creó en el sistema. Agéndala de nuevo antes de descartarla, o el cliente llegará sin lugar."
         "CANCEL" -> "La cancelación no llegó: la reserva sigue ocupando el horario. Cancélala a mano para liberarlo."
         "RESCHEDULE" -> "El cambio de horario no se aplicó. La reserva sigue en su hora original — reagéndala o avisa al cliente."
         "NO_SHOW" -> "No quedó marcada como no presentado. Si aplica un cargo, revísalo antes de descartarla."

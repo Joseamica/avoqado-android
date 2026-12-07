@@ -42,7 +42,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.SesionSinRenovar
+import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.reservations.presentation.components.ActionSheetCenter
 import com.avoqado.pos.reservations.presentation.components.ActionSheetItem
 import com.avoqado.pos.reservations.presentation.detail.RescheduleConfirmSheet
@@ -74,6 +79,9 @@ fun CalendarTabHost(
         mutableStateOf<Triple<Reservation, ZonedDateTime, ZonedDateTime>?>(null)
     }
     var rescheduleSuccessLabel by remember { mutableStateOf<String?>(null) }
+    // D6 · B (Codex A2 #6): si reagendar falla, la confirmación se queda abierta (con su canal y su mensaje) y el aviso adentro.
+    var rescheduleAviso by remember { mutableStateOf<String?>(null) }
+    var rescheduleAvisoSinRed by remember { mutableStateOf(false) }
     val rescheduleSubmitting by viewModel.rescheduleSubmitting.collectAsStateWithLifecycle()
     val rescheduleOverCapacityConfirmation by
         viewModel.rescheduleOverCapacityConfirmation.collectAsStateWithLifecycle()
@@ -192,6 +200,9 @@ fun CalendarTabHost(
             newEnds = newEnds,
             venueZone = venueZone,
             isSubmitting = rescheduleSubmitting,
+            aviso = rescheduleAviso,
+            avisoSinRed = rescheduleAvisoSinRed,
+            sePuede = ReservationStateMachine.canExecute(reservation.status, ReservationAction.RESCHEDULE),
             onConfirm = { channel, message ->
                 viewModel.reschedule(
                     reservationId = reservation.id,
@@ -200,15 +211,27 @@ fun CalendarTabHost(
                     channel = channel,
                     customMessage = message,
                 ) { success, error ->
-                    pendingReschedule = null
                     if (success) {
+                        pendingReschedule = null
+                        rescheduleAviso = null
                         rescheduleSuccessLabel = "¡Reserva reagendada!"
                     } else if (error != null) {
-                        scope.launch { snackbar.showSnackbar(error) }
+                        rescheduleAvisoSinRed = error is ReservationRepository.AvisoNeutro ||
+                            (error is SesionSinRenovar && !error.motivo.startsWith("servidor:"))
+                        rescheduleAviso = if (error is ReservationRepository.AvisoNeutro) {
+                            error.message
+                        } else {
+                            ServerErrorText.humanize(error, "No se pudo reagendar. Inténtalo de nuevo.")
+                        }
                     }
                 }
             },
-            onDismiss = { if (!rescheduleSubmitting) pendingReschedule = null },
+            onDismiss = {
+                if (!rescheduleSubmitting) {
+                    pendingReschedule = null
+                    rescheduleAviso = null
+                }
+            },
         )
     }
 

@@ -52,6 +52,11 @@ data class Reservation(
     val updatedAt: String,
     /** D4: la corrección de un «No asistió» («Sí llegó»). Null si nunca se corrigió o en un servidor viejo. */
     val noShowCorrection: NoShowCorrection? = null,
+    /**
+     * D6 · B: sólo en la respuesta de la llegada. `applied` = esta petición la marcó (o es la repetición de la misma llave cuya
+     * primera respuesta se perdió); `already` = ya estaba marcada. Null en un SERVIDOR viejo: cuenta como aplicada, como antes.
+     */
+    val outcome: String? = null,
 ) {
     val displayName: String get() = customer?.fullName ?: guestName ?: "Sin nombre"
     val displayPhone: String? get() = customer?.phone ?: guestPhone

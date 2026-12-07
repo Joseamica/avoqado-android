@@ -129,7 +129,7 @@ class CalendarViewModel @Inject constructor(
         val newEnds: ZonedDateTime,
         val channel: RescheduleNotificationChannel?,
         val customMessage: String?,
-        val onResult: (Boolean, String?) -> Unit,
+        val onResult: (Boolean, Throwable?) -> Unit,
     )
 
     private var pendingRescheduleRetry: PendingRescheduleRetry? = null
@@ -140,7 +140,8 @@ class CalendarViewModel @Inject constructor(
         newEnds: ZonedDateTime,
         channel: RescheduleNotificationChannel?,
         customMessage: String?,
-        onResult: (Boolean, String?) -> Unit,
+        /** El error tal cual (D6 · B): la pantalla decide si es un aviso en gris o un rechazo. */
+        onResult: (Boolean, Throwable?) -> Unit,
     ) {
         performReschedule(
             PendingRescheduleRetry(
@@ -181,7 +182,7 @@ class CalendarViewModel @Inject constructor(
             }
             pendingRescheduleRetry = null
             _rescheduleOverCapacityConfirmation.value = null
-            request.onResult(result.isSuccess, result.exceptionOrNull()?.message)
+            request.onResult(result.isSuccess, result.exceptionOrNull())
         }
     }
 

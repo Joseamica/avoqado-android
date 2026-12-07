@@ -34,6 +34,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.core.util.FechaDelCalendario
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import java.time.LocalDate
@@ -121,11 +122,12 @@ fun RescheduleSheet(
                 newEnds = newEnds,
                 venueZone = venueTimezone,
                 isSubmitting = state.pendingAction == ReservationAction.RESCHEDULE,
-                // Si el envío falla (sin red, «No se guardó» o «no sabemos si se guardó»: D6 · A), el aviso se pinta DENTRO de
+                // Si el envío falla (sin red o «no sabemos si se guardó»: D6), el aviso se pinta DENTRO de
                 // la confirmación de pantalla completa: si no, quedaba tapado y se volvía a tocar (Codex r2 #1). No se cierra:
                 // se conservan el canal y el mensaje que se escribieron (Codex r3 #3).
                 aviso = state.error,
                 avisoSinRed = state.errorSinRed,
+                sePuede = ReservationStateMachine.canExecute(reservation.status, ReservationAction.RESCHEDULE),
                 onConfirm = { channel, message ->
                     viewModel.runAction(
                         ReservationAction.RESCHEDULE,

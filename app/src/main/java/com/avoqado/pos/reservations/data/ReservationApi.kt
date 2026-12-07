@@ -46,18 +46,20 @@ class ReservationApi @Inject constructor(
     private val jsonMedia = "application/json".toMediaType()
 
     /**
-     * D6 · A: las escrituras de una reserva (y su relectura) llevan su propio plazo: 5 s para conectar y 20 s para leer (la
-     * relectura, 10 s). Con el SERVIDOR colgado, la recepción espera ≈ 30 s en total, lo mismo que antes con un solo intento.
-     * 🔴 Sin la marca de `RendirseRapido` (Codex A1 #5): ese recuerdo de «nadie contesta» es de mesas y del cobro, y un POST de
-     * reservas lento hacía que la siguiente mesa de ese POS se abriera sin red.
+     * D6 · B: cada intento de escritura de una reserva tiene 5 s para conectar y 10 s en total; su relectura, 5 s en total. El
+     * repositorio reenvía con la misma llave durante ≈20 s, así que con el SERVIDOR colgado la recepción espera ≈30 s.
+     * 🔴 Sin `ConnectivityInterceptor` (Codex A2 #9): la bandera compartida de «sin conexión» es de la caja, y una reserva lenta
+     * no la baja. Tampoco llevan la marca de `RendirseRapido` (Codex A1 #5).
      */
-    private val clienteDeEscritura by lazy { conPlazo(leerSeg = 20) }
-    private val clienteDeRelectura by lazy { conPlazo(leerSeg = 10) }
+    private val clienteDeEscritura by lazy { conPlazo(totalSeg = 10) }
+    private val clienteDeRelectura by lazy { conPlazo(totalSeg = 5) }
 
-    private fun conPlazo(leerSeg: Long): OkHttpClient = client.newBuilder()
+    private fun conPlazo(totalSeg: Long): OkHttpClient = client.newBuilder()
+        .apply { interceptors().removeAll { it is com.avoqado.pos.core.data.network.ConnectivityInterceptor } }
         .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(leerSeg, java.util.concurrent.TimeUnit.SECONDS)
-        .writeTimeout(leerSeg, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(totalSeg, java.util.concurrent.TimeUnit.SECONDS)
+        .writeTimeout(totalSeg, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(totalSeg, java.util.concurrent.TimeUnit.SECONDS)
         .build()
 
     /** [venueId] para lo que es de OTRA sucursal (un aviso de la franja); si no, la de la sesión. */
@@ -143,35 +145,47 @@ class ReservationApi @Inject constructor(
         Request.Builder().url("${base(venueId) ?: error("No venue")}/$id").get().build()
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
-    /** D6 · A: relee la reserva tras una respuesta dudosa. Sola (sin el PIN de gerente en un 403) y con su plazo corto. */
-    suspend fun releer(id: String): Result<Reservation> = call(background = true, cliente = clienteDeRelectura) {
+    /** D6: relee la reserva tras no saber si se guardó. Sola (sin el PIN de gerente en un 403), con su plazo corto y cancelable. */
+    suspend fun releer(id: String): Result<Reservation> = call(background = true, cancelable = true, cliente = clienteDeRelectura) {
         Request.Builder().url("${base() ?: error("No venue")}/$id").get().build()
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
-    suspend fun confirm(id: String, background: Boolean = false) = stateTransition(id, "confirm", background)
-    suspend fun checkIn(id: String, background: Boolean = false) = stateTransition(id, "check-in", background)
-    suspend fun complete(id: String, background: Boolean = false) = stateTransition(id, "complete", background)
-    suspend fun noShow(id: String, background: Boolean = false) = stateTransition(id, "no-show", background)
+    /** El nombre de una clienta registrada, para la fila vieja que sólo guardó su `customerId` (Codex A2 #7). */
+    suspend fun cliente(customerId: String): Result<com.avoqado.pos.reservations.data.model.CustomerLite> =
+        call(background = true, cancelable = true, cliente = clienteDeRelectura) {
+            Request.Builder().url("${baseUrlProvider()}/dashboard/venues/${secureStorage.venueId ?: error("No venue")}/customers/$customerId").get().build()
+        }.mapCatching { json.decodeFromString(com.avoqado.pos.reservations.data.model.CustomerLite.serializer(), it) }
 
-    suspend fun reschedule(id: String, body: RescheduleRequest, background: Boolean = false): Result<Reservation> = call(background, cliente = clienteDeEscritura) {
+    // MARK: - D6 · B: las 8 escrituras llevan la llave del toque ([llave] → `Idempotency-Key`). Con la misma llave, el SERVIDOR
+    // aplica una sola vez y repite la primera respuesta. Sin llave (null) va como siempre.
+
+    suspend fun confirm(id: String, llave: String? = null) = stateTransition(id, "confirm", llave)
+    suspend fun checkIn(id: String, llave: String? = null) = stateTransition(id, "check-in", llave)
+    suspend fun complete(id: String, llave: String? = null) = stateTransition(id, "complete", llave)
+    suspend fun noShow(id: String, llave: String? = null) = stateTransition(id, "no-show", llave)
+
+    suspend fun reschedule(id: String, body: RescheduleRequest, llave: String? = null): Result<Reservation> = escribir(llave) {
         val payload = json.encodeToString(RescheduleRequest.serializer(), body).toRequestBody(jsonMedia)
-        Request.Builder().url("${base() ?: error("No venue")}/$id/reschedule").post(payload).build()
+        Request.Builder().url("${base() ?: error("No venue")}/$id/reschedule").post(payload)
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
-    suspend fun cancel(id: String, body: CancelReservationRequest, background: Boolean = false): Result<Unit> = call(background, cliente = clienteDeEscritura) {
+    suspend fun cancel(id: String, body: CancelReservationRequest, llave: String? = null): Result<Unit> = escribir(llave) {
         val payload = json.encodeToString(CancelReservationRequest.serializer(), body).toRequestBody(jsonMedia)
-        Request.Builder().url("${base() ?: error("No venue")}/$id").delete(payload).build()
+        Request.Builder().url("${base() ?: error("No venue")}/$id").delete(payload)
     }.map { Unit }
 
-    suspend fun create(body: CreateReservationRequest, background: Boolean = false): Result<Reservation> = call(background, cliente = clienteDeEscritura) {
+    suspend fun create(body: CreateReservationRequest, llave: String? = null): Result<Reservation> = escribir(llave) {
         val payload = json.encodeToString(CreateReservationRequest.serializer(), body).toRequestBody(jsonMedia)
-        Request.Builder().url(base() ?: error("No venue")).post(payload).build()
+        Request.Builder().url(base() ?: error("No venue")).post(payload)
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
-    suspend fun update(id: String, body: UpdateReservationRequest, background: Boolean = false): Result<Reservation> = call(background, cliente = clienteDeEscritura) {
+    suspend fun update(id: String, body: UpdateReservationRequest, llave: String? = null): Result<Reservation> = escribir(llave) {
         val payload = json.encodeToString(UpdateReservationRequest.serializer(), body).toRequestBody(jsonMedia)
-        Request.Builder().url("${base() ?: error("No venue")}/$id").put(payload).build()
+        Request.Builder().url("${base() ?: error("No venue")}/$id").put(payload)
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
+
+    private suspend inline fun escribir(llave: String?, crossinline builder: () -> Request.Builder): Result<String> =
+        call(cliente = clienteDeEscritura) { builder().apply { if (llave != null) header("Idempotency-Key", llave) }.build() }
 
     // MARK: - D4 · «Sí llegó» (deshacer un «No asistió»). El `x-device-platform` lo pone el cliente compartido.
 
@@ -199,8 +213,8 @@ class ReservationApi @Inject constructor(
             .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(jsonMedia)).build()
     }.mapCatching { json.parseToJsonElement(it).jsonObject["resolvedAt"]?.jsonPrimitive?.contentOrNull }
 
-    private suspend fun stateTransition(id: String, action: String, background: Boolean = false): Result<Reservation> = call(background, cliente = clienteDeEscritura) {
-        Request.Builder().url("${base() ?: error("No venue")}/$id/$action").post(ByteArray(0).toRequestBody(jsonMedia)).build()
+    private suspend fun stateTransition(id: String, action: String, llave: String?): Result<Reservation> = escribir(llave) {
+        Request.Builder().url("${base() ?: error("No venue")}/$id/$action").post(ByteArray(0).toRequestBody(jsonMedia))
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
     /**
@@ -218,7 +232,7 @@ class ReservationApi @Inject constructor(
          * el PIN de gerente. Las escrituras siguen como antes (no se corta un POST a medias).
          */
         cancelable: Boolean = false,
-        /** D6 · A: el de las escrituras o la relectura de una reserva, con su plazo propio. */
+        /** D6: el de las escrituras o la relectura de una reserva, con su plazo propio. */
         cliente: OkHttpClient = client,
         crossinline buildRequest: () -> Request,
     ): Result<String> = runCatching {
@@ -226,7 +240,7 @@ class ReservationApi @Inject constructor(
             if (background) header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1")
         }.build()
         val (code, body) = if (cancelable) {
-            client.leerCancelable(req)
+            cliente.leerCancelable(req)
         } else {
             withContext(Dispatchers.IO) {
                 cliente.newCall(req).execute().use { it.code to (it.body?.string() ?: "") }
@@ -264,7 +278,9 @@ private fun reservationApiException(status: Int, body: String): ReservationApiEx
     return ReservationApiException(
         status = status,
         message = apiErrorMessage(status, body),
-        code = payload?.get("code")?.jsonPrimitive?.contentOrNull,
+        // D6 · B: los avisos de la llave (`IDEMPOTENCY_IN_FLIGHT`, `…_REUSED_WITH_DIFFERENT_BODY`) vienen en `error`, sin `code`.
+        code = payload?.get("code")?.jsonPrimitive?.contentOrNull
+            ?: (payload?.get("error") as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("IDEMPOTENCY_") },
         preview = preview,
     )
 }

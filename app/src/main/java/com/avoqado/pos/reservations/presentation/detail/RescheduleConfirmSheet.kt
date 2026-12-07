@@ -72,6 +72,8 @@ fun RescheduleConfirmSheet(
     /** Lo que salió mal al enviar, a la vista sobre los botones. Sin red va neutro (no es una falla); un rechazo, en rojo. */
     aviso: String? = null,
     avisoSinRed: Boolean = false,
+    /** D6 · B (Codex A2 #4): false si la reserva ya no se puede reagendar (llegó, se canceló): el botón se apaga. */
+    sePuede: Boolean = true,
 ) {
     // nafc2b18: «push» ya avisa por WhatsApp o correo; sin teléfono ni correo viene marcado «Sin notificación».
     var selected by remember { mutableStateOf(CanalDeAviso.porOmision(reservation)) }
@@ -120,12 +122,12 @@ fun RescheduleConfirmSheet(
                                     shape = RoundedCornerShape(50),
                                     enabled = !isSubmitting,
                                 ) { Text("Cancelar", style = MaterialTheme.typography.titleMedium) }
-                                // D6 · A: mientras espera al SERVIDOR, en gris y diciendo «Guardando…» (red lenta).
+                                // D6: mientras espera al SERVIDOR, en gris y diciendo «Guardando…» (red lenta).
                                 PrimaryButton(
                                     text = if (isSubmitting) GUARDANDO else "Reprogramar cita",
                                     onClick = { onConfirm(selected, message.ifBlank { null }) },
                                     modifier = Modifier.weight(1f),
-                                    enabled = !isSubmitting,
+                                    enabled = !isSubmitting && sePuede,
                                     fullWidth = true,
                                 )
                             }

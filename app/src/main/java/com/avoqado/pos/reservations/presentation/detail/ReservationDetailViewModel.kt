@@ -104,11 +104,21 @@ class ReservationDetailViewModel @Inject constructor(
 
     private fun silentRefresh() {
         viewModelScope.launch {
+            // D6 · B (Codex A2 #3): el aviso que dejó una hoja que se cerró a media escritura.
+            repository.tomarAviso(reservationId)?.let { a -> _state.update { it.copy(error = a.texto, errorSinRed = a.sinRed) } }
             val r = repository.fetchOne(reservationId)
             if (r.isSuccess) {
                 _state.update { it.copy(reservation = r.getOrNull()) }
             }
         }
+    }
+
+    /** La hoja (cancelar, reagendar) se cerró: lo que conteste la escritura en curso lo enseña la ficha. */
+    @Volatile private var cerrado = false
+
+    override fun onCleared() {
+        cerrado = true
+        super.onCleared()
     }
 
     fun runAction(action: ReservationAction, payload: ReservationRepository.ActionPayload? = null) {
@@ -119,7 +129,9 @@ class ReservationDetailViewModel @Inject constructor(
         if (_state.value.pendingAction != null) return
         val before = _state.value.reservation
         _state.update { it.copy(pendingAction = action, error = null, errorSinRed = false, justCompletedAction = null) }
-        viewModelScope.launch {
+        // D6 · B (Codex A2 #3): cerrar la hoja a media escritura no corta la respuesta: la comanda sale igual y el aviso pasa a la
+        // ficha ([cerrado]). Lo acota el repositorio (≈30 s como mucho), como el cobro en `PaymentFlowViewModel`.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             val r = repository.runAction(reservationId, action, payload)
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (
@@ -127,10 +139,15 @@ class ReservationDetailViewModel @Inject constructor(
                 payload is ReservationRepository.ActionPayload.Reschedule &&
                 apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED"
             ) {
-                pendingOverCapacityReschedule = payload
-                _overCapacityConfirmation.value = buildString {
+                val pregunta = buildString {
                     append(apiError.message)
                     apiError.preview?.let { append("\nOcupación: $it.") }
+                }
+                if (cerrado) {
+                    repository.dejarAviso(reservationId, ReservationRepository.Aviso(pregunta, sinRed = false))
+                } else {
+                    pendingOverCapacityReschedule = payload
+                    _overCapacityConfirmation.value = pregunta
                 }
                 _state.update { it.copy(reservation = before, pendingAction = null, error = null) }
                 return@launch
@@ -142,8 +159,8 @@ class ReservationDetailViewModel @Inject constructor(
                         val updated = r.getOrNull() ?: before
                         current.copy(reservation = updated, pendingAction = null, justCompletedAction = action)
                     }
-                    // D6 · A: sin red, «No se guardó», «Ya estaba así», «cambió» o «no sabemos si se guardó» son avisos de la red, no
-                    // errores: en gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer.
+                    // D6 · B: sin red, «Ya estaba así» (lo dijo el SERVIDOR) o «no sabemos si se guardó» son avisos, no errores: en
+                    // gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer (sólo para verla; no se deduce nada).
                     aviso != null -> current.copy(
                         reservation = (aviso as? ReservationRepository.AvisoConReserva)?.current ?: before,
                         pendingAction = null,
@@ -163,6 +180,10 @@ class ReservationDetailViewModel @Inject constructor(
                     )
                 }
             }
+            if (r.isFailure && cerrado) {
+                _state.value.error?.let { repository.dejarAviso(reservationId, ReservationRepository.Aviso(it, _state.value.errorSinRed)) }
+            }
+            // Sólo cuando esta llave la marcó (`applied`, o un SERVIDOR viejo sin `outcome`): «Ya estaba así» no reimprime.
             if (r.isSuccess && action == ReservationAction.CHECK_IN) {
                 r.getOrNull()?.let { updated -> printCheckInComandas(updated) }
             }

@@ -41,8 +41,16 @@ class CreateReservationViewModel @Inject constructor(
     private val staffRepository: StaffRepository,
     private val waitlistRepository: WaitlistRepository,
     private val secureStorage: SecureStorage,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
+
+    /**
+     * D6 · B: la llave del formulario, guardada ANTES de mandar y en el estado guardado (sobrevive si Android cierra la app en
+     * segundo plano). Todo «Crear» o «Guardar» de este formulario lleva la misma: el SERVIDOR hace una sola cita.
+     */
+    private fun llaveDelFormulario(): String =
+        savedStateHandle.get<String>(LLAVE_DEL_FORMULARIO)
+            ?: java.util.UUID.randomUUID().toString().also { savedStateHandle[LLAVE_DEL_FORMULARIO] = it }
 
     val zone: ZoneId get() = ZoneId.of(secureStorage.venueTimezone ?: "America/Mexico_City")
 
@@ -448,8 +456,9 @@ class CreateReservationViewModel @Inject constructor(
             _isSubmitting.value = true
             val requestDraft = d
             val useBaseWindow = usesStaffAwareAppointment(requestDraft)
+            val llave = llaveDelFormulario()
             val r = if (_isEditing.value && editingId != null) {
-                repository.updateReservation(editingId!!, requestDraft.toUpdateRequest())
+                repository.updateReservation(editingId!!, requestDraft.toUpdateRequest(), llave)
             } else {
                 repository.createReservation(
                     requestDraft.toRequest(
@@ -457,8 +466,11 @@ class CreateReservationViewModel @Inject constructor(
                         useBaseWindow = useBaseWindow,
                         allowOverCapacity = allowOverCapacity,
                     ),
+                    llave,
                 )
             }
+            // Esa llave ya dio su resultado con otros datos: el siguiente intento lleva otra.
+            if (r.exceptionOrNull() is ReservationRepository.LlaveYaUsadaException) savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED") {
                 _isSubmitting.value = false
@@ -507,5 +519,9 @@ class CreateReservationViewModel @Inject constructor(
 
     fun dismissOverCapacityConfirmation() {
         _overCapacityConfirmation.value = null
+    }
+
+    companion object {
+        const val LLAVE_DEL_FORMULARIO = "d6LlaveDelFormulario"
     }
 }

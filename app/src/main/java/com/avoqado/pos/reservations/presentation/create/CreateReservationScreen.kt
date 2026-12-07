@@ -91,8 +91,8 @@ fun CreateReservationScreen(
 
     var showSuccess by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<String?>(null) }
-    // D6 · A: sin red, o sin saber si se guardó, es un aviso de la red con su propio título; el de error («No se pudo
-    // guardar») haría creer que falló algo que pudo haber entrado.
+    // D6: sin red, o sin saber si se guardó, es un aviso con su propio título; el de error («No se pudo guardar») haría creer
+    // que falló algo que pudo haber entrado.
     var aviso by remember { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(result) {
         result?.onSuccess { showSuccess = true }
@@ -101,6 +101,7 @@ fun CreateReservationScreen(
         result?.onFailure { error ->
             if (error is com.avoqado.pos.reservations.data.ReservationRepository.AvisoNeutro) {
                 val titulo = when {
+                    error is com.avoqado.pos.reservations.data.ReservationRepository.LlaveYaUsadaException -> "Revisa la agenda"
                     error !is com.avoqado.pos.reservations.data.ReservationRepository.UnknownOutcomeException -> "Sin conexión"
                     isEditing -> "No sabemos si se guardó"
                     else -> NO_SABEMOS_SI_SE_CREO
@@ -235,20 +236,15 @@ fun CreateReservationScreen(
         }
     }
 
-    // D6 · A (Codex A1 #8): sin saber si se creó, cerrar el aviso cierra el formulario. Un segundo «Crear» a ciegas haría otro
-    // folio; la agenda ya se vuelve a leer y ahí se ve si quedó.
-    val cerrarAviso: () -> Unit = {
-        val cierraElFormulario = aviso?.first == NO_SABEMOS_SI_SE_CREO
-        aviso = null
-        if (cierraElFormulario) onClose()
-    }
+    // D6 · B (Codex A2 #5): cerrar el aviso deja el formulario con todo lo escrito. Un segundo «Crear» del mismo formulario lleva
+    // la misma llave: el SERVIDOR no hace otro folio.
     aviso?.let { (titulo, texto) ->
         AvoqadoDialog(
             title = titulo,
             description = texto,
-            onDismiss = cerrarAviso,
+            onDismiss = { aviso = null },
             actionButton = {
-                PrimaryButton(text = "Entendido", onClick = cerrarAviso)
+                PrimaryButton(text = "Entendido", onClick = { aviso = null })
             },
             content = {},
         )
