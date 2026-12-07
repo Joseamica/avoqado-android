@@ -326,11 +326,12 @@ class PaymentSyncService @Inject constructor(
     /** hz:77672fb6:D6: el despertar de la cola ([reprogramarDespertar]). No guarda la hora de ninguna pausa: la lee de la base cada vez. */
     private var despertarJob: Job? = null
     /**
-     * D6: hasta qué hora (reloj de [ahora]) cada pausa vencida ya pidió su pasada. No dice cuándo vence una pausa (eso sólo lo dice la
+     * D6: por venta, la pausa (`lastRetryAt`, `retryCount`) que ya pidió su pasada. No dice cuándo vence una pausa (eso sólo lo dice la
      * fila): sólo evita pedir dos veces por el mismo vencimiento (Codex r5 #3) o volver a pedir por una fila que una barrera detiene.
-     * Avanza sólo cuando el despertar pide la pasada, bajo el candado. Vuelve a 0 al arrancar el servicio.
+     * Va por venta y no por hora (Codex r6 #1): corregir la hora del aparato no da por atendida una pausa nueva ni repite una vieja.
+     * Sólo lo escribe el despertar al pedir la pasada, bajo el candado; se poda a las filas que lee y se vacía al arrancar.
      */
-    private var atendidoHasta = 0L
+    private val pausasAtendidas = HashMap<String, Pair<Long, Int>>()
 
     /**
      * D67 (Codex r3 #1, misma familia por tercera vez): la generación de sesión con que arrancó la pasada. Los envíos de la cola
@@ -430,7 +431,7 @@ class PaymentSyncService @Inject constructor(
         // terminar ésa: ver `invokeOnCompletion` en [syncNow]).
         if (isStarted) { syncNow(); return }
         isStarted = true
-        atendidoHasta = 0L
+        pausasAtendidas.clear()
         Log.d(TAG, "Starting payment sync service")
 
         val scope = syncScope
@@ -527,11 +528,12 @@ class PaymentSyncService @Inject constructor(
      * - Lo reprograma el FINALIZADOR de cada pasada, bajo el mismo candado con que suelta el turno (Codex r5 #3 y #4), también la que
      *   falla, la cancelada o la que otra reemplazó (r4 #1): cancela el anterior y lee la base de nuevo.
      * - Decide bajo el candado y con la hora de DESPUÉS de leer (r5 #5). Si hay una pausa vencida que todavía no pidió su pasada
-     *   ([atendidoHasta]), la pide; si no, duerme hasta la más próxima y vuelve a leer. Si leer falla, vuelve a intentar en 30 s (r5 #1).
+     *   ([pausasAtendidas]), la pide; si no, duerme hasta la más próxima y vuelve a leer. Si leer falla, vuelve a leer en 30 s (r5 #1).
      * - Pide UNA pasada de siempre con [syncNow], como el reloj de 15 min, sólo si sigue vigente (r2 #3), hay red y el SERVIDOR está
      *   vivo (r1 #4, r2 #4) y no hay ninguna pasada, ni una ya terminada cuyo finalizador no ha corrido (r1 #5, r3 #2, r5 #4): ésa
-     *   reprograma al terminar. Si no la pide, la pausa sigue sin atender (r5 #2): la próxima lectura la vuelve a considerar. Sin red ni
-     *   SERVIDOR no insiste: lo cubre el aviso de reconexión.
+     *   reprograma al terminar. Si no la pide, la pausa sigue sin atender (r5 #2): la próxima lectura la vuelve a considerar. Sin red o
+     *   sin SERVIDOR no pide nada y vuelve a mirar en 30 s (r6 #2: si el WiFi cae y vuelve en un instante, el aviso de reconexión puede
+     *   no ver la caída); ahí sólo lee la base, nunca manda.
      * - Sin tormenta: cada pausa la crea un intento contado (con tope, luego «por revisar») y cada vencimiento pide a lo más una pasada;
      *   si una barrera le impide a esa pasada intentar la fila, ya no se vuelve a pedir.
      *
@@ -543,7 +545,9 @@ class PaymentSyncService @Inject constructor(
     private fun reprogramarDespertar(scope: CoroutineScope, cycle: Long) {
         if (!isStarted || syncCycle != cycle || syncScope !== scope) return
         despertarJob?.cancel()
-        // UNDISPATCHED: empieza a leer AQUÍ, antes de que nadie vea terminada la pasada.
+        // UNDISPATCHED: empieza a leer AQUÍ, antes de que nadie vea terminada la pasada (quien la espera ya ve la que pida el despertar).
+        // No retiene el candado mientras lee (Codex r6): la consulta de Room se suspende al llamarla (corre en su propio hilo), y el
+        // candado del finalizador se suelta en esa suspensión.
         despertarJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             while (true) {
                 val filas = try {
@@ -555,14 +559,16 @@ class PaymentSyncService @Inject constructor(
                     // compara con [despertarJob]: la primera vuelta corre antes de que `launch` lo devuelva.
                     if (!isActive || !isStarted || syncCycle != cycle || syncScope !== scope) return@launch
                     val ahora = ahora()
-                    if (atendidoHasta > ahora) atendidoHasta = ahora // la hora del aparato se atrasó
-                    val falta = faltaParaDespertar(filas, atendidoHasta, ahora) ?: return@launch
+                    pausasAtendidas.keys.retainAll(filas.mapTo(HashSet()) { it.id })
+                    val falta = faltaParaDespertar(filas, pausasAtendidas, ahora) ?: return@launch
                     if (falta > 0) return@synchronized falta
-                    if (syncJob == null && connectivityMonitor.isConnected.value && connectivityMonitor.isServerReachable.value) {
-                        atendidoHasta = ahora
-                        Log.d(TAG, "⏰ Venció la pausa entre reintentos: la cola se despierta sola")
-                        syncNow()
+                    if (syncJob != null) return@launch // la que corre reprograma al terminar
+                    if (!connectivityMonitor.isConnected.value || !connectivityMonitor.isServerReachable.value) {
+                        return@synchronized MAX_BACKOFF_MS
                     }
+                    for (fila in filas) if (pausaVencida(fila, ahora)) pausasAtendidas[fila.id] = fila.lastRetryAt!! to fila.retryCount
+                    Log.d(TAG, "⏰ Venció la pausa entre reintentos: la cola se despierta sola")
+                    syncNow()
                     return@launch
                 }
                 delay(falta)
@@ -571,10 +577,10 @@ class PaymentSyncService @Inject constructor(
     }
 
     /**
-     * D6: cuánto le falta a la pausa más próxima de [filas] (ms), `0` si alguna venció después de [atendido] y hasta [ahora], o `null`
-     * si no hay ninguna por atender. Lo único que dice si una venta está en su pausa es su fila.
+     * D6: cuánto le falta a la pausa más próxima de [filas] (ms), `0` si alguna ya venció y no está en [atendidas], o `null` si no hay
+     * ninguna por atender. Lo único que dice si una venta está en su pausa es su fila.
      */
-    private fun faltaParaDespertar(filas: List<PendingPaymentEntity>, atendido: Long, ahora: Long): Long? {
+    private fun faltaParaDespertar(filas: List<PendingPaymentEntity>, atendidas: Map<String, Pair<Long, Int>>, ahora: Long): Long? {
         var falta: Long? = null
         for (fila in filas) {
             val ultimo = fila.lastRetryAt ?: continue
@@ -582,12 +588,17 @@ class PaymentSyncService @Inject constructor(
             val vence = ultimo + calculateBackoff(fila.retryCount)
             val esta = when {
                 vence > ahora -> vence - ahora
-                vence > atendido -> 0L
-                else -> continue
+                atendidas[fila.id] == (ultimo to fila.retryCount) -> continue
+                else -> 0L
             }
             falta = minOf(falta ?: esta, esta)
         }
         return falta
+    }
+
+    private fun pausaVencida(fila: PendingPaymentEntity, ahora: Long): Boolean {
+        val ultimo = fila.lastRetryAt ?: return false
+        return ultimo <= ahora && ultimo + calculateBackoff(fila.retryCount) <= ahora
     }
 
     /**
@@ -821,8 +832,12 @@ class PaymentSyncService @Inject constructor(
                         Log.w(TAG, "⏸️ La apertura de la caja aún no llega al servidor: los cobros SIN caja esperan al siguiente ciclo")
                     }
                     if (!limpiado) {
-                        // Cleanup old synced payments
-                        dao.deleteSynced(System.currentTimeMillis() - CLEANUP_AFTER_MS)
+                        // Cleanup old synced payments. D6 (Codex r6 #4): borrar lo ya subido no es requisito para subir lo pendiente; si
+                        // falla, se registra y la pasada sigue (antes tumbaba la pasada y gastaba el despertar).
+                        try {
+                            dao.deleteSynced(System.currentTimeMillis() - CLEANUP_AFTER_MS)
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (e: Exception) { Log.e(TAG, "No se pudo limpiar lo ya sincronizado: ${e.message}") }
                         limpiado = true
                     }
                     // El efectivo de MESAS (`PAY_CASH` del outbox) también es cobro de su caja: sin esta vuelta, el cierre de A

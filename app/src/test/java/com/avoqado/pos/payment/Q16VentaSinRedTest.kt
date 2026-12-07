@@ -661,6 +661,16 @@ class Q16VentaSinRedTest {
         return falso
     }
     private fun Q16PrecioCapturadoTest.Fixture.intentos(key: String) = (row(key)["retryCount"] as Number).toInt()
+    /**
+     * La lectura de la cola que el drenado necesita truena mientras [truena] diga que sí; si no, lee la base. Desde Codex r6 #4 la
+     * limpieza de lo ya subido ya no tumba la pasada: para una pasada que truena antes de leer la cola, ésta es la que falla.
+     */
+    private fun Q16PrecioCapturadoTest.Fixture.lecturaDeLaColaQueTruena(truena: () -> Boolean) {
+        coEvery { dao.getPendingPayments(any()) } answers {
+            if (truena()) throw IllegalStateException("disco ocupado")
+            query("SELECT * FROM pending_payments WHERE syncStatus='PENDING' ORDER BY createdAt,id LIMIT :n", mapOf("n" to firstArg<Int>())).map { decode(it) }
+        }
+    }
     /** Mueve el reloj [ms] y corre lo que vence justo ahí; espera a que termine la pasada que eso haya arrancado. */
     private fun Q16PrecioCapturadoTest.Fixture.avanzar(reloj: TestCoroutineScheduler, ms: Long) {
         reloj.advanceTimeBy(ms); reloj.runCurrent()
@@ -821,7 +831,7 @@ class Q16VentaSinRedTest {
             runBlocking { f.service.primera() }
             falso.rechazosDelCamino.clear()
             var falla = true
-            coEvery { f.dao.deleteSynced(any()) } coAnswers { if (falla) { falla = false; throw IllegalStateException("disco ocupado") } }
+            f.lecturaDeLaColaQueTruena { falla.also { falla = false } }
             reloj.advanceTimeBy(1_000L)
             runBlocking { f.service.syncNow(); f.service.esperarSincronizacionActualQ16() } // otra venta dispara una pasada que truena
             assertEquals("PENDING", f.row(key)["syncStatus"])
@@ -841,7 +851,9 @@ class Q16VentaSinRedTest {
             val puerta = CompletableDeferred<Unit>()
             coEvery { f.drawer.sincronizarCajonPrimero() } coAnswers { if (!puerta.isCompleted) puerta.await(); true }
             var limpiezas = 0
-            coEvery { f.dao.deleteSynced(any()) } coAnswers { if (++limpiezas == 2) throw IllegalStateException("disco ocupado") }
+            coEvery { f.dao.deleteSynced(any()) } coAnswers { limpiezas++ } // cuenta las pasadas: cada una limpia una vez
+            var yaFallo = false
+            f.lecturaDeLaColaQueTruena { if (limpiezas == 2 && !yaFallo) { yaFallo = true; true } else false } // truena la pedida
             f.service.start() // la pasada que va a recibir el 408 se queda en el cajón
             f.service.syncNow() // y mientras tanto alguien pide otra (otra venta, «Sí, se cobró»)
             puerta.complete(Unit)
@@ -849,6 +861,7 @@ class Q16VentaSinRedTest {
             // La pedida arranca en el hilo donde terminó la primera (tras su envío): se espera a que truene y a su final.
             val hasta = System.currentTimeMillis() + 5_000L
             while (limpiezas < 2 && System.currentTimeMillis() < hasta) Thread.sleep(5)
+            synchronized(f.service) {} // y a que el finalizador de la primera suelte el candado: ya programó su despertar en el segundo 0
             runBlocking { f.service.esperarSincronizacionActualQ16() }
             assertEquals(2, limpiezas)
             assertEquals(1, f.intentos(key))
@@ -862,7 +875,8 @@ class Q16VentaSinRedTest {
     }
 
     // Un solo reloj (founder): la pasada que estaba en curso al vencer la pausa, al terminar, deja que el despertar lea la base y pida UNA
-    // pasada; si también falla (un error local que no se quita), esa pausa vencida ya no vuelve a pedir nada: espera al reloj de 15 min.
+    // pasada; si también falla (leer la cola, un error local que no se quita), esa pausa vencida ya no vuelve a pedir nada: espera al reloj
+    // de 15 min. Límite declarado (Codex r6 #4): sin la cola no hay venta que subir, como hoy en `develop`.
     @Test fun `C22 si al vencer hay una pasada en curso que falla, al terminar pide UNA pasada y no insiste`() {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val reloj = TestCoroutineScheduler()
@@ -874,11 +888,12 @@ class Q16VentaSinRedTest {
             val puerta = CompletableDeferred<Unit>()
             coEvery { f.drawer.sincronizarCajonPrimero() } coAnswers { if (!puerta.isCompleted) puerta.await(); true }
             var limpiezas = 0
-            coEvery { f.dao.deleteSynced(any()) } coAnswers { limpiezas++; throw IllegalStateException("disco ocupado") }
+            coEvery { f.dao.deleteSynced(any()) } coAnswers { limpiezas++ } // cuenta las pasadas
+            f.lecturaDeLaColaQueTruena { true }
             reloj.advanceTimeBy(1_000L)
             f.service.syncNow() // otra pasada arranca y se queda en el cajón
             reloj.advanceTimeBy(1_000L); reloj.runCurrent() // vence la pausa con esa pasada en curso: el despertar no arranca otra
-            puerta.complete(Unit) // y esa pasada truena al limpiar, con la pausa ya vencida
+            puerta.complete(Unit) // y esa pasada truena al leer la cola, con la pausa ya vencida
             runBlocking { f.service.esperarSincronizacionActualQ16(); f.service.esperarSincronizacionActualQ16() }
             assertEquals("la que estaba en curso y UNA que pidió el despertar al terminar ésa", 2, limpiezas)
             f.avanzar(reloj, 60_000L)
@@ -922,9 +937,9 @@ class Q16VentaSinRedTest {
             runBlocking { f.service.primera() }
             falso.rechazosDelCamino.clear()
             var falla = true
-            coEvery { f.dao.deleteSynced(any()) } coAnswers { if (falla) { falla = false; throw IllegalStateException("disco ocupado") } }
+            f.lecturaDeLaColaQueTruena { falla.also { falla = false } }
             reloj.advanceTimeBy(2_000L) // vence la pausa; el despertar todavía no corre
-            runBlocking { f.service.syncNow(); f.service.esperarSincronizacionActualQ16() } // otra venta: una pasada que truena al limpiar
+            runBlocking { f.service.syncNow(); f.service.esperarSincronizacionActualQ16() } // otra venta: una pasada que truena al leer la cola
             f.avanzar(reloj, 0L)
             assertEquals("SYNCED", f.row(key)["syncStatus"])
             assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
@@ -954,6 +969,72 @@ class Q16VentaSinRedTest {
             f.avanzar(reloj, 0L) // sin mover el reloj virtual
             assertEquals(1, f.intentos(key))
             assertEquals("SYNCED", f.row(key)["syncStatus"])
+            f.service.stop()
+        }
+    }
+
+    // Codex r6 #1: «ya pidió su pasada» va por venta y por su pausa, no por hora: corregir la hora del aparato hacia atrás no da por
+    // atendida una pausa nueva.
+    @Test fun `C28 con la hora corregida hacia atras una pausa nueva se atiende aunque la anterior ya pidio su pasada`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            var desfase = 600_000L // la tablet trae la hora 10 min adelantada
+            var demora = 0L
+            f.service.ahora = { 1_800_000_000_000L + reloj.currentTime + desfase + demora }
+            var lenta = false
+            coEvery { f.dao.pendientesConReintentos() } answers {
+                if (lenta) { lenta = false; demora += 9_000L; falso.rechazosDelCamino.clear() } // tarda 9 s; el intermediario ya contesta bien
+                f.query("SELECT * FROM pending_payments WHERE syncStatus='PENDING' AND retryCount>0").map(f::decode)
+            }
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() } // 408: pausa de 2 s
+            f.avanzar(reloj, 2_000L) // el despertar pide su pasada: otro 408, pausa de 4 s
+            assertEquals(2, f.intentos(key))
+            desfase = 0L; lenta = true // se corrige la hora: ese último intento queda 10 min en el futuro
+            runBlocking { f.service.syncNow(); f.service.esperarSincronizacionActualQ16() } // otra venta: otro 408, pausa de 8 s ya con la hora buena
+            f.avanzar(reloj, 0L)
+            assertEquals("la pausa nueva venció mientras se leía la base: se pide su pasada", "SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
+        }
+    }
+
+    // Codex r6 #2: si al vencer la pausa no hay red, el despertar no se va: vuelve a mirar a los 30 s (el aviso de reconexión pudo no ver
+    // una caída de un instante).
+    @Test fun `C29 si la red cae y vuelve justo al vencer sin que el aviso de reconexion lo note la sube a los 30 s`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() }
+            falso.rechazosDelCamino.clear()
+            val conRed = f.network.isConnected // el que escucha el aviso de reconexión: nunca cambia
+            io.mockk.every { f.network.isConnected } returns kotlinx.coroutines.flow.MutableStateFlow(false) // al vencer, Android dice «sin red»…
+            f.avanzar(reloj, 2_000L)
+            assertEquals("PENDING", f.row(key)["syncStatus"])
+            io.mockk.every { f.network.isConnected } returns conRed // …y la red vuelve sin que el aviso de reconexión lo note
+            f.avanzar(reloj, 29_999L)
+            assertEquals("PENDING", f.row(key)["syncStatus"])
+            f.avanzar(reloj, 1L)
+            assertEquals("a los 30 s vuelve a mirar y la sube", "SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
+        }
+    }
+
+    // Codex r6 #4: borrar lo ya subido no es requisito para subir lo pendiente: si esa limpieza truena, la pasada sigue y la venta sube.
+    @Test fun `C30 si falla la limpieza de lo ya subido la pasada sigue y sube la venta`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            coEvery { f.dao.deleteSynced(any()) } throws IllegalStateException("disco ocupado")
+            runBlocking { f.service.primera() }
+            assertEquals("SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
             f.service.stop()
         }
     }
