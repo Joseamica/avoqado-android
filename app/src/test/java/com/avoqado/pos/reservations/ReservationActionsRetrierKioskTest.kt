@@ -97,7 +97,7 @@ class ReservationActionsRetrierKioskTest {
     }
 
     @Test
-    fun `sin red o con 5xx la fila se queda - sin red no gasta intento y 5xx si`() = runTest {
+    fun `sin red o con 5xx la fila se queda sin gastar intento (Codex r6, A)`() = runTest {
         val id = llegada()
 
         coEvery { kioskApi.checkInReservation(any(), any(), any(), any()) } returns Result.failure(IOException())
@@ -107,8 +107,7 @@ class ReservationActionsRetrierKioskTest {
         coEvery { kioskApi.checkInReservation(any(), any(), any(), any()) } returns
             Result.failure(KioskCheckInApi.Rejected(503, "caído"))
         assertEquals(mapOf(id to KioskTap.Outcome.Kept), retrier.drain(KioskTap.ACTION))
-        assertEquals(1, fila(id).attemptCount)
-        assertEquals("caído", fila(id).lastError)
+        assertEquals(0, fila(id).attemptCount)
     }
 
     @Test
@@ -128,14 +127,13 @@ class ReservationActionsRetrierKioskTest {
     }
 
     @Test
-    fun `un 429 deja la fila y gasta un intento`() = runTest {
+    fun `un 429 deja la fila sin gastar intento`() = runTest {
         val id = llegada()
         coEvery { kioskApi.checkInReservation(any(), any(), any(), any()) } returns
             Result.failure(KioskCheckInApi.Rejected(429, "Demasiadas solicitudes"))
 
         assertEquals(mapOf(id to KioskTap.Outcome.Kept), retrier.drain(KioskTap.ACTION))
-        assertEquals(1, fila(id).attemptCount)
-        assertEquals("Demasiadas solicitudes", fila(id).lastError)
+        assertEquals(0, fila(id).attemptCount)
     }
 
     /** El cierre que vio la persona, en hora del SERVIDOR, hace [msAgo] ms. */

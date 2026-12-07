@@ -50,6 +50,8 @@ class ReservationActionsRetrier @Inject constructor(
 
     /** Hora de pared del aparato (sólo para el tope de 72 h). Las pruebas la cambian; no va en el constructor (Dagger/Guice). */
     internal var ahora: () -> Long = System::currentTimeMillis
+    /** Reloj que no salta (para las esperas de cada fila). Las pruebas lo cambian. */
+    internal var monotono: () -> Long = { System.nanoTime() / 1_000_000 }
     // Misma constante que la cuarentena: si se separan, una acción agotada
     // dejaría de listarse o se listaría antes de tiempo.
     private val maxAttempts = ReservationRepository.MAX_ATTEMPTS
@@ -414,6 +416,8 @@ class ReservationActionsRetrier @Inject constructor(
          * que la vuelta que provoca el propio error (ping cada 10 s + 5 s de plazo); una caída de verdad más larga sí reintenta.
          */
         const val ESPERA_TRAS_UNA_RESPUESTA_MS = 30_000L
+        val ESPERAS_MS = listOf(30_000L, 60_000L, 120_000L, 300_000L)
+        fun pasajeroMasDe24h(motivo: String?): String = "STUB $motivo"
         private val PASAJEROS_4XX = setOf(401, 408, 429)
         private val CODIGOS_PASAJEROS = setOf("VERSION_CONFLICT")
         // Dos escrituras a la vez sobre la misma reserva, que el SERVIDOR manda SIN código (Codex r1 #1): el 409 de

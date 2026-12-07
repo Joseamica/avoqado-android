@@ -306,3 +306,20 @@ private fun showComingSoon(
         snackbar.showSnackbar("$action — disponible en Fase $phase")
     }
 }
+
+@Composable
+internal fun ReagendarDesdeElCalendario(
+    cita: Triple<Reservation, ZonedDateTime, ZonedDateTime>,
+    venueZone: java.time.ZoneId,
+    isOnline: Boolean,
+    isSubmitting: Boolean,
+    reagendar: (com.avoqado.pos.reservations.data.model.RescheduleNotificationChannel?, String?, (Boolean, String?) -> Unit) -> Unit,
+    alReagendar: () -> Unit,
+    alCerrar: () -> Unit,
+) {
+    RescheduleConfirmSheet(
+        reservation = cita.first, newStarts = cita.second, newEnds = cita.third, venueZone = venueZone, isSubmitting = isSubmitting,
+        onConfirm = { c, m -> reagendar(c, m) { ok, _ -> if (ok) alReagendar() else alCerrar() } },
+        onDismiss = alCerrar,
+    )
+}

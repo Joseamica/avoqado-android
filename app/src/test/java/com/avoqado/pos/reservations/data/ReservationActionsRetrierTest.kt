@@ -40,7 +40,7 @@ class ReservationActionsRetrierTest {
     }
 
     @Test
-    fun `drain increments attempt count on api failure`() = runTest {
+    fun `un fallo pasajero no gasta intento ni se borra (Codex r6, A)`() = runTest {
         coEvery { dao.all() } returns listOf(
             PendingReservationActionEntity(rowId = 2, reservationId = "r2", action = "CHECK_IN"),
         )
@@ -48,8 +48,7 @@ class ReservationActionsRetrierTest {
 
         retrier.drain()
 
-        // El motivo viaja con el intento: es lo que la cuarentena enseña después.
-        coVerify(exactly = 1) { dao.incrementAttempt(2L, "timeout") }
+        coVerify(exactly = 0) { dao.incrementAttempt(any(), any()) }
         coVerify(exactly = 0) { dao.delete(any()) }
     }
 
@@ -153,12 +152,14 @@ class ReservationActionsRetrierTest {
     fun `guarda el motivo que dio el server, no solo que fallo`() = runTest {
         val motivo = "Esta reservación requiere al menos 60 minutos de anticipación."
         coEvery { dao.all() } returns listOf(
-            PendingReservationActionEntity(rowId = 7, reservationId = "r7", action = "CONFIRM"),
+            PendingReservationActionEntity(rowId = 7, reservationId = "r7", action = "CONFIRM", createdAt = 0),
         )
         coEvery { api.confirm("r7", background = true) } returns Result.failure(RuntimeException(motivo))
+        retrier.ahora = { 25 * 60 * 60_000L }
 
         retrier.drain()
 
-        coVerify(exactly = 1) { dao.incrementAttempt(7L, motivo) }
+        // El motivo viaja a la revisión (tras 24 h sin entrar): es lo que la cuarentena enseña.
+        coVerify(exactly = 1) { dao.quarantine(7L, ReservationRepository.MAX_ATTEMPTS, ReservationActionsRetrier.pasajeroMasDe24h(motivo)) }
     }
 }

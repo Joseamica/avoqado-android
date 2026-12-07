@@ -258,6 +258,38 @@ class EditarReservaSinRedTest {
         assertEquals("Sin confirmar", CreateReservationViewModel.avisoAlGuardar(SocketTimeoutException("timeout"), editando = false)!!.titulo)
     }
 
+    @Test
+    fun `P1 r6-10 si el SERVIDOR contesta con error al leer, el ping que vuelve no relee solo y queda Reintentar`() = runTest(dispatcher) {
+        // El 503 de la lectura apaga la bandera del SERVIDOR y el ping la prende ~10 s después aunque la ruta siga fallando: antes cada
+        // vuelta borraba el error y volvía a leer, y «Reintentar» aparecía y desaparecía.
+        coEvery { repository.fetchOne("r1") } returnsMany listOf(
+            Result.failure(ReservationApiException(503, "Servicio no disponible")),
+            Result.success(reserva(partySize = 2, notes = "Ventana")),
+        )
+        val viewModel = editar()
+        advanceUntilIdle()
+
+        servidor.value = false
+        advanceUntilIdle()
+        servidor.value = true
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repository.fetchOne("r1") }
+        assertFalse(viewModel.cargada.value)
+        assertTrue(viewModel.errorDeCarga.value != null)
+
+        viewModel.reintentarCarga()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.cargada.value)
+    }
+
+    @Test
+    fun `P1 r6-9 una falla de certificado antes de mandar un alta se dice sin conexion`() {
+        val aviso = CreateReservationViewModel.avisoAlGuardar(javax.net.ssl.SSLHandshakeException("Trust anchor not found"), editando = false)!!
+        assertEquals("Sin conexión", aviso.titulo)
+    }
+
     private fun reserva(partySize: Int, notes: String) = Reservation(
         id = "r1", venueId = "v", confirmationCode = "X", cancelSecret = "s",
         status = ReservationStatus.CONFIRMED, channel = ReservationChannel.DASHBOARD,
