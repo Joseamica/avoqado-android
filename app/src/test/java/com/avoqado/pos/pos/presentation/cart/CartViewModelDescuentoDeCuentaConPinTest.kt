@@ -486,7 +486,7 @@ class CartViewModelDescuentoDeCuentaConPinTest {
 
         assertNull(vm.cartState.value.orderDiscount)
         assertNull(vm.cartState.value.autorizacionDeCuenta)
-        assertEquals(DESCUENTO_DE_CUENTA_CAMBIO_EL_CLIENTE, vm.avisoDeDescuento.value)
+        assertEquals(DESCUENTO_DE_CUENTA_CAMBIO_LA_VENTA, vm.avisoDeDescuento.value)
 
         // Quitar el cliente mientras teclea, igual.
         lateinit var vm2: CartViewModel
@@ -502,6 +502,45 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         vm3 = carrito().apply { addProduct(playera) }
         vm3.applyOrderDiscount(diezPorCiento)
         assertEquals("tok-gerente", vm3.cartState.value.autorizacionQueViaja)
+    }
+
+    @Test
+    fun `D21 r3 1 - sin cliente, ponerle a Ana y cambiarla por Luis mientras el GERENTE teclea - su PIN no se pone y se dice`() {
+        lateinit var vm: CartViewModel
+        pinDelGerente(prefijoCatalogo, mientrasTeclea = {
+            vm.setSelectedCustomer("cli-ana", "Ana")
+            vm.setSelectedCustomer("cli-luis", "Luis")
+        })
+        vm = carrito().apply { addProduct(playera) }
+
+        vm.applyOrderDiscount(diezPorCiento)
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+        assertEquals(DESCUENTO_DE_CUENTA_CAMBIO_LA_VENTA, vm.avisoDeDescuento.value)
+    }
+
+    @Test
+    fun `D21 r3 2 - quitar el ultimo producto mientras el GERENTE teclea - su PIN no vuelve al carrito vacio y se dice`() {
+        lateinit var vm: CartViewModel
+        pinDelGerente(prefijoCatalogo, mientrasTeclea = { vm.removeItem(vm.cartState.value.items.single().id) })
+        vm = carrito().apply { addProduct(playera) }
+
+        vm.applyOrderDiscount(diezPorCiento)
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+        assertEquals(DESCUENTO_DE_CUENTA_CAMBIO_LA_VENTA, vm.avisoDeDescuento.value)
+        // Lo que se agregue después no hereda nada: el descuento se vuelve a tocar y se pide el PIN otra vez.
+        vm.addProduct(playera)
+        assertNull(vm.cartState.value.autorizacionQueViaja)
+
+        // Con el carrito ya vacío al pedirlo (P1), agregar productos mientras teclea lo conserva.
+        lateinit var vm2: CartViewModel
+        pinDelGerente(prefijoCatalogo, mientrasTeclea = { vm2.addProduct(playera) })
+        vm2 = carrito()
+        vm2.applyOrderDiscount(diezPorCiento)
+        assertEquals("tok-gerente", vm2.cartState.value.autorizacionQueViaja)
     }
 
     @Test

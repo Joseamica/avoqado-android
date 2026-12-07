@@ -206,6 +206,11 @@ data class CartState(
      * No se guarda con el carrito (Codex r3 #2): un carrito restaurado frena el cobro hasta volver a ponerlo. Muere con la venta.
      */
     val autorizacionDeCuenta: AutorizacionDeCuenta? = null,
+    /**
+     * D21 (Codex r2 #1, r3 #1 y #2): sube en cada cambio que borra un PIN de cuenta ya puesto (otro cliente o ninguno, o el carrito
+     * se queda sin productos). El PIN que llega con otra generación ya no es de esta venta: no se pone.
+     */
+    val generacionDelPinDeCuenta: Int = 0,
 ) {
     /** La venta para la máquina de efectivo (Codex código r1 #2): sobrevive a «Restaurar» la copia guardada. */
     val llaveParaLaMaquina: String get() = llaveDeLaMaquina ?: identidadDeVenta
@@ -299,6 +304,7 @@ data class CartState(
         items = restantes,
         reservationId = if (restantes.isEmpty()) null else reservationId,
         autorizacionDeCuenta = if (restantes.isEmpty()) null else autorizacionDeCuenta,
+        generacionDelPinDeCuenta = generacionDelPinDeCuenta + if (restantes.isEmpty() && items.isNotEmpty()) 1 else 0,
     )
 
     /**
@@ -664,9 +670,12 @@ const val DESCUENTO_DE_CUENTA_SIN_PERMISO =
 const val DESCUENTO_DE_CUENTA_PIDE_GERENTE =
     "Este descuento lo autoriza un gerente. Quítalo y vuelve a ponerlo para pedir su código."
 
-/** D21 r2 #1: el cliente de la venta cambió mientras el gerente tecleaba su PIN: no se pone en la venta del otro. */
-const val DESCUENTO_DE_CUENTA_CAMBIO_EL_CLIENTE =
-    "Cambió el cliente mientras el gerente autorizaba. Vuelve a tocar el descuento para pedir su código."
+/**
+ * D21 (r2 #1, r3 #1 y #2): la venta cambió mientras el gerente tecleaba su PIN (otro cliente, sin cliente, o se quedó sin
+ * productos): el PIN no se pone. Lo decide [CartState.generacionDelPinDeCuenta].
+ */
+const val DESCUENTO_DE_CUENTA_CAMBIO_LA_VENTA =
+    "La venta cambió mientras el gerente autorizaba. Vuelve a tocar el descuento para pedir su código."
 
 /** D4: «Pagar después» con un descuento que pide aprobación, sin el permiso. */
 const val APROBACION_NO_PAGAR_DESPUES =
@@ -1653,7 +1662,7 @@ class CartViewModel @Inject constructor(
         areaTicketRepository.session.checkout
             .onEach { apartado ->
                 if (habiaApartado && apartado == null) {
-                    _cartState.update { state -> state.copy(items = state.items.filter { it.areaTicketId == null }) }
+                    _cartState.update { state -> state.conRenglones(state.items.filter { it.areaTicketId == null }) }
                     // D2: sin vales, el descuento del cliente que bloqueaban vuelve a ponerse solo (si no se quitó).
                     ponerDescuentoDelClienteSiToca()
                 }
@@ -2327,7 +2336,7 @@ class CartViewModel @Inject constructor(
             // Sin apartado no hay nada que soltar en el servidor: el vale se quita aquí. Si no, el borrado fallaba y el
             // renglón se quedaba para siempre después de que el cobro pidiera volver a escanearlo (D1, 20-oct).
             if (areaTicketRepository.session.current() == null) {
-                _cartState.update { state -> state.copy(items = state.items.filter { it.areaTicketId != areaTicketId }) }
+                _cartState.update { state -> state.conRenglones(state.items.filter { it.areaTicketId != areaTicketId }) }
                 return
             }
             val venta = _cartState.value.identidadDeVenta
@@ -2496,8 +2505,8 @@ class CartViewModel @Inject constructor(
         val venta = estado.identidadDeVenta
         val valor = valorDelPinDeCuenta(discount)
         val llave = "descuento-venta:$etiqueta:$venta:$valor"
-        // D21 r2 #1: el cliente que veía el GERENTE al teclear (una tarjeta escaneada a la vez puede cambiarlo).
-        val clienteAlPedir = _selectedCustomer.value?.id
+        // D21 (r2 #1, r3 #1 y #2): si la venta cambia mientras el GERENTE teclea (otro cliente, ninguno, o sin productos), sube.
+        val generacion = estado.generacionDelPinDeCuenta
         pidiendoPinDeCuenta = true
         viewModelScope.launch {
             val token = try {
@@ -2516,9 +2525,9 @@ class CartViewModel @Inject constructor(
             // Canceló o venció; o ya es otra venta, o el cobro ya se abrió: no se pone nada.
             if (token == null || _cartState.value.identidadDeVenta != venta || cobroLoImpide()) return@launch
             if (_cartState.value.items.any { it.locked }) return@launch
-            // D21 r2 #1: como cambiarlo después del PIN (A7): otro cliente o ninguno no se queda con él; ponerle uno sí.
-            if (clienteAlPedir != null && _selectedCustomer.value?.id != clienteAlPedir) {
-                _avisoDeDescuento.value = DESCUENTO_DE_CUENTA_CAMBIO_EL_CLIENTE
+            // D21: lo mismo que borraría el PIN ya puesto (A3 y A7) lo descarta en camino; ponerle cliente a una venta sin él, no.
+            if (_cartState.value.generacionDelPinDeCuenta != generacion) {
+                _avisoDeDescuento.value = DESCUENTO_DE_CUENTA_CAMBIO_LA_VENTA
                 return@launch
             }
             ponerDescuentoDeCuenta(discount, motivo, AutorizacionDeCuenta(token, etiqueta, venta = venta, valor = valor))
@@ -3366,6 +3375,7 @@ class CartViewModel @Inject constructor(
                     // D21 r1 #1: el PIN del descuento de cuenta se dio viendo a ESE cliente; cambiarlo o quitarlo lo pide otra vez.
                     // Ponerle cliente a una venta sin cliente lo conserva (límite declarado A5 de la promesa).
                     autorizacionDeCuenta = e.autorizacionDeCuenta.takeIf { previous == null },
+                    generacionDelPinDeCuenta = e.generacionDelPinDeCuenta + if (previous != null) 1 else 0,
                 )
             }
             // 🔴 El premio es de UN cliente: con otro, el servidor no lo aplica y el carrito ya
