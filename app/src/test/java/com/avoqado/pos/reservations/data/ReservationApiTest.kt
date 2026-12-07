@@ -322,4 +322,40 @@ class ReservationApiTest {
         assertEquals("OVER_CAPACITY_CONFIRMATION_REQUIRED", error.code)
         assertEquals("2 de 1", error.preview)
     }
+    // MARK: - hz:ea4f509b:D6 · dirección A: escrituras y relectura se rinden rápido (`RendirseRapido`: 5 s / 10 s)
+
+    @Test
+    fun `cada escritura de una reserva y su relectura llevan la marca de rendirse rapido`() = runTest {
+        val una = File("src/test/resources/fixtures/reservation_single.json").readText()
+        repeat(9) { server.enqueue(MockResponse().setBody(una)) }
+
+        api.confirm("res-1")
+        api.checkIn("res-1")
+        api.complete("res-1")
+        api.noShow("res-1")
+        api.cancel("res-1", CancelReservationRequest(reason = "x"))
+        api.reschedule("res-1", RescheduleRequest(startsAt = "2026-04-29T10:00:00Z", endsAt = "2026-04-29T11:00:00Z"))
+        api.update("res-1", com.avoqado.pos.reservations.data.model.UpdateReservationRequest())
+        api.create(
+            com.avoqado.pos.reservations.data.model.CreateReservationRequest(
+                partySize = 1, startsAt = "2026-04-29T10:00:00Z", endsAt = "2026-04-29T11:00:00Z", duration = 60,
+            ),
+        )
+        api.releer("res-1")
+
+        val marcas = (1..9).map { server.takeRequest() }
+        assertTrue(marcas.all { it.getHeader(com.avoqado.pos.core.data.network.RendirseRapido.HEADER) == "1" })
+        val relectura = marcas.last()
+        assertEquals("GET", relectura.method)
+        assertTrue(relectura.path!!.endsWith("/reservations/res-1"))
+    }
+
+    @Test
+    fun `abrir la reserva no lleva la marca - su carga sigue como siempre`() = runTest {
+        server.enqueue(MockResponse().setBody(File("src/test/resources/fixtures/reservation_single.json").readText()))
+
+        api.get("res-1")
+
+        assertNull(server.takeRequest().getHeader(com.avoqado.pos.core.data.network.RendirseRapido.HEADER))
+    }
 }

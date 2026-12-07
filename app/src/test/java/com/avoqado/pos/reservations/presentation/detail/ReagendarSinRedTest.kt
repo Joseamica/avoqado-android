@@ -84,38 +84,47 @@ class ReagendarSinRedTest {
     )
 
     @Test
-    fun `la red se corta a media peticion - se pide revisar la cita y no se dice error crudo`() = runTest(dispatcher) {
+    fun `D6 A - la respuesta se perdio y tampoco se pudo releer - no sabemos si se guardo, en gris`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk(relaxed = true)
         every { repo.changes } returns MutableSharedFlow()
         coEvery { repo.fetchOne("r1", any()) } returns Result.success(cita())
         coEvery { repo.runAction("r1", com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar) } returns
-            Result.failure(java.net.SocketException("Connection reset"))
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO))
 
         val v = vm(repo)
         advanceUntilIdle()
         v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
         advanceUntilIdle()
 
-        assertEquals(ReservationDetailViewModel.TEXTO_SIN_CONFIRMAR, v.state.value.error)
+        assertEquals(
+            "Sin conexión: no sabemos si se guardó. Revisa la reserva cuando regrese el internet.",
+            v.state.value.error,
+        )
         assertEquals(true, v.state.value.errorSinRed)
-        assertEquals(null, v.state.value.queuedMessage)
+        assertEquals(null, v.state.value.pendingAction)
     }
 
     @Test
-    fun `sin red el reagendar queda guardado y el aviso lo dice en espanol`() = runTest(dispatcher) {
+    fun `D6 A - sin red no se guarda nada y el aviso dice que hace falta internet, en gris`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk(relaxed = true)
         every { repo.changes } returns MutableSharedFlow()
         coEvery { repo.fetchOne("r1", any()) } returns Result.success(cita())
         coEvery { repo.runAction("r1", com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar) } returns
-            Result.failure(ReservationRepository.OfflineEnqueuedException(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE))
+            Result.failure(
+                ReservationRepository.OfflineRequiredException(
+                    ReservationRepository.mensajeSinRed(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE),
+                ),
+            )
 
         val v = vm(repo)
         advanceUntilIdle()
         v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
         advanceUntilIdle()
 
-        assertEquals("Sin conexión: se reagendará al volver el internet.", v.state.value.queuedMessage)
-        assertEquals(null, v.state.value.error)
+        assertEquals("Sin conexión: para reagendar necesitas internet. Inténtalo cuando regrese.", v.state.value.error)
+        assertEquals(true, v.state.value.errorSinRed)
+        assertEquals(cita(), v.state.value.reservation)
+        assertEquals(null, v.state.value.justCompletedAction)
     }
 
     @Test
@@ -136,19 +145,22 @@ class ReagendarSinRedTest {
     }
 
     @Test
-    fun `una respuesta cortada a la mitad tambien pide revisar la cita`() = runTest(dispatcher) {
+    fun `D6 A - la respuesta se perdio y el cambio no entro - No se guardo con la reserva como esta ahora`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk(relaxed = true)
         every { repo.changes } returns MutableSharedFlow()
         coEvery { repo.fetchOne("r1", any()) } returns Result.success(cita())
+        val ahora = cita().copy(status = com.avoqado.pos.reservations.data.model.ReservationStatus.CHECKED_IN)
         coEvery { repo.runAction("r1", com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar) } returns
-            Result.failure(java.net.ProtocolException("unexpected end of stream"))
+            Result.failure(ReservationRepository.NotSavedException(ahora))
 
         val v = vm(repo)
         advanceUntilIdle()
         v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
         advanceUntilIdle()
 
-        assertEquals(ReservationDetailViewModel.TEXTO_SIN_CONFIRMAR, v.state.value.error)
+        assertEquals("No se guardó. Puedes intentarlo otra vez.", v.state.value.error)
+        assertEquals(true, v.state.value.errorSinRed)
+        assertEquals("enseña la reserva releída, no la de antes", ahora, v.state.value.reservation)
     }
 
     @Test

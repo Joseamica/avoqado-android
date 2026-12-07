@@ -39,27 +39,25 @@ class ReservationRepositoryTest {
     }
 
     @Test
-    fun `runAction offline enqueues to dao without calling api`() = runTest {
+    fun `runAction sin red no llama a la api ni guarda nada (D6 A)`() = runTest {
         every { connectivity.isOnline() } returns false
 
         val r = repo.runAction("r1", ReservationAction.CHECK_IN)
 
-        assertTrue(r.isFailure)
-        assertTrue(r.exceptionOrNull() is ReservationRepository.OfflineEnqueuedException)
-        coVerify(exactly = 1) { pendingDao.enqueue(match { it.reservationId == "r1" && it.action == "CHECK_IN" }) }
-        coVerify(exactly = 0) { api.checkIn(any()) }
+        assertTrue(r.exceptionOrNull() is ReservationRepository.OfflineRequiredException)
+        coVerify(exactly = 0) { api.checkIn(any(), any()) }
+        io.mockk.confirmVerified(pendingDao)
     }
 
     @Test
-    fun `runAction with cancel payload includes reason in stored payload`() = runTest {
-        every { connectivity.isOnline() } returns false
+    fun `cancelar con red manda el motivo al servidor`() = runTest {
+        every { connectivity.isOnline() } returns true
+        coEvery { api.cancel("r1", any()) } returns Result.success(Unit)
 
         repo.runAction("r1", ReservationAction.CANCEL, ReservationRepository.ActionPayload.Cancel(reason = "Cliente cambió de plan"))
 
-        coVerify { pendingDao.enqueue(match { it.payloadJson?.contains("Cliente cambió") == true }) }
+        coVerify { api.cancel("r1", match { it.reason == "Cliente cambió de plan" }) }
     }
-
-    // MARK: - D4 · «Sí llegó» es SOLO EN LÍNEA: mueve el paquete y el depósito en el servidor. Sin red no se encola.
 
     @Test
     fun `Si llego sin red no llama al servidor ni encola nada`() = runTest {
