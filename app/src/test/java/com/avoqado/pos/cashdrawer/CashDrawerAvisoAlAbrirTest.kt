@@ -213,11 +213,14 @@ class CashDrawerAvisoAlAbrirTest {
         vm.openSession(200_000)
 
         esperar("la apertura nunca llego al servidor falso") { vm.currentSession.value?.id == "srv-1" }
+        // `openSession` publica la sesion ANTES de calcular el esperado: leerlo justo despues era una carrera.
+        esperar("el esperado nunca quedo en el fondo tecleado") {
+            vm.expectedAmountCents.value == 200_000
+        }
         assertTrue(
             "una apertura normal no puede avisar de nada: ${vm.cajasAdoptadas.value}",
             vm.cajasAdoptadas.value.isEmpty(),
         )
-        assertEquals(200_000, vm.expectedAmountCents.value)
     }
 
     /**
