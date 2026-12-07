@@ -56,7 +56,6 @@ class Q16PrecioCapturadoTest {
             coEvery { outbox.aliasDurableQ16(any(),any()) } returns null
             every { dao.getPendingCount() } returns flowOf(0); every { dao.getFailedCount() } returns flowOf(0)
             coEvery { dao.getPendingPayments(any()) } answers { query("SELECT * FROM pending_payments WHERE syncStatus='PENDING' ORDER BY createdAt,id LIMIT :n",mapOf("n" to firstArg<Int>())).map(::decode) }
-            coEvery { dao.pendientesConReintentos() } answers { query("SELECT * FROM pending_payments WHERE syncStatus='PENDING' AND retryCount>0").map(::decode) }
             coEvery { dao.findForVenue(any(),any()) } answers { query("SELECT * FROM pending_payments WHERE venueId=:v AND id=:id",mapOf("v" to firstArg<String>(),"id" to secondArg<String>())).firstOrNull()?.let(::decode) }
             coEvery { dao.revisarCanceladoSinCobroQ15(any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any()) } answers {
                 sql(Q15_CANCELLED_ZERO_PAYMENT_REVIEW_SQL,mapOf("venueId" to firstArg<String>(),"id" to secondArg<String>(),

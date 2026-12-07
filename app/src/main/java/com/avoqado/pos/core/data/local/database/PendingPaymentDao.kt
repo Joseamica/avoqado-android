@@ -166,10 +166,6 @@ interface PendingPaymentDao {
     @Query("SELECT * FROM pending_payments WHERE syncStatus = 'PENDING' ORDER BY createdAt ASC LIMIT :limit")
     suspend fun getPendingPayments(limit: Int = 10): List<PendingPaymentEntity>
 
-    /** hz:77672fb6:D6: las ventas pendientes que ya fallaron al menos una vez; el despertador de la cola lee aquí sus pausas. */
-    @Query("SELECT * FROM pending_payments WHERE syncStatus = 'PENDING' AND retryCount > 0")
-    suspend fun pendientesConReintentos(): List<PendingPaymentEntity>
-
     @Query("SELECT * FROM pending_payments WHERE syncStatus IN ('PENDING', 'SYNCING') ORDER BY createdAt ASC")
     suspend fun getUnsyncedPayments(): List<PendingPaymentEntity>
 
