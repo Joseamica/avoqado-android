@@ -170,4 +170,42 @@ class TimeEntryRepositoryHttpTest {
         assertEquals(setOf("pin", "paraStaffVenueId", "huellaRevision", "checkInPhoto"), con.keys)
         assertEquals(setOf("pin", "checkInPhoto"), sin.keys)
     }
+
+    @Test
+    fun `un 422 HUELLA_PIN_VIEJO trae su code y su mensaje - las cinco del checador`() = runBlocking {
+        val storage = mockk<SecureStorage>()
+        every { storage.venueId } returns "venue-1"
+        val repository = TimeEntryRepository(storage, cliente())
+        val rechazo = """{"success":false,"code":"HUELLA_PIN_VIEJO","message":"No pude usar tu huella: escribe tu PIN"}"""
+        repeat(5) { server.enqueue(MockResponse().setResponseCode(422).setBody(rechazo)) }
+        val huella = HuellaDelPin(personaDelDedo, revisionDelDedo)
+        val fallas = listOf(
+            repository.identifyStaff("81726394", huella).exceptionOrNull(),
+            repository.clockIn("81726394", null, huella).exceptionOrNull(),
+            repository.clockOut("81726394", null, huella).exceptionOrNull(),
+            repository.startBreak("81726394", null, huella).exceptionOrNull(),
+            repository.endBreak("81726394", null, huella).exceptionOrNull(),
+        )
+        fallas.forEach {
+            val e = it as com.avoqado.pos.timeclock.data.ErrorDelServidor
+            assertEquals("HUELLA_PIN_VIEJO", e.code)
+            assertEquals("No pude usar tu huella: escribe tu PIN", e.message)
+        }
+    }
+
+    @Test
+    fun `un 401, 403 y 429 dejan el mensaje de hoy y sin code - checador`() = runBlocking {
+        val storage = mockk<SecureStorage>()
+        every { storage.venueId } returns "venue-1"
+        val repository = TimeEntryRepository(storage, cliente())
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"message":"PIN inválido"}"""))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"message":"Asistencia apagada"}"""))
+        server.enqueue(MockResponse().setResponseCode(429).setBody(""))
+        val a = repository.identifyStaff("81726394").exceptionOrNull() as com.avoqado.pos.timeclock.data.ErrorDelServidor
+        val b = repository.clockIn("81726394").exceptionOrNull() as com.avoqado.pos.timeclock.data.ErrorDelServidor
+        val c = repository.clockOut("81726394").exceptionOrNull() as com.avoqado.pos.timeclock.data.ErrorDelServidor
+        assertEquals("PIN inválido" to null, a.message to a.code)
+        assertEquals("Asistencia apagada" to null, b.message to b.code)
+        assertEquals("Error en acción: clock-out" to null, c.message to c.code)
+    }
 }

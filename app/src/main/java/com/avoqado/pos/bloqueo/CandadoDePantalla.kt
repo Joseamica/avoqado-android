@@ -28,7 +28,7 @@ sealed interface RespuestaDelServidor {
     /** 422 `PIN_INCORRECTO`. */
     data object Incorrecto : RespuestaDelServidor
     /** 429, 403 y cualquier otra respuesta: se dice tal cual y el verificador viejo NO abre. */
-    data class Mensaje(val texto: String) : RespuestaDelServidor
+    data class Mensaje(val texto: String, val code: String? = null) : RespuestaDelServidor
     /** Sin red, DNS, plazo vencido o 5xx: el verificador viejo de la titular sí abre. */
     data object SinRespuesta : RespuestaDelServidor
 }

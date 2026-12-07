@@ -21,7 +21,8 @@ sealed interface OverrideResult {
     data object WrongPin : OverrideResult
     data object Insufficient : OverrideResult
     data object TooManyAttempts : OverrideResult
-    data class Failed(val message: String) : OverrideResult
+    /** [code]: el `code` del SERVIDOR cuando contesta uno (hz:45c542ef:D1: `HUELLA_PIN_VIEJO`); si no, `null`. */
+    data class Failed(val message: String, val code: String? = null) : OverrideResult
 }
 
 @Serializable
@@ -141,6 +142,15 @@ open class PermissionOverrideRepository internal constructor(
                                 OverrideResult.Insufficient
                             } else {
                                 OverrideResult.Failed(err?.message ?: "No se pudo autorizar.")
+                            }
+                        }
+                        // hz:45c542ef:D1: un 422 con `code` (p. ej. `HUELLA_PIN_VIEJO`) trae su texto y su code tal cual; sin `code`, lo de hoy.
+                        422 -> {
+                            val err = runCatching { json.decodeFromString<OverrideErrorBody>(raw) }.getOrNull()
+                            if (err?.code != null && !err.message.isNullOrBlank()) {
+                                OverrideResult.Failed(err.message, err.code)
+                            } else {
+                                OverrideResult.Failed(ServerErrorText.fromResponseBody(raw, "No se pudo autorizar."))
                             }
                         }
                         429 -> OverrideResult.TooManyAttempts

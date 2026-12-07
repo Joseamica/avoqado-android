@@ -645,4 +645,30 @@ class CashDrawerRetiroTest {
         pin.requestToken(VENUE_ID, "1234", "cash-drawer:pay-out", "pay-out:loc-1:5000")
         assertEquals("""{"pin":"1234","permission":"cash-drawer:pay-out","operationKey":"pay-out:loc-1:5000"}""", crudo(enElCable.last()))
     }
+
+    @Test fun `un 422 HUELLA_PIN_VIEJO trae su code y su mensaje - autorización de gerente`() = runBlocking {
+        val sesion = mockk<SecureStorage>(relaxed = true) { every { selloYAccess() } returns (1L to "sesion") }
+        val pin = PermissionOverrideRepository(
+            sesion,
+            servidor { 422 to """{"success":false,"code":"HUELLA_PIN_VIEJO","message":"No pude usar tu huella: escribe tu PIN"}""" },
+        )
+        val r = pin.requestToken(VENUE_ID, "1234", "payments:refund", huella = HuellaDelPin("csv0000000000000000000001", "crv0000000000000000000001"))
+        assertEquals(OverrideResult.Failed("No pude usar tu huella: escribe tu PIN", "HUELLA_PIN_VIEJO"), r)
+    }
+
+    @Test fun `un 401, 403 y 429 dejan el resultado de hoy y sin code - autorización de gerente`() = runBlocking {
+        val sesion = mockk<SecureStorage>(relaxed = true) { every { selloYAccess() } returns (1L to "sesion") }
+        var respuesta = 401 to """{"code":"OVERRIDE_INVALID_PIN","message":"x"}"""
+        val pin = PermissionOverrideRepository(sesion, servidor { respuesta })
+        assertEquals(OverrideResult.WrongPin, pin.requestToken(VENUE_ID, "1234", "payments:refund"))
+        respuesta = 401 to """{"message":"Token has expired"}"""
+        assertEquals(OverrideResult.Failed("Tu sesión expiró. Vuelve a entrar."), pin.requestToken(VENUE_ID, "1234", "payments:refund"))
+        respuesta = 403 to """{"code":"OVERRIDE_INSUFFICIENT","message":"x"}"""
+        assertEquals(OverrideResult.Insufficient, pin.requestToken(VENUE_ID, "1234", "payments:refund"))
+        respuesta = 429 to "{}"
+        assertEquals(OverrideResult.TooManyAttempts, pin.requestToken(VENUE_ID, "1234", "payments:refund"))
+        // Un 422 sin code no cambia: el texto de siempre, sin code.
+        respuesta = 422 to """{"message":"otra cosa"}"""
+        assertEquals(null, (pin.requestToken(VENUE_ID, "1234", "payments:refund") as OverrideResult.Failed).code)
+    }
 }

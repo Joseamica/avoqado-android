@@ -11,6 +11,7 @@ import com.avoqado.pos.auth.data.model.PaseDeGoogle
 import com.avoqado.pos.auth.data.model.LoginResult
 import com.avoqado.pos.auth.data.model.RefreshRequest
 import com.avoqado.pos.auth.data.model.SwitchUserRequest
+import kotlinx.serialization.json.contentOrNull
 import com.avoqado.pos.auth.data.model.VenueData
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
@@ -246,8 +247,15 @@ class AuthRepository @Inject constructor(
                 instalarRelevo(response, sello, derivado)
             }
         } catch (e: retrofit2.HttpException) {
+            // hz:45c542ef:D1: el `code` del SERVIDOR (sólo en el 422 de la huella) viaja con el rechazo.
+            var codigo: String? = null
             // 401 es el rechazo esperado del PIN; el resto se nombra sin adornos.
             val message = when (e.code()) {
+                // Un 422 con `code` (p. ej. `HUELLA_PIN_VIEJO`) trae su texto tal cual; sin `code`, lo de hoy.
+                422 -> mensajeYCodigoDelServidor(e).let { (texto, c) ->
+                    codigo = c
+                    if (c != null && texto != null) texto else "Error del servidor (422)"
+                }
                 // hz:4e87da3e:D5: la sesión de este aparato ya se cerró (la sacaron desde el panel, se cerró en otro lado): no es el PIN.
                 401 -> if (esSesionCerrada(e)) SESION_YA_CERRADA else "PIN incorrecto"
                 429 -> "Demasiados intentos. Espera unos minutos o inicia sesión con tu contraseña."
@@ -265,7 +273,7 @@ class AuthRepository @Inject constructor(
                 else -> "Error del servidor (${e.code()})"
             }
             Log.e("🔐", "❌ switchUser HTTP ${e.code()}")
-            SwitchUserResult.Error(message)
+            SwitchUserResult.Error(message, codigo)
         } catch (e: Exception) {
             Log.e("🔐", "❌ switchUser: ${e.message}")
             SwitchUserResult.Error("Sin conexión. Para cambiar de usuario necesitas internet.")
@@ -437,7 +445,11 @@ class AuthRepository @Inject constructor(
     }
 
     private fun respuestaDelCandado(e: retrofit2.HttpException): com.avoqado.pos.bloqueo.RespuestaDelServidor = when {
-        e.code() == 422 -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Incorrecto
+        // hz:45c542ef:D1: un 422 de la huella (`HUELLA_*`) NO es «PIN incorrecto»: trae su `code` y su texto tal cual.
+        e.code() == 422 -> mensajeYCodigoDelServidor(e).let { (texto, c) ->
+            if (c != null && c.startsWith("HUELLA_") && texto != null) com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(texto, c)
+            else com.avoqado.pos.bloqueo.RespuestaDelServidor.Incorrecto
+        }
         e.code() >= 500 -> com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta
         e.code() == 429 -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(
             mensajeDelServidor(e) ?: "Demasiados intentos. Espera unos minutos.",
@@ -672,6 +684,17 @@ class AuthRepository @Inject constructor(
         null
     }
 
+    /** `message` y `code` del cuerpo de error global (`{ message, code? }`), leído UNA vez; lo que no se pueda leer, `null`. */
+    private fun mensajeYCodigoDelServidor(e: retrofit2.HttpException): Pair<String?, String?> = try {
+        val raiz = kotlinx.serialization.json.Json.parseToJsonElement(e.response()?.errorBody()?.string().orEmpty())
+            as? kotlinx.serialization.json.JsonObject
+        fun texto(llave: String) =
+            (raiz?.get(llave) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        texto("message") to texto("code")
+    } catch (_: Exception) {
+        null to null
+    }
+
     /** El cuerpo de un error sólo se puede leer UNA vez: quien ya lo leyó le pasa el texto. */
     private fun mensajeDelCuerpo(body: String?): String? = try {
         if (body.isNullOrBlank()) null
@@ -719,5 +742,6 @@ internal const val PLAZO_DEL_PIN_MS = 15_000L
 
 sealed class SwitchUserResult {
     data class Success(val userId: String, val firstName: String?, val role: String?) : SwitchUserResult()
-    data class Error(val message: String) : SwitchUserResult()
+    /** [code]: el `code` del SERVIDOR cuando contesta uno (hz:45c542ef:D1: `HUELLA_PIN_VIEJO`); si no, `null` y todo como hoy. */
+    data class Error(val message: String, val code: String? = null) : SwitchUserResult()
 }

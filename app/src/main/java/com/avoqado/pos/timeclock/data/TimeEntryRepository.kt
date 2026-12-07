@@ -66,7 +66,7 @@ class TimeEntryRepository @Inject constructor(
                     Result.failure(Exception(result.message ?: "No se pudo identificar al usuario"))
                 }
             } else {
-                Result.failure(Exception(parseErrorMessage(responseBody, "PIN incorrecto")))
+                Result.failure(ErrorDelServidor(parseErrorMessage(responseBody, "PIN incorrecto"), parseErrorCode(responseBody)))
             }
         } catch (e: Exception) {
             Log.e("⏰", "Identify staff error: ${e.message}")
@@ -136,7 +136,7 @@ class TimeEntryRepository @Inject constructor(
                 Log.d("⏰", "✅ Time clock action: $action")
                 Result.success(responseBody)
             } else {
-                Result.failure(Exception(parseErrorMessage(responseBody, "Error en acción: $action")))
+                Result.failure(ErrorDelServidor(parseErrorMessage(responseBody, "Error en acción: $action"), parseErrorCode(responseBody)))
             }
         } catch (e: Exception) {
             Log.e("⏰", "Time clock error: ${e.message}")
@@ -173,12 +173,24 @@ internal fun fotoGuardada(body: String): Boolean = runCatching {
     foto is kotlinx.serialization.json.JsonPrimitive && foto.isString && foto.content.isNotBlank()
 }.getOrDefault(false)
 
+/**
+ * El rechazo del SERVIDOR al checador: su `message` tal cual y su `code` si trae uno (hz:45c542ef:D1: `HUELLA_PIN_VIEJO`).
+ * Es una `Exception` como siempre; quien no mira el `code` no nota nada.
+ */
+class ErrorDelServidor(message: String, val code: String? = null) : Exception(message)
+
 @Serializable
 private data class TimeClockErrorResponse(
     val message: String? = null,
+    val code: String? = null,
 )
 
 private val timeClockErrorJson = Json { ignoreUnknownKeys = true }
+
+private fun parseErrorCode(responseBody: String): String? {
+    if (responseBody.isBlank()) return null
+    return runCatching { timeClockErrorJson.decodeFromString<TimeClockErrorResponse>(responseBody).code?.takeIf { it.isNotBlank() } }.getOrNull()
+}
 
 private fun parseErrorMessage(responseBody: String, fallback: String): String {
     if (responseBody.isBlank()) return fallback
