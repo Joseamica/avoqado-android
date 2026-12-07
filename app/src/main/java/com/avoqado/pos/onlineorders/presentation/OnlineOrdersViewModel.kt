@@ -482,7 +482,8 @@ class OnlineOrdersViewModel internal constructor(
                 // Codex r1 #5: este aparato ya abre ese folio (p. ej. un «Cobrar» de su tarjeta): ese cobro sigue, éste no.
                 if (r.orderId in _ocupados.value) return false
                 // Codex r1 #5: desde ya, la llave del folio (la que mira su «Cobrar»): el folio sale en la lista antes de abrir el cobro.
-                _ocupados.value = _ocupados.value + r.orderId
+                // hz:23731050:D2: con su marca de «abriendo», para que ese «Cobrar» diga «Abriendo…» y no quede gris sin texto.
+                _ocupados.value = _ocupados.value + setOf(r.orderId, llaveDeAbriendo(r.orderId))
                 val pedido = try {
                     // La cuenta ya existe: se cobra como cualquier folio. Primero la página 1 (el latido va: la caja está atendiendo).
                     mutex.withLock {
@@ -497,7 +498,7 @@ class OnlineOrdersViewModel internal constructor(
                     }
                 } finally {
                     // Sin espera entre soltarla y `cobrarFolio`, que la vuelve a tomar en el mismo paso.
-                    _ocupados.value = _ocupados.value - r.orderId
+                    _ocupados.value = _ocupados.value - setOf(r.orderId, llaveDeAbriendo(r.orderId))
                 }
                 if (pedido == null) {
                     // La cuenta nació pero no se pudo leer: no se adivina; otro «Ya llegó» vuelve a preguntar y el SERVIDOR dice dónde
@@ -1386,7 +1387,8 @@ class OnlineOrdersViewModel internal constructor(
             alTerminar()
             return
         }
-        _ocupados.value = _ocupados.value + orderId
+        // hz:23731050:D2: con la marca de «abriendo» (su «Cobrar» dice «Abriendo…»); se sueltan juntas en el `finally`.
+        _ocupados.value = _ocupados.value + setOf(orderId, llaveDeAbriendo(orderId))
         viewModelScope.launch {
             try {
                 // R100: UNA sola pregunta por todo el dinero de este aparato que el SERVIDOR todavía no confirma. El negocio se toma una vez:
@@ -1534,7 +1536,7 @@ class OnlineOrdersViewModel internal constructor(
                     // pagos que trajo la MISMA respuesta del saldo (con red): un efectivo subido que esté ahí ya lo cuenta el saldo.
                     dineroConocido = conocido.copy(soltadasHasta = FoliosCobradosConTarjeta.secuencia(), pagosContados = leido.getOrNull()?.pagos))
             } finally {
-                _ocupados.value = _ocupados.value - orderId
+                _ocupados.value = _ocupados.value - setOf(orderId, llaveDeAbriendo(orderId))
                 alTerminar()
             }
         }

@@ -1290,7 +1290,7 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** D4: los nombres de los descuentos de esta venta que piden aprobación, para el teclado del gerente. */
     private fun nombresQuePidenAprobacion(cart: CartState): String? =
-        (listOfNotNull(cart.orderDiscount?.takeIf { it.pideAprobacion }?.name) +
+        (listOfNotNull(cart.orderDiscount?.takeIf { it.pideAprobacion && !cart.descuentoDeCuentaDormido }?.name) +
             cart.items.filter { it.itemDiscountPideAprobacion && !it.isCortesia }.mapNotNull { it.itemDiscountName } +
             // Encargo 1afe04: el encargado ve también que aprueba un «Ajuste de precio».
             listOfNotNull(AJUSTE_DE_PRECIO.takeIf { cart.llevaAjusteDePrecio }))
