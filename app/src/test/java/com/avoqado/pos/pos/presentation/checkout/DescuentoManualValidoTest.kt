@@ -53,4 +53,15 @@ class DescuentoManualValidoTest {
             assertNull(it, valorDelDescuentoManual(it, esPorcentaje = false))
         }
     }
+
+    @Test
+    fun `P1 Codex r8 1 la notacion cientifica pegada de una hoja no se aplica ni se revisa`() {
+        listOf("1.25E+1", "1e2", "1E2", "+5", "1,5").forEach {
+            assertNull(it, valorDelDescuentoManual(it, esPorcentaje = true))
+            assertNull(it, valorDelDescuentoManual(it, esPorcentaje = false))
+            assertNull(it, errorDelDescuentoManual(it, esPorcentaje = true))
+        }
+        assertEquals(0.5, valorDelDescuentoManual(".5", esPorcentaje = true)!!, 0.0)
+        assertEquals(10.0, valorDelDescuentoManual("10.", esPorcentaje = false)!!, 0.0)
+    }
 }

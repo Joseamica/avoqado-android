@@ -786,16 +786,22 @@ internal fun OrderDiscountsContent(
     }
 }
 
+/** Codex D21 r7: el tope del monto fijo es lo que el SERVIDOR guarda (`OrderDiscount.value`, Decimal(10,4)): $999,999.99. */
+private const val MAX_DESCUENTO_FIJO_CENTS = 99_999_999L
+
+/** Codex D21 r8 #1: sólo un decimal normal (dígitos y un punto), sin espacios alrededor; `1.25E+1`, signo o coma no son un número aquí. */
+private val NUMERO_NORMAL = Regex("""\d+\.?\d*|\.\d+""")
+
+private fun numeroDelDescuentoManual(texto: String): java.math.BigDecimal? =
+    texto.trim().takeIf { NUMERO_NORMAL.matches(it) }?.toBigDecimalOrNull()
+
 /**
  * Codex D21 r4 #2: lo que el formulario «Descuento manual» (Cobrar y Mesas) no puede aplicar se dice ahí, antes de pedir el PIN: más de
  * 100 % (Mesas lo rechaza y la llave del PIN del gerente no lo admite) o un monto que el SERVIDOR no guarda. Vacío, letras o cero: null
  * (el botón no aplica, como antes).
  */
-/** Codex D21 r7: el tope del monto fijo es lo que el SERVIDOR guarda (`OrderDiscount.value`, Decimal(10,4)): $999,999.99. */
-private const val MAX_DESCUENTO_FIJO_CENTS = 99_999_999L
-
 internal fun errorDelDescuentoManual(texto: String, esPorcentaje: Boolean): String? {
-    val valor = texto.trim().toBigDecimalOrNull() ?: return null
+    val valor = numeroDelDescuentoManual(texto) ?: return null
     return when {
         valor.signum() <= 0 -> null
         esPorcentaje && valor > java.math.BigDecimal(100) -> "El porcentaje no puede ser mayor a 100"
@@ -810,7 +816,7 @@ internal fun errorDelDescuentoManual(texto: String, esPorcentaje: Boolean): Stri
  * `toDoubleOrNull` aceptaba « 1000 », «Infinity» o «10f» que la revisión no veía). null = no aplica.
  */
 internal fun valorDelDescuentoManual(texto: String, esPorcentaje: Boolean): Double? {
-    val valor = texto.trim().toBigDecimalOrNull() ?: return null
+    val valor = numeroDelDescuentoManual(texto) ?: return null
     return if (valor.signum() > 0 && errorDelDescuentoManual(texto, esPorcentaje) == null) valor.toDouble() else null
 }
 
