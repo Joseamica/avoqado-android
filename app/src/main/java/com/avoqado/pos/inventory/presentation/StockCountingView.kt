@@ -607,7 +607,8 @@ internal fun sugerenciasDelConteo(
     texto: String,
 ): List<StockItem> {
     if (texto.isBlank()) return emptyList()
-    return (catalogo + insumos).filter { stock ->
+    // El mismo filtro que «Agregar artículos»: lo del catálogo, sólo si se cuenta; los insumos, siempre.
+    return (catalogo.filter { it.isCountable } + insumos).filter { stock ->
         stock.id !in yaEnElConteo && (
             stock.name.contains(texto, ignoreCase = true) ||
                 (stock.sku?.contains(texto, ignoreCase = true) == true)
