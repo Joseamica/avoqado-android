@@ -268,7 +268,7 @@ class ReservationDetailViewModelTest {
         coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
     }
 
-    /** D6 · A: «Llegó» desde una pantalla vieja (el kiosco ya la marcó): se dice «Ya estaba así» y NO se reimprime la comanda. */
+    /** D6 · B: «Llegó» desde una pantalla vieja (el kiosco ya la marcó): el SERVIDOR dice `already`, se dice «Ya estaba así» y NO se reimprime. */
     @Test
     fun `check-in que ya estaba hecho - aviso en gris, la reserva releida y sin comanda`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
@@ -294,12 +294,13 @@ class ReservationDetailViewModelTest {
     }
 
     @Test
-    fun `sin saber si se guardo - aviso en gris y la reserva como estaba`() = runTest(dispatcher) {
+    fun `sin saber si se guardo - aviso en gris con la reserva releida`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
-        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+        // «Completar» sólo se puede desde «Llegó»; la relectura la trae ya completada (sólo para verla).
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CHECKED_IN))
         coEvery { repo.runAction("r1", ReservationAction.COMPLETE, null) } returns Result.failure(
-            ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO),
+            ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO, stub(ReservationStatus.COMPLETED)),
         )
         val vm = buildVm(repo)
         advanceUntilIdle()
@@ -308,30 +309,83 @@ class ReservationDetailViewModelTest {
         advanceUntilIdle()
 
         val s = vm.state.value
-        assertEquals(ReservationStatus.CONFIRMED, s.reservation?.status)
-        assertEquals("Sin conexión: no sabemos si se guardó. Revisa la reserva cuando regrese el internet.", s.error)
+        assertEquals(ReservationStatus.COMPLETED, s.reservation?.status)
+        assertEquals(
+            "Sin conexión: no sabemos si se guardó. Si hace falta, vuelve a tocarlo cuando regrese el internet: no se repite.",
+            s.error,
+        )
         assertTrue(s.errorSinRed)
         assertNull(s.pendingAction)
+        assertNull(s.justCompletedAction)
     }
 
-    /** Codex A1 #3: la respuesta se perdió y otra persona ya la movió: se enseña cómo quedó, sin decir «No se guardó». */
+    // MARK: - D6 · B (Codex A2 #3): una hoja que se cierra a media escritura no se lleva el aviso ni la comanda
+
     @Test
-    fun `otra persona la movio mientras se guardaba - aviso en gris con la reserva como quedo`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk()
+    fun `se cierra la hoja mientras guarda - el aviso queda para la ficha`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk(relaxed = true)
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
-        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.PENDING))
-        coEvery { repo.runAction("r1", ReservationAction.CONFIRM, null) } returns
-            Result.failure(ReservationRepository.ChangedMeanwhileException(stub(ReservationStatus.CHECKED_IN)))
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+        val respuesta = kotlinx.coroutines.CompletableDeferred<Result<Reservation?>>()
+        coEvery { repo.runAction("r1", ReservationAction.CANCEL, any()) } coAnswers { respuesta.await() }
+        val almacen = androidx.lifecycle.ViewModelStore()
+        val hoja = buildVm(repo).also { almacen.put("hoja", it) }
+        advanceUntilIdle()
+
+        hoja.runAction(ReservationAction.CANCEL, ReservationRepository.ActionPayload.Cancel(null))
+        advanceUntilIdle()
+        almacen.clear()
+        respuesta.complete(Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO)))
+        advanceUntilIdle()
+
+        io.mockk.verify {
+            repo.dejarAviso("r1", ReservationRepository.Aviso(ReservationRepository.SIN_SABER_SI_SE_GUARDO, sinRed = true))
+        }
+    }
+
+    @Test
+    fun `la ficha ensena el aviso que dejo una hoja cerrada`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk()
+        val cambios = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        every { repo.changes } returns cambios
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+        every { repo.tomarAviso("r1") } returns ReservationRepository.Aviso("Ya estaba así: no se cambió nada.", sinRed = true)
         val vm = buildVm(repo)
         advanceUntilIdle()
 
-        vm.runAction(ReservationAction.CONFIRM)
+        cambios.emit(Unit)
         advanceUntilIdle()
 
-        val s = vm.state.value
-        assertEquals(ReservationStatus.CHECKED_IN, s.reservation?.status)
-        assertEquals("La reserva cambió mientras se guardaba. Revisa cómo quedó.", s.error)
-        assertTrue(s.errorSinRed)
+        assertEquals("Ya estaba así: no se cambió nada.", vm.state.value.error)
+        assertTrue(vm.state.value.errorSinRed)
+    }
+
+    @Test
+    fun `se cierra la ficha mientras guarda la llegada - la comanda sale igual`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk(relaxed = true)
+        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+        val respuesta = kotlinx.coroutines.CompletableDeferred<Result<Reservation?>>()
+        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } coAnswers { respuesta.await() }
+        val station = StationInfo(id = "st1", name = "Estación 1", printerId = "pr1", active = true)
+        val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
+        val almacen = androidx.lifecycle.ViewModelStore()
+        val vm = buildVm(
+            repo,
+            printConfigRepository = defaultPrintConfigRepository(PrintConfig(stations = listOf(station), defaultStationId = "st1")),
+            comandaPrinter = comandaPrinter,
+        ).also { almacen.put("ficha", it) }
+        advanceUntilIdle()
+
+        vm.runAction(ReservationAction.CHECK_IN)
+        advanceUntilIdle()
+        almacen.clear()
+        respuesta.complete(
+            Result.success(stub(ReservationStatus.CHECKED_IN, productId = "prod-1", product = ProductLite(id = "prod-1", name = "Corte"))),
+        )
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
     }
 
     @Test

@@ -84,7 +84,7 @@ class ReagendarSinRedTest {
     )
 
     @Test
-    fun `D6 A - la respuesta se perdio y tampoco se pudo releer - no sabemos si se guardo, en gris`() = runTest(dispatcher) {
+    fun `D6 B - sin respuesta y sin relectura - no sabemos si se guardo, en gris`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk(relaxed = true)
         every { repo.changes } returns MutableSharedFlow()
         coEvery { repo.fetchOne("r1", any()) } returns Result.success(cita())
@@ -97,7 +97,7 @@ class ReagendarSinRedTest {
         advanceUntilIdle()
 
         assertEquals(
-            "Sin conexión: no sabemos si se guardó. Revisa la reserva cuando regrese el internet.",
+            "Sin conexión: no sabemos si se guardó. Si hace falta, vuelve a tocarlo cuando regrese el internet: no se repite.",
             v.state.value.error,
         )
         assertEquals(true, v.state.value.errorSinRed)
@@ -145,20 +145,20 @@ class ReagendarSinRedTest {
     }
 
     @Test
-    fun `D6 A - la respuesta se perdio y el cambio no entro - No se guardo con la reserva como esta ahora`() = runTest(dispatcher) {
+    fun `D6 B - sigue sin respuesta - no sabemos si se guardo, con la reserva releida`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk(relaxed = true)
         every { repo.changes } returns MutableSharedFlow()
         coEvery { repo.fetchOne("r1", any()) } returns Result.success(cita())
         val ahora = cita().copy(status = com.avoqado.pos.reservations.data.model.ReservationStatus.CHECKED_IN)
         coEvery { repo.runAction("r1", com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar) } returns
-            Result.failure(ReservationRepository.NotSavedException(ahora))
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO, ahora))
 
         val v = vm(repo)
         advanceUntilIdle()
         v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
         advanceUntilIdle()
 
-        assertEquals("No se guardó. Puedes intentarlo otra vez.", v.state.value.error)
+        assertEquals(ReservationRepository.SIN_SABER_SI_SE_GUARDO, v.state.value.error)
         assertEquals(true, v.state.value.errorSinRed)
         assertEquals("enseña la reserva releída, no la de antes", ahora, v.state.value.reservation)
     }

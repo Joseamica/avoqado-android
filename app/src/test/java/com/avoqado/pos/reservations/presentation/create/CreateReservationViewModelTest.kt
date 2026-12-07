@@ -115,20 +115,33 @@ class CreateReservationViewModelTest {
 
     // MARK: - D6 · A: «Editar» sin red no sale vacío
 
-    private fun vmEditando(repository: ReservationRepository): CreateReservationViewModel {
+    private fun vmEditando(
+        repository: ReservationRepository,
+        estado: SavedStateHandle = SavedStateHandle(mapOf("editingId" to "r1")),
+    ): CreateReservationViewModel {
         val productsRepository: ProductsRepository = mockk(relaxed = true)
         val secureStorage: SecureStorage = mockk(relaxed = true)
+        // Un mock relajado no sabe fabricar un `Result` (clase en línea): cada llamada que devuelve uno va resuelta.
+        val customersRepository: CustomersRepository = mockk(relaxed = true)
+        val tablesRepository: TablesRepository = mockk(relaxed = true)
+        val staffRepository: StaffRepository = mockk(relaxed = true)
         every { productsRepository.products } returns MutableStateFlow(emptyList())
         every { secureStorage.venueTimezone } returns "America/Mexico_City"
+        coEvery { customersRepository.fetchCustomers() } returns Result.success(emptyList())
+        coEvery { tablesRepository.fetchTables() } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
+        coEvery { productsRepository.fetchProducts(any()) } returns Unit
+        coEvery { repository.reservationSettings() } returns Result.failure(IllegalStateException("sin ajustes en la prueba"))
+        coEvery { repository.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
         return CreateReservationViewModel(
             repository,
-            mockk(relaxed = true),
+            customersRepository,
             productsRepository,
-            mockk(relaxed = true),
-            mockk(relaxed = true),
+            tablesRepository,
+            staffRepository,
             mockk(relaxed = true),
             secureStorage,
-            SavedStateHandle(mapOf("editingId" to "r1")),
+            estado,
         )
     }
 
@@ -170,5 +183,55 @@ class CreateReservationViewModelTest {
 
         assertEquals("Reserva no encontrada", vm.editLoadError.value)
         assertEquals(false, vm.editLoaded.value)
+    }
+
+    // MARK: - D6 · B: la llave es del formulario (un segundo «Crear» o «Guardar» no hace otra cita)
+
+    private val reservaParaEditar = com.avoqado.pos.reservations.data.model.Reservation(
+        id = "r1", venueId = "v", confirmationCode = "X", cancelSecret = "s",
+        status = com.avoqado.pos.reservations.data.model.ReservationStatus.CONFIRMED,
+        channel = com.avoqado.pos.reservations.data.model.ReservationChannel.DASHBOARD,
+        startsAt = "2026-11-20T16:00:00.000Z", endsAt = "2026-11-20T17:00:00.000Z",
+        duration = 60, createdAt = "x", updatedAt = "x", guestName = "Ana",
+    )
+
+    @Test
+    fun `dos Guardar del mismo formulario llevan la misma llave, y la llave vive en el estado guardado`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        coEvery { repository.fetchOne("r1") } returns Result.success(reservaParaEditar)
+        val llaves = mutableListOf<String>()
+        coEvery { repository.updateReservation("r1", any(), capture(llaves)) } returnsMany listOf(
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO)),
+            Result.success(reservaParaEditar),
+        )
+        val estado = SavedStateHandle(mapOf("editingId" to "r1"))
+        val vm = vmEditando(repository, estado)
+        advanceUntilIdle()
+
+        vm.submit(); advanceUntilIdle()
+        vm.submit(); advanceUntilIdle()
+
+        assertEquals(2, llaves.size)
+        assertEquals(llaves[0], llaves[1])
+        assertEquals("sobrevive si Android cierra la app en segundo plano", llaves[0], estado.get<String>(CreateReservationViewModel.LLAVE_DEL_FORMULARIO))
+    }
+
+    @Test
+    fun `si la llave ya se uso con otros datos, el siguiente Guardar lleva otra`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        coEvery { repository.fetchOne("r1") } returns Result.success(reservaParaEditar)
+        val llaves = mutableListOf<String>()
+        coEvery { repository.updateReservation("r1", any(), capture(llaves)) } returnsMany listOf(
+            Result.failure(ReservationRepository.LlaveYaUsadaException()),
+            Result.success(reservaParaEditar),
+        )
+        val vm = vmEditando(repository)
+        advanceUntilIdle()
+
+        vm.submit(); advanceUntilIdle()
+        vm.submit(); advanceUntilIdle()
+
+        assertEquals(2, llaves.size)
+        org.junit.Assert.assertNotEquals(llaves[0], llaves[1])
     }
 }

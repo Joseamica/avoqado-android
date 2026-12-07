@@ -169,12 +169,51 @@ class QuarantineUndoNoShowTest {
 
         assertEquals("Pudo haberse creado: búscala en la agenda y, si no aparece, agéndala de nuevo.", vm().reservationResolutionHint(alta))
         assertEquals("Era para Ana López · 08/12 10:00", vm().reservationRequestLine(alta))
-        // La que el SERVIDOR rechazó cinco veces sí se sabe que no quedó.
-        val rechazada = alta.copy(attemptCount = MAX, lastError = "Ese horario ya pasó")
-        assertEquals(
-            "La reserva NUNCA se creó en el sistema. Agéndala de nuevo antes de descartarla, o el cliente llegará sin lugar.",
-            vm().reservationResolutionHint(rechazada),
-        )
+        // Codex A2 #7: la cola vieja también contaba como intento un tiempo agotado: cinco no prueban que no quedó.
+        val cincoVeces = alta.copy(attemptCount = MAX, lastError = "timeout")
+        assertEquals("Pudo haberse creado: búscala en la agenda y, si no aparece, agéndala de nuevo.", vm().reservationResolutionHint(cincoVeces))
+    }
+
+    private val altaDeRegistrada = fila(
+        action = "CREATE",
+        lastError = null,
+        payload = """{"customerId":"c1","partySize":2,"startsAt":"2026-12-08T16:00:00.000Z","endsAt":"2026-12-08T17:00:00.000Z","duration":60}""",
+    ).copy(attemptCount = 0)
+
+    /** Codex A2 #7: el alta de una clienta registrada no guardaba su nombre; se lee de su ficha al abrir la lista. */
+    @Test
+    fun `alta vieja de una clienta registrada - dice su nombre, leido de su ficha`() = runTest(scheduler) {
+        coEvery { reservationRepository.quarantinedActions() } returns listOf(altaDeRegistrada)
+        coEvery { reservationRepository.nombreDelCliente("c1") } returns "Ana López"
+        val vm = vm()
+
+        vm.load(); advanceUntilIdle()
+
+        assertEquals("Era para Ana López · 08/12 10:00", vm.reservationRequestLine(altaDeRegistrada))
+    }
+
+    @Test
+    fun `alta vieja de una clienta registrada sin poder leer su ficha - no inventa un nombre`() = runTest(scheduler) {
+        coEvery { reservationRepository.quarantinedActions() } returns listOf(altaDeRegistrada)
+        coEvery { reservationRepository.nombreDelCliente("c1") } returns null
+        val vm = vm()
+
+        vm.load(); advanceUntilIdle()
+
+        assertEquals("Era para un cliente registrado · 08/12 10:00", vm.reservationRequestLine(altaDeRegistrada))
+    }
+
+    /** Codex A2 #7: la fila vieja no guarda su sucursal. Con sucursales en dos zonas se da la hora en cada una, sin adivinar. */
+    @Test
+    fun `alta vieja con sucursales en dos zonas - la hora en cada una`() = runTest(scheduler) {
+        every { secureStorage.venuesList } returns listOf(cancun, cdmx)
+        val alta = fila(
+            action = "CREATE",
+            lastError = null,
+            payload = """{"guestName":"Ana López","partySize":2,"startsAt":"2026-12-08T16:00:00.000Z","endsAt":"2026-12-08T17:00:00.000Z","duration":60}""",
+        ).copy(attemptCount = 0)
+
+        assertEquals("Era para Ana López · 08/12 10:00 en Centro o 11:00 en Cancún", vm().reservationRequestLine(alta))
     }
 
     @Test
@@ -182,6 +221,11 @@ class QuarantineUndoNoShowTest {
         val intentada = fila(action = "CANCEL", lastError = "timeout").copy(attemptCount = 2)
 
         assertEquals("Pudo haber llegado al servidor: revisa la reserva antes de repetirla.", vm().reservationResolutionHint(intentada))
+        // Codex A2 #7: la cola vieja contaba como intento un tiempo agotado: cinco intentos tampoco prueban que no llegó.
+        assertEquals(
+            "Pudo haber llegado al servidor: revisa la reserva antes de repetirla.",
+            vm().reservationResolutionHint(intentada.copy(attemptCount = MAX)),
+        )
     }
 
     @Test

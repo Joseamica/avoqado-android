@@ -1,37 +1,59 @@
 package com.avoqado.pos.reservations.presentation
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
 /**
- * hz:ea4f509b:D6 · dirección A, Codex A1. Aquí no hay `createComposeRule`: el cableado de las pantallas se revisa en la fuente,
+ * hz:ea4f509b:D6 · dirección B, Codex A2. Aquí no hay `createComposeRule`: el cableado de las pantallas se revisa en la fuente,
  * como en RebajaFijaTest.
  */
 class PantallasDeReservasConInternetTest {
 
     private fun fuente(ruta: String) = File("src/main/java/com/avoqado/pos/$ruta").readText()
 
-    /** #7: otra recepción ya la canceló («Ya estaba así»): la hoja se cierra y su botón no queda vivo sin hacer nada. */
+    /** A2 #3 y #4: la hoja de cancelar ya no se cierra sola (se llevaba el aviso); su botón sigue al estado real. */
     @Test
-    fun `la hoja de cancelar se cierra cuando la reserva ya no se puede cancelar`() {
+    fun `la hoja de cancelar no se cierra sola y su boton sigue al estado real`() {
         val hoja = fuente("reservations/presentation/detail/CancelReservationSheet.kt")
+        assertFalse(hoja.contains("LaunchedEffect(yaNoSePuede)"))
         assertTrue(hoja.contains("ReservationStateMachine.canExecute(it.status, ReservationAction.CANCEL)"))
-        assertTrue(hoja.contains("LaunchedEffect(yaNoSePuede) { if (yaNoSePuede) onDismiss() }"))
         assertTrue(hoja.contains("enabled = state.pendingAction == null && !yaNoSePuede"))
     }
 
-    /** #8: sin saber si se creó, cerrar el aviso cierra el formulario: un segundo «Crear» a ciegas haría otro folio. */
+    /** A2 #5: cerrar el aviso de «no sabemos si se creó» deja el formulario con todo lo escrito (el segundo «Crear» lleva la misma llave). */
     @Test
-    fun `sin saber si se creo, cerrar el aviso cierra el formulario`() {
+    fun `sin saber si se creo, cerrar el aviso conserva el formulario`() {
         val crear = fuente("reservations/presentation/create/CreateReservationScreen.kt")
-        val cerrar = crear.substringAfter("val cerrarAviso: () -> Unit = {").substringBefore("\n    }\n")
-        assertTrue("cerrar el aviso de «No sabemos si se creó» cierra el formulario", cerrar.contains("onClose()"))
-        assertTrue(crear.contains("onDismiss = cerrarAviso"))
-        assertTrue(crear.contains("PrimaryButton(text = \"Entendido\", onClick = cerrarAviso)"))
+        assertFalse(crear.contains("val cerrarAviso"))
+        val dialogo = crear.substringAfter("aviso?.let { (titulo, texto) ->").substringBefore("\n    }\n")
+        assertFalse("cerrar el aviso no cierra el formulario", dialogo.contains("onClose()"))
+        assertTrue(dialogo.contains("onDismiss = { aviso = null }"))
     }
 
-    /** #6: el alta vieja dice para quién y a qué hora era, para buscarla en la agenda. */
+    /** A2 #4: «Reprogramar cita» se apaga cuando la reserva ya no se puede reagendar. */
+    @Test
+    fun `reprogramar se apaga cuando la reserva ya no se puede reagendar`() {
+        val confirmar = fuente("reservations/presentation/detail/RescheduleConfirmSheet.kt")
+        assertTrue(confirmar.contains("enabled = !isSubmitting && sePuede"))
+        val ficha = fuente("reservations/presentation/detail/RescheduleSheet.kt")
+        assertTrue(ficha.contains("sePuede = ReservationStateMachine.canExecute(reservation.status, ReservationAction.RESCHEDULE)"))
+        val calendario = fuente("reservations/presentation/calendar/CalendarTabHost.kt")
+        assertTrue(calendario.contains("sePuede = ReservationStateMachine.canExecute(reservation.status, ReservationAction.RESCHEDULE)"))
+    }
+
+    /** A2 #6: arrastrar en el calendario y fallar deja abierta la confirmación con su canal y su mensaje, y el aviso adentro. */
+    @Test
+    fun `el calendario conserva la confirmacion de reagendar si falla`() {
+        val calendario = fuente("reservations/presentation/calendar/CalendarTabHost.kt")
+        val alTerminar = calendario.substringAfter(") { success, error ->").substringBefore("onDismiss =")
+        assertTrue("sólo el éxito cierra la confirmación", alTerminar.contains("if (success) {\n                        pendingReschedule = null"))
+        assertTrue(calendario.contains("aviso = rescheduleAviso"))
+        assertTrue(calendario.contains("avisoSinRed = rescheduleAvisoSinRed"))
+    }
+
+    /** #6 de A1: el alta vieja dice para quién y a qué hora era, para buscarla en la agenda. */
     @Test
     fun `operaciones por revisar ensenan para quien y a que hora era el alta vieja`() {
         val hoja = fuente("sync/presentation/QuarantineSheet.kt")

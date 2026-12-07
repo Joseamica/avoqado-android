@@ -30,12 +30,12 @@ class ReservationRepositoryTest {
     @Test
     fun `runAction online calls api confirm`() = runTest {
         every { connectivity.isOnline() } returns true
-        coEvery { api.confirm("r1") } returns Result.success(stub("r1"))
+        coEvery { api.confirm("r1", any()) } returns Result.success(stub("r1"))
 
         val r = repo.runAction("r1", ReservationAction.CONFIRM)
 
         assertTrue(r.isSuccess)
-        coVerify(exactly = 1) { api.confirm("r1") }
+        coVerify(exactly = 1) { api.confirm("r1", any()) }
     }
 
     @Test
@@ -46,17 +46,18 @@ class ReservationRepositoryTest {
 
         assertTrue(r.exceptionOrNull() is ReservationRepository.OfflineRequiredException)
         coVerify(exactly = 0) { api.checkIn(any(), any()) }
+        io.mockk.verify { pendingDao.pendingCount() } // la cuenta que lee el repositorio al nacer; nada más
         io.mockk.confirmVerified(pendingDao)
     }
 
     @Test
     fun `cancelar con red manda el motivo al servidor`() = runTest {
         every { connectivity.isOnline() } returns true
-        coEvery { api.cancel("r1", any()) } returns Result.success(Unit)
+        coEvery { api.cancel("r1", any(), any()) } returns Result.success(Unit)
 
         repo.runAction("r1", ReservationAction.CANCEL, ReservationRepository.ActionPayload.Cancel(reason = "Cliente cambió de plan"))
 
-        coVerify { api.cancel("r1", match { it.reason == "Cliente cambió de plan" }) }
+        coVerify { api.cancel("r1", match { it.reason == "Cliente cambió de plan" }, any()) }
     }
 
     @Test
