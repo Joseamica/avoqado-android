@@ -556,11 +556,34 @@ class QuarantineViewModel @Inject constructor(
         }
 
     fun reservationResolutionHint(entry: PendingReservationActionEntity): String = when {
+        // Codex A1 #6: la versión anterior pudo mandar el alta y cerrarse antes de anotar el intento. Repetirla a ciegas
+        // haría otra cita: primero se busca.
+        entry.action == "CREATE" && entry.attemptCount < ReservationRepository.MAX_ATTEMPTS ->
+            "Pudo haberse creado: búscala en la agenda y, si no aparece, agéndala de nuevo."
         // Se intentó sin respuesta final: pudo haber llegado. Repetirla a ciegas podría hacerla dos veces.
         entry.attemptCount in 1 until ReservationRepository.MAX_ATTEMPTS ->
             "Pudo haber llegado al servidor: revisa la reserva antes de repetirla."
         else -> reservationResolutionHintPorAccion(entry)
     }
+
+    /** Para quién y a qué hora era un alta vieja (hora de la sucursal), para buscarla en la agenda. */
+    fun reservationRequestLine(entry: PendingReservationActionEntity): String? {
+        if (entry.action != "CREATE") return null
+        val alta = runCatching {
+            jsonDeFilas.decodeFromString(
+                com.avoqado.pos.reservations.data.model.CreateReservationRequest.serializer(),
+                entry.payloadJson ?: return null,
+            )
+        }.getOrNull() ?: return null
+        val hora = runCatching {
+            com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.parse(alta.startsAt), zonaDe(null))
+                .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm"))
+        }.getOrNull()
+        val quien = alta.guestName?.takeIf { it.isNotBlank() } ?: alta.guestPhone?.takeIf { it.isNotBlank() }
+        return listOfNotNull(quien, hora).takeIf { it.isNotEmpty() }?.joinToString(" · ", prefix = "Era para ")
+    }
+
+    private val jsonDeFilas = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
 
     private fun reservationResolutionHintPorAccion(entry: PendingReservationActionEntity): String = when (entry.action) {
         "CREATE" -> "La reserva NUNCA se creó en el sistema. Agéndala de nuevo antes de descartarla, o el cliente llegará sin lugar."

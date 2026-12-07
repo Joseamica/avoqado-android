@@ -103,7 +103,7 @@ fun CreateReservationScreen(
                 val titulo = when {
                     error !is com.avoqado.pos.reservations.data.ReservationRepository.UnknownOutcomeException -> "Sin conexión"
                     isEditing -> "No sabemos si se guardó"
-                    else -> "No sabemos si se creó"
+                    else -> NO_SABEMOS_SI_SE_CREO
                 }
                 aviso = titulo to error.message.orEmpty()
             } else {
@@ -235,13 +235,20 @@ fun CreateReservationScreen(
         }
     }
 
+    // D6 · A (Codex A1 #8): sin saber si se creó, cerrar el aviso cierra el formulario. Un segundo «Crear» a ciegas haría otro
+    // folio; la agenda ya se vuelve a leer y ahí se ve si quedó.
+    val cerrarAviso: () -> Unit = {
+        val cierraElFormulario = aviso?.first == NO_SABEMOS_SI_SE_CREO
+        aviso = null
+        if (cierraElFormulario) onClose()
+    }
     aviso?.let { (titulo, texto) ->
         AvoqadoDialog(
             title = titulo,
             description = texto,
-            onDismiss = { aviso = null },
+            onDismiss = cerrarAviso,
             actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { aviso = null })
+                PrimaryButton(text = "Entendido", onClick = cerrarAviso)
             },
             content = {},
         )
@@ -291,6 +298,8 @@ fun CreateReservationScreen(
         )
     }
 }
+
+private const val NO_SABEMOS_SI_SE_CREO = "No sabemos si se creó"
 
 private enum class CreateSheet(val title: String) {
     CUSTOMER("Cliente"),

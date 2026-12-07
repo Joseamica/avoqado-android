@@ -413,6 +413,7 @@ fun QuarantineSheet(
                                         if (!enLinea) Text(UndoNoShowTexts.OFFLINE_RESOLVE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 } else {
+                                    viewModel.reservationRequestLine(entry)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                     viewModel.reservationRejectionReason(entry)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                     Text(viewModel.reservationResolutionHint(entry), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     if (viewModel.canUndoNoShow(entry)) {

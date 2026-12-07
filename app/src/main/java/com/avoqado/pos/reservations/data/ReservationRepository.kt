@@ -15,6 +15,7 @@ import com.avoqado.pos.reservations.data.model.UndoNoShowPlan
 import com.avoqado.pos.reservations.data.model.UndoNoShowResult
 import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
 import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
@@ -148,16 +149,21 @@ class ReservationRepository @Inject constructor(
         val actual = api.releer(id).getOrElse {
             return Result.failure(if (dudosa) UnknownOutcomeException(SIN_SABER_SI_SE_GUARDO) else original)
         }
+        // Reagendar: inicio Y fin (Codex A1 #4: alargar con el mismo inicio y un choque de mesa no es «ya estaba así»).
         val quedo = if (action == ReservationAction.RESCHEDULE) {
-            (payload as? ActionPayload.Reschedule)?.let { mismoInstante(actual.startsAt, it.startsAt) } == true
+            (payload as? ActionPayload.Reschedule)
+                ?.let { mismoInstante(actual.startsAt, it.startsAt) && mismoInstante(actual.endsAt, it.endsAt) } == true
         } else {
             actual.status == destino(action)
         }
-        if (quedo) _changes.tryEmit(Unit)
+        // Releída: las pantallas (calendario, lista) vuelven a leer y enseñan cómo quedó de verdad.
+        _changes.tryEmit(Unit)
         return when {
             quedo && dudosa -> Result.success(actual)
             // Ya estaba así (otro aparato, o un intento anterior sí entró): se enseña, sin repetir efectos (la comanda).
             quedo -> Result.failure(AlreadyDoneException(actual))
+            // Codex A1 #3: otra persona ya la movió a donde esta acción no aplica: no se invita a repetir.
+            dudosa && !ReservationStateMachine.canExecute(actual.status, action) -> Result.failure(ChangedMeanwhileException(actual))
             dudosa -> Result.failure(NotSavedException(actual))
             else -> Result.failure(original)
         }
@@ -226,7 +232,8 @@ class ReservationRepository @Inject constructor(
         return Result.failure(
             when {
                 nuncaSalio(e) -> OfflineRequiredException(mensajeSinRed(action))
-                esDudosa(e) -> UnknownOutcomeException(sinSaber)
+                // La agenda vuelve a leer: ahí se ve si quedó antes de hacerlo otra vez (Codex A1 #8).
+                esDudosa(e) -> UnknownOutcomeException(sinSaber).also { _changes.tryEmit(Unit) }
                 else -> e
             },
         )
@@ -260,11 +267,17 @@ class ReservationRepository @Inject constructor(
     /** Sólo funciona con red: no se mandó ni se guardó nada. */
     class OfflineRequiredException(message: String) : AvisoNeutro(message)
 
-    /** La respuesta se perdió y la relectura dice que NO quedó: [current] es la reserva como está ahora. */
-    class NotSavedException(val current: Reservation) : AvisoNeutro(NO_SE_GUARDO)
+    /** Un aviso que trae la reserva releída: [current] es como está ahora en el SERVIDOR. */
+    open class AvisoConReserva(message: String, val current: Reservation) : AvisoNeutro(message)
 
-    /** El SERVIDOR dijo que no porque ya estaba así: [current] es la reserva como está ahora. */
-    class AlreadyDoneException(val current: Reservation) : AvisoNeutro(YA_ESTABA)
+    /** La respuesta se perdió y la relectura dice que NO quedó, y todavía se puede hacer. */
+    class NotSavedException(current: Reservation) : AvisoConReserva(NO_SE_GUARDO, current)
+
+    /** El SERVIDOR dijo que no porque ya estaba así. */
+    class AlreadyDoneException(current: Reservation) : AvisoConReserva(YA_ESTABA, current)
+
+    /** La respuesta se perdió y, al releer, otra persona ya la había movido a donde esta acción no aplica. */
+    class ChangedMeanwhileException(current: Reservation) : AvisoConReserva(CAMBIO, current)
 
     /** La respuesta se perdió y tampoco se pudo releer. */
     class UnknownOutcomeException(message: String) : AvisoNeutro(message)
@@ -275,6 +288,7 @@ class ReservationRepository @Inject constructor(
 
         const val NO_SE_GUARDO = "No se guardó. Puedes intentarlo otra vez."
         const val YA_ESTABA = "Ya estaba así: no se cambió nada."
+        const val CAMBIO = "La reserva cambió mientras se guardaba. Revisa cómo quedó."
         const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa la reserva cuando regrese el internet."
         const val SIN_SABER_SI_SE_CREO = "Sin conexión: no sabemos si se creó. Revisa la agenda antes de crearla otra vez."
         const val REVISAR_VERSION_ANTERIOR =
@@ -311,8 +325,8 @@ class ReservationRepository @Inject constructor(
             runCatching { java.time.Instant.parse(a) == java.time.Instant.parse(b) }.getOrDefault(false)
 
         /**
-         * Seguro no salió del aparato: no conectó (o `RendirseRapido` ni lo intentó). Si OkHttp ya había intentado antes con
-         * otra conexión (`suppressed`), ese intento pudo llegar: entonces es dudosa.
+         * Seguro no salió del aparato: no conectó. Si OkHttp ya había intentado antes con otra conexión (`suppressed`), ese
+         * intento pudo llegar: entonces es dudosa.
          */
         private fun nuncaSalio(e: Throwable): Boolean = e.suppressed.isEmpty() && (
             e is ConnectException || e is UnknownHostException || e is NoRouteToHostException ||

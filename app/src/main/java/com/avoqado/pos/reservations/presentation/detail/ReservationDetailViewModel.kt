@@ -142,12 +142,10 @@ class ReservationDetailViewModel @Inject constructor(
                         val updated = r.getOrNull() ?: before
                         current.copy(reservation = updated, pendingAction = null, justCompletedAction = action)
                     }
-                    // D6 · A: sin red, «No se guardó», «Ya estaba así» o «no sabemos si se guardó» son avisos de la red, no
+                    // D6 · A: sin red, «No se guardó», «Ya estaba así», «cambió» o «no sabemos si se guardó» son avisos de la red, no
                     // errores: en gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer.
                     aviso != null -> current.copy(
-                        reservation = (aviso as? ReservationRepository.NotSavedException)?.current
-                            ?: (aviso as? ReservationRepository.AlreadyDoneException)?.current
-                            ?: before,
+                        reservation = (aviso as? ReservationRepository.AvisoConReserva)?.current ?: before,
                         pendingAction = null,
                         errorSinRed = true,
                         error = aviso.message,

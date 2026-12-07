@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,6 +41,9 @@ fun CancelReservationSheet(
     LaunchedEffect(state.justCompletedAction) {
         if (state.justCompletedAction == ReservationAction.CANCEL) onDismiss()
     }
+    // D6 · A (Codex A1 #7): otra recepción ya la canceló («Ya estaba así»): la hoja se cierra y el aviso sale en la ficha.
+    val yaNoSePuede = state.reservation?.let { !ReservationStateMachine.canExecute(it.status, ReservationAction.CANCEL) } == true
+    LaunchedEffect(yaNoSePuede) { if (yaNoSePuede) onDismiss() }
 
     AvoqadoModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
@@ -84,7 +88,7 @@ fun CancelReservationSheet(
                         ReservationRepository.ActionPayload.Cancel(reason.takeIf { it.isNotBlank() }),
                     )
                 },
-                enabled = state.pendingAction != ReservationAction.CANCEL,
+                enabled = state.pendingAction == null && !yaNoSePuede,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 shape = RoundedCornerShape(50),
