@@ -58,7 +58,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -66,6 +69,9 @@ import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.data.model.ClassSession
 import com.avoqado.pos.reservations.data.model.ClassSessionAttendee
+import com.avoqado.pos.reservations.data.model.ClassSessionStatus
+import com.avoqado.pos.reservations.data.model.ReservationStatus
+import com.avoqado.pos.reservations.presentation.components.ReservationStatusBadge
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowOverlays
 import kotlinx.coroutines.launch
@@ -84,6 +90,7 @@ fun ClassSessionDetailScreen(
     viewModel: ClassSessionDetailViewModel = hiltViewModel(),
 ) {
     val session by viewModel.session.collectAsStateWithLifecycle()
+    val aviso by viewModel.aviso.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val undoUi by viewModel.undo.ui.collectAsStateWithLifecycle()
@@ -105,6 +112,15 @@ fun ClassSessionDetailScreen(
         )
     }
 
+    // La clase se canceló con la pantalla abierta: lo que estaba abierto para cambiarla se cierra (hz:3306cf47:D1).
+    LaunchedEffect(session?.status) {
+        if (session?.status == ClassSessionStatus.CANCELLED) {
+            showAdd = false
+            showCancelConfirm = false
+            attendeeToRemove = null
+        }
+    }
+
     // Walk-in "Inscribir y cobrar": seat reserved + cart seeded → jump to register.
     LaunchedEffect(Unit) {
         viewModel.navigateToCheckout.collect {
@@ -119,7 +135,7 @@ fun ClassSessionDetailScreen(
             AvoqadoFullscreenHeader(
                 title = session?.title ?: "Clase",
                 onNav = onClose,
-                primaryActionText = "Editar",
+                primaryActionText = if (session?.status == ClassSessionStatus.CANCELLED) null else "Editar",
                 onPrimaryAction = onEdit,
                 primaryActionEnabled = session != null,
                 showDivider = true,
@@ -128,13 +144,16 @@ fun ClassSessionDetailScreen(
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         val s = session
+        val a = aviso
         if (s == null) {
-            Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Cargando clase...")
-            }
+            CargandoOAviso(a, onReintentar = viewModel::reintentar, modifier = Modifier.padding(padding))
         } else {
             Column(Modifier.padding(padding).fillMaxSize()) {
                 Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
+                    // Cancelada: se dice arriba y la clase queda de sólo lectura, como en el DASHBOARD (hz:3306cf47:D1).
+                    if (s.status == ClassSessionStatus.CANCELLED) {
+                        ReservationStatusBadge(ReservationStatus.CANCELLED, Modifier.padding(bottom = AvoqadoTheme.spacing.xs))
+                    }
                     Text(formatRange(s, viewModel.zone), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("${s.enrolled}/${s.capacity} asistentes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
@@ -228,9 +247,11 @@ private fun DetailsTab(session: ClassSession, zone: ZoneId, onCancel: () -> Unit
         InfoRow("Capacidad", "${session.capacity}")
         InfoRow("Staff", session.assignedStaff?.displayName ?: "Cualquiera")
         InfoRow("Notas", session.internalNotes ?: "Sin notas")
-        Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
-        TextButton(onClick = onCancel) {
-            Text("Cancelar sesión", color = MaterialTheme.colorScheme.error)
+        if (session.status != ClassSessionStatus.CANCELLED) {
+            Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
+            TextButton(onClick = onCancel) {
+                Text("Cancelar sesión", color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }
@@ -250,14 +271,17 @@ private fun AttendeesTab(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(AvoqadoTheme.spacing.lg),
         verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
     ) {
-        item {
-            val full = session.enrolled >= session.capacity
-            PrimaryButton(
-                text = if (full) "Sesión llena" else "Agregar asistente",
-                onClick = onAdd,
-                enabled = !full,
-                fullWidth = true,
-            )
+        val cancelled = session.status == ClassSessionStatus.CANCELLED
+        if (!cancelled) {
+            item {
+                val full = session.enrolled >= session.capacity
+                PrimaryButton(
+                    text = if (full) "Sesión llena" else "Agregar asistente",
+                    onClick = onAdd,
+                    enabled = !full,
+                    fullWidth = true,
+                )
+            }
         }
         items(session.reservations, key = { it.id }) { attendee ->
             Row(
@@ -277,12 +301,14 @@ private fun AttendeesTab(
                     Text(attendee.displayName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                     Text(attendee.displayContact ?: "Invitado", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(
-                    Icons.Filled.DeleteOutline,
-                    contentDescription = "Eliminar",
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.clickable { onRemove(attendee) },
-                )
+                if (!cancelled) {
+                    Icon(
+                        Icons.Filled.DeleteOutline,
+                        contentDescription = "Eliminar",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.clickable { onRemove(attendee) },
+                    )
+                }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
@@ -346,6 +372,7 @@ private fun AddAttendeeSheet(
 ) {
     val customers by viewModel.customers.collectAsStateWithLifecycle()
     val session by viewModel.session.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { viewModel.cargarClientesSiFaltan() }
     // Cap "Lugares" at the seats actually left; the server still re-checks.
     val available = session?.let { (it.capacity - it.enrolled).coerceAtLeast(1) } ?: 1
     var tab by remember { mutableIntStateOf(0) }
@@ -465,6 +492,7 @@ fun ClassSessionEditScreen(
     val session by viewModel.session.collectAsStateWithLifecycle()
     val staff by viewModel.staff.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val aviso by viewModel.aviso.collectAsStateWithLifecycle()
     var capacity by remember(session?.id) { mutableStateOf(session?.capacity ?: 1) }
     var selectedStaffId by remember(session?.id) { mutableStateOf(session?.assignedStaffId) }
     var selectedStaffName by remember(session?.id) { mutableStateOf(session?.assignedStaff?.displayName) }
@@ -488,11 +516,16 @@ fun ClassSessionEditScreen(
             )
         },
     ) { padding ->
-        Column(
+        val s = session
+        if (s == null) {
+            // D3: sin la clase, nada que editar: «Cargando clase...» o el fallo con «Reintentar».
+            CargandoOAviso(aviso, onReintentar = viewModel::reintentar, modifier = Modifier.padding(padding))
+        } else Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(AvoqadoTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg),
         ) {
-            session?.let { InfoRow("Clase", it.title); InfoRow("Fecha y hora", formatRange(it, viewModel.zone)) }
+            InfoRow("Clase", s.title)
+            InfoRow("Fecha y hora", formatRange(s, viewModel.zone))
             Text("Capacidad", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md), verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(selected = false, onClick = { capacity = (capacity - 1).coerceAtLeast(session?.enrolled ?: 1) }, label = { Text("-") })
@@ -516,6 +549,25 @@ fun ClassSessionEditScreen(
 
     success?.let {
         AvoqadoSuccessToast(message = it, onDismiss = { success = null; onClose() })
+    }
+}
+
+/** D3: sin clase en pantalla, «Cargando clase...» o, si la lectura falló, el motivo con «Reintentar»; nunca se queda girando. */
+@Composable
+private fun CargandoOAviso(aviso: ClassSessionDetailViewModel.Aviso?, onReintentar: () -> Unit, modifier: Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (aviso == null) {
+            Text("Cargando clase...")
+        } else {
+            AvisoDeLecturaFallida(
+                fallo = aviso.fallo,
+                textos = TextosDeLecturaFallida(
+                    titulo = if (aviso.fallo == FalloDeLectura.SIN_RED) "Sin conexión" else "No se pudo cargar la clase",
+                    texto = aviso.texto,
+                ),
+                onReintentar = onReintentar,
+            )
+        }
     }
 }
 

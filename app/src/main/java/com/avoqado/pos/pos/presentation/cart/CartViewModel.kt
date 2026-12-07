@@ -377,8 +377,58 @@ data class CartState(
             if (items.any { it.locked }) return 0
             descuentoDeCuentaCongelado?.takeIf { it.vigentePara(items) }
                 ?.let { return it.cents.coerceAtMost(netoTrasDescuentosDeLineaCents) }
+            // 🔴 DINERO (D19): bajo su «Compra mínima» el descuento duerme: no rebaja, no viaja (etiqueta, PIN) y vuelve solo al llegar.
+            if (faltaParaElMinimoCents(descuento) > 0) return 0
             return descuento.calculateDiscount(netoTrasDescuentosDeLineaCents)
         }
+
+    /**
+     * D19: cuánto le falta a la venta de ahora para la «Compra mínima» de [descuento] (0 si no tiene o ya llega). La base es la del
+     * SERVIDOR y la TPV: lo que queda de los productos tras sus rebajas de renglón y cortesías, en centavos.
+     */
+    fun faltaParaElMinimoCents(descuento: Discount): Long {
+        val minimo = descuento.minPurchaseAmount?.takeIf { it > 0 } ?: return 0L
+        // Codex r3 #6: en Long; un mínimo de $25,000,000 no cabe en un Int y quedaba en 0.
+        val minimoCents = java.math.BigDecimal.valueOf(minimo).movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toLong()
+        return (minimoCents - netoTrasDescuentosDeLineaCents).coerceAtLeast(0L)
+    }
+
+    /** D19: lo que le falta al descuento de cuenta puesto (0 sin descuento, si ya llega, o si manda el congelado de una orden ya creada). */
+    val faltaParaElMinimoDeCuentaCents: Long
+        get() {
+            val descuento = orderDiscount ?: return 0L
+            if (items.any { it.locked } || descuentoDeCuentaCongelado?.vigentePara(items) == true) return 0L
+            return faltaParaElMinimoCents(descuento)
+        }
+
+    /** D19: puesto pero sin llegar a su mínimo: rebaja $0, no viaja y no cuenta como descuento para vales, «Por producto» ni el PIN. */
+    val descuentoDeCuentaDormido: Boolean get() = faltaParaElMinimoDeCuentaCents > 0
+
+    /**
+     * D19 (Codex r1 #5 y r7 #5): una venta que vuelve de la app de antes («Recuperar venta», una foto sin [FotoDeLaVenta.minimoConocido])
+     * trae el descuento sin su «Compra mínima». Sólo al RESTAURAR esa foto, y sólo LLENA el mínimo que falta: nunca toca una venta abierta
+     * (D13: el mínimo nuevo del panel cuenta para la venta siguiente; Codex r7 #1 y r8 #2) ni el descuento del cliente, que comparte el id
+     * del catálogo pero no tiene mínimo (Codex r2 #6). «Carritos guardados» es otra regla, de antes: toma el descuento VIVO entero
+     * ([descuentoDeCuentaRestaurado]).
+     */
+    fun conMinimoDelCatalogo(catalogo: List<Discount>): CartState {
+        val puesto = orderDiscount?.takeIf { it.minPurchaseAmount == null && !descuentoEsDelCliente } ?: return this
+        val minimo = catalogo.firstOrNull { it.id == puesto.id }?.minPurchaseAmount ?: return this
+        return copy(orderDiscount = puesto.copy(minPurchaseAmount = minimo))
+    }
+
+    /**
+     * 🔴 DINERO (D19, ajuste r7 del 6-dic). El mínimo se mide sólo ANTES del primer cobro. Desde que la venta tiene un abono, el descuento
+     * queda como se cobró y ya no hay mínimo que medir: si aplicaba, sigue aplicado en lo que falta aunque lo que falta quede bajo el
+     * mínimo (cada producto paga su parte, como Square al dividir por artículo; antes «Por producto» lo colapsaba en «Saldo pendiente»,
+     * Codex r7 #3); si dormía, sale de la venta con su motivo: no rebajó lo cobrado y no puede despertar con lo que falta (subir una
+     * cantidad, quitar una cortesía; Codex r8 #3).
+     */
+    fun conMinimoYaMedido(): CartState {
+        val descuento = orderDiscount?.takeIf { it.minPurchaseAmount != null } ?: return this
+        return if (descuentoDeCuentaDormido) copy(orderDiscount = null, orderDiscountReason = null, orderDiscountReasonComment = null)
+        else copy(orderDiscount = descuento.copy(minPurchaseAmount = null))
+    }
 
     /** Lo que se pinta como "Descuento": línea + orden, juntos. */
     val discountCents: Int get() = itemDiscountCents + orderDiscountCents
@@ -669,6 +719,23 @@ data class SaldoDeVales(val orderId: String, val saldoCents: Int)
  * `REFERRAL_NEW_CUSTOMER` (el referido): cambiar o quitar al cliente quita sólo lo que lleva esta marca.
  */
 const val DESCUENTO_DEL_CLIENTE_SOURCE = "DESCUENTO_DEL_CLIENTE"
+
+/** El descuento del referido: nunca vuelve al restaurar un carrito sin validarse en vivo. */
+internal const val REFERRAL_DISCOUNT_SOURCE = "REFERRAL_NEW_CUSTOMER"
+
+/**
+ * Al restaurar un carrito, el descuento de CUENTA. D13: el del catálogo VIVO (tipo, valor, tope y mínimo) manda sobre la foto
+ * guardada. D19 (Codex r3 #5): el del CLIENTE no toma el mínimo del catálogo (como en [CartState.conMinimoDelCatalogo]). Un referido no vuelve. Sin catálogo cargado, se queda lo guardado.
+ */
+internal fun descuentoDeCuentaRestaurado(guardado: Discount?, catalogoVivo: Map<String, Discount>): Discount? =
+    guardado?.takeIf { it.source != REFERRAL_DISCOUNT_SOURCE }?.let { g ->
+        catalogoVivo[g.id]?.let { vivo ->
+            vivo.copy(
+                source = g.source,
+                minPurchaseAmount = if (g.source == DESCUENTO_DEL_CLIENTE_SOURCE) g.minPurchaseAmount else vivo.minPurchaseAmount,
+            )
+        } ?: g
+    }
 
 /** El permiso que pide el descuento del cliente (y su PIN). */
 const val PERMISO_DESCUENTO_DEL_CLIENTE = "discounts:apply"
@@ -2826,6 +2893,10 @@ class CartViewModel @Inject constructor(
                 it.copy(items = aplicarCambiosDePrecio(it.items, cambiosDePrecio), descuentoDeCuentaCongelado = descuentoDeCuentaCongelado)
             }
         }
+        // D19 (ajuste r7): desde este abono el mínimo ya no se vuelve a medir. DESPUÉS de los precios corregidos y ANTES de quitar lo
+        // pagado: se mide la venta completa con el precio que se cobró (Codex r8 #1: con el precio viejo, «Revisa el precio» dejaba dormido
+        // un descuento que sí se cobró, y lo que faltaba se colapsaba en «Saldo pendiente»).
+        _cartState.update { it.conMinimoYaMedido() }
         // 🔴 El premio ya se canjeó (o no) sobre la ORDEN entera al crearla. Lo que quede por cobrar
         // descuenta lo que el servidor CONFIRMÓ, nunca un estimado nuevo sobre los renglones que quedan
         // (hallazgo P1 de Codex, 27-sep): un monto fijo con lo confirmado, o nada si lo rechazó.
@@ -3217,7 +3288,6 @@ class CartViewModel @Inject constructor(
     // MARK: - Referral capture (Plan 5B)
 
     /** Constant tag for the order discount when it came from a referral. Su hermana: [DESCUENTO_DEL_CLIENTE_SOURCE] (D2). */
-    private val REFERRAL_DISCOUNT_SOURCE = "REFERRAL_NEW_CUSTOMER"
 
     /**
      * El cajero eligió (o quitó) al cliente de esta venta. Es el ÚNICO camino
@@ -3889,9 +3959,7 @@ class CartViewModel @Inject constructor(
         }
         // Referral-sourced discounts must NOT survive a restore without a live
         // validation — the referrer would never be credited for the new sale.
-        val restoredDiscount = savedCart.orderDiscount?.takeIf { it.source != REFERRAL_DISCOUNT_SOURCE }
-            // D13: igual que en las líneas, el descuento de cuenta del catálogo se refresca con el vivo (tipo, valor y tope).
-            ?.let { guardado -> catalogoVivo[guardado.id]?.copy(source = guardado.source) ?: guardado }
+        val restoredDiscount = descuentoDeCuentaRestaurado(savedCart.orderDiscount, catalogoVivo)
         clearReferral()
         _cartState.value = CartState(
             items = items,
@@ -4549,7 +4617,9 @@ class CartViewModel @Inject constructor(
         duenos.forEach { it.third() }
         // El cliente primero (sus efectos tocan el carrito vacío de ahora) y luego la venta tal como era: marca, PIN y «quitados» (D2).
         setSelectedCustomer(foto.clienteId, foto.clienteNombre, foto.clienteDescuento)
-        _cartState.value = foto.aCartState()
+        // D19 (Codex r7 #5): como «Carritos guardados», la venta que vuelve toma el mínimo que la caja ya conoce.
+        // D19 (Codex r8 #2): sólo una foto de la app de antes toma el mínimo del catálogo; la de esta versión vuelve tal cual (D13).
+        _cartState.value = foto.aCartState().let { if (foto.minimoConocido) it else it.conMinimoDelCatalogo(discountsRepository.discounts.value) }
         _pendingSplitOrder.value = null
         return true
     }
