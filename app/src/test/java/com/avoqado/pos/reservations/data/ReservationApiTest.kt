@@ -322,32 +322,46 @@ class ReservationApiTest {
         assertEquals("OVER_CAPACITY_CONFIRMATION_REQUIRED", error.code)
         assertEquals("2 de 1", error.preview)
     }
-    // MARK: - hz:ea4f509b:D6 · dirección A: escrituras y relectura se rinden rápido (`RendirseRapido`: 5 s / 10 s)
+    // MARK: - hz:ea4f509b:D6 · dirección A: escrituras y relectura con plazo propio, SIN la marca de `RendirseRapido` (Codex A1 #5)
 
+    /**
+     * La marca es de mesas y del cobro: un POST de reservas que tardara 10 s dejaba el recuerdo «nadie contesta» y la siguiente mesa
+     * de ese POS se abría sin red. Las reservas llevan su propio plazo (5 s conectar; 20 s escribir, 10 s releer) sin tocar ese recuerdo.
+     */
     @Test
-    fun `cada escritura de una reserva y su relectura llevan la marca de rendirse rapido`() = runTest {
+    fun `cada escritura de una reserva y su relectura van sin la marca de rendirse rapido y con su propio plazo`() = runTest {
+        val plazos = mutableListOf<Pair<String, Int>>()
+        val base = OkHttpClient.Builder()
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                plazos += "${chain.request().method} ${chain.request().url.encodedPath}" to chain.readTimeoutMillis()
+                chain.proceed(chain.request())
+            }
+            .build()
+        val conPlazos = ReservationApi(secureStorage, base, { server.url("/api/v1").toString().removeSuffix("/") })
         val una = File("src/test/resources/fixtures/reservation_single.json").readText()
-        repeat(9) { server.enqueue(MockResponse().setBody(una)) }
+        repeat(10) { server.enqueue(MockResponse().setBody(una)) }
 
-        api.confirm("res-1")
-        api.checkIn("res-1")
-        api.complete("res-1")
-        api.noShow("res-1")
-        api.cancel("res-1", CancelReservationRequest(reason = "x"))
-        api.reschedule("res-1", RescheduleRequest(startsAt = "2026-04-29T10:00:00Z", endsAt = "2026-04-29T11:00:00Z"))
-        api.update("res-1", com.avoqado.pos.reservations.data.model.UpdateReservationRequest())
-        api.create(
+        conPlazos.confirm("res-1")
+        conPlazos.checkIn("res-1")
+        conPlazos.complete("res-1")
+        conPlazos.noShow("res-1")
+        conPlazos.cancel("res-1", CancelReservationRequest(reason = "x"))
+        conPlazos.reschedule("res-1", RescheduleRequest(startsAt = "2026-04-29T10:00:00Z", endsAt = "2026-04-29T11:00:00Z"))
+        conPlazos.update("res-1", com.avoqado.pos.reservations.data.model.UpdateReservationRequest())
+        conPlazos.create(
             com.avoqado.pos.reservations.data.model.CreateReservationRequest(
                 partySize = 1, startsAt = "2026-04-29T10:00:00Z", endsAt = "2026-04-29T11:00:00Z", duration = 60,
             ),
         )
-        api.releer("res-1")
+        conPlazos.releer("res-1")
+        conPlazos.get("res-1")
 
-        val marcas = (1..9).map { server.takeRequest() }
-        assertTrue(marcas.all { it.getHeader(com.avoqado.pos.core.data.network.RendirseRapido.HEADER) == "1" })
-        val relectura = marcas.last()
-        assertEquals("GET", relectura.method)
-        assertTrue(relectura.path!!.endsWith("/reservations/res-1"))
+        val pedidas = (1..10).map { server.takeRequest() }
+        assertTrue(pedidas.all { it.getHeader(com.avoqado.pos.core.data.network.RendirseRapido.HEADER) == null })
+        assertEquals(List(8) { 20_000 }, plazos.take(8).map { it.second })
+        assertEquals("releer: 10 s", 10_000, plazos[8].second)
+        assertEquals("abrir la reserva sigue con el plazo general", 30_000, plazos[9].second)
     }
 
     @Test

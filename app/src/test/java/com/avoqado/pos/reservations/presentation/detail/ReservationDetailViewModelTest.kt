@@ -314,6 +314,26 @@ class ReservationDetailViewModelTest {
         assertNull(s.pendingAction)
     }
 
+    /** Codex A1 #3: la respuesta se perdió y otra persona ya la movió: se enseña cómo quedó, sin decir «No se guardó». */
+    @Test
+    fun `otra persona la movio mientras se guardaba - aviso en gris con la reserva como quedo`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk()
+        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.PENDING))
+        coEvery { repo.runAction("r1", ReservationAction.CONFIRM, null) } returns
+            Result.failure(ReservationRepository.ChangedMeanwhileException(stub(ReservationStatus.CHECKED_IN)))
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+
+        vm.runAction(ReservationAction.CONFIRM)
+        advanceUntilIdle()
+
+        val s = vm.state.value
+        assertEquals(ReservationStatus.CHECKED_IN, s.reservation?.status)
+        assertEquals("La reserva cambió mientras se guardaba. Revisa cómo quedó.", s.error)
+        assertTrue(s.errorSinRed)
+    }
+
     @Test
     fun `check-in still succeeds when the print side effect throws`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()

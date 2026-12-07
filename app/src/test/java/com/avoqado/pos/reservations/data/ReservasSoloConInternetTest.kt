@@ -12,6 +12,9 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -194,9 +197,54 @@ class ReservasSoloConInternetTest {
         conRed()
         coEvery { api.reschedule("r1", any()) } returns Result.failure(SocketTimeoutException("timeout"))
         coEvery { api.releer("r1") } returns
-            Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T16:00:00.000Z"))
+            Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T16:00:00.000Z", endsAt = "2026-11-21T17:00:00.000Z"))
 
         assertTrue(repo.runAction("r1", ReservationAction.RESCHEDULE, reagendar).isSuccess)
+    }
+
+    // MARK: - Codex A1
+
+    /** #3: «Confirmar» sí entró y otra persona marcó «Llegó» antes de releer: no se dice «No se guardó» (invitaría a repetir). */
+    @Test
+    fun `respuesta perdida y otra persona ya la movio a otro estado - dice que cambio, no que no se guardo`() = runTest {
+        conRed()
+        coEvery { api.confirm("r1") } returns Result.failure(SocketTimeoutException("timeout"))
+        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CHECKED_IN))
+
+        val e = repo.runAction("r1", ReservationAction.CONFIRM).exceptionOrNull() as ReservationRepository.ChangedMeanwhileException
+
+        assertEquals("La reserva cambió mientras se guardaba. Revisa cómo quedó.", e.message)
+        assertEquals(ReservationStatus.CHECKED_IN, e.current.status)
+        assertTrue("es un aviso neutro", e is ReservationRepository.AvisoNeutro)
+    }
+
+    /** #4: mismo inicio, otro fin, y el SERVIDOR dice que choca: el rechazo se queda, no se vuelve «Ya estaba así». */
+    @Test
+    fun `reagendar con el mismo inicio y otro fin que choca - conserva el rechazo`() = runTest {
+        conRed()
+        val choque = ReservationApiException(409, "La mesa ya tiene otra reserva a esa hora")
+        coEvery { api.reschedule("r1", any()) } returns Result.failure(choque)
+        coEvery { api.releer("r1") } returns
+            Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T16:00:00.000Z", endsAt = "2026-11-21T17:00:00.000Z"))
+
+        val alargar = reagendar.copy(endsAt = "2026-11-21T17:30:00Z")
+
+        assertSame(choque, repo.runAction("r1", ReservationAction.RESCHEDULE, alargar).exceptionOrNull())
+    }
+
+    /** #8: sin saber si se creó, la agenda vuelve a leer: ahí se ve si quedó antes de crearla otra vez. */
+    @Test
+    fun `crear dudoso le pide a la agenda que vuelva a leer`() = runTest {
+        conRed()
+        coEvery { api.create(any()) } returns Result.failure(SocketTimeoutException("timeout"))
+        val cambios = mutableListOf<Unit>()
+        val oye = launch(start = CoroutineStart.UNDISPATCHED) { repo.changes.collect { cambios += it } }
+
+        repo.createReservation(mockk())
+        advanceUntilIdle()
+        oye.cancel()
+
+        assertEquals(1, cambios.size)
     }
 
     @Test
@@ -252,10 +300,14 @@ class ReservasSoloConInternetTest {
         endsAt = "2026-11-21T17:00:00Z",
     )
 
-    private fun reserva(status: ReservationStatus, startsAt: String = "2026-11-20T16:00:00.000Z") = Reservation(
+    private fun reserva(
+        status: ReservationStatus,
+        startsAt: String = "2026-11-20T16:00:00.000Z",
+        endsAt: String = "2026-11-20T17:00:00.000Z",
+    ) = Reservation(
         id = "r1", venueId = "v", confirmationCode = "X", cancelSecret = "s",
         status = status, channel = ReservationChannel.DASHBOARD,
-        startsAt = startsAt, endsAt = "2026-11-20T17:00:00.000Z",
+        startsAt = startsAt, endsAt = endsAt,
         duration = 60, createdAt = "2026-11-01T00:00:00.000Z", updatedAt = "2026-11-01T00:00:00.000Z",
     )
 }

@@ -158,6 +158,25 @@ class QuarantineUndoNoShowTest {
         assertEquals("La llegada no quedó registrada. Márcala a mano si el cliente sí llegó.", vm().reservationResolutionHint(vieja))
     }
 
+    /** Codex A1 #6: la versión anterior pudo mandar el alta y cerrarse antes de anotar el intento: no se dice «NUNCA se creó». */
+    @Test
+    fun `alta vieja sin respuesta final - pide buscarla en la agenda y dice para quien y a que hora era`() = runTest(scheduler) {
+        val alta = fila(
+            action = "CREATE",
+            lastError = null,
+            payload = """{"guestName":"Ana López","partySize":2,"startsAt":"2026-12-08T16:00:00.000Z","endsAt":"2026-12-08T17:00:00.000Z","duration":60}""",
+        ).copy(attemptCount = 0)
+
+        assertEquals("Pudo haberse creado: búscala en la agenda y, si no aparece, agéndala de nuevo.", vm().reservationResolutionHint(alta))
+        assertEquals("Era para Ana López · 08/12 10:00", vm().reservationRequestLine(alta))
+        // La que el SERVIDOR rechazó cinco veces sí se sabe que no quedó.
+        val rechazada = alta.copy(attemptCount = MAX, lastError = "Ese horario ya pasó")
+        assertEquals(
+            "La reserva NUNCA se creó en el sistema. Agéndala de nuevo antes de descartarla, o el cliente llegará sin lugar.",
+            vm().reservationResolutionHint(rechazada),
+        )
+    }
+
     @Test
     fun `fila vieja que se intento sin respuesta final - avisa que pudo haber llegado`() = runTest(scheduler) {
         val intentada = fila(action = "CANCEL", lastError = "timeout").copy(attemptCount = 2)

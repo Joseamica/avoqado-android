@@ -80,7 +80,6 @@ class ReservationRepositoryTest {
         coVerify(exactly = 0) { api.previewUndoNoShow(any(), any()) }
         coVerify(exactly = 0) { api.undoNoShow(any(), any(), any()) }
         coVerify(exactly = 0) { api.resolveNoShowCorrection(any(), any(), any()) }
-        coVerify(exactly = 0) { pendingDao.enqueue(any()) }
         coVerify(exactly = 0) { pendingDao.insert(any()) }
     }
 
