@@ -4429,6 +4429,7 @@ class PaymentFlowViewModel @Inject constructor(
         continuacionDePagoMixto: Boolean = false,
         prepararMediosDeMesa: Boolean = false,
     ) {
+        if (bloquearSinVentas()) return
         // 🔴 La MISMA apertura (un toque de «Cobrar») no reinicia el cobro. La pantalla vuelve a
         // componerse al cambiar de pestaña o girar la tablet y relanza este arranque con lo que
         // haya en el carrito: tras cobrar, vacío. En la D3 (29-sep) eso volvía a pedir la
@@ -4965,6 +4966,7 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun selectPaymentMethod(method: PaymentMethod, montoMixtoCents: Int? = null, montoEfectivoTecleado: Boolean = false) {
+        if (bloquearSinVentas()) return
         if (impideEntradasLegadasDePreparacion) return
         val caja = maquina?.takeIf { conMaquina() }
         if (caja != null) {
@@ -5423,10 +5425,22 @@ class PaymentFlowViewModel @Inject constructor(
         if ((_state.value as? PaymentFlowState.Undetermined)?.fromPreviousSale == true) cobroEnRevision?.requestId
         else cobroPendienteDeEstaVenta()
 
+    /**
+     * hz:ddfcd1d0:D5: en una sucursal que no vende (almacén o ventas apagadas) no se cobra, con o sin red: el dato es de la sesión
+     * guardada. Se lee al arrancar y otra vez en cada toque que cobra (Codex r3 #1: la marca pudo llegar con «Cobrar» ya abierto).
+     * Gris (NO_SE_COBRO), no rojo: no falló nada, aquí no se vende.
+     */
+    private fun bloquearSinVentas(): Boolean {
+        val aviso = secureStorage.avisoSinVentas?.takeIf { it.isNotBlank() } ?: return false
+        _state.value = PaymentFlowState.Error(aviso, PaymentErrorSource.NO_SE_COBRO)
+        return true
+    }
+
     private fun cobroPendienteDeEstaVenta(): String? =
         undeterminedRequestId ?: terminalPaymentService.pendienteDeLaVenta(ordenEnCurso())?.takeIf { it.isNotBlank() }
 
     fun selectTerminalAndPay(terminalId: String) {
+        if (bloquearSinVentas()) return
         if (aperturaMixta != null) {
             if (_state.value !is PaymentFlowState.SelectingTerminal || bloquearCobroMixto() || isProcessingPayment) return
             if (!conMaquina() && estadoDeLaCuenta.value?.esRepartible() == true && sinConexionDePagoMixto()) {
@@ -5445,6 +5459,7 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun confirmPayment() {
+        if (bloquearSinVentas()) return
         // D12: un cobro sólo de efectivo puro nunca manda nada a la terminal (su efectivo va por `processCashPayment`).
         if (origenDelCobro.soloEfectivoPuro) return
         if (isProcessingPayment) return
@@ -6171,6 +6186,7 @@ class PaymentFlowViewModel @Inject constructor(
         toqueDeEfectivo: EfectivoEnRevision? = null,
     ) {
         if (descartandoApartados) return
+        if (bloquearSinVentas()) return
         if (bloquearCuentaSinRed() || bloquearCobroMixto()) return
         val anterior = intentoDeLaMesaEnCaja?.takeIf {
             it.llave == paymentIdempotencyKey && it.generacion == paymentGeneration

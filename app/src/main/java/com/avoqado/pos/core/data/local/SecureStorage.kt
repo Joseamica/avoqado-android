@@ -892,6 +892,35 @@ class SecureStorage @Inject constructor(
     val venueType: String?
         get() = currentVenue?.venueType
 
+    // MARK: - Sucursal que no vende (hz:ddfcd1d0:D5, CEDIS fase 0)
+
+    /**
+     * De cada sucursal que este aparato conoce: ¿es almacén? ¿vende? Es un dato de la SUCURSAL, no de quien entra: se guarda por
+     * id, se suma (nunca se reemplaza la lista) y sobrevive a salir, al relevo y a reiniciar, así que sirve sin red. Lo escriben el
+     * login, el relevo por PIN y las tres renovaciones con lo que manda el SERVIDOR. Una sucursal sin dato vende, como antes.
+     */
+    private var marcasDeVenta: Map<String, MarcaDeSucursal>
+        get() = plainPrefs.getString(KEY_MARCAS_DE_VENTA, null)
+            ?.let { runCatching { JSON_DEL_CANDADO.decodeFromString<Map<String, MarcaDeSucursal>>(it) }.getOrNull() }
+            .orEmpty()
+        set(value) {
+            plainPrefs.edit().putString(KEY_MARCAS_DE_VENTA, JSON_DEL_CANDADO.encodeToString(value)).apply()
+        }
+
+    /** Suma lo que dijo el SERVIDOR. Una marca sin el dato (servidor viejo) no borra la que ya se sabía. */
+    @Synchronized
+    fun anotarMarcas(marcas: List<MarcaDeSucursal>) {
+        val conDato = marcas.filter { it.salesEnabled != null }
+        if (conDato.isNotEmpty()) marcasDeVenta = marcasDeVenta + conDato.associateBy { it.venueId }
+    }
+
+    /** El aviso si [venueId] no vende; null = vende. */
+    fun avisoSinVentasDe(venueId: String?): String? = avisoSinVentas(venueId?.let { marcasDeVenta[it] })
+
+    /** El de la sucursal ACTUAL. */
+    val avisoSinVentas: String?
+        get() = avisoSinVentasDe(venueId)
+
     /** Nombre a mostrar del venue: el de la lista si el campo suelto viene vacío. */
     val venueDisplayName: String?
         get() = venueName?.takeIf { it.isNotBlank() } ?: currentVenue?.name
@@ -1407,6 +1436,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_TERMINAL_ID = "terminalId"
         private const val KEY_USER_PIN = "userPin"
         private const val KEY_VENUES_LIST = "venuesList"
+        private const val KEY_MARCAS_DE_VENTA = "marcasDeVenta"
         private const val KEY_SELECTED_STAFF_ID_PREFIX = "selectedStaffId"
         private const val KEY_SELECTED_STAFF_NAME_PREFIX = "selectedStaffName"
         private const val KEY_CALENDAR_VIEW_PREFIX = "calendarView"
@@ -1441,6 +1471,24 @@ class SecureStorage @Inject constructor(
 
 /** El del bloqueo de pantalla: de archivo y no del objeto, para que las pruebas que arman el almacén sin constructor lo tengan. */
 private val JSON_DEL_CANDADO = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+/**
+ * hz:ddfcd1d0:D5 · Lo que el SERVIDOR dice de una sucursal: si es almacén (`operationalRole = CEDIS`) y si vende. null = no lo
+ * dijo (servidor viejo).
+ */
+@kotlinx.serialization.Serializable
+data class MarcaDeSucursal(
+    val venueId: String,
+    val operationalRole: String? = null,
+    val salesEnabled: Boolean? = null,
+)
+
+/** El texto que ve quien toca algo que cobra en una sucursal que no vende; null = vende (también sin dato, como antes). */
+fun avisoSinVentas(marca: MarcaDeSucursal?): String? = when {
+    marca?.salesEnabled != false -> null
+    marca.operationalRole == "CEDIS" -> "Esta sucursal es un almacén: aquí no se vende."
+    else -> "Esta sucursal tiene las ventas apagadas: aquí no se vende."
+}
 
 @kotlinx.serialization.Serializable
 data class StoredVenue(
