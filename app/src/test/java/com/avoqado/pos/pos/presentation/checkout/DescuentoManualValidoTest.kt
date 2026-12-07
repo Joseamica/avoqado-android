@@ -64,4 +64,12 @@ class DescuentoManualValidoTest {
         assertEquals(0.5, valorDelDescuentoManual(".5", esPorcentaje = true)!!, 0.0)
         assertEquals(10.0, valorDelDescuentoManual("10.", esPorcentaje = false)!!, 0.0)
     }
+
+    /** Las pruebas corren en la JVM, como WINDOWS: ahí `\d` sólo es 0-9 y ANDROID acepta cualquier dígito. Las dos leen igual. */
+    @Test
+    fun `P1 Codex r9 1 los digitos de ancho completo se leen igual en WINDOWS que en ANDROID`() {
+        assertEquals(15.0, valorDelDescuentoManual("１５", esPorcentaje = true)!!, 0.0)
+        assertEquals(12.5, valorDelDescuentoManual("１２.５", esPorcentaje = false)!!, 0.0)
+        assertEquals("El porcentaje no puede ser mayor a 100", errorDelDescuentoManual("１５０", esPorcentaje = true))
+    }
 }

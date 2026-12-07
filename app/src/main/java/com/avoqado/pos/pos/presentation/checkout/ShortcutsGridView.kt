@@ -789,11 +789,16 @@ internal fun OrderDiscountsContent(
 /** Codex D21 r7: el tope del monto fijo es lo que el SERVIDOR guarda (`OrderDiscount.value`, Decimal(10,4)): $999,999.99. */
 private const val MAX_DESCUENTO_FIJO_CENTS = 99_999_999L
 
-/** Codex D21 r8 #1: sólo un decimal normal (dígitos y un punto), sin espacios alrededor; `1.25E+1`, signo o coma no son un número aquí. */
-private val NUMERO_NORMAL = Regex("""\d+\.?\d*|\.\d+""")
+/**
+ * Codex D21 r8 #1: sólo un decimal normal (dígitos y un punto), sin espacios alrededor; `1.25E+1`, signo o coma no son un número aquí.
+ * r9 #1: un dígito de otro alfabeto (`１５` de ancho completo) se lee antes como 0-9: en WINDOWS (JVM) `\d` sólo es 0-9 y en ANDROID
+ * cualquier dígito, así que la regla va con 0-9 explícito y las dos apps leen lo mismo.
+ */
+private val NUMERO_NORMAL = Regex("""[0-9]+\.?[0-9]*|\.[0-9]+""")
 
 private fun numeroDelDescuentoManual(texto: String): java.math.BigDecimal? =
-    texto.trim().takeIf { NUMERO_NORMAL.matches(it) }?.toBigDecimalOrNull()
+    texto.trim().map { c -> c.digitToIntOrNull()?.let { '0' + it } ?: c }.joinToString("")
+        .takeIf { NUMERO_NORMAL.matches(it) }?.toBigDecimalOrNull()
 
 /**
  * Codex D21 r4 #2: lo que el formulario «Descuento manual» (Cobrar y Mesas) no puede aplicar se dice ahí, antes de pedir el PIN: más de
