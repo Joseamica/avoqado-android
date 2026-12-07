@@ -359,6 +359,25 @@ class PuertaDeLaCajaTest {
         assertEquals(DecisionDeCaja.Pasa, puerta.revisar().decision)
     }
 
+    /**
+     * Codex a-codigo r2 #3: sin ningún sondeo todavía (la principal llegó por los ajustes y no está confirmada), la foto de `/current`
+     * también cambia la decisión: antes se tiraba y la CAJERA seguía en «Abrir caja» con la gaveta ya abierta.
+     */
+    @Test
+    fun `antes del primer sondeo la foto de current de la principal tambien cambia la decision a pasa`() = runTest {
+        val store = almacen()
+        store.deAjustes(VENUE_ID, id = null, nombre = "Caja principal", ninguna = false, efectiva = true)
+        val repo = repo(FakeCashDrawerDao(), store, client = cashDrawerClient(
+            "/cash-drawer/current" to conFoto(sesionJson("srv-1", aperturaDelServer), abierta = "srv-1", version = 2, n = null),
+        ))
+        val puerta = PuertaDelCobro(repo, roles(true))
+        assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), puerta.revisar().decision)
+
+        puerta.efectivoAntesDeAbrir()
+
+        assertEquals(DecisionDeCaja.Pasa, puerta.revisar().decision)
+    }
+
     /** A1: con un número, el acuse ya no pide `/current` (no hace falta). */
     @Test
     fun `A1 un acuse con numero no pide la caja al servidor`() = runTest {
