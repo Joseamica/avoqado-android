@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -48,10 +49,12 @@ enum class AvisoDelDedo(val texto: String) {
  * - Escucha UN teclado a la vez: el de mayor [Prioridad]; entre iguales, el más reciente. Si llega otro con más derecho (el candado
  *   encima de «Cambiar usuario»), la toma del de abajo se suelta al momento y el dedo es del de arriba; al irse, se le devuelve.
  * - Escucha con el lector listo y la caja activada, aunque la lista esté vacía: un dedo que no reconoce pide la lista
- *   ([SincronizadorDeHuellas.pedirAhora], máx. 1 cada 30 s) y se compara una vez más (alguien recién registrado en otra caja). La línea
- *   del dedo se pinta sólo con [disponible].
+ *   ([SincronizadorDeHuellas.pedirAhora], máx. 1 cada 30 s) y se compara una vez más (alguien recién registrado en otra caja). A la
+ *   lista se le espera a lo más [ESPERA_DE_LA_LISTA_MS]: con el SERVIDOR colgado, «No reconocí» sale y el lector vuelve a escuchar
+ *   enseguida. La línea del dedo se pinta sólo con [disponible].
  * - [ParametrosDactilares.FALLOS_SEGUIDOS] fallos seguidos, o un empate, piden el PIN por [ParametrosDactilares.PAUSA_TRAS_FALLOS_MS]: en
- *   ese tiempo el dedo no se lee. Los fallos son de la caja, no de un teclado: cerrar y abrir el teclado no los borra.
+ *   ese tiempo el dedo no se lee. Seguidos = cada uno a menos de esa pausa del anterior; uno más viejo ya no cuenta. Los fallos son de
+ *   la caja, no de un teclado: cerrar y abrir el teclado no los borra.
  * - Una toma cuyo teclado ya cerró (o que otro teclado le quitó) se descarta: nunca llama a `alReconocer`.
  * - Nunca lanza hacia el teclado: lo que falla al comparar es «No reconocí» y el PIN sigue a la mano.
  */
@@ -86,6 +89,9 @@ class EscuchaDelDedo internal constructor(
 
     @Volatile
     private var fallos = 0
+
+    @Volatile
+    private var ultimoFallo = 0L   // en el tiempo de [reloj]
 
     @Volatile
     private var pausaHasta = 0L   // en el tiempo de [reloj]
@@ -128,7 +134,7 @@ class EscuchaDelDedo internal constructor(
                         if (esDueno(yo)) alReconocer(r.huella)
                     }
                     Identificacion.Empate -> pausar()
-                    Identificacion.NoReconocida -> if (++fallos >= ParametrosDactilares.FALLOS_SEGUIDOS) {
+                    Identificacion.NoReconocida -> if (contarFallo() >= ParametrosDactilares.FALLOS_SEGUIDOS) {
                         pausar()
                     } else {
                         emit(AvisoDelDedo.NO_TE_RECONOCI.also { ultimo = it })
@@ -138,6 +144,14 @@ class EscuchaDelDedo internal constructor(
         } finally {
             suscriptores.update { it - yo }
         }
+    }
+
+    /** Un fallo más; si el anterior fue hace más de la pausa, la cuenta empieza otra vez. */
+    private fun contarFallo(): Int {
+        val ahora = reloj()
+        if (ahora - ultimoFallo > ParametrosDactilares.PAUSA_TRAS_FALLOS_MS) fallos = 0
+        ultimoFallo = ahora
+        return ++fallos
     }
 
     private fun pausar() {
@@ -180,7 +194,9 @@ class EscuchaDelDedo internal constructor(
             val primera = huellas.identificar(venueId, sonda)
             if (primera != Identificacion.NoReconocida) return@withContext primera
             val antes = huellas.version(venueId)
-            sincronizador.pedirAhora(venueId)   // alguien recién registrado en otra caja
+            // Alguien recién registrado en otra caja. Al vencer se cancela: suelta la descarga y la petición, y el piso de 30 s ya quedó
+            // puesto, así que los siguientes dedos no vuelven a preguntar.
+            withTimeoutOrNull(ESPERA_DE_LA_LISTA_MS) { sincronizador.pedirAhora(venueId) }
             if (huellas.version(venueId) == antes) primera else huellas.identificar(venueId, sonda)
         } catch (e: CancellationException) {
             throw e
@@ -198,5 +214,8 @@ class EscuchaDelDedo internal constructor(
 
         /** Cada cuánto mira si ya terminó la pausa. */
         const val REVISAR_PAUSA_MS = 1_000L
+
+        /** Lo más que un dedo no reconocido espera la lista del SERVIDOR antes de decir «No reconocí» y volver a escuchar. */
+        const val ESPERA_DE_LA_LISTA_MS = 2_000L
     }
 }

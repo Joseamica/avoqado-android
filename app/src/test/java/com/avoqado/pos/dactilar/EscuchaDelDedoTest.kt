@@ -18,6 +18,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -66,7 +68,7 @@ class EscuchaDelDedoTest {
     private val almacen = AlmacenEnMemoria()
     private val comparador = ComparadorDePrueba()
     private val huellas = HuellasDeLaSucursal(almacen, comparador, CajitaDePines(almacen))
-    private val repo = DactilarRepository(s.api(), almacen)
+    private val repo = DactilarRepository(s.api(plazoSeg = 30), almacen)   // los 30 s de lectura del cliente de la app
     private val lector = LectorDePrueba()
 
     @Volatile
@@ -129,6 +131,42 @@ class EscuchaDelDedoTest {
         assertEquals("sv-b", teclado.reconocidas.siguiente())
         assertEquals("/api/v1/mobile/venues/v1/dactilar?version=1", s.pedido().path)
         teclado.avisos.nada()   // nunca vio «No reconocí»
+    }
+
+    @Test fun `con el SERVIDOR colgado una no reconocida avisa y vuelve a escuchar en 2 s`() = runBlocking {
+        activadaCon(1, huella("a", 1))
+        s.contesta(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))   // recibe la pregunta y nunca contesta
+        val teclado = oir(escucha())
+        assertEquals(PON_TU_DEDO, teclado.avisos.siguiente())
+
+        lector.dedos.send(9)   // un dedo mal puesto
+        assertEquals("/api/v1/mobile/venues/v1/dactilar?version=1", s.pedido().path)
+        val desde = System.nanoTime()
+        assertEquals(NO_TE_RECONOCI, withTimeout(3_500) { teclado.avisos.receive() })
+        val tardo = (System.nanoTime() - desde) / 1_000_000
+        assertTrue("«No reconocí» a los $tardo ms", tardo < 3_000)
+
+        lector.dedos.send(1)   // lo vuelve a poner bien: el lector ya escucha otra vez
+        assertEquals("sv-a", withTimeout(1_500) { teclado.reconocidas.receive() })
+    }
+
+    @Test fun `dos fallos de hace rato no cuentan con el siguiente`() = runBlocking {
+        activadaCon(1, huella("a", 1))
+        repeat(2) { s.contesta(ServidorDeHuellas.bien("""{"version":1,"sinCambios":true}""")) }
+        val teclado = oir(escucha())
+        assertEquals(PON_TU_DEDO, teclado.avisos.siguiente())
+
+        repeat(2) { lector.dedos.send(9) }
+        assertEquals(NO_TE_RECONOCI, teclado.avisos.siguiente())
+        assertEquals(NO_TE_RECONOCI, teclado.avisos.siguiente())
+
+        t += ParametrosDactilares.PAUSA_TRAS_FALLOS_MS + 1   // horas después, en la práctica
+        lector.dedos.send(9)
+        assertEquals("un solo fallo no pide el PIN", NO_TE_RECONOCI, teclado.avisos.siguiente())
+
+        repeat(2) { lector.dedos.send(9) }   // la cuenta empezó otra vez en ése: dos más seguidos son tres
+        assertEquals(NO_TE_RECONOCI, teclado.avisos.siguiente())
+        assertEquals(ESCRIBE_TU_PIN, teclado.avisos.siguiente())
     }
 
     @Test fun `3 fallos piden el PIN 30 s`() = runBlocking {
