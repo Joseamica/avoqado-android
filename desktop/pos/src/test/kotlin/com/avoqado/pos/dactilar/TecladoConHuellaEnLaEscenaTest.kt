@@ -1,0 +1,195 @@
+package com.avoqado.pos.dactilar
+
+import android.view.View
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import com.avoqado.escritorio.ContextoDeEscritorio
+import com.avoqado.escritorio.configuracionDeAndroid
+import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.timeclock.presentation.PinPadView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.lang.reflect.Proxy
+import java.nio.file.Files
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * Los teclados de PIN con el lector de huellas de la PC (hz:45c542ef:D1): con lector y huellas en la sucursal piden el dedo arriba
+ * del teclado; sin lector se ven exactamente como hoy.
+ */
+@OptIn(ExperimentalTestApi::class)
+class TecladoConHuellaEnLaEscenaTest {
+    private val folder = Files.createTempDirectory("teclado-con-huella")
+    private val context = ContextoDeEscritorio(folder)
+    private val alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @AfterTest fun cleanup() {
+        alcance.cancel()
+        folder.toFile().deleteRecursively()
+    }
+
+    private class AlmacenDeLaPrueba : AlmacenDactilar {
+        val datos = ConcurrentHashMap<String, String>()
+        override fun leer(llave: String): String? = datos[llave]
+        override fun escribir(llave: String, valor: String?): Boolean {
+            if (valor == null) datos.remove(llave) else datos[llave] = valor
+            return true
+        }
+        override fun epoca(): Long = 0
+        override fun vaciar() = Unit
+    }
+
+    /** El dedo es un número: su toma es ese byte. Espera sin plazo (la escena no gira relojes). */
+    private class LectorDeLaPrueba(estado: EstadoDelLector) : LectorDeHuellas {
+        override val estado = MutableStateFlow(estado)
+        val dedos = Channel<Int>(Channel.UNLIMITED)
+        override suspend fun capturar(timeoutMs: Long): ImagenDeHuella? = ImagenDeHuella(byteArrayOf(dedos.receive().toByte()), 1, 1)
+    }
+
+    private object ComparadorDeLaPrueba : ComparadorDeHuellas {
+        override fun plantilla(img: ImagenDeHuella): ByteArray = byteArrayOf(img.pixeles[0])
+        override fun puntaje(a: ByteArray, b: ByteArray): Double = if (a[0] == b[0]) 90.0 else 0.0
+    }
+
+    /** La escena no tiene SERVIDOR: cualquier petición es «sin red». */
+    private val sinRed = Proxy.newProxyInstance(ApiService::class.java.classLoader, arrayOf(ApiService::class.java)) { _, metodo, _ ->
+        error("sin red en la escena: ${metodo.name}")
+    } as ApiService
+
+    private val persona = HuellaDeLaSucursal(
+        "sv-1", "st-1", "Persona Uno", "CASHIER", "rev-1", ParametrosDactilares.FORMATO,
+        listOf(Base64.getEncoder().encodeToString(byteArrayOf(1))),
+    )
+
+    private inner class Caja(estadoDelLector: EstadoDelLector) {
+        val almacen = AlmacenDeLaPrueba()
+        val lector = LectorDeLaPrueba(estadoDelLector)
+        val cajita = CajitaDePines(almacen)
+        val huellas = HuellasDeLaSucursal(almacen, ComparadorDeLaPrueba, cajita)
+        val repo = DactilarRepository(sinRed, almacen)
+        val sinc = SincronizadorDeHuellas(repo, huellas, almacen, lector, reloj = { 0L }, alcance = alcance)
+        val escucha = EscuchaDelDedo(lector, ComparadorDeLaPrueba, huellas, sinc, reloj = { 0L }, alcance = alcance, trabajo = Dispatchers.Default)
+        val dedoAPin = DedoAPin(cajita, sinc)
+
+        init {   // activada, con la lista de la sucursal guardada: como al abrir sin red
+            almacen.escribir(LlavesDactilares.caja("v1"), "secreto-1")
+            repo.revisarCaja("v1")
+            check(huellas.reemplazar("v1", 1, listOf(persona), 1, almacen.epoca()))
+        }
+    }
+
+    @Composable
+    private fun Escena(contenido: @Composable () -> Unit) {
+        CompositionLocalProvider(
+            LocalContext provides context, LocalConfiguration provides configuracionDeAndroid(1280.dp, 800.dp, 1f),
+            LocalView provides View(context),
+        ) {
+            AvoqadoTheme(darkTheme = false) { contenido() }
+        }
+    }
+
+    private val ponTuDedo = "Pon tu dedo o escribe tu PIN"
+
+    @Test fun `con huellas dice «Pon tu dedo o escribe tu PIN»`() = runComposeUiTest {
+        val caja = Caja(EstadoDelLector.Listo)
+        val pin = mutableStateOf("")
+        setContent {
+            Escena {
+                TecladoConHuella(
+                    escucha = caja.escucha, dedoAPin = caja.dedoAPin, venueId = "v1", alDedo = {}, aviso = null,
+                    pin = pin.value, onPinChange = { pin.value = it }, leerPin = { pin.value },
+                )
+            }
+        }
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(ponTuDedo).fetchSemanticsNodes().isNotEmpty() }
+        listOf("1", "2", "3", "4").forEach { onNodeWithText(it).performClick() }
+        assertEquals("1234", pin.value, "el PIN se sigue tecleando")
+    }
+
+    @Test fun `sin lector se ve el teclado de hoy`() = runComposeUiTest {
+        val caja = Caja(EstadoDelLector.SinLector)
+        val pinDeHoy = mutableStateOf("")
+        val pin = mutableStateOf("")
+        setContent {
+            Escena {
+                // Uno debajo del otro y sin tope de alto: los dos reciben el mismo espacio (el teclado ocupa el 70 % del ancho que le den).
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Box(Modifier.testTag("hoy")) {
+                        PinPadView(pin = pinDeHoy.value, onPinChange = { pinDeHoy.value = it }, leerPin = { pinDeHoy.value }, aviso = "PIN incorrecto")
+                    }
+                    Box(Modifier.testTag("con huella")) {
+                        TecladoConHuella(
+                            escucha = caja.escucha, dedoAPin = caja.dedoAPin, venueId = "v1", alDedo = {}, aviso = "PIN incorrecto",
+                            pin = pin.value, onPinChange = { pin.value = it }, leerPin = { pin.value },
+                        )
+                    }
+                }
+            }
+        }
+        waitForIdle()
+        Thread.sleep(300)   // por si la línea del dedo fuera a llegar tarde
+        waitForIdle()
+
+        onAllNodesWithText(ponTuDedo).assertCountEquals(0)
+        onAllNodesWithText("PIN incorrecto").assertCountEquals(2)
+        val hoy = onNodeWithTag("hoy").getUnclippedBoundsInRoot()
+        val conHuella = onNodeWithTag("con huella").getUnclippedBoundsInRoot()
+        assertEquals(hoy.right - hoy.left, conHuella.right - conHuella.left, "mide lo mismo que el teclado de hoy (ancho)")
+        assertEquals(hoy.bottom - hoy.top, conHuella.bottom - conHuella.top, "mide lo mismo que el teclado de hoy (alto)")
+    }
+
+    @Test fun `la primera vez con su dedo dice «Hola» y deja teclear`() = runComposeUiTest {
+        val caja = Caja(EstadoDelLector.Listo)
+        val pin = mutableStateOf("")
+        val dedos = CopyOnWriteArrayList<DelDedo>()
+        setContent {
+            Escena {
+                TecladoConHuella(
+                    escucha = caja.escucha, dedoAPin = caja.dedoAPin, venueId = "v1", alDedo = { dedos += it }, aviso = null,
+                    pin = pin.value, onPinChange = { pin.value = it }, leerPin = { pin.value },
+                )
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(ponTuDedo).fetchSemanticsNodes().isNotEmpty() }
+
+        caja.lector.dedos.trySend(1)
+
+        val hola = "Hola, Persona. Primera vez con tu huella en esta caja: escribe tu PIN"
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(hola).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf<DelDedo>(DelDedo.PrimeraVez(persona)), dedos.toList())
+        listOf("4", "3", "2", "1").forEach { onNodeWithText(it).performClick() }
+        assertEquals("4321", pin.value)
+        assertTrue(onAllNodesWithText(ponTuDedo).fetchSemanticsNodes().isEmpty(), "el «Hola» reemplaza a «Pon tu dedo»")
+    }
+}

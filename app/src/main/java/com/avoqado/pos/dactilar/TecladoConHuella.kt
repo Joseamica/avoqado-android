@@ -1,0 +1,129 @@
+package com.avoqado.pos.dactilar
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.timeclock.presentation.PinPadView
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface DactilarEntryPoint {
+    fun escuchaDelDedo(): EscuchaDelDedo
+    fun dedoAPin(): DedoAPin
+}
+
+/**
+ * El teclado de PIN que además escucha el lector de huellas (hz:45c542ef:D1). Recibe los mismos parámetros que [PinPadView], tal cual.
+ *
+ * - Con lector, caja activada y huellas en la sucursal, arriba del teclado dice «Pon tu dedo o escribe tu PIN» (o «No reconocí…»,
+ *   «Escribe tu PIN»). Sin eso se ve exactamente el teclado de hoy, y el PIN sigue igual en los dos casos.
+ * - Al reconocer a alguien llama [alDedo] con lo que decidió [DedoAPin]: con `PrimeraVez` dice «Hola, {nombre}. Primera vez con tu
+ *   huella en esta caja: escribe tu PIN» y deja teclear.
+ * - Mientras está en pantalla quiere el dedo con [prioridad]; el candado usa [Prioridad.CANDADO].
+ */
+@Composable
+fun TecladoConHuella(
+    venueId: String,
+    prioridad: Prioridad = Prioridad.TECLADO,
+    alDedo: (DelDedo) -> Unit,
+    aviso: String?,
+    pin: String,
+    onPinChange: (String) -> Unit,
+    leerPin: () -> String,
+    maxLength: Int = 10,
+    minLength: Int = 4,
+    compact: Boolean = false,
+    onConfirmar: (() -> Unit)? = null,
+) {
+    val contexto = LocalContext.current
+    // Sin inyector (una vista previa, una prueba sin la app armada) es el teclado de hoy.
+    val dactilar = remember(contexto) {
+        runCatching {
+            EntryPointAccessors.fromApplication(contexto.applicationContext, DactilarEntryPoint::class.java)
+                .let { it.escuchaDelDedo() to it.dedoAPin() }
+        }.getOrNull()
+    }
+    TecladoConHuella(
+        dactilar?.first, dactilar?.second, venueId, prioridad, alDedo, aviso,
+        pin, onPinChange, leerPin, maxLength, minLength, compact, onConfirmar,
+    )
+}
+
+@Composable
+internal fun TecladoConHuella(
+    escucha: EscuchaDelDedo?,
+    dedoAPin: DedoAPin?,
+    venueId: String,
+    prioridad: Prioridad = Prioridad.TECLADO,
+    alDedo: (DelDedo) -> Unit,
+    aviso: String?,
+    pin: String,
+    onPinChange: (String) -> Unit,
+    leerPin: () -> String,
+    maxLength: Int = 10,
+    minLength: Int = 4,
+    compact: Boolean = false,
+    onConfirmar: (() -> Unit)? = null,
+) {
+    var linea by remember { mutableStateOf(AvisoDelDedo.PON_TU_DEDO.texto) }
+    val disponible = if (escucha != null && dedoAPin != null) {
+        val alDedoVigente by rememberUpdatedState(alDedo)
+        LaunchedEffect(escucha, venueId, prioridad) {
+            // El aviso y quien puso el dedo llegan en orden, en este mismo hilo: el «Hola» queda hasta el siguiente aviso.
+            escucha.escuchar(venueId, prioridad) { huella ->
+                val que = dedoAPin.que(venueId, huella)
+                linea = if (que is DelDedo.PrimeraVez) textoDePrimeraVez(huella) else AvisoDelDedo.PON_TU_DEDO.texto
+                alDedoVigente(que)
+            }.collect { linea = it.texto }
+        }
+        remember(escucha, venueId) { escucha.disponible(venueId) }.collectAsState().value
+    } else {
+        false
+    }
+
+    // Un solo lugar para el teclado: que aparezca o se vaya la línea del dedo no le quita el foco ni lo que lleva tecleado.
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+    ) {
+        if (disponible) {
+            Text(
+                text = linea,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+        PinPadView(
+            pin = pin,
+            onPinChange = onPinChange,
+            leerPin = leerPin,
+            maxLength = maxLength,
+            minLength = minLength,
+            compact = compact,
+            onConfirmar = onConfirmar,
+            aviso = aviso,
+        )
+    }
+}
+
+/** «{nombre}» es el nombre de pila. */
+private fun textoDePrimeraVez(huella: HuellaDeLaSucursal) =
+    "Hola, ${huella.nombre.trim().substringBefore(' ')}. Primera vez con tu huella en esta caja: escribe tu PIN"

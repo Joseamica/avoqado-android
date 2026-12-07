@@ -86,6 +86,11 @@ class HuellasDeLaSucursal @Inject constructor(
     private val _estado = MutableStateFlow<EstadoDeLaLista>(EstadoDeLaLista.Bien)
     val estado: StateFlow<EstadoDeLaLista> = _estado.asStateFlow()
 
+    private val _cambios = MutableStateFlow(0)
+
+    /** Sube cada vez que lo que devuelve [de] puede haber cambiado (en cualquier sucursal): quien pinta algo según la lista la vuelve a leer. */
+    val cambios: StateFlow<Int> = _cambios.asStateFlow()
+
     fun de(venueId: String): List<HuellaDeLaSucursal> = fotoSegura(venueId).huellas
 
     /** 0 si no hay lista. */
@@ -124,6 +129,7 @@ class HuellasDeLaSucursal @Inject constructor(
         memoria[venueId] = nueva
         avisoPorAlmacen = false
         _estado.value = EstadoDeLaLista.Bien
+        _cambios.value++
         cajita.podar(venueId, nueva.huellas.associate { it.staffVenueId to it.revision })
         return true
     }
@@ -179,8 +185,10 @@ class HuellasDeLaSucursal @Inject constructor(
             epocaDeLaMemoria = epoca
             avisoPorAlmacen = false
             _estado.value = EstadoDeLaLista.Bien   // el aviso era de una lista que ya no existe
+            _cambios.value++
         }
         if (!almacen.disponible) {
+            if (!avisoPorAlmacen) _cambios.value++
             avisoPorAlmacen = true
             _estado.value = EstadoDeLaLista.NoSePudoGuardar
             return VACIA
@@ -188,6 +196,7 @@ class HuellasDeLaSucursal @Inject constructor(
         if (avisoPorAlmacen) {
             avisoPorAlmacen = false
             _estado.value = EstadoDeLaLista.Bien
+            _cambios.value++
         }
         return memoria.getOrPut(venueId) { leerDelAlmacen(venueId) }
     }
@@ -195,6 +204,7 @@ class HuellasDeLaSucursal @Inject constructor(
     private fun noSePudoGuardar(venueId: String) {
         memoria[venueId] = VACIA   // lo que hubiera en el disco no se vuelve a leer en esta época
         _estado.value = EstadoDeLaLista.NoSePudoGuardar
+        _cambios.value++
     }
 
     private fun leerDelAlmacen(venueId: String): Foto {
