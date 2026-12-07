@@ -32,8 +32,9 @@ class InventoryRepositoryRecepcionTest {
     private val server = MockWebServer()
     private lateinit var repo: InventoryRepository
 
-    private val dos = listOf(ReceiveItemRequest(purchaseOrderItemId = "item-1", receivedQuantity = 2))
-    private val tres = listOf(ReceiveItemRequest(purchaseOrderItemId = "item-1", receivedQuantity = 3))
+    // hz:b269897f:D1: cada renglón lleva los «Ya recibidos» que vio ALMACÉN al capturar.
+    private val dos = listOf(ReceiveItemRequest(purchaseOrderItemId = "item-1", receivedQuantity = 2, quantityReceivedBefore = 0))
+    private val tres = listOf(ReceiveItemRequest(purchaseOrderItemId = "item-1", receivedQuantity = 3, quantityReceivedBefore = 1))
 
     @Before
     fun setUp() {
@@ -142,6 +143,57 @@ class InventoryRepositoryRecepcionTest {
         assertTrue(r.exceptionOrNull() is RecepcionYaResuelta)
         assertEquals("Ese envío ya había entrado con otras cantidades. Revisa «Ya recibidos».", r.exceptionOrNull()!!.message)
         assertNull(repo.recepcionesPendientes.value["po-1"])
+        // Sólo «La orden cambió» deja captura para proponer (hz:b269897f:D1).
+        assertNull(repo.tomarRecepcionRechazada("po-1"))
+    }
+
+    @Test
+    fun `D1 el cuerpo lleva lo que vio y sin el dato no lo manda`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+        listaDeOrdenes()
+        repo.receivePurchaseOrder("po-1", dos)
+        assertEquals(
+            """{"items":[{"purchaseOrderItemId":"item-1","receivedQuantity":2,"quantityReceivedBefore":0}]}""",
+            recepcion().body.readUtf8(),
+        )
+        server.takeRequest(2, TimeUnit.SECONDS) // la recarga de la lista
+
+        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+        listaDeOrdenes()
+        repo.receivePurchaseOrder("po-1", listOf(ReceiveItemRequest(purchaseOrderItemId = "item-1", receivedQuantity = 2)))
+        assertEquals("""{"items":[{"purchaseOrderItemId":"item-1","receivedQuantity":2}]}""", recepcion().body.readUtf8())
+    }
+
+    @Test
+    fun `D1 el 409 RECEIVE_ORDER_CHANGED guarda el cuerpo que se mando aunque venga del aviso de duda`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        repo.receivePurchaseOrder("po-1", dos)
+        recepcion()
+
+        server.enqueue(error(409, """{"message":"La orden cambió. Vuelve a abrirla.","code":"RECEIVE_ORDER_CHANGED"}"""))
+        listaDeOrdenes()
+        val r = repo.receivePurchaseOrder("po-1", tres)
+        assertTrue(recepcion().body.readUtf8().contains(""""quantityReceivedBefore":0"""))
+
+        assertTrue(r.exceptionOrNull() is RecepcionYaResuelta)
+        assertEquals("La orden cambió. Vuelve a abrirla.", r.exceptionOrNull()!!.message)
+        assertNull(repo.recepcionesPendientes.value["po-1"])
+        // Lo que viajó (el envío en duda), no lo que trajo el segundo toque; y se toma una sola vez.
+        assertEquals(dos, repo.tomarRecepcionRechazada("po-1"))
+        assertNull(repo.tomarRecepcionRechazada("po-1"))
+    }
+
+    @Test
+    fun `D1 recibir con exito descarta la captura rechazada`() = runBlocking {
+        server.enqueue(error(409, """{"message":"La orden cambió. Vuelve a abrirla.","code":"RECEIVE_ORDER_CHANGED"}"""))
+        listaDeOrdenes()
+        repo.receivePurchaseOrder("po-1", dos)
+        recepcion()
+
+        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+        listaDeOrdenes()
+        assertTrue(repo.receivePurchaseOrder("po-1", tres).isSuccess)
+        assertNull(repo.tomarRecepcionRechazada("po-1"))
     }
 
     @Test
@@ -189,7 +241,10 @@ class InventoryRepositoryRecepcionTest {
         val segunda = recepcion()
 
         assertEquals(primera.getHeader("Idempotency-Key"), segunda.getHeader("Idempotency-Key"))
-        assertEquals(primera.body.readUtf8(), segunda.body.readUtf8())
+        val cuerpo = primera.body.readUtf8()
+        assertEquals(cuerpo, segunda.body.readUtf8())
+        // El envío en duda repite también lo que vio (hz:b269897f:D1).
+        assertTrue(cuerpo.contains(""""quantityReceivedBefore":0"""))
     }
 
     @Test

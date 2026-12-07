@@ -34,6 +34,7 @@ import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
+import com.avoqado.pos.inventory.data.ReceiveItemRequest
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
@@ -47,6 +48,8 @@ fun PurchaseOrderDetailView(
     onBack: () -> Unit,
 ) {
     var showReceiveSheet by remember { mutableStateOf(false) }
+    // Lo que «La orden cambió» dejó en esta orden; se toma al abrir la hoja (hz:b269897f:D1).
+    var rechazado by remember { mutableStateOf<List<ReceiveItemRequest>?>(null) }
     val isSaving by viewModel.isSaving.collectAsState()
     // Una recepción cuya respuesta se perdió (hz:a66e7173:D1, 2a): el gerente la ve y la confirma.
     val pendientes by viewModel.recepcionesPendientes.collectAsState()
@@ -61,6 +64,7 @@ fun PurchaseOrderDetailView(
             order = order,
             viewModel = viewModel,
             onDismiss = { showReceiveSheet = false },
+            rechazado = rechazado,
         )
     } else if (error != null && pendiente != null) {
         // «Confirmar» del aviso se toca fuera de la hoja: su respuesta se enseña aquí.
@@ -255,7 +259,10 @@ fun PurchaseOrderDetailView(
                     order.canReceiveStock && pendiente == null -> {
                         PrimaryButton(
                             text = "Recibir mercancía",
-                            onClick = { showReceiveSheet = true },
+                            onClick = {
+                                rechazado = viewModel.tomarRecepcionRechazada(order.id)
+                                showReceiveSheet = true
+                            },
                             isLoading = isSaving,
                         )
                     }

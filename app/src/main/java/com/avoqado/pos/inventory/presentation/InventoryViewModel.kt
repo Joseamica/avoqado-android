@@ -404,6 +404,9 @@ class InventoryViewModel @Inject constructor(
     }
 
     fun selectPurchaseOrder(po: PurchaseOrder?) {
+        // Salir de la orden descarta la captura que «La orden cambió» dejó para proponer (hz:b269897f:D1). El 409 mismo
+        // regresa a la lista sin pasar por aquí, para que la orden reabierta la proponga.
+        if (po == null) _selectedPurchaseOrder.value?.let { repository.tomarRecepcionRechazada(it.id) }
         _selectedPurchaseOrder.value = po
     }
 
@@ -521,6 +524,9 @@ class InventoryViewModel @Inject constructor(
     /** Un toque a la vez: mientras una recepción viaja, otro toque no hace nada (no basta con apagar el botón). */
     private var recepcionEnVuelo = false
 
+
+    /** Lo que el SERVIDOR rechazó con «La orden cambió» en esa orden; la hoja «Recibir» lo toma al abrirse (hz:b269897f:D1). */
+    fun tomarRecepcionRechazada(poId: String): List<ReceiveItemRequest>? = repository.tomarRecepcionRechazada(poId)
 
     /** «Confirmar» del aviso: manda el cuerpo guardado, tal cual, con su mismo número. */
     fun confirmarRecepcionPendiente(poId: String) {

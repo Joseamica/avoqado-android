@@ -72,6 +72,11 @@ private data class UpdateStatusRequest(
 data class ReceiveItemRequest(
     val purchaseOrderItemId: String,
     val receivedQuantity: Int,
+    /**
+     * Los «Ya recibidos» que enseñaba el renglón al abrir la hoja (hz:b269897f:D1). El SERVIDOR lo compara con la orden
+     * bloqueada: si otra entrega movió el renglón contesta 409 `RECEIVE_ORDER_CHANGED` sin escribir. `null` = como antes.
+     */
+    val quantityReceivedBefore: Int? = null,
 )
 
 /**
@@ -1017,6 +1022,13 @@ class InventoryRepository @Inject constructor(
         _recepcionesPendientes.update { m -> if (m[poId]?.llave == llave) m - poId else m }
     }
 
+    // El cuerpo que el SERVIDOR rechazó con «La orden cambió», por orden (hz:b269897f:D1, codex r4 #2). Vive en memoria, como el
+    // envío en duda: la hoja «Recibir» de esa orden lo toma al abrirse para proponer lo capturado en los renglones que no cambiaron.
+    private val recepcionesRechazadas = java.util.concurrent.ConcurrentHashMap<String, List<ReceiveItemRequest>>()
+
+    /** Lo devuelve una sola vez: quien lo toma (la hoja al abrirse) se queda con él. */
+    fun tomarRecepcionRechazada(poId: String): List<ReceiveItemRequest>? = recepcionesRechazadas.remove(poId)
+
     /** Reemplaza en la lista (y en Room) la orden que trae el acuse; si no se puede leer, se queda la recarga. */
     private suspend fun ponerOrdenDelAcuse(body: String) {
         val orden = try {
@@ -1091,6 +1103,7 @@ class InventoryRepository @Inject constructor(
             if (code in 200..299 && exito) {
                 Log.d("📦", "✅ PO items received: $poId")
                 soltarRecepcion(poId, pendiente.llave)
+                recepcionesRechazadas.remove(poId)
                 // La orden del acuse se guarda YA: si la recarga falla, la lista no vuelve a «Recibido: 0» (r6 #1).
                 ponerOrdenDelAcuse(body)
                 fetchPurchaseOrders()
@@ -1109,6 +1122,8 @@ class InventoryRepository @Inject constructor(
             when (delServidor.optString("code")) {
                 "RECEIVE_KEY_REUSED", "RECEIVE_ORDER_CHANGED" -> {
                     soltarRecepcion(poId, pendiente.llave)
+                    // Lo que viajó (también el envío en duda que se repitió), para volver a proponerlo sin lo que cambió.
+                    if (delServidor.optString("code") == "RECEIVE_ORDER_CHANGED") recepcionesRechazadas[poId] = pendiente.items
                     fetchPurchaseOrders()
                     return Result.failure(
                         RecepcionYaResuelta(extractApiMessage(body, fallback = "La orden cambió. Vuelve a abrirla.")),
