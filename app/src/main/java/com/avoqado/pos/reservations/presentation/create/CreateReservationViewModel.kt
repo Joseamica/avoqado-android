@@ -26,11 +26,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import javax.inject.Inject
+
+/** hz:ea4f509b:D6 · Lo que «Editar» espera la lectura del SERVIDOR antes de llenarse con la última copia que vio la app. */
+private const val ESPERA_DE_LA_FICHA_MS = 5_000L
 
 @HiltViewModel
 class CreateReservationViewModel @Inject constructor(
@@ -175,10 +179,30 @@ class CreateReservationViewModel @Inject constructor(
         if (editId != null) {
             editingId = editId
             _isEditing.value = true
+            // hz:ea4f509b:D6 · Sin red el formulario salía vacío aunque la ficha estuviera en pantalla. La lectura del SERVIDOR
+            // sigue mandando; la última copia que vio la app sólo llena el formulario si esa lectura falla o tarda más de 5 s
+            // (sin red, o el SERVIDOR que no contesta). Con red nunca se ofrece la copia para guardar: el guardado manda el
+            // formulario completo y le pisaría a otra persona lo que cambió mientras tanto (Codex r1 #3, r2 #1 y #2).
+            val copia = repository.lastKnown(editId)
+            val vacio = _draft.value
             viewModelScope.launch {
-                repository.fetchOne(editId).onSuccess { r ->
-                    _draft.update { d -> seedFromReservation(d, r) }
+                var sembrado: CreateReservationDraft? = null
+                fun sembrarCopia() {
+                    if (copia == null || sembrado != null) return
+                    // Sólo sobre el formulario aún vacío: nunca encima de algo que la gerente ya escribió.
+                    val s = seedFromReservation(vacio, copia)
+                    if (_draft.compareAndSet(vacio, s)) sembrado = s
                 }
+                val espera = launch { delay(ESPERA_DE_LA_FICHA_MS); sembrarCopia() }
+                val leida = repository.fetchOne(editId)
+                espera.cancel()
+                leida.onSuccess { r ->
+                    // Una lectura tardía reemplaza la copia sólo si la gerente no cambió nada de lo que se manda.
+                    _draft.update { d ->
+                        val s = sembrado
+                        if (s == null || d.toUpdateRequest() == s.toUpdateRequest()) seedFromReservation(d, r) else d
+                    }
+                }.onFailure { sembrarCopia() }
             }
             return
         }

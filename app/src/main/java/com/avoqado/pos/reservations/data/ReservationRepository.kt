@@ -77,6 +77,13 @@ class ReservationRepository @Inject constructor(
     suspend fun pendingKioskArrivals(venueId: String?): Int =
         com.avoqado.pos.kiosk.data.KioskTap.pendingFor(pendingDao.all(), venueId, MAX_ATTEMPTS)
 
+    /**
+     * hz:ea4f509b:D6 (Codex r1 #2 y r2) · Cambios del personal (confirmar, llegada, editar…) guardados sin red que todavía se
+     * van a mandar. La fila no guarda su sucursal y sale con la que esté activa: cambiar de sucursal o cerrar sesión antes
+     * de subirla la mandaba a otra, que contestaba «No se encontró…». Frena la salida igual que las llegadas del kiosco.
+     */
+    suspend fun pendientesDelPersonal(): Int = pendientesDelPersonal(pendingDao.all())
+
     /** El gerente la resolvió a mano (volvió a agendar, llamó al cliente) y la descarta. */
     suspend fun dismissQuarantined(rowId: Long) = pendingDao.delete(rowId)
 
@@ -100,7 +107,23 @@ class ReservationRepository @Inject constructor(
     /** [venueId]: la sucursal de un aviso de la franja (null = la de la sesión). */
     /** [background]: sin el aviso de permisos ni el PIN de gerente en un 403 (D13: la consulta de la clase pendiente es opcional). */
     suspend fun fetchOne(id: String, venueId: String? = null, background: Boolean = false): Result<Reservation> =
-        api.get(id, venueId, background)
+        api.get(id, venueId, background).onSuccess { recordar(it) }
+
+    /**
+     * hz:ea4f509b:D6 · La última copia de esta reserva que contestó el SERVIDOR en esta sesión de la app. «Editar» la usa
+     * sin red: antes el formulario salía vacío aunque la ficha de la reserva estuviera en pantalla. Una lectura fallida no
+     * la borra.
+     *
+     * ponytail: en memoria y sin tope; crece con las reservas que se abren mientras la app vive. Si se vuelve a abrir sin
+     * red tras reiniciar la app, no hay copia (como la ficha, que tampoco abre).
+     */
+    fun lastKnown(id: String): Reservation? = conocidas[id]
+
+    private val conocidas = java.util.concurrent.ConcurrentHashMap<String, Reservation>()
+
+    private fun recordar(r: Reservation) {
+        conocidas[r.id] = r
+    }
 
     suspend fun runAction(
         reservationId: String,
@@ -189,7 +212,7 @@ class ReservationRepository @Inject constructor(
         if (!connectivity.isOnline()) {
             pendingDao.enqueue(
                 PendingReservationActionEntity(
-                    reservationId = "PENDING_NEW",
+                    reservationId = PENDING_NEW,
                     action = ReservationAction.CREATE.name,
                     payloadJson = ActionPayload.Create(request).toJson(json),
                 ),
@@ -212,7 +235,7 @@ class ReservationRepository @Inject constructor(
             )
             return Result.failure(OfflineEnqueuedException(ReservationAction.UPDATE))
         }
-        val result = api.update(id, request).map { it as Reservation? }
+        val result = api.update(id, request).onSuccess { recordar(it) }.map { it as Reservation? }
         if (result.isSuccess) _changes.tryEmit(Unit)
         return result
     }
@@ -270,6 +293,13 @@ class ReservationRepository @Inject constructor(
     companion object {
         /** Espejo del límite del reintentador: pasado esto, va a cuarentena. */
         const val MAX_ATTEMPTS = 5
+
+        /** Ver [pendientesDelPersonal]: las del kiosco y las que ya están en revisión no cuentan. */
+        fun pendientesDelPersonal(rows: List<PendingReservationActionEntity>): Int =
+            rows.count { r -> r.attemptCount < MAX_ATTEMPTS && ReservationAction.entries.any { it.name == r.action } }
+
+        /** El id local de toda alta guardada sin red (todavía no tiene id del SERVIDOR). */
+        const val PENDING_NEW = "PENDING_NEW"
 
         fun mensajeEncolado(action: ReservationAction): String = when (action) {
             ReservationAction.CONFIRM -> "Sin conexión: se confirmará al volver el internet."

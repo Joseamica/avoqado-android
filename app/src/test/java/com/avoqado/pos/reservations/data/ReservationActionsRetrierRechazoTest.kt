@@ -1,0 +1,285 @@
+package com.avoqado.pos.reservations.data
+
+import com.avoqado.pos.core.data.network.SesionSinRenovar
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.data.model.ReservationChannel
+import com.avoqado.pos.reservations.data.model.ReservationStatus
+import com.avoqado.pos.reservations.domain.ReservationAction
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.Test
+import java.io.IOException
+import java.net.SocketTimeoutException
+
+/**
+ * hz:ea4f509b:D6 · Un «no» de negocio del SERVIDOR no se arregla reintentando: va a «Operaciones por revisar» AL PRIMER
+ * intento, con su texto. Sin red (o un corte) no gasta intento; 5xx, 408, 429 y 401 siguen gastándolo hasta la revisión.
+ */
+class ReservationActionsRetrierRechazoTest {
+
+    private val dao: PendingReservationActionDao = mockk(relaxed = true)
+    private val api: ReservationApi = mockk()
+    private val connectivity: ConnectivityMonitor = mockk()
+    private val retrier = ReservationActionsRetrier(dao, api, connectivity, mockk(relaxed = true), mockk(), mockk())
+
+    init {
+        every { connectivity.isOnlineFlow } returns MutableStateFlow(false)
+    }
+
+    private val updatePayload = """{"partySize":3,"internalNotes":"FULLTEST nota"}"""
+    private val lockedText = "Esta reserva se pagó con 2 créditos de un paquete: no se le puede cambiar el número de personas."
+
+    @Test
+    fun `P1 editar rechazado por paquete va a revision al primer intento con el texto del servidor`() = runTest {
+        coEvery { dao.all() } returns listOf(row(1, ReservationAction.UPDATE, updatePayload))
+        coEvery { api.update("r1", any(), background = true) } returns
+            Result.failure(ReservationApiException(400, lockedText, "CREDIT_PACK_PARTY_SIZE_LOCKED"))
+
+        retrier.drain()
+
+        coVerify(exactly = 1) { dao.quarantine(1L, ReservationRepository.MAX_ATTEMPTS, lockedText) }
+        coVerify(exactly = 0) { dao.incrementAttempt(any(), any()) }
+        coVerify(exactly = 0) { dao.delete(any()) }
+    }
+
+    @Test
+    fun `P1 las ocho acciones del personal van a revision al primer rechazo de negocio`() = runTest {
+        val rows = ReservationAction.entries.mapIndexed { i, a -> row(100L + i, a, payloadFor(a)) }
+        coEvery { dao.all() } returns rows
+        val no = Result.failure<Nothing>(ReservationApiException(409, "No se puede"))
+        coEvery { api.confirm(any(), background = true) } returns no
+        coEvery { api.checkIn(any(), background = true) } returns no
+        coEvery { api.complete(any(), background = true) } returns no
+        coEvery { api.noShow(any(), background = true) } returns no
+        coEvery { api.cancel(any(), any(), background = true) } returns no
+        coEvery { api.reschedule(any(), any(), background = true) } returns no
+        coEvery { api.create(any(), background = true) } returns no
+        coEvery { api.update(any(), any(), background = true) } returns no
+
+        retrier.drain()
+
+        rows.forEach { coVerify(exactly = 1) { dao.quarantine(it.rowId, ReservationRepository.MAX_ATTEMPTS, "No se puede") } }
+        coVerify(exactly = 0) { dao.incrementAttempt(any(), any()) }
+    }
+
+    @Test
+    fun `P1 400 403 404 409 y 422 son rechazos definitivos`() = runTest {
+        val codes = listOf(400, 403, 404, 409, 422)
+        coEvery { dao.all() } returns codes.mapIndexed { i, _ -> row(200L + i, ReservationAction.CONFIRM) }
+        codes.forEachIndexed { i, code ->
+            coEvery { api.confirm("r${200 + i}", background = true) } returns Result.failure(ReservationApiException(code, "motivo $code"))
+        }
+
+        retrier.drain()
+
+        codes.forEachIndexed { i, code ->
+            coVerify(exactly = 1) { dao.quarantine(200L + i, ReservationRepository.MAX_ATTEMPTS, "motivo $code") }
+        }
+        coVerify(exactly = 0) { dao.incrementAttempt(any(), any()) }
+    }
+
+    @Test
+    fun `P1 editar rechazado por anticipo pendiente tambien va a revision al primer intento`() = runTest {
+        val anticipo = "Esta cita tiene un anticipo en línea pendiente de pago: no se le pueden cambiar los servicios ni el número de personas."
+        coEvery { dao.all() } returns listOf(row(1, ReservationAction.UPDATE, updatePayload))
+        coEvery { api.update("r1", any(), background = true) } returns
+            Result.failure(ReservationApiException(400, anticipo, "DEPOSIT_PENDING_EDIT_LOCKED"))
+
+        retrier.drain()
+
+        coVerify(exactly = 1) { dao.quarantine(1L, ReservationRepository.MAX_ATTEMPTS, anticipo) }
+        coVerify(exactly = 0) { dao.incrementAttempt(any(), any()) }
+    }
+
+    @Test
+    fun `P1 un 409 VERSION_CONFLICT es pasajero, gasta intento y no va a revision`() = runTest {
+        coEvery { dao.all() } returns listOf(row(1, ReservationAction.UPDATE, updatePayload))
+        coEvery { api.update("r1", any(), background = true) } returns
+            Result.failure(ReservationApiException(409, "Otro aparato cambió la reserva", "VERSION_CONFLICT"))
+
+        retrier.drain()
+
+        coVerify(exactly = 1) { dao.incrementAttempt(1L, "Otro aparato cambió la reserva") }
+        coVerify(exactly = 0) { dao.quarantine(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 las carreras de escritura del SERVIDOR sin codigo son pasajeras, gastan intento y no van a revision`() = runTest {
+        // Codex r1 #1: dos escrituras a la vez sobre la misma reserva. El SERVIDOR las manda sin código: 409 cuando agota sus
+        // reintentos serializables y 400 cuando su CAS no encontró la versión que leyó. Esperar sí lo arregla.
+        val carreras = listOf(
+            ReservationApiException(409, "Conflicto de concurrencia persistente, por favor intente de nuevo"),
+            ReservationApiException(400, "La reservacion ya fue modificada por otro proceso. Recarga e intenta de nuevo."),
+        )
+        coEvery { dao.all() } returns carreras.mapIndexed { i, _ -> row(500L + i, ReservationAction.UPDATE, updatePayload) }
+        carreras.forEachIndexed { i, e -> coEvery { api.update("r${500 + i}", any(), background = true) } returns Result.failure(e) }
+
+        retrier.drain()
+
+        carreras.forEachIndexed { i, e -> coVerify(exactly = 1) { dao.incrementAttempt(500L + i, e.message) } }
+        coVerify(exactly = 0) { dao.quarantine(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 la sesion que no se renueva porque el SERVIDOR tropezo gasta intento`() = runTest {
+        // Codex r1 #6: un 5xx al renovar la sesión es el SERVIDOR, como cualquier 5xx; sin red (red:...) sigue sin gastar.
+        val tropiezo = SesionSinRenovar("servidor:503")
+        coEvery { dao.all() } returns listOf(row(600, ReservationAction.UPDATE, updatePayload))
+        coEvery { api.update("r600", any(), background = true) } returns Result.failure(tropiezo)
+
+        retrier.drain()
+
+        coVerify(exactly = 1) { dao.incrementAttempt(600L, tropiezo.message) }
+        coVerify(exactly = 0) { dao.quarantine(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 la llegada que choca con un cambio de clase a la vez es pasajera, una cancelada no`() = runTest {
+        // Codex r2 #3: el mismo código RESERVATION_NOT_CHECKINABLE sale para una carrera (pasajera) y para una reserva cancelada.
+        val carrera = ReservationApiException(409, "La reservacion cambio mientras se registraba la llegada", "RESERVATION_NOT_CHECKINABLE")
+        val cancelada = ReservationApiException(409, "La reservación está cancelada", "RESERVATION_NOT_CHECKINABLE")
+        coEvery { dao.all() } returns listOf(row(700, ReservationAction.CHECK_IN), row(701, ReservationAction.CHECK_IN))
+        coEvery { api.checkIn("r700", background = true) } returns Result.failure(carrera)
+        coEvery { api.checkIn("r701", background = true) } returns Result.failure(cancelada)
+
+        retrier.drain()
+
+        coVerify(exactly = 1) { dao.incrementAttempt(700L, carrera.message) }
+        coVerify(exactly = 1) { dao.quarantine(701L, ReservationRepository.MAX_ATTEMPTS, cancelada.message) }
+    }
+
+    @Test
+    fun `P1 una accion que se queda pendiente frena las siguientes de su misma reserva y no las de otras`() = runTest {
+        // Codex r2 #5: la nota guardada sin red se corta, la llegada de la MISMA reserva entra y luego el SERVIDOR rechaza la nota
+        // porque la llegada ya cerró la edición. El orden por reserva se respeta; las demás reservas siguen.
+        coEvery { dao.all() } returns listOf(
+            row(800, ReservationAction.UPDATE, updatePayload, reservationId = "rA"),
+            row(801, ReservationAction.CHECK_IN, reservationId = "rA"),
+            row(802, ReservationAction.CONFIRM, reservationId = "rB"),
+            row(803, ReservationAction.UPDATE, updatePayload, reservationId = "rC"),
+            row(804, ReservationAction.CONFIRM, reservationId = "rC"),
+        )
+        coEvery { api.update("rA", any(), background = true) } returns Result.failure(SocketTimeoutException("timeout"))
+        coEvery { api.confirm("rB", background = true) } returns Result.success(stub("rB"))
+        coEvery { api.update("rC", any(), background = true) } returns Result.failure(ReservationApiException(503, "HTTP 503"))
+
+        retrier.drain()
+
+        coVerify(exactly = 0) { api.checkIn("rA", background = true) }
+        coVerify(exactly = 0) { api.confirm("rC", background = true) }
+        coVerify(exactly = 1) { dao.delete(802L) }
+        coVerify(exactly = 1) { dao.incrementAttempt(803L, "HTTP 503") }
+    }
+
+    @Test
+    fun `P2 las altas sin red no se frenan entre si`() = runTest {
+        // Todas las altas comparten el id local PENDING_NEW: son reservas distintas.
+        val alta = payloadFor(ReservationAction.CREATE)
+        coEvery { dao.all() } returns listOf(
+            row(900, ReservationAction.CREATE, alta, reservationId = "PENDING_NEW"),
+            row(901, ReservationAction.CREATE, alta, reservationId = "PENDING_NEW"),
+        )
+        coEvery { api.create(any(), background = true) } returnsMany listOf(
+            Result.failure<Reservation>(ReservationApiException(503, "HTTP 503")), Result.success(stub("nueva")),
+        )
+
+        retrier.drain()
+
+        coVerify(exactly = 2) { api.create(any(), background = true) }
+        coVerify(exactly = 1) { dao.delete(901L) }
+    }
+
+    @Test
+    fun `P1 sin red o corte a media peticion no gasta intento ni va a revision`() = runTest {
+        val errores = listOf(IOException("Unable to resolve host"), SocketTimeoutException("timeout"), SesionSinRenovar("red:UnknownHost"))
+        coEvery { dao.all() } returns errores.mapIndexed { i, _ -> row(300L + i, ReservationAction.UPDATE, updatePayload) }
+        errores.forEachIndexed { i, e -> coEvery { api.update("r${300 + i}", any(), background = true) } returns Result.failure(e) }
+
+        retrier.drain()
+
+        coVerify(exactly = 0) { dao.incrementAttempt(any(), any()) }
+        coVerify(exactly = 0) { dao.quarantine(any(), any(), any()) }
+        coVerify(exactly = 0) { dao.delete(any()) }
+    }
+
+    @Test
+    fun `P1 5xx 408 429 y 401 son pasajeros, gastan intento y no van a revision al primer intento`() = runTest {
+        val codes = listOf(500, 502, 503, 408, 429, 401)
+        coEvery { dao.all() } returns codes.mapIndexed { i, _ -> row(400L + i, ReservationAction.UPDATE, updatePayload) }
+        codes.forEachIndexed { i, code ->
+            coEvery { api.update("r${400 + i}", any(), background = true) } returns Result.failure(ReservationApiException(code, "HTTP $code"))
+        }
+
+        retrier.drain()
+
+        codes.forEachIndexed { i, code -> coVerify(exactly = 1) { dao.incrementAttempt(400L + i, "HTTP $code") } }
+        coVerify(exactly = 0) { dao.quarantine(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P2 una fila rechazada no frena a las de atras`() = runTest {
+        coEvery { dao.all() } returns listOf(row(1, ReservationAction.UPDATE, updatePayload), row(2, ReservationAction.CONFIRM))
+        coEvery { api.update("r1", any(), background = true) } returns Result.failure(ReservationApiException(400, lockedText))
+        coEvery { api.confirm("r2", background = true) } returns Result.success(stub("r2"))
+
+        retrier.drain()
+
+        coVerify(exactly = 1) { dao.quarantine(1L, ReservationRepository.MAX_ATTEMPTS, lockedText) }
+        coVerify(exactly = 1) { dao.delete(2L) }
+    }
+
+    @Test
+    fun `P1 una fila que no se puede leer va a revision y no frena la cola`() = runTest {
+        // Codex r3 #1: un alta guardada por una version vieja, sin `duration` (hoy obligatorio), tronaba al leerse antes de
+        // gastar intento: nunca salia, no se veia en revision y frenaba las filas de atras y la salida de la sesion.
+        coEvery { dao.all() } returns listOf(
+            row(950, ReservationAction.CREATE, """{"partySize":1,"startsAt":"2026-12-07T16:00:00.000Z","endsAt":"2026-12-07T17:00:00.000Z"}"""),
+            row(951, ReservationAction.CONFIRM, reservationId = "rB"),
+        )
+        coEvery { api.confirm("rB", background = true) } returns Result.success(stub("rB"))
+
+        retrier.drain()
+
+        coVerify(exactly = 1) { dao.quarantine(950L, ReservationRepository.MAX_ATTEMPTS, ReservationActionsRetrier.NO_SE_PUDO_LEER) }
+        coVerify(exactly = 0) { api.create(any(), background = true) }
+        coVerify(exactly = 1) { dao.delete(951L) }
+    }
+
+    @Test
+    fun `P2 la que llega a su quinto intento no frena lo de atras de su reserva`() = runTest {
+        // Codex r3 #3: al quinto fallo la edicion ya va a revision; la llegada de atras sale en la misma vuelta.
+        coEvery { dao.all() } returns listOf(
+            row(960, ReservationAction.UPDATE, updatePayload, reservationId = "rD", attempts = ReservationRepository.MAX_ATTEMPTS - 1),
+            row(961, ReservationAction.CHECK_IN, reservationId = "rD"),
+        )
+        coEvery { api.update("rD", any(), background = true) } returns Result.failure(ReservationApiException(429, "HTTP 429"))
+        coEvery { api.checkIn("rD", background = true) } returns Result.success(stub("rD"))
+
+        retrier.drain()
+
+        coVerify(exactly = 1) { dao.incrementAttempt(960L, "HTTP 429") }
+        coVerify(exactly = 1) { api.checkIn("rD", background = true) }
+    }
+
+    private fun row(id: Long, action: ReservationAction, payload: String? = null, reservationId: String = "r$id", attempts: Int = 0) =
+        PendingReservationActionEntity(rowId = id, reservationId = reservationId, action = action.name, payloadJson = payload, attemptCount = attempts)
+
+    private fun payloadFor(a: ReservationAction): String? = when (a) {
+        ReservationAction.RESCHEDULE -> """{"startsAt":"2026-12-07T16:00:00.000Z","endsAt":"2026-12-07T17:00:00.000Z"}"""
+        ReservationAction.CREATE -> """{"partySize":1,"startsAt":"2026-12-07T16:00:00.000Z","endsAt":"2026-12-07T17:00:00.000Z","duration":60}"""
+        ReservationAction.UPDATE -> updatePayload
+        else -> null
+    }
+
+    private fun stub(id: String) = Reservation(
+        id = id, venueId = "v", confirmationCode = "X", cancelSecret = "s",
+        status = ReservationStatus.CONFIRMED, channel = ReservationChannel.DASHBOARD,
+        startsAt = "2026-04-29T10:00:00.000Z", endsAt = "2026-04-29T11:00:00.000Z",
+        duration = 60, createdAt = "2026-04-29T00:00:00.000Z", updatedAt = "2026-04-29T00:00:00.000Z",
+    )
+}

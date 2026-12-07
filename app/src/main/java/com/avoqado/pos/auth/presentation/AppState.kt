@@ -680,6 +680,8 @@ class AppState @Inject constructor(
                 secureStorage.areaTicketRecoveryCount() +
                 // Las llegadas del kiosco sólo se mandan con SU sucursal activa: entrar a otra las dejaría varadas.
                 reservationRepository.pendingKioskArrivals(venueId) +
+                // hz:ea4f509b:D6: un cambio de reserva del personal sale con la sucursal activa: si entra alguien de otra, iría a esa.
+                reservationRepository.pendientesDelPersonal() +
                 // D4: lo mismo los paquetes cobrados por entregar o por revisar.
                 (pendingGrantQueue?.bloqueantes(venueId) ?: 0) +
                 // Retiro con gerente (Codex r3 #12): la cola del cajón se manda con la sesión que esté; no se cierra encima.

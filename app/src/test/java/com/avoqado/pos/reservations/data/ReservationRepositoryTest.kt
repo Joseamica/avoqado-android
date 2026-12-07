@@ -115,10 +115,48 @@ class ReservationRepositoryTest {
         assertTrue(repo.fetchOne("r1", venueId = "vA").isSuccess)
     }
 
+    /** hz:ea4f509b:D6: lo que «Editar» enseña sin red. Una lectura fallida no borra la copia buena. */
+    @Test
+    fun `P1 la ultima copia leida del servidor se conserva para editar sin red`() = runTest {
+        coEvery { api.get("r1", null, false) } returnsMany listOf(
+            Result.success(stub("r1").copy(partySize = 2)),
+            Result.failure(java.io.IOException("Unable to resolve host")),
+        )
+
+        assertEquals(null, repo.lastKnown("r1"))
+        repo.fetchOne("r1")
+        repo.fetchOne("r1")
+
+        assertEquals(2, repo.lastKnown("r1")?.partySize)
+    }
+
+    @Test
+    fun `P2 una edicion aceptada en linea actualiza la copia del aparato`() = runTest {
+        every { connectivity.isOnline() } returns true
+        coEvery { api.update("r1", any()) } returns Result.success(stub("r1").copy(partySize = 3))
+
+        repo.updateReservation("r1", com.avoqado.pos.reservations.data.model.UpdateReservationRequest(partySize = 3))
+
+        assertEquals(3, repo.lastKnown("r1")?.partySize)
+    }
+
     private fun stub(id: String) = Reservation(
         id = id, venueId = "v", confirmationCode = "X", cancelSecret = "s",
         status = ReservationStatus.CONFIRMED, channel = ReservationChannel.DASHBOARD,
         startsAt = "2026-04-29T10:00:00.000Z", endsAt = "2026-04-29T11:00:00.000Z",
         duration = 60, createdAt = "2026-04-29T00:00:00.000Z", updatedAt = "2026-04-29T00:00:00.000Z",
     )
+
+    @Test
+    fun `P1 los cambios del personal pendientes cuentan y las llegadas del kiosco o lo que esta en revision no`() {
+        // hz:ea4f509b:D6 (Codex r1 #2 y r2): lo que frena cambiar de sucursal o cerrar sesión.
+        val filas = listOf(
+            PendingReservationActionEntity(rowId = 1, reservationId = "r1", action = "UPDATE", payloadJson = "{}"),
+            PendingReservationActionEntity(rowId = 2, reservationId = "r2", action = "CONFIRM", attemptCount = 4),
+            PendingReservationActionEntity(rowId = 3, reservationId = "r3", action = "CANCEL", attemptCount = ReservationRepository.MAX_ATTEMPTS),
+            PendingReservationActionEntity(rowId = 4, reservationId = "r4", action = com.avoqado.pos.kiosk.data.KioskTap.ACTION),
+        )
+
+        assertEquals(2, ReservationRepository.pendientesDelPersonal(filas))
+    }
 }

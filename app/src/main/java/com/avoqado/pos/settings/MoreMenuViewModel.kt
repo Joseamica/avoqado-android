@@ -291,16 +291,19 @@ class MoreMenuViewModel @Inject constructor(
         if (venue.id == secureStorage.venueId) return
         viewModelScope.launch {
             val currentVenueId = secureStorage.venueId
+            val filasDeReservas = pendingReservationDao.all()
             // D52: sólo frena lo de la sucursal que se deja: lo de otra ya espera a la suya, y cambiar hacia ella es la salida.
             val blocking = (currentVenueId?.let { paymentSyncService.bloqueantesDeLaSucursal(it) } ?: paymentSyncService.blockingWorkCount()) +
                 (currentVenueId?.let { syncOutbox.blockingWorkCount(it) } ?: 0) +
                 secureStorage.areaTicketRecoveryCount(currentVenueId) +
                 // Cada llegada guarda su sucursal y sólo se manda con esa sucursal activa: cambiar la dejaría esperando.
                 com.avoqado.pos.kiosk.data.KioskTap.pendingFor(
-                    pendingReservationDao.all(),
+                    filasDeReservas,
                     currentVenueId,
                     com.avoqado.pos.reservations.data.ReservationRepository.MAX_ATTEMPTS,
                 ) +
+                // hz:ea4f509b:D6: un cambio de reserva del personal no guarda su sucursal y sale con la activa: cambiar lo mandaría a otra.
+                com.avoqado.pos.reservations.data.ReservationRepository.pendientesDelPersonal(filasDeReservas) +
                 // D4: un paquete cobrado sólo se entrega con SU sucursal activa.
                 (pendingGrantQueue?.bloqueantes(currentVenueId) ?: 0) +
                 // Retiro con gerente (H6): la cola del cajón sólo se manda con SU sucursal activa; cambiar dejaría el retiro atrás y,

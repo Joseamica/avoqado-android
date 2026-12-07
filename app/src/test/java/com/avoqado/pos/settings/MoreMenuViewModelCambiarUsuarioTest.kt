@@ -144,6 +144,26 @@ class MoreMenuViewModelCambiarUsuarioTest {
         }
     }
 
+    @Test
+    fun `P1 cambiar de sucursal frena con un cambio de reserva guardado sin red`() = runTest {
+        // hz:ea4f509b:D6 (Codex r1 #2 y r2): la fila no guarda su sucursal; cambiar la mandaba a la otra («No se encontró…»).
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            val fila = com.avoqado.pos.reservations.data.PendingReservationActionEntity(
+                rowId = 1, reservationId = "r1", action = "UPDATE", payloadJson = "{}",
+            )
+            val vm = construir(cola(), f.service, filasDeReservas = listOf(fila))
+
+            vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro"))
+
+            coVerify(exactly = 0) { auth.switchVenue(any()) }
+            assertEquals(
+                "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de establecimiento.",
+                vm.sessionGuardMessage.value,
+            )
+        }
+    }
+
     /** Sin cambio: cambiar de sucursal (y cerrar sesión, misma cuenta) sigue esperando a que se resuelva lo rechazado. */
     @Test
     fun `cambiar de sucursal sigue frenando con una operacion rechazada`() = runTest {
@@ -279,6 +299,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
         pagos: PaymentSyncService,
         puedeResolver: Boolean = false,
         avisos: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+        filasDeReservas: List<com.avoqado.pos.reservations.data.PendingReservationActionEntity> = emptyList(),
     ): MoreMenuViewModel {
         val tpv = mockk<TpvSettingsRepository>(relaxed = true) {
             every { terminalNavigation } returns MutableStateFlow(TerminalNavigationSettings.DEFAULT)
@@ -309,7 +330,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             tpvSettingsRepository = tpv,
             vigilanteDePedidos = mockk(relaxed = true),
             pedidosEnLineaRepository = mockk(relaxed = true) { coEvery { porCobrarGuardado() } returns null },
-            pendingReservationDao = mockk { coEvery { all() } returns emptyList() },
+            pendingReservationDao = mockk { coEvery { all() } returns filasDeReservas },
             cashDrawerRepository = null,
             avisosDeCambioDeMesa = avisos,
         )

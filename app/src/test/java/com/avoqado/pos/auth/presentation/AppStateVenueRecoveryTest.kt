@@ -717,6 +717,25 @@ class AppStateVenueRecoveryTest {
     }
 
     @Test
+    fun `P1 cerrar sesion se bloquea con un cambio de reserva guardado sin red`() = runTest {
+        // hz:ea4f509b:D6 (Codex r1 #2 y r2): la fila sale con la sucursal activa; si entra alguien de otra, iba a la equivocada.
+        var cerro = false
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = { every { clearSession() } answers { cerro = true } },
+            cambiosDeReserva = 1,
+        )
+        advanceUntilIdle()
+
+        appState.onLogout()
+        advanceUntilIdle()
+
+        org.junit.Assert.assertFalse(cerro)
+        val aviso = appState.sessionGuardMessage.value.orEmpty()
+        org.junit.Assert.assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación offline"))
+    }
+
+    @Test
     fun `cerrar sesion se bloquea con llegadas del kiosco pendientes`() = runTest {
         var cerro = false
         val appState = createAppState(
@@ -982,6 +1001,7 @@ class AppStateVenueRecoveryTest {
         storageReal: SecureStorage? = null,
         resolverReal: com.avoqado.pos.giftcards.data.ResolutorDeSolicitudesDeTarjeta? = null,
         llegadasDelKiosco: Int = 0,
+        cambiosDeReserva: Int = 0,
         movimientosDeCaja: Int = 0,
         /** D40: se llama cada vez que `AppState` pide recontar la cola del cajón. */
         alRecontarCaja: () -> Unit = {},
@@ -1039,6 +1059,7 @@ class AppStateVenueRecoveryTest {
         val reservationRepository = mockk<ReservationRepository>(relaxed = true) {
             every { quarantinedCount } returns MutableStateFlow(0)
             coEvery { pendingKioskArrivals(any()) } returns llegadasDelKiosco
+            coEvery { pendientesDelPersonal() } returns cambiosDeReserva
         }
         val posModeManager = mockk<PosModeManager>(relaxed = true) {
             every { currentMode } returns modo

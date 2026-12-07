@@ -551,16 +551,21 @@ class QuarantineViewModel @Inject constructor(
         entry.lastError?.takeIf { it.isNotBlank() }?.let { ServerErrorText.humanize(it) }
 
     fun reservationResolutionHint(entry: PendingReservationActionEntity): String = when (entry.action) {
-        "CREATE" -> "La reserva NUNCA se creó en el sistema. Agéndala de nuevo antes de descartarla, o el cliente llegará sin lugar."
-        "CANCEL" -> "La cancelación no llegó: la reserva sigue ocupando el horario. Cancélala a mano para liberarlo."
-        "RESCHEDULE" -> "El cambio de horario no se aplicó. La reserva sigue en su hora original — reagéndala o avisa al cliente."
-        "NO_SHOW" -> "No quedó marcada como no presentado. Si aplica un cargo, revísalo antes de descartarla."
-        "CHECK_IN" -> "La llegada no quedó registrada. Márcala a mano si el cliente sí llegó."
+        // hz:ea4f509b:D6 (Codex r1 #4): desde D6 el «no» llega al primer intento, y si la respuesta de un envío anterior se
+        // perdió, el primero pudo haber entrado: cada guía manda a VER cómo quedó antes de rehacer, nunca afirma lo que no sabe.
+        "CREATE" -> "Busca la reserva en el Calendario: si no aparece, agéndala de nuevo antes de descartarla, o el cliente llegará sin lugar."
+        "CANCEL" -> "Si la reserva sigue activa, sigue ocupando el horario: cancélala a mano para liberarlo."
+        "RESCHEDULE" -> "Si la reserva sigue en su hora original, reagéndala o avisa al cliente."
+        "NO_SHOW" -> "Si no quedó como no presentado y aplica un cargo, revísalo antes de descartarla."
+        "CHECK_IN" -> "Si la llegada no aparece en la reserva, márcala a mano si el cliente sí llegó."
+        // Un «no» del SERVIDOR rechaza la edición entera (quien guardó una nota con el cambio cree que la nota sí entró), y tras
+        // cinco fallos pasajeros el último envío pudo entrar sin que el aparato lo sepa (Codex r3 #9): no se afirma ninguno.
+        "UPDATE" -> "Abre la reserva para ver cómo quedó. Las notas viajan en la misma edición: vuelve a hacer los cambios que falten y sí apliquen."
         // El texto del servidor (renglón de arriba) ya dice quién llegó, a qué hora y qué pasó; aquí sólo a dónde ir.
         com.avoqado.pos.kiosk.data.KioskTap.ACTION -> "Revisa la reserva en Reservaciones."
         // Asistencia verificada: si la alumna sí llegó, se marca a mano (cuenta «a mano por» quien la marque).
         com.avoqado.pos.kiosk.data.KioskPhone.ACTION -> "Si la clienta sí llegó, márcala a mano en Reservaciones."
-        else -> "La operación nunca llegó al servidor. Revisa la reserva y vuelve a hacerla si sigue aplicando."
+        else -> "Abre la reserva para ver cómo quedó y vuelve a hacerla si hace falta y sigue aplicando."
     }
 
     fun consumeSuccess() {

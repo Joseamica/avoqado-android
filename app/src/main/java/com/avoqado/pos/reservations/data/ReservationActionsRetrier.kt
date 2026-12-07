@@ -1,6 +1,7 @@
 package com.avoqado.pos.reservations.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.kiosk.data.KioskCheckInApi
 import com.avoqado.pos.kiosk.data.KioskPhone
@@ -10,6 +11,7 @@ import com.avoqado.pos.reservations.data.model.CreateReservationRequest
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
 import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
 import com.avoqado.pos.reservations.domain.ReservationAction
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -65,6 +67,9 @@ class ReservationActionsRetrier @Inject constructor(
         val kiosk = mutableMapOf<Long, KioskTap.Outcome>()
         var kioskSinRed = false
         var anySuccess = false
+        // hz:ea4f509b:D6 (Codex r2 #5): una acción que se queda pendiente frena las siguientes de SU reserva en esta vuelta (si
+        // no, la llegada entraba antes que la nota guardada antes y el SERVIDOR rechazaba la nota). Las demás reservas siguen.
+        val frenadas = mutableSetOf<String>()
         for (entry in pending) {
             // D4: un aviso de la franja, no un envío (ya nace en cuarentena; esto sólo evita el log de «agotó intentos»).
             if (entry.action == KioskTap.CORRECTION) continue
@@ -164,12 +169,15 @@ class ReservationActionsRetrier @Inject constructor(
                 pendingDao.delete(entry.rowId)
                 continue
             }
+            if (entry.reservationId in frenadas) continue
             // 🔴 TODO reintento va marcado como de fondo: lo dispara la vuelta de la
             // conexión, no un dedo. Un 403 aquí ya tiene su sitio —la cuarentena, que
             // guarda el motivo y la enseña— y sacarlo además como modal lo pintaba
             // encima de la pantalla en la que estuviera el mesero, una vez por acción
             // pendiente. Es el mismo defecto que el replay del outbox ya resolvió.
-            val result: Result<Unit> = when (action) {
+            // hz:ea4f509b:D6 (Codex r3 #1): una fila que ya no se puede leer (un alta de una versión vieja sin `duration`)
+            // tronaba aquí antes de gastar intento: nunca salía, no se veía en revisión y frenaba lo de atrás. Va a revisión.
+            val result: Result<Unit> = try { when (action) {
                 ReservationAction.CONFIRM -> api.confirm(entry.reservationId, background = true).map { Unit }
                 ReservationAction.CHECK_IN -> api.checkIn(entry.reservationId, background = true).map { Unit }
                 ReservationAction.COMPLETE -> api.complete(entry.reservationId, background = true).map { Unit }
@@ -201,16 +209,35 @@ class ReservationActionsRetrier @Inject constructor(
                     )
                     api.update(entry.reservationId, req, background = true).map { Unit }
                 }
+            } } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) { // SerializationException y MissingFieldException
+                pendingDao.quarantine(entry.rowId, maxAttempts, NO_SE_PUDO_LEER)
+                continue
+            } catch (e: IllegalStateException) { // `error("Missing … payload")`
+                pendingDao.quarantine(entry.rowId, maxAttempts, NO_SE_PUDO_LEER)
+                continue
             }
-            if (result.isSuccess) {
-                pendingDao.delete(entry.rowId)
-                anySuccess = true
-            } else {
-                // El motivo se guarda para que la cuarentena pueda enseñarlo. Sin
-                // esto sólo quedaba una guía genérica por tipo de acción, y el
-                // "requiere al menos 60 minutos de anticipación" que devuelve el
-                // server se perdía en un log que nadie lee.
-                pendingDao.incrementAttempt(entry.rowId, result.exceptionOrNull()?.message)
+            val error = result.exceptionOrNull()
+            when {
+                error == null -> {
+                    pendingDao.delete(entry.rowId)
+                    anySuccess = true
+                }
+                // hz:ea4f509b:D6 · Sin red o corte a media petición (también `SesionSinRenovar`): la red vuelve sola, no
+                // gasta intento. Antes cinco vueltas sin internet mandaban a revisión algo que el SERVIDOR nunca vio.
+                esSinRed(error) -> frenar(frenadas, entry)
+                // Un «no» de negocio (400, 403, 404, 409, 422…) no se arregla reintentando: a «Operaciones por revisar» AL
+                // PRIMER intento, con su texto, como las llegadas del kiosco (`KioskTap.Outcome.Refused`). Antes gastaba los
+                // cinco intentos y la gerente se enteraba vueltas después de haber salido de la pantalla.
+                esRechazoDefinitivo(error) -> pendingDao.quarantine(entry.rowId, maxAttempts, error.message)
+                // 5xx, 408, 429, 401 o una respuesta ilegible: pasajeros, gastan intento y al quinto van a revisión. El
+                // motivo se guarda para que la cuarentena lo enseñe (el "requiere al menos 60 minutos de anticipación").
+                else -> {
+                    pendingDao.incrementAttempt(entry.rowId, error.message)
+                    // Codex r3 #3: la que acaba de llegar a su quinto intento ya está en revisión: no frena lo de atrás.
+                    if (entry.attemptCount + 1 < maxAttempts) frenar(frenadas, entry)
+                }
             }
         }
         // Coalesce into a single change signal per drain — mirrors iOS's
@@ -255,8 +282,47 @@ class ReservationActionsRetrier @Inject constructor(
         return ahora - cierre > KIOSK_MAX_AGE_MS && ahora - entry.createdAt > KIOSK_MAX_AGE_MS
     }
 
-    private companion object {
-        const val KIOSK_MAX_AGE_MS = 72 * 60 * 60_000L
-        const val KIOSK_TOO_OLD = "La llegada lleva más de 72 horas sin poder enviarse."
+    /**
+     * Un 4xx del SERVIDOR que no cambia por esperar. 408 (se agotó el tiempo) y 429 (vas muy rápido) son 4xx por número y
+     * pasajeros por significado, igual que en [KioskTap.outcome]. 401 tampoco: es la sesión, no la reserva (con otra
+     * sesión la misma acción entra), y mandarlo a revisión haría que la gerente rehiciera algo que no fue rechazado. Un
+     * `VERSION_CONFLICT` tampoco (otro aparato escribió a la vez; el SERVIDOR lo trata como pasajero en su cola). La regla no
+     * mira el código del negocio: `CREDIT_PACK_PARTY_SIZE_LOCKED`, `DEPOSIT_PENDING_EDIT_LOCKED` o el que venga caen igual.
+     */
+    private fun esRechazoDefinitivo(error: Throwable): Boolean =
+        error is ReservationApiException && error.status in 400..499 && error.status !in PASAJEROS_4XX &&
+            error.code !in CODIGOS_PASAJEROS && MENSAJES_PASAJEROS.none { error.message?.contains(it) == true }
+
+    /** Las altas comparten el id local `PENDING_NEW` y son reservas distintas: una no frena a otra. */
+    private fun frenar(frenadas: MutableSet<String>, entry: PendingReservationActionEntity) {
+        if (entry.reservationId != ReservationRepository.PENDING_NEW) frenadas += entry.reservationId
+    }
+
+    /**
+     * Sin red o un corte: no gasta intento. Una sesión que no se renovó porque el SERVIDOR tropezó (`servidor:5xx`) sí lo
+     * gasta, como cualquier 5xx: si no, una falla del SERVIDOR que no se arregla sola dejaba la fila pendiente para siempre
+     * (Codex r1 #6).
+     */
+    private fun esSinRed(error: Throwable): Boolean =
+        error is IOException && !(error is SesionSinRenovar && error.motivo.startsWith("servidor:"))
+
+    companion object {
+        /** hz:ea4f509b:D6 (Codex r3 #1): el motivo en revisión de una fila guardada que ya no se puede leer. */
+        const val NO_SE_PUDO_LEER = "No se pudo leer este cambio guardado en el aparato. Revisa la reserva y vuelve a hacerlo si hace falta."
+        private val PASAJEROS_4XX = setOf(401, 408, 429)
+        private val CODIGOS_PASAJEROS = setOf("VERSION_CONFLICT")
+        // Dos escrituras a la vez sobre la misma reserva, que el SERVIDOR manda SIN código (Codex r1 #1): el 409 de
+        // `withSerializableRetry` cuando agota sus reintentos y el 400 del CAS de la edición. Esperar sí los arregla.
+        // ponytail: se reconocen por su texto; si el SERVIDOR les pone código, cambia a CODIGOS_PASAJEROS. Si el texto
+        // cambia, caen a revisión con su mensaje (lo visible, nunca lo perdido).
+        // Codex r2 #3: la llegada que choca con un cambio de clase a la vez trae el mismo código que una reserva cancelada
+        // (RESERVATION_NOT_CHECKINABLE); sólo su texto dice que es una carrera.
+        private val MENSAJES_PASAJEROS = listOf(
+            "Conflicto de concurrencia persistente",
+            "ya fue modificada por otro proceso",
+            "cambio mientras se registraba la llegada",
+        )
+        private const val KIOSK_MAX_AGE_MS = 72 * 60 * 60_000L
+        private const val KIOSK_TOO_OLD = "La llegada lleva más de 72 horas sin poder enviarse."
     }
 }
