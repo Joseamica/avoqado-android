@@ -25,6 +25,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonNull
+import com.avoqado.pos.cashdrawer.data.AliasDeCaja
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -330,6 +332,11 @@ class PuertaDeLaCajaTest {
         repo.reproducirPendientes()
         assertTrue("el OPEN salio de la cola", cierre.laCola().none { it.kind == "OPEN" })
         assertEquals("sus cobros viajan con la llave de su apertura", llave, repo.cajaDelCobroParaElServidor(local.id))
+        // r2 #2: la gaveta a la que la ligó queda anotada (sólo para que su cierre espere estos cobros), sin volverla su id del SERVIDOR.
+        val alias = Json { ignoreUnknownKeys = true }
+            .decodeFromString(ListSerializer(AliasDeCaja.serializer()), requireNotNull(cierre.alias)).single { it.local == local.id }
+        assertEquals("srv-x", alias.ligada)
+        assertNull("no viaja como si fuera suya", alias.servidor)
     }
 
     /**

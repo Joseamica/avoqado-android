@@ -936,6 +936,11 @@ internal data class AliasDeCaja(
     val en: Long,
     /** Salida A (A2): la llave local del `OPEN` de esta caja (`op.localId`), anotada al nacer. El SERVIDOR la resuelve a su gaveta. */
     val apertura: String? = null,
+    /**
+     * Codex a-código r2 #2: la gaveta del SERVIDOR a la que éste LIGÓ esta apertura (la de otro aparato). Sólo la usa la barrera del
+     * cierre para esperar los cobros de esta caja: [servidor] sigue vacío, así que retiros, ingresos y cierres no viajan a esa gaveta.
+     */
+    val ligada: String? = null,
 )
 
 private val jsonDeLosAlias = Json { ignoreUnknownKeys = true }
@@ -3600,7 +3605,8 @@ class CashDrawerRepository @Inject constructor(
     private suspend fun cobrosPorSubirDe(caja: String, cierre: PendingDrawerOp): Int = try {
         val alias = aliasDeCajas()
         pendingCashSales.cajasDeCobrosPorSubir(venueId).count { delCobro ->
-            delCobro == caja || alias.firstOrNull { it.local == delCobro }?.servidor == caja
+            // r2 #2: también los de una apertura que el SERVIDOR ligó a ESTA gaveta (viajan con su llave y él los pone aquí).
+            delCobro == caja || alias.firstOrNull { it.local == delCobro }?.let { it.servidor == caja || it.ligada == caja } == true
         } + cobrosSinCajaAntesDelCierre(caja, cierre, alias)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
@@ -3699,7 +3705,7 @@ class CashDrawerRepository @Inject constructor(
      * [apertura] = la llave del `OPEN` de [local] (A2); se conserva al confirmar. `false` = el disco no lo guardó (`commit()`):
      * la adopción no sigue y se reintenta en la siguiente sincronización.
      */
-    internal suspend fun guardarAliasDeCaja(local: String, servidor: String?, apertura: String? = null): Boolean {
+    internal suspend fun guardarAliasDeCaja(local: String, servidor: String?, apertura: String? = null, ligada: String? = null): Boolean {
         if (local.isBlank() || local == servidor) return true
         // Se lee ANTES del candado (suspende). Si no se puede saber qué sigue en uso, no se poda nada: podar a ciegas podría tirar
         // el alias de una venta retenida y mandarla al turno equivocado.
@@ -3721,8 +3727,11 @@ class CashDrawerRepository @Inject constructor(
                     }
                     return@synchronized
                 }
-                if (previa != null && servidor == null && (apertura == null || previa.apertura != null)) return@synchronized
-                val nueva = lista.filter { it.local != local } + AliasDeCaja(local, servidor, reloj(), apertura ?: previa?.apertura)
+                if (previa != null && servidor == null && (apertura == null || previa.apertura != null) && (ligada == null || previa.ligada != null)) {
+                    return@synchronized
+                }
+                val nueva = lista.filter { it.local != local } +
+                    AliasDeCaja(local, servidor, reloj(), apertura ?: previa?.apertura, ligada ?: previa?.ligada)
                 // La recién escrita es la más reciente: entra sola entre los [TOPE_DE_ALIAS_SIN_USO] que se conservan.
                 val podada = if (referenciadas == null) nueva else aliasTrasPodar(nueva, referenciadas)
                 secureStorage.setDrawerSessionAliasesJson(venueId, json.encodeToString(ListSerializer(AliasDeCaja.serializer()), podada))
@@ -3736,11 +3745,16 @@ class CashDrawerRepository @Inject constructor(
         }
     }
 
-    /** Salida A (Codex a-código r1 #4): el alias de [local] conserva la llave [llave] de su `OPEN`, sin tocar su id del SERVIDOR. */
-    private suspend fun anotarLlaveDeLaApertura(local: String, llave: String): Boolean {
+    /**
+     * Salida A: al confirmarse la apertura de [local], su alias conserva la llave [llave] de su `OPEN` (Codex a-código r1 #4) y, si el
+     * SERVIDOR la ligó a la gaveta de otro aparato, esa gaveta en [ligada] (r2 #2), sin tocar su id del SERVIDOR.
+     */
+    private suspend fun anotarLaApertura(local: String, llave: String?, ligada: String?): Boolean {
         val previa = aliasDeCajas(venueId).firstOrNull { it.local == local }
-        if (previa?.apertura != null) return true
-        return guardarAliasDeCaja(local, previa?.servidor, apertura = llave)
+        val faltaLlave = llave != null && previa?.apertura == null
+        val faltaLigada = ligada != null && ligada != local && previa?.servidor == null && previa?.ligada == null
+        if (!faltaLlave && !faltaLigada) return true
+        return guardarAliasDeCaja(local, previa?.servidor, apertura = llave, ligada = ligada?.takeIf { faltaLigada })
     }
 
     /**
@@ -3885,7 +3899,8 @@ class CashDrawerRepository @Inject constructor(
                         // Codex a-código r1 #4: la llave del `OPEN` queda en el alias ANTES de sacarlo de la cola. Una apertura que
                         // encoló la app anterior no la guardaba, y sin ella sus cobros salían con el id local, que el SERVIDOR no
                         // conoce. Si el disco no la guarda, la apertura se queda en la cola y la corrida se detiene (como el backoff).
-                        if (!anotarLlaveDeLaApertura(original.sessionId, op.localId)) {
+                        val ligadaA = resultado.session.id.takeIf { resultado.ligada && it != original.sessionId }
+                        if (!anotarLaApertura(original.sessionId, op.localId, ligadaA)) {
                             Log.e(TAG, "❌ No se guardó la llave de la apertura de ${original.sessionId}: sigue en la cola")
                             break
                         }

@@ -145,11 +145,15 @@ class CajaDelAparatoStore internal constructor(
         if (venueId.isBlank()) return ResultadoDeLaFoto.NO_ES_DE_ESTA_CAJA
         hidratar(venueId)
         if (origen != OrigenDeLaFoto.SONDEO) {
-            val asignada = cargar(venueId)?.takeIf { porSucursal[venueId]?.confirmada == true }
+            // Codex a-código r2 #3: la PRINCIPAL no necesita la confirmación del sondeo (es la misma con y sin varias cajas); sin esto
+            // la foto de `/current` o de un acuse se tiraba hasta el primer sondeo y la puerta seguía con Room.
+            val asignada = cargar(venueId)?.takeIf { porSucursal[venueId]?.confirmada == true || (!it.ninguna && normal(it.id) == null) }
             if (asignada == null || asignada.ninguna != foto.ninguna || normal(asignada.id) != normal(foto.id)) {
                 return ResultadoDeLaFoto.NO_ES_DE_ESTA_CAJA
             }
         }
+        // Sólo el sondeo confirma «varias cajas»; una foto de otro origen conserva lo que había.
+        val confirma = origen == OrigenDeLaFoto.SONDEO || porSucursal[venueId]?.confirmada == true
         val caja = foto.copy(version = null)
         return candado.withLock {
             val n = foto.version?.toLongOrNull()
@@ -160,7 +164,7 @@ class CajaDelAparatoStore internal constructor(
             }
             ultimaFoto[venueId] = caja
             fotosAplicadas.merge(venueId, 1L, Long::plus)
-            val laCaja = guardar(venueId, caja, confirmada = true)
+            val laCaja = guardar(venueId, caja, confirmada = confirma)
             if (escribirMarcas(venueId) && laCaja) ResultadoDeLaFoto.GUARDADA else ResultadoDeLaFoto.SIN_GUARDAR
         }
     }

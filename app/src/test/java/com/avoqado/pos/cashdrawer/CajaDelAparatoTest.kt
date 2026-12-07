@@ -154,6 +154,26 @@ class CajaDelAparatoTest {
         assertEquals("ses-B", store.fotoContestada("v1")?.abierta?.sesionId)
     }
 
+    /** Codex a-codigo r2 #3: antes del primer sondeo, la foto de la PRINCIPAL que trae `/current` o un acuse ya se aplica. */
+    @Test
+    fun `A1 antes del primer sondeo la foto de la principal de current se aplica sin confirmar varias cajas`() = runBlocking {
+        val store = almacen(Disco())
+        store.deAjustes("v1", id = null, nombre = "Caja principal", ninguna = false, efectiva = true)
+        assertFalse(store.confirmada("v1"))
+        val principal = CajaDelAparato(id = null, nombre = "Caja principal", version = "4", abierta = SesionAbierta("ses-P"))
+        assertEquals(ResultadoDeLaFoto.GUARDADA, store.aplicarFoto("v1", principal, OrigenDeLaFoto.ACTUAL))
+        assertEquals("ses-P", store.fotoContestada("v1")?.abierta?.sesionId)
+        assertFalse("sólo el sondeo confirma varias cajas", store.confirmada("v1"))
+        assertEquals("la foto de otra caja sigue sin valer", ResultadoDeLaFoto.NO_ES_DE_ESTA_CAJA, store.aplicarFoto("v1", foto(5), OrigenDeLaFoto.ACUSE))
+    }
+
+    @Test
+    fun `A1 una caja extra de los ajustes sin confirmar no acepta fotos fuera del sondeo`() = runBlocking {
+        val store = almacen(Disco())
+        store.deAjustes("v1", id = "caja-barra", nombre = "Barra", ninguna = false, efectiva = false)
+        assertEquals(ResultadoDeLaFoto.NO_ES_DE_ESTA_CAJA, store.aplicarFoto("v1", foto(3), OrigenDeLaFoto.ACTUAL))
+    }
+
     @Test
     fun `A1 si el disco no la guarda la foto sale SIN_GUARDAR`() = runBlocking {
         var falla = false

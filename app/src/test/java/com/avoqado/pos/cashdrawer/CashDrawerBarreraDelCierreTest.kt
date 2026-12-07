@@ -217,6 +217,23 @@ class CashDrawerBarreraDelCierreTest {
     }
 
     /**
+     * Codex a-codigo r2 #2: la CAJERA abrió A sin red y cobró $100; el SERVIDOR ligó A a la gaveta srv-1 del GERENTE. Al cerrar srv-1
+     * desde este aparato, el cierre espera esa venta (viaja con la llave de A y el SERVIDOR la pone en srv-1).
+     */
+    @Test
+    fun `P1 el cierre de una gaveta espera los cobros de la apertura que el SERVIDOR ligo a ella`() = runTest {
+        val alias = AliasDeCaja("caja-local-a", servidor = null, en = 1, apertura = "llave-a", ligada = "srv-1")
+        val almacen = AlmacenDeLaCaja(colaCon(cierre("srv-1", 25000)), listOf(alias))
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val repo = repoDeLaCaja(almacen, llamadas, colaDeCobros(cobros = listOf(cobroDeLaCaja("p1", "caja-local-a"))))
+
+        repo.reproducirPendientes()
+
+        assertFalse("el cierre salió antes que la venta de la apertura ligada: $llamadas", seMandoElCierre(llamadas))
+        assertEquals(1, repo.cierreEsperaVentas.value)
+    }
+
+    /**
      * 🔴 Codex apps r1–r6 (24-oct): el tope ya no es tiempo de reloj. Ni horas de reloj ni cien revisiones lo vencen; tres peticiones
      * seguidas en el mismo minuto tampoco: el sincronizador PIDE el pase y lo cuenta la siguiente corrida que retiene el cierre, con 5 min
      * de reloj monotónico entre uno y otro (la primera arma).
