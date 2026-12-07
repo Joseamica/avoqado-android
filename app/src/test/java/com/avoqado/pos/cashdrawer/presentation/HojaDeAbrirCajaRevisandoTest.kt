@@ -77,6 +77,30 @@ class HojaDeAbrirCajaRevisandoTest {
         assertNull(lista.linea)
     }
 
+    /**
+     * Salida A (r2 #3): la **CAJERA** toca «Cobrar $80» → le sale «Abrir caja» porque su foto decía «cerrada» → mientras la hoja dice
+     * «Revisando…», `/current` trae que el **GERENTE** ya la abrió en otro aparato → la hoja se cierra sola y el cobro sigue, sin abrir
+     * otra gaveta.
+     */
+    @Test
+    fun `si current dice que ya esta abierta la hoja se cierra sola y el cobro sigue`() = runTest {
+        val puerta = puerta { null }
+        var vueltas = 0
+        coEvery { puerta.revisar() } coAnswers {
+            vueltas++
+            PuertaDelCobro.Revision("PRINCIPAL", if (vueltas == 1) DecisionDeCaja.PedirAbrir("Caja principal") else DecisionDeCaja.Pasa)
+        }
+        val hoja = HojaDeAbrirCaja(puerta, this)
+        var siguio = 0
+
+        hoja.revisar("apertura-1") { siguio++ }
+        advanceUntilIdle()
+
+        assertNull("la hoja se cerró sola", hoja.estado.value)
+        assertEquals("el cobro siguió", 1, siguio)
+        coVerify(exactly = 0) { puerta.abrir(any()) }
+    }
+
     @Test
     fun `si la consulta se cuelga el cinturon habilita el boton sin linea`() = runTest {
         val nunca = CompletableDeferred<EfectivoAntesDeAbrir?>()

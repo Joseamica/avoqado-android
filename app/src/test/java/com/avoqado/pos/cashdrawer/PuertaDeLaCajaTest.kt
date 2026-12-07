@@ -18,6 +18,14 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.putJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,20 +63,20 @@ class PuertaDeLaCajaTest {
     // MARK: - sesionVigente (pura)
 
     @Test
-    fun `sesionVigente - manda el sondeo de ESA caja, la apertura local mas nueva gana y sin sondeo manda Room`() {
+    fun `sesionVigente - manda la foto de ESA caja, lo propio sin confirmar gana y sin foto manda Room`() {
         val cerrada = principal
         val abiertaS9 = principal.copy(abierta = SesionAbierta("s9"))
         assertNull("el sondeo dice cerrada: la de Room (abierta antes) pierde",
-            PuertaDeLaCaja.sesionVigente(null, cerrada, sesionEnRoom = "s1", aperturaLocalGana = false))
+            PuertaDeLaCaja.sesionVigente(null, cerrada, sesionEnRoom = "s1", propiaGana = false))
         assertEquals("apertura local más nueva que la respuesta", "local-1",
-            PuertaDeLaCaja.sesionVigente(null, cerrada, sesionEnRoom = "local-1", aperturaLocalGana = true))
+            PuertaDeLaCaja.sesionVigente(null, cerrada, sesionEnRoom = "local-1", propiaGana = true))
         assertEquals("sondeo sin contestar: Room", "s1", PuertaDeLaCaja.sesionVigente(null, null, "s1", false))
         assertEquals("el sondeo habla de otra caja: Room", "s1", PuertaDeLaCaja.sesionVigente(null, barra.copy(abierta = SesionAbierta("s2")), "s1", false))
         assertEquals("abierta en otro aparato: la del sondeo", "s9", PuertaDeLaCaja.sesionVigente(null, abiertaS9, null, false))
         assertEquals("la de Room si es la misma (su alias)", "local-1",
             PuertaDeLaCaja.sesionVigente(null, abiertaS9, "local-1", false) { it == "s9" })
-        assertNull("vc-r3-final #1: un cierre local más nuevo que la respuesta le gana a su «abierta»",
-            PuertaDeLaCaja.sesionVigente(null, abiertaS9, null, false, cierreLocalGana = true))
+        assertNull("un cierre propio todavía en la cola le gana a su «abierta»",
+            PuertaDeLaCaja.sesionVigente(null, abiertaS9, null, false, cierrePropioGana = true))
     }
 
     // MARK: - La línea «antes de abrir»
@@ -105,6 +113,27 @@ class PuertaDeLaCajaTest {
 
     private fun roles(puede: Boolean) = mockk<RoleManager> { every { canManageCashDrawer } returns puede }
 
+    /** Salida A: la foto de la principal con su n.º. */
+    private fun foto(abierta: String?, version: Long) = principal.copy(abierta = abierta?.let { SesionAbierta(it) }, version = version.toString())
+
+    /** Salida A: el cuerpo de un acuse con su foto (`fotoDeLaCaja`) y el n.º de la operación (`versionDeLaOperacion`). */
+    private fun conFoto(cuerpo: String, abierta: String?, version: Long, n: Long? = version): String {
+        val raiz = Json.parseToJsonElement(cuerpo).jsonObject
+        val laFoto = buildJsonObject {
+            put("id", JsonNull)
+            put("nombre", "Caja principal")
+            put("ninguna", false)
+            if (abierta == null) put("abierta", JsonNull) else putJsonObject("abierta") { put("sesionId", abierta) }
+            put("version", version.toString())
+        }
+        val numero = n?.let { mapOf("versionDeLaOperacion" to JsonPrimitive(it.toString())) } ?: emptyMap()
+        return JsonObject(raiz + ("fotoDeLaCaja" to laFoto) + numero).toString()
+    }
+
+    /** Salida A: un acuse SIN foto pero con su n.º (SERVIDOR cuya foto falló). */
+    private fun sinFotoConNumero(cuerpo: String, n: Long): String =
+        JsonObject(Json.parseToJsonElement(cuerpo).jsonObject + ("versionDeLaOperacion" to JsonPrimitive(n.toString()))).toString()
+
     /**
      * vc-r2 #8: la CAJERA A tiene en Room la s1 abierta; el GERENTE B la cierra en otro aparato y el sondeo de A trae `abierta: null`.
      * La CAJERA toca «Cobrar»: la puerta pide abrir (el MESERO recibe el aviso) y la gaveta del cobro NO es s1. Room no cambia.
@@ -118,7 +147,7 @@ class PuertaDeLaCajaTest {
         assertEquals("sin sondeo todavía: Room, como hoy", "s1", repo.sesionVigenteDeLaCaja(null))
         assertEquals(DecisionDeCaja.Pasa, PuertaDelCobro(repo, roles(true)).revisar().decision)
 
-        store.delSondeo(VENUE_ID, principal)
+        store.aplicarFoto(VENUE_ID, principal)
         assertNull(repo.sesionVigenteDeLaCaja(null))
         assertNull(repo.sesionVigenteDelCobro("PRINCIPAL"))
         assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), PuertaDelCobro(repo, roles(true)).revisar().decision)
@@ -135,7 +164,7 @@ class PuertaDeLaCajaTest {
         val dao = FakeCashDrawerDao()
         val store = almacen()
         val repo = repo(dao, store)
-        store.delSondeo(VENUE_ID, principal)
+        store.aplicarFoto(VENUE_ID, principal)
         val puerta = PuertaDelCobro(repo, roles(true))
         assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), puerta.revisar().decision)
 
@@ -143,25 +172,151 @@ class PuertaDeLaCajaTest {
 
         assertEquals(local.id, repo.sesionVigenteDelCobro("PRINCIPAL"))
         assertEquals(DecisionDeCaja.Pasa, puerta.revisar().decision)
-        store.delSondeo(VENUE_ID, principal) // una respuesta «cerrada» mientras la apertura sigue en la cola
+        store.aplicarFoto(VENUE_ID, principal) // una respuesta «cerrada» mientras la apertura sigue en la cola
         assertEquals("todavía en la cola: sigue ganando", local.id, repo.sesionVigenteDeLaCaja(null))
     }
 
-    /** Y al subirla, gana sólo hasta la siguiente respuesta del sondeo, que vuelve a mandar. */
+    /**
+     * A1: el sondeo n.º 5 dice «cerrada» → la **CAJERA** abre con $500 y el acuse trae la foto n.º 6 «abierta srv-1» → una respuesta
+     * del sondeo n.º 5 que llega tarde («cerrada») se ignora: «Cobrar» pasa → la n.º 7 («cerrada», otro aparato la cerró) sí manda.
+     */
     @Test
-    fun `la apertura recien subida gana hasta la siguiente respuesta del sondeo`() = runTest {
+    fun `A1 el acuse con foto gana a un sondeo con numero menor y pierde con uno mayor`() = runTest {
         val dao = FakeCashDrawerDao()
         val store = almacen()
-        store.delSondeo(VENUE_ID, principal)
-        val repo = repo(dao, store, client = cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)))
+        store.aplicarFoto(VENUE_ID, foto(null, 5))
+        val repo = repo(dao, store, client = cashDrawerClient("/cash-drawer/open" to conFoto(sesionJson("srv-1", aperturaDelServer), "srv-1", 6)))
 
         repo.openSession(FONDO_CENTS)
 
         assertEquals("srv-1", repo.sesionVigenteDeLaCaja(null))
-        store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("srv-1")))
-        assertEquals("srv-1", repo.sesionVigenteDeLaCaja(null))
-        store.delSondeo(VENUE_ID, principal) // otro aparato la cerró
-        assertNull("la siguiente respuesta manda", repo.sesionVigenteDeLaCaja(null))
+        store.aplicarFoto(VENUE_ID, foto(null, 5)) // tarde: pedida antes de abrir
+        assertEquals("la foto vieja se ignora", "srv-1", repo.sesionVigenteDeLaCaja(null))
+        assertEquals(DecisionDeCaja.Pasa, PuertaDelCobro(repo, roles(true)).revisar().decision)
+        store.aplicarFoto(VENUE_ID, foto(null, 7)) // otro aparato la cerró
+        assertNull("una foto con n.º mayor manda", repo.sesionVigenteDeLaCaja(null))
+    }
+
+    /**
+     * A1 (v4, r3 #2): el acuse llega SIN foto pero con su n.º 6 → queda «confirmada n.º 6» y gana a un sondeo n.º 5 «cerrada» que llega
+     * tarde → la n.º 6 «cerrada» (pedida después) ya manda.
+     */
+    @Test
+    fun `A1 el acuse sin foto gana hasta un sondeo con numero mayor o igual`() = runTest {
+        val dao = FakeCashDrawerDao()
+        val store = almacen()
+        store.aplicarFoto(VENUE_ID, foto(null, 4))
+        val repo = repo(dao, store, client = cashDrawerClient("/cash-drawer/open" to sinFotoConNumero(sesionJson("srv-1", aperturaDelServer), 6)))
+
+        repo.openSession(FONDO_CENTS)
+
+        assertEquals("sale de la cola", 0, repo.operacionesVivasDelCajon())
+        store.aplicarFoto(VENUE_ID, foto(null, 5))
+        assertEquals("confirmada n.º 6 gana a la n.º 5", "srv-1", repo.sesionVigenteDeLaCaja(null))
+        store.aplicarFoto(VENUE_ID, foto(null, 6))
+        assertNull("la n.º 6 ya manda", repo.sesionVigenteDeLaCaja(null))
+    }
+
+    /**
+     * A1 (v6, r5 #2): la **CAJERA** abre y, mientras viaja, el **DUEÑO** le cambia la caja al aparato: el acuse trae la foto de OTRA caja.
+     * La foto no aplica, pero la apertura sale de la cola igual: el acuse la confirma por su llave.
+     */
+    @Test
+    fun `A1 un acuse con la foto de otra caja no frena la apertura`() = runTest {
+        val dao = FakeCashDrawerDao()
+        val store = almacen()
+        store.aplicarFoto(VENUE_ID, foto(null, 5))
+        val otraCaja = JsonObject(Json.parseToJsonElement(conFoto(sesionJson("srv-1", aperturaDelServer), "srv-9", 6)).jsonObject.let { r ->
+            r + ("fotoDeLaCaja" to JsonObject(r.getValue("fotoDeLaCaja").jsonObject + ("id" to JsonPrimitive("caja-barra"))))
+        }).toString()
+        val repo = repo(dao, store, client = cashDrawerClient("/cash-drawer/open" to otraCaja))
+
+        repo.openSession(FONDO_CENTS)
+
+        assertEquals("la apertura sale de la cola", 0, repo.operacionesVivasDelCajon())
+        assertNull("la foto de otra caja no se aplicó", store.fotoContestada(VENUE_ID)?.abierta)
+    }
+
+    /**
+     * A1 (v6, r5, extremadamente raro): un SERVIDOR nuevo contesta la apertura SIN foto ni número (`versionDeLaOperacion: null`) ⇒ se
+     * pide `/current`. Un SERVIDOR viejo (sin la llave) no: como hoy.
+     */
+    @Test
+    fun `A1 un acuse sin foto ni numero pide la caja al servidor`() = runTest {
+        val sinNumero = JsonObject(Json.parseToJsonElement(sesionJson("srv-1", aperturaDelServer)).jsonObject + ("versionDeLaOperacion" to JsonNull)).toString()
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val repo = repo(FakeCashDrawerDao(), almacen(), client = cashDrawerClient("/cash-drawer/open" to sinNumero, capturadas = llamadas))
+
+        repo.openSession(FONDO_CENTS)
+
+        assertEquals("la apertura sale de la cola", 0, repo.operacionesVivasDelCajon())
+        assertTrue("pidió /current: ${llamadas.map { it.path }}", llamadas.any { it.path.endsWith("/cash-drawer/current") })
+
+        val viejas = mutableListOf<LlamadaCapturada>()
+        repo(FakeCashDrawerDao(), almacen(), client = cashDrawerClient("/cash-drawer/open" to sesionJson("srv-2", aperturaDelServer), capturadas = viejas))
+            .openSession(FONDO_CENTS)
+        assertFalse("SERVIDOR viejo: como hoy", viejas.any { it.path.endsWith("/cash-drawer/current") })
+    }
+
+    /**
+     * A1: el sondeo ya trajo la foto n.º 9 («abierta s1») → una respuesta de `/current` con la foto n.º 5 («cerrada») llega tarde →
+     * no se toca la caja del aparato: s1 sigue abierta en Room. Con la n.º 10 sí manda.
+     */
+    @Test
+    fun `A1 una foto vieja de current no toca la caja del aparato`() = runTest {
+        val dao = FakeCashDrawerDao().apply { sessions["s1"] = sesionLocal("s1", openedAt = haceMinutos(60)) }
+        val store = almacen()
+        store.aplicarFoto(VENUE_ID, foto("s1", 9))
+        var n = 5L
+        val cliente = clienteDelCierre(mutableListOf()) {
+            mapOf("/cash-drawer/current" to (200 to conFoto("""{"success":true,"data":null}""", null, n, n = null)))
+        }
+        val repo = repo(dao, store, client = cliente)
+
+        assertEquals("vieja: no se supo", "NoSeSupo", repo.syncCurrentSession(null)::class.simpleName)
+        assertEquals("OPEN", dao.getSession("s1")?.status)
+        assertEquals("s1", store.fotoContestada(VENUE_ID)?.abierta?.sesionId)
+
+        n = 10L
+        assertEquals("NoHayNinguna", repo.syncCurrentSession(null)::class.simpleName)
+        assertNull(store.fotoContestada(VENUE_ID)?.abierta)
+    }
+
+    /**
+     * A2: la **CAJERA** abre sin red y cobra $80 en efectivo: el cobro viaja con la llave de su apertura (el SERVIDOR la resuelve a su
+     * gaveta) → la apertura sube: viaja con el id del SERVIDOR → una gaveta que el aparato no conoce viaja tal cual.
+     */
+    @Test
+    fun `A2 el cobro viaja con la llave de la apertura y despues con el id del servidor`() = runTest {
+        val dao = FakeCashDrawerDao()
+        var hayRed = false
+        val cliente = clienteDelCierre(mutableListOf()) {
+            if (hayRed) mapOf("/cash-drawer/open" to (200 to sinFotoConNumero(sesionJson("srv-1", aperturaDelServer), 3))) else emptyMap()
+        }
+        val repo = repo(dao, almacen(), client = cliente)
+
+        val local = repo.abrirSinEsperarAlServidor(FONDO_CENTS)
+        val llave = dao.events.values.single { it.sessionId == local.id && it.type == "OPEN" }.id
+        assertEquals("antes de subir: la llave de su apertura", llave, repo.cajaDelCobroParaElServidor(local.id))
+
+        hayRed = true
+        repo.reproducirPendientes()
+        assertEquals("ya subida: el id del SERVIDOR", "srv-1", repo.cajaDelCobroParaElServidor(local.id))
+        assertEquals("una gaveta que no es de aquí viaja tal cual", "otra", repo.cajaDelCobroParaElServidor("otra"))
+        assertNull(repo.cajaDelCobroParaElServidor(null))
+    }
+
+    /** A1: con un número, el acuse ya no pide `/current` (no hace falta). */
+    @Test
+    fun `A1 un acuse con numero no pide la caja al servidor`() = runTest {
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val repo = repo(FakeCashDrawerDao(), almacen(), client = cashDrawerClient(
+            "/cash-drawer/open" to sinFotoConNumero(sesionJson("srv-1", aperturaDelServer), 3), capturadas = llamadas,
+        ))
+
+        repo.openSession(FONDO_CENTS)
+
+        assertFalse(llamadas.any { it.path.endsWith("/cash-drawer/current") })
     }
 
     /**
@@ -175,7 +330,7 @@ class PuertaDeLaCajaTest {
             sessions["s2"] = sesionLocal("s2", openedAt = haceMinutos(30), cajaId = "caja-barra")
         }
         val store = almacen()
-        store.delSondeo(VENUE_ID, barra.copy(abierta = SesionAbierta("s2")))
+        store.aplicarFoto(VENUE_ID, barra.copy(abierta = SesionAbierta("s2")))
         val repo = repo(dao, store)
 
         assertEquals("s1", repo.sesionVigenteDelCobro("PRINCIPAL"))
@@ -199,7 +354,7 @@ class PuertaDeLaCajaTest {
         val store = almacen()
         val almacenDelCierre = AlmacenDelCierre()
         val repo = repo(dao, store, almacen = almacenDelCierre)
-        store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
+        store.aplicarFoto(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
         assertEquals("s1", repo.sesionVigenteDelCobro("PRINCIPAL"))
 
         repo.closeSession("s1", FONDO_CENTS, null)
@@ -210,59 +365,37 @@ class PuertaDeLaCajaTest {
         assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), PuertaDelCobro(repo, roles(true)).revisar().decision)
         assertEquals(DecisionDeCaja.AvisarCerrada("Caja principal"), PuertaDelCobro(repo, roles(false)).revisar().decision)
 
-        store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
+        store.aplicarFoto(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
         assertNull("con el cierre en la cola, una respuesta vieja no revive s1", repo.sesionVigenteDelCobro("PRINCIPAL"))
 
-        // Ya subido (sale de la cola) y anotado al subir: gana hasta la siguiente respuesta del sondeo, que vuelve a mandar.
+        // Ya subido (sale de la cola) y anotada «gaveta s1 cerrada» antes de sacarlo (v5, r4 #1): ninguna foto la vuelve a abrir.
         almacenDelCierre.cola = null
-        store.anotarCierreLocal(VENUE_ID, "s1")
+        store.anotarCerrada(VENUE_ID, setOf("s1"))
         assertNull(repo.sesionVigenteDelCobro("PRINCIPAL"))
-        store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
-        assertEquals("la siguiente respuesta manda", "s1", repo.sesionVigenteDeLaCaja(null))
+        store.aplicarFoto(VENUE_ID, foto("s1", 9))
+        assertNull("una gaveta cerrada no revive", repo.sesionVigenteDeLaCaja(null))
     }
 
     /**
-     * vc-r4 #6: una respuesta del sondeo vale por cuándo se PIDIÓ, no por cuándo llegó. El sondeo sale (el SERVIDOR todavía ve s1
-     * abierta) → la CAJERA firma el corte de s1 con $5,000 y el cierre sube → llega TARDE esa respuesta, «abierta s1» → la CAJERA
-     * toca «Cobrar $80»: le sale «Abrir caja» y el cobro nunca captura s1. Una respuesta pedida después del cierre sí manda.
+     * A1 (v5, r4 #1): el sondeo n.º 5 sale (el SERVIDOR todavía ve s1 abierta) → la **CAJERA** firma el corte de s1 con $5,000 y el
+     * cierre sube con su acuse n.º 7 → llega TARDE la n.º 5, «abierta s1» → «Cobrar $80»: le sale «Abrir caja» y el cobro nunca
+     * captura s1. Ni siquiera una foto más nueva que diga «abierta s1» la revive: en el SERVIDOR una gaveta cerrada no se reabre.
      */
     @Test
-    fun `una respuesta del sondeo pedida antes del cierre no revive la caja aunque llegue despues`() = runTest {
+    fun `A1 una foto que llega tarde no revive la gaveta que se cerro aqui`() = runTest {
         val dao = FakeCashDrawerDao().apply { sessions["s1"] = sesionLocal("s1", openedAt = haceMinutos(60)) }
         val store = almacen()
-        val almacenDelCierre = AlmacenDelCierre()
-        val repo = repo(dao, store, almacen = almacenDelCierre)
-        store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
-        val pedidaAntesDelCierre = store.marcaDelSondeo(VENUE_ID)
+        val repo = repo(dao, store, client = cashDrawerClient("/cash-drawer/close" to conFoto("""{"success":true}""", null, 7)))
+        store.aplicarFoto(VENUE_ID, foto("s1", 4))
 
-        repo.closeSession("s1", FONDO_CENTS, null)
-        almacenDelCierre.cola = null // el cierre subió
-        store.anotarCierreLocal(VENUE_ID, "s1")
+        repo.closeSession("s1", FONDO_CENTS, null) // con red: sube y su acuse trae la n.º 7
 
-        store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")), pedidoEn = pedidaAntesDelCierre)
+        assertFalse("el cierre subió", repo.tieneCierrePendiente("s1"))
+        store.aplicarFoto(VENUE_ID, foto("s1", 5))
         assertNull("la foto de antes del cierre no revive s1", repo.sesionVigenteDelCobro("PRINCIPAL"))
         assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), PuertaDelCobro(repo, roles(true)).revisar().decision)
-
-        store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
-        assertEquals("una respuesta pedida después del cierre manda", "s1", repo.sesionVigenteDeLaCaja(null))
-    }
-
-    /** vc-r4 #6, al revés: una respuesta «cerrada» pedida antes de que subiera la apertura no la esconde aunque llegue después. */
-    @Test
-    fun `una respuesta del sondeo pedida antes de subir la apertura no la esconde aunque llegue despues`() = runTest {
-        val dao = FakeCashDrawerDao()
-        val store = almacen()
-        store.delSondeo(VENUE_ID, principal)
-        val repo = repo(dao, store, client = cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)))
-        val pedidaAntesDeAbrir = store.marcaDelSondeo(VENUE_ID)
-
-        repo.openSession(FONDO_CENTS)
-
-        store.delSondeo(VENUE_ID, principal, pedidoEn = pedidaAntesDeAbrir)
-        assertEquals("la foto de antes de abrir no la esconde", "srv-1", repo.sesionVigenteDeLaCaja(null))
-        assertEquals(DecisionDeCaja.Pasa, PuertaDelCobro(repo, roles(true)).revisar().decision)
-        store.delSondeo(VENUE_ID, principal) // pedida después: otro aparato la cerró
-        assertNull("una respuesta pedida después de abrir manda", repo.sesionVigenteDeLaCaja(null))
+        store.aplicarFoto(VENUE_ID, foto("s1", 9))
+        assertNull("ninguna foto la revive", repo.sesionVigenteDeLaCaja(null))
     }
 
     // MARK: - vc-r5 #5: tras reiniciar sin red, lo último que dijo el SERVIDOR sigue mandando
@@ -277,8 +410,8 @@ class PuertaDeLaCajaTest {
         val dao = FakeCashDrawerDao().apply { sessions["s1"] = sesionLocal("s1", openedAt = haceMinutos(60), startingAmountCents = 50_000) }
         val almacenDelCierre = AlmacenDelCierre()
         val antes = almacenEn(disco)
-        antes.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
-        antes.delSondeo(VENUE_ID, principal) // otro aparato la cerró
+        antes.aplicarFoto(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
+        antes.aplicarFoto(VENUE_ID, principal) // otro aparato la cerró
         assertNull(repo(dao, antes, almacen = almacenDelCierre).sesionVigenteDeLaCaja(null))
 
         val repo = repo(dao, almacenEn(disco), almacen = almacenDelCierre) // reinició sin red: nada en memoria
@@ -296,7 +429,7 @@ class PuertaDeLaCajaTest {
         val dao = FakeCashDrawerDao()
         val almacenDelCierre = AlmacenDelCierre()
         val antes = almacenEn(disco)
-        antes.delSondeo(VENUE_ID, principal)
+        antes.aplicarFoto(VENUE_ID, principal)
         val local = repo(dao, antes, almacen = almacenDelCierre).openSession(50_000) // sin red: se guarda y se encola
 
         val repo = repo(dao, almacenEn(disco), almacen = almacenDelCierre)
@@ -304,21 +437,24 @@ class PuertaDeLaCajaTest {
         assertEquals(DecisionDeCaja.Pasa, PuertaDelCobro(repo, roles(true)).revisar().decision)
     }
 
-    /** Y ya subida (fuera de la cola) antes de otra respuesta del sondeo: tras reiniciar, la apertura propia sigue ganando. */
+    /**
+     * Y ya subida, con su acuse sin foto n.º 6 («confirmada n.º 6», guardada en el disco): tras reiniciar sigue ganando a la foto
+     * guardada de antes; una foto pedida después de reiniciar que diga «cerrada» manda.
+     */
     @Test
     fun `tras reiniciar la apertura propia ya subida gana al ultimo sondeo pedido antes`() = runTest {
         val disco = mutableMapOf<String, String>()
         val dao = FakeCashDrawerDao()
         val almacenDelCierre = AlmacenDelCierre()
         val antes = almacenEn(disco)
-        antes.delSondeo(VENUE_ID, principal)
-        repo(dao, antes, client = cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)), almacen = almacenDelCierre)
+        antes.aplicarFoto(VENUE_ID, foto(null, 5))
+        repo(dao, antes, client = cashDrawerClient("/cash-drawer/open" to sinFotoConNumero(sesionJson("srv-1", aperturaDelServer), 6)), almacen = almacenDelCierre)
             .openSession(FONDO_CENTS)
 
         val despues = almacenEn(disco)
         val repo = repo(dao, despues, almacen = almacenDelCierre)
         assertEquals("srv-1", repo.sesionVigenteDeLaCaja(null))
-        despues.delSondeo(VENUE_ID, principal) // pedida después de reiniciar: otro aparato la cerró
+        despues.aplicarFoto(VENUE_ID, foto(null, 7)) // pedida después de reiniciar: otro aparato la cerró
         assertNull("una respuesta pedida después manda", repo.sesionVigenteDeLaCaja(null))
     }
 
@@ -329,10 +465,10 @@ class PuertaDeLaCajaTest {
         val dao = FakeCashDrawerDao().apply { sessions["s1"] = sesionLocal("s1", openedAt = haceMinutos(60)) }
         val almacenDelCierre = AlmacenDelCierre()
         val antes = almacenEn(disco)
-        antes.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
+        antes.aplicarFoto(VENUE_ID, principal.copy(abierta = SesionAbierta("s1")))
         repo(dao, antes, almacen = almacenDelCierre).closeSession("s1", FONDO_CENTS, null)
-        almacenDelCierre.cola = null // el cierre subió
-        antes.anotarCierreLocal(VENUE_ID, "s1")
+        almacenDelCierre.cola = null // el cierre subió, con «gaveta s1 cerrada» anotada antes de sacarlo
+        antes.anotarCerrada(VENUE_ID, setOf("s1"))
 
         val repo = repo(dao, almacenEn(disco), almacen = almacenDelCierre)
         assertNull(repo.sesionVigenteDelCobro("PRINCIPAL"))
@@ -342,26 +478,23 @@ class PuertaDeLaCajaTest {
     // MARK: - vc-r6 #4 y #5 (founder, ronda 7: «A»): un solo dueño de «¿está abierta y en qué gaveta?» en el aparato
 
     /**
-     * vc-r6 #4: la **CAJERA** abre con $500 y la apertura sube → el **GERENTE** la cierra en otro aparato → el POS reinicia con el reloj
-     * atrasado → el primer sondeo trae «cerrada» → se va la red → «Cobrar $80» pide «Abrir caja «Caja principal»». El orden lo da un
-     * contador que sigue desde lo guardado en el disco, no el reloj, y el primer pedido tras reiniciar se numera después de leerlo.
+     * vc-r6 #4 con la salida A: la **CAJERA** abre con $500 y la apertura sube con su foto n.º 6 → el **GERENTE** la cierra en otro
+     * aparato → el POS reinicia (con el reloj atrasado: ya no importa, ordena el n.º del SERVIDOR) → el primer sondeo trae la n.º 7
+     * «cerrada» → se va la red → «Cobrar $80» pide «Abrir caja «Caja principal»».
      */
     @Test
-    fun `tras reiniciar con el reloj atrasado el primer sondeo cerrada gana a la apertura ya subida`() = runTest {
+    fun `tras reiniciar el primer sondeo cerrada con numero mayor gana a la apertura ya subida`() = runTest {
         val disco = mutableMapOf<String, String>()
-        // Lo numerado antes de reiniciar va una hora adelante del reloj de ahora: el reloj del aparato retrocedió.
-        disco["caja_del_aparato_sondeo_$VENUE_ID"] = """{"pedidoEn":${System.currentTimeMillis() + 3_600_000}}"""
         val dao = FakeCashDrawerDao()
         val almacenDelCierre = AlmacenDelCierre()
         val antes = almacenEn(disco)
-        antes.delSondeo(VENUE_ID, principal)
-        repo(dao, antes, client = cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)), almacen = almacenDelCierre)
+        antes.aplicarFoto(VENUE_ID, foto(null, 5))
+        repo(dao, antes, client = cashDrawerClient("/cash-drawer/open" to conFoto(sesionJson("srv-1", aperturaDelServer), "srv-1", 6)), almacen = almacenDelCierre)
             .openSession(50_000)
         // El GERENTE cierra srv-1 en otro aparato y el POS se reinicia.
 
         val despues = almacenEn(disco)
-        val pedido = despues.marcaDelSondeo(VENUE_ID)
-        despues.delSondeo(VENUE_ID, principal, pedidoEn = pedido) // el primer sondeo tras reiniciar: «cerrada»
+        despues.aplicarFoto(VENUE_ID, foto(null, 7)) // el primer sondeo tras reiniciar: «cerrada»
         val repo = repo(dao, despues, almacen = almacenDelCierre) // y se va la red
 
         assertNull(repo.sesionVigenteDeLaCaja(null))
@@ -381,7 +514,7 @@ class PuertaDeLaCajaTest {
         val almacenDelCierre = AlmacenDelCierre()
         val store = almacenEn(disco)
         val repo = repo(dao, store, almacen = almacenDelCierre)
-        store.delSondeo(VENUE_ID, principal) // el GERENTE cerró s1 en otro aparato
+        store.aplicarFoto(VENUE_ID, principal) // el GERENTE cerró s1 en otro aparato
         val puerta = PuertaDelCobro(repo, roles(true))
         assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), puerta.revisar().decision)
 
@@ -399,17 +532,17 @@ class PuertaDeLaCajaTest {
         assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), PuertaDelCobro(trasReiniciar, roles(true)).revisar().decision)
     }
 
-    // MARK: - vc-r7 #3 (founder, ronda 8: «A»): el acuse de «Abrir caja» vale por cuándo SALIÓ la apertura, no por cuándo llegó
+    // MARK: - vc-r7 #3 con la salida A: el acuse de «Abrir caja» vale por su n.º, no por cuándo llegó
 
     /**
-     * La **CAJERA** abre con $500 y la respuesta se demora → mientras viaja, el **GERENTE** firma esa gaveta (srv-1) en otro aparato y
-     * abre otra con $300 (srv-2) → el sondeo, pedido DESPUÉS de que salió la apertura, ya trae srv-2 → llega la respuesta vieja (srv-1)
-     * → se va la red → «Cobrar $80» va a srv-2, la abierta según la respuesta más nueva. No cae en la gaveta firmada ni pide abrir.
+     * La **CAJERA** abre con $500 y la respuesta (foto n.º 6, srv-1) se demora → mientras viaja, el **GERENTE** firma esa gaveta (srv-1)
+     * en otro aparato y abre otra con $300 (srv-2) → el sondeo trae la n.º 8 con srv-2 → llega la respuesta vieja → se va la red →
+     * «Cobrar $80» va a srv-2. No cae en la gaveta firmada ni pide abrir, y la apertura sale de la cola igual (v6, r5 #2).
      */
     @Test
     fun `la respuesta tardia de abrir caja no revive la gaveta que el sondeo ya cambio`() = runTest {
         val dao = FakeCashDrawerDao()
-        val store = almacen().apply { delSondeo(VENUE_ID, principal) }
+        val store = almacen().apply { aplicarFoto(VENUE_ID, principal) }
         val llamadas = mutableListOf<LlamadaCapturada>()
         var demorada = true
         var hayRed = true
@@ -418,15 +551,16 @@ class PuertaDeLaCajaTest {
                 demorada = false
                 // La apertura ya salió y su respuesta viaja: el sondeo, pedido ahora, trae la gaveta que abrió el GERENTE.
                 kotlinx.coroutines.runBlocking {
-                    store.delSondeo(VENUE_ID, principal.copy(abierta = SesionAbierta("srv-2")), pedidoEn = store.marcaDelSondeo(VENUE_ID))
+                    store.aplicarFoto(VENUE_ID, foto("srv-2", 8))
                 }
             }
-            if (hayRed) mapOf("/cash-drawer/open" to (200 to sesionJson("srv-1", aperturaDelServer))) else emptyMap()
+            if (hayRed) mapOf("/cash-drawer/open" to (200 to conFoto(sesionJson("srv-1", aperturaDelServer), "srv-1", 6))) else emptyMap()
         }
         val repo = repo(dao, store, client = cliente)
 
         val adoptada = repo.openSession(50_000) // llega la respuesta vieja
         assertEquals("srv-1", adoptada.id)
+        assertEquals("la foto vieja no frena la apertura", 0, repo.operacionesVivasDelCajon())
         hayRed = false
 
         assertEquals("el cobro va a la gaveta del sondeo, no a la firmada", "srv-2", repo.sesionVigenteDelCobro("PRINCIPAL"))
@@ -484,7 +618,7 @@ class PuertaDeLaCajaTest {
         assertEquals("la gaveta de Room, como hoy", "s1", repo.sesionVigenteDelCobro(null))
         dao.sessions.clear()
 
-        store.delSondeo(VENUE_ID, principal)
+        store.aplicarFoto(VENUE_ID, principal)
         assertEquals(DecisionDeCaja.AvisarCerrada("Caja principal"), PuertaDelCobro(repo, roles(false)).revisar().decision)
     }
 
@@ -515,7 +649,7 @@ class PuertaDeLaCajaTest {
         assertFalse(repo(FakeCashDrawerDao(), sinMarca).aparatoEnNinguna())
         assertFalse("«Más» enseña «Caja» como hoy", RoleManager(almacen.st, sinMarca).aparatoEnNinguna)
 
-        sinMarca.delSondeo(VENUE_ID, ninguna)
+        sinMarca.aplicarFoto(VENUE_ID, ninguna)
         val trasReiniciar = store()
         assertTrue(repo(FakeCashDrawerDao(), trasReiniciar).aparatoEnNinguna())
         assertTrue(RoleManager(almacen.st, trasReiniciar).aparatoEnNinguna)
@@ -526,7 +660,7 @@ class PuertaDeLaCajaTest {
     @Test
     fun `antes de abrir - lo dice el servidor y, si no contesta, sin linea`() = runTest {
         val dao = FakeCashDrawerDao()
-        val store = almacen().apply { delSondeo(VENUE_ID, principal) }
+        val store = almacen().apply { aplicarFoto(VENUE_ID, principal) }
         val conServidor = repo(dao, store, client = cashDrawerClient(
             "/cash-drawer/current" to """{"success":true,"data":null,"caja":{"id":null,"nombre":"Caja principal","ninguna":false},""" +
                 """"efectivoAntesDeAbrir":{"cents":32600,"desde":"2026-12-05T15:11:00.000Z"},"ultimaCerradaId":null}""",
@@ -540,7 +674,7 @@ class PuertaDeLaCajaTest {
 
         assertNull("sin respuesta del SERVIDOR, sin línea", repo(dao, store).efectivoAntesDeAbrir())
 
-        val ningunaStore = almacen().apply { delSondeo(VENUE_ID, ninguna) }
+        val ningunaStore = almacen().apply { aplicarFoto(VENUE_ID, ninguna) }
         assertNull("«Ninguna» no tiene hoja", repo(dao, ningunaStore, client = cashDrawerClient(
             "/cash-drawer/current" to """{"success":true,"data":null,"efectivoAntesDeAbrir":{"cents":32600,"desde":"2026-12-05T15:11:00.000Z"}}""",
         )).efectivoAntesDeAbrir())
@@ -554,7 +688,7 @@ class PuertaDeLaCajaTest {
     @Test
     fun `antes de abrir la hoja usa solo lo que dice el servidor aunque la cola tenga lo mismo`() = runTest {
         val dao = FakeCashDrawerDao()
-        val store = almacen().apply { delSondeo(VENUE_ID, principal) }
+        val store = almacen().apply { aplicarFoto(VENUE_ID, principal) }
         val cola = colaDeCobros(cobros = listOf(
             cobroEncolado("antes", 32_600, createdAt = System.currentTimeMillis() - 1_000).copy(cajaDelCobro = "PRINCIPAL"),
         ))

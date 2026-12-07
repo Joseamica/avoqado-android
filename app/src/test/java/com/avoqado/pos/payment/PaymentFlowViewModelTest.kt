@@ -6737,6 +6737,7 @@ class PaymentFlowViewModelTest {
     private fun conLaCajaDeLaCopia() {
         coEvery { cashDrawerRepository.getOpenSession() } returns cajaAbierta("caja-local")
         every { cashDrawerRepository.idDeCajaParaElServidor("caja-local", "venue-1") } returns "caja-servidor"
+        every { cashDrawerRepository.cajaDelCobroParaElServidor("caja-local", "venue-1") } returns "caja-servidor"
         every { cashDrawerRepository.cajasQueEsperanSuApertura() } returns emptySet()
     }
 
@@ -6854,7 +6855,9 @@ class PaymentFlowViewModelTest {
         // Tras confirmar, la caja abierta ya es otra: el envío conserva la que se leyó al confirmar.
         coEvery { cashDrawerRepository.getOpenSession() } returnsMany listOf(cajaAbierta("caja-local"), cajaAbierta("otra-caja"))
         every { cashDrawerRepository.idDeCajaParaElServidor("caja-local", "venue-1") } returns "caja-servidor"
+        every { cashDrawerRepository.cajaDelCobroParaElServidor("caja-local", "venue-1") } returns "caja-servidor"
         every { cashDrawerRepository.idDeCajaParaElServidor("otra-caja", any()) } returns "otra-servidor"
+        every { cashDrawerRepository.cajaDelCobroParaElServidor("otra-caja", any()) } returns "otra-servidor"
         every { cashDrawerRepository.cajasQueEsperanSuApertura() } returns emptySet()
         alCobrarEnEfectivo(
             Result.success(
@@ -7103,7 +7106,7 @@ class PaymentFlowViewModelTest {
                 enLugarDe = any(), lineasDelTicket = any(), restanteEsperadoCents = null,
             )
         }
-        verify(exactly = 1) { cashDrawerRepository.idDeCajaParaElServidor("caja-local", "venue-1") }
+        verify(exactly = 1) { cashDrawerRepository.cajaDelCobroParaElServidor("caja-local", "venue-1") }
     }
 
     // MARK: - Final fix (F1, I-2): el cobro CON RED de este aparato pone al día la copia de «Pedidos»

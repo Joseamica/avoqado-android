@@ -62,6 +62,9 @@ class HojaDeAbrirCaja(
 
     private var alAbrir: (suspend () -> Unit)? = null
 
+    /** Cómo decidió la puerta la hoja que está abierta: al llegar `/current` se le vuelve a preguntar igual (r2 #3). */
+    private var decidirDeNuevo: (suspend () -> PuertaDelCobro.Revision)? = null
+
     /** La caja con que la puerta pidió abrir (`cajaDelCobro`): la que espera la confirmación del SERVIDOR (vc-r4 #2). */
     private var cajaQueSeAbre: String? = null
 
@@ -104,6 +107,7 @@ class HojaDeAbrirCaja(
             is DecisionDeCaja.PedirAbrir -> {
                 this.alAbrir = alAbrir
                 cajaQueSeAbre = revision.cajaDelCobro
+                decidirDeNuevo = decidir
                 _estado.value = Estado.Pidiendo(llave, d.nombre)
                 cargarLoDeAntes(llave)
                 null
@@ -132,8 +136,28 @@ class HojaDeAbrirCaja(
             }
             val actual = _estado.value as? Estado.Pidiendo ?: return@launch
             if (actual.llave != llave || !actual.revisando) return@launch
+            // Salida A (r2 #3): con lo que trajo `/current` (o vencido su tope) se le vuelve a preguntar a la puerta. Si otra caja ya abrió
+            // la gaveta, la hoja se cierra sola y el cobro sigue, en vez de habilitar «Abrir».
+            if (yaEstaAbierta()) {
+                val ahora = _estado.value as? Estado.Pidiendo
+                if (ahora == null || ahora.llave != llave) return@launch
+                _estado.value = null
+                val sigue = alAbrir
+                alAbrir = null
+                sigue?.invoke()
+                return@launch
+            }
             _estado.value = actual.copy(antes = actual.antes ?: antes, revisando = false)
         }
+    }
+
+    private suspend fun yaEstaAbierta(): Boolean = try {
+        val revision = decidirDeNuevo?.invoke()
+        revision?.decision == DecisionDeCaja.Pasa && (!directoAlServidor || puerta.aperturaEnElServidor(revision.cajaDelCobro))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     fun abrir(fondoCents: Int) {

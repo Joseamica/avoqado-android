@@ -13,7 +13,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -31,6 +30,8 @@ data class CajaDelAparato(
     val nombre: String,
     val ninguna: Boolean = false,
     val abierta: SesionAbierta? = null,
+    /** Salida A (S2): el n.º de la foto del SERVIDOR, en texto decimal; se compara como número. null = SERVIDOR viejo. */
+    val version: String? = null,
 ) {
     /** Cómo viaja en el cuerpo de un cobro (`cajaDelCobro`): la principal va EXPLÍCITA, nunca como `""` ni omitida. */
     val paraElCobro: String get() = when {
@@ -43,19 +44,27 @@ data class CajaDelAparato(
 internal const val CAJA_NINGUNA = "NINGUNA"
 
 /**
- * vc-r5 #5 (founder, ronda 6: «B, un solo dueño en cada cruce»): lo último que contestó el sondeo, con la marca de cuando se PIDIÓ, y
- * las aperturas y cierres de ESTE aparato con la suya, por sucursal y en el disco. vc-r6 #4: las marcas son un CONTADOR que sigue
- * desde la más alta guardada aquí, nunca la hora del aparato (que puede retroceder).
+ * Salida A (hz:de3ca3e4:D1): lo que el aparato guarda de su caja en el disco, por sucursal. La última foto aplicada ([sondeo]; el
+ * nombre se queda para leer lo de antes), las aperturas confirmadas SIN foto con su n.º ([abiertasSinFoto]) y las gavetas confirmadas
+ * como cerradas ([cerradas]). Lo de las versiones anteriores (`pedidoEn`, `aperturas`, `cierres`) se ignora al leer.
  */
 @Serializable
 internal data class MarcasDeLaCaja(
     val sondeo: CajaDelAparato? = null,
-    val pedidoEn: Long = 0L,
-    /** vc-r6 #5: gaveta (su id local o el del servidor) → marca de la apertura propia. Nunca la caja en general. */
-    val aperturas: Map<String, Long> = emptyMap(),
-    /** gaveta → marca del cierre propio. */
-    val cierres: Map<String, Long> = emptyMap(),
+    /** gaveta → `versionDeLaOperacion` de su apertura confirmada sin foto. Gana hasta que se aplique una foto con n.º ≥ ése. */
+    val abiertasSinFoto: Map<String, Long> = emptyMap(),
+    /** Gavetas (id local y del SERVIDOR) cuyo cierre se confirmó: ninguna foto las vuelve a dar por abiertas. */
+    val cerradas: List<String> = emptyList(),
 )
+
+/** De dónde viene una foto de la caja: el sondeo trae además la caja asignada; las demás sólo valen para la caja del aparato. */
+enum class OrigenDeLaFoto { SONDEO, ACUSE, ACTUAL }
+
+/** Qué pasó con una foto. Sólo [SIN_GUARDAR] frena (la operación sigue en la cola); [VIEJA] y [NO_ES_DE_ESTA_CAJA] se ignoran. */
+enum class ResultadoDeLaFoto { GUARDADA, VIEJA, NO_ES_DE_ESTA_CAJA, SIN_GUARDAR }
+
+/** ponytail: tope de gavetas cerradas que se recuerdan; una foto que diga abierta a la 51.ª más vieja ya no llega. */
+private const val TOPE_DE_CERRADAS = 50
 
 /**
  * Lo que este aparato sabe de su caja, por sucursal. Fuentes, en orden de llegada: `deviceTerminal.caja` de los ajustes y luego la
@@ -87,97 +96,110 @@ class CajaDelAparatoStore internal constructor(
      */
     private class Leida(val caja: CajaDelAparato?, val confirmada: Boolean = false)
     private val porSucursal = ConcurrentHashMap<String, Leida>()
+    /** Lo último que de verdad quedó en el disco (I1: el sondeo repite la caja y el disco sólo se escribe si cambia). */
+    private val cajaEscrita = ConcurrentHashMap<String, CajaDelAparato>()
+    private val confirmadaEscrita = ConcurrentHashMap<String, Boolean>()
     private val _cajaDelAparato = MutableStateFlow<CajaDelAparato?>(null)
 
     /** La caja de la sucursal de la sesión, la última que se cargó o actualizó. Sólo datos: hoy ninguna pantalla la pinta. */
     val cajaDelAparato: StateFlow<CajaDelAparato?> = _cajaDelAparato.asStateFlow()
 
     /**
-     * Cuántas respuestas del sondeo llegaron en ESTE proceso, por sucursal (0 = ninguna todavía). Sube en cada [delSondeo], cambie o
-     * no la caja. Lo usan los ajustes, para no pisar con una respuesta vieja lo que el sondeo dijo mientras viajaba (I2).
+     * Salida A (hz:de3ca3e4:D1): el n.º más alto de foto aplicado en ESTE proceso, por sucursal. Una foto con n.º menor es vieja y se
+     * ignora. Vive sólo en memoria: tras reiniciar no hay respuestas viejas en camino.
      */
-    private val respuestasDelSondeo = ConcurrentHashMap<String, Long>()
+    private val versionConocida = ConcurrentHashMap<String, Long>()
 
-    /**
-     * vc-r4 #6: el contador de las marcas. Cada pedido del sondeo ([marcaDelSondeo]) y cada apertura o cierre de ESTE aparato toman la
-     * siguiente. Una respuesta vale por cuándo se PIDIÓ, no por cuándo llegó: la que salió antes de la última apertura o cierre propio
-     * no le gana aunque llegue después. vc-r6 #4 (founder, ronda 7: «A»): es un contador, no la hora del aparato, y sigue desde la marca
-     * más alta guardada en el disco: cada sucursal se lee del disco ([hidratar]) ANTES de numerar nada suyo, también el primer pedido
-     * tras reiniciar. Así lo numerado después de reiniciar siempre va después de lo guardado, aunque el reloj haya retrocedido.
-     */
-    private val reloj = AtomicLong()
+    /** I2: cuántas fotos se aplicaron por sucursal; unos ajustes que salieron antes de la última no la pisan (también sin n.º). */
+    private val fotosAplicadas = ConcurrentHashMap<String, Long>()
+    fun generacion(venueId: String): Long = fotosAplicadas[venueId] ?: 0L
 
-    private fun marca(): Long = reloj.incrementAndGet()
+    /** La última foto aplicada por sucursal, sin su n.º; tras reiniciar, la del disco ([MarcasDeLaCaja.sondeo]). */
+    private val ultimaFoto = ConcurrentHashMap<String, CajaDelAparato>()
+    private val abiertasSinFoto = ConcurrentHashMap<String, Map<String, Long>>()
+    private val cerradas = ConcurrentHashMap<String, List<String>>()
 
-    /** El pedido del sondeo más nuevo que ya contestó, por sucursal (0 = ninguno todavía). */
-    private val ultimoPedidoContestado = ConcurrentHashMap<String, Long>()
-
-    /** La última `cajaDelAparato` que contestó el sondeo, por sucursal; tras reiniciar, la del disco ([MarcasDeLaCaja]). */
-    private val ultimaDelSondeo = ConcurrentHashMap<String, CajaDelAparato>()
-
-    /** vc-r5 #5: las sucursales cuyas marcas ya volvieron del disco en este proceso, y lo último que se escribió de cada una. */
+    /** Las sucursales cuyas marcas ya volvieron del disco en este proceso, y lo último que se escribió de cada una. */
     private val hidratadas = ConcurrentHashMap.newKeySet<String>()
     private val enDisco = ConcurrentHashMap<String, MarcasDeLaCaja>()
-    private val candadoDelDisco = Mutex()
-
-    /** «sucursal|gaveta» → la marca del [reloj] de cuando se guardó (o subió) esa apertura de ESTE aparato (vc-r6 #5). */
-    private val aperturasLocales = ConcurrentHashMap<String, Long>()
-
-    fun generacion(venueId: String): Long = respuestasDelSondeo[venueId] ?: 0L
+    private val candado = Mutex()
 
     /**
-     * Lo último que contestó el sondeo; null = nunca ha contestado (entonces manda Room). vc-r5 #5: también tras reiniciar sin red, de
-     * lo guardado en el disco: una gaveta que cerró otro aparato no revive por estar abierta en Room.
+     * La última foto aplicada; null = nunca llegó una (entonces manda Room). Sobrevive a reiniciar sin red. Una gaveta confirmada
+     * como cerrada ([anotarCerrada]) sale como no abierta: en el SERVIDOR una gaveta cerrada nunca se reabre.
      */
-    suspend fun sondeoContestado(venueId: String): CajaDelAparato? {
+    suspend fun fotoContestada(venueId: String): CajaDelAparato? {
         hidratar(venueId)
-        return ultimaDelSondeo[venueId]
+        val foto = ultimaFoto[venueId] ?: return null
+        val abierta = foto.abierta?.sesionId
+        return if (abierta != null && abierta in cerradas[venueId].orEmpty()) foto.copy(abierta = null) else foto
     }
 
     /**
-     * Este aparato guardó (o acaba de subir) la apertura de la gaveta [sesionId]: gana a lo que dijo el sondeo hasta que conteste un
-     * pedido hecho DESPUÉS (vc-r3 #6, vc-r4 #6). vc-r5 #5: se guarda en el disco y sigue ganando tras reiniciar. vc-r6 #5: la marca es
-     * de ESA gaveta, nunca de la caja en general: al cerrarla, otra fila de Room de la misma caja no hereda su prioridad.
+     * Aplica una foto de la caja con UNA regla: con n.º menor que el conocido de esa sucursal se ignora ([ResultadoDeLaFoto.VIEJA]);
+     * si no, se aplica, se guarda en el disco y el conocido sube. La de un acuse, un 409 o `/current` sólo vale si es de la caja del
+     * aparato (ya confirmada con varias cajas); la del sondeo trae además la caja asignada. Sin n.º (SERVIDOR viejo) se aplica, como
+     * hoy. [ResultadoDeLaFoto.SIN_GUARDAR] = el disco no la guardó: quien la trajo no saca su operación de la cola.
      */
-    suspend fun anotarAperturaLocal(venueId: String, sesionId: String?, enviadaEn: Long? = null) {
-        val id = sesionId?.takeIf { it.isNotBlank() } ?: return
-        if (venueId.isBlank()) return
+    suspend fun aplicarFoto(venueId: String, foto: CajaDelAparato, origen: OrigenDeLaFoto = OrigenDeLaFoto.SONDEO): ResultadoDeLaFoto {
+        if (venueId.isBlank()) return ResultadoDeLaFoto.NO_ES_DE_ESTA_CAJA
         hidratar(venueId)
-        // vc-r7 #3: el acuse de una apertura vale por cuándo SALIÓ ([enviadaEn], de [marcaDelEnvio]), no por cuándo llegó: un sondeo
-        // pedido después de que salió ya la sabe, y una respuesta tardía no le gana.
-        aperturasLocales.merge("$venueId|$id", enviadaEn ?: marca()) { a, b -> maxOf(a, b) }
-        escribirMarcas(venueId)
+        if (origen != OrigenDeLaFoto.SONDEO) {
+            val asignada = cargar(venueId)?.takeIf { porSucursal[venueId]?.confirmada == true }
+            if (asignada == null || asignada.ninguna != foto.ninguna || normal(asignada.id) != normal(foto.id)) {
+                return ResultadoDeLaFoto.NO_ES_DE_ESTA_CAJA
+            }
+        }
+        val caja = foto.copy(version = null)
+        return candado.withLock {
+            val n = foto.version?.toLongOrNull()
+            if (n != null) {
+                if (n < (versionConocida[venueId] ?: Long.MIN_VALUE)) return@withLock ResultadoDeLaFoto.VIEJA
+                versionConocida[venueId] = n
+                abiertasSinFoto.computeIfPresent(venueId) { _, m -> m.filterValues { it > n } }
+            }
+            ultimaFoto[venueId] = caja
+            fotosAplicadas.merge(venueId, 1L, Long::plus)
+            val laCaja = guardar(venueId, caja, confirmada = true)
+            if (escribirMarcas(venueId) && laCaja) ResultadoDeLaFoto.GUARDADA else ResultadoDeLaFoto.SIN_GUARDAR
+        }
     }
-
-    /** ¿Ningún pedido del sondeo hecho después de que este aparato guardó o subió la apertura de la gaveta [sesionId] ha contestado? */
-    suspend fun aperturaLocalGana(venueId: String, sesionId: String): Boolean {
-        hidratar(venueId)
-        return aperturasLocales["$venueId|$sesionId"]?.let { it > ultimoContestado(venueId) } == true
-    }
-
-    /** «sucursal|sesión» → la marca del [reloj] de cuando este aparato cerró (o subió el cierre de) esa gaveta. */
-    private val cierresLocales = ConcurrentHashMap<String, Long>()
 
     /**
-     * vc-r3-final #1, simétrico a [anotarAperturaLocal]: este aparato cerró (o acaba de subir el cierre de) la gaveta [sesionId]. Un
-     * «abierta [sesionId]» del sondeo pedido ANTES ya no vale, aunque llegue después (vc-r4 #6), hasta que conteste un pedido hecho
-     * después. vc-r5 #5: se guarda en el disco y sigue ganando tras reiniciar.
+     * Un acuse (o 409) de apertura SIN foto: la gaveta [gaveta] queda «confirmada, n.º [n]» en el disco y gana a la foto hasta que se
+     * aplique una con n.º ≥ [n]. Sin [n] (SERVIDOR viejo, o falló su lectura), o si ya se aplicó una foto ≥ [n], no nace. `false` =
+     * el disco no la guardó: la apertura no sale de la cola.
      */
-    suspend fun anotarCierreLocal(venueId: String, sesionId: String?) {
-        val id = sesionId?.takeIf { it.isNotBlank() } ?: return
-        if (venueId.isBlank()) return
+    suspend fun anotarAperturaSinFoto(venueId: String, gaveta: String, n: Long?): Boolean {
+        if (n == null || venueId.isBlank() || gaveta.isBlank()) return true
         hidratar(venueId)
-        cierresLocales["$venueId|$id"] = marca()
-        escribirMarcas(venueId)
+        return candado.withLock {
+            if ((versionConocida[venueId] ?: Long.MIN_VALUE) >= n) return@withLock true
+            abiertasSinFoto.merge(venueId, mapOf(gaveta to n)) { a, b -> a + b }
+            escribirMarcas(venueId)
+        }
     }
 
-    /** ¿Ningún pedido del sondeo hecho después de que este aparato cerró o subió el cierre de [sesionId] ha contestado? */
-    suspend fun cierreLocalGana(venueId: String, sesionId: String): Boolean {
+    /** ¿Alguna de las gavetas [ids] tiene su apertura confirmada sin foto, todavía sin una foto más nueva? */
+    suspend fun aperturaSinFotoGana(venueId: String, ids: Collection<String>): Boolean {
         hidratar(venueId)
-        return cierresLocales["$venueId|$sesionId"]?.let { it > ultimoContestado(venueId) } == true
+        val vivas = abiertasSinFoto[venueId] ?: return false
+        return ids.any { it in vivas }
     }
 
-    private fun ultimoContestado(venueId: String): Long = ultimoPedidoContestado[venueId] ?: 0L
+    /**
+     * El cierre de la gaveta [ids] (su id local y el del SERVIDOR) se confirmó: ninguna foto la vuelve a dar por abierta. Se escribe
+     * ANTES de sacar el cierre de la cola; `false` = el disco no la guardó y el cierre se queda.
+     */
+    suspend fun anotarCerrada(venueId: String, ids: Collection<String>): Boolean {
+        val nuevas = ids.filter { it.isNotBlank() }.distinct()
+        if (venueId.isBlank() || nuevas.isEmpty()) return true
+        hidratar(venueId)
+        return candado.withLock {
+            cerradas[venueId] = (cerradas[venueId].orEmpty() - nuevas.toSet() + nuevas).takeLast(TOPE_DE_CERRADAS)
+            escribirMarcas(venueId)
+        }
+    }
 
     private fun publicar(venueId: String, caja: CajaDelAparato?) {
         val actual = sucursalActual()
@@ -214,107 +236,85 @@ class CajaDelAparatoStore internal constructor(
         val guardada = runCatching { leer(llave(venueId))?.let { json.decodeFromString(CajaDelAparato.serializer(), it) } }.getOrNull()
         // Lo guardado antes de esta marca (o sin ella) no está confirmado: la siguiente respuesta del sondeo lo confirma.
         val confirmada = guardada != null && runCatching { leer(llaveConfirmada(venueId)) == "1" }.getOrDefault(false)
-        porSucursal.putIfAbsent(venueId, Leida(guardada, confirmada))
+        if (porSucursal.putIfAbsent(venueId, Leida(guardada, confirmada)) == null) {
+            guardada?.let { cajaEscrita.putIfAbsent(venueId, it) }
+            if (guardada != null) confirmadaEscrita.putIfAbsent(venueId, confirmada)
+        }
         return porSucursal[venueId]?.caja.also { publicar(venueId, it) }
     }
 
     /**
-     * `deviceTerminal.caja` de los ajustes: no trae la gaveta, así que se conserva la que había si es la MISMA caja.
-     *
-     * [generacionAlPedir] = [generacion] cuando salió la petición de ajustes (I2): si mientras viajaba llegó una respuesta del
-     * sondeo, ésa es más nueva y la de los ajustes no se aplica. null = no se sabe (se aplica, como antes).
+     * `deviceTerminal.caja` de los ajustes: no trae la gaveta, así que se conserva la que había si es la MISMA caja. Salida A: una vez
+     * que en este proceso se aplicó una foto con n.º de esa sucursal, los ajustes ya no cambian la caja asignada (su respuesta pudo
+     * salir antes); antes de eso siembran, como hoy.
      */
     suspend fun deAjustes(
         venueId: String,
         id: String?,
         nombre: String,
         ninguna: Boolean,
+        /** [generacion] cuando salió la petición de ajustes (I2): si mientras viajaba se aplicó una foto, ésta ya es vieja. */
         generacionAlPedir: Long? = null,
         /** `deviceTerminal.caja.efectiva`; null = no se sabe (no cambia lo confirmado). */
         efectiva: Boolean? = null,
     ) {
-        if (generacionAlPedir != null && generacionAlPedir != generacion(venueId)) return
-        val antes = if (porSucursal.containsKey(venueId)) porSucursal[venueId]?.caja else cargar(venueId)
-        val misma = antes != null && antes.ninguna == ninguna && antes.id == id
-        val estabaConfirmada = porSucursal[venueId]?.confirmada == true
-        val confirmada = when {
-            efectiva == false -> false // la ficha dice otra caja que el SERVIDOR no le aplica: fuera de varias cajas
-            efectiva == true && (ninguna || !id.isNullOrBlank()) -> true // una extra o «Ninguna» sólo llega con varias cajas
-            else -> estabaConfirmada // la principal: lo mismo dentro y fuera de varias cajas, no decide
-        }
-        guardar(venueId, CajaDelAparato(id = id, nombre = nombre, ninguna = ninguna, abierta = if (misma) antes?.abierta else null), confirmada)
-    }
-
-    /**
-     * vc-r4 #6: la marca del pedido del sondeo de [venueId] que está por salir. Se toma ANTES de pedir y vuelve en [delSondeo]. vc-r6 #4:
-     * primero lee del disco las marcas de esa sucursal, para que el primer pedido tras reiniciar quede después de todo lo guardado.
-     */
-    suspend fun marcaDelSondeo(venueId: String): Long {
-        hidratar(venueId)
-        return marca()
-    }
-
-    /** vc-r7 #3: la marca de una apertura de este aparato que está por salir al SERVIDOR; vuelve en [anotarAperturaLocal] al adoptarla. */
-    suspend fun marcaDelEnvio(venueId: String): Long = marcaDelSondeo(venueId)
-
-    /**
-     * La `cajaDelAparato` del sondeo: la verdad más nueva, gaveta incluida. Llega en cada vuelta (~15–20 s). [pedidoEn] es la
-     * [marcaDelSondeo] de cuando se pidió (vc-r4 #6); null = pedido ahora.
-     */
-    suspend fun delSondeo(venueId: String, caja: CajaDelAparato, pedidoEn: Long? = null) {
         if (venueId.isBlank()) return
-        hidratar(venueId)
-        respuestasDelSondeo.merge(venueId, 1L, Long::plus)
-        ultimoPedidoContestado.merge(venueId, pedidoEn ?: marca()) { a, b -> maxOf(a, b) }
-        ultimaDelSondeo[venueId] = caja
-        guardar(venueId, caja, confirmada = true)
-        // vc-r5 #5: al disco sólo si cambió o si una marca propia es más nueva que lo escrito (el sondeo se repite cada ~15–20 s).
-        val escrito = enDisco[venueId]
-        if (escrito == null || escrito.sondeo != caja || marcasPropias(venueId).any { it > escrito.pedidoEn }) escribirMarcas(venueId)
+        val antes = if (porSucursal.containsKey(venueId)) porSucursal[venueId]?.caja else cargar(venueId)
+        candado.withLock {
+            if (versionConocida.containsKey(venueId)) return@withLock
+            if (generacionAlPedir != null && generacionAlPedir != generacion(venueId)) return@withLock
+            val misma = antes != null && antes.ninguna == ninguna && antes.id == id
+            val estabaConfirmada = porSucursal[venueId]?.confirmada == true
+            val confirmada = when {
+                efectiva == false -> false // la ficha dice otra caja que el SERVIDOR no le aplica: fuera de varias cajas
+                efectiva == true && (ninguna || !id.isNullOrBlank()) -> true // una extra o «Ninguna» sólo llega con varias cajas
+                else -> estabaConfirmada // la principal: lo mismo dentro y fuera de varias cajas, no decide
+            }
+            guardar(venueId, CajaDelAparato(id = id, nombre = nombre, ninguna = ninguna, abierta = if (misma) antes?.abierta else null), confirmada)
+        }
     }
 
-    /** vc-r5 #5: la primera vez por sucursal en este proceso, lo que contestó el sondeo y las marcas propias vuelven del disco. */
+    /** La primera vez por sucursal en este proceso, la última foto y las marcas vuelven del disco (lo de memoria, más nuevo, gana). */
     private suspend fun hidratar(venueId: String) {
         if (venueId.isBlank() || venueId in hidratadas) return
         val d = runCatching { leer(llaveDeLasMarcas(venueId))?.let { json.decodeFromString(MarcasDeLaCaja.serializer(), it) } }.getOrNull()
         if (d != null) {
-            d.sondeo?.let { ultimaDelSondeo.putIfAbsent(venueId, it) }
-            ultimoPedidoContestado.merge(venueId, d.pedidoEn) { a, b -> maxOf(a, b) }
-            d.aperturas.forEach { (k, v) -> aperturasLocales.merge("$venueId|$k", v) { a, b -> maxOf(a, b) } }
-            d.cierres.forEach { (k, v) -> cierresLocales.merge("$venueId|$k", v) { a, b -> maxOf(a, b) } }
-            // vc-r6 #4: el contador sigue desde lo más alto guardado: lo que se marque de aquí en adelante va después.
-            val mayor = maxOf(d.pedidoEn, d.aperturas.values.maxOrNull() ?: 0L, d.cierres.values.maxOrNull() ?: 0L)
-            reloj.accumulateAndGet(mayor) { a, b -> maxOf(a, b) }
+            d.sondeo?.let { ultimaFoto.putIfAbsent(venueId, it.copy(version = null)) }
+            if (d.abiertasSinFoto.isNotEmpty()) abiertasSinFoto.merge(venueId, d.abiertasSinFoto) { enMemoria, delDisco -> delDisco + enMemoria }
+            if (d.cerradas.isNotEmpty()) cerradas.merge(venueId, d.cerradas) { enMemoria, delDisco -> (delDisco + enMemoria).distinct() }
             enDisco.putIfAbsent(venueId, d)
         }
         hidratadas.add(venueId)
     }
 
-    private fun marcasPropias(venueId: String): List<Long> =
-        (aperturasLocales.entries + cierresLocales.entries).filter { it.key.startsWith("$venueId|") }.map { it.value }
-
-    /** Escribe lo último del sondeo y las marcas propias que todavía ganan (las de antes del último pedido ya no ganan nunca). */
-    private suspend fun escribirMarcas(venueId: String) {
-        candadoDelDisco.withLock {
-            val hasta = ultimoContestado(venueId)
-            fun vivas(de: Map<String, Long>) = de.filter { (k, v) -> k.startsWith("$venueId|") && v > hasta }.mapKeys { it.key.substringAfter('|') }
-            val d = MarcasDeLaCaja(ultimaDelSondeo[venueId], hasta, vivas(aperturasLocales), vivas(cierresLocales))
-            runCatching { escribir(llaveDeLasMarcas(venueId), json.encodeToString(MarcasDeLaCaja.serializer(), d)) }
-                .onSuccess { enDisco[venueId] = d }
-        }
+    /** Escribe la última foto y las marcas si cambiaron (el sondeo repite la misma cada ~15–20 s). `false` = el disco no la guardó. */
+    private suspend fun escribirMarcas(venueId: String): Boolean {
+        val d = MarcasDeLaCaja(ultimaFoto[venueId], abiertasSinFoto[venueId].orEmpty(), cerradas[venueId].orEmpty())
+        if (enDisco[venueId] == d) return true
+        return runCatching { escribir(llaveDeLasMarcas(venueId), json.encodeToString(MarcasDeLaCaja.serializer(), d)) }
+            .onSuccess { enDisco[venueId] = d }
+            .isSuccess
     }
 
-    /** I1: el disco se escribe sólo cuando la caja CAMBIA (el sondeo la repite en cada vuelta y el archivo se reescribe entero). */
-    private suspend fun guardar(venueId: String, caja: CajaDelAparato, confirmada: Boolean) {
-        if (venueId.isBlank()) return
-        val antes = porSucursal[venueId]
-        val igual = antes?.caja == caja
-        val mismaMarca = antes?.confirmada == confirmada
+    /**
+     * I1: el disco se escribe sólo cuando la caja CAMBIA (el sondeo la repite en cada vuelta y el archivo se reescribe entero).
+     * `false` = algo que cambió no se guardó.
+     */
+    private suspend fun guardar(venueId: String, caja: CajaDelAparato, confirmada: Boolean): Boolean {
+        if (venueId.isBlank()) return true
         porSucursal[venueId] = Leida(caja, confirmada)
         publicar(venueId, caja)
-        if (!igual) runCatching { escribir(llave(venueId), json.encodeToString(CajaDelAparato.serializer(), caja)) }
-        if (!mismaMarca) runCatching { escribir(llaveConfirmada(venueId), if (confirmada) "1" else "0") }
+        // Se compara con lo que de verdad quedó en el disco, no con la memoria: tras una escritura fallida, la siguiente reintenta.
+        val laCaja = cajaEscrita[venueId] == caja ||
+            runCatching { escribir(llave(venueId), json.encodeToString(CajaDelAparato.serializer(), caja)) }
+                .onSuccess { cajaEscrita[venueId] = caja }.isSuccess
+        val laMarca = confirmadaEscrita[venueId] == confirmada ||
+            runCatching { escribir(llaveConfirmada(venueId), if (confirmada) "1" else "0") }
+                .onSuccess { confirmadaEscrita[venueId] = confirmada }.isSuccess
+        return laCaja && laMarca
     }
+
+    private fun normal(id: String?) = id?.takeIf { it.isNotBlank() }
 
     private fun llave(venueId: String) = "caja_del_aparato_$venueId"
 

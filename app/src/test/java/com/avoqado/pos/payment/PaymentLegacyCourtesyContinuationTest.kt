@@ -82,6 +82,7 @@ class PaymentLegacyCourtesyContinuationTest {
             every { f.storage.venuePermissions } answers { permissions }
             every { f.outbox.contextoDeSesionQ15() } answers { epoch }
             every { f.drawer.idDeCajaParaElServidor(BOX, Q16PrecioCapturadoTest.VENUE) } returns BOX
+            every { f.drawer.cajaDelCobroParaElServidor(BOX, Q16PrecioCapturadoTest.VENUE) } returns BOX
             coEvery { f.dao.insertRawSqlQ16(any()) } answers { save(firstArg()); Unit }
             coEvery { f.dao.findByIdQ15(any()) } answers { read(firstArg()) }
             coEvery { f.dao.findForVenue(any(), any()) } coAnswers {

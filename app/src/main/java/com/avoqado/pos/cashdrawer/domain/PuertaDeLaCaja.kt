@@ -46,27 +46,26 @@ object PuertaDeLaCaja {
     private fun nombreDe(caja: CajaDelAparato) = caja.nombre.takeIf { it.isNotBlank() } ?: "Caja principal"
 
     /**
-     * La sesión (gaveta) vigente de la caja [cajaId] (null = la principal), vc-r2 #8, vc-r3 #1 y #6:
-     * - una apertura de ESTE aparato guardada después de la última respuesta del sondeo, o todavía en la cola, gana
-     *   ([aperturaLocalGana]) hasta la siguiente respuesta que llegue después de subirla;
-     * - si no, manda el sondeo cuando ya contestó y habla de ESA caja: su `abierta` (la de Room sólo si es la misma: [esLaDeRoom]);
-     * - si el sondeo no ha contestado o habla de otra caja, Room;
-     * - vc-r3-final #1: si este aparato cerró la gaveta que el sondeo dice abierta DESPUÉS de esa respuesta (cierre en la cola, o
-     *   subido sin respuesta nueva: [cierreLocalGana]), ese «abierta» ya no vale y manda Room.
+     * La sesión (gaveta) vigente de la caja [cajaId] (null = la principal). Salida A (hz:de3ca3e4:D1):
+     * - la gaveta propia de Room gana SÓLO mientras su apertura sigue sin confirmar en la cola, o se confirmó SIN foto y todavía no
+     *   llega una foto con su n.º ([propiaGana]);
+     * - si no, manda la última foto aplicada cuando habla de ESA caja: su `abierta` (la de Room sólo si es la misma: [esLaDeRoom]);
+     * - si no hay foto o habla de otra caja, Room;
+     * - si este aparato cerró la gaveta que la foto dice abierta y ese cierre sigue en la cola ([cierrePropioGana]), manda Room.
      */
     fun sesionVigente(
         cajaId: String?,
-        sondeo: CajaDelAparato?,
+        foto: CajaDelAparato?,
         sesionEnRoom: String?,
-        aperturaLocalGana: Boolean,
-        cierreLocalGana: Boolean = false,
+        propiaGana: Boolean,
+        cierrePropioGana: Boolean = false,
         esLaDeRoom: (String) -> Boolean = { it == sesionEnRoom },
     ): String? {
-        if (sesionEnRoom != null && aperturaLocalGana) return sesionEnRoom
-        if (sondeo == null || sondeo.ninguna || normal(sondeo.id) != normal(cajaId)) return sesionEnRoom
-        val delSondeo = sondeo.abierta?.sesionId?.takeIf { it.isNotBlank() } ?: return null
-        if (cierreLocalGana) return sesionEnRoom
-        return if (sesionEnRoom != null && esLaDeRoom(delSondeo)) sesionEnRoom else delSondeo
+        if (sesionEnRoom != null && propiaGana) return sesionEnRoom
+        if (foto == null || foto.ninguna || normal(foto.id) != normal(cajaId)) return sesionEnRoom
+        val deLaFoto = foto.abierta?.sesionId?.takeIf { it.isNotBlank() } ?: return null
+        if (cierrePropioGana) return sesionEnRoom
+        return if (sesionEnRoom != null && esLaDeRoom(deLaFoto)) sesionEnRoom else deLaFoto
     }
 
     private fun normal(id: String?) = id?.takeIf { it.isNotBlank() }

@@ -41,6 +41,7 @@ class CajaDeLaVentaEnElReplayTest {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val falso = f.arrancar()
             every { f.drawer.idDeCajaParaElServidor("caja-A-local", any()) } returns "srv-A"
+            every { f.drawer.cajaDelCobroParaElServidor("caja-A-local", any()) } returns "srv-A"
             val key = f.venta("venta-A", caja = "caja-A-local")
             f.service.primera()
             f.service.stop()
@@ -61,6 +62,7 @@ class CajaDeLaVentaEnElReplayTest {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val falso = f.arrancar()
             every { f.drawer.idDeCajaParaElServidor("caja-A-local", any()) } returns "srv-A"
+            every { f.drawer.cajaDelCobroParaElServidor("caja-A-local", any()) } returns "srv-A"
             f.importeLibre("rapida-A", 5_000, caja = "caja-A-local")
             f.service.primera()
             f.service.stop()
@@ -75,6 +77,7 @@ class CajaDeLaVentaEnElReplayTest {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val falso = f.arrancar()
             every { f.drawer.idDeCajaParaElServidor("caja-sin-alias", any()) } returns null
+            every { f.drawer.cajaDelCobroParaElServidor("caja-sin-alias", any()) } returns null
             f.venta("venta-A", caja = "caja-sin-alias")
             f.service.primera()
             f.service.stop()
@@ -93,7 +96,7 @@ class CajaDeLaVentaEnElReplayTest {
 
             assertFalse(falso.de("orders").single().has("cashDrawerSessionId"))
             assertFalse(falso.de("pay").single().has("cashDrawerSessionId"))
-            coVerify(exactly = 0) { f.drawer.idDeCajaParaElServidor(any(), any()) }
+            coVerify(exactly = 0) { f.drawer.cajaDelCobroParaElServidor(any(), any()) }
         }
     }
 

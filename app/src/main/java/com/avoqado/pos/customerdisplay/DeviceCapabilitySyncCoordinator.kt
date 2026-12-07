@@ -687,8 +687,6 @@ class DeviceCapabilitySyncCoordinator internal constructor(
         // ConnectivityInterceptor cambie serverReachable=false y despierte el
         // loop cancelando este tick. Si el PUT fuera primero, esa cancelación
         // podría impedir leer/aplicar una intención ya creada.
-        // vc-r4 #6: la marca de ESTE pedido, antes de que salga: su respuesta no le gana a una apertura o un cierre propio posterior.
-        val pedidoDelSondeo = cajaDelAparatoStore?.marcaDelSondeo(session.venueId)
         val pollOutcome = remote.fetchDisplayModeRequest(session.venueId)
         currentCoroutineContext().ensureActive()
         // La terminal y el sobre del poll (huellas, capacidad, «repórtame») cuando el poll sí respondió.
@@ -736,7 +734,7 @@ class DeviceCapabilitySyncCoordinator internal constructor(
             // `payments:read` no gana ningún 403 por cada apertura o cierre de su caja.
             signals.cajaDelAparato?.let { caja ->
                 try {
-                    cajaDelAparatoStore?.delSondeo(session.venueId, caja, pedidoEn = pedidoDelSondeo)
+                    cajaDelAparatoStore?.aplicarFoto(session.venueId, caja) // salida A: una foto con n.º menor que el conocido se ignora
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (_: Exception) {

@@ -5,6 +5,8 @@ import com.avoqado.pos.cashdrawer.data.CAJA_NINGUNA
 import com.avoqado.pos.cashdrawer.data.CAJA_PRINCIPAL
 import com.avoqado.pos.cashdrawer.data.CajaDelAparato
 import com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore
+import com.avoqado.pos.cashdrawer.data.OrigenDeLaFoto
+import com.avoqado.pos.cashdrawer.data.ResultadoDeLaFoto
 import com.avoqado.pos.cashdrawer.data.SesionAbierta
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
@@ -67,7 +69,7 @@ class CajaDelAparatoTest {
     @Test
     fun `la caja sobrevive a reiniciar la app sin red`() = runBlocking {
         val disco = Disco()
-        almacen(disco).delSondeo("v1", barra)
+        almacen(disco).aplicarFoto("v1", barra)
 
         val trasReiniciar = almacen(disco)
         assertEquals(barra, trasReiniciar.de("v1"))
@@ -78,7 +80,7 @@ class CajaDelAparatoTest {
     @Test
     fun `los ajustes conservan la gaveta si es la misma caja y la sueltan si cambia`() = runBlocking {
         val store = almacen(Disco())
-        store.delSondeo("v1", barra)
+        store.aplicarFoto("v1", barra)
         store.deAjustes("v1", "caja-barra", "Barra", ninguna = false)
         assertEquals(barra.abierta, store.de("v1")?.abierta)
         store.deAjustes("v1", null, "Caja principal", ninguna = false)
@@ -93,20 +95,20 @@ class CajaDelAparatoTest {
         val escrituras = mutableListOf<String>()
         // vc-r3-final #3: la marca «confirmada» va en su propia llave; aquí se cuentan las escrituras de la caja.
         val store = CajaDelAparatoStore(leer = { null }, escribir = { k, _ -> if (k == "caja_del_aparato_v1") escrituras += k })
-        store.delSondeo("v1", barra)
-        store.delSondeo("v1", barra)
+        store.aplicarFoto("v1", barra)
+        store.aplicarFoto("v1", barra)
         assertEquals(1, escrituras.size)
-        store.delSondeo("v1", barra.copy(abierta = null))
+        store.aplicarFoto("v1", barra.copy(abierta = null))
         assertEquals("la gaveta cerrada sí es un cambio", 2, escrituras.size)
         assertEquals("cada vuelta cuenta como respuesta aunque no cambie", 3L, store.generacion("v1"))
     }
 
-    /** I2: sale /settings, llega el sondeo «Barra», llega la respuesta vieja de /settings «principal» → queda Barra. */
+    /** I2 (SERVIDOR sin n.º): sale /settings, llega el sondeo «Barra», llega la respuesta vieja de /settings «principal» → queda Barra. */
     @Test
     fun `I2 una respuesta vieja de los ajustes no pisa la caja que dijo el sondeo mientras viajaba`() = runBlocking {
         val store = almacen(Disco())
         val alPedir = store.generacion("v1")
-        store.delSondeo("v1", barra)
+        store.aplicarFoto("v1", barra)
         store.deAjustes("v1", null, "Caja principal", ninguna = false, generacionAlPedir = alPedir)
         assertEquals(barra, store.de("v1"))
         // Una petición que salió DESPUÉS de esa respuesta sí se aplica.
@@ -114,13 +116,123 @@ class CajaDelAparatoTest {
         assertEquals(CajaDelAparato(id = null, nombre = "Caja principal"), store.de("v1"))
     }
 
+    // MARK: - Salida A (hz:de3ca3e4:D1): la foto con número
+
+    private fun foto(n: Long, abierta: String? = "ses-B", caja: CajaDelAparato = barra) =
+        caja.copy(abierta = abierta?.let { SesionAbierta(it) }, version = n.toString())
+
+    @Test
+    fun `A1 una foto con numero menor que el conocido se ignora`() = runBlocking {
+        val store = almacen(Disco())
+        assertEquals(ResultadoDeLaFoto.GUARDADA, store.aplicarFoto("v1", foto(8, abierta = null)))
+        assertEquals(ResultadoDeLaFoto.VIEJA, store.aplicarFoto("v1", foto(7, abierta = "ses-B")))
+        assertNull("la vieja no revive la gaveta", store.fotoContestada("v1")?.abierta)
+        assertEquals("el mismo número se aplica", ResultadoDeLaFoto.GUARDADA, store.aplicarFoto("v1", foto(8, abierta = "ses-C")))
+        assertEquals("ses-C", store.fotoContestada("v1")?.abierta?.sesionId)
+        assertNull("el número no se guarda en la caja", store.de("v1")?.version)
+    }
+
+    @Test
+    fun `A1 el numero se compara como numero y no como texto`() = runBlocking {
+        val store = almacen(Disco())
+        store.aplicarFoto("v1", foto(9))
+        assertEquals(ResultadoDeLaFoto.GUARDADA, store.aplicarFoto("v1", foto(10, abierta = null)))
+    }
+
+    @Test
+    fun `A1 la foto de un acuse sólo vale para la caja del aparato`() = runBlocking {
+        val store = almacen(Disco())
+        assertEquals(
+            "sin varias cajas confirmadas no hay caja del aparato",
+            ResultadoDeLaFoto.NO_ES_DE_ESTA_CAJA, store.aplicarFoto("v1", foto(3), OrigenDeLaFoto.ACUSE),
+        )
+        store.aplicarFoto("v1", foto(4, abierta = null)) // el sondeo confirma Barra
+        val otra = CajaDelAparato(id = "caja-terraza", nombre = "Terraza", version = "5", abierta = SesionAbierta("ses-T"))
+        assertEquals(ResultadoDeLaFoto.NO_ES_DE_ESTA_CAJA, store.aplicarFoto("v1", otra, OrigenDeLaFoto.ACUSE))
+        assertEquals("caja-barra", store.de("v1")?.id)
+        assertEquals(ResultadoDeLaFoto.GUARDADA, store.aplicarFoto("v1", foto(5), OrigenDeLaFoto.ACTUAL))
+        assertEquals("ses-B", store.fotoContestada("v1")?.abierta?.sesionId)
+    }
+
+    @Test
+    fun `A1 si el disco no la guarda la foto sale SIN_GUARDAR`() = runBlocking {
+        var falla = false
+        val store = CajaDelAparatoStore(leer = { null }, escribir = { _, _ -> if (falla) throw java.io.IOException("disco lleno") })
+        store.aplicarFoto("v1", foto(1, abierta = null))
+        falla = true
+        assertEquals(ResultadoDeLaFoto.SIN_GUARDAR, store.aplicarFoto("v1", foto(2), OrigenDeLaFoto.ACUSE))
+    }
+
+    @Test
+    fun `A1 sin numero (SERVIDOR viejo) la foto se aplica como hoy`() = runBlocking {
+        val store = almacen(Disco())
+        store.aplicarFoto("v1", foto(5, abierta = null))
+        assertEquals(ResultadoDeLaFoto.GUARDADA, store.aplicarFoto("v1", barra))
+        assertEquals("ses-B", store.fotoContestada("v1")?.abierta?.sesionId)
+    }
+
+    @Test
+    fun `A1 los ajustes ya no cambian la caja tras una foto con numero`() = runBlocking {
+        val store = almacen(Disco())
+        store.deAjustes("v1", null, "Caja principal", ninguna = false)
+        assertEquals("antes de la foto siembran", null, store.de("v1")?.id)
+        store.aplicarFoto("v1", foto(4))
+        store.deAjustes("v1", null, "Caja principal", ninguna = false)
+        assertEquals("caja-barra", store.de("v1")?.id)
+    }
+
+    @Test
+    fun `A1 una gaveta cerrada no la revive ninguna foto, ni tras reiniciar`() = runBlocking {
+        val disco = Disco()
+        val store = almacen(disco)
+        store.aplicarFoto("v1", foto(4))
+        assertTrue(store.anotarCerrada("v1", listOf("ses-B", "local-B")))
+        assertNull(store.fotoContestada("v1")?.abierta)
+        store.aplicarFoto("v1", foto(5)) // foto que salió antes del cierre pero con número mayor
+        assertNull("X cerrada no revive", store.fotoContestada("v1")?.abierta)
+        assertNull("sobrevive a reiniciar", almacen(disco).fotoContestada("v1")?.abierta)
+        store.aplicarFoto("v1", foto(6, abierta = "ses-Y"))
+        assertEquals("una gaveta nueva sí se ve", "ses-Y", store.fotoContestada("v1")?.abierta?.sesionId)
+    }
+
+    @Test
+    fun `A1 apertura confirmada sin foto gana hasta una foto con numero mayor o igual`() = runBlocking {
+        val disco = Disco()
+        val store = almacen(disco)
+        store.aplicarFoto("v1", foto(4, abierta = null))
+        assertTrue(store.anotarAperturaSinFoto("v1", "ses-A", 6))
+        assertTrue(store.aperturaSinFotoGana("v1", listOf("ses-A")))
+        assertTrue("sobrevive a reiniciar", almacen(disco).aperturaSinFotoGana("v1", listOf("ses-A")))
+        store.aplicarFoto("v1", foto(5, abierta = null))
+        assertTrue("una foto menor que N no la quita", store.aperturaSinFotoGana("v1", listOf("ses-A")))
+        store.aplicarFoto("v1", foto(6, abierta = null))
+        assertFalse("una foto con N ya manda", store.aperturaSinFotoGana("v1", listOf("ses-A")))
+    }
+
+    @Test
+    fun `A1 apertura sin foto no nace sin numero ni si ya se aplico una foto mayor`() = runBlocking {
+        val store = almacen(Disco())
+        store.aplicarFoto("v1", foto(9, abierta = null))
+        assertTrue(store.anotarAperturaSinFoto("v1", "ses-A", 8))
+        assertFalse(store.aperturaSinFotoGana("v1", listOf("ses-A")))
+        assertTrue(store.anotarAperturaSinFoto("v1", "ses-B", null))
+        assertFalse(store.aperturaSinFotoGana("v1", listOf("ses-B")))
+    }
+
+    @Test
+    fun `A1 si el disco no guarda la apertura sin foto se dice`() = runBlocking {
+        val store = CajaDelAparatoStore(leer = { null }, escribir = { _, _ -> throw java.io.IOException("disco lleno") })
+        assertFalse(store.anotarAperturaSinFoto("v1", "ses-A", 3))
+        assertFalse(store.anotarCerrada("v1", listOf("ses-A")))
+    }
+
     /** M6: la caja de OTRA sucursal se guarda, pero no se publica como «la caja del aparato». */
     @Test
     fun `M6 el StateFlow sólo publica la caja de la sucursal de la sesion`() = runBlocking {
         val disco = Disco()
         val store = CajaDelAparatoStore(leer = { disco.datos[it] }, escribir = { k, v -> disco.datos[k] = v }, sucursalActual = { "v1" })
-        store.delSondeo("v1", barra)
-        store.delSondeo("v2", CajaDelAparato(id = null, nombre = "Caja principal"))
+        store.aplicarFoto("v1", barra)
+        store.aplicarFoto("v2", CajaDelAparato(id = null, nombre = "Caja principal"))
         assertEquals(barra, store.cajaDelAparato.value)
         assertEquals("la de la otra sucursal sí queda guardada", "Caja principal", store.de("v2")?.nombre)
         assertEquals(barra, store.cajaDelAparato.value)

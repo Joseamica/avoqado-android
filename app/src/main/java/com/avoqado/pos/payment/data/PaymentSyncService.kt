@@ -1563,7 +1563,7 @@ class PaymentSyncService @Inject constructor(
      */
     private fun cajaDelCobroParaElServidor(payment: PendingPaymentEntity, venueId: String): String? =
         payment.cashDrawerSessionId?.takeIf { it.isNotBlank() }
-            ?.let { cajon.idDeCajaParaElServidor(it, venueId) }
+            ?.let { cajon.cajaDelCobroParaElServidor(it, venueId) }
             ?.takeIf { it.isNotBlank() && it.length <= LARGO_MAXIMO_DE_LA_CAJA }
 
     private suspend fun resolveMissingOrderId(payment: PendingPaymentEntity, venueId: String, cajaParaElServidor: String?): OrderResolution {

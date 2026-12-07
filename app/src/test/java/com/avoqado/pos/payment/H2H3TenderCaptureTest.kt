@@ -569,7 +569,9 @@ class H2H3TenderCaptureTest {
         assertEquals("Abrir caja «Caja principal»", hoja.titulo)
         assertNull("prellenado: ninguno (D6 quitó el recordatorio)", hoja.antes)
         assertFalse("girar la pantalla", viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
-        coVerify(exactly = 1) { puerta.revisar() }
+        advanceUntilIdle()
+        // Salida A (r2 #3): la hoja le vuelve a preguntar a la puerta UNA vez al llegar lo de `/current`; girar no agrega otra.
+        coVerify(exactly = 2) { puerta.revisar() }
         coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) }
         assertTrue(rows.isEmpty())
 
@@ -720,6 +722,7 @@ class H2H3TenderCaptureTest {
     private fun conGavetaQueCambiaAlEnviar() {
         coEvery { cashDrawerRepository.getOpenSession() } answers { sesionLocal(gavetaAbierta, openedAt = 1L) }
         every { cashDrawerRepository.idDeCajaParaElServidor(any(), any()) } answers { gavetaAbierta = "drawer-B"; firstArg() }
+        every { cashDrawerRepository.cajaDelCobroParaElServidor(any(), any()) } answers { gavetaAbierta = "drawer-B"; firstArg() }
         coEvery {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
                 importeAceptadoCents = any(), capturaPrevia = any(), lineasDelTicket = any(), cashDrawerSessionId = any(),

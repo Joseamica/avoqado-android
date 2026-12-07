@@ -459,9 +459,7 @@ class SecureStorage @Inject constructor(
      * subiría sin su caja. Ver `CashDrawerRepository.idDeCajaParaElServidor`.
      */
     fun drawerSessionAliasesJson(venueId: String): String? = prefs.getString("drawerSessionAliases.$venueId", null)
-    fun setDrawerSessionAliasesJson(venueId: String, value: String?) {
-        prefs.edit().putString("drawerSessionAliases.$venueId", value).commit()
-    }
+    fun setDrawerSessionAliasesJson(venueId: String, value: String?) = guardarDelCajon("drawerSessionAliases.$venueId", value)
 
     /**
      * Cajas que este aparato contó y cerró, pero cuyo cierre ya lo había firmado OTRO aparato (el servidor contestó 404 al

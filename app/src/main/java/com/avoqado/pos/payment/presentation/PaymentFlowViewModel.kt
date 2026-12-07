@@ -6078,7 +6078,10 @@ class PaymentFlowViewModel @Inject constructor(
                 val orderId = ordenCapturada
                 if (orderId != null) {
                     val subtotal = total - tipCapturado
-                    val payResult = orderRepository.recordCashPayment(
+                    // Salida A (#6): como los otros dos caminos del efectivo, el cobro no sale antes que la apertura de su caja: si
+                    // ésta sigue en la cola, va a la cola detrás de ella (el `onFailure` de abajo lo encola; sin pedido que encolar,
+                    // sale en línea con la llave de su apertura, que el SERVIDOR resuelve).
+                    val payResult = if (permiteColaCapturada && pedidoCapturado != null && laCajaEsperaSuApertura(cajaCapturada)) Result.failure(CajaEsperandoSuApertura()) else orderRepository.recordCashPayment(
                         orderId = orderId,
                         amount = subtotal,
                         staffId = empleadoCapturado,
@@ -6090,7 +6093,7 @@ class PaymentFlowViewModel @Inject constructor(
                         capturedVenueId = venueCapturado,
                         lineasDelTicket = papel?.copia(subtotal),
                         // vc-r7 #2: la gaveta capturada al confirmar, con el id del servidor (como en `processCashPayment`).
-                        cashDrawerSessionId = runCatching { cashDrawerRepository.idDeCajaParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()?.takeIf { it.isNotBlank() },
+                        cashDrawerSessionId = runCatching { cashDrawerRepository.cajaDelCobroParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()?.takeIf { it.isNotBlank() },
                         cajaDelCobro = cajaDelAparato,
                     )
                     payResult.fold(
@@ -6408,7 +6411,7 @@ class PaymentFlowViewModel @Inject constructor(
                     // D12 (Codex r1 #4): la caja va con el id del servidor desde el PRIMER envío, traducida UNA vez. Leerla nunca detiene
                     // el cobro: si falla, va sin caja. vc-r7 #2: también en línea (`/pay` y `/fast`): la gaveta del toque, no la que el
                     // SERVIDOR tenga abierta al recibirlo. «Ninguna» no tiene gaveta: no viaja.
-                    val cajaParaElServidor = runCatching { cashDrawerRepository.idDeCajaParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()?.takeIf { it.isNotBlank() }
+                    val cajaParaElServidor = runCatching { cashDrawerRepository.cajaDelCobroParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()?.takeIf { it.isNotBlank() }
 
                     if (cart != null && valesCapturados != null) {
                         // Corrección del agregado 4: con el billete en la mano, la orden de ESTOS vales se cobra aunque ya haya otra venta.
