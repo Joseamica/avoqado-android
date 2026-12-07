@@ -2,15 +2,18 @@ package com.avoqado.pos.inventory
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.inventory.data.EnvioDeConteo
 import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.data.SIN_VENUE
+import com.avoqado.pos.inventory.data.contadoHaceMs
 import com.avoqado.pos.inventory.data.model.StockCountItem
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -88,8 +91,128 @@ class InventoryRepositoryConteoTest {
         assertEquals(94.0, repo.stockItems.value.single().onHand, 0.0)
     }
 
+    /**
+     * hz:a66e7173:D6 (Codex r1): lo mismo con la lista «Conteos». La lectura de al entrar, si llegaba DESPUÉS de la que se hace
+     * al confirmar, regresaba la lista vieja y el conteo recién confirmado desaparecía.
+     */
     @Test
-    fun `P1 enviarAvance manda solo id y counted por linea, con JSON de verdad`() = runBlocking {
+    fun `una consulta vieja de conteos que llega tarde no pisa la mas reciente`() = runBlocking {
+        fun conteos(vararg ids: String) = ids.joinToString(",", prefix = "{\"success\":true,\"counts\":[", postfix = "]}") { "{\"id\":\"$it\",\"status\":\"COMPLETED\"}" }
+        server.enqueue(MockResponse().setBody(conteos("c1")).setBodyDelay(600, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setBody(conteos("c2", "c1")))
+
+        val vieja = async(Dispatchers.Default) { repo.fetchStockCounts() }
+        server.takeRequest(2, TimeUnit.SECONDS)
+        repo.fetchStockCounts()
+        vieja.await()
+
+        assertEquals(listOf("c2", "c1"), repo.stockCounts.value.map { it.id })
+    }
+
+    private fun listaDeConteos(vararg ids: String) =
+        ids.joinToString(",", prefix = "{\"success\":true,\"counts\":[", postfix = "]}") { "{\"id\":\"$it\",\"status\":\"COMPLETED\"}" }
+
+    /**
+     * Codex r2 (D6): con «gana la última pedida», si la consulta más nueva FALLABA, la respuesta buena de la anterior se tiraba y
+     * el conteo recién confirmado no aparecía. La más nueva que falla no tira lo que la anterior sí trajo.
+     */
+    @Test
+    fun `una consulta de conteos mas nueva que falla no tira la lista que trajo la anterior`() = runBlocking {
+        server.enqueue(MockResponse().setBody(listaDeConteos("c2", "c1")).setBodyDelay(400, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setResponseCode(500))
+
+        val anterior = async(Dispatchers.Default) { repo.fetchStockCounts() }
+        server.takeRequest(2, TimeUnit.SECONDS)
+        val nueva = repo.fetchStockCounts()
+
+        assertTrue(nueva.isFailure)
+        assertTrue(anterior.await().isSuccess)
+        assertEquals(listOf("c2", "c1"), repo.stockCounts.value.map { it.id })
+    }
+
+    /**
+     * El caso inverso (Codex r3): la que FALLA es la anterior, y la mas nueva ya trajo la lista. Quien pidio la anterior (el
+     * cierre de un conteo) lee la lista en cuanto regresa: con la respuesta a la vista no puede salir «no se pudo comprobar».
+     */
+    @Test
+    fun `una consulta de conteos que falla despues de que llego una mas nueva deja leer la lista`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(500).setHeadersDelay(400, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setBody(listaDeConteos("c2", "c1")))
+
+        val anterior = async(Dispatchers.Default) { repo.fetchStockCounts() }
+        server.takeRequest(2, TimeUnit.SECONDS)
+        val nueva = repo.fetchStockCounts()
+
+        assertTrue(nueva.isSuccess)
+        assertTrue(anterior.await().isSuccess)
+        assertEquals(listOf("c2", "c1"), repo.stockCounts.value.map { it.id })
+    }
+
+    /** Lo mismo con las existencias (Codex r2, D7): la relectura del selector que falla no tira la de al entrar al conteo. */
+    @Test
+    fun `una consulta de existencias mas nueva que falla no tira lo que trajo la anterior`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"success":true,"items":[{"id":"p-1","name":"Agua","onHand":94}]}""").setBodyDelay(400, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setResponseCode(500))
+
+        val anterior = async(Dispatchers.Default) { repo.fetchStockOverview() }
+        server.takeRequest(2, TimeUnit.SECONDS)
+        repo.fetchStockOverview()
+        anterior.await()
+
+        assertEquals(94.0, repo.stockItems.value.single().onHand, 0.0)
+    }
+
+    /** Y con los insumos. */
+    @Test
+    fun `una consulta de insumos mas nueva que falla no tira lo que trajo la anterior`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"success":true,"rawMaterials":[{"id":"rm-1","name":"Aceite","onHand":94}]}""").setBodyDelay(400, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setResponseCode(500))
+
+        val anterior = async(Dispatchers.Default) { repo.fetchRawMaterials() }
+        server.takeRequest(2, TimeUnit.SECONDS)
+        repo.fetchRawMaterials()
+        anterior.await()
+
+        assertEquals(94.0, repo.countableRawMaterials.value.single().onHand, 0.0)
+    }
+
+    /** Una lectura de conteos que venía en camino al cambiar de sucursal regresa como fallo y no deja la lista de la anterior. */
+    @Test
+    fun `una lectura de conteos en camino al cambiar de sucursal regresa sin dejar nada`() = runBlocking {
+        server.enqueue(MockResponse().setBody(listaDeConteos("c1")).setBodyDelay(400, TimeUnit.MILLISECONDS))
+        val enCamino = async(Dispatchers.Default) { repo.fetchStockCounts() }
+        server.takeRequest(2, TimeUnit.SECONDS)
+        repo.clearCache()
+
+        assertTrue(withTimeout(5_000) { enCamino.await() }.isFailure)
+        assertTrue(repo.stockCounts.value.isEmpty())
+    }
+
+    /**
+     * hz:a66e7173:D7 (Codex r1): al cambiar de sucursal se quedaban los insumos de la anterior y «Agregar artículos» los ofrecía.
+     * Se van con el resto, y una lectura de la sucursal anterior que venía en camino no los regresa.
+     */
+    @Test
+    fun `al cambiar de sucursal se van los insumos y una lectura en camino de la anterior no los regresa`() = runBlocking {
+        fun insumos(enMano: Int) = """{"success":true,"rawMaterials":[{"id":"rm-1","name":"Aceite","onHand":$enMano}]}"""
+        server.enqueue(MockResponse().setBody(insumos(96)))
+        repo.fetchRawMaterials()
+        server.takeRequest(2, TimeUnit.SECONDS)
+        assertTrue(repo.isRawMaterial("rm-1"))
+
+        server.enqueue(MockResponse().setBody(insumos(96)).setBodyDelay(600, TimeUnit.MILLISECONDS))
+        val enCamino = async(Dispatchers.Default) { repo.fetchRawMaterials() }
+        server.takeRequest(2, TimeUnit.SECONDS)
+        repo.clearCache()
+        assertTrue(repo.countableRawMaterials.value.isEmpty())
+        enCamino.await()
+
+        assertTrue(repo.countableRawMaterials.value.isEmpty())
+        assertTrue(!repo.isRawMaterial("rm-1"))
+    }
+
+    @Test
+    fun `P1 enviarAvance manda id y counted por linea (y nada mas si no hay hora legible), con JSON de verdad`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true}"""))
         val r = repo.enviarAvance("c1", listOf(StockCountItem(id = "l1", productId = "p", productName = "x", counted = 2.5, countedAt = "t")))
         assertEquals(200, r.code)
@@ -109,6 +232,63 @@ class InventoryRepositoryConteoTest {
         )
         assertTrue("en el JSON crudo: $crudo", crudo.contains("\"counted\":2.5"))
         assertTrue("sin nota no viaja la llave note", !body.has("note"))
+        assertTrue("con una hora ilegible no viaja contadoHaceMs", !body.getJSONArray("items").getJSONObject(0).has("contadoHaceMs"))
+    }
+
+    @Test
+    fun `D10 cada linea viaja con hace cuanto se conto, como numero y sin hora legible la llave no viaja`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true}"""))
+        val haceDiezMin = java.time.Instant.now().minusSeconds(600).toString()
+        repo.enviarAvance(
+            "c1",
+            listOf(
+                StockCountItem(id = "l1", productId = "p", productName = "x", counted = 10.0, countedAt = haceDiezMin),
+                StockCountItem(id = "l2", productId = "q", productName = "y", counted = 3.0, countedAt = "no-es-hora"),
+            ),
+        )
+        val items = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("items")
+        val conHora = items.getJSONObject(0)
+        assertTrue("contadoHaceMs viaja como numero", conHora.get("contadoHaceMs") is Number)
+        val edad = conHora.getLong("contadoHaceMs")
+        assertTrue("diez minutos, medidos con el reloj del aparato: $edad", edad in 600_000L..660_000L)
+        assertTrue("sin hora legible no se inventa una edad", !items.getJSONObject(1).has("contadoHaceMs"))
+    }
+
+    // hz:fadcb147:D35 — el número viaja en el PUT y en el cancel; sin número el cuerpo no cambia (las llaves no viajan).
+    @Test
+    fun `D35 el avance, el final y el descarte llevan writeId y writeSeq y sin numero no viajan`() = runBlocking {
+        val envio = EnvioDeConteo("c1", "cabcdefghijklmnopqrstuvwx", base = 4, seq = 3)
+        repeat(4) { server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true,"revision":5}""")) }
+
+        repo.enviarAvance("venue-1", "c1", emptyList(), 4, envio)
+        val avance = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("cabcdefghijklmnopqrstuvwx", avance.getString("writeId"))
+        assertEquals(3, avance.getInt("writeSeq"))
+        assertEquals(4, avance.getInt("expectedRevision"))
+
+        repo.enviarFinal("venue-1", "c1", emptyList(), "nota", 4, envio)
+        val final = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("cabcdefghijklmnopqrstuvwx", final.getString("writeId"))
+        assertEquals(3, final.getInt("writeSeq"))
+
+        repo.cancelStockCount("venue-1", "c1", 4, envio)
+        val cancel = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("cabcdefghijklmnopqrstuvwx", cancel.getString("writeId"))
+        assertEquals(3, cancel.getInt("writeSeq"))
+        assertEquals(4, cancel.getInt("expectedRevision"))
+
+        repo.enviarAvance("venue-1", "c1", emptyList(), 4)
+        val sinNumero = JSONObject(server.takeRequest().body.readUtf8())
+        assertTrue(!sinNumero.has("writeId") && !sinNumero.has("writeSeq"))
+    }
+
+    @Test
+    fun `D10 contadoHaceMs es una duracion acotada a cero y nula sin hora`() {
+        val ahora = java.time.Instant.parse("2026-12-02T16:30:00Z")
+        assertEquals(600_000L, contadoHaceMs("2026-12-02T16:20:00Z", ahora))
+        assertEquals(0L, contadoHaceMs("2026-12-02T16:40:00Z", ahora))
+        assertEquals(null, contadoHaceMs(null, ahora))
+        assertEquals(null, contadoHaceMs("t", ahora))
     }
 
     @Test

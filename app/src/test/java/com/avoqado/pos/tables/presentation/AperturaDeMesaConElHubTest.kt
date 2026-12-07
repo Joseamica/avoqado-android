@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.tables.escribeConLaCola
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.lan.Apertura
@@ -53,7 +54,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AperturaDeMesaConElHubTest {
     @get:Rule val main = MainDispatcherRule(StandardTestDispatcher())
-    private val repository = mockk<TableServiceRepository>(relaxed = true)
+    private val repository = mockk<TableServiceRepository>(relaxed = true).escribeConLaCola()
     private val hub = mockk<LanHubService>(relaxed = true)
     private val storage = mockk<SecureStorage>(relaxed = true)
     private val session = TableSession()
@@ -126,7 +127,7 @@ class AperturaDeMesaConElHubTest {
 
     @Test fun `p21 sin red no se pudo guardar la mesa en el aparato - el ticket se termina una vez`() = runTest {
         coEvery { repository.openTable(any(), any(), any()) } returns Result.failure(java.io.IOException("sin red"))
-        coEvery { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws
+        coEvery { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws
             java.io.IOException("disco lleno")
         val subject = vm()
         try {
@@ -287,7 +288,9 @@ class AperturaDeMesaConElHubTest {
     @Test fun `comprometida sin red - cerrar la hoja durante la escritura no la abandona - abre, navega y el ticket termina despues`() = runTest {
         coEvery { repository.openTable(any(), any(), any()) } returns Result.failure(java.io.IOException("sin red"))
         val escritura = CompletableDeferred<String>()
-        coEvery { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        var horaEnLaCola: Long? = null
+        coEvery { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            horaEnLaCola = arg(5)
             escritura.await()
         }
         val subject = vm()
@@ -295,7 +298,7 @@ class AperturaDeMesaConElHubTest {
         try {
             subject.selectTable(mesaB.id)
             subject.openTableAndStartOrdering(mesaB, 2) { navego++ }; runCurrent()
-            coVerify(exactly = 1) { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
 
             subject.selectTable(null)
             assertEquals("la mesa sigue declarada por su ticket mientras se escribe", 1, vivos.size)
@@ -304,7 +307,9 @@ class AperturaDeMesaConElHubTest {
             assertEquals("t-B", session.current()?.tableId)
             assertTrue(session.current()?.isProvisional == true)
             assertEquals(1, navego)
-            coVerify(exactly = 1) { repository.markTableOccupiedLocally("t-B", 2, venue) }
+            // Colores de mesa por tiempo: la tarjeta cuenta desde la MISMA hora que viaja en el OPEN_TABLE.
+            assertTrue(horaEnLaCola != null)
+            coVerify(exactly = 1) { repository.markTableOccupiedLocally("t-B", 2, venue, any(), horaEnLaCola, any()) }
             unTicketTerminadoUnaVez()
             assertEquals("terminó con la sesión ya declarando t-B", "t-B", mesaAlTerminar[tickets.single().id])
             assertEquals(TableActionState.Idle, subject.actionState.value)
@@ -389,14 +394,14 @@ class AperturaDeMesaConElHubTest {
     @Test fun `r2-H3 sin red, con la escritura retenida entra a otra mesa y sale - la mesa queda ocupada en el plano, sin activar ni navegar`() = runTest {
         coEvery { repository.openTable(any(), any(), any()) } returns Result.failure(java.io.IOException("sin red"))
         val escritura = CompletableDeferred<String>()
-        coEvery { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
             escritura.await()
         }
         val subject = vm()
         var navego = 0
         try {
             subject.openTableAndStartOrdering(mesaB, 2) { navego++ }; runCurrent()
-            coVerify(exactly = 1) { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
 
             subject.startOrdering(m13Ocupada) {}; runCurrent()
             assertEquals("m13", session.current()?.tableId)
@@ -407,7 +412,7 @@ class AperturaDeMesaConElHubTest {
             assertEquals(0, navego)
             // El OPEN_TABLE ya está en la cola y abrirá la cuenta al reproducirse: el plano dice la verdad.
             coVerify(exactly = 1) {
-                repository.markTableOccupiedLocally("t-B", 2, venue, match { it != null && it.tableId == "t-B" && it.isProvisional })
+                repository.markTableOccupiedLocally("t-B", 2, venue, match { it != null && it.tableId == "t-B" && it.isProvisional }, any(), any())
             }
             assertEquals(TableActionState.Idle, subject.actionState.value)
             unTicketTerminadoUnaVez()
@@ -450,8 +455,8 @@ class AperturaDeMesaConElHubTest {
 
             respuesta.complete(Result.failure(java.io.IOException("sin red"))); advanceUntilIdle()
             assertNull(session.current())
-            coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
-            coVerify(exactly = 0) { repository.markTableOccupiedLocally(any(), any(), any()) }
+            coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { repository.markTableOccupiedLocally(any(), any(), any(), any(), any(), any()) }
             assertEquals(TableActionState.Idle, subject.actionState.value)
         } finally { subject.viewModelScope.cancel() }
     }

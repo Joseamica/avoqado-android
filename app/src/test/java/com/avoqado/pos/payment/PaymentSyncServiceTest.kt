@@ -2,6 +2,7 @@ package com.avoqado.pos.payment
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.database.PaymentSyncStatus
@@ -210,7 +211,7 @@ class PaymentSyncServiceTest {
         // como 401 (no gasta reintentos); ahora llega como SesionSinRenovar (un IOException). Si
         // contara como corte de red cualquiera, 10 parpadeos mandarían un cobro en efectivo YA
         // cobrado a cuarentena.
-        val call = mockk<okhttp3.Call>()
+        val call = llamadaFalsa()
         every { client.newCall(any()) } returns call
         every { call.execute() } throws com.avoqado.pos.core.data.network.SesionSinRenovar("red:UnknownHostException")
         // Con su prueba de captura (Q15): sin ella la cola lo retiene antes de llegar a la red.
@@ -346,6 +347,61 @@ class PaymentSyncServiceTest {
             "un 5xx es transitorio y debe reintentarse: $result",
             result is PaymentSyncService.OrderResolution.RetryableFailure,
         )
+    }
+
+    // hz:77672fb6:D2 (Codex D14 r1 #5): al recrear la venta de un efectivo encolado, un 408/429 o un 4xx de un INTERMEDIARIO
+    // (portal cautivo, proxy, túnel caído) no dice nada de la venta: se reintenta con la MISMA llave (el pedido congelado lleva su
+    // externalId), nunca a revisión. Igual que `handleSyncResult` ya hacía con el /pay.
+
+    @Test
+    fun `P2 un 5xx al recrear no es del camino`() {
+        val r = PaymentSyncService.classifyOrderCreation(503, "upstream down")
+        assertEquals(PaymentSyncService.OrderResolution.RetryableFailure("Order recreate server error (503)", delCamino = false), r)
+    }
+
+    @Test
+    fun `P1 recrear la orden con 408 se reintenta, no va a revision`() {
+        val result = PaymentSyncService.classifyOrderCreation(408, """{"message":"Request Timeout"}""", "application/json", null)
+        assertTrue("408 es transitorio y del camino: $result", (result as? PaymentSyncService.OrderResolution.RetryableFailure)?.delCamino == true)
+    }
+
+    @Test
+    fun `P1 recrear la orden con 429 se reintenta, no va a revision`() {
+        val result = PaymentSyncService.classifyOrderCreation(429, """{"message":"Too Many Requests"}""", "application/json", null)
+        assertTrue("429 es transitorio: $result", result is PaymentSyncService.OrderResolution.RetryableFailure)
+    }
+
+    @Test
+    fun `P1 recrear la orden con un 4xx de intermediario se reintenta`() {
+        val html = PaymentSyncService.classifyOrderCreation(403, "<!DOCTYPE html><html>Portal</html>", "text/html; charset=utf-8", null)
+        val ngrok = PaymentSyncService.classifyOrderCreation(404, "Tunnel not found", "text/plain", "ERR_NGROK_3200")
+        val vacio = PaymentSyncService.classifyOrderCreation(400, "", null, null)
+        assertTrue("HTML de un portal: $html", html is PaymentSyncService.OrderResolution.RetryableFailure)
+        assertTrue("túnel caído: $ngrok", ngrok is PaymentSyncService.OrderResolution.RetryableFailure)
+        assertTrue("cuerpo vacío: $vacio", vacio is PaymentSyncService.OrderResolution.RetryableFailure)
+    }
+
+    @Test
+    fun `P1 recrear la orden con un rechazo de negocio de la API sigue yendo a revision`() {
+        val result = PaymentSyncService.classifyOrderCreation(
+            400, """{"success":false,"message":"Producto inexistente"}""", "application/json; charset=utf-8", null, "c0rr3l4c10n")
+        assertTrue("un 4xx JSON de la API es permanente: $result", result is PaymentSyncService.OrderResolution.PermanentFailure)
+    }
+
+    // Codex r1 #1: un proxy que contesta 404 con SU propio JSON (o con texto que empieza con «[») no trae X-Correlation-ID, que el
+    // SERVIDOR pone en cada respuesta (D14): no dice nada de la venta.
+    @Test
+    fun `P1 recrear la orden con JSON de un intermediario sin la marca del servidor se reintenta`() {
+        val json = PaymentSyncService.classifyOrderCreation(404, """{"error":"upstream not found"}""", "application/json", null, null)
+        val corchete = PaymentSyncService.classifyOrderCreation(403, "[proxy] upstream blocked", "text/plain", null, null)
+        assertTrue("JSON sin X-Correlation-ID: $json", json is PaymentSyncService.OrderResolution.RetryableFailure)
+        assertTrue("texto con corchete: $corchete", corchete is PaymentSyncService.OrderResolution.RetryableFailure)
+    }
+
+    @Test
+    fun `P2 recrear la orden con 401 sigue pausando la cola sin gastar intento`() {
+        val result = PaymentSyncService.classifyOrderCreation(401, "", null, null)
+        assertEquals(PaymentSyncService.OrderResolution.AuthExpired, result)
     }
 
     // MARK: - Count tracking

@@ -15,7 +15,9 @@ import com.avoqado.pos.maquina.TEXTO_SIN_PERMISO
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.PrinterConnectionType
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
+import com.avoqado.pos.printing.presentation.AYUDA_IMPRESORA_GENERICA
 import com.avoqado.pos.printing.presentation.PINES_DEL_CAJON
+import com.avoqado.pos.printing.presentation.TEXTO_IMPRESORA_GENERICA
 import com.avoqado.pos.printing.presentation.esteAparato
 import com.avoqado.pos.printing.presentation.rolesConfigurables
 import com.avoqado.pos.settings.domain.EnElPanelWeb
@@ -285,6 +287,7 @@ private fun palabrasDeImpresoras(ctx: ContextoDeAjustes): List<String> {
         "Tabla de acentos",
         "Déjala en Normal salvo que los acentos salgan como símbolos (CAFETER═A). Imprime la página de prueba: trae una línea " +
             "con acentos por cada tabla. Elige aquí la que salga bien.",
+        TEXTO_IMPRESORA_GENERICA, AYUDA_IMPRESORA_GENERICA,
         "Impresión automática", "Imprimir recibos automáticamente", "Imprimir comandas automáticamente",
         "Abrir cajón en ventas de efectivo", "Conector del cajón",
         "Elige el conector que indica el cable de tu cajón; el 2 es el más común. Si eliges el equivocado, el cajón no abre o " +

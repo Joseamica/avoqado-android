@@ -79,12 +79,22 @@ class SecureStorage @Inject constructor(
     private val plainPrefs: SharedPreferences =
         context.getSharedPreferences("avoqado_prefs", Context.MODE_PRIVATE)
 
+    /**
+     * hz:4e87da3e:D3: el `sid` que el `init` no pudo cerrar en el disco; esta corrida no lo da por sesión abierta. Declarado ANTES
+     * del `init`: Kotlin inicializa en orden y un `= null` después borraría lo que el `init` escribió.
+     */
+    @Volatile
+    private var sidCerradoAlArrancar: String? = null
+
     init {
         // hz:5e806e4b:D7 (Codex código r1 #2): la app murió a media entrada de otra persona, DESPUÉS de que el SERVIDOR dijo «esta
         // sesión la cerró un relevo» y ANTES de instalar a quien entraba. Si la sesión guardada es la que el SERVIDOR cerró, se cierra
         // al arrancar, como habría hecho `terminarRelevo`: nadie abre el candado con el PIN local de alguien que ya está fuera.
         prefs.getString(KEY_SID_RECHAZADO_POR_RELEVO, null)?.let { rechazado ->
             if (rechazado == com.avoqado.pos.bloqueo.sidDelToken(accessToken)) clearSession()
+            // hz:4e87da3e:D3: si el disco no dejó cerrar (WINDOWS restaura lo anterior al fallar), en ESTA corrida tampoco se entra
+            // como quien el SERVIDOR ya cerró: [isLoggedIn] la da por cerrada. El siguiente arranque vuelve a intentar el cierre.
+            if (rechazado == com.avoqado.pos.bloqueo.sidDelToken(accessToken)) sidCerradoAlArrancar = rechazado
             soltarMarcaDeRelevoSiYaNoEsLaSesion()
         }
     }
@@ -111,6 +121,15 @@ class SecureStorage @Inject constructor(
 
     fun clearPendingCustomerAssignment(pending: PendingCustomerAssignment): Boolean =
         prefs.edit().remove(customerAssignmentKey(pending.actorId, pending.venueId, pending.paymentId)).commit()
+
+    /** Un texto suelto por llave (preferencias del aparato, no dinero: `apply()`). `null` borra. */
+    fun leerTexto(llave: String): String? = prefs.getString(llave, null)
+
+    fun guardarTexto(llave: String, valor: String?) {
+        val e = prefs.edit()
+        if (valor == null) e.remove(llave) else e.putString(llave, valor)
+        e.apply()
+    }
 
     private fun customerAssignmentKey(actorId: String, venueId: String, paymentId: String) =
         "pendingCustomerAssignment.$actorId.$venueId.$paymentId"
@@ -309,6 +328,14 @@ class SecureStorage @Inject constructor(
         }
     }
 
+    /** Colores de mesa por tiempo: `{ ajuste, tablesVersion }` de la sucursal, en el texto que arma `TableServiceRepository`. */
+    fun coloresDeMesa(venueId: String): String? = prefs.getString("tableTimeColors.$venueId", null)
+
+    /** Falla (no se traga) si no se pudo escribir: quien llama deja la versión de mesas desconocida. */
+    fun guardarColoresDeMesa(venueId: String, json: String) {
+        check(prefs.edit().putString("tableTimeColors.$venueId", json).commit()) { "No se pudieron guardar los colores de mesa" }
+    }
+
     /**
      * Sucursales donde el servidor contestó que la merma no está en el plan (403 con `featureCode`).
      * Lo escribe y lo lee `BloqueoDeMermaPorPlan`; no se borra al cerrar sesión.
@@ -396,8 +423,24 @@ class SecureStorage @Inject constructor(
      * cuesta unos milisegundos en un camino que ya iba a tocar la red; la cola del cajón es lo
      * único de esta clase que se escribe en el camino del dinero.
      */
-    fun setPendingDrawerOpsJson(venueId: String, value: String?) {
-        prefs.edit().putString("pendingDrawerOps.$venueId", value).commit()
+    fun setPendingDrawerOpsJson(venueId: String, value: String?) = guardarDelCajon("pendingDrawerOps.$venueId", value)
+
+    /** El disco no guardó una marca del cajón ni al segundo intento ([guardarDelCajon]). */
+    class NoSeGuardoEnDisco(llave: String) : IllegalStateException("No se pudo guardar «$llave» en el disco")
+
+    /**
+     * hz:211a4ce9:D3: la cola y las marcas del cajón se escriben con `commit()` y se USA su resultado. Si da `false` se intenta
+     * una vez más; si vuelve a fallar, la memoria regresa a lo que había (en ANDROID, `SharedPreferences` ya trae el valor nuevo
+     * aunque el disco no lo haya guardado; en WINDOWS `PreferenciasEnArchivo` ya lo regresa sola) y se lanza [NoSeGuardoEnDisco]:
+     * quien llama no sigue como si se hubiera guardado. Así, en las dos, lo que se relee es lo que hay en el disco.
+     */
+    private fun guardarDelCajon(llave: String, valor: String?) {
+        // Codex r1 #6: un valor anterior que no se puede descifrar no frena la escritura (quien lo lee ya lo trata como vacío).
+        val antes = runCatching { prefs.getString(llave, null) }.getOrNull()
+        if (prefs.edit().putString(llave, valor).commit()) return
+        if (prefs.edit().putString(llave, valor).commit()) return
+        prefs.edit().putString(llave, antes).commit()
+        throw NoSeGuardoEnDisco(llave)
     }
 
     /**
@@ -419,6 +462,21 @@ class SecureStorage @Inject constructor(
     fun setDrawerSessionAliasesJson(venueId: String, value: String?) {
         prefs.edit().putString("drawerSessionAliases.$venueId", value).commit()
     }
+
+    /**
+     * Cajas que este aparato contó y cerró, pero cuyo cierre ya lo había firmado OTRO aparato (el servidor contestó 404 al
+     * cierre, hz:de3ca3e4:D1), POR VENUE (JSON), con la marca de si el cajero ya vio el aviso. Aparte de Room: el historial
+     * reescribe la fila de la caja con el corte del otro aparato, y la marca no puede irse con ella.
+     */
+    fun drawerClosedElsewhereJson(venueId: String): String? = prefs.getString("drawerClosedElsewhere.$venueId", null)
+    fun setDrawerClosedElsewhereJson(venueId: String, value: String?) = guardarDelCajon("drawerClosedElsewhere.$venueId", value)
+
+    /**
+     * Cajas cuyo cierre el SERVIDOR confirmó con el 200 corto del reintento (sin importes ni movimientos), POR VENUE (JSON): su
+     * corte sigue «por confirmar» hasta que el historial traiga el oficial (hz:de3ca3e4:D1). Aparte de la cola: el cierre ya salió.
+     */
+    fun drawerCortesPorVerificarJson(venueId: String): String? = prefs.getString("drawerCortesPorVerificar.$venueId", null)
+    fun setDrawerCortesPorVerificarJson(venueId: String, value: String?) = guardarDelCajon("drawerCortesPorVerificar.$venueId", value)
 
     var venuePermissions: List<String>
         get() {
@@ -854,7 +912,8 @@ class SecureStorage @Inject constructor(
     // MARK: - Login helpers
 
     val isLoggedIn: Boolean
-        get() = accessToken != null && userId != null
+        get() = accessToken != null && userId != null &&
+            (sidCerradoAlArrancar == null || com.avoqado.pos.bloqueo.sidDelToken(accessToken) != sidCerradoAlArrancar)
 
     @Synchronized
     fun saveLogin(

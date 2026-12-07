@@ -3,6 +3,7 @@ package com.avoqado.pos.tables.domain
 import androidx.compose.runtime.Immutable
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.FloorPlanPayload
+import com.avoqado.pos.tables.data.TableTimeColors
 import java.text.Collator
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -213,16 +214,22 @@ object FloorLayoutBuilder {
         tabs.firstOrNull { it.key == remembered }?.key ?: tabs.firstOrNull()?.key
 
     /** «Mesa 7, ocupada, 12 minutos» — lo que dice un lector de pantalla al tocar una mesa (spec §4.2). */
-    fun tableAccessibilityLabel(table: DiningTable, nowMs: Long): String {
+    fun tableAccessibilityLabel(table: DiningTable, nowMs: Long, ajuste: TableTimeColors? = null): String {
         val base = etiquetaDeMesa(table.number)
         return when {
             table.isOccupied -> {
                 val detalle = if (table.openOrders.size > 1) {
                     "${table.openOrders.size} cuentas"
                 } else {
-                    minutesSince(table.primaryCheck?.createdAt, nowMs)?.let { durationText(it) }
+                    minutesSince(cuentaMasVieja(table)?.let(::horaDeApertura), nowMs)?.let { durationText(it) }
                 }
-                listOfNotNull(base, "ocupada", detalle).joinToString(", ")
+                // Colores de mesa por tiempo: el lector de pantalla dice el umbral que ya pasó (el color no se oye).
+                val umbral = when (nivelDeEspera(table, ajuste, nowMs)) {
+                    NivelDeEspera.ROJO -> "más de ${ajuste?.redMinutes} minutos"
+                    NivelDeEspera.NARANJA -> "más de ${ajuste?.orangeMinutes} minutos"
+                    NivelDeEspera.NORMAL -> null
+                }
+                listOfNotNull(base, "ocupada", detalle, umbral).joinToString(", ")
             }
             table.isReserved -> "$base, reservada"
             table.capacity > 0 -> "$base, libre, ${table.capacity} ${if (table.capacity == 1) "persona" else "personas"}"
@@ -231,17 +238,21 @@ object FloorLayoutBuilder {
     }
 
     fun minutesSince(iso: String?, nowMs: Long): Int? {
+        val startMs = epochMillis(iso) ?: return null
+        return ((nowMs - startMs).coerceAtLeast(0L) / 60_000L).toInt()
+    }
+
+    fun epochMillis(iso: String?): Long? {
         if (iso.isNullOrBlank()) return null
-        val startMs = try {
+        return try {
             Instant.parse(iso).toEpochMilli()
         } catch (_: Exception) {
             try {
                 OffsetDateTime.parse(iso).toInstant().toEpochMilli()
             } catch (_: Exception) {
-                return null
+                null
             }
         }
-        return ((nowMs - startMs).coerceAtLeast(0L) / 60_000L).toInt()
     }
 
     fun durationText(minutes: Int): String {

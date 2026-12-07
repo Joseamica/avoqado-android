@@ -141,7 +141,13 @@ class PaymentSyncService @Inject constructor(
          * read both — OrderRepository.parseCreateOrderResponse learned this on day one and
          * this parser never did, which is why a successful creation looked like a failure.
          */
-        internal fun classifyOrderCreation(code: Int, body: String): OrderResolution = when {
+        internal fun classifyOrderCreation(
+            code: Int,
+            body: String,
+            contentType: String? = null,
+            ngrokError: String? = null,
+            correlationId: String? = null,
+        ): OrderResolution = when {
             code in 200..299 -> {
                 val orderId = extractOrderId(body)
                 if (orderId.isNullOrBlank()) {
@@ -154,6 +160,12 @@ class PaymentSyncService @Inject constructor(
                 }
             }
             code == 401 -> OrderResolution.AuthExpired
+            // hz:77672fb6:D2: 408/429 y el 4xx de un INTERMEDIARIO (portal cautivo, proxy, túnel caído) no dicen nada de la venta.
+            // Se reintenta con el MISMO pedido congelado (lleva su externalId: el SERVIDOR deduplica), con el tope de siempre
+            // (MAX_RETRIES → «por revisar»). Mandarlo a revisión al primer intento dejaba el efectivo cobrado sin subir solo.
+            // Codex r1 #1: y un 4xx sin `X-Correlation-ID` (el SERVIDOR la pone en CADA respuesta, D14) tampoco lo contestó nuestra API.
+            code in 400..499 && (OrderRepository.isTransient4xx(code, contentType, ngrokError, body) || correlationId.isNullOrBlank()) ->
+                OrderResolution.RetryableFailure("Respuesta $code de la red, no del servidor de Avoqado", delCamino = true)
             code in 400..499 -> OrderResolution.PermanentFailure("Order recreate failed ($code): $body")
             else -> OrderResolution.RetryableFailure("Order recreate server error ($code)")
         }
@@ -341,9 +353,19 @@ class PaymentSyncService @Inject constructor(
     }
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** Lo que la cola necesita de la respuesta al recrear la venta: el estado, el cuerpo y las marcas de quién contestó. */
+    private data class RespuestaDeCrear(
+        val code: Int,
+        val body: String,
+        val contentType: String?,
+        val ngrokError: String?,
+        val correlationId: String?,
+    )
+
     internal sealed interface OrderResolution {
         data class Ready(val orderId: String) : OrderResolution
-        data class RetryableFailure(val message: String) : OrderResolution
+        /** [delCamino] = un 4xx que no contestó nuestra API (hz:77672fb6:D2): antes iba a revisión al instante y no frenaba la pasada. */
+        data class RetryableFailure(val message: String, val delCamino: Boolean = false) : OrderResolution
         data class PermanentFailure(val message: String) : OrderResolution
         data object AuthExpired : OrderResolution
         /** D67: la red se cortó (sin red, conexión rechazada o cortada a media petición): pendiente sin gastar reintentos. */
@@ -1458,7 +1480,10 @@ class PaymentSyncService @Inject constructor(
                     }
                     is OrderResolution.RetryableFailure -> {
                         handleNetworkError(payment, result.message)
-                        return true
+                        // Codex r1 #3: si un 4xx del camino agotó el tope, la fila ya quedó «por revisar» y la pasada sigue con el cobro
+                        // siguiente, como antes con el rechazo permanente. Un 5xx o un error siguen deteniéndola (Codex r2 #5: el servidor
+                        // caído no debe mandar a revisión otras filas en la misma pasada).
+                        return !(result.delCamino && payment.retryCount >= MAX_RETRIES)
                     }
                 }
             }
@@ -1550,15 +1575,25 @@ class PaymentSyncService @Inject constructor(
             .build()
 
         return try {
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
-                response.code to (response.body?.string() ?: "")
-            }
+            val respuesta = withContext(Dispatchers.IO) {
+                client.newCall(request).execute().use { response ->
+                    // Codex r1 #2: el 401 se decide con el estado; su cuerpo no importa y leerlo con la red cortada gastaba un intento.
+                    if (response.code == 401) return@use null
+                    RespuestaDeCrear(
+                        response.code,
+                        response.body?.string() ?: "",
+                        response.header("content-type"),
+                        response.header("ngrok-error-code"),
+                        response.header("X-Correlation-ID"),
+                    )
+                }
+            } ?: return OrderResolution.AuthExpired
+            val (code, body) = respuesta
 
             if (code in 200..299 && !CortesiaPersistida.confirmada(orderRequestJson, body)) {
                 return OrderResolution.PermanentFailure(CortesiaPersistida.AVISO)
             }
-            classifyOrderCreation(code, body).also {
+            classifyOrderCreation(code, body, respuesta.contentType, respuesta.ngrokError, respuesta.correlationId).also {
                 if (it is OrderResolution.Ready) {
                     Log.d(TAG, "✅ Recreated order for queued payment ${payment.id}: ${it.orderId}")
                 }

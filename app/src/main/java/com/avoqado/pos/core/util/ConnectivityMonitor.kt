@@ -101,6 +101,20 @@ class ConnectivityMonitor @Inject constructor(
         ultimaSinRespuestaMs = System.nanoTime() / 1_000_000
     }
 
+    /**
+     * D9 (hz:ca384958): la llave de la venta cuya cajera tocó «Reintentar». `RendirseRapido` deja salir a la red las peticiones de
+     * ESA venta (crear la orden y registrar el efectivo, que viajan con [com.avoqado.pos.core.data.network.RendirseRapido.LLAVE]) aunque
+     * recuerde que nadie contestaba; las demás (otra venta, abrir mesa) siguen rindiéndose rápido. Un solo lugar: el siguiente
+     * «Reintentar» lo reemplaza. Va por llave y no por hora para que ninguna otra noticia (un ping que vence, otra petición) le gane.
+     */
+    @Volatile var llaveConReintento: String? = null
+        private set
+
+    /** La cajera pidió intentar otra vez la venta con [llave]. Ver [llaveConReintento]. */
+    fun pedirReintento(llave: String?) {
+        llaveConReintento = llave
+    }
+
     /** Seam de pruebas: la URL del servidor para el ping y la salud. En producción, [ApiConstants.BASE_URL]. */
     @androidx.annotation.VisibleForTesting
     internal var urlBase: String = ApiConstants.BASE_URL
@@ -192,8 +206,12 @@ class ConnectivityMonitor @Inject constructor(
      * a más tardar un plazo después (cada espera de conectar o leer dura ≤ [plazoMs]). Cerrarla desde el hilo de quien pregunta no sirve:
      * `disconnect()` espera el candado de la conexión, que el hilo que lee vuelve a tomar en cada byte.
      */
-    suspend fun elServidorContestaEn(plazoMs: Long): Boolean {
-        if (!_isConnected.value || _sinRespuesta.value) return false
+    suspend fun elServidorContestaEn(
+        plazoMs: Long,
+        /** D13 (hz:ca384958): la cajera tocó «Reintentar»: se pregunta aunque la última se haya quedado sin respuesta. */
+        aunqueNadieContestara: Boolean = false,
+    ): Boolean {
+        if (!_isConnected.value || (_sinRespuesta.value && !aunqueNadieContestara)) return false
         val plazo = PlazoDeLaSalud(plazoMs.toInt())
         val consulta = scope.async { consultarSalud(plazo) }
         try {

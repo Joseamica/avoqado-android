@@ -19,6 +19,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -46,6 +48,12 @@ fun PurchaseOrderDetailView(
 ) {
     var showReceiveSheet by remember { mutableStateOf(false) }
     val isSaving by viewModel.isSaving.collectAsState()
+    // Una recepción cuya respuesta se perdió (hz:a66e7173:D1, 2a): el gerente la ve y la confirma.
+    val pendientes by viewModel.recepcionesPendientes.collectAsState()
+    val pendiente = pendientes[order.id]
+    val error by viewModel.errorMessage.collectAsState()
+    // Con la duda abierta la hoja se cierra: queda el aviso, que sólo repite lo guardado (Codex 2a r6 #2).
+    LaunchedEffect(pendiente?.enDuda) { if (pendiente?.enDuda == true) showReceiveSheet = false }
 
     // Receive stock bottom sheet
     if (showReceiveSheet) {
@@ -53,6 +61,17 @@ fun PurchaseOrderDetailView(
             order = order,
             viewModel = viewModel,
             onDismiss = { showReceiveSheet = false },
+        )
+    } else if (error != null && pendiente != null) {
+        // «Confirmar» del aviso se toca fuera de la hoja: su respuesta se enseña aquí.
+        AvoqadoDialog(
+            title = "No se pudo completar",
+            description = error ?: "",
+            onDismiss = { viewModel.clearErrorMessage() },
+            actionButton = {
+                PrimaryButton(text = "Entendido", fullWidth = true, onClick = { viewModel.clearErrorMessage() })
+            },
+            content = {},
         )
     }
 
@@ -190,6 +209,16 @@ fun PurchaseOrderDetailView(
             )
         }
 
+        // Sólo con duda: mientras el envío viaja ya existe (se guarda antes de la red), pero todavía no hay nada que confirmar.
+        if (pendiente != null && pendiente.enDuda) {
+            RecepcionPendienteCard(
+                pendiente = pendiente,
+                order = order,
+                enviando = isSaving,
+                onConfirmar = { viewModel.confirmarRecepcionPendiente(order.id) },
+            )
+        }
+
         // Items list
         LazyColumn(
             modifier = Modifier.weight(1f),
@@ -222,7 +251,8 @@ fun PurchaseOrderDetailView(
                             isLoading = isSaving,
                         )
                     }
-                    order.canReceiveStock -> {
+                    // Con una recepción sin confirmar no se abre otra: tendría otro número y podría sumar dos veces.
+                    order.canReceiveStock && pendiente == null -> {
                         PrimaryButton(
                             text = "Recibir mercancía",
                             onClick = { showReceiveSheet = true },

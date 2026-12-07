@@ -43,6 +43,8 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
     }
     @Before fun prepare() {
         every {storage.venueId} answers {venue};every {storage.giftCardRequestsJson} answers {raw}
+        // D6: el mesero de estas pruebas tiene «Aplicar descuentos»: el descuento de la mesa no pide PIN ni deja de encolarse.
+        every {storage.venuePermissions} returns listOf("discounts:apply")
         every {repo.tables} returns MutableStateFlow(listOf(table,source));every {repo.isLoading} returns MutableStateFlow(false)
         every {repo.ownership} returns MutableStateFlow(TableServiceRepository.TableOwnership())
         every {outbox.acks} returns MutableSharedFlow();every {outbox.pendingCount} returns MutableStateFlow(0)
@@ -63,8 +65,8 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
         coEvery {repo.applyServiceCharge(any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.removeServiceCharge(any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.redeemLoyaltyPoints(any(),any(),any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.RedeemPointsData(10,1.0))}
-        coEvery {repo.moveOrder(any(),any(),any())} answers {writes++;Result.success(Unit)}
-        coEvery {repo.assignOrder(any(),any(),any())} answers {writes++;Result.success(Unit)}
+        coEvery {repo.moveOrder(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
+        coEvery {repo.assignOrder(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.updateOrderDetails(any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.addRound(any(),any(),any(),any())} answers {writes++;Result.success(UpdatedOrder("o",2,110.0))}
         session.start(TableSession.Active("t","1",null,"o","ORD",1,10000,TableSession.Mode.ORDERING))

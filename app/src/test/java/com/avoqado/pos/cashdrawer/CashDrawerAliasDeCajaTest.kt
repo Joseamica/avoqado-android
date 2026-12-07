@@ -71,7 +71,7 @@ class CashDrawerAliasDeCajaTest {
             val request = firstArg<Request>()
             val path = request.url.encodedPath
             val configurada = rutas.firstOrNull { path.endsWith(it.first) }?.second
-            mockk<Call>().also { call ->
+            llamadaFalsa().also { call ->
                 if (configurada == null) every { call.execute() } throws IOException("sin red: $path")
                 else every { call.execute() } answers { respuesta(configurada.first, configurada.second(), request.url.toString()) }
             }
@@ -198,7 +198,7 @@ class CashDrawerAliasDeCajaTest {
         val sinRed = repo(almacen, cliente(), dao)
         val cajaA = sinRed.openSession(100_000).id
         val llaveA = llaveDeLaApertura(almacen, cajaA)
-        sinRed.closeSession(100_000, null)
+        sinRed.closeSession(cajaA, 100_000, null)
         val cajaB = sinRed.openSession(50_000).id
         val conRed = repo(almacen, cliente(
             "/cash-drawer/current" to (200 to {

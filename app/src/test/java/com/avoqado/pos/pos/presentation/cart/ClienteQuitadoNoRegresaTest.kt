@@ -25,9 +25,12 @@ class ClienteQuitadoNoRegresaTest {
     fun `P1 la tarjeta escaneada sólo liga al cliente si nadie lo cambió mientras respondía`() {
         val checkout = fuente("pos/presentation/checkout/CheckoutScreen.kt")
         assertTrue(checkout.contains("val clienteAlEscanear = cartViewModel.selectedCustomer.value?.id"))
+        // D8 (hz:ca384958, Codex r3 #1): la misma guarda, ahora también con la venta (`tarjetaLeidaSeAplica`, probada en
+        // `CodigoEntraALaVentaTest`).
+        assertTrue(checkout.contains("is ScannedBarcodeResult.CustomerCardFound -> if (tarjetaSigueVigente())"))
         assertTrue(
             checkout.contains(
-                "is ScannedBarcodeResult.CustomerCardFound -> if (cartViewModel.selectedCustomer.value?.id == clienteAlEscanear)",
+                "tarjetaLeidaSeAplica(clienteAlEscanear, ventaAlEscanear, cartViewModel.selectedCustomer.value?.id, cartViewModel.cartState.value.identidadDeVenta)",
             ),
         )
     }

@@ -80,6 +80,9 @@ class MoreMenuViewModel @Inject constructor(
     /** D661: pagados con tarjeta en línea que esperan que una caja los abra; también se suman a la insignia. */
     val tarjetasPorAbrir = vigilanteDePedidos.tarjetasPorAbrir
 
+    /** «Se prepara al llegar»: guardados que esperan a su clienta; se suman a la insignia (nunca suenan). */
+    val alLlegar = vigilanteDePedidos.alLlegar
+
     /** `pendientes + activos > 0`: con eso la entrada se atiende aunque el plan haya vencido (R14). */
     val hayPedidosEnLineaAbiertos = vigilanteDePedidos.hayPedidosAbiertos
 
@@ -108,6 +111,7 @@ class MoreMenuViewModel @Inject constructor(
             tienePlan = planManager.hasFeature("ONLINE_ORDERING"),
             hayPedidosAbiertos = vigilanteDePedidos.hayPedidosAbiertos.value,
             tieneReparto = planManager.hasFeature("DELIVERY_CHANNELS") || hayRepartoPorCobrarGuardado.value,
+            hayAlLlegar = vigilanteDePedidos.hayAlLlegar.value,
         )
 
     val pedidosEnLineaTierLabel: String

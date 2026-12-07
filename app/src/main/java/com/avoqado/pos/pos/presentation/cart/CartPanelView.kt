@@ -393,11 +393,16 @@ fun CartPanelView(
                         )
                     }
 
-                    if (cartState.orderDiscountCents > 0 && cartState.orderDiscount != null) {
+                    // D19: bajo su «Compra mínima» el descuento sigue a la vista, sin monto y con lo que falta (vuelve solo al llegar).
+                    val faltaParaElMinimo = cartState.faltaParaElMinimoDeCuentaCents
+                    if ((cartState.orderDiscountCents > 0 || faltaParaElMinimo > 0) && cartState.orderDiscount != null) {
                         DiscountItemRow(
                             name = cartState.orderDiscount.name,
                             displayValue = cartState.orderDiscount.displayValue,
                             amount = "-${cartState.orderDiscountDisplay}",
+                            faltante = faltaParaElMinimo.takeIf { it > 0 }?.let {
+                                com.avoqado.pos.pos.data.model.textoDeCompraMinima(cartState.orderDiscount, it)
+                            },
                             useDenseTabletLayout = useDenseTabletLayout,
                             // D2: el del cliente lleva «Quitar» en su propia línea (vale para esta venta y este cliente). Con
                             // una venta a medio cobrar (`premioEditable` false) su orden ya lo lleva: sin botón, como el premio.
@@ -411,6 +416,8 @@ fun CartPanelView(
                     cartState.pendingStampReward?.let { premio ->
                         PremioDeCartillaRow(
                             etiqueta = premio.etiqueta,
+                            // Tarjeta de sellos fase 1: sin la pieza que regala, en vez del monto dice qué agregar.
+                            faltante = cartState.faltanteDelPremio,
                             monto = when {
                                 !cartState.premioAplica -> "No aplica a esta venta"
                                 cartState.stampRewardCents > 0 -> "-${cartState.stampRewardDisplay}"
@@ -994,6 +1001,8 @@ private fun DiscountItemRow(
     useDenseTabletLayout: Boolean = false,
     /** D2: «Quitar» (sólo el descuento del cliente lo trae); null = sin botón, como siempre. */
     onQuitar: (() -> Unit)? = null,
+    /** D19: «Compra mínima $500.00 · faltan $300.00»: va EN LUGAR del monto, en ámbar bajo el nombre (no es un error). */
+    faltante: String? = null,
 ) {
     Row(
         modifier = Modifier
@@ -1032,18 +1041,23 @@ private fun DiscountItemRow(
                 },
                 color = MaterialTheme.colorScheme.onSurface,
             )
+            if (faltante != null) {
+                Text(text = faltante, style = MaterialTheme.typography.bodySmall, color = Warning)
+            }
         }
 
         // Discount amount
-        Text(
-            text = amount,
-            style = if (useDenseTabletLayout) {
-                MaterialTheme.typography.bodySmall
-            } else {
-                MaterialTheme.typography.bodyMedium
-            },
-            color = DiscountText,
-        )
+        if (faltante == null) {
+            Text(
+                text = amount,
+                style = if (useDenseTabletLayout) {
+                    MaterialTheme.typography.bodySmall
+                } else {
+                    MaterialTheme.typography.bodyMedium
+                },
+                color = DiscountText,
+            )
+        }
         // TextButton ya respeta el área táctil mínima de 48dp (igual que la línea del descuento del cliente de la TPV).
         if (onQuitar != null) {
             TextButton(onClick = onQuitar) { Text("Quitar") }
@@ -1089,6 +1103,8 @@ private fun PremioDeCartillaRow(
     monto: String,
     onQuitar: (() -> Unit)?,
     useDenseTabletLayout: Boolean = false,
+    /** «Agrega Cafés para usar el premio»: va EN LUGAR del monto (bajo la etiqueta, porque es largo y no cabe a su lado). */
+    faltante: String? = null,
 ) {
     val estilo = if (useDenseTabletLayout) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium
     Row(
@@ -1115,13 +1131,17 @@ private fun PremioDeCartillaRow(
                 modifier = Modifier.size(if (useDenseTabletLayout) 18.dp else 20.dp),
             )
         }
-        Text(
-            text = "Premio: $etiqueta",
-            style = estilo,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Text(text = monto, style = estilo, color = DiscountText)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Premio: $etiqueta",
+                style = estilo,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (faltante != null) {
+                Text(text = faltante, style = MaterialTheme.typography.bodySmall, color = DiscountText)
+            }
+        }
+        if (faltante == null) Text(text = monto, style = estilo, color = DiscountText)
         if (onQuitar != null) {
             IconButton(onClick = onQuitar) {
                 Icon(

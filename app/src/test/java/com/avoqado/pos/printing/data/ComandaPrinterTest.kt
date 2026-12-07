@@ -112,6 +112,21 @@ class ComandaPrinterTest {
     }
 
     @Test
+    fun `resolve la comanda de una estacion hereda el ajuste de impresora generica de la guardada con su misma direccion`() {
+        // Codex r3, bloqueante 2: la misma china guardada en el aparato con el ajuste prendido y usada por una estación del panel.
+        every { printerService.heredaCorregirAcentosYQr(match { it.address in setOf("192.168.1.50", "AA:BB:CC:DD:EE:FF") }) } returns true
+
+        val red = comandaPrinter.resolve(plan("st_cocina", listOf(tacoLine)), config, orderNumber = "1", orderType = "En tienda")
+        val bt = comandaPrinter.resolve(plan("st_bt", listOf(tacoLine)), config, orderNumber = "1", orderType = "En tienda")
+        val otra = comandaPrinter.resolve(plan("st_barra", listOf(cervezaLine)), config, orderNumber = "1", orderType = "En tienda")
+
+        assertTrue(red.savedPrinter!!.corregirAcentosYQr)
+        assertTrue(bt.savedPrinter!!.corregirAcentosYQr)
+        // Sin guardada con el ajuste en esa dirección: como siempre.
+        assertFalse(otra.savedPrinter!!.corregirAcentosYQr)
+    }
+
+    @Test
     fun `resolve defaults to port 9100 when the printer address has none`() {
         val resolved = comandaPrinter.resolve(
             plan("st_barra", listOf(cervezaLine)),

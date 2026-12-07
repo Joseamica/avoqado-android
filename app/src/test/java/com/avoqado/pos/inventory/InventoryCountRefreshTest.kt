@@ -18,6 +18,9 @@ import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.scale.ScaleSettingsRepository
 import io.mockk.coEvery
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -114,6 +117,23 @@ class InventoryCountRefreshTest {
             borradores,
             connectivityMonitor,
         )
+    }
+
+    /** hz:7dc9092c:D24: sin red la hoja «Tipo de conteo» trae su aviso (y no un error rojo bajo la hoja). */
+    @Test
+    fun `empezar un conteo completo sin red enciende el aviso de la hoja`() = runTest {
+        coEvery { repository.createStockCount(any(), any(), any()) } returns
+            Result.failure(java.net.ConnectException("Failed to connect"))
+        val viewModel = createViewModel()
+        viewModel.openCountTypeSheet()
+
+        viewModel.startFullCount()
+
+        assertTrue(viewModel.sinRedAlCrear.value)
+        assertTrue(viewModel.showCountTypeSheet.value)
+        assertNull(viewModel.errorMessage.value)
+        viewModel.closeCountTypeSheet()
+        assertFalse(viewModel.sinRedAlCrear.value)
     }
 
     /**

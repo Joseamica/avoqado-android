@@ -52,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -98,11 +99,15 @@ fun StockCountingView(
     val countableRawMaterials by viewModel.countableRawMaterials.collectAsState()
     val salidaPendiente by viewModel.salidaPendiente.collectAsState()
     val confirmacionDeDescarte by viewModel.confirmacionDeDescarte.collectAsState()
+    val confirmacionDeDescarteLocal by viewModel.confirmacionDeDescarteLocal.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val conflictoDelServidor by viewModel.conflictoDelServidor.collectAsState()
     val conflictoDeRevision by viewModel.conflictoDeRevision.collectAsState()
     val soloConsulta by viewModel.soloConsulta.collectAsState()
+    // hz:7dc9092c:D9 — en un conteo con folio del servidor «Agregar artículos» sale apagado y dice qué hacer.
+    val puedeAgregarArticulos by viewModel.puedeAgregarArticulos.collectAsState()
+    val motivoSinAgregar = if (puedeAgregarArticulos) null else ConteoEnCurso.SIN_AGREGAR_ARTICULOS
     // UNA sola fuente para la banda ambar. La regla (el conflicto manda; si no, cuanto
     // trabajo vive solo en este aparato) vive en el ViewModel: repartida entre las dos
     // pantallas, cada una podia decir una cosa distinta del mismo conteo.
@@ -139,9 +144,15 @@ fun StockCountingView(
     // vacio si su unica peticion murio sin red: entonces «Agregar articulos» abre en blanco
     // y el ciclico es inservible hasta reiniciar la app (D1 del QA). Se pide aqui, keyeado
     // por el estado, y no en cada `onAddItems`: asi lo cubre TODO camino que abra el
-    // selector, tambien el que alguien agregue manana. `asegurarCatalogo` no hace nada si
-    // ya hay catalogo o si no hay red.
-    LaunchedEffect(showAddPopup) { if (showAddPopup) viewModel.asegurarCatalogo() }
+    // selector, tambien el que alguien agregue manana.
+    //
+    // hz:a66e7173:D7 — y con red se vuelven a bajar las existencias: al ENTRAR al conteo (nuevo, retomado o continuado; tambien
+    // lo que se agrega escaneando o desde el buscador toma «En mano» de esa lista) y cada vez que se abre el selector. Sin red
+    // hace lo de siempre (`asegurarCatalogo`). Un conteo completo no pide nada al entrar: sus lineas las arma el servidor.
+    LaunchedEffect(activeCountType) {
+        if (activeCountType == StockCountType.CYCLE) viewModel.existenciasAlDiaParaElCiclico()
+    }
+    LaunchedEffect(showAddPopup) { if (showAddPopup) viewModel.existenciasAlDiaParaElCiclico() }
 
     // 🔴 Un error del ViewModel en esta pantalla NO se veia. El unico `SnackbarHost` del
     // modulo vive en `InventoryScreen`, DESPUES de su `return` temprano: mientras se cuenta
@@ -218,6 +229,7 @@ fun StockCountingView(
                             viewModel.addItemsToCycleCount(listOf(stock))
                             searchText = ""
                         },
+                        motivoSinAgregar = motivoSinAgregar,
                     )
                 }
 
@@ -310,6 +322,7 @@ fun StockCountingView(
                     onAddItems = { showAddPopup = true },
                     isCycle = activeCountType == StockCountType.CYCLE,
                     puedeAgregar = !soloConsulta,
+                    motivoSinAgregar = motivoSinAgregar,
                 )
 
                 // Quantity controls
@@ -473,9 +486,10 @@ fun StockCountingView(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    // CLOSED conserva el descarte de W4. Un conflicto de revisión o UNKNOWN, en
-                    // cambio, es una copia local de consulta que no se puede borrar desde aquí.
-                    if (conflictoDeRevisionVisible == null) {
+                    // Un conflicto de revisión, UNKNOWN o un conteo ya cerrado en otro aparato (CLOSED)
+                    // es una copia local de consulta: no se cancela nada en el servidor, sólo se
+                    // puede borrar de este aparato (hz:7dc9092c:D12, Codex r2 #2).
+                    if (conflictoDeRevisionVisible == null && !cerradoEnServidor) {
                         TextButton(
                             onClick = { viewModel.pedirDescarte() },
                             enabled = !isSaving,
@@ -483,6 +497,17 @@ fun StockCountingView(
                         ) {
                             Text(
                                 text = ConteoEnCurso.DESCARTAR,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    } else {
+                        TextButton(
+                            onClick = { viewModel.pedirDescarteLocal() },
+                            enabled = !isSaving,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = ConteoEnCurso.DESCARTAR_LO_CONTADO_AQUI,
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
@@ -513,6 +538,31 @@ fun StockCountingView(
             content = {
                 TextButton(
                     onClick = { viewModel.cancelarDescarte() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(ConteoEnCurso.VOLVER, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    confirmacionDeDescarteLocal?.let { confirmacion ->
+        AvoqadoDialog(
+            title = ConteoEnCurso.tituloDescartar(confirmacion.contadas),
+            description = ConteoEnCurso.DESCRIPCION_DESCARTAR_LO_CONTADO_AQUI,
+            onDismiss = { viewModel.cancelarDescarteLocal() },
+            actionButton = {
+                PrimaryButton(
+                    text = ConteoEnCurso.DESCARTAR_LO_CONTADO_AQUI,
+                    onClick = { viewModel.confirmarDescarteLocal() },
+                    enabled = !isSaving,
+                    fullWidth = true,
+                    destructive = true,
+                )
+            },
+            content = {
+                TextButton(
+                    onClick = { viewModel.cancelarDescarteLocal() },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(ConteoEnCurso.VOLVER, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -817,34 +867,48 @@ private fun SearchBar(
     onAddItems: () -> Unit,
     isCycle: Boolean,
     puedeAgregar: Boolean = true,
+    /** No nulo = el «+» sale apagado y este texto dice qué hacer (conteo con folio del servidor). */
+    motivoSinAgregar: String? = null,
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs),
     ) {
-        TextField(
-            value = searchText,
-            onValueChange = onSearchChange,
-            placeholder = { Text("Buscar artículos") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            modifier = Modifier.weight(1f),
-            singleLine = true,
-            colors = TextFieldDefaults.colors(
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                unfocusedIndicatorColor = Color.Transparent,
-                focusedIndicatorColor = Color.Transparent,
-            ),
-            shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+        ) {
+            TextField(
+                value = searchText,
+                onValueChange = onSearchChange,
+                placeholder = { Text("Buscar artículos") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                colors = TextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                ),
+                shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
+            )
 
-        if (isCycle && puedeAgregar) {
-            IconButton(onClick = onAddItems) {
-                Icon(Icons.Filled.Add, contentDescription = "Agregar artículos")
+            if (isCycle && puedeAgregar) {
+                IconButton(onClick = onAddItems, enabled = motivoSinAgregar == null) {
+                    Icon(Icons.Filled.Add, contentDescription = "Agregar artículos")
+                }
             }
+        }
+        if (isCycle && puedeAgregar && motivoSinAgregar != null) {
+            Text(
+                text = motivoSinAgregar,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -863,6 +927,7 @@ private fun ItemListPanel(
     puedeEditar: Boolean = true,
     stockSuggestions: List<StockItem> = emptyList(),
     onAddSuggestion: (StockItem) -> Unit = {},
+    motivoSinAgregar: String? = null,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         SearchBar(
@@ -871,11 +936,13 @@ private fun ItemListPanel(
             onAddItems = onAddItems,
             isCycle = isCycle,
             puedeAgregar = puedeEditar,
+            motivoSinAgregar = motivoSinAgregar,
         )
 
         val isSearching = searchText.isNotBlank()
         val hasItems = items.isNotEmpty()
-        val hasSuggestions = stockSuggestions.isNotEmpty()
+        // «Agregar al conteo» desde el buscador agregaba también a un conteo con folio (y al COMPLETO): hz:7dc9092c:D9.
+        val hasSuggestions = stockSuggestions.isNotEmpty() && motivoSinAgregar == null
 
         when {
             // Empty state: no items and no search
@@ -899,7 +966,7 @@ private fun ItemListPanel(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (isCycle && puedeEditar) {
+                        if (isCycle && puedeEditar && motivoSinAgregar == null) {
                             PrimaryButton(
                                 text = "Agregar artículos",
                                 onClick = onAddItems,
@@ -1271,7 +1338,7 @@ private fun NumericKeypad(
 // MARK: - Add Items Popup
 
 @Composable
-private fun AddItemsPopup(
+internal fun AddItemsPopup(
     stockItems: List<StockItem>,
     existingIds: Set<String>,
     isLoading: Boolean,
@@ -1279,9 +1346,19 @@ private fun AddItemsPopup(
     onDismiss: () -> Unit,
 ) {
     var searchText by remember { mutableStateOf("") }
-    val selectedItems = remember { mutableStateListOf<StockItem>() }
+    // Lo elegido se guarda por ID, no el articulo entero: la lista se vuelve a bajar con el selector abierto (D7) y un articulo
+    // cuyo «En mano» cambio ya no era «el mismo» — se le borraba la palomita, el boton seguia en «Agregar (1)» y, al marcarlo
+    // otra vez, se agregaban dos renglones del mismo articulo (Codex r1). Junto al id va el articulo tal como estaba al
+    // marcarlo: la relectura le actualiza los numeros, pero nunca le quita al encargado lo que ya marco. Si ya no viene en la
+    // lista (desde D8 la lista llega completa, asi que casi siempre es que dejo de ser contable), se queda a la vista con lo
+    // que se sabia de el y el SERVIDOR lo dice al confirmar («no entró al conteo»), como se eligio en Codex r3/r4.
+    val marcados = remember { mutableStateMapOf<String, StockItem>() }
 
-    val available = stockItems.filter { it.id !in existingIds }
+    val vigentes = stockItems.filter { it.id !in existingIds }
+    val idsVigentes = vigentes.mapTo(HashSet()) { it.id }
+    val available = vigentes + marcados.values.filter { it.id !in idsVigentes && it.id !in existingIds }
+    // De la lista VIGENTE cuando viene en ella: lo que se agrega lleva el «En mano» y la unidad de este momento.
+    val elegidos = available.filter { it.id in marcados }
     val filtered = if (searchText.isBlank()) available
     else available.filter {
         it.name.contains(searchText, ignoreCase = true) ||
@@ -1315,10 +1392,10 @@ private fun AddItemsPopup(
                 Spacer(modifier = Modifier.weight(1f))
 
                 TextButton(
-                    onClick = { onAdd(selectedItems.toList()) },
-                    enabled = selectedItems.isNotEmpty(),
+                    onClick = { onAdd(elegidos) },
+                    enabled = elegidos.isNotEmpty(),
                 ) {
-                    Text("Agregar (${selectedItems.size})")
+                    Text("Agregar (${elegidos.size})")
                 }
             }
 
@@ -1371,14 +1448,14 @@ private fun AddItemsPopup(
                 ) {
                     items(filtered.size, key = { filtered[it].id }) { index ->
                     val item = filtered[index]
-                    val isSelected = item in selectedItems
+                    val isSelected = item.id in marcados
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                if (isSelected) selectedItems.remove(item)
-                                else selectedItems.add(item)
+                                if (isSelected) marcados.remove(item.id)
+                                else marcados[item.id] = item
                             }
                             .padding(vertical = AvoqadoTheme.spacing.md),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1386,8 +1463,8 @@ private fun AddItemsPopup(
                         Checkbox(
                             checked = isSelected,
                             onCheckedChange = {
-                                if (isSelected) selectedItems.remove(item)
-                                else selectedItems.add(item)
+                                if (isSelected) marcados.remove(item.id)
+                                else marcados[item.id] = item
                             },
                         )
 

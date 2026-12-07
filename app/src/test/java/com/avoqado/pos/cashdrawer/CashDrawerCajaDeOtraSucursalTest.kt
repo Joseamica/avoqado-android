@@ -63,7 +63,7 @@ class CashDrawerCajaDeOtraSucursalTest {
             val request = firstArg<Request>()
             val path = request.url.encodedPath
             pedidas += path
-            val call = mockk<Call>()
+            val call = llamadaFalsa()
             when {
                 path.endsWith("/cash-drawer/current") -> every { call.execute() } answers { mientrasViaja(path); respuesta(current, request) }
                 path.endsWith("/cash-drawer/history") -> every { call.execute() } answers { mientrasViaja(path); respuesta(history, request) }
@@ -105,7 +105,7 @@ class CashDrawerCajaDeOtraSucursalTest {
 
         assertTrue("ninguna caja de A quedó guardada como de B: ${dao.sessions.values.map { it.id to it.venueId }}", dao.sessions.isEmpty())
         assertTrue(dao.events.isEmpty())
-        assertTrue("el historial de B no enseña cajas de A", repositorio(dao, servidor()).getHistory().isEmpty())
+        assertTrue("el historial de B no enseña cajas de A", repositorio(dao, servidor()).cajasCerradas().isEmpty())
     }
 
     @Test

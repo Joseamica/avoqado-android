@@ -14,13 +14,15 @@ import java.io.IOException
 /** Las mesas recuerdan su versión y se guardan antes de pintarse (spec 2026-10-09 §4.1). Espejo: avoqado-ios `MesasConVersionTests`. */
 class MesasConVersionTest {
 
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     private val api = mockk<ApiService>()
     private val cache = mockk<PayloadCache>(relaxed = true).also {
         // Sin nada guardado (un mock relajado devolvería un `Cached` falso que no se puede leer).
         coEvery { it.load(any(), any()) } returns null
     }
     // Constructor de hoy (d386048e): apiService, payloadCache, syncOutbox, tableSession, roleManager, draftStore.
-    private fun repo() = TableServiceRepository(api, cache, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+    private fun repo() = TableServiceRepository(api, cache, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
     private val respuesta = TablesResponse(
         data = listOf(DiningTable(id = "t1", number = "1")),
         tablesVersion = "mesas-v1",

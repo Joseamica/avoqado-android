@@ -59,6 +59,7 @@ import org.junit.Test
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.IOException
 import com.avoqado.pos.cashdrawer.*
+import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.payment.domain.*
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.core.data.sync.*
@@ -159,7 +160,7 @@ class H2H3TenderCaptureTest {
         every { client.newCall(any()) } answers {
             val request = firstArg<okhttp3.Request>()
             drawerPushes += request
-            mockk<okhttp3.Call> {
+            llamadaFalsa {
                 every { execute() } returns okhttp3.Response.Builder().request(request)
                     .protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
                     .body("{}".toResponseBody()).build()
@@ -685,4 +686,85 @@ class H2H3TenderCaptureTest {
         assertTrue(posts.isEmpty())
     }
 
+
+    // hz:b0c28cec:D14: una cuenta abierta SIN red en ESTE aparato (provisional) se cobra en efectivo sin red. Su papel imprimía UN
+    // renglón «Cuenta X» y el folio cortado del id local («12e4»), cuando la caja ya conoce sus productos (las rondas en cola) y su
+    // folio (el de la comanda).
+    private fun cuentaDeMesa(etiqueta: String, renglones: List<CartItem>) = CartState(
+        items = listOf(CartItem(id = "mesa", type = CartItemType.CustomAmount, name = "Cuenta $etiqueta", unitPrice = 5000)),
+        renglonesDelPapel = renglones,
+    )
+    private val aguaYCafe = listOf(
+        CartItem(id = "agua", type = CartItemType.ProductItem("p-agua"), name = "Agua", unitPrice = 2000),
+        CartItem(id = "cafe", type = CartItemType.ProductItem("p-cafe"), name = "Cafe", unitPrice = 3000),
+    )
+
+    private suspend fun TestScope.cobrarEnEfectivoSinRedEImprimir(cart: CartState): com.avoqado.pos.printing.data.model.ReceiptData {
+        viewModel.startPaymentFlow(cart)
+        viewModel.submitTip(0)
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        viewModel.processCashPayment(5000); finishCash()
+        assertTrue("montaje: cobrado sin red", (viewModel.state.value as? PaymentFlowState.Success)?.isQueued == true)
+        val impreso = slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { printerService.manualPrintReceipt(capture(impreso)) } returns PrinterService.PrintOutcome.Printed(1)
+        viewModel.reprintReceipt(); advanceUntilIdle()
+        return impreso.captured
+    }
+
+    private fun cuentaSinRed() = TableSession.Active("table-A", "Barra 1", null, "local-12e4", "86-004", 0, 5000,
+        TableSession.Mode.PAYING, isProvisional = true, localOrderId = "local-12e4", esFicha = true, nombreDeCuenta = "Cliente")
+
+    @Test fun `D14 cuenta abierta sin red cobrada sin red imprime sus productos y su folio`() = runTest {
+        tableSession.start(cuentaSinRed())
+        val papel = cobrarEnEfectivoSinRedEImprimir(cuentaDeMesa("Cliente", aguaYCafe))
+
+        assertEquals(listOf("Agua" to 2000, "Cafe" to 3000), papel.items.map { it.name to it.totalPrice })
+        assertEquals("el folio de la comanda, no el id cortado", "86-004", papel.orderNumber)
+        assertEquals(5000, papel.subtotal)
+        assertEquals(5000, papel.total)
+        assertNull("sin descuento inventado", papel.discountAmount)
+        // El dinero no cambia: un PAY_CASH de $50 a la cuenta local.
+        val payload = Json.parseToJsonElement(intents.single().payloadJson).jsonObject
+        assertEquals(5000, payload.getValue("amountCents").jsonPrimitive.int)
+    }
+
+    /** Codex r1 #3: un combo sale como en cualquier ticket (nombre del combo con su precio y las piezas debajo en $0). */
+    @Test fun `D14 un combo de la cuenta sin red sale agrupado en el papel`() = runTest {
+        tableSession.start(cuentaSinRed())
+        val combo = listOf(
+            CartItem(id = "c1", type = CartItemType.ProductItem("p-hamb"), name = "Hamburguesa", unitPrice = 3500,
+                promotionInstanceId = "inst-1", promotionId = "promo-1", promotionName = "Combo comida"),
+            CartItem(id = "c2", type = CartItemType.ProductItem("p-refr"), name = "Refresco", unitPrice = 1500,
+                promotionInstanceId = "inst-1", promotionId = "promo-1", promotionName = "Combo comida"),
+        )
+        val papel = cobrarEnEfectivoSinRedEImprimir(cuentaDeMesa("Cliente", combo))
+
+        assertEquals(listOf("Combo comida" to 5000, "Hamburguesa" to 0, "Refresco" to 0), papel.items.map { it.name to it.totalPrice })
+        assertEquals(5000, papel.total)
+    }
+
+    /** Codex r2 #1: si el acuse de la apertura llega antes de armar el papel, el SERVIDOR ya la conoce: vuelve «Cuenta X» (D4). */
+    @Test fun `D14 cuenta sin red promovida antes del papel vuelve a un renglon`() = runTest {
+        tableSession.start(cuentaSinRed())
+        viewModel.startPaymentFlow(cuentaDeMesa("Cliente", aguaYCafe))
+        viewModel.submitTip(0)
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        tableSession.promoteProvisional("local-12e4", "order-real", "ORD-0099", 2)
+        viewModel.processCashPayment(5000); finishCash()
+        assertTrue("montaje: cobrado", viewModel.state.value is PaymentFlowState.Success)
+        val impreso = slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { printerService.manualPrintReceipt(capture(impreso)) } returns PrinterService.PrintOutcome.Printed(1)
+        viewModel.reprintReceipt(); advanceUntilIdle()
+
+        assertEquals(listOf("Cuenta Cliente" to 5000), impreso.captured.items.map { it.name to it.totalPrice })
+    }
+
+    /** D4 de mesas40 se queda: una cuenta del SERVIDOR cobrada sin red sigue con «Cuenta Mesa N» (otra caja pudo cambiarla), con su folio. */
+    @Test fun `D14 cuenta del servidor cobrada sin red sigue con un renglon y lleva su folio`() = runTest {
+        tableSession.start(TableSession.Active("table-A", "5", null, "order-A", "ORD-0041", 0, 5000, TableSession.Mode.PAYING))
+        val papel = cobrarEnEfectivoSinRedEImprimir(cuentaDeMesa("Mesa 5", aguaYCafe))
+
+        assertEquals(listOf("Cuenta Mesa 5" to 5000), papel.items.map { it.name to it.totalPrice })
+        assertEquals("ORD-0041", papel.orderNumber)
+    }
 }

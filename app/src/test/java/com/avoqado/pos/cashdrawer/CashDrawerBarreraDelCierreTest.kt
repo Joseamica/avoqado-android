@@ -337,7 +337,7 @@ class CashDrawerBarreraDelCierreTest {
         val soltar = java.util.concurrent.CountDownLatch(1)
         val client = mockk<okhttp3.OkHttpClient> {
             every { newCall(any()) } answers {
-                mockk<okhttp3.Call> {
+                llamadaFalsa {
                     every { execute() } answers {
                         llegoAlServidor.countDown()
                         soltar.await(5, java.util.concurrent.TimeUnit.SECONDS)

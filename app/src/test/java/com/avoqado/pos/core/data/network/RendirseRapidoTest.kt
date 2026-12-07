@@ -49,6 +49,7 @@ class RendirseRapidoTest {
     private var ahora = 1_000_000L
     private var ultimaRespuesta = Long.MIN_VALUE
     private var ultimaSinRespuesta = Long.MIN_VALUE
+    private var llaveConReintento: String? = null
 
     /**
      * Como el real: cualquier falla de transporte apaga «alcanzable» (lo hace `ConnectivityInterceptor`), y cualquier respuesta —del
@@ -62,6 +63,8 @@ class RendirseRapidoTest {
         every { it.ultimaRespuestaMs } answers { ultimaRespuesta }
         every { it.anotarRespuesta() } answers { ultimaRespuesta = ahora }
         every { it.ultimaSinRespuestaMs } answers { ultimaSinRespuesta }
+        every { it.llaveConReintento } answers { llaveConReintento }
+        every { it.pedirReintento(any()) } answers { llaveConReintento = firstArg() }
     }
 
     private val rendirse = RendirseRapido(monitor, ahoraMs = { ahora }, conectarMs = 300, leerMs = 300)
@@ -86,17 +89,18 @@ class RendirseRapidoTest {
 
     private fun mudo() = server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
 
-    private fun peticion(marcada: Boolean = true) = Request.Builder()
+    private fun peticion(marcada: Boolean = true, llave: String? = null) = Request.Builder()
         .url(server.url("/api/v1/mobile/venues/v-1/orders"))
         .post("{}".toRequestBody("application/json".toMediaType()))
         .apply { if (marcada) header(RendirseRapido.HEADER, "1") }
+        .apply { llave?.let { header(RendirseRapido.LLAVE, it) } }
         .build()
 
     /** Manda y devuelve cuánto tardó (ms) y la falla, si hubo. */
-    private fun mandar(marcada: Boolean = true): Pair<Long, IOException?> {
+    private fun mandar(marcada: Boolean = true, llave: String? = null): Pair<Long, IOException?> {
         val inicio = System.nanoTime()
         val falla = try {
-            cliente.newCall(peticion(marcada)).execute().close()
+            cliente.newCall(peticion(marcada, llave)).execute().close()
             null
         } catch (e: IOException) {
             e
@@ -277,6 +281,101 @@ class RendirseRapidoTest {
 
         assertNull(falla)
         assertEquals(2, server.requestCount)
+    }
+
+    // MARK: - «Reintentar» de la cajera (D9, hz:ca384958)
+
+    /**
+     * D9 (SAMSUNG, 3 y 4-dic): tras el SERVIDOR colgado, el SERVIDOR ya contesta pero el ping de cada 10 s todavía no lo ve. La cajera
+     * toca «Reintentar» y el recuerdo «nadie contesta» la sacaba al instante con «Sin conexión», sin tocar la red (el log del SERVIDOR
+     * no tiene ese POST). Las peticiones de ESA venta (su llave) sí salen.
+     */
+    @Test fun `P1 D9 tras Reintentar las peticiones de esa venta si tocan la red aunque el recuerdo diga que nadie contesta`() {
+        mudo()
+        mandar(llave = "venta-1")
+        assertEquals(false, alcanzable.value)
+        server.enqueue(MockResponse().setBody("{}")) // el SERVIDOR ya contesta; el ping todavía no pasa
+
+        monitor.pedirReintento("venta-1")
+        val (_, falla) = mandar(llave = "venta-1")
+
+        assertNull("«Reintentar» debía intentar de verdad: $falla", falla)
+        assertEquals("el reintento salió por el cable", 2, server.requestCount)
+        server.takeRequest()
+        assertNull("la llave no llega al servidor", server.takeRequest().getHeader(RendirseRapido.LLAVE))
+    }
+
+    /** Codex r1 #4 y r2 #5: el pase es de ESA venta. Otra venta y abrir mesa siguen saliendo al instante (directo a la cola). */
+    @Test fun `D9 el Reintentar de una venta no deja salir a otra venta ni a abrir mesa`() {
+        mudo()
+        mandar(llave = "venta-1")
+        monitor.pedirReintento("venta-1")
+
+        val (_, otraVenta) = mandar(llave = "venta-2")
+        val (_, mesa) = mandar()
+
+        assertTrue("otra venta: $otraVenta", otraVenta is RendirseRapido.SinRespuestaReciente)
+        assertTrue("abrir mesa: $mesa", mesa is RendirseRapido.SinRespuestaReciente)
+        assertEquals(1, server.requestCount)
+    }
+
+    /** Codex r1 #1 y r2 #1: ninguna noticia posterior (un ping que vence, otra petición sin respuesta) le gana al toque de esa venta. */
+    @Test fun `D9 una noticia de nadie contesta despues del toque no le gana al Reintentar`() {
+        mudo()
+        mandar(llave = "venta-1")
+        monitor.pedirReintento("venta-1")
+        ahora += 3_000
+        ultimaSinRespuesta = ahora // el ping que ya iba en camino vence después del toque
+        server.enqueue(MockResponse().setBody("{}"))
+
+        val (_, falla) = mandar(llave = "venta-1")
+
+        assertNull("$falla", falla)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun `D9 si el reintento tampoco tiene respuesta, lo demas vuelve a salir al instante`() {
+        mudo()
+        mandar(llave = "venta-1")
+        monitor.pedirReintento("venta-1")
+        mudo()
+        val (_, reintento) = mandar(llave = "venta-1")
+        assertTrue("el reintento sí esperó la red: $reintento", reintento is SocketTimeoutException)
+
+        val (ms, otra) = mandar(llave = "venta-2")
+
+        assertTrue("$otra", otra is RendirseRapido.SinRespuestaReciente)
+        assertTrue("tardó $ms ms", ms < 1_000)
+        assertEquals(2, server.requestCount)
+    }
+
+    /** De punta a punta con el repositorio real: crear la venta lleva su llave, y el reintento de esa venta cruza el recuerdo. */
+    @Test fun `P1 D9 la orden del reintento sale con la misma llave y la de otra venta no`() = runBlocking {
+        val storage = mockk<SecureStorage>(relaxed = true)
+        every { storage.venueId } returns "v-1"
+        every { storage.accessToken } returns "token"
+        val repo = OrderRepository(storage, cliente)
+        repo.baseUrl = server.url("/api/v1").toString().trimEnd('/')
+        val venta = CreateOrderRequest(
+            items = listOf(OrderItemRequest(productId = "p-1", name = "Café", quantity = 1, unitPrice = 4_500)),
+            subtotal = 4_500, total = 4_500, paymentMethod = "CASH",
+        )
+        mudo()
+        repo.createOrder(venta, staffId = "s-1", externalId = "llave-1")
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"success":true,"data":{"id":"o-1","total":45.0}}"""))
+
+        monitor.pedirReintento("llave-1")
+        // Antes de que el reintento conteste (después, el SERVIDOR ya contestó y todo sale): otra venta sigue rindiéndose.
+        val otra = repo.createOrder(venta, staffId = "s-1", externalId = "llave-2")
+        val reintento = repo.createOrder(venta, staffId = "s-1", externalId = "llave-1")
+
+        assertTrue("llave-2 sigue rindiéndose: ${otra.exceptionOrNull()}", otra.exceptionOrNull() is RendirseRapido.SinRespuestaReciente)
+        assertTrue("el reintento de llave-1 sale: ${reintento.exceptionOrNull()}", reintento.isSuccess)
+        assertEquals(2, server.requestCount)
+        server.takeRequest()
+        val segunda = server.takeRequest()
+        assertTrue("misma llave en el cuerpo", segunda.body.readUtf8().contains("llave-1"))
+        assertNull("la llave del encabezado no llega al servidor", segunda.getHeader(RendirseRapido.LLAVE))
     }
 
     // MARK: - Quién lleva la marca

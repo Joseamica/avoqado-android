@@ -124,7 +124,8 @@ class OrderRepository @Inject constructor(
             .build()
         return withContext(Dispatchers.IO) {
             payLaterClient.newCall(request).execute().use {
-                RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty())
+                RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty(),
+                    it.header("X-Correlation-ID"))
             }
         }
     }
@@ -139,7 +140,8 @@ class OrderRepository @Inject constructor(
             .build()
         return withContext(Dispatchers.IO) {
             payLaterClient.newCall(request).execute().use {
-                RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty())
+                RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty(),
+                    it.header("X-Correlation-ID"))
             }
         }
     }
@@ -172,6 +174,15 @@ class OrderRepository @Inject constructor(
         secureStorage.setProgramaDeSellosActivo(venueId, sello.stampsEnabled)
     }
 
+    /** D14: lo que hace falta de la respuesta de crear la venta para saber si un 4xx lo dijo NUESTRA API ([esRechazoDeLaApi]). */
+    private class RespuestaDeCrear(
+        val code: Int,
+        val body: String,
+        val contentType: String?,
+        val ngrokError: String?,
+        val correlationId: String?,
+    )
+
     // MARK: - Exception types
 
     /**
@@ -186,6 +197,12 @@ class OrderRepository @Inject constructor(
         val codigo: String? = null,
         /** hz:e0b12f00:D2: el permiso que pidió un 403 de NUESTRA API (`required`), p. ej. `orders:comp`. Lo llena crear la venta. */
         val requerido: String? = null,
+        /**
+         * hz:ca384958:D14: false = este 4xx NO es un «no» de NUESTRA API sobre la venta, y no dice que la orden no exista. Lo llena crear
+         * la venta ([esRechazoDeLaApi]): 408/429, la página o el JSON de un intermediario (sin `X-Correlation-ID`) o el 409 que arma la
+         * app tras un 201 sin la cortesía confirmada. Quien cobra conserva la llave y la creación sigue incierta. Los demás, true.
+         */
+        val rechazoDeLaApi: Boolean = true,
     ) : Exception(message)
 
     /**
@@ -291,6 +308,30 @@ class OrderRepository @Inject constructor(
             if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return true
             return false
         }
+
+        /**
+         * hz:ca384958:D14 (y Codex r5 #2 de D8/D9): ¿este 4xx al crear la venta lo contestó NUESTRA API? PURA. Además de [isTransient4xx]
+         * pide `X-Correlation-ID`, que el SERVIDOR pone en CADA respuesta (`requestLogger.ts`; medido el 5-dic en local y en producción,
+         * detrás de Cloudflare y Render): un intermediario que contesta 404 con SU propio JSON no la trae. Sólo un «sí» aquí es un «no»
+         * sobre la venta; lo demás no prueba que la orden no exista (la respuesta del primer intento pudo perderse).
+         */
+        fun esRechazoDeLaApi(code: Int, contentType: String?, ngrokError: String?, correlationId: String?, body: String?): Boolean =
+            code in 400..499 && code !in SIN_MIRAR_LA_LLAVE && !isTransient4xx(code, contentType, ngrokError, body) &&
+                !correlationId.isNullOrBlank()
+
+        /**
+         * D14 (Codex r1 #1): 401 y 403 los contestan la sesión y los permisos de la ruta ANTES de que el SERVIDOR busque la venta por su
+         * llave (`createOrderWithItems`): no dicen si la orden A existe. Si le quitaron el permiso a la cajera tras una respuesta perdida
+         * y se lo devuelven, la misma llave recupera A en vez de crear B.
+         */
+        private val SIN_MIRAR_LA_LLAVE = setOf(401, 403)
+
+        /** D14 (Codex r1 #2): lo que dice la cajera si la llave ya era de una venta que alguien canceló (ver [createOrder]). */
+        const val VENTA_CANCELADA_CON_ESTA_LLAVE =
+            "Esta venta se canceló desde otro lugar mientras se guardaba. Toca «Reintentar» para guardarla otra vez."
+
+        /** D14: la orden que devolvió el SERVIDOR por la llave ya no se puede cobrar (cancelada o borrada). */
+        fun ordenYaCancelada(status: String?): Boolean = status == "CANCELLED" || status == "DELETED"
 
         /**
          * Extracts paymentId from known mobile payment response shapes.
@@ -514,7 +555,9 @@ class OrderRepository @Inject constructor(
                 // D4: `/fast` no lleva descuento ni etiqueta: con un descuento que pide aprobación, la venta crea su orden.
                 (request.items.isNotEmpty() && llevaDescuentoDeCatalogo(request) && request.descuentoDeCatalogoPideAprobacion) ||
                 // f998c8: `/fast` manda el neto, sin descuento ni motivo: con un motivo en la cuenta, la venta crea su orden (como D4).
-                (request.items.isNotEmpty() && request.discount > 0 && !request.orderDiscountReason.isNullOrBlank())
+                (request.items.isNotEmpty() && request.discount > 0 && !request.orderDiscountReason.isNullOrBlank()) ||
+                // D6: tampoco lleva el descuento de cuenta: con él la venta crea su orden y el SERVIDOR lo juzga y lo registra.
+                (request.items.isNotEmpty() && request.discount > 0 && request.descuentoDeCuentaCreaOrden)
 
         /** D2: la etiqueta del descuento del cliente sólo viaja con monto (el SERVIDOR exige `montoCents == discount`). */
         private fun llevaDescuentoDelCliente(request: CreateOrderRequest): Boolean =
@@ -652,6 +695,12 @@ class OrderRepository @Inject constructor(
             stampRewardId: String? = null,
             /** Cuánto descontó la caja por el premio al cobrar (centavos). Ver `stampRewardExpectedDiscount` en el servidor. */
             stampRewardExpectedDiscount: Int? = null,
+            /**
+             * Ronda 1, C3: manda el esperado `0` en vez de omitirlo. Sólo el cobro con saldo de regalo: ahí el 0 significa «la pantalla
+             * muestra el total SIN descontar el premio» y el SERVIDOR contesta el 409 con el monto real ANTES de debitar (sin él, el 422
+             * «el saldo no paga de más» se repite). Las demás rutas lo omiten como siempre.
+             */
+            stampRewardExpectedZeroExplicit: Boolean = false,
             /** Sólo la cola sin red y la reserva del efectivo: «la venta ya ocurrió», el servidor nunca la rechaza por precio. */
             isOfflineReplay: Boolean = false,
             /** Epoch ms del aparato al CAPTURAR la venta (una sola vez). Viaja sólo con [isOfflineReplay]. */
@@ -816,8 +865,9 @@ class OrderRepository @Inject constructor(
                         put("discountId", request.descuentoDelClienteId)
                         put("montoCents", request.discount)
                     })
-                    request.autorizacionDelDescuento?.takeIf { it.isNotBlank() }?.let { put("autorizacionDelDescuento", it) }
                 }
+                // D2 y D6 (Codex r2 #2): el PIN del descuento del cliente o el del descuento de cuenta libre, siempre en el CUERPO.
+                request.autorizacionDelDescuento?.takeIf { it.isNotBlank() }?.let { put("autorizacionDelDescuento", it) }
                 // D4: el descuento de cuenta del catálogo. Sólo etiqueta (el SERVIDOR revisa su aprobación): el importe sigue siendo `discount`.
                 // ADITIVO: sin él el cuerpo queda byte a byte igual.
                 if (llevaDescuentoDeCatalogo(request)) put("descuentoDeCatalogoId", request.descuentoDeCatalogoId)
@@ -841,9 +891,14 @@ class OrderRepository @Inject constructor(
                     // ignora: es el candado que impide que una caja vieja (≤ 2.19.1, que
                     // cobraba el precio completo) queme el premio.
                     put("stampRewardAware", true)
+                    // Tarjeta de sellos fase 1 (hz:ca384958:D2): «esta caja estima el premio con su PARTE» (el café, no lo más
+                    // caro). El servidor calcula igual y EXIGE lo que la caja descontó: otro monto ⇒ no aplica el premio y avisa cuánto
+                    // descuenta ahora. Sin la marca, calcula como siempre. Viaja con el id del premio, también en la venta con saldo.
+                    put("stampRewardPartsAware", true)
                     // Si el servidor no lo confirma igual (pasa al reconectar una venta cobrada sin red),
                     // lo deja en la bitácora en vez de dejar la cuenta debiendo en silencio.
-                    stampRewardExpectedDiscount?.takeIf { d -> d > 0 }?.let { d -> put("stampRewardExpectedDiscount", d) }
+                    stampRewardExpectedDiscount?.takeIf { d -> d > 0 || (d == 0 && stampRewardExpectedZeroExplicit) }
+                        ?.let { d -> put("stampRewardExpectedDiscount", d) }
                 }
                 request.splitType?.let { put("splitType", it) }
                 request.note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it) }
@@ -875,8 +930,14 @@ class OrderRepository @Inject constructor(
          * Cómo se lee la respuesta al crear una cuenta de «Pagar después». PURA. Un 2xx sólo es la cuenta si trae `order.id`
          * (R2-1): la página 200 de un portal no prueba nada y la fila sigue con su llave. El total va en pesos y se compara en
          * centavos; ilegible ⇒ null («importe desconocido»), nunca otra llave.
+         *
+         * hz:77672fb6:D3: un 4xx sólo es [DesenlacePagarDespues.Rechazada] si lo contestó NUESTRA API, con su `X-Correlation-ID`, como al
+         * crear la venta ([esRechazoDeLaApi]). El 404 en JSON de un intermediario no dice que la cuenta no exista (la respuesta del primer
+         * intento pudo perderse): queda pendiente con su llave y la duda. El 403 queda como hoy, con o sin marca (Codex D3 r1 #3): la fila
+         * lo resuelve preguntando por la llave (`PayLaterQueue.trasElRechazo`), y un 403 en JSON que se reintentara abriría el aviso
+         * global de permisos (`ForbiddenInterceptor`) en cada pasada.
          */
-        fun leerPagarDespues(code: Int, contentType: String?, ngrokError: String?, body: String): DesenlacePagarDespues {
+        fun leerPagarDespues(code: Int, contentType: String?, ngrokError: String?, correlationId: String?, body: String): DesenlacePagarDespues {
             if (code in 200..299) {
                 val raiz = runCatching { errorParserJson.parseToJsonElement(body) as? JsonObject }.getOrNull()
                 val orden = (raiz?.get("data") as? JsonObject) ?: (raiz?.get("order") as? JsonObject)
@@ -890,7 +951,7 @@ class OrderRepository @Inject constructor(
             val mensaje = extractErrorMessage(body) ?: "Error al crear orden ($code)"
             if (code == 401) return DesenlacePagarDespues.SesionVencida(mensaje)
             // 5xx, una redirección que no se siguió, 408/429 o un intermediario: nada de eso dice algo de la cuenta.
-            if (code !in 400..499 || isTransient4xx(code, contentType, ngrokError, body)) {
+            if (code !in 400..499 || isTransient4xx(code, contentType, ngrokError, body) || (code != 403 && correlationId.isNullOrBlank())) {
                 return DesenlacePagarDespues.Pendiente("Error $code")
             }
             return DesenlacePagarDespues.Rechazada(code, mensaje, leerCambiosDePrecio(body))
@@ -996,20 +1057,36 @@ class OrderRepository @Inject constructor(
             val httpRequest = Request.Builder()
                 .url("$baseUrl/mobile/venues/$venueId/orders")
                 .header("Authorization", "Bearer $token")
+                .header(com.avoqado.pos.core.data.network.RendirseRapido.LLAVE, externalId) // D9: «Reintentar» de esta venta sí sale
                 .apply { permisoDeGerente?.let { header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER, it) } }
                 .post(body)
                 .build()
 
-            val (responseCode, responseBody) = withContext(Dispatchers.IO) {
-                val response = moneyClient.newCall(httpRequest).execute()
-                response.code to (response.body?.string() ?: "")
+            val respuesta = withContext(Dispatchers.IO) {
+                moneyClient.newCall(httpRequest).execute().use { response ->
+                    RespuestaDeCrear(
+                        response.code, response.body?.string() ?: "", response.header("Content-Type"),
+                        response.header("ngrok-error-code"), response.header("X-Correlation-ID"),
+                    )
+                }
             }
+            val responseCode = respuesta.code
+            val responseBody = respuesta.body
 
             if (responseCode in 200..299) {
-                if (!CortesiaPersistida.confirmada(payload, responseBody)) {
-                    return Result.failure(ServerException(409, CortesiaPersistida.AVISO))
-                }
                 val orderResponse = parseCreateOrderResponse(responseBody)
+                // D14 (Codex r1 #2): el SERVIDOR devuelve la orden de esta llave aunque esté cancelada (respuesta perdida y un gerente la
+                // canceló en el panel, o el combo que falló y no soltó su llave). Esa orden no se cobra: es un «no» sobre la llave, así
+                // que el siguiente «Reintentar» estrena otra y crea la venta de nuevo. Una orden cancelada no tiene cobro que deduplicar.
+                if (ordenYaCancelada(orderResponse.data?.status)) {
+                    Log.w("📦", "⚠️ La llave ya era de una orden ${orderResponse.data?.status}: ${orderResponse.data?.id}")
+                    return Result.failure(ServerException(409, VENTA_CANCELADA_CON_ESTA_LLAVE))
+                }
+                if (!CortesiaPersistida.confirmada(payload, responseBody)) {
+                    // D14: la orden SÍ se creó (201) y no está cancelada; no es un «no» de la API. La llave se conserva: el reintento
+                    // recibe la misma orden.
+                    return Result.failure(ServerException(409, CortesiaPersistida.AVISO, rechazoDeLaApi = false))
+                }
                 Log.d("📦", "✅ Order created: ${orderResponse.data?.id}")
                 // D12: la abrió esta caja (con la sucursal de la PETICIÓN); la marca va antes de que nadie la cobre.
                 orderResponse.data?.id?.takeIf { it.isNotBlank() }?.let { cuentasAbiertasAqui?.marcar(venueId, it) }
@@ -1018,7 +1095,10 @@ class OrderRepository @Inject constructor(
                 Log.e("📦", "❌ Order creation failed: $responseCode - $responseBody")
                 val message = extractErrorMessage(responseBody) ?: "Error al crear orden ($responseCode)"
                 Result.failure(
-                    ServerException(responseCode, message, leerCambiosDePrecio(responseBody), requerido = permisoRequerido(responseCode, responseBody)),
+                    ServerException(
+                        responseCode, message, leerCambiosDePrecio(responseBody), requerido = permisoRequerido(responseCode, responseBody),
+                        rechazoDeLaApi = esRechazoDeLaApi(responseCode, respuesta.contentType, respuesta.ngrokError, respuesta.correlationId, responseBody),
+                    ),
                 )
             }
         } catch (e: Exception) {
@@ -1101,8 +1181,17 @@ class OrderRepository @Inject constructor(
         }
     }
 
-    /** Lo que contestó el servidor, tal cual (cancelar una orden, crear una de «Pagar después»). */
-    data class RespuestaCruda(val code: Int, val contentType: String?, val ngrokError: String?, val body: String)
+    /**
+     * Lo que contestó el servidor, tal cual (cancelar una orden, crear una de «Pagar después»). [correlationId] es el `X-Correlation-ID`
+     * que el SERVIDOR pone en cada respuesta (hz:77672fb6:D3): sin él, un 4xx no lo contestó nuestra API ([esRechazoDeLaApi]).
+     */
+    data class RespuestaCruda(
+        val code: Int,
+        val contentType: String?,
+        val ngrokError: String?,
+        val body: String,
+        val correlationId: String? = null,
+    )
 
 
     /**
@@ -1429,6 +1518,7 @@ class OrderRepository @Inject constructor(
 
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/orders/$orderId/pay")
+                .header(com.avoqado.pos.core.data.network.RendirseRapido.LLAVE, idempotencyKey) // D9: «Reintentar» de esta venta sí sale
                 .post(bodyJson.toRequestBody("application/json".toMediaType()))
                 .build()
 

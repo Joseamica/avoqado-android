@@ -24,6 +24,8 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +40,8 @@ import org.junit.Test
  * nueva — que es exactamente el defecto que esta función viene a evitar.
  */
 class AuthRepositorySwitchUserTest {
+    private val avisos = mockk<NotificationsRepository>(relaxed = true)
+
 
     private val apiService = mockk<ApiService>()
     private val secureStorage = mockk<SecureStorage>(relaxed = true) {
@@ -54,7 +58,7 @@ class AuthRepositorySwitchUserTest {
         savedCartsRepository = mockk<SavedCartsRepository>(relaxed = true),
         inventoryRepository = mockk<InventoryRepository>(relaxed = true),
         transactionRepository = mockk<TransactionRepository>(relaxed = true),
-        notificationsRepository = mockk<NotificationsRepository>(relaxed = true),
+        notificationsRepository = avisos,
         refrescoExclusivo = RefrescoExclusivo(),
     )
 
@@ -200,6 +204,55 @@ class AuthRepositorySwitchUserTest {
     }
 
     @Test
+    fun `hz-4e87da3e-D8 al entrar otra persona con su PIN se vacian los avisos de quien salio`() = runTest {
+        every { secureStorage.venueId } returns "venue-1"
+        coEvery { apiService.switchUser("venue-1", SwitchUserRequest("9335")) } returns respuestaDeGerente()
+
+        assertTrue(repository.switchUser("9335") is SwitchUserResult.Success)
+
+        verify(exactly = 1) { avisos.clearCache() }
+    }
+
+    @Test
+    fun `hz-4e87da3e-D5 si sacaron la tablet desde el panel la hoja no dice PIN incorrecto`() = runTest {
+        // El caso: CAJERA teclea su PIN en «Cambiar usuario» → el DUEÑO sacó la tablet desde el panel → el SERVIDOR contesta 401
+        // `SESSION_CLOSED` → ⚠️ antes la hoja decía «PIN incorrecto» y la cajera lo volvía a teclear.
+        every { secureStorage.venueId } returns "venue-1"
+        coEvery { apiService.switchUser("venue-1", SwitchUserRequest("1234")) } throws retrofit2.HttpException(
+            retrofit2.Response.error<Any>(401, okhttp3.ResponseBody.create(null, """{"message":"Sesión cerrada. Inicia sesión de nuevo.","code":"SESSION_CLOSED"}""")),
+        )
+
+        val r = repository.switchUser("1234")
+
+        assertEquals(AuthRepository.SESION_YA_CERRADA, (r as SwitchUserResult.Error).message)
+    }
+
+    @Test
+    fun `un 401 sin marca sigue siendo PIN incorrecto`() = runTest {
+        every { secureStorage.venueId } returns "venue-1"
+        coEvery { apiService.switchUser("venue-1", SwitchUserRequest("0000")) } throws retrofit2.HttpException(
+            retrofit2.Response.error<Any>(401, okhttp3.ResponseBody.create(null, """{"message":"PIN incorrecto"}""")),
+        )
+
+        assertEquals("PIN incorrecto", (repository.switchUser("0000") as SwitchUserResult.Error).message)
+    }
+
+    @Test
+    fun `hz-4e87da3e-D7 al cerrar sesion se le avisa al SERVIDOR con la llave de renovacion y un fallo no truena`() = runTest {
+        coEvery { apiService.cerrarSesionEnElServidor(any()) } returns Unit
+        repository.avisarCierreAlServidor("r-de-la-caja")
+        io.mockk.coVerify(exactly = 1) {
+            apiService.cerrarSesionEnElServidor(com.avoqado.pos.auth.data.model.CerrarSesionRequest("r-de-la-caja"))
+        }
+
+        coEvery { apiService.cerrarSesionEnElServidor(any()) } throws java.io.IOException("sin red")
+        repository.avisarCierreAlServidor("r-de-la-caja") // sin red: la tablet ya salió, no pasa nada
+
+        repository.avisarCierreAlServidor(null)
+        io.mockk.coVerify(exactly = 2) { apiService.cerrarSesionEnElServidor(any()) }
+    }
+
+    @Test
     fun `P1 sin red NO se cambia de usuario, y el mensaje lo dice — no se guarda nada a medias`() = runTest {
         every { secureStorage.venueId } returns "venue-1"
         coEvery { apiService.switchUser(any(), any()) } throws java.io.IOException("sin red")
@@ -264,5 +317,22 @@ class AuthRepositorySwitchUserTest {
 
         assertEquals("MANAGER", r.role)
         assertEquals("Ana", r.firstName)
+    }
+
+    /**
+     * hz:4e87da3e:D15: con el SERVIDOR que acepta y no contesta, la CAJERA esperaba ~40 s (plazo general de 30 s + reintento) antes de
+     * «Sin conexión…». Ahora el PIN tiene un tope total de [PLAZO_DEL_PIN_MS]; si vence, la caja se queda con quien estaba (D2: el
+     * SERVIDOR deja la sesión nueva pendiente y no saca a nadie).
+     */
+    @Test
+    fun `P1 con el SERVIDOR mudo el PIN se rinde al tope y la caja se queda con quien estaba`() = runTest {
+        every { secureStorage.venueId } returns "venue-1"
+        coEvery { apiService.switchUser("venue-1", SwitchUserRequest("9335")) } coAnswers { awaitCancellation() }
+
+        val r = repository.switchUser("9335")
+
+        assertEquals(SwitchUserResult.Error("Sin conexión. Para cambiar de usuario necesitas internet."), r)
+        assertEquals(PLAZO_DEL_PIN_MS, currentTime)
+        verify(exactly = 0) { secureStorage.instalarSiSigue(any(), any()) }
     }
 }

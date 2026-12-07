@@ -76,6 +76,17 @@ class PrintConfigRepository @Inject constructor(
      * buena. Bajo [candado].
      */
     private var venueDescargada: String? = null
+        set(value) {
+            field = value
+            _descargada.value = value
+        }
+
+    /**
+     * hz:06263b22:D1: [venueDescargada] como flujo, para que Pedidos vuelva a decidir si ofrece «Reimprimir comanda» en cuanto la
+     * config EN USO pasa a ser la descargada (o deja de serlo), aunque su contenido no cambie y [config] no emita.
+     */
+    private val _descargada = MutableStateFlow<String?>(null)
+    val descargada: StateFlow<String?> = _descargada.asStateFlow()
 
     /**
      * 🔴 OFFLINE-FIRST (bug encontrado en el smoke de impresión, 2026-07-25):

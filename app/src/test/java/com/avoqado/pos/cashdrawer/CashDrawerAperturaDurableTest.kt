@@ -106,7 +106,7 @@ class CashDrawerAperturaDurableTest {
                 )
                 alLlamar(request)
                 val configurada = porRuta.entries.firstOrNull { path.endsWith(it.key) }?.value
-                val call = mockk<Call>()
+                val call = llamadaFalsa()
                 if (configurada == null) {
                     every { call.execute() } throws IOException("sin red: $path")
                 } else {
@@ -342,7 +342,8 @@ class CashDrawerAperturaDurableTest {
         assertEquals(
             "el orden del replay no es el cronológico: ${llamadas.map { it.path }}",
             listOf("open", "pay-out", "close", "open", "pay-in"),
-            llamadas.map { it.path.substringAfterLast('/') },
+            // W1: el 200 sin su corte pide /history al terminar la corrida; es una lectura, no una operación de la cola.
+            llamadas.map { it.path.substringAfterLast('/') }.filterNot { it == "history" },
         )
     }
 
@@ -698,7 +699,7 @@ class CashDrawerAperturaDurableTest {
         assertEquals(DestinoDeLaOperacion.REINTENTAR, clasificarRespuestaDelServer("PAY_OUT", 503))
         assertEquals(DestinoDeLaOperacion.REINTENTAR, clasificarRespuestaDelServer("PAY_OUT", 429))
         assertEquals(DestinoDeLaOperacion.REINTENTAR, clasificarRespuestaDelServer("PAY_OUT", 404))
-        assertEquals("un cierre 404 ya estaba cerrado", DestinoDeLaOperacion.CONFIRMADA, clasificarRespuestaDelServer("CLOSE", 404))
+        assertEquals("un cierre 404 se confirma, como en develop", DestinoDeLaOperacion.CONFIRMADA, clasificarRespuestaDelServer("CLOSE", 404))
         assertEquals(DestinoDeLaOperacion.RECHAZADA, clasificarRespuestaDelServer("PAY_OUT", 400))
     }
 
@@ -737,7 +738,8 @@ class CashDrawerAperturaDurableTest {
         assertEquals(
             "una cola sin aperturas se reproduce como siempre: retiro y luego cierre",
             listOf("pay-out", "close"),
-            llamadas.map { it.path.substringAfterLast('/') },
+            // W1: el 200 sin su corte pide /history al terminar la corrida; es una lectura, no una operación de la cola.
+            llamadas.map { it.path.substringAfterLast('/') }.filterNot { it == "history" },
         )
         assertTrue("todo se confirmó: ${cola(st)}", cola(st).isEmpty())
     }
@@ -1084,10 +1086,24 @@ class CashDrawerAperturaDurableTest {
             PendingDrawerOp("PAY_IN", "otra", 1_000, null, "c", 40),
         )
 
-        val nueva = colaTrasAdoptarLaCaja(cola, "prov-1", "srv-1", ventana = null, ahora = 99)
+        val nueva = colaTrasAdoptarLaCaja(cola, "prov-1", "srv-1", ventana = null, ahora = 99, cierreViaja = true)
 
         assertEquals(listOf("srv-1", "srv-1", "srv-1", "otra"), nueva.map { it.sessionId })
         assertTrue("nada se marca cuando la caja es mía", nueva.none { it.rechazadaEn != null })
+    }
+
+    /** Codex llave r4 #1: sin el alias de ESA caja, el cierre se queda con la caja que se contó; lo demás se muda como siempre. */
+    @Test
+    fun `r5 el cierre no viaja a otra caja sin su alias`() {
+        val cola = listOf(
+            PendingDrawerOp("PAY_OUT", "caja-A", 5_000, null, "b", 20),
+            PendingDrawerOp("CLOSE", "caja-A", 45_000, null, "llave-A", 30),
+        )
+
+        val nueva = colaTrasAdoptarLaCaja(cola, "caja-A", "caja-B", ventana = null, ahora = 99)
+
+        assertEquals(listOf("caja-B", "caja-A"), nueva.map { it.sessionId })
+        assertTrue(nueva.none { it.rechazadaEn != null })
     }
 
     /**

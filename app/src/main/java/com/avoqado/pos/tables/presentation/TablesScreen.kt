@@ -71,6 +71,12 @@ import com.avoqado.pos.designsystem.theme.SurfaceDark
 import com.avoqado.pos.designsystem.theme.SurfaceVariantDark
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
+import com.avoqado.pos.tables.domain.MesaBorrada
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import com.avoqado.pos.tables.domain.claveDeSeleccion
 import com.avoqado.pos.tables.domain.destinosDeMover
 import com.avoqado.pos.tables.domain.etiqueta
@@ -83,6 +89,11 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
+import com.avoqado.pos.tables.domain.NivelDeEspera
+import com.avoqado.pos.tables.domain.cuentaMasVieja
+import com.avoqado.pos.tables.domain.horaDeApertura
+import com.avoqado.pos.tables.domain.nivelDeEspera
+import com.avoqado.pos.tables.data.TableTimeColors
 
 // Status palette (floor plan), Square-style: occupied = solid dark block with
 // light text + elapsed h:mm timer; free = flat light gray; reserved = amber.
@@ -90,6 +101,9 @@ internal val OccupiedColor = Color(0xFF1A1A1A)
 internal val ReservedColor = Color(0xFFE8A33D)
 internal val FreeFill = Color(0xFFEDEDED)
 internal val FreeBorder = Color(0xFFC9C9C9)
+/** Colores de mesa por tiempo: la cuenta más vieja pasó el límite naranja o el rojo de la sucursal. */
+internal val EsperaNaranja = Color(0xFFC2410C)
+internal val EsperaRoja = Color(0xFFB91C1C)
 
 /** Relleno, letra y borde de una mesa (plano y lista); seleccionada y reservada cambian sólo el borde. */
 internal data class TableColors(val fill: Color, val content: Color, val border: Color)
@@ -99,7 +113,10 @@ internal data class TableColors(val fill: Color, val content: Color, val border:
  * oscura y la libre gris oscuro con letra clara. Con los colores de claro, la ocupada medía 1.08:1 contra el área oscura y
  * casi desaparecía (D1, prueba real del 9-oct). En claro, la de siempre.
  */
-internal fun tableColors(occupied: Boolean, dark: Boolean): TableColors = when {
+internal fun tableColors(occupied: Boolean, dark: Boolean, nivel: NivelDeEspera = NivelDeEspera.NORMAL): TableColors = when {
+    // Colores de mesa por tiempo: el mismo naranja y rojo en claro y en oscuro, con letra blanca (contraste ≥ 4.5).
+    occupied && nivel == NivelDeEspera.ROJO -> TableColors(EsperaRoja, Color.White, EsperaRoja)
+    occupied && nivel == NivelDeEspera.NARANJA -> TableColors(EsperaNaranja, Color.White, EsperaNaranja)
     occupied && dark -> TableColors(OnSurfaceDark, SurfaceDark, OnSurfaceDark)
     occupied -> TableColors(OccupiedColor, Color.White, OccupiedColor)
     dark -> TableColors(SurfaceVariantDark, OnSurfaceDark, OutlineVariantDark)
@@ -121,10 +138,14 @@ internal fun elapsedLabel(createdAt: String?, nowMs: Long): String? {
     return "$hours:${String.format(Locale.US, "%02d", minutes % 60)}"
 }
 
-/** Shared 30s clock for the floor's timers. */
+/**
+ * Shared 30s clock for the floor's timers. Con [ajuste] nuevo vuelve a leer la hora en ese momento: si el dueño baja los
+ * minutos con la mesa ya pasada, el color cambia al llegar el ajuste y no hasta 30 s después (Codex código r1 #3).
+ */
 @Composable
-internal fun rememberFloorClock(): Long {
-    val now = androidx.compose.runtime.produceState(initialValue = System.currentTimeMillis()) {
+internal fun rememberFloorClock(ajuste: TableTimeColors? = null): Long {
+    val now = androidx.compose.runtime.produceState(initialValue = System.currentTimeMillis(), ajuste) {
+        value = System.currentTimeMillis()
         while (true) {
             kotlinx.coroutines.delay(30_000)
             value = System.currentTimeMillis()
@@ -159,6 +180,7 @@ fun TablesScreen(
 
     val tables by viewModel.tables.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val ajusteDeColores by viewModel.tableTimeColors.collectAsState()
     val selectedTableId by viewModel.selectedTableId.collectAsState()
 
     // "Seleccionar cheques" (Square): modo de selección múltiple del plano.
@@ -206,6 +228,14 @@ fun TablesScreen(
     // La hoja «sin acomodar» no se queda abierta y vacía (se acomodaron todas, o ya no hay plano).
     val hayQueAcomodar = showPlan && layout.unplaced.isNotEmpty()
     LaunchedEffect(hayQueAcomodar) { if (!hayQueAcomodar) showUnplaced = false }
+    // D26: una mesa borrada en el panel con cuenta viva sale del plano: se avisa una vez, con «Ver» que abre «Sin acomodar».
+    LaunchedEffect(showPlan, layout.unplaced) { if (showPlan) viewModel.avisarMesasBorradas(layout.unplaced) }
+    val mesasBorradas by viewModel.mesasBorradas.collectAsState()
+    // Se arma con «Sin acomodar» de ahora: si ya se cobraron o movieron todas, el aviso se va solo (Codex r1 #2).
+    val avisoDeMesaBorrada = if (showPlan) MesaBorrada.aviso(mesasBorradas, layout.unplaced) else null
+    LaunchedEffect(mesasBorradas, avisoDeMesaBorrada) {
+        if (mesasBorradas.isNotEmpty() && avisoDeMesaBorrada == null) viewModel.consumeMesasBorradas()
+    }
 
     // Square's flow: tapping an OCCUPIED table goes STRAIGHT to the
     // table screen (no intermediate sheet); long-press keeps the check
@@ -314,6 +344,7 @@ fun TablesScreen(
                             selectedIds = if (selectionMode) selectedIds else emptySet(),
                             onTap = onTableTap,
                             onLongPress = onTableLongPress,
+                            ajuste = ajusteDeColores,
                             modifier = Modifier.weight(1f),
                         )
                     } else {
@@ -326,6 +357,7 @@ fun TablesScreen(
                             onTap = onTableTap,
                             onLongPress = onTableLongPress,
                             onAbrirCuenta = abrirCuenta,
+                            ajuste = ajusteDeColores,
                         )
                     }
                 }
@@ -347,6 +379,7 @@ fun TablesScreen(
                         onTap = onTableTap,
                         onLongPress = onTableLongPress,
                         onAbrirCuenta = abrirCuenta,
+                        ajuste = ajusteDeColores,
                         modifier = Modifier.weight(1f),
                     )
                 } else {
@@ -355,6 +388,7 @@ fun TablesScreen(
                         onTap = onTableTap,
                         onLongPress = onTableLongPress,
                         selectedIds = if (selectionMode) selectedIds else emptySet(),
+                        ajuste = ajusteDeColores,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -382,6 +416,8 @@ fun TablesScreen(
                     message = mensaje,
                     subtitle = actionHint,
                     onDismiss = { viewModel.consumeActionMessage() },
+                    // D20: el aviso con qué hacer sale una sola vez y es largo: 2.2 s no alcanzan para leerlo (visto en la D3).
+                    durationMs = if (actionHint != null) 6000L else 2200L,
                 )
             } else if (actionEsAviso) {
                 // Ola 8: «Se aplicará al sincronizar» es un estado normal de la cola: gris, ni éxito ni error.
@@ -486,8 +522,15 @@ fun TablesScreen(
             error = staffError,
             onStaffSelected = { staff ->
                 showBulkAsignar = false
-                viewModel.bulkAsignar(selectedOccupied, staff.id) { ok, fail ->
-                    viewModel.showMessage("$ok asignadas a ${staff.fullName}" + (if (fail > 0) ", $fail fallaron" else ""))
+                var enCola = 0
+                viewModel.bulkAsignar(selectedOccupied, staff.id, alEncolar = { enCola = it }) { ok, fail ->
+                    val msg = textoDeAsignarLote(staff.fullName, ok, enCola, fail)
+                    // D24: lo encolado (sin red) es aviso neutral, no «asignadas»; un rechazo, fallo.
+                    when {
+                        fail > 0 -> viewModel.showError(msg)
+                        enCola > 0 -> viewModel.showAviso(msg)
+                        else -> viewModel.showMessage(msg)
+                    }
                 }
                 exitSelection()
             },
@@ -512,7 +555,12 @@ fun TablesScreen(
                                 .clickable {
                                     showBulkMover = false
                                     viewModel.bulkMover(source, t.id) { ok, msg ->
-                                        viewModel.showMessage(msg)
+                                        // D19: lo encolado (sin red) es aviso neutral, no «movida»; un rechazo, fallo.
+                                        when {
+                                            !ok -> viewModel.showError(msg)
+                                            msg == com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR -> viewModel.showAviso(msg)
+                                            else -> viewModel.showMessage(msg)
+                                        }
                                     }
                                     exitSelection()
                                 }
@@ -550,6 +598,21 @@ fun TablesScreen(
             onTap = onTableTap,
             onLongPress = onTableLongPress,
             onDismiss = { showUnplaced = false },
+            ajuste = ajusteDeColores,
+        )
+    }
+
+    // Codex r1 #4: espera a que se vaya el aviso de acciones (p. ej. el rojo de D20, «No se pudo abrir…»); no se le encima.
+    avisoDeMesaBorrada?.takeIf { actionMessage == null }?.let { texto ->
+        com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
+            message = texto,
+            onDismiss = { viewModel.consumeMesasBorradas() },
+            primaryLabel = "Ver",
+            onPrimary = {
+                viewModel.consumeMesasBorradas()
+                showUnplaced = true
+            },
+            secondaryLabel = "Cerrar",
         )
     }
 
@@ -572,6 +635,11 @@ fun TablesScreen(
         }
     }
 }
+
+/** D24: «2 asignadas a Ana, 1 se aplicará al sincronizar»; sin respuesta del SERVIDOR no se dice «asignadas». */
+internal fun textoDeAsignarLote(nombre: String, ok: Int, enCola: Int, fail: Int): String =
+    listOfNotNull("$ok asignadas a $nombre".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
+        .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
 
 /** Ola 8: el resultado de «Anular» en lote; lo encolado se cuenta aparte (se aplicará al sincronizar), nunca como anulado. */
 internal fun textoDeAnularLote(ok: Int, enCola: Int, fail: Int): String =
@@ -762,13 +830,16 @@ private fun statusColor(table: DiningTable, dark: Boolean): Color = when {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () -> Unit = {}, selected: Boolean = false) {
+internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () -> Unit = {}, selected: Boolean = false,
+    ajuste: TableTimeColors? = null) {
     // Square-style, same language as the canvas nodes: occupied = solid dark
     // card with light text + "total · h:mm"; free = flat light gray.
     val occupied = table.isOccupied
-    val colors = tableColors(occupied, isSystemInDarkTheme())
+    val nowMs = rememberFloorClock(ajuste)
+    val nivel = nivelDeEspera(table, ajuste, nowMs)
+    val colors = tableColors(occupied, isSystemInDarkTheme(), nivel)
     val content = colors.content
-    val nowMs = rememberFloorClock()
+    val label = etiquetaDeTarjetaDeMesa(table, nowMs, ajuste)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -779,6 +850,10 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
                 color = if (selected) Success else if (table.isReserved) ReservedColor else colors.border,
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
             )
+            .semantics(mergeDescendants = true) {
+                contentDescription = label
+                role = Role.Button
+            }
             .clicDerecho(onLongPress)   // mouse: clic derecho = mantener presionado (D9, 20-nov)
             .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             .padding(AvoqadoTheme.spacing.md),
@@ -789,19 +864,23 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = content,
+            modifier = Modifier.clearAndSetSemantics { },
         )
         Text(
             text = when {
                 occupied -> {
                     val total = table.primaryCheck?.let(::textoCuentaEnPlano) ?: "Ocupada"
-                    val elapsed = elapsedLabel(table.primaryCheck?.createdAt, nowMs)
+                    // El reloj, como el color, de la cuenta abierta más vieja.
+                    val elapsed = elapsedLabel(cuentaMasVieja(table)?.let(::horaDeApertura), nowMs)
                     if (elapsed != null) "$total · $elapsed" else total
                 }
                 table.isReserved -> "Reservada"
                 else -> "Libre"
             },
             style = MaterialTheme.typography.bodySmall,
-            color = content.copy(alpha = 0.75f),
+            // Sobre naranja o rojo, blanco sin transparencia (contraste).
+            color = if (nivel == NivelDeEspera.NORMAL) content.copy(alpha = 0.75f) else content,
+            modifier = Modifier.clearAndSetSemantics { },
         )
     }
 }
@@ -1266,6 +1345,13 @@ private fun StatusLine(message: String, color: Color) {
         modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm),
     )
 }
+
+/** Lo que dice el lector de pantalla en la tarjeta de la lista: la etiqueta de la mesa y, si está ocupada, su importe (Codex código r1 #6). */
+internal fun etiquetaDeTarjetaDeMesa(table: DiningTable, nowMs: Long, ajuste: TableTimeColors?): String =
+    listOfNotNull(
+        FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs, ajuste),
+        table.primaryCheck?.takeIf { table.isOccupied }?.let(::textoCuentaEnPlano),
+    ).joinToString(", ")
 
 internal fun textoCuentaEnPlano(check:com.avoqado.pos.tables.data.OpenCheckSummary):String = if(check.isProvisional) "Por sincronizar" else check.totalDisplay
 

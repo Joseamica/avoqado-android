@@ -51,6 +51,8 @@ class TableServiceRepository @Inject constructor(
     /** Sólo para `tables:pay-any`: quién puede liquidar un cheque ajeno. */
     private val roleManager: com.avoqado.pos.core.domain.RoleManager,
     private val draftStore: TableRoundDraftStore,
+    /** Colores de mesa por tiempo: el ajuste de la sucursal, guardado aparte del plano ([RegistroDeColores]). */
+    private val secureStorage: com.avoqado.pos.core.data.local.SecureStorage,
 ) {
     // MARK: - Offline fallback (Corte B2)
 
@@ -165,8 +167,17 @@ class TableServiceRepository @Inject constructor(
         val mesa: DiningTable? = null,
     )
 
+    /**
+     * Colores de mesa por tiempo: el ajuste y la versión de mesas con que se guardó. Se escribe ANTES que el plano; al arrancar, si su
+     * versión no es la del plano guardado, la versión queda desconocida y la primera consulta vuelve a pedir /tables (así llega el ajuste).
+     */
+    @kotlinx.serialization.Serializable
+    private data class RegistroDeColores(val ajuste: TableTimeColors? = null, val tablesVersion: String? = null)
+
     private val floorWrites = Mutex()
     @Volatile private var loadedVenueId: String? = null
+    /** D26: la sucursal cuyas mesas están en [tables] (o se están cargando). */
+    val sucursalCargada: String? get() = loadedVenueId
     /** D8: las marcas vivas de la sucursal cargada ([LiberadaSinRed]); se escriben siempre junto con el plano. */
     @Volatile private var liberadas: List<LiberadaSinRed> = emptyList()
     /** D8 (Codex r1 #6): sólo con un servidor que entiende la visita nueva se suelta una mesa sin red (uno viejo podría juntarlas). */
@@ -187,8 +198,33 @@ class TableServiceRepository @Inject constructor(
     fun avisarAlPlano(texto: String) { avisoDelPlano.set(texto) }
     fun tomarAvisoDelPlano(): String? = avisoDelPlano.getAndSet(null)
 
+    /**
+     * D20 (hz:0c7658c1:D20): las mesas cuya apertura sin red rechazó el SERVIDOR y que ya salieron del plano. El plano las avisa UNA vez
+     * ([tomarAvisoDeAperturasRechazadas]). Sólo en memoria: si la app muere antes, se pierde el aviso, no la evidencia (sigue en
+     * «Operaciones por revisar»).
+     */
+    private val aperturasRechazadasPorAvisar = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String>>()
+    /** Las ya avisadas (sucursal, cuenta): una foto del plano que no se pudo guardar no repite el aviso (Codex r1 #5). */
+    private val avisadas: MutableSet<Pair<String, String>> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** Sólo las de [venueId] (Codex r1 #8): las de otra sucursal se descartan. */
+    fun tomarAvisoDeAperturasRechazadas(venueId: String?): Pair<String, String>? =
+        com.avoqado.pos.tables.domain.avisoDeAperturasRechazadas(generateSequence { aperturasRechazadasPorAvisar.poll() }
+            .filter { it.first == venueId }.map { it.second }.toList())
+
     private val _tables = MutableStateFlow<List<DiningTable>>(emptyList())
     val tables: StateFlow<List<DiningTable>> = _tables.asStateFlow()
+
+    private val _tableTimeColors = MutableStateFlow<TableTimeColors?>(null)
+    /** Colores de mesa por tiempo de la sucursal cargada; null = sin colores (apagado, o un servidor que no los conoce). */
+    val tableTimeColors: StateFlow<TableTimeColors?> = _tableTimeColors.asStateFlow()
+    /** Lo último que se leyó o escribió en disco: si no cambia, no se vuelve a escribir. */
+    @Volatile private var registroEnDisco: RegistroDeColores? = null
+
+    /**
+     * Lo marca el sondeo de la pantalla (`TablesVersionPoller`) con un 404 de /tables/version. Con él, un /tables sin versión es de un
+     * servidor viejo y apaga los colores; sin él, un /tables sin versión puede ser del nuevo que no pudo calcularla, y se conservan.
+     */
+    @Volatile var servidorViejo: Boolean = false
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -259,6 +295,8 @@ class TableServiceRepository @Inject constructor(
         _ownership.value = TableOwnership()
         tablesVersion = null
         _floorPlanVersionFromTables.value = null
+        _tableTimeColors.value = null
+        registroEnDisco = null
         hydrateFromCache(venueId)
     }
 
@@ -330,6 +368,58 @@ class TableServiceRepository @Inject constructor(
         return merged + locals.values.filter { it.id !in freshIds }
     }
 
+    /** D20: una apertura sin red que murió: las rondas de su borrador al revisarla y si su `OPEN_TABLE` rechazado sigue a la vista. */
+    private class AperturaMuerta(val rondas: Set<String>, val avisar: Boolean)
+
+    /**
+     * D20 (hz:0c7658c1:D20): las provisionales (del plano o de una cuenta soltada sin red, D8) cuya apertura murió: la cola no tiene
+     * NADA suyo en camino y el borrador no las liga a una cuenta del SERVIDOR (un `OPEN_TABLE` aceptado deja la liga ANTES de
+     * marcarse ACKED, así que se lee la cola primero y la liga después; Codex r1 #2). O sea: el
+     * SERVIDOR rechazó su apertura, o el gerente ya descartó ese rechazo. Una ronda del borrador sin fila en la cola (la app murió antes
+     * de encolarla) retiene, como en [rondasSiYaNoRetiene] (Codex r1 #1). Un «liberar» (`CLEAR_TABLE`) pendiente no retiene: sólo
+     * suelta la mesa, que es lo mismo que hace esto. Lo que no se puede leer, vive.
+     */
+    private suspend fun aperturasMuertas(venueId: String, antes: List<DiningTable>, marcas: List<LiberadaSinRed>): Map<String, AperturaMuerta> =
+        (antes.flatMap { it.openOrders } + (marcas + liberadas).flatMap { it.cuentas })
+            .filter { it.isProvisional }.map { it.id }.distinct()
+            .mapNotNull { id -> aperturaMuerta(venueId, id)?.let { id to it } }.toMap()
+
+    private suspend fun aperturaMuerta(venueId: String, id: String): AperturaMuerta? = try {
+        // Ya ligada, nunca muere (la liga no se borra): ni se lee la cola.
+        if (draftStore.loadResolved(venueId, id).first != id) null else aperturaSinLiga(venueId, id)
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+
+    private suspend fun aperturaSinLiga(venueId: String, id: String): AperturaMuerta? {
+        val trabajo = syncOutbox.trabajoSinResolverDeLaOrden(venueId, setOf(id))
+        val (resuelta, snapshot) = draftStore.loadResolved(venueId, id)
+        return if (trabajo.enCamino == 0 && resuelta == id && snapshot.pending.isEmpty() &&
+            snapshot.rounds.keys.all { syncOutbox.observarEstado(it).first() != null })
+            AperturaMuerta(snapshot.rounds.keys, avisar = com.avoqado.pos.core.data.sync.SyncIntentTypes.OPEN_TABLE in trabajo.tipos)
+        else null
+    }
+
+    /**
+     * D20: justo antes de guardar, sin más esperas que la escritura (Codex r1 #4), quita del plano las aperturas muertas que nadie
+     * tiene abiertas en el aparato ni cambiaron de borrador ([sigueSuelta]). Una mesa que sólo se rearmaba por ellas (el SERVIDOR ya
+     * no la trae) se va con ellas. Devuelve el plano y las cuentas que quitó.
+     */
+    private fun sinAperturasMuertas(venueId: String, tables: List<DiningTable>, delServidor: Set<String>,
+        muertas: Map<String, AperturaMuerta>): Pair<List<DiningTable>, Set<String>> {
+        val quitar = muertas.filter { (id, m) -> sigueSuelta(venueId, id, m.rondas) }.keys
+        if (quitar.isEmpty()) return tables to quitar
+        return tables.map { sinCuentas(it, quitar) }
+            .filter { it.id in delServidor || it.openOrders.isNotEmpty() || it.currentOrder != null } to quitar
+    }
+
+    /** D20: cómo se llama en el aviso la cuenta [id] que estaba en [antes] o en una marca D8 de [marcas]; null si no se sabe. */
+    private fun nombreDeLaApertura(id: String, antes: List<DiningTable>, marcas: List<LiberadaSinRed>): String? {
+        val enElPlano = antes.firstOrNull { t -> t.openOrders.any { it.id == id } }
+        val marca = if (enElPlano == null) marcas.firstOrNull { m -> m.cuentas.any { it.id == id } } else null
+        val mesa = enElPlano ?: marca?.let { m -> antes.firstOrNull { it.id == m.tableId } } ?: return null
+        val cuenta = (enElPlano?.openOrders ?: marca?.cuentas.orEmpty()).first { it.id == id }
+        return com.avoqado.pos.tables.domain.nombreEnAvisoDeApertura(mesa.number, mesa.isTabSlot, cuenta.name)
+    }
+
     suspend fun refresh(venueId: String): Result<List<DiningTable>> {
         // Se anota al pedirlo, sin esperar candados: tras esperar, ya puede estar activa otra sucursal (Codex r5 #1).
         val alPedirlo = loadedVenueId
@@ -357,14 +447,19 @@ class TableServiceRepository @Inject constructor(
             floorWrites.withLock {
                 check(loadedVenueId == venueId) { "La sucursal cambió" }
                 val conVisitaNueva = response.capabilities?.openTableNewVisit == true
+                val antes = cachedFloor(venueId)?.tables ?: _tables.value
                 val (conMarcas, vivas) = aplicarMarcas(venueId,
-                    preserveLocalChecks(venueId, response.data, cachedFloor(venueId)?.tables ?: _tables.value, cerradas),
+                    preserveLocalChecks(venueId, response.data, antes, cerradas),
                     // Una marca escrita mientras tanto (otro cobro soltado durante el GET) se conserva tal cual. Codex r2 #4: si este
                     // servidor ya no anuncia la visita nueva (lo regresaron a una versión vieja), ninguna marca sigue: lo soltado se
                     // vuelve a ver como hoy y la siguiente cuenta de esa mesa se abre como siempre.
                     liberadas.associateWith { if (!conVisitaNueva) EstadoDeMarca.ANULADA else estadoDeMarcas[it] ?: EstadoDeMarca.EN_CAMINO })
                 // Codex r5 #5: la cuenta con nombre cuya tarjeta no alcanzó a guardarse (el SERVIDOR aún no la conoce) no se pierde.
-                val tables = conAperturasPendientes(venueId, conMarcas, vivas, ligadasA = confirmadasAntes.orEmpty())
+                val conPendientes = conAperturasPendientes(venueId, conMarcas, vivas, ligadasA = confirmadasAntes.orEmpty())
+                // D20: la cola se lee DESPUÉS del GET (Codex r2 #3 y #4: lo encolado o descartado mientras viajaba cuenta). Su respuesta
+                // no cambia nada: el SERVIDOR nunca tuvo una apertura rechazada.
+                val muertas = aperturasMuertas(venueId, antes, marcas)
+                val (tables, quitadas) = sinAperturasMuertas(venueId, conPendientes, mesasActivas, muertas)
                 val vistas = maxOf(ultimaConfirmadaVista, confirmadasAntes?.maxOfOrNull { it.seq } ?: 0)
                 val ownership = TableOwnership(response.settings?.enforceTableOwnership == true,
                     response.viewer?.staffId, response.viewer?.canManageAllTables ?: true, roleManager.canSettleAnyTable)
@@ -372,16 +467,29 @@ class TableServiceRepository @Inject constructor(
                 // /tables, como antes del poller.
                 // D8: con una cuenta soltada sin red escondida, tampoco (la siguiente vuelta debe volver a mirar).
                 val versionGuardada = if (vivas.isNotEmpty() || tables.any { t -> t.openOrders.any { it.isProvisional } }) null else response.tablesVersion
+                // Colores de mesa por tiempo: con ajuste se guarda; un servidor nuevo (con versión) sin ajuste no los conoce; sin versión
+                // se conserva, salvo que el sondeo ya sepa que el servidor es viejo.
+                val ajuste = response.settings?.tableTimeColors
+                    ?: if (response.tablesVersion != null || servidorViejo) null else _tableTimeColors.value
+                // El ajuste va ANTES que el plano. Si no se pudo guardar, el plano conserva su versión anterior (la que acompaña al
+                // ajuste que sí está en disco) y en memoria la versión queda desconocida: la siguiente consulta vuelve a pedir /tables.
+                val ajusteGuardado = guardarColores(venueId, RegistroDeColores(ajuste, versionGuardada))
+                val versionEnDisco = if (ajusteGuardado) versionGuardada else cachedFloor(venueId)?.tablesVersion
                 // Espejo en disco ANTES de pintar, con su versión (plano en el POS, spec 2026-10-09 §4.1): si el proceso
                 // muere aquí, lo que el mesero vio ya está guardado y su versión también.
                 payloadCache.save(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId,
                     cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, ownership.enforced, ownership.staffId,
-                        ownership.canManageAll, versionGuardada, response.floorPlanVersion, vivas, conVisitaNueva, vistas)))
+                        ownership.canManageAll, versionEnDisco, response.floorPlanVersion, vivas, conVisitaNueva, vistas)))
+                _tableTimeColors.value = ajuste
                 liberadas = vivas
                 servidorConVisitaNueva = conVisitaNueva
                 ultimaConfirmadaVista = vistas
-                tablesVersion = versionGuardada
+                tablesVersion = if (ajusteGuardado) versionGuardada else null
                 _floorPlanVersionFromTables.value = response.floorPlanVersion
+                // D20: lo que salió por su apertura rechazada se avisa una vez (después de guardar), si su rechazo sigue por revisar
+                // (Codex r1 #7: si el gerente ya lo descartó, no se le manda a buscarlo). Antes de pintar: el plano lo toma al cambiar.
+                quitadas.filter { muertas.getValue(it).avisar && avisadas.add(venueId to it) }
+                    .mapNotNull { nombreDeLaApertura(it, antes, marcas) }.forEach { aperturasRechazadasPorAvisar += venueId to it }
                 _tables.value = tables
                 _ownership.value = ownership
                 tables
@@ -400,23 +508,40 @@ class TableServiceRepository @Inject constructor(
      * encolada que NO se activó (Codex código r2 H3); sin ella, la sesión activa.
      */
     suspend fun markTableOccupiedLocally(tableId: String, covers: Int? = null, scopedVenueId: String? = loadedVenueId,
-        cuenta: TableSession.Active? = null) = floorWrites.withLock {
+        cuenta: TableSession.Active? = null,
+        /** La hora (ms) que viaja en el OPEN_TABLE encolado: la tarjeta cuenta desde ella hasta que el servidor mande la suya. */
+        abiertaEnMillis: Long? = null,
+        /**
+         * D16 (hz:0c7658c1:D16): encola el `OPEN_TABLE` con esta tarjeta en UNA transacción (`SyncOutbox.enqueue(tarjetaDelPlano)`).
+         * Corre con [floorWrites] tomado (siempre candado → base, como todo lo que escribe el plano): ninguna escritura del plano se
+         * mete entre la lectura de [_tables] y la transacción. Si falla, no queda nada: ni la fila ni la tarjeta.
+         */
+        encolarCon: (suspend (com.avoqado.pos.core.data.local.database.CachedPayloadEntity) -> Unit)? = null) = floorWrites.withLock {
         val venueId = checkNotNull(scopedVenueId) { "No hay sucursal seleccionada" }
         check(loadedVenueId == venueId) { "La sucursal cambió" }
         val session = cuenta ?: checkNotNull(tableSession.current()) { "No hay cuenta abierta" }
         check(session.tableId == tableId && session.isProvisional)
         check(_tables.value.any { it.id == tableId }) { "No se pudo guardar la mesa en este aparato" }
+        val abiertaLocalEn = abiertaEnMillis?.let { java.time.Instant.ofEpochMilli(it).toString() }
         val check = OpenCheckSummary(session.orderId, session.orderNumber, covers, version = session.version,
             name = session.nombreDeCuenta, waiterId = _ownership.value.staffId, waiterName = session.meseroNombre?.takeIf { session.esFicha },
             // Una cuenta sin mesa enseña su hora desde el toque (en una mesa del plano, como hoy: sin hora hasta que suba).
-            createdAt = if (session.esFicha) java.time.Instant.now().toString() else null, isProvisional = true)
+            createdAt = if (session.esFicha) abiertaLocalEn ?: java.time.Instant.now().toString() else null, isProvisional = true,
+            abiertaLocalEn = abiertaLocalEn)
         val tables = _tables.value.map { table ->
             if (table.id != tableId) table else table.copy(status = "OCCUPIED", openOrders = table.openOrders.filterNot { it.id == check.id } + check)
         }
-        payloadCache.saveDurable(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId,
-            cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, _ownership.value.enforced, _ownership.value.staffId,
-                _ownership.value.canManageAll, tablesVersion, floorPlanVersionFromTables, liberadas, servidorConVisitaNueva, ultimaConfirmadaVista)))
-        _tables.value = tables
+        val json = cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, _ownership.value.enforced, _ownership.value.staffId,
+            _ownership.value.canManageAll, tablesVersion, floorPlanVersionFromTables, liberadas, servidorConVisitaNueva, ultimaConfirmadaVista))
+        if (encolarCon != null) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            // Lo escrito y la pantalla no se separan: una cancelación tras el commit dejaría el plano viejo en memoria, y la siguiente
+            // apertura lo guardaría encima de esta tarjeta (D16 r5 #1).
+            encolarCon(payloadCache.fila(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId, json))
+            _tables.value = tables // sólo después de que la escritura confirmó
+        } else {
+            payloadCache.saveDurable(com.avoqado.pos.core.data.local.PayloadCache.TYPE_TABLES, venueId, json)
+            _tables.value = tables
+        }
     }
 
     // MARK: - D8 · la mesa cobrada sin red queda libre en este aparato
@@ -647,7 +772,11 @@ class TableServiceRepository @Inject constructor(
         if (_tables.value.isNotEmpty()) return
         runCatching {
             val blob = cachedFloor(venueId) ?: return
-            tablesVersion = blob.tablesVersion
+            val registro = leerColores(venueId)
+            registroEnDisco = registro
+            _tableTimeColors.value = registro?.ajuste
+            // Sin registro, o con el de otra versión (el plano no alcanzó a guardarse, o la app se actualizó): versión desconocida.
+            tablesVersion = blob.tablesVersion?.takeIf { it == registro?.tablesVersion }
             _floorPlanVersionFromTables.value = blob.floorPlanVersion
             liberadas = blob.liberadasSinRed
             servidorConVisitaNueva = blob.servidorConVisitaNueva
@@ -655,6 +784,27 @@ class TableServiceRepository @Inject constructor(
             _tables.value = blob.tables
             _ownership.value = TableOwnership(blob.enforced, blob.staffId, blob.canManageAll, roleManager.canSettleAnyTable)
         }.onFailure { Log.e(TAG, "❌ Cache de mesas corrupto: ${it.message}") }
+    }
+
+    /** Si no se puede leer, como si no hubiera: sin colores y la versión desconocida. */
+    private suspend fun leerColores(venueId: String): RegistroDeColores? = try {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { secureStorage.coloresDeMesa(venueId) }
+            ?.let { cacheJson.decodeFromString(RegistroDeColores.serializer(), it) }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+
+    /** true si en disco quedó [registro] (ya estaba, o se escribió). */
+    private suspend fun guardarColores(venueId: String, registro: RegistroDeColores): Boolean {
+        if (registro == registroEnDisco) return true
+        return try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                secureStorage.guardarColoresDeMesa(venueId, cacheJson.encodeToString(RegistroDeColores.serializer(), registro))
+            }
+            registroEnDisco = registro
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+            Log.e(TAG, "❌ No se guardaron los colores de mesa: ${e.message}")
+            false
+        }
     }
 
     /** Plano en el POS: pinta lo guardado al entrar, antes de tocar la red (sólo si no hay mesas en memoria). */
@@ -706,20 +856,20 @@ class TableServiceRepository @Inject constructor(
         Unit
     }.onFailure { Log.e(TAG, "❌ payOrderCash failed: ${it.message}") }
 
-    /** "Mover": moves the OPEN check to another table (source freed, target occupied). */
-    suspend fun moveOrder(venueId: String, orderId: String, targetTableId: String): Result<Unit> = runCatching {
+    /** "Mover": moves the OPEN check to another table (source freed, target occupied). D19: sin red queda [Aplicado.AL_SINCRONIZAR]. */
+    suspend fun moveOrder(venueId: String, orderId: String, targetTableId: String): Result<Aplicado> = runCatching {
         apiService.moveOrder(venueId, orderId, MoveOrderRequest(targetTableId))
-        Unit
-    }.orQueueOffline(venueId, "MOVE_ORDER", Unit) {
+        Aplicado.AHORA
+    }.orQueueOffline(venueId, "MOVE_ORDER", Aplicado.AL_SINCRONIZAR) {
         putOrderRef(orderId)
         put("targetTableId", kotlinx.serialization.json.JsonPrimitive(targetTableId))
     }.onFailure { Log.e(TAG, "❌ moveOrder failed: ${it.message}") }
 
-    /** "Asignar": reassigns the OPEN check to another waiter (tips/corte follow). */
-    suspend fun assignOrder(venueId: String, orderId: String, staffId: String): Result<Unit> = runCatching {
+    /** "Asignar": reassigns the OPEN check to another waiter (tips/corte follow). D24: sin red queda [Aplicado.AL_SINCRONIZAR]. */
+    suspend fun assignOrder(venueId: String, orderId: String, staffId: String): Result<Aplicado> = runCatching {
         apiService.assignOrder(venueId, orderId, AssignOrderRequest(staffId))
-        Unit
-    }.orQueueOffline(venueId, "ASSIGN_ORDER", Unit) {
+        Aplicado.AHORA
+    }.orQueueOffline(venueId, "ASSIGN_ORDER", Aplicado.AL_SINCRONIZAR) {
         putOrderRef(orderId)
         put("staffId", kotlinx.serialization.json.JsonPrimitive(staffId))
     }.onFailure { Log.e(TAG, "❌ assignOrder failed: ${it.message}") }
@@ -944,6 +1094,7 @@ class TableServiceRepository @Inject constructor(
         venueId: String,
         orderId: String,
         discountId: String,
+        /** true = lo autoriza el SERVIDOR con un PIN (D4 con aprobación; D6 sin «Aplicar descuentos»): sin red no se encola. */
         pideAprobacion: Boolean = false,
         /** f998c8: el motivo que eligió la caja. Viaja en el cuerpo y, sin red, en el payload de `APPLY_DISCOUNT` (opcional). */
         motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,

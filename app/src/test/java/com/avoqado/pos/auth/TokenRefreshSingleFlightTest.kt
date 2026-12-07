@@ -143,6 +143,18 @@ class TokenRefreshSingleFlightTest {
     }
 
     @Test
+    fun `hz-4e87da3e-D5 la sesion ya cerrada (SESSION_CLOSED) no se lee como PIN equivocado - se intenta renovar`() {
+        // El caso: el DUEÑO sacó la tablet desde el panel y la CAJERA teclea su PIN → 401 `SESSION_CLOSED` → antes: «PIN incorrecto»
+        // y la tablet seguía como si nada; ahora se intenta renovar y, si el SERVIDOR lo niega, la sesión se cierra como debe.
+        every { secureStorage.accessToken } returnsMany listOf("access-de-la-caja", "access-nuevo")
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"accessToken":"access-nuevo","refreshToken":"refresh-nuevo"}"""))
+
+        authenticator.authenticate(null, cambioDeUsuario401("""{"message":"Sesión cerrada. Inicia sesión de nuevo.","code":"SESSION_CLOSED"}"""))
+
+        assertEquals("pidió renovar la sesión", 1, server.requestCount)
+    }
+
+    @Test
     fun `D4 un PIN equivocado sigue sin renovar ni cerrar la sesion`() {
         val resultado = authenticator.authenticate(null, cambioDeUsuario401("""{"message":"PIN incorrecto"}"""))
 

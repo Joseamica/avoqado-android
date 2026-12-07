@@ -241,7 +241,9 @@ class PayLaterQueue @Inject constructor(
         val desenlace: DesenlacePagarDespues
         try {
             respuesta = orderRepository.enviarPagarDespues(venueId, cuerpo)
-            desenlace = OrderRepository.leerPagarDespues(respuesta.code, respuesta.contentType, respuesta.ngrokError, respuesta.body)
+            desenlace = OrderRepository.leerPagarDespues(
+                respuesta.code, respuesta.contentType, respuesta.ngrokError, respuesta.correlationId, respuesta.body,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

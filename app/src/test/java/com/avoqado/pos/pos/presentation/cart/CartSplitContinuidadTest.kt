@@ -72,6 +72,8 @@ class CartSplitContinuidadTest {
         every { discountsRepository.discounts } returns MutableStateFlow<List<Discount>>(emptyList())
         every { authRepository.venueSwitched } returns MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         every { secureStorage.venueId } returns "venue-1"
+        // D6: quien cobra en estas pruebas tiene «Aplicar descuentos» (de fábrica en el piso).
+        every { secureStorage.venuePermissions } returns listOf("discounts:apply")
         coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
     }
 

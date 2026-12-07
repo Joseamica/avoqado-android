@@ -63,6 +63,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
+import com.avoqado.pos.loyalty.data.premioParaOfrecer
+import com.avoqado.pos.loyalty.data.puedeDejarSinSello
+import com.avoqado.pos.loyalty.data.queFaltaAlPremio
+import com.avoqado.pos.loyalty.data.ventaCalifica
 import com.avoqado.pos.loyalty.domain.TextosDelSello
 import com.avoqado.pos.areatickets.presentation.AreaTicketOperationsViewModel
 import com.avoqado.pos.core.util.formatMoney
@@ -185,6 +189,10 @@ fun CheckoutScreen(
     }
     // Regla 10 (vales, r7): la venta con abono que el carrito no trae, para el aviso fijo «Cobrar saldo».
     val saldoDeVales by cartViewModel.saldoDeVales.collectAsState()
+    val tarjetasEnLectura by cartViewModel.tarjetasEnLectura.collectAsState()
+    // D8: cualquier lectura pendiente, también la de una venta vaciada a media lectura: es lo que hace esperar a «Cobrar»
+    // (`hayConsultasDeCodigo`), y sin el aviso el toque no haría nada en silencio (Codex r5 #4 sobre r4 #2).
+    val buscandoCliente = tarjetasEnLectura.isNotEmpty()
     val scaleCaptureViewModel: ScaleCaptureViewModel = hiltViewModel()
     val scaleState by scaleCaptureViewModel.state.collectAsState()
 
@@ -969,6 +977,7 @@ fun CheckoutScreen(
                         .fillMaxHeight(),
                 ) {
                     saldoDeVales?.let { AvisoSaldoDeVales(it, onCobrar = cartViewModel::cobrarSaldoDeVales) }
+                    if (buscandoCliente) AvisoBuscandoCliente()
                     Box(modifier = Modifier.weight(1f)) {
                     CartPanelView(
                         cartState = cartState,
@@ -1173,6 +1182,7 @@ fun CheckoutScreen(
                     }
 
                     saldoDeVales?.let { AvisoSaldoDeVales(it, onCobrar = cartViewModel::cobrarSaldoDeVales) }
+                    if (buscandoCliente) AvisoBuscandoCliente()
 
                     // Bottom cart bar (iPhone only)
                     if (!cartState.isEmpty) {
@@ -1516,6 +1526,7 @@ fun CheckoutScreen(
     if (showIPhoneCart) {
         IPhoneCartSheet(
             cartState = cartState,
+            buscandoCliente = buscandoCliente,
             onTarjetaDeRegalo = abrirTarjetas?.let { abrir -> {
                 showIPhoneCart = false
                 abrir()
@@ -1639,6 +1650,12 @@ fun CheckoutScreen(
             // El cliente de ANTES de la consulta: si el cajero lo quitó o eligió otro mientras respondía, su toque gana
             // y la tarjeta escaneada no se vuelve a ligar (Codex, cliente en cobrar r3 #1).
             val clienteAlEscanear = cartViewModel.selectedCustomer.value?.id
+            // D8 (Codex r3 #1): y la VENTA. Tras «Vaciar» a media lectura, la venta nueva (también sin cliente) no recibe la tarjeta
+            // que se leyó para la anterior: se vuelve a escanear para ella.
+            val ventaAlEscanear = cartViewModel.cartState.value.identidadDeVenta
+            val tarjetaSigueVigente = {
+                tarjetaLeidaSeAplica(clienteAlEscanear, ventaAlEscanear, cartViewModel.selectedCustomer.value?.id, cartViewModel.cartState.value.identidadDeVenta)
+            }
             // D7: la captura de peso abierta AL LEER; sólo en ella avisa su etiqueta. «Agregar» no espera a la lectura (Codex D7
             // r5 #1: esperar descartaba el toque y la porción se perdía al pasar al siguiente producto): si la cajera lo toca antes
             // de que la etiqueta de esa misma pieza termine de leerse, entran las dos, como en develop.
@@ -1647,6 +1664,8 @@ fun CheckoutScreen(
             // (un vale se apartaría abajo).
             if (cartViewModel.cuentaDelAtajo.value != null || cartViewModel.pagarDespuesEnCurso.value?.deUsarPuntos == true) return@launch
             val result = cartViewModel.resolveScannedBarcode(barcode, lecturaUs)
+            // D8: la misma tarjeta otra vez mientras se lee: nada cambia en pantalla, la primera lectura la aplica.
+            if (result is ScannedBarcodeResult.YaSeEstaLeyendo) return@launch
             // La consulta pudo tardar (red): si mientras tanto se abrió el cobro, no se aplica (pendientes, Codex r1 #2).
             if (!entra() || com.avoqado.pos.giftcards.domain.LectorParaTarjetas.abierta.value) return@launch
             // Una hoja abierta (la ficha cuando es hoja —teléfono o ventana angosta— y la de tallas) va encima de toda la caja:
@@ -1655,8 +1674,7 @@ fun CheckoutScreen(
             // cierra nada. Sólo un producto que abre la ficha la deja: cambia a él, o sigue igual si es el mismo (D3).
             val abreLaFicha = result is ScannedBarcodeResult.ProductFound && !result.product.soldByWeight && result.product.hasModifiers
             // La tarjeta de un cliente leída antes de que el cajero eligiera otro no se aplica (abajo): no cierra nada (Codex r3 #1).
-            val seAplica = result !is ScannedBarcodeResult.CustomerCardFound ||
-                cartViewModel.selectedCustomer.value?.id == clienteAlEscanear
+            val seAplica = result !is ScannedBarcodeResult.CustomerCardFound || tarjetaSigueVigente()
             if (seAplica) {
                 cartViewModel.cerrarHojas()
                 if (!isTablet && !abreLaFicha) selectedProduct = null
@@ -1691,7 +1709,7 @@ fun CheckoutScreen(
                 }
                 is ScannedBarcodeResult.AreaTicketsAdded ->
                     areaTicketAddedCount = result.ticketCount
-                is ScannedBarcodeResult.CustomerCardFound -> if (cartViewModel.selectedCustomer.value?.id == clienteAlEscanear) {
+                is ScannedBarcodeResult.CustomerCardFound -> if (tarjetaSigueVigente()) {
                     // 🔴 Escanear la tarjeta LIGA la venta al cliente, y eso es lo
                     // que hace que el sello suba solo al cobrar. Sin esta línea el
                     // cajero vería el nombre pero la compra no contaría para su
@@ -1714,6 +1732,7 @@ fun CheckoutScreen(
                     codigoDoble = result.aviso
                 is ScannedBarcodeResult.Error ->
                     barcodeError = result.message
+                ScannedBarcodeResult.YaSeEstaLeyendo -> Unit
             }
         }
     }
@@ -1821,21 +1840,37 @@ fun CheckoutScreen(
             .ifBlank { "Cliente identificado" }
 
         // 🔴 Con una venta a medio cobrar, su orden ya decidió el premio: no se ofrece otro.
-        val premio = tarjeta.rewardsToClaim.firstOrNull()?.takeIf { cartViewModel.puedeCambiarPremio() }
-        val premioBloqueado = tarjeta.rewardsToClaim.isNotEmpty() && premio == null
+        // Tarjeta de sellos fase 1: se ofrece el primero que aplica a la cuenta de ahora (no el primero de la lista) y nunca uno con
+        // partes ilegibles; si aún no aplica ninguno, el más viejo, y se dice qué agregar.
+        val puedeCambiarPremio = cartViewModel.puedeCambiarPremio()
+        val premio = premioParaOfrecer(tarjeta.rewardsToClaim, cartState.items)?.takeIf { puedeCambiarPremio }
+        val premioBloqueado = tarjeta.rewardsToClaim.isNotEmpty() && !puedeCambiarPremio
+        val premioIlegible = tarjeta.rewardsToClaim.isNotEmpty() && puedeCambiarPremio && premio == null
+        val faltante = premio?.let { queFaltaAlPremio(it.comoPremioPorAplicar(), cartState.items, cartState.baseDelPremioCents) }
         val avance = "${tarjeta.stampsEarned} de ${tarjeta.stampsRequired} sellos"
         // D50: «esta compra le suma otro» sólo si el servidor dice que sí (ya selló hoy o los sellos están apagados: no se promete;
         // sin comprobar: sólo el avance). Y nunca en una venta que ya se cobra por partes (Codex D50 r2): esa venta ya tiene su
         // cliente y su sello es de quien la abrió, no necesariamente de quien se escanea ahora.
-        val estaCompra = if (!cartViewModel.puedeCambiarPremio()) {
+        // Fase 1: «no suma sello» cuando la cuenta no trae nada de lo que el negocio dijo que da sello.
+        // Ronda 1, C7: con el premio que se ofrece (o el que ya está aplicado) o un descuento de la cuenta, ¿queda en $0 lo único que da
+        // sello? Entonces no se promete «le suma otro»: sólo el avance.
+        val estaCompra = if (!puedeCambiarPremio) {
             ""
         } else {
-            TextosDelSello.estaCompra(tarjeta.stampThisSale)?.let { " · $it" } ?: ""
+            val sinSello = puedeDejarSinSello(
+                tarjeta.earnRule, cartState.items, premio?.comoPremioPorAplicar() ?: cartState.pendingStampReward,
+                cartState.orderDiscount, cartState.orderDiscountCents,
+            )
+            TextosDelSello.estaCompra(
+                tarjeta.stampThisSale, califica = ventaCalifica(tarjeta.earnRule, cartState.items), puedeQuedarSinSello = sinSello,
+            )?.let { " · $it" } ?: ""
         }
         val detalle = if (premio != null) {
             // El premio se dice PRIMERO: es lo único que el cajero tiene que accionar,
             // y si va después del avance se lo salta.
-            "🎁 Tiene un premio por cobrar: ${premio.rewardLabel}\n\n$avance$estaCompra"
+            "🎁 Tiene un premio por cobrar: ${premio.rewardLabel}" + (faltante?.let { "\n$it" } ?: "") + "\n\n$avance$estaCompra"
+        } else if (premioIlegible) {
+            "🎁 Tiene un premio por cobrar, pero esta caja no lo puede leer. Avisa a soporte.\n\n$avance$estaCompra"
         } else if (premioBloqueado) {
             "Esta venta ya se está cobrando por partes: su premio no se puede cambiar.\n\n$avance"
         } else {
@@ -1969,10 +2004,11 @@ fun CheckoutScreen(
     }
 
     // D2: el descuento del cliente se quitó por otro, o el cobro se frenó sin permiso ni PIN suficiente (texto del 403).
+    // D6: o un descuento de cuenta no se pudo poner sin «Aplicar descuentos» (sin red o con el PIN apagado).
     val avisoDeDescuento by cartViewModel.avisoDeDescuento.collectAsState()
     avisoDeDescuento?.let { aviso ->
         AvoqadoWarningToast(
-            message = "Descuento del cliente",
+            message = "Descuento",
             subtitle = aviso,
             durationMs = 6000L,
             onDismiss = cartViewModel::consumeAvisoDeDescuento,
@@ -2869,6 +2905,8 @@ private fun handleProductTap(
 @Composable
 private fun IPhoneCartSheet(
     cartState: com.avoqado.pos.pos.presentation.cart.CartState,
+    /** D8: la tarjeta del cliente se está leyendo (Codex r1 #3: el carrito a pantalla completa tapaba el aviso de atrás). */
+    buscandoCliente: Boolean,
     onItemTap: (CartItem) -> Unit,
     onCharge: () -> Unit,
     onOrderTypeChange: (String) -> Unit = {},
@@ -2956,6 +2994,7 @@ private fun IPhoneCartSheet(
             }
 
             HorizontalDivider()
+            if (buscandoCliente) AvisoBuscandoCliente()
 
             // Reuse CartPanelView
             CartPanelView(
@@ -3539,7 +3578,37 @@ private fun AvisoSaldoDeVales(saldo: com.avoqado.pos.pos.presentation.cart.Saldo
     }
 }
 
+/**
+ * D8 (hz:ca384958): con WiFi lento la tarjeta digital del cliente tarda 7–9 s en leerse y el carrito se veía igual: la cajera volvía a
+ * escanear o cobraba sin el cliente (y se perdía el sello o el premio). Mientras se lee, la caja lo dice.
+ */
+@Composable
+private fun AvisoBuscandoCliente() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+        Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
+        Text(
+            text = "Buscando cliente…",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
 internal fun codigoEntraALaVenta(cobroAbierto: Boolean, emitiendoVale: Boolean): Boolean = !cobroAbierto && !emitiendoVale
+
+/**
+ * La tarjeta digital leída se liga a la venta sólo si la venta y su cliente siguen siendo los de cuando se escaneó (Codex, cliente en
+ * cobrar r3 #1; D8 Codex r3 #1: «Vaciar» a media lectura con las dos ventas sin cliente). PURA.
+ */
+internal fun tarjetaLeidaSeAplica(clienteAlEscanear: String?, ventaAlEscanear: String, clienteAhora: String?, ventaAhora: String): Boolean =
+    clienteAhora == clienteAlEscanear && ventaAhora == ventaAlEscanear
 
 /** Lo que dice el aviso de un código que no es de ningún producto: sólo invita a crearlo a quien puede (D4). PURA. */
 internal fun textoDeCodigoDesconocido(codigo: String, puedeCrear: Boolean): String =

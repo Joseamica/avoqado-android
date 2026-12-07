@@ -63,10 +63,11 @@ class EscposDelReciboTest {
     @Test
     fun `P1 nadie mas en printing construye un ESCPOSPrinter a mano`() {
         assertEquals(
-            "un ESCPOSPrinter construido fuera de escposFor imprime sin el `FS .` de la Sunmi: papel en blanco",
+            "un ESCPOSPrinter construido fuera de ESCPOSPrinter.para imprime sin el `FS .` de la Sunmi (papel en blanco) " +
+                "ni el ajuste «Impresora genérica» de esa impresora",
             emptyList<String>(),
-            // Las dos ÚNICAS legítimas: la declaración de la clase y la fábrica del embudo.
-            lineasProhibidas("ESCPOSPrinter(", listOf("class ESCPOSPrinter(", "fun escposFor(")),
+            // Las dos ÚNICAS legítimas: la declaración de la clase y la fábrica del embudo (`escposFor` la llama).
+            lineasProhibidas("ESCPOSPrinter(", listOf("class ESCPOSPrinter(", "fun para(printer: SavedPrinter) = ESCPOSPrinter(")),
         )
     }
 
