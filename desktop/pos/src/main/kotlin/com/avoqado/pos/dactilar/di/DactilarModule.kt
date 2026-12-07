@@ -23,7 +23,8 @@ import javax.inject.Singleton
 object DactilarModule {
     @Provides
     @Singleton
-    fun provideLectorDeHuellas(): LectorDeHuellas = LectorUsb(reloj = CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    fun provideLectorDeHuellas(almacen: AlmacenDactilar): LectorDeHuellas =
+        LectorUsb(almacen = almacen, reloj = CoroutineScope(SupervisorJob() + Dispatchers.IO))
 
     @Provides
     @Singleton

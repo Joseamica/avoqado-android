@@ -24,9 +24,15 @@ import kotlinx.coroutines.withContext
  * ya lo tiene, le lee un registro para saber que sigue conectado. Nunca lanza hacia la caja: cualquier falla es
  * [EstadoDelLector.SinLector] (o [EstadoDelLector.SinControlador]) y el PIN sigue como siempre. En la Mac no hay libusb para
  * ella y se queda en SinLector.
+ *
+ * Con más de un lector en la PC abre el que el gerente eligió ([LlavesDactilares.LECTOR_RUTA] en el [almacen]); sin elección y con
+ * varios, SinLector (quien lo ve distingue «hay varios» con `lectores().size > 1`). La ruta guardada se lee en cada revisión: si
+ * cambia con la caja abierta se suelta el lector y se abre el nuevo, nunca a media captura (la captura tiene el [usb]).
  */
 class LectorUsb(
-    private val abrir: () -> Transporte = TransporteUsb::abrir,
+    private val abrir: (String?) -> Transporte = TransporteUsb::abrir,
+    private val lectores: () -> List<String> = TransporteUsb::lectores,
+    private val almacen: AlmacenDactilar,
     reloj: CoroutineScope,
     cadaMs: Long = 2_000,
 ) : LectorDeHuellas {
@@ -36,6 +42,12 @@ class LectorUsb(
     /** El USB, de uno en uno: la revisión nunca se cruza con una captura. [abierto] sólo se toca con él tomado. */
     private val usb = Mutex()
     private var abierto: Pair<Transporte, Lector4500>? = null
+
+    /** La ruta guardada con la que se abrió [abierto] (null = «el único»). */
+    private var rutaAbierta: String? = null
+
+    /** Las rutas de los lectores conectados, para ofrecerlas en «Elige el lector». Nunca lanza: sin libusb, ninguno. */
+    fun lectores(): List<String> = try { lectores.invoke() } catch (e: Throwable) { emptyList() }
 
     init {
         reloj.launch(Dispatchers.IO) {
@@ -69,19 +81,24 @@ class LectorUsb(
     }
 
     private fun revisar() {
+        val pedida = almacen.leer(LlavesDactilares.LECTOR_RUTA)?.takeIf { it.isNotBlank() }
         abierto?.let { (transporte, _) ->
-            try { transporte.leerRegistros(REGISTRO_DE_ESTADO, 1) } catch (e: Exception) { soltar(e) }
-            return
+            if (pedida == rutaAbierta) {
+                try { transporte.leerRegistros(REGISTRO_DE_ESTADO, 1) } catch (e: Exception) { soltar(e) }
+                return
+            }
+            cerrar()   // eligieron otro: se suelta éste y se abre el nuevo en esta misma revisión, sin pasar por SinLector
         }
         // Throwable y no Exception: sin la libusb de Windows, usb4java truena con errores de la JVM (UnsatisfiedLinkError…).
         val transporte = try {
-            abrir()
+            abrir(pedida)
         } catch (e: SinControlador) {
             return poner(EstadoDelLector.SinControlador, null)
         } catch (e: Throwable) {
             return poner(EstadoDelLector.SinLector, e)
         }
         abierto = transporte to Lector4500(transporte)
+        rutaAbierta = pedida
         try {
             abierto?.second?.arrancar()
             poner(EstadoDelLector.Listo, null)
@@ -90,12 +107,16 @@ class LectorUsb(
         }
     }
 
-    private fun soltar(causa: Throwable) {
+    private fun cerrar() {
         abierto?.let { (transporte, lector) ->
             lector.apagar()
             runCatching { transporte.close() }
         }
         abierto = null
+    }
+
+    private fun soltar(causa: Throwable) {
+        cerrar()
         poner(EstadoDelLector.SinLector, causa)
     }
 

@@ -2,6 +2,7 @@ package com.avoqado.lector4500
 
 import org.usb4java.BufferUtils
 import org.usb4java.Context
+import org.usb4java.Device
 import org.usb4java.DeviceDescriptor
 import org.usb4java.DeviceHandle
 import org.usb4java.DeviceList
@@ -17,29 +18,42 @@ class SinControlador : Exception()
 object TransporteUsb {
     private const val VENDOR: Short = 0x05ba
     private const val PRODUCTO: Short = 0x000a
+    private const val MAXIMO_DE_PUERTOS = 8   // la especificación USB deja 7 hubs en cadena
 
-    /** Abre el primer 4500 conectado. Lanza [SinLector] si no está y [SinControlador] si está pero no se puede abrir. */
-    fun abrir(): Transporte {
+    /**
+     * La ruta `bus-puerto` de cada 4500 conectado (por ejemplo `1-4.2`: bus 1, puerto 4, puerto 2 del hub). Se mantiene igual mientras
+     * el lector siga en el mismo puerto USB de la PC. Lanza lo que lance libusb si no se puede cargar (ver `LectorUsb.lectores`).
+     */
+    fun lectores(): List<String> = conLista { lista -> lista.map { it.second } }
+
+    /**
+     * Abre un 4500. Sin [ruta] abre el único que haya; con varios y sin ruta lanza [SinLector] (no adivina cuál), igual que con una
+     * [ruta] que ya no está. Lanza [SinControlador] si está pero no se puede abrir.
+     */
+    fun abrir(ruta: String? = null): Transporte {
         val contexto = Context()
         val r = LibUsb.init(contexto)
         check(r == LibUsb.SUCCESS) { "No arrancó libusb: ${LibUsb.errorName(r)}" }
         try {
-            return abrirEn(contexto)
+            return abrirEn(contexto, ruta)
         } catch (e: Throwable) {
             LibUsb.exit(contexto)
             throw e
         }
     }
 
-    private fun abrirEn(contexto: Context): Transporte {
+    /** Cuál de las [rutas] conectadas toca abrir; [SinLector] si no hay una sola respuesta clara. */
+    internal fun elegirRuta(rutas: List<String>, pedida: String?): String =
+        if (pedida != null) pedida.takeIf { it in rutas } ?: throw SinLector() else rutas.singleOrNull() ?: throw SinLector()
+
+    private fun abrirEn(contexto: Context, ruta: String?): Transporte {
         val lista = DeviceList()
         val r = LibUsb.getDeviceList(contexto, lista)
         check(r >= 0) { "No pude listar los USB: ${LibUsb.errorName(r)}" }
         try {
-            val lector = lista.firstOrNull {
-                val desc = DeviceDescriptor()
-                LibUsb.getDeviceDescriptor(it, desc) == LibUsb.SUCCESS && desc.idVendor() == VENDOR && desc.idProduct() == PRODUCTO
-            } ?: throw SinLector()
+            val conectados = lectoresEn(lista)
+            val cual = elegirRuta(conectados.map { it.second }, ruta)
+            val lector = conectados.first { it.second == cual }.first
             val manija = DeviceHandle()
             revisar(LibUsb.open(lector, manija), "abrir")
             val tomar = LibUsb.claimInterface(manija, 0)
@@ -51,6 +65,37 @@ object TransporteUsb {
         } finally {
             LibUsb.freeDeviceList(lista, true)
         }
+    }
+
+    private fun <T> conLista(bloque: (List<Pair<Device, String>>) -> T): T {
+        val contexto = Context()
+        val r = LibUsb.init(contexto)
+        check(r == LibUsb.SUCCESS) { "No arrancó libusb: ${LibUsb.errorName(r)}" }
+        try {
+            val lista = DeviceList()
+            val n = LibUsb.getDeviceList(contexto, lista)
+            check(n >= 0) { "No pude listar los USB: ${LibUsb.errorName(n)}" }
+            try {
+                return bloque(lectoresEn(lista))
+            } finally {
+                LibUsb.freeDeviceList(lista, true)
+            }
+        } finally {
+            LibUsb.exit(contexto)
+        }
+    }
+
+    private fun lectoresEn(lista: DeviceList): List<Pair<Device, String>> = lista.mapNotNull {
+        val desc = DeviceDescriptor()
+        if (LibUsb.getDeviceDescriptor(it, desc) == LibUsb.SUCCESS && desc.idVendor() == VENDOR && desc.idProduct() == PRODUCTO) it to ruta(it) else null
+    }
+
+    /** `bus-puerto[.puerto…]`; si libusb no sabe los puertos (raro), cae a la dirección, que sólo dura hasta que lo desconecten. */
+    private fun ruta(dispositivo: Device): String {
+        val puertos = BufferUtils.allocateByteBuffer(MAXIMO_DE_PUERTOS)
+        val n = LibUsb.getPortNumbers(dispositivo, puertos)
+        val camino = if (n > 0) (0 until n).joinToString(".") { (puertos.get(it).toInt() and 0xff).toString() } else "d${LibUsb.getDeviceAddress(dispositivo)}"
+        return "${LibUsb.getBusNumber(dispositivo)}-$camino"
     }
 
     private fun revisar(r: Int, paso: String) {
