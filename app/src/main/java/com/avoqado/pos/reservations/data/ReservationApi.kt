@@ -241,7 +241,19 @@ class ReservationApiException(
  * ya había mandado un primer intento y lo repitió por otra ruta, ése queda en `suppressed` y ya no se sabe.
  */
 internal fun nuncaSalio(error: Throwable?): Boolean = error is com.avoqado.pos.core.data.network.SesionSinRenovar ||
-    ((error is java.net.UnknownHostException || error is java.net.ConnectException) && error.suppressed.isEmpty())
+    // Codex r6 #9: el certificado se revisa antes de mandar (OkHttp no usa 0-RTT): tampoco salió nada.
+    ((error is java.net.UnknownHostException || error is java.net.ConnectException ||
+        error is javax.net.ssl.SSLHandshakeException || error is javax.net.ssl.SSLPeerUnverifiedException) && error.suppressed.isEmpty())
+
+/**
+ * Codex r6 #6 · El SERVIDOR (`validateTransition`) contesta 400 «No se puede cambiar de CONFIRMED a CONFIRMED…» cuando la reserva
+ * ya está en el estado que se pidió (la confirmación guardada sin red salió justo antes del toque): ya quedó hecho.
+ */
+internal fun yaEstabaEnEseEstado(error: Throwable?): Boolean =
+    error is ReservationApiException && error.propia && error.status == 400 &&
+        MISMO_ESTADO.containsMatchIn(error.message.orEmpty())
+
+private val MISMO_ESTADO = Regex("""No se puede cambiar de (\w+) a \1\b""")
 
 /** Un 502 o 504 lo contesta el intermediario que se cansó de esperar: el SERVIDOR pudo haberlo guardado. */
 internal fun contestoElIntermediario(error: Throwable?): Boolean =

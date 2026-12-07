@@ -132,8 +132,9 @@ class ReservationRepository @Inject constructor(
     ): Result<Reservation?> {
         if (!connectivity.isOnline()) {
             // hz:ea4f509b:D6 (7-dic): reagendar va con internet, como editar: cambia la hora y sin red no se sabe si el horario
-            // nuevo sigue libre. Lo que una versión anterior dejó guardado sí sale (el reintentador lo manda).
-            if (action == ReservationAction.RESCHEDULE) return Result.failure(OfflineRequiredException(SIN_RED_EDITAR_O_CREAR))
+            // nuevo sigue libre. Lo que una versión anterior dejó guardado sí sale (el reintentador lo manda). Codex r6: crear y
+            // editar tampoco se guardan aquí; así la cola sólo puede traer altas y ediciones de una versión anterior.
+            if (action in SOLO_CON_RED) return Result.failure(OfflineRequiredException(SIN_RED_EDITAR_O_CREAR))
             pendingDao.enqueue(
                 PendingReservationActionEntity(
                     reservationId = reservationId,
@@ -143,11 +144,7 @@ class ReservationRepository @Inject constructor(
             )
             return Result.failure(OfflineEnqueuedException(action))
         }
-        if (tienePendientes(reservationId)) {
-            subirPendientesDe?.invoke(reservationId)
-            // No subió (el SERVIDOR no contestó o pidió esperar): no se adelanta. Lo que fue a revisión ya no frena.
-            if (tienePendientes(reservationId)) return Result.failure(CambioAnteriorPorSubirException())
-        }
+        antesLoGuardado(reservationId)?.let { return Result.failure(it) }
         val result = when (action) {
             ReservationAction.CONFIRM -> api.confirm(reservationId).map { it as Reservation? }
             ReservationAction.CHECK_IN -> api.checkIn(reservationId).map { it as Reservation? }
@@ -164,8 +161,21 @@ class ReservationRepository @Inject constructor(
             ReservationAction.CREATE -> error("CREATE is not a runAction transition; call createReservation()")
             ReservationAction.UPDATE -> error("UPDATE is not a runAction transition; call updateReservation()")
         }
-        if (result.isSuccess) _changes.tryEmit(Unit)
-        return result
+        // Codex r6 #6: «ya estaba así» (la confirmación guardada salió justo antes de este toque) es éxito.
+        val final = if (yaEstabaEnEseEstado(result.exceptionOrNull())) Result.success(null) else result
+        if (final.isSuccess) _changes.tryEmit(Unit)
+        return final
+    }
+
+    /**
+     * Codex r5 #10 y r6 #7 · Antes de una acción con red sobre una reserva, sube lo que esa reserva guardó sin red, en orden. Si no
+     * subió (el SERVIDOR no contestó, pidió esperar, u otra vuelta sigue en camino tras 8 s): no se adelanta. Lo que fue a revisión
+     * ya no frena.
+     */
+    private suspend fun antesLoGuardado(reservationId: String): CambioAnteriorPorSubirException? {
+        if (!tienePendientes(reservationId)) return null
+        subirPendientesDe?.invoke(reservationId)
+        return if (tienePendientes(reservationId)) CambioAnteriorPorSubirException() else null
     }
 
     // MARK: - D4 · «Sí llegó»: SOLO EN LÍNEA a propósito. Mueve el paquete y el depósito en el SERVIDOR; sin red no se
@@ -230,8 +240,11 @@ class ReservationRepository @Inject constructor(
             .also { if (it.isSuccess) _changes.tryEmit(Unit) }
 
     suspend fun updateReservation(id: String, request: UpdateReservationRequest): Result<Reservation?> =
-        enLinea(SIN_RED_EDITAR_O_CREAR) { api.update(id, request).map { it as Reservation? } }
-            .also { if (it.isSuccess) _changes.tryEmit(Unit) }
+        enLinea(SIN_RED_EDITAR_O_CREAR) {
+            // Codex r6 #7: «Guardar» no se adelanta a lo que esta reserva guardó sin red (una cancelación, una nota vieja).
+            antesLoGuardado(id)?.let { return@enLinea Result.failure(it) }
+            api.update(id, request).map { it as Reservation? }
+        }.also { if (it.isSuccess) _changes.tryEmit(Unit) }
 
     sealed interface ActionPayload {
         fun toJson(json: Json): String
@@ -280,6 +293,9 @@ class ReservationRepository @Inject constructor(
         /** Ver [pendientesDelPersonal]: las del kiosco y las que ya están en revisión no cuentan. */
         fun pendientesDelPersonal(rows: List<PendingReservationActionEntity>): Int =
             rows.count { r -> r.attemptCount < MAX_ATTEMPTS && ReservationAction.entries.any { it.name == r.action } }
+
+        /** Sin red no se guardan en la cola (D6, 7-dic): sólo pueden llegar de una versión anterior. */
+        private val SOLO_CON_RED = setOf(ReservationAction.RESCHEDULE, ReservationAction.CREATE, ReservationAction.UPDATE)
 
         /** El id local de un alta que una versión anterior guardó sin red (todavía no tiene id del SERVIDOR). */
         const val PENDING_NEW = "PENDING_NEW"

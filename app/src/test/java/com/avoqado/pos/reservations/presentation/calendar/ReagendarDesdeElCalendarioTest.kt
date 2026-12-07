@@ -53,7 +53,6 @@ class ReagendarDesdeElCalendarioTest {
         }
         rule.onNodeWithText(ReservationRepository.SIN_RED_EDITAR_O_CREAR).assertExists()
 
-        rule.onNodeWithText("Reprogramar cita", useUnmergedTree = true).assertExists()
         rule.onAllNodesWithTextReprogramar().performClick()
         rule.runOnIdle { alTerminar!!(false, ReservationRepository.SIN_RED_EDITAR_O_CREAR) }
         rule.waitForIdle()

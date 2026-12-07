@@ -109,10 +109,10 @@ object KioskTap {
         val error = result.exceptionOrNull() ?: return Outcome.Sent
         return when {
             error is IOException -> Outcome.Kept
-            // 5xx, 408 (Request Timeout) y 429 (Too Many Requests) son pasajeros: se queda, gastando intento.
+            // 5xx, 408 (Request Timeout) y 429 (Too Many Requests) son pasajeros: se queda y espera su turno (sin gastar intento, D6 r6).
             error is KioskCheckInApi.Rejected && (error.status >= 500 || error.status == 408 || error.status == 429) -> Outcome.Kept
             error is KioskCheckInApi.Rejected || error is KioskCheckInApi.OutsideWindow -> Outcome.Refused(error.message)
-            // Algo que no es respuesta del servidor ni falla de red: se queda (gastando intento en el reintentador).
+            // Algo que no es respuesta del servidor ni falla de red: se queda y espera su turno en el reintentador.
             else -> Outcome.Kept
         }
     }

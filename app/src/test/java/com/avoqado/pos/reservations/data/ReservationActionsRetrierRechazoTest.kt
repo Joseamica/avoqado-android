@@ -803,6 +803,17 @@ class ReservationActionsRetrierRechazoTest {
         assertEquals(true, nuncaSalio(javax.net.ssl.SSLPeerUnverifiedException("x")))
     }
 
+    @Test
+    fun `P2 r6 sin red la cola no guarda altas ni ediciones aunque alguien las pida`() = runTest {
+        val sinRed: ConnectivityMonitor = mockk { every { isOnline() } returns false }
+        val repo = ReservationRepository(api, dao, sinRed)
+
+        listOf(ReservationAction.CREATE, ReservationAction.UPDATE, ReservationAction.RESCHEDULE).forEach {
+            assertEquals(true, repo.runAction("rX", it).exceptionOrNull() is ReservationRepository.OfflineRequiredException)
+        }
+        coVerify(exactly = 0) { dao.enqueue(any()) }
+    }
+
     private fun porNombre(id: Long, reservationId: String) = PendingReservationActionEntity(
         rowId = id,
         reservationId = reservationId,

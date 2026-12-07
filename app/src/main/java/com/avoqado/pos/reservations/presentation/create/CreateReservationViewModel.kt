@@ -205,9 +205,13 @@ class CreateReservationViewModel @Inject constructor(
             // Se lee con red, otra vez cuando vuelve si no se pudo (sin red no se intenta: no se guardaría nada) y con «Reintentar».
             // Codex r5 #3: una lectura que se corta con la red «arriba» (encabezados sí, cuerpo no) no cambia la red: sin el botón,
             // «Cargando la reserva…» se quedaba para siempre.
+            // Codex r6 #10: si el SERVIDOR contestó con error, su propia respuesta baja la bandera y el ping la sube ~10 s después
+            // aunque la ruta siga fallando; releer en cada vuelta alternaba «Cargando…» y «Sin conexión» sin dejar «Reintentar».
+            // Ese intento ya no se relee solo: sólo con «Reintentar». Un corte de red sí se relee al volver.
+            var contestoConError: Int? = null
             viewModelScope.launch {
-                combine(sinRed, intentoDeCarga) { apagado, _ -> apagado }.collect { apagado ->
-                    if (apagado || _cargada.value) return@collect
+                combine(sinRed, intentoDeCarga) { apagado, intento -> apagado to intento }.collect { (apagado, intento) ->
+                    if (apagado || _cargada.value || intento == contestoConError) return@collect
                     _errorDeCarga.value = null
                     repository.fetchOne(editId)
                         .onSuccess { r ->
@@ -215,6 +219,10 @@ class CreateReservationViewModel @Inject constructor(
                             _cargada.value = true
                         }
                         .onFailure { e ->
+                            val tropezoElServidor = e is com.avoqado.pos.core.data.network.SesionSinRenovar && e.motivo.startsWith("servidor:")
+                            if (tropezoElServidor || (!ServerErrorText.isOffline(e) && e !is java.net.ProtocolException)) {
+                                contestoConError = intento
+                            }
                             _errorDeCarga.value =
                                 if (ServerErrorText.isOffline(e) || e is java.net.ProtocolException) NO_SE_LEYO_LA_RESERVA
                                 else ServerErrorText.humanize(e, "No se pudo cargar la reserva. Toca «Reintentar».")

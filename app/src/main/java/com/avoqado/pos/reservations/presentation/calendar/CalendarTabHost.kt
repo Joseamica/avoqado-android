@@ -195,30 +195,27 @@ fun CalendarTabHost(
         }
     }
 
-    pendingReschedule?.let { (reservation, newStarts, newEnds) ->
-        RescheduleConfirmSheet(
-            reservation = reservation,
-            newStarts = newStarts,
-            newEnds = newEnds,
+    pendingReschedule?.let { cita ->
+        ReagendarDesdeElCalendario(
+            cita = cita,
             venueZone = venueZone,
+            isOnline = isOnline,
             isSubmitting = rescheduleSubmitting,
-            onConfirm = { channel, message ->
+            reagendar = { channel, message, alTerminar ->
                 viewModel.reschedule(
-                    reservationId = reservation.id,
-                    newStarts = newStarts,
-                    newEnds = newEnds,
+                    reservationId = cita.first.id,
+                    newStarts = cita.second,
+                    newEnds = cita.third,
                     channel = channel,
                     customMessage = message,
-                ) { success, error ->
-                    pendingReschedule = null
-                    if (success) {
-                        rescheduleSuccessLabel = "¡Reserva reagendada!"
-                    } else if (error != null) {
-                        scope.launch { snackbar.showSnackbar(error) }
-                    }
-                }
+                    onResult = alTerminar,
+                )
             },
-            onDismiss = { if (!rescheduleSubmitting) pendingReschedule = null },
+            alReagendar = {
+                pendingReschedule = null
+                rescheduleSuccessLabel = "¡Reserva reagendada!"
+            },
+            alCerrar = { if (!rescheduleSubmitting) pendingReschedule = null },
         )
     }
 
@@ -307,6 +304,11 @@ private fun showComingSoon(
     }
 }
 
+/**
+ * hz:ea4f509b:D6 (Codex r6 #11) · La confirmación de arrastrar una cita en el calendario. Si no se reagendó (se fue la red, el
+ * SERVIDOR dijo que no), NO se cierra: el aviso sale dentro (en gris sin red, en rojo un rechazo) y el canal y el mensaje para la
+ * clienta se quedan. Sólo se cierra si se reagendó o con «Cancelar».
+ */
 @Composable
 internal fun ReagendarDesdeElCalendario(
     cita: Triple<Reservation, ZonedDateTime, ZonedDateTime>,
@@ -317,9 +319,24 @@ internal fun ReagendarDesdeElCalendario(
     alReagendar: () -> Unit,
     alCerrar: () -> Unit,
 ) {
+    var fallo by remember(cita) { mutableStateOf<String?>(null) }
+    val sinRed = ReservationRepository.SIN_RED_EDITAR_O_CREAR
+    // Un «Sin conexión» que ya pasó no se queda pegado cuando vuelve la red.
+    val aviso = fallo?.takeUnless { it == sinRed && isOnline } ?: sinRed.takeIf { !isOnline }
     RescheduleConfirmSheet(
-        reservation = cita.first, newStarts = cita.second, newEnds = cita.third, venueZone = venueZone, isSubmitting = isSubmitting,
-        onConfirm = { c, m -> reagendar(c, m) { ok, _ -> if (ok) alReagendar() else alCerrar() } },
+        reservation = cita.first,
+        newStarts = cita.second,
+        newEnds = cita.third,
+        venueZone = venueZone,
+        isSubmitting = isSubmitting,
+        onConfirm = { channel, message ->
+            fallo = null
+            reagendar(channel, message) { ok, error ->
+                if (ok) alReagendar() else fallo = error ?: "No se pudo reagendar la cita. Intenta de nuevo."
+            }
+        },
         onDismiss = alCerrar,
+        aviso = aviso,
+        avisoSinRed = aviso == sinRed,
     )
 }
