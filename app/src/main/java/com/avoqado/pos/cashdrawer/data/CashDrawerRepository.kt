@@ -3736,6 +3736,13 @@ class CashDrawerRepository @Inject constructor(
         }
     }
 
+    /** Salida A (Codex a-código r1 #4): el alias de [local] conserva la llave [llave] de su `OPEN`, sin tocar su id del SERVIDOR. */
+    private suspend fun anotarLlaveDeLaApertura(local: String, llave: String): Boolean {
+        val previa = aliasDeCajas(venueId).firstOrNull { it.local == local }
+        if (previa?.apertura != null) return true
+        return guardarAliasDeCaja(local, previa?.servidor, apertura = llave)
+    }
+
     /**
      * Salida A (A2): con qué id viaja la gaveta de un cobro. El del SERVIDOR si su apertura ya se confirmó (alias); si no, la llave
      * del `OPEN` de esa gaveta (el SERVIDOR la resuelve a su gaveta, también si la ligó a otra); `null` si la apertura fue
@@ -3875,6 +3882,13 @@ class CashDrawerRepository @Inject constructor(
                 }
                 when (val resultado = enviarApertura(op)) {
                     is ResultadoDeLaApertura.Adoptada -> {
+                        // Codex a-código r1 #4: la llave del `OPEN` queda en el alias ANTES de sacarlo de la cola. Una apertura que
+                        // encoló la app anterior no la guardaba, y sin ella sus cobros salían con el id local, que el SERVIDOR no
+                        // conoce. Si el disco no la guarda, la apertura se queda en la cola y la corrida se detiene (como el backoff).
+                        if (!anotarLlaveDeLaApertura(original.sessionId, op.localId)) {
+                            Log.e(TAG, "❌ No se guardó la llave de la apertura de ${original.sessionId}: sigue en la cola")
+                            break
+                        }
                         val adoptada = resultado.session
                         // 🔴 EL RENOMBRE Y LA BARRERA SÓLO SE LEVANTAN SI LA CAJA ES MÍA. Con una
                         // caja ajena, `renombres` le ponía a lo que sigue en la cola el id de esa

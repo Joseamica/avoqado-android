@@ -306,6 +306,52 @@ class PuertaDeLaCajaTest {
         assertNull(repo.cajaDelCobroParaElServidor(null))
     }
 
+    /**
+     * Codex a-codigo r1 #4: la CAJERA abrió A sin red con la app anterior (su alias no guarda la llave del `OPEN`), actualizó, y al volver
+     * la red el SERVIDOR liga A a la gaveta X que abrió el GERENTE. El `OPEN` sale de la cola y sus cobros siguen viajando con la llave
+     * (el SERVIDOR la resuelve a X), no con el id local que el SERVIDOR no conoce.
+     */
+    @Test
+    fun `A2 una apertura de la app anterior ligada a otra gaveta conserva la llave de sus cobros`() = runTest {
+        val dao = FakeCashDrawerDao()
+        val cierre = AlmacenDelCierre()
+        var hayRed = false
+        val cliente = clienteDelCierre(mutableListOf()) {
+            if (hayRed) mapOf("/cash-drawer/open" to (200 to sinFotoConNumero(sesionJson("srv-x", aperturaDelServer, cajaCreada = false), 3)))
+            else emptyMap()
+        }
+        val repo = repo(dao, almacen(), client = cliente, almacen = cierre)
+
+        val local = repo.abrirSinEsperarAlServidor(FONDO_CENTS)
+        val llave = dao.events.values.single { it.sessionId == local.id && it.type == "OPEN" }.id
+        cierre.alias = null // la app anterior no guardaba la llave de su apertura
+
+        hayRed = true
+        repo.reproducirPendientes()
+        assertTrue("el OPEN salio de la cola", cierre.laCola().none { it.kind == "OPEN" })
+        assertEquals("sus cobros viajan con la llave de su apertura", llave, repo.cajaDelCobroParaElServidor(local.id))
+    }
+
+    /**
+     * Codex a-codigo r1 (pruebas): el eslabón que la prueba de la hoja no cubría. La CAJERA toca «Cobrar $80» con la foto «cerrada» → la
+     * puerta pide «Abrir caja» → la hoja consulta `/current`, que trae que el GERENTE ya abrió srv-1 en otro aparato → la puerta ya dice
+     * que pasa (y la hoja, al volver a preguntarle, se cierra sola: `HojaDeAbrirCajaRevisandoTest`).
+     */
+    @Test
+    fun `la foto que trae current cambia la decision de la puerta a pasa`() = runTest {
+        val store = almacen()
+        store.aplicarFoto(VENUE_ID, foto(abierta = null, version = 1))
+        val repo = repo(FakeCashDrawerDao(), store, client = cashDrawerClient(
+            "/cash-drawer/current" to conFoto(sesionJson("srv-1", aperturaDelServer), abierta = "srv-1", version = 2, n = null),
+        ))
+        val puerta = PuertaDelCobro(repo, roles(true))
+        assertEquals(DecisionDeCaja.PedirAbrir("Caja principal"), puerta.revisar().decision)
+
+        puerta.efectivoAntesDeAbrir()
+
+        assertEquals(DecisionDeCaja.Pasa, puerta.revisar().decision)
+    }
+
     /** A1: con un número, el acuse ya no pide `/current` (no hace falta). */
     @Test
     fun `A1 un acuse con numero no pide la caja al servidor`() = runTest {
