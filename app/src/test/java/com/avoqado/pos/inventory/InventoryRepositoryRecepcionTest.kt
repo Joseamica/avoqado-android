@@ -12,6 +12,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
@@ -321,6 +322,20 @@ class InventoryRepositoryRecepcionTest {
         server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(1)}]}"""))
         assertEquals(1, repo.recargarOrdenRechazada("po-1")!!.items.single().receivedQuantity)
         assertTrue(repo.recepcionRechazada("po-1")!!.ordenAlDia)
+    }
+
+    // Codex r6 #5: con la lectura única de la copia del aparato, una orden recién creada (guardada en Room) no aparecía si la lista
+    // del SERVIDOR contestaba un error HTTP: sólo la falla de red leía la copia. Ahora las dos la leen.
+    @Test
+    fun `D1 r6 5 si la lista contesta un error HTTP se ensena la copia del aparato`() = runBlocking {
+        every { purchaseOrderDao.getByVenue(any()) } returns flowOf(
+            listOf(PurchaseOrderEntity(id = "po-nueva", venueId = "venue-1", supplierName = "Proveedor", status = "DRAFT", createdAt = "2026-12-07", createdByName = "")),
+        )
+        server.enqueue(MockResponse().setResponseCode(503))
+
+        assertTrue(repo.fetchPurchaseOrders().isFailure)
+
+        assertEquals("po-nueva", repo.purchaseOrders.value.single().id)
     }
 
     @Test

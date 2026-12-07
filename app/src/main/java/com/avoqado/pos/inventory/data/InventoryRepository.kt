@@ -885,6 +885,9 @@ class InventoryRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Purchase orders fetch failed: HTTP $responseCode")
+                // La copia del aparato también aquí, no sólo sin red: una orden recién creada se guarda en Room y, si la lista falla
+                // con un error HTTP, debe seguir viéndose (hz:b269897f:D1 codex r6 #5).
+                loadCachedPurchaseOrders()
                 Result.failure(Exception("Purchase orders HTTP $responseCode"))
             }
         } catch (e: Exception) {
