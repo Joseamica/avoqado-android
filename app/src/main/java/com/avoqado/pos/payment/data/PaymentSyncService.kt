@@ -578,7 +578,9 @@ class PaymentSyncService @Inject constructor(
             if (!sigue) return@synchronized null
             // Esta vuelta atiende lo que se pidió mientras esperaba, también el aviso que llegó junto con el que la despertó
             // (Codex r8 #5: si se quedaba en el canal, la siguiente espera daba otra vuelta de más).
-            val pedida = porAviso || syncRequested != null || otroDisparo.tryReceive().isSuccess
+            // Siempre se vacía el canal (Codex r10 #5: con `||` el aviso que llegaba después del que la despertó se quedaba).
+            val sobrante = otroDisparo.tryReceive().isSuccess
+            val pedida = porAviso || sobrante || syncRequested != null
             syncRequested = null
             pedida
         }
