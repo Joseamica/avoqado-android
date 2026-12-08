@@ -117,6 +117,15 @@ class CobroConSaldoCoordinatorTest {
         val cuerpos = List(3) { server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8() }
         assertEquals(1, cuerpos.distinct().size); assertTrue(store.delNegocio("a").isEmpty())
     }
+    @Test fun d21ElDescuentoQueElPinNoCubreDiceElTextoDelServidor() = runBlocking {
+        val texto = "El descuento cambió o es de otro carrito: el código del gerente no lo cubre. Quita el descuento y vuelve a ponerlo para que el gerente lo autorice otra vez."
+        server.enqueue(respuesta(403, """{"success":false,"code":"DESCUENTO_DE_CUENTA_SIN_AUTORIZACION","message":"$texto"}"""))
+        val r = nueva(); assertTrue("$r", r is DesenlaceDeCobro.Rechazado)
+        assertEquals(texto, (r as DesenlaceDeCobro.Rechazado).texto)
+        // Cualquier otro 403 sigue con el texto de siempre.
+        server.enqueue(respuesta(403, """{"success":false,"code":"PERMISSION_DENIED","message":"Forbidden"}"""))
+        assertEquals(TextosDeTarjetas.SIN_PERMISO_COBRAR, (nueva() as DesenlaceDeCobro.Rechazado).texto)
+    }
     @Test fun conflictoSegundoIntentoExitoso() = runBlocking {
         server.enqueue(rechazo("ORDER_PAYMENT_CONFLICT")); server.enqueue(respuesta())
         assertTrue(cuenta() is DesenlaceDeCobro.Cobrado); assertEquals(2, server.requestCount)

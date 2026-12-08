@@ -97,8 +97,11 @@ fun PaymentFlowScreen(
      */
     onPreviousChargeResolved: (String) -> Unit,
     splitConfig: SplitConfig = SplitConfig(),
-    /** «Dividir» recibe la falta confirmada de la mesa. Null conserva la semilla del anfitrión. */
-    onSplitImporte: ((saldoConfirmadoCents: Int?) -> Unit)? = null,
+    /**
+     * «Dividir» recibe la falta confirmada de la mesa. Null conserva la semilla del anfitrión. D7 v22: true = el anfitrión sacó la venta del
+     * cobro; false = se quedó (p. ej. sin conexión) y los toques pendientes siguen.
+     */
+    onSplitImporte: ((saldoConfirmadoCents: Int?) -> Boolean)? = null,
     /**
      * Cliente que el cajero ya eligió ANTES de cobrar (encabezado del carrito o
      * cliente del cheque). Se lo lleva la orden y se muestra ya puesto en la
@@ -207,7 +210,11 @@ fun PaymentFlowScreen(
     val mensajeDeImpresionMixta = if (imprimiendoMixto) "Imprimiendo…" else resultadoDeImpresionMixta
     val avisoDePropina by viewModel.avisoDePropina.collectAsState()
     // D12 · Opción D: al irse la pantalla, el permiso de la cuenta se termina (lo decide lo durable).
-    androidx.compose.runtime.DisposableEffect(viewModel) { onDispose { viewModel.alSalirDeLaPantalla() } }
+    // D7 v18: girar el aparato no es salir (como `CheckoutScreen`): no anula toques ni detiene la tarjeta.
+    val actividad = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+    androidx.compose.runtime.DisposableEffect(viewModel) {
+        onDispose { viewModel.alSalirDeLaPantalla(gira = actividad?.isChangingConfigurations == true) }
+    }
     // I1: el «no» de la puerta con red, neutro (nunca la pantalla roja): se lee, se cierra y se sale del cobro sin cobrar.
     val avisoDeLaPuerta by viewModel.avisoDeLaPuerta.collectAsState()
     avisoDeLaPuerta?.let { texto ->
@@ -500,10 +507,11 @@ fun PaymentFlowScreen(
 
     LaunchedEffect(state, pruebaPreseleccionada) {
         if (state is PaymentFlowState.SelectingPaymentMethod) {
+            val desde = viewModel.toqueActual // D7 v18: si la cajera toca otra forma durante el refresco, la preselección no se abre
             viewModel.actualizarFilaDeSaldo(refrescar = true)
             if (!preseleccionConsumida && pruebaPreseleccionada != null) {
                 preseleccionConsumida = true
-                viewModel.abrirSaldoDesdeConsultar(pruebaPreseleccionada) {
+                viewModel.abrirSaldoDesdeConsultar(pruebaPreseleccionada, desde) {
                     viewModel.descartarSaldoInsuficienteAlIdentificar()
                     hojaDelSaldo = HojaDeSaldo(it)
                 }
@@ -674,6 +682,7 @@ fun PaymentFlowScreen(
                     // Sin pantalla de cliente: método de pago con la hoja de
                     // propina encima, como siempre.
                     PaymentMethodSelectionScreen(
+                        onHojaAbierta = viewModel::toqueDeLaCajera,
                         metodosHabilitados = metodosHabilitados && !enDudaSinMaquina && !pagoMixtoDisponible,
                         motivoDeshabilitado = if (enDudaSinMaquina) com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA
                         else if (!metodosHabilitados) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_SIN_RED else null,
@@ -733,6 +742,7 @@ fun PaymentFlowScreen(
                     // C5: el cobro de ESTA venta en la máquina (o lo que decidió el gerente en el panel).
                     com.avoqado.pos.maquina.ui.PantallaDeLaMaquina(vista = vistaDeLaMaquina, caja = caja, onSalir = cancelarElCobro)
                 } else PaymentMethodSelectionScreen(
+                    onHojaAbierta = viewModel::toqueDeLaCajera,
                     metodosHabilitados = metodosHabilitados && !enDudaSinMaquina && avisoDePropina == null,
                     motivoDeshabilitado = if (enDudaSinMaquina) com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA
                     else if (!metodosHabilitados) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_SIN_RED else null,
@@ -778,8 +788,9 @@ fun PaymentFlowScreen(
                                 viewModel.estadoDeLaCuenta.value?.takeIf { it.admitePagoMixto }?.faltaCents
                             } else null
                             if (saldoConfirmadoCents == 0) return@abrirDividir
-                            viewModel.cerrarEntradaDePagoMixto(aperturaDelCobro)
-                            dividir(saldoConfirmadoCents)
+                            viewModel.cerrarEntradaDePagoMixto(aperturaDelCobro, anular = false)
+                            // D7 v22 (r23 #2): los toques pendientes se anulan sólo si la salida de verdad ocurre.
+                            if (dividir(saldoConfirmadoCents)) viewModel.anularToquesPendientes()
                         }
                     },
                     // A1: el ViewModel decide (`conOrigen`): el cobro de siempre y un folio la ofrecen; plataforma y «Mi equipo», no.

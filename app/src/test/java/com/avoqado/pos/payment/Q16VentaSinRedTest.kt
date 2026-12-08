@@ -32,7 +32,7 @@ class ServidorFalso : Dispatcher() {
     var rechazoDeOrden: Int? = null
     /** hz:77672fb6:D2: `externalId` → código con que un INTERMEDIARIO (proxy, límite de peticiones) contesta `/orders` sin llegar al
      *  servidor: JSON propio y SIN `X-Correlation-ID`, que el servidor de verdad pone en cada respuesta. No crea nada. */
-    val rechazosDelCamino = mutableMapOf<String, Int>()
+    val rechazosDelCamino: MutableMap<String, Int> = java.util.concurrent.ConcurrentHashMap() // D2: la prueba lo cambia y MockWebServer lo lee en su hilo
     /** Llaves cuyo `/pay` responde 2xx SIN el pago (identidad desconocida ⇒ la fila queda retenida, no aplicada). */
     val sinIdentidad = mutableSetOf<String>()
     /** Código con que responde `/sync/recovery` (500 persistente, sesión…); null = responde bien. */
@@ -42,6 +42,8 @@ class ServidorFalso : Dispatcher() {
     var recuperacionSinRespuesta = false
     /** Código con que responden `/pay` y `/fast` (servidor caído para cobros); null = responden bien. */
     var cobrosCaidos: Int? = null
+    /** hz:77672fb6:D6: `idempotencyKey` → código con que un intermediario contesta SÓLO el `/pay` de esa venta (sin llegar al servidor). */
+    val rechazosDelCaminoAlCobrar: MutableMap<String, Int> = java.util.concurrent.ConcurrentHashMap() // D2: la prueba lo cambia y MockWebServer lo lee en su hilo
     @Synchronized fun de(tipo: String) = peticiones.filter { it.first == tipo }.map { it.second }
     @Synchronized override fun dispatch(request: RecordedRequest): MockResponse {
         val path = request.path!!
@@ -77,6 +79,7 @@ class ServidorFalso : Dispatcher() {
             path.endsWith("/pay") -> {
                 peticiones += "pay" to body
                 cobrosCaidos?.let { return MockResponse().setResponseCode(it) }
+                rechazosDelCaminoAlCobrar[body.optString("idempotencyKey")]?.let { return MockResponse().setResponseCode(it) }
                 if (cortePago == Corte.ANTES_DEL_COMMIT) return corte
                 if (body.getString("idempotencyKey") in sinIdentidad) return ok("""{"success":true}""")
                 val orderId = path.substringBeforeLast("/pay").substringAfterLast("/orders/")
@@ -595,17 +598,496 @@ class Q16VentaSinRedTest {
     }
 
     // Codex r1 #3: con el tope ya agotado, el 429 la manda a revisión como antes el rechazo, y la venta de atrás sube en la MISMA pasada.
+    // hz:77672fb6:D6 (B): el tope del camino es el largo, 63 intentos (≈ 30 min).
     @Test fun `C13 con el tope agotado el 429 del camino la manda a revision y no frena la venta siguiente`() = runTest {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val falso = f.arrancar()
             val a = f.venta("venta-A"); val b = f.venta("venta-B")
-            f.sql("UPDATE pending_payments SET createdAt=1, retryCount=10, lastRetryAt=0 WHERE id=:id", mapOf("id" to a))
+            f.sql("UPDATE pending_payments SET createdAt=1, retryCount=63, lastRetryAt=0 WHERE id=:id", mapOf("id" to a))
             f.sql("UPDATE pending_payments SET createdAt=2 WHERE id=:id", mapOf("id" to b))
             falso.rechazosDelCamino["venta-A"] = 429
             f.service.primera()
             assertEquals("FAILED", f.row(a)["syncStatus"])
             assertEquals(listOf("venta-A", "venta-B"), falso.de("orders").map { it.getString("externalId") })
             assertEquals(1, falso.pagos.size)
+        }
+    }
+
+    // hz:77672fb6:D6 (B): el tope largo es SÓLO del camino. Con 10 intentos gastados, un 408 al crear o al cobrar sigue pendiente;
+    // un 5xx del SERVIDOR sigue yendo a revisión con el tope de siempre.
+    @Test fun `C23 con 10 intentos gastados un 408 del camino sigue pendiente y un 5xx va a revision, al crear y al cobrar`() = runTest {
+        data class Caso(val nombre: String, val arma: (ServidorFalso) -> Unit, val estado: String)
+        for (caso in listOf(
+            Caso("408 al crear", { it.rechazosDelCamino["venta-A"] = 408 }, "PENDING"),
+            Caso("503 al crear", { it.rechazoDeOrden = 503 }, "FAILED"),
+            Caso("408 al cobrar", { it.cobrosCaidos = 408 }, "PENDING"),
+            Caso("503 al cobrar", { it.cobrosCaidos = 503 }, "FAILED"),
+        )) Q16PrecioCapturadoTest.Fixture().use { f ->
+            val falso = f.arrancar()
+            val key = f.venta("venta-A")
+            f.sql("UPDATE pending_payments SET retryCount=10, lastRetryAt=0 WHERE id=:id", mapOf("id" to key))
+            caso.arma(falso)
+            f.service.primera()
+            assertEquals(caso.nombre, caso.estado, f.row(key)["syncStatus"])
+            if (caso.estado == "PENDING") assertEquals(caso.nombre, 11, (f.row(key)["retryCount"] as Number).toInt())
+            assertTrue(caso.nombre, falso.pagos.isEmpty())
+        }
+    }
+
+    // Codex r4 #5: como al crear la orden, el 408 que agota el tope del camino al COBRAR no corta la pasada: la venta de atrás sube en ella.
+    @Test fun `C24 un 408 al cobrar con el tope del camino agotado va a revision y la venta siguiente sube en la misma pasada`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val falso = f.arrancar()
+            val a = f.venta("venta-A"); val b = f.venta("venta-B")
+            f.sql("UPDATE pending_payments SET createdAt=1, retryCount=63, lastRetryAt=0 WHERE id=:id", mapOf("id" to a))
+            f.sql("UPDATE pending_payments SET createdAt=2 WHERE id=:id", mapOf("id" to b))
+            falso.rechazosDelCaminoAlCobrar[a] = 408
+            f.service.primera()
+            assertEquals("FAILED", f.row(a)["syncStatus"])
+            assertEquals("SYNCED", f.row(b)["syncStatus"])
+            assertEquals(listOf(b), falso.pagos.keys.toList())
+        }
+    }
+
+    // hz:77672fb6:D6: tras un 408/429 del camino con la red ARRIBA, nada despertaba la cola al vencer su pausa (2, 4, 8… 30 s): la
+    // venta esperaba al reloj de 15 min, a otra venta o a que volviera la red (medido en la SAMSUNG: 11 min 25 s). Sin `runTest`
+    // a propósito: su trabajador adelanta el reloj virtual (y el de 15 min) cada vez que la prueba espera, y aquí el reloj lo
+    // mueve sólo la prueba. La pausa y la espera de la pasada leen el MISMO reloj virtual.
+    private fun Q16PrecioCapturadoTest.Fixture.conReloj(reloj: TestCoroutineScheduler): ServidorFalso {
+        val falso = ServidorFalso()
+        server.dispatcher = falso
+        // D2 (hz:34b8fc6d:D2): el HTTP también, en el mismo despachador: toda la pasada corre en el hilo de la prueba, que es la única
+        // que mueve el reloj y la red (con el de OkHttp, C28 y C33 fallaban a veces con la máquina cargada).
+        val despachador = UnconfinedTestDispatcher(reloj)
+        service.usarContextoDeSincronizacion(despachador)
+        service.despachadorDeRed = despachador
+        service.ahora = { 1_800_000_000_000L + reloj.currentTime }
+        return falso
+    }
+    private fun Q16PrecioCapturadoTest.Fixture.intentos(key: String) = (row(key)["retryCount"] as Number).toInt()
+    /**
+     * La lectura de la cola que el drenado necesita truena mientras [truena] diga que sí; si no, lee la base. Desde Codex r6 #4 la
+     * limpieza de lo ya subido ya no tumba la pasada: para una pasada que truena antes de leer la cola, ésta es la que falla.
+     */
+    private fun Q16PrecioCapturadoTest.Fixture.lecturaDeLaColaQueTruena(truena: () -> Boolean) {
+        coEvery { dao.getPendingPayments(any()) } answers {
+            if (truena()) throw IllegalStateException("disco ocupado")
+            query("SELECT * FROM pending_payments WHERE syncStatus='PENDING' ORDER BY createdAt,id LIMIT :n", mapOf("n" to firstArg<Int>())).map { decode(it) }
+        }
+    }
+    /** Mueve el reloj [ms] y corre lo que vence justo ahí; espera a que termine la pasada que eso haya arrancado. */
+    private fun Q16PrecioCapturadoTest.Fixture.avanzar(reloj: TestCoroutineScheduler, ms: Long) {
+        reloj.advanceTimeBy(ms); reloj.runCurrent()
+        runBlocking { service.esperarSincronizacionActualQ16() }
+    }
+
+    @Test fun `C14 tras un 408 del camino con la red arriba la venta sube sola al vencer la pausa, sin otro disparo`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() }
+            assertEquals(1, f.intentos(key)); assertTrue(falso.ordenes.isEmpty())
+
+            falso.rechazosDelCamino.clear() // el intermediario ya contesta bien; nadie toca el aparato
+            val envios = falso.de("orders").size
+            f.avanzar(reloj, 1_999)
+            assertEquals("antes de que venza la pausa de 2 s no sale nada", envios, falso.de("orders").size)
+            f.avanzar(reloj, 1)
+            assertEquals("SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            assertEquals(1, falso.de("pay").size)
+            f.service.stop()
+        }
+    }
+
+    // hz:77672fb6:D6 (B, founder): un 408/429 del camino sigue reintentando cada 30 s hasta ≈ 30 min (63 intentos) antes de ir a
+    // revisión, como Square, que vence por tiempo y no por intentos. Con el tope de siempre (10) se iba a revisión a los 3.5 min.
+    @Test fun `C15 con 408 sostenido cada reintento espera su pausa creciente y en el tope ya no se despierta`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() }
+            for (intento in 1..63) {
+                assertEquals(intento, f.intentos(key)); assertEquals("PENDING", f.row(key)["syncStatus"])
+                val pausa = minOf(1_000L shl minOf(intento, 5), 30_000L) // sin desbordar el Long en los intentos altos
+                val envios = falso.de("orders").size
+                f.avanzar(reloj, pausa - 1)
+                assertEquals("intento $intento: nada antes de su pausa de $pausa ms", envios, falso.de("orders").size)
+                f.avanzar(reloj, 1)
+                assertTrue("intento $intento: sale al vencer su pausa", falso.de("orders").size > envios)
+            }
+            // 64.º intento (MAX_RETRIES_DEL_CAMINO = 63): a revisión; 2 + 4 + 8 + 16 s y 59 × 30 s = 30 min de 408 seguidos.
+            assertEquals("FAILED", f.row(key)["syncStatus"])
+            assertEquals(1_800_000L, reloj.currentTime)
+            val envios = falso.de("orders").size
+            f.avanzar(reloj, 10 * 60_000L) // menos que el reloj de 15 min desde el arranque
+            assertEquals("en el tope ya no se programa nada", envios, falso.de("orders").size)
+            assertTrue(falso.ordenes.isEmpty()); assertTrue(falso.pagos.isEmpty())
+            f.service.stop()
+        }
+    }
+
+    @Test fun `C16 la pasada que espera no intenta tras stop ni con el SERVIDOR dado por caido`() {
+        for (caso in listOf("stop", "servidor caído")) Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() }
+            assertEquals(1, f.intentos(key))
+            falso.rechazosDelCamino.clear()
+            when (caso) {
+                "stop" -> f.service.stop()
+                // Un 5xx deja al SERVIDOR por caído: la sube la reconexión cuando la salud lo da por vivo, no la espera.
+                else -> (f.network.isServerReachable as kotlinx.coroutines.flow.MutableStateFlow<Boolean>).value = false
+            }
+            val envios = falso.de("orders").size
+            io.mockk.clearMocks(f.dao, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+            f.avanzar(reloj, 60_000L)
+            assertEquals("$caso: nada sale solo", envios, falso.de("orders").size)
+            io.mockk.coVerify(exactly = 0) { f.dao.deleteSynced(any()) } // ni una vuelta (ni el cajón) por la espera
+            assertEquals("$caso: la venta sigue guardada", "PENDING", f.row(key)["syncStatus"])
+            assertEquals(1, f.intentos(key))
+            f.service.stop()
+        }
+    }
+
+    @Test fun `C17 si un disparo normal hace el ultimo intento la espera vieja ya no da otra vuelta`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() }
+            // Ya gastó los 63 intentos del camino (el último hace 0 s): su pausa es de 30 s. Sin recorrer 30 min, que cruzaría el reloj de 15.
+            f.sql("UPDATE pending_payments SET retryCount=63 WHERE id=:id", mapOf("id" to key))
+            f.avanzar(reloj, 2_000L) // la pasada da su vuelta, encuentra la pausa de 30 s y espera los 28 s que le faltan
+            assertEquals(63, f.intentos(key)); assertEquals("PENDING", f.row(key)["syncStatus"])
+            // Vence la pausa y, antes de que termine la espera, «Reintentar» (u otra venta) hace el 64.º intento.
+            reloj.advanceTimeBy(28_000L)
+            runBlocking { f.service.syncNow(); f.service.esperarSincronizacionActualQ16() }
+            assertEquals("FAILED", f.row(key)["syncStatus"])
+            io.mockk.clearMocks(f.dao, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+            f.avanzar(reloj, 60_000L)
+            io.mockk.coVerify(exactly = 0) { f.dao.deleteSynced(any()) } // cada pasada empieza por esta limpieza
+            f.service.stop()
+        }
+    }
+
+    @Test fun `C18 si al vencer la pausa ya corre una vuelta no se pide otra sin red`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() }
+            falso.rechazosDelCamino.clear()
+            val puerta = CompletableDeferred<Unit>()
+            coEvery { f.drawer.sincronizarCajonPrimero() } coAnswers { if (!puerta.isCompleted) puerta.await(); true }
+            reloj.advanceTimeBy(1_000L)
+            f.service.syncNow() // otra venta: la pasada da su vuelta ya y se queda en el cajón
+            reloj.advanceTimeBy(1_000L); reloj.runCurrent() // vence la pausa con esa vuelta en curso
+            (f.network.isConnected as kotlinx.coroutines.flow.MutableStateFlow<Boolean>).value = false // y se va el WiFi
+            io.mockk.clearMocks(f.dao, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+            puerta.complete(Unit)
+            f.avanzar(reloj, 10L)
+            f.avanzar(reloj, 10L)
+            assertEquals("la pasada en curso la subió", "SYNCED", f.row(key)["syncStatus"])
+            // Sólo la que estaba en curso (cada pasada empieza por esta limpieza); ninguna nueva, sin red, detrás de ella.
+            io.mockk.coVerify(exactly = 1) { f.dao.deleteSynced(any()) }
+            f.service.stop()
+        }
+    }
+
+    @Test fun `C19 si la pausa vence mientras se guarda el intento la cola despierta enseguida`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            var demora = 0L // el aparato se trabó 3 s entre guardar el intento y releer la fila
+            f.service.ahora = { 1_800_000_000_000L + reloj.currentTime + demora }
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            coEvery { f.dao.incrementRetry(any(), any()) } answers {
+                f.sql("UPDATE pending_payments SET syncStatus='PENDING',retryCount=retryCount+1,lastRetryAt=:t WHERE id=:id",
+                    mapOf("id" to firstArg<String>(), "t" to secondArg<Long>()))
+                demora += 3_000L; falso.rechazosDelCamino.clear(); Unit // el intermediario ya contesta bien
+            }
+            runBlocking { f.service.primera() }
+            f.avanzar(reloj, 0L) // sin mover el reloj virtual: la misma pasada da la vuelta enseguida
+            assertEquals(1, f.intentos(key))
+            assertEquals("SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
+        }
+    }
+
+    // D6 «la pasada espera su pausa»: una vuelta que truena (aquí, leer la cola) termina la pasada como hoy en `develop` y no insiste; la
+    // venta espera al siguiente disparo, que ya la sube. Límite declarado: sin la cola no hay venta que subir.
+    @Test fun `C20 si la vuelta que da al vencer la pausa truena la pasada termina como hoy y no insiste`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() }
+            falso.rechazosDelCamino.clear()
+            var limpiezas = 0
+            coEvery { f.dao.deleteSynced(any()) } coAnswers { limpiezas++ } // cada vuelta limpia una vez
+            var truena = true
+            f.lecturaDeLaColaQueTruena { truena }
+            f.avanzar(reloj, 2_000L) // vence la pausa: la vuelta truena al leer la cola
+            assertEquals(1, limpiezas)
+            f.avanzar(reloj, 60_000L)
+            assertEquals("sin tormenta: la pasada terminó y nada vuelve a intentar solo", 1, limpiezas)
+            assertEquals("PENDING", f.row(key)["syncStatus"]); assertEquals(1, f.intentos(key))
+            truena = false
+            runBlocking { f.service.syncNow(); f.service.esperarSincronizacionActualQ16() } // otra venta
+            assertEquals("SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
+        }
+    }
+
+    // D6: la espera se mide con el reloj de la pasada, no con la hora del aparato: corregirla hacia atrás no la alarga (Codex r4 #3, r6 #1).
+    @Test fun `C28 con la hora del aparato corregida hacia atras la venta se reintenta al vencer la espera y no 10 min despues`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            var desfase = 600_000L // la tablet trae la hora 10 min adelantada
+            f.service.ahora = { 1_800_000_000_000L + reloj.currentTime + desfase }
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() } // 408: pausa de 2 s
+            desfase = 0L // se corrige la hora: ese intento queda 10 min en el futuro
+            falso.rechazosDelCamino.clear()
+            val envios = falso.de("orders").size
+            f.avanzar(reloj, 1_999L)
+            assertEquals("nada antes de los 2 s", envios, falso.de("orders").size)
+            f.avanzar(reloj, 1L)
+            assertEquals("SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
+        }
+    }
+
+    // D6 (Codex r7 #1): sin red al vencer la pausa, la pasada termina sin intentar ni gastar intentos (no hay un sondeo que pida pasadas
+    // sin red); al volver la red, la sube el aviso de reconexión, tras sus 2 s, como hoy.
+    @Test fun `C29 sin red al vencer la pausa la pasada termina sin intentar y la reconexion la sube`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() }
+            falso.rechazosDelCamino.clear()
+            val red = f.network.isConnected as kotlinx.coroutines.flow.MutableStateFlow<Boolean>
+            red.value = false // se va el WiFi
+            val envios = falso.de("orders").size
+            f.avanzar(reloj, 2_000L)
+            f.avanzar(reloj, 60_000L)
+            assertEquals("sin red no sale nada", envios, falso.de("orders").size)
+            assertEquals("ni gasta intentos", 1, f.intentos(key)); assertEquals("PENDING", f.row(key)["syncStatus"])
+            red.value = true // vuelve el WiFi
+            f.avanzar(reloj, PaymentSyncService.ESPERA_DE_ESTABILIZACION_MS - 1)
+            assertEquals("PENDING", f.row(key)["syncStatus"])
+            f.avanzar(reloj, 1L)
+            assertEquals("SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
+        }
+    }
+
+    @Test fun `C30 si falla la limpieza de lo ya subido la pasada sigue y sube la venta`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            coEvery { f.dao.deleteSynced(any()) } throws IllegalStateException("disco ocupado")
+            runBlocking { f.service.primera() }
+            assertEquals("SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
+        }
+    }
+
+    // D6: otro disparo mientras la pasada espera la pausa (otra venta, «Reintentar», el reloj de 15 min) da la vuelta ya: la caja sale
+    // como hoy, pero el reintento no se adelanta a su pausa, y sale al vencerla.
+    @Test fun `C31 otro disparo durante la espera da la vuelta ya sin adelantar el reintento`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() } // 408: pausa de 2 s
+            falso.rechazosDelCamino.clear()
+            val envios = falso.de("orders").size
+            io.mockk.clearMocks(f.drawer, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+            f.avanzar(reloj, 500L)
+            runBlocking { f.service.syncNow(); f.service.esperarSincronizacionActualQ16() } // otra venta a los 0.5 s
+            io.mockk.coVerify(exactly = 1) { f.drawer.sincronizarCajonPrimero() } // la caja salió en ese momento
+            assertEquals("el reintento no se adelanta a su pausa", envios, falso.de("orders").size)
+            assertEquals("PENDING", f.row(key)["syncStatus"]); assertEquals(1, f.intentos(key))
+            f.avanzar(reloj, 1_499L)
+            assertEquals(envios, falso.de("orders").size)
+            f.avanzar(reloj, 1L)
+            assertEquals("sale al vencer su pausa", "SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
+        }
+    }
+
+    // D6 + D80: si entra otra persona mientras la pasada espera, la pasada termina sin mandar nada con la sesión anterior; la venta sube
+    // con la pasada de quien entró (su `start()`), sellada con su sesión.
+    @Test fun `C32 si entra otra persona durante la espera la pasada no manda con la sesion anterior y la sube la de quien entro`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() }
+            falso.rechazosDelCamino.clear()
+            io.mockk.every { f.storage.generacion } returns 1L // cierre automático y otra persona entra (sin `stop()`)
+            val envios = falso.de("orders").size
+            f.avanzar(reloj, 2_000L)
+            f.avanzar(reloj, 60_000L)
+            assertEquals("con la sesión anterior no sale nada", envios, falso.de("orders").size)
+            assertEquals(1, f.intentos(key))
+            runBlocking { f.service.start(); f.service.esperarSincronizacionActualQ16() } // `AppState.onLoginSuccess` de quien entró
+            assertEquals("SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
+        }
+    }
+
+    // D6 (Codex r8 #1): si la red cae y vuelve durante la pausa, la vuelta automática no se adelanta a los 2 s en que la reconexión
+    // espera a que la ruta suba (podía contestar 503 y, con el tope del camino gastado, mandar la venta a revisión). La sube la reconexión.
+    @Test fun `C33 si la red cae y vuelve durante la pausa la venta espera los 2 s de la reconexion`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() } // 408: pausa de 2 s
+            falso.rechazosDelCamino.clear()
+            val red = f.network.isConnected as kotlinx.coroutines.flow.MutableStateFlow<Boolean>
+            val envios = falso.de("orders").size
+            f.avanzar(reloj, 1_500L)
+            red.value = false
+            f.avanzar(reloj, 100L)
+            red.value = true // vuelve a los 1.6 s: la reconexión espera hasta los 3.6 s
+            f.avanzar(reloj, 400L) // vence la pausa dentro de esa espera
+            assertEquals("no intenta mientras la ruta se estabiliza", envios, falso.de("orders").size)
+            assertEquals(1, f.intentos(key))
+            f.avanzar(reloj, 1_599L)
+            assertEquals(envios, falso.de("orders").size)
+            f.avanzar(reloj, 1L)
+            assertEquals("la sube la reconexión", "SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
+        }
+    }
+
+    private fun cierreDe(caja: String) = com.avoqado.pos.cashdrawer.data.PendingDrawerOp("CLOSE", caja, 0, localId = "cierre-$caja", at = 1)
+
+    // D6 (Codex r8 #2, r9 #3–#4): con un cierre esperando sus ventas, las vueltas que da la pasada al vencer una pausa (cada 2–30 s) no le
+    // cuentan pases, sea de la caja que sea; los cuenta cada disparo, como en `develop`. Antes (v9) con una vuelta cada pocos segundos el
+    // corte se firmaba sin haber intentado subir las ventas que esperaba.
+    @Test fun `C34 las vueltas al vencer la pausa no le cuentan pases al cierre y un disparo si`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            io.mockk.every { f.drawer.cierreQueEspera() } returns cierreDe("caja-B")
+            f.service.servidorContesta = { true }
+            val a = runBlocking { f.venta("venta-A", caja = "caja-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() } // el disparo de arranque cuenta, como en `develop`
+            io.mockk.verify(exactly = 1) { f.drawer.solicitarPaseConServidor(any()) }
+            f.avanzar(reloj, 2_000L); f.avanzar(reloj, 4_000L); f.avanzar(reloj, 8_000L) // tres vueltas solas, cortadas en A
+            assertEquals(4, f.intentos(a))
+            io.mockk.verify(exactly = 1) { f.drawer.solicitarPaseConServidor(any()) }
+            f.avanzar(reloj, 5_000L)
+            runBlocking { f.service.vuelta() } // otra venta o el reloj de 15 min: despierta la pasada y cuenta
+            io.mockk.verify(exactly = 2) { f.drawer.solicitarPaseConServidor(any()) }
+            assertEquals("el disparo no adelantó la pausa de A", 4, f.intentos(a))
+            f.service.stop()
+        }
+    }
+
+    @Test fun `C35 la pausa de una venta de la caja que cierra tampoco suma pases en sus vueltas solas`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            io.mockk.every { f.drawer.cierreQueEspera() } returns cierreDe("caja-B")
+            f.service.servidorContesta = { true }
+            val b = runBlocking { f.venta("venta-B", caja = "caja-B") }
+            falso.rechazosDelCamino["venta-B"] = 408
+            runBlocking { f.service.primera() }
+            f.avanzar(reloj, 2_000L); f.avanzar(reloj, 4_000L)
+            assertEquals(3, f.intentos(b))
+            io.mockk.verify(exactly = 1) { f.drawer.solicitarPaseConServidor(listOf(cierreDe("caja-B"))) }
+            f.service.stop()
+        }
+    }
+
+    // D6 (Codex r8 #3): el plazo de la pausa corre desde que el drenado se cortó. Si la consulta de salud del cierre tarda 3 s, al
+    // terminarla la pausa de 2 s ya venció y el reintento sale ahí mismo, no 2 s después (a los 5 s).
+    @Test fun `C36 si la consulta de salud del cierre tarda la pausa ya corria y el reintento sale al terminarla`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            io.mockk.every { f.drawer.cierreQueEspera() } returns cierreDe("caja-B")
+            val enSalud = CompletableDeferred<Unit>()
+            var consultas = 0
+            f.service.servidorContesta = {
+                if (consultas++ == 0) coroutineScope {
+                    val tarda = launch(start = CoroutineStart.UNDISPATCHED) { delay(3_000L) }
+                    enSalud.complete(Unit); tarda.join()
+                }
+                true
+            }
+            val key = runBlocking { f.venta("venta-B", caja = "caja-B") }
+            falso.rechazosDelCamino["venta-B"] = 408
+            f.service.start() // la pasada se queda en la consulta de salud: no hay a quién esperar con el ayudante
+            runBlocking { enSalud.await() }
+            falso.rechazosDelCamino.clear()
+            val envios = falso.de("orders").size
+            reloj.advanceTimeBy(2_999L); reloj.runCurrent()
+            assertEquals("sigue la consulta de salud", envios, falso.de("orders").size)
+            f.avanzar(reloj, 1L)
+            assertEquals("sale al terminar la consulta (3 s), no a los 5 s", "SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
+        }
+    }
+
+    // D6 + D80 (Codex r8, sobre C32): quien entra mientras la pasada de la persona anterior duerme su pausa (`start()` sin `stop()`) la
+    // despierta; esa pasada termina por el cambio de sesión y la de quien entró espera lo que falta de la pausa y la sube.
+    @Test fun `C37 si quien entra pide su pasada mientras la anterior duerme la pausa la sube la nueva al vencerla`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            val key = runBlocking { f.venta("venta-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() } // 408: pausa de 2 s
+            falso.rechazosDelCamino.clear()
+            f.avanzar(reloj, 500L)
+            io.mockk.every { f.storage.generacion } returns 1L // cierre automático y otra persona entra
+            val envios = falso.de("orders").size
+            io.mockk.clearMocks(f.drawer, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+            runBlocking { f.service.start(); f.service.esperarSincronizacionActualQ16() } // `AppState.onLoginSuccess` de quien entró
+            // La pasada de quien entró arrancó ya (empieza por el cajón), no al vencer la espera de la anterior.
+            io.mockk.coVerify(exactly = 1) { f.drawer.sincronizarCajonPrimero() }
+            assertEquals("la pausa se respeta también para quien entró", envios, falso.de("orders").size)
+            f.avanzar(reloj, 1_499L)
+            assertEquals(envios, falso.de("orders").size)
+            f.avanzar(reloj, 1L)
+            assertEquals("SYNCED", f.row(key)["syncStatus"])
+            assertEquals(1, falso.ordenes.size); assertEquals(1, falso.pagos.size)
+            f.service.stop()
         }
     }
 }

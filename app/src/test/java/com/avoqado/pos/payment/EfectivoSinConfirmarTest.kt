@@ -95,7 +95,11 @@ class EfectivoSinConfirmarTest {
         every { secureStorage.venueId } returns "venue-1"
         every { areaTicketRepository.session.current() } returns null
 
-        viewModel = PaymentFlowViewModel(
+        viewModel = vm()
+    }
+
+    private fun vm(red: com.avoqado.pos.core.util.ConnectivityMonitor? = null) =
+        PaymentFlowViewModel(
             orderRepository = orderRepository,
             cashPaymentRepository = cashPaymentRepository,
             tenderTypeRepository = mockk(relaxed = true),
@@ -120,8 +124,8 @@ class EfectivoSinConfirmarTest {
             areaTicketRepository = areaTicketRepository,
             cancelacionDeCobro = mockk(relaxed = true),
             savedStateHandle = androidx.lifecycle.SavedStateHandle(),
+            connectivityMonitor = red,
         )
-    }
 
     private fun llaveReservada(): String {
         val llave = slot<String>()
@@ -369,5 +373,35 @@ class EfectivoSinConfirmarTest {
             assertEquals("tok-1", pedido.autorizacionDelDescuento)
         }
         assertTrue((viewModel.state.value as PaymentFlowState.Success).isQueued)
+    }
+
+    /**
+     * D9 (hz:77672fb6:D9, QA de D6): con el WiFi y el SERVIDOR arriba, la venta encolada (un 408/429 de un intermediario, la red
+     * lenta) se está subiendo: el recibo dice «Registrando la venta…», no «Se sincronizará cuando haya conexión». Sin red, lo de antes.
+     */
+    @Test
+    fun `P2 con red la venta encolada dice que se esta registrando y sin red que espera la conexion`() = runTest {
+        val ruta = MutableStateFlow(true)
+        val servidor = MutableStateFlow(true)
+        viewModel = vm(red = mockk(relaxed = true) {
+            every { isConnected } returns ruta
+            every { isServerReachable } returns servidor
+        })
+        coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
+            Result.failure(IOException("408 de un intermediario"))
+
+        viewModel.startPaymentFlow(otroImporte())
+        viewModel.confirmCashCustom(10_000)
+        advanceUntilIdle()
+        assertEquals(SincronizacionDelCobro.REGISTRANDO, viewModel.sincronizacionDelCobro.value)
+
+        servidor.value = false
+        advanceUntilIdle()
+        assertEquals(SincronizacionDelCobro.PENDIENTE, viewModel.sincronizacionDelCobro.value)
+
+        servidor.value = true
+        estadoEnCola.value = null // la cola la subió y limpió su fila
+        advanceUntilIdle()
+        assertEquals(SincronizacionDelCobro.SINCRONIZADA, viewModel.sincronizacionDelCobro.value)
     }
 }

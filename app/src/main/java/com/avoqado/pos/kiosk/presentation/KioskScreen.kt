@@ -410,7 +410,6 @@ private fun Roster(
                                 PersonRow(
                                     person = p,
                                     selected = p.reservationId == content.openPanelId,
-                                    porSubir = p.reservationId in content.porSubir,
                                     nameSize = tamNombre,
                                     rowPadding = altoFila,
                                     onTap = { if (apoyoEn[0] - movidaEn[0] >= QUIETO_MS) onTap(p) },
@@ -694,7 +693,6 @@ private fun FooterAction(label: String, onClick: () -> Unit) {
 private fun PersonRow(
     person: KioskPerson,
     selected: Boolean,
-    porSubir: Boolean,
     nameSize: androidx.compose.ui.unit.TextUnit,
     rowPadding: androidx.compose.ui.unit.Dp,
     onTap: () -> Unit,
@@ -735,10 +733,6 @@ private fun PersonRow(
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 160.dp),
             )
-            Spacer(Modifier.width(AvoqadoTheme.spacing.sm))
-        }
-        if (porSubir) {
-            Text("por subir", fontSize = KSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             Spacer(Modifier.width(AvoqadoTheme.spacing.sm))
         }
         if (person.checkedIn) Text("✓", fontSize = KAction, fontWeight = FontWeight.Bold, color = Success)

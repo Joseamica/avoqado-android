@@ -43,6 +43,7 @@ import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.customerdisplay.CustomerContent
 import com.avoqado.pos.payment.presentation.AVISO_SALDO_SIN_CONFIRMAR
+import com.avoqado.pos.payment.presentation.COBRO_SIN_RESPUESTA_SOLO_CON_RED
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.payment.presentation.cobraLosValesDeLaSesion
 import com.avoqado.pos.payment.presentation.evidenciaDelCobro
@@ -188,6 +189,8 @@ class PaymentFlowViewModelTest {
 
     @Before
     fun setup() {
+        // hz:f32fb920:D1: el mock relajado inventaría un pago encontrado por su llave; por default el SERVIDOR no lo tiene.
+        coEvery { orderRepository.pagoDeValesPorLlave(any(), any(), any()) } returns null
         every {
             tpvSettingsRepository.getCurrentSettings()
         } returns TpvSettings(showReviewScreen = false, showTipScreen = false)
@@ -2063,6 +2066,188 @@ class PaymentFlowViewModelTest {
             PaymentFlowState.Error(message = textoDeCuentaCancelada, source = PaymentErrorSource.SERVER),
             viewModel.state.value,
         )
+    }
+
+    // hz:f32fb920:D1 (D3, 7-dic): el pago de vales en efectivo se quedó sin respuesta, pero el SERVIDOR sí lo registró. Mientras la
+    // CAJERA leía el error, el latido vio el apartado PAID y lo olvidó; su «Reintentar» decía «ya no están apartados» y nunca
+    // reenviaba el pago. Ahora el aviso dice que no se sabe y «Reintentar» manda el MISMO pago con su llave: el SERVIDOR lo
+    // contesta sin cobrar otra vez y la caja enseña «Cobrado».
+    private fun pagoDeValesSinRespuestaYLuegoRegistrado(llaves: MutableList<String>, sesion: () -> Unit) {
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), capture(llaves), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } answers {
+            if (llaves.size == 1) {
+                sesion()
+                Result.failure(java.io.IOException("unexpected end of stream on http://192.168.100.70:3006/..."))
+            } else {
+                Result.success(OrderRepository.CashPayResult(paymentId = "pago-vales", receiptAccessKey = null, orderPaymentStatus = "PAID"))
+            }
+        }
+    }
+
+    @Test
+    fun `P1 D1 el pago de vales sin respuesta se reintenta con la misma llave aunque el latido ya olvido el apartado`() = runTest {
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        every { areaTicketRepository.session.current() } answers { sesionActual }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
+        val llaves = mutableListOf<String>()
+        pagoDeValesSinRespuestaYLuegoRegistrado(llaves) { sesionActual = null }
+
+        viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
+        viewModel.confirmCashCustom(100)
+        advanceUntilIdle()
+
+        assertEquals(
+            PaymentFlowState.Error(message = COBRO_SIN_RESPUESTA_SOLO_CON_RED, source = PaymentErrorSource.SERVER),
+            viewModel.state.value,
+        )
+
+        viewModel.retry()
+        advanceUntilIdle()
+
+        assertEquals("el mismo pago, dos envíos", 2, llaves.size)
+        assertEquals("con la misma llave", llaves[0], llaves[1])
+        val estado = viewModel.state.value
+        assertTrue("$estado", estado is PaymentFlowState.Success)
+        coVerify(exactly = 1) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 D1 si el reenvio recibe un error temporal, el siguiente Reintentar vuelve a mandar el mismo pago`() = runTest {
+        // Codex r4 #1: un 429 de un intermediario gastaba el reenvío y el siguiente toque decía «ya no están apartados».
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        every { areaTicketRepository.session.current() } answers { sesionActual }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
+        val llaves = mutableListOf<String>()
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), capture(llaves), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } answers {
+            when (llaves.size) {
+                1 -> { sesionActual = null; Result.failure(java.io.IOException("unexpected end of stream")) }
+                2 -> Result.failure(RuntimeException("Error al registrar pago (429)"))
+                else -> Result.success(OrderRepository.CashPayResult(paymentId = "pago-vales", receiptAccessKey = null, orderPaymentStatus = "PAID"))
+            }
+        }
+
+        viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
+        viewModel.confirmCashCustom(100)
+        advanceUntilIdle()
+        viewModel.retry()
+        advanceUntilIdle()
+        assertTrue("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.Error)
+
+        viewModel.retry()
+        advanceUntilIdle()
+
+        assertEquals("tres envíos del mismo pago", 3, llaves.size)
+        assertEquals("con la misma llave", 1, llaves.toSet().size)
+        assertTrue("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.Success)
+    }
+
+    /** El primer envío se queda sin respuesta (y el latido olvida el apartado); cada reenvío recibe [rechazo]. */
+    private fun reenvioDeValesRechazado(llaves: MutableList<String>, rechazo: Throwable): () -> Unit {
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        every { areaTicketRepository.session.current() } answers { sesionActual }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), capture(llaves), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } answers {
+            if (llaves.size == 1) {
+                sesionActual = null
+                Result.failure(java.io.IOException("unexpected end of stream"))
+            } else {
+                Result.failure(rechazo)
+            }
+        }
+        return {
+            viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
+            viewModel.confirmCashCustom(100)
+        }
+    }
+
+    @Test
+    fun `D1 si el reenvio es rechazado y el SERVIDOR no tiene el pago, se ensena el rechazo y el reenvio sigue`() = runTest {
+        // Codex r5 y r7 #2: un «no lo tengo» puede ser un primer envío lento que todavía no se guarda; borrar el reenvío perdía la
+        // confirmación. La cuenta cancelada desde el panel repite su rechazo y «Cancelar» sale (como en `develop`).
+        val llaves = mutableListOf<String>()
+        val cobrar = reenvioDeValesRechazado(llaves, OrderRepository.ServerException(409, "La sesión está en estado CANCELLED.", codigo = "CHECKOUT_PAYMENT_NOT_ALLOWED"))
+        coEvery { orderRepository.pagoDeValesPorLlave(any(), any(), any()) } returns null
+
+        cobrar()
+        advanceUntilIdle()
+        viewModel.retry()
+        advanceUntilIdle()
+        assertTrue("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.Error)
+        viewModel.retry()
+        advanceUntilIdle()
+
+        assertEquals("cada «Reintentar» manda el mismo pago", 3, llaves.size)
+        assertEquals(1, llaves.toSet().size)
+        coVerify(exactly = 2) { orderRepository.pagoDeValesPorLlave(any(), llaves[0], any()) }
+    }
+
+    @Test
+    fun `P1 D1 si el reenvio es rechazado pero el SERVIDOR si tiene el pago, la venta se cierra con lo que el registro`() = runTest {
+        // Codex r6 #1: un 413 de nuestra API sale antes de buscar la llave; el primer envío sí había entrado.
+        // Codex r7 #1: el SERVIDOR recortó el efectivo a $0.80 (otro precio): el cambio sale de lo que él registró, no de lo local.
+        val llaves = mutableListOf<String>()
+        val cobrar = reenvioDeValesRechazado(llaves, OrderRepository.ServerException(413, "Payload too large", codigo = "PAYLOAD_TOO_LARGE"))
+        coEvery { orderRepository.pagoDeValesPorLlave(any(), any(), any()) } returns OrderRepository.CashPayResult(
+            paymentId = "pago-vales", receiptAccessKey = null, remainingBalanceCents = 0, orderPaymentStatus = "PAID",
+            recordedAmountCents = 80, recordedTipCents = 0, cashRetainedCents = 80, cashRoundingCents = 0,
+        )
+
+        cobrar()
+        advanceUntilIdle()
+        viewModel.retry()
+        advanceUntilIdle()
+
+        val estado = viewModel.state.value
+        assertTrue("$estado", estado is PaymentFlowState.Success)
+        estado as PaymentFlowState.Success
+        assertEquals("lo que registró el SERVIDOR", 80, estado.totalAmount)
+        assertEquals("cambio = recibido − registrado", 20, estado.changeAmount)
+        assertEquals("pago-vales", estado.paymentId)
+        assertEquals("dos envíos con la misma llave", listOf(llaves[0], llaves[0]), llaves)
+    }
+
+    @Test
+    fun `D1 el primer rechazo sin un envio perdido antes no pregunta por la llave`() = runTest {
+        // Sólo el REENVÍO pregunta: un rechazo al primer envío se decide como siempre.
+        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        every { areaTicketRepository.session.current() } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.failure(OrderRepository.ServerException(409, "La sesión está en estado CANCELLED.", codigo = "CHECKOUT_PAYMENT_NOT_ALLOWED"))
+
+        viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
+        viewModel.confirmCashCustom(100)
+        advanceUntilIdle()
+
+        assertTrue("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.Error)
+        coVerify(exactly = 0) { orderRepository.pagoDeValesPorLlave(any(), any(), any()) }
+    }
+
+    @Test
+    fun `D1 el reenvio del pago de vales no sobrevive a cancelar la venta`() = runTest {
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        every { areaTicketRepository.session.current() } answers { sesionActual }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
+        val llaves = mutableListOf<String>()
+        pagoDeValesSinRespuestaYLuegoRegistrado(llaves) { }
+
+        viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
+        viewModel.confirmCashCustom(100)
+        advanceUntilIdle()
+        viewModel.cancelarVenta()
+        advanceUntilIdle()
+        viewModel.salirDejandoPendiente()
+        viewModel.startPaymentFlow(CartState(items = listOf(CartItem(id = "x", type = CartItemType.CustomAmount, name = "Otro", unitPrice = 50))), apertura = "B")
+        viewModel.retry()
+        advanceUntilIdle()
+
+        assertEquals("el pago de la venta cancelada no se reenvía en la venta nueva", 1, llaves.size)
     }
 
     @Test

@@ -4,9 +4,7 @@ import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.kiosk.data.KioskCheckInApi
 import com.avoqado.pos.kiosk.data.KioskCheckInApi.CodeConfirmed
 import com.avoqado.pos.kiosk.data.KioskCheckInApi.CodeRequest
-import com.avoqado.pos.kiosk.data.KioskPhone
 import com.avoqado.pos.kiosk.data.KioskRosterDto
-import com.avoqado.pos.kiosk.data.KioskTap
 import com.avoqado.pos.kiosk.domain.KioskCodePanel.Note
 import com.avoqado.pos.kiosk.domain.KioskCodePanel.Stage
 import com.avoqado.pos.kiosk.domain.KioskContent
@@ -19,7 +17,6 @@ import com.avoqado.pos.kiosk.domain.casillasDelCodigo
 import com.avoqado.pos.kiosk.domain.contadorDeLlegadas
 import com.avoqado.pos.kiosk.domain.textoDeBienvenida
 import com.avoqado.pos.kiosk.domain.textoDelPanel
-import com.avoqado.pos.reservations.data.ReservationActionsRetrier
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -91,8 +88,6 @@ class KioskCodigoDriverTest {
         coEvery { it.requestCode(any(), any()) } returns Result.success(sent())
         coEvery { it.confirmCode(any(), any(), any(), any()) } coAnswers { servidor += firstArg<String>(); Result.success(ok()) }
     }
-    private val dao = FakeReservationDao()
-    private val retrier = mockk<ReservationActionsRetrier>().also { coEvery { it.drain(any()) } returns emptyMap() }
 
     // Perezoso: KioskState toma Dispatchers.Main al construirse, y la regla lo cambia hasta que empieza la prueba.
     private val kiosk by lazy { KioskState() }
@@ -107,14 +102,8 @@ class KioskCodigoDriverTest {
         }
     }
 
-    @After
-    fun nadaEnLaCola() {
-        // Punto 8: el toque por nombre nunca guarda una llegada en el aparato.
-        assertEquals(0, dao.rows.count { it.action == KioskTap.ACTION || it.action == KioskPhone.ACTION })
-    }
-
     private fun TestScope.arrancar() {
-        KioskDriver(kiosk, mockk(relaxed = true), api, dao, retrier, mockk(relaxed = true)).apply {
+        KioskDriver(kiosk, mockk(relaxed = true), api, mockk(relaxed = true)).apply {
             mono = { testScheduler.currentTime * 1_000_000 }
             attach()
         }
@@ -615,7 +604,6 @@ class KioskCodigoDriverTest {
         assertEquals(Stage.Enter, roster().panels["r1"]!!.stage) // Ana sí recibió su código
         assertEquals("r2", roster().openPanelId) // y no le quitó la pantalla a Bea
         coVerify(exactly = 1) { api.requestCode("r1", any()) } // nadie canceló ni repitió a Ana
-        assertEquals(0, dao.rows.count { it.action == KioskTap.ACTION })
     }
 
     @Test
@@ -786,7 +774,7 @@ class KioskCodigoDriverTest {
         arrancar()
         assertNull(kiosk.onStart)
         tocar(ana); teclear("07")
-        coVerify(exactly = 0) { retrier.drain(any()) }
+        coVerify(exactly = 0) { api.checkInReservation(any(), any(), any(), any()) }
     }
 
     // MARK: - 9. Sin QR de llegada
@@ -1049,26 +1037,6 @@ class KioskCodigoDriverTest {
     }
 
     @Test
-    fun `r4 6 - una llegada vieja de la cola se rotula por subir y no suma al total del SERVIDOR`() = prueba {
-        dao.insert(
-            com.avoqado.pos.reservations.data.PendingReservationActionEntity(
-                reservationId = "r1",
-                action = KioskTap.ACTION,
-                payloadJson = KioskTap.payload("v1", C, 60_000),
-            ),
-        )
-        // El reintentador no la logra subir en este refresco: sigue en la cola.
-        coEvery { api.roster() } returns Result.success(lista(arrived = 0, expected = 3))
-        arrancar()
-
-        assertTrue(persona("r1").checkedIn)
-        assertEquals(setOf("r1"), roster().porSubir)
-        assertEquals(0, roster().arrivedCount)
-        assertEquals("0 de 3 ya llegaron · 2 por subir", contadorDeLlegadas(roster()))
-        dao.rows.clear() // la cola vieja no es de esta prueba (ver nadaEnLaCola)
-    }
-
-    @Test
     fun `r4 8 - arrancar sin internet dice Sin conexion, no que el registro se abre antes`() = prueba {
         // La primera consulta que falla se repite al instante (D3, 30-nov); sin red fallan las dos.
         coEvery { api.roster() } returnsMany listOf(Result.failure(IOException()), Result.failure(IOException()), Result.success(lista()))
@@ -1183,30 +1151,5 @@ class KioskCodigoDriverTest {
 
         assertEquals(KioskContent.Welcome, kiosk.content.value)
         assertEquals(true, kiosk.sinRed.value)
-    }
-
-    @Test
-    fun `r5 regresion - al subir un toque de la cola vieja el total lo refleja ya y la lista al dia no lo cuenta dos veces`() = prueba {
-        dao.insert(
-            com.avoqado.pos.reservations.data.PendingReservationActionEntity(
-                reservationId = "r1",
-                action = KioskTap.ACTION,
-                payloadJson = KioskTap.payload("v1", C, 60_000),
-            ),
-        )
-        coEvery { retrier.drain(KioskTap.ACTION) } coAnswers { dao.rows.clear(); servidor += "r1"; emptyMap() }
-        var llamadas = 0
-        coEvery { api.roster() } coAnswers {
-            llamadas++
-            if (llamadas == 1) Result.success(lista(arrived = 0)) else { delay(1_000); Result.success(listaDelServidor()) }
-        }
-        arrancar()
-
-        assertTrue(roster().porSubir.isEmpty())
-        assertEquals("2 de 3 ya llegaron", contadorDeLlegadas(roster()))
-        assertEquals(2, llamadas) // se pidió la lista en cuanto subió
-
-        advanceTimeBy(1_001)
-        assertEquals("2 de 3 ya llegaron", contadorDeLlegadas(roster()))
     }
 }

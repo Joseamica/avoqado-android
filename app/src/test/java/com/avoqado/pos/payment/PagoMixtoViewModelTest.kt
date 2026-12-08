@@ -5205,7 +5205,8 @@ class PagoMixtoViewModelTest {
                 assertTrue(vm.descartarApartadosDeEstaVenta())
                 vm.alSalirSinCobrar()
             } else {
-                vm.alSalirDeLaPantalla()
+                // D7 (hz:ca384958:D7): recrear la pantalla es «girar», no salir; salir de verdad anula los toques pendientes.
+                vm.alSalirDeLaPantalla(gira = true)
             }
 
             lectura.continuar()

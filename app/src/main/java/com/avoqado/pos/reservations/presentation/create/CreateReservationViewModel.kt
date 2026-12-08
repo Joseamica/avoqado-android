@@ -41,8 +41,16 @@ class CreateReservationViewModel @Inject constructor(
     private val staffRepository: StaffRepository,
     private val waitlistRepository: WaitlistRepository,
     private val secureStorage: SecureStorage,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
+
+    /**
+     * D6 · B: la llave del formulario, guardada ANTES de mandar y en el estado guardado (sobrevive si Android cierra la app en
+     * segundo plano). Todo «Crear» o «Guardar» de este formulario lleva la misma: el SERVIDOR hace una sola cita.
+     */
+    private fun llaveDelFormulario(): String =
+        savedStateHandle.get<String>(LLAVE_DEL_FORMULARIO)
+            ?: java.util.UUID.randomUUID().toString().also { savedStateHandle[LLAVE_DEL_FORMULARIO] = it }
 
     val zone: ZoneId get() = ZoneId.of(secureStorage.venueTimezone ?: "America/Mexico_City")
 
@@ -57,6 +65,14 @@ class CreateReservationViewModel @Inject constructor(
 
     private val _isEditing = MutableStateFlow(false)
     val isEditing: StateFlow<Boolean> = _isEditing.asStateFlow()
+
+    /** D6 · A: al editar, si ya se leyó la reserva. Sin ella no se pinta un formulario vacío ni se puede «Guardar». */
+    private val _editLoaded = MutableStateFlow(true)
+    val editLoaded: StateFlow<Boolean> = _editLoaded.asStateFlow()
+
+    /** Por qué no se pudo leer la reserva a editar (sin red: «para editar necesitas internet»), con «Reintentar». */
+    private val _editLoadError = MutableStateFlow<String?>(null)
+    val editLoadError: StateFlow<String?> = _editLoadError.asStateFlow()
 
     // Slots REALMENTE reservables del día seleccionado — el server aplica
     // horario de operación, intervalo, pacing y aviso mínimo, así que el
@@ -175,11 +191,8 @@ class CreateReservationViewModel @Inject constructor(
         if (editId != null) {
             editingId = editId
             _isEditing.value = true
-            viewModelScope.launch {
-                repository.fetchOne(editId).onSuccess { r ->
-                    _draft.update { d -> seedFromReservation(d, r) }
-                }
-            }
+            _editLoaded.value = false
+            retryEditLoad()
             return
         }
 
@@ -387,8 +400,33 @@ class CreateReservationViewModel @Inject constructor(
         _customerError.value = null
     }
 
+    fun retryEditLoad() {
+        val id = editingId ?: return
+        _editLoadError.value = null
+        viewModelScope.launch {
+            repository.fetchOne(id)
+                .onSuccess { r ->
+                    _draft.update { d -> seedFromReservation(d, r) }
+                    _editLoaded.value = true
+                }
+                .onFailure { e ->
+                    _editLoadError.value = if (com.avoqado.pos.core.data.network.ServerErrorText.isOffline(e)) {
+                        ReservationRepository.mensajeSinRed(com.avoqado.pos.reservations.domain.ReservationAction.UPDATE)
+                    } else {
+                        com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo cargar la reserva. Reintenta.")
+                    }
+                }
+        }
+    }
+
+    /**
+     * Codex A5 #5: el formulario tal como estaba cuando la persona tocó «Sobre-agendar». Mientras no cambie nada, cada «Crear»
+     * lleva ese permiso: el mismo cuerpo con la misma llave, y el SERVIDOR repite el folio en vez de «Revisa la agenda».
+     */
+    private var sobrecupoPara: CreateReservationDraft? = null
+
     fun submit(allowOverCapacity: Boolean = false) {
-        if (_isSubmitting.value) return
+        if (_isSubmitting.value || !_editLoaded.value) return
         _overCapacityConfirmation.value = null
         // 🔴 Cada intento arranca LIMPIO. El gate del final (que protege el
         // fallo de promoción de waitlist de ESTE intento) veía el failure
@@ -420,20 +458,40 @@ class CreateReservationViewModel @Inject constructor(
             _result.value = Result.failure(Exception("Ese horario ya pasó — elige una fecha y hora futura."))
             return
         }
+        if (allowOverCapacity) sobrecupoPara = d
+        val conSobrecupo = allowOverCapacity || sobrecupoPara == d
         viewModelScope.launch {
             _isSubmitting.value = true
             val requestDraft = d
             val useBaseWindow = usesStaffAwareAppointment(requestDraft)
-            val r = if (_isEditing.value && editingId != null) {
-                repository.updateReservation(editingId!!, requestDraft.toUpdateRequest())
+            val llave = llaveDelFormulario()
+            val respuesta = if (_isEditing.value && editingId != null) {
+                repository.updateReservation(editingId!!, requestDraft.toUpdateRequest(), llave)
             } else {
                 repository.createReservation(
                     requestDraft.toRequest(
                         zone = zone,
                         useBaseWindow = useBaseWindow,
-                        allowOverCapacity = allowOverCapacity,
+                        allowOverCapacity = conSobrecupo,
                     ),
+                    llave,
                 )
+            }
+            // Al EDITAR, esa llave ya dio su resultado con otros datos: el siguiente intento lleva otra. Al CREAR no (Codex A4 #2):
+            // ese resultado es una cita que sí se creó; si la persona regresa a los datos de entonces, la misma llave repite ese
+            // folio en vez de hacer otro.
+            val r = when {
+                !_isEditing.value -> respuesta
+                respuesta.exceptionOrNull() is ReservationRepository.LlaveYaUsadaException -> respuesta.also {
+                    savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
+                }
+                // Codex A4 #9: con la duda, el formulario enseña la reserva como la tiene el SERVIDOR (no lo que se escribió), y lo
+                // que se toque después es otro cambio sobre ella: otra llave.
+                else -> (respuesta.exceptionOrNull() as? ReservationRepository.UnknownOutcomeException)?.current?.let { releida ->
+                    _draft.update { borrador -> seedFromReservation(borrador, releida) }
+                    savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
+                    Result.failure(ReservationRepository.UnknownOutcomeException(EDITAR_SIN_SABER_CON_RELEIDA, releida))
+                } ?: respuesta
             }
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED") {
@@ -483,5 +541,11 @@ class CreateReservationViewModel @Inject constructor(
 
     fun dismissOverCapacityConfirmation() {
         _overCapacityConfirmation.value = null
+    }
+
+    companion object {
+        const val LLAVE_DEL_FORMULARIO = "d6LlaveDelFormulario"
+        const val EDITAR_SIN_SABER_CON_RELEIDA =
+            "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora."
     }
 }

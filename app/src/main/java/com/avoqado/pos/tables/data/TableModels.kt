@@ -758,7 +758,15 @@ data class AppliedServiceCharge(
 
 /** POST .../orders/:orderId/service-charges body. */
 @Serializable
-data class ApplyServiceChargeRequest(val serviceChargeId: String)
+data class ApplyServiceChargeRequest(
+    val serviceChargeId: String,
+    /**
+     * hz:6d7988af:D4, la misma llave: la llave del toque. El SERVIDOR guarda su recibo y, si este POST entró y se perdió la respuesta,
+     * el reenvío de la cola (encolado con ESTE id) no vuelve a poner el cargo. Sin llave no viaja: el SERVIDOR rechaza un `null`.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val httpOperation: HttpOperationToken? = null,
+)
 
 // MARK: - Menús por horario (Square: "Menús")
 
