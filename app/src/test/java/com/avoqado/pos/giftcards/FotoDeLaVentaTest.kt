@@ -88,7 +88,10 @@ class FotoDeLaVentaTest {
             "nacioEnEstaCaja" -
             // D6 (Codex r3 #2 y #9): el PIN del gerente del descuento de cuenta sirve a la venta donde se pidió: no se fotografía y la
             // venta restaurada lo vuelve a pedir («Este descuento lo autoriza un gerente…»).
-            "autorizacionDeCuenta"
+            "autorizacionDeCuenta" -
+            // D21 (hz:a3cf9914:D21): la generación del PIN de cuenta es de ESA venta, como el PIN: la restaurada estrena identidad y
+            // un PIN que llegue en camino se descarta por la identidad, así que la cuenta vuelve a empezar en 0.
+            "generacionDelPinDeCuenta"
         val deFoto = FotoDeLaVenta::class.java.declaredFields.filterNot { it.isSynthetic || java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet() - setOf("clienteId", "clienteNombre", "clienteDescuento") -
             // D19 (Codex r8 #2): dice de qué app es la FOTO (si ya conocía la «Compra mínima»), no es un dato del carrito.
             "minimoConocido"
