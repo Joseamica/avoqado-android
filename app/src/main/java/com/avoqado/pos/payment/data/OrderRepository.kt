@@ -868,6 +868,8 @@ class OrderRepository @Inject constructor(
                 }
                 // D2 y D6 (Codex r2 #2): el PIN del descuento del cliente o el del descuento de cuenta libre, siempre en el CUERPO.
                 request.autorizacionDelDescuento?.takeIf { it.isNotBlank() }?.let { put("autorizacionDelDescuento", it) }
+                // D21: el carrito que pidió ese PIN (el SERVIDOR sólo lo gasta para él). Sólo junto al PIN; si no, el cuerpo no cambia.
+                if (!request.autorizacionDelDescuento.isNullOrBlank()) request.ventaDelDescuento?.takeIf { it.isNotBlank() }?.let { put("ventaDelDescuento", it) }
                 // D4: el descuento de cuenta del catálogo. Sólo etiqueta (el SERVIDOR revisa su aprobación): el importe sigue siendo `discount`.
                 // ADITIVO: sin él el cuerpo queda byte a byte igual.
                 if (llevaDescuentoDeCatalogo(request)) put("descuentoDeCatalogoId", request.descuentoDeCatalogoId)

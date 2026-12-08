@@ -116,58 +116,68 @@ class CartViewModelDescuentoDeCuentaConPinTest {
     private val ID_CATALOGO = "cmn3a6xr8000kn227eg8zeh50"
     private val diezPorCiento = Discount(id = ID_CATALOGO, name = "10%", value = 10.0, type = "PERCENTAGE", scope = "ORDER")
     private val manual = Discount(id = "manual_1733300000000", name = "Descuento manual", value = 15.0, type = "FIXED", scope = "ORDER")
-    private val llaveCatalogo = "descuento-cuenta:$ID_CATALOGO"
+    /** D21: la llave del 10 % del catálogo para el carrito [vm]: `descuento-venta:<id>:<carrito>:p100000`. */
+    private fun llaveCatalogo(vm: CartViewModel) = "descuento-venta:$ID_CATALOGO:${vm.cartState.value.identidadDeVenta}:p100000"
+    private fun llaveManual(vm: CartViewModel) = "descuento-venta:manual:${vm.cartState.value.identidadDeVenta}:m1500"
 
-    private fun pinDelGerente(llave: String, token: String? = "tok-gerente") {
-        coEvery { coordinador.preauthorize("discounts:apply", llave, any()) } returns (token != null)
-        every { coordinador.tomarPreautorizado("discounts:apply", llave) } returns token
+    /** El gerente pone su PIN para la llave que pida la caja (D21: lleva el carrito, así que se casa por prefijo y se guarda). */
+    private val llavesPedidas = mutableListOf<String>()
+    private fun pinDelGerente(prefijo: String, token: String? = "tok-gerente", mientrasTeclea: () -> Unit = {}) {
+        coEvery { coordinador.preauthorize("discounts:apply", match { it.startsWith(prefijo) }, any()) } answers {
+            llavesPedidas += secondArg<String>()
+            mientrasTeclea()
+            token != null
+        }
+        every { coordinador.tomarPreautorizado("discounts:apply", match { it.startsWith(prefijo) }) } returns token
     }
+    private val prefijoCatalogo = "descuento-venta:$ID_CATALOGO:"
 
     // MARK: - Sin el permiso: PIN al tocar
 
     @Test
     fun `sin permiso el 10 por ciento del catalogo pide el PIN y con el del gerente se pone con su token`() {
-        pinDelGerente(llaveCatalogo)
+        pinDelGerente(prefijoCatalogo)
         val vm = carrito().apply { addProduct(playera) }
 
         vm.applyOrderDiscount(diezPorCiento)
 
         val estado = vm.cartState.value
+        assertEquals(listOf(llaveCatalogo(vm)), llavesPedidas)
         assertEquals(ID_CATALOGO, estado.orderDiscount?.id)
         assertEquals(1000, estado.orderDiscountCents)
         assertEquals("tok-gerente", estado.autorizacionDeCuenta?.token)
         assertEquals(ID_CATALOGO, estado.autorizacionDeCuenta?.etiqueta)
         assertEquals("tok-gerente", estado.autorizacionQueViaja)
         assertFalse(estado.descuentoDeCuentaPideGerente(conPermiso = false))
-        coVerify { coordinador.preauthorize("discounts:apply", llaveCatalogo, "Descuento: 10% −\$10.00") }
+        coVerify { coordinador.preauthorize("discounts:apply", llaveCatalogo(vm), "Descuento: 10% · 10 % (ahora −\$10.00)") }
     }
 
     @Test
     fun `sin permiso el manual pide el PIN con la etiqueta manual`() {
-        pinDelGerente("descuento-cuenta:manual", "tok-manual")
+        pinDelGerente("descuento-venta:manual:", "tok-manual")
         val vm = carrito().apply { addProduct(playera) }
 
         vm.applyOrderDiscount(manual)
 
         assertEquals("manual", vm.cartState.value.autorizacionDeCuenta?.etiqueta)
-        coVerify { coordinador.preauthorize("discounts:apply", "descuento-cuenta:manual", "Descuento: Descuento manual −\$15.00") }
+        coVerify { coordinador.preauthorize("discounts:apply", llaveManual(vm), "Descuento: Descuento manual · \$15.00") }
         assertEquals("tok-manual", vm.cartState.value.autorizacionQueViaja)
     }
 
     @Test
     fun `P1 con el carrito vacio (rebaja en cero) tambien pide el PIN al tocarlo, sin monto, y sin el PIN no dice aplicado`() {
-        pinDelGerente(llaveCatalogo, token = null)
+        pinDelGerente(prefijoCatalogo, token = null)
         val vm = carrito()
 
         vm.applyOrderDiscount(diezPorCiento)
 
-        coVerify { coordinador.preauthorize("discounts:apply", llaveCatalogo, "Descuento: 10%") }
+        coVerify { coordinador.preauthorize("discounts:apply", llaveCatalogo(vm), "Descuento: 10% · 10 %") }
         assertNull(vm.cartState.value.orderDiscount)
     }
 
     @Test
     fun `P1 con el carrito vacio y el PIN del gerente se pone y cubre lo que se agregue despues`() {
-        pinDelGerente(llaveCatalogo)
+        pinDelGerente(prefijoCatalogo)
         val vm = carrito()
 
         vm.applyOrderDiscount(diezPorCiento)
@@ -181,7 +191,7 @@ class CartViewModelDescuentoDeCuentaConPinTest {
 
     @Test
     fun `sin PIN (cancelado) no se pone`() {
-        pinDelGerente(llaveCatalogo, token = null)
+        pinDelGerente(prefijoCatalogo, token = null)
         val vm = carrito().apply { addProduct(playera) }
 
         vm.applyOrderDiscount(diezPorCiento)
@@ -228,7 +238,7 @@ class CartViewModelDescuentoDeCuentaConPinTest {
 
     @Test
     fun `P1 como Square - si la cuenta crece despues del PIN el mismo token sigue viajando y no se pide otro`() {
-        pinDelGerente(llaveCatalogo)
+        pinDelGerente(prefijoCatalogo)
         val vm = carrito().apply { addProduct(playera) }
         vm.applyOrderDiscount(diezPorCiento)
 
@@ -289,12 +299,16 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         )
         assertTrue(estado.descuentoDeCuentaPideGerente(conPermiso = false))
         assertFalse(estado.descuentoDeCuentaPideGerente(conPermiso = true))
-        assertFalse(estado.copy(autorizacionDeCuenta = AutorizacionDeCuenta("t", ID_CATALOGO)).descuentoDeCuentaPideGerente(false))
+        val deEste = AutorizacionDeCuenta("t", ID_CATALOGO, venta = estado.identidadDeVenta, valor = "p100000")
+        assertFalse(estado.copy(autorizacionDeCuenta = deEste).descuentoDeCuentaPideGerente(false))
         // Un PIN de OTRO descuento no sirve.
-        assertTrue(estado.copy(autorizacionDeCuenta = AutorizacionDeCuenta("t", "manual")).descuentoDeCuentaPideGerente(false))
+        assertTrue(estado.copy(autorizacionDeCuenta = deEste.copy(etiqueta = "manual")).descuentoDeCuentaPideGerente(false))
         // Uno de 6 días tampoco (el SERVIDOR lo vence a los 7).
-        val viejo = AutorizacionDeCuenta("t", ID_CATALOGO, System.currentTimeMillis() - com.avoqado.pos.pos.data.model.PIN_DE_CUENTA_VIGENCIA_MS)
+        val viejo = deEste.copy(emitidoEnMs = System.currentTimeMillis() - com.avoqado.pos.pos.data.model.PIN_DE_CUENTA_VIGENCIA_MS)
         assertTrue(estado.copy(autorizacionDeCuenta = viejo).descuentoDeCuentaPideGerente(false))
+        // D21: el de OTRO carrito, o de OTRO valor, tampoco (A2, A3).
+        assertTrue(estado.copy(autorizacionDeCuenta = deEste.copy(venta = "otro-carrito-1234")).descuentoDeCuentaPideGerente(false))
+        assertTrue(estado.copy(autorizacionDeCuenta = deEste.copy(valor = "p200000")).descuentoDeCuentaPideGerente(false))
     }
 
     // MARK: - Teclado: la venta con descuento crea su orden y lleva el token
@@ -331,5 +345,207 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         assertFalse(libre(Discount(id = "cortesia_1733300000000", name = "Cortesía", value = 100.0, type = "PERCENTAGE", scope = "ORDER")))
         assertEquals(ID_CATALOGO, CartState(items = listOf(linea), orderDiscount = diezPorCiento).etiquetaDeCuenta)
         assertEquals("manual", CartState(items = listOf(linea), orderDiscount = manual).etiquetaDeCuenta)
+    }
+
+    // MARK: - D21 (hz:a3cf9914:D21): el PIN vale para ESE carrito y ESE valor
+
+    @Test
+    fun `D21 A1b - el valor de la llave - el porcentaje hacia arriba y el monto con el centavo que cobra la caja`() {
+        assertEquals("p100000", valorDelPinDeCuenta(diezPorCiento))
+        assertEquals("p123449", valorDelPinDeCuenta(diezPorCiento.copy(value = 12.3449)))
+        assertEquals("p123457", valorDelPinDeCuenta(diezPorCiento.copy(value = 12.345649)))
+        assertEquals("m1500", valorDelPinDeCuenta(manual))
+        val raro = manual.copy(value = 15.005)
+        val linea = CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Playera", unitPrice = 10000)
+        assertEquals("m${CartState(items = listOf(linea), orderDiscount = raro).orderDiscountCents}", valorDelPinDeCuenta(raro))
+    }
+
+    @Test
+    fun `D21 A3 - quitar el ultimo producto borra el PIN y lo que se agregue despues pide gerente`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento)
+        val renglon = vm.cartState.value.items.single().id
+
+        vm.removeItem(renglon)
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+        vm.addProduct(playera)
+
+        assertNull(vm.cartState.value.autorizacionQueViaja)
+        assertTrue(vm.cartState.value.descuentoDeCuentaPideGerente(conPermiso = false))
+    }
+
+    @Test
+    fun `D21 A3 - Quitar combo cuando era lo unico del carrito tambien borra el PIN (Codex plan r2 2)`() {
+        pinDelGerente(prefijoCatalogo)
+        val dosPorUno = com.avoqado.pos.pos.data.model.Promotion(
+            id = "promo-2x1", name = "2x1", pricingMode = "PER_UNIT",
+            groups = listOf(
+                com.avoqado.pos.pos.data.model.PromotionGroup(
+                    id = "g", name = "Cerveza",
+                    options = listOf(
+                        com.avoqado.pos.pos.data.model.PromotionOption(
+                            id = "o", productId = "p-cerveza", quantity = 2, chargedQuantity = 1, productName = "Cerveza", productPriceCents = 5000,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val vm = carrito()
+        assertTrue(vm.aplicarPromocion(dosPorUno, emptyMap()))
+        vm.applyOrderDiscount(diezPorCiento)
+        assertEquals("tok-gerente", vm.cartState.value.autorizacionQueViaja)
+
+        vm.quitarPromocion(vm.cartState.value.items.single().promotionInstanceId!!)
+
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+    }
+
+    @Test
+    fun `D21 A3 - bajar a cero el ultimo producto tambien borra el PIN, y quitar uno de dos no`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera); addProduct(Product(id = "gorra", name = "Gorra", priceValue = 50.0)) }
+        vm.applyOrderDiscount(diezPorCiento)
+
+        vm.decrementQuantity(vm.cartState.value.items.first { it.name == "Gorra" }.id)
+        assertEquals("tok-gerente", vm.cartState.value.autorizacionQueViaja)
+        vm.decrementQuantity(vm.cartState.value.items.single().id)
+
+        assertTrue(vm.cartState.value.items.isEmpty())
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+    }
+
+    @Test
+    fun `D21 A4 - el cuerpo lleva ventaDelDescuento con el PIN, y sin PIN el cuerpo no cambia`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento)
+        val estado = vm.cartState.value
+        assertEquals(estado.identidadDeVenta, estado.ventaDelDescuentoQueViaja)
+
+        val pedido = CreateOrderRequest(
+            items = listOf(importe), subtotal = 10000, discount = 1000, total = 9000, paymentMethod = "CASH",
+            autorizacionDelDescuento = "tok-gerente", ventaDelDescuento = estado.identidadDeVenta,
+        )
+        val cuerpo = Json.parseToJsonElement(OrderRepository.buildCreateOrderPayload(pedido, staffId = "s1")).jsonObject
+        assertEquals(estado.identidadDeVenta, cuerpo["ventaDelDescuento"]?.jsonPrimitive?.content)
+        assertEquals(10000, cuerpo["subtotal"]?.jsonPrimitive?.content?.toInt())
+        val sinPin = Json.parseToJsonElement(OrderRepository.buildCreateOrderPayload(pedido.copy(autorizacionDelDescuento = null, ventaDelDescuento = null), staffId = "s1")).jsonObject
+        assertNull(sinPin["ventaDelDescuento"])
+        // Con el permiso (sin PIN) tampoco viaja.
+        assertNull(estado.copy(autorizacionDeCuenta = null).ventaDelDescuentoQueViaja)
+    }
+
+    @Test
+    fun `D21 r1 2 - con el carrito vacio el GERENTE lee el valor que autoriza (monto fijo y porcentaje con decimales)`() {
+        pinDelGerente("descuento-venta:manual:", token = null)
+        val vm = carrito()
+        vm.applyOrderDiscount(manual)
+        coVerify { coordinador.preauthorize("discounts:apply", llaveManual(vm), "Descuento: Descuento manual · \$15.00") }
+
+        val vm2 = carrito().apply { addProduct(Product(id = "chico", name = "Chico", priceValue = 10.0)) }
+        vm2.applyOrderDiscount(manual)
+        // $15 sobre una cuenta de $10: hoy rebaja $10, pero el PIN cubre $15 si la cuenta crece.
+        coVerify { coordinador.preauthorize("discounts:apply", llaveManual(vm2), "Descuento: Descuento manual · \$15.00 (ahora −\$10.00)") }
+
+        pinDelGerente(prefijoCatalogo, token = null)
+        val doceYMedio = diezPorCiento.copy(name = "Promo", value = 12.5)
+        val vm3 = carrito()
+        vm3.applyOrderDiscount(doceYMedio)
+        coVerify { coordinador.preauthorize("discounts:apply", match { it.endsWith(":p125000") }, "Descuento: Promo · 12.5 %") }
+    }
+
+    @Test
+    fun `D21 r1 1 - cambiar de cliente (o quitarlo) borra el PIN, ponerle cliente despues del PIN lo conserva`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento)
+        vm.setSelectedCustomer("cli-ana", "Ana")
+        assertEquals("tok-gerente", vm.cartState.value.autorizacionQueViaja)
+
+        vm.setSelectedCustomer("cli-luis", "Luis")
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+        assertNull(vm.cartState.value.ventaDelDescuentoQueViaja)
+        assertTrue(vm.cartState.value.descuentoDeCuentaPideGerente(conPermiso = false))
+
+        val vm2 = carrito().apply { addProduct(playera) }
+        vm2.setSelectedCustomer("cli-ana", "Ana")
+        vm2.applyOrderDiscount(diezPorCiento)
+        vm2.setSelectedCustomer(null)
+        assertNull(vm2.cartState.value.autorizacionDeCuenta)
+    }
+
+    @Test
+    fun `D21 r2 1 - el cliente cambia mientras el GERENTE teclea - su PIN no se pone en la venta del otro y se dice`() {
+        lateinit var vm: CartViewModel
+        pinDelGerente(prefijoCatalogo, mientrasTeclea = { vm.setSelectedCustomer("cli-luis", "Luis") })
+        vm = carrito().apply { addProduct(playera) }
+        vm.setSelectedCustomer("cli-ana", "Ana")
+
+        vm.applyOrderDiscount(diezPorCiento)
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+        assertEquals(DESCUENTO_DE_CUENTA_CAMBIO_LA_VENTA, vm.avisoDeDescuento.value)
+
+        // Quitar el cliente mientras teclea, igual.
+        lateinit var vm2: CartViewModel
+        pinDelGerente(prefijoCatalogo, mientrasTeclea = { vm2.setSelectedCustomer(null) })
+        vm2 = carrito().apply { addProduct(playera) }
+        vm2.setSelectedCustomer("cli-ana", "Ana")
+        vm2.applyOrderDiscount(diezPorCiento)
+        assertNull(vm2.cartState.value.autorizacionDeCuenta)
+
+        // Ponerle cliente a una venta sin cliente mientras teclea lo conserva (como después del PIN, A5).
+        lateinit var vm3: CartViewModel
+        pinDelGerente(prefijoCatalogo, mientrasTeclea = { vm3.setSelectedCustomer("cli-ana", "Ana") })
+        vm3 = carrito().apply { addProduct(playera) }
+        vm3.applyOrderDiscount(diezPorCiento)
+        assertEquals("tok-gerente", vm3.cartState.value.autorizacionQueViaja)
+    }
+
+    @Test
+    fun `D21 r3 1 - sin cliente, ponerle a Ana y cambiarla por Luis mientras el GERENTE teclea - su PIN no se pone y se dice`() {
+        lateinit var vm: CartViewModel
+        pinDelGerente(prefijoCatalogo, mientrasTeclea = {
+            vm.setSelectedCustomer("cli-ana", "Ana")
+            vm.setSelectedCustomer("cli-luis", "Luis")
+        })
+        vm = carrito().apply { addProduct(playera) }
+
+        vm.applyOrderDiscount(diezPorCiento)
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+        assertEquals(DESCUENTO_DE_CUENTA_CAMBIO_LA_VENTA, vm.avisoDeDescuento.value)
+    }
+
+    @Test
+    fun `D21 r3 2 - quitar el ultimo producto mientras el GERENTE teclea - su PIN no vuelve al carrito vacio y se dice`() {
+        lateinit var vm: CartViewModel
+        pinDelGerente(prefijoCatalogo, mientrasTeclea = { vm.removeItem(vm.cartState.value.items.single().id) })
+        vm = carrito().apply { addProduct(playera) }
+
+        vm.applyOrderDiscount(diezPorCiento)
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+        assertEquals(DESCUENTO_DE_CUENTA_CAMBIO_LA_VENTA, vm.avisoDeDescuento.value)
+        // Lo que se agregue después no hereda nada: el descuento se vuelve a tocar y se pide el PIN otra vez.
+        vm.addProduct(playera)
+        assertNull(vm.cartState.value.autorizacionQueViaja)
+
+        // Con el carrito ya vacío al pedirlo (P1), agregar productos mientras teclea lo conserva.
+        lateinit var vm2: CartViewModel
+        pinDelGerente(prefijoCatalogo, mientrasTeclea = { vm2.addProduct(playera) })
+        vm2 = carrito()
+        vm2.applyOrderDiscount(diezPorCiento)
+        assertEquals("tok-gerente", vm2.cartState.value.autorizacionQueViaja)
+    }
+
+    @Test
+    fun `D21 r2 2 - un monto fijo enorme se lee tal cual en el teclado del GERENTE (sin desbordar)`() {
+        assertEquals("\$30,000,000.00", valorLegibleDelPinDeCuenta(manual.copy(value = 30_000_000.0)))
+        assertEquals("\$15.50", valorLegibleDelPinDeCuenta(manual.copy(value = 15.5)))
     }
 }

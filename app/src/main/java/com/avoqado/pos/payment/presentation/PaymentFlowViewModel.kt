@@ -9260,6 +9260,8 @@ class PaymentFlowViewModel @Inject constructor(
             // D2: la etiqueta y el PIN del descuento del cliente, igual en el cobro, `pay-new-order` y la cola sin red.
             descuentoDelClienteId = cart.descuentoDelClienteQueViaja,
             autorizacionDelDescuento = cart.autorizacionQueViaja,
+            // D21: el carrito que pidió el PIN del descuento de cuenta (sólo junto a ese PIN).
+            ventaDelDescuento = cart.ventaDelDescuentoQueViaja,
             // D4: la etiqueta del descuento de cuenta del catálogo (el importe sigue en `discount`).
             descuentoDeCatalogoId = cart.descuentoDeCatalogoQueViaja,
             descuentoDeCatalogoPideAprobacion = cart.orderDiscount?.pideAprobacion == true,
