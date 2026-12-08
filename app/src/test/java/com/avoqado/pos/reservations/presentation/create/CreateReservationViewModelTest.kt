@@ -118,6 +118,7 @@ class CreateReservationViewModelTest {
     private fun vmEditando(
         repository: ReservationRepository,
         estado: SavedStateHandle = SavedStateHandle(mapOf("editingId" to "r1")),
+        waitlist: WaitlistRepository = mockk(relaxed = true),
     ): CreateReservationViewModel {
         val productsRepository: ProductsRepository = mockk(relaxed = true)
         val secureStorage: SecureStorage = mockk(relaxed = true)
@@ -139,7 +140,7 @@ class CreateReservationViewModelTest {
             productsRepository,
             tablesRepository,
             staffRepository,
-            mockk(relaxed = true),
+            waitlist,
             secureStorage,
             estado,
         )
@@ -312,5 +313,107 @@ class CreateReservationViewModelTest {
         // Lo que se toque ahora es otro cambio, sobre lo que tiene el SERVIDOR: otra llave.
         vm.submit(); advanceUntilIdle()
         org.junit.Assert.assertNotEquals(llaves[0], llaves[1])
+    }
+
+    // MARK: - hz:fa9494ad:D9 · «Puede que esta cita ya exista»
+
+    private val duplicada = com.avoqado.pos.reservations.data.ReservationApiException(
+        409,
+        "Puede que esta cita ya exista.",
+        code = "POSSIBLE_DUPLICATE_RESERVATION",
+        existing = com.avoqado.pos.reservations.data.CitaQueYaExiste(
+            id = "r-antes",
+            confirmationCode = "RES-AB12",
+            startsAt = "2026-12-09T17:30:00.000Z",
+            nombre = "Ana López",
+        ),
+    )
+
+    @Test
+    fun `D9 - Crear pide revisar duplicados y el 409 ensena la cita que ya existe sin error`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        val cuerpos = mutableListOf<com.avoqado.pos.reservations.data.model.CreateReservationRequest>()
+        coEvery { repository.createReservation(capture(cuerpos), any()) } returns Result.failure(duplicada)
+        val vm = vmEditando(repository, SavedStateHandle(mapOf("walkin" to "true")))
+        advanceUntilIdle()
+
+        vm.submit(); advanceUntilIdle()
+
+        assertEquals(true, cuerpos[0].checkDuplicates)
+        assertNull(cuerpos[0].allowDuplicate)
+        assertNull("no es un error: es una pregunta", vm.result.value)
+        val aviso = vm.citaDuplicada.value!!
+        assertEquals("r-antes", aviso.id)
+        assertEquals("Ya hay una cita de Ana López el 9 dic a las 11:30 (RES-AB12).", aviso.texto)
+    }
+
+    @Test
+    fun `D9 - Crear otra manda el permiso con la misma llave y vale mientras no cambie nada`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        val cuerpos = mutableListOf<com.avoqado.pos.reservations.data.model.CreateReservationRequest>()
+        val llaves = mutableListOf<String>()
+        coEvery { repository.createReservation(capture(cuerpos), capture(llaves)) } returnsMany listOf(
+            Result.failure(duplicada),
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_CREO)),
+            Result.success(reservaParaEditar),
+            Result.success(reservaParaEditar),
+        )
+        val vm = vmEditando(repository, SavedStateHandle(mapOf("walkin" to "true")))
+        advanceUntilIdle()
+
+        vm.submit(); advanceUntilIdle()     // «Puede que esta cita ya exista»
+        vm.crearOtra(); advanceUntilIdle()  // «Crear otra»: se pierde la respuesta
+        assertNull(vm.citaDuplicada.value)
+        vm.submit(); advanceUntilIdle()     // «Crear» otra vez, sin tocar nada
+
+        assertEquals(true, cuerpos[1].allowDuplicate)
+        assertEquals("el mismo cuerpo: el SERVIDOR repite el folio", cuerpos[1], cuerpos[2])
+        assertEquals(1, llaves.toSet().size)
+
+        vm.update { it.copy(internalNotes = "otra cosa") }
+        vm.submit(); advanceUntilIdle()
+        assertNull("si cambia algo, el SERVIDOR vuelve a revisar", cuerpos[3].allowDuplicate)
+    }
+
+    @Test
+    fun `D9 - Ver la cita desde Promover marca la entrada con la cita que ya existe`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        coEvery { repository.createReservation(any(), any()) } returns Result.failure(duplicada)
+        val waitlist: WaitlistRepository = mockk(relaxed = true)
+        coEvery { waitlist.promoteEntry("w1", "r-antes") } returns Result.success(mockk(relaxed = true))
+        val vm = vmEditando(
+            repository,
+            SavedStateHandle(mapOf("walkin" to "true", "promoteWaitlistId" to "w1", "prefillGuestName" to "Ana", "prefillGuestPhone" to "5512345678")),
+            waitlist,
+        )
+        advanceUntilIdle()
+        assertEquals("Promover precarga el teléfono de la lista de espera (Codex p1 #4)", "5512345678", vm.draft.value.guestPhone)
+
+        vm.submit(); advanceUntilIdle()
+        var abrir: String? = null
+        vm.verCitaExistente { abrir = it }; advanceUntilIdle()
+
+        io.mockk.coVerify(exactly = 1) { waitlist.promoteEntry("w1", "r-antes") }
+        assertEquals("r-antes", abrir)
+    }
+
+    @Test
+    fun `D9 - si no se pudo marcar la entrada, lo dice y no abre la cita`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        coEvery { repository.createReservation(any(), any()) } returns Result.failure(duplicada)
+        val waitlist: WaitlistRepository = mockk(relaxed = true)
+        coEvery { waitlist.promoteEntry(any(), any()) } returns Result.failure(IllegalStateException("red"))
+        val vm = vmEditando(repository, SavedStateHandle(mapOf("walkin" to "true", "promoteWaitlistId" to "w1")), waitlist)
+        advanceUntilIdle()
+
+        vm.submit(); advanceUntilIdle()
+        var abrir: String? = null
+        vm.verCitaExistente { abrir = it }; advanceUntilIdle()
+
+        assertNull(abrir)
+        assertEquals(
+            "La cita ya existe, pero la entrada de lista de espera no se marcó como promovida. Revisa la lista de espera.",
+            vm.result.value?.exceptionOrNull()?.message,
+        )
     }
 }

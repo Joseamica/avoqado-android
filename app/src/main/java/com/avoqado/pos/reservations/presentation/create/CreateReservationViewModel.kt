@@ -98,6 +98,12 @@ class CreateReservationViewModel @Inject constructor(
     private val _overCapacityConfirmation = MutableStateFlow<String?>(null)
     val overCapacityConfirmation: StateFlow<String?> = _overCapacityConfirmation.asStateFlow()
 
+    /** hz:fa9494ad:D9: «Puede que esta cita ya exista»: la cita activa de la misma persona, a la misma hora y servicio. */
+    data class AvisoDeCitaDuplicada(val id: String, val texto: String)
+
+    private val _citaDuplicada = MutableStateFlow<AvisoDeCitaDuplicada?>(null)
+    val citaDuplicada: StateFlow<AvisoDeCitaDuplicada?> = _citaDuplicada.asStateFlow()
+
     private var allStaff: List<StaffMember> = emptyList()
     private var staffMappingJob: kotlinx.coroutines.Job? = null
 
@@ -201,6 +207,8 @@ class CreateReservationViewModel @Inject constructor(
             promoteWaitlistId = promoteId
             val prefillCustomerId = handle.get<String>("prefillCustomerId")
             val prefillGuestName = handle.get<String>("prefillGuestName")
+            // Codex p1 #4 de D9: con el teléfono de la lista de espera, el SERVIDOR reconoce a la persona si ya tiene esa cita.
+            val prefillGuestPhone = handle.get<String>("prefillGuestPhone")
             val prefillPartySize = handle.get<String>("prefillPartySize")?.toIntOrNull()
             val prefillStart = handle.get<String>("prefillStart")?.let {
                 runCatching { VenueTimeZone.at(java.time.Instant.parse(it), zone.id) }.getOrNull()
@@ -211,6 +219,7 @@ class CreateReservationViewModel @Inject constructor(
                     customerName = if (prefillCustomerId == null) prefillGuestName else null,
                     isGuest = prefillCustomerId == null,
                     guestName = if (prefillCustomerId == null) prefillGuestName else null,
+                    guestPhone = if (prefillCustomerId == null) prefillGuestPhone else null,
                     partySize = prefillPartySize ?: d.partySize,
                     date = prefillStart?.toLocalDate() ?: d.date,
                     time = prefillStart?.toLocalTime() ?: d.time,
@@ -425,9 +434,13 @@ class CreateReservationViewModel @Inject constructor(
      */
     private var sobrecupoPara: CreateReservationDraft? = null
 
-    fun submit(allowOverCapacity: Boolean = false) {
+    /** hz:fa9494ad:D9: igual que [sobrecupoPara], para «Crear otra». */
+    private var duplicadaPara: CreateReservationDraft? = null
+
+    fun submit(allowOverCapacity: Boolean = false, allowDuplicate: Boolean = false) {
         if (_isSubmitting.value || !_editLoaded.value) return
         _overCapacityConfirmation.value = null
+        _citaDuplicada.value = null
         // 🔴 Cada intento arranca LIMPIO. El gate del final (que protege el
         // fallo de promoción de waitlist de ESTE intento) veía el failure
         // ATORADO del intento anterior y bloqueaba todos los updates: del
@@ -460,6 +473,8 @@ class CreateReservationViewModel @Inject constructor(
         }
         if (allowOverCapacity) sobrecupoPara = d
         val conSobrecupo = allowOverCapacity || sobrecupoPara == d
+        if (allowDuplicate) duplicadaPara = d
+        val conDuplicada = allowDuplicate || duplicadaPara == d
         viewModelScope.launch {
             _isSubmitting.value = true
             val requestDraft = d
@@ -473,6 +488,7 @@ class CreateReservationViewModel @Inject constructor(
                         zone = zone,
                         useBaseWindow = useBaseWindow,
                         allowOverCapacity = conSobrecupo,
+                        allowDuplicate = conDuplicada,
                     ),
                     llave,
                 )
@@ -500,6 +516,12 @@ class CreateReservationViewModel @Inject constructor(
                     append(apiError.message)
                     apiError.preview?.let { append("\nOcupación: $it.") }
                 }
+                return@launch
+            }
+            val existente = apiError?.existing
+            if (apiError?.code == "POSSIBLE_DUPLICATE_RESERVATION" && existente != null) {
+                _isSubmitting.value = false
+                _citaDuplicada.value = AvisoDeCitaDuplicada(existente.id, textoDeCitaDuplicada(existente))
                 return@launch
             }
             if (apiError?.code == "APPOINTMENT_WINDOW_CHANGED") {
@@ -543,8 +565,54 @@ class CreateReservationViewModel @Inject constructor(
         _overCapacityConfirmation.value = null
     }
 
+    /** hz:fa9494ad:D9: «Crear otra»: la persona ya vio la que existe y quiere otra igual (dos personas con la misma ficha). */
+    fun crearOtra() {
+        if (_citaDuplicada.value == null) return
+        submit(allowDuplicate = true)
+    }
+
+    fun descartarCitaDuplicada() {
+        _citaDuplicada.value = null
+    }
+
+    /**
+     * hz:fa9494ad:D9: «Ver la cita» abre la que ya existe. Si se llegó por «Promover» (Codex p1 #4), la entrada de la lista de
+     * espera queda promovida a ESA cita: la persona ya la tiene, y no se queda «Esperando».
+     */
+    fun verCitaExistente(abrir: (String) -> Unit) {
+        val aviso = _citaDuplicada.value ?: return
+        val pid = promoteWaitlistId
+        if (pid == null) {
+            _citaDuplicada.value = null
+            abrir(aviso.id)
+            return
+        }
+        if (_isSubmitting.value) return
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val r = waitlistRepository.promoteEntry(pid, aviso.id)
+            _isSubmitting.value = false
+            _citaDuplicada.value = null
+            if (r.isSuccess) {
+                abrir(aviso.id)
+            } else {
+                _result.value = Result.failure(Exception(PROMOVER_A_LA_QUE_EXISTE_FALLO))
+            }
+        }
+    }
+
+    private fun textoDeCitaDuplicada(c: com.avoqado.pos.reservations.data.CitaQueYaExiste): String {
+        val cuando = runCatching { VenueTimeZone.at(java.time.Instant.parse(c.startsAt), zone.id) }.getOrNull()
+        val fecha = cuando?.let { " el ${it.dayOfMonth} ${MESES[it.monthValue - 1]} a las %02d:%02d".format(it.hour, it.minute) }.orEmpty()
+        val quien = c.nombre?.takeIf { it.isNotBlank() }?.let { " de $it" }.orEmpty()
+        return "Ya hay una cita$quien$fecha (${c.confirmationCode})."
+    }
+
     companion object {
         const val LLAVE_DEL_FORMULARIO = "d6LlaveDelFormulario"
+        const val PROMOVER_A_LA_QUE_EXISTE_FALLO =
+            "La cita ya existe, pero la entrada de lista de espera no se marcó como promovida. Revisa la lista de espera."
+        private val MESES = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
         const val EDITAR_SIN_SABER_CON_RELEIDA =
             "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora."
     }
