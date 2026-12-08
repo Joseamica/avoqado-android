@@ -44,6 +44,13 @@ class ServidorFalso : Dispatcher() {
     var cobrosCaidos: Int? = null
     /** hz:77672fb6:D6: `idempotencyKey` → código con que un intermediario contesta SÓLO el `/pay` de esa venta (sin llegar al servidor). */
     val rechazosDelCaminoAlCobrar = mutableMapOf<String, Int>()
+    /** hz:7790b122:D2 (Codex r2 #3): los rechazos del camino llegan con sus encabezados y la conexión se corta a medio cuerpo. */
+    var caminoConCuerpoCortado = false
+    private fun delCamino(code: Int) = MockResponse().setResponseCode(code).setHeader("Content-Type", "application/json")
+        .setBody("""{"message":"Too Many Requests","detalle":"${"x".repeat(4096)}"}""")
+        .apply { if (caminoConCuerpoCortado) setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY) }
+    /** hz:7790b122:D3: `/pay` contesta 404 con JSON. `true` = nuestra API (trae `X-Correlation-ID`); `false` = un intermediario (no la trae). */
+    var cobro404EnJsonDeLaApi: Boolean? = null
     @Synchronized fun de(tipo: String) = peticiones.filter { it.first == tipo }.map { it.second }
     @Synchronized override fun dispatch(request: RecordedRequest): MockResponse {
         val path = request.path!!
@@ -63,9 +70,7 @@ class ServidorFalso : Dispatcher() {
             }
             path.endsWith("/orders") -> {
                 peticiones += "orders" to body
-                rechazosDelCamino[body.optString("externalId")]?.let {
-                    return MockResponse().setResponseCode(it).setHeader("Content-Type", "application/json").setBody("""{"message":"Too Many Requests"}""")
-                }
+                rechazosDelCamino[body.optString("externalId")]?.let { return delCamino(it) }
                 rechazoDeOrden?.let {
                     // El servidor de verdad pone `X-Correlation-ID` en CADA respuesta (`requestLogger.ts`, D14).
                     return MockResponse().setResponseCode(it).setHeader("Content-Type", "application/json; charset=utf-8")
@@ -78,8 +83,14 @@ class ServidorFalso : Dispatcher() {
             }
             path.endsWith("/pay") -> {
                 peticiones += "pay" to body
+                cobro404EnJsonDeLaApi?.let { deLaApi ->
+                    return MockResponse().setResponseCode(404).setHeader("Content-Type", "application/json")
+                        .apply { if (deLaApi) setHeader("X-Correlation-ID", "c0rr3l4c10n") }.setBody("""{"message":"Not Found"}""")
+                }
                 cobrosCaidos?.let { return MockResponse().setResponseCode(it) }
-                rechazosDelCaminoAlCobrar[body.optString("idempotencyKey")]?.let { return MockResponse().setResponseCode(it) }
+                rechazosDelCaminoAlCobrar[body.optString("idempotencyKey")]?.let {
+                    return if (caminoConCuerpoCortado) delCamino(it) else MockResponse().setResponseCode(it)
+                }
                 if (cortePago == Corte.ANTES_DEL_COMMIT) return corte
                 if (body.getString("idempotencyKey") in sinIdentidad) return ok("""{"success":true}""")
                 val orderId = path.substringBeforeLast("/pay").substringAfterLast("/orders/")
@@ -625,7 +636,7 @@ class Q16VentaSinRedTest {
         )) Q16PrecioCapturadoTest.Fixture().use { f ->
             val falso = f.arrancar()
             val key = f.venta("venta-A")
-            f.sql("UPDATE pending_payments SET retryCount=10, lastRetryAt=0 WHERE id=:id", mapOf("id" to key))
+            f.sql("UPDATE pending_payments SET retryCount=10, fallosDelServidor=10, lastRetryAt=0 WHERE id=:id", mapOf("id" to key))
             caso.arma(falso)
             f.service.primera()
             assertEquals(caso.nombre, caso.estado, f.row(key)["syncStatus"])
@@ -634,7 +645,86 @@ class Q16VentaSinRedTest {
         }
     }
 
-    // Codex r4 #5: como al crear la orden, el 408 que agota el tope del camino al COBRAR no corta la pasada: la venta de atrás sube en ella.
+    // hz:7790b122:D2: tras 10 respuestas 429 REALES del camino, un solo 503 (al crear o al cobrar) mandaba el efectivo a revisión
+    // porque compartían el contador con el tope corto. La venta que ya vio el camino usa el tope largo para todo; sigue pendiente.
+    @Test fun `C25 tras diez 429 del camino un 503 no manda la venta a revision, al crear y al cobrar`() = runTest {
+        for ((nombre, arma) in listOf<Pair<String, (ServidorFalso) -> Unit>>(
+            "503 al crear" to { it.rechazoDeOrden = 503 },
+            "503 al cobrar" to { it.cobrosCaidos = 503 },
+        )) Q16PrecioCapturadoTest.Fixture().use { f ->
+            val falso = f.arrancar()
+            val key = f.venta("venta-A")
+            falso.rechazosDelCamino["venta-A"] = 429
+            f.service.primera()
+            repeat(9) { f.sql("UPDATE pending_payments SET lastRetryAt=0"); f.service.vuelta() }
+            assertEquals("$nombre: diez 429", 10, (f.row(key)["retryCount"] as Number).toInt())
+            assertEquals("$nombre: diez 429", "PENDING", f.row(key)["syncStatus"])
+            falso.rechazosDelCamino.clear(); arma(falso)
+            f.sql("UPDATE pending_payments SET lastRetryAt=0"); f.service.vuelta()
+            assertEquals(nombre, "PENDING", f.row(key)["syncStatus"])
+            assertEquals(nombre, 11, (f.row(key)["retryCount"] as Number).toInt())
+            assertEquals(nombre, 1, (f.row(key)["fallosDelServidor"] as Number).toInt())
+            assertTrue(nombre, falso.pagos.isEmpty())
+        }
+    }
+
+    // hz:7790b122:D2 (Codex D2 r1 #1 y r2 #4): los fallos del servidor tienen su propio tope también después de los 429. Como
+    // siempre, el chequeo va antes de sumar: aguanta [10] y el siguiente la manda a revisión (no 63 cortes de 3 min trabando la
+    // cola). Con 9 sigue pendiente y sube a 10. Y el total sigue topado en el del camino.
+    @Test fun `C26 tras los 429 con diez fallos del servidor el siguiente va a revision, con nueve no, y el total agotado tambien`() = runTest {
+        for ((nombre, contadores, estado) in listOf(
+            Triple("9 del servidor", 20 to 9, "PENDING"),
+            Triple("10 del servidor", 20 to 10, "FAILED"),
+            Triple("total agotado", 63 to 0, "FAILED"),
+        )) Q16PrecioCapturadoTest.Fixture().use { f ->
+            val falso = f.arrancar()
+            val key = f.venta("venta-A")
+            f.sql("UPDATE pending_payments SET retryCount=:t, fallosDelServidor=:s, lastRetryAt=0 WHERE id=:id",
+                mapOf("id" to key, "t" to contadores.first, "s" to contadores.second))
+            falso.rechazoDeOrden = 503
+            f.service.primera()
+            assertEquals(nombre, estado, f.row(key)["syncStatus"])
+            if (estado == "PENDING") assertEquals(nombre, 10, (f.row(key)["fallosDelServidor"] as Number).toInt())
+            assertTrue(nombre, falso.pagos.isEmpty())
+        }
+    }
+
+    // hz:7790b122:D3 (Codex D2 r1 #3): al COBRAR, un 404 con JSON de un intermediario (sin `X-Correlation-ID`) es del camino, como al
+    // crear (D14): la venta sigue pendiente. El mismo 404 con la marca del SERVIDOR sí es un «no» y va a revisión.
+    @Test fun `C27 un 404 en JSON al cobrar es del camino sin la marca del servidor y un rechazo con ella`() = runTest {
+        for ((deLaApi, estado) in listOf(false to "PENDING", true to "FAILED")) Q16PrecioCapturadoTest.Fixture().use { f ->
+            val falso = f.arrancar()
+            val key = f.venta("venta-A")
+            falso.cobro404EnJsonDeLaApi = deLaApi
+            f.service.primera()
+            assertEquals("deLaApi=$deLaApi", estado, f.row(key)["syncStatus"])
+            assertEquals("deLaApi=$deLaApi", if (deLaApi) 0 else 1, (f.row(key)["retryCount"] as Number).toInt())
+            assertEquals("deLaApi=$deLaApi", 0, (f.row(key)["fallosDelServidor"] as Number).toInt())
+            assertTrue(falso.pagos.isEmpty())
+            if (!deLaApi) {
+                falso.cobro404EnJsonDeLaApi = null
+                f.sql("UPDATE pending_payments SET lastRetryAt=0"); f.service.vuelta()
+                assertEquals("al quitarse el intermediario sube sola", "SYNCED", f.row(key)["syncStatus"])
+                assertEquals(1, falso.pagos.size)
+            }
+        }
+    }
+
+    // hz:7790b122:D2 (Codex r2 #3): un 429 cuyo cuerpo se corta después de los encabezados sigue siendo del camino, al crear y al
+    // cobrar: no gasta el contador del servidor (antes contaba como corte).
+    @Test fun `C28 un 429 con el cuerpo cortado cuenta como del camino, al crear y al cobrar`() = runTest {
+        for (alCobrar in listOf(false, true)) Q16PrecioCapturadoTest.Fixture().use { f ->
+            val falso = f.arrancar().apply { caminoConCuerpoCortado = true }
+            val key = f.venta("venta-A")
+            if (alCobrar) falso.rechazosDelCaminoAlCobrar[key] = 429 else falso.rechazosDelCamino["venta-A"] = 429
+            f.service.primera()
+            assertEquals("alCobrar=$alCobrar", "PENDING", f.row(key)["syncStatus"])
+            assertEquals("alCobrar=$alCobrar", 1, (f.row(key)["retryCount"] as Number).toInt())
+            assertEquals("alCobrar=$alCobrar", 0, (f.row(key)["fallosDelServidor"] as Number).toInt())
+            assertTrue(falso.pagos.isEmpty())
+        }
+    }
+
     @Test fun `C24 un 408 al cobrar con el tope del camino agotado va a revision y la venta siguiente sube en la misma pasada`() = runTest {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val falso = f.arrancar()
@@ -807,7 +897,7 @@ class Q16VentaSinRedTest {
             f.service.ahora = { 1_800_000_000_000L + reloj.currentTime + demora }
             val key = runBlocking { f.venta("venta-A") }
             falso.rechazosDelCamino["venta-A"] = 408
-            coEvery { f.dao.incrementRetry(any(), any()) } answers {
+            coEvery { f.dao.incrementRetryDelCamino(any(), any()) } answers {
                 f.sql("UPDATE pending_payments SET syncStatus='PENDING',retryCount=retryCount+1,lastRetryAt=:t WHERE id=:id",
                     mapOf("id" to firstArg<String>(), "t" to secondArg<Long>()))
                 demora += 3_000L; falso.rechazosDelCamino.clear(); Unit // el intermediario ya contesta bien
