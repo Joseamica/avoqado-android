@@ -803,6 +803,103 @@ class PaginaDelLectorViewModelTest {
         assertFalse(vm.algoDeLaAltaEnMemoria())
     }
 
+    // -- ola E (hz:45c542ef:D1) --
+
+    @Test fun `vencido el plazo tras un guardar sin respuesta, si la lista ya la trae dice Huella guardada`() {
+        // Codex windows r3 #4: el SERVIDOR guardó, la respuesta se perdió y al vencer el plazo local la caja decía «Se venció…».
+        coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } returns RespuestaDactilar.SinRed
+        hastaLasTomas()
+        seisTomas()
+        assertEquals(PasoDelLector.Error(TextosDelLector.SIN_RED_AL_GUARDAR, puedeReintentar = true), paso)
+        descargas += {
+            assertFalse("PIN y plantillas fuera antes de preguntar", vm.algoDeLaAltaEnMemoria())
+            lista(1, huella("uno", "Uno Prueba", dedo = 7))   // con «rev-uno», la revisión de la llave
+            true
+        }
+
+        pasaElTiempo(ParametrosDactilares.PLAZO_DEL_ALTA_MS)
+
+        assertEquals(PasoDelLector.Listo("Uno Prueba"), paso)
+        assertFalse(vm.algoDeLaAltaEnMemoria())
+        assertTrue("la lista se pidió", descargas.isEmpty())
+        coVerify(exactly = 1) { repo.guardarAlta(any(), any(), any(), any()) }
+    }
+
+    @Test fun `vencido el plazo tras un guardar sin respuesta, sin esa revision en la lista dice que se vencio`() {
+        coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } returns RespuestaDactilar.SinRed
+        hastaLasTomas()
+        seisTomas()
+        descargas += { lista(1, huella("uno", "Uno Prueba", dedo = 7, revision = "rev-otra")); true }   // otra caja la registró
+
+        pasaElTiempo(ParametrosDactilares.PLAZO_DEL_ALTA_MS)
+
+        assertEquals(PasoDelLector.Error(TextosDelLector.SE_VENCIO, puedeReintentar = false), paso)
+        assertFalse(vm.algoDeLaAltaEnMemoria())
+        assertTrue("la lista se pidió", descargas.isEmpty())
+    }
+
+    @Test fun `HUELLA_LLAVE en Reintentar con la persona en la lista dice Huella guardada`() {
+        coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } returnsMany
+            listOf(RespuestaDactilar.SinRed, Rechazo("HUELLA_LLAVE", TextosDelLector.SE_VENCIO))
+        hastaLasTomas()
+        seisTomas()
+        descargas += {
+            assertFalse("PIN y plantillas fuera antes de preguntar", vm.algoDeLaAltaEnMemoria())
+            lista(1, huella("uno", "Uno Prueba", dedo = 7))
+            true
+        }
+
+        vm.reintentar()
+
+        assertEquals(PasoDelLector.Listo("Uno Prueba"), paso)
+        assertFalse(vm.algoDeLaAltaEnMemoria())
+    }
+
+    @Test fun `HUELLA_LLAVE en Reintentar sin poder bajar la lista dice que se vencio`() {
+        coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } returnsMany
+            listOf(RespuestaDactilar.SinRed, Rechazo("HUELLA_LLAVE", TextosDelLector.SE_VENCIO))
+        hastaLasTomas()
+        seisTomas()
+        descargas += { false }
+
+        vm.reintentar()
+
+        assertEquals(PasoDelLector.Error(TextosDelLector.SE_VENCIO, puedeReintentar = false), paso)
+        assertFalse(vm.algoDeLaAltaEnMemoria())
+        assertTrue("la lista se pidió", descargas.isEmpty())
+    }
+
+    @Test fun `la última elección de lector se guarda aunque el gerente salga de Ajustes en seguida`() {
+        // Re-revisión C6: al destruirse la página, la escritura que esperaba su turno se cancelaba y quedaba el lector anterior.
+        val entro = java.util.concurrent.CountDownLatch(1)
+        val soltar = java.util.concurrent.CountDownLatch(1)
+        val escritas = java.util.Collections.synchronizedList(mutableListOf<String?>())
+        val lento = object : AlmacenDactilar by almacen {
+            override fun escribir(llave: String, valor: String?): Boolean {
+                if (llave != LlavesDactilares.LECTOR_RUTA) return almacen.escribir(llave, valor)
+                if (valor == "1-2") {
+                    entro.countDown()
+                    soltar.await(5, java.util.concurrent.TimeUnit.SECONDS)   // DPAPI ocupado
+                }
+                return almacen.escribir(llave, valor).also { escritas += valor }
+            }
+        }
+        val vm = PaginaDelLectorViewModel(
+            repo, sinc, huellas, lector, comparador, escucha, lento, conectividad, autorizaciones, roles, sesion,
+            mockk(relaxed = true), Dispatchers.IO,
+        )
+        vm.elegirLector("1-2")
+        assertTrue(entro.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        vm.elegirLector("1-4")
+
+        androidx.lifecycle.ViewModelStore().apply { put("pagina", vm); clear() }   // salió de Ajustes
+        soltar.countDown()
+        val fin = System.currentTimeMillis() + 3_000
+        while (escritas.size < 2 && System.currentTimeMillis() < fin) Thread.sleep(5)
+
+        assertEquals("1-4", almacen.leer(LlavesDactilares.LECTOR_RUTA))
+    }
+
     private companion object {
         const val MALA: Byte = 99
     }

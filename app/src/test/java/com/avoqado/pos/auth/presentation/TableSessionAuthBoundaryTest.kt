@@ -111,7 +111,10 @@ class TableSessionAuthBoundaryTest {
             invalidated.emit(1L); runCurrent()
 
             io.mockk.verify { sincronizador.detener() }
-            esperar("se vacía") { almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.lista(venue)) == null }
+            // Hasta que la sesión se da por cerrada, no sólo la lista vacía: lo que sigue al vaciado vuelve al hilo de pantalla, y si la
+            // prueba ya terminó (su `resetMain`) cae en la siguiente (ola E).
+            esperar("se cierra la sesión") { !app.isLoggedIn.value }
+            assertNull(almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.lista(venue)))
             assertNull(almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.pines(venue)))
             assertEquals("secreto", almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.caja(venue)))
             // Revisión final, menor 4: en ANDROID ese aviso llega en el hilo de pantalla, y vaciar el archivo cifrado tarda.

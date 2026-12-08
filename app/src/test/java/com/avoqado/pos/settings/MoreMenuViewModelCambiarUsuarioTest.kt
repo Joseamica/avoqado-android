@@ -1,6 +1,7 @@
 package com.avoqado.pos.settings
 
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.auth.data.SwitchUserResult
@@ -20,7 +21,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -396,18 +400,32 @@ class MoreMenuViewModelCambiarUsuarioTest {
         assertEquals("4321", dedo.guardado())
     }
 
-    /** El aviso sale sin esperar la lista de la sucursal (que aquí no contesta nunca). */
+    /** El aviso sale sin esperar la lista de la sucursal (que aquí no contesta hasta el final). */
     @Test
     fun `MandarPin con HUELLA_PIN_VIEJO quita de la cajita y avisa`() = runTest {
         val mandar = dedo.conPinGuardado("4321")
         coEvery { auth.switchUser("4321", dedo.suHuella) } returns SwitchUserResult.Error(suMensaje, DedoAPin.HUELLA_PIN_VIEJO)
 
-        val r = cambiarCon(mandar.pin, mandar)
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            val vm = construir(cola(), f.service, dedoAPin = dedo.dedoAPin)
+            val trabajos = vm.viewModelScope.coroutineContext.job
+            val siempre = trabajos.children.count()
 
-        assertEquals(suMensaje, (r as SwitchUserResult.Error).message)
-        dedo.esperarQueSeQuite()
-        coVerify(timeout = 5_000) { dedo.sinc.pedirAhora(venue, true) }
-        dedo.soltarLaLista()
+            val r = vm.switchUser(mandar.pin, mandar)
+
+            assertEquals(suMensaje, (r as SwitchUserResult.Error).message)
+            dedo.esperarQueSeQuite()
+            coVerify(timeout = 5_000) { dedo.sinc.pedirAhora(venue, true) }
+            // Ola E: la lista contesta cuando ya no hay hilo de pantalla, como tras el `resetMain` del final de cada prueba. Lo que
+            // sigue del olvido no vuelve a él: antes volvía y, si caía entre dos pruebas, tumbaba a la siguiente
+            // (UncaughtExceptionsBeforeTest).
+            Dispatchers.resetMain()
+            dedo.soltarLaLista()
+            val limite = System.currentTimeMillis() + 5_000
+            while (trabajos.children.count() > siempre && System.currentTimeMillis() < limite) Thread.sleep(5)
+            assertEquals("el olvido terminó sin el hilo de pantalla", siempre, trabajos.children.count())
+        }
     }
 
     @Test

@@ -5,11 +5,13 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import retrofit2.Response
@@ -165,10 +167,11 @@ class DactilarRepository internal constructor(
      * El SERVIDOR le da a esta caja un secreto nuevo (el anterior deja de valer). Con el almacén sin abrir ni se pide: el secreto nuevo
      * no se podría guardar y la caja se quedaría sin ninguno. El secreto se guarda aunque la sesión haya cambiado mientras tanto: la
      * activación ya quedó en el SERVIDOR y sólo esta caja lo tiene. Van de una en una: con dos en vuelo, la respuesta tardía de la
-     * primera pisaba el secreto de la segunda, el único que el SERVIDOR reconoce.
+     * primera pisaba el secreto de la segunda, el único que el SERVIDOR reconoce. Ya con su turno, la petición y el guardado del secreto no
+     * se cortan si se cancela quien llamó (la página se cerró): el SERVIDOR pudo emitir el secreto nuevo y el anterior ya no vale.
      */
     suspend fun activarCaja(venueId: String, override: String?): RespuestaDactilar<Unit> =
-        activaciones.withLock { activarYa(venueId, override) }
+        activaciones.withLock { withContext(NonCancellable) { activarYa(venueId, override) } }
 
     private suspend fun activarYa(venueId: String, override: String?): RespuestaDactilar<Unit> {
         almacen.terminarElVaciado()   // un vaciado que el disco no dejó hacer se reintenta antes de rendirse (Codex windows r2 #4)

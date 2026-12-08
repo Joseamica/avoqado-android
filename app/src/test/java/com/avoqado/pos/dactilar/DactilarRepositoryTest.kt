@@ -14,6 +14,7 @@ import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -261,6 +262,29 @@ class DactilarRepositoryTest {
         assertEquals(Bien(Unit), primera.await())
         assertEquals(Bien(Unit), segunda.await())
         assertEquals("segundo", almacen.leer(LlavesDactilares.caja(v1)))
+    }
+
+    @Test fun `si se cancela quien activa a media petición, el secreto que dio el SERVIDOR queda guardado`() = runBlocking {
+        // Re-revisión (ola E): el GERENTE sale de la página con «Activar» en vuelo; el SERVIDOR ya emitió el secreto nuevo (el anterior
+        // dejó de valer) y la caja lo perdía: el siguiente sondeo traía HUELLA_APARATO.
+        val soltar = CountDownLatch(1)
+        s.contesta {
+            soltar.await(5, TimeUnit.SECONDS)
+            ServidorDeHuellas.bien("""{"activadaAt":"2026-12-07T10:00:00.000Z","secreto":"nuevo"}""")
+        }
+        val pagina = launch(Dispatchers.IO) { repo.activarCaja(v1, "tok") }
+        s.pedido()   // ya salió
+
+        pagina.cancel()   // se destruyó la página
+        soltar.countDown()
+        pagina.join()
+
+        assertEquals("nuevo", almacen.leer(LlavesDactilares.caja(v1)))
+        assertEquals(EstadoDeLaCaja.Activada, repo.caja.value)
+        // Y el candado de las activaciones quedó libre.
+        s.contesta(ServidorDeHuellas.bien("""{"activadaAt":"2026-12-07T10:00:01.000Z","secreto":"otro"}"""))
+        assertEquals(Bien(Unit), withTimeoutOrNull(5_000) { repo.activarCaja(v1, "tok-2") })
+        assertEquals("otro", almacen.leer(LlavesDactilares.caja(v1)))
     }
 
     @Test fun `activar sin poder guardar el secreto lo dice, y con el almacén sin abrir ni se pide`() = runBlocking {

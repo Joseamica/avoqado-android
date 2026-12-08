@@ -35,6 +35,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -227,6 +228,7 @@ class PaginaDelLectorViewModel internal constructor(
         var plantillas: List<String>? = null        // las mismas en base64, para «Reintentar» sin pedir el dedo
         var version = 0                              // la versión de la lista con que se compararon
         var vencida = false                          // la llave del SERVIDOR ya no vale ([contarElPlazo])
+        var mandoGuardar = false                     // salió al menos un «guardar»: pudo quedar guardada aunque no llegara la respuesta
     }
 
     /** Lo que espera la autorización del gerente. */
@@ -327,11 +329,14 @@ class PaginaDelLectorViewModel internal constructor(
     @Volatile
     private var rutaPorGuardar: String? = null
 
-    /** Dos toques seguidos: gana el último, aunque la primera escritura tarde (DPAPI en WINDOWS, fuera del hilo de pantalla). */
+    /**
+     * Dos toques seguidos: gana el último, aunque la primera escritura tarde (DPAPI en WINDOWS, fuera del hilo de pantalla). La escritura
+     * no se cancela al cerrar la página: si el GERENTE sale de Ajustes en seguida, el último toque se guarda igual (re-revisión C6).
+     */
     fun elegirLector(ruta: String) {
         _estado.update { it.copy(rutaElegida = ruta) }
         rutaPorGuardar = ruta
-        viewModelScope.launch(trabajo) {
+        viewModelScope.launch(trabajo + NonCancellable) {
             guardarLaRuta.withLock { rutaPorGuardar?.let { almacen.escribir(LlavesDactilares.LECTOR_RUTA, it) } }
         }
     }
@@ -524,7 +529,7 @@ class PaginaDelLectorViewModel internal constructor(
 
     /** Seis tomas del mismo dedo; sólo esta página escucha el lector mientras tanto. */
     private fun tomar(a: Alta, aviso: String?) {
-        if (a.vencida) return terminarConError(TextosDelLector.SE_VENCIO)
+        if (a.vencida) return vencio(a)
         a.tomadas.forEach { it.fill(0) }
         a.tomadas.clear()
         val registro = RegistroDeTomas(comparador).also { a.registro = it }
@@ -582,14 +587,32 @@ class PaginaDelLectorViewModel internal constructor(
      * La llave del alta vale [ParametrosDactilares.PLAZO_DEL_ALTA_MS] desde que SALE la petición de «empezar» (Codex windows r1 #9, r2 #8:
      * el SERVIDOR la cuenta desde que la emite, y una respuesta lenta ya se comió parte). Se cuenta con `delay`, que no salta si cambian la
      * hora de la PC (nunca `venceAt` contra ese reloj). Al vencer, ni las tomas ni «Reintentar» siguen: suelta el lector y borra PIN y
-     * plantillas («Se venció el registro. Empieza otra vez.»). Lo que ya va en «Guardando» lo decide el SERVIDOR.
+     * plantillas ([vencio]). Lo que ya va en «Guardando» lo decide el SERVIDOR.
      */
     private fun contarElPlazo(a: Alta): Job = viewModelScope.launch(trabajosDeLaAlta) {
         delay(ParametrosDactilares.PLAZO_DEL_ALTA_MS)
         a.vencida = true
         val p = _estado.value.paso
-        if (alta === a && (p is PasoDelLector.Tomas || (p is PasoDelLector.Error && p.puedeReintentar))) {
-            terminarConError(TextosDelLector.SE_VENCIO)
+        if (alta === a && (p is PasoDelLector.Tomas || (p is PasoDelLector.Error && p.puedeReintentar))) vencio(a)
+    }
+
+    /**
+     * Venció la llave del alta: por el plazo local, o porque el SERVIDOR contestó `HUELLA_LLAVE` ([texto], su `message`). El PIN y las
+     * plantillas salen de la memoria en seguida. Si ya salió algún «guardar», la huella pudo quedar guardada con la respuesta perdida
+     * (Codex windows r3 #4): antes de decir [texto] se pide la lista, y si trae a la persona con la revisión de esta llave, «Huella
+     * guardada…», como un guardado bueno. Si no la trae (o no se pudo bajar), [texto].
+     */
+    private fun vencio(a: Alta, texto: String = TextosDelLector.SE_VENCIO) {
+        val revision = a.empezada?.revision?.takeIf { a.mandoGuardar } ?: return terminarConError(texto)
+        val persona = a.persona
+        val v = v()
+        olvidarLaAlta()   // también suelta el lector, si estaba en las tomas
+        _estado.update { it.copy(paso = PasoDelLector.Guardando, ocupado = false) }
+        viewModelScope.launch(trabajosDeLaAlta) {
+            sinc.pedirAhora(v, forzar = true)
+            val guardada = huellas.de(v).any { it.staffVenueId == persona.staffVenueId && it.revision == revision }
+            val paso = if (guardada) PasoDelLector.Listo(persona.nombre) else PasoDelLector.Error(texto, puedeReintentar = false)
+            _estado.update { it.copy(paso = paso) }
         }
     }
 
@@ -624,9 +647,10 @@ class PaginaDelLectorViewModel internal constructor(
 
     /** Un solo POST en vuelo: sólo se llega aquí desde las tomas o desde «Reintentar», que antes deja la página en Guardando. */
     private suspend fun guardar(a: Alta, listaVieja: Int) {
-        if (a.vencida) return terminarConError(TextosDelLector.SE_VENCIO)   // la llave ya no vale: no se manda nada
+        if (a.vencida) return vencio(a)   // la llave ya no vale: no se manda nada
         val empezada = a.empezada ?: return
         val plantillas = a.plantillas ?: return
+        a.mandoGuardar = true
         val r = repo.guardarAlta(v(), empezada.llave, plantillas, a.version)
         if (alta !== a) return
         when {
@@ -651,7 +675,8 @@ class PaginaDelLectorViewModel internal constructor(
                 sinc.pedirAhora(v(), forzar = true)
                 compararYGuardar(a, listaVieja + 1)   // con las mismas plantillas, contra la lista nueva
             }
-            r is RespuestaDactilar.SinRed && a.vencida -> terminarConError(TextosDelLector.SE_VENCIO)   // venció mientras se guardaba
+            r is RespuestaDactilar.SinRed && a.vencida -> vencio(a)   // venció mientras se guardaba
+            r is RespuestaDactilar.Rechazo && r.code == HUELLA_LLAVE -> vencio(a, r.mensaje)
             r is RespuestaDactilar.SinRed ->   // también HUELLA_REINTENTA: con la misma llave es seguro
                 _estado.update { it.copy(paso = PasoDelLector.Error(TextosDelLector.SIN_RED_AL_GUARDAR, puedeReintentar = true)) }
             r is RespuestaDactilar.SinPermiso -> {
@@ -792,6 +817,7 @@ class PaginaDelLectorViewModel internal constructor(
         const val HUELLA_PERMISO_CAMBIO = "HUELLA_PERMISO_CAMBIO"
         const val HUELLA_LISTA_VIEJA = "HUELLA_LISTA_VIEJA"
         const val HUELLA_AUTORIZO = "HUELLA_AUTORIZO"
+        const val HUELLA_LLAVE = "HUELLA_LLAVE"
         private const val ESPERA_DE_UNA_TOMA_MS = 10_000L
         private const val ESPERA_DE_LA_BUSQUEDA_MS = 300L
 

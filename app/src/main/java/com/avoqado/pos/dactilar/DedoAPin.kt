@@ -41,7 +41,8 @@ class DedoAPin @Inject constructor(
      * Lo que se hace con la respuesta del SERVIDOR a un PIN que trajo dedo, igual en «Cambiar usuario» y en la autorización:
      * - «Primera vez» y entró alguien: se guarda [pin] si [entro] es la persona del dedo, con la época de cuando lo puso, y si la lista
      *   todavía trae esa huella con esa revisión. Se guarda aunque la hoja ya se esté cerrando (al autorizar o al entrar, se va sola).
-     * - Un PIN de la cajita con `HUELLA_PIN_VIEJO`: [rechazado] corre en [alcance], así el aviso no espera la lista de la sucursal.
+     * - Un PIN de la cajita con `HUELLA_PIN_VIEJO`: [rechazado] corre en [alcance], así el aviso no espera la lista de la sucursal. Corre
+     *   en IO de principio a fin: no vuelve al hilo de pantalla tras la lista, que pudo cerrarse mientras tanto (ola E).
      * Cualquier otra respuesta (401, 403, 429, sin red…) no toca la cajita.
      */
     suspend fun alContestar(venueId: String, dedo: DelDedo?, pin: String, entro: QuienEntro?, code: String?, alcance: CoroutineScope) {
@@ -49,7 +50,7 @@ class DedoAPin @Inject constructor(
             is DelDedo.PrimeraVez -> if (entro != null) {
                 withContext(Dispatchers.IO + NonCancellable) { huellas.guardarPinSiSigue(venueId, dedo.huella, pin, entro, dedo.epoca) }
             }
-            is DelDedo.MandarPin -> if (code == HUELLA_PIN_VIEJO) alcance.launch { rechazado(venueId, dedo.huella, code) }
+            is DelDedo.MandarPin -> if (code == HUELLA_PIN_VIEJO) alcance.launch(Dispatchers.IO) { rechazado(venueId, dedo.huella, code) }
             null -> Unit
         }
     }
