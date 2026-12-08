@@ -7610,6 +7610,7 @@ class PaymentFlowViewModel @Inject constructor(
                                 precioAceptadoEnPantalla = precioAceptadoEnPantalla, papel = papel, capturaPrevia = capturaPrevia,
                                 cajaParaElServidor = cajaParaElServidor, restanteEsperadoCents = restanteEsperadoCents,
                                 intentoMixto = intentoMixto, redondeoCents = redondeoCents, modoDeRedondeo = modoDeRedondeo,
+                                cajaDelAparato = cajaDelAparato,
                             )
                         }
                         _state.value = PaymentFlowState.Error(message = COBRO_SIN_RESPUESTA_SOLO_CON_RED, source = PaymentErrorSource.SERVER)
