@@ -125,7 +125,6 @@ fun InventoryScreen(
 ) {
     val selectedSection by viewModel.selectedSection.collectAsState()
     val selectedPO by viewModel.selectedPurchaseOrder.collectAsState()
-    val comprasNegadas by viewModel.comprasNegadas.collectAsState()
     val selectedTransfer by viewModel.selectedTransfer.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val stockItems by viewModel.stockItems.collectAsState()
@@ -150,8 +149,6 @@ fun InventoryScreen(
     LaunchedEffect(Unit) {
         if (viewModel.selectedDetail.value == null) viewModel.autoRefresh()
     }
-    // Con la lista negada (un 403), la ficha abierta no se queda enseñando la copia del aparato (hz:b269897f:D1, Codex r9 #4, r10 #5).
-    LaunchedEffect(comprasNegadas, selectedPO?.id) { if (comprasNegadas && selectedPO != null) viewModel.selectPurchaseOrder(null) }
     LifecycleResumeEffect(Unit) {
         if (viewModel.selectedDetail.value == null) viewModel.autoRefresh()
         onPauseOrDispose { }

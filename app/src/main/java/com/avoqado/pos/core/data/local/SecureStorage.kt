@@ -444,14 +444,6 @@ class SecureStorage @Inject constructor(
     }
 
     /**
-     * hz:b269897f:D1 (Codex r4 #1) · Las recepciones de órdenes de compra sin respuesta definitiva (JSON), con su número de envío.
-     * Se guardan ANTES del POST con [guardarDelCajon] (`commit()` y su resultado): si la app muere sin respuesta, al volver la orden
-     * enseña «Confirmar» en vez de dejar capturar otra vez lo que pudo haber entrado. Lanza [NoSeGuardoEnDisco] si no se guardó.
-     */
-    fun recepcionesPendientesJson(): String? = prefs.getString("recepcionesPendientes", null)
-    fun guardarRecepcionesPendientesJson(valor: String?) = guardarDelCajon("recepcionesPendientes", valor)
-
-    /**
      * Avisos de que una apertura terminó ADOPTANDO la caja de alguien más (hallazgo I1). Durable
      * por el mismo motivo que la cola: el cajero tiene que verlo aunque la app se reinicie antes.
      */

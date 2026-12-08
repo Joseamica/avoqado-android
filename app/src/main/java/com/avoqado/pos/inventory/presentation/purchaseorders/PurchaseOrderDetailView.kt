@@ -19,7 +19,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +33,6 @@ import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
-import com.avoqado.pos.inventory.data.ORDEN_POR_RELEER
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
@@ -49,16 +47,7 @@ fun PurchaseOrderDetailView(
 ) {
     var showReceiveSheet by remember { mutableStateOf(false) }
     val isSaving by viewModel.isSaving.collectAsState()
-    // Una recepción cuya respuesta se perdió (hz:a66e7173:D1, 2a): el gerente la ve y la confirma.
-    val pendientes by viewModel.recepcionesPendientes.collectAsState()
-    val pendiente = pendientes[order.id]
-    // También lo que otra sesión de esta tablet sigue mandando (Codex r11 #5): nada se repite mientras viaja.
-    val enVuelo by viewModel.recepcionesEnVuelo.collectAsState()
-    val mandando = isSaving || order.id in enVuelo
-    val porReleer by viewModel.ordenesPorReleer.collectAsState()
     val error by viewModel.errorMessage.collectAsState()
-    // Con la duda abierta la hoja se cierra: queda el aviso, que sólo repite lo guardado (Codex 2a r6 #2).
-    LaunchedEffect(pendiente?.enDuda) { if (pendiente?.enDuda == true) showReceiveSheet = false }
 
     // Receive stock bottom sheet
     if (showReceiveSheet) {
@@ -68,8 +57,7 @@ fun PurchaseOrderDetailView(
             onDismiss = { showReceiveSheet = false },
         )
     } else if (error != null) {
-        // Con la hoja cerrada, la respuesta se enseña aquí: la de «Confirmar», también cuando un rechazo ya soltó el envío y el aviso
-        // desapareció (hz:b269897f:D1, Codex r9 #5).
+        // Con la hoja cerrada, la respuesta se enseña aquí (hz:b269897f:D1, Codex r9 #5).
         AvoqadoDialog(
             title = "No se pudo completar",
             description = error ?: "",
@@ -215,16 +203,6 @@ fun PurchaseOrderDetailView(
             )
         }
 
-        // Sólo con duda: mientras el envío viaja ya existe (se guarda antes de la red), pero todavía no hay nada que confirmar.
-        if (pendiente != null && pendiente.enDuda) {
-            RecepcionPendienteCard(
-                pendiente = pendiente,
-                order = order,
-                enviando = mandando,
-                onConfirmar = { viewModel.confirmarRecepcionPendiente(order.id) },
-            )
-        }
-
         // Items list
         LazyColumn(
             modifier = Modifier.weight(1f),
@@ -257,20 +235,11 @@ fun PurchaseOrderDetailView(
                             isLoading = isSaving,
                         )
                     }
-                    // «La orden cambió» y no se pudo leer cómo quedó: no se captura sobre la copia vieja (Codex r12 #5).
-                    order.canReceiveStock && pendiente == null && order.id in porReleer -> {
-                        Text(
-                            text = ORDEN_POR_RELEER,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    // Con una recepción sin confirmar no se abre otra: tendría otro número y podría sumar dos veces.
-                    order.canReceiveStock && pendiente == null -> {
+                    order.canReceiveStock -> {
                         PrimaryButton(
                             text = "Recibir mercancía",
                             onClick = { showReceiveSheet = true },
-                            isLoading = mandando,
+                            isLoading = isSaving,
                         )
                     }
                 }

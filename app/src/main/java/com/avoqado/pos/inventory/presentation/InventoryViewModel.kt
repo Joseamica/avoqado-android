@@ -19,7 +19,6 @@ import com.avoqado.pos.inventory.data.InventoryCountSyncCoordinator
 import com.avoqado.pos.inventory.data.ResultadoDeCierreCoordinado
 import com.avoqado.pos.inventory.data.ConflictoRevision
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
-import com.avoqado.pos.inventory.data.RecepcionEnDuda
 import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.data.ResultadoDeAvanceCoordinado
@@ -407,9 +406,6 @@ class InventoryViewModel @Inject constructor(
         _selectedPurchaseOrder.value = po
     }
 
-    /** El SERVIDOR negó la lista de compras: la orden abierta se cierra. */
-    val comprasNegadas = repository.comprasNegadas
-
     fun selectTransfer(transfer: InventoryTransfer?) {
         _selectedTransfer.value = transfer
     }
@@ -518,24 +514,8 @@ class InventoryViewModel @Inject constructor(
 
     // MARK: - Receive Purchase Order
 
-    /** Envíos de «Confirmar recepcion» sin respuesta definitiva, por orden (hz:a66e7173:D1, 2a). */
-    val recepcionesPendientes = repository.recepcionesPendientes
-
-    /** Las órdenes cuya recepción va en camino desde esta tablet, también la que mandó otra sesión (Codex r11 #5). */
-    val recepcionesEnVuelo = repository.recepcionesEnVuelo
-
-    /** Las órdenes que cambiaron sin poder leer cómo quedaron: no se capturan hasta actualizar la lista (Codex r12 #5). */
-    val ordenesPorReleer = repository.ordenesPorReleer
-
     /** Un toque a la vez: mientras una recepción viaja, otro toque no hace nada (no basta con apagar el botón). */
     private var recepcionEnVuelo = false
-
-
-    /** «Confirmar» del aviso: manda el cuerpo guardado, tal cual, con su mismo número. */
-    fun confirmarRecepcionPendiente(poId: String) {
-        val pendiente = repository.recepcionPendiente(poId) ?: return
-        receivePurchaseOrder(poId, pendiente.items)
-    }
 
     fun receivePurchaseOrder(
         poId: String,
@@ -559,11 +539,11 @@ class InventoryViewModel @Inject constructor(
                 }.onFailure { e ->
                     Log.e(TAG, "❌ Receive PO failed: ${e.message}")
                     if (e is RecepcionYaResuelta) {
-                        // La orden abierta quedó vieja: a la lista, ya recargada (r4 #1 y #2).
+                        // La orden abierta quedó vieja («La orden cambió» o no se supo si entró): a la lista, ya recargada.
                         _selectedPurchaseOrder.value = null
                         refreshStockLevels()
                     }
-                    _errorMessage.value = if (e is RecepcionEnDuda || e is RecepcionYaResuelta) {
+                    _errorMessage.value = if (e is RecepcionYaResuelta) {
                         e.message
                     } else {
                         ServerErrorText.humanize(e.message, "Error al recibir mercancía")

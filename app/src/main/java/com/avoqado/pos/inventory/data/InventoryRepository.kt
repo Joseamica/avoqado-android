@@ -81,31 +81,8 @@ data class ReceiveItemRequest(
 )
 
 /**
- * Un «Confirmar recepcion» que todavía no tiene respuesta definitiva del SERVIDOR (hz:a66e7173:D1, familia 2a v11).
- *
- * Viaja con el mismo número (`Idempotency-Key`) en cada reintento o corrección: si el primero ya entró, el SERVIDOR contesta
- * «ya entró» y no suma otra vez. `enDuda` = algún envío con ese número terminó sin respuesta definitiva (sin red, tiempo
- * agotado, 5xx, 408, 429 o una respuesta sin el cuerpo JSON del SERVIDOR). Se guarda en el aparato antes de mandarse
- * (hz:b269897f:D1, Codex r4 #1): si la app muere, al abrirla vuelve en duda, con «Confirmar». Hay UNO por orden en la tablet,
- * sea quien sea el que entre (Codex r10 #1): con otra persona dentro, la orden sigue sin «Recibir mercancía» y el aviso dice quién
- * lo capturó (`quienNombre`); confirmarlo repite el mismo envío con el mismo número. Separarlo por persona (r8 #4) dejaba que otra
- * persona volviera a capturar lo que ya había entrado. Guarda su sucursal (Codex r11 #1): sólo se confirma desde ella; desde otra, el
- * SERVIDOR contestaría «no encontrada» sin mirar el número y la tablet la soltaría aunque hubiera entrado.
- */
-@Serializable
-data class RecepcionPendiente(
-    val poId: String,
-    val llave: String,
-    val items: List<ReceiveItemRequest>,
-    val enDuda: Boolean = false,
-    val quien: String? = null,
-    val quienNombre: String? = null,
-    val venueId: String? = null,
-)
-
-/**
- * El SERVIDOR ya resolvió ese número (409 «ya entró con otras cantidades» u «orden cambió»): la orden abierta quedó vieja.
- * La pantalla sale a la lista, ya recargada, para que nadie vuelva a confirmar con otro número (Codex 2a r4 #1 y #2).
+ * El SERVIDOR ya resolvió la recepción (409 «La orden cambió») o no se supo si entró: la orden abierta quedó vieja. La pantalla
+ * sale a la lista, ya recargada, y el mensaje dice qué pasó (hz:b269897f:D1).
  */
 class RecepcionYaResuelta(message: String) : Exception(message)
 
@@ -120,22 +97,18 @@ const val NO_SE_PUDO_RECARGAR =
 const val LA_ORDEN_CAMBIO_SIN_RECARGA =
     "Alguien más cambió esta orden mientras capturabas: se borró tu captura. " + NO_SE_PUDO_RECARGAR
 
-const val RECEPCION_DE_OTRA_SUCURSAL =
-    "Esta recepción se capturó en otra sucursal: entra a esa sucursal para confirmarla. Sigue guardada; no se suma dos veces."
+/**
+ * La respuesta se perdió (sin red, tiempo agotado, 5xx, 408, 429 o una página que no es del SERVIDOR): la tablet no guarda el envío
+ * ni lo repite. Relee la orden y la enseña como quedó (hz:b269897f:D1, camino D, founder 8-dic). Volver a capturar no suma dos veces:
+ * cada renglón lleva los «Ya recibidos» que vio quien capturó y, si el envío perdido sí entró (o entra después), el SERVIDOR contesta
+ * «La orden cambió» sin escribir.
+ */
+const val NO_SUPIMOS_SI_SE_GUARDO =
+    "No supimos si se guardó la recepción. Abre la orden y revisa «Ya recibidos»: si no aparece lo que capturaste, vuelve a capturarlo " +
+        "(no se suma dos veces)."
 
-const val ORDEN_POR_RELEER =
-    "Esta orden cambió y todavía no se pudo cargar cómo quedó: desliza la lista hacia abajo para actualizarla y vuelve a abrirla."
-
-const val RECEPCION_YA_SE_ESTA_MANDANDO =
-    "Esta recepción ya se está mandando desde esta tablet: espera a que termine."
-
-const val NO_SE_GUARDO_LA_RECEPCION =
-    "No se pudo guardar la recepción en el aparato, así que no se mandó. Vuelve a tocar «Confirmar recepcion»."
-
-/** El envío puede haber entrado o no: se reintenta con el mismo número. */
-class RecepcionEnDuda : Exception(
-    "No se pudo confirmar. Vuelve a tocar «Confirmar recepcion»: si ya entró, no se suma dos veces.",
-)
+const val NO_SUPIMOS_SIN_RECARGA =
+    "No supimos si se guardó la recepción. " + NO_SE_PUDO_RECARGAR + " Si no aparece lo que capturaste, vuelve a capturarlo (no se suma dos veces)."
 
 @Serializable
 private data class ReceivePORequest(
@@ -288,11 +261,6 @@ class InventoryRepository @Inject constructor(
     private val _purchaseOrders = MutableStateFlow<List<PurchaseOrder>>(emptyList())
     val purchaseOrders: StateFlow<List<PurchaseOrder>> = _purchaseOrders.asStateFlow()
 
-    // El SERVIDOR negó la lista de compras (4xx) y todavía no la vuelve a dar: ninguna orden se queda abierta con la copia del aparato
-    // (hz:b269897f:D1, Codex r9 #4 y r10 #5: por la lista no, una orden válida puede caer fuera de la primera página).
-    private val _comprasNegadas = MutableStateFlow(false)
-    val comprasNegadas: StateFlow<Boolean> = _comprasNegadas.asStateFlow()
-
     private val _transfers = MutableStateFlow<List<InventoryTransfer>>(emptyList())
     val transfers: StateFlow<List<InventoryTransfer>> = _transfers.asStateFlow()
 
@@ -327,7 +295,6 @@ class InventoryRepository @Inject constructor(
         rawMaterialIdSet = emptySet()
         _stockCounts.value = emptyList()
         _purchaseOrders.value = emptyList()
-        _comprasNegadas.value = false
         _transfers.value = emptyList()
         _suppliers.value = emptyList()
         _isLoading.value = false
@@ -388,10 +355,6 @@ class InventoryRepository @Inject constructor(
 
     /** Sube al cambiar de sucursal: lo que venía en camino es de la que se deja y no se aplica al llegar. */
     private val generacionDeSucursal = java.util.concurrent.atomic.AtomicLong(0)
-    private val ultimaConsultaDeCompras = java.util.concurrent.atomic.AtomicLong(0)
-    /** La última lectura de compras que publicó una lista buena, y para quién quedó la negativa (Codex r12 #4). */
-    private val ultimaCompraBuena = java.util.concurrent.atomic.AtomicLong(0)
-    @Volatile private var negadaPara: String? = null
 
     /** ¿Esta consulta es más nueva que la última aplicada? Si sí, queda anotada como la aplicada. */
     private fun java.util.concurrent.atomic.AtomicLong.avanzaA(consulta: Long): Boolean {
@@ -897,15 +860,6 @@ class InventoryRepository @Inject constructor(
     suspend fun fetchPurchaseOrders(): Result<Unit> {
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
-        // Sólo la lectura más nueva de esta sucursal publica una lista (Codex r11 #4): un 200 viejo no repone lo que un 403 vació. Un
-        // 4xx sí vale aunque llegue tarde, salvo que una lectura posterior ya haya traído una lista buena: si la más nueva falló por
-        // red, el 403 de la anterior es lo último que dijo el SERVIDOR (Codex r12 #4). La negativa se queda hasta una lectura buena
-        // (sin red no se enseña la copia del aparato); la de otra persona se olvida al leer.
-        val estaConsulta = ultimaConsultaDeCompras.incrementAndGet()
-        val sucursal = generacionDeSucursal.get()
-        fun vigente() = estaConsulta == ultimaConsultaDeCompras.get() && sucursal == generacionDeSucursal.get()
-        val quien = secureStorage.userId
-        if (negadaPara != quien) _comprasNegadas.value = false
 
         return try {
             val request = Request.Builder()
@@ -917,16 +871,10 @@ class InventoryRepository @Inject constructor(
                 response.code to (response.body?.string() ?: "")
             }
             Log.d("📦", "PO response: HTTP $responseCode, body length=${body.length}")
-            val negadaAhora = responseCode in 400..499 && sucursal == generacionDeSucursal.get() &&
-                estaConsulta > ultimaCompraBuena.get() && quien == secureStorage.userId
-            if (!vigente() && !negadaAhora) return Result.success(Unit) // ya salió una lectura más nueva: ésa publica
             if (responseCode in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<PurchaseOrdersResponse>(body)
                 val orders = result.resolved
                 _purchaseOrders.value = orders
-                ultimaCompraBuena.set(estaConsulta)
-                _comprasNegadas.value = false
-                _ordenesPorReleer.value = emptySet()
 
                 // Cache to Room
                 val entities = orders.map { it.toEntity() }
@@ -936,25 +884,13 @@ class InventoryRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Purchase orders fetch failed: HTTP $responseCode")
-                // La copia del aparato también con el SERVIDOR caído (5xx), no sólo sin red: una orden recién creada se guarda en Room
-                // y debe seguir viéndose (hz:b269897f:D1 codex r6 #5). Con un 4xx (401, 403, 404) no: la copia es por sucursal y
-                // enseñaría las órdenes que guardó otro usuario de la tablet sin permiso de verlas (Codex r7 #7).
-                // Y con el 4xx se vacía lo que ya estaba en pantalla: una copia que se cargó con un 503 no se queda (Codex r8 #5).
-                if (responseCode !in 400..499) {
-                    if (!_comprasNegadas.value) loadCachedPurchaseOrders()
-                } else {
-                    _purchaseOrders.value = emptyList()
-                    negadaPara = quien
-                    _comprasNegadas.value = true
-                }
                 Result.failure(Exception("Purchase orders HTTP $responseCode"))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Purchase orders fetch error: ${e.message}")
-            if (!vigente()) return Result.success(Unit)
             // Fall back to cached data — la UI se llena del caché, pero el fetch FALLÓ
-            // y el gate no debe sellar su reloj (spec refresco §4.3). Con la negativa del SERVIDOR en pie, no (Codex r12 #4).
-            if (!_comprasNegadas.value) loadCachedPurchaseOrders()
+            // y el gate no debe sellar su reloj (spec refresco §4.3).
+            loadCachedPurchaseOrders()
             Result.failure(e)
         }
     }
@@ -1081,67 +1017,7 @@ class InventoryRepository @Inject constructor(
         }
     }
 
-    // MARK: - Recepción con número de envío (hz:a66e7173:D1, 2a)
-
-    private val candadoDePendientes = Any()
-    private val listaDePendientes = kotlinx.serialization.builtins.ListSerializer(RecepcionPendiente.serializer())
-
-    // Las del disco vuelven EN DUDA, sin vencer nunca: la app murió sin saber si entraron (hz:b269897f:D1, Codex r4 #1). Sólo las
-    // suelta una respuesta del SERVIDOR («entró», «ya entró» o «La orden cambió», también si la orden ya se cerró): con una vigencia,
-    // al día siguiente volvía «Recibir mercancía» y recapturar lo mismo sumaba otra vez (Codex r7 #3).
-    private val _recepcionesPendientes = MutableStateFlow<Map<String, RecepcionPendiente>>(
-        try {
-            json.decodeFromString(listaDePendientes, secureStorage.recepcionesPendientesJson() ?: "[]")
-                .associate { it.poId to it.copy(enDuda = true) }
-        } catch (_: Exception) {
-            emptyMap()
-        },
-    )
-
-    /** Los envíos de «Confirmar recepcion» sin respuesta definitiva, uno por orden de compra en la tablet (Codex r10 #1). */
-    val recepcionesPendientes: StateFlow<Map<String, RecepcionPendiente>> = _recepcionesPendientes.asStateFlow()
-
-    fun recepcionPendiente(poId: String) = _recepcionesPendientes.value[poId]
-
-    // Las órdenes cuya recepción va en camino desde esta tablet, sea quien sea el que esté dentro (Codex r11 #5): el candado del
-    // ViewModel se queda con quien salió, y quien entra veía «Confirmar» encendido mientras la copia de antes seguía viajando.
-    private val _recepcionesEnVuelo = MutableStateFlow<Set<String>>(emptySet())
-
-    // Las órdenes que cambiaron («La orden cambió») sin poder leer cómo quedaron (Codex r12 #5): no se capturan sobre la copia vieja
-    // hasta que una lectura de la lista salga bien.
-    private val _ordenesPorReleer = MutableStateFlow<Set<String>>(emptySet())
-    val ordenesPorReleer: StateFlow<Set<String>> = _ordenesPorReleer.asStateFlow()
-    val recepcionesEnVuelo: StateFlow<Set<String>> = _recepcionesEnVuelo.asStateFlow()
-
-    /**
-     * Guarda en el aparato cómo quedan los envíos pendientes y sólo entonces lo publica. `false` = el disco no lo guardó y, salvo
-     * `publicarSiFalla`, nada cambia.
-     */
-    private fun cambiarPendientes(
-        publicarSiFalla: Boolean = false,
-        cambio: (Map<String, RecepcionPendiente>) -> Map<String, RecepcionPendiente>,
-    ): Boolean = synchronized(candadoDePendientes) {
-        val nuevo = cambio(_recepcionesPendientes.value)
-        if (nuevo == _recepcionesPendientes.value) return true
-        val guardado = try {
-            secureStorage.guardarRecepcionesPendientesJson(
-                // Lo que se guarda es lo que se mandó: la duda vive sólo en memoria (al abrir la app todas vuelven en duda).
-                nuevo.values.takeIf { it.isNotEmpty() }?.let { v -> json.encodeToString(listaDePendientes, v.map { it.copy(enDuda = false) }) },
-            )
-            true
-        } catch (e: Exception) {
-            Log.e("📦", "❌ Recepción pendiente sin guardar en el aparato: ${e.message}")
-            false
-        }
-        if (guardado || publicarSiFalla) _recepcionesPendientes.value = nuevo
-        guardado
-    }
-
-    // Si el disco no la suelta se suelta igual en memoria: la que quede en el disco vuelve al abrir la app con «Confirmar», y el
-    // SERVIDOR contesta «ya entró» o «La orden cambió» sin sumar.
-    private fun soltarRecepcion(poId: String, llave: String) {
-        cambiarPendientes(publicarSiFalla = true) { m -> if (m[poId]?.llave == llave) m - poId else m }
-    }
+    // MARK: - Recepción (hz:b269897f:D1, camino D)
 
     /** Reemplaza en la lista (y en Room) la orden que trae el acuse; si no se puede leer, se queda la recarga. */
     private suspend fun ponerOrdenDelAcuse(body: String) {
@@ -1158,20 +1034,15 @@ class InventoryRepository @Inject constructor(
         }
     }
 
-    // Sólo en memoria: en el disco ya está desde antes del POST, y al abrir la app vuelve en duda.
-    private fun ponerEnDuda(poId: String, llave: String) = synchronized(candadoDePendientes) {
-        _recepcionesPendientes.update { m ->
-            val p = m[poId]
-            if (p?.llave == llave) m + (poId to p.copy(enDuda = true)) else m
-        }
-    }
-
     /**
      * Receive items for a purchase order.
      *
-     * El envío pendiente se guarda ANTES de tocar la red; su número se reusa mientras no haya respuesta definitiva.
+     * Cada renglón lleva los «Ya recibidos» que vio quien capturó: el SERVIDOR los compara bajo el candado y, si la orden cambió, contesta
+     * «La orden cambió» sin escribir. Por eso la tablet no guarda el envío ni lo repite: si la respuesta se pierde, relee la orden y la
+     * enseña como quedó; volver a capturar sobre lo que ya entró choca solo (hz:b269897f:D1, camino D, founder 8-dic). El número de envío
+     * (`Idempotency-Key`) es nuevo en cada toque y sólo cubre el reintento que OkHttp hace dentro de la misma llamada.
      * @param poId Purchase order ID
-     * @param items List of items with purchaseOrderItemId and receivedQuantity
+     * @param items List of items with purchaseOrderItemId, receivedQuantity and quantityReceivedBefore
      */
     suspend fun receivePurchaseOrder(
         poId: String,
@@ -1179,41 +1050,18 @@ class InventoryRepository @Inject constructor(
     ): Result<Unit> {
         val base = venueBaseUrl()
             ?: return Result.failure(Exception("No venue selected"))
-
-        // Con un envío guardado, se repite ESE cuerpo con su número: otro cuerpo con el mismo número no se manda nunca
-        // (Codex 2a r6 #2: la hoja abierta podía cambiar el 2 por 3).
-        val previa = recepcionPendiente(poId)
-        if (previa?.venueId != null && previa.venueId != secureStorage.venueId) {
-            return Result.failure(Exception(RECEPCION_DE_OTRA_SUCURSAL))
-        }
-        val pendiente = previa ?: RecepcionPendiente(
-            poId = poId,
-            llave = java.util.UUID.randomUUID().toString(),
-            items = items,
-            enDuda = false,
-            quien = secureStorage.userId,
-            quienNombre = secureStorage.userFirstName,
-            venueId = secureStorage.venueId,
-        )
-        synchronized(candadoDePendientes) {
-            if (poId in _recepcionesEnVuelo.value) return Result.failure(Exception(RECEPCION_YA_SE_ESTA_MANDANDO))
-            _recepcionesEnVuelo.value = _recepcionesEnVuelo.value + poId
-        }
+        suspend fun noSupimos(): Result<Unit> =
+            Result.failure(RecepcionYaResuelta(if (fetchPurchaseOrders().isSuccess) NO_SUPIMOS_SI_SE_GUARDO else NO_SUPIMOS_SIN_RECARGA))
 
         return try {
-            // Sin el número guardado en el aparato no se manda (hz:b269897f:D1, Codex r4 #1): la hoja sigue abierta con lo capturado.
-            // Dentro del try: si cancelan la pantalla mientras se guarda, el catch lo deja en duda con «Confirmar» (Codex r7 #4).
-            if (previa == null && !withContext(Dispatchers.IO) { cambiarPendientes { it + (poId to pendiente) } }) {
-                return Result.failure(Exception(NO_SE_GUARDO_LA_RECEPCION))
-            }
             val requestBody = json.encodeToString(
                 ReceivePORequest.serializer(),
-                ReceivePORequest(items = pendiente.items),
+                ReceivePORequest(items = items),
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
                 .url("$base/purchase-orders/$poId/receive")
-                .header("Idempotency-Key", pendiente.llave)
+                .header("Idempotency-Key", java.util.UUID.randomUUID().toString())
                 .post(requestBody)
                 .build()
 
@@ -1231,7 +1079,6 @@ class InventoryRepository @Inject constructor(
             }
             if (code in 200..299 && exito) {
                 Log.d("📦", "✅ PO items received: $poId")
-                soltarRecepcion(poId, pendiente.llave)
                 // La orden del acuse se guarda YA: si la recarga falla, la lista no vuelve a «Recibido: 0» (r6 #1).
                 ponerOrdenDelAcuse(body)
                 fetchPurchaseOrders()
@@ -1243,48 +1090,19 @@ class InventoryRepository @Inject constructor(
             } catch (_: Exception) {
                 null
             }
-            if (delServidor == null || code in 200..299 || code >= 500 || code == 408 || code == 429) {
-                ponerEnDuda(poId, pendiente.llave)
-                return Result.failure(RecepcionEnDuda())
+            if (delServidor == null || code in 200..299 || code >= 500 || code == 408 || code == 429) return noSupimos()
+            // No entró nada: se recarga la lista y la pantalla vuelve a ella. Lo capturado se descarta y se vuelve a capturar sobre la
+            // orden al día (hz:b269897f:D1, como NetSuite y Business Central).
+            if (delServidor.optString("code") == "RECEIVE_ORDER_CHANGED") {
+                return Result.failure(RecepcionYaResuelta(if (fetchPurchaseOrders().isSuccess) LA_ORDEN_CAMBIO else LA_ORDEN_CAMBIO_SIN_RECARGA))
             }
-            when (delServidor.optString("code")) {
-                // No entró nada: se suelta el número, se recarga la lista y la pantalla vuelve a ella. Lo capturado se descarta y
-                // se vuelve a capturar sobre la orden al día (hz:b269897f:D1, como NetSuite y Business Central).
-                "RECEIVE_KEY_REUSED", "RECEIVE_ORDER_CHANGED" -> {
-                    soltarRecepcion(poId, pendiente.llave)
-                    val recargada = fetchPurchaseOrders().isSuccess
-                    if (!recargada) _ordenesPorReleer.update { it + poId }
-                    return Result.failure(
-                        RecepcionYaResuelta(
-                            when {
-                                delServidor.optString("code") != "RECEIVE_ORDER_CHANGED" ->
-                                    extractApiMessage(body, fallback = LA_ORDEN_CAMBIO) + if (recargada) "" else " $NO_SE_PUDO_RECARGAR"
-                                recargada -> LA_ORDEN_CAMBIO
-                                else -> LA_ORDEN_CAMBIO_SIN_RECARGA
-                            },
-                        ),
-                    )
-                }
-                // Un rechazo suelta el número si prueba que ese envío no entró ni va a entrar (hz:b269897f:D1, Codex r8 #3 y r9 #2), igual
-                // que el panel: sin duda previa, cualquiera (era la única copia y el SERVIDOR la rechazó); con duda, todo salvo 401 y 403,
-                // que salen antes de revisar la constancia y no dicen nada de la copia anterior: ahí el envío se queda con su
-                // «Confirmar» y el motivo. Guardarlo ante un rechazo que se repite (0.0004 t que queda en cero) dejaba la orden sin
-                // «Recibir mercancía» para siempre.
-                else -> if (!pendiente.enDuda || (code != 401 && code != 403)) {
-                    soltarRecepcion(poId, pendiente.llave)
-                    if (pendiente.enDuda) fetchPurchaseOrders()
-                }
-            }
+            // Cualquier otro rechazo del SERVIDOR: no entró; la hoja sigue abierta con lo capturado y el motivo.
             Result.failure(Exception(extractApiMessage(body, fallback = "Error al recibir mercancía ($code)")))
         } catch (e: kotlinx.coroutines.CancellationException) {
-            ponerEnDuda(poId, pendiente.llave)
             throw e
         } catch (e: Exception) {
             Log.e("📦", "❌ Receive PO error: ${e.message}")
-            ponerEnDuda(poId, pendiente.llave)
-            Result.failure(RecepcionEnDuda())
-        } finally {
-            synchronized(candadoDePendientes) { _recepcionesEnVuelo.value = _recepcionesEnVuelo.value - poId }
+            noSupimos()
         }
     }
 
