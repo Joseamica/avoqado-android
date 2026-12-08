@@ -79,8 +79,6 @@ sealed interface KioskContent {
         val openPanelId: String? = null,
         /** La clase listada: el código se pide y se confirma para ESTA (Codex r4 #3). */
         val classSessionId: String? = null,
-        /** Llegadas viejas de la cola que el SERVIDOR todavía no tiene: se rotulan «por subir» y no suman al contador. */
-        val porSubir: Set<String> = emptySet(),
     ) : KioskContent
 
     /**

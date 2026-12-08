@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,6 +41,9 @@ fun CancelReservationSheet(
     LaunchedEffect(state.justCompletedAction) {
         if (state.justCompletedAction == ReservationAction.CANCEL) onDismiss()
     }
+    // D6 · B (Codex A2 #3 y #4): si la reserva ya no se puede cancelar (otra recepción la canceló, o ya llegó), el botón se apaga y
+    // la hoja se queda abierta con su aviso; antes se cerraba sola y el aviso se perdía.
+    val yaNoSePuede = state.reservation?.let { !ReservationStateMachine.canExecute(it.status, ReservationAction.CANCEL) } == true
 
     AvoqadoModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
@@ -67,10 +71,11 @@ fun CancelReservationSheet(
             )
             // A failed cancel used to be invisible: state.error was set on this
             // sheet's VM instance but never rendered — the button just reverted.
+            // D6: sin red o «no sabemos si se guardó» es un aviso neutro, nunca en rojo.
             state.error?.let { err ->
                 Text(
                     err,
-                    color = MaterialTheme.colorScheme.error,
+                    color = if (state.errorSinRed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(top = 8.dp),
                 )
@@ -83,13 +88,13 @@ fun CancelReservationSheet(
                         ReservationRepository.ActionPayload.Cancel(reason.takeIf { it.isNotBlank() }),
                     )
                 },
-                enabled = state.pendingAction != ReservationAction.CANCEL,
+                enabled = state.pendingAction == null && !yaNoSePuede,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 shape = RoundedCornerShape(50),
             ) {
                 Text(
-                    if (state.pendingAction == ReservationAction.CANCEL) "Cancelando..." else "Confirmar cancelación",
+                    if (state.pendingAction == ReservationAction.CANCEL) GUARDANDO else "Confirmar cancelación",
                 )
             }
             Spacer(Modifier.padding(8.dp))
