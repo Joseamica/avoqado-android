@@ -237,9 +237,11 @@ class CandadoDePantalla internal constructor(
                 fuente.siLaVersionSigue(sesion.sid, v!!.pinVersion) { abierta = abrir(sesion) }
                 abierta?.let { return conElDedo(sesion, dedo, pin, sesion.staffId, it) }
             }
-            // 2. El SERVIDOR, con la MISMA preparación de «Cambiar usuario» antes de un posible relevo.
-            val pendientes = fuente.sinEnviarParaElRelevo() + fuente.cobrosSinDesenlace()
-            val puedeRelevo = pendientes == 0
+            // 2. El SERVIDOR, con la MISMA preparación de «Cambiar usuario» antes de un posible relevo. Con la huella de la titular el
+            // SERVIDOR nunca releva: ni se cuenta lo sin enviar ni se prepara (sólo la hacía esperar).
+            val conSuHuella = deLaCajita != null && deLaCajita.huella.staffId == sesion.staffId
+            val pendientes = if (conSuHuella) 0 else fuente.sinEnviarParaElRelevo() + fuente.cobrosSinDesenlace()
+            val puedeRelevo = !conSuHuella && pendientes == 0
             if (puedeRelevo) fuente.prepararRelevo()
             return when (val r = fuente.destapar(pin, puedeRelevo, dedo.huellaDelPin())) {
                 is RespuestaDelServidor.Abierto -> {
@@ -268,8 +270,10 @@ class CandadoDePantalla internal constructor(
                 }
                 RespuestaDelServidor.Incorrecto -> if (deLaCajita == null) fallo(sesion, PIN_INCORRECTO) else {
                     // Con huella, el SERVIDOR sólo contesta esto en el corte del relevo (la titular tiene operaciones sin enviar, Codex
-                    // r2 #13): el PIN sigue siendo de esa persona. Se dice el corte y la cajita no se toca.
-                    _estado.update { it.copy(error = textoDelRelevo(fuente.nombre(), pendientes) ?: PIN_INCORRECTO) }
+                    // r2 #13): el PIN sigue siendo de esa persona. Se dice el corte arriba, en su aviso (no se repite abajo), y la cajita
+                    // no se toca.
+                    val relevo = textoDelRelevo(fuente.nombre(), pendientes)
+                    _estado.update { if (relevo != null) it.copy(avisoDelRelevo = relevo) else it.copy(error = PIN_INCORRECTO) }
                     ResultadoDelDestape.SIGUE_TAPADA
                 }
                 is RespuestaDelServidor.Mensaje -> {

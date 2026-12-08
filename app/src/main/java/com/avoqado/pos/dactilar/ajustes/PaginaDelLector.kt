@@ -132,7 +132,7 @@ private fun EnReposo(e: EstadoDeLaPaginaDelLector, paso: PasoDelLector, vm: Pagi
             item { PrimaryButton(text = T.ACTIVAR, onClick = vm::activar, enabled = !e.ocupado, isLoading = e.ocupado) }
         }
         if (e.listaSinGuardar) item { Text(T.NO_SE_GUARDA_EN_LA_COMPUTADORA, color = MaterialTheme.colorScheme.error) }
-        e.aviso?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+        e.aviso?.let { item { AvisoDeLaPagina(it) } }
     }
 }
 
@@ -176,7 +176,7 @@ private fun EligiendoPersona(e: EstadoDeLaPaginaDelLector, paso: PasoDelLector.E
             }
         }
         if (paso.hayMas) item { TextButton(onClick = vm::verMas, enabled = !e.ocupado) { Text(T.VER_MAS) } }
-        e.aviso?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+        e.aviso?.let { item { AvisoDeLaPagina(it) } }
         item { TextButton(onClick = vm::cancelarAlta) { Text(T.CANCELAR) } }
     }
 }
@@ -196,7 +196,12 @@ private fun Permiso(paso: PasoDelLector.Permiso, ocupado: Boolean, vm: PaginaDel
     ) {
         Text(paso.texto, style = MaterialTheme.typography.bodyMedium)
         Text(T.escribeTuPin(paso.persona.nombre), style = MaterialTheme.typography.titleSmall)
-        PinPadView(pin = pin, onPinChange = { pin = it }, leerPin = { pin }, compact = true, onConfirmar = aceptar, aviso = paso.aviso)
+        // El teclado pinta su aviso en rojo: lo que no es un error (sin internet) va arriba, en el color de siempre.
+        paso.aviso?.takeUnless(T::esUnError)?.let { AvisoDeLaPagina(it) }
+        PinPadView(
+            pin = pin, onPinChange = { pin = it }, leerPin = { pin }, compact = true, onConfirmar = aceptar,
+            aviso = paso.aviso?.takeIf(T::esUnError),
+        )
         PrimaryButton(text = T.ACEPTAR, onClick = aceptar, enabled = pin.length in 4..10 && !ocupado, isLoading = ocupado, fullWidth = true)
         TextButton(onClick = vm::cancelarAlta) { Text(T.CANCELAR) }
     }
@@ -245,6 +250,11 @@ private fun Aviso(texto: String, reintentar: (() -> Unit)?, cerrar: String, alCe
         TextButton(onClick = alCerrar) { Text(cerrar) }
     }
 }
+
+/** Sin internet es un estado normal, no un error (todo-funciona-sin-red.md): se pinta en el color de siempre; un error, en rojo. */
+@Composable
+private fun AvisoDeLaPagina(texto: String) =
+    Text(texto, color = if (T.esUnError(texto)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 private fun Secundario(texto: String) =

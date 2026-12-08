@@ -15,5 +15,8 @@ object ParametrosDactilares {
     const val REFRESCO_MS = 60_000L
     const val REFRESCO_AL_FALLAR_MS = 30_000L
     const val REINTENTOS_LISTA_VIEJA = 3
+
+    /** La llave del alta vale 3 min en el SERVIDOR desde «empezar» (`llaveDeAlta.ts`); la caja la da por vencida 10 s antes. */
+    const val PLAZO_DEL_ALTA_MS = 3 * 60_000L - 10_000L
     const val FORMATO = "sourceafis-3.18.1-cbor"
 }

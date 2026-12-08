@@ -37,10 +37,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.dactilar.DedoAPin
 import com.avoqado.pos.dactilar.DelDedo
+import com.avoqado.pos.dactilar.EscuchaDelDedo
 import com.avoqado.pos.dactilar.Prioridad
 import com.avoqado.pos.dactilar.TecladoConHuella
 import com.avoqado.pos.dactilar.alTeclado
+import com.avoqado.pos.dactilar.rememberDelDedo
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -70,9 +73,31 @@ fun PantallaDelCandado(
     onCerrarAviso: () -> Unit,
     venueId: String? = null,
 ) {
+    val dactilar = rememberDelDedo(venueId)
+    PantallaDelCandado(
+        estado, encabezado, avisoDeSesion, onEntrar, onCerrarSesion, onCerrarAviso, venueId, dactilar?.first, dactilar?.second,
+    )
+}
+
+/** El mismo, con el lector y [DedoAPin] dados (las pruebas de escritorio los arman sin la app). */
+@Composable
+internal fun PantallaDelCandado(
+    estado: EstadoDelCandado,
+    encabezado: String,
+    avisoDeSesion: String?,
+    onEntrar: suspend (pin: String, dedo: DelDedo?) -> Unit,
+    onCerrarSesion: () -> Unit,
+    onCerrarAviso: () -> Unit,
+    venueId: String?,
+    escucha: EscuchaDelDedo?,
+    dedoAPin: DedoAPin?,
+) {
     var pin by remember { mutableStateOf("") }
     // La «Primera vez» de quien puso el dedo: viaja con lo que teclee después (se queda hasta otro dedo).
     var primeraVez by remember { mutableStateOf<DelDedo.PrimeraVez?>(null) }
+    // La «Primera vez» borra el aviso del intento anterior, como las hojas de «Cambiar usuario» y del gerente; lo que diga el
+    // siguiente envío se vuelve a enseñar.
+    var sinAvisoViejo by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val enEspera = estado.esperaSegundos > 0
     // Con la espera de 3 PIN rechazados, dígitos, dedo y «Entrar» en gris con la cuenta regresiva; «Cerrar sesión» siempre activo.
@@ -82,6 +107,7 @@ fun PantallaDelCandado(
         if (ocupado) return@enviarPin
         // Se manda el PIN que se confirmó y se borra de la pantalla en el mismo toque (como «Cambiar usuario»).
         pin = ""
+        sinAvisoViejo = false
         scope.launch { onEntrar(confirmado, dedo) }
     }
     val entrar: () -> Unit = entrar@{
@@ -136,9 +162,16 @@ fun PantallaDelCandado(
             }
             Box(modifier = Modifier.alpha(if (enEspera) 0.38f else 1f)) {
                 TecladoConHuella(
+                    escucha = escucha,
+                    dedoAPin = dedoAPin,
                     venueId = venueId,
                     prioridad = Prioridad.CANDADO,
-                    alDedo = { dedo -> dedo.alTeclado(ocupado, enviarPin) { primeraVez = it } },
+                    alDedo = { dedo ->
+                        dedo.alTeclado(ocupado, enviarPin) {
+                            primeraVez = it
+                            sinAvisoViejo = true
+                        }
+                    },
                     pin = pin,
                     leerPin = { pin },
                     onPinChange = { if (!estado.enviando && !enEspera) pin = it },
@@ -146,7 +179,7 @@ fun PantallaDelCandado(
                     minLength = 4,
                     compact = true,
                     onConfirmar = entrar,
-                    aviso = if (enEspera) null else estado.error,
+                    aviso = if (enEspera || sinAvisoViejo) null else estado.error,
                 )
             }
             Spacer(Modifier.height(AvoqadoTheme.spacing.md))

@@ -20,11 +20,13 @@ class RegistroDeTomas(private val comparador: ComparadorDeHuellas) {
     private val aceptadas = mutableListOf<ByteArray>()
     private var toques = 0
 
-    fun agregar(plantilla: ByteArray): Paso {
+    /** [plantilla] null: una toma que no pasó la prueba de calidad. No entra, pero cuenta para el tope (Codex windows r1 #9). */
+    fun agregar(plantilla: ByteArray?): Paso {
         toques++
-        val contraLaToma = comparador.contra(plantilla)
-        val entra = aceptadas.all { contraLaToma(it) >= UMBRAL_ENTRE_TOMAS }
-        if (entra) aceptadas += plantilla
+        val entra = plantilla != null && comparador.contra(plantilla).let { contraLaToma ->
+            aceptadas.all { contraLaToma(it) >= UMBRAL_ENTRE_TOMAS }
+        }
+        if (entra && plantilla != null) aceptadas += plantilla
         return when {
             aceptadas.size >= TOMAS -> Paso.Lista(aceptadas.toList())
             toques >= TOQUES_MAXIMOS -> Paso.SinSuerte

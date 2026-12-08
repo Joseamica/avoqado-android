@@ -6,6 +6,7 @@ import com.avoqado.pos.core.data.network.OverrideResult
 import com.avoqado.pos.core.data.network.PermissionOverrideRepository
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.dactilar.AlmacenDactilar
 import com.avoqado.pos.dactilar.AlmacenEnMemoria
 import com.avoqado.pos.dactilar.AltaEmpezada
 import com.avoqado.pos.dactilar.AltaGuardada
@@ -38,10 +39,12 @@ import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,10 +79,10 @@ class PaginaDelLectorViewModelTest {
         }
     }
 
-    /** Dos plantillas se parecen (90) sólo si son del mismo dedo. */
+    /** Dos plantillas se parecen (90) sólo si son del mismo dedo. La toma [MALA] no se reconoce ni a sí misma (no pasa la calidad). */
     private class ComparadorDePrueba : ComparadorDeHuellas {
         override fun plantilla(img: ImagenDeHuella): ByteArray = byteArrayOf(img.pixeles[0])
-        override fun contra(sonda: ByteArray): (ByteArray) -> Double = { b -> if (sonda[0] == b[0]) 90.0 else 0.0 }
+        override fun contra(sonda: ByteArray): (ByteArray) -> Double = { b -> if (sonda[0] == b[0] && sonda[0] != MALA) 90.0 else 0.0 }
     }
 
     private val v1 = "v1"
@@ -239,13 +242,12 @@ class PaginaDelLectorViewModelTest {
         vm.abrir()
         vm.registrar()
         vm.elegir(uno)
+        vm.aceptar("9999")
         val prompt = vm.estado.value.autorizacion!!
         assertEquals("teams:update", prompt.permission)
         assertEquals(TextosDelLector.REGISTRAR, prompt.actionLabel)
         assertTrue(vm.autorizar("5555", null) is OverrideResult.Granted)
-        assertEquals(Permiso(uno, permiso.texto), paso)
 
-        vm.aceptar("9999")
         assertEquals(Permiso(uno, permiso.texto, aviso = "Ese no es el PIN de Uno."), paso)
         assertNull("no pide otra autorización", vm.estado.value.autorizacion)
 
@@ -261,9 +263,9 @@ class PaginaDelLectorViewModelTest {
         vm.abrir()
         vm.registrar()
         vm.elegir(uno)
-        vm.autorizar("5555", null)
 
         vm.aceptar("1234")
+        vm.autorizar("5555", null)
 
         assertEquals(
             Permiso(uno, permiso.texto, aviso = "La autorización venció. Pide otra vez que autorice un gerente."),
@@ -284,9 +286,9 @@ class PaginaDelLectorViewModelTest {
         vm.abrir()
         vm.registrar()
         vm.elegir(uno)
-        vm.autorizar("5555", null)
 
         vm.aceptar("1234")
+        vm.autorizar("5555", null)
         assertEquals(Permiso(uno, "Aviso nuevo", aviso = "El aviso cambió. Léelo otra vez."), paso)
 
         vm.aceptar("1234")
@@ -534,5 +536,187 @@ class PaginaDelLectorViewModelTest {
         pantalla.scheduler.runCurrent()
 
         assertTrue(vm.estado.value.eligeLector)
+    }
+
+    // -- ola de arreglos B (hz:45c542ef:D1) --
+
+    private fun pasaElTiempo(ms: Long) {
+        pantalla.scheduler.advanceTimeBy(ms)
+        pantalla.scheduler.runCurrent()
+    }
+
+    @Test fun `salir con Activar en vuelo no suelta el boton y al volver no se activa dos veces`() {
+        // Codex windows r1 #8: salir soltaba «ocupado»; al volver, otro «Activar» salía con el primero en vuelo.
+        caja.value = EstadoDeLaCaja.SinActivar
+        val enVuelo = CompletableDeferred<RespuestaDactilar<Unit>>()
+        coEvery { repo.activarCaja(v1, null) } coAnswers { enVuelo.await() }
+        vm.abrir()
+        vm.activar()
+        assertTrue(vm.estado.value.ocupado)
+
+        vm.salir()
+        assertTrue("Activar sigue en vuelo", vm.estado.value.ocupado)
+        vm.abrir()
+        vm.activar()
+
+        coVerify(exactly = 1) { repo.activarCaja(any(), any()) }
+        enVuelo.complete(Bien(Unit))
+        assertFalse(vm.estado.value.ocupado)
+    }
+
+    @Test fun `al vencer la llave en las tomas suelta el lector, borra todo y dice que empiece otra vez`() {
+        // Codex windows r1 #9: la llave del SERVIDOR vale 3 min desde «empezar»; la página seguía tomando y con el lector apartado.
+        hastaLasTomas()
+        lector.dedos.trySend(7)
+        assertEquals(Tomas(uno, llevas = 1), paso)
+        pasaElTiempo(2 * 60_000L)
+        assertEquals("antes del plazo sigue tomando", Tomas(uno, llevas = 1), paso)
+
+        pasaElTiempo(60_000L)
+
+        assertEquals(PasoDelLector.Error("Se venció el registro. Empieza otra vez.", puedeReintentar = false), paso)
+        assertFalse("ni PIN ni plantillas en memoria", vm.algoDeLaAltaEnMemoria())
+        val tomas = lector.tomas.get()
+        lector.dedos.trySend(7)
+        assertEquals("ya nadie toma: el lector está suelto", tomas, lector.tomas.get())
+        coVerify(exactly = 0) { repo.guardarAlta(any(), any(), any(), any()) }
+    }
+
+    @Test fun `las tomas que no pasan la prueba de calidad cuentan para el tope de toques`() {
+        hastaLasTomas()
+        lector.dedos.trySend(7)
+        assertEquals(Tomas(uno, llevas = 1), paso)
+
+        repeat(ParametrosDactilares.TOQUES_MAXIMOS - 1) { lector.dedos.trySend(MALA.toInt()) }
+
+        assertEquals("al toque 12 sin juntar 6 se empieza otra vez", Tomas(uno, llevas = 0, aviso = TextosDelLector.NO_PUDE_REGISTRAR), paso)
+    }
+
+    @Test fun `una busqueda que llega despues de elegir no regresa a la lista de personas`() {
+        vm.abrir()
+        vm.registrar()
+        vm.buscar("Un")   // sale tras la pausa de la búsqueda
+        vm.elegir(uno)
+        assertEquals(Permiso(uno, permiso.texto), paso)
+
+        pasaElTiempo(1_000L)
+
+        assertEquals(Permiso(uno, permiso.texto), paso)
+        coVerify(exactly = 1) { repo.personas(any(), any(), any()) }
+    }
+
+    @Test fun `Esc en Empezando o Guardando no corta lo que ya va al SERVIDOR`() {
+        val empezando = CompletableDeferred<RespuestaDactilar<AltaEmpezada>>()
+        coEvery { repo.empezarAlta(v1, "sv-uno", any(), permiso, any()) } coAnswers { empezando.await() }
+        val guardando = CompletableDeferred<RespuestaDactilar<AltaGuardada>>()
+        coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } coAnswers { guardando.await() }
+        descargas += { lista(1, huella("uno", "Uno Prueba", dedo = 7)); true }
+        vm.abrir()
+        vm.registrar()
+        vm.elegir(uno)
+        vm.aceptar("1234")
+        assertEquals(PasoDelLector.Empezando, paso)
+
+        assertTrue("Esc no sale de la página", vm.regresar())
+        assertEquals(PasoDelLector.Empezando, paso)
+        empezando.complete(Bien(alta))
+        assertEquals(Tomas(uno, llevas = 0), paso)
+
+        seisTomas()
+        assertEquals(PasoDelLector.Guardando, paso)
+        assertTrue(vm.regresar())
+        assertEquals(PasoDelLector.Guardando, paso)
+        guardando.complete(Bien(guardada))
+
+        assertEquals(PasoDelLector.Listo("Uno Prueba"), paso)
+    }
+
+    @Test fun `sin internet no se pinta como error y un error de verdad si`() {
+        assertFalse(TextosDelLector.esUnError(TextosDelLector.SIN_INTERNET))
+        assertTrue(TextosDelLector.esUnError(TextosDelLector.AUTORIZACION_VENCIDA))
+        assertTrue(TextosDelLector.esUnError("Ese no es el PIN de Uno."))
+    }
+
+    @Test fun `al volver a abrir la pagina ya no se fuerza la autorizacion`() {
+        caja.value = EstadoDeLaCaja.SinActivar
+        coEvery { repo.activarCaja(v1, null) } returnsMany listOf(RespuestaDactilar.SinPermiso, Bien(Unit))
+        vm.abrir()
+        vm.activar()
+        assertEquals(TextosDelLector.AUTORIZACION_VENCIDA, vm.estado.value.aviso)
+        vm.activar()
+        assertNotNull("mientras sigue abierta, se pide al gerente", vm.estado.value.autorizacion)
+        vm.cancelarAutorizacion()
+
+        vm.salir()
+        vm.abrir()
+        vm.activar()
+
+        assertNull(vm.estado.value.autorizacion)
+        coVerify(exactly = 2) { repo.activarCaja(v1, null) }
+    }
+
+    @Test fun `al volver a abrir la pagina no reaparece Huella quitada`() {
+        val dos = huella("dos", "Dos Prueba", dedo = 9)
+        lista(1, dos)
+        coEvery { repo.quitar(v1, "sv-dos", "rev-dos", null) } returns Bien(Quitada(quitada = true))
+        vm.abrir()
+        vm.pedirQuitar(dos)
+        vm.confirmarQuitar()
+        assertTrue(vm.estado.value.quitada)
+
+        vm.salir()   // antes de que el aviso se fuera solo
+        vm.abrir()
+
+        assertFalse(vm.estado.value.quitada)
+    }
+
+    @Test fun `sin teams update la autorizacion se pide al tocar Aceptar y no al elegir persona`() = runBlocking {
+        sesionPuede = false
+        vm.abrir()
+        vm.registrar()
+
+        vm.elegir(uno)
+
+        assertNull("elegir no abre el teclado del gerente", vm.estado.value.autorizacion)
+        assertEquals(Permiso(uno, permiso.texto), paso)
+        vm.aceptar("1234")
+        assertEquals(TextosDelLector.REGISTRAR, vm.estado.value.autorizacion?.actionLabel)
+        coVerify(exactly = 0) { repo.empezarAlta(any(), any(), any(), any(), any()) }
+        vm.autorizar("5555", null)
+        assertEquals(Tomas(uno, llevas = 0), paso)
+        coVerify { repo.empezarAlta(v1, "sv-uno", "1234", permiso, "tok") }
+    }
+
+    @Test fun `abrir y elegir el lector leen y escriben el almacen fuera del hilo de pantalla`() {
+        // Ola A, inquietud 4: en WINDOWS el almacén es DPAPI.
+        val enTrabajo = ThreadLocal<Boolean>()
+        val enPantalla = mutableListOf<String>()
+        every { repo.revisarCaja(v1) } answers { if (enTrabajo.get() != true) enPantalla += "revisarCaja" }
+        every { repo.estaActivada(v1) } answers {
+            if (enTrabajo.get() != true) enPantalla += "estaActivada"
+            true
+        }
+        val vigilado = object : AlmacenDactilar by almacen {
+            override fun escribir(llave: String, valor: String?): Boolean {
+                if (enTrabajo.get() != true) enPantalla += "escribir $llave"
+                return almacen.escribir(llave, valor)
+            }
+        }
+        val vm = PaginaDelLectorViewModel(
+            repo, sinc, huellas, lector, comparador, escucha, vigilado, conectividad, autorizaciones, roles, sesion,
+            mockk(relaxed = true), enTrabajo.asContextElement(true),
+        )
+
+        vm.abrir()
+        vm.elegirLector("1-2")
+
+        assertEquals(emptyList<String>(), enPantalla)
+        assertEquals("1-2", almacen.leer("lector:ruta"))
+        assertEquals("1-2", vm.estado.value.rutaElegida)
+        verify { repo.revisarCaja(v1) }
+    }
+
+    private companion object {
+        const val MALA: Byte = 99
     }
 }

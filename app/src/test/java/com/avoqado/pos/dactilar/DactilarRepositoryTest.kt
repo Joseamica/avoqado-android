@@ -11,7 +11,11 @@ import com.avoqado.pos.dactilar.RespuestaDactilar.SinPermiso
 import com.avoqado.pos.dactilar.RespuestaDactilar.SinRed
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -32,6 +36,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -234,6 +239,28 @@ class DactilarRepositoryTest {
 
         assertEquals("nuevo", almacen.leer(LlavesDactilares.caja(v1)))
         assertEquals(EstadoDeLaCaja.Activada, repo.caja.value)
+    }
+
+    @Test fun `dos activaciones van de una en una y queda el secreto que el SERVIDOR dio al último`() = runBlocking {
+        // Codex windows r1 #8: con dos «Activar» en vuelo (dos aperturas de la página), la respuesta de la primera llegaba después y
+        // pisaba el secreto de la segunda, que es el único que el SERVIDOR reconoce.
+        val soltarLaPrimera = CountDownLatch(1)
+        s.contesta {
+            soltarLaPrimera.await(5, TimeUnit.SECONDS)
+            ServidorDeHuellas.bien("""{"activadaAt":"2026-12-07T10:00:00.000Z","secreto":"primero"}""")
+        }
+        s.contesta(ServidorDeHuellas.bien("""{"activadaAt":"2026-12-07T10:00:01.000Z","secreto":"segundo"}"""))
+
+        val primera = async(Dispatchers.IO) { repo.activarCaja(v1, "tok-1") }
+        s.pedido()
+        val segunda = async(Dispatchers.IO) { repo.activarCaja(v1, "tok-2") }
+        val dosEnVuelo = withTimeoutOrNull(1_000) { while (s.servidor.requestCount < 2) delay(10) } != null
+        soltarLaPrimera.countDown()
+
+        assertFalse("nunca dos activaciones en vuelo", dosEnVuelo)
+        assertEquals(Bien(Unit), primera.await())
+        assertEquals(Bien(Unit), segunda.await())
+        assertEquals("segundo", almacen.leer(LlavesDactilares.caja(v1)))
     }
 
     @Test fun `activar sin poder guardar el secreto lo dice, y con el almacén sin abrir ni se pide`() = runBlocking {

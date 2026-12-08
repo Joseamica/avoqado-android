@@ -137,6 +137,9 @@ class DactilarRepository internal constructor(
 
     private val secretos = Mutex()
 
+    /** Una activación a la vez, también desde dos aperturas de la página (Codex windows r1 #8). */
+    private val activaciones = Mutex()
+
     /** El último rechazo fue `HUELLA_NO_DISPONIBLE` y nadie ha contestado bien desde entonces. */
     @Volatile
     private var servidorSinHuellas = false
@@ -161,9 +164,13 @@ class DactilarRepository internal constructor(
     /**
      * El SERVIDOR le da a esta caja un secreto nuevo (el anterior deja de valer). Con el almacén sin abrir ni se pide: el secreto nuevo
      * no se podría guardar y la caja se quedaría sin ninguno. El secreto se guarda aunque la sesión haya cambiado mientras tanto: la
-     * activación ya quedó en el SERVIDOR y sólo esta caja lo tiene.
+     * activación ya quedó en el SERVIDOR y sólo esta caja lo tiene. Van de una en una: con dos en vuelo, la respuesta tardía de la
+     * primera pisaba el secreto de la segunda, el único que el SERVIDOR reconoce.
      */
-    suspend fun activarCaja(venueId: String, override: String?): RespuestaDactilar<Unit> {
+    suspend fun activarCaja(venueId: String, override: String?): RespuestaDactilar<Unit> =
+        activaciones.withLock { activarYa(venueId, override) }
+
+    private suspend fun activarYa(venueId: String, override: String?): RespuestaDactilar<Unit> {
         if (!almacen.disponible) return NO_SE_PUDO_GUARDAR
         val epoca = almacen.epoca()
         return when (val r = llamar(venueId, mandarSecreto = false) { api.activarCajaDactilar(venueId, override) }) {

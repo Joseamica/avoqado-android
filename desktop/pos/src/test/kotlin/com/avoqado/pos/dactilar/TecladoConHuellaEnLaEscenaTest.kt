@@ -24,7 +24,11 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.avoqado.escritorio.ContextoDeEscritorio
 import com.avoqado.escritorio.configuracionDeAndroid
+import com.avoqado.pos.bloqueo.Armado
+import com.avoqado.pos.bloqueo.EstadoDelCandado
+import com.avoqado.pos.bloqueo.PantallaDelCandado
 import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.timeclock.presentation.PinPadView
 import kotlinx.coroutines.CoroutineScope
@@ -191,5 +195,29 @@ class TecladoConHuellaEnLaEscenaTest {
         listOf("4", "3", "2", "1").forEach { onNodeWithText(it).performClick() }
         assertEquals("4321", pin.value)
         assertTrue(onAllNodesWithText(ponTuDedo).fetchSemanticsNodes().isEmpty(), "el «Hola» reemplaza a «Pon tu dedo»")
+    }
+
+    @Test fun `en el candado la primera vez borra el aviso del intento anterior`() = runComposeUiTest {
+        // Revisión de 6c (SE VE): las hojas de «Cambiar usuario» y del gerente ya lo borraban; el candado lo dejaba bajo el «Hola».
+        val caja = Caja(EstadoDelLector.Listo)
+        setContent {
+            Escena {
+                CompositionLocalProvider(LocalEsEscritorio provides true) {
+                    PantallaDelCandado(
+                        estado = EstadoDelCandado(armado = Armado.ARMADO, tapada = true, nombre = "Ana López", error = "PIN incorrecto"),
+                        encabezado = "Pantalla bloqueada · Local", avisoDeSesion = null, onEntrar = { _, _ -> },
+                        onCerrarSesion = {}, onCerrarAviso = {}, venueId = "v1", escucha = caja.escucha, dedoAPin = caja.dedoAPin,
+                    )
+                }
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(ponTuDedo).fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithText("PIN incorrecto").assertCountEquals(1)
+
+        caja.lector.dedos.trySend(1)   // Persona Uno, sin su PIN en esta caja: su «Primera vez»
+
+        val hola = "Hola, Persona. Primera vez con tu huella en esta caja: escribe tu PIN"
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(hola).fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithText("PIN incorrecto").assertCountEquals(0)
     }
 }

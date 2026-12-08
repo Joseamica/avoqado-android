@@ -80,6 +80,7 @@ object TextosDelLector {
     const val ENTENDIDO = "Entendido"
     const val AUTORIZACION_VENCIDA = "La autorización venció. Pide otra vez que autorice un gerente."
     const val NO_SE_PUDO_GUARDAR = "No se pudo guardar. Intenta otra vez."
+    const val SE_VENCIO = "Se venció el registro. Empieza otra vez."
 
     fun pila(nombre: String) = nombre.trim().substringBefore(' ')
     fun escribeTuPin(nombre: String) = "${pila(nombre)}, escribe tu PIN para aceptar"
@@ -90,12 +91,15 @@ object TextosDelLector {
     fun quitarLaHuellaDe(nombre: String) = "¿Quitar la huella de ${pila(nombre)}?"
     const val EN_TODAS_LAS_CAJAS = "En todas las cajas tendrá que entrar con su PIN."
 
+    /** Si [aviso] se pinta con el color de error. Sin internet es un estado normal, no un error (todo-funciona-sin-red.md). */
+    fun esUnError(aviso: String) = aviso != SIN_INTERNET
+
     /** Lo que el buscador de Ajustes encuentra (sin los que llevan un nombre). */
     val fijos = listOf(
         CONECTADO, NO_VEO_EL_LECTOR, FALTA_EL_CONTROLADOR, ELIGE_EL_LECTOR, RUTA_CAMBIANTE, SIN_ACTIVAR, ACTIVAR, CON_HUELLA,
         NADIE_CON_HUELLA, REGISTRAR, QUITAR, HUELLA_QUITADA, YA_HABIA_CAMBIADO, NO_SE_GUARDA_EN_LA_COMPUTADORA, SIN_INTERNET, BUSCAR,
         VER_MAS, YA_TIENE_HUELLA, ACEPTAR, CANCELAR, NO_PUDE_REGISTRAR, SE_PARECE, GUARDANDO, SIN_RED_AL_GUARDAR, REINTENTAR,
-        ENTENDIDO, AUTORIZACION_VENCIDA, NO_SE_PUDO_GUARDAR, EN_TODAS_LAS_CAJAS,
+        ENTENDIDO, AUTORIZACION_VENCIDA, NO_SE_PUDO_GUARDAR, SE_VENCIO, EN_TODAS_LAS_CAJAS,
     )
 }
 
@@ -220,11 +224,11 @@ class PaginaDelLectorViewModel internal constructor(
         var lista: List<ByteArray>? = null          // las seis que se mandan
         var plantillas: List<String>? = null        // las mismas en base64, para «Reintentar» sin pedir el dedo
         var version = 0                              // la versión de la lista con que se compararon
+        var vencida = false                          // la llave del SERVIDOR ya no vale ([contarElPlazo])
     }
 
     /** Lo que espera la autorización del gerente. */
     private sealed interface Pendiente {
-        data class Elegir(val persona: PersonaParaRegistrar) : Pendiente
         data object Empezar : Pendiente
         data object Activar : Pendiente
         data class Quitar(val huella: HuellaDeLaSucursal) : Pendiente
@@ -244,6 +248,9 @@ class PaginaDelLectorViewModel internal constructor(
     private var vigilancia: Job? = null
     private var busqueda: Job? = null
 
+    /** «Activar» o «Quitar» en vuelo: salir de la página no suelta el botón mientras tanto (Codex windows r1 #8). */
+    private var accion: Job? = null
+
     /** La autorización del gerente: de un uso (vive 60 s); en el alta, un PIN equivocado no la gasta. */
     private var token: String? = null
     private var pendiente: Pendiente? = null
@@ -259,8 +266,8 @@ class PaginaDelLectorViewModel internal constructor(
         olvidarLaAlta()
         val v = secureStorage.venueId
         venueId = v
-        if (v != null) repo.revisarCaja(v)
-        _estado.update { it.copy(paso = base(), aviso = null) }
+        forzarAutorizacion = false   // lo que dijo el SERVIDOR la vez pasada se vuelve a preguntar
+        _estado.update { it.copy(paso = base(), aviso = null, quitada = false) }
         vigilancia?.cancel()
         vigilancia = viewModelScope.launch {
             launch {
@@ -282,7 +289,8 @@ class PaginaDelLectorViewModel internal constructor(
                     }
                 }
             }
-            if (v != null && repo.estaActivada(v)) sinc.pedirAhora(v)
+            // El almacén es DPAPI en WINDOWS: fuera del hilo de pantalla. Lo que cambie en la caja llega por `repo.caja`, arriba.
+            if (v != null && withContext(trabajo) { repo.revisarCaja(v); repo.estaActivada(v) }) sinc.pedirAhora(v)
         }
     }
 
@@ -293,13 +301,18 @@ class PaginaDelLectorViewModel internal constructor(
         busqueda?.cancel()
         olvidarLaAlta()
         pendiente = null
-        _estado.update { it.copy(paso = base(), aviso = null, ocupado = false, autorizacion = null, porQuitar = null) }
+        val enVuelo = accion?.isActive == true
+        _estado.update { it.copy(paso = base(), aviso = null, ocupado = enVuelo, autorizacion = null, porQuitar = null) }
     }
 
-    /** «←», Atrás o Esc a media alta: vuelve a la lista (borrando la alta). false si ya estaba en la lista. */
+    /**
+     * «←», Atrás o Esc a media alta: vuelve a la lista (borrando la alta). false si ya estaba en la lista. En «Empezando» y «Guardando»
+     * no hace nada: lo que ya va al SERVIDOR no se corta a medias (se vería como no guardado aunque se guardó).
+     */
     fun regresar(): Boolean {
         val p = _estado.value.paso
         if (p is PasoDelLector.Lista || p is PasoDelLector.SinActivar) return false
+        if (p == PasoDelLector.Empezando || p == PasoDelLector.Guardando) return true
         cancelarAlta()
         return true
     }
@@ -307,8 +320,8 @@ class PaginaDelLectorViewModel internal constructor(
     // MARK: - El lector
 
     fun elegirLector(ruta: String) {
-        almacen.escribir(LlavesDactilares.LECTOR_RUTA, ruta)
         _estado.update { it.copy(rutaElegida = ruta) }
+        viewModelScope.launch(trabajo) { almacen.escribir(LlavesDactilares.LECTOR_RUTA, ruta) }   // DPAPI en WINDOWS
     }
 
     // MARK: - Activar
@@ -327,7 +340,7 @@ class PaginaDelLectorViewModel internal constructor(
         val v = venueId ?: return
         val t = token.also { token = null }
         _estado.update { it.copy(ocupado = true, aviso = null) }
-        viewModelScope.launch {
+        accion = viewModelScope.launch {
             val r = repo.activarCaja(v, t)
             if (r is RespuestaDactilar.Bien) sinc.pedirAhora(v, forzar = true)
             val aviso = textoDe(r)
@@ -358,7 +371,7 @@ class PaginaDelLectorViewModel internal constructor(
         val v = venueId ?: return
         val t = token.also { token = null }
         _estado.update { it.copy(ocupado = true, aviso = null) }
-        viewModelScope.launch {
+        accion = viewModelScope.launch {
             val r = repo.quitar(v, h.staffVenueId, h.revision, t)
             if (r is RespuestaDactilar.Bien) sinc.pedirAhora(v, forzar = true)
             val aviso = if (r is RespuestaDactilar.Bien) TextosDelLector.YA_HABIA_CAMBIADO.takeUnless { r.valor.quitada } else textoDe(r)
@@ -399,6 +412,8 @@ class PaginaDelLectorViewModel internal constructor(
                 val r = repo.personas(v, texto, pagina)
                 val aviso = textoDe(r)
                 _estado.update {
+                    // Sólo si sigue eligiendo persona (o en la lista, la primera página de «Registrar huella»).
+                    if (it.paso !is PasoDelLector.EligiendoPersona && it.paso !is PasoDelLector.Lista) return@update it
                     if (r !is RespuestaDactilar.Bien) return@update it.copy(aviso = aviso)
                     val personas = desde + r.valor.personas
                     it.copy(paso = PasoDelLector.EligiendoPersona(personas, texto, r.valor.pagina, personas.size < r.valor.total))
@@ -409,15 +424,13 @@ class PaginaDelLectorViewModel internal constructor(
         }
     }
 
+    /** La autorización del gerente se pide al «Aceptar», justo antes de «empezar» (donde se gasta), no aquí. */
     fun elegir(persona: PersonaParaRegistrar) {
         if (_estado.value.paso !is PasoDelLector.EligiendoPersona || _estado.value.ocupado) return
+        busqueda?.cancel()   // una búsqueda que llegara después regresaría a la lista de personas
         olvidarLaAlta()
         alta = Alta(persona)
-        if (necesitaAutorizacion()) {
-            pedirAutorizacion(Pendiente.Elegir(persona), TextosDelLector.REGISTRAR, registrarLaHuellaDe(persona))
-        } else {
-            cargarPermiso(aviso = null)
-        }
+        cargarPermiso(aviso = null)
     }
 
     /** Baja el aviso que la persona va a aceptar y lo enseña tal cual. */
@@ -471,6 +484,7 @@ class PaginaDelLectorViewModel internal constructor(
                 is RespuestaDactilar.Bien -> {
                     token = null   // se gastó
                     a.empezada = r.valor
+                    contarElPlazo(a)
                     tomar(a, aviso = null)
                 }
                 // Un PIN equivocado no gasta la autorización: se queda para el siguiente intento.
@@ -496,6 +510,7 @@ class PaginaDelLectorViewModel internal constructor(
 
     /** Seis tomas del mismo dedo; sólo esta página escucha el lector mientras tanto. */
     private fun tomar(a: Alta, aviso: String?) {
+        if (a.vencida) return terminarConError(TextosDelLector.SE_VENCIO)
         a.tomadas.forEach { it.fill(0) }
         a.tomadas.clear()
         val registro = RegistroDeTomas(comparador).also { a.registro = it }
@@ -509,9 +524,10 @@ class PaginaDelLectorViewModel internal constructor(
                     val p = enTrabajo { comparador.plantilla(imagen) }
                     imagen.pixeles.fill(0)
                     if (p != null) a.tomadas += p
-                    // Una plantilla que no se reconoce ni a sí misma nunca reconocería a nadie (Codex r2 #7).
-                    val paso = p?.let {
-                        enTrabajo { if (comparador.contra(it)(it) < ParametrosDactilares.UMBRAL_IDENTIFICAR) null else registro.agregar(it) }
+                    // Una plantilla que no se reconoce ni a sí misma nunca reconocería a nadie (Codex r2 #7): no entra, pero cuenta para
+                    // el tope de toques, como la que ni se pudo sacar (Codex windows r1 #9).
+                    val paso = enTrabajo {
+                        registro.agregar(p?.takeIf { comparador.contra(it)(it) >= ParametrosDactilares.UMBRAL_IDENTIFICAR })
                     }
                     when (paso) {
                         is RegistroDeTomas.Paso.Otra -> enTomas { it.copy(llevas = paso.llevas, aviso = null) }
@@ -547,6 +563,19 @@ class PaginaDelLectorViewModel internal constructor(
 
     private inline fun enTomas(cambio: (PasoDelLector.Tomas) -> PasoDelLector.Tomas) =
         _estado.update { e -> (e.paso as? PasoDelLector.Tomas)?.let { e.copy(paso = cambio(it)) } ?: e }
+
+    /**
+     * La llave del alta vale [ParametrosDactilares.PLAZO_DEL_ALTA_MS] desde que llegó la respuesta de «empezar» (Codex windows r1 #9). Se
+     * cuenta con `delay`, que no salta si cambian la hora de la PC (nunca `venceAt` contra ese reloj). Al vencer en las tomas, o al volver
+     * a ellas, suelta el lector y borra PIN y plantillas; en «Guardando» o «Reintentar» decide el SERVIDOR.
+     */
+    private fun contarElPlazo(a: Alta) {
+        viewModelScope.launch(trabajosDeLaAlta) {
+            delay(ParametrosDactilares.PLAZO_DEL_ALTA_MS)
+            a.vencida = true
+            if (alta === a && _estado.value.paso is PasoDelLector.Tomas) terminarConError(TextosDelLector.SE_VENCIO)
+        }
+    }
 
     // MARK: - Registrar: comparar y guardar
 
@@ -681,7 +710,6 @@ class PaginaDelLectorViewModel internal constructor(
             forzarAutorizacion = false
             _estado.update { it.copy(autorizacion = null) }
             when (val p = pendiente.also { pendiente = null }) {
-                is Pendiente.Elegir -> if (alta?.persona == p.persona) cargarPermiso(aviso = null)
                 Pendiente.Empezar -> empezar()
                 Pendiente.Activar -> activarYa()
                 is Pendiente.Quitar -> quitarYa(p.huella)
@@ -702,11 +730,7 @@ class PaginaDelLectorViewModel internal constructor(
         val p = pendiente
         pendiente = null
         _estado.update { it.copy(autorizacion = null) }
-        when (p) {
-            Pendiente.Empezar -> alta?.pin = null
-            is Pendiente.Elegir -> olvidarLaAlta()   // se queda eligiendo: puede escoger a otra persona
-            else -> Unit
-        }
+        if (p == Pendiente.Empezar) alta?.pin = null
     }
 
     // MARK: - Lo de siempre

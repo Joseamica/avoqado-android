@@ -623,7 +623,8 @@ class CandadoDePantallaTest {
         c.tic()
 
         assertEquals(List(3) { "4321" to false }, fuente.llamadas)
-        assertEquals("Por ahora sólo entra Ana López: hay 2 operaciones sin enviar", c.estado.value.error)
+        assertEquals("Por ahora sólo entra Ana López: hay 2 operaciones sin enviar", c.estado.value.avisoDelRelevo)
+        assertNull("el aviso del relevo ya está arriba: no se repite abajo", c.estado.value.error)
         assertEquals("No es un PIN equivocado: sin espera", 0, c.estado.value.esperaSegundos)
         assertEquals("4321", dedo.guardado())
         coVerify(exactly = 0) { dedo.sinc.pedirAhora(any(), any()) }
@@ -647,8 +648,23 @@ class CandadoDePantallaTest {
         fuente.respuesta = RespuestaDelServidor.Abierto(pinVersion = "sv-ana:3")
 
         assertEquals(ResultadoDelDestape.ABIERTA, c.destapar(mandar.pin, mandar))
-        assertEquals(listOf("1234" to true), fuente.llamadas)
+        assertEquals("con la huella de la titular el SERVIDOR nunca releva", listOf("1234" to false), fuente.llamadas)
         assertEquals(listOf<HuellaDelPin?>(HuellaDelPin("sv-ana", "rev-a")), fuente.huellas)
+    }
+
+    @Test fun `con red, el dedo de la titular no prepara el relevo`() = runTest {
+        // Con su huella el SERVIDOR nunca releva: contar lo sin enviar y preparar el relevo sólo la hacían esperar.
+        val dedo = DedoDePrueba("v1", deAna)
+        val c = tapadoCon(dedo)
+        val mandar = dedo.conPinGuardado("1234")
+        var lecturas = 0
+        fuente.alLeerElRelevo = { lecturas++ }
+        fuente.respuesta = RespuestaDelServidor.Abierto(pinVersion = "sv-ana:3")
+
+        assertEquals(ResultadoDelDestape.ABIERTA, c.destapar(mandar.pin, mandar))
+
+        assertEquals("no cuenta lo sin enviar", 0, lecturas)
+        assertEquals("no prepara el relevo", 0, fuente.preparaciones)
     }
 
     @Test fun `con red y el SERVIDOR sin contestar, el dedo de la titular abre con su verificador`() = runTest {
