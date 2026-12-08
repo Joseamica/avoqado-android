@@ -315,6 +315,8 @@ data class CreateOrderRequest(
     val descuentoDelClienteId: String? = null,
     /** D2: el token del PIN de gerente atado al monto. Viaja en el CUERPO, nunca en `X-Permission-Override` ni en la llave. */
     val autorizacionDelDescuento: String? = null,
+    /** D21: el carrito que pidió el PIN del descuento de cuenta ([autorizacionDelDescuento]); viaja sólo con él. Null = el cuerpo no cambia. */
+    val ventaDelDescuento: String? = null,
     /**
      * D4: el id del descuento de cuenta del catálogo ([com.avoqado.pos.pos.presentation.cart.CartState.descuentoDeCatalogoQueViaja]).
      * Etiqueta junto a [discount], que no cambia: el SERVIDOR revisa si pide aprobación. Null = el cuerpo no cambia.

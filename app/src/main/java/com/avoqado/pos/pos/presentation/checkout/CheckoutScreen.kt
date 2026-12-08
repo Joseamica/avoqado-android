@@ -611,6 +611,7 @@ fun CheckoutScreen(
         if (cartViewModel.detenerPorPagarDespues()) return
         // 🔴 D2 (spec punto 18): el descuento del cliente sin permiso ni PIN suficiente (carrito restaurado por otra sesión, cuenta que
         // creció tras el PIN) no llega al cobro: lo dice con el texto del 403. Todos los caminos al cobro pasan por aquí.
+        // D9: si al descuento de cuenta le falta el PIN del gerente, se pide aquí; con él, el siguiente «Cobrar» ya sale.
         if (!isTablePaying && cartViewModel.detenerCobroPorDescuentoDelCliente()) return
         // Mientras se consulta un código leído, el cobro no se abre: lo leído entra ANTES de fotografiar el carrito, y un
         // vale no queda en la sesión de vales sin cobrarse. Lo cuenta el CARRITO, que sobrevive a que esta pantalla se
@@ -1434,6 +1435,10 @@ fun CheckoutScreen(
                         // se le pone encima a ése.
                         if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@respuesta }
                         tarjetaPreseleccionada = it; consultaDeTarjeta = null; proceedToPayment()
+                        // D9 (Codex r3 #3): si una puerta frenó el cobro (el teclado del gerente, un aviso), la tarjeta no se queda
+                        // elegida para el siguiente «Cobrar», que puede ser de otra venta. La ventana del motivo sigue con ESTE cobro
+                        // al tocar «Continuar» (r4 #2): ahí se conserva.
+                        if (!showPaymentFlow && motivosPorPedir == null) tarjetaPreseleccionada = null
                     } }
                 })
         }
@@ -1504,7 +1509,8 @@ fun CheckoutScreen(
                 motivosPorPedir = null
                 siguiente()
             },
-            onCancelar = { motivosPorPedir = null },
+            // D9 (Codex r5 #2): sin motivo no hay cobro: la tarjeta de regalo elegida no se queda para la siguiente venta.
+            onCancelar = { motivosPorPedir = null; tarjetaPreseleccionada = null },
         )
     }
     // f998c8: el motivo del ajuste de precio de un producto que ya estaba en el carrito.
@@ -2471,6 +2477,8 @@ fun CheckoutScreen(
                     tarjetaPreseleccionada = null
                     showPaymentFlow = false
                     cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
+                    // D9: la orden de este cobro se anuló sin cobrarse y ya gastó el PIN del gerente: el siguiente «Cobrar» pide otro.
+                    paymentFlowViewModel.pinDeCuentaGastado()?.let(cartViewModel::soltarPinDeCuentaGastado)
                     paymentCartSnapshot = null
                     // Se congela al abrir el cobro y se suelta al cerrarlo: el
                     // próximo lo vuelve a resolver contra el carrito de entonces,
