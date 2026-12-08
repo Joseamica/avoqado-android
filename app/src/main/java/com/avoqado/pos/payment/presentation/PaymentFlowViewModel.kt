@@ -4235,6 +4235,10 @@ class PaymentFlowViewModel @Inject constructor(
             if (!identificada.tarjeta.usable || montoCents <= 0 || montoCents > monto.montoCents)
                 return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO).also {resultadoDeSaldo.value=it}
             val coordinator = cobroConSaldo ?: return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
+            // hz:ddfcd1d0:D5 (Codex r6 #2): en una sucursal que no vende el saldo no cobra, ni una cuenta nueva ni la que ya existe (la
+            // marca pudo llegar con la hoja abierta). El SERVIDOR también lo niega.
+            secureStorage.avisoSinVentasDe(venue)?.takeIf { it.isNotBlank() }
+                ?.let { aviso -> return DesenlaceDeCobro.NoSalio(aviso).also { resultadoDeSaldo.value = it } }
             val anteriores = SolicitudesDeTarjeta.leer(secureStorage.giftCardRequestsJson).map {it.llave}.toSet()
             val resultado = conTextoDelFolio(if (fila.fila == FilaDeLaCaja.T1) {
                 // 🔴 D2 (spec punto 18): esta entrada CREA la venta. Con el descuento del cliente y sin permiso ni PIN suficiente (un

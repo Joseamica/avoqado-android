@@ -232,6 +232,22 @@ class PaymentFlowConSaldoTest {
             subject.viewModelScope.cancel()
         }
     }
+    /** hz:ddfcd1d0:D5 (Codex r6 #2): la marca de «no se vende» llega con la hoja de saldo abierta: ni la cuenta nueva ni la que ya existe se cobran. */
+    @Test fun enUnaSucursalQueNoVendeElSaldoNoCobraNiLaCuentaQueYaExiste()=runTest {
+        for (orden in listOf<String?>(null, "o")) {
+            val subject=vm(orden)
+            val antes=server.requestCount;val vaciados=cleared
+            storage.anotarMarcas(listOf(com.avoqado.pos.core.data.local.MarcaDeSucursal("a", salesEnabled=false)))
+            val r=subject.cobrarConSaldo(identified,8000)
+            assertEquals("orden=$orden",DesenlaceDeCobro.NoSalio("Esta sucursal tiene las ventas apagadas: aquí no se vende."),r)
+            assertEquals("orden=$orden",antes,server.requestCount);assertEquals(vaciados,cleared)
+            storage.anotarMarcas(listOf(com.avoqado.pos.core.data.local.MarcaDeSucursal("a", salesEnabled=true)))
+            server.enqueue(response())
+            assertTrue("orden=$orden: con la tienda vendiendo cobra como siempre",subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+            server.takeRequest(1,TimeUnit.SECONDS)
+            subject.viewModelScope.cancel();cart=CartState(items=listOf(CartItem(id="line",type=CartItemType.ProductItem("catalog"),name="Servicio",unitPrice=10000)))
+        }
+    }
     /** D2 · 6g: un carrito con el descuento del cliente, en una sesión sin `discounts:apply` ni PIN, no crea la cuenta con saldo. */
     @Test fun descuentoDelClienteSinPermisoNiTokenNoCreaLaCuentaConSaldo()=runTest {
         every { roles.canApplyDiscounts } returns false
