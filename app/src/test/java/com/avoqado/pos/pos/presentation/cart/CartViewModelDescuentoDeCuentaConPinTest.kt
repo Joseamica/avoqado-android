@@ -252,16 +252,15 @@ class CartViewModelDescuentoDeCuentaConPinTest {
     }
 
     @Test
-    fun `P1 sin PIN vigente (carrito restaurado u otra sesion) el cobro se frena y pide ahi mismo el PIN del gerente (D9)`() {
+    fun `P1 sin PIN vigente (carrito restaurado u otra sesion) el cobro se frena con su texto y no pide PIN (D9 A)`() {
         val vm = carrito().apply { addProduct(playera) }
         permisos = listOf("orders:create", "discounts:apply")
         vm.applyOrderDiscount(diezPorCiento) // lo puso alguien con el permiso
         permisos = listOf("orders:create") // «Cambiar usuario»: entra un mesero sin él
-        pinDelGerente(prefijoCatalogo, token = null) // el gerente cierra su teclado
 
         assertTrue(vm.detenerCobroPorDescuentoDelCliente())
-        coVerify(exactly = 1) { coordinador.preauthorize("discounts:apply", llaveCatalogo(vm), any()) }
-        assertNull(vm.avisoDeDescuento.value)
+        assertEquals(DESCUENTO_DE_CUENTA_PIDE_GERENTE, vm.avisoDeDescuento.value)
+        coVerify(exactly = 0) { coordinador.preauthorize(any(), any(), any()) }
 
         permisos = listOf("orders:create", "discounts:apply")
         assertFalse(vm.detenerCobroPorDescuentoDelCliente())
@@ -666,5 +665,37 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         assertTrue(vm.detenerCobroPorDescuentoDelCliente())
 
         coVerify(exactly = 2) { coordinador.preauthorize(any(), any(), any()) } // el de tocar y UNO al cobrar
+    }
+
+    @Test
+    fun `D9 A - vaciar el carrito tras soltar el PIN gastado borra la marca - la venta nueva vuelve al aviso de siempre`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento)
+        vm.soltarPinDeCuentaGastado("tok-gerente")
+        assertTrue(vm.cartState.value.pinGastadoAlAnular)
+
+        vm.removeItem(vm.cartState.value.items.single().id)
+        vm.addProduct(playera)
+
+        assertFalse(vm.cartState.value.pinGastadoAlAnular)
+        assertTrue(vm.cartState.value.descuentoDeCuentaPideGerente(conPermiso = false)) // D21 A3: el descuento se queda sin PIN
+        assertTrue(vm.detenerCobroPorDescuentoDelCliente())
+        assertEquals(DESCUENTO_DE_CUENTA_PIDE_GERENTE, vm.avisoDeDescuento.value)
+        coVerify(exactly = 1) { coordinador.preauthorize(any(), any(), any()) } // sólo el de tocar
+    }
+
+    @Test
+    fun `D9 A - con el PIN puesto otra vez la marca se va`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento)
+        vm.soltarPinDeCuentaGastado("tok-gerente")
+        pinDelGerente(prefijoCatalogo, token = "tok-otra-vez")
+
+        vm.detenerCobroPorDescuentoDelCliente()
+
+        assertFalse(vm.cartState.value.pinGastadoAlAnular)
+        assertEquals("tok-otra-vez", vm.cartState.value.autorizacionQueViaja)
     }
 }

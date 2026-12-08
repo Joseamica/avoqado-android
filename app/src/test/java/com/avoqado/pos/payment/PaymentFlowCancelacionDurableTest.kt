@@ -28,6 +28,7 @@ import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.payment.domain.CardChargeDecision
 import com.avoqado.pos.payment.domain.CardChargeOutcome
+import com.avoqado.pos.payment.domain.ResultadoDeCancelarOrden
 import com.avoqado.pos.payment.domain.ChargeStatusProbe
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.pos.data.model.CartItem
@@ -254,6 +255,36 @@ class PaymentFlowCancelacionDurableTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.debeSalir.value)
+        assertNull(viewModel.pinDeCuentaGastado())
+    }
+
+    /** D9 r2 #1 y #2: el SERVIDOR no borra la orden; [salir] = la cajera se va con la cancelación pendiente. */
+    private fun kotlinx.coroutines.test.TestScope.anularSinQueSeBorre(borrado: ResultadoDeCancelarOrden) {
+        stubOrdenCreada()
+        cobroEnVuelo()
+        transporte.programarEstados(cancelado)
+        transporte.programarBorrados(borrado)
+
+        cobrarConTarjeta(cartConPinDeCuenta())
+        advanceTimeBy(1_000)
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+        if (!viewModel.debeSalir.value) viewModel.salirDejandoPendiente()
+        assertTrue(viewModel.debeSalir.value)
+    }
+
+    @Test
+    fun `D9 r2 1 - el SERVIDOR rechaza borrar la orden (sin permiso) - el PIN gastado se queda`() = runTest {
+        anularSinQueSeBorre(ResultadoDeCancelarOrden.RechazoDeNegocio(http = 403, code = "FORBIDDEN", mensaje = "Sin permiso"))
+
+        assertNull("la orden sigue abierta: el SERVIDOR sigue frenando otra orden", viewModel.pinDeCuentaGastado())
+    }
+
+    @Test
+    fun `D9 r2 2 - la cuenta ya tenia dinero (400) - el PIN gastado se queda`() = runTest {
+        anularSinQueSeBorre(ResultadoDeCancelarOrden.RechazoDeNegocio(http = 400, code = "ORDER_PAID", mensaje = "Esta cuenta ya está pagada"))
+
         assertNull(viewModel.pinDeCuentaGastado())
     }
 

@@ -211,6 +211,11 @@ data class CartState(
      * se queda sin productos). El PIN que llega con otra generación ya no es de esta venta: no se pone.
      */
     val generacionDelPinDeCuenta: Int = 0,
+    /**
+     * D9 (hz:cf6cbc51:D9, founder «A»): el PIN de cuenta se soltó porque el SERVIDOR borró sin dinero la venta que lo gastó. Sólo así
+     * «Cobrar» pide ahí mismo el del gerente; en lo demás (carrito restaurado, otra sesión) sigue el aviso de quitar y volver a poner.
+     */
+    val pinGastadoAlAnular: Boolean = false,
 ) {
     /** La venta para la máquina de efectivo (Codex código r1 #2): sobrevive a «Restaurar» la copia guardada. */
     val llaveParaLaMaquina: String get() = llaveDeLaMaquina ?: identidadDeVenta
@@ -305,6 +310,7 @@ data class CartState(
         reservationId = if (restantes.isEmpty()) null else reservationId,
         autorizacionDeCuenta = if (restantes.isEmpty()) null else autorizacionDeCuenta,
         generacionDelPinDeCuenta = generacionDelPinDeCuenta + if (restantes.isEmpty() && items.isNotEmpty()) 1 else 0,
+        pinGastadoAlAnular = pinGastadoAlAnular && restantes.isNotEmpty(),
     )
 
     /**
@@ -2466,6 +2472,7 @@ class CartViewModel @Inject constructor(
                 orderDiscountReason = motivo?.motivo?.takeIf { discount != null },
                 orderDiscountReasonComment = motivo?.comentario?.takeIf { discount != null },
                 autorizacionDeCuenta = autorizacion,
+                pinGastadoAlAnular = false,
             )
         }
         // D2: quitar un manual (o cupón) que estaba antes deja lugar al del cliente, si no se le quitó en esta venta.
@@ -2539,7 +2546,7 @@ class CartViewModel @Inject constructor(
             // D9: al cobrar sólo faltaba el PIN; el descuento (su motivo, su monto) se queda como está, si sigue siendo ése. El cobro
             // no sigue solo (Codex D9 r1 #4 a #6): la cajera toca «Cobrar» otra vez y pasa por todas las puertas con la venta de ahora.
             if (_cartState.value.orderDiscount != discount) return@launch
-            _cartState.update { it.copy(autorizacionDeCuenta = autorizacion) }
+            _cartState.update { it.copy(autorizacionDeCuenta = autorizacion, pinGastadoAlAnular = false) }
         }
         return true
     }
@@ -2550,7 +2557,7 @@ class CartViewModel @Inject constructor(
      */
     fun soltarPinDeCuentaGastado(token: String) = _cartState.update {
         if (it.autorizacionDeCuenta?.token != token) it
-        else it.copy(autorizacionDeCuenta = null, generacionDelPinDeCuenta = it.generacionDelPinDeCuenta + 1)
+        else it.copy(autorizacionDeCuenta = null, generacionDelPinDeCuenta = it.generacionDelPinDeCuenta + 1, pinGastadoAlAnular = true)
     }
 
     fun setOrderNote(note: String?) {
@@ -3457,11 +3464,14 @@ class CartViewModel @Inject constructor(
      */
     fun detenerCobroPorDescuentoDelCliente(): Boolean {
         if (hayVentaAMedias()) return false
-        // 🔴 D6: el descuento de cuenta sin «Aplicar descuentos» ni un PIN vigente (carrito restaurado, otra sesión, el PIN que gastó
-        // una venta anulada) no sale. D9: en vez de «Quítalo y vuelve a ponerlo», el teclado del gerente sale aquí.
-        if (_cartState.value.descuentoDeCuentaPideGerente(puedeAplicarDescuentos())) {
-            val descuento = _cartState.value.orderDiscount
-            if (descuento == null || !pedirPinDelDescuentoDeCuenta(descuento, motivo = null, alCobrar = true)) {
+        // 🔴 D6: el descuento de cuenta sin «Aplicar descuentos» ni un PIN vigente (carrito restaurado, otra sesión) no sale. D9: si el
+        // PIN lo gastó una venta que el SERVIDOR borró sin dinero, en vez de «Quítalo y vuelve a ponerlo» el teclado del gerente sale aquí.
+        val estado = _cartState.value
+        if (estado.descuentoDeCuentaPideGerente(puedeAplicarDescuentos())) {
+            val descuento = estado.orderDiscount
+            if (descuento == null || !estado.pinGastadoAlAnular ||
+                !pedirPinDelDescuentoDeCuenta(descuento, motivo = null, alCobrar = true)
+            ) {
                 _avisoDeDescuento.value = DESCUENTO_DE_CUENTA_PIDE_GERENTE
             }
             return true

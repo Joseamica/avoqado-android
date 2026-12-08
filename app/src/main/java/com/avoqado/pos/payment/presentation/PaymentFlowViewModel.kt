@@ -1606,14 +1606,15 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private var ordenCreadaPorEsteFlujo = false
 
-    /** D9: consta que la orden que creó ESTE cobro se anuló sin cobrarse (su cancelación cerró sin dinero). */
+    /** D9: consta que el SERVIDOR borró, sin dinero, la orden que creó ESTE cobro (su cancelación cerró con ESA orden). */
     private var ordenAnuladaPorEsteFlujo = false
 
     /**
      * D9 (hz:cf6cbc51:D9): el PIN del descuento de cuenta con que nació la orden que creó ESTE cobro, si consta que esa orden se
      * anuló sin cobrarse. El SERVIDOR lo gasta aunque la orden se anule, así que el carrito lo suelta y el siguiente «Cobrar» pide
-     * otro. null en todo lo demás (Codex D9 r1 #1): con el cobro pendiente («Salir (queda pendiente)»), la orden viva o la
-     * respuesta perdida, el PIN gastado se queda y el SERVIDOR sigue frenando una segunda orden de la misma venta.
+     * otro. null en todo lo demás (Codex D9 r1 #1 y r2 #1, #2 y #4): con el cobro pendiente («Salir (queda pendiente)»), la orden
+     * por borrar o con dinero, la cancelación de OTRA venta o la respuesta perdida, el PIN gastado se queda y el SERVIDOR sigue
+     * frenando una segunda orden de la misma venta (founder 7-dic: «A»).
      */
     fun pinDeCuentaGastado(): String? = cartState?.takeIf { ordenAnuladaPorEsteFlujo }
         ?.let { venta -> venta.autorizacionDeCuenta?.token?.takeIf { it == venta.autorizacionQueViaja } }
@@ -8436,9 +8437,10 @@ class PaymentFlowViewModel @Inject constructor(
             }
             // Consta que no se cobró: el dinero ya está resuelto. Lo que quede de la orden lo
             // termina el coordinador solo, y el cajero puede seguir vendiendo.
-            is com.avoqado.pos.payment.data.EstadoDeCancelacion.NoSeCobroOrdenPendiente,
+            is com.avoqado.pos.payment.data.EstadoDeCancelacion.NoSeCobroOrdenPendiente -> terminarLaCancelacion(id)
             is com.avoqado.pos.payment.data.EstadoDeCancelacion.Cerrada -> {
-                ordenAnuladaPorEsteFlujo = ordenCreadaPorEsteFlujo // D9: sin dinero; su PIN de cuenta ya se gastó
+                // D9: sólo si la orden que borró es la que creó ESTE cobro (r2 #4: no la de otra venta).
+                ordenAnuladaPorEsteFlujo = ordenCreadaPorEsteFlujo && estado.ordenAnulada != null && estado.ordenAnulada == createdOrderId
                 terminarLaCancelacion(id)
             }
             is com.avoqado.pos.payment.data.EstadoDeCancelacion.SeCobro -> aplicarElCobroQueSiOcurrio(id)

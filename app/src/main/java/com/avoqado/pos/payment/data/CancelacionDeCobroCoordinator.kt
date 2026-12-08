@@ -54,8 +54,11 @@ sealed class EstadoDeCancelacion {
     /** Consta que no se cobró; falta cancelar la orden, que sigue en cola. */
     data class NoSeCobroOrdenPendiente(val sinRed: Boolean) : EstadoDeCancelacion()
 
-    /** No se cobró y no queda nada por hacer. */
-    data object Cerrada : EstadoDeCancelacion()
+    /**
+     * No se cobró y no queda nada por hacer. D9 (hz:cf6cbc51:D9): [ordenAnulada] es la orden que ESTA cancelación borró en el
+     * SERVIDOR (o que ya no existía); null si no borró ninguna (mesa, split, o la cuenta ya tenía dinero).
+     */
+    data class Cerrada(val ordenAnulada: String? = null) : EstadoDeCancelacion()
 
     /** La terminal sí cobró: la venta queda pagada y la orden NO se borra. */
     data class SeCobro(val paymentId: String?) : EstadoDeCancelacion()
@@ -310,7 +313,7 @@ class CancelacionDeCobroCoordinator internal constructor(
                         motivo = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.COMPROBANDO_COBRO)
                     val resultado = transporte.cancelarOrden(intencion.venueId, orderId)
                     when (val paso = CancelacionDeCobro.trasBorrar(resultado, intencion.requestId)) {
-                        is PasoTrasBorrar.Cerrar -> return cerrar(intencion)
+                        is PasoTrasBorrar.Cerrar -> return cerrar(intencion, ordenAnulada = orderId)
                         is PasoTrasBorrar.CerrarConDinero -> {
                             Log.w(TAG, "La cuenta ${intencion.orderId} ya tiene dinero: no se cancela (${paso.mensaje})")
                             return cerrar(intencion)
@@ -357,10 +360,10 @@ class CancelacionDeCobroCoordinator internal constructor(
         return EstadoDeCancelacion.SeCobro(paymentId)
     }
 
-    private fun cerrar(intencion: IntencionDeCancelarCobro): EstadoDeCancelacion {
+    private fun cerrar(intencion: IntencionDeCancelarCobro, ordenAnulada: String? = null): EstadoDeCancelacion {
         store.quitar(intencion.id)
         refrescarPendientes()
-        return EstadoDeCancelacion.Cerrada
+        return EstadoDeCancelacion.Cerrada(ordenAnulada)
     }
 
     private fun quedarPendiente(

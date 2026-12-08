@@ -95,7 +95,7 @@ class CancelacionDeCobroCoordinatorTest {
             transporte.llamadas,
         )
         assertTrue("la intención se cierra al terminar", store.todas().isEmpty())
-        assertEquals(EstadoDeCancelacion.Cerrada, c.estadoActual("req-1"))
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
         assertNull("consta que no se cobró: se suelta la llave del cobro", transporte.llave)
         assertEquals(DesenlaceDeCancelacion.NoSeCobro, c.desenlaceConocido("req-1"))
     }
@@ -301,7 +301,7 @@ class CancelacionDeCobroCoordinatorTest {
 
         assertEquals(1, transporte.llamadasBorrar.size)
         assertTrue(store.todas().isEmpty())
-        assertEquals(EstadoDeCancelacion.Cerrada, c.estadoActual("req-1"))
+        assertEquals(EstadoDeCancelacion.Cerrada(), c.estadoActual("req-1"))
     }
 
     // MARK: - Se cobró al final
@@ -433,7 +433,7 @@ class CancelacionDeCobroCoordinatorTest {
         c.procesar("req-1")
 
         assertTrue(transporte.llamadasBorrar.isEmpty())
-        assertEquals(EstadoDeCancelacion.Cerrada, c.estadoActual("req-1"))
+        assertEquals(EstadoDeCancelacion.Cerrada(), c.estadoActual("req-1"))
         assertTrue(store.todas().isEmpty())
     }
 
@@ -446,7 +446,7 @@ class CancelacionDeCobroCoordinatorTest {
         c.procesar("orden:o1")
 
         assertEquals(listOf("DELETE:o1"), transporte.llamadas)
-        assertEquals(EstadoDeCancelacion.Cerrada, c.estadoActual("orden:o1"))
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "o1"), c.estadoActual("orden:o1"))
     }
 
     @Test
