@@ -521,6 +521,7 @@ class InventoryViewModel @Inject constructor(
         poId: String,
         items: List<ReceiveItemRequest>,
         onSuccess: () -> Unit = {},
+        onResuelta: () -> Unit = {},
     ) {
         if (recepcionEnVuelo) return
         recepcionEnVuelo = true
@@ -539,14 +540,19 @@ class InventoryViewModel @Inject constructor(
                 }.onFailure { e ->
                     Log.e(TAG, "❌ Receive PO failed: ${e.message}")
                     if (e is RecepcionYaResuelta) {
-                        // La orden abierta quedó vieja («La orden cambió» o no se supo si entró): a la lista, ya recargada.
-                        _selectedPurchaseOrder.value = null
+                        // «La orden cambió» o no se supo si entró. Con la orden releída, la ficha se queda en ELLA, al día, y el aviso sale
+                        // en una ventana que hay que cerrar antes de volver a «Recibir» (hz:b269897f:D1, Codex r15 #2 y #6: en la lista
+                        // salía como snackbar, podía llegar con la orden ya reabierta y el buscador podía esconderla). Sin releerla, a la
+                        // lista: ahí la orden enseña lo de antes y una recaptura choca con «La orden cambió».
+                        val releida = repository.purchaseOrders.value.firstOrNull { it.id == poId }?.takeIf { e.releida }
+                        _selectedPurchaseOrder.value = releida
+                        // En la lista, el aviso dice «abre la orden»: el buscador no puede esconderla (Codex r15 #6).
+                        if (releida == null) _poSearchQuery.value = ""
+                        onResuelta()
+                        _errorMessage.value = e.message
                         refreshStockLevels()
-                    }
-                    _errorMessage.value = if (e is RecepcionYaResuelta) {
-                        e.message
                     } else {
-                        ServerErrorText.humanize(e.message, "Error al recibir mercancía")
+                        _errorMessage.value = ServerErrorText.humanize(e.message, "Error al recibir mercancía")
                     }
                 }
             } finally {

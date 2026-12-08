@@ -81,14 +81,14 @@ data class ReceiveItemRequest(
 )
 
 /**
- * El SERVIDOR ya resolvió la recepción (409 «La orden cambió») o no se supo si entró: la orden abierta quedó vieja. La pantalla
- * sale a la lista, ya recargada, y el mensaje dice qué pasó (hz:b269897f:D1).
+ * El SERVIDOR ya resolvió la recepción (409 «La orden cambió») o no se supo si entró: la orden abierta quedó vieja. Con `releida`, la
+ * ficha enseña la orden al día y el mensaje dice qué pasó; sin ella, la pantalla sale a la lista (hz:b269897f:D1, Codex r15 #2).
  */
-class RecepcionYaResuelta(message: String) : Exception(message)
+class RecepcionYaResuelta(message: String, val releida: Boolean) : Exception(message)
 
 /** Tras «La orden cambió» la captura se descarta: la pantalla vuelve a la lista con este aviso (hz:b269897f:D1). */
 const val LA_ORDEN_CAMBIO =
-    "Alguien más cambió esta orden mientras capturabas: se borró tu captura. Vuelve a abrirla y captura lo que llegó."
+    "Alguien más cambió esta orden mientras capturabas: se borró tu captura. Así quedó la orden: captura lo que llegó."
 
 /** Si tras el 409 la lista no se pudo recargar, abrir la orden enseñaría lo de antes: el aviso lo dice (Codex r7 #5). */
 const val NO_SE_PUDO_RECARGAR =
@@ -104,8 +104,8 @@ const val LA_ORDEN_CAMBIO_SIN_RECARGA =
  * «La orden cambió» sin escribir.
  */
 const val NO_SUPIMOS_SI_SE_GUARDO =
-    "No supimos si se guardó la recepción. Abre la orden y revisa «Ya recibidos»: si no aparece lo que capturaste, vuelve a capturarlo " +
-        "(no se suma dos veces)."
+    "No supimos si se guardó la recepción. Así quedó la orden: revisa «Ya recibidos»; si no aparece lo que capturaste, vuelve a " +
+        "capturarlo (no se suma dos veces)."
 
 const val NO_SUPIMOS_SIN_RECARGA =
     "No supimos si se guardó la recepción. " + NO_SE_PUDO_RECARGAR + " Si no aparece lo que capturaste, vuelve a capturarlo (no se suma dos veces)."
@@ -1080,7 +1080,7 @@ class InventoryRepository @Inject constructor(
         val base = venueBaseUrl()
             ?: return Result.failure(Exception("No venue selected"))
         suspend fun noSupimos(): Result<Unit> =
-            Result.failure(RecepcionYaResuelta(if (releerLaOrden(base, poId)) NO_SUPIMOS_SI_SE_GUARDO else NO_SUPIMOS_SIN_RECARGA))
+            releerLaOrden(base, poId).let { Result.failure(RecepcionYaResuelta(if (it) NO_SUPIMOS_SI_SE_GUARDO else NO_SUPIMOS_SIN_RECARGA, it)) }
 
         return try {
             val requestBody = json.encodeToString(
@@ -1123,7 +1123,7 @@ class InventoryRepository @Inject constructor(
             // No entró nada: se recarga la lista y la pantalla vuelve a ella. Lo capturado se descarta y se vuelve a capturar sobre la
             // orden al día (hz:b269897f:D1, como NetSuite y Business Central).
             if (delServidor.optString("code") == "RECEIVE_ORDER_CHANGED") {
-                return Result.failure(RecepcionYaResuelta(if (releerLaOrden(base, poId)) LA_ORDEN_CAMBIO else LA_ORDEN_CAMBIO_SIN_RECARGA))
+                return releerLaOrden(base, poId).let { Result.failure(RecepcionYaResuelta(if (it) LA_ORDEN_CAMBIO else LA_ORDEN_CAMBIO_SIN_RECARGA, it)) }
             }
             // Cualquier otro rechazo del SERVIDOR: no entró; la hoja sigue abierta con lo capturado y el motivo.
             Result.failure(Exception(extractApiMessage(body, fallback = "Error al recibir mercancía ($code)")))

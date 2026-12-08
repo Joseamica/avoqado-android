@@ -191,6 +191,7 @@ fun ReceiveStockSheet(
                             poId = foto.id,
                             items = receiveItems,
                             onSuccess = { onDismiss() },
+                            onResuelta = { onDismiss() },
                         )
                     }
                 },
