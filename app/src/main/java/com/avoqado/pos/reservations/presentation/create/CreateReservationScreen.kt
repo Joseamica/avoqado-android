@@ -191,6 +191,7 @@ fun CreateReservationScreen(
                     primaryText = customerSummary(draft),
                     placeholder = "Seleccionar cliente",
                     secondaryText = customerSubtitle(draft),
+                    enabled = !isSubmitting,
                     onClick = { activeSheet = CreateSheet.CUSTOMER },
                 )
 
@@ -200,6 +201,7 @@ fun CreateReservationScreen(
                     primaryText = draft.productName,
                     placeholder = "Seleccionar servicio",
                     secondaryText = draft.productName?.let { "${draft.durationMinutes} min" },
+                    enabled = !isSubmitting,
                     onClick = { activeSheet = CreateSheet.SERVICE },
                 )
 
@@ -208,7 +210,7 @@ fun CreateReservationScreen(
                     icon = Icons.Filled.Schedule,
                     primaryText = dateTimeSummary(draft),
                     placeholder = dateTimeSummary(draft),
-                    enabled = !isEditing,
+                    enabled = !isEditing && !isSubmitting,
                     hint = "Para cambiar fecha u hora usa Reprogramar".takeIf { isEditing },
                     onClick = { activeSheet = CreateSheet.DATE_TIME },
                 )
@@ -219,6 +221,8 @@ fun CreateReservationScreen(
                     primaryText = detailsSummary(draft),
                     placeholder = detailsSummary(draft),
                     secondaryText = detailsSecondary(draft),
+                    // Codex A5 #7: mientras dice «Guardando…» todo el formulario va apagado (la relectura de una duda lo reemplaza).
+                    enabled = !isSubmitting,
                     onClick = { activeSheet = CreateSheet.DETAILS },
                 )
             }

@@ -69,6 +69,15 @@ class PantallasDeReservasConInternetTest {
         assertTrue(crear.contains("BackHandler(enabled = isSubmitting) {}"))
     }
 
+    /** Codex A5 #7: mientras dice «Guardando…» todo el formulario va apagado (la relectura de la duda lo reemplaza entero). */
+    @Test
+    fun `crear y editar apagan todo el formulario mientras guarda`() {
+        val crear = fuente("reservations/presentation/create/CreateReservationScreen.kt")
+        val renglones = crear.split(Regex("""\n\s+PickerRow\(\n""")).drop(1).map { it.substringBefore("onClick =") }
+        assertTrue("los cuatro renglones: Cliente, Servicio, Fecha y hora, Detalles", renglones.size == 4)
+        renglones.forEach { assertTrue("renglón sin apagar mientras guarda: $it", it.contains("!isSubmitting")) }
+    }
+
     /** Codex A3 #9: si el calendario no sabe si se guardó, la confirmación sigue a la reserva releída («Llegó» apaga el botón). */
     @Test
     fun `el calendario usa la reserva releida para su confirmacion`() {

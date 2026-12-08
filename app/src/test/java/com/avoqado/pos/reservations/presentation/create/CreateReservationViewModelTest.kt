@@ -259,6 +259,36 @@ class CreateReservationViewModelTest {
     }
 
     @Test
+    fun `Codex A5 5 - tras Sobre-agendar, el siguiente Crear sin cambios manda lo mismo con la misma llave`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        val cuerpos = mutableListOf<com.avoqado.pos.reservations.data.model.CreateReservationRequest>()
+        val llaves = mutableListOf<String>()
+        coEvery { repository.createReservation(capture(cuerpos), capture(llaves)) } returnsMany listOf(
+            Result.failure(
+                com.avoqado.pos.reservations.data.ReservationApiException(409, "El horario está lleno", code = "OVER_CAPACITY_CONFIRMATION_REQUIRED"),
+            ),
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_CREO)),
+            Result.success(reservaParaEditar),
+            Result.success(reservaParaEditar),
+        )
+        val vm = vmEditando(repository, SavedStateHandle(mapOf("walkin" to "true")))
+        advanceUntilIdle()
+
+        vm.submit(); advanceUntilIdle()             // «Horario lleno»
+        vm.confirmOverCapacity(); advanceUntilIdle() // «Sobre-agendar»: se pierde la respuesta
+        vm.submit(); advanceUntilIdle()             // «Crear» otra vez, sin tocar nada
+
+        assertEquals(true, cuerpos[1].allowOverCapacity)
+        assertEquals("el mismo cuerpo: el SERVIDOR repite el folio", cuerpos[1], cuerpos[2])
+        assertEquals(llaves[1], llaves[2])
+
+        // Si cambia algo, el permiso ya no vale: el SERVIDOR vuelve a preguntar.
+        vm.update { it.copy(internalNotes = "otra cosa") }
+        vm.submit(); advanceUntilIdle()
+        assertNull(cuerpos[3].allowOverCapacity)
+    }
+
+    @Test
     fun `Codex A4 9 - Editar con duda ensena la reserva como la tiene el SERVIDOR`() = runTest(dispatcher) {
         val repository: ReservationRepository = mockk(relaxed = true)
         coEvery { repository.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(internalNotes = "lo que había"))

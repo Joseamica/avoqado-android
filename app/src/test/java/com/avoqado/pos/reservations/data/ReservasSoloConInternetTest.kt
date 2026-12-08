@@ -440,12 +440,27 @@ class ReservasSoloConInternetTest {
         conRed()
         coEvery { api.reschedule("r1", any(), any()) } returns Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z"))
         coEvery { api.releer("r1") } returnsMany listOf(
-            Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z")),
+            Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z", endsAt = "2026-11-21T19:00:00.000Z")),
             Result.failure(SocketTimeoutException("timeout")),
         )
 
         assertTrue(repo.runAction("r1", ReservationAction.RESCHEDULE, mover).isSuccess)
         assertTrue("sin poder releer, manda la respuesta del SERVIDOR", repo.runAction("r1", ReservationAction.RESCHEDULE, mover.copy(customMessage = "otra")).isSuccess)
+    }
+
+    @Test
+    fun `Codex A5 6 - reagendar con exito pero la releida termina a otra hora - lo dice, sin celebrar`() = runTest {
+        conRed()
+        coEvery { api.reschedule("r1", any(), any()) } returns
+            Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z", endsAt = "2026-11-21T19:00:00.000Z"))
+        // Otra persona la dejó de 18:00 a 18:30 mientras se perdía la primera respuesta.
+        coEvery { api.releer("r1") } returns
+            Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z", endsAt = "2026-11-21T18:30:00.000Z"))
+
+        val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
+
+        assertTrue(e is ReservationRepository.AvisoConReserva)
+        assertEquals("La cita no quedó en ese horario: así está ahora.", e!!.message)
     }
 
     // MARK: - Codex A4 #2: el alta dudosa recuerda su llave por lo que se mandó
@@ -510,10 +525,11 @@ class ReservasSoloConInternetTest {
         status: ReservationStatus,
         outcome: String? = null,
         startsAt: String = "2026-11-20T16:00:00.000Z",
+        endsAt: String = "2026-11-20T17:00:00.000Z",
     ) = Reservation(
         id = "r1", venueId = "v", confirmationCode = "X", cancelSecret = "s",
         status = status, channel = ReservationChannel.DASHBOARD,
-        startsAt = startsAt, endsAt = "2026-11-20T17:00:00.000Z",
+        startsAt = startsAt, endsAt = endsAt,
         duration = 60, createdAt = "2026-11-01T00:00:00.000Z", updatedAt = "2026-11-01T00:00:00.000Z",
         outcome = outcome,
     )

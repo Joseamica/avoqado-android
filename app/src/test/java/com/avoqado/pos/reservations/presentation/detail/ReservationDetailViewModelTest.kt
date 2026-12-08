@@ -619,7 +619,8 @@ class ReservationDetailViewModelTest {
         val s = vm.state.value
         assertEquals(ReservationStatus.CHECKED_IN, s.reservation?.status)
         assertNull("no «¡Cliente registrado!»", s.justCompletedAction)
-        assertEquals("Se registró la llegada, pero no se abrió su cuenta: cóbrala desde «Cobrar».", s.error)
+        // Codex A5 #8: puede ser una visita que paga un pase; no se manda a cobrar sin revisar.
+        assertEquals("Se registró la llegada, pero no se abrió su cuenta. Revisa la cita antes de cobrarla.", s.error)
     }
 
     @Test

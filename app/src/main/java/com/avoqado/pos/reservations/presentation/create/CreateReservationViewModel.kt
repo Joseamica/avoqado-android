@@ -419,6 +419,12 @@ class CreateReservationViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Codex A5 #5: el formulario tal como estaba cuando la persona tocó «Sobre-agendar». Mientras no cambie nada, cada «Crear»
+     * lleva ese permiso: el mismo cuerpo con la misma llave, y el SERVIDOR repite el folio en vez de «Revisa la agenda».
+     */
+    private var sobrecupoPara: CreateReservationDraft? = null
+
     fun submit(allowOverCapacity: Boolean = false) {
         if (_isSubmitting.value || !_editLoaded.value) return
         _overCapacityConfirmation.value = null
@@ -452,6 +458,8 @@ class CreateReservationViewModel @Inject constructor(
             _result.value = Result.failure(Exception("Ese horario ya pasó — elige una fecha y hora futura."))
             return
         }
+        if (allowOverCapacity) sobrecupoPara = d
+        val conSobrecupo = allowOverCapacity || sobrecupoPara == d
         viewModelScope.launch {
             _isSubmitting.value = true
             val requestDraft = d
@@ -464,7 +472,7 @@ class CreateReservationViewModel @Inject constructor(
                     requestDraft.toRequest(
                         zone = zone,
                         useBaseWindow = useBaseWindow,
-                        allowOverCapacity = allowOverCapacity,
+                        allowOverCapacity = conSobrecupo,
                     ),
                     llave,
                 )

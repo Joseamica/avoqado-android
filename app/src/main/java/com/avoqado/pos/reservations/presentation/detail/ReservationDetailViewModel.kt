@@ -173,7 +173,8 @@ class ReservationDetailViewModel @Inject constructor(
                     return@launch
                 }
                 val aviso = r.exceptionOrNull() as? ReservationRepository.AvisoNeutro
-                // Codex A4 #7: la llegada quedó, pero su cuenta no se abrió: se dice en vez de «¡Cliente registrado!».
+                // Codex A4 #7: la llegada quedó, pero su cuenta no se abrió: se dice en vez de «¡Cliente registrado!» (sin mandar a
+                // cobrar: si la visita la paga un pase, no hay nada que cobrar; A5 #8).
                 val sinCuenta = action == ReservationAction.CHECK_IN && r.getOrNull()?.orderError != null
                 _state.update { current ->
                     when {
@@ -383,7 +384,8 @@ class ReservationDetailViewModel @Inject constructor(
         const val COMANDA_REIMPRESA = "Comanda enviada a la impresora."
         const val COMANDA_NO_SALIO = "No salió la comanda: revisa la impresora."
         const val SIN_COMANDA = "Esta cita no lleva comanda: no hay estación de comandas para su servicio."
-        const val LLEGADA_SIN_CUENTA = "Se registró la llegada, pero no se abrió su cuenta: cóbrala desde «Cobrar»."
+        /** Codex A5 #8: puede ser una visita que paga un pase: no se manda a cobrar sin revisar. */
+        const val LLEGADA_SIN_CUENTA = "Se registró la llegada, pero no se abrió su cuenta. Revisa la cita antes de cobrarla."
 
         /** Codex A4 #6: lo más que espera «Reimprimir comanda» (cada impresora ya corta sola a los ~10 s). */
         const val TOPE_DE_REIMPRESION_MS = 30_000L
