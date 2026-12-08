@@ -571,9 +571,19 @@ class PaymentFlowViewModel @Inject constructor(
             .map { (it as? PaymentFlowState.Success)?.takeIf { exito -> exito.isQueued } }
             .distinctUntilChanged()
             .flatMapLatest { exito ->
-                if (exito == null) flowOf(SincronizacionDelCobro.NINGUNA) else sincronizacionDe(exito.colaDelCobro)
+                if (exito == null) flowOf(SincronizacionDelCobro.NINGUNA) else conRedSeEstaRegistrando(sincronizacionDe(exito.colaDelCobro))
             }
             .stateIn(viewModelScope, SharingStarted.Eagerly, com.avoqado.pos.payment.data.model.SincronizacionDelCobro.NINGUNA)
+
+    /**
+     * Pendiente CON red (WiFi y SERVIDOR) = se está subiendo, no espera a la conexión. E1 (obs. 2) lo hizo para la máquina; D9
+     * (hz:77672fb6:D9, QA de D6 en la SAMSUNG) para toda la cola: con un 408/429 de un intermediario o la red lenta, el recibo
+     * decía «Se sincronizará cuando haya conexión» con el WiFi bien. Sólo la pantalla: los desenlaces siguen leyendo [sincronizacionDe].
+     */
+    private fun conRedSeEstaRegistrando(estado: Flow<SincronizacionDelCobro>): Flow<SincronizacionDelCobro> = combine(
+        estado,
+        connectivityMonitor?.let { m -> combine(m.isConnected, m.isServerReachable) { ruta, servidor -> ruta && servidor } } ?: flowOf(false),
+    ) { s, conRed -> if (s == SincronizacionDelCobro.PENDIENTE && conRed) SincronizacionDelCobro.REGISTRANDO else s }
 
     /**
      * E1 (recorrido real, el FAIL) y full-testing (WARN 1): lo que la pantalla de éxito de un cobro de la MÁQUINA afirma de su cierre, en vivo
@@ -595,11 +605,8 @@ class PaymentFlowViewModel @Inject constructor(
     private fun sincronizacionDe(cola: ColaDelCobro?): Flow<SincronizacionDelCobro> = when (cola) {
         is ColaDelCobro.Pagos -> cashPaymentRepository.observarEstado(cola.id).map(SincronizacionDelCobro::dePago)
         is ColaDelCobro.Outbox -> syncOutbox.observarEstado(cola.intentId).map(SincronizacionDelCobro::deIntent)
-        // E1 (obs. 2): la máquina encola SIEMPRE, también con red: con red, lo pendiente se está registrando, no espera a la conexión.
-        is ColaDelCobro.Maquina -> combine(
-            maquinaDeEfectivo?.sincronizacion(cola.referenceCC) ?: flowOf(SincronizacionDelCobro.PENDIENTE),
-            connectivityMonitor?.let { m -> combine(m.isConnected, m.isServerReachable) { ruta, servidor -> ruta && servidor } } ?: flowOf(false),
-        ) { s, conRed -> if (s == SincronizacionDelCobro.PENDIENTE && conRed) SincronizacionDelCobro.REGISTRANDO else s }
+        // E1 (obs. 2): la máquina encola SIEMPRE, también con red; «Registrando la venta…» lo pone [conRedSeEstaRegistrando].
+        is ColaDelCobro.Maquina -> maquinaDeEfectivo?.sincronizacion(cola.referenceCC) ?: flowOf(SincronizacionDelCobro.PENDIENTE)
         // Encolado sin fila que mirar: se queda como hasta hoy, pendiente.
         null -> flowOf(SincronizacionDelCobro.PENDIENTE)
     }
