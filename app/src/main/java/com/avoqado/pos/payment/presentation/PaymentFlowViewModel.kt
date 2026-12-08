@@ -1606,6 +1606,14 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private var ordenCreadaPorEsteFlujo = false
 
+    /**
+     * D9 (hz:cf6cbc51:D9): el PIN del descuento de cuenta con que nació la orden que creó ESTE cobro. El SERVIDOR lo gasta aunque la
+     * orden se anule, así que al cerrar el cobro sin cobrar el carrito lo suelta y el siguiente «Cobrar» pide otro. null: no creó
+     * orden o no lo llevaba.
+     */
+    fun pinDeCuentaGastado(): String? = cartState?.takeIf { ordenCreadaPorEsteFlujo }
+        ?.let { venta -> venta.autorizacionDeCuenta?.token?.takeIf { it == venta.autorizacionQueViaja } }
+
     /** El último cobro que ESTE flujo mandó a una terminal, y si consta que no llegó a crearse. */
     private data class UltimoIntentoDeCobro(val requestId: String?, val noSeCreo: Boolean)
     private var ultimoIntento: UltimoIntentoDeCobro? = null

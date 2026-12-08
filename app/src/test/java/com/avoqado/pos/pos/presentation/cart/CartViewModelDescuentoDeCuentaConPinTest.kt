@@ -252,14 +252,16 @@ class CartViewModelDescuentoDeCuentaConPinTest {
     }
 
     @Test
-    fun `P1 sin PIN vigente (carrito restaurado u otra sesion) el cobro se frena con su texto`() {
+    fun `P1 sin PIN vigente (carrito restaurado u otra sesion) el cobro se frena y pide ahi mismo el PIN del gerente (D9)`() {
         val vm = carrito().apply { addProduct(playera) }
         permisos = listOf("orders:create", "discounts:apply")
         vm.applyOrderDiscount(diezPorCiento) // lo puso alguien con el permiso
         permisos = listOf("orders:create") // «Cambiar usuario»: entra un mesero sin él
+        pinDelGerente(prefijoCatalogo, token = null) // el gerente cierra su teclado
 
         assertTrue(vm.detenerCobroPorDescuentoDelCliente())
-        assertEquals(DESCUENTO_DE_CUENTA_PIDE_GERENTE, vm.avisoDeDescuento.value)
+        coVerify(exactly = 1) { coordinador.preauthorize("discounts:apply", llaveCatalogo(vm), any()) }
+        assertNull(vm.avisoDeDescuento.value)
 
         permisos = listOf("orders:create", "discounts:apply")
         assertFalse(vm.detenerCobroPorDescuentoDelCliente())
@@ -547,5 +549,134 @@ class CartViewModelDescuentoDeCuentaConPinTest {
     fun `D21 r2 2 - un monto fijo enorme se lee tal cual en el teclado del GERENTE (sin desbordar)`() {
         assertEquals("\$30,000,000.00", valorLegibleDelPinDeCuenta(manual.copy(value = 30_000_000.0)))
         assertEquals("\$15.50", valorLegibleDelPinDeCuenta(manual.copy(value = 15.5)))
+    }
+
+    // MARK: - D9 (hz:cf6cbc51:D9): el PIN que gastó una venta anulada
+
+    @Test
+    fun `D9 - anular el cobro suelta SOLO el PIN que gasto esa venta y el siguiente cobro pide gerente`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento, com.avoqado.pos.pos.domain.MotivoElegido("Cliente frecuente"))
+        val generacion = vm.cartState.value.generacionDelPinDeCuenta
+
+        vm.soltarPinDeCuentaGastado("tok-de-otra-venta")
+        assertEquals("tok-gerente", vm.cartState.value.autorizacionQueViaja)
+
+        vm.soltarPinDeCuentaGastado("tok-gerente")
+        val estado = vm.cartState.value
+        assertNull(estado.autorizacionDeCuenta)
+        assertEquals(generacion + 1, estado.generacionDelPinDeCuenta)
+        assertEquals(ID_CATALOGO, estado.orderDiscount?.id)
+        assertEquals("Cliente frecuente", estado.orderDiscountReason)
+        assertTrue(estado.descuentoDeCuentaPideGerente(conPermiso = false))
+    }
+
+    @Test
+    fun `D9 - al cobrar sin PIN vigente sale ahi mismo el teclado del GERENTE y con su PIN sigue el cobro`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento, com.avoqado.pos.pos.domain.MotivoElegido("Cliente frecuente"))
+        vm.soltarPinDeCuentaGastado("tok-gerente")
+        pinDelGerente(prefijoCatalogo, token = "tok-otra-vez")
+        var siguio = 0
+
+        assertTrue(vm.detenerCobroPorDescuentoDelCliente { siguio++ })
+
+        val estado = vm.cartState.value
+        assertEquals(1, siguio)
+        assertNull(vm.avisoDeDescuento.value)
+        assertEquals(llaveCatalogo(vm), llavesPedidas.last())
+        assertEquals("tok-otra-vez", estado.autorizacionQueViaja)
+        assertEquals(ID_CATALOGO, estado.orderDiscount?.id)
+        assertEquals("Cliente frecuente", estado.orderDiscountReason)
+        // Ya con el PIN, el siguiente paso por la puerta no vuelve a pedirlo.
+        assertFalse(vm.detenerCobroPorDescuentoDelCliente { siguio++ })
+        assertEquals(1, siguio)
+    }
+
+    @Test
+    fun `D9 - si el GERENTE cierra su teclado al cobrar no se cobra y el descuento se queda`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento)
+        vm.soltarPinDeCuentaGastado("tok-gerente")
+        pinDelGerente(prefijoCatalogo, token = null)
+        var siguio = 0
+
+        assertTrue(vm.detenerCobroPorDescuentoDelCliente { siguio++ })
+
+        assertEquals(0, siguio)
+        assertEquals(ID_CATALOGO, vm.cartState.value.orderDiscount?.id)
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+    }
+
+    @Test
+    fun `D9 - sin red al cobrar lo dice y no pide el PIN`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento)
+        vm.soltarPinDeCuentaGastado("tok-gerente")
+        conectado.value = false
+        var siguio = 0
+
+        assertTrue(vm.detenerCobroPorDescuentoDelCliente { siguio++ })
+
+        assertEquals(0, siguio)
+        assertEquals(DESCUENTO_DE_CUENTA_SIN_RED, vm.avisoDeDescuento.value)
+        coVerify(exactly = 1) { coordinador.preauthorize(any(), any(), any()) } // sólo el de tocar el descuento
+    }
+
+    @Test
+    fun `D9 - el cliente cambia mientras el GERENTE teclea al cobrar - no se pone ni se cobra y se dice`() {
+        lateinit var vm: CartViewModel
+        pinDelGerente(prefijoCatalogo)
+        vm = carrito().apply { addProduct(playera) }
+        vm.setSelectedCustomer("cli-ana", "Ana")
+        vm.applyOrderDiscount(diezPorCiento)
+        vm.soltarPinDeCuentaGastado("tok-gerente")
+        pinDelGerente(prefijoCatalogo, token = "tok-otra-vez", mientrasTeclea = { vm.setSelectedCustomer("cli-luis", "Luis") })
+        var siguio = 0
+
+        assertTrue(vm.detenerCobroPorDescuentoDelCliente { siguio++ })
+
+        assertEquals(0, siguio)
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+        assertEquals(DESCUENTO_DE_CUENTA_CAMBIO_LA_VENTA, vm.avisoDeDescuento.value)
+    }
+
+    @Test
+    fun `D9 - quitar el descuento mientras el GERENTE teclea al cobrar - su PIN no se pone ni se cobra`() {
+        lateinit var vm: CartViewModel
+        pinDelGerente(prefijoCatalogo)
+        vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento)
+        vm.soltarPinDeCuentaGastado("tok-gerente")
+        pinDelGerente(prefijoCatalogo, token = "tok-otra-vez", mientrasTeclea = { vm.applyOrderDiscount(null) })
+        var siguio = 0
+
+        assertTrue(vm.detenerCobroPorDescuentoDelCliente { siguio++ })
+
+        assertEquals(0, siguio)
+        assertNull(vm.cartState.value.orderDiscount)
+        assertNull(vm.cartState.value.autorizacionDeCuenta)
+    }
+
+    @Test
+    fun `D9 - el doble toque en Cobrar mientras el GERENTE teclea no pide un segundo PIN ni cobra dos veces`() {
+        lateinit var vm: CartViewModel
+        var siguio = 0
+        pinDelGerente(prefijoCatalogo)
+        vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento)
+        vm.soltarPinDeCuentaGastado("tok-gerente")
+        pinDelGerente(prefijoCatalogo, token = "tok-otra-vez", mientrasTeclea = {
+            assertTrue(vm.detenerCobroPorDescuentoDelCliente { siguio++ })
+        })
+
+        assertTrue(vm.detenerCobroPorDescuentoDelCliente { siguio++ })
+
+        assertEquals(1, siguio)
+        coVerify(exactly = 2) { coordinador.preauthorize(any(), any(), any()) } // el de tocar y UNO al cobrar
     }
 }

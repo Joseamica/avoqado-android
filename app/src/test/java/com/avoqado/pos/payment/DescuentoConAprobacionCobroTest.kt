@@ -457,6 +457,31 @@ class DescuentoConAprobacionCobroTest {
         coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
+    @Test
+    fun `D9 - la venta nacio con el PIN del gerente - el cobro dice que lo gasto (el carrito lo suelta si se anula)`() = runTest {
+        every { roles.canApplyDiscounts } returns false
+        cobrarEnEfectivo(conPinDelGerente(listOf(playera)))
+        advanceUntilIdle()
+
+        assertEquals("tok-tocar", vm.pinDeCuentaGastado())
+    }
+
+    @Test
+    fun `D9 - si la venta no se creo, o no llevaba el PIN, el cobro no gasto ninguno`() = runTest {
+        every { roles.canApplyDiscounts } returns false
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            Result.failure(IllegalStateException("403 del SERVIDOR"))
+        cobrarEnEfectivo(conPinDelGerente(listOf(playera)))
+        advanceUntilIdle()
+        assertNull(vm.pinDeCuentaGastado())
+
+        every { roles.canApplyDiscounts } returns true
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns creada()
+        cobrarEnEfectivo(CartState(items = listOf(playera), orderDiscount = diezDelCatalogo))
+        advanceUntilIdle()
+        assertNull(vm.pinDeCuentaGastado())
+    }
+
     /** El carrito con el 10 % del catálogo y el PIN que pidió al tocarlo (D21: de ESE carrito y ESE valor). */
     private fun conPinDelGerente(items: List<CartItem>) = CartState(items = items, orderDiscount = diezDelCatalogo).let {
         it.copy(autorizacionDeCuenta = com.avoqado.pos.pos.data.model.AutorizacionDeCuenta("tok-tocar", diezDelCatalogo.id, it.identidadDeVenta, "p100000"))
