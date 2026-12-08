@@ -39,6 +39,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -135,7 +136,13 @@ fun InventoryScreen(
     // Show error as Snackbar
     LaunchedEffect(errorMessage) {
         errorMessage?.let {
-            snackbarHostState.showSnackbar(it)
+            // Un aviso largo («No supimos si se guardó la recepción…») no se alcanza a leer en 4 s: se queda hasta cerrarlo
+            // (full-testing en aparato, 8-dic: a los 6 s ya no estaba).
+            if (it.length > 120) {
+                snackbarHostState.showSnackbar(it, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+            } else {
+                snackbarHostState.showSnackbar(it)
+            }
             viewModel.clearError()
         }
     }
