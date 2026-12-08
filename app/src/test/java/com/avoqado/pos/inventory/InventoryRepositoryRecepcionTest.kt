@@ -337,30 +337,31 @@ class InventoryRepositoryRecepcionTest {
         assertTrue(server.takeRequest(2, TimeUnit.SECONDS)!!.path!!.endsWith("/purchase-orders"))
     }
 
-    // Codex r8 #4: tras reabrir la app, la recepción en duda de ALMACÉN A no la ve ni la confirma ALMACÉN B en la misma tablet.
-    // Codex r9 #3: y la recepción de B no pisa la de A: A la sigue viendo con su «Confirmar».
+    // Codex r10 #1: con la recepción de ALMACÉN A en duda, ALMACÉN B entra en la misma tablet. Si B pudiera capturar lo suyo, las mismas
+    // cajas que ya entraron sumaban otra vez. B ve el envío de A con su nombre y confirmarlo repite el mismo cuerpo con el mismo número.
     @Test
-    fun `D1 r8 4 y r9 3 la recepcion pendiente es de quien la capturo y otra no la pisa`() = runBlocking {
+    fun `D1 r10 1 la recepcion en duda la ve quien entre en la tablet y confirmarla repite el envio`() = runBlocking {
         every { secure.userId } returns "almacen-a"
+        every { secure.userFirstName } returns "Ana"
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         repo.receivePurchaseOrder("po-1", dos)
-        val llaveDeA = recepcion().getHeader("Idempotency-Key")
+        val deA = recepcion()
 
         every { secure.userId } returns "almacen-b"
+        every { secure.userFirstName } returns "Beto"
         val otra = nuevoRepo()
-        assertNull(otra.recepcionPendiente("po-1"))
-        // B captura lo suyo: va con su propio número y lo que él vio, no con el envío de A.
-        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+        val pendiente = otra.recepcionPendiente("po-1")!!
+        assertEquals(deA.getHeader("Idempotency-Key"), pendiente.llave)
+        assertEquals("Ana", pendiente.quienNombre)
+        assertTrue(pendiente.enDuda)
+
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"recepcionYaRegistrada":true}}"""))
         listaDeOrdenes()
         assertTrue(otra.receivePurchaseOrder("po-1", tres).isSuccess)
         val deB = recepcion()
-        assertNotEquals(llaveDeA, deB.getHeader("Idempotency-Key"))
-        assertTrue(deB.body.readUtf8().contains(""""receivedQuantity":3"""))
-
+        assertEquals(deA.getHeader("Idempotency-Key"), deB.getHeader("Idempotency-Key"))
+        assertEquals(deA.body.readUtf8(), deB.body.readUtf8())
         assertNull(otra.recepcionPendiente("po-1"))
-
-        every { secure.userId } returns "almacen-a"
-        assertEquals(llaveDeA, nuevoRepo().recepcionPendiente("po-1")!!.llave)
     }
 
     @Test
@@ -458,6 +459,11 @@ class InventoryRepositoryRecepcionTest {
         assertTrue(repo.fetchPurchaseOrders().isFailure)
 
         assertTrue(repo.purchaseOrders.value.isEmpty())
+        // Codex r9 #4 y r10 #5: la ficha abierta se cierra por la lista negada, no porque la orden falte en la primera página.
+        assertTrue(repo.comprasNegadas.value)
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[]}"""))
+        repo.fetchPurchaseOrders()
+        assertTrue(!repo.comprasNegadas.value)
     }
 
     // Codex r7 #7: la copia del aparato es por sucursal; con un 403 enseñaba las órdenes que guardó otro usuario de la tablet.

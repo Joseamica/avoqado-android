@@ -20,7 +20,6 @@ import com.avoqado.pos.inventory.data.ResultadoDeCierreCoordinado
 import com.avoqado.pos.inventory.data.ConflictoRevision
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
 import com.avoqado.pos.inventory.data.RecepcionEnDuda
-import com.avoqado.pos.inventory.data.RecepcionPendiente
 import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.data.ResultadoDeAvanceCoordinado
@@ -408,11 +407,8 @@ class InventoryViewModel @Inject constructor(
         _selectedPurchaseOrder.value = po
     }
 
-    /** Cierra la orden abierta si la lista ya no la trae (un 4xx la vació o se borró). */
-    fun cerrarOrdenQueYaNoEsta(lista: List<PurchaseOrder>) {
-        val abierta = _selectedPurchaseOrder.value ?: return
-        if (lista.none { it.id == abierta.id }) _selectedPurchaseOrder.value = null
-    }
+    /** El SERVIDOR negó la lista de compras: la orden abierta se cierra. */
+    val comprasNegadas = repository.comprasNegadas
 
     fun selectTransfer(transfer: InventoryTransfer?) {
         _selectedTransfer.value = transfer
@@ -524,9 +520,6 @@ class InventoryViewModel @Inject constructor(
 
     /** Envíos de «Confirmar recepcion» sin respuesta definitiva, por orden (hz:a66e7173:D1, 2a). */
     val recepcionesPendientes = repository.recepcionesPendientes
-
-    /** Sólo quien capturó una recepción pendiente la ve y la confirma (Codex r8 #4). */
-    fun pendienteDe(pendientes: Map<String, RecepcionPendiente>, poId: String) = repository.pendienteDe(pendientes, poId)
 
     /** Un toque a la vez: mientras una recepción viaja, otro toque no hace nada (no basta con apagar el botón). */
     private var recepcionEnVuelo = false

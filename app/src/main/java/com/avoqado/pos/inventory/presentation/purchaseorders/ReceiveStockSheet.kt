@@ -145,6 +145,9 @@ fun ReceiveStockSheet(
                     item = item,
                     maxReceivable = maxReceivable,
                     receivedText = receivedQuantities[item.id] ?: "0",
+                    // Mientras se manda, lo tecleado no cambia (hz:b269897f:D1, Codex r10 #3): al llegar el «entró» la ficha se
+                    // cierra, y lo escrito durante el envío se perdía sin aviso.
+                    enabled = !isSaving,
                     onReceivedChange = { text ->
                         // Only allow digits
                         val filtered = text.filter { it.isDigit() }
@@ -209,6 +212,7 @@ private fun ReceiveItemRow(
     maxReceivable: Int,
     receivedText: String,
     onReceivedChange: (String) -> Unit,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = Modifier
@@ -252,6 +256,7 @@ private fun ReceiveItemRow(
         OutlinedTextField(
             value = receivedText,
             onValueChange = onReceivedChange,
+            enabled = enabled,
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),

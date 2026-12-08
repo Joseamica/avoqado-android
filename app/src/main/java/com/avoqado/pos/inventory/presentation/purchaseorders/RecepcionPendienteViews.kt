@@ -23,12 +23,12 @@ import com.avoqado.pos.inventory.data.model.PurchaseOrder
 // aquí, aunque la orden ya diga «Recibida». Sólo «Confirmar»: repite lo mismo con el mismo número y el SERVIDOR contesta la verdad
 // («ya entró» o entra ahora). Sin «Corregir» ni «Descartar» (founder, 4-dic, «A»). Nada se manda solo. Ámbar, nunca rojo.
 
-/** «Hay una recepción sin confirmar: +2 «Harina», +1 «Azúcar»». */
+/** «Hay una recepción sin confirmar: +2 «Harina», +1 «Azúcar» (la capturó Ana)». */
 fun textoDeRecepcionPendiente(pendiente: RecepcionPendiente, order: PurchaseOrder): String =
     "Hay una recepción sin confirmar: " + pendiente.items.joinToString(", ") { item ->
         val nombre = order.items.firstOrNull { it.id == item.purchaseOrderItemId }?.productName ?: "artículo"
         "+${item.receivedQuantity} «$nombre»"
-    }
+    } + (pendiente.quienNombre?.takeIf { it.isNotBlank() }?.let { " (la capturó $it)" } ?: "")
 
 @Composable
 fun RecepcionPendienteCard(
