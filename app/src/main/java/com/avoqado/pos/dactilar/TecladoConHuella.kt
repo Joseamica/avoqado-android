@@ -1,5 +1,6 @@
 package com.avoqado.pos.dactilar
 
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
@@ -53,20 +54,28 @@ fun TecladoConHuella(
     compact: Boolean = false,
     onConfirmar: (() -> Unit)? = null,
 ) {
-    val contexto = LocalContext.current
-    // Sin inyector (una vista previa, una prueba sin la app armada) es el teclado de hoy; sin sucursal ni se busca el lector.
-    val sinDedo = venueId == null
-    val dactilar = remember(contexto, sinDedo) {
-        if (sinDedo) return@remember null
-        runCatching {
-            EntryPointAccessors.fromApplication(contexto.applicationContext, DactilarEntryPoint::class.java)
-                .let { it.escuchaDelDedo() to it.dedoAPin() }
-        }.getOrNull()
-    }
+    val dactilar = rememberDelDedo(venueId)
     TecladoConHuella(
         dactilar?.first, dactilar?.second, venueId, prioridad, alDedo, aviso,
         pin, onPinChange, leerPin, maxLength, minLength, compact, onConfirmar,
     )
+}
+
+/** El lector y qué hace con un dedo, del inyector de la app. Sin inyector (una vista previa, una prueba sin la app armada) o sin sucursal, null. */
+@Composable
+internal fun rememberDelDedo(venueId: String?): Pair<EscuchaDelDedo, DedoAPin>? {
+    val contexto = LocalContext.current
+    val sinDedo = venueId == null
+    return remember(contexto, sinDedo) {
+        if (sinDedo) return@remember null
+        runCatching {
+            EntryPointAccessors.fromApplication(contexto.applicationContext, DactilarEntryPoint::class.java)
+                .let { it.escuchaDelDedo() to it.dedoAPin() }
+        }.onFailure {
+            // El teclado sigue sólo con PIN; que no sea en silencio (revisión final). Sólo la clase: nada del lector ni del PIN.
+            Log.w("TecladoConHuella", "El lector de huellas no se pudo conectar al teclado (${it.javaClass.simpleName})")
+        }.getOrNull()
+    }
 }
 
 @Composable

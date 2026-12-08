@@ -78,7 +78,7 @@ class TecladoConHuellaEnLaEscenaTest {
 
     private object ComparadorDeLaPrueba : ComparadorDeHuellas {
         override fun plantilla(img: ImagenDeHuella): ByteArray = byteArrayOf(img.pixeles[0])
-        override fun puntaje(a: ByteArray, b: ByteArray): Double = if (a[0] == b[0]) 90.0 else 0.0
+        override fun contra(sonda: ByteArray): (ByteArray) -> Double = { b -> if (sonda[0] == b[0]) 90.0 else 0.0 }
     }
 
     /** La escena no tiene SERVIDOR: cualquier petición es «sin red». */
@@ -96,7 +96,7 @@ class TecladoConHuellaEnLaEscenaTest {
         val lector = LectorDeLaPrueba(estadoDelLector)
         val cajita = CajitaDePines(almacen)
         val huellas = HuellasDeLaSucursal(almacen, ComparadorDeLaPrueba, cajita)
-        val repo = DactilarRepository(sinRed, almacen)
+        val repo = DactilarRepository(sinRed, almacen) { "v1" }
         val sinc = SincronizadorDeHuellas(repo, huellas, almacen, lector, reloj = { 0L }, alcance = alcance)
         val escucha = EscuchaDelDedo(lector, ComparadorDeLaPrueba, huellas, sinc, reloj = { 0L }, alcance = alcance, trabajo = Dispatchers.Default)
         val dedoAPin = DedoAPin(cajita, sinc)

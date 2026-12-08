@@ -10,7 +10,9 @@ data class StaffIdentifyRequest(
     val paraStaffVenueId: String? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val huellaRevision: String? = null,
-)
+) {
+    override fun toString() = "StaffIdentifyRequest(paraStaffVenueId=$paraStaffVenueId, huellaRevision=$huellaRevision)"   // el PIN no
+}
 
 @Serializable
 data class StaffIdentifyResponse(

@@ -26,11 +26,16 @@ class SincronizadorDeHuellasTest {
     private val s = ServidorDeHuellas()
     private val almacen = AlmacenEnMemoria()
     private val huellas = HuellasDeLaSucursal(almacen, SinComparar, CajitaDePines(almacen))
-    private val repo = DactilarRepository(s.api(), almacen)
+    /** La sucursal de la sesión: cambiarla es cambiar de sucursal. */
+    @Volatile private var sesion: String? = "v1"
+    private val repo = DactilarRepository(s.api(), almacen) { sesion }
     private val lector = LectorDePrueba()
-    private var t = 1_000_000L
+    @Volatile private var t = 1_000_000L
     private val alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val sinc = SincronizadorDeHuellas(repo, huellas, almacen, lector, reloj = { t }, alcance = alcance)
+
+    /** El monitor de la conexión, de mentira: hay red y el SERVIDOR contesta. */
+    private val enLinea = MutableStateFlow(true)
+    private val sinc = SincronizadorDeHuellas(repo, huellas, almacen, lector, reloj = { t }, alcance = alcance, enLinea = enLinea)
     private val v1 = "v1"
 
     @After
@@ -42,7 +47,7 @@ class SincronizadorDeHuellasTest {
 
     private object SinComparar : ComparadorDeHuellas {
         override fun plantilla(img: ImagenDeHuella): ByteArray = error("no se usa")
-        override fun puntaje(a: ByteArray, b: ByteArray): Double = error("no se usa")
+        override fun contra(sonda: ByteArray): (ByteArray) -> Double = error("no se usa")
     }
 
     private class LectorDePrueba : LectorDeHuellas {
@@ -67,6 +72,16 @@ class SincronizadorDeHuellasTest {
     }
 
     private fun ids() = huellas.foto(v1).huellas.map { it.staffVenueId }
+
+    private val sinCambios get() = ServidorDeHuellas.bien("""{"version":3,"sinCambios":true}""")
+
+    private fun esperar(que: String, condicion: () -> Boolean) {
+        val limite = System.currentTimeMillis() + 5_000
+        while (!condicion()) {
+            if (System.currentTimeMillis() > limite) throw AssertionError("No pasó en 5 s: $que")
+            Thread.sleep(5)
+        }
+    }
 
     @Test fun `con la misma versión no reemplaza nada`() = runBlocking {
         cajaCon(3, "a")
@@ -121,7 +136,7 @@ class SincronizadorDeHuellasTest {
 
     @Test fun `sin red se queda con lo que tenía`() = runBlocking {
         cajaCon(3, "a")
-        sinc.arrancar(v1)   // la sesión arranca (sin lector listo no sondea solo)
+        repo.revisarCaja(v1)   // como al arrancar la sesión: activada con su lista guardada
         s.contesta(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
 
         assertFalse("no contestó", sinc.pedirAhora(v1))
@@ -203,18 +218,88 @@ class SincronizadorDeHuellasTest {
         assertEquals(4, huellas.version(v1))
     }
 
-    @Test fun `sólo sondea con el lector listo`() = runBlocking {
+    @Test fun `al arrancar pregunta una vez aunque el lector no esté`() = runBlocking {
+        // Revisión final, menor 3: sin lector la caja nunca preguntaba, y no se enteraba de un HUELLA_APARATO ni podaba la cajita.
         cajaCon(3, "a")
-        s.contesta(ServidorDeHuellas.bien("""{"version":3,"sinCambios":true}"""))
+        s.contesta(sinCambios)
 
         sinc.arrancar(v1)
-        assertEquals("al arrancar usa su lista guardada: activada aun sin red", EstadoDeLaCaja.Activada, sinc.caja.value)
-        assertNull("sin lector no pregunta", s.servidor.takeRequest(300, TimeUnit.MILLISECONDS))
+
+        assertNotNull("pregunta al arrancar", s.servidor.takeRequest(5, TimeUnit.SECONDS))
+        assertNull("y sin lector no sigue preguntando", s.servidor.takeRequest(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun `con el lector listo sondea solo`() = runBlocking {
+        cajaCon(3, "a")
+        repeat(2) { s.contesta(sinCambios) }
+        sinc.arrancar(v1)
+        esperar("al arrancar usa su lista guardada: activada aun sin red") { sinc.caja.value == EstadoDeLaCaja.Activada }
+        s.pedido()   // la del arranque
+        t += ParametrosDactilares.REFRESCO_AL_FALLAR_MS
 
         lector.estado.value = EstadoDelLector.Listo
         assertNotNull("con el lector listo, pregunta enseguida", s.servidor.takeRequest(5, TimeUnit.SECONDS))
 
         sinc.arrancar(v1)   // otra vez la misma sucursal: no vuelve a empezar
         assertNull(s.servidor.takeRequest(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun `al volver la red pide la lista, con su piso de 30 s`() = runBlocking {
+        // Codex windows r1 #3: una caja que se quedó sin red no se enteraba de una baja hasta el siguiente minuto del sondeo.
+        cajaCon(3, "a")
+        repeat(5) { s.contesta(sinCambios) }
+        enLinea.value = false
+        sinc.arrancar(v1)
+        Thread.sleep(300)
+        val alArrancar = s.servidor.requestCount
+        t += ParametrosDactilares.REFRESCO_AL_FALLAR_MS
+
+        enLinea.value = true
+
+        esperar("pide la lista al volver la red") { s.servidor.requestCount == alArrancar + 1 }
+        enLinea.value = false
+        Thread.sleep(100)
+        enLinea.value = true   // otra vez, antes de 30 s
+        Thread.sleep(300)
+        assertEquals("respeta el piso de 30 s", alArrancar + 1, s.servidor.requestCount)
+    }
+
+    @Test fun `un tic de la sucursal anterior que sale después de cambiar de sucursal no escribe ni cambia la caja`() = runBlocking {
+        // Codex windows r1 #4: el sondeo de A pregunta DESPUÉS de vaciar y de cambiar a B: ya tiene la época nueva.
+        cajaCon(3, "a")
+        sesion = "v2"
+        almacen.vaciar()
+        repo.revisarCaja("v2")
+        assertEquals(EstadoDeLaCaja.SinActivar, sinc.caja.value)
+        s.contesta(lista(4, "a", "b"))
+
+        sinc.pedirAhora(v1)
+
+        assertNull("la lista de A no vuelve a la caja", almacen.leer(LlavesDactilares.lista(v1)))
+        assertEquals("la caja de B no dice «Activada» por el secreto de A", EstadoDeLaCaja.SinActivar, sinc.caja.value)
+    }
+
+    @Test fun `detener olvida la última pregunta`() = runBlocking {
+        // Tras cerrar sesión y volver a entrar en menos de 30 s, la sesión nueva pregunta enseguida.
+        cajaCon(3, "a")
+        repeat(2) { s.contesta(sinCambios) }
+        assertTrue(sinc.pedirAhora(v1))
+
+        sinc.detener()
+
+        assertTrue("sin esperar el piso de 30 s", sinc.pedirAhora(v1))
+        assertEquals(2, s.servidor.requestCount)
+    }
+
+    @Test fun `arrancar no abre el almacén en el hilo que lo llama`() {
+        // Revisión final, menor 4: en ANDROID el que llama es el hilo de pantalla y abrir el archivo cifrado tarda.
+        cajaCon(3, "a")
+        almacen.hilosQueLeyeron.clear()
+        s.contesta(sinCambios)
+
+        sinc.arrancar(v1)
+
+        esperar("la caja se revisa") { sinc.caja.value == EstadoDeLaCaja.Activada }
+        assertFalse("se abrió en el hilo que llamó", Thread.currentThread() in almacen.hilosQueLeyeron)
     }
 }

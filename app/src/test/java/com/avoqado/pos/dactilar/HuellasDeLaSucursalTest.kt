@@ -21,11 +21,16 @@ class HuellasDeLaSucursalTest {
     private class ComparadorDeTabla(private val tabla: Map<Pair<Int, Int>, Double> = emptyMap()) : ComparadorDeHuellas {
         val comparadas = mutableListOf<Int>()
         var truenan = emptySet<Int>()
+        /** Cuántas veces se preparó una sonda. */
+        var preparadas = 0
         override fun plantilla(img: ImagenDeHuella): ByteArray = error("no se usa")
-        override fun puntaje(a: ByteArray, b: ByteArray): Double {
-            comparadas += b[0].toInt()
-            if (b[0].toInt() in truenan) error("plantilla dañada")
-            return tabla[a[0].toInt() to b[0].toInt()] ?: 0.0
+        override fun contra(sonda: ByteArray): (ByteArray) -> Double {
+            preparadas++
+            return { b ->
+                comparadas += b[0].toInt()
+                if (b[0].toInt() in truenan) error("plantilla dañada")
+                tabla[sonda[0].toInt() to b[0].toInt()] ?: 0.0
+            }
         }
     }
 
@@ -51,6 +56,18 @@ class HuellasDeLaSucursalTest {
         reemplazar(venueId, version, lista.toList(), lista.size, almacen.epoca())
 
     // -- identificar --
+
+    @Test fun `la sonda se prepara una vez por dedo, no por cada plantilla`() {
+        // Revisión final I2: con SourceAFIS, preparar la sonda (y leer la plantilla) por cada par costaba 1–6 s con 500 personas.
+        val c = ComparadorDeTabla(mapOf((9 to 1) to 85.0))
+        val h = huellas(c)
+        h.guardar(huella("a", listOf(1, 2, 3)), huella("b", listOf(4, 5, 6)))
+
+        h.identificar(venue, sonda)
+
+        assertEquals(1, c.preparadas)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), c.comparadas)
+    }
 
     @Test fun `reconoce con el mejor puntaje y margen`() {
         val h = huellas(ComparadorDeTabla(mapOf((9 to 1) to 85.0, (9 to 2) to 60.0, (9 to 3) to 20.0)))

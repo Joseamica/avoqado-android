@@ -138,11 +138,17 @@ class HuellasDeLaSucursal @Inject constructor(
     fun identificar(venueId: String, sonda: ByteArray): Identificacion {
         val personas = fotoSegura(venueId).personas   // la foto no cambia: se compara fuera del candado
         if (personas.isEmpty()) return Identificacion.NoReconocida
+        val contraLaSonda = try {
+            comparador.contra(sonda)   // una vez para toda la lista
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo preparar el dedo (${e.javaClass.simpleName})")
+            return Identificacion.NoReconocida
+        }
         var fallas = 0
         val puntajes = personas.map { persona ->
             val mejor = persona.plantillas.maxOf { plantilla ->
                 try {
-                    comparador.puntaje(sonda, plantilla)
+                    contraLaSonda(plantilla)
                 } catch (e: Exception) {
                     fallas++   // una plantilla dañada no tumba a las demás ni a esta persona
                     0.0

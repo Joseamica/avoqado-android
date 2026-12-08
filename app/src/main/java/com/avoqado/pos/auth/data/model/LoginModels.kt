@@ -97,7 +97,9 @@ data class SwitchUserRequest(
     val paraStaffVenueId: String? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val huellaRevision: String? = null,
-)
+) {
+    override fun toString() = "SwitchUserRequest(paraStaffVenueId=$paraStaffVenueId, huellaRevision=$huellaRevision)"   // el PIN no
+}
 
 /** Bloqueo de pantalla (hz:5e806e4b): destapar con un PIN. [puedeRelevo]: si no es de la titular, ¿puede entrar otra persona? */
 @Serializable
@@ -109,7 +111,10 @@ data class ScreenUnlockRequest(
     val paraStaffVenueId: String? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val huellaRevision: String? = null,
-)
+) {
+    override fun toString() =
+        "ScreenUnlockRequest(puedeRelevo=$puedeRelevo, paraStaffVenueId=$paraStaffVenueId, huellaRevision=$huellaRevision)"   // el PIN no
+}
 
 /**
  * `UNLOCKED` = `{result, pinVersion}`; `SWITCHED` = la forma de `switch-user` + `result` + `pinVersion` de quien entra. Todo opcional:
@@ -132,7 +137,9 @@ data class ScreenUnlockResponse(
 
 /** Bloqueo de pantalla (hz:5e806e4b): aprender el PIN de quien tiene la sesión (la franja). */
 @Serializable
-data class AprenderPinRequest(val pin: String)
+data class AprenderPinRequest(val pin: String) {
+    override fun toString() = "AprenderPinRequest()"   // el PIN no
+}
 
 @Serializable
 data class AprenderPinResponse(val pinVersion: String? = null)

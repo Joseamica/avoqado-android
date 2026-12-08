@@ -46,6 +46,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -60,7 +61,9 @@ import kotlin.coroutines.EmptyCoroutineContext
 
 /** «Lector de huellas» en Ajustes: activar la caja, registrar y quitar huellas (hz:45c542ef:D1). */
 class PaginaDelLectorViewModelTest {
-    @get:Rule val main = MainDispatcherRule()
+    /** El hilo de pantalla, con su reloj: la página vuelve a mirar los lectores cada tanto. */
+    private val pantalla = UnconfinedTestDispatcher()
+    @get:Rule val main = MainDispatcherRule(pantalla)
 
     /** El dedo que se pone es un número: su toma es ese byte. Cuenta las tomas que pidió la página. */
     private class LectorDePrueba : LectorDeHuellas {
@@ -76,7 +79,7 @@ class PaginaDelLectorViewModelTest {
     /** Dos plantillas se parecen (90) sólo si son del mismo dedo. */
     private class ComparadorDePrueba : ComparadorDeHuellas {
         override fun plantilla(img: ImagenDeHuella): ByteArray = byteArrayOf(img.pixeles[0])
-        override fun puntaje(a: ByteArray, b: ByteArray): Double = if (a[0] == b[0]) 90.0 else 0.0
+        override fun contra(sonda: ByteArray): (ByteArray) -> Double = { b -> if (sonda[0] == b[0]) 90.0 else 0.0 }
     }
 
     private val v1 = "v1"
@@ -510,5 +513,26 @@ class PaginaDelLectorViewModelTest {
 
         assertEquals("1-d7", almacen.leer("lector:ruta"))
         assertTrue(vm.estado.value.rutaCambiante)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun `con la página abierta, conectar un segundo lector pide elegir aunque el lector no cambie de estado`() {
+        // Codex windows r1 #10: la página sólo volvía a mirar los lectores al cambiar el estado del lector.
+        var conectados = listOf("1-2")
+        val lectores = object : LectorDeHuellas by lector {
+            override fun lectores() = conectados
+        }
+        val vm = PaginaDelLectorViewModel(
+            repo, sinc, huellas, lectores, comparador, escucha, almacen, conectividad, autorizaciones, roles, sesion,
+            mockk(relaxed = true), EmptyCoroutineContext,
+        )
+        vm.abrir()
+        assertFalse(vm.estado.value.eligeLector)
+
+        conectados = listOf("1-2", "1-4")
+        pantalla.scheduler.advanceTimeBy(5_000)
+        pantalla.scheduler.runCurrent()
+
+        assertTrue(vm.estado.value.eligeLector)
     }
 }

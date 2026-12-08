@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import javax.inject.Inject
@@ -357,9 +359,10 @@ class AppState @Inject constructor(
                 tableSyncCoordinator.onSessionInvalidated()
                 stopInventorySync()
                 detenerRedLocal()
-                // Huella (hz:45c542ef:D1): la lista y los PINs no sobreviven a la sesión del aparato; el secreto de la caja sí.
+                // Huella (hz:45c542ef:D1): la lista y los PINs no sobreviven a la sesión del aparato; el secreto de la caja sí. Vaciar abre
+                // y escribe el archivo cifrado: fuera del hilo de pantalla, y antes de dar la sesión por cerrada (revisión final, menor 4).
                 sincronizadorDeHuellas?.detener()
-                almacenDactilar?.vaciar()
+                almacenDactilar?.let { almacen -> withContext(Dispatchers.IO) { almacen.vaciar() } }
                 _isLoggedIn.value = false
                 notifyDeviceSessionChanged()
             }
@@ -620,6 +623,10 @@ class AppState @Inject constructor(
                 startOfflineOutbox()
                 refreshPlanAndSettings(sesionNueva = true)
             }
+        } else {
+            // Huella (hz:45c542ef:D1, Codex windows r1 #5): sin sesión del aparato no quedan lista ni cajita, aunque el proceso muriera
+            // entre guardar el cierre de sesión y vaciarlas. El lector y el secreto de cada caja se quedan. Fuera del hilo de pantalla.
+            almacenDactilar?.let { almacen -> viewModelScope.launch(Dispatchers.IO) { almacen.vaciar() } }
         }
     }
 

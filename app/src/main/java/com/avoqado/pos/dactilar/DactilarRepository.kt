@@ -1,6 +1,7 @@
 package com.avoqado.pos.dactilar
 
 import android.util.Log
+import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import kotlinx.coroutines.CancellationException
@@ -122,10 +123,15 @@ private class ErrorDelServidor(val message: String? = null, val code: String? = 
  * - [caja] lo escribe sólo él: con secreto, [EstadoDeLaCaja.Activada] (también al abrir sin red); sin él, [EstadoDeLaCaja.SinActivar].
  */
 @Singleton
-class DactilarRepository @Inject constructor(
+class DactilarRepository internal constructor(
     private val api: ApiService,
     private val almacen: AlmacenDactilar,
+    /** La sucursal de la sesión ahora: una respuesta de otra sucursal no escribe nada (Codex windows r1 #4). */
+    private val sucursalDeLaSesion: () -> String?,
 ) {
+    @Inject
+    constructor(api: ApiService, almacen: AlmacenDactilar, sesion: SecureStorage) : this(api, almacen, { sesion.venueId })
+
     private val _caja = MutableStateFlow<EstadoDeLaCaja>(EstadoDeLaCaja.Desconocida)
     val caja: StateFlow<EstadoDeLaCaja> = _caja.asStateFlow()
 
@@ -139,9 +145,12 @@ class DactilarRepository @Inject constructor(
 
     fun estaActivada(venueId: String): Boolean = secreto(venueId) != null
 
-    /** Pone [caja] al día con lo guardado para [venueId]. Con el almacén sin abrir no se sabe: no cambia. */
+    /** [venueId] sigue siendo la sucursal de la sesión. Lo que llega de otra (el sondeo de la anterior) no escribe nada. */
+    fun esDeLaSesion(venueId: String): Boolean = sucursalDeLaSesion() == venueId
+
+    /** Pone [caja] al día con lo guardado para [venueId], si es la sucursal de la sesión. Con el almacén sin abrir no se sabe: no cambia. */
     fun revisarCaja(venueId: String) {
-        if (!almacen.disponible) return
+        if (!esDeLaSesion(venueId) || !almacen.disponible) return
         _caja.value = when {
             servidorSinHuellas -> EstadoDeLaCaja.NoDisponible
             estaActivada(venueId) -> EstadoDeLaCaja.Activada
@@ -251,9 +260,12 @@ class DactilarRepository @Inject constructor(
         return rechazo
     }
 
-    /** Sólo si la época sigue siendo la de cuando salió la petición (misma sesión del aparato y misma sucursal). */
+    /**
+     * Sólo si la época sigue siendo la de cuando salió la petición (misma sesión del aparato y misma sucursal) y [venueId] es la sucursal
+     * de la sesión: el sondeo de la anterior pudo preguntar ya con la época nueva (Codex windows r1 #4) y no vacía lo de ésta.
+     */
     private suspend fun alRechazarLaCaja(venueId: String, code: String, enviado: String?, epoca: Long) = secretos.withLock {
-        if (almacen.epoca() != epoca) return@withLock
+        if (almacen.epoca() != epoca || !esDeLaSesion(venueId)) return@withLock
         almacen.vaciar()
         if (code == HUELLA_NO_DISPONIBLE) {
             servidorSinHuellas = true

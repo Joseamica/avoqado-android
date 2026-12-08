@@ -111,10 +111,36 @@ class TableSessionAuthBoundaryTest {
             invalidated.emit(1L); runCurrent()
 
             io.mockk.verify { sincronizador.detener() }
-            assertNull(almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.lista(venue)))
+            esperar("se vacía") { almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.lista(venue)) == null }
             assertNull(almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.pines(venue)))
             assertEquals("secreto", almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.caja(venue)))
+            // Revisión final, menor 4: en ANDROID ese aviso llega en el hilo de pantalla, y vaciar el archivo cifrado tarda.
+            assertNotSame("se vació en el hilo del aviso", Thread.currentThread(), almacen.hiloDelVaciado)
         } finally { app.viewModelScope.cancel() }
+    }
+    @Test fun `al arrancar sin sesión del aparato se vacían lista y cajita y el secreto se queda`() = runTest {
+        // Codex windows r1 #5: «Cerrar sesión» guardó el cierre y el proceso murió antes de vaciar el almacén de huellas.
+        every { storage.isLoggedIn } returns false
+        val almacen = com.avoqado.pos.dactilar.AlmacenEnMemoria().apply {
+            escribir(com.avoqado.pos.dactilar.LlavesDactilares.lista(venue), "lista")
+            escribir(com.avoqado.pos.dactilar.LlavesDactilares.pines(venue), "pines")
+            escribir(com.avoqado.pos.dactilar.LlavesDactilares.caja(venue), "secreto")
+        }
+        val app = createAppState(storage, tableCoordinator, true, {}, {}, {}, onOutboxStart = {}, almacenDactilar = almacen)
+        try {
+            esperar("se vacía al arrancar") { almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.lista(venue)) == null }
+            assertNull(almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.pines(venue)))
+            assertEquals("secreto", almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.caja(venue)))
+            assertNotSame("no en el hilo de pantalla", Thread.currentThread(), almacen.hiloDelVaciado)
+        } finally { app.viewModelScope.cancel() }
+    }
+    /** Lo del almacén de huellas corre fuera del hilo de pantalla: se espera con el reloj de verdad. */
+    private fun esperar(que: String, condicion: () -> Boolean) {
+        val limite = System.currentTimeMillis() + 5_000
+        while (!condicion()) {
+            if (System.currentTimeMillis() > limite) throw AssertionError("No pasó en 5 s: $que")
+            Thread.sleep(5)
+        }
     }
     private fun createAppState(
         ownedStorage: SecureStorage,

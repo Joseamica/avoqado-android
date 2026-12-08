@@ -92,7 +92,9 @@ class DactilarRepositoryTest {
     private val s = ServidorDeHuellas()
     private val coordinador = mockk<ManagerOverrideCoordinator>(relaxed = true)
     private val almacen = AlmacenEnMemoria()
-    private val repo = DactilarRepository(s.api(coordinador), almacen)
+    /** La sucursal de la sesión: cambiarla es cambiar de sucursal. */
+    @Volatile private var sesion = "v1"
+    private val repo = DactilarRepository(s.api(coordinador), almacen) { sesion }
     private val v1 = "v1"
     private val permiso = PermisoDeHuella(version = "2026-12-04", texto = "Para entrar con tu huella…", sha256 = "a".repeat(64))
 
@@ -293,6 +295,25 @@ class DactilarRepositoryTest {
 
         assertEquals("lista de v2", almacen.leer(LlavesDactilares.lista("v2")))
         assertEquals("ni se borra un secreto con un rechazo de otra época", "s1", almacen.leer(LlavesDactilares.caja(v1)))
+    }
+
+    @Test fun `un rechazo de la sucursal anterior que salió después de cambiar no vacía la nueva ni cambia la caja`() = runBlocking {
+        // Codex windows r1 #4: el sondeo de la anterior pregunta DESPUÉS de vaciar y de cambiar de sucursal: ya con la época nueva.
+        activada(v1, "s1")
+        activada("v2", "s2")
+        sesion = "v2"
+        almacen.vaciar()
+        almacen.escribir(LlavesDactilares.lista("v2"), "lista de v2")
+        repo.revisarCaja("v2")
+        assertEquals(EstadoDeLaCaja.Activada, repo.caja.value)
+        s.contesta(ServidorDeHuellas.rechazo("HUELLA_APARATO", ServidorDeHuellas.APARATO))
+        s.contesta(ServidorDeHuellas.rechazo("HUELLA_NO_DISPONIBLE", ServidorDeHuellas.NO_DISPONIBLE))
+
+        assertTrue(repo.huellas(v1, 0) is Rechazo)
+        assertTrue(repo.huellas(v1, 0) is Rechazo)
+
+        assertEquals("lista de v2", almacen.leer(LlavesDactilares.lista("v2")))
+        assertEquals(EstadoDeLaCaja.Activada, repo.caja.value)
     }
 
     @Test fun `HUELLA_APARATO de una petición que salió con el almacén sin abrir no borra nada`() = runBlocking {

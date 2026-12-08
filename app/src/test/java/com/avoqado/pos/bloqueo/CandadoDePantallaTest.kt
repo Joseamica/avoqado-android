@@ -661,6 +661,42 @@ class CandadoDePantallaTest {
         assertEquals("Se preguntó primero", 1, fuente.llamadas.size)
     }
 
+    @Test fun `sin respuesta, el dedo no abre si mientras esperaba la lista nueva quitó a la persona`() = runTest {
+        // Codex windows r1 #2: la consulta se queda sin respuesta y mientras tanto la lista nueva quita a la titular (su huella se quitó
+        // en el panel): el verificador local revisó un PIN que la cajita ya no tiene.
+        val dedo = DedoDePrueba("v1", deAna)
+        val c = tapadoCon(dedo)
+        val mandar = dedo.conPinGuardado("1234")
+        fuente.respuesta = RespuestaDelServidor.SinRespuesta
+        fuente.alDestapar = { dedo.cajita.podar("v1", emptyMap()) }
+
+        assertEquals(ResultadoDelDestape.SIGUE_TAPADA, c.destapar(mandar.pin, mandar))
+        assertEquals(suMensaje, c.estado.value.error)
+        assertEquals("No es un PIN equivocado: sin espera", 0, c.estado.value.esperaSegundos)
+    }
+
+    @Test fun `sin respuesta, el dedo no abre si mientras esperaba cambió la versión del PIN`() = runTest {
+        val dedo = DedoDePrueba("v1", deAna)
+        val c = tapadoCon(dedo)
+        val mandar = dedo.conPinGuardado("1234")
+        fuente.respuesta = RespuestaDelServidor.SinRespuesta
+        fuente.alDestapar = { fuente.pin = PinDeLaSesion(sid = "sid-1", version = "sv-ana:4", tienePin = true) }
+
+        assertEquals(ResultadoDelDestape.SIGUE_TAPADA, c.destapar(mandar.pin, mandar))
+        assertEquals(suMensaje, c.estado.value.error)
+    }
+
+    @Test fun `sin red, el dedo no abre si la cajita ya no tiene ese PIN`() = runTest {
+        val dedo = DedoDePrueba("v1", deAna)
+        val c = tapadoCon(dedo)
+        val mandar = dedo.conPinGuardado("1234")
+        fuente.enLinea = false
+        dedo.cajita.podar("v1", emptyMap())   // la lista nueva llegó entre el dedo y abrir
+
+        assertEquals(ResultadoDelDestape.SIGUE_TAPADA, c.destapar(mandar.pin, mandar))
+        assertEquals(suMensaje, c.estado.value.error)
+    }
+
     @Test fun `el PIN de la cajita de otra persona nunca abre con el verificador de la titular`() = runTest {
         // Sin red, el dedo de OTRA persona no se revisa contra el verificador de la titular, aunque su PIN guardado coincida.
         val dedo = DedoDePrueba("v1")

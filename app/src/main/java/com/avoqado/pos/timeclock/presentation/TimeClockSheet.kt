@@ -38,18 +38,16 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
-import com.avoqado.pos.dactilar.DactilarEntryPoint
 import com.avoqado.pos.dactilar.DelDedo
 import com.avoqado.pos.dactilar.TecladoConHuella
 import com.avoqado.pos.dactilar.alTeclado
+import com.avoqado.pos.dactilar.rememberDelDedo
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
-import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -95,14 +93,9 @@ fun TimeClockSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val contexto = LocalContext.current
     val venueId = remember(repository) { repository.venueId }
+    val dedoAPin = rememberDelDedo(venueId)?.second   // si el cableado falla, lo dice y el checador sigue sólo con PIN
     val checador = remember(repository, venueId) {
-        val dedoAPin = venueId?.let {
-            runCatching {
-                EntryPointAccessors.fromApplication(contexto.applicationContext, DactilarEntryPoint::class.java).dedoAPin()
-            }.getOrNull()
-        }
         // El olvido de un PIN viejo corre aparte: no muere si se cierra la hoja.
         EstadoDelChecador(repository, venueId, dedoAPin, CoroutineScope(SupervisorJob() + Dispatchers.Default))
     }

@@ -63,6 +63,8 @@ class AuthRepository @Inject constructor(
     private val refrescoExclusivo: RefrescoExclusivo,
     /** Huella (hz:45c542ef:D1): la lista y los PINs son de la sucursal; se vacían al cambiar de sucursal. Default para las pruebas de JVM. */
     private val almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
+    /** Huella: el sondeo de la sucursal anterior se detiene ANTES de vaciar (Codex windows r1 #4). Default para las pruebas de JVM. */
+    private val sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
 ) {
     // Event emitted when venue changes — CartViewModel observes this to clear the cart
     private val _venueSwitched = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -567,8 +569,11 @@ class AuthRepository @Inject constructor(
         // 1. Update SecureStorage with new venue
         secureStorage.switchVenue(venue)
         // Huella (hz:45c542ef:D1): la lista y los PINs eran de la sucursal anterior (la época sube: lo que venía en camino no escribe).
-        // El secreto de cada caja se queda: la activación vive en el SERVIDOR.
-        almacenDactilar?.vaciar()
+        // El secreto de cada caja se queda: la activación vive en el SERVIDOR. Primero se detiene el sondeo de la anterior: un tic suyo
+        // después de vaciar preguntaría ya con la época nueva (Codex windows r1 #4); arranca otra vez con la nueva al rearmar la sesión.
+        // Vaciar abre y escribe el archivo cifrado: fuera del hilo de pantalla, y antes de seguir (revisión final, menor 4).
+        sincronizadorDeHuellas?.detener()
+        almacenDactilar?.let { almacen -> withContext(Dispatchers.IO) { almacen.vaciar() } }
         // 1.a D8: los carritos guardados ya no se borran: cada uno se queda con su sucursal y se enseña sólo en ella.
         savedCartsRepository.alCambiarLaSesion()
 

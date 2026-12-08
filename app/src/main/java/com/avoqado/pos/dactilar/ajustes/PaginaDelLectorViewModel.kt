@@ -40,6 +40,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -263,9 +264,13 @@ class PaginaDelLectorViewModel internal constructor(
         vigilancia?.cancel()
         vigilancia = viewModelScope.launch {
             launch {
-                lector.estado.collect { e ->
-                    val (lectores, ruta) = withContext(trabajo) { lector.lectores() to almacen.leer(LlavesDactilares.LECTOR_RUTA) }
-                    _estado.update { it.copy(lector = e, lectores = lectores, rutaElegida = ruta) }
+                lector.estado.collectLatest { e ->
+                    // También sin que el lector cambie de estado: conectar otro con la página abierta pide elegir (Codex windows r1 #10).
+                    while (true) {
+                        val (lectores, ruta) = withContext(trabajo) { lector.lectores() to almacen.leer(LlavesDactilares.LECTOR_RUTA) }
+                        _estado.update { it.copy(lector = e, lectores = lectores, rutaElegida = ruta) }
+                        delay(VOLVER_A_MIRAR_LOS_LECTORES_MS)
+                    }
                 }
             }
             launch {
@@ -506,7 +511,7 @@ class PaginaDelLectorViewModel internal constructor(
                     if (p != null) a.tomadas += p
                     // Una plantilla que no se reconoce ni a sí misma nunca reconocería a nadie (Codex r2 #7).
                     val paso = p?.let {
-                        enTrabajo { if (comparador.puntaje(it, it) < ParametrosDactilares.UMBRAL_IDENTIFICAR) null else registro.agregar(it) }
+                        enTrabajo { if (comparador.contra(it)(it) < ParametrosDactilares.UMBRAL_IDENTIFICAR) null else registro.agregar(it) }
                     }
                     when (paso) {
                         is RegistroDeTomas.Paso.Otra -> enTomas { it.copy(llevas = paso.llevas, aviso = null) }
@@ -747,5 +752,8 @@ class PaginaDelLectorViewModel internal constructor(
         const val HUELLA_AUTORIZO = "HUELLA_AUTORIZO"
         private const val ESPERA_DE_UNA_TOMA_MS = 10_000L
         private const val ESPERA_DE_LA_BUSQUEDA_MS = 300L
+
+        /** Cada cuánto vuelve a mirar qué lectores hay con la página abierta (lo mismo que revisa el USB la caja). */
+        private const val VOLVER_A_MIRAR_LOS_LECTORES_MS = 2_000L
     }
 }

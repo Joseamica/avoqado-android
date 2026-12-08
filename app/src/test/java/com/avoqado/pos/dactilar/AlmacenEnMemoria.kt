@@ -18,9 +18,19 @@ internal class AlmacenEnMemoria : AlmacenDactilar {
     @Volatile
     private var epocaActual = 0L
 
-    override val disponible: Boolean get() = abierto
+    /** Los hilos que lo abrieron (miraron [disponible] o leyeron) y el del último [vaciar]: el de verdad no va en el hilo de pantalla. */
+    val hilosQueLeyeron: MutableSet<Thread> = ConcurrentHashMap.newKeySet()
 
-    override fun leer(llave: String): String? = datos[llave]
+    @Volatile
+    var hiloDelVaciado: Thread? = null
+        private set
+
+    override val disponible: Boolean get() = abierto.also { hilosQueLeyeron += Thread.currentThread() }
+
+    override fun leer(llave: String): String? {
+        hilosQueLeyeron += Thread.currentThread()
+        return datos[llave]
+    }
 
     override fun escribir(llave: String, valor: String?): Boolean {
         if (!guarda) return false
@@ -32,6 +42,7 @@ internal class AlmacenEnMemoria : AlmacenDactilar {
     override fun epoca(): Long = epocaActual
 
     override fun vaciar() {
+        hiloDelVaciado = Thread.currentThread()
         datos.keys.removeAll { !LlavesDactilares.seConserva(it) }   // el lector y el secreto de cada sucursal se quedan
         epocaActual++
     }

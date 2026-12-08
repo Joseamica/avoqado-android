@@ -42,4 +42,4 @@ com/avoqado/pos/maquina/di/MaquinaModule.kt # reemplazo: la credencial de la má
 
 com/avoqado/pos/bloqueo/VentanaDelCandado.kt # reemplazo: ComponentDialog y AbstractComposeView no existen en escritorio; allá el candado es una ventana propia sin bordes, siempre encima, que sigue a la de la caja (hz:5e806e4b) | huella: 1c605767fffc80e831df3806d787050a31a94393843f517ac87c5d9dad990688
 
-com/avoqado/pos/dactilar/di/DactilarModule.kt # reemplazo: el lector de huellas U.are.U 4500 por USB (módulo :lector4500) y SourceAFIS; Android dice «sin lector» y no compara; el almacén de huellas (AlmacenDactilar) es el mismo código en las dos (hz:45c542ef:D1) | huella: 00dafa0c856a49a742d98079ce8dd3e3fb5160e3a3e77df2cf0fac87f16c12c0
+com/avoqado/pos/dactilar/di/DactilarModule.kt # reemplazo: el lector de huellas U.are.U 4500 por USB (módulo :lector4500) y SourceAFIS; Android dice «sin lector» y no compara; el almacén de huellas (AlmacenDactilar) es el mismo código en las dos (hz:45c542ef:D1) | huella: 5b6f0137db3dd3059dd3a4b47cf278131e6a821b13ff55183f8673528dac0eb4

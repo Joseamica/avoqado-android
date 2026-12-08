@@ -232,6 +232,7 @@ class CandadoDePantalla internal constructor(
             if (esDeLaTitular && (deLaCajita == null || !fuente.enLinea()) &&
                 estadoDelVerificador(v, sesion, versionDe(sesion)) == EstadoDelVerificador.VIGENTE
             ) {
+                if (deLaCajita != null) return abrirConLaCajita(sesion, deLaCajita, v!!)
                 var abierta: ResultadoDelDestape? = null
                 fuente.siLaVersionSigue(sesion.sid, v!!.pinVersion) { abierta = abrir(sesion) }
                 abierta?.let { return conElDedo(sesion, dedo, pin, sesion.staffId, it) }
@@ -277,16 +278,36 @@ class CandadoDePantalla internal constructor(
                     dedoAPin?.alContestar(sesion.venueId, dedo, pin, null, r.code, alcance)
                     ResultadoDelDestape.SIGUE_TAPADA
                 }
-                // 3. Sin respuesta (o 5xx): el verificador viejo de la titular SÍ abre. Otro PIN no cuenta como equivocado: no se sabe
-                // (Codex bloqueo r1 #5).
-                RespuestaDelServidor.SinRespuesta -> if (esDeLaTitular) conElDedo(sesion, dedo, pin, sesion.staffId, abrir(sesion)) else {
-                    _estado.update { it.copy(error = textoSinConexion(fuente.nombre())) }
-                    ResultadoDelDestape.SIGUE_TAPADA
+                // 3. Sin respuesta (o 5xx): el verificador viejo de la titular SÍ abre con lo tecleado. Otro PIN no cuenta como
+                // equivocado: no se sabe (Codex bloqueo r1 #5). El de la cajita, sólo si sigue siendo suyo.
+                RespuestaDelServidor.SinRespuesta -> when {
+                    !esDeLaTitular -> {
+                        _estado.update { it.copy(error = textoSinConexion(fuente.nombre())) }
+                        ResultadoDelDestape.SIGUE_TAPADA
+                    }
+                    deLaCajita != null -> abrirConLaCajita(sesion, deLaCajita, v!!)
+                    else -> conElDedo(sesion, dedo, pin, sesion.staffId, abrir(sesion))
                 }
             }
         } finally {
             _estado.update { it.copy(enviando = false) }
         }
+    }
+
+    /**
+     * El PIN de la cajita de la titular abre con el verificador de aquí (sin red, o sin respuesta del SERVIDOR) sólo si la cajita lo SIGUE
+     * teniendo para esa persona y esa revisión, y si la versión del PIN no cambió (Codex windows r1 #2): mientras se esperaba, la lista
+     * nueva pudo quitar su huella o la huella del SERVIDOR traer otro PIN. Si no, no abre y se dice lo que el SERVIDOR diría
+     * (`HUELLA_PIN_VIEJO`), sin sumar a la espera: nadie está adivinando un PIN.
+     */
+    private fun abrirConLaCajita(sesion: SesionDelCandado, dedo: DelDedo.MandarPin, v: VerificadorDePin): ResultadoDelDestape {
+        var abierta: ResultadoDelDestape? = null
+        if (dedoAPin?.sigueGuardado(sesion.venueId, dedo) == true) {
+            fuente.siLaVersionSigue(sesion.sid, v.pinVersion) { abierta = abrir(sesion) }
+        }
+        abierta?.let { return it }
+        _estado.update { it.copy(error = DedoAPin.TEXTO_PIN_VIEJO) }
+        return ResultadoDelDestape.SIGUE_TAPADA
     }
 
     /** Abrió (o entró otra persona) tras una «Primera vez»: el PIN se guarda en la cajita si [quien] es la persona del dedo. */

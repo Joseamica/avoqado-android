@@ -27,7 +27,8 @@ import kotlinx.coroutines.withContext
  *
  * Con más de un lector en la PC abre el que el gerente eligió ([LlavesDactilares.LECTOR_RUTA] en el [almacen]); sin elección y con
  * varios, SinLector (quien lo ve distingue «hay varios» con `lectores().size > 1`). La ruta guardada se lee en cada revisión: si
- * cambia con la caja abierta se suelta el lector y se abre el nuevo, nunca a media captura (la captura tiene el [usb]).
+ * cambia con la caja abierta se suelta el lector y se abre el nuevo, nunca a media captura (la captura tiene el [usb]). Si sin ruta
+ * guardada conectan un segundo, se suelta el abierto: SinLector, como al arrancar con dos.
  */
 class LectorUsb(
     private val abrir: (String?) -> Transporte = TransporteUsb::abrir,
@@ -84,6 +85,11 @@ class LectorUsb(
         val pedida = almacen.leer(LlavesDactilares.LECTOR_RUTA)?.takeIf { it.isNotBlank() }
         abierto?.let { (transporte, _) ->
             if (pedida == rutaAbierta) {
+                // Conectaron otro y nadie ha elegido (Codex windows r1 #10): como al arrancar con dos, se suelta y «Elige el lector».
+                if (pedida == null && lectores().size > 1) {
+                    cerrar()
+                    return poner(EstadoDelLector.SinLector, null)
+                }
                 try { transporte.leerRegistros(REGISTRO_DE_ESTADO, 1) } catch (e: Exception) { soltar(e) }
                 return
             }

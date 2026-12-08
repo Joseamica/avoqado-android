@@ -47,5 +47,5 @@ private object SinLectorDeHuellas : LectorDeHuellas {
 private object SinComparador : ComparadorDeHuellas {
     override fun plantilla(img: ImagenDeHuella): ByteArray = error("En ANDROID no hay lector de huellas")
 
-    override fun puntaje(a: ByteArray, b: ByteArray): Double = error("En ANDROID no hay lector de huellas")
+    override fun contra(sonda: ByteArray): (ByteArray) -> Double = error("En ANDROID no hay lector de huellas")
 }

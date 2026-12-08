@@ -164,6 +164,22 @@ class LectorUsbTest {
         assertEquals(listOf("1-2", "1-4"), lector.lectores(), "la página de ajustes distingue «hay varios» por lectores().size > 1")
     }
 
+    @Test fun `conectar un segundo lector sin ruta elegida suelta el abierto y pide elegir`() {
+        // Codex windows r1 #10: con uno abierto, conectar otro no obligaba a elegir y la caja seguía tomando del primero.
+        val pc = Equipo("1-2")
+        val lector = LectorUsb(abrir = pc::abrir, lectores = { pc.conectados }, almacen = almacen, reloj = reloj, cadaMs = 10)
+        esperarHasta("Listo con uno") { lector.estado.value == EstadoDelLector.Listo }
+        val a = pc.abiertos.single()
+
+        pc.conectados = listOf("1-2", "1-4")
+
+        esperarHasta("SinLector, como al arrancar con dos") { lector.estado.value == EstadoDelLector.SinLector }
+        assertTrue(a.cerrado, "suelta el que tenía")
+        assertEquals(2, lector.lectores().size)
+        Thread.sleep(100)
+        assertEquals(1, pc.abiertos.size, "no adivina cuál de los dos")
+    }
+
     @Test fun `elegir otro lector con el POS abierto cambia el que captura`() {
         val pc = Equipo("1-2", "1-4")
         almacen.escribir(LlavesDactilares.LECTOR_RUTA, "1-2")

@@ -35,6 +35,7 @@ class AuthRepositoryVenueBindingTest {
         every { siSigueLaGeneracion(any(), any()) } answers { secondArg<() -> Unit>().invoke(); true }
     }
     private val almacenDactilar = AlmacenEnMemoria()
+    private val sincronizador = mockk<com.avoqado.pos.dactilar.SincronizadorDeHuellas>(relaxed = true)
     private val repository = AuthRepository(
         apiService = apiService,
         secureStorage = secureStorage,
@@ -48,6 +49,7 @@ class AuthRepositoryVenueBindingTest {
         notificationsRepository = mockk<NotificationsRepository>(relaxed = true),
         refrescoExclusivo = RefrescoExclusivo(),
         almacenDactilar = almacenDactilar,
+        sincronizadorDeHuellas = sincronizador,
     )
 
     @Test
@@ -146,5 +148,21 @@ class AuthRepositoryVenueBindingTest {
         assertNull(almacenDactilar.leer(LlavesDactilares.pines("venue-atole")))
         assertEquals("secreto", almacenDactilar.leer(LlavesDactilares.caja("venue-atole")))
         assertEquals("una descarga de la sucursal anterior ya no escribe", 1L, almacenDactilar.epoca())
+    }
+
+    @Test
+    fun `switchVenue detiene el sondeo de la sucursal anterior antes de vaciar, y vacía fuera del hilo que lo llama`() = runTest {
+        // Codex windows r1 #4: un tic de la anterior entre vaciar y arrancar la nueva escribía su lista con la época nueva. Y en ANDROID
+        // quien llama es el hilo de pantalla (revisión final, menor 4).
+        var epocaAlDetener: Long? = null
+        every { sincronizador.detener() } answers { epocaAlDetener = almacenDactilar.epoca() }
+        every { secureStorage.venueId } returns "venue-otra"
+        every { secureStorage.refreshSiSigue(any(), any()) } returns null
+
+        repository.switchVenue(StoredVenue(id = "venue-otra", name = "Sucursal Centro"))
+
+        assertEquals("se detuvo ANTES de vaciar", 0L, epocaAlDetener)
+        assertEquals(1L, almacenDactilar.epoca())
+        org.junit.Assert.assertNotSame("se vació en el hilo que llamó", Thread.currentThread(), almacenDactilar.hiloDelVaciado)
     }
 }

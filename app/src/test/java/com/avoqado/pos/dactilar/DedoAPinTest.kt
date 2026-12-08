@@ -19,7 +19,7 @@ class DedoAPinTest {
     private val almacen = AlmacenEnMemoria()
     private val cajita = CajitaDePines(almacen)
     private val huellas = HuellasDeLaSucursal(almacen, SinComparar, cajita)
-    private val repo = DactilarRepository(s.api(), almacen)
+    private val repo = DactilarRepository(s.api(), almacen) { "v1" }
     private val alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lector = object : LectorDeHuellas {
         override val estado = MutableStateFlow<EstadoDelLector>(EstadoDelLector.SinLector)
@@ -37,7 +37,7 @@ class DedoAPinTest {
 
     private object SinComparar : ComparadorDeHuellas {
         override fun plantilla(img: ImagenDeHuella): ByteArray = error("no se usa")
-        override fun puntaje(a: ByteArray, b: ByteArray): Double = error("no se usa")
+        override fun contra(sonda: ByteArray): (ByteArray) -> Double = error("no se usa")
     }
 
     private fun huella(revision: String = "rev-1") =

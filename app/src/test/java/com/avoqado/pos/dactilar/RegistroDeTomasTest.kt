@@ -11,7 +11,7 @@ class RegistroDeTomasTest {
     /** Cada plantilla es un byte (su nombre); el puntaje sale de la tabla y es 80 si no está en ella. */
     private class ComparadorDeTabla(private val tabla: Map<Set<Byte>, Double>) : ComparadorDeHuellas {
         override fun plantilla(img: ImagenDeHuella): ByteArray = error("no se usa")
-        override fun puntaje(a: ByteArray, b: ByteArray): Double = tabla[setOf(a[0], b[0])] ?: 80.0
+        override fun contra(sonda: ByteArray): (ByteArray) -> Double = { b -> tabla[setOf(sonda[0], b[0])] ?: 80.0 }
     }
 
     private fun toma(nombre: Int) = byteArrayOf(nombre.toByte())

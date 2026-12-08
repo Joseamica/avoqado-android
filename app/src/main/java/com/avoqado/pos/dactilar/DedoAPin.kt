@@ -53,6 +53,10 @@ class DedoAPin @Inject constructor(
         }
     }
 
+    /** La cajita SIGUE teniendo el PIN de [dedo] para su persona y su revisión (una lista nueva pudo quitarlo mientras tanto). */
+    fun sigueGuardado(venueId: String, dedo: DelDedo.MandarPin): Boolean =
+        cajita.pinDe(venueId, dedo.huella.staffVenueId, dedo.huella.revision) == dedo.pin
+
     /** Sólo el PIN de la revisión [h] que se mandó: un rechazo tardío de la huella vieja no borra el de la nueva. */
     suspend fun rechazado(venueId: String, h: HuellaDeLaSucursal, code: String) {
         if (code != HUELLA_PIN_VIEJO) return
@@ -64,5 +68,8 @@ class DedoAPin @Inject constructor(
 
     companion object {
         const val HUELLA_PIN_VIEJO = "HUELLA_PIN_VIEJO"
+
+        /** El `message` del SERVIDOR con [HUELLA_PIN_VIEJO]: lo mismo dice la caja cuando ella sola sabe que ese PIN ya no vale. */
+        const val TEXTO_PIN_VIEJO = "No pude usar tu huella: escribe tu PIN"
     }
 }

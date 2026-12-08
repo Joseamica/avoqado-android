@@ -58,7 +58,7 @@ class EscuchaDelDedoTest {
     private class ComparadorDePrueba : ComparadorDeHuellas {
         @Volatile var alSacarPlantilla: () -> Unit = {}
         override fun plantilla(img: ImagenDeHuella): ByteArray = byteArrayOf(img.pixeles[0]).also { alSacarPlantilla() }
-        override fun puntaje(a: ByteArray, b: ByteArray): Double = if (a[0] == b[0]) 90.0 else 0.0
+        override fun contra(sonda: ByteArray): (ByteArray) -> Double = { b -> if (sonda[0] == b[0]) 90.0 else 0.0 }
     }
 
     /** Lo que oye un teclado: sus avisos y a quién reconoció. */
@@ -68,7 +68,7 @@ class EscuchaDelDedoTest {
     private val almacen = AlmacenEnMemoria()
     private val comparador = ComparadorDePrueba()
     private val huellas = HuellasDeLaSucursal(almacen, comparador, CajitaDePines(almacen))
-    private val repo = DactilarRepository(s.api(plazoSeg = 30), almacen)   // los 30 s de lectura del cliente de la app
+    private val repo = DactilarRepository(s.api(plazoSeg = 30), almacen) { "v1" }   // los 30 s de lectura del cliente de la app
     private val lector = LectorDePrueba()
 
     @Volatile

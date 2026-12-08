@@ -22,7 +22,8 @@ class RegistroDeTomas(private val comparador: ComparadorDeHuellas) {
 
     fun agregar(plantilla: ByteArray): Paso {
         toques++
-        val entra = aceptadas.all { comparador.puntaje(plantilla, it) >= UMBRAL_ENTRE_TOMAS }
+        val contraLaToma = comparador.contra(plantilla)
+        val entra = aceptadas.all { contraLaToma(it) >= UMBRAL_ENTRE_TOMAS }
         if (entra) aceptadas += plantilla
         return when {
             aceptadas.size >= TOMAS -> Paso.Lista(aceptadas.toList())

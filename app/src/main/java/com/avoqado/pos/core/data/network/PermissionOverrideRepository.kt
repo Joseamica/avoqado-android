@@ -26,7 +26,7 @@ sealed interface OverrideResult {
 }
 
 @Serializable
-private data class OverrideRequestBody(
+internal data class OverrideRequestBody(
     val pin: String,
     val permission: String,
     /** Sólo si viene (el `Json` de aquí no escribe los default): ata la autorización a UNA operación, p. ej. `llaveDelRetiro`. */
@@ -34,7 +34,11 @@ private data class OverrideRequestBody(
     /** Huella en lugar del PIN (hz:45c542ef:D1): sólo si viene, como [operationKey]. */
     val paraStaffVenueId: String? = null,
     val huellaRevision: String? = null,
-)
+) {
+    /** hz:45c542ef:D1 (Codex windows r1 #11): con el dedo el PIN sale de la cajita; nunca en el texto de la petición. */
+    override fun toString() =
+        "OverrideRequestBody(permission=$permission, operationKey=$operationKey, paraStaffVenueId=$paraStaffVenueId, huellaRevision=$huellaRevision)"
+}
 
 @Serializable
 private data class OverrideResponseBody(val success: Boolean = false, val data: OverrideData? = null)
