@@ -398,11 +398,11 @@ class CreateReservationViewModelTest {
     }
 
     @Test
-    fun `D9 - si no se pudo marcar la entrada, lo dice y no abre la cita`() = runTest(dispatcher) {
+    fun `D9 - si no se pudo marcar la entrada, lo dice y el segundo toque abre la cita`() = runTest(dispatcher) {
         val repository: ReservationRepository = mockk(relaxed = true)
         coEvery { repository.createReservation(any(), any()) } returns Result.failure(duplicada)
         val waitlist: WaitlistRepository = mockk(relaxed = true)
-        coEvery { waitlist.promoteEntry(any(), any()) } returns Result.failure(IllegalStateException("red"))
+        coEvery { waitlist.promoteEntry(any(), any()) } returns Result.failure(IllegalStateException("sin permiso"))
         val vm = vmEditando(repository, SavedStateHandle(mapOf("walkin" to "true", "promoteWaitlistId" to "w1")), waitlist)
         advanceUntilIdle()
 
@@ -411,9 +411,22 @@ class CreateReservationViewModelTest {
         vm.verCitaExistente { abrir = it }; advanceUntilIdle()
 
         assertNull(abrir)
-        assertEquals(
-            "La cita ya existe, pero la entrada de lista de espera no se marcó como promovida. Revisa la lista de espera.",
-            vm.result.value?.exceptionOrNull()?.message,
+        val aviso = vm.citaDuplicada.value!!
+        assertEquals(true, aviso.entradaSinMarcar)
+        assertEquals(true, aviso.texto.endsWith(CreateReservationViewModel.ENTRADA_SIN_MARCAR))
+
+        vm.verCitaExistente { abrir = it }; advanceUntilIdle()
+        assertEquals("r-antes", abrir)
+        io.mockk.coVerify(exactly = 1) { waitlist.promoteEntry(any(), any()) }
+    }
+
+    @Test
+    fun `D9 - un telefono de mas de 20 caracteres de la lista de espera no se precarga (Codex r2 7)`() = runTest(dispatcher) {
+        val vm = vmEditando(
+            mockk(relaxed = true),
+            SavedStateHandle(mapOf("promoteWaitlistId" to "w1", "prefillGuestPhone" to "+52 (55) 1234-5678 ext 9")),
         )
+        advanceUntilIdle()
+        assertNull(vm.draft.value.guestPhone)
     }
 }

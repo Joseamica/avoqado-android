@@ -99,7 +99,7 @@ class CreateReservationViewModel @Inject constructor(
     val overCapacityConfirmation: StateFlow<String?> = _overCapacityConfirmation.asStateFlow()
 
     /** hz:fa9494ad:D9: «Puede que esta cita ya exista»: la cita activa de la misma persona, a la misma hora y servicio. */
-    data class AvisoDeCitaDuplicada(val id: String, val texto: String)
+    data class AvisoDeCitaDuplicada(val id: String, val texto: String, val entradaSinMarcar: Boolean = false)
 
     private val _citaDuplicada = MutableStateFlow<AvisoDeCitaDuplicada?>(null)
     val citaDuplicada: StateFlow<AvisoDeCitaDuplicada?> = _citaDuplicada.asStateFlow()
@@ -208,7 +208,8 @@ class CreateReservationViewModel @Inject constructor(
             val prefillCustomerId = handle.get<String>("prefillCustomerId")
             val prefillGuestName = handle.get<String>("prefillGuestName")
             // Codex p1 #4 de D9: con el teléfono de la lista de espera, el SERVIDOR reconoce a la persona si ya tiene esa cita.
-            val prefillGuestPhone = handle.get<String>("prefillGuestPhone")
+            // Codex r2 #7: uno de más de 20 caracteres (la lista de espera lo admite) el alta lo rechaza; se deja vacío, como antes.
+            val prefillGuestPhone = handle.get<String>("prefillGuestPhone")?.takeIf { it.length <= 20 }
             val prefillPartySize = handle.get<String>("prefillPartySize")?.toIntOrNull()
             val prefillStart = handle.get<String>("prefillStart")?.let {
                 runCatching { VenueTimeZone.at(java.time.Instant.parse(it), zone.id) }.getOrNull()
@@ -582,7 +583,9 @@ class CreateReservationViewModel @Inject constructor(
     fun verCitaExistente(abrir: (String) -> Unit) {
         val aviso = _citaDuplicada.value ?: return
         val pid = promoteWaitlistId
-        if (pid == null) {
+        // Codex r2 #4: si no se pudo marcar la entrada (sin permiso de editar, o la respuesta se perdió), el segundo toque la abre
+        // igual: ver una cita sólo pide poder ver la agenda.
+        if (pid == null || aviso.entradaSinMarcar) {
             _citaDuplicada.value = null
             abrir(aviso.id)
             return
@@ -592,11 +595,11 @@ class CreateReservationViewModel @Inject constructor(
             _isSubmitting.value = true
             val r = waitlistRepository.promoteEntry(pid, aviso.id)
             _isSubmitting.value = false
-            _citaDuplicada.value = null
             if (r.isSuccess) {
+                _citaDuplicada.value = null
                 abrir(aviso.id)
             } else {
-                _result.value = Result.failure(Exception(PROMOVER_A_LA_QUE_EXISTE_FALLO))
+                _citaDuplicada.value = aviso.copy(texto = "${aviso.texto}\n\n$ENTRADA_SIN_MARCAR", entradaSinMarcar = true)
             }
         }
     }
@@ -610,8 +613,8 @@ class CreateReservationViewModel @Inject constructor(
 
     companion object {
         const val LLAVE_DEL_FORMULARIO = "d6LlaveDelFormulario"
-        const val PROMOVER_A_LA_QUE_EXISTE_FALLO =
-            "La cita ya existe, pero la entrada de lista de espera no se marcó como promovida. Revisa la lista de espera."
+        const val ENTRADA_SIN_MARCAR =
+            "No se pudo confirmar que la entrada de la lista de espera quedó promovida: revísala ahí. «Ver la cita» la abre de todos modos."
         private val MESES = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
         const val EDITAR_SIN_SABER_CON_RELEIDA =
             "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora."
