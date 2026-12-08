@@ -125,6 +125,7 @@ fun InventoryScreen(
 ) {
     val selectedSection by viewModel.selectedSection.collectAsState()
     val selectedPO by viewModel.selectedPurchaseOrder.collectAsState()
+    val ordenesDeCompra by viewModel.purchaseOrders.collectAsState()
     val selectedTransfer by viewModel.selectedTransfer.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val stockItems by viewModel.stockItems.collectAsState()
@@ -149,6 +150,9 @@ fun InventoryScreen(
     LaunchedEffect(Unit) {
         if (viewModel.selectedDetail.value == null) viewModel.autoRefresh()
     }
+    // La ficha abierta se cierra si la lista ya no trae su orden (hz:b269897f:D1, Codex r9 #4): un 403 vacía la lista y la ficha no
+    // debe seguir enseñando la copia del aparato.
+    LaunchedEffect(ordenesDeCompra) { viewModel.cerrarOrdenQueYaNoEsta(ordenesDeCompra) }
     LifecycleResumeEffect(Unit) {
         if (viewModel.selectedDetail.value == null) viewModel.autoRefresh()
         onPauseOrDispose { }

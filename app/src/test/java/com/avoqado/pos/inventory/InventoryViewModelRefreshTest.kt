@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import kotlin.time.Duration
@@ -71,6 +72,20 @@ class InventoryViewModelRefreshTest {
                 every { it.isServerReachable } returns MutableStateFlow(true)
             },
         )
+    }
+
+    // hz:b269897f:D1, Codex r9 #4: un 403 vacía la lista de compras; la ficha abierta no se queda enseñando la copia del aparato.
+    @Test
+    fun `D1 r9 4 la orden abierta se cierra si la lista ya no la trae`() = runTest(scheduler) {
+        val vm = buildViewModel()
+        val orden = com.avoqado.pos.inventory.data.model.PurchaseOrder(
+            id = "po-1", venueId = "v", supplierName = "Proveedor", status = "SENT", createdAt = "", createdByName = "",
+        )
+        vm.selectPurchaseOrder(orden)
+        vm.cerrarOrdenQueYaNoEsta(listOf(orden))
+        assertEquals(orden, vm.selectedPurchaseOrder.value)
+        vm.cerrarOrdenQueYaNoEsta(emptyList())
+        assertNull(vm.selectedPurchaseOrder.value)
     }
 
     @Test

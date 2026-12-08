@@ -101,14 +101,14 @@ class InventoryRepositoryRecepcionTest {
         )
         val llave = recepcion().getHeader("Idempotency-Key")
         assertNotNull(llave)
-        assertTrue(repo.recepcionesPendientes.value.getValue("po-1").enDuda)
+        assertTrue(repo.recepcionPendiente("po-1")!!.enDuda)
 
         server.enqueue(MockResponse().setBody("""{"success":true,"data":{"recepcionYaRegistrada":true}}"""))
         listaDeOrdenes()
         assertTrue(repo.receivePurchaseOrder("po-1", dos).isSuccess)
 
         assertEquals(llave, recepcion().getHeader("Idempotency-Key"))
-        assertNull(repo.recepcionesPendientes.value["po-1"])
+        assertNull(repo.recepcionPendiente("po-1"))
     }
 
     @Test
@@ -118,7 +118,7 @@ class InventoryRepositoryRecepcionTest {
 
         assertTrue(r.exceptionOrNull()!!.message!!.startsWith("No se puede recibir 2"))
         val llave = recepcion().getHeader("Idempotency-Key")
-        assertNull(repo.recepcionesPendientes.value["po-1"])
+        assertNull(repo.recepcionPendiente("po-1"))
 
         server.enqueue(MockResponse().setBody("""{"success":true}"""))
         listaDeOrdenes()
@@ -127,20 +127,26 @@ class InventoryRepositoryRecepcionTest {
     }
 
     @Test
-    // Codex r8 #3 y #4: el envío ya es sólo de quien lo capturó (otra sesión no lo confirma), y un 403 también lo suelta: si el
-    // primero llegara a entrar, la captura nueva lleva lo que vio y choca.
-    fun `D1 r8 3 con la duda abierta un 403 tambien suelta el numero`() = runBlocking {
+    // Codex r9 #2: el permiso se revisa antes de la constancia, así que un 403 con la duda abierta no prueba que la copia anterior no
+    // entró: el envío se queda con su «Confirmar» y el motivo. Sin duda previa, el 403 sí lo suelta (era la única copia).
+    fun `D1 r9 2 con la duda abierta un 403 conserva el numero y sin duda lo suelta`() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         repo.receivePurchaseOrder("po-1", dos)
         val llave = recepcion().getHeader("Idempotency-Key")
 
         server.enqueue(error(403, """{"error":"Forbidden","message":"Permiso requerido"}"""))
-        listaDeOrdenes()
         val r = repo.receivePurchaseOrder("po-1", dos)
-
         assertEquals(llave, recepcion().getHeader("Idempotency-Key"))
         assertEquals("Permiso requerido", r.exceptionOrNull()!!.message)
-        assertNull(repo.recepcionesPendientes.value["po-1"])
+        assertEquals(llave, repo.recepcionPendiente("po-1")!!.llave)
+
+        val otra = nuevoRepo()
+        // Al abrir la app vuelve en duda; ahora con un envío nuevo de otra orden, sin duda, el 403 lo suelta.
+        server.enqueue(error(403, """{"error":"Forbidden","message":"Permiso requerido"}"""))
+        otra.receivePurchaseOrder("po-2", dos)
+        recepcion()
+        assertNull(otra.recepcionPendiente("po-2"))
+        assertEquals(llave, otra.recepcionPendiente("po-1")!!.llave)
     }
 
     @Test
@@ -150,7 +156,7 @@ class InventoryRepositoryRecepcionTest {
         recepcion()
 
         assertTrue(r.exceptionOrNull() is RecepcionEnDuda)
-        assertTrue(repo.recepcionesPendientes.value.getValue("po-1").enDuda)
+        assertTrue(repo.recepcionPendiente("po-1")!!.enDuda)
     }
 
     @Test
@@ -169,7 +175,7 @@ class InventoryRepositoryRecepcionTest {
 
         assertTrue(r.exceptionOrNull() is RecepcionYaResuelta)
         assertEquals("Ese envío ya había entrado con otras cantidades. Revisa «Ya recibidos».", r.exceptionOrNull()!!.message)
-        assertNull(repo.recepcionesPendientes.value["po-1"])
+        assertNull(repo.recepcionPendiente("po-1"))
     }
 
     @Test
@@ -203,7 +209,7 @@ class InventoryRepositoryRecepcionTest {
 
         assertTrue(r.exceptionOrNull() is RecepcionYaResuelta)
         assertEquals(LA_ORDEN_CAMBIO, r.exceptionOrNull()!!.message)
-        assertNull(repo.recepcionesPendientes.value["po-1"])
+        assertNull(repo.recepcionPendiente("po-1"))
         assertNull(enDisco)
         // La lista quedó al día: al volver a abrir la orden la hoja propone lo que falta sobre los 4 ya recibidos.
         assertEquals(4, repo.purchaseOrders.value.single().items.single().receivedQuantity)
@@ -224,7 +230,7 @@ class InventoryRepositoryRecepcionTest {
 
         // La app muere y se vuelve a abrir: la orden enseña «Confirmar» con lo mismo y el mismo número.
         val otra = nuevoRepo()
-        val vuelta = otra.recepcionesPendientes.value.getValue("po-1")
+        val vuelta = otra.recepcionPendiente("po-1")!!
         assertEquals(llave, vuelta.llave)
         assertEquals(dos, vuelta.items)
         assertTrue(vuelta.enDuda)
@@ -241,7 +247,7 @@ class InventoryRepositoryRecepcionTest {
         val repetida = recepcion()
         assertEquals(llave, repetida.getHeader("Idempotency-Key"))
         assertTrue(repetida.body.readUtf8().contains(""""receivedQuantity":2"""))
-        assertNull(otra.recepcionesPendientes.value["po-1"])
+        assertNull(otra.recepcionPendiente("po-1"))
         assertNull(enDisco)
     }
 
@@ -253,7 +259,7 @@ class InventoryRepositoryRecepcionTest {
 
         assertEquals(NO_SE_GUARDO_LA_RECEPCION, r.exceptionOrNull()!!.message)
         assertEquals(0, server.requestCount)
-        assertNull(repo.recepcionesPendientes.value["po-1"])
+        assertNull(repo.recepcionPendiente("po-1"))
     }
 
     // Codex r7 #3: con una vigencia de un día, al día siguiente volvía «Recibir mercancía» y recapturar lo mismo sumaba otra vez. Ya no
@@ -283,7 +289,7 @@ class InventoryRepositoryRecepcionTest {
         envio.join()
 
         assertEquals(0, server.requestCount)
-        assertTrue(repo.recepcionesPendientes.value.getValue("po-1").enDuda)
+        assertTrue(repo.recepcionPendiente("po-1")!!.enDuda)
         assertNotNull(enDisco)
     }
 
@@ -300,7 +306,7 @@ class InventoryRepositoryRecepcionTest {
         recepcion()
 
         assertTrue(r.exceptionOrNull() is RecepcionEnDuda)
-        assertTrue(repo.recepcionesPendientes.value.getValue("po-1").enDuda)
+        assertTrue(repo.recepcionPendiente("po-1")!!.enDuda)
     }
 
     @Test
@@ -326,14 +332,15 @@ class InventoryRepositoryRecepcionTest {
 
         assertEquals(llave, recepcion().getHeader("Idempotency-Key"))
         assertTrue(r.exceptionOrNull()!!.message!!.startsWith("0.0004 TON"))
-        assertNull(repo.recepcionesPendientes.value["po-1"])
+        assertNull(repo.recepcionPendiente("po-1"))
         assertNull(enDisco)
         assertTrue(server.takeRequest(2, TimeUnit.SECONDS)!!.path!!.endsWith("/purchase-orders"))
     }
 
     // Codex r8 #4: tras reabrir la app, la recepción en duda de ALMACÉN A no la ve ni la confirma ALMACÉN B en la misma tablet.
+    // Codex r9 #3: y la recepción de B no pisa la de A: A la sigue viendo con su «Confirmar».
     @Test
-    fun `D1 r8 4 la recepcion pendiente es de quien la capturo`() = runBlocking {
+    fun `D1 r8 4 y r9 3 la recepcion pendiente es de quien la capturo y otra no la pisa`() = runBlocking {
         every { secure.userId } returns "almacen-a"
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         repo.receivePurchaseOrder("po-1", dos)
@@ -342,7 +349,6 @@ class InventoryRepositoryRecepcionTest {
         every { secure.userId } returns "almacen-b"
         val otra = nuevoRepo()
         assertNull(otra.recepcionPendiente("po-1"))
-        assertTrue(!otra.esDeQuienEntro(otra.recepcionesPendientes.value.getValue("po-1")))
         // B captura lo suyo: va con su propio número y lo que él vio, no con el envío de A.
         server.enqueue(MockResponse().setBody("""{"success":true}"""))
         listaDeOrdenes()
@@ -351,8 +357,10 @@ class InventoryRepositoryRecepcionTest {
         assertNotEquals(llaveDeA, deB.getHeader("Idempotency-Key"))
         assertTrue(deB.body.readUtf8().contains(""""receivedQuantity":3"""))
 
+        assertNull(otra.recepcionPendiente("po-1"))
+
         every { secure.userId } returns "almacen-a"
-        assertNull(nuevoRepo().recepcionPendiente("po-1"))
+        assertEquals(llaveDeA, nuevoRepo().recepcionPendiente("po-1")!!.llave)
     }
 
     @Test
@@ -380,7 +388,7 @@ class InventoryRepositoryRecepcionTest {
         recepcion()
 
         assertTrue(r.exceptionOrNull() is RecepcionEnDuda)
-        assertTrue(repo.recepcionesPendientes.value.getValue("po-1").enDuda)
+        assertTrue(repo.recepcionPendiente("po-1")!!.enDuda)
     }
 
     private fun orden(recibido: Int) =

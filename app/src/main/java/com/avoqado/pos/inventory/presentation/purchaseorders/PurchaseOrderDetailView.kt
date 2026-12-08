@@ -50,7 +50,7 @@ fun PurchaseOrderDetailView(
     val isSaving by viewModel.isSaving.collectAsState()
     // Una recepción cuya respuesta se perdió (hz:a66e7173:D1, 2a): el gerente la ve y la confirma.
     val pendientes by viewModel.recepcionesPendientes.collectAsState()
-    val pendiente = pendientes[order.id]?.takeIf(viewModel::esDeQuienEntro)
+    val pendiente = viewModel.pendienteDe(pendientes, order.id)
     val error by viewModel.errorMessage.collectAsState()
     // Con la duda abierta la hoja se cierra: queda el aviso, que sólo repite lo guardado (Codex 2a r6 #2).
     LaunchedEffect(pendiente?.enDuda) { if (pendiente?.enDuda == true) showReceiveSheet = false }
@@ -62,8 +62,9 @@ fun PurchaseOrderDetailView(
             viewModel = viewModel,
             onDismiss = { showReceiveSheet = false },
         )
-    } else if (error != null && pendiente != null) {
-        // «Confirmar» del aviso se toca fuera de la hoja: su respuesta se enseña aquí.
+    } else if (error != null) {
+        // Con la hoja cerrada, la respuesta se enseña aquí: la de «Confirmar», también cuando un rechazo ya soltó el envío y el aviso
+        // desapareció (hz:b269897f:D1, Codex r9 #5).
         AvoqadoDialog(
             title = "No se pudo completar",
             description = error ?: "",

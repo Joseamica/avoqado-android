@@ -408,6 +408,12 @@ class InventoryViewModel @Inject constructor(
         _selectedPurchaseOrder.value = po
     }
 
+    /** Cierra la orden abierta si la lista ya no la trae (un 4xx la vació o se borró). */
+    fun cerrarOrdenQueYaNoEsta(lista: List<PurchaseOrder>) {
+        val abierta = _selectedPurchaseOrder.value ?: return
+        if (lista.none { it.id == abierta.id }) _selectedPurchaseOrder.value = null
+    }
+
     fun selectTransfer(transfer: InventoryTransfer?) {
         _selectedTransfer.value = transfer
     }
@@ -520,7 +526,7 @@ class InventoryViewModel @Inject constructor(
     val recepcionesPendientes = repository.recepcionesPendientes
 
     /** Sólo quien capturó una recepción pendiente la ve y la confirma (Codex r8 #4). */
-    fun esDeQuienEntro(pendiente: RecepcionPendiente) = repository.esDeQuienEntro(pendiente)
+    fun pendienteDe(pendientes: Map<String, RecepcionPendiente>, poId: String) = repository.pendienteDe(pendientes, poId)
 
     /** Un toque a la vez: mientras una recepción viaja, otro toque no hace nada (no basta con apagar el botón). */
     private var recepcionEnVuelo = false
