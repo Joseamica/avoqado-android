@@ -28,6 +28,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -189,6 +190,21 @@ class QuarantineUndoNoShowTest {
 
         vm.load(); advanceUntilIdle()
 
+        assertEquals("Era para Ana López · 08/12 10:00", vm.reservationRequestLine(altaDeRegistrada))
+    }
+
+    @Test
+    fun `Codex A3 11 - la lista sale antes que los nombres - una ficha lenta no esconde cobros ni mesas`() = runTest(scheduler) {
+        coEvery { reservationRepository.quarantinedActions() } returns listOf(altaDeRegistrada)
+        coEvery { reservationRepository.nombreDelCliente("c1") } coAnswers { kotlinx.coroutines.delay(5_000); "Ana López" }
+        val vm = vm()
+
+        vm.load(); advanceTimeBy(100)
+
+        assertEquals(listOf(altaDeRegistrada), vm.failedReservationActions.value)
+        assertEquals("Era para un cliente registrado · 08/12 10:00", vm.reservationRequestLine(altaDeRegistrada))
+        advanceUntilIdle()
+        assertEquals("Ana López", vm.nombresDeClientes.value["c1"])
         assertEquals("Era para Ana López · 08/12 10:00", vm.reservationRequestLine(altaDeRegistrada))
     }
 

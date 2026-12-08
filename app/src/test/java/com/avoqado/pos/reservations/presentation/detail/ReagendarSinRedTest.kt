@@ -36,7 +36,7 @@ class ReagendarSinRedTest {
     @Before fun s() { Dispatchers.setMain(dispatcher) }
     @After fun t() { Dispatchers.resetMain() }
 
-    private fun vm(repo: ReservationRepository) = ReservationDetailViewModel(
+    private fun vm(repo: ReservationRepository) = run { io.mockk.every { repo.tomarAviso(any()) } returns null }.let { ReservationDetailViewModel(
         repository = repo,
         capabilityProvider = { ReservationsCapability(true, true, true, true) },
         secureStorage = mockk<SecureStorage>(relaxed = true).also {
@@ -52,7 +52,7 @@ class ReagendarSinRedTest {
             every { it.isServerReachable } returns MutableStateFlow(false)
             every { it.isFullyConnected } returns false
         },
-    )
+    ) }
 
     @Test
     fun `sin red al abrir la hoja el aviso va en espanol y nunca el texto crudo del sistema`() = runTest(dispatcher) {
@@ -96,10 +96,7 @@ class ReagendarSinRedTest {
         v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
         advanceUntilIdle()
 
-        assertEquals(
-            "Sin conexión: no sabemos si se guardó. Si hace falta, vuelve a tocarlo cuando regrese el internet: no se repite.",
-            v.state.value.error,
-        )
+        assertEquals("Sin conexión: no sabemos si se guardó. Revisa la reserva.", v.state.value.error)
         assertEquals(true, v.state.value.errorSinRed)
         assertEquals(null, v.state.value.pendingAction)
     }

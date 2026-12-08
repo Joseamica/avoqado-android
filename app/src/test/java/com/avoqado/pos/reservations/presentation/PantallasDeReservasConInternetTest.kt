@@ -53,10 +53,34 @@ class PantallasDeReservasConInternetTest {
         assertTrue(calendario.contains("avisoSinRed = rescheduleAvisoSinRed"))
     }
 
-    /** #6 de A1: el alta vieja dice para quién y a qué hora era, para buscarla en la agenda. */
+    /** #6 de A1: el alta vieja dice para quién y a qué hora era; Codex A3 #11: el nombre se pinta cuando llega (se LEE ahí). */
     @Test
     fun `operaciones por revisar ensenan para quien y a que hora era el alta vieja`() {
         val hoja = fuente("sync/presentation/QuarantineSheet.kt")
-        assertTrue(hoja.contains("viewModel.reservationRequestLine(entry)"))
+        assertTrue(hoja.contains("viewModel.reservationRequestLine(entry, nombresDeClientas)"))
+        assertTrue(hoja.contains("val nombresDeClientas by viewModel.nombresDeClientes.collectAsState()"))
+    }
+
+    /** Codex A3 #6: mientras dice «Guardando…», ni la X ni el «atrás» cierran el formulario (cerrarlo y recapturar daba dos folios). */
+    @Test
+    fun `crear no se cierra mientras guarda`() {
+        val crear = fuente("reservations/presentation/create/CreateReservationScreen.kt")
+        assertTrue(crear.contains("navEnabled = !isSubmitting"))
+        assertTrue(crear.contains("BackHandler(enabled = isSubmitting) {}"))
+    }
+
+    /** Codex A3 #9: si el calendario no sabe si se guardó, la confirmación sigue a la reserva releída («Llegó» apaga el botón). */
+    @Test
+    fun `el calendario usa la reserva releida para su confirmacion`() {
+        val calendario = fuente("reservations/presentation/calendar/CalendarTabHost.kt")
+        assertTrue(calendario.contains("(error as? ReservationRepository.AvisoConReserva)?.current?.let { releida ->"))
+    }
+
+    /** «Reimprimir comanda» vive en la ficha de una reserva que ya llegó. */
+    @Test
+    fun `la ficha ofrece Reimprimir comanda`() {
+        val ficha = fuente("reservations/presentation/detail/ReservationDetailScreen.kt")
+        assertTrue(ficha.contains("if (state.canReprint)"))
+        assertTrue(ficha.contains("onClick = viewModel::reimprimirComanda"))
     }
 }

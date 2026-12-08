@@ -13,11 +13,12 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -28,11 +29,12 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 
 /**
- * hz:ea4f509b:D6 · dirección B de la coordinadora (7-dic), dentro de la «A» del founder (las reservas necesitan internet, como Square).
+ * hz:ea4f509b:D6 · dirección B simplificada de la coordinadora (7-dic), dentro de la «A» del founder (las reservas necesitan
+ * internet, como Square): nada se reenvía solo, la pantalla no deduce y el SERVIDOR decide.
  *
- * Cada toque lleva su llave (`Idempotency-Key`), guardada ANTES de mandar. Si la respuesta es dudosa (se cortó, tiempo agotado, 5xx
- * de un intermediario), se reenvía sola con la MISMA llave y el mismo cuerpo durante ≈20 s: el SERVIDOR lo aplica una sola vez y
- * repite la primera respuesta. Si sigue sin respuesta: «no sabemos si se guardó», con la reserva releída y sin deducir nada.
+ * Cada toque lleva su llave (`Idempotency-Key`), guardada ANTES de mandar, y se manda UNA vez con su tope. Si la respuesta es dudosa
+ * (se cortó, tiempo agotado, 5xx de un intermediario): «no sabemos si se guardó», con la reserva releída y sin deducir nada. Si la
+ * persona vuelve a tocarlo, va con la MISMA llave: el SERVIDOR lo aplica una sola vez y repite la primera respuesta.
  */
 class ReservasSoloConInternetTest {
 
@@ -43,9 +45,6 @@ class ReservasSoloConInternetTest {
     private val repo = ReservationRepository(api, dao, connectivity)
 
     private fun conRed(si: Boolean = true) = every { connectivity.isOnline() } returns si
-
-    /** El reloj de los reintentos es el de la prueba (los `delay` no esperan de verdad). */
-    private fun TestScope.relojVirtual() { repo.reloj = { testScheduler.currentTime } }
 
     // MARK: - Sin red (se sabe antes de mandar)
 
@@ -99,7 +98,7 @@ class ReservasSoloConInternetTest {
     }
 
     @Test
-    fun `la sesion que no se renovo conserva su propio aviso y no se reenvia`() = runTest {
+    fun `la sesion que no se renovo conserva su propio aviso`() = runTest {
         conRed()
         val sesion = SesionSinRenovar("servidor:503")
         coEvery { api.checkIn("r1", any()) } returns Result.failure(sesion)
@@ -111,24 +110,79 @@ class ReservasSoloConInternetTest {
         coVerify(exactly = 0) { api.releer(any()) }
     }
 
-    // MARK: - Respuesta dudosa: se reenvía con la MISMA llave
+    // MARK: - Respuesta dudosa: un solo intento, y la pantalla no deduce
 
     @Test
-    fun `respuesta perdida - se reenvia sola con la misma llave y el segundo intento trae la respuesta`() = runTest {
-        conRed(); relojVirtual()
-        val llaves = mutableListOf<String?>()
-        coEvery { api.checkIn("r1", captureNullable(llaves)) } returnsMany listOf(
-            Result.failure(SocketTimeoutException("timeout")),
-            Result.success(reserva(ReservationStatus.CHECKED_IN, outcome = "applied")),
+    fun `respuesta perdida - un solo intento, no sabemos si se guardo, con la reserva releida y sin deducir nada`() = runTest {
+        conRed()
+        coEvery { api.complete("r1", any()) } returns Result.failure(SocketTimeoutException("timeout"))
+        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.COMPLETED))
+
+        val e = repo.runAction("r1", ReservationAction.COMPLETE).exceptionOrNull() as ReservationRepository.UnknownOutcomeException
+
+        assertEquals("Sin conexión: no sabemos si se guardó. Revisa la reserva.", e.message)
+        // Aunque la relectura diga COMPLETED, no se vuelve éxito: puede haberla completado otra persona.
+        assertEquals(ReservationStatus.COMPLETED, e.current?.status)
+        coVerify(exactly = 1) { api.complete("r1", any()) }
+    }
+
+    @Test
+    fun `llegada sin saber si se guardo - el aviso dice que hacer si la comanda no salio`() = runTest {
+        conRed()
+        coEvery { api.checkIn("r1", any()) } returns Result.failure(SocketTimeoutException("timeout"))
+        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
+
+        val e = repo.runAction("r1", ReservationAction.CHECK_IN).exceptionOrNull() as ReservationRepository.UnknownOutcomeException
+
+        assertEquals(
+            "Sin conexión: no sabemos si se guardó. Revisa la reserva. Si la comanda no salió, toca «Reimprimir comanda».",
+            e.message,
         )
+        coVerify(exactly = 1) { api.checkIn("r1", any()) }
+    }
 
-        val r = repo.runAction("r1", ReservationAction.CHECK_IN)
+    @Test
+    fun `un 503 del intermediario, un 2xx ilegible y otro intento en vuelo - no sabemos, sin reenviar`() = runTest {
+        conRed()
+        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
+        for (dudosa in listOf(
+            ReservationApiException(503, "Service Unavailable"),
+            kotlinx.serialization.SerializationException("bad json"),
+            ReservationApiException(409, "En proceso", code = "IDEMPOTENCY_IN_FLIGHT"),
+        )) {
+            coEvery { api.cancel("r1", any(), any()) } returns Result.failure(dudosa)
+            val e = repo.runAction("r1", ReservationAction.CANCEL, ReservationRepository.ActionPayload.Cancel("x")).exceptionOrNull()
+            assertTrue("$dudosa: $e", e is ReservationRepository.UnknownOutcomeException)
+        }
+        coVerify(exactly = 3) { api.cancel("r1", any(), any()) }
+    }
 
-        assertEquals(ReservationStatus.CHECKED_IN, r.getOrNull()?.status)
-        assertEquals(2, llaves.size)
-        assertTrue("la llave va desde el primer intento", llaves[0]!!.isNotBlank())
-        assertEquals("el reenvío lleva la misma llave", llaves[0], llaves[1])
-        coVerify(exactly = 0) { api.releer(any()) }
+    @Test
+    fun `Codex A3 7 - una escritura que no contesta (renovando la sesion) se corta a su tope`() = runTest {
+        conRed()
+        coEvery { api.checkIn("r1", any()) } coAnswers { awaitCancellation() }
+        coEvery { api.releer("r1") } coAnswers { awaitCancellation() }
+
+        val e = repo.runAction("r1", ReservationAction.CHECK_IN).exceptionOrNull()
+
+        assertTrue("$e", e is ReservationRepository.UnknownOutcomeException)
+        assertEquals(null, (e as ReservationRepository.UnknownOutcomeException).current)
+        assertTrue("10 s de la escritura + 5 s de la relectura", testScheduler.currentTime <= 15_000)
+    }
+
+    @Test
+    fun `Codex A3 8 - no saber si se guardo no manda a recargar las pantallas (la caja no ve sin conexion)`() = runTest {
+        conRed()
+        coEvery { api.confirm("r1", any()) } returns Result.failure(SocketTimeoutException("timeout"))
+        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CONFIRMED))
+        val cambios = mutableListOf<Unit>()
+        val oye = launch(start = CoroutineStart.UNDISPATCHED) { repo.changes.collect { cambios += it } }
+
+        repo.runAction("r1", ReservationAction.CONFIRM)
+        advanceUntilIdle()
+        oye.cancel()
+
+        assertTrue(cambios.isEmpty())
     }
 
     @Test
@@ -138,8 +192,18 @@ class ReservasSoloConInternetTest {
 
         val e = repo.runAction("r1", ReservationAction.CHECK_IN).exceptionOrNull() as ReservationRepository.AlreadyDoneException
 
-        assertEquals("Ya estaba así: no se cambió nada.", e.message)
+        assertEquals("Ya estaba así: no se cambió nada. Si la comanda no salió, toca «Reimprimir comanda».", e.message)
         assertEquals(ReservationStatus.CHECKED_IN, e.current?.status)
+    }
+
+    @Test
+    fun `otra accion que el SERVIDOR dice already - Ya estaba asi`() = runTest {
+        conRed()
+        coEvery { api.confirm("r1", any()) } returns Result.success(reserva(ReservationStatus.CONFIRMED, outcome = "already"))
+
+        val e = repo.runAction("r1", ReservationAction.CONFIRM).exceptionOrNull() as ReservationRepository.AlreadyDoneException
+
+        assertEquals("Ya estaba así: no se cambió nada.", e.message)
     }
 
     @Test
@@ -148,56 +212,54 @@ class ReservasSoloConInternetTest {
         coEvery { api.checkIn("r1", any()) } returns Result.success(reserva(ReservationStatus.CHECKED_IN, outcome = "applied"))
         coEvery { api.checkIn("r2", any()) } returns Result.success(reserva(ReservationStatus.CHECKED_IN, outcome = null))
 
-        assertTrue(repo.runAction("r1", ReservationAction.CHECK_IN).isSuccess)
+        assertEquals("applied", repo.runAction("r1", ReservationAction.CHECK_IN).getOrNull()?.outcome)
         assertTrue(repo.runAction("r2", ReservationAction.CHECK_IN).isSuccess)
     }
 
     @Test
-    fun `sigue sin respuesta - no sabemos si se guardo, con la reserva releida y sin deducir nada`() = runTest {
-        conRed(); relojVirtual()
-        coEvery { api.complete("r1", any()) } returns Result.failure(SocketTimeoutException("timeout"))
-        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.COMPLETED))
-
-        val e = repo.runAction("r1", ReservationAction.COMPLETE).exceptionOrNull() as ReservationRepository.UnknownOutcomeException
-
-        assertEquals(
-            "Sin conexión: no sabemos si se guardó. Si hace falta, vuelve a tocarlo cuando regrese el internet: no se repite.",
-            e.message,
-        )
-        // Aunque la relectura diga COMPLETED, no se vuelve éxito: puede haberla completado otra persona.
-        assertEquals(ReservationStatus.COMPLETED, e.current?.status)
-        assertTrue("se reenvió antes de rendirse", testScheduler.currentTime >= 1_000)
-        assertTrue("dentro del plazo (≈20 s + la relectura)", testScheduler.currentTime <= 25_000)
-    }
-
-    @Test
     fun `sin respuesta y la relectura tampoco contesta - el aviso sale a tiempo, sin reserva`() = runTest {
-        conRed(); relojVirtual()
+        conRed()
         coEvery { api.noShow("r1", any()) } returns Result.failure(SocketTimeoutException("timeout"))
         coEvery { api.releer("r1") } coAnswers { awaitCancellation() }
 
         val e = repo.runAction("r1", ReservationAction.NO_SHOW).exceptionOrNull() as ReservationRepository.UnknownOutcomeException
 
         assertEquals(null, e.current)
-        assertTrue("la relectura tiene su propio tope", testScheduler.currentTime <= 25_000)
+        assertTrue("la relectura tiene su propio tope", testScheduler.currentTime <= 5_000)
     }
 
     @Test
-    fun `volver a tocarlo tras no saber lleva la misma llave - el SERVIDOR repite la primera respuesta`() = runTest {
-        conRed(); relojVirtual()
+    fun `volver a tocarlo tras no saber lleva la misma llave - el SERVIDOR repite la primera respuesta y esa si imprime`() = runTest {
+        conRed()
         val llaves = mutableListOf<String?>()
         coEvery { api.checkIn("r1", captureNullable(llaves)) } returns Result.failure(SocketTimeoutException("timeout"))
         coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
         repo.runAction("r1", ReservationAction.CHECK_IN)
 
         coEvery { api.checkIn("r1", captureNullable(llaves)) } returns Result.success(reserva(ReservationStatus.CHECKED_IN, outcome = "applied"))
-        assertTrue(repo.runAction("r1", ReservationAction.CHECK_IN).isSuccess)
+        val r = repo.runAction("r1", ReservationAction.CHECK_IN)
 
+        assertEquals("la primera respuesta se perdió: ésta es la que imprime", "applied", r.getOrNull()?.outcome)
         assertEquals(1, llaves.toSet().size)
     }
 
     @Test
-    fun `un no definitivo del SERVIDOR no se reenvia, se dice tal cual y el siguiente toque es otra llave`() = runTest {
+    fun `Codex A3 2 - dos toques con la misma llave contestan applied los dos - solo uno imprime`() = runTest {
+        conRed()
+        val suelta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { api.checkIn("r1", any()) } coAnswers { suelta.await(); Result.success(reserva(ReservationStatus.CHECKED_IN, outcome = "applied")) }
+
+        val a = async { repo.runAction("r1", ReservationAction.CHECK_IN) }
+        val b = async { repo.runAction("r1", ReservationAction.CHECK_IN) }
+        runCurrent() // los dos esperan su respuesta (sin pasar el tope de 10 s)
+        suelta.complete(Unit)
+
+        val salidas = listOf(a.await(), b.await()).map { it.getOrNull()?.outcome }
+        assertEquals(listOf("applied", ReservationRepository.REPETIDA), salidas.sortedBy { it })
+    }
+
+    @Test
+    fun `un no definitivo del SERVIDOR se dice tal cual y el siguiente toque es otra llave`() = runTest {
         conRed()
         val no = ReservationApiException(422, "Requiere 60 minutos de anticipación")
         val llaves = mutableListOf<String?>()
@@ -212,6 +274,18 @@ class ReservasSoloConInternetTest {
     }
 
     @Test
+    fun `Codex A3 5 - un 401, 403 o 429 es una respuesta real y se dice tal cual, sin releer`() = runTest {
+        conRed()
+        for (status in listOf(401, 403, 429)) {
+            val no = ReservationApiException(status, "No")
+            coEvery { api.noShow("r1", any()) } returns Result.failure(no)
+            assertSame(no, repo.runAction("r1", ReservationAction.NO_SHOW).exceptionOrNull())
+        }
+        coVerify(exactly = 3) { api.noShow("r1", any()) }
+        coVerify(exactly = 0) { api.releer(any()) }
+    }
+
+    @Test
     fun `el SERVIDOR dice que ya estaba en ese estado - se dice tal cual, sin releer para deducir`() = runTest {
         conRed()
         val no = ReservationApiException(400, "No se puede cambiar de CHECKED_IN a CHECKED_IN")
@@ -222,36 +296,8 @@ class ReservasSoloConInternetTest {
     }
 
     @Test
-    fun `un 503 del intermediario, un 2xx ilegible y otro intento en vuelo tambien se reenvian`() = runTest {
-        conRed(); relojVirtual()
-        coEvery { api.cancel("r1", any(), any()) } returnsMany listOf(
-            Result.failure(ReservationApiException(503, "Service Unavailable")),
-            Result.failure(kotlinx.serialization.SerializationException("bad json")),
-            Result.failure(ReservationApiException(409, "En proceso", code = "IDEMPOTENCY_IN_FLIGHT")),
-            Result.success(Unit),
-        )
-
-        assertTrue(repo.runAction("r1", ReservationAction.CANCEL, ReservationRepository.ActionPayload.Cancel("x")).isSuccess)
-        coVerify(exactly = 4) { api.cancel("r1", any(), any()) }
-    }
-
-    @Test
-    fun `sin red en un reenvio despues de una respuesta dudosa - no sabemos, no es sin red`() = runTest {
-        conRed(); relojVirtual()
-        coEvery { api.confirm("r1", any()) } returnsMany listOf(
-            Result.failure(SocketTimeoutException("timeout")),
-            Result.failure(ConnectException("Failed to connect")),
-        )
-        coEvery { api.releer("r1") } returns Result.failure(ConnectException("Failed to connect"))
-
-        val e = repo.runAction("r1", ReservationAction.CONFIRM).exceptionOrNull()
-
-        assertTrue("el primero pudo llegar: $e", e is ReservationRepository.UnknownOutcomeException)
-    }
-
-    @Test
     fun `cancelar con otro motivo es otro toque - otra llave`() = runTest {
-        conRed(); relojVirtual()
+        conRed()
         val llaves = mutableListOf<String?>()
         coEvery { api.cancel("r1", any(), captureNullable(llaves)) } returns Result.failure(SocketTimeoutException("timeout"))
         coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
@@ -264,26 +310,30 @@ class ReservasSoloConInternetTest {
     }
 
     @Test
-    fun `cerrar la pantalla no corta los reenvios - el cambio termina de mandarse`() = runTest {
-        conRed(); relojVirtual()
-        coEvery { api.confirm("r1", any()) } returnsMany listOf(
-            Result.failure(SocketTimeoutException("timeout")),
-            Result.success(reserva(ReservationStatus.CONFIRMED)),
-        )
+    fun `cerrar la pantalla no corta el envio - termina y su respuesta llega`() = runTest {
+        conRed()
+        coEvery { api.confirm("r1", any()) } coAnswers {
+            kotlinx.coroutines.delay(3_000)
+            Result.success(reserva(ReservationStatus.CONFIRMED))
+        }
+        val cambios = mutableListOf<Unit>()
+        val oye = launch(start = CoroutineStart.UNDISPATCHED) { repo.changes.collect { cambios += it } }
 
         val pantalla = launch { repo.runAction("r1", ReservationAction.CONFIRM) }
         advanceTimeBy(500)
         pantalla.cancel()
         advanceUntilIdle()
+        oye.cancel()
 
-        coVerify(exactly = 2) { api.confirm("r1", any()) }
+        coVerify(exactly = 1) { api.confirm("r1", any()) }
+        assertTrue("terminó y avisó a las pantallas", cambios.isNotEmpty())
     }
 
     // MARK: - Crear y editar: la llave es del formulario
 
     @Test
-    fun `crear dudoso se reenvia con la llave del formulario y al final no sabemos si se creo`() = runTest {
-        conRed(); relojVirtual()
+    fun `crear dudoso - un solo intento con la llave del formulario y no sabemos si se creo`() = runTest {
+        conRed()
         val llaves = mutableListOf<String?>()
         coEvery { api.create(any(), captureNullable(llaves)) } returns Result.failure(SocketTimeoutException("timeout"))
         val cambios = mutableListOf<Unit>()
@@ -297,9 +347,8 @@ class ReservasSoloConInternetTest {
             "Sin conexión: no sabemos si se creó. Toca «Crear» otra vez cuando regrese el internet: no se duplica.",
             (r.exceptionOrNull() as ReservationRepository.UnknownOutcomeException).message,
         )
-        assertTrue(llaves.size >= 2)
-        assertTrue(llaves.all { it == "k-form" })
-        assertTrue("la agenda vuelve a leer", cambios.isNotEmpty())
+        assertEquals(listOf<String?>("k-form"), llaves)
+        assertTrue("sin recargas por el cliente compartido (Codex A3 #8)", cambios.isEmpty())
         coVerify(exactly = 0) { api.releer(any()) }
     }
 
@@ -318,7 +367,7 @@ class ReservasSoloConInternetTest {
 
     @Test
     fun `editar dudoso dice que no sabemos si se guardo`() = runTest {
-        conRed(); relojVirtual()
+        conRed()
         coEvery { api.update("r1", any(), "k-edit") } returns Result.failure(SocketTimeoutException("timeout"))
         coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
 
