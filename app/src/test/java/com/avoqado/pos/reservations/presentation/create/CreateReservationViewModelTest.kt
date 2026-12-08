@@ -376,11 +376,10 @@ class CreateReservationViewModelTest {
     }
 
     @Test
-    fun `D9 - Ver la cita desde Promover marca la entrada con la cita que ya existe`() = runTest(dispatcher) {
+    fun `D9 - Ver la cita desde Promover abre la que existe y no toca la lista de espera (Codex r3 1)`() = runTest(dispatcher) {
         val repository: ReservationRepository = mockk(relaxed = true)
         coEvery { repository.createReservation(any(), any()) } returns Result.failure(duplicada)
         val waitlist: WaitlistRepository = mockk(relaxed = true)
-        coEvery { waitlist.promoteEntry("w1", "r-antes") } returns Result.success(mockk(relaxed = true))
         val vm = vmEditando(
             repository,
             SavedStateHandle(mapOf("walkin" to "true", "promoteWaitlistId" to "w1", "prefillGuestName" to "Ana", "prefillGuestPhone" to "5512345678")),
@@ -393,40 +392,18 @@ class CreateReservationViewModelTest {
         var abrir: String? = null
         vm.verCitaExistente { abrir = it }; advanceUntilIdle()
 
-        io.mockk.coVerify(exactly = 1) { waitlist.promoteEntry("w1", "r-antes") }
         assertEquals("r-antes", abrir)
+        assertNull(vm.citaDuplicada.value)
+        io.mockk.coVerify(exactly = 0) { waitlist.promoteEntry(any(), any()) }
     }
 
     @Test
-    fun `D9 - si no se pudo marcar la entrada, lo dice y el segundo toque abre la cita`() = runTest(dispatcher) {
-        val repository: ReservationRepository = mockk(relaxed = true)
-        coEvery { repository.createReservation(any(), any()) } returns Result.failure(duplicada)
-        val waitlist: WaitlistRepository = mockk(relaxed = true)
-        coEvery { waitlist.promoteEntry(any(), any()) } returns Result.failure(IllegalStateException("sin permiso"))
-        val vm = vmEditando(repository, SavedStateHandle(mapOf("walkin" to "true", "promoteWaitlistId" to "w1")), waitlist)
-        advanceUntilIdle()
-
-        vm.submit(); advanceUntilIdle()
-        var abrir: String? = null
-        vm.verCitaExistente { abrir = it }; advanceUntilIdle()
-
-        assertNull(abrir)
-        val aviso = vm.citaDuplicada.value!!
-        assertEquals(true, aviso.entradaSinMarcar)
-        assertEquals(true, aviso.texto.endsWith(CreateReservationViewModel.ENTRADA_SIN_MARCAR))
-
-        vm.verCitaExistente { abrir = it }; advanceUntilIdle()
-        assertEquals("r-antes", abrir)
-        io.mockk.coVerify(exactly = 1) { waitlist.promoteEntry(any(), any()) }
-    }
-
-    @Test
-    fun `D9 - un telefono de mas de 20 caracteres de la lista de espera no se precarga (Codex r2 7)`() = runTest(dispatcher) {
+    fun `D9 - un telefono de mas de 20 caracteres de la lista de espera se precarga sin formato (Codex r3 4)`() = runTest(dispatcher) {
         val vm = vmEditando(
             mockk(relaxed = true),
-            SavedStateHandle(mapOf("promoteWaitlistId" to "w1", "prefillGuestPhone" to "+52 (55) 1234-5678 ext 9")),
+            SavedStateHandle(mapOf("promoteWaitlistId" to "w1", "prefillGuestPhone" to "+52 (55) 2468 - 13 - 57")),
         )
         advanceUntilIdle()
-        assertNull(vm.draft.value.guestPhone)
+        assertEquals("+525524681357", vm.draft.value.guestPhone)
     }
 }

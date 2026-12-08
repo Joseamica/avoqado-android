@@ -99,7 +99,7 @@ class CreateReservationViewModel @Inject constructor(
     val overCapacityConfirmation: StateFlow<String?> = _overCapacityConfirmation.asStateFlow()
 
     /** hz:fa9494ad:D9: «Puede que esta cita ya exista»: la cita activa de la misma persona, a la misma hora y servicio. */
-    data class AvisoDeCitaDuplicada(val id: String, val texto: String, val entradaSinMarcar: Boolean = false)
+    data class AvisoDeCitaDuplicada(val id: String, val texto: String)
 
     private val _citaDuplicada = MutableStateFlow<AvisoDeCitaDuplicada?>(null)
     val citaDuplicada: StateFlow<AvisoDeCitaDuplicada?> = _citaDuplicada.asStateFlow()
@@ -208,8 +208,11 @@ class CreateReservationViewModel @Inject constructor(
             val prefillCustomerId = handle.get<String>("prefillCustomerId")
             val prefillGuestName = handle.get<String>("prefillGuestName")
             // Codex p1 #4 de D9: con el teléfono de la lista de espera, el SERVIDOR reconoce a la persona si ya tiene esa cita.
-            // Codex r2 #7: uno de más de 20 caracteres (la lista de espera lo admite) el alta lo rechaza; se deja vacío, como antes.
-            val prefillGuestPhone = handle.get<String>("prefillGuestPhone")?.takeIf { it.length <= 20 }
+            // Codex r2 #7 y r3 #4: la lista de espera admite uno de más de 20 caracteres que el alta rechaza; sin espacios ni signos
+            // cabe y el SERVIDOR lo sigue reconociendo.
+            val prefillGuestPhone = handle.get<String>("prefillGuestPhone")
+                ?.let { t -> if (t.length <= 20) t else t.filter { it.isDigit() || it == '+' } }
+                ?.takeIf { it.length <= 20 }
             val prefillPartySize = handle.get<String>("prefillPartySize")?.toIntOrNull()
             val prefillStart = handle.get<String>("prefillStart")?.let {
                 runCatching { VenueTimeZone.at(java.time.Instant.parse(it), zone.id) }.getOrNull()
@@ -577,31 +580,13 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     /**
-     * hz:fa9494ad:D9: «Ver la cita» abre la que ya existe. Si se llegó por «Promover» (Codex p1 #4), la entrada de la lista de
-     * espera queda promovida a ESA cita: la persona ya la tiene, y no se queda «Esperando».
+     * hz:fa9494ad:D9: «Ver la cita» sólo abre la que ya existe. Si se llegó por «Promover», la entrada de la lista de espera se queda
+     * como está (Codex r3 #1): puede ser de otra persona con el mismo teléfono, y quien atiende decide al verla.
      */
     fun verCitaExistente(abrir: (String) -> Unit) {
         val aviso = _citaDuplicada.value ?: return
-        val pid = promoteWaitlistId
-        // Codex r2 #4: si no se pudo marcar la entrada (sin permiso de editar, o la respuesta se perdió), el segundo toque la abre
-        // igual: ver una cita sólo pide poder ver la agenda.
-        if (pid == null || aviso.entradaSinMarcar) {
-            _citaDuplicada.value = null
-            abrir(aviso.id)
-            return
-        }
-        if (_isSubmitting.value) return
-        viewModelScope.launch {
-            _isSubmitting.value = true
-            val r = waitlistRepository.promoteEntry(pid, aviso.id)
-            _isSubmitting.value = false
-            if (r.isSuccess) {
-                _citaDuplicada.value = null
-                abrir(aviso.id)
-            } else {
-                _citaDuplicada.value = aviso.copy(texto = "${aviso.texto}\n\n$ENTRADA_SIN_MARCAR", entradaSinMarcar = true)
-            }
-        }
+        _citaDuplicada.value = null
+        abrir(aviso.id)
     }
 
     private fun textoDeCitaDuplicada(c: com.avoqado.pos.reservations.data.CitaQueYaExiste): String {
@@ -613,8 +598,6 @@ class CreateReservationViewModel @Inject constructor(
 
     companion object {
         const val LLAVE_DEL_FORMULARIO = "d6LlaveDelFormulario"
-        const val ENTRADA_SIN_MARCAR =
-            "No se pudo confirmar que la entrada de la lista de espera quedó promovida: revísala ahí. «Ver la cita» la abre de todos modos."
         private val MESES = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
         const val EDITAR_SIN_SABER_CON_RELEIDA =
             "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora."
