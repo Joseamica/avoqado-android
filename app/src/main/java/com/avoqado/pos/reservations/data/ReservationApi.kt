@@ -46,8 +46,8 @@ class ReservationApi @Inject constructor(
     private val jsonMedia = "application/json".toMediaType()
 
     /**
-     * D6 · B: cada intento de escritura de una reserva tiene 5 s para conectar y 10 s en total; su relectura, 5 s en total. El
-     * repositorio reenvía con la misma llave durante ≈20 s, así que con el SERVIDOR colgado la recepción espera ≈30 s.
+     * D6 · B simplificada: una escritura de una reserva tiene 5 s para conectar y 10 s en total, y se manda una sola vez; su
+     * relectura, 5 s en total. Con el SERVIDOR colgado la recepción espera ≈15 s como mucho y nada se reenvía solo.
      * 🔴 Sin `ConnectivityInterceptor` (Codex A2 #9): la bandera compartida de «sin conexión» es de la caja, y una reserva lenta
      * no la baja. Tampoco llevan la marca de `RendirseRapido` (Codex A1 #5).
      */
@@ -185,7 +185,9 @@ class ReservationApi @Inject constructor(
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
     private suspend inline fun escribir(llave: String?, crossinline builder: () -> Request.Builder): Result<String> =
-        call(cliente = clienteDeEscritura) { builder().apply { if (llave != null) header("Idempotency-Key", llave) }.build() }
+        // Cancelable (Codex A3 #7): el tope del repositorio la corta aunque esté renovando la sesión; sin saber si llegó, la
+        // respuesta es dudosa y la llave se queda para el siguiente toque.
+        call(cancelable = true, cliente = clienteDeEscritura) { builder().apply { if (llave != null) header("Idempotency-Key", llave) }.build() }
 
     // MARK: - D4 · «Sí llegó» (deshacer un «No asistió»). El `x-device-platform` lo pone el cliente compartido.
 
@@ -227,9 +229,9 @@ class ReservationApi @Inject constructor(
     private suspend inline fun call(
         background: Boolean = false,
         /**
-         * D26: la petición se corta DE VERDAD si se cancela la corrutina (`leerCancelable`, como Informes desde D22). Sólo
-         * en las lecturas del Calendario: una carga reemplazada (otra fecha, salir de la pantalla) ya no abre ni sostiene
-         * el PIN de gerente. Las escrituras siguen como antes (no se corta un POST a medias).
+         * D26: la petición se corta DE VERDAD si se cancela la corrutina (`leerCancelable`, como Informes desde D22): una
+         * carga reemplazada del Calendario ya no abre ni sostiene el PIN de gerente. D6: también las escrituras con llave,
+         * para que su tope sea real (cortada a medias es una respuesta dudosa, y la llave la repite sin duplicar).
          */
         cancelable: Boolean = false,
         /** D6: el de las escrituras o la relectura de una reserva, con su plazo propio. */

@@ -216,6 +216,11 @@ fun CalendarTabHost(
                         rescheduleAviso = null
                         rescheduleSuccessLabel = "¡Reserva reagendada!"
                     } else if (error != null) {
+                        // Codex A3 #9: sin saber si se guardó, la confirmación sigue a la reserva como la releyó el SERVIDOR
+                        // (si ya llegó, «Reprogramar cita» se apaga), sin deducir nada de ella.
+                        (error as? ReservationRepository.AvisoConReserva)?.current?.let { releida ->
+                            pendingReschedule = pendingReschedule?.copy(first = releida)
+                        }
                         rescheduleAvisoSinRed = error is ReservationRepository.AvisoNeutro ||
                             (error is SesionSinRenovar && !error.motivo.startsWith("servidor:"))
                         rescheduleAviso = if (error is ReservationRepository.AvisoNeutro) {

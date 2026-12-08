@@ -87,6 +87,7 @@ fun QuarantineSheet(
     val busqueda by historial.busqueda.collectAsState()
     val leyendoHistorial by historial.cargando.collectAsState()
     val nombres by historial.nombres.collectAsState() // se LEE en «Revisado por»: así repinta al llegar los nombres
+    val nombresDeClientas by viewModel.nombresDeClientes.collectAsState() // Codex A3 #11: llegan después de la lista
     val mensajeHistorial by historial.mensaje.collectAsState()
     val resumenSinPermiso by historial.resumenSinPermiso.collectAsState()
     val items by viewModel.items.collectAsState()
@@ -413,7 +414,7 @@ fun QuarantineSheet(
                                         if (!enLinea) Text(UndoNoShowTexts.OFFLINE_RESOLVE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 } else {
-                                    viewModel.reservationRequestLine(entry)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                                    viewModel.reservationRequestLine(entry, nombresDeClientas)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                     viewModel.reservationRejectionReason(entry)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                     Text(viewModel.reservationResolutionHint(entry), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     if (viewModel.canUndoNoShow(entry)) {

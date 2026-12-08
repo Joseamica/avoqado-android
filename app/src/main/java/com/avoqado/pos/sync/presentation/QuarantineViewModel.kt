@@ -22,6 +22,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -317,14 +318,6 @@ class QuarantineViewModel @Inject constructor(
             val failed = (paymentSyncService.failedPayments().filter { it.venueId == venueId || it.venueId.isBlank() } +
                 paymentSyncService.retenidasSinOtraVista()).distinctBy { it.id }
             val reservations = reservationRepository.quarantinedActions()
-            // D6 · B (Codex A2 #7): el alta vieja de una clienta registrada sólo guardó su `customerId`; su nombre se lee de su
-            // ficha (en paralelo, con su propio tope) antes de enseñar la lista.
-            val sinNombre = reservations.mapNotNull { altaDe(it) }
-                .filter { it.guestName.isNullOrBlank() && it.guestPhone.isNullOrBlank() }
-                .mapNotNull { it.customerId }.distinct().filter { !nombresDeClientes.containsKey(it) }
-            kotlinx.coroutines.coroutineScope {
-                sinNombre.map { id -> async { id to reservationRepository.nombreDelCliente(id) } }.awaitAll()
-            }.forEach { (id, nombre) -> if (nombre != null) nombresDeClientes[id] = nombre }
             // D52: lo pendiente de OTRAS sucursales de este aparato, con su nombre; se resuelve sólo con su sucursal abierta.
             val nombres = secureStorage.venuesList.associate { it.id to it.name }
             val deOtras = paymentSyncService.pendientesDeOtrasSucursales(venueId).map { CobroDeOtraSucursal(it, nombres[it.venueId]) }
@@ -334,6 +327,15 @@ class QuarantineViewModel @Inject constructor(
             _failedPayments.value = failed
             _failedReservationActions.value = reservations
             _deOtrasSucursales.value = deOtras
+            // D6 · B (Codex A2 #7): el alta vieja de una clienta registrada sólo guardó su `customerId`; su nombre se lee de su
+            // ficha, en paralelo y con su propio tope. Codex A3 #11: DESPUÉS de enseñar la lista, para que una ficha lenta no
+            // esconda los cobros y las mesas por revisar.
+            val sinNombre = reservations.mapNotNull { altaDe(it) }
+                .filter { it.guestName.isNullOrBlank() && it.guestPhone.isNullOrBlank() }
+                .mapNotNull { it.customerId }.distinct().filter { !_nombresDeClientes.value.containsKey(it) }
+            kotlinx.coroutines.coroutineScope {
+                sinNombre.map { id -> async { id to reservationRepository.nombreDelCliente(id) } }.awaitAll()
+            }.forEach { (id, nombre) -> if (nombre != null) _nombresDeClientes.update { it + (id to nombre) } }
         }
     }
 
@@ -577,8 +579,9 @@ class QuarantineViewModel @Inject constructor(
 
     private val accionesDeReserva = com.avoqado.pos.reservations.domain.ReservationAction.entries.map { it.name }.toSet()
 
-    /** customerId → nombre, leído en [load] para las altas viejas de clientas registradas. */
-    private val nombresDeClientes = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** customerId → nombre, leído en [load] para las altas viejas de clientas registradas (llega después de la lista). */
+    private val _nombresDeClientes = MutableStateFlow<Map<String, String>>(emptyMap())
+    val nombresDeClientes: StateFlow<Map<String, String>> = _nombresDeClientes.asStateFlow()
 
     private fun altaDe(entry: PendingReservationActionEntity): com.avoqado.pos.reservations.data.model.CreateReservationRequest? =
         if (entry.action != "CREATE") null else runCatching {
@@ -589,11 +592,11 @@ class QuarantineViewModel @Inject constructor(
         }.getOrNull()
 
     /** Para quién y a qué hora era un alta vieja, para buscarla en la agenda. */
-    fun reservationRequestLine(entry: PendingReservationActionEntity): String? {
+    fun reservationRequestLine(entry: PendingReservationActionEntity, nombres: Map<String, String> = nombresDeClientes.value): String? {
         val alta = altaDe(entry) ?: return null
         val quien = alta.guestName?.takeIf { it.isNotBlank() }
             ?: alta.guestPhone?.takeIf { it.isNotBlank() }
-            ?: alta.customerId?.let { nombresDeClientes[it] ?: "un cliente registrado" }
+            ?: alta.customerId?.let { nombres[it] ?: "un cliente registrado" }
         return listOfNotNull(quien, horaEnCadaZona(alta.startsAt)).takeIf { it.isNotEmpty() }?.joinToString(" · ", prefix = "Era para ")
     }
 

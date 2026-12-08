@@ -129,12 +129,17 @@ fun CreateReservationScreen(
         isEditing || !staffAwareAppointment || (eligibleStaffAvailable && !requiresSlotReselection)
     )
 
+    // D6 · Codex A3 #6: mientras dice «Guardando…» no se cierra (cerrarlo y volver a capturar es otra llave: otra cita). El
+    // envío tiene su tope, así que la espera es corta.
+    androidx.activity.compose.BackHandler(enabled = isSubmitting) {}
+
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AvoqadoFullscreenHeader(
                 title = title,
                 onNav = onClose,
+                navEnabled = !isSubmitting,
                 primaryActionText = actionLabel,
                 onPrimaryAction = { viewModel.submit() },
                 primaryActionEnabled = canSubmit && !isSubmitting && editLoaded,

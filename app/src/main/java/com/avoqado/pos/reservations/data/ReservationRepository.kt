@@ -17,7 +17,6 @@ import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
@@ -103,11 +102,11 @@ class ReservationRepository @Inject constructor(
         api.get(id, venueId, background)
 
     /**
-     * D6 · B (dirección de la coordinadora, 7-dic; dentro de la «A» del founder: sólo con internet, como Square). Sin red no se
-     * manda ni se guarda nada ([OfflineRequiredException]). Cada toque lleva su llave, creada ANTES de mandar: con una respuesta
-     * dudosa se reenvía con la MISMA llave y el mismo cuerpo durante ≈20 s ([PLAZO_DE_REENVIO_MS]) y el SERVIDOR lo aplica una sola
-     * vez. Si sigue sin respuesta, [UnknownOutcomeException] con la reserva releída, sin deducir nada de ella; volver a tocarlo
-     * lleva la misma llave. «Ya estaba así» ([AlreadyDoneException]) sólo cuando el SERVIDOR lo dice (`outcome = already`).
+     * D6 · B simplificada (coordinadora, 7-dic; dentro de la «A» del founder: sólo con internet, como Square). Sin red no se manda
+     * ni se guarda nada ([OfflineRequiredException]). Cada toque lleva su llave, creada ANTES de mandar, y se manda UNA vez con su
+     * tope ([PLAZO_DE_ESCRITURA_MS], renovar la sesión incluido). Con una respuesta dudosa: [UnknownOutcomeException] con la
+     * reserva releída, sin deducir nada de ella; nada se reenvía solo. Si la persona lo vuelve a tocar, va con la MISMA llave y el
+     * SERVIDOR lo aplica una sola vez. «Ya estaba así» ([AlreadyDoneException]) sólo cuando el SERVIDOR lo dice (`already`).
      */
     suspend fun runAction(
         reservationId: String,
@@ -116,7 +115,7 @@ class ReservationRepository @Inject constructor(
     ): Result<Reservation?> {
         if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(action)))
         val toque = Toque(reservationId, action, payload)
-        return conLlave(toque, action, reservationId, SIN_SABER_SI_SE_GUARDO, llaveDe(toque)) { llave ->
+        return conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llaveDe(toque)) { llave ->
             when (action) {
                 ReservationAction.CONFIRM -> api.confirm(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave).map { it as Reservation? }
@@ -141,75 +140,69 @@ class ReservationRepository @Inject constructor(
     /** Lo que identifica un toque: la misma reserva, la misma acción y los mismos datos. Otro motivo = otro toque. */
     private data class Toque(val reservationId: String, val action: ReservationAction, val payload: ActionPayload?)
 
-    /** Las llaves de los toques que quedaron sin saber, para que el siguiente toque igual sea el mismo para el SERVIDOR. */
+    /** La llave viva de cada toque (y desde cuándo): la usa el siguiente toque igual mientras ningún éxito la consuma. */
     private val llaves = java.util.concurrent.ConcurrentHashMap<Toque, Pair<String, Long>>()
 
-    /** Reloj monotónico de los reenvíos y las llaves (las pruebas ponen el suyo). */
+    /** Reloj monotónico de las llaves y los avisos (las pruebas ponen el suyo). */
     internal var reloj: () -> Long = { System.nanoTime() / 1_000_000 }
 
     // ponytail: una llave guardada vence a los 10 min. Así un toque horas después (la reserva ya cambió por otro lado) no recibe
     // la respuesta repetida de entonces; dentro de ese rato, el SERVIDOR responde lo mismo para la misma llave.
-    private fun llaveDe(toque: Toque): String {
+    private fun llaveDe(toque: Toque): Pair<String, Long> {
         val ahora = reloj()
-        llaves[toque]?.let { (llave, desde) -> if (ahora - desde < VIGENCIA_DE_LLAVE_MS) return llave }
-        return java.util.UUID.randomUUID().toString().also { llaves[toque] = it to ahora }
+        return llaves.compute(toque) { _, viva ->
+            viva?.takeIf { ahora - it.second < VIGENCIA_DE_LLAVE_MS } ?: (java.util.UUID.randomUUID().toString() to ahora)
+        }!!
     }
 
     /**
-     * Manda con [llave] y, si la respuesta es dudosa, reenvía con la misma llave hasta [PLAZO_DE_REENVIO_MS]. Corre aunque la
-     * pantalla se cierre (`NonCancellable`): así el cambio termina de mandarse con su llave y no queda a medias.
-     * [toque] null = la llave es del formulario (crear y editar): la guarda quien la llama.
+     * Manda UNA vez con la llave, con su tope. Corre aunque la pantalla se cierre (`NonCancellable`): el cambio termina de
+     * mandarse y su respuesta llega. [toque] null = la llave es del formulario (crear y editar): la guarda quien la llama.
+     *
+     * Codex A3 #2: el primer éxito CONSUME la llave del toque. Otro éxito con la misma llave (dos toques a la vez en esta
+     * pantalla) es la respuesta repetida del SERVIDOR: va con `outcome =` [REPETIDA] y no imprime otra comanda.
      */
     private suspend fun conLlave(
         toque: Toque?,
         action: ReservationAction,
         reservationId: String?,
         sinSaber: String,
-        llave: String,
+        llave: Pair<String, Long>,
         intento: suspend (String) -> Result<Reservation?>,
     ): Result<Reservation?> = withContext(NonCancellable) {
-        val inicio = reloj()
-        var pudoLlegar = false
-        var vez = 0
-        while (true) {
-            val r = intento(llave)
-            val e = r.exceptionOrNull()
-            if (e == null) {
-                toque?.let { llaves.remove(it) }
-                _changes.tryEmit(Unit)
-                val reserva = r.getOrNull()
-                return@withContext if (reserva != null && reserva.outcome == "already") Result.failure(AlreadyDoneException(reserva)) else r
+        val r = withTimeoutOrNull(PLAZO_DE_ESCRITURA_MS) { intento(llave.first) }
+            ?: Result.failure(java.net.SocketTimeoutException("Sin respuesta en ${PLAZO_DE_ESCRITURA_MS / 1000} s"))
+        val e = r.exceptionOrNull()
+        if (e == null) {
+            val primera = toque == null || llaves.remove(toque, llave)
+            _changes.tryEmit(Unit)
+            val reserva = r.getOrNull()
+            return@withContext when {
+                reserva?.outcome == "already" -> Result.failure(AlreadyDoneException(reserva, yaEstaba(action)))
+                primera || reserva == null -> r
+                else -> Result.success(reserva.copy(outcome = REPETIDA))
             }
-            // Seguro no salió (no conectó, sin sesión): sólo es dudosa si un intento anterior pudo llegar. Va antes que
-            // [esDudosa] porque una ConnectException también es IOException.
-            val noSalio = nuncaSalio(e) || e is com.avoqado.pos.core.data.network.SesionSinRenovar
-            val dudosa = if (noSalio) pudoLlegar else esDudosa(e)
-            if (!dudosa) {
-                return@withContext when {
-                    nuncaSalio(e) -> Result.failure(OfflineRequiredException(mensajeSinRed(action)))
-                    e is com.avoqado.pos.core.data.network.SesionSinRenovar -> r // no salió: la pantalla ya tiene su texto
-                    else -> {
-                        // Una respuesta del SERVIDOR (un «no»): esta llave ya dio su resultado; el siguiente toque es otro.
-                        toque?.let { llaves.remove(it) }
-                        if (e is ReservationApiException) _changes.tryEmit(Unit)
-                        if ((e as? ReservationApiException)?.code == "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_BODY") {
-                            Result.failure(LlaveYaUsadaException())
-                        } else {
-                            r
-                        }
-                    }
+        }
+        when {
+            nuncaSalio(e) -> Result.failure(OfflineRequiredException(mensajeSinRed(action)))
+            e is com.avoqado.pos.core.data.network.SesionSinRenovar -> r // no salió: la pantalla ya tiene su texto
+            esDudosa(e) -> {
+                // No sabemos si quedó. La llave se queda para el siguiente toque. La relectura es sólo para enseñarla, con el
+                // cliente de reservas (Codex A3 #8): no se deduce nada de ella ni se manda a recargar las demás pantallas.
+                val actual = reservationId?.let { id -> withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { api.releer(id) }?.getOrNull() }
+                Result.failure(UnknownOutcomeException(sinSaber, actual))
+            }
+            else -> {
+                // Una respuesta real del SERVIDOR (un «no», 401, 403 o 429): se dice tal cual; el siguiente toque es otro.
+                toque?.let { llaves.remove(it, llave) }
+                if (e is ReservationApiException) _changes.tryEmit(Unit)
+                if ((e as? ReservationApiException)?.code == "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_BODY") {
+                    Result.failure(LlaveYaUsadaException())
+                } else {
+                    r
                 }
             }
-            pudoLlegar = true
-            vez++
-            val espera = minOf(vez, 5) * 1_000L
-            if (reloj() - inicio + espera >= PLAZO_DE_REENVIO_MS) break
-            delay(espera)
         }
-        // Sigue sin respuesta: se dice que no sabemos. La reserva releída es sólo para enseñarla; no se deduce nada de ella.
-        val actual = reservationId?.let { id -> withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { api.releer(id) }?.getOrNull() }
-        _changes.tryEmit(Unit)
-        Result.failure(UnknownOutcomeException(sinSaber, actual))
     }
 
     /** El aviso de una hoja que se cerró a media escritura: lo enseña la ficha de la reserva (Codex A2 #3). */
@@ -281,12 +274,12 @@ class ReservationRepository @Inject constructor(
      */
     suspend fun createReservation(request: CreateReservationRequest, llave: String): Result<Reservation?> {
         if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(ReservationAction.CREATE)))
-        return conLlave(null, ReservationAction.CREATE, null, SIN_SABER_SI_SE_CREO, llave) { api.create(request, it).map { r -> r as Reservation? } }
+        return conLlave(null, ReservationAction.CREATE, null, SIN_SABER_SI_SE_CREO, llave to 0L) { api.create(request, it).map { r -> r as Reservation? } }
     }
 
     suspend fun updateReservation(id: String, request: UpdateReservationRequest, llave: String): Result<Reservation?> {
         if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(ReservationAction.UPDATE)))
-        return conLlave(null, ReservationAction.UPDATE, id, SIN_SABER_SI_SE_GUARDO, llave) { api.update(id, request, it).map { r -> r as Reservation? } }
+        return conLlave(null, ReservationAction.UPDATE, id, SIN_SABER_SI_SE_GUARDO, llave to 0L) { api.update(id, request, it).map { r -> r as Reservation? } }
     }
 
     sealed interface ActionPayload {
@@ -321,9 +314,9 @@ class ReservationRepository @Inject constructor(
     open class AvisoConReserva(message: String, val current: Reservation?) : AvisoNeutro(message)
 
     /** El SERVIDOR dijo que ya estaba así (`outcome = already`): no se cambió nada y no se repiten efectos (la comanda). */
-    class AlreadyDoneException(current: Reservation) : AvisoConReserva(YA_ESTABA, current)
+    class AlreadyDoneException(current: Reservation, message: String = YA_ESTABA) : AvisoConReserva(message, current)
 
-    /** Sigue sin respuesta tras reenviar: no sabemos si quedó. [current] es la relectura, sin deducir nada de ella. */
+    /** Sin respuesta: no sabemos si quedó. [current] es la relectura, sin deducir nada de ella. */
     class UnknownOutcomeException(message: String, current: Reservation? = null) : AvisoConReserva(message, current)
 
     /** La llave del formulario ya se había mandado con otros datos: el siguiente intento lleva otra. */
@@ -333,14 +326,23 @@ class ReservationRepository @Inject constructor(
         /** Las filas viejas: con menos intentos que éstos nunca tuvieron respuesta final; con éstos, el SERVIDOR las rechazó. */
         const val MAX_ATTEMPTS = 5
 
-        /** Cuánto se reenvía una respuesta dudosa con la misma llave (cada intento tiene además su plazo de 10 s). */
-        const val PLAZO_DE_REENVIO_MS = 20_000L
+        /** El tope de un toque, renovar la sesión incluido (Codex A3 #7); el cliente de escritura tiene el mismo. */
+        const val PLAZO_DE_ESCRITURA_MS = 10_000L
         const val PLAZO_DE_RELECTURA_MS = 5_000L
         private const val VIGENCIA_DE_LLAVE_MS = 10 * 60_000L
 
+        /** La respuesta repetida de una llave que ya consumió otro toque de este aparato: no imprime otra comanda. */
+        const val REPETIDA = "repeated"
+
         const val YA_ESTABA = "Ya estaba así: no se cambió nada."
-        const val SIN_SABER_SI_SE_GUARDO =
-            "Sin conexión: no sabemos si se guardó. Si hace falta, vuelve a tocarlo cuando regrese el internet: no se repite."
+        const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa la reserva."
+        const val SI_LA_COMANDA_NO_SALIO = "Si la comanda no salió, toca «Reimprimir comanda»."
+
+        fun sinSaberSiSeGuardo(action: ReservationAction): String =
+            if (action == ReservationAction.CHECK_IN) "$SIN_SABER_SI_SE_GUARDO $SI_LA_COMANDA_NO_SALIO" else SIN_SABER_SI_SE_GUARDO
+
+        fun yaEstaba(action: ReservationAction): String =
+            if (action == ReservationAction.CHECK_IN) "$YA_ESTABA $SI_LA_COMANDA_NO_SALIO" else YA_ESTABA
         const val SIN_SABER_SI_SE_CREO =
             "Sin conexión: no sabemos si se creó. Toca «Crear» otra vez cuando regrese el internet: no se duplica."
         const val YA_SE_MANDO_CON_OTROS_DATOS = "Ya se había mandado con otros datos: revisa la agenda antes de crearla otra vez."
@@ -374,12 +376,12 @@ class ReservationRepository @Inject constructor(
                 e is SSLHandshakeException || e is SSLPeerUnverifiedException
             )
 
-        /** Pudo llegar o no: cualquier otra falla de red, un 2xx que no se pudo leer, o un 408/5xx de un intermediario. */
+        /** Pudo llegar o no: cualquier otra falla de red (el tope incluido), un 2xx ilegible, o un 408/5xx de un intermediario. */
         private fun esDudosa(e: Throwable): Boolean = when (e) {
             is com.avoqado.pos.core.data.network.SesionSinRenovar -> false // no salió: la pantalla ya tiene su texto
             is IOException -> true
             is kotlinx.serialization.SerializationException -> true
-            // 409 IDEMPOTENCY_IN_FLIGHT: la primera con esta llave sigue en el SERVIDOR; se espera su respuesta repetida.
+            // 409 IDEMPOTENCY_IN_FLIGHT: la primera con esta llave sigue en el SERVIDOR; no sabemos cómo termina.
             is ReservationApiException -> e.status == 408 || e.status >= 500 || e.code == "IDEMPOTENCY_IN_FLIGHT"
             else -> false
         }
