@@ -313,7 +313,11 @@ class CancelacionDeCobroCoordinator internal constructor(
                         motivo = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.COMPROBANDO_COBRO)
                     val resultado = transporte.cancelarOrden(intencion.venueId, orderId)
                     when (val paso = CancelacionDeCobro.trasBorrar(resultado, intencion.requestId)) {
-                        is PasoTrasBorrar.Cerrar -> return cerrar(intencion, ordenAnulada = orderId)
+                        // D9 (Codex r3 #1): sólo el «borrada» explícito del SERVIDOR dice que ESA orden se anuló; un 404 de
+                        // «ya no existe» (que pudo contestar un intermediario) cierra igual, pero no suelta el PIN de cuenta.
+                        is PasoTrasBorrar.Cerrar -> return cerrar(
+                            intencion, ordenAnulada = orderId.takeIf { resultado is ResultadoDeCancelarOrden.Cancelada },
+                        )
                         is PasoTrasBorrar.CerrarConDinero -> {
                             Log.w(TAG, "La cuenta ${intencion.orderId} ya tiene dinero: no se cancela (${paso.mensaje})")
                             return cerrar(intencion)

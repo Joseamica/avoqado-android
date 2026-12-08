@@ -3401,6 +3401,8 @@ class CartViewModel @Inject constructor(
                     // Ponerle cliente a una venta sin cliente lo conserva (límite declarado A5 de la promesa).
                     autorizacionDeCuenta = e.autorizacionDeCuenta.takeIf { previous == null },
                     generacionDelPinDeCuenta = e.generacionDelPinDeCuenta + if (previous != null) 1 else 0,
+                    // D9 (Codex r3 #2): la venta de otro cliente ya no es la anulada: vuelve al aviso de quitar y volver a poner.
+                    pinGastadoAlAnular = e.pinGastadoAlAnular && previous == null,
                 )
             }
             // 🔴 El premio es de UN cliente: con otro, el servidor no lo aplica y el carrito ya

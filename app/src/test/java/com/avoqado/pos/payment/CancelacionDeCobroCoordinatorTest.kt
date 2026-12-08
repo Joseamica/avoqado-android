@@ -450,6 +450,19 @@ class CancelacionDeCobroCoordinatorTest {
     }
 
     @Test
+    fun `D9 r3 1 - un 404 de ya no existe cierra la intencion pero no dice que esa orden se anulo`() = runTest {
+        val transporte = CancelacionTransportFalso()
+        transporte.programarBorrados(com.avoqado.pos.payment.domain.ResultadoDeCancelarOrden.NoExiste)
+        val c = coordinador(transporte)
+        c.registrar(intencion(id = "orden:o1", requestId = null, orderId = "o1", terminalId = null, fase = FaseDeCancelacion.BORRAR_ORDEN))
+
+        c.procesar("orden:o1")
+
+        assertEquals(listOf("DELETE:o1"), transporte.llamadas)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = null), c.estadoActual("orden:o1"))
+    }
+
+    @Test
     fun `la orden que la intencion no conocia se toma de la consulta`() = runTest {
         val transporte = CancelacionTransportFalso().apply {
             programarEstados(ChargeStatusProbe.Known("CANCELLED", false, cancelDisposition = "ACCEPTED", orderId = "order-9"))

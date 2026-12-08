@@ -698,4 +698,20 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         assertFalse(vm.cartState.value.pinGastadoAlAnular)
         assertEquals("tok-otra-vez", vm.cartState.value.autorizacionQueViaja)
     }
+
+    @Test
+    fun `D9 r3 2 - cambiar de cliente tras soltar el PIN gastado vuelve al aviso de quitar y volver a poner`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+        vm.setSelectedCustomer("cli-ana", "Ana")
+        vm.applyOrderDiscount(diezPorCiento)
+        vm.soltarPinDeCuentaGastado("tok-gerente")
+
+        vm.setSelectedCustomer("cli-luis", "Luis")
+
+        assertFalse(vm.cartState.value.pinGastadoAlAnular)
+        assertTrue(vm.detenerCobroPorDescuentoDelCliente())
+        assertEquals(DESCUENTO_DE_CUENTA_PIDE_GERENTE, vm.avisoDeDescuento.value)
+        coVerify(exactly = 1) { coordinador.preauthorize(any(), any(), any()) } // sólo el de tocar
+    }
 }
