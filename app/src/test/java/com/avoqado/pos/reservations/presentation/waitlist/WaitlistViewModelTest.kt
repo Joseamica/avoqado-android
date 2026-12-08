@@ -47,4 +47,21 @@ class WaitlistViewModelTest {
         vm.descartarAvisoAlQuitar()
         assertNull(vm.state.value.avisoAlQuitar)
     }
+
+    @Test
+    fun `D9 - dos toques de Quitar sobre la misma fila mandan uno (Codex r5 2)`() = runTest(dispatcher) {
+        val repository: WaitlistRepository = mockk(relaxed = true)
+        every { repository.changes } returns MutableSharedFlow()
+        coEvery { repository.fetchEntries(any()) } returns Result.success(emptyList())
+        coEvery { repository.removeEntry("w1") } returns Result.success(Unit)
+        val customers: CustomersRepository = mockk(relaxed = true)
+        coEvery { customers.fetchCustomers() } returns Result.success(emptyList())
+        val vm = WaitlistViewModel(repository, customers, mockk<SecureStorage>(relaxed = true))
+        advanceUntilIdle()
+
+        vm.removeEntry("w1"); vm.removeEntry("w1"); advanceUntilIdle()
+
+        io.mockk.coVerify(exactly = 1) { repository.removeEntry("w1") }
+        assertNull(vm.state.value.avisoAlQuitar)
+    }
 }

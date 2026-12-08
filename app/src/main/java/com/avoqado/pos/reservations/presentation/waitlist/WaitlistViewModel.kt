@@ -85,11 +85,17 @@ class WaitlistViewModel @Inject constructor(
         }
     }
 
+    /** Codex r5 #2: un segundo toque de «Quitar» sobre la misma fila mientras va el primero no se manda. */
+    private val quitando = mutableSetOf<String>()
+
     fun removeEntry(id: String) {
+        if (!quitando.add(id)) return
         viewModelScope.launch {
             repository.removeEntry(id)
+                // Quitada, se queda apartada: la fila sale al recargar y otro toque antes de eso no se manda.
                 .onSuccess { load() }
                 .onFailure { e ->
+                    quitando.remove(id)
                     _state.update {
                         it.copy(
                             avisoAlQuitar = com.avoqado.pos.core.data.network.ServerErrorText.humanize(
