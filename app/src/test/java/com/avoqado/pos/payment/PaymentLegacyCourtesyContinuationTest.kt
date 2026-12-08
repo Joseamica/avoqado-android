@@ -64,7 +64,7 @@ class PaymentLegacyCourtesyContinuationTest {
             // Q16's small table/decoder omits persisted fields. Use the REAL
             // schema19 export for this full-source contract, keeping its owned
             // connection, server, service and production Q15 result SQL.
-            val entities = JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/25.json").readText())
+            val entities = JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/26.json").readText())
                 .getJSONObject("database").getJSONArray("entities")
             for (name in listOf("pending_payments", "sales_notice_acknowledgements")) {
                 val entity = (0 until entities.length()).map { entities.getJSONObject(it) }.single { it.getString("tableName") == name }
@@ -138,7 +138,7 @@ class PaymentLegacyCourtesyContinuationTest {
                 orderExternalId = KEY, idempotencyKey = KEY, customerId = CUSTOMER, amountCents = 0, tipCents = 0,
                 venueId = Q16PrecioCapturadoTest.VENUE, capturadaEn = CAPTURED_AT, cajaDelCobro = BOX)
             val captured = requireNotNull(read(KEY))
-            original = captured.copy(syncStatus = "FAILED", retryCount = 4, lastRetryAt = CAPTURED_AT + 1,
+            original = captured.copy(syncStatus = "FAILED", retryCount = 4, fallosDelServidor = 3, lastRetryAt = CAPTURED_AT + 1,
                 lastError = "Cortesía no confirmada", orderNumber = "ORIGINAL-110", rating = 5,
                 q15InitialResultJson = "{\"error\":\"initial-failure\"}", q15ResultJson = "{\"error\":\"courtesy-not-confirmed\"}",
                 q15DetectedAt = CAPTURED_AT + 2, q15ReviewedAt = CAPTURED_AT + 3, q15ReviewedBy = OLD_REVIEWER, q15ReviewRole = "MANAGER")
@@ -192,13 +192,13 @@ class PaymentLegacyCourtesyContinuationTest {
             val source = h.seed(); val ack = h.ack()
             assertEquals(columns(source).keys, PendingPaymentEntity::class.java.declaredFields.filter { !Modifier.isStatic(it.modifiers) && !it.isSynthetic }.map { it.name }.toSet())
             assertEquals(1, h.f.dao.reanudarCortesiaAntiguaQ4(source) { true })
-            assertEquals(source.copy(syncStatus = "PENDING", retryCount = 0, lastError = null, lastRetryAt = null), h.row())
+            assertEquals(source.copy(syncStatus = "PENDING", retryCount = 0, fallosDelServidor = 0, lastError = null, lastRetryAt = null), h.row())
             assertEquals(ack, h.ack()); assertEquals(1, h.rawCalls); assertTrue(h.sent.isEmpty())
             assertEquals(0, h.f.dao.reanudarCortesiaAntiguaQ4(source) { true }) // stale source cannot enable a second time.
         }
     }
 
-    @Test fun `CAS rejects a change in EACH of the 36 persisted source fields`() = runBlocking {
+    @Test fun `CAS rejects a change in EACH of the 37 persisted source fields`() = runBlocking {
         for ((name, change) in mutations()) Harness().use { h ->
             val source = h.seed(); val changed = change(source)
             assertEquals(columns(source).keys, mutations().map { it.first }.toSet())
@@ -357,7 +357,7 @@ class PaymentLegacyCourtesyContinuationTest {
             h.finish(); val final = h.row()
             assertEquals("SYNCED", final.syncStatus); assertEquals(1, h.casCalls); assertEquals(1, h.rawCalls)
             assertEquals(ack, h.ack())
-            assertEquals(source.copy(syncStatus = final.syncStatus, retryCount = 0, lastError = null, lastRetryAt = null,
+            assertEquals(source.copy(syncStatus = final.syncStatus, retryCount = 0, fallosDelServidor = 0, lastError = null, lastRetryAt = null,
                 q15ResultJson = final.q15ResultJson), final)
             assertEquals(4, h.sent.size); assertReview(h.sent[0], false); assertReview(h.sent[1], true)
             assertEquals("Expected canonical tuple stays in PUBLIC PESOS",
@@ -439,7 +439,7 @@ class PaymentLegacyCourtesyContinuationTest {
             val proposal = required(h.f.service.prepararRevisionCortesia(KEY))
             h.afterCommit = { h.epoch++ } // COMMIT already happened; not a context change that the tx could still roll back.
             assertFalse(h.f.service.confirmarRevisionCortesia(proposal))
-            assertEquals(source.copy(syncStatus = "PENDING", retryCount = 0, lastError = null, lastRetryAt = null), h.row())
+            assertEquals(source.copy(syncStatus = "PENDING", retryCount = 0, fallosDelServidor = 0, lastError = null, lastRetryAt = null), h.row())
             assertEquals(ack, h.ack()); assertEquals(2, h.sent.size); assertEquals(1, h.rawCalls)
         }
     }
@@ -543,6 +543,7 @@ class PaymentLegacyCourtesyContinuationTest {
             "q15ReviewRole" to p.q15ReviewRole, "capturedOrderRef" to p.capturedOrderRef, "cashDrawerSessionId" to p.cashDrawerSessionId,
             "lineasDelTicketJson" to p.lineasDelTicketJson,
             "cashRoundingCents" to p.cashRoundingCents, "cashRoundingMode" to p.cashRoundingMode,
+            "fallosDelServidor" to p.fallosDelServidor,
         )
         private fun decode(r: Map<String, Any?>): PendingPaymentEntity {
             fun i(k: String) = (r[k] as? Number)?.toInt()
@@ -558,7 +559,8 @@ class PaymentLegacyCourtesyContinuationTest {
                 q15Reason = s("q15Reason"), q15DetectedAt = l("q15DetectedAt"), q15ReviewedAt = l("q15ReviewedAt"),
                 q15ReviewedBy = s("q15ReviewedBy"), q15ReviewRole = s("q15ReviewRole"), capturedOrderRef = s("capturedOrderRef"),
                 cashDrawerSessionId = s("cashDrawerSessionId"), lineasDelTicketJson = s("lineasDelTicketJson"),
-                cashRoundingCents = i("cashRoundingCents") ?: 0, cashRoundingMode = s("cashRoundingMode"))
+                cashRoundingCents = i("cashRoundingCents") ?: 0, cashRoundingMode = s("cashRoundingMode"),
+                fallosDelServidor = i("fallosDelServidor") ?: 0)
         }
         private fun mutations(): List<Pair<String, (PendingPaymentEntity) -> PendingPaymentEntity>> = listOf(
             "id" to { it.copy(id = OTHER) }, "venueId" to { it.copy(venueId = OTHER) }, "staffId" to { it.copy(staffId = OTHER) },
@@ -577,6 +579,7 @@ class PaymentLegacyCourtesyContinuationTest {
             "capturedOrderRef" to { it.copy(capturedOrderRef = ORDER) }, "cashDrawerSessionId" to { it.copy(cashDrawerSessionId = OTHER) },
             "lineasDelTicketJson" to { it.copy(lineasDelTicketJson = "{}") },
             "cashRoundingCents" to { it.copy(cashRoundingCents = 8, cashRoundingMode = "UP") }, "cashRoundingMode" to { it.copy(cashRoundingMode = "DOWN") },
+            "fallosDelServidor" to { it.copy(fallosDelServidor = 7) },
         )
     }
 }

@@ -122,7 +122,7 @@ class PaymentSyncWakeupTest {
             // This only stages the race. It is NOT the future full-source CAS,
             // nor the public retryFailedPayment path that requires CANCELLED0.
             coEvery { f.dao.retryFailed(any()) } answers {
-                f.sql("UPDATE pending_payments SET syncStatus = 'PENDING', retryCount = 0, lastError = NULL, lastRetryAt = NULL WHERE id = :id AND syncStatus = 'FAILED' AND q15Reason IS NULL",
+                f.sql("UPDATE pending_payments SET syncStatus = 'PENDING', retryCount = 0, fallosDelServidor = 0, lastError = NULL, lastRetryAt = NULL WHERE id = :id AND syncStatus = 'FAILED' AND q15Reason IS NULL",
                     mapOf("id" to firstArg<String>()))
                 Unit
             }

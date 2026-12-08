@@ -68,7 +68,7 @@ class PaymentSyncServiceInternetAMediasTest {
     /** Un cobro rápido en efectivo con su prueba de captura (Q15): sin ella la cola lo retiene antes de llegar a la red. */
     private fun cobro(retryCount: Int = 0, lastRetryAt: Long? = null) = PendingPaymentEntity(
         id = "local-pay-1", venueId = "venue-123", staffId = "staff-1", amountCents = 4500, tipCents = 0, method = "CASH",
-        paymentType = "FAST", retryCount = retryCount, lastRetryAt = lastRetryAt, syncStatus = "PENDING",
+        paymentType = "FAST", retryCount = retryCount, fallosDelServidor = retryCount, lastRetryAt = lastRetryAt, syncStatus = "PENDING",
         createdAt = System.currentTimeMillis() - 600_000,
         q15CaptureJson = ConciliacionDelCobro.guardarCaptura(CapturaDelCobro(
             venueId = "venue-123", key = "local-pay-1", orderId = null, amountCents = 4500, tipCents = 0, method = "CASH",
