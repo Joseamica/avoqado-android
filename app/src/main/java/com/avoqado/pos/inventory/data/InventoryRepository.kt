@@ -1019,18 +1019,47 @@ class InventoryRepository @Inject constructor(
 
     // MARK: - Recepción (hz:b269897f:D1, camino D)
 
-    /** Reemplaza en la lista (y en Room) la orden que trae el acuse; si no se puede leer, se queda la recarga. */
-    private suspend fun ponerOrdenDelAcuse(body: String) {
+    /**
+     * Pone en la lista (y en Room) la orden que trae una respuesta del SERVIDOR: sólo con `success: true` y el id de ESTA orden. Si no
+     * está en la lista (la lista es la página 1), la agrega arriba para que «Abre la orden» se pueda hacer (Codex r14 #7).
+     */
+    private suspend fun ponerOrdenDelAcuse(body: String, poId: String): Boolean {
         val orden = try {
-            json.decodeFromString(PurchaseOrder.serializer(), org.json.JSONObject(body).getJSONObject("data").toString())
+            val respuesta = org.json.JSONObject(body)
+            if (!respuesta.optBoolean("success", false)) return false
+            json.decodeFromString(PurchaseOrder.serializer(), respuesta.getJSONObject("data").toString())
         } catch (_: Exception) {
-            return
+            return false
         }
-        _purchaseOrders.update { lista -> lista.map { if (it.id == orden.id) orden else it } }
+        if (orden.id != poId) return false
+        _purchaseOrders.update { lista ->
+            if (lista.any { it.id == orden.id }) lista.map { if (it.id == orden.id) orden else it } else listOf(orden) + lista
+        }
         try {
             purchaseOrderDao.insert(orden.toEntity())
         } catch (e: Exception) {
             Log.e("📦", "❌ Cache PO error: ${e.message}")
+        }
+        return true
+    }
+
+    /**
+     * Tras «La orden cambió» o una respuesta perdida: recarga la lista y relee ESTA orden. Lo que decide si el aviso puede mandar a
+     * abrirla es la orden con `success: true`, no la lista: un 200 `{}` de la lista contaba como recargada (Codex r14 #7).
+     */
+    private suspend fun releerLaOrden(base: String, poId: String): Boolean {
+        if (fetchPurchaseOrders().isFailure) return false
+        return try {
+            val body = withContext(Dispatchers.IO) {
+                client.newCall(Request.Builder().url("$base/purchase-orders/$poId").build()).execute().use { r ->
+                    if (r.isSuccessful) r.body?.string() else null
+                }
+            } ?: return false
+            ponerOrdenDelAcuse(body, poId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -1051,7 +1080,7 @@ class InventoryRepository @Inject constructor(
         val base = venueBaseUrl()
             ?: return Result.failure(Exception("No venue selected"))
         suspend fun noSupimos(): Result<Unit> =
-            Result.failure(RecepcionYaResuelta(if (fetchPurchaseOrders().isSuccess) NO_SUPIMOS_SI_SE_GUARDO else NO_SUPIMOS_SIN_RECARGA))
+            Result.failure(RecepcionYaResuelta(if (releerLaOrden(base, poId)) NO_SUPIMOS_SI_SE_GUARDO else NO_SUPIMOS_SIN_RECARGA))
 
         return try {
             val requestBody = json.encodeToString(
@@ -1080,7 +1109,7 @@ class InventoryRepository @Inject constructor(
             if (code in 200..299 && exito) {
                 Log.d("📦", "✅ PO items received: $poId")
                 // La orden del acuse se guarda YA: si la recarga falla, la lista no vuelve a «Recibido: 0» (r6 #1).
-                ponerOrdenDelAcuse(body)
+                ponerOrdenDelAcuse(body, poId)
                 fetchPurchaseOrders()
                 return Result.success(Unit)
             }
@@ -1094,7 +1123,7 @@ class InventoryRepository @Inject constructor(
             // No entró nada: se recarga la lista y la pantalla vuelve a ella. Lo capturado se descarta y se vuelve a capturar sobre la
             // orden al día (hz:b269897f:D1, como NetSuite y Business Central).
             if (delServidor.optString("code") == "RECEIVE_ORDER_CHANGED") {
-                return Result.failure(RecepcionYaResuelta(if (fetchPurchaseOrders().isSuccess) LA_ORDEN_CAMBIO else LA_ORDEN_CAMBIO_SIN_RECARGA))
+                return Result.failure(RecepcionYaResuelta(if (releerLaOrden(base, poId)) LA_ORDEN_CAMBIO else LA_ORDEN_CAMBIO_SIN_RECARGA))
             }
             // Cualquier otro rechazo del SERVIDOR: no entró; la hoja sigue abierta con lo capturado y el motivo.
             Result.failure(Exception(extractApiMessage(body, fallback = "Error al recibir mercancía ($code)")))

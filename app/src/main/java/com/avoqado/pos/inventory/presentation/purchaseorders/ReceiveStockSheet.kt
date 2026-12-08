@@ -53,13 +53,15 @@ fun ReceiveStockSheet(
     // La orden tal como se vio al abrir la hoja: sus «Ya recibidos» viajan como `quantityReceivedBefore`. Si la orden se
     // recarga con la hoja abierta, lo que se ve y lo que se manda no cambian (hz:b269897f:D1).
     val foto = remember { order }
+    // Los renglones cerrados como «Dañado» / «No se tramitará» sin mercancía no se ofrecen (Codex r14 #3).
+    val renglones = remember { foto.items.filterNot { it.cerradoSinMercancia } }
 
     val invSheetError by viewModel.errorMessage.collectAsState()
     androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.clearErrorMessage() }
     val receivedQuantities = remember {
         mutableStateMapOf<String, String>().apply {
             // Cada renglón propone lo que falta (pedido − ya recibido).
-            foto.items.forEach { item -> put(item.id, (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0).toString()) }
+            renglones.forEach { item -> put(item.id, (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0).toString()) }
         }
     }
 
@@ -139,7 +141,7 @@ fun ReceiveStockSheet(
             }
 
             // Item rows
-            foto.items.forEach { item ->
+            renglones.forEach { item ->
                 val maxReceivable = (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0)
                 ReceiveItemRow(
                     item = item,
@@ -170,7 +172,7 @@ fun ReceiveStockSheet(
                         viewModel.showError("La orden debe estar enviada antes de recibir mercancía")
                         return@PrimaryButton
                     }
-                    val receiveItems = foto.items.mapNotNull { item ->
+                    val receiveItems = renglones.mapNotNull { item ->
                         val maxReceivable = (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0)
                         val qty = (receivedQuantities[item.id]?.toIntOrNull() ?: 0)
                             .coerceAtMost(maxReceivable)

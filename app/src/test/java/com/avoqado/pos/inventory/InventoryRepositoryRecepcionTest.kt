@@ -79,6 +79,10 @@ class InventoryRepositoryRecepcionTest {
 
     private fun listaCon(recibido: Int) = MockResponse().setBody("""{"success":true,"data":[${orden(recibido)}]}""")
 
+    private fun ordenSola(recibido: Int) = MockResponse().setBody("""{"success":true,"data":${orden(recibido)}}""")
+
+    private fun laOrden() = server.takeRequest(2, TimeUnit.SECONDS)!!.also { assertTrue(it.path!!.endsWith("/purchase-orders/po-1")) }
+
     @Test
     fun `D1 el cuerpo lleva lo que vio y un numero nuevo en cada toque`() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"success":true}"""))
@@ -101,9 +105,11 @@ class InventoryRepositoryRecepcionTest {
     fun `D1 sin respuesta no guarda nada, relee la orden y dice que no se supo`() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         server.enqueue(listaCon(2)) // la copia sí entró: la lista lo enseña
+        server.enqueue(ordenSola(2))
         val r = repo.receivePurchaseOrder("po-1", dos)
         recepcion()
         lista()
+        laOrden()
 
         assertTrue(r.exceptionOrNull() is RecepcionYaResuelta)
         assertEquals(NO_SUPIMOS_SI_SE_GUARDO, r.exceptionOrNull()!!.message)
@@ -115,6 +121,7 @@ class InventoryRepositoryRecepcionTest {
         // Quien vio «Ya recibidos: 0» vuelve a mandar las 2 cajas que ya entraron: el SERVIDOR (que tiene 2) contesta 409 sin escribir.
         server.enqueue(error(409, ordenCambio))
         server.enqueue(listaCon(2))
+        server.enqueue(ordenSola(2))
         val r = repo.receivePurchaseOrder("po-1", dos)
         assertTrue(recepcion().body.readUtf8().contains(""""quantityReceivedBefore":0"""))
 
@@ -131,9 +138,11 @@ class InventoryRepositoryRecepcionTest {
         )) {
             server.enqueue(respuesta)
             server.enqueue(listaCon(0))
+            server.enqueue(ordenSola(0))
             val r = repo.receivePurchaseOrder("po-1", dos)
             recepcion()
             lista()
+            laOrden()
             assertEquals(NO_SUPIMOS_SI_SE_GUARDO, r.exceptionOrNull()!!.message)
         }
     }
@@ -183,5 +192,45 @@ class InventoryRepositoryRecepcionTest {
             recepcion()
             lista()
         }
+    }
+
+    @Test
+    fun `r14 la orden fuera de la pagina 1 se relee sola y queda en la lista para abrirla`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(0).replace("po-1", "po-otra")}]}"""))
+        server.enqueue(ordenSola(2))
+        val r = repo.receivePurchaseOrder("po-1", dos)
+        recepcion()
+        lista()
+        laOrden()
+
+        assertEquals(NO_SUPIMOS_SI_SE_GUARDO, r.exceptionOrNull()!!.message)
+        assertEquals(2, repo.purchaseOrders.value.first { it.id == "po-1" }.items.single().receivedQuantity)
+    }
+
+    @Test
+    fun `r14 una lista o una orden sin success no cuentan como recargadas`() = runBlocking {
+        for (laOrdenDice in listOf("{}", """{"success":false}""", """{"success":true,"data":${orden(2).replace("po-1", "po-otra")}}""")) {
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            server.enqueue(MockResponse().setBody("{}"))
+            server.enqueue(MockResponse().setBody(laOrdenDice))
+            val r = repo.receivePurchaseOrder("po-1", dos)
+            recepcion()
+            lista()
+            laOrden()
+            assertEquals(laOrdenDice, NO_SUPIMOS_SIN_RECARGA, r.exceptionOrNull()!!.message)
+        }
+    }
+
+    @Test
+    fun `r14 un renglon Danado o No se tramitara sin mercancia no se ofrece al recibir`() {
+        val renglon = { estado: String?, recibido: Int ->
+            com.avoqado.pos.inventory.data.model.PurchaseOrderItem(id = "i", receivedQuantity = recibido, orderedQuantity = 10, receiveStatus = estado)
+        }
+        assertTrue(renglon("DAMAGED", 0).cerradoSinMercancia)
+        assertTrue(renglon("NOT_PROCESSED", 0).cerradoSinMercancia)
+        assertFalse(renglon("DAMAGED", 4).cerradoSinMercancia) // la mitad que falta sí se recibe, como en el panel
+        assertFalse(renglon("PENDING", 0).cerradoSinMercancia)
+        assertFalse(renglon(null, 0).cerradoSinMercancia) // un SERVIDOR viejo no lo manda: como antes
     }
 }
