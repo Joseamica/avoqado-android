@@ -439,7 +439,8 @@ class ReservasSoloConInternetTest {
     @Test
     fun `Codex A4 3 - reagendar con exito y la releida en el nuevo horario - exito, y sin relectura no se inventa nada`() = runTest {
         conRed()
-        coEvery { api.reschedule("r1", any(), any()) } returns Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z"))
+        coEvery { api.reschedule("r1", any(), any()) } returns
+            Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z", endsAt = "2026-11-21T19:00:00.000Z"))
         coEvery { api.releer("r1") } returnsMany listOf(
             Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z", endsAt = "2026-11-21T19:00:00.000Z")),
             Result.failure(SocketTimeoutException("timeout")),
@@ -462,6 +463,19 @@ class ReservasSoloConInternetTest {
 
         assertTrue(e is ReservationRepository.AvisoConReserva)
         assertEquals("La cita no quedó en ese horario: así está ahora.", e!!.message)
+    }
+
+    @Test
+    fun `Codex A6 2 - cita de duracion fija - el SERVIDOR guarda otro fin y la releida es lo guardado - exito`() = runTest {
+        conRed()
+        // RECEPCIÓN pidió 18:00–19:00; la duración fija de 30 min la deja 18:00–18:30, y así contesta el SERVIDOR.
+        val guardada = reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z", endsAt = "2026-11-21T18:30:00.000Z")
+        coEvery { api.reschedule("r1", any(), any()) } returns Result.success(guardada)
+        coEvery { api.releer("r1") } returns Result.success(guardada.copy())
+
+        val r = repo.runAction("r1", ReservationAction.RESCHEDULE, mover)
+
+        assertTrue("lo que guardó el SERVIDOR es lo que hay: se celebra, sin aviso de otro horario: ${r.exceptionOrNull()}", r.isSuccess)
     }
 
     // MARK: - Codex A4 #2: el alta dudosa recuerda su llave por lo que se mandó

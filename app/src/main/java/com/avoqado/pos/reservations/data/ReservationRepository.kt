@@ -149,10 +149,12 @@ class ReservationRepository @Inject constructor(
      */
     private suspend fun comoQuedoAlReagendar(id: String, p: ActionPayload.Reschedule, r: Result<Reservation?>): Result<Reservation?> {
         val releida = withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { runCatching { api.releer(id) }.getOrNull() }?.getOrNull() ?: return r
-        // Codex A5 #6: el inicio Y el fin (otra persona pudo dejarla más corta con el mismo inicio).
+        // Codex A5 #6: el inicio Y el fin (otra persona pudo dejarla más corta con el mismo inicio). Codex A6 #2: contra lo que
+        // GUARDÓ el SERVIDOR (su respuesta), no contra lo pedido: una cita de duración fija puede quedar con otro fin, legítimo.
+        val guardada = r.getOrNull()
         val enElNuevoHorario = runCatching {
-            java.time.Instant.parse(releida.startsAt) == java.time.Instant.parse(p.startsAt) &&
-                java.time.Instant.parse(releida.endsAt) == java.time.Instant.parse(p.endsAt)
+            java.time.Instant.parse(releida.startsAt) == java.time.Instant.parse(guardada?.startsAt ?: p.startsAt) &&
+                (guardada == null || java.time.Instant.parse(releida.endsAt) == java.time.Instant.parse(guardada.endsAt))
         }.getOrDefault(true)
         return when {
             releida.status == com.avoqado.pos.reservations.data.model.ReservationStatus.CANCELLED ->

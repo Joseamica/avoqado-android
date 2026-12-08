@@ -149,14 +149,21 @@ class QuarantineUndoNoShowTest {
     // MARK: - D6 · A: las filas que dejó la cola de una versión anterior (ya no se mandan)
 
     @Test
-    fun `fila vieja que nunca tuvo respuesta - dice que se guardo en una version anterior`() = runTest(scheduler) {
+    fun `fila vieja que nunca tuvo respuesta - dice que se guardo en una version anterior y que pudo haber llegado`() = runTest(scheduler) {
         val vieja = fila(action = "CHECK_IN", lastError = null).copy(attemptCount = 0)
 
         assertEquals(
             "Se guardó sin internet en una versión anterior: revisa la reserva y repítelo si hace falta.",
             vm().reservationRejectionReason(vieja),
         )
-        assertEquals("La llegada no quedó registrada. Márcala a mano si el cliente sí llegó.", vm().reservationResolutionHint(vieja))
+        // Codex A6 #4: la versión anterior pudo mandarla y cerrarse antes de anotar el intento: cero intentos no prueba que no llegó.
+        assertEquals("Pudo haber llegado al servidor: revisa la reserva antes de repetirla.", vm().reservationResolutionHint(vieja))
+        for (accion in listOf("CANCEL", "RESCHEDULE", "NO_SHOW")) {
+            assertEquals(
+                "Pudo haber llegado al servidor: revisa la reserva antes de repetirla.",
+                vm().reservationResolutionHint(vieja.copy(action = accion)),
+            )
+        }
     }
 
     /** Codex A1 #6: la versión anterior pudo mandar el alta y cerrarse antes de anotar el intento: no se dice «NUNCA se creó». */

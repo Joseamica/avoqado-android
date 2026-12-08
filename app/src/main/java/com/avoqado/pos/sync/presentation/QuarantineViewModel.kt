@@ -571,8 +571,9 @@ class QuarantineViewModel @Inject constructor(
         // Codex A1 #6 y A2 #7: la versión anterior pudo mandar el alta y cerrarse antes de anotar el intento, y contaba como
         // intento un tiempo agotado: ningún número de intentos prueba que no quedó. Repetirla a ciegas haría otra cita.
         entry.action == "CREATE" -> "Pudo haberse creado: búscala en la agenda y, si no aparece, agéndala de nuevo."
-        // Se intentó sin respuesta final (en una reserva, también con todos los intentos): pudo haber llegado.
-        entry.attemptCount >= 1 && (entry.attemptCount < ReservationRepository.MAX_ATTEMPTS || entry.action in accionesDeReserva) ->
+        // Se intentó sin respuesta final: pudo haber llegado. En una reserva, siempre (Codex A6 #4): la versión anterior pudo
+        // mandarla y cerrarse antes de anotar el intento, así que ni cero ni todos los intentos prueban que no llegó.
+        entry.action in accionesDeReserva || entry.attemptCount in 1 until ReservationRepository.MAX_ATTEMPTS ->
             "Pudo haber llegado al servidor: revisa la reserva antes de repetirla."
         else -> reservationResolutionHintPorAccion(entry)
     }
@@ -625,10 +626,6 @@ class QuarantineViewModel @Inject constructor(
     private val jsonDeFilas = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
 
     private fun reservationResolutionHintPorAccion(entry: PendingReservationActionEntity): String = when (entry.action) {
-        "CANCEL" -> "La cancelación no llegó: la reserva sigue ocupando el horario. Cancélala a mano para liberarlo."
-        "RESCHEDULE" -> "El cambio de horario no se aplicó. La reserva sigue en su hora original — reagéndala o avisa al cliente."
-        "NO_SHOW" -> "No quedó marcada como no presentado. Si aplica un cargo, revísalo antes de descartarla."
-        "CHECK_IN" -> "La llegada no quedó registrada. Márcala a mano si el cliente sí llegó."
         // El texto del servidor (renglón de arriba) ya dice quién llegó, a qué hora y qué pasó; aquí sólo a dónde ir.
         com.avoqado.pos.kiosk.data.KioskTap.ACTION -> "Revisa la reserva en Reservaciones."
         // Asistencia verificada: si la alumna sí llegó, se marca a mano (cuenta «a mano por» quien la marque).
