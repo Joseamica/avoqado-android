@@ -235,6 +235,27 @@ class EscuchaDelDedoTest {
         assertEquals("sv-a", teclado.reconocidas.siguiente())
     }
 
+    @Test fun `mientras se registra un dedo ningun teclado escucha el lector, ni el candado`() = runBlocking {
+        activadaCon(1, huella("a", 1))
+        val e = escucha()
+        val candado = oir(e, Prioridad.CANDADO)
+        assertEquals(PON_TU_DEDO, candado.avisos.siguiente())
+        withTimeout(5_000) { while (lector.capturando.value != 1) delay(10) }   // el candado ya espera un dedo
+
+        var conElRegistro = 0
+        val tomada = e.conElLector {
+            withTimeout(5_000) { while (lector.capturando.value != 0) delay(10) }   // soltó su toma al momento
+            lector.dedos.send(1)
+            lector.capturar(5_000).also { conElRegistro = lector.iniciadas.get() }   // el candado no toma hasta que esto termine
+        }
+
+        assertEquals("el dedo fue de quien registra", 1, tomada?.pixeles?.get(0)?.toInt())
+        unaTomaNueva(conElRegistro)   // al terminar, el candado vuelve a escuchar
+        candado.reconocidas.nada(50)
+        lector.dedos.send(1)
+        assertEquals("sv-a", candado.reconocidas.siguiente())
+    }
+
     @Test fun `el lector se desconecta y disponible pasa a falso sin lanzar`() = runBlocking {
         activadaCon(1, huella("a", 1))
         val e = escucha()

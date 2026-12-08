@@ -1257,6 +1257,8 @@ fun MoreMenuScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
             }),
+            // Sólo WINDOWS (hz:45c542ef:D1): el lector, activar la caja, registrar y quitar huellas.
+            lectorDeHuellas = DestinoDeAjuste.Pagina(contenido = { c -> com.avoqado.pos.dactilar.ajustes.PaginaDelLector(c) }),
         )
         VentanaDeAjustes(
             entradas = combinar(catalogoDelPos(contexto, contenidos), entradasDe(FUENTES_DE_AJUSTES)),

@@ -1,6 +1,7 @@
 package com.avoqado.pos.settings.ajustes
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LocalAtm
 import androidx.compose.material.icons.outlined.Lock
@@ -11,6 +12,7 @@ import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Tune
 import com.avoqado.pos.bloqueo.AjusteDelBloqueo
 import com.avoqado.pos.bloqueo.subtituloDelBloqueo
+import com.avoqado.pos.dactilar.ajustes.TextosDelLector
 import com.avoqado.pos.maquina.TEXTO_SIN_PERMISO
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.PrinterConnectionType
@@ -34,6 +36,7 @@ object IdsDeAjustes {
     const val ESCONDER_BARRAS = "esconder-barras"
     const val MAQUINA_DE_EFECTIVO = "maquina-de-efectivo"
     const val BLOQUEO_DE_PANTALLA = "bloqueo-de-pantalla"
+    const val LECTOR_DE_HUELLAS = "lector-de-huellas"
 
     fun panel(destino: EnElPanelWeb): String = "panel:${destino.name}"
 }
@@ -72,6 +75,7 @@ data class ContenidosDelPos(
     val esconderBarras: DestinoDeAjuste.Pagina,
     val maquinaDeEfectivo: DestinoDeAjuste.Pagina,
     val bloqueoDePantalla: DestinoDeAjuste.Pagina,
+    val lectorDeHuellas: DestinoDeAjuste.Pagina,
 )
 
 fun valorDeImpresoras(guardadas: Int): String = when (guardadas) {
@@ -153,6 +157,17 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
                 "¿Volver a la pantalla normal?",
             ),
         ),
+        // El lector de huellas sólo se conecta a la PC (WINDOWS; hz:45c542ef:D1). Todos la abren: activar, registrar y quitar piden
+        // `teams:update` o la autorización de un gerente adentro.
+        EntradaDeAjuste(
+            id = IdsDeAjustes.LECTOR_DE_HUELLAS,
+            seccion = SeccionDeAjustes.HARDWARE,
+            titulo = "Lector de huellas",
+            descripcion = "Entrar con el dedo en esta caja",
+            icono = Icons.Outlined.Fingerprint,
+            destino = contenidos.lectorDeHuellas,
+            palabras = listOf("huella", "dedo", "lector", "biometrico") + TextosDelLector.fijos,
+        ).takeIf { ctx.esEscritorio },
         EntradaDeAjuste(
             id = IdsDeAjustes.MODO,
             seccion = SeccionDeAjustes.ESTE_APARATO,

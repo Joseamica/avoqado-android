@@ -30,8 +30,12 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.CoroutineContext
 
-/** Quién se queda con el lector cuando hay dos teclados en pantalla: el candado va encima de todos. */
-enum class Prioridad { TECLADO, CANDADO }
+/**
+ * Quién se queda con el lector cuando hay dos teclados en pantalla: el candado va encima de todos. [REGISTRO] es la página que toma
+ * las muestras de un dedo nuevo ([EscuchaDelDedo.conElLector]): mientras tanto ningún teclado escucha (si el candado tapa la página,
+ * la alta se abandona y lo suelta).
+ */
+enum class Prioridad { TECLADO, CANDADO, REGISTRO }
 
 /** La línea del dedo arriba del teclado de PIN. */
 enum class AvisoDelDedo(val texto: String) {
@@ -141,6 +145,20 @@ class EscuchaDelDedo internal constructor(
                     }
                 }
             }
+        } finally {
+            suscriptores.update { it - yo }
+        }
+    }
+
+    /**
+     * Mientras corre [bloque], el lector es de quien registra un dedo: ningún teclado lo escucha (la toma que tenía en curso se suelta
+     * al momento) y [bloque] captura directo del [LectorDeHuellas]. Al terminar o cancelarse, el teclado de arriba vuelve a escuchar.
+     */
+    suspend fun <T> conElLector(bloque: suspend () -> T): T {
+        val yo = Suscriptor(Prioridad.REGISTRO, orden.incrementAndGet())
+        suscriptores.update { it + yo }
+        try {
+            return bloque()
         } finally {
             suscriptores.update { it - yo }
         }

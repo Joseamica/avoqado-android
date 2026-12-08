@@ -47,7 +47,7 @@ class LectorUsb(
     private var rutaAbierta: String? = null
 
     /** Las rutas de los lectores conectados, para ofrecerlas en «Elige el lector». Nunca lanza: sin libusb, ninguno. */
-    fun lectores(): List<String> = try { lectores.invoke() } catch (e: Throwable) { emptyList() }
+    override fun lectores(): List<String> = try { lectores.invoke() } catch (e: Throwable) { emptyList() }
 
     init {
         reloj.launch(Dispatchers.IO) {

@@ -17,4 +17,7 @@ interface LectorDeHuellas {
 
     /** Espera un dedo hasta [timeoutMs]. null si no lo pusieron, si no hay lector o si se desconectó: nunca lanza (salvo al cancelar). */
     suspend fun capturar(timeoutMs: Long): ImagenDeHuella?
+
+    /** Las rutas de los lectores conectados, para «Elige el lector» cuando hay más de uno. Sin lector (o en ANDROID), ninguna; nunca lanza. */
+    fun lectores(): List<String> = emptyList()
 }

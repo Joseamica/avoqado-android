@@ -327,6 +327,20 @@ class DactilarRepositoryTest {
         assertEquals("volvió la llave del SERVIDOR: la caja sigue activada sola", EstadoDeLaCaja.Activada, repo.caja.value)
     }
 
+    @Test fun `HUELLA_APARATO tras un HUELLA_NO_DISPONIBLE deja la caja SinActivar y se puede activar otra vez`() = runBlocking {
+        activada(v1, "s1")
+        s.contesta(ServidorDeHuellas.rechazo("HUELLA_NO_DISPONIBLE", ServidorDeHuellas.NO_DISPONIBLE))
+        repo.huellas(v1, 0)
+        assertEquals(EstadoDeLaCaja.NoDisponible, repo.caja.value)
+        s.contesta(ServidorDeHuellas.rechazo("HUELLA_APARATO", ServidorDeHuellas.APARATO))
+
+        repo.huellas(v1, 0)
+
+        assertEquals(EstadoDeLaCaja.SinActivar, repo.caja.value)
+        repo.revisarCaja(v1)
+        assertEquals("ya no se queda en NoDisponible: la página ofrece «Activar en esta caja»", EstadoDeLaCaja.SinActivar, repo.caja.value)
+    }
+
     @Test fun `al arrancar, una caja con secreto está Activada aun sin red y una sin secreto SinActivar`() {
         repo.revisarCaja(v1)
         assertEquals(EstadoDeLaCaja.SinActivar, repo.caja.value)

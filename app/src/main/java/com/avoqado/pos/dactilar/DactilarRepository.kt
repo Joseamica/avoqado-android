@@ -260,6 +260,7 @@ class DactilarRepository @Inject constructor(
             _caja.value = EstadoDeLaCaja.NoDisponible
             return@withLock
         }
+        servidorSinHuellas = false   // la caja ya no está activada: «Activar en esta caja» dice lo que sigue
         val guardado = secreto(venueId)
         if (enviado != null && guardado == enviado) almacen.escribir(LlavesDactilares.caja(venueId), null)
         // Si mientras viajaba otra activación dejó un secreto nuevo, ése sí vale.

@@ -21,7 +21,7 @@ import org.junit.Test
 class CatalogoDelPosTest {
 
     private val pagina = DestinoDeAjuste.Pagina({})
-    private val contenidos = ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina)
+    private val contenidos = ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina)
 
     private fun ctx(
         esEscritorio: Boolean = false,
@@ -85,6 +85,26 @@ class CatalogoDelPosTest {
         assertNotNull(m)
         assertEquals(SeccionDeAjustes.ESTE_APARATO, m!!.seccion)
         assertNull(m.razonNoDisponible)
+    }
+
+    @Test
+    fun `lector de huellas sale en escritorio y no en ANDROID`() {
+        assertNull(porId(ctx(esEscritorio = false), IdsDeAjustes.LECTOR_DE_HUELLAS))
+        val l = porId(ctx(esEscritorio = true), IdsDeAjustes.LECTOR_DE_HUELLAS)
+        assertNotNull(l)
+        assertEquals("lector-de-huellas", l!!.id)
+        assertEquals("Lector de huellas", l.titulo)
+        assertEquals(SeccionDeAjustes.HARDWARE, l.seccion)
+        assertNull("todos la abren: registrar y quitar piden la autorización adentro", l.razonNoDisponible)
+    }
+
+    @Test
+    fun `el buscador encuentra el lector de huellas con huella`() {
+        val id = IdsDeAjustes.LECTOR_DE_HUELLAS
+        val pc = catalogo(ctx(esEscritorio = true))
+        listOf("huella", "dedo", "lector", "biometrico", "biométrico", "Activar en esta caja", "Registrar huella", "Elige el lector")
+            .forEach { assertTrue("«$it» no trae $id", trae(pc, it, id)) }
+        assertFalse("en ANDROID no hay lector", trae(catalogo(ctx(esEscritorio = false)), "huella", id))
     }
 
     @Test
@@ -260,9 +280,15 @@ class CatalogoDelPosTest {
                 "Lo que la máquina les debe a clientes", "Imprimir comprobante",
             ),
             IdsDeAjustes.BLOQUEO_DE_PANTALLA to listOf("Bloquear la pantalla con PIN", "Se bloquea después de", "5 min"),
+            IdsDeAjustes.LECTOR_DE_HUELLAS to listOf(
+                "Con huella en esta sucursal", "Registrar huella", "Quitar", "Activar en esta caja", "Elige el lector",
+            ),
         )
-        // ANDROID no trae la máquina de efectivo y la PC no trae «Esconder barras»
-        listOf(false to IdsDeAjustes.MAQUINA_DE_EFECTIVO, true to IdsDeAjustes.ESCONDER_BARRAS).forEach { (escritorio, falta) ->
+        // ANDROID no trae la máquina de efectivo ni el lector de huellas, y la PC no trae «Esconder barras»
+        listOf(
+            false to setOf(IdsDeAjustes.MAQUINA_DE_EFECTIVO, IdsDeAjustes.LECTOR_DE_HUELLAS),
+            true to setOf(IdsDeAjustes.ESCONDER_BARRAS),
+        ).forEach { (escritorio, falta) ->
             val c = catalogo(ctx(esEscritorio = escritorio))
             val deLaTablet = c.filter { it.destino is DestinoDeAjuste.Pagina }.map { it.id }.toSet()
             assertEquals("falta una entrada de la tablet en la tabla", adentro.keys - falta, deLaTablet)
