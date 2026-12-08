@@ -184,6 +184,8 @@ sealed class PaymentFlowState {
         val rechazoDefinitivoUltimoPago: Boolean = false,
         /** Fase 2 (hz:ca384958:D3, v19): la venta con combo que la limpieza canceló: sólo «Volver al carrito», sin DELETE. */
         val soloVolverAlCarrito: Boolean = false,
+        /** Fase 2 (fix round 1 #1): la venta no se puede cobrar con este cuerpo: no hay «Reintentar», sólo «Cancelar». */
+        val sinReintentar: Boolean = false,
     ) : PaymentFlowState()
 
     /**

@@ -234,4 +234,69 @@ class CombosEnElCarritoTest {
         val unaParte = s.copy(pendingStampReward = gelYLimonada.copy(partes = listOf(parte("p-gel", "Gel"))))
         assertEquals(unaParte, unaParte.sinCombo())
     }
+
+    // MARK: - Fix round 1 (revisión de A2)
+
+    private fun renglon(id: String, producto: String, cents: Int) = com.avoqado.pos.pos.data.model.CartItem(
+        id = id, type = com.avoqado.pos.pos.data.model.CartItemType.ProductItem(producto), name = producto, unitPrice = cents)
+    private val vale = com.avoqado.pos.pos.data.model.CartItem(
+        id = "area-ticket:t1:l1", type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount, name = "Vale", unitPrice = 5000,
+        areaTicketId = "t1", areaTicketLineId = "l1", locked = true)
+    private val gelLimonadaYPan = listOf(renglon("l-gel", "p-gel", 8000), renglon("l-lim", "p-limonada", 3500), renglon("l-pan", "p-pan", 10000))
+
+    @Test
+    fun `Agregar mira la categoria anidada como la cuadricula`() {
+        val anidada = limonada.copy(categoryId = null, category = ProductCategory(id = "c-bebidas", name = "Bebidas"))
+        every { productsRepository.products } returns MutableStateFlow(listOf(gel, anidada, pan))
+        val vm = conSoloElGel()
+        assertEquals(anidada, vm.productoParaAgregar(parte("p-limonada", "Limonada"), setOf("c-bebidas")))
+    }
+
+    @Test
+    fun `con un vale en el carrito el combo completo no se ofrece ni resta`() {
+        val s = CartState(items = gelLimonadaYPan + vale, pendingStampReward = gelYLimonada)
+        assertFalse(s.premioAplica)
+        assertFalse(s.comboQueAplica)
+        assertEquals(0, s.stampRewardCents)
+        assertEquals(CartState(items = gelLimonadaYPan + vale).totalCents, s.totalCents)
+    }
+
+    @Test
+    fun `combo aplicado y luego un vale - ya no resta`() {
+        val antes = CartState(items = gelLimonadaYPan, pendingStampReward = gelYLimonada)
+        assertTrue(antes.comboQueAplica)
+        val despues = antes.copy(items = antes.items + vale)
+        assertFalse(despues.premioAplica)
+        assertEquals(0, despues.stampRewardCents)
+    }
+
+    @Test
+    fun `Usar sin Limonada elegido y luego un vale - tampoco resta`() {
+        val sinLimonada = gelYLimonada.copy(sinPartes = listOf(1))
+        val conEleccion = CartState(items = listOf(renglon("l-gel", "p-gel", 8000), renglon("l-pan", "p-pan", 10000)), pendingStampReward = sinLimonada)
+        assertTrue(conEleccion.premioAplica)
+        val conVale = conEleccion.copy(items = conEleccion.items + vale)
+        assertFalse(conVale.premioAplica)
+        assertEquals(0, conVale.stampRewardCents)
+    }
+
+    @Test
+    fun `con una promocion en la cuenta no ofrece Usar sin`() {
+        val s = CartState(
+            items = listOf(renglon("l-gel", "p-gel", 8000), renglon("l-pan", "p-pan", 10000).copy(promotionInstanceId = "promo-1")),
+            pendingStampReward = gelYLimonada,
+        )
+        assertNull(s.partesQueSePuedenDejar)
+    }
+
+    @Test
+    fun `confirmar Usar sin con otra sesion, otro cliente o un importe distinto no aplica`() {
+        val vm = conSoloElGel()
+        val c = requireNotNull(vm.prepararUsarSin())
+        assertFalse(vm.usarSinLoQueFalta(c.copy(staffId = "otra-sesion")))
+        assertFalse(vm.usarSinLoQueFalta(c.copy(customerId = "otro-cliente")))
+        assertFalse(vm.usarSinLoQueFalta(c.copy(montoCents = c.montoCents + 1)))
+        assertTrue(vm.cartState.value.pendingStampReward!!.sinPartes.isEmpty())
+        assertTrue(vm.usarSinLoQueFalta(c))
+    }
 }

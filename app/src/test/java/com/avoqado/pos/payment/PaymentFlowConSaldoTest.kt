@@ -354,6 +354,32 @@ class PaymentFlowConSaldoTest {
         assertEquals("2026-12-01T10:00:00.000Z",body.getValue("stampRewardVersion").jsonPrimitive.content)
         assertFalse("el saldo no es efectivo",body.containsKey("stampRewardCash"))
     }
+    private fun conCombo(){
+        val combo=premioDeCafe.copy(version="2026-12-01T10:00:00.000Z",
+            partes=listOf(parteCafe,com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO",productId="p-pan",nombre="Pan")))
+        cart=cart.copy(items=cart.items+cafeEnLaCuenta()+CartItem(id="pan",type=CartItemType.ProductItem("p-pan"),name="Pan",unitPrice=2000),
+            pendingStampReward=combo)
+    }
+    /** Fix round 1 #6 (hz:ca384958:D3): `pay-new-order` rechaza con STAMP_COMBO_ONE_PAYMENT: vuelve al carrito con el texto fijo y el premio. */
+    @Test fun saldoConComboYUnSoloPagoVuelveAlCarritoConElTextoFijo()=runTest {
+        conCombo()
+        server.enqueue(response(409,"""{"code":"STAMP_COMBO_ONE_PAYMENT","message":"One payment"}"""))
+        val subject=vm()
+        subject.cobrarConSaldo(identified,cart.totalCents)
+        assertTrue(subject.debeSalir.value)
+        val tras=subject.tomarPremioTrasSalir()
+        assertEquals(COMBO_UN_SOLO_PAGO,tras?.aviso)
+        assertFalse(tras!!.quitar)
+    }
+    /** Fix round 1 #7: el alta por saldo también anota el combo enviado; sin respuesta, la salida lo quita. */
+    @Test fun saldoConComboSinRespuestaSaleSinElPremio()=runTest {
+        conCombo()
+        server.enqueue(response(503,"""{"message":"temporal"}"""))
+        val subject=vm()
+        val r=subject.cobrarConSaldo(identified,cart.totalCents)
+        assertTrue("$r",r is DesenlaceDeCobro.Incierto || r is DesenlaceDeCobro.Reintentable)
+        assertTrue(subject.tomarPremioTrasSalir()?.quitar==true)
+    }
     @Test fun elSaldoMandaElPremioQueAplicaConLaMarcaYLoQueDescontoLaCaja()=runTest {
         cart=cart.copy(items=cart.items+cafeEnLaCuenta(),pendingStampReward=premioDeCafe)
         server.enqueue(response())

@@ -198,6 +198,9 @@ const val VENTA_CON_COMBO_CANCELADA_SOLA =
 /** `stampReward.cobrable = false` con la venta sin pagar ni cancelar (el cuerpo ya no es el de la venta, r9 #7). */
 const val VENTA_CAMBIO_MIENTRAS_SE_COBRABA = "La venta cambió mientras se cobraba: cancélala y vuelve a cobrar."
 
+/** Fase 2 (fix round 1 #5 y #8): la caja no pudo leer la venta o su importe; no se manda dinero sin él. */
+const val NO_SE_PUDO_LEER_LA_VENTA = "No se pudo leer la venta."
+
 /** Combo que deja la mercancía en $0 con propina por tarjeta (r12 #6). */
 const val CUENTA_EN_CERO_SIN_PROPINA_CON_TARJETA =
     "La cuenta quedó en $0: la propina no se puede cobrar con tarjeta; cóbrala en efectivo."

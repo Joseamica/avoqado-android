@@ -3524,7 +3524,8 @@ class CartViewModel @Inject constructor(
         if (parte.tipo != "PRODUCTO") return null
         val producto = products.value.firstOrNull { it.id == parte.productId } ?: return null
         if (producto.soldByWeight || producto.active == false) return null
-        if (menu != null && (producto.categoryId == null || producto.categoryId !in menu)) return null
+        val categoria = producto.categoryId ?: producto.category?.id // fix round 1 #10: como la cuadrícula
+        if (menu != null && (categoria == null || categoria !in menu)) return null
         return producto
     }
 

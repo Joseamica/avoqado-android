@@ -390,4 +390,34 @@ class UsarPuntosCarritoTest {
         assertEquals(ResultadoPagarDespues.Error(USAR_PUNTOS_LEYENDO), vm.resultadoUsarPuntos.value)
         coVerify(exactly = 0) { ordenes.enviarPagarDespues(any(), any()) }
     }
+
+    /** Tarjeta de sellos fase 2 (hz:ca384958:D3, r5 #5): con un combo completo, «Usar puntos» sigue sin él (se usa al cobrar). */
+    @Test fun `Usar puntos con un combo completo crea la cuenta sin el combo`() = runTest {
+        val pan = Product(id = "p-pan", name = "Pan", priceValue = 20.0)
+        val combo = com.avoqado.pos.loyalty.data.PremioPorAplicar(
+            id = "rw1", etiqueta = "Café y pan", tipo = "FREE_PRODUCT", valor = null, version = "2026-12-01T10:00:00.000Z",
+            partes = listOf(
+                com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO", productId = "p-cafe", nombre = "Café"),
+                com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO", productId = "p-pan", nombre = "Pan"),
+            ),
+        )
+        val vm = vm()
+        vm.cobrarSeMonto()
+        ventaDeAna(vm)
+        vm.addProduct(pan)
+        vm.setPendingStampReward(combo)
+        assertTrue(vm.cartState.value.comboQueAplica)
+        vm.leerPuntosParaElAtajo()
+        advanceUntilIdle()
+        assertNull("el combo no frena «Usar puntos»", vm.motivoSinUsarPuntos())
+        val cuerpos = mutableListOf<String>()
+        coEvery { ordenes.enviarPagarDespues(any(), capture(cuerpos)) } returns OrderRepository.RespuestaCruda(201, "application/json", null,
+            """{"success":true,"order":{"id":"ord-1","total":120.0}}""")
+
+        vm.usarPuntos()
+        advanceUntilIdle()
+
+        assertEquals(ResultadoPagarDespues.Creada, vm.resultadoUsarPuntos.value)
+        assertTrue(cuerpos.single(), !cuerpos.single().contains("stampRewardId"))
+    }
 }

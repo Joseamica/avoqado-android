@@ -1076,7 +1076,7 @@ fun PaymentFlowScreen(
                         sinRed = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NETWORK,
                         pideGerente = pideGerente,
                         noSeCobro = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NO_SE_COBRO,
-                        retryLabel = if (currentState.soloVolverAlCarrito) null else when (fuente) {
+                        retryLabel = if (currentState.soloVolverAlCarrito || currentState.sinReintentar) null else when (fuente) {
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN -> "Volver a cobrar"
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE -> null
                             else -> "Reintentar"

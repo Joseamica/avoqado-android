@@ -360,6 +360,217 @@ class ComboEnElCobroTest {
         assertFalse(cuerpo(8000, null).containsKey("stampRewardSkipParts"))
     }
 
+    // MARK: - Fix round 1 (revisión de A2)
+
+    private fun cobrarEnEfectivo(carrito: CartState) {
+        paymentViewModel.startPaymentFlow(carrito)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        paymentViewModel.processCashPayment(10000)
+    }
+
+    private fun sinTarjeta() =
+        io.mockk.coVerify(exactly = 0) { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) }
+
+    private fun sinEfectivo() = io.mockk.coVerify(exactly = 0) {
+        orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+    }
+
+    @Test
+    fun `cobrable false sin pagar ni cancelar - Reintentar no manda la tarjeta`() = runTest {
+        creaLaVenta(comboCanjeado(cobrable = false))
+        coEvery { orderRepository.saldoDeLaOrden("order-1") } returns OrderRepository.SaldoDeLaOrden(10000, "PENDING", status = "PENDING")
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+        paymentViewModel.retry()
+        advanceUntilIdle()
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        sinTarjeta()
+        val estado = paymentViewModel.state.value as PaymentFlowState.Error
+        assertEquals(com.avoqado.pos.pos.data.model.VENTA_CAMBIO_MIENTRAS_SE_COBRABA, estado.message)
+        assertTrue("sólo «Cancelar»", estado.sinReintentar)
+    }
+
+    @Test
+    fun `efectivo con cobrable false y la venta cancelada - no registra el efectivo y Volver al carrito`() = runTest {
+        creaLaVenta(comboCanjeado(cobrable = false))
+        coEvery { orderRepository.saldoDeLaOrden("order-1") } returns OrderRepository.SaldoDeLaOrden(0, "PENDING", status = "CANCELLED")
+
+        cobrarEnEfectivo(carritoConCombo)
+        advanceUntilIdle()
+
+        sinEfectivo()
+        val estado = paymentViewModel.state.value
+        assertTrue("$estado", estado is PaymentFlowState.Error && estado.soloVolverAlCarrito)
+    }
+
+    @Test
+    fun `efectivo con cobrable false y la venta ya pagada - no registra el efectivo otra vez`() = runTest {
+        creaLaVenta(comboCanjeado(cobrable = false))
+        coEvery { orderRepository.saldoDeLaOrden("order-1") } returns OrderRepository.SaldoDeLaOrden(0, "PAID", status = "COMPLETED")
+
+        cobrarEnEfectivo(carritoConCombo)
+        advanceUntilIdle()
+
+        sinEfectivo()
+        val estado = paymentViewModel.state.value
+        assertTrue("$estado", estado is PaymentFlowState.Error && !estado.soloVolverAlCarrito)
+    }
+
+    @Test
+    fun `cobrable false con applied false de una venta cancelada no es prueba - sale sin el premio`() = runTest {
+        creaLaVenta(StampRewardOnOrder(applied = false, combo = true, cobrable = false, amountDueCents = null))
+        coEvery { orderRepository.saldoDeLaOrden("order-1") } returns OrderRepository.SaldoDeLaOrden(0, "PENDING", status = "CANCELLED")
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+
+        val tras = paymentViewModel.tomarPremioTrasSalir()
+        assertTrue("$tras", tras?.quitar == true)
+    }
+
+    @Test
+    fun `combo sin amountDueCents - no manda la tarjeta y Reintentar tampoco`() = runTest {
+        creaLaVenta(StampRewardOnOrder(applied = true, discountAmount = 115.0, combo = true))
+        coEvery { orderRepository.saldoDeLaOrden("order-1") } returns OrderRepository.SaldoDeLaOrden(10000, "PENDING", status = "PENDING")
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+        paymentViewModel.retry()
+        advanceUntilIdle()
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        sinTarjeta()
+        val estado = paymentViewModel.state.value as PaymentFlowState.Error
+        assertEquals(com.avoqado.pos.pos.data.model.NO_SE_PUDO_LEER_LA_VENTA, estado.message)
+        assertTrue(estado.sinReintentar)
+    }
+
+    @Test
+    fun `cobrable false sin poder leer la venta - texto neutro y Reintentar la vuelve a leer`() = runTest {
+        creaLaVenta(comboCanjeado(cobrable = false))
+        coEvery { orderRepository.saldoDeLaOrden("order-1") } returns null
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+        val estado = paymentViewModel.state.value as PaymentFlowState.Error
+        assertEquals("no se sabe si cambió", com.avoqado.pos.pos.data.model.NO_SE_PUDO_LEER_LA_VENTA, estado.message)
+        assertFalse("se puede volver a leer", estado.sinReintentar)
+
+        coEvery { orderRepository.saldoDeLaOrden("order-1") } returns OrderRepository.SaldoDeLaOrden(0, "PENDING", status = "CANCELLED")
+        paymentViewModel.retry()
+        advanceUntilIdle()
+
+        sinTarjeta()
+        val releida = paymentViewModel.state.value
+        assertTrue("$releida", releida is PaymentFlowState.Error && releida.soloVolverAlCarrito)
+    }
+
+    @Test
+    fun `cobro aprobado con combo - la salida no quita nada`() = runTest {
+        creaLaVenta(comboCanjeado())
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Success(paymentId = "pay-1", requestId = "req-1")
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Success)
+        assertNull(paymentViewModel.tomarPremioTrasSalir())
+    }
+
+    @Test
+    fun `combo en cero con propina por tarjeta - cierre en cero sin terminal y el aviso`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
+        paymentViewModel = crearViewModel()
+        creaLaVenta(comboCanjeado(debe = 0))
+        val cobrado = slot<Int>()
+        coEvery {
+            orderRepository.recordCashPayment(any(), capture(cobrado), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        assertTrue("montaje: pide propina", paymentViewModel.state.value is PaymentFlowState.CollectingTip)
+        paymentViewModel.submitTip(500)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        sinTarjeta()
+        assertEquals(0, cobrado.captured)
+        assertEquals(com.avoqado.pos.pos.data.model.CUENTA_EN_CERO_SIN_PROPINA_CON_TARJETA, paymentViewModel.avisoDelPremio.value)
+    }
+
+    @Test
+    fun `Cancelar tras el rechazo con combo - sale sin el premio`() = runTest {
+        creaLaVenta(comboCanjeado())
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("Tarjeta rechazada")
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+
+        val tras = paymentViewModel.tomarPremioTrasSalir()
+        assertEquals("rw1", tras?.premioId)
+        assertTrue(tras!!.quitar)
+    }
+
+    @Test
+    fun `Revisar ese cobro resuelve el de OTRA venta con el combo ya creado - sale sin el premio`() = runTest {
+        creaLaVenta(comboCanjeado())
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("Terminal ocupada", bloqueador = com.avoqado.pos.payment.data.BloqueadorDeCobro("otro-cobro", "TERMINAL"))
+        coEvery { terminalPaymentService.resolveOutcome("otro-cobro", any(), any()) } returns
+            TerminalPaymentResult.Success(paymentId = "pay-otra", requestId = "otro-cobro")
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+        assertEquals("otro-cobro", (paymentViewModel.state.value as PaymentFlowState.Error).revisarCobroId)
+        paymentViewModel.revisarCobroQueOcupa()
+        advanceUntilIdle()
+
+        assertNotNull(paymentViewModel.previousChargeResolved.value)
+        assertTrue(paymentViewModel.tomarPremioTrasSalir()?.quitar == true)
+    }
+
+    @Test
+    fun `Revisar el cobro de otra venta sin alta en este flujo - el carrito conserva el premio`() = runTest {
+        coEvery { terminalPaymentService.resolveOutcome("otro-cobro", any(), any()) } returns
+            TerminalPaymentResult.Success(paymentId = "pay-otra", requestId = "otro-cobro")
+
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        paymentViewModel.revisarCobroDeOtraVenta("otro-cobro")
+        advanceUntilIdle()
+
+        assertNotNull(paymentViewModel.previousChargeResolved.value)
+        assertNull(paymentViewModel.tomarPremioTrasSalir())
+    }
+
+    @Test
+    fun `respuesta perdida y la consulta trae la venta cancelada - la venta cancelada sola`() = runTest {
+        creaLaVenta(comboCanjeado())
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Undetermined("No se sabe", requestId = "req-1")
+        coEvery { terminalPaymentService.resolveOutcome("req-1", any(), any()) } returns
+            TerminalPaymentResult.Error("La cuenta ya no se puede cobrar", requestId = "req-1", cuentaNoCobrable = true, cuentaCancelada = true)
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+        paymentViewModel.recheckCardCharge()
+        advanceUntilIdle()
+
+        val estado = paymentViewModel.state.value
+        assertTrue("$estado", estado is PaymentFlowState.Error && estado.soloVolverAlCarrito)
+        assertEquals(com.avoqado.pos.pos.data.model.VENTA_CON_COMBO_CANCELADA_SOLA, (estado as PaymentFlowState.Error).message)
+    }
+
     // MARK: - Andamiaje
 
     private val orderRepository = mockk<OrderRepository>(relaxed = true)
