@@ -278,6 +278,17 @@ data class CreateOrderRequest(
     val tip: Int = 0,
     val total: Int,
     val paymentMethod: String,
+    /**
+     * D7 B (hz:ca384958:D7): el total que vio el cliente, en centavos y sin propina. Viaja SÓLO con el premio y nunca en la cola: el
+     * SERVIDOR canjea dentro de la creación y, si calcula otro total, no crea nada y contesta 409 `ORDER_TOTAL_CHANGED`.
+     */
+    val stampRewardExpectedTotal: Int? = null,
+    /**
+     * D7 (r13 #1): la venta de mostrador con premio cobrada en la caja (no «Ya pagó de otra forma» ni un tipo sin cajón) manda el
+     * precio de cada extra que vio el cliente (`displayedModifierPrices`), con o sin el total. No viaja ni se guarda: sólo lo lee
+     * `createOrder` al armar el cuerpo. Cobrado por fuera, el dinero ya entró: un extra corregido cambiaría lo que se registra.
+     */
+    @kotlinx.serialization.Transient val preciosDeExtras: Boolean = false,
     val rating: Int? = null,
     val note: String? = null,
     val splitType: String? = null,
@@ -304,6 +315,8 @@ data class CreateOrderRequest(
     val descuentoDelClienteId: String? = null,
     /** D2: el token del PIN de gerente atado al monto. Viaja en el CUERPO, nunca en `X-Permission-Override` ni en la llave. */
     val autorizacionDelDescuento: String? = null,
+    /** D21: el carrito que pidió el PIN del descuento de cuenta ([autorizacionDelDescuento]); viaja sólo con él. Null = el cuerpo no cambia. */
+    val ventaDelDescuento: String? = null,
     /**
      * D4: el id del descuento de cuenta del catálogo ([com.avoqado.pos.pos.presentation.cart.CartState.descuentoDeCatalogoQueViaja]).
      * Etiqueta junto a [discount], que no cambia: el SERVIDOR revisa si pide aprobación. Null = el cuerpo no cambia.
@@ -410,6 +423,12 @@ data class OrderItemRequest(
      */
     val discountReason: String? = null,
     val discountReasonComment: String? = null,
+    /**
+     * 🔴 D7 v16 (hz:ca384958:D7): lo que el cliente vio que cuesta este renglón ya con su descuento (centavos; null en cortesía). Sólo
+     * viaja como `displayedLineTotal` junto con el total que se revisa ([OrderRepository.buildCreateOrderPayload]); nunca se serializa.
+     */
+    @kotlinx.serialization.Transient
+    val lineaQueVioElCliente: Int? = null,
 ) {
     /** Línea de promoción: el ref y nada más. Ver [promotionRef]. */
     companion object {
@@ -667,6 +686,11 @@ data class StampRewardOnOrder(
     val code: String? = null,
     /** Con [code]: lo que el premio descuenta ahora, en PESOS (como todo el dinero de esta respuesta). */
     val discount: Double? = null,
+    /**
+     * D7 (aditivo; hz:ca384958:D7): true sólo del SERVIDOR que revisó el total que vio el cliente (`stampRewardExpectedTotal`) y creó la
+     * venta por ése. Sin él (un SERVIDOR anterior, o el reintento con la misma llave), el cobro sale como hoy.
+     */
+    val totalRevisado: Boolean? = null,
 ) {
     /** Lo que el servidor descontó, en centavos. 0 si no se aplicó. */
     val discountCents: Int

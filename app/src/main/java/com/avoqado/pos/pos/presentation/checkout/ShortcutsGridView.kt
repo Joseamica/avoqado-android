@@ -786,6 +786,45 @@ internal fun OrderDiscountsContent(
     }
 }
 
+/** Codex D21 r7: el tope del monto fijo es lo que el SERVIDOR guarda (`OrderDiscount.value`, Decimal(10,4)): $999,999.99. */
+private const val MAX_DESCUENTO_FIJO_CENTS = 99_999_999L
+
+/**
+ * Codex D21 r8 #1: sólo un decimal normal (dígitos y un punto), sin espacios alrededor; `1.25E+1`, signo o coma no son un número aquí.
+ * r9 #1: un dígito de otro alfabeto (`１５` de ancho completo) se lee antes como 0-9: en WINDOWS (JVM) `\d` sólo es 0-9 y en ANDROID
+ * cualquier dígito, así que la regla va con 0-9 explícito y las dos apps leen lo mismo.
+ */
+private val NUMERO_NORMAL = Regex("""[0-9]+\.?[0-9]*|\.[0-9]+""")
+
+private fun numeroDelDescuentoManual(texto: String): java.math.BigDecimal? =
+    texto.trim().map { c -> c.digitToIntOrNull()?.let { '0' + it } ?: c }.joinToString("")
+        .takeIf { NUMERO_NORMAL.matches(it) }?.toBigDecimalOrNull()
+
+/**
+ * Codex D21 r4 #2: lo que el formulario «Descuento manual» (Cobrar y Mesas) no puede aplicar se dice ahí, antes de pedir el PIN: más de
+ * 100 % (Mesas lo rechaza y la llave del PIN del gerente no lo admite) o un monto que el SERVIDOR no guarda. Vacío, letras o cero: null
+ * (el botón no aplica, como antes).
+ */
+internal fun errorDelDescuentoManual(texto: String, esPorcentaje: Boolean): String? {
+    val valor = numeroDelDescuentoManual(texto) ?: return null
+    return when {
+        valor.signum() <= 0 -> null
+        esPorcentaje && valor > java.math.BigDecimal(100) -> "El porcentaje no puede ser mayor a 100"
+        !esPorcentaje && valor.movePointRight(2) > java.math.BigDecimal(MAX_DESCUENTO_FIJO_CENTS) ->
+            "El monto no puede ser mayor a " + formatMoney(MAX_DESCUENTO_FIJO_CENTS / 100.0)
+        else -> null
+    }
+}
+
+/**
+ * Codex D21 r5 #4: lo que «Aplicar descuento» aplica se lee IGUAL que lo que se revisa (sin espacios, sólo un número decimal normal:
+ * `toDoubleOrNull` aceptaba « 1000 », «Infinity» o «10f» que la revisión no veía). null = no aplica.
+ */
+internal fun valorDelDescuentoManual(texto: String, esPorcentaje: Boolean): Double? {
+    val valor = numeroDelDescuentoManual(texto) ?: return null
+    return if (valor.signum() > 0 && errorDelDescuentoManual(texto, esPorcentaje) == null) valor.toDouble() else null
+}
+
 /** El formulario del descuento manual (nombre, % o $, valor). Lo reusan MOSTRADOR (aquí) y MESAS (`TableOrderScreen`, 7133e3). */
 @Composable
 internal fun ManualDiscountEntry(
@@ -794,6 +833,7 @@ internal fun ManualDiscountEntry(
     var name by remember { mutableStateOf("") }
     var value by remember { mutableStateOf("") }
     var isPercentage by remember { mutableStateOf(true) }
+    val error = errorDelDescuentoManual(value, isPercentage)
 
     Column(
         modifier = Modifier
@@ -857,15 +897,15 @@ internal fun ManualDiscountEntry(
             label = { Text(if (isPercentage) "Porcentaje" else "Monto") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            isError = error != null,
+            supportingText = error?.let { { Text(it) } },
         )
 
         PrimaryButton(
             text = "Aplicar descuento",
             onClick = {
-                val numValue = value.toDoubleOrNull() ?: return@PrimaryButton
-                if (numValue > 0) {
-                    onApply(name, numValue, isPercentage)
-                }
+                val numValue = valorDelDescuentoManual(value, isPercentage) ?: return@PrimaryButton
+                onApply(name, numValue, isPercentage)
             },
             modifier = Modifier.fillMaxWidth(),
         )

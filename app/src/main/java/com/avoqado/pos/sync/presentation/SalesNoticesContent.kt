@@ -174,8 +174,11 @@ internal fun salesNoticeStatus(row:SalesNoticeSnapshot)=when {
         row.tenderTypeId==null && row.tenderRevision==null -> "Por sincronizar"
     salesNoticeCourtesy(row) -> "Cortesía no registrada"
     row.reason==ConciliacionDelCobro.CUENTA_YA_PAGADA -> "No se registró"
+    // D9 (hz:77672fb6:D9): la cola se rindió (rechazo del SERVIDOR o sin respuesta tras sus intentos): ya no se resuelve sola.
+    row.reason==null && row.state in setOf("FAILED","REJECTED") -> SALES_NOTICE_NEEDS_REVIEW
     else -> "Sin confirmar"
 }
+internal const val SALES_NOTICE_NEEDS_REVIEW="Necesita revisión"
 internal fun salesNoticeReason(row:SalesNoticeSnapshot)=when {
     row.registeredResult()!=null -> if ((row.registeredResult()?.get("camposDiferentes") as? JsonArray)?.isNotEmpty()==true)
         "El pago ya está registrado. Revisa las diferencias; sus datos se conservan."
@@ -186,6 +189,8 @@ internal fun salesNoticeReason(row:SalesNoticeSnapshot)=when {
     row.reason==ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA -> "Falta la evidencia original de este pago."
     row.reason==ConciliacionDelCobro.PRICE_PROOF_PENDING -> "El pago espera comprobar el precio original."
     row.reason==ConciliacionDelCobro.CUENTA_YA_PAGADA -> ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA
+    salesNoticeStatus(row)==SALES_NOTICE_NEEDS_REVIEW ->
+        "No se pudo registrar sola: un gerente tiene que revisarla en «Abrir revisión». No la vuelvas a cobrar; sus datos siguen guardados."
     else -> "Todavía no podemos comprobar el resultado de este pago. Sus datos siguen guardados."
 }
 /**

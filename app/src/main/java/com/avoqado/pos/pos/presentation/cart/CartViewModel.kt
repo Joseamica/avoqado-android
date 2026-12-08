@@ -206,6 +206,11 @@ data class CartState(
      * No se guarda con el carrito (Codex r3 #2): un carrito restaurado frena el cobro hasta volver a ponerlo. Muere con la venta.
      */
     val autorizacionDeCuenta: AutorizacionDeCuenta? = null,
+    /**
+     * D21 (Codex r2 #1, r3 #1 y #2): sube en cada cambio que borra un PIN de cuenta ya puesto (otro cliente o ninguno, o el carrito
+     * se queda sin productos). El PIN que llega con otra generación ya no es de esta venta: no se pone.
+     */
+    val generacionDelPinDeCuenta: Int = 0,
 ) {
     /** La venta para la máquina de efectivo (Codex código r1 #2): sobrevive a «Restaurar» la copia guardada. */
     val llaveParaLaMaquina: String get() = llaveDeLaMaquina ?: identidadDeVenta
@@ -278,11 +283,29 @@ data class CartState(
     /** D6: la etiqueta de la llave del PIN, la misma que lee el SERVIDOR: el id del catálogo que viaja o `manual`. */
     val etiquetaDeCuenta: String get() = descuentoDeCatalogoQueViaja ?: "manual"
 
-    /** D6: el PIN que trae el carrito es de ESTE descuento y tiene menos de 6 días (el SERVIDOR lo vence a los 7). */
+    /**
+     * D6: el PIN que trae el carrito es de ESTE descuento y tiene menos de 6 días (el SERVIDOR lo vence a los 7). D21: y de ESTE carrito
+     * con ESTE valor (el SERVIDOR sólo lo gasta así).
+     */
     val pinDeCuentaVigente: Boolean
         get() = descuentoDeCuentaLibre && autorizacionDeCuenta?.let {
-            it.etiqueta == etiquetaDeCuenta && System.currentTimeMillis() - it.emitidoEnMs < com.avoqado.pos.pos.data.model.PIN_DE_CUENTA_VIGENCIA_MS
+            it.etiqueta == etiquetaDeCuenta && it.venta == identidadDeVenta && it.valor == orderDiscount?.let(::valorDelPinDeCuenta) &&
+                System.currentTimeMillis() - it.emitidoEnMs < com.avoqado.pos.pos.data.model.PIN_DE_CUENTA_VIGENCIA_MS
         } == true
+
+    /** D21: el carrito que pidió el PIN que viaja; va en el cuerpo (`ventaDelDescuento`) sólo junto a ese PIN. */
+    val ventaDelDescuentoQueViaja: String? get() = autorizacionDeCuenta?.takeIf { pinDeCuentaVigente }?.venta
+
+    /**
+     * Las líneas que quedan tras quitar renglones. Si no queda ninguna, se sueltan la reserva (la clase sembrada) y, D21 (Codex plan
+     * r1 #3 y r2 #2), el PIN del descuento de cuenta: el siguiente CLIENTE no hereda la aprobación del gerente.
+     */
+    fun conRenglones(restantes: List<CartItem>): CartState = copy(
+        items = restantes,
+        reservationId = if (restantes.isEmpty()) null else reservationId,
+        autorizacionDeCuenta = if (restantes.isEmpty()) null else autorizacionDeCuenta,
+        generacionDelPinDeCuenta = generacionDelPinDeCuenta + if (restantes.isEmpty() && items.isNotEmpty()) 1 else 0,
+    )
 
     /**
      * 🔴 DINERO (D6). Sin «Aplicar descuentos» ([conPermiso] false) y sin un PIN vigente de ESTE descuento (carrito restaurado, otra
@@ -647,6 +670,13 @@ const val DESCUENTO_DE_CUENTA_SIN_PERMISO =
 const val DESCUENTO_DE_CUENTA_PIDE_GERENTE =
     "Este descuento lo autoriza un gerente. Quítalo y vuelve a ponerlo para pedir su código."
 
+/**
+ * D21 (r2 #1, r3 #1 y #2): la venta cambió mientras el gerente tecleaba su PIN (otro cliente, sin cliente, o se quedó sin
+ * productos): el PIN no se pone. Lo decide [CartState.generacionDelPinDeCuenta].
+ */
+const val DESCUENTO_DE_CUENTA_CAMBIO_LA_VENTA =
+    "La venta cambió mientras el gerente autorizaba. Vuelve a tocar el descuento para pedir su código."
+
 /** D4: «Pagar después» con un descuento que pide aprobación, sin el permiso. */
 const val APROBACION_NO_PAGAR_DESPUES =
     "Este descuento necesita la aprobación de un gerente. Cobra la venta para que la autorice con su PIN, o quita el descuento."
@@ -769,6 +799,30 @@ internal fun CartState.loQueReemplazaElDelCliente(): List<String>? = listOfNotNu
 ).takeIf { it.isNotEmpty() }
 
 /** D2: lo que descontaría [d] (el descuento del cliente) en esta cuenta; el de ahora si ya está puesto (con su monto congelado). */
+/**
+ * 🔴 DINERO (D21, hz:a3cf9914:D21). El valor del descuento de cuenta en la llave del PIN: `p<diezmilésimas de %>` hacia ARRIBA (el
+ * manual admite más decimales que el catálogo: el límite del SERVIDOR nunca queda bajo lo que cobra la caja, Codex plan r2 #1) o
+ * `m<centavos>` con el mismo redondeo de [Discount.calculateDiscount].
+ */
+internal fun valorDelPinDeCuenta(d: Discount): String {
+    val valor = java.math.BigDecimal.valueOf(d.value)
+    return when (d.discountType) {
+        com.avoqado.pos.pos.data.model.DiscountType.PERCENTAGE ->
+            "p" + valor.multiply(java.math.BigDecimal(10000)).setScale(0, java.math.RoundingMode.CEILING).toPlainString()
+        com.avoqado.pos.pos.data.model.DiscountType.FIXED ->
+            "m" + valor.multiply(java.math.BigDecimal(100)).setScale(0, java.math.RoundingMode.HALF_UP).toPlainString()
+    }
+}
+
+/** D21 r1 #2: lo que el GERENTE autoriza, legible aunque el carrito esté vacío («12.5 %», «$15.00»); [Discount.displayValue] trunca el %. */
+internal fun valorLegibleDelPinDeCuenta(d: Discount): String = when (d.discountType) {
+    com.avoqado.pos.pos.data.model.DiscountType.PERCENTAGE ->
+        java.math.BigDecimal.valueOf(d.value).stripTrailingZeros().toPlainString() + " %"
+    com.avoqado.pos.pos.data.model.DiscountType.FIXED ->
+        // D21 r2 #2: sin pasar por centavos en Int (un monto enorme se desbordaba y el GERENTE leía otro).
+        formatMoney(java.math.BigDecimal.valueOf(d.value).setScale(2, java.math.RoundingMode.HALF_UP).toDouble())
+}
+
 internal fun CartState.montoDelDescuentoDelCliente(d: Discount): Int =
     if (descuentoEsDelCliente) orderDiscountCents else copy(orderDiscount = d, descuentoDeCuentaCongelado = null).orderDiscountCents
 
@@ -919,7 +973,11 @@ class CartViewModel @Inject constructor(
             // Bloqueo de pantalla (hz:5e806e4b): con el cobro abierto (la entrada común del botón y de F12) la caja no está en reposo.
             com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value = value
         }
-    fun abrirCobro() { cobroAbierto = true }
+    fun abrirCobro() {
+        cobroAbierto = true
+        // D9 (Codex r4 #1): abrir otro cobro (otra orden que pudo quedar viva) acaba con el PIN por pedir de la venta anulada.
+        carritoAlSoltarPin = null
+    }
 
     /** Un carrito que se va con el cobro abierto no deja la caja «sin reposo» para siempre (bloqueo de pantalla, hz:5e806e4b). */
     override fun onCleared() {
@@ -962,8 +1020,14 @@ class CartViewModel @Inject constructor(
     val avisoDelCobroAbierto: StateFlow<String?> = _avisoDelCobroAbierto.asStateFlow()
     fun consumeAvisoDelCobroAbierto() { _avisoDelCobroAbierto.value = null }
 
-    fun cerrarCobro() {
+    /**
+     * Cierra el cobro. [correccion] = lo que dejó un 409 `ORDER_TOTAL_CHANGED` (D7, hz:ca384958:D7; `PaymentFlowViewModel.tomarTotalCambiado`):
+     * sin default, así que toda salida del cobro la pasa. Se toma SÓLO si el cobro seguía abierto (con él abierto el carrito no pudo
+     * cambiar) y antes de volver a pintar la pantalla del cliente; con el cobro ya cerrado se descarta (la cajera pudo cambiar la venta).
+     */
+    fun cerrarCobro(correccion: com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro?) {
         val estabaAbierto = cobroAbierto
+        if (estabaAbierto && correccion != null) delCobro { aplicarTotalCambiado(correccion) }
         cobroAbierto = false
         _avisoDelCobroAbierto.value = null   // decía «cancela el cobro»: ya no aplica (Codex r2 #11)
         vendedoresPorAplicar?.let { vendedoresPorAplicar = null; aplicarVendedores(it, alCerrarElCobro = true) }
@@ -1589,6 +1653,52 @@ class CartViewModel @Inject constructor(
     private val _avisoDelPremio = MutableStateFlow<String?>(null)
     val avisoDelPremio: StateFlow<String?> = _avisoDelPremio.asStateFlow()
 
+    /** D7: «Revisa el total», tras un 409 `ORDER_TOTAL_CHANGED` que el carrito ya tomó. Se queda hasta «Entendido». */
+    private val _avisoDelTotal = MutableStateFlow<String?>(null)
+    val avisoDelTotal: StateFlow<String?> = _avisoDelTotal.asStateFlow()
+    fun descartarAvisoDelTotal() { _avisoDelTotal.value = null }
+
+    /**
+     * 🔴 DINERO. D7 v27 (hz:ca384958:D7, «1 · candado»): el SERVIDOR no creó la venta porque no podía registrar lo que vio el cliente. El
+     * carrito toma lo que dijo que cambió (precios, también de extras, y la definición de cada descuento de renglón), recalcula con su regla
+     * de siempre (la cuenta en % sola) y avisa; el siguiente «Cobrar» vuelve a mandar su total y el SERVIDOR lo registra tal cual. El premio
+     * sale de la venta (como si la cajera lo quitara: no se gastó) si el SERVIDOR dijo que ya no aplica, o si no hubo nada que tomar: el
+     * mismo «Cobrar» daría el mismo 409 una y otra vez. Otra venta en pantalla: nada.
+     */
+    private fun aplicarTotalCambiado(c: com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro) {
+        val antes = _cartState.value
+        if (antes.identidadDeVenta != c.identidadDeVenta) return
+        val conPrecios = antes.conPreciosDelServidor(c.total.cambiosDePrecio, congelar = false)
+        val (items, descuentosCambiados) = com.avoqado.pos.pos.data.model.conDescuentosVigentes(conPrecios.items, c.total.descuentos)
+        _cartState.value = conPrecios.copy(items = items)
+        // v29 («1 · candado» tal cual): el premio sólo sale si el SERVIDOR dice que no aplica (el mismo toque de la cajera: D2 devuelve el
+        // descuento del cliente, si toca; si no se pudo, el aviso no lo dice). Si aplica con OTRO monto, se queda con el del SERVIDOR para
+        // ESTA cuenta (la huella: cualquier edición lo suelta) y el siguiente «Cobrar» manda el total que lo incluye. El 409 de precio de una
+        // venta sin el total (`premioCents` null) no lo toca, como en la v21.
+        val premio = antes.pendingStampReward
+        val delPremio = when {
+            premio == null -> null
+            !c.total.premioAplicado ->
+                (c.total.motivoDelPremio?.let { "El premio no se aplicó: $it" } ?: "El premio ya no aplica.").takeIf { setPendingStampReward(null) }
+            // v31 (r32 #1): el monto del 409 se calculó con la cuenta que viajó; sólo vale si el 409 no movió nada. Si movió precios o
+            // descuentos, el carrito vuelve a estimar con su regla (como la v21) y el siguiente «Cobrar» se revisa con esa cuenta.
+            else -> c.total.premioCents?.takeIf { items == antes.items && it != _cartState.value.stampRewardCents }?.let { cents ->
+                val ahora = _cartState.value
+                val huella = com.avoqado.pos.loyalty.data.huellaDeLaCuenta(ahora.items, ahora.baseDelPremioCents)
+                _cartState.value = ahora.copy(pendingStampReward = premio.copy(montoDelServidor = com.avoqado.pos.loyalty.data.MontoDelServidor(cents, huella)))
+                com.avoqado.pos.pos.data.model.avisoDelPremioCambiado(cents)
+            }
+        }
+        val despues = _cartState.value
+        // v30 (r31 #3): nada que tomar del 409 de total ⇒ el SERVIDOR calcula distinto algo que el 409 no trae: se dice la salida.
+        val sinSalida = c.total.premioCents != null && delPremio == null && despues == antes
+        refreshProducts()
+        _avisoDelTotal.value = com.avoqado.pos.pos.data.model.avisoDelTotalNuevo(
+            c.total.cambiosDePrecio, descuentosCambiados, delPremio ?: com.avoqado.pos.pos.data.model.AVISO_SIN_NADA_QUE_TOMAR.takeIf { sinSalida },
+            antes.totalCents, despues.totalCents,
+        )
+    }
+
     fun descartarAvisoDelPremio() {
         _avisoDelPremio.value = null
     }
@@ -1608,7 +1718,7 @@ class CartViewModel @Inject constructor(
         areaTicketRepository.session.checkout
             .onEach { apartado ->
                 if (habiaApartado && apartado == null) {
-                    _cartState.update { state -> state.copy(items = state.items.filter { it.areaTicketId == null }) }
+                    _cartState.update { state -> state.conRenglones(state.items.filter { it.areaTicketId == null }) }
                     // D2: sin vales, el descuento del cliente que bloqueaban vuelve a ponerse solo (si no se quitó).
                     ponerDescuentoDelClienteSiToca()
                 }
@@ -2262,13 +2372,7 @@ class CartViewModel @Inject constructor(
     }
 
     private fun quitarLineasDePromocion(instanceId: String) {
-        _cartState.update { state ->
-            val restantes = state.items.filterNot { it.promotionInstanceId == instanceId }
-            state.copy(
-                items = restantes,
-                reservationId = if (restantes.isEmpty()) null else state.reservationId,
-            )
-        }
+        _cartState.update { state -> state.conRenglones(state.items.filterNot { it.promotionInstanceId == instanceId }) }
         Log.d("🎁", "Promoción quitada: instancia $instanceId")
     }
 
@@ -2288,7 +2392,7 @@ class CartViewModel @Inject constructor(
             // Sin apartado no hay nada que soltar en el servidor: el vale se quita aquí. Si no, el borrado fallaba y el
             // renglón se quedaba para siempre después de que el cobro pidiera volver a escanearlo (D1, 20-oct).
             if (areaTicketRepository.session.current() == null) {
-                _cartState.update { state -> state.copy(items = state.items.filter { it.areaTicketId != areaTicketId }) }
+                _cartState.update { state -> state.conRenglones(state.items.filter { it.areaTicketId != areaTicketId }) }
                 return
             }
             val venta = _cartState.value.identidadDeVenta
@@ -2305,17 +2409,9 @@ class CartViewModel @Inject constructor(
             }
             return
         }
-        _cartState.update { state ->
-            val updatedItems = state.items.filter { it.id != itemId }
-            // When an item removal leaves the cart empty, clear the reservationId.
-            // The cart doesn't track which line was the seeded class, so clearing
-            // on empty prevents a stale link to an unrelated order; a partially-emptied
-            // cart preserves the link.
-            state.copy(
-                items = updatedItems,
-                reservationId = if (updatedItems.isEmpty()) null else state.reservationId
-            )
-        }
+        // Vaciar el carrito suelta la reserva y el PIN de cuenta ([CartState.conRenglones]): la clase sembrada no se sabe qué línea
+        // era, y el siguiente cliente no hereda la aprobación del gerente.
+        _cartState.update { state -> state.conRenglones(state.items.filter { it.id != itemId }) }
     }
 
     /**
@@ -2391,15 +2487,7 @@ class CartViewModel @Inject constructor(
         _cartState.update { state ->
             val item = state.items.find { it.id == itemId } ?: return@update state
             if (item.quantity <= 1) {
-                val updatedItems = state.items.filter { it.id != itemId }
-                // When an item removal leaves the cart empty, clear the reservationId.
-                // The cart doesn't track which line was the seeded class, so clearing
-                // on empty prevents a stale link to an unrelated order; a partially-emptied
-                // cart preserves the link.
-                state.copy(
-                    items = updatedItems,
-                    reservationId = if (updatedItems.isEmpty()) null else state.reservationId
-                )
+                state.conRenglones(state.items.filter { it.id != itemId })
             } else {
                 state.copy(
                     items = state.items.map {
@@ -2449,7 +2537,11 @@ class CartViewModel @Inject constructor(
      * SERVIDOR) no se pone y se dice. No aplica al cupón, al referido ni al del cliente (sus candados), ni a la cortesía de toda la
      * cuenta ni al que pide aprobación (sus PIN se piden al cobrar). true = se encargó.
      */
-    private fun pedirPinDelDescuentoDeCuenta(discount: Discount, motivo: com.avoqado.pos.pos.domain.MotivoElegido?): Boolean {
+    private fun pedirPinDelDescuentoDeCuenta(
+        discount: Discount,
+        motivo: com.avoqado.pos.pos.domain.MotivoElegido?,
+        alCobrar: Boolean = false,
+    ): Boolean {
         if (discount.couponCode != null || discount.source != null || discount.pideAprobacion ||
             discount.id.startsWith(CORTESIA_DE_CUENTA_PREFIJO) || puedeAplicarDescuentos()
         ) return false
@@ -2469,12 +2561,19 @@ class CartViewModel @Inject constructor(
         if (pidiendoPinDeCuenta) return true
         // La misma etiqueta que [CartState.etiquetaDeCuenta] tendrá con artículos; aquí sin depender del monto (Codex r4 #9: en $0).
         val etiqueta = if (ID_DEL_CATALOGO.matches(discount.id)) discount.id else "manual"
-        val llave = "descuento-cuenta:$etiqueta"
+        // D21 (hz:a3cf9914:D21): atado a ESTE carrito y a ESTE valor; el SERVIDOR sólo lo gasta en esta venta con este valor.
         val venta = estado.identidadDeVenta
+        val valor = valorDelPinDeCuenta(discount)
+        val llave = "descuento-venta:$etiqueta:$venta:$valor"
+        // D21 (r2 #1, r3 #1 y #2): si la venta cambia mientras el GERENTE teclea (otro cliente, ninguno, o sin productos), sube.
+        val generacion = estado.generacionDelPinDeCuenta
         pidiendoPinDeCuenta = true
         viewModelScope.launch {
             val token = try {
-                val contexto = if (monto > 0) "Descuento: ${discount.name} −${formatCents(monto)}" else "Descuento: ${discount.name}"
+                // D21 r1 #2: el teclado dice el VALOR que se ata al PIN (con el carrito vacío también) y, si difiere, lo que rebaja hoy.
+                val legible = valorLegibleDelPinDeCuenta(discount)
+                val ahora = formatCents(monto).takeIf { monto > 0 && it != legible }?.let { " (ahora −$it)" }.orEmpty()
+                val contexto = "Descuento: ${discount.name} · $legible$ahora"
                 if (coordinador.preauthorize(PERMISO_DESCUENTO_DEL_CLIENTE, llave, contexto)) {
                     coordinador.tomarPreautorizado(PERMISO_DESCUENTO_DEL_CLIENTE, llave)
                 } else {
@@ -2486,10 +2585,43 @@ class CartViewModel @Inject constructor(
             // Canceló o venció; o ya es otra venta, o el cobro ya se abrió: no se pone nada.
             if (token == null || _cartState.value.identidadDeVenta != venta || cobroLoImpide()) return@launch
             if (_cartState.value.items.any { it.locked }) return@launch
-            ponerDescuentoDeCuenta(discount, motivo, com.avoqado.pos.pos.data.model.AutorizacionDeCuenta(token, etiqueta))
+            // D21: lo mismo que borraría el PIN ya puesto (A3 y A7) lo descarta en camino; ponerle cliente a una venta sin él, no.
+            if (_cartState.value.generacionDelPinDeCuenta != generacion) {
+                _avisoDeDescuento.value = DESCUENTO_DE_CUENTA_CAMBIO_LA_VENTA
+                return@launch
+            }
+            val autorizacion = AutorizacionDeCuenta(token, etiqueta, venta = venta, valor = valor)
+            if (!alCobrar) return@launch ponerDescuentoDeCuenta(discount, motivo, autorizacion)
+            // D9: al cobrar sólo faltaba el PIN; el descuento (su motivo, su monto) se queda como está, si sigue siendo ése. El cobro
+            // no sigue solo (Codex D9 r1 #4 a #6): la cajera toca «Cobrar» otra vez y pasa por todas las puertas con la venta de ahora.
+            if (_cartState.value.orderDiscount != discount) return@launch
+            _cartState.update { it.copy(autorizacionDeCuenta = autorizacion) }
+            carritoAlSoltarPin = null
         }
         return true
     }
+
+    /**
+     * D9 (hz:cf6cbc51:D9): el cobro se cerró sin cobrar y su orden ya había nacido con este PIN: el SERVIDOR lo gastó (también si se
+     * anuló). Se suelta por el camino de D21 (sin PIN y la generación +1) y el siguiente «Cobrar» lo pide otra vez. Sólo ESE token.
+     */
+    fun soltarPinDeCuentaGastado(token: String) {
+        if (_cartState.value.autorizacionDeCuenta?.token != token) return
+        _cartState.update { it.copy(autorizacionDeCuenta = null, generacionDelPinDeCuenta = it.generacionDelPinDeCuenta + 1) }
+        // Copia propia de los renglones: si alguno cambiara por dentro, la comparación falla y se queda el aviso (lado seguro).
+        carritoAlSoltarPin = _cartState.value.let { it.copy(items = it.items.map { item -> item.copy() }) }
+    }
+
+    /**
+     * D9 (founder «A»; Codex r3 a r5: una marca que había que borrar camino por camino sobrevivía a otros que crean una venta): el
+     * carrito TAL CUAL quedó al soltar el PIN gastado. «Cobrar» pide ahí mismo el del gerente sólo si el carrito sigue idéntico y no
+     * se abrió ningún cobro desde entonces ([abrirCobro]); cualquier cambio (cantidad, premio, cliente, descuento, «Pagar después»)
+     * vuelve al aviso de quitar y volver a poner. No viaja con el carrito guardado ni con su foto.
+     */
+    private var carritoAlSoltarPin: CartState? = null
+
+    /** D9: «Cobrar» pediría ahí mismo el PIN del gerente (para las pruebas). */
+    internal val pidePinAlCobrar: Boolean get() = carritoAlSoltarPin?.let { it == _cartState.value } == true
 
     fun setOrderNote(note: String?) {
         if (cobroLoImpide()) return
@@ -3328,6 +3460,10 @@ class CartViewModel @Inject constructor(
                     orderDiscount = e.orderDiscount.takeUnless { e.descuentoEsDelCliente },
                     descuentoDeCuentaCongelado = e.descuentoDeCuentaCongelado.takeUnless { e.descuentoEsDelCliente },
                     autorizacionDelDescuento = e.autorizacionDelDescuento?.takeIf { it.customerId == id },
+                    // D21 r1 #1: el PIN del descuento de cuenta se dio viendo a ESE cliente; cambiarlo o quitarlo lo pide otra vez.
+                    // Ponerle cliente a una venta sin cliente lo conserva (límite declarado A5 de la promesa).
+                    autorizacionDeCuenta = e.autorizacionDeCuenta.takeIf { previous == null },
+                    generacionDelPinDeCuenta = e.generacionDelPinDeCuenta + if (previous != null) 1 else 0,
                 )
             }
             // 🔴 El premio es de UN cliente: con otro, el servidor no lo aplica y el carrito ya
@@ -3387,12 +3523,20 @@ class CartViewModel @Inject constructor(
      * 🔴 DINERO (D2, spec punto 18). La entrada del cobro («Cobrar», F12, upsell, dividir): una venta con el descuento del cliente
      * sin permiso ni PIN suficiente (un carrito restaurado por otra sesión, una cuenta que creció) no se manda; se dice con el texto
      * del 403. Una venta a medio cobrar ya tiene su orden: no se vuelve a crear. true = detenerse.
+     * D9: el descuento de cuenta sin PIN vigente pide aquí el del gerente; con él, el siguiente «Cobrar» ya sale.
      */
     fun detenerCobroPorDescuentoDelCliente(): Boolean {
         if (hayVentaAMedias()) return false
-        // 🔴 D6: el descuento de cuenta sin «Aplicar descuentos» ni un PIN vigente (carrito restaurado, otra sesión) no sale.
-        if (_cartState.value.descuentoDeCuentaPideGerente(puedeAplicarDescuentos())) {
-            _avisoDeDescuento.value = DESCUENTO_DE_CUENTA_PIDE_GERENTE
+        // 🔴 D6: el descuento de cuenta sin «Aplicar descuentos» ni un PIN vigente (carrito restaurado, otra sesión) no sale. D9: si el
+        // PIN lo gastó una venta que el SERVIDOR borró sin dinero, en vez de «Quítalo y vuelve a ponerlo» el teclado del gerente sale aquí.
+        val estado = _cartState.value
+        if (estado.descuentoDeCuentaPideGerente(puedeAplicarDescuentos())) {
+            val descuento = estado.orderDiscount
+            if (descuento == null || !pidePinAlCobrar ||
+                !pedirPinDelDescuentoDeCuenta(descuento, motivo = null, alCobrar = true)
+            ) {
+                _avisoDeDescuento.value = DESCUENTO_DE_CUENTA_PIDE_GERENTE
+            }
             return true
         }
         if (puedeCrearOrdenConDescuentoDelCliente()) return false
@@ -4282,6 +4426,7 @@ class CartViewModel @Inject constructor(
                 couponCode = venta.couponCode,
                 descuentoDelClienteId = venta.descuentoDelClienteQueViaja,
                 autorizacionDelDescuento = venta.autorizacionQueViaja,
+                ventaDelDescuento = venta.ventaDelDescuentoQueViaja,
                 descuentoDeCatalogoId = venta.descuentoDeCatalogoQueViaja,
                 descuentoDeCatalogoPideAprobacion = venta.orderDiscount?.pideAprobacion == true,
                 // f998c8: el motivo del descuento de la cuenta (o la razón de la cortesía de la cuenta), sólo si es del descuento de ahora.

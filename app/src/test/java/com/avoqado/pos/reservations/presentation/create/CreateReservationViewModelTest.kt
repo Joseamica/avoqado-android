@@ -112,4 +112,205 @@ class CreateReservationViewModelTest {
         assertNull(viewModel.slotLoadError.value)
         assertEquals(emptyList<Any>(), viewModel.availableSlots.value)
     }
+
+    // MARK: - D6 · A: «Editar» sin red no sale vacío
+
+    private fun vmEditando(
+        repository: ReservationRepository,
+        estado: SavedStateHandle = SavedStateHandle(mapOf("editingId" to "r1")),
+    ): CreateReservationViewModel {
+        val productsRepository: ProductsRepository = mockk(relaxed = true)
+        val secureStorage: SecureStorage = mockk(relaxed = true)
+        // Un mock relajado no sabe fabricar un `Result` (clase en línea): cada llamada que devuelve uno va resuelta.
+        val customersRepository: CustomersRepository = mockk(relaxed = true)
+        val tablesRepository: TablesRepository = mockk(relaxed = true)
+        val staffRepository: StaffRepository = mockk(relaxed = true)
+        every { productsRepository.products } returns MutableStateFlow(emptyList())
+        every { secureStorage.venueTimezone } returns "America/Mexico_City"
+        coEvery { customersRepository.fetchCustomers() } returns Result.success(emptyList())
+        coEvery { tablesRepository.fetchTables() } returns Result.success(emptyList())
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
+        coEvery { productsRepository.fetchProducts(any()) } returns Unit
+        coEvery { repository.reservationSettings() } returns Result.failure(IllegalStateException("sin ajustes en la prueba"))
+        coEvery { repository.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
+        return CreateReservationViewModel(
+            repository,
+            customersRepository,
+            productsRepository,
+            tablesRepository,
+            staffRepository,
+            mockk(relaxed = true),
+            secureStorage,
+            estado,
+        )
+    }
+
+    @Test
+    fun `editar sin red dice que para editar hace falta internet y Reintentar la vuelve a pedir`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        coEvery { repository.fetchOne("r1") } returnsMany listOf(
+            Result.failure(java.net.UnknownHostException("sin red")),
+            Result.success(
+                com.avoqado.pos.reservations.data.model.Reservation(
+                    id = "r1", venueId = "v", confirmationCode = "X", cancelSecret = "s",
+                    status = com.avoqado.pos.reservations.data.model.ReservationStatus.CONFIRMED,
+                    channel = com.avoqado.pos.reservations.data.model.ReservationChannel.DASHBOARD,
+                    startsAt = "2026-11-20T16:00:00.000Z", endsAt = "2026-11-20T17:00:00.000Z",
+                    duration = 60, createdAt = "x", updatedAt = "x", guestName = "Ana",
+                ),
+            ),
+        )
+        val vm = vmEditando(repository)
+        advanceUntilIdle()
+
+        assertEquals("Sin conexión: para editar necesitas internet. Inténtalo cuando regrese.", vm.editLoadError.value)
+        assertEquals(false, vm.editLoaded.value)
+
+        vm.retryEditLoad()
+        advanceUntilIdle()
+
+        assertNull(vm.editLoadError.value)
+        assertEquals(true, vm.editLoaded.value)
+    }
+
+    @Test
+    fun `editar con otro error dice que no se pudo cargar`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        coEvery { repository.fetchOne("r1") } returns
+            Result.failure(com.avoqado.pos.reservations.data.ReservationApiException(404, "Reserva no encontrada"))
+        val vm = vmEditando(repository)
+        advanceUntilIdle()
+
+        assertEquals("Reserva no encontrada", vm.editLoadError.value)
+        assertEquals(false, vm.editLoaded.value)
+    }
+
+    // MARK: - D6 · B: la llave es del formulario (un segundo «Crear» o «Guardar» no hace otra cita)
+
+    private val reservaParaEditar = com.avoqado.pos.reservations.data.model.Reservation(
+        id = "r1", venueId = "v", confirmationCode = "X", cancelSecret = "s",
+        status = com.avoqado.pos.reservations.data.model.ReservationStatus.CONFIRMED,
+        channel = com.avoqado.pos.reservations.data.model.ReservationChannel.DASHBOARD,
+        startsAt = "2026-11-20T16:00:00.000Z", endsAt = "2026-11-20T17:00:00.000Z",
+        duration = 60, createdAt = "x", updatedAt = "x", guestName = "Ana",
+    )
+
+    @Test
+    fun `dos Guardar del mismo formulario llevan la misma llave, y la llave vive en el estado guardado`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        coEvery { repository.fetchOne("r1") } returns Result.success(reservaParaEditar)
+        val llaves = mutableListOf<String>()
+        coEvery { repository.updateReservation("r1", any(), capture(llaves)) } returnsMany listOf(
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO)),
+            Result.success(reservaParaEditar),
+        )
+        val estado = SavedStateHandle(mapOf("editingId" to "r1"))
+        val vm = vmEditando(repository, estado)
+        advanceUntilIdle()
+
+        vm.submit(); advanceUntilIdle()
+        vm.submit(); advanceUntilIdle()
+
+        assertEquals(2, llaves.size)
+        assertEquals(llaves[0], llaves[1])
+        assertEquals("sobrevive si Android cierra la app en segundo plano", llaves[0], estado.get<String>(CreateReservationViewModel.LLAVE_DEL_FORMULARIO))
+    }
+
+    @Test
+    fun `si la llave ya se uso con otros datos, el siguiente Guardar lleva otra`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        coEvery { repository.fetchOne("r1") } returns Result.success(reservaParaEditar)
+        val llaves = mutableListOf<String>()
+        coEvery { repository.updateReservation("r1", any(), capture(llaves)) } returnsMany listOf(
+            Result.failure(ReservationRepository.LlaveYaUsadaException()),
+            Result.success(reservaParaEditar),
+        )
+        val vm = vmEditando(repository)
+        advanceUntilIdle()
+
+        vm.submit(); advanceUntilIdle()
+        vm.submit(); advanceUntilIdle()
+
+        assertEquals(2, llaves.size)
+        org.junit.Assert.assertNotEquals(llaves[0], llaves[1])
+    }
+
+    // MARK: - Codex A4
+
+    @Test
+    fun `Codex A4 2 - tras Ya se habia mandado con otros datos, el siguiente Crear lleva la misma llave`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        val llaves = mutableListOf<String>()
+        coEvery { repository.createReservation(any(), capture(llaves)) } returnsMany listOf(
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_CREO)),
+            Result.failure(ReservationRepository.LlaveYaUsadaException()),
+            Result.success(reservaParaEditar),
+        )
+        // «Registrar sin cita»: su hora es «ahora», así que nunca es un horario pasado.
+        val vm = vmEditando(repository, SavedStateHandle(mapOf("walkin" to "true")))
+        advanceUntilIdle()
+
+        vm.submit(); advanceUntilIdle() // se pierde la respuesta
+        vm.submit(); advanceUntilIdle() // cambió algo: «Ya se había mandado con otros datos»
+        vm.submit(); advanceUntilIdle() // regresó al dato original: la misma llave, el mismo folio
+
+        assertEquals(3, llaves.size)
+        assertEquals(1, llaves.toSet().size)
+    }
+
+    @Test
+    fun `Codex A5 5 - tras Sobre-agendar, el siguiente Crear sin cambios manda lo mismo con la misma llave`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        val cuerpos = mutableListOf<com.avoqado.pos.reservations.data.model.CreateReservationRequest>()
+        val llaves = mutableListOf<String>()
+        coEvery { repository.createReservation(capture(cuerpos), capture(llaves)) } returnsMany listOf(
+            Result.failure(
+                com.avoqado.pos.reservations.data.ReservationApiException(409, "El horario está lleno", code = "OVER_CAPACITY_CONFIRMATION_REQUIRED"),
+            ),
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_CREO)),
+            Result.success(reservaParaEditar),
+            Result.success(reservaParaEditar),
+        )
+        val vm = vmEditando(repository, SavedStateHandle(mapOf("walkin" to "true")))
+        advanceUntilIdle()
+
+        vm.submit(); advanceUntilIdle()             // «Horario lleno»
+        vm.confirmOverCapacity(); advanceUntilIdle() // «Sobre-agendar»: se pierde la respuesta
+        vm.submit(); advanceUntilIdle()             // «Crear» otra vez, sin tocar nada
+
+        assertEquals(true, cuerpos[1].allowOverCapacity)
+        assertEquals("el mismo cuerpo: el SERVIDOR repite el folio", cuerpos[1], cuerpos[2])
+        assertEquals(llaves[1], llaves[2])
+
+        // Si cambia algo, el permiso ya no vale: el SERVIDOR vuelve a preguntar.
+        vm.update { it.copy(internalNotes = "otra cosa") }
+        vm.submit(); advanceUntilIdle()
+        assertNull(cuerpos[3].allowOverCapacity)
+    }
+
+    @Test
+    fun `Codex A4 9 - Editar con duda ensena la reserva como la tiene el SERVIDOR`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        coEvery { repository.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(internalNotes = "lo que había"))
+        val llaves = mutableListOf<String>()
+        val releida = reservaParaEditar.copy(internalNotes = "lo que guardó otra persona")
+        coEvery { repository.updateReservation("r1", any(), capture(llaves)) } returnsMany listOf(
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO, releida)),
+            Result.success(releida),
+        )
+        val vm = vmEditando(repository)
+        advanceUntilIdle()
+        vm.update { it.copy(internalNotes = "lo que escribí") }
+
+        vm.submit(); advanceUntilIdle()
+
+        assertEquals("lo que guardó otra persona", vm.draft.value.internalNotes)
+        assertEquals(
+            "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora.",
+            vm.result.value?.exceptionOrNull()?.message,
+        )
+        // Lo que se toque ahora es otro cambio, sobre lo que tiene el SERVIDOR: otra llave.
+        vm.submit(); advanceUntilIdle()
+        org.junit.Assert.assertNotEquals(llaves[0], llaves[1])
+    }
 }

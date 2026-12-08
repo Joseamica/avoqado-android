@@ -32,7 +32,7 @@ class ServidorFalso : Dispatcher() {
     var rechazoDeOrden: Int? = null
     /** hz:77672fb6:D2: `externalId` → código con que un INTERMEDIARIO (proxy, límite de peticiones) contesta `/orders` sin llegar al
      *  servidor: JSON propio y SIN `X-Correlation-ID`, que el servidor de verdad pone en cada respuesta. No crea nada. */
-    val rechazosDelCamino = mutableMapOf<String, Int>()
+    val rechazosDelCamino: MutableMap<String, Int> = java.util.concurrent.ConcurrentHashMap() // D2: la prueba lo cambia y MockWebServer lo lee en su hilo
     /** Llaves cuyo `/pay` responde 2xx SIN el pago (identidad desconocida ⇒ la fila queda retenida, no aplicada). */
     val sinIdentidad = mutableSetOf<String>()
     /** Código con que responde `/sync/recovery` (500 persistente, sesión…); null = responde bien. */
@@ -43,7 +43,7 @@ class ServidorFalso : Dispatcher() {
     /** Código con que responden `/pay` y `/fast` (servidor caído para cobros); null = responden bien. */
     var cobrosCaidos: Int? = null
     /** hz:77672fb6:D6: `idempotencyKey` → código con que un intermediario contesta SÓLO el `/pay` de esa venta (sin llegar al servidor). */
-    val rechazosDelCaminoAlCobrar = mutableMapOf<String, Int>()
+    val rechazosDelCaminoAlCobrar: MutableMap<String, Int> = java.util.concurrent.ConcurrentHashMap() // D2: la prueba lo cambia y MockWebServer lo lee en su hilo
     @Synchronized fun de(tipo: String) = peticiones.filter { it.first == tipo }.map { it.second }
     @Synchronized override fun dispatch(request: RecordedRequest): MockResponse {
         val path = request.path!!
@@ -656,7 +656,11 @@ class Q16VentaSinRedTest {
     private fun Q16PrecioCapturadoTest.Fixture.conReloj(reloj: TestCoroutineScheduler): ServidorFalso {
         val falso = ServidorFalso()
         server.dispatcher = falso
-        service.usarContextoDeSincronizacion(UnconfinedTestDispatcher(reloj))
+        // D2 (hz:34b8fc6d:D2): el HTTP también, en el mismo despachador: toda la pasada corre en el hilo de la prueba, que es la única
+        // que mueve el reloj y la red (con el de OkHttp, C28 y C33 fallaban a veces con la máquina cargada).
+        val despachador = UnconfinedTestDispatcher(reloj)
+        service.usarContextoDeSincronizacion(despachador)
+        service.despachadorDeRed = despachador
         service.ahora = { 1_800_000_000_000L + reloj.currentTime }
         return falso
     }
