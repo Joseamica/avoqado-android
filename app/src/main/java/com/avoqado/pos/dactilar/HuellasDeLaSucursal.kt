@@ -134,6 +134,20 @@ class HuellasDeLaSucursal @Inject constructor(
         return true
     }
 
+    /**
+     * El PIN de la «Primera vez» se guarda sólo si la lista vigente TODAVÍA trae [huella] con su revisión (Codex windows r2 #2: una baja
+     * que llegó mientras la persona tecleaba). Bajo el mismo candado que [reemplazar], que poda la cajita: no se cuela entre mirar y guardar.
+     */
+    fun guardarPinSiSigue(venueId: String, huella: HuellaDeLaSucursal, pin: String, quienEntro: QuienEntro, epoca: Long) =
+        synchronized(candado) {
+            val sigue = try {
+                fotoActual(venueId).huellas.any { it.staffVenueId == huella.staffVenueId && it.revision == huella.revision }
+            } catch (e: Exception) {
+                false
+            }
+            if (sigue) cajita.guardarSiEsSuyo(venueId, huella, pin, quienEntro, epoca)
+        }
+
     /** Persona por persona: su puntaje es el MEJOR contra sus plantillas. Compara sólo con la lista de [venueId]. */
     fun identificar(venueId: String, sonda: ByteArray): Identificacion {
         val personas = fotoSegura(venueId).personas   // la foto no cambia: se compara fuera del candado

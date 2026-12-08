@@ -41,6 +41,10 @@ internal class AlmacenEnMemoria : AlmacenDactilar {
 
     override fun epoca(): Long = epocaActual
 
+    override fun soltarOtrasSucursales(venueId: String, epocaEsperada: Long) {
+        if (epocaEsperada == epocaActual) datos.keys.removeAll { LlavesDactilares.esDeOtraSucursal(it, venueId) }
+    }
+
     override fun vaciar() {
         hiloDelVaciado = Thread.currentThread()
         datos.keys.removeAll { !LlavesDactilares.seConserva(it) }   // el lector y el secreto de cada sucursal se quedan

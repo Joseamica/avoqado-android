@@ -156,7 +156,7 @@ class TecladoDelGerenteEnLaEscenaTest {
         val repo = DactilarRepository(sinRed, almacen) { "v1" }
         val sinc = SincronizadorDeHuellas(repo, huellas, almacen, lector, reloj = { 0L }, alcance = alcance)
         val escucha = EscuchaDelDedo(lector, ComparadorDeLaPrueba, huellas, sinc, reloj = { 0L }, alcance = alcance, trabajo = Dispatchers.Default)
-        val dedoAPin = DedoAPin(cajita, sinc)
+        val dedoAPin = DedoAPin(cajita, sinc, huellas)
 
         init {
             almacen.escribir(LlavesDactilares.caja("v1"), "secreto-1")

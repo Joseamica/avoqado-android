@@ -246,4 +246,55 @@ class AlmacenDactilarTest {
         assertEquals("menos el secreto de la caja", "secreto", almacen.leer("caja:v1"))
         assertTrue("la época nunca baja de la que ya estaba en el disco", almacen.epoca() >= 5L)
     }
+
+    // -- ola C (hz:45c542ef:D1) --
+
+    @Test fun `terminarElVaciado termina un vaciado que no llegó al disco en cuanto el disco contesta`() {
+        // Codex windows r2 #4: el sondeo y «Activar» lo llaman antes de rendirse por «vaciado sin confirmar».
+        val p = PreferenciasFalsas().apply { restauraAlFallar = true }
+        val almacen = AlmacenDactilarCifrado { p.prefs }
+        almacen.escribir(LlavesDactilares.lista("v1"), "lista vieja")
+        almacen.escribir(LlavesDactilares.caja("v1"), "secreto")
+        p.commitFalla = true
+        almacen.vaciar()
+
+        almacen.terminarElVaciado()
+        assertFalse("el disco sigue sin contestar", almacen.disponible)
+
+        p.commitFalla = false
+        almacen.terminarElVaciado()
+
+        assertTrue(almacen.disponible)
+        assertNull(p.reiniciar().prefs.getString(LlavesDactilares.lista("v1"), null))
+        assertEquals("secreto", p.reiniciar().prefs.getString(LlavesDactilares.caja("v1"), null))
+    }
+
+    @Test fun `soltarOtrasSucursales borra la lista y la cajita de las demás, y nada con una época vieja`() {
+        // Codex windows r2 #6: al arrancar con sesión no quedan huellas de otra sucursal; el lector y los secretos sí.
+        val p = PreferenciasFalsas()
+        val almacen = AlmacenDactilarCifrado { p.prefs }
+        almacen.escribir(LlavesDactilares.lista("v1"), "lista 1")
+        almacen.escribir(LlavesDactilares.pines("v1"), "pines 1")
+        almacen.escribir(LlavesDactilares.lista("v2"), "lista 2")
+        almacen.escribir(LlavesDactilares.pines("v2"), "pines 2")
+        almacen.escribir(LlavesDactilares.caja("v2"), "secreto 2")
+        almacen.escribir(LlavesDactilares.LECTOR_RUTA, "ruta")
+        val vieja = almacen.epoca()
+        almacen.vaciar()
+        almacen.escribir(LlavesDactilares.lista("v2"), "lista 2")
+
+        almacen.soltarOtrasSucursales("v1", vieja)
+        assertEquals("con una época que ya pasó no borra nada", "lista 2", almacen.leer(LlavesDactilares.lista("v2")))
+
+        almacen.escribir(LlavesDactilares.lista("v1"), "lista 1")
+        almacen.escribir(LlavesDactilares.pines("v2"), "pines 2")
+        almacen.soltarOtrasSucursales("v1", almacen.epoca())
+
+        val disco = p.reiniciar().prefs
+        assertNull(disco.getString(LlavesDactilares.lista("v2"), null))
+        assertNull(disco.getString(LlavesDactilares.pines("v2"), null))
+        assertEquals("lista 1", disco.getString(LlavesDactilares.lista("v1"), null))
+        assertEquals("secreto 2", disco.getString(LlavesDactilares.caja("v2"), null))
+        assertEquals("ruta", disco.getString(LlavesDactilares.LECTOR_RUTA, null))
+    }
 }

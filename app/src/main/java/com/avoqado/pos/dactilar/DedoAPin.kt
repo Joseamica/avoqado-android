@@ -32,21 +32,22 @@ fun DelDedo?.huellaDelPin(): HuellaDelPin? = (this as? DelDedo.MandarPin)?.huell
 class DedoAPin @Inject constructor(
     private val cajita: CajitaDePines,
     private val sincronizador: SincronizadorDeHuellas,
+    private val huellas: HuellasDeLaSucursal,
 ) {
     fun que(venueId: String, h: HuellaDeLaSucursal): DelDedo =
         cajita.pinDe(venueId, h.staffVenueId, h.revision)?.let { DelDedo.MandarPin(it, h) } ?: DelDedo.PrimeraVez(h, cajita.epoca())
 
     /**
      * Lo que se hace con la respuesta del SERVIDOR a un PIN que trajo dedo, igual en «Cambiar usuario» y en la autorización:
-     * - «Primera vez» y entró alguien: se guarda [pin] si [entro] es la persona del dedo, con la época de cuando lo puso. Se guarda
-     *   aunque la hoja ya se esté cerrando (al autorizar o al entrar, la hoja se va sola).
+     * - «Primera vez» y entró alguien: se guarda [pin] si [entro] es la persona del dedo, con la época de cuando lo puso, y si la lista
+     *   todavía trae esa huella con esa revisión. Se guarda aunque la hoja ya se esté cerrando (al autorizar o al entrar, se va sola).
      * - Un PIN de la cajita con `HUELLA_PIN_VIEJO`: [rechazado] corre en [alcance], así el aviso no espera la lista de la sucursal.
      * Cualquier otra respuesta (401, 403, 429, sin red…) no toca la cajita.
      */
     suspend fun alContestar(venueId: String, dedo: DelDedo?, pin: String, entro: QuienEntro?, code: String?, alcance: CoroutineScope) {
         when (dedo) {
             is DelDedo.PrimeraVez -> if (entro != null) {
-                withContext(Dispatchers.IO + NonCancellable) { cajita.guardarSiEsSuyo(venueId, dedo.huella, pin, entro, dedo.epoca) }
+                withContext(Dispatchers.IO + NonCancellable) { huellas.guardarPinSiSigue(venueId, dedo.huella, pin, entro, dedo.epoca) }
             }
             is DelDedo.MandarPin -> if (code == HUELLA_PIN_VIEJO) alcance.launch { rechazado(venueId, dedo.huella, code) }
             null -> Unit

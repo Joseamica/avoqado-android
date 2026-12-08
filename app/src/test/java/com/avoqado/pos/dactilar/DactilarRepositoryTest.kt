@@ -404,6 +404,52 @@ class DactilarRepositoryTest {
         assertEquals("con el almacén sin abrir no se sabe: no cambia", EstadoDeLaCaja.Activada, repo.caja.value)
     }
 
+    // -- ola C (hz:45c542ef:D1) --
+
+    @Test fun `HUELLA_SESION o un 422 que la caja no conoce no vacían, no borran el secreto ni cambian la caja`() = runBlocking {
+        // Codex windows r2 #3: el SERVIDOR rechaza la SESIÓN (es de otra sucursal), no la activación de ESTA caja: «ahora no», como sin red.
+        activada(v1, "s1")
+        almacen.escribir(LlavesDactilares.lista(v1), "lista")
+        almacen.escribir(LlavesDactilares.pines(v1), "pines")
+        repo.revisarCaja(v1)
+        val sesion = "Esta sesión es de otra sucursal: vuelve a entrar."
+        s.contesta(ServidorDeHuellas.rechazo("HUELLA_SESION", sesion))
+        s.contesta(ServidorDeHuellas.rechazo("HUELLA_ALGO_NUEVO", "Algo que esta caja todavía no conoce."))
+        s.contesta(MockResponse().setResponseCode(422).setBody("""{"message":"Sin code."}"""))
+        s.contesta(ServidorDeHuellas.rechazo("HUELLA_SESION", sesion))
+
+        assertEquals("la lista", Rechazo("HUELLA_SESION", sesion), repo.huellas(v1, 3))
+        assertTrue(repo.huellas(v1, 3) is Rechazo)
+        assertTrue(repo.huellas(v1, 3) is Rechazo)
+        assertEquals("activar", Rechazo("HUELLA_SESION", sesion), repo.activarCaja(v1, null))
+        repo.revisarCaja(v1)
+
+        assertEquals("lista", almacen.leer(LlavesDactilares.lista(v1)))
+        assertEquals("pines", almacen.leer(LlavesDactilares.pines(v1)))
+        assertEquals("s1", almacen.leer(LlavesDactilares.caja(v1)))
+        assertEquals(0L, almacen.epoca())
+        assertEquals(EstadoDeLaCaja.Activada, repo.caja.value)
+    }
+
+    @Test fun `Activar termina un vaciado que no llegó al disco y guarda el secreto`() = runBlocking {
+        // Codex windows r2 #4: el archivo estaba ocupado al vaciar y ya no; «Activar» decía «No pude guardar…» hasta reiniciar.
+        val p = PreferenciasFalsas().apply { restauraAlFallar = true }
+        val cifrado = AlmacenDactilarCifrado { p.prefs }
+        cifrado.escribir(LlavesDactilares.lista(v1), "lista vieja")
+        p.commitFalla = true
+        cifrado.vaciar()
+        assertFalse(cifrado.disponible)
+        p.commitFalla = false   // el disco ya contesta
+        val conElDisco = DactilarRepository(s.api(coordinador), cifrado) { sesion }
+        s.contesta(ServidorDeHuellas.bien("""{"activadaAt":"2026-12-07T10:00:00.000Z","secreto":"nuevo"}"""))
+
+        assertEquals(Bien(Unit), conElDisco.activarCaja(v1, "tok"))
+
+        assertEquals("nuevo", cifrado.leer(LlavesDactilares.caja(v1)))
+        assertNull("lo viejo se fue con el vaciado", cifrado.leer(LlavesDactilares.lista(v1)))
+        assertEquals(EstadoDeLaCaja.Activada, conElDisco.caja.value)
+    }
+
     // -- nada sale por un log --
 
     @Test fun `los cuerpos y respuestas con PIN, llave, plantillas o secreto no los imprimen`() {

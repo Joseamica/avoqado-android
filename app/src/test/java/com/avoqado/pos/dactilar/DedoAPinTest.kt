@@ -10,6 +10,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.TimeUnit
 
@@ -26,7 +27,7 @@ class DedoAPinTest {
         override suspend fun capturar(timeoutMs: Long): ImagenDeHuella? = null
     }
     private val sinc = SincronizadorDeHuellas(repo, huellas, almacen, lector, reloj = { 1_000_000L }, alcance = alcance)
-    private val dedo = DedoAPin(cajita, sinc)
+    private val dedo = DedoAPin(cajita, sinc, huellas)
     private val v1 = "v1"
 
     @After
@@ -100,5 +101,37 @@ class DedoAPinTest {
 
         assertEquals("4321", cajita.pinDe(v1, "sv-1", "rev-1"))
         assertNull("tampoco pide la lista", s.servidor.takeRequest(300, TimeUnit.MILLISECONDS))
+    }
+
+    // -- ola C (hz:45c542ef:D1) --
+
+    @Test fun `PrimeraVez no guarda el PIN si mientras se tecleaba la lista nueva ya no trae esa huella`() = runBlocking {
+        // Codex windows r2 #2: el dedo da «Primera vez», el gerente quita su huella y la caja baja la lista nueva, y la persona entra
+        // con su PIN. La entrada con PIN sigue igual; lo que no debe pasar es que la cajita vuelva a guardar el PIN de esa revisión.
+        val h = huella()
+        assertTrue(huellas.reemplazar(v1, 1, listOf(h), 1, almacen.epoca()))
+        val quitada = dedo.que(v1, h) as DelDedo.PrimeraVez
+        assertTrue(huellas.reemplazar(v1, 2, emptyList(), 0, almacen.epoca()))
+
+        dedo.alContestar(v1, quitada, "4321", QuienEntro.Staff("st-1"), null, alcance)
+
+        assertNull(cajita.pinDe(v1, "sv-1", "rev-1"))
+        assertNull(almacen.leer(LlavesDactilares.pines(v1)))
+
+        // Volvió a registrar el dedo (otra revisión): el PIN de la revisión vieja tampoco se guarda.
+        val vieja = dedo.que(v1, h) as DelDedo.PrimeraVez
+        assertTrue(huellas.reemplazar(v1, 3, listOf(huella(revision = "rev-2")), 1, almacen.epoca()))
+        dedo.alContestar(v1, vieja, "4321", QuienEntro.Staff("st-1"), null, alcance)
+        assertNull(almacen.leer(LlavesDactilares.pines(v1)))
+    }
+
+    @Test fun `PrimeraVez guarda el PIN si la lista todavía trae esa huella con esa revisión`() = runBlocking {
+        val h = huella()
+        assertTrue(huellas.reemplazar(v1, 1, listOf(h), 1, almacen.epoca()))
+        val primera = dedo.que(v1, h) as DelDedo.PrimeraVez
+
+        dedo.alContestar(v1, primera, "4321", QuienEntro.Staff("st-1"), null, alcance)
+
+        assertEquals("4321", cajita.pinDe(v1, "sv-1", "rev-1"))
     }
 }

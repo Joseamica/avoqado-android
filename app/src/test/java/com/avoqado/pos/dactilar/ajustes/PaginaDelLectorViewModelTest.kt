@@ -21,6 +21,7 @@ import com.avoqado.pos.dactilar.HuellaDeLaSucursal
 import com.avoqado.pos.dactilar.HuellasDeLaSucursal
 import com.avoqado.pos.dactilar.ImagenDeHuella
 import com.avoqado.pos.dactilar.LectorDeHuellas
+import com.avoqado.pos.dactilar.LlavesDactilares
 import com.avoqado.pos.dactilar.PaginaDePersonas
 import com.avoqado.pos.dactilar.ParametrosDactilares
 import com.avoqado.pos.dactilar.PermisoDeHuella
@@ -714,6 +715,92 @@ class PaginaDelLectorViewModelTest {
         assertEquals("1-2", almacen.leer("lector:ruta"))
         assertEquals("1-2", vm.estado.value.rutaElegida)
         verify { repo.revisarCaja(v1) }
+    }
+
+    // -- ola C (hz:45c542ef:D1) --
+
+    @Test fun `dos elecciones de lector seguidas dejan la última aunque la primera escritura tarde`() {
+        // Codex windows r2 #7: cada toque lanzaba su escritura; la primera, lenta, terminaba al final y dejaba activo el lector A.
+        val entro = java.util.concurrent.CountDownLatch(1)
+        val soltar = java.util.concurrent.CountDownLatch(1)
+        val escritas = java.util.Collections.synchronizedList(mutableListOf<String?>())
+        val lento = object : AlmacenDactilar by almacen {
+            override fun escribir(llave: String, valor: String?): Boolean {
+                if (llave != LlavesDactilares.LECTOR_RUTA) return almacen.escribir(llave, valor)
+                if (valor == "1-2") {
+                    entro.countDown()
+                    soltar.await(5, java.util.concurrent.TimeUnit.SECONDS)   // DPAPI ocupado
+                }
+                return almacen.escribir(llave, valor).also { escritas += valor }
+            }
+        }
+        val vm = PaginaDelLectorViewModel(
+            repo, sinc, huellas, lector, comparador, escucha, lento, conectividad, autorizaciones, roles, sesion,
+            mockk(relaxed = true), Dispatchers.IO,
+        )
+
+        vm.elegirLector("1-2")
+        assertTrue(entro.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        vm.elegirLector("1-4")
+        val limite = System.currentTimeMillis() + 500
+        while (escritas.isEmpty() && System.currentTimeMillis() < limite) Thread.sleep(5)   // la segunda puede ganarle a la primera
+        soltar.countDown()
+        val fin = System.currentTimeMillis() + 5_000
+        while (escritas.size < 2 && System.currentTimeMillis() < fin) Thread.sleep(5)
+
+        assertEquals("1-4", escritas.last())
+        assertEquals("1-4", almacen.leer(LlavesDactilares.LECTOR_RUTA))
+        assertEquals("1-4", vm.estado.value.rutaElegida)
+    }
+
+    @Test fun `el plazo del alta cuenta desde que sale empezar y no desde que llega la respuesta`() {
+        // Codex windows r2 #8: la llave del SERVIDOR vale desde que la emitió; con una respuesta lenta la caja seguía pidiendo tomas.
+        coEvery { repo.empezarAlta(v1, "sv-uno", any(), permiso, any()) } coAnswers {
+            kotlinx.coroutines.delay(60_000L)
+            Bien(alta)
+        }
+        vm.abrir()
+        vm.registrar()
+        vm.elegir(uno)
+        vm.aceptar("1234")
+        assertEquals(PasoDelLector.Empezando, paso)
+        pasaElTiempo(60_000L)
+        assertEquals(Tomas(uno, llevas = 0), paso)
+
+        pasaElTiempo(ParametrosDactilares.PLAZO_DEL_ALTA_MS - 60_000L)
+
+        assertEquals(PasoDelLector.Error(TextosDelLector.SE_VENCIO, puedeReintentar = false), paso)
+        assertFalse("ni PIN ni plantillas en memoria", vm.algoDeLaAltaEnMemoria())
+    }
+
+    @Test fun `vencido el plazo con Reintentar en pantalla se borra todo y Reintentar ya no manda nada`() {
+        // Codex windows r2 #8: tras un corte en «Guardando», «Reintentar» seguía disponible después del plazo, con las tomas en memoria.
+        coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } returns RespuestaDactilar.SinRed
+        hastaLasTomas()
+        seisTomas()
+        assertEquals(PasoDelLector.Error(TextosDelLector.SIN_RED_AL_GUARDAR, puedeReintentar = true), paso)
+
+        pasaElTiempo(ParametrosDactilares.PLAZO_DEL_ALTA_MS)
+        vm.reintentar()
+
+        assertEquals(PasoDelLector.Error("Se venció el registro. Empieza otra vez.", puedeReintentar = false), paso)
+        assertFalse("ni PIN ni plantillas en memoria", vm.algoDeLaAltaEnMemoria())
+        coVerify(exactly = 1) { repo.guardarAlta(any(), any(), any(), any()) }
+    }
+
+    @Test fun `si el plazo vence mientras se guarda y luego no hay red, no ofrece Reintentar`() {
+        coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } coAnswers {
+            kotlinx.coroutines.delay(ParametrosDactilares.PLAZO_DEL_ALTA_MS + 1_000L)
+            RespuestaDactilar.SinRed
+        }
+        hastaLasTomas()
+        seisTomas()
+        assertEquals(PasoDelLector.Guardando, paso)
+
+        pasaElTiempo(ParametrosDactilares.PLAZO_DEL_ALTA_MS + 1_000L)
+
+        assertEquals(PasoDelLector.Error(TextosDelLector.SE_VENCIO, puedeReintentar = false), paso)
+        assertFalse(vm.algoDeLaAltaEnMemoria())
     }
 
     private companion object {

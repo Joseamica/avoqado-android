@@ -363,7 +363,8 @@ class AppState @Inject constructor(
                 // y escribe el archivo cifrado: fuera del hilo de pantalla, y antes de dar la sesión por cerrada (revisión final, menor 4).
                 sincronizadorDeHuellas?.detener()
                 almacenDactilar?.let { almacen -> withContext(Dispatchers.IO) { almacen.vaciar() } }
-                _isLoggedIn.value = false
+                // Codex windows r2 #5: mientras se vaciaba pudo entrar otra persona; a ella no se le apaga la sesión.
+                if (!secureStorage.siSigueLaGeneracion(generacionDelCierre) { _isLoggedIn.value = false }) return@collect
                 notifyDeviceSessionChanged()
             }
         }

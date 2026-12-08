@@ -67,7 +67,8 @@ class SincronizadorDeHuellas internal constructor(
 
     /**
      * Con sesión: una vez al arrancar (aunque no haya lector), al volver la red y cada [ParametrosDactilares.REFRESCO_MS] con el lector
-     * listo; las tres respetan el piso de [pedirAhora]. Otra vez con la misma sucursal no hace nada.
+     * listo; las tres respetan el piso de [pedirAhora]. Antes suelta la lista y la cajita de cualquier otra sucursal. Otra vez con la
+     * misma sucursal no hace nada.
      */
     @Synchronized
     fun arrancar(venueId: String) {
@@ -75,9 +76,12 @@ class SincronizadorDeHuellas internal constructor(
         sondeo?.cancel()
         venueDelSondeo = venueId
         sondeo = alcance.launch {
-            // Al abrir, con su lista guardada: activada aun sin red. Aquí y no en quien llama: en ANDROID es el hilo de pantalla y esto
-            // es lo primero que abre el archivo cifrado (revisión final, menor 4).
-            repo.revisarCaja(venueId)
+            // Codex windows r2 #6: un apagón entre guardar la sesión de esta sucursal y vaciar dejaba las huellas de la anterior. Si
+            // mientras tanto se cambia de sucursal (otra época, u otra sesión), no se suelta nada: la nueva arranca su propio sondeo.
+            // Aquí y no en quien llama: en ANDROID es el hilo de pantalla y esto es lo primero que abre el archivo cifrado (menor 4).
+            val epoca = almacen.epoca()
+            if (repo.esDeLaSesion(venueId)) almacen.soltarOtrasSucursales(venueId, epoca)
+            repo.revisarCaja(venueId)   // al abrir, con su lista guardada: activada aun sin red
             // Al volver la red (Codex windows r1 #3): una baja hecha mientras tanto llega sin esperar al siguiente minuto.
             launch { enLinea.distinctUntilChanged().drop(1).filter { it }.collect { preguntar(venueId) } }
             preguntar(venueId)   // aunque no haya lector: recibe `HUELLA_APARATO` y poda la cajita (revisión final, menor 3)
@@ -120,6 +124,7 @@ class SincronizadorDeHuellas internal constructor(
      */
     suspend fun pedirAhora(venueId: String, forzar: Boolean = false): Boolean = descarga.withLock {
         try {
+            almacen.terminarElVaciado()   // un vaciado que el disco no dejó hacer se reintenta antes de rendirse (Codex windows r2 #4)
             if (!almacen.disponible || !repo.estaActivada(venueId)) return@withLock false
             val t = reloj()
             val ultima = ultimaPregunta

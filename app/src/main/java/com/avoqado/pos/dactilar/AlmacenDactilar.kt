@@ -24,6 +24,10 @@ object LlavesDactilares {
 
     /** Lo que [AlmacenDactilar.vaciar] no borra: el lector y el secreto de cada sucursal. */
     fun seConserva(llave: String) = llave == LECTOR_RUTA || llave.startsWith("caja:")
+
+    /** La lista o la cajita de una sucursal que no es [venueId] (nunca el lector ni un secreto). */
+    fun esDeOtraSucursal(llave: String, venueId: String) =
+        (llave.startsWith("lista:") || llave.startsWith("pines:")) && llave != lista(venueId) && llave != pines(venueId)
 }
 
 /**
@@ -56,6 +60,16 @@ interface AlmacenDactilar {
      * ahí y no se lee). Quien enseña la lista lo dice («No pude guardar las huellas en esta computadora»), no la da por buena.
      */
     val disponible: Boolean get() = true
+
+    /** Si un [vaciar] no llegó al disco, lo intenta otra vez ahora (el sondeo y «Activar», antes de rendirse; Codex windows r2 #4). */
+    fun terminarElVaciado() {}
+
+    /**
+     * Borra la lista y la cajita de toda sucursal que no es [venueId] ([LlavesDactilares.esDeOtraSucursal]), sólo si [epocaEsperada]
+     * sigue siendo la del almacén. Al arrancar con sesión (Codex windows r2 #6): un apagón entre guardar la sesión de otra sucursal y
+     * vaciar dejaba las huellas de la anterior.
+     */
+    fun soltarOtrasSucursales(venueId: String, epocaEsperada: Long) {}
 }
 
 /**
@@ -121,6 +135,27 @@ class AlmacenDactilarCifrado internal constructor(
             epocaActual += 1   // la época sube aunque el disco no conteste: lo que ya venía en camino no escribe
             vaciadoSinConfirmar = true
             vaciarEnElDisco()
+        }
+    }
+
+    override fun terminarElVaciado() {
+        if (vaciadoSinConfirmar) synchronized(candado) { listoParaEscribir() }
+    }
+
+    override fun soltarOtrasSucursales(venueId: String, epocaEsperada: Long) {
+        synchronized(candado) {
+            if (epocaEsperada != epoca() || !listoParaEscribir()) return
+            val quedo = try {
+                val p = prefs() ?: return
+                val ajenas = p.all.keys.filter { LlavesDactilares.esDeOtraSucursal(it, venueId) }
+                if (ajenas.isEmpty()) return
+                val editor = p.edit()
+                ajenas.forEach { editor.remove(it) }
+                editor.commit()
+            } catch (e: Exception) {
+                false
+            }
+            if (!quedo) Log.e(TAG, "No se pudieron soltar las huellas de otras sucursales: se intenta al volver a arrancar")
         }
     }
 

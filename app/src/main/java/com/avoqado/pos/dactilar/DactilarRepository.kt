@@ -171,6 +171,7 @@ class DactilarRepository internal constructor(
         activaciones.withLock { activarYa(venueId, override) }
 
     private suspend fun activarYa(venueId: String, override: String?): RespuestaDactilar<Unit> {
+        almacen.terminarElVaciado()   // un vaciado que el disco no dejó hacer se reintenta antes de rendirse (Codex windows r2 #4)
         if (!almacen.disponible) return NO_SE_PUDO_GUARDAR
         val epoca = almacen.epoca()
         return when (val r = llamar(venueId, mandarSecreto = false) { api.activarCajaDactilar(venueId, override) }) {

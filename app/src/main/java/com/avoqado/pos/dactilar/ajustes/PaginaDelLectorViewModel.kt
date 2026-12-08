@@ -45,6 +45,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Base64
 import javax.inject.Inject
@@ -319,9 +321,19 @@ class PaginaDelLectorViewModel internal constructor(
 
     // MARK: - El lector
 
+    /** Las escrituras de `lector:ruta` van de una en una y cada una guarda la elección MÁS NUEVA (Codex windows r2 #7). */
+    private val guardarLaRuta = Mutex()
+
+    @Volatile
+    private var rutaPorGuardar: String? = null
+
+    /** Dos toques seguidos: gana el último, aunque la primera escritura tarde (DPAPI en WINDOWS, fuera del hilo de pantalla). */
     fun elegirLector(ruta: String) {
         _estado.update { it.copy(rutaElegida = ruta) }
-        viewModelScope.launch(trabajo) { almacen.escribir(LlavesDactilares.LECTOR_RUTA, ruta) }   // DPAPI en WINDOWS
+        rutaPorGuardar = ruta
+        viewModelScope.launch(trabajo) {
+            guardarLaRuta.withLock { rutaPorGuardar?.let { almacen.escribir(LlavesDactilares.LECTOR_RUTA, it) } }
+        }
     }
 
     // MARK: - Activar
@@ -476,16 +488,18 @@ class PaginaDelLectorViewModel internal constructor(
         val permiso = a.permiso ?: return
         val enPantalla = _estado.value.paso as? PasoDelLector.Permiso ?: return
         _estado.update { it.copy(paso = PasoDelLector.Empezando) }
+        a.vencida = false
+        val plazo = contarElPlazo(a)   // desde que SALE «empezar», no desde la respuesta (Codex windows r2 #8)
         viewModelScope.launch(trabajosDeLaAlta) {
             val r = repo.empezarAlta(v, a.persona.staffVenueId, pin, permiso, token)
             a.pin = null   // sólo viaja a «empezar»
             if (alta !== a) return@launch
+            if (r !is RespuestaDactilar.Bien) plazo.cancel()   // no hubo llave: el siguiente «Aceptar» cuenta su propio plazo
             when (r) {
                 is RespuestaDactilar.Bien -> {
                     token = null   // se gastó
                     a.empezada = r.valor
-                    contarElPlazo(a)
-                    tomar(a, aviso = null)
+                    tomar(a, aviso = null)   // si la respuesta tardó más que el plazo, ya no toma
                 }
                 // Un PIN equivocado no gasta la autorización: se queda para el siguiente intento.
                 is RespuestaDactilar.Rechazo -> when (r.code) {
@@ -565,15 +579,17 @@ class PaginaDelLectorViewModel internal constructor(
         _estado.update { e -> (e.paso as? PasoDelLector.Tomas)?.let { e.copy(paso = cambio(it)) } ?: e }
 
     /**
-     * La llave del alta vale [ParametrosDactilares.PLAZO_DEL_ALTA_MS] desde que llegó la respuesta de «empezar» (Codex windows r1 #9). Se
-     * cuenta con `delay`, que no salta si cambian la hora de la PC (nunca `venceAt` contra ese reloj). Al vencer en las tomas, o al volver
-     * a ellas, suelta el lector y borra PIN y plantillas; en «Guardando» o «Reintentar» decide el SERVIDOR.
+     * La llave del alta vale [ParametrosDactilares.PLAZO_DEL_ALTA_MS] desde que SALE la petición de «empezar» (Codex windows r1 #9, r2 #8:
+     * el SERVIDOR la cuenta desde que la emite, y una respuesta lenta ya se comió parte). Se cuenta con `delay`, que no salta si cambian la
+     * hora de la PC (nunca `venceAt` contra ese reloj). Al vencer, ni las tomas ni «Reintentar» siguen: suelta el lector y borra PIN y
+     * plantillas («Se venció el registro. Empieza otra vez.»). Lo que ya va en «Guardando» lo decide el SERVIDOR.
      */
-    private fun contarElPlazo(a: Alta) {
-        viewModelScope.launch(trabajosDeLaAlta) {
-            delay(ParametrosDactilares.PLAZO_DEL_ALTA_MS)
-            a.vencida = true
-            if (alta === a && _estado.value.paso is PasoDelLector.Tomas) terminarConError(TextosDelLector.SE_VENCIO)
+    private fun contarElPlazo(a: Alta): Job = viewModelScope.launch(trabajosDeLaAlta) {
+        delay(ParametrosDactilares.PLAZO_DEL_ALTA_MS)
+        a.vencida = true
+        val p = _estado.value.paso
+        if (alta === a && (p is PasoDelLector.Tomas || (p is PasoDelLector.Error && p.puedeReintentar))) {
+            terminarConError(TextosDelLector.SE_VENCIO)
         }
     }
 
@@ -608,6 +624,7 @@ class PaginaDelLectorViewModel internal constructor(
 
     /** Un solo POST en vuelo: sólo se llega aquí desde las tomas o desde «Reintentar», que antes deja la página en Guardando. */
     private suspend fun guardar(a: Alta, listaVieja: Int) {
+        if (a.vencida) return terminarConError(TextosDelLector.SE_VENCIO)   // la llave ya no vale: no se manda nada
         val empezada = a.empezada ?: return
         val plantillas = a.plantillas ?: return
         val r = repo.guardarAlta(v(), empezada.llave, plantillas, a.version)
@@ -634,6 +651,7 @@ class PaginaDelLectorViewModel internal constructor(
                 sinc.pedirAhora(v(), forzar = true)
                 compararYGuardar(a, listaVieja + 1)   // con las mismas plantillas, contra la lista nueva
             }
+            r is RespuestaDactilar.SinRed && a.vencida -> terminarConError(TextosDelLector.SE_VENCIO)   // venció mientras se guardaba
             r is RespuestaDactilar.SinRed ->   // también HUELLA_REINTENTA: con la misma llave es seguro
                 _estado.update { it.copy(paso = PasoDelLector.Error(TextosDelLector.SIN_RED_AL_GUARDAR, puedeReintentar = true)) }
             r is RespuestaDactilar.SinPermiso -> {

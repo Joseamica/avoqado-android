@@ -302,4 +302,59 @@ class SincronizadorDeHuellasTest {
         esperar("la caja se revisa") { sinc.caja.value == EstadoDeLaCaja.Activada }
         assertFalse("se abrió en el hilo que llamó", Thread.currentThread() in almacen.hilosQueLeyeron)
     }
+
+    // -- ola C (hz:45c542ef:D1) --
+
+    @Test fun `HUELLA_SESION en el sondeo no vacía ni borra el secreto ni cambia la caja`() = runBlocking {
+        // Codex windows r2 #3: la sesión es de otra sucursal (cambió sin red); la activación de esta caja sigue valiendo.
+        cajaCon(3, "a")
+        repo.revisarCaja(v1)
+        s.contesta(ServidorDeHuellas.rechazo("HUELLA_SESION", "Esta sesión es de otra sucursal: vuelve a entrar."))
+
+        assertFalse(sinc.pedirAhora(v1))
+
+        assertEquals(listOf("sv-a"), ids())
+        assertEquals("secreto-1", almacen.leer(LlavesDactilares.caja(v1)))
+        assertEquals(EstadoDeLaCaja.Activada, sinc.caja.value)
+    }
+
+    @Test fun `un vaciado que no llegó al disco se termina en el sondeo y la lista se pide`() = runBlocking {
+        // Codex windows r2 #4: el archivo estaba ocupado al vaciar y luego ya no; el sondeo se rendía hasta reiniciar.
+        val p = PreferenciasFalsas().apply { restauraAlFallar = true }
+        val cifrado = AlmacenDactilarCifrado { p.prefs }
+        cifrado.escribir(LlavesDactilares.caja(v1), "secreto-1")
+        cifrado.escribir(LlavesDactilares.lista(v1), "lista vieja")
+        p.commitFalla = true
+        cifrado.vaciar()
+        assertFalse(cifrado.disponible)
+        p.commitFalla = false   // el disco ya contesta
+        val conElDisco = HuellasDeLaSucursal(cifrado, SinComparar, CajitaDePines(cifrado))
+        val sincConElDisco = SincronizadorDeHuellas(
+            DactilarRepository(s.api(), cifrado) { sesion }, conElDisco, cifrado, lector, reloj = { t }, alcance = alcance,
+        )
+        s.contesta(lista(4, "a"))
+
+        assertTrue(sincConElDisco.pedirAhora(v1))
+
+        assertTrue(cifrado.disponible)
+        assertEquals(listOf("sv-a"), conElDisco.foto(v1).huellas.map { it.staffVenueId })
+        assertEquals(EstadoDeLaLista.Bien, conElDisco.estado.value)
+    }
+
+    @Test fun `al arrancar se sueltan la lista y la cajita de otras sucursales y se quedan el lector y los secretos`() {
+        // Codex windows r2 #6: un apagón entre guardar la sesión de la sucursal nueva y vaciar dejaba las huellas de la anterior.
+        almacen.escribir(LlavesDactilares.lista("v0"), "lista de v0")
+        almacen.escribir(LlavesDactilares.pines("v0"), "pines de v0")
+        almacen.escribir(LlavesDactilares.caja("v0"), "secreto-0")
+        almacen.escribir(LlavesDactilares.LECTOR_RUTA, "1-2")
+        almacen.escribir(LlavesDactilares.lista(v1), "lista de v1")
+
+        sinc.arrancar(v1)
+
+        esperar("se sueltan las de otra sucursal") { almacen.leer(LlavesDactilares.lista("v0")) == null }
+        assertNull(almacen.leer(LlavesDactilares.pines("v0")))
+        assertEquals("secreto-0", almacen.leer(LlavesDactilares.caja("v0")))
+        assertEquals("1-2", almacen.leer(LlavesDactilares.LECTOR_RUTA))
+        assertEquals("lista de v1", almacen.leer(LlavesDactilares.lista(v1)))
+    }
 }

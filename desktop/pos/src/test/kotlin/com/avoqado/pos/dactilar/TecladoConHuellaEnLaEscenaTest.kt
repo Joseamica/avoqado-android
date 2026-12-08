@@ -103,7 +103,7 @@ class TecladoConHuellaEnLaEscenaTest {
         val repo = DactilarRepository(sinRed, almacen) { "v1" }
         val sinc = SincronizadorDeHuellas(repo, huellas, almacen, lector, reloj = { 0L }, alcance = alcance)
         val escucha = EscuchaDelDedo(lector, ComparadorDeLaPrueba, huellas, sinc, reloj = { 0L }, alcance = alcance, trabajo = Dispatchers.Default)
-        val dedoAPin = DedoAPin(cajita, sinc)
+        val dedoAPin = DedoAPin(cajita, sinc, huellas)
 
         init {   // activada, con la lista de la sucursal guardada: como al abrir sin red
             almacen.escribir(LlavesDactilares.caja("v1"), "secreto-1")
