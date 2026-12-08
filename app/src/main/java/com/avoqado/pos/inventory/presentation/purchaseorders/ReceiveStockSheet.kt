@@ -58,6 +58,17 @@ internal fun capturaDe(renglones: List<PurchaseOrderItem>, cantidades: Map<Strin
         }
     }
 
+/**
+ * Lo que queda en el campo «Recibir» tras teclear: sólo dígitos, con tope en lo que falta. El campo se puede dejar VACÍO (cuenta como
+ * 0): antes, al borrarlo volvía a «0» con el cursor delante, y teclear «2» daba «20» o el máximo (hz:b269897f:D12, visto en aparato).
+ */
+internal fun cantidadTecleada(texto: String, falta: Int): String {
+    val digitos = texto.filter { it.isDigit() }
+    if (digitos.isEmpty()) return ""
+    // Más dígitos de los que caben en un Int es más de lo que falta.
+    return (digitos.toIntOrNull() ?: falta).coerceAtMost(falta).toString()
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReceiveStockSheet(
@@ -222,18 +233,11 @@ internal fun ReceiveStockContenido(
             ReceiveItemRow(
                 item = item,
                 maxReceivable = maxReceivable,
-                receivedText = receivedQuantities[item.id] ?: "0",
+                receivedText = receivedQuantities[item.id] ?: "",
                 // Mientras se manda, lo tecleado no cambia (hz:b269897f:D1, Codex r10 #3): al llegar el «entró» la ficha se
                 // cierra, y lo escrito durante el envío se perdía sin aviso.
                 enabled = !isSaving,
-                onReceivedChange = { text ->
-                    // Only allow digits
-                    val filtered = text.filter { it.isDigit() }
-                    val normalized = (filtered.toIntOrNull() ?: 0)
-                        .coerceAtMost(maxReceivable)
-                        .toString()
-                    receivedQuantities[item.id] = normalized
-                },
+                onReceivedChange = { text -> receivedQuantities[item.id] = cantidadTecleada(text, maxReceivable) },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }

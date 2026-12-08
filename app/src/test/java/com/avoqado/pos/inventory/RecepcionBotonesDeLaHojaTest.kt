@@ -1,10 +1,13 @@
 package com.avoqado.pos.inventory
 
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.refresh.RefreshGate
@@ -22,6 +25,7 @@ import com.avoqado.pos.inventory.presentation.purchaseorders.PurchaseOrderDetail
 import com.avoqado.pos.inventory.presentation.purchaseorders.ReceiveStockContenido
 import com.avoqado.pos.inventory.presentation.purchaseorders.SI_SON_LAS_MISMAS
 import com.avoqado.pos.inventory.presentation.purchaseorders.SI_SON_OTRAS_CAPTURA_DE_NUEVO
+import com.avoqado.pos.inventory.presentation.purchaseorders.cantidadTecleada
 import com.avoqado.pos.scale.ScaleSettingsRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -29,6 +33,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -200,5 +205,34 @@ class RecepcionBotonesDeLaHojaTest {
         rule.waitForIdle()
         rule.onNodeWithText("No se registró la entrega").assertDoesNotExist()
         assertNull(vm.recepcionRepetida.value)
+    }
+
+    // hz:b269897f:D12 (visto en aparato): al borrar el campo volvía a «0» con el cursor delante, y teclear «2» daba «20» o el máximo.
+    @Test
+    fun borrarElCampoYTeclearDosDejaDos() {
+        val vm = viewModel()
+        rule.setContent { ReceiveStockContenido(order = orden, viewModel = vm, onDismiss = {}) }
+
+        val harina = rule.onAllNodes(hasSetTextAction())[0]
+        harina.performTextClearance()
+        rule.waitForIdle()
+        harina.performTextInput("2")
+        rule.waitForIdle()
+        harina.assertTextEquals("2")
+
+        // Con el campo de Harina vacío viaja sólo el Azúcar: vacío cuenta como 0.
+        harina.performTextClearance()
+        confirmar()
+        coVerify(exactly = 1) { repository.receivePurchaseOrder("po-1", listOf(diezDeAzucar), false) }
+    }
+
+    @Test
+    fun loTecleadoSonSoloDigitosConTopeEnLoQueFalta() {
+        assertEquals("", cantidadTecleada("", 12))
+        assertEquals("2", cantidadTecleada("2", 12))
+        assertEquals("2", cantidadTecleada("02", 12))
+        assertEquals("12", cantidadTecleada("20", 12))
+        assertEquals("3", cantidadTecleada("3,", 12))
+        assertEquals("12", cantidadTecleada("99999999999999", 12))
     }
 }
