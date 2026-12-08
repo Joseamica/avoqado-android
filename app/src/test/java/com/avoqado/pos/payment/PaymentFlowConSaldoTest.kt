@@ -259,12 +259,16 @@ class PaymentFlowConSaldoTest {
         assertEquals(DesenlaceDeCobro.NoSalio(com.avoqado.pos.pos.presentation.cart.DESCUENTO_DE_CUENTA_PIDE_GERENTE),r)
         assertEquals(0,server.requestCount);assertEquals(0,cleared);assertFalse(cart.isEmpty)
 
-        cart=cart.copy(autorizacionDeCuenta=com.avoqado.pos.pos.data.model.AutorizacionDeCuenta("tok-cuenta",diez.id))
+        cart=cart.copy(autorizacionDeCuenta=com.avoqado.pos.pos.data.model.AutorizacionDeCuenta("tok-cuenta",diez.id,cart.identidadDeVenta,"p100000"))
+        val venta=cart.identidadDeVenta
         server.enqueue(response())
         assertTrue(vm().cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
         val req=server.takeRequest(1,TimeUnit.SECONDS)!!
         assertTrue(req.path!!.endsWith("/gift-cards/pay-new-order"))
-        assertTrue(req.body.readUtf8().contains("\"autorizacionDelDescuento\":\"tok-cuenta\""))
+        val cuerpo=req.body.readUtf8()
+        assertTrue(cuerpo.contains("\"autorizacionDelDescuento\":\"tok-cuenta\""))
+        // D21: el carrito que pidió el PIN viaja con él (el SERVIDOR sólo lo gasta para esa venta).
+        assertTrue(cuerpo.contains("\"ventaDelDescuento\":\"$venta\""))
     }
     /**
      * D15 (Codex r1 #2): `pay-new-order` no lleva el PIN de un gerente. Una venta que regala un producto, de una sesión sin el permiso de
@@ -456,7 +460,7 @@ class PaymentFlowConSaldoTest {
         subject.startPaymentFlow(cart,resumeOrderId="o",origen=com.avoqado.pos.payment.domain.OrigenDelCobro.CUENTA_ABIERTA_DESDE_LA_COPIA)
         val fila=subject.conductaDeSaldo()
         assertFalse(fila.visible);assertFalse(fila.habilitada)
-        assertFalse(subject.abrirSaldoDesdeConsultar(identified) { fail("no abre la hoja del saldo") })
+        assertFalse(subject.abrirSaldoDesdeConsultar(identified, subject.toqueActual) { fail("no abre la hoja del saldo") })
         assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.NoSalio)
         assertEquals(0,server.requestCount)
     }
@@ -469,7 +473,7 @@ class PaymentFlowConSaldoTest {
             subject.startPaymentFlow(cart,resumeOrderId="o",origen=origen)
             val fila=subject.conductaDeSaldo()
             assertFalse("$origen",fila.visible);assertFalse("$origen",fila.habilitada)
-            assertFalse(subject.abrirSaldoDesdeConsultar(identified) { fail("no abre la hoja del saldo") })
+            assertFalse(subject.abrirSaldoDesdeConsultar(identified, subject.toqueActual) { fail("no abre la hoja del saldo") })
             assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.NoSalio)
             assertEquals(0,server.requestCount)
             subject.viewModelScope.cancel()

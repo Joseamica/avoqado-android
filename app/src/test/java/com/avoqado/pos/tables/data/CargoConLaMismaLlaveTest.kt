@@ -1,0 +1,107 @@
+package com.avoqado.pos.tables.data
+
+import com.avoqado.pos.core.data.local.PayloadCache
+import com.avoqado.pos.core.data.local.database.CachedPayloadDao
+import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.core.data.sync.SyncOutbox
+import io.mockk.*
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.*
+import org.junit.Test
+
+/**
+ * hz:6d7988af:D4, la misma llave: «Aplicar» un cobro por servicio en MESAS manda la llave del toque en el POST (`httpOperation`) y, si
+ * la red falla, la cola encola el intent con ESE MISMO id. Así, si el POST sí entró y se perdió la respuesta, el SERVIDOR encuentra su
+ * recibo y el reenvío no vuelve a poner un cargo que la cajera ya quitó (como Square y Stripe: una llave por operación).
+ */
+class CargoConLaMismaLlaveTest {
+    private val venue = "venue-d4"
+    private val aparato = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+
+    private class Mundo(val repo: TableServiceRepository, val api: ApiService, val encolados: MutableList<Triple<String, JsonObject, String>>)
+
+    private fun mundo(deviceId: String = aparato): Mundo {
+        val api = mockk<ApiService>()
+        val encolados = mutableListOf<Triple<String, JsonObject, String>>()
+        val outbox = mockk<SyncOutbox>()
+        every { outbox.deviceId } returns deviceId
+        coEvery { outbox.enqueue(venue, any(), any(), any()) } answers {
+            encolados += Triple(secondArg(), thirdArg(), arg(3))
+            arg(3)
+        }
+        val repo = TableServiceRepository(
+            api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true)), outbox, TableSession(), mockk(relaxed = true), mockk(relaxed = true),
+            coloresDeMesaEnMemoria(),
+        )
+        return Mundo(repo, api, encolados)
+    }
+
+    @Test fun `en linea el POST lleva la llave del toque con la identidad del aparato y no encola nada`() = runTest {
+        val m = mundo()
+        val cuerpo = slot<ApplyServiceChargeRequest>()
+        coEvery { m.api.applyServiceCharge(venue, "orden-1", capture(cuerpo)) } returns SimpleSuccessResponse(success = true)
+        assertTrue(m.repo.applyServiceCharge(venue, "orden-1", "sc-1").isSuccess)
+        val llave = cuerpo.captured.httpOperation!!
+        assertEquals(1, llave.version)
+        assertEquals(aparato, llave.deviceId)
+        assertTrue(Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").matches(llave.id))
+        assertEquals("sc-1", cuerpo.captured.serviceChargeId)
+        assertTrue(m.encolados.isEmpty())
+    }
+
+    @Test fun `P1 la red cae a media llamada - la cola lleva el MISMO id que la llave del POST`() = runTest {
+        val m = mundo()
+        val cuerpo = slot<ApplyServiceChargeRequest>()
+        coEvery { m.api.applyServiceCharge(venue, "orden-1", capture(cuerpo)) } throws java.net.SocketTimeoutException("sin respuesta")
+        assertTrue(m.repo.applyServiceCharge(venue, "orden-1", "sc-1").isSuccess)
+        val (tipo, payload, id) = m.encolados.single()
+        assertEquals("APPLY_SERVICE_CHARGE", tipo)
+        assertEquals(cuerpo.captured.httpOperation!!.id, id)
+        assertEquals("orden-1", payload["orderId"]!!.jsonPrimitive.content)
+        assertEquals("sc-1", payload["serviceChargeId"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `el SERVIDOR contesta 503 «desenlace pendiente» - se encola con la misma llave`() = runTest {
+        val m = mundo()
+        val cuerpo = slot<ApplyServiceChargeRequest>()
+        coEvery { m.api.applyServiceCharge(venue, "orden-1", capture(cuerpo)) } throws
+            retrofit2.HttpException(retrofit2.Response.error<Any>(503, """{"success":false,"code":"OPERATION_OUTCOME_PENDING"}""".toResponseBody()))
+        assertTrue(m.repo.applyServiceCharge(venue, "orden-1", "sc-1").isSuccess)
+        assertEquals(cuerpo.captured.httpOperation!!.id, m.encolados.single().third)
+    }
+
+    @Test fun `dos toques son dos llaves distintas (un toque nuevo nunca se confunde con el reenvio del anterior)`() = runTest {
+        val m = mundo()
+        val cuerpos = mutableListOf<ApplyServiceChargeRequest>()
+        coEvery { m.api.applyServiceCharge(venue, "orden-1", capture(cuerpos)) } returns SimpleSuccessResponse(success = true)
+        m.repo.applyServiceCharge(venue, "orden-1", "sc-1")
+        m.repo.applyServiceCharge(venue, "orden-1", "sc-1")
+        assertNotEquals(cuerpos[0].httpOperation!!.id, cuerpos[1].httpOperation!!.id)
+    }
+
+    @Test fun `un rechazo del SERVIDOR no se encola (400)`() = runTest {
+        val m = mundo()
+        coEvery { m.api.applyServiceCharge(any(), any(), any()) } throws
+            retrofit2.HttpException(retrofit2.Response.error<Any>(400, "{}".toResponseBody()))
+        assertTrue(m.repo.applyServiceCharge(venue, "orden-1", "sc-1").isFailure)
+        assertTrue(m.encolados.isEmpty())
+    }
+
+    @Test fun `aparato sin identidad UUID - el POST va sin llave (como hoy) y la cola sigue funcionando`() = runTest {
+        val m = mundo(deviceId = "no-es-uuid")
+        val cuerpo = slot<ApplyServiceChargeRequest>()
+        coEvery { m.api.applyServiceCharge(venue, "orden-1", capture(cuerpo)) } throws java.net.ConnectException("sin red")
+        assertTrue(m.repo.applyServiceCharge(venue, "orden-1", "sc-1").isSuccess)
+        assertNull(cuerpo.captured.httpOperation)
+        assertEquals("APPLY_SERVICE_CHARGE", m.encolados.single().first)
+    }
+
+    @Test fun `sin llave el cuerpo NO manda httpOperation null (el SERVIDOR lo rechazaria)`() {
+        val json = Json { encodeDefaults = true; explicitNulls = true }
+        assertEquals("""{"serviceChargeId":"sc-1"}""", json.encodeToString(ApplyServiceChargeRequest.serializer(), ApplyServiceChargeRequest("sc-1")))
+    }
+}

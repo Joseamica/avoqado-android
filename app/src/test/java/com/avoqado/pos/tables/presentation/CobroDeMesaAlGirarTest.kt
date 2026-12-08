@@ -109,6 +109,16 @@ class CobroDeMesaAlGirarTest {
     }
 
     @Test
+    fun `D7 v22 r23 #2 - Dividir importe anula los toques pendientes sólo si el anfitrión sale del cobro`() {
+        val plano = { ruta: String -> sinComentarios(leerFuente(ruta)).replace(Regex("""\s+"""), " ") }
+        val flujo = plano(FLUJO)
+        assertTrue(flujo.contains("viewModel.cerrarEntradaDePagoMixto(aperturaDelCobro, anular = false)"))
+        assertTrue(flujo.contains("if (dividir(saldoConfirmadoCents)) viewModel.anularToquesPendientes()"))
+        assertTrue("sin conexión, el mostrador no sale", plano(CHECKOUT).contains("cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false"))
+        assertTrue("la mesa dice que salió", plano(PANTALLA).contains("showSplitImporte = true true }"))
+    }
+
+    @Test
     fun `un Dividir de antes del giro no cierra la apertura restaurada`() {
         val flujo = sinComentarios(leerFuente(FLUJO))
         val dividir = flujo.substringAfter("abrirDividir@{").substringBefore("dividir(saldoConfirmadoCents)")
@@ -187,6 +197,7 @@ class CobroDeMesaAlGirarTest {
         const val PANTALLA = "app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt"
         const val FLUJO = "app/src/main/java/com/avoqado/pos/payment/presentation/PaymentFlowScreen.kt"
         const val FORMAS = "app/src/main/java/com/avoqado/pos/payment/presentation/PaymentMethodSelectionScreen.kt"
+        const val CHECKOUT = "app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt"
         const val VIEW_MODEL = "app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt"
     }
 

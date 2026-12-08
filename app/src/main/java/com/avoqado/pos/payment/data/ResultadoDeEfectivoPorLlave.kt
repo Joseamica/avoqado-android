@@ -87,6 +87,34 @@ internal object ResultadoDeEfectivoPorLlave {
         }.toString())
     }
 
+    /**
+     * hz:f32fb920:D1 (opción A): la lectura `by-key` de un pago de vales en efectivo puro, como si fuera la respuesta del `/pay`. Sólo si
+     * es ESE pago (llave, sucursal, orden, completado, efectivo de cajón, sin tipo de pago del negocio ni reparto de terceros) y sus
+     * importes cuadran; si no, null. Lo que se registró (importe recortado, propina, redondeo, saldo) es del SERVIDOR, nunca lo local.
+     */
+    fun pagoDeVales(body: String, venueId: String, llave: String, orderId: String): OrderRepository.CashPayResult? {
+        val root = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
+        if ((root["success"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull != true) return null
+        val p = root["data"] as? JsonObject ?: return null
+        if (p.texto("idempotencyKey") != llave || p.texto("venueId") != venueId || p.texto("orderId") != orderId ||
+            p.texto("status") != "COMPLETED" || p.texto("method") != "CASH" || p.texto("type") != "REGULAR") return null
+        if (p["tenderTypeId"] != JsonNull || p.containsKey("deliveryCashAllocation")) return null
+        if (p["fundsFlow"] != JsonNull && p.texto("fundsFlow") != "CASH_DRAWER") return null
+        val id = p.texto("paymentId") ?: return null
+        val amount = p.entero("amountCents") ?: return null
+        val tip = p.entero("tipCents") ?: return null
+        val retained = p.entero("cashRetainedCents") ?: return null
+        val redondeo = if (p.containsKey("cashRoundingCents")) p.enteroConSigno("cashRoundingCents")?.takeIf { kotlin.math.abs(it) <= 49 } ?: return null else 0
+        if (amount.toLong() + tip + redondeo != retained.toLong()) return null
+        val saldo = p.entero("remainingBalanceCents") ?: return null
+        val estado = p.texto("orderPaymentStatus")?.takeIf { it in setOf("PAID", "PARTIAL") } ?: return null
+        return OrderRepository.CashPayResult(
+            paymentId = id, receiptAccessKey = null, remainingBalanceCents = saldo, orderPaymentStatus = estado,
+            recordedAmountCents = amount, recordedTipCents = tip, cashRetainedCents = retained,
+            cashRoundingCents = redondeo.takeIf { p.containsKey("cashRoundingCents") },
+        )
+    }
+
     private fun JsonObject.texto(key: String): String? = (get(key) as? JsonPrimitive)
         ?.takeIf { it.isString && it.content.isNotBlank() }?.content
     private fun JsonObject.enteroConSigno(key: String): Int? = (get(key) as? JsonPrimitive)?.takeIf { !it.isString }

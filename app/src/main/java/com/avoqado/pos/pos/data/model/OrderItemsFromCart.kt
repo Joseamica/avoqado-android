@@ -126,6 +126,7 @@ private fun CartItem.toOrderItemRequest(): OrderItemRequest {
         displayedUnitPrice = unitPrice.takeIf { delCatalogo },
         catalogAt = catalogAt.takeIf { delCatalogo },
         adjustedUnitPrice = ajusteQueViaja(),
+        lineaQueVioElCliente = totalPrice.takeUnless { isCortesia },
     )
 }
 

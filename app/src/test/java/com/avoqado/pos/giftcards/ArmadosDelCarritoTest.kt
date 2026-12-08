@@ -20,6 +20,8 @@ class ArmadosDelCarritoTest {
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:defaultCartState" to 1,
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:finalizarVenta" to 1,
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:defaultCartState:CartState" to 1,
+            // D7 (hz:ca384958:D7): el 409 de total corrige precios y descuentos de la MISMA venta y pega el monto del premio (copy).
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarTotalCambiado:_cartState.value =" to 2,
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarVendedores:_cartState.value =" to 1,
             // D9: al cerrar un cobro, la baja del vendedor sólo cambia el vendedor (la venta puede traer un abono).
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarVendedores:defaultCartState" to 2,
@@ -65,6 +67,7 @@ class ArmadosDelCarritoTest {
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:defaultCartState" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:finalizarVenta" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:defaultCartState:CartState" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarTotalCambiado:_cartState.value =" to "conserva / conserva / conserva",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarVendedores:_cartState.value =" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarVendedores:defaultCartState" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:consumePendingTableCobrar:clearCart" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
