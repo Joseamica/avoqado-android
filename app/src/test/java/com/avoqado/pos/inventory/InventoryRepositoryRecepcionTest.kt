@@ -144,7 +144,7 @@ class InventoryRepositoryRecepcionTest {
         // Al abrir la app vuelve en duda; ahora con un envío nuevo de otra orden, sin duda, el 403 lo suelta.
         server.enqueue(error(403, """{"error":"Forbidden","message":"Permiso requerido"}"""))
         otra.receivePurchaseOrder("po-2", dos)
-        recepcion()
+        assertTrue(server.takeRequest(2, TimeUnit.SECONDS)!!.path!!.endsWith("/purchase-orders/po-2/receive"))
         assertNull(otra.recepcionPendiente("po-2"))
         assertEquals(llave, otra.recepcionPendiente("po-1")!!.llave)
     }
@@ -269,11 +269,11 @@ class InventoryRepositoryRecepcionTest {
         val hace3Dias = System.currentTimeMillis() - 3L * 24 * 60 * 60 * 1000
         enDisco = """[{"poId":"po-1","llave":"k-1","items":[{"purchaseOrderItemId":"item-1","receivedQuantity":2,"quantityReceivedBefore":0}],"guardadaEnMillis":$hace3Dias}]"""
 
-        val abierta = nuevoRepo().recepcionesPendientes.value
+        val abierta = nuevoRepo().recepcionPendiente("po-1")!!
 
-        assertEquals("k-1", abierta.getValue("po-1").llave)
-        assertEquals(dos, abierta.getValue("po-1").items)
-        assertTrue(abierta.getValue("po-1").enDuda)
+        assertEquals("k-1", abierta.llave)
+        assertEquals(dos, abierta.items)
+        assertTrue(abierta.enDuda)
     }
 
     // Codex r7 #4: si cancelan la pantalla mientras el aparato guarda el envío, ya no queda un pendiente sin «Confirmar» ni «Recibir».
