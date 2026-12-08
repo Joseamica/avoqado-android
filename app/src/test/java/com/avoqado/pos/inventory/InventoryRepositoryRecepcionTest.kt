@@ -7,6 +7,7 @@ import com.avoqado.pos.inventory.data.LA_ORDEN_CAMBIO_SIN_RECARGA
 import com.avoqado.pos.inventory.data.NO_SUPIMOS_SIN_RECARGA
 import com.avoqado.pos.inventory.data.NO_SUPIMOS_SI_SE_GUARDO
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
+import com.avoqado.pos.inventory.data.RecepcionRepetida
 import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
 import com.avoqado.pos.inventory.data.local.PurchaseOrderEntity
@@ -183,6 +184,7 @@ class InventoryRepositoryRecepcionTest {
             server.enqueue(respuesta)
             // Corta la lectura de la lista ya enviada (en la conexión reusada, DISCONNECT_AT_START contestaría un 200 vacío).
             server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
 
             val inicio = System.nanoTime()
             val r = withTimeoutOrNull(5_000) { repo.receivePurchaseOrder("po-1", dos) }
@@ -191,7 +193,22 @@ class InventoryRepositoryRecepcionTest {
             assertEquals(aviso, r!!.exceptionOrNull()!!.message)
             recepcion()
             lista()
+            laOrden()
         }
+    }
+
+    @Test
+    fun `r16 si falla la lista igual se relee la orden y queda para abrirla`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        server.enqueue(error(500, "{}"))
+        server.enqueue(ordenSola(2))
+        val r = repo.receivePurchaseOrder("po-1", dos)
+        recepcion()
+        lista()
+        laOrden()
+
+        assertEquals(NO_SUPIMOS_SI_SE_GUARDO, r.exceptionOrNull()!!.message)
+        assertEquals(2, repo.purchaseOrders.value.first { it.id == "po-1" }.items.single().receivedQuantity)
     }
 
     @Test
@@ -232,5 +249,52 @@ class InventoryRepositoryRecepcionTest {
         assertFalse(renglon("DAMAGED", 4).cerradoSinMercancia) // la mitad que falta sí se recibe, como en el panel
         assertFalse(renglon("PENDING", 0).cerradoSinMercancia)
         assertFalse(renglon(null, 0).cerradoSinMercancia) // un SERVIDOR viejo no lo manda: como antes
+    }
+
+    // hz:b269897f:D1, founder 8-dic «A»: el SERVIDOR pregunta «¿Son otras?» si la misma cantidad entró hace minutos.
+    private val repetida = """{"message":"¿Son otras?","code":"RECEIVE_LOOKS_REPEATED","details":{"repetidos":[""" +
+        """{"itemId":"item-1","nombre":"Harina","cantidad":2,"unidad":"KILOGRAM","recibidoEn":"2026-12-08T10:00:00.000Z","por":"Ana López"}]}}"""
+
+    @Test
+    fun `D1 la misma cantidad otra vez pregunta Son otras, con quien y cuando, de inmediato y sin releer la orden`() = runBlocking {
+        server.enqueue(error(409, repetida))
+        val antes = server.requestCount
+        // La captura manda «vi 2»: sólo así el SERVIDOR puede preguntar (Codex r21 #4).
+        val r = repo.receivePurchaseOrder("po-1", dos.map { it.copy(quantityReceivedBefore = 2) })
+        // Una sola petición, el envío: la pregunta no espera a la lista ni a la orden (Codex r20 #2).
+        assertEquals(1, server.requestCount - antes)
+        assertTrue(r.exceptionOrNull() is RecepcionRepetida)
+        assertTrue(r.exceptionOrNull()!!.message!!.contains("ya se registraron 2 de Harina, por Ana López."))
+        assertFalse(recepcion().body.readUtf8().contains("confirmarRepetida"))
+    }
+
+    @Test
+    fun `D1 Si llegaron otras manda la confirmacion`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+        server.enqueue(listaCon(4))
+        // Como la manda la hoja: con lo que se vio en el renglón («vi 2») Y la confirmación (Codex r22 #3).
+        assertTrue(repo.receivePurchaseOrder("po-1", dos.map { it.copy(quantityReceivedBefore = 2) }, confirmarRepetida = true).isSuccess)
+        val cuerpo = recepcion().body.readUtf8()
+        assertTrue(cuerpo, cuerpo.contains(""""quantityReceivedBefore":2"""))
+        assertTrue(cuerpo, cuerpo.endsWith(""","confirmarRepetida":true}"""))
+    }
+
+    @Test
+    fun `D1 el texto dice hace cuantos minutos`() {
+        val t = com.avoqado.pos.inventory.data.textoDeRepetida(
+            org.json.JSONObject(repetida),
+            ahoraMs = java.time.Instant.parse("2026-12-08T10:03:10Z").toEpochMilli(),
+        )
+        assertEquals("Hace 3 min ya se registraron 2 de Harina, por Ana López.", t)
+    }
+
+    @Test
+    fun `r22 con muchos renglones repetidos el texto los nombra a todos, uno por linea`() {
+        val uno = { n: Int -> """{"itemId":"i$n","nombre":"Insumo $n","cantidad":1,"recibidoEn":"2026-12-08T10:00:00.000Z"}""" }
+        val t = com.avoqado.pos.inventory.data.textoDeRepetida(
+            org.json.JSONObject("""{"details":{"repetidos":[${(1..5).joinToString(",") { uno(it) }}]}}"""),
+            ahoraMs = java.time.Instant.parse("2026-12-08T10:03:10Z").toEpochMilli(),
+        )
+        assertEquals((1..5).map { "Hace 3 min ya se registraron 1 de Insumo $it." }, t.lines())
     }
 }

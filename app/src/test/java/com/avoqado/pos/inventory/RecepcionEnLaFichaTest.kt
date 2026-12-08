@@ -10,15 +10,19 @@ import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.inventory.data.NO_SUPIMOS_SIN_RECARGA
 import com.avoqado.pos.inventory.data.NO_SUPIMOS_SI_SE_GUARDO
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
+import com.avoqado.pos.inventory.data.RecepcionRepetida
 import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
 import com.avoqado.pos.inventory.domain.StockRefresher
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
+import com.avoqado.pos.inventory.presentation.purchaseorders.capturaDe
 import com.avoqado.pos.scale.ScaleSettingsRepository
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -114,5 +118,89 @@ class RecepcionEnLaFichaTest {
         assertNull(vm.selectedPurchaseOrder.value)
         assertEquals(NO_SUPIMOS_SIN_RECARGA, vm.errorMessage.value)
         assertEquals("", vm.poSearchQuery.value)
+    }
+
+    // Datos que el SERVIDOR sí puede contestar con «¿Son otras?» (primero compara lo que se vio; Codex r20 #4, r21 #4): la orden trae
+    // Harina con 2 recibidos y Azúcar sin recibir, y la captura sale de la hoja con el «Ya recibidos» de cada renglón.
+    private val harina = PurchaseOrderItem(id = "item-1", orderedQuantity = 10, receivedQuantity = 2)
+    private val azucar = PurchaseOrderItem(id = "item-2", orderedQuantity = 10, receivedQuantity = 0)
+    private val ordenDeDos = orden(2).copy(items = listOf(harina, azucar))
+    private val otrasDos = listOf(ReceiveItemRequest(purchaseOrderItemId = "item-1", receivedQuantity = 2, quantityReceivedBefore = 2))
+    private val tresDeAzucar = ReceiveItemRequest(purchaseOrderItemId = "item-2", receivedQuantity = 3, quantityReceivedBefore = 0)
+
+    @Test
+    fun `D1 la captura de la hoja lleva lo que se vio en cada renglon, topa a lo que falta y omite los ceros`() {
+        assertEquals(otrasDos + tresDeAzucar, capturaDe(ordenDeDos.items, mapOf("item-1" to "2", "item-2" to "3")))
+        assertEquals(listOf(tresDeAzucar.copy(receivedQuantity = 10)), capturaDe(ordenDeDos.items, mapOf("item-1" to "", "item-2" to "99")))
+    }
+
+    @Test
+    fun `D1 Son otras deja la hoja abierta y Si llegaron otras manda lo que la hoja tiene en ese momento con la confirmacion`() = runTest(scheduler) {
+        val vm = viewModel()
+        vm.selectPurchaseOrder(ordenDeDos)
+        // Lo tecleado en la hoja: la única captura que existe (Codex r21 #1).
+        val hoja = mutableMapOf("item-1" to "2", "item-2" to "3")
+        coEvery { repository.receivePurchaseOrder("po-1", otrasDos + tresDeAzucar, false) } returns
+            Result.failure(RecepcionRepetida("Hace 3 min…"))
+        coEvery { repository.receivePurchaseOrder("po-1", any(), true) } returns Result.success(Unit)
+        var cerrada = false
+
+        vm.receivePurchaseOrder("po-1", capturaDe(ordenDeDos.items, hoja), onSuccess = { cerrada = true }, onResuelta = { cerrada = true })
+        assertEquals("Hace 3 min…", vm.recepcionRepetida.value!!.texto)
+        assertTrue(!cerrada)
+        assertNull(vm.errorMessage.value)
+
+        // «Sí, llegaron otras», como lo hace la hoja: cierra la pregunta y manda su captura de AHORA.
+        hoja["item-2"] = "1"
+        vm.cerrarRepetida()
+        vm.receivePurchaseOrder(
+            "po-1", capturaDe(ordenDeDos.items, hoja), onSuccess = { cerrada = true }, onResuelta = { cerrada = true }, confirmarRepetida = true,
+        )
+        coVerify(exactly = 1) { repository.receivePurchaseOrder("po-1", otrasDos + tresDeAzucar.copy(receivedQuantity = 1), true) }
+        assertNull(vm.recepcionRepetida.value)
+        assertTrue(cerrada)
+    }
+
+    @Test
+    fun `D1 Volver cierra la pregunta sin tocar la captura ni mandar nada y el encargado pone en cero lo repetido`() = runTest(scheduler) {
+        val vm = viewModel()
+        vm.selectPurchaseOrder(ordenDeDos)
+        val hoja = mutableMapOf("item-1" to "2", "item-2" to "3")
+        coEvery { repository.receivePurchaseOrder("po-1", otrasDos + tresDeAzucar, false) } returns Result.failure(RecepcionRepetida("Hace 3 min…"))
+        var cerrada = false
+
+        vm.receivePurchaseOrder("po-1", capturaDe(ordenDeDos.items, hoja), onSuccess = { cerrada = true }, onResuelta = { cerrada = true })
+        // «Volver», como lo hace la hoja: sólo cierra la pregunta.
+        vm.cerrarRepetida()
+
+        assertNull(vm.recepcionRepetida.value)
+        assertTrue(!cerrada)
+        assertEquals(ordenDeDos, vm.selectedPurchaseOrder.value)
+        // La captura sigue entera y nada viajó solo (Codex r17 a r21).
+        assertEquals(otrasDos + tresDeAzucar, capturaDe(ordenDeDos.items, hoja))
+        coVerify(exactly = 1) { repository.receivePurchaseOrder(any(), any(), any()) }
+        // ENCARGADO pone la Harina en 0: la siguiente «Confirmar recepcion» manda sólo el Azúcar.
+        hoja["item-1"] = "0"
+        assertEquals(listOf(tresDeAzucar), capturaDe(ordenDeDos.items, hoja))
+    }
+
+    @Test
+    fun `r20 con una recepcion en camino la hoja sigue bloqueada y no se abre otra aunque otra operacion termine de guardar`() = runTest(scheduler) {
+        val vm = viewModel()
+        vm.selectPurchaseOrder(ordenDeDos)
+        val respuesta = CompletableDeferred<Result<Unit>>()
+        coEvery { repository.receivePurchaseOrder("po-1", otrasDos, false) } coAnswers { respuesta.await() }
+        coEvery { repository.updatePurchaseOrderStatus("po-2", "SENT") } returns Result.success(Unit)
+
+        vm.receivePurchaseOrder("po-1", otrasDos)
+        assertTrue(vm.recibiendo.value)
+        // Otra operación termina y apaga el «Guardando» general: la recepción sigue en camino; la hoja y «Recibir mercancía» siguen apagados.
+        vm.updatePurchaseOrderStatus("po-2", "SENT")
+        assertTrue(!vm.isSaving.value)
+        assertTrue(vm.recibiendo.value)
+
+        respuesta.complete(Result.failure(RecepcionRepetida("Hace 3 min…")))
+        assertTrue(!vm.recibiendo.value)
+        assertEquals("Hace 3 min…", vm.recepcionRepetida.value!!.texto)
     }
 }

@@ -41,6 +41,23 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 // MARK: - Receive Stock Sheet
 
+internal const val SI_SON_LAS_MISMAS = "Si son las mismas, toca «Volver» y pon ese renglón en 0."
+
+/** Lo que dice la ficha si «¿Son otras?» llegó con la hoja ya cerrada: ahí no hay captura que confirmar (Codex r22 #2). */
+internal const val SI_SON_OTRAS_CAPTURA_DE_NUEVO = "Si son otras, abre «Recibir mercancía» y captúralas de nuevo."
+
+/** Lo que la hoja manda: los renglones con cantidad, topada a lo que falta, y el «Ya recibidos» que se vio en cada uno. */
+internal fun capturaDe(renglones: List<PurchaseOrderItem>, cantidades: Map<String, String>): List<ReceiveItemRequest> =
+    renglones.mapNotNull { item ->
+        val falta = (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0)
+        val qty = (cantidades[item.id]?.toIntOrNull() ?: 0).coerceAtMost(falta)
+        if (qty > 0) {
+            ReceiveItemRequest(purchaseOrderItemId = item.id, receivedQuantity = qty, quantityReceivedBefore = item.receivedQuantity)
+        } else {
+            null
+        }
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReceiveStockSheet(
@@ -48,7 +65,27 @@ fun ReceiveStockSheet(
     viewModel: InventoryViewModel,
     onDismiss: () -> Unit,
 ) {
-    val isSaving by viewModel.isSaving.collectAsState()
+    AvoqadoModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        com.avoqado.pos.designsystem.components.ImmersiveWindow()
+        ReceiveStockContenido(order = order, viewModel = viewModel, onDismiss = onDismiss)
+    }
+}
+
+/** Lo de adentro de la hoja, con sus ventanas. Aparte de la hoja para que las pruebas toquen sus botones de verdad (Codex r22 #3). */
+@Composable
+internal fun ReceiveStockContenido(
+    order: PurchaseOrder,
+    viewModel: InventoryViewModel,
+    onDismiss: () -> Unit,
+) {
+    // La hoja se bloquea mientras SU recepción viaja, aunque otra operación apague el «Guardando» general (Codex r21 #1).
+    val guardando by viewModel.isSaving.collectAsState()
+    val recibiendo by viewModel.recibiendo.collectAsState()
+    val isSaving = guardando || recibiendo
 
     // La orden tal como se vio al abrir la hoja: sus «Ya recibidos» viajan como `quantityReceivedBefore`. Si la orden se
     // recarga con la hoja abierta, lo que se ve y lo que se manda no cambian (hz:b269897f:D1).
@@ -65,145 +102,162 @@ fun ReceiveStockSheet(
         }
     }
 
-    if (invSheetError != null) {
-        AvoqadoDialog(
-            title = "No se pudo completar",
-            description = invSheetError ?: "",
-            onDismiss = { viewModel.clearErrorMessage() },
-            actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { viewModel.clearErrorMessage() })
-            },
-            content = {},
-        )
-    }
-
-    AvoqadoModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
-        com.avoqado.pos.designsystem.components.ImmersiveWindow()
-        Column(
-            modifier = Modifier
-                // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
-                // a su ventana, asi que el ajuste va en el contenido.
-                .imePadding()
-                .fillMaxWidth()
-                .padding(AvoqadoTheme.spacing.lg)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            Text(
-                text = "Recibir mercancia",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
+    // «¿Son otras?» (hz:b269897f:D1, founder 8-dic «A»): el SERVIDOR vio esa misma cantidad hace minutos. Nada entró.
+    // La ventana es como la de Square al recibir (vista el 8-dic; founder 8-dic tras r21): «Sí, llegaron otras» manda la captura de la
+    // hoja con la confirmación y «Volver» sólo cierra la ventana. La captura NUNCA la toca la ventana: si eran las mismas, ENCARGADO
+    // pone ese renglón en 0. Una pregunta que quedó de otra hoja se olvida al abrir ésta (Codex r17 #1, r19 #1).
+    val repetida by viewModel.recepcionRepetida.collectAsState()
+    val enviar = { confirmarRepetida: Boolean ->
+        val items = capturaDe(renglones, receivedQuantities)
+        if (items.isNotEmpty()) {
+            viewModel.receivePurchaseOrder(
+                poId = foto.id,
+                items = items,
+                onSuccess = { onDismiss() },
+                onResuelta = { onDismiss() },
+                confirmarRepetida = confirmarRepetida,
             )
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxs))
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.cerrarRepetida() }
+    repetida?.takeIf { it.poId == foto.id }?.let { r ->
+        AvoqadoDialog(
+            title = "¿Son otras?",
+            onDismiss = { viewModel.cerrarRepetida() },
+            // Los dos botones van en la zona fija de la ventana: siempre a la vista, también en horizontal, con letra grande o nombres
+            // largos (Codex r19 #3, r20 #3, r21 #3).
+            actionButton = {
+                Column {
+                    PrimaryButton(
+                        text = "Sí, llegaron otras",
+                        // Manda lo que la hoja tiene AHORA, con la confirmación y un número de envío nuevo.
+                        onClick = {
+                            viewModel.cerrarRepetida()
+                            enviar(true)
+                        },
+                        fullWidth = true,
+                    )
+                    androidx.compose.material3.TextButton(
+                        onClick = { viewModel.cerrarRepetida() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Volver") }
+                }
+            },
+        ) {
+            // El texto es lo único que cede espacio, y se desplaza.
             Text(
-                text = foto.supplierName,
+                text = r.texto + "\n\n" + SI_SON_LAS_MISMAS,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.verticalScroll(rememberScrollState()),
             )
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
-
-            // Table header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(
-                        horizontal = AvoqadoTheme.spacing.md,
-                        vertical = AvoqadoTheme.spacing.sm,
-                    ),
-            ) {
-                Text(
-                    text = "Artículo",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "Pedido",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
-                )
-                Text(
-                    text = "Recibir",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
-                )
-            }
-
-            // Item rows
-            renglones.forEach { item ->
-                val maxReceivable = (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0)
-                ReceiveItemRow(
-                    item = item,
-                    maxReceivable = maxReceivable,
-                    receivedText = receivedQuantities[item.id] ?: "0",
-                    // Mientras se manda, lo tecleado no cambia (hz:b269897f:D1, Codex r10 #3): al llegar el «entró» la ficha se
-                    // cierra, y lo escrito durante el envío se perdía sin aviso.
-                    enabled = !isSaving,
-                    onReceivedChange = { text ->
-                        // Only allow digits
-                        val filtered = text.filter { it.isDigit() }
-                        val normalized = (filtered.toIntOrNull() ?: 0)
-                            .coerceAtMost(maxReceivable)
-                            .toString()
-                        receivedQuantities[item.id] = normalized
-                    },
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            }
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
-
-            // Confirm button
-            PrimaryButton(
-                text = if (isSaving) "Enviando..." else "Confirmar recepcion",
-                onClick = {
-                    if (!foto.canReceiveStock) {
-                        viewModel.showError("La orden debe estar enviada antes de recibir mercancía")
-                        return@PrimaryButton
-                    }
-                    val receiveItems = renglones.mapNotNull { item ->
-                        val maxReceivable = (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0)
-                        val qty = (receivedQuantities[item.id]?.toIntOrNull() ?: 0)
-                            .coerceAtMost(maxReceivable)
-                        if (qty > 0) {
-                            ReceiveItemRequest(
-                                purchaseOrderItemId = item.id,
-                                receivedQuantity = qty,
-                                quantityReceivedBefore = item.receivedQuantity,
-                            )
-                        } else {
-                            null
-                        }
-                    }
-                    if (receiveItems.isNotEmpty()) {
-                        viewModel.receivePurchaseOrder(
-                            poId = foto.id,
-                            items = receiveItems,
-                            onSuccess = { onDismiss() },
-                            onResuelta = { onDismiss() },
-                        )
-                    }
-                },
-                enabled = !isSaving && receivedQuantities.values.any {
-                    (it.toIntOrNull() ?: 0) > 0
-                } && foto.canReceiveStock,
-                isLoading = isSaving,
-                fullWidth = true,
-            )
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
         }
+    }
+
+    if (invSheetError != null) {
+        // El mismo aviso que el de la ficha: el texto se desplaza y «Entendido» queda fijo (Codex r24 #1).
+        AvisoDeLaFicha(titulo = "No se pudo completar", texto = invSheetError ?: "", onCerrar = { viewModel.clearErrorMessage() })
+    }
+
+    Column(
+        modifier = Modifier
+            // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
+            // a su ventana, asi que el ajuste va en el contenido.
+            .imePadding()
+            .fillMaxWidth()
+            .padding(AvoqadoTheme.spacing.lg)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Text(
+            text = "Recibir mercancia",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxs))
+        Text(
+            text = foto.supplierName,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
+
+        // Table header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(
+                    horizontal = AvoqadoTheme.spacing.md,
+                    vertical = AvoqadoTheme.spacing.sm,
+                ),
+        ) {
+            Text(
+                text = "Artículo",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "Pedido",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
+            )
+            Text(
+                text = "Recibir",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
+            )
+        }
+
+        // Item rows
+        renglones.forEach { item ->
+            val maxReceivable = (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0)
+            ReceiveItemRow(
+                item = item,
+                maxReceivable = maxReceivable,
+                receivedText = receivedQuantities[item.id] ?: "0",
+                // Mientras se manda, lo tecleado no cambia (hz:b269897f:D1, Codex r10 #3): al llegar el «entró» la ficha se
+                // cierra, y lo escrito durante el envío se perdía sin aviso.
+                enabled = !isSaving,
+                onReceivedChange = { text ->
+                    // Only allow digits
+                    val filtered = text.filter { it.isDigit() }
+                    val normalized = (filtered.toIntOrNull() ?: 0)
+                        .coerceAtMost(maxReceivable)
+                        .toString()
+                    receivedQuantities[item.id] = normalized
+                },
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+
+        // Confirm button
+        PrimaryButton(
+            text = if (isSaving) "Enviando..." else "Confirmar recepcion",
+            onClick = {
+                if (!foto.canReceiveStock) {
+                    viewModel.showError("La orden debe estar enviada antes de recibir mercancía")
+                    return@PrimaryButton
+                }
+                enviar(false)
+            },
+            enabled = !isSaving && receivedQuantities.values.any {
+                (it.toIntOrNull() ?: 0) > 0
+            } && foto.canReceiveStock,
+            isLoading = isSaving,
+            fullWidth = true,
+        )
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
     }
 }
 

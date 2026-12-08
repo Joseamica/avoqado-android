@@ -19,6 +19,7 @@ import com.avoqado.pos.inventory.data.InventoryCountSyncCoordinator
 import com.avoqado.pos.inventory.data.ResultadoDeCierreCoordinado
 import com.avoqado.pos.inventory.data.ConflictoRevision
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
+import com.avoqado.pos.inventory.data.RecepcionRepetida
 import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.data.ResultadoDeAvanceCoordinado
@@ -515,20 +516,45 @@ class InventoryViewModel @Inject constructor(
     // MARK: - Receive Purchase Order
 
     /** Un toque a la vez: mientras una recepción viaja, otro toque no hace nada (no basta con apagar el botón). */
-    private var recepcionEnVuelo = false
+    // Una recepción en camino. Es propia de la recepción: el «Guardando» general lo apaga cualquier otra operación (una transferencia)
+    // y dejaba abrir otra hoja antes de la respuesta, que luego recibía la pregunta de la captura anterior (Codex r20 #1).
+    private val _recibiendo = MutableStateFlow(false)
+    val recibiendo: StateFlow<Boolean> = _recibiendo.asStateFlow()
+
+    /**
+     * La recepción que el SERVIDOR cree repetida, esperando «Sí, llegaron otras» o «Ver lo que ya se recibió» (hz:b269897f:D1). Sólo
+     * lleva la pregunta: la captura vive en UN lugar, la hoja, y «Sí, llegaron otras» manda lo que la hoja tiene en ese momento
+     * (Codex r19 #1, r20 #1, r21 #1: una copia de la captura guardada aquí podía no ser la que ENCARGADO tenía a la vista).
+     */
+    data class RepetidaPorConfirmar(
+        val poId: String,
+        val texto: String,
+    )
+
+    private val _recepcionRepetida = MutableStateFlow<RepetidaPorConfirmar?>(null)
+    val recepcionRepetida: StateFlow<RepetidaPorConfirmar?> = _recepcionRepetida.asStateFlow()
+
+    /**
+     * Cerrar la pregunta: con la X, con «Volver» (la captura de la hoja queda como estaba), con «Sí, llegaron otras» (la hoja manda su
+     * captura con la confirmación) o al abrir otra hoja. Aquí no se manda ni se cambia nada (Codex r17 a r21).
+     */
+    fun cerrarRepetida() {
+        _recepcionRepetida.value = null
+    }
 
     fun receivePurchaseOrder(
         poId: String,
         items: List<ReceiveItemRequest>,
         onSuccess: () -> Unit = {},
         onResuelta: () -> Unit = {},
+        confirmarRepetida: Boolean = false,
     ) {
-        if (recepcionEnVuelo) return
-        recepcionEnVuelo = true
+        if (_recibiendo.value) return
+        _recibiendo.value = true
         viewModelScope.launch {
             _isSaving.value = true
             try {
-                val result = repository.receivePurchaseOrder(poId, items)
+                val result = repository.receivePurchaseOrder(poId, items, confirmarRepetida)
                 result.onSuccess {
                     Log.d(TAG, "✅ PO received: $poId")
                     // Refresh the selected PO to reflect updated quantities
@@ -539,7 +565,10 @@ class InventoryViewModel @Inject constructor(
                     onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "❌ Receive PO failed: ${e.message}")
-                    if (e is RecepcionYaResuelta) {
+                    if (e is RecepcionRepetida) {
+                        _recepcionRepetida.value =
+                            RepetidaPorConfirmar(poId, e.message.orEmpty())
+                    } else if (e is RecepcionYaResuelta) {
                         // «La orden cambió» o no se supo si entró. Con la orden releída, la ficha se queda en ELLA, al día, y el aviso sale
                         // en una ventana que hay que cerrar antes de volver a «Recibir» (hz:b269897f:D1, Codex r15 #2 y #6: en la lista
                         // salía como snackbar, podía llegar con la orden ya reabierta y el buscador podía esconderla). Sin releerla, a la
@@ -557,7 +586,7 @@ class InventoryViewModel @Inject constructor(
                 }
             } finally {
                 _isSaving.value = false
-                recepcionEnVuelo = false
+                _recibiendo.value = false
             }
         }
     }

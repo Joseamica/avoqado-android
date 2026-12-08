@@ -113,7 +113,37 @@ const val NO_SUPIMOS_SIN_RECARGA =
 @Serializable
 private data class ReceivePORequest(
     val items: List<ReceiveItemRequest>,
+    /** «Sí, llegaron otras» tras el 409 `RECEIVE_LOOKS_REPEATED` (hz:b269897f:D1). `null` se omite. */
+    val confirmarRepetida: Boolean? = null,
 )
+
+/**
+ * El SERVIDOR vio esa MISMA cantidad recibida hace minutos en el renglón y pregunta «¿Son otras?» (409 `RECEIVE_LOOKS_REPEATED`,
+ * hz:b269897f:D1, founder 8-dic «A»). No entró nada: la hoja sigue con lo capturado y ENCARGADO elige.
+ */
+class RecepcionRepetida(message: String) : Exception(message)
+
+/**
+ * «Hace 3 min ya se registraron 2 de Harina, por Ana López.», un renglón por línea y TODOS: con «Volver», ENCARGADO pone en 0 los que
+ * eran los mismos, y no puede quitar un renglón que la ventana no nombró (Codex r22 #1). El texto de la ventana se desplaza.
+ */
+internal fun textoDeRepetida(delServidor: org.json.JSONObject, ahoraMs: Long = System.currentTimeMillis()): String {
+    val lista = delServidor.optJSONObject("details")?.optJSONArray("repetidos") ?: delServidor.optJSONArray("repetidos")
+    val lineas = (0 until (lista?.length() ?: 0)).mapNotNull { i ->
+        val r = lista!!.optJSONObject(i) ?: return@mapNotNull null
+        val cuando = runCatching { java.time.Instant.parse(r.optString("recibidoEn")).toEpochMilli() }.getOrNull()
+        val minutos = cuando?.let { ((ahoraMs - it) / 60_000).coerceAtLeast(1) }
+        val cantidad = r.optDouble("cantidad").let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }
+        val por = r.optString("por").takeIf { it.isNotBlank() && it != "null" }
+        buildString {
+            append(if (minutos != null) "Hace $minutos min" else "Hace poco")
+            append(" ya se registraron $cantidad de ${r.optString("nombre", "este artículo")}")
+            if (por != null) append(", por $por")
+            append(".")
+        }
+    }
+    return lineas.joinToString("\n").ifBlank { delServidor.optString("message", "Hace poco ya se recibió esa misma cantidad.") }
+}
 
 @Serializable
 data class CreateTransferRequest(
@@ -1048,7 +1078,9 @@ class InventoryRepository @Inject constructor(
      * abrirla es la orden con `success: true`, no la lista: un 200 `{}` de la lista contaba como recargada (Codex r14 #7).
      */
     private suspend fun releerLaOrden(base: String, poId: String): Boolean {
-        if (fetchPurchaseOrders().isFailure) return false
+        // La orden se relee aunque falle la lista (Codex r16 #5): la lista puede fallar por OTRA orden que no se deja leer, y esta
+        // orden quedaría sin poderse abrir. Si llega, va arriba de la lista.
+        fetchPurchaseOrders()
         return try {
             val body = withContext(Dispatchers.IO) {
                 client.newCall(Request.Builder().url("$base/purchase-orders/$poId").build()).execute().use { r ->
@@ -1076,6 +1108,7 @@ class InventoryRepository @Inject constructor(
     suspend fun receivePurchaseOrder(
         poId: String,
         items: List<ReceiveItemRequest>,
+        confirmarRepetida: Boolean = false,
     ): Result<Unit> {
         val base = venueBaseUrl()
             ?: return Result.failure(Exception("No venue selected"))
@@ -1085,7 +1118,7 @@ class InventoryRepository @Inject constructor(
         return try {
             val requestBody = json.encodeToString(
                 ReceivePORequest.serializer(),
-                ReceivePORequest(items = items),
+                ReceivePORequest(items = items, confirmarRepetida = true.takeIf { confirmarRepetida }),
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
@@ -1124,6 +1157,12 @@ class InventoryRepository @Inject constructor(
             // orden al día (hz:b269897f:D1, como NetSuite y Business Central).
             if (delServidor.optString("code") == "RECEIVE_ORDER_CHANGED") {
                 return releerLaOrden(base, poId).let { Result.failure(RecepcionYaResuelta(if (it) LA_ORDEN_CAMBIO else LA_ORDEN_CAMBIO_SIN_RECARGA, it)) }
+            }
+            // «¿Son otras?»: no entró nada y la pregunta sale YA, sin releer la orden (Codex r20 #2: la relectura la retrasaba). Sólo
+            // sale si el «Ya recibidos» de cada renglón mandado es el del SERVIDOR, así que la hoja ya está al día en ellos; otro
+            // renglón atrasado choca con «La orden cambió» cuando se capture.
+            if (delServidor.optString("code") == "RECEIVE_LOOKS_REPEATED") {
+                return Result.failure(RecepcionRepetida(textoDeRepetida(delServidor)))
             }
             // Cualquier otro rechazo del SERVIDOR: no entró; la hoja sigue abierta con lo capturado y el motivo.
             Result.failure(Exception(extractApiMessage(body, fallback = "Error al recibir mercancía ($code)")))

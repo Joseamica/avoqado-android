@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,7 +49,10 @@ fun PurchaseOrderDetailView(
 ) {
     var showReceiveSheet by remember { mutableStateOf(false) }
     val isSaving by viewModel.isSaving.collectAsState()
+    // Con una recepción en camino no se abre otra hoja: su respuesta es de la captura que la mandó (Codex r20 #1).
+    val recibiendo by viewModel.recibiendo.collectAsState()
     val error by viewModel.errorMessage.collectAsState()
+    val repetida by viewModel.recepcionRepetida.collectAsState()
 
     // Receive stock bottom sheet
     if (showReceiveSheet) {
@@ -56,17 +61,17 @@ fun PurchaseOrderDetailView(
             viewModel = viewModel,
             onDismiss = { showReceiveSheet = false },
         )
+    } else if (repetida?.poId == order.id) {
+        // La hoja se cerró a medio envío y el SERVIDOR contestó «¿Son otras?»: aquí ya no hay captura que confirmar, así que se dice
+        // que la entrega NO se registró y cómo volver a capturarla (Codex r22 #2). Antes el rechazo llegaba sin aviso.
+        AvisoDeLaFicha(
+            titulo = "No se registró la entrega",
+            texto = repetida?.texto.orEmpty() + "\n\n" + SI_SON_OTRAS_CAPTURA_DE_NUEVO,
+            onCerrar = { viewModel.cerrarRepetida() },
+        )
     } else if (error != null) {
         // Con la hoja cerrada, la respuesta se enseña aquí (hz:b269897f:D1, Codex r9 #5).
-        AvoqadoDialog(
-            title = "No se pudo completar",
-            description = error ?: "",
-            onDismiss = { viewModel.clearErrorMessage() },
-            actionButton = {
-                PrimaryButton(text = "Entendido", fullWidth = true, onClick = { viewModel.clearErrorMessage() })
-            },
-            content = {},
-        )
+        AvisoDeLaFicha(titulo = "No se pudo completar", texto = error ?: "", onCerrar = { viewModel.clearErrorMessage() })
     }
 
     Column(
@@ -239,7 +244,7 @@ fun PurchaseOrderDetailView(
                         PrimaryButton(
                             text = "Recibir mercancía",
                             onClick = { showReceiveSheet = true },
-                            isLoading = isSaving,
+                            isLoading = isSaving || recibiendo,
                         )
                     }
                 }
@@ -311,6 +316,27 @@ private fun InfoCard(
             text = label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+
+/**
+ * Un aviso de la ficha con la hoja ya cerrada. Su texto cede espacio y se desplaza; «Entendido» queda fijo y a la vista aunque el
+ * texto sea largo o la letra grande (Codex r23 #2 y r24 #1). Todo aviso de esta ficha sale por aquí.
+ */
+@Composable
+internal fun AvisoDeLaFicha(titulo: String, texto: String, onCerrar: () -> Unit) {
+    AvoqadoDialog(
+        title = titulo,
+        onDismiss = onCerrar,
+        actionButton = { PrimaryButton(text = "Entendido", fullWidth = true, onClick = onCerrar) },
+    ) {
+        Text(
+            text = texto,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.verticalScroll(rememberScrollState()),
         )
     }
 }
