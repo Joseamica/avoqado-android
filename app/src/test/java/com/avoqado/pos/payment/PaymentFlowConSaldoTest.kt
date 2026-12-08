@@ -345,7 +345,10 @@ class PaymentFlowConSaldoTest {
         cart=cart.copy(items=cart.items+cafeEnLaCuenta()+CartItem(id="pan",type=CartItemType.ProductItem("p-pan"),name="Pan",unitPrice=2000),
             pendingStampReward=combo)
         server.enqueue(response())
-        assertTrue(vm().cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        // Con un combo el saldo paga la cuenta completa en un solo pago (A2): otro monto no sale.
+        val subject=vm()
+        assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.NoSalio)
+        assertTrue(subject.cobrarConSaldo(identified,cart.totalCents) is DesenlaceDeCobro.Cobrado)
         val body=Json.parseToJsonElement(server.takeRequest(1,TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
         assertTrue(body.getValue("stampRewardComboAware").jsonPrimitive.boolean)
         assertEquals("2026-12-01T10:00:00.000Z",body.getValue("stampRewardVersion").jsonPrimitive.content)

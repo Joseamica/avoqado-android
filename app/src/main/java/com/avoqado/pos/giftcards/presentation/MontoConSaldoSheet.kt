@@ -26,9 +26,9 @@ import com.avoqado.pos.giftcards.domain.*
         AvoqadoFullscreenHeader(title = TextosDeTarjetas.MONTO_CON_SALDO, onNav = { if (!ocupado) onCerrar() },
             primaryActionText = TextosDeTarjetas.PAGAR_CON_SALDO,
             primaryActionModifier = Modifier.sinTeclasDeClic(protegerTeclasDeCobro),
-            primaryActionEnabled = controlDeMontoConSaldo(conectado, servidor, !ocupado && !comprobando && cents != null && cents in 1..oferta.montoCents),
+            primaryActionEnabled = controlDeMontoConSaldo(conectado, servidor, !ocupado && !comprobando && cents != null && montoValido(cents, oferta)),
             primaryActionDisabledReason = if (!conectado || !servidor) TextosDeTarjetas.SIN_RED else null,
-            onPrimaryAction = { cents?.takeIf { it in 1..oferta.montoCents }?.let(onPagar) })
+            onPrimaryAction = { cents?.takeIf { montoValido(it, oferta) }?.let(onPagar) })
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).imePadding().padding(AvoqadoTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg)) {
             if (!conectado || !servidor) Text(TextosDeTarjetas.SIN_RED)
@@ -37,7 +37,7 @@ import com.avoqado.pos.giftcards.domain.*
             oferta.aviso?.let { Text(it) }
             if (oferta.propinaCents > 0) Text("Propina: ${formatMoneyFromCents(oferta.propinaCents)}")
             AvoqadoPillTextField(value = texto, onValueChange = { texto = it }, placeholder = TextosDeTarjetas.MONTO_CON_SALDO,
-                enabled = !ocupado && !comprobando, keyboardType = KeyboardType.Decimal)
+                enabled = !ocupado && !comprobando && !oferta.exacto, keyboardType = KeyboardType.Decimal)
             if (ocupado) AvoqadoBrandLoader()
             when (resultado) {
                 is DesenlaceDeCobro.Incierto -> Text(TextosDeTarjetas.COMPROBANDO_COBRO)
@@ -59,6 +59,10 @@ import com.avoqado.pos.giftcards.domain.*
         }
     }
 }
+
+/** Fase 2: con [MontoOfrecido.exacto] sólo la deuda completa; si no, cualquier abono hasta lo ofrecido (como hoy). */
+internal fun montoValido(cents: Int, oferta: MontoOfrecido): Boolean =
+    if (oferta.exacto) oferta.montoCents > 0 && cents == oferta.montoCents else cents in 1..oferta.montoCents
 
 internal fun controlDeMontoConSaldo(conectado: Boolean, servidor: Boolean, disponible: Boolean): Boolean = conectado && servidor && disponible
 

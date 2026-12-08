@@ -117,6 +117,8 @@ fun PaymentMethodSelectionScreen(
     onRetryTerminals: () -> Unit = {},
     /** Link "Dividir importe" arriba (Mesas y tienda, como Square) — null lo oculta. */
     onSplitImporte: (() -> Unit)? = null,
+    /** Fase 2 (hz:ca384958:D3): «Dividir importe» en gris con este motivo (el premio combo se cobra en un solo pago). null = como hoy. */
+    motivoSinDividir: String? = null,
     /** Cobro que NO pasó por Avoqado (terminal ajena, transferencia). */
     onManualMethodSelected: ((com.avoqado.pos.payment.domain.ManualPaymentChoice) -> Unit)? = null,
     /** Tipos de pago del catálogo del negocio, ya cacheados (vacío = sólo los fijos). */
@@ -616,6 +618,19 @@ fun PaymentMethodSelectionScreen(
                     textDecoration = TextDecoration.Underline,
                     modifier = Modifier.clickable(enabled = metodosHabilitados, onClick = onSplitImporte),
                 )
+            } else if (motivoSinDividir != null) {
+                Column {
+                    Text(
+                        text = "Dividir importe",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                    )
+                    Text(
+                        text = motivoSinDividir,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             } else {
                 Spacer(modifier = Modifier.size(1.dp))
             }

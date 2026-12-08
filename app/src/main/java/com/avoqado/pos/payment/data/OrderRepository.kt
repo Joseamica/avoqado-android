@@ -272,6 +272,7 @@ class OrderRepository @Inject constructor(
                 premioAplicado = aplicado,
                 premioCents = premioCents,
                 motivoDelPremio = if (aplicado) null else texto(premio, "reason"),
+                codigoDelPremio = if (aplicado) null else texto(premio, "code"),
                 descuentos = ((d["discounts"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull { e ->
                     val o = e as? JsonObject ?: return@mapNotNull null
                     com.avoqado.pos.pos.data.model.DescuentoVigente(
@@ -760,6 +761,8 @@ class OrderRepository @Inject constructor(
             stampRewardVersion: String? = null,
             /** Fase 2: con un combo en efectivo, lo recibido para que el SERVIDOR no cree la venta si no alcanza (S4). */
             stampRewardCash: EfectivoDelCombo? = null,
+            /** Fase 2: «Usar sin …» vigente, una entrada por parte dejada fuera (S5). Sólo con el importe confirmado. */
+            stampRewardSkipParts: List<com.avoqado.pos.loyalty.data.ParteQueSeSalta>? = null,
         ): String {
             return buildJsonObject {
                 put(
@@ -974,7 +977,19 @@ class OrderRepository @Inject constructor(
                     // Si el servidor no lo confirma igual (pasa al reconectar una venta cobrada sin red),
                     // lo deja en la bitácora en vez de dejar la cuenta debiendo en silencio.
                     stampRewardExpectedDiscount?.takeIf { d -> d > 0 || (d == 0 && stampRewardExpectedZeroExplicit) }
-                        ?.let { d -> put("stampRewardExpectedDiscount", d) }
+                        ?.let { d ->
+                            put("stampRewardExpectedDiscount", d)
+                            // Fase 2 (S5): lo que el cliente decidió no llevarse; nunca sin el importe que la caja confirmó (r6 #9).
+                            stampRewardSkipParts?.takeIf { d > 0 && it.isNotEmpty() }?.let { partes ->
+                                put("stampRewardSkipParts", kotlinx.serialization.json.buildJsonArray {
+                                    partes.forEach { p ->
+                                        add(buildJsonObject {
+                                            p.productId?.let { put("productId", it) } ?: p.categoryId?.let { put("categoryId", it) }
+                                        })
+                                    }
+                                })
+                            }
+                        }
                     // D7 (hz:ca384958:D7): el total que vio el cliente. Si el SERVIDOR calcula otro, no crea nada y contesta 409
                     // `ORDER_TOTAL_CHANGED`. Nunca en la cola: esa venta ya ocurrió.
                     request.stampRewardExpectedTotal?.takeIf { it >= 0 && !isOfflineReplay }?.let { put("stampRewardExpectedTotal", it) }
@@ -1112,6 +1127,7 @@ class OrderRepository @Inject constructor(
         /** Fase 2: ver [buildCreateOrderPayload]. */
         stampRewardVersion: String? = null,
         stampRewardCash: EfectivoDelCombo? = null,
+        stampRewardSkipParts: List<com.avoqado.pos.loyalty.data.ParteQueSeSalta>? = null,
     ): Result<CreateOrderResponse> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
@@ -1136,6 +1152,7 @@ class OrderRepository @Inject constructor(
                 preciosDeExtras = stampRewardId != null && request.preciosDeExtras,
                 stampRewardVersion = stampRewardVersion,
                 stampRewardCash = stampRewardCash,
+                stampRewardSkipParts = stampRewardSkipParts,
             )
             val body = payload.toRequestBody("application/json".toMediaType())
 
@@ -1184,6 +1201,8 @@ class OrderRepository @Inject constructor(
                         responseCode, message, leerCambiosDePrecio(responseBody), requerido = permisoRequerido(responseCode, responseBody),
                         rechazoDeLaApi = esRechazoDeLaApi(responseCode, respuesta.contentType, respuesta.ngrokError, respuesta.correlationId, responseBody),
                         totalCambiado = if (responseCode == 409) leerTotalCambiado(responseBody) else null,
+                        // Fase 2 (hz:ca384958:D3): `STAMP_COMBO_CASH_SHORT`, `STAMP_COMBO_ONE_PAYMENT`…
+                        codigo = codigoDelRechazo(responseBody),
                     ),
                 )
             }
@@ -1854,7 +1873,12 @@ class OrderRepository @Inject constructor(
         }
 
     /** Lo que la orden debe según el SERVIDOR (`preBillBalance`) y su estado de pago, de la MISMA respuesta. */
-    data class SaldoDeLaOrden(val remainingCents: Int, val paymentStatus: String?)
+    data class SaldoDeLaOrden(
+        val remainingCents: Int,
+        val paymentStatus: String?,
+        /** Fase 2 (hz:ca384958:D3): el estado de la orden (`CANCELLED`…), para `stampReward.cobrable = false`. */
+        val status: String? = null,
+    )
 
     /**
      * D7 (dividir por producto, fase 1, 27-oct): tras cobrar con TARJETA una parte de una venta partida, la terminal no dice
@@ -1879,7 +1903,11 @@ class OrderRepository @Inject constructor(
             val order = Json.parseToJsonElement(body).jsonObject["order"]?.jsonObject ?: return null
             val saldo = order["preBillBalance"]?.jsonObject?.get("remainingBalanceCents")?.jsonPrimitive?.contentOrNull
                 ?.toDoubleOrNull()?.let { Math.round(it).toInt() } ?: return null
-            SaldoDeLaOrden(remainingCents = saldo, paymentStatus = order["paymentStatus"]?.jsonPrimitive?.contentOrNull?.uppercase())
+            SaldoDeLaOrden(
+                remainingCents = saldo,
+                paymentStatus = order["paymentStatus"]?.jsonPrimitive?.contentOrNull?.uppercase(),
+                status = order["status"]?.jsonPrimitive?.contentOrNull?.uppercase(),
+            )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -134,6 +134,8 @@ data class TotalCambiado(
     val motivoDelPremio: String?,
     val descuentos: List<DescuentoVigente>,
     val cambiosDePrecio: List<CambioDePrecio>,
+    /** Fase 2 (hz:ca384958:D3): el `code` del premio rechazado (p. ej. `STAMP_REWARD_CHANGED`), para su texto fijo. */
+    val codigoDelPremio: String? = null,
 )
 
 /**
@@ -161,6 +163,47 @@ fun conDescuentosVigentes(items: List<CartItem>, vigentes: List<DescuentoVigente
  * en pantalla no la toma. Sus `cambiosDePrecio` ya vienen juntados con los de esta venta (`acumularCambiosDePrecio`).
  */
 data class TotalCambiadoDelCobro(val identidadDeVenta: String, val total: TotalCambiado)
+
+/**
+ * Fase 2 (hz:ca384958:D3), «quitar salvo prueba» (r14 #1, r15 #1): el cobro de [identidadDeVenta] mandó un alta con un premio combo y
+ * no tiene prueba de que el premio no quedó en una venta viva. Al cerrar el cobro, el carrito quita el premio [premioId] y enseña
+ * [aviso]. `null` = el carrito lo conserva (sin combo enviado, o con la prueba).
+ */
+data class PremioTrasSalir(
+    val identidadDeVenta: String,
+    val premioId: String,
+    val aviso: String,
+    /** false = el SERVIDOR probó que no se creó (efectivo corto, un solo pago): el premio se queda y sólo se dice [aviso]. */
+    val quitar: Boolean = true,
+)
+
+/** El aviso de «quitar salvo prueba». */
+const val AVISO_PREMIO_QUITADO =
+    "Se quitó el premio del carrito. Si la venta no se cobró, el premio regresa a la tarjeta del cliente: escanéala otra vez para usarlo."
+
+/** «Salir» con la venta con combo sin confirmar (r8 #10). */
+const val AVISO_PREMIO_EN_LA_VENTA_SIN_CONFIRMAR =
+    "El premio quedó en la venta sin confirmar: si no se cobró, regresa solo a la tarjeta del cliente."
+
+/** 409 `STAMP_COMBO_CASH_SHORT` (S4): no hay venta y el premio sigue en el carrito (r9 #4). */
+const val AVISO_FALTO_EFECTIVO_COMBO = "Faltó efectivo. No se cobró y el premio sigue en el carrito: cobra otra vez."
+
+/** `STAMP_COMBO_ONE_PAYMENT` (S3) y las entradas de dividir o pago mixto en gris con un combo. */
+const val COMBO_UN_SOLO_PAGO = "El premio combo se cobra en un solo pago"
+
+/** La venta con combo que la limpieza del SERVIDOR canceló (`cuentaCancelada`, v19). Un solo botón: «Volver al carrito». */
+const val VENTA_CON_COMBO_CANCELADA_SOLA =
+    "Esta venta se canceló sola porque nadie la cobró. Si el premio sigue en la tarjeta del cliente, escanéala otra vez desde el carrito."
+
+/** `stampReward.cobrable = false` con la venta sin pagar ni cancelar (el cuerpo ya no es el de la venta, r9 #7). */
+const val VENTA_CAMBIO_MIENTRAS_SE_COBRABA = "La venta cambió mientras se cobraba: cancélala y vuelve a cobrar."
+
+/** Combo que deja la mercancía en $0 con propina por tarjeta (r12 #6). */
+const val CUENTA_EN_CERO_SIN_PROPINA_CON_TARJETA =
+    "La cuenta quedó en $0: la propina no se puede cobrar con tarjeta; cóbrala en efectivo."
+
+/** «Se calcula al cobrar» con un combo: el saldo de regalo no se ofrece (r7 #8). */
+const val COMBO_CON_PROMOCION_SIN_SALDO = "Con promoción y premio combo, cobra en efectivo o con tarjeta"
 
 /**
  * 🔴 DINERO. D7: el total que vio el cliente (centavos, sin propina) que viaja con la venta de mostrador para que el SERVIDOR lo registre

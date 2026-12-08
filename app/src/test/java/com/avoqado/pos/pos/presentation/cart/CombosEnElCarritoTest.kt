@@ -1,0 +1,237 @@
+package com.avoqado.pos.pos.presentation.cart
+
+import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.auth.data.AuthRepository
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.payment.PrefsEnMemoria
+import com.avoqado.pos.payment.data.CortesiaPersistida
+import com.avoqado.pos.payment.data.detalleDePagarDespues
+import com.avoqado.pos.payment.data.OrderRepository
+import com.avoqado.pos.payment.data.PayLaterQueue
+import com.avoqado.pos.payment.data.PayLaterRow
+import com.avoqado.pos.pos.data.ActiveCartState
+import com.avoqado.pos.pos.data.ClassCheckoutSeed
+import com.avoqado.pos.pos.data.DiscountsRepository
+import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.pos.data.SavedCartsRepository
+import com.avoqado.pos.pos.data.StaffRepository
+import com.avoqado.pos.pos.data.model.Discount
+import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.ProductCategory
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+
+/** Tarjeta de sellos fase 2 (hz:ca384958:D3): «Agregar …», «Usar sin …» y el combo sólo al cobrar, en el carrito. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CombosEnElCarritoTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private val productsRepository = mockk<ProductsRepository>(relaxed = true)
+    private val discountsRepository = mockk<DiscountsRepository>(relaxed = true)
+    private val authRepository = mockk<AuthRepository>(relaxed = true)
+    private val secureStorage = mockk<SecureStorage>(relaxed = true)
+    private val staffRepository = mockk<StaffRepository>(relaxed = true)
+    private val ordenes = mockk<OrderRepository>(relaxed = true)
+    private val vales = mockk<com.avoqado.pos.areatickets.data.AreaTicketRepository>(relaxed = true)
+    private val disco = PrefsEnMemoria()
+    private val copias = PrefsEnMemoria()
+    private val guardados by lazy { SavedCartsRepository(copias.context) }
+    private val fila by lazy {
+        PayLaterQueue(disco.context, ordenes, secureStorage, guardados, mockk(relaxed = true)).apply { io = Dispatchers.Unconfined }
+    }
+
+    private val gel = Product(id = "p-gel", name = "Gel", priceValue = 80.0, categoryId = "c-pelo")
+    private val limonada = Product(id = "p-limonada", name = "Limonada", priceValue = 35.0, categoryId = "c-bebidas")
+    private val pan = Product(id = "p-pan", name = "Pan", priceValue = 100.0, categoryId = "c-pan")
+    private val limonadaPorPeso = Product(id = "p-granel", name = "Granel", priceValue = 35.0, categoryId = "c-bebidas", soldByWeight = true)
+    private val inactiva = Product(id = "p-inactiva", name = "Agotada", priceValue = 35.0, categoryId = "c-bebidas", active = false)
+
+    @Before
+    fun setup() {
+        every { productsRepository.products } returns MutableStateFlow(listOf(gel, limonada, pan, limonadaPorPeso, inactiva))
+        every { productsRepository.categories } returns MutableStateFlow<List<ProductCategory>>(emptyList())
+        every { productsRepository.isLoading } returns MutableStateFlow(false)
+        every { discountsRepository.discounts } returns MutableStateFlow<List<Discount>>(emptyList())
+        every { authRepository.venueSwitched } returns MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        every { secureStorage.venueId } returns "venue-1"
+        every { secureStorage.accessToken } returns "token"
+        every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-1"
+        coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
+    }
+
+    private fun createViewModel(copiasGuardadas: SavedCartsRepository = guardados, cola: PayLaterQueue = fila,
+        repository: OrderRepository = ordenes): CartViewModel = CartViewModel(
+        productsRepository = productsRepository,
+        discountsRepository = discountsRepository,
+        savedCartsRepository = copiasGuardadas,
+        authRepository = authRepository,
+        secureStorage = secureStorage,
+        activeCartState = mockk<ActiveCartState>(relaxed = true),
+        orderRepository = repository,
+        staffRepository = staffRepository,
+        classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true).also { every { it.consume() } returns null },
+        validateReferralUseCase = mockk(relaxed = true),
+        captureReferralUseCase = mockk(relaxed = true),
+        planManager = PlanManager(secureStorage),
+        tableSession = com.avoqado.pos.tables.data.TableSession(),
+        customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
+        areaTicketRepository = vales,
+        walletScanRepository = mockk(relaxed = true),
+        payLaterQueue = cola,
+    )
+
+    private val enviados = mutableListOf<String>()
+
+    private fun parte(id: String, nombre: String) = com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO", productId = id, nombre = nombre)
+    private val gelYLimonada = com.avoqado.pos.loyalty.data.PremioPorAplicar(
+        id = "rw1", etiqueta = "Gel y limonada", tipo = "FREE_PRODUCT", valor = null, version = "2026-12-01T10:00:00.000Z",
+        partes = listOf(parte("p-gel", "Gel"), parte("p-limonada", "Limonada")),
+    )
+
+    /** Gel + Pan con el combo Gel y Limonada: falta la Limonada. */
+    private fun conSoloElGel(): CartViewModel = createViewModel().also { vm ->
+        vm.addProduct(gel)
+        vm.addProduct(pan)
+        vm.setPendingStampReward(gelYLimonada)
+    }
+
+    @Test
+    fun `con solo el Gel la fila ofrece Agregar Limonada y Usar sin Limonada`() {
+        val vm = conSoloElGel()
+        val s = vm.cartState.value
+        assertFalse(s.premioAplica)
+        assertEquals(listOf("p-limonada"), s.partesQueFaltan.map { it.productId })
+        assertEquals(limonada, vm.productoParaAgregar(s.partesQueFaltan.single(), null))
+        assertEquals(listOf(1), s.partesQueSePuedenDejar)
+        assertNotNull(vm.prepararUsarSin())
+    }
+
+    @Test
+    fun `un producto fuera del menu del aparato, por peso o inactivo no ofrece Agregar`() {
+        val vm = conSoloElGel()
+        assertNull(vm.productoParaAgregar(parte("p-limonada", "Limonada"), setOf("c-pelo")))
+        assertNull(vm.productoParaAgregar(parte("p-granel", "Granel"), null))
+        assertNull(vm.productoParaAgregar(parte("p-inactiva", "Agotada"), null))
+        assertNull(vm.productoParaAgregar(parte("p-no-existe", "Otra"), null))
+        assertNull(vm.productoParaAgregar(com.avoqado.pos.loyalty.data.ParteDelPremio("CATEGORIA", categoryId = "c-bebidas", nombre = "Bebida"), null))
+    }
+
+    @Test
+    fun `Usar sin Limonada confirmado deja premioAplica, estima solo el Gel y manda la parte que se salta`() {
+        val vm = conSoloElGel()
+        val huella = com.avoqado.pos.loyalty.data.huellaDeLaCuenta(vm.cartState.value.items, vm.cartState.value.baseDelPremioCents)
+        val c = requireNotNull(vm.prepararUsarSin())
+        assertEquals(8000, c.montoCents)
+        assertTrue(c.pregunta.contains("Limonada"))
+
+        assertTrue(vm.usarSinLoQueFalta(c))
+
+        val s = vm.cartState.value
+        assertTrue(s.premioAplica)
+        assertTrue(s.comboQueAplica)
+        assertEquals(8000, s.stampRewardCents)
+        assertNotNull(s.textoSinPartes)
+        assertEquals(huella, com.avoqado.pos.loyalty.data.huellaDeLaCuenta(s.items, s.baseDelPremioCents))
+        assertEquals(
+            listOf(com.avoqado.pos.loyalty.data.ParteQueSeSalta(productId = "p-limonada")),
+            com.avoqado.pos.loyalty.data.partesQueSeSaltan(s.pendingStampReward, s.items),
+        )
+    }
+
+    @Test
+    fun `confirmar cuando la cuenta ya cambio no aplica`() {
+        val vm = conSoloElGel()
+        val c = requireNotNull(vm.prepararUsarSin())
+        vm.addProduct(pan) // otro pan: cambia el importe de la cuenta, no el de la elección
+        vm.addProduct(limonada) // ya no falta nada
+        assertFalse(vm.usarSinLoQueFalta(c))
+        assertTrue(vm.cartState.value.pendingStampReward!!.sinPartes.isEmpty())
+        assertFalse(vm.usarSinLoQueFalta(c.copy(identidadDeVenta = "otra")))
+    }
+
+    @Test
+    fun `agregar la Limonada despues regala las dos y borra la eleccion`() {
+        val vm = conSoloElGel()
+        assertTrue(vm.usarSinLoQueFalta(requireNotNull(vm.prepararUsarSin())))
+
+        vm.addProduct(limonada)
+
+        val s = vm.cartState.value
+        assertTrue("la elección ya no es vigente: se BORRA", s.pendingStampReward!!.sinPartes.isEmpty())
+        assertEquals(11500, s.stampRewardCents)
+        assertNull(s.textoSinPartes)
+    }
+
+    @Test
+    fun `un premio de una parte nunca ofrece Usar sin`() {
+        val vm = createViewModel()
+        vm.addProduct(pan)
+        vm.setPendingStampReward(gelYLimonada.copy(id = "rw2", partes = listOf(parte("p-gel", "Gel"))))
+        assertNull(vm.cartState.value.partesQueSePuedenDejar)
+        assertNull(vm.prepararUsarSin())
+    }
+
+    @Test
+    fun `Pagar despues con un combo no manda el premio y guarda el total sin el`() = runTest {
+        val vm = createViewModel()
+        vm.addProduct(gel)
+        vm.addProduct(limonada)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.setPendingStampReward(gelYLimonada)
+        assertTrue("${vm.cartState.value.pendingStampReward}", vm.cartState.value.comboQueAplica)
+        coEvery { ordenes.enviarPagarDespues(any(), any()) } answers {
+            enviados += secondArg<String>()
+            OrderRepository.RespuestaCruda(201, "application/json", null, correlationId = "cid",
+                body = """{"success":true,"order":{"id":"ord-1","total":115.0}}""")
+        }
+
+        val resultado = vm.createPayLaterOrder("cli-1")
+
+        assertEquals("$resultado", 1, enviados.size)
+        assertFalse("el combo se usa al cobrar", enviados.single().contains("stampRewardId"))
+    }
+
+    @Test
+    fun `sinCombo deja la venta sin el combo y un premio de una parte igual`() {
+        val vm = conSoloElGel()
+        vm.addProduct(limonada)
+        val s = vm.cartState.value
+        assertNull(s.sinCombo().pendingStampReward)
+        assertEquals(s.totalCents + s.stampRewardCents, s.sinCombo().totalCents)
+        val unaParte = s.copy(pendingStampReward = gelYLimonada.copy(partes = listOf(parte("p-gel", "Gel"))))
+        assertEquals(unaParte, unaParte.sinCombo())
+    }
+}

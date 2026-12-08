@@ -396,4 +396,46 @@ class PremioPorAplicarTest {
         assertEquals("2026-12-01T10:00:00.000Z", ofrecido.comoPremioPorAplicar().versionSiEsCombo())
         assertNull("un premio de una parte no la manda", ofrecido.copy(parts = listOf(parteCafe)).comoPremioPorAplicar().versionSiEsCombo())
     }
+
+    // MARK: - Fase 2 (hz:ca384958:D3): «Usar sin …»
+
+    private val gel = ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel")
+    private val limonada = ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada")
+    private val gelYLimonada = PremioPorAplicar(id = "rw1", etiqueta = "Gel y limonada", tipo = "FREE_PRODUCT", valor = null,
+        partes = listOf(gel, limonada), version = "v1")
+    private val soloGel = listOf(producto("p-gel", 8000), producto("p-pan", 10000))
+
+    @Test
+    fun `la eleccion viaja con el premio`() {
+        assertEquals("se ofrece dejar la Limonada", listOf(1), com.avoqado.pos.loyalty.data.partesQueSePuedenDejar(gelYLimonada, soloGel))
+        val elegido = gelYLimonada.copy(sinPartes = listOf(1))
+        assertTrue(com.avoqado.pos.loyalty.data.eleccionVigente(elegido, soloGel))
+        assertNull("sin la Limonada ya no falta nada", queFaltaAlPremio(elegido, soloGel, baseCents = 18000))
+        assertEquals("sólo el Gel", 8000, premioEstimadoCents(elegido, soloGel, baseCents = 18000))
+        assertEquals(listOf(com.avoqado.pos.loyalty.data.ParteQueSeSalta(productId = "p-limonada")),
+            com.avoqado.pos.loyalty.data.partesQueSeSaltan(elegido, soloGel))
+        // Viaja guardada (el carrito la serializa con la venta).
+        val json = Json { ignoreUnknownKeys = true }
+        assertEquals(elegido, json.decodeFromString(PremioPorAplicar.serializer(), json.encodeToString(PremioPorAplicar.serializer(), elegido)))
+        // Con la Limonada en la cuenta la elección ya no vale: se regalan las dos.
+        val conLimonada = soloGel + producto("p-limonada", 3500)
+        assertFalse(com.avoqado.pos.loyalty.data.eleccionVigente(elegido, conLimonada))
+        assertEquals(11500, premioEstimadoCents(elegido, conLimonada, baseCents = 21500))
+        assertNull(com.avoqado.pos.loyalty.data.partesQueSeSaltan(elegido, conLimonada))
+        // Un premio de una parte nunca ofrece «Usar sin».
+        assertNull(com.avoqado.pos.loyalty.data.partesQueSePuedenDejar(gelYLimonada.copy(partes = listOf(limonada)), soloGel))
+        // Con una promoción en la cuenta, tampoco: la caja no sabe el importe.
+        assertNull(com.avoqado.pos.loyalty.data.partesQueSePuedenDejar(gelYLimonada,
+            soloGel + producto("p-x", 100).copy(id = "l-promo", promotionInstanceId = "promo-1")))
+        // Sin nada cubierto no hay qué regalar.
+        assertNull(com.avoqado.pos.loyalty.data.partesQueSePuedenDejar(gelYLimonada, listOf(producto("p-pan", 10000))))
+    }
+
+    @Test
+    fun `huellaDeLaCuenta no cambia con la eleccion`() {
+        val antes = com.avoqado.pos.loyalty.data.huellaDeLaCuenta(soloGel, 18000)
+        val conMonto = gelYLimonada.copy(sinPartes = listOf(1)).conMontoDelServidor(80.0, soloGel, baseCents = 18000)
+        assertEquals(antes, conMonto.montoDelServidor!!.huella)
+        assertEquals(gelYLimonada.conMontoDelServidor(80.0, soloGel, 18000).montoDelServidor, conMonto.montoDelServidor)
+    }
 }

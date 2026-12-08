@@ -354,7 +354,7 @@ class PartesDelPremioTest {
 
     @Test
     fun `los casos dorados del servidor dan lo mismo`() {
-        val casos = json.parseToJsonElement(java.io.File("src/test/resources/partesDelPremio.casos.json").readText())
+        val casos = json.parseToJsonElement(javaClass.classLoader!!.getResource("partesDelPremio.casos.json")!!.readText())
             .jsonObject.getValue("casos").jsonArray.map { it.jsonObject }
         assertTrue("se esperaban los 14 casos del plan, llegaron ${casos.size}", casos.size >= 14)
         for (caso in casos) {
@@ -494,5 +494,41 @@ class PartesDelPremioTest {
         assertNull(r.rewardsToClaim.single().partsUnreadable)
         assertNull(r.earnRule)
         assertNull(r.pendingRewardsTotal)
+    }
+
+    // MARK: - Fase 2: «Usar sin …» y el renglón sin categoría (A1 r1)
+
+    @Test
+    fun `un renglon sin categoria deja en duda toda parte sin cubrir si el premio tiene una de categoria`() {
+        val partes = listOf(cafes.copy(productIds = emptyList()), panParte)
+        // Un pan suelto sin categoría en la caja: podría ser un café para el SERVIDOR y el pan quedaría libre.
+        val cuenta = listOf(renglon("r1", "p-misterio", null, precio = 3000))
+        val r = elegirPiezas(partes, cuenta)
+        assertEquals(emptyList<Int>(), r.faltantes)
+        assertEquals(2, r.piezas.size + r.dudosas.size)
+        // Sin parte de categoría, un renglón sin categoría no cambia nada.
+        val r2 = elegirPiezas(listOf(cafe, panParte), listOf(renglon("r1", "p-cafe", null, precio = 4500)))
+        assertEquals(listOf(1), r2.faltantes)
+        assertEquals(emptyList<Int>(), r2.dudosas)
+    }
+
+    private val gelParte = ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel")
+    private val limonadaParte = ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada")
+    private val gelYLimonada = com.avoqado.pos.loyalty.data.PremioPorAplicar(
+        id = "rw1", etiqueta = "Gel y limonada", tipo = "FREE_PRODUCT", valor = null, partes = listOf(gelParte, limonadaParte),
+    )
+
+    @Test
+    fun `con usar sin vigente el regalo y el sello miran solo lo que queda`() {
+        val cuenta = listOf(renglon("r1", "p-gel", "c-geles", precio = 8000), renglon("r2", "p-pan", "c-panes", precio = 10000))
+        val elegido = gelYLimonada.copy(sinPartes = listOf(1))
+        assertEquals(listOf(mapOf("r1" to 8000)), com.avoqado.pos.loyalty.data.regaloDelPremio(elegido, cuenta))
+        // Sin la elección la Limonada falta: el premio no regala nada.
+        assertEquals(listOf(emptyMap<String, Int>()), com.avoqado.pos.loyalty.data.regaloDelPremio(gelYLimonada, cuenta))
+        val reglaDelGel = ReglaDeSello(productIds = listOf("p-gel"))
+        assertTrue("lo único que da sello va regalado", puedeDejarSinSello(reglaDelGel, cuenta, elegido, null, 0))
+        assertFalse(puedeDejarSinSello(reglaDelGel, cuenta, gelYLimonada, null, 0))
+        // Lo que no está en duda sigue diciéndose: el pan da sello y no se regala.
+        assertFalse(puedeDejarSinSello(ReglaDeSello(productIds = listOf("p-pan")), cuenta, elegido, null, 0))
     }
 }

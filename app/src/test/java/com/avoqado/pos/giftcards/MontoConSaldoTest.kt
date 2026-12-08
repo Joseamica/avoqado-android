@@ -14,4 +14,19 @@ class MontoConSaldoTest {
             assertEquals(if (entrada.third > entrada.second) "El saldo no alcanza para la propina; cobra la propina con otro medio." else null, r.aviso)
         }
     }
+
+    // Fase 2 (hz:ca384958:D3): con un premio combo, sólo la deuda completa sin propina.
+    @Test fun conComboYSaldoSuficientePagaTodoSinPropina() {
+        val r = montoOfrecido(10000, 12000, 1500, unSoloPago = true)
+        assertEquals(10000, r.montoCents); assertEquals(0, r.propinaCents); assertNull(r.aviso); assertTrue(r.exacto)
+    }
+    @Test fun conComboYSaldoQueNoAlcanzaNoOfreceElAbono() {
+        val r = montoOfrecido(10000, 9000, 0, unSoloPago = true)
+        assertEquals(0, r.montoCents)
+        assertEquals(com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO, r.aviso)
+    }
+    @Test fun sinComboElAbonoSigueComoHoy() {
+        val r = montoOfrecido(10000, 9000, 0)
+        assertEquals(9000, r.montoCents); assertFalse(r.exacto)
+    }
 }

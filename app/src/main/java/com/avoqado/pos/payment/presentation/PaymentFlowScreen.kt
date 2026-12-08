@@ -293,6 +293,8 @@ fun PaymentFlowScreen(
 
     fun pagoMixtoVisible(fase: PaymentFlowState, montoRecibido: Int? = null): PagoMixtoVisible? {
         val cuenta = cuentaMixta ?: return null
+        // Fase 2 (hz:ca384958:D3): el premio combo se cobra en un solo pago: sin la vista de pago mixto.
+        if (viewModel.unSoloPagoPorCombo()) return null
         val ultimoPago = when (fase) {
             is PaymentFlowState.SelectingPaymentMethod -> fase.ultimoPago
             is PaymentFlowState.Processing -> fase.ultimoPagoDeMesa
@@ -759,7 +761,10 @@ fun PaymentFlowScreen(
                     // Toque explícito del cajero: si el server dice que no, tiene que verse.
                     onRetryTerminals = { viewModel.probeTerminalAvailability(background = false) },
                     // D15: con $0 no hay nada que dividir.
-                    onSplitImporte = onSplitImporte.takeUnless { viewModel.ventaRapidaEnCero() ||
+                    // Fase 2 (hz:ca384958:D3): con un combo, en gris con su motivo (un solo pago).
+                    motivoSinDividir = com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
+                        .takeIf { onSplitImporte != null && viewModel.unSoloPagoPorCombo() },
+                    onSplitImporte = onSplitImporte.takeUnless { viewModel.unSoloPagoPorCombo() || viewModel.ventaRapidaEnCero() ||
                         (pagoMixto != null && sinRedEnElCobro) || preparacion?.pagos?.isNotEmpty() == true ||
                         // Codex recibo r4: con un cambio por entregar a la vista, primero «Listo». El recibo de «Dividir cuenta» no
                         // enseña el aviso de la mesa y el cliente del abono podía irse sin su cambio.
@@ -1071,12 +1076,12 @@ fun PaymentFlowScreen(
                         sinRed = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NETWORK,
                         pideGerente = pideGerente,
                         noSeCobro = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NO_SE_COBRO,
-                        retryLabel = when (fuente) {
+                        retryLabel = if (currentState.soloVolverAlCarrito) null else when (fuente) {
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN -> "Volver a cobrar"
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE -> null
                             else -> "Reintentar"
                         },
-                        cancelLabel = if (pideGerente) "Volver al carrito" else "Cancelar",
+                        cancelLabel = if (pideGerente || currentState.soloVolverAlCarrito) "Volver al carrito" else "Cancelar",
                         onRetry = { if (errorVigente()) viewModel.retry() },
                         // Cancelar aquí NO borra la orden a ciegas: primero se resuelve el cobro (si
                         // llegó a existir) y sólo cuando conste que no se cobró se cancela la venta.

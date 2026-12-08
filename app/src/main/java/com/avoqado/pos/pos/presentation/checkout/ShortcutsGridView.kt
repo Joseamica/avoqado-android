@@ -1464,9 +1464,19 @@ private fun PayLaterFullScreenModal(
                 )
                 Text(
                     // La venta ya salió del carrito mientras se manda: su total es el de la operación.
-                    text = enCurso?.let { com.avoqado.pos.core.util.formatMoneyFromCents(it.totalCents) } ?: cartState.totalDisplay,
+                    // Fase 2 (r5 #5): sin el premio combo, que se usa al cobrar.
+                    text = enCurso?.let { com.avoqado.pos.core.util.formatMoneyFromCents(it.totalCents) } ?: cartState.sinCombo().totalDisplay,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                )
+            }
+            if (cartState.premioEsCombo && enCurso == null) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                Text(
+                    text = com.avoqado.pos.pos.presentation.cart.PREMIO_COMBO_SOLO_AL_COBRAR,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
 

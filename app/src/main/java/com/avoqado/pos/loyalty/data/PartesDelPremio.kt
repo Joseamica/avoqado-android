@@ -167,18 +167,25 @@ fun elegirPiezas(partes: List<ParteDelPremio>, items: List<CartItem>): Resultado
     val cubiertas = piezas.map { it.parte }.toSet()
     // Un producto cuya categoría la caja no sabe podría ser, para el SERVIDOR, de la categoría de una parte sin pieza.
     val haySinCategoria = renglones.any { it.categoryId == null && it.primeraUnidadCents > 0 }
-    val (dudosas, faltantes) = partes.indices.filter { it !in cubiertas }.partition { i ->
-        partes[i].indecidible() || (partes[i].tipo == "CATEGORIA" && haySinCategoria)
-    }
+    // A1 r1: si ese renglón cubriera la parte de categoría, otra pieza quedaría libre para otra parte: con una parte de categoría en el
+    // premio, nada sin cubrir se puede afirmar como faltante. Con una sola parte es lo mismo que antes.
+    val todoEnDuda = haySinCategoria && partes.any { it.tipo == "CATEGORIA" }
+    val (dudosas, faltantes) = partes.indices.filter { it !in cubiertas }.partition { i -> partes[i].indecidible() || todoEnDuda }
     return ResultadoDePiezas(piezas, faltantes, dudosas)
 }
 
 /** «Agrega Cafés para usar el premio». Con varias partes: «Agrega Café y Pan…» / «Agrega A, B y C…». Nada que agregar ⇒ ''. */
 fun textoDeFaltantes(partes: List<ParteDelPremio>, faltantes: List<Int>): String {
-    val nombres = faltantes.mapNotNull { partes.getOrNull(it)?.nombre }
-    if (nombres.isEmpty()) return ""
-    val lista = if (nombres.size == 1) nombres[0] else nombres.dropLast(1).joinToString(", ") + " y " + nombres.last()
+    val lista = nombresDePartes(partes, faltantes)
+    if (lista.isEmpty()) return ""
     return "Agrega $lista para usar el premio"
+}
+
+/** «Café», «Café y Pan», «A, B y C»: los nombres de las partes [indices]. */
+fun nombresDePartes(partes: List<ParteDelPremio>, indices: List<Int>): String {
+    val nombres = indices.mapNotNull { partes.getOrNull(it)?.nombre }
+    if (nombres.isEmpty()) return ""
+    return if (nombres.size == 1) nombres[0] else nombres.dropLast(1).joinToString(", ") + " y " + nombres.last()
 }
 
 /**
@@ -268,7 +275,8 @@ fun puedeDejarSinSello(
  */
 internal fun regaloDelPremio(premio: PremioPorAplicar, items: List<CartItem>): List<Map<String, Int>>? {
     if (items.any { it.promotionInstanceId != null }) return null
-    val partes = premio.partes?.takeIf { it.isNotEmpty() }
+    // Con «Usar sin …» vigente, sólo lo que queda (A1 r1).
+    val partes = partesQueRegala(premio, items)?.takeIf { it.isNotEmpty() }
     if (partes == null) {
         val (id, cents) = renglonDelProductoGratis(items) ?: return listOf(emptyMap())
         val precio = items.first { it.id == id }.unitPrice

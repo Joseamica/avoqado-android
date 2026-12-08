@@ -1,0 +1,436 @@
+package com.avoqado.pos.payment
+
+import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.areatickets.data.AreaTicketRepository
+import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.domain.printing.ComandaDispatcher
+import com.avoqado.pos.kds.data.KDSRepository
+import com.avoqado.pos.kds.domain.KDSOrderBus
+import com.avoqado.pos.loyalty.data.PremioPorAplicar
+import com.avoqado.pos.payment.data.CashPaymentRepository
+import com.avoqado.pos.payment.data.CashPaymentResult
+import com.avoqado.pos.payment.data.OnlineTerminal
+import com.avoqado.pos.payment.data.OrderRepository
+import com.avoqado.pos.payment.data.PaymentSyncService
+import com.avoqado.pos.payment.data.TerminalListResult
+import com.avoqado.pos.payment.data.TerminalPaymentResult
+import com.avoqado.pos.payment.data.TerminalPaymentService
+import com.avoqado.pos.payment.data.model.CreateOrderRequest
+import com.avoqado.pos.payment.data.model.CreateOrderResponse
+import com.avoqado.pos.payment.data.model.OrderData
+import com.avoqado.pos.payment.data.model.PaymentFlowState
+import com.avoqado.pos.payment.data.model.PaymentMethod
+import com.avoqado.pos.payment.data.model.StampRewardOnOrder
+import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.presentation.cart.CartState
+import com.avoqado.pos.printing.data.ComandaPrinter
+import com.avoqado.pos.printing.data.ComandasPendientesStore
+import com.avoqado.pos.printing.data.PrinterService
+import com.avoqado.pos.printing.data.ReintentoDeComanda
+import com.avoqado.pos.printing.data.ReporteDeComandas
+import com.avoqado.pos.printing.routing.PrintConfig
+import com.avoqado.pos.printing.routing.PrintConfigRepository
+import com.avoqado.pos.tpvsettings.data.TpvSettings
+import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.slot
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+
+/**
+ * Tarjeta de sellos fase 2 (hz:ca384958:D3): el cobro de una venta con premio COMBO. Un solo pago, la tarjeta que no se cobra deja la
+ * venta con el premio para reintentar (B, como Square) y la salida al carrito «quitar salvo prueba».
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class ComboEnElCobroTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private val base = CartItem(id = "l-base", type = CartItemType.ProductItem("p-base"), name = "Producto", unitPrice = 10000)
+    private val gelYLimonada = PremioPorAplicar(
+        id = "rw1", etiqueta = "Gel y limonada", tipo = "FREE_PRODUCT", valor = null, version = "2026-12-01T10:00:00.000Z",
+        partes = listOf(
+            com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel"),
+            com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada"),
+        ),
+    )
+    /** Gel $80 + Limonada $35 + otro $100: el combo estima $115 y el carrito dice $100. */
+    private val cuentaDelCombo = listOf(
+        base.copy(id = "l-gel", type = CartItemType.ProductItem("p-gel"), unitPrice = 8000),
+        base.copy(id = "l-limonada", type = CartItemType.ProductItem("p-limonada"), unitPrice = 3500),
+        base.copy(id = "l-pan", type = CartItemType.ProductItem("p-pan"), unitPrice = 10000),
+    )
+    private val carritoConCombo = CartState(items = cuentaDelCombo, pendingStampReward = gelYLimonada)
+    private val premio30 = PremioPorAplicar(id = "rw2", etiqueta = "\$30 de premio", tipo = "FIXED_AMOUNT", valor = 30.0)
+    private val carritoConPremioDeUnaParte = CartState(items = listOf(base), pendingStampReward = premio30)
+
+    private fun alta(premio: StampRewardOnOrder?) =
+        Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", total = 1.0, stampReward = premio)))
+
+    private fun comboCanjeado(debe: Int = 9900, cobrable: Boolean? = null) =
+        StampRewardOnOrder(applied = true, discountAmount = 115.0, combo = true, amountDueCents = debe, cobrable = cobrable)
+
+    private fun creaLaVenta(premio: StampRewardOnOrder?) {
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns alta(premio)
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        } returns alta(premio)
+    }
+
+    private fun cobrarConTarjeta(carrito: CartState) {
+        paymentViewModel.startPaymentFlow(carrito)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+    }
+
+    // MARK: - B: la tarjeta que no se cobra
+
+    @Test
+    fun `combo y rechazo del banco - el Error de hoy con Reintentar, sin cancelar nada`() = runTest {
+        creaLaVenta(comboCanjeado())
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("Tarjeta rechazada")
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+
+        val estado = paymentViewModel.state.value
+        assertTrue("$estado", estado is PaymentFlowState.Error && estado.message == "Tarjeta rechazada" && !estado.soloVolverAlCarrito)
+        io.mockk.verify(exactly = 0) { cancelacion.registrar(any()) }
+    }
+
+    @Test
+    fun `Reintentar tras el rechazo cobra la MISMA venta con el amountDueCents del SERVIDOR`() = runTest {
+        creaLaVenta(comboCanjeado(debe = 9900))
+        val montos = mutableListOf<Int>()
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), capture(montos), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("Tarjeta rechazada")
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+        paymentViewModel.retry()
+        advanceUntilIdle()
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals("la terminal recibe lo que dice el SERVIDOR, no el estimado de \$100", listOf(9900, 9900), montos)
+        io.mockk.coVerify(exactly = 1) {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        }
+    }
+
+    @Test
+    fun `combo RECHAZADO - se cobra el saldo del SERVIDOR sin el premio y Salir no quita el premio`() = runTest {
+        creaLaVenta(StampRewardOnOrder(applied = false, reason = "Ya canjeado", amountDueCents = 21500))
+        val monto = slot<Int>()
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), capture(monto), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("Tarjeta rechazada")
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+
+        assertEquals(21500, monto.captured)
+        assertNotNull(paymentViewModel.avisoDelPremio.value)
+        assertNull("el alta volvió sin canjearlo: es la prueba, el carrito lo conserva", paymentViewModel.tomarPremioTrasSalir())
+    }
+
+    @Test
+    fun `la venta que la limpieza cancelo - Volver al carrito sin DELETE y sin el combo`() = runTest {
+        creaLaVenta(comboCanjeado())
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("La cuenta ya no se puede cobrar", noSeCreo = true, cuentaNoCobrable = true, cuentaCancelada = true)
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+        val estado = paymentViewModel.state.value as PaymentFlowState.Error
+        assertTrue(estado.soloVolverAlCarrito)
+        assertEquals(com.avoqado.pos.pos.data.model.VENTA_CON_COMBO_CANCELADA_SOLA, estado.message)
+
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+
+        io.mockk.verify(exactly = 0) { cancelacion.registrar(any()) }
+        assertTrue(paymentViewModel.debeSalir.value)
+        val tras = paymentViewModel.tomarPremioTrasSalir()
+        assertEquals(com.avoqado.pos.pos.data.model.AVISO_PREMIO_QUITADO, tras?.aviso)
+        assertTrue(tras!!.quitar)
+    }
+
+    @Test
+    fun `sin combo, la cuenta cancelada sigue con el texto y los botones de hoy`() = runTest {
+        creaLaVenta(StampRewardOnOrder(applied = true, discountAmount = 30.0))
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("La cuenta ya no se puede cobrar", noSeCreo = true, cuentaNoCobrable = true, cuentaCancelada = true)
+
+        cobrarConTarjeta(carritoConPremioDeUnaParte)
+        advanceUntilIdle()
+
+        val estado = paymentViewModel.state.value as PaymentFlowState.Error
+        assertFalse(estado.soloVolverAlCarrito)
+        assertEquals("La cuenta ya no se puede cobrar", estado.message)
+        assertNull("sin combo enviado, el carrito conserva el premio", paymentViewModel.tomarPremioTrasSalir())
+    }
+
+    @Test
+    fun `cobrable false y la venta cancelada - no manda la tarjeta y enseña la venta cancelada sola`() = runTest {
+        creaLaVenta(comboCanjeado(cobrable = false))
+        coEvery { orderRepository.saldoDeLaOrden("order-1") } returns OrderRepository.SaldoDeLaOrden(0, "PENDING", status = "CANCELLED")
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+
+        io.mockk.coVerify(exactly = 0) { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) }
+        val estado = paymentViewModel.state.value as PaymentFlowState.Error
+        assertTrue(estado.soloVolverAlCarrito)
+    }
+
+    @Test
+    fun `cobrable false sin pagar ni cancelar - La venta cambio mientras se cobraba con su Cancelar`() = runTest {
+        creaLaVenta(comboCanjeado(cobrable = false))
+        coEvery { orderRepository.saldoDeLaOrden("order-1") } returns OrderRepository.SaldoDeLaOrden(10000, "PENDING", status = "PENDING")
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+
+        io.mockk.coVerify(exactly = 0) { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) }
+        val estado = paymentViewModel.state.value as PaymentFlowState.Error
+        assertEquals(com.avoqado.pos.pos.data.model.VENTA_CAMBIO_MIENTRAS_SE_COBRABA, estado.message)
+        assertFalse(estado.soloVolverAlCarrito)
+    }
+
+    // MARK: - «quitar salvo prueba»
+
+    @Test
+    fun `alta con combo sin respuesta - QUITAR con su aviso`() = runTest {
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        } returns Result.failure(java.net.SocketTimeoutException("sin respuesta"))
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+
+        val tras = paymentViewModel.tomarPremioTrasSalir()
+        assertEquals(carritoConCombo.identidadDeVenta, tras?.identidadDeVenta)
+        assertEquals("rw1", tras?.premioId)
+        assertTrue(tras!!.quitar)
+        assertNull("se entrega una vez", paymentViewModel.tomarPremioTrasSalir())
+    }
+
+    @Test
+    fun `Salir con ventaConCombo desde Cobro sin confirmar - sin el premio con su aviso`() = runTest {
+        creaLaVenta(comboCanjeado())
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Undetermined("No se sabe", requestId = "req-1")
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+        paymentViewModel.salirDejandoPendiente()
+
+        val tras = paymentViewModel.tomarPremioTrasSalir()
+        assertEquals(com.avoqado.pos.pos.data.model.AVISO_PREMIO_EN_LA_VENTA_SIN_CONFIRMAR, tras?.aviso)
+        assertTrue(tras!!.quitar)
+    }
+
+    @Test
+    fun `un premio de una parte rechazado sigue exactamente como hoy`() = runTest {
+        creaLaVenta(StampRewardOnOrder(applied = true, discountAmount = 30.0))
+        val monto = slot<Int>()
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), capture(monto), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("Tarjeta rechazada")
+
+        cobrarConTarjeta(carritoConPremioDeUnaParte)
+        advanceUntilIdle()
+
+        assertEquals(7000, monto.captured)
+        assertNull(paymentViewModel.tomarPremioTrasSalir())
+    }
+
+    // MARK: - Efectivo y un solo pago
+
+    @Test
+    fun `efectivo que no alcanza con un combo - vuelve al carrito con Falto efectivo y el premio`() = runTest {
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        } returns Result.failure(OrderRepository.ServerException(409, "Cash short", codigo = "STAMP_COMBO_CASH_SHORT"))
+
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        paymentViewModel.processCashPayment(10000)
+        advanceUntilIdle()
+
+        assertTrue(paymentViewModel.debeSalir.value)
+        val tras = paymentViewModel.tomarPremioTrasSalir()
+        assertEquals(com.avoqado.pos.pos.data.model.AVISO_FALTO_EFECTIVO_COMBO, tras?.aviso)
+        assertFalse("el SERVIDOR no creó nada: el premio se queda", tras!!.quitar)
+        io.mockk.coVerify(exactly = 0) {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        }
+    }
+
+    @Test
+    fun `STAMP_COMBO_ONE_PAYMENT - enseña su texto y vuelve al carrito`() = runTest {
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        } returns Result.failure(OrderRepository.ServerException(409, "One payment", codigo = "STAMP_COMBO_ONE_PAYMENT"))
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+
+        assertTrue(paymentViewModel.debeSalir.value)
+        assertEquals(com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO, paymentViewModel.tomarPremioTrasSalir()?.aviso)
+    }
+
+    @Test
+    fun `con un combo no se divide`() = runTest {
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        paymentViewModel.setSplitType("CUSTOMAMOUNT")
+        assertEquals("FULLPAYMENT", paymentViewModel.splitType.value)
+        assertTrue(paymentViewModel.unSoloPagoPorCombo())
+    }
+
+    @Test
+    fun `un splitConfig ya preparado se revisa al abrir el cobro con un combo`() = runTest {
+        paymentViewModel.setSplitConfig("CUSTOMAMOUNT", customAmountCents = 5000)
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        assertEquals("FULLPAYMENT", paymentViewModel.splitType.value)
+    }
+
+    @Test
+    fun `con un premio de una parte se divide como hoy`() = runTest {
+        paymentViewModel.startPaymentFlow(carritoConPremioDeUnaParte)
+        paymentViewModel.setSplitType("CUSTOMAMOUNT")
+        assertEquals("CUSTOMAMOUNT", paymentViewModel.splitType.value)
+        assertFalse(paymentViewModel.unSoloPagoPorCombo())
+    }
+
+    @Test
+    fun `combo que deja la mercancia en cero cierra sin terminal`() = runTest {
+        creaLaVenta(comboCanjeado(debe = 0))
+        val cobrado = slot<Int>()
+        coEvery {
+            orderRepository.recordCashPayment(any(), capture(cobrado), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+
+        io.mockk.coVerify(exactly = 0) { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) }
+        assertEquals(0, cobrado.captured)
+    }
+
+    @Test
+    fun `el cuerpo manda stampRewardSkipParts solo con importe y partes`() {
+        fun cuerpo(descuento: Int?, partes: List<com.avoqado.pos.loyalty.data.ParteQueSeSalta>?) = Json.parseToJsonElement(
+            OrderRepository.buildCreateOrderPayload(
+                request = CreateOrderRequest(items = emptyList(), subtotal = 0, total = 0, paymentMethod = "CASH"),
+                staffId = "s1", stampRewardId = "rw1", stampRewardExpectedDiscount = descuento,
+                stampRewardVersion = "v", stampRewardSkipParts = partes,
+            ),
+        ).jsonObject
+        val sinLimonada = listOf(com.avoqado.pos.loyalty.data.ParteQueSeSalta(productId = "p-limonada"))
+        val conEleccion = cuerpo(8000, sinLimonada)
+        val salta = conEleccion["stampRewardSkipParts"]!!.toString()
+        assertEquals("""[{"productId":"p-limonada"}]""", salta)
+        assertFalse(cuerpo(null, sinLimonada).containsKey("stampRewardSkipParts"))
+        assertFalse(cuerpo(8000, emptyList()).containsKey("stampRewardSkipParts"))
+        assertFalse(cuerpo(8000, null).containsKey("stampRewardSkipParts"))
+    }
+
+    // MARK: - Andamiaje
+
+    private val orderRepository = mockk<OrderRepository>(relaxed = true)
+    private val cashPaymentRepository = mockk<CashPaymentRepository>(relaxed = true)
+    private val terminalPaymentService = mockk<TerminalPaymentService>(relaxed = true)
+    private val tpvSettingsRepository = mockk<TpvSettingsRepository>(relaxed = true)
+    private val paymentSyncService = mockk<PaymentSyncService>(relaxed = true)
+    private val cashDrawerRepository = mockk<CashDrawerRepository>(relaxed = true)
+    private val kdsRepository = mockk<KDSRepository>(relaxed = true)
+    private val kdsOrderBus = mockk<KDSOrderBus>(relaxed = true)
+    private val printerService = mockk<PrinterService>(relaxed = true)
+    private val secureStorage = mockk<SecureStorage>(relaxed = true)
+    private val printConfigRepository = mockk<PrintConfigRepository>(relaxed = true)
+    private val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
+    private val areaTicketRepository = mockk<AreaTicketRepository>(relaxed = true)
+    private val cancelacion = mockk<com.avoqado.pos.payment.data.CancelacionDeCobroCoordinator>(relaxed = true)
+
+    private lateinit var paymentViewModel: PaymentFlowViewModel
+
+    @Before
+    fun setup() {
+        every { tpvSettingsRepository.getCurrentSettings() } returns
+            TpvSettings(showReviewScreen = false, showTipScreen = false)
+        coEvery { terminalPaymentService.fetchOnlineTerminals(any()) } returns
+            TerminalListResult.Success(
+                listOf(OnlineTerminal(terminalId = "t1", name = "Terminal 1", isOnline = true, hasSocket = true)),
+            )
+        every { cashPaymentRepository.processCashPayment(any(), any()) } returns
+            CashPaymentResult.Success(changeCents = 0)
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { kdsRepository.createOrder(any(), any(), any(), any()) } returns Result.success(Unit)
+        every { secureStorage.venueName } returns "Avoqado Test"
+        every { secureStorage.userId } returns "user-1"
+        every { secureStorage.venueId } returns "venue-1"
+        every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-99"
+        every { areaTicketRepository.session.current() } returns null
+        coEvery { printConfigRepository.refresh(any()) } returns Unit
+        every { printConfigRepository.getCurrentConfig() } returns PrintConfig()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+            ComandaPrinter.Result(attempted = 0, printed = 0, skippedNoPrinter = 0, lastError = null)
+
+        paymentViewModel = crearViewModel()
+    }
+
+    private fun crearViewModel(conectividad: com.avoqado.pos.core.util.ConnectivityMonitor? = null) =
+        PaymentFlowViewModel(
+            orderRepository = orderRepository,
+            cashPaymentRepository = cashPaymentRepository,
+            tenderTypeRepository = mockk(relaxed = true),
+            terminalPaymentService = terminalPaymentService,
+            tpvSettingsRepository = tpvSettingsRepository,
+            paymentSyncService = paymentSyncService,
+            cashDrawerRepository = cashDrawerRepository,
+            kdsRepository = kdsRepository,
+            kdsOrderBus = kdsOrderBus,
+            printerService = printerService,
+            secureStorage = secureStorage,
+            comandasPendientesStore = ComandasPendientesStore(AlmacenEnMemoria()),
+            replayDeComandas = mockk(relaxed = true),
+            comandaDispatcher = ComandaDispatcher(
+                printConfigRepository,
+                ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
+                printerService,
+            ),
+            tableSession = com.avoqado.pos.tables.data.TableSession(),
+            syncOutbox = mockk(relaxed = true),
+            customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
+            areaTicketRepository = areaTicketRepository,
+            cancelacionDeCobro = cancelacion,
+            savedStateHandle = androidx.lifecycle.SavedStateHandle(),
+            connectivityMonitor = conectividad,
+        )
+
+}

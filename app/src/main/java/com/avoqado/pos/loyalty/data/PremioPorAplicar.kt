@@ -33,10 +33,57 @@ data class PremioPorAplicar(
      * Viaja en la venta sólo con un combo ([versionSiEsCombo]): si el SERVIDOR ve otra, contesta «El premio cambió: vuelve a leer la tarjeta».
      */
     val version: String? = null,
+    /**
+     * Fase 2 (hz:ca384958:D3): «Usar sin …». Los índices (en [partes]) de lo que el cliente decidió no llevarse. Sólo cuenta mientras
+     * sea vigente ([eleccionVigente]); el carrito la borra en cuanto deja de serlo. No entra en [huellaDeLaCuenta] (r5 #9).
+     */
+    val sinPartes: List<Int> = emptyList(),
 )
 
 /** `stampRewardVersion` de la venta: la versión, sólo si el premio es un combo (es la señal del SERVIDOR, r10 #9). */
 fun PremioPorAplicar.versionSiEsCombo(): String? = version?.takeIf { esCombo(partes) }
+
+/**
+ * «Usar sin …» vale sólo si las partes que faltan AHORA son exactamente [PremioPorAplicar.sinPartes], queda al menos una cubierta y la
+ * caja sabe el importe (sin promociones ni piezas en duda). Si no, no cuenta: se calcula con todas las partes.
+ */
+fun eleccionVigente(premio: PremioPorAplicar, items: List<CartItem>): Boolean {
+    val partes = premio.partes ?: return false
+    val sin = premio.sinPartes
+    if (sin.isEmpty() || premio.tipo != "FREE_PRODUCT" || !esCombo(partes)) return false
+    if (sin.toSet().size != sin.size || sin.size >= partes.size || items.any { it.promotionInstanceId != null }) return false
+    val r = elegirPiezas(partes, items)
+    return r.dudosas.isEmpty() && r.faltantes.sorted() == sin.sorted()
+}
+
+/** Las partes que el premio regala en esta cuenta: sin las de una elección «Usar sin …» vigente. */
+fun partesQueRegala(premio: PremioPorAplicar, items: List<CartItem>): List<ParteDelPremio>? =
+    premio.partes?.let { p -> if (eleccionVigente(premio, items)) p.filterIndexed { i, _ -> i !in premio.sinPartes } else p }
+
+/**
+ * Lo que «Usar sin …» dejaría fuera (índices), o `null` si no se ofrece: sólo un combo sin elección, con al menos una parte cubierta,
+ * faltantes que la caja SABE y un importe que la caja sabe (sin promociones ni piezas en duda, r6 #9).
+ */
+fun partesQueSePuedenDejar(premio: PremioPorAplicar, items: List<CartItem>): List<Int>? {
+    val partes = premio.partes ?: return null
+    if (premio.tipo != "FREE_PRODUCT" || !esCombo(partes) || premio.sinPartes.isNotEmpty()) return null
+    if (items.any { it.promotionInstanceId != null }) return null
+    val r = elegirPiezas(partes, items)
+    return r.faltantes.takeIf { r.dudosas.isEmpty() && it.isNotEmpty() && it.size < partes.size }
+}
+
+/** `stampRewardSkipParts` de la venta: la identidad de cada parte dejada fuera, sólo con una elección vigente (S5). */
+fun partesQueSeSaltan(premio: PremioPorAplicar?, items: List<CartItem>): List<ParteQueSeSalta>? {
+    if (premio == null || !eleccionVigente(premio, items)) return null
+    return premio.sinPartes.sorted().map { i ->
+        val parte = premio.partes!![i]
+        if (parte.tipo == "PRODUCTO") ParteQueSeSalta(productId = parte.productId) else ParteQueSeSalta(categoryId = parte.categoryId)
+    }
+}
+
+/** Una parte dejada fuera, como la reconoce el SERVIDOR: su producto o su categoría (exactamente uno). */
+@kotlinx.serialization.Serializable
+data class ParteQueSeSalta(val productId: String? = null, val categoryId: String? = null)
 
 /** El monto del SERVIDOR (centavos) y la huella de la cuenta para la que lo calculó: si la venta se edita, deja de valer. */
 @kotlinx.serialization.Serializable
@@ -72,7 +119,7 @@ private class LecturaDelPremio(val partes: List<ParteDelPremio>, val faltantes: 
  */
 private fun leerPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents: Int): LecturaDelPremio? {
     if (premio.tipo != "FREE_PRODUCT") return null
-    val partes = premio.partes?.takeIf { it.isNotEmpty() } ?: return null
+    val partes = partesQueRegala(premio, items)?.takeIf { it.isNotEmpty() } ?: return null
     val r = elegirPiezas(partes, items)
     val enDuda = if (items.none { it.promotionInstanceId != null }) {
         r.dudosas.isNotEmpty()
@@ -95,6 +142,10 @@ private fun leerPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCent
  */
 fun queFaltaAlPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents: Int): String? =
     leerPremio(premio, items, baseCents)?.let { textoDeFaltantes(it.partes, it.faltantes) }?.takeIf { it.isNotEmpty() }
+
+/** Las partes que la caja SABE que faltan (las de «Agrega …»), para ofrecer «Agregar {producto}» por cada una. */
+fun partesQueFaltan(premio: PremioPorAplicar, items: List<CartItem>, baseCents: Int): List<ParteDelPremio> =
+    leerPremio(premio, items, baseCents)?.let { l -> l.faltantes.map { l.partes[it] } }.orEmpty()
 
 /** Ronda 1, C6: ¿el premio aplica a esta cuenta, le falta su producto, o sólo el SERVIDOR puede confirmarlo? */
 enum class EstadoDelPremio { APLICA, POR_CONFIRMAR, FALTA }
@@ -171,7 +222,7 @@ fun premioEstimadoCents(premio: PremioPorAplicar, items: List<CartItem>, baseCen
         "FREE_PRODUCT" -> when {
             items.any { it.promotionInstanceId != null } -> 0
             premio.partes.isNullOrEmpty() -> renglonDelProductoGratis(items)?.second ?: 0
-            else -> elegirPiezas(premio.partes, items).let { if (it.faltantes.isEmpty() && it.dudosas.isEmpty()) it.totalCents else 0 }
+            else -> elegirPiezas(partesQueRegala(premio, items)!!, items).let { if (it.faltantes.isEmpty() && it.dudosas.isEmpty()) it.totalCents else 0 }
         }
         // Un tipo que esta versión no conoce: no se inventa un descuento. El servidor lo
         // confirma al cobrar y ese número manda.

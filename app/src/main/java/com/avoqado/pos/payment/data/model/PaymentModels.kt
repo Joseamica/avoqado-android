@@ -182,6 +182,8 @@ sealed class PaymentFlowState {
         val revisarCobroId: String? = null,
         val volverAMetodosMixtos: Boolean = false,
         val rechazoDefinitivoUltimoPago: Boolean = false,
+        /** Fase 2 (hz:ca384958:D3, v19): la venta con combo que la limpieza canceló: sólo «Volver al carrito», sin DELETE. */
+        val soloVolverAlCarrito: Boolean = false,
     ) : PaymentFlowState()
 
     /**
@@ -619,6 +621,9 @@ private fun queSePasoConElPremio(resultado: StampRewardOnOrder?): String = when 
     else -> textoDelRechazoDelCombo[resultado?.code] ?: "No se aplicó el premio: ${motivoDelPremio(resultado)}"
 }
 
+/** Fase 2 (hz:ca384958:D3): el texto fijo de un rechazo del premio por su `code`; null = se dice el `reason` del SERVIDOR. */
+internal fun textoFijoDelRechazoDelPremio(code: String?): String? = textoDelRechazoDelCombo[code]
+
 private val textoDelRechazoDelCombo = mapOf(
     "STAMP_REWARD_UPDATE_APP" to "Actualiza la app para canjear este premio.",
     "STAMP_REWARD_CHANGED" to "El premio cambió: vuelve a leer la tarjeta.",
@@ -700,6 +705,15 @@ data class StampRewardOnOrder(
      * venta por ése. Sin él (un SERVIDOR anterior, o el reintento con la misma llave), el cobro sale como hoy.
      */
     val totalRevisado: Boolean? = null,
+    /** Fase 2 (hz:ca384958:D3, S5; aditivo): true sólo cuando esta venta CANJEÓ un combo. Nunca con un rechazo. */
+    val combo: Boolean? = null,
+    /**
+     * Fase 2 (S5): false = el reintento encontró la venta pagada o cancelada, o el cuerpo ya no es el de la venta: la caja no manda dinero
+     * y relee la orden. null o true = se cobra.
+     */
+    val cobrable: Boolean? = null,
+    /** Fase 2 (S5): lo que se cobra (centavos enteros, sin propina), también en «Reintentar». Con un combo rechazado, sin el premio. */
+    val amountDueCents: Int? = null,
 ) {
     /** Lo que el servidor descontó, en centavos. 0 si no se aplicó. */
     val discountCents: Int

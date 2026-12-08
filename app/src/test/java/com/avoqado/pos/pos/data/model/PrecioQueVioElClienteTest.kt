@@ -225,6 +225,7 @@ class PrecioQueVioElClienteTest {
         assertEquals(false, t.premioAplicado)
         assertNull(t.premioCents)
         assertEquals("Este premio ya venció.", t.motivoDelPremio)
+        assertEquals("X", t.codigoDelPremio)
         assertEquals(emptyList<DescuentoVigente>(), t.descuentos)
     }
 
