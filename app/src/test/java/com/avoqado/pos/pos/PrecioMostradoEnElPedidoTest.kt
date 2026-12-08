@@ -150,6 +150,22 @@ class PrecioMostradoEnElPedidoTest {
     }
 
     @Test
+    fun `D7 v16 (A-T8) con el total viaja lo que valía cada renglón; sin el total, en la cola o en cortesía no`() {
+        val conDescuento = cafeConExtras().copy(itemDiscountId = "d1", itemDiscountType = "FIXED_AMOUNT", itemDiscountValue = 5.0)
+        assertEquals(conDescuento.totalPrice, pedidoConPremio(conDescuento).linea().getValue("displayedLineTotal").jsonPrimitive.int)
+        assertFalse(pedidoConPremio(conDescuento, total = null).linea().containsKey("displayedLineTotal"))
+        assertFalse(pedidoConPremio(conDescuento, isOfflineReplay = true).linea().containsKey("displayedLineTotal"))
+        assertFalse(pedidoConPremio(conDescuento.copy(isCortesia = true)).linea().containsKey("displayedLineTotal"))
+        assertFalse("nunca se serializa por su nombre", pedidoConPremio(conDescuento).linea().containsKey("lineaQueVioElCliente"))
+        // r22: el mismo extra dos veces y «Otro importe» también dicen lo que valían (el carrito los cobra así).
+        val dobleExtra = cafeConExtras().let { it.copy(selectedModifiers = it.selectedModifiers + it.selectedModifiers.first()) }
+        assertEquals(dobleExtra.totalPrice, pedidoConPremio(dobleExtra).linea().getValue("displayedLineTotal").jsonPrimitive.int)
+        val otroImporte = CartItem(id = "o1", type = CartItemType.CustomAmount, name = "Otro importe", unitPrice = 2135,
+            itemDiscountId = "d10", itemDiscountType = "PERCENTAGE", itemDiscountValue = 10.0)
+        assertEquals(1921, pedidoConPremio(otroImporte).linea().getValue("displayedLineTotal").jsonPrimitive.int)
+    }
+
+    @Test
     fun `D7 r13 #1 por el alta real, los extras viajan sólo si el pedido los pide (cobrado por fuera no)`() = kotlinx.coroutines.runBlocking {
         val server = okhttp3.mockwebserver.MockWebServer().apply { start() }
         try {

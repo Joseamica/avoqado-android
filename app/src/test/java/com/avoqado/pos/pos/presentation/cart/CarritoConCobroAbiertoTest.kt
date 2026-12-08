@@ -600,7 +600,7 @@ class CarritoConCobroAbiertoTest {
 
         catalogo.value = listOf(sinMinimo.copy(minPurchaseAmount = 500.0))
         assertEquals("la venta fotografiada cambió con el cobro abierto", foto, vm.cartState.value)
-        vm.cerrarCobro()
+        vm.cerrarCobro(null)
         assertNull(vm.cartState.value.orderDiscount?.minPurchaseAmount)
         assertEquals(350, vm.cartState.value.orderDiscountCents)
     }

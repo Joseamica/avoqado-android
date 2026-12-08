@@ -72,7 +72,7 @@ class TotalCambiadoEnElCarritoTest {
         premioAplicado: Boolean = true,
         cambios: List<CambioDePrecio> = emptyList(),
     ) = TotalCambiado(
-        amountDueCents = 4000, premioAplicado = premioAplicado, premioCents = if (premioAplicado) 4500 else null,
+        premioAplicado = premioAplicado, premioCents = if (premioAplicado) 4500 else null,
         motivoDelPremio = if (premioAplicado) null else "Este premio ya venció.", descuentos = descuentos, cambiosDePrecio = cambios,
     )
 
@@ -114,15 +114,67 @@ class TotalCambiadoEnElCarritoTest {
     }
 
     @Test
-    fun `A-T5_3 premio que no aplica - el premio sigue y el aviso dice que se revisa al cobrar`() {
+    fun `A-T5_3 v27 premio que ya no aplica - sale de la venta con su motivo y el siguiente «Cobrar» no manda el total`() {
         val vm = conElCobroAbierto()
 
         vm.cerrarCobro(TotalCambiadoDelCobro(vm.venta, total(descuentos = emptyList(), premioAplicado = false)))
 
         val venta = vm.cartState.value
+        assertNull(venta.pendingStampReward)
+        assertEquals("El premio no se aplicó: Este premio ya venció.\nTotal nuevo: \$95.00.", vm.avisoDelTotal.value)
+        assertNull("sin premio, venta de hoy", totalQueVioElCliente(venta))
+    }
+
+    @Test
+    fun `A-T5_3b v29 el SERVIDOR calcula otro monto del premio - la venta lo conserva con ése y el siguiente «Cobrar» manda ese total`() {
+        val vm = conElCobroAbierto()
+        val panIgual = listOf(DescuentoVigente("d-pan", "Pan del día", "FIXED_AMOUNT", 10.0, null))
+
+        // Nada de los renglones se mueve; el SERVIDOR eligió otra pieza (r30 #3) y el premio descuenta $50.
+        vm.cerrarCobro(TotalCambiadoDelCobro(vm.venta, total(descuentos = panIgual).copy(premioCents = 5000)))
+
+        val venta = vm.cartState.value
+        assertEquals("rw1", venta.pendingStampReward?.id)
+        assertEquals(5000, venta.stampRewardCents)
+        assertEquals("El premio ahora descuenta \$50.00.\nTotal nuevo: \$45.00.", vm.avisoDelTotal.value)
+        assertEquals("$105 − $10 − premio $50", 4500, totalQueVioElCliente(venta))
+
+        // El monto del SERVIDOR es de ESTA cuenta: al editarla vuelve el estimado de la caja (pan $60 − $10 = $50 de base: con el monto
+        // pegado serían $50; el estimado fijo es $45).
+        vm.removeItem("l-cafe")
+        assertEquals(4500, vm.cartState.value.stampRewardCents)
+    }
+
+    @Test
+    fun `A-T5_3e v31 el 409 movió el descuento y trae otro monto del premio - el carrito re-estima con su regla, no pega el del 409`() {
+        val vm = conElCobroAbierto()
+
+        // El 409 calculó $50 con la cuenta que viajó; el «Pan del día» cambió a $20, así que ese monto ya no es de esta cuenta.
+        vm.cerrarCobro(TotalCambiadoDelCobro(vm.venta, total().copy(premioCents = 5000)))
+
+        val venta = vm.cartState.value
         assertEquals(premio, venta.pendingStampReward)
-        assertEquals("El premio se revisa al cobrar.\nTotal: \$50.00.", vm.avisoDelTotal.value)
-        assertTrue(venta.yaRevisado)
+        assertEquals("el estimado fijo de la caja", 4500, venta.stampRewardCents)
+        assertEquals("café $45 + pan $60 − $20 − premio $45", 4000, totalQueVioElCliente(venta))
+    }
+
+    @Test
+    fun `A-T5_3d v30 el 409 no trae nada que tomar - el premio sigue igual y el aviso dice la salida`() {
+        val vm = conElCobroAbierto()
+
+        vm.cerrarCobro(TotalCambiadoDelCobro(vm.venta, total(descuentos = listOf(DescuentoVigente("d-pan", "Pan del día", "FIXED_AMOUNT", 10.0, null)))))
+
+        assertEquals(premio, vm.cartState.value.pendingStampReward)
+        assertEquals("El sistema calcula otro total para esta venta. Quita el premio y vuelve a cobrar.\nTotal: \$50.00.", vm.avisoDelTotal.value)
+    }
+
+    @Test
+    fun `A-T5_3c v27 el 409 de precio de una venta sin el total que no mueve nada no quita el premio (como la v21)`() {
+        val vm = conElCobroAbierto()
+
+        vm.cerrarCobro(TotalCambiadoDelCobro(vm.venta, TotalCambiado(premioAplicado = true, premioCents = null, motivoDelPremio = null, descuentos = emptyList(), cambiosDePrecio = emptyList())))
+
+        assertEquals(premio, vm.cartState.value.pendingStampReward)
     }
 
     @Test
@@ -137,9 +189,9 @@ class TotalCambiadoEnElCarritoTest {
         val linea = vm.cartState.value.items.first { it.id == "l-cafe" }
         assertEquals(50, linea.selectedModifiers.single().priceInCents)
         assertEquals(4500, linea.unitPrice)
-        assertEquals(premio, vm.cartState.value.pendingStampReward)
+        assertNull("v27: el premio que ya no aplica sale de la venta", vm.cartState.value.pendingStampReward)
         val aviso = vm.avisoDelTotal.value.orEmpty()
-        assertTrue(aviso, aviso.contains("Un extra de Café") && aviso.contains("El premio se revisa al cobrar.") && aviso.contains("Total nuevo"))
+        assertTrue(aviso, aviso.contains("Un extra de Café") && aviso.contains("El premio no se aplicó: Este premio ya venció.") && aviso.contains("Total nuevo"))
     }
 
     // MARK: - A-T5.6/7/10 · de quién es y cuándo se toma
@@ -189,25 +241,18 @@ class TotalCambiadoEnElCarritoTest {
         assertNull(vm.avisoDelTotal.value)
     }
 
-    // MARK: - A-T5.12/13/14 · una sola revisión por venta
+    // MARK: - A-T5.12/13/14 · v27 («1 · candado»): cada «Cobrar» manda el total
 
     @Test
-    fun `A-T5_12 tras el 409 la venta ya no manda el total - ni al quitar un renglón ni tras la foto - y una venta nueva sí`() {
+    fun `A-T5_12 v27 tras el 409 el siguiente «Cobrar» vuelve a mandar el total corregido - también tras la foto`() {
         val vm = conElCobroAbierto()
         vm.cerrarCobro(TotalCambiadoDelCobro(vm.venta, total()))
-        assertNull(totalQueVioElCliente(vm.cartState.value, cobradoPorFuera = false))
-
-        vm.removeItem("l-pan")
-        assertNull("le queda el café revisado", totalQueVioElCliente(vm.cartState.value, cobradoPorFuera = false))
+        assertEquals("café $45 + pan $60 − $20 − premio $45", 4000, totalQueVioElCliente(vm.cartState.value))
 
         val foto = vm.fotoDeLaVenta()
         vm.clearCart()
         assertTrue(vm.restaurarFoto(foto))
-        assertNull("la foto conserva la marca (r12 #3)", totalQueVioElCliente(vm.cartState.value, cobradoPorFuera = false))
-
-        vm.clearCart()
-        assertTrue(vm.restaurarFoto(base.copy(identidadDeVenta = "venta-nueva").aFoto(null)))
-        assertEquals(5000, totalQueVioElCliente(vm.cartState.value, cobradoPorFuera = false))
+        assertEquals(4000, totalQueVioElCliente(vm.cartState.value))
     }
 
     @Test
@@ -220,7 +265,7 @@ class TotalCambiadoEnElCarritoTest {
         vm.addProduct(Product(id = "p-te", name = "Té", priceValue = 60.0, catalogAt = cat))
         vm.setPendingStampReward(premio)
 
-        assertEquals(1500, totalQueVioElCliente(vm.cartState.value, cobradoPorFuera = false))
+        assertEquals(1500, totalQueVioElCliente(vm.cartState.value))
     }
 
     @Test
@@ -234,7 +279,7 @@ class TotalCambiadoEnElCarritoTest {
         val venta = CartState(items = listOf(churros, pay), pendingStampReward = payGratis, orderDiscount = diezPorCiento)
 
         assertEquals(1400, venta.orderDiscountCents)
-        assertEquals(5600, totalQueVioElCliente(venta, cobradoPorFuera = false))
+        assertEquals(5600, totalQueVioElCliente(venta))
     }
 
     // MARK: - Andamiaje (el de CarritoConCobroAbiertoTest)
@@ -283,4 +328,24 @@ class TotalCambiadoEnElCarritoTest {
         areaTicketRepository = areaTicketRepository,
         walletScanRepository = mockk(relaxed = true),
     )
+
+    @Test
+    fun `A-T5_15 r18 #1 - el 409 de precio corrige sin marcar la venta; sin la promoción el siguiente «Cobrar» manda el total`() {
+        val combo = CartItem(
+            id = "l-combo", type = CartItemType.ProductItem("p-combo"), name = "Combo", unitPrice = 3000, catalogAt = cat,
+            promotionInstanceId = "pi-1", promotionId = "promo-1", promotionGroupId = "g-1", promotionOptionId = "o-1",
+        )
+        val panA70 = CambioDePrecio(externalId = "l-pan", productId = "p-pan", productName = "Pan", catalogAt = cat, displayedUnitPriceCents = 6000, unitPriceCents = 7000)
+        val vm = conElCobroAbierto(base.copy(items = listOf(cafe, pan, combo)))
+
+        // v21: el 409 de precio sólo trae precios.
+        vm.cerrarCobro(TotalCambiadoDelCobro(vm.venta, total(descuentos = emptyList(), cambios = listOf(panA70))))
+        assertEquals(7000, vm.cartState.value.items.first { it.id == "l-pan" }.unitPrice)
+        assertEquals("el precio se movió: el premio sigue", premio, vm.cartState.value.pendingStampReward)
+        assertNull("con la promoción no viaja", totalQueVioElCliente(vm.cartState.value))
+
+        vm.quitarPromocion("pi-1")
+
+        assertEquals("café $45 + pan $70 − $10 − premio $45", 6000, totalQueVioElCliente(vm.cartState.value))
+    }
 }

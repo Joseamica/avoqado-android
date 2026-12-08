@@ -51,6 +51,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -63,9 +64,9 @@ import org.junit.Test
 import java.io.IOException
 
 /**
- * 🔴 DINERO — D7 (hz:ca384958:D7) v14, «una sola revisión por venta». La venta de mostrador con premio manda el total que vio el
- * cliente; si el SERVIDOR calcula otro, no crea nada y contesta 409 `ORDER_TOTAL_CHANGED`. El cobro se CIERRA (sin terminal, sin
- * efectivo) y le entrega la corrección al CARRITO una sola vez. Ningún toque tardío vuelve a crear, cobrar ni registrar.
+ * 🔴 DINERO — D7 (hz:ca384958:D7) v27, «1 · candado». La venta de mostrador con premio manda en cada «Cobrar» el total que vio el
+ * cliente; si el SERVIDOR no lo puede registrar, no crea nada y contesta 409 `ORDER_TOTAL_CHANGED`. El cobro se CIERRA (sin terminal,
+ * sin efectivo) y le entrega la corrección al CARRITO una sola vez. Ningún toque tardío vuelve a crear, cobrar ni registrar.
  *
  * Venta base: café $45 + pan $60 con «Pan del día» −$10 y un premio fijo de $45 ⇒ «Cobrar $50».
  */
@@ -88,18 +89,20 @@ class TotalConPremioCobroTest {
 
     /** El SERVIDOR: el «Pan del día» ya es de $20 ⇒ $40. */
     private val panDelDia20 = TotalCambiado(
-        amountDueCents = 4000, premioAplicado = true, premioCents = 4500, motivoDelPremio = null,
+        premioAplicado = true, premioCents = 4500, motivoDelPremio = null,
         descuentos = listOf(DescuentoVigente("d-pan", "Pan del día", "FIXED_AMOUNT", 20.0, null)), cambiosDePrecio = emptyList(),
     )
 
     /** `Result` es una clase inline y no puede ir en un `vararg`: se envuelve. */
     private class Respuesta<T>(val r: Result<T>)
 
+    /** El 201. El SERVIDOR de D7 registra el total que vio el cliente ($50 en la venta base) y lo dice (`totalRevisado`); uno anterior, no. */
     private fun creada(
-        premio: StampRewardOnOrder? = StampRewardOnOrder(applied = true, discountAmount = 45.0),
+        premio: StampRewardOnOrder? = StampRewardOnOrder(applied = true, discountAmount = 45.0, totalRevisado = true),
         cambios: List<CambioDePrecio> = emptyList(),
+        total: Double = 50.0,
     ) = Respuesta(Result.success(
-        CreateOrderResponse(success = true, data = OrderData(id = "order-1", total = 1.0, stampReward = premio, priceChanges = cambios)),
+        CreateOrderResponse(success = true, data = OrderData(id = "order-1", total = total, stampReward = premio, priceChanges = cambios)),
     ))
 
     private fun totalCambiado409(t: TotalCambiado = panDelDia20) = Respuesta(Result.failure<CreateOrderResponse>(
@@ -170,7 +173,7 @@ class TotalConPremioCobroTest {
     }
 
     @Test
-    fun `A-T0_2 r13 #1 - «Ya pagó de otra forma» no manda el total ni los extras (el dinero ya entró por fuera)`() = runTest {
+    fun `A-T0_2 v35 - «Ya pagó de otra forma» sale como en develop - ni el total ni los extras (el dinero ya entró)`() = runTest {
         cuandoSeCreaLaOrden(creada())
         cobradoEnEfectivo()
 
@@ -180,6 +183,61 @@ class TotalConPremioCobroTest {
 
         assertNull(pedidos.single().stampRewardExpectedTotal)
         assertFalse(pedidos.single().preciosDeExtras)
+    }
+
+    @Test
+    fun `A-T0_2b v32 (r33 #2) - sin haber visto que el SERVIDOR revisa, el total viaja y los extras no; el 201 con totalRevisado lo enseña`() = runTest {
+        com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor = false
+        cuandoSeCreaLaOrden(creada())
+        montoEnLaTerminal()
+
+        vm.startPaymentFlow(base)
+        tarjeta()
+        advanceUntilIdle()
+
+        assertEquals(5000, pedidos.single().stampRewardExpectedTotal)
+        assertFalse(pedidos.single().preciosDeExtras)
+        assertTrue(com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor)
+    }
+
+    @Test
+    fun `A-T0_2c v32 (r33 #2) - un SERVIDOR anterior (sin totalRevisado) nunca enseña a mandar los extras`() = runTest {
+        com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor = false
+        cuandoSeCreaLaOrden(creada(premio = StampRewardOnOrder(applied = true, discountAmount = 45.0)))
+        montoEnLaTerminal()
+
+        vm.startPaymentFlow(base)
+        tarjeta()
+        advanceUntilIdle()
+
+        assertFalse(pedidos.single().preciosDeExtras)
+        assertFalse(com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor)
+    }
+
+    @Test
+    fun `A-T0_2d v32 (r33 #2) - el 409 de total también enseña que el SERVIDOR revisa`() = runTest {
+        com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor = false
+        cuandoSeCreaLaOrden(totalCambiado409())
+
+        vm.startPaymentFlow(base)
+        tarjeta()
+        advanceUntilIdle()
+
+        assertFalse(pedidos.single().preciosDeExtras)
+        assertTrue(com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor)
+    }
+
+    @Test
+    fun `A-T0_2f v33 (r34 #3) - un 201 sin la marca a una venta que mandó su total apaga el precio de los extras`() = runTest {
+        cuandoSeCreaLaOrden(creada(premio = StampRewardOnOrder(applied = true, discountAmount = 45.0)))
+        montoEnLaTerminal()
+
+        vm.startPaymentFlow(base)
+        tarjeta()
+        advanceUntilIdle()
+
+        assertTrue("este pedido aún los llevaba", pedidos.single().preciosDeExtras)
+        assertFalse(com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor)
     }
 
     @Test
@@ -200,14 +258,15 @@ class TotalConPremioCobroTest {
         advanceUntilIdle()
 
         assertEquals(2, pedidos.size)
-        assertFalse("la transferencia no", pedidos[0].preciosDeExtras)
+        assertNull("la transferencia no manda el total", pedidos[0].stampRewardExpectedTotal)
+        assertFalse("ni los extras, como develop", pedidos[0].preciosDeExtras)
         assertTrue("la tarjeta se cobra en la caja", pedidos[1].preciosDeExtras)
         assertEquals("café $45 + pan $70 − $10 − premio $45", 6000, pedidos[1].stampRewardExpectedTotal)
         assertNull("r15 #1: el comprobante de la tarjeta ya no dice «Transferencia»", vm.manualMethodLabel)
     }
 
     @Test
-    fun `A-T0_2 un tipo del catálogo que no abre el cajón tampoco`() = runTest {
+    fun `A-T0_2 v35 un tipo del catálogo que no abre el cajón tampoco manda el total ni los extras`() = runTest {
         cuandoSeCreaLaOrden(creada())
         cobradoEnEfectivo()
 
@@ -217,19 +276,6 @@ class TotalConPremioCobroTest {
 
         assertNull(pedidos.single().stampRewardExpectedTotal)
         assertFalse(pedidos.single().preciosDeExtras)
-    }
-
-    @Test
-    fun `A-T0_2 la venta ya revisada no manda el total (sí los extras)`() = runTest {
-        cuandoSeCreaLaOrden(creada())
-        montoEnLaTerminal()
-
-        vm.startPaymentFlow(base.copy(renglonesRevisados = setOf("l-cafe")))
-        tarjeta()
-        advanceUntilIdle()
-
-        assertNull(pedidos.single().stampRewardExpectedTotal)
-        assertTrue(pedidos.single().preciosDeExtras)
     }
 
     // MARK: - A-T0.3/4 · el 409 cierra el cobro y entrega la corrección
@@ -444,15 +490,17 @@ class TotalConPremioCobroTest {
 
     @Test
     fun `A-T0_9 201 con el total revisado - se cobra el total que vio el cliente aunque anuncie un extra y otro premio`() = runTest {
+        val cafeConShot = cafe.copy(selectedModifiers = listOf(SelectedModifier("g1", "Extra", "m-shot", "Shot", 1000)))
         val extraBajo = CambioDePrecio(externalId = "l-cafe", productId = "p-cafe", catalogAt = cat, displayedUnitPriceCents = 1000, unitPriceCents = 50, modifierId = "m-shot")
-        cuandoSeCreaLaOrden(creada(premio = StampRewardOnOrder(applied = true, discountAmount = 40.0), cambios = listOf(extraBajo)))
+        cuandoSeCreaLaOrden(creada(premio = StampRewardOnOrder(applied = true, discountAmount = 40.0, totalRevisado = true), cambios = listOf(extraBajo), total = 60.0))
         val montos = montoEnLaTerminal()
 
-        vm.startPaymentFlow(base)
+        // r32 #3: el shot que anuncia el 201 SÍ está en la venta: café $45 + shot $10 + pan $60 − $10 − premio $45.
+        vm.startPaymentFlow(CartState(items = listOf(cafeConShot, pan), pendingStampReward = premio))
         tarjeta()
         advanceUntilIdle()
 
-        assertEquals(listOf(5000), montos)
+        assertEquals(listOf(6000), montos)
         assertNull(vm.avisoDePrecio.value)
     }
 
@@ -468,6 +516,79 @@ class TotalConPremioCobroTest {
 
         assertNull(pedidos.single().stampRewardExpectedTotal)
         assertEquals(listOf(4000), montos)
+    }
+
+    @Test
+    fun `A-T0_9b r29 #1 - SERVIDOR anterior - registra otro total con un precio que bajó - la terminal cobra lo corregido, como hoy`() = runTest {
+        val panA50 = CambioDePrecio(externalId = "l-pan", productId = "p-pan", catalogAt = cat, displayedUnitPriceCents = 6000, unitPriceCents = 5000)
+        cuandoSeCreaLaOrden(creada(premio = StampRewardOnOrder(applied = true, discountAmount = 45.0), cambios = listOf(panA50), total = 40.0))
+        val montos = montoEnLaTerminal()
+
+        vm.startPaymentFlow(base)
+        tarjeta()
+        advanceUntilIdle()
+
+        assertEquals(5000, pedidos.single().stampRewardExpectedTotal)
+        assertEquals("café $45 + pan $50 − $10 − premio $45, no los $50 del carrito", listOf(4000), montos)
+    }
+
+    @Test
+    fun `A-T0_9c r29 #1 - SERVIDOR anterior - el premio no se aplicó (total $95) - la terminal cobra $95, como hoy`() = runTest {
+        cuandoSeCreaLaOrden(creada(premio = StampRewardOnOrder(applied = false, reason = "El premio venció."), total = 95.0))
+        val montos = montoEnLaTerminal()
+
+        vm.startPaymentFlow(base)
+        tarjeta()
+        advanceUntilIdle()
+
+        assertEquals(listOf(9500), montos)
+    }
+
+    @Test
+    fun `A-T0_9d r30 #2 - SERVIDOR anterior cuyo total coincide al centavo (con la propina, en la caja real) - sin «totalRevisado» sale como hoy`() = runTest {
+        cuandoSeCreaLaOrden(creada(premio = StampRewardOnOrder(applied = false, reason = "El premio venció."), total = 50.0))
+        val montos = montoEnLaTerminal()
+
+        vm.startPaymentFlow(base)
+        tarjeta()
+        advanceUntilIdle()
+
+        assertEquals("no los $50 del carrito: el premio no se aplicó", listOf(9500), montos)
+    }
+
+    @Test
+    fun `A-T0_9e r31 #1 y #2 - sin «totalRevisado» la baja de un extra no se toma sola (como develop) - la terminal cobra lo de la caja`() = runTest {
+        val mielA50 = CambioDePrecio(externalId = "l-cafe", productId = "p-cafe", catalogAt = cat, displayedUnitPriceCents = 100, unitPriceCents = 50, modifierId = "m-miel")
+        cuandoSeCreaLaOrden(creada(premio = StampRewardOnOrder(applied = true, discountAmount = 45.0), cambios = listOf(mielA50), total = 51.0))
+        val montos = montoEnLaTerminal()
+
+        vm.startPaymentFlow(base.copy(items = listOf(cafe.copy(selectedModifiers = listOf(miel)), pan)))
+        tarjeta()
+        advanceUntilIdle()
+
+        assertEquals("café $45 + miel $1 + pan $60 − $10 − premio $45", listOf(5100), montos)
+    }
+
+    @Test
+    fun `A-T0_31 r29 #3 - tras el 409, el segundo «Cobrar» del carrito corregido manda su total y sus extras, y cobra eso`() = runTest {
+        cuandoSeCreaLaOrden(totalCambiado409(), creada(total = 41.0))
+        val montos = montoEnLaTerminal()
+        val conMiel = base.copy(items = listOf(cafe.copy(selectedModifiers = listOf(miel)), pan))
+
+        vm.startPaymentFlow(conMiel)
+        tarjeta()
+        advanceUntilIdle()
+        val correccion = requireNotNull(vm.tomarTotalCambiado())
+
+        // El CARRITO toma la corrección del propio 409 (el «Pan del día» de $20) como en `aplicarTotalCambiado` y enseña $41.
+        val corregida = conMiel.copy(items = com.avoqado.pos.pos.data.model.conDescuentosVigentes(conMiel.items, correccion.total.descuentos).first)
+        vm.startPaymentFlow(corregida)
+        tarjeta()
+        advanceUntilIdle()
+
+        assertEquals("café $45 + miel $1 + pan $60 − $20 − premio $45", listOf<Int?>(5100, 4100), pedidos.map { it.stampRewardExpectedTotal })
+        assertTrue("el precio de la miel viaja otra vez", pedidos[1].preciosDeExtras)
+        assertEquals(listOf(4100), montos)
     }
 
     @Test
@@ -489,7 +610,7 @@ class TotalConPremioCobroTest {
     fun `A-T0_13b r15 #2 - con el extra EN el carrito, el 201 que lo anuncia no cambia apartado, pay ni cambio`() = runTest {
         val cafeConShot = cafe.copy(selectedModifiers = listOf(SelectedModifier("g1", "Extra", "m-shot", "Shot", 1000)))
         val extraBajo = CambioDePrecio(externalId = "l-cafe", productId = "p-cafe", catalogAt = cat, displayedUnitPriceCents = 1000, unitPriceCents = 500, modifierId = "m-shot")
-        cuandoSeCreaLaOrden(creada(cambios = listOf(extraBajo)))
+        cuandoSeCreaLaOrden(creada(cambios = listOf(extraBajo), total = 60.0))
         val cobrados = cobradoEnEfectivo()
         val apartados = mutableListOf<Int>()
         val cambios = mutableListOf<Int?>()
@@ -511,36 +632,6 @@ class TotalConPremioCobroTest {
     }
 
     @Test
-    fun `A-T0_17 segundo «Cobrar» de la venta ya revisada - el SERVIDOR confirma otro premio y se cobra como hoy`() = runTest {
-        cuandoSeCreaLaOrden(creada(premio = StampRewardOnOrder(applied = true, discountAmount = 40.0)))
-        val montos = montoEnLaTerminal()
-
-        vm.startPaymentFlow(base.copy(renglonesRevisados = setOf("l-cafe", "l-pan")))
-        tarjeta()
-        advanceUntilIdle()
-
-        assertNull(pedidos.single().stampRewardExpectedTotal)
-        assertEquals("$105 − $10 − $40 confirmado", listOf(5500), montos)
-        assertNotNull(vm.avisoDelPremio.value)
-    }
-
-    @Test
-    fun `A-T0_19 r13 - la venta ya revisada (sin el total) sí corrige el extra que anuncia el 201`() = runTest {
-        val cafeConShot = cafe.copy(selectedModifiers = listOf(SelectedModifier("g1", "Extra", "m-shot", "Shot", 1000)))
-        val extraBajo = CambioDePrecio(externalId = "l-cafe", productId = "p-cafe", catalogAt = cat, displayedUnitPriceCents = 1000, unitPriceCents = 500, modifierId = "m-shot")
-        cuandoSeCreaLaOrden(creada(cambios = listOf(extraBajo)))
-        val montos = montoEnLaTerminal()
-
-        // café $45 + shot $10 + pan $60 − $10 − premio $45 = $60; el shot baja a $5 ⇒ $55.
-        vm.startPaymentFlow(CartState(items = listOf(cafeConShot, pan), pendingStampReward = premio, renglonesRevisados = setOf("l-cafe", "l-pan")))
-        tarjeta()
-        advanceUntilIdle()
-
-        assertNull(pedidos.single().stampRewardExpectedTotal)
-        assertEquals(listOf(5500), montos)
-    }
-
-    @Test
     fun `A-T0_20 r13 #2 y r14 #2 - las consultas de terminales del cobro anterior llegan tarde y no vacían ni tapan la lista del nuevo`() = runTest {
         val viejas = CompletableDeferred<Unit>()
         val pax = TerminalListResult.Success(listOf(OnlineTerminal(terminalId = "t1", name = "Terminal 1", isOnline = true, hasSocket = true)))
@@ -556,7 +647,7 @@ class TotalConPremioCobroTest {
         vm.startPaymentFlow(base)
         vm.selectPaymentMethod(PaymentMethod.CARD)
         advanceUntilIdle()
-        vm.startPaymentFlow(base.copy(renglonesRevisados = setOf("l-cafe", "l-pan"))) // el cobro de nuevo, tras la corrección
+        vm.startPaymentFlow(base) // el cobro de nuevo, tras la corrección
         vm.selectPaymentMethod(PaymentMethod.CARD)
         advanceUntilIdle()
         assertTrue("las dos del cobro nuevo ya contestaron", consultas >= 4)
@@ -566,6 +657,311 @@ class TotalConPremioCobroTest {
         assertNull((vm.state.value as PaymentFlowState.SelectingTerminal).sinLista)
         assertEquals(listOf("t1"), vm.onlineTerminals.value.map { it.terminalId })
         assertEquals(PaymentFlowViewModel.TerminalAvailability.AVAILABLE, vm.terminalAvailability.value)
+    }
+
+    // MARK: - v16-v19 · una sola salida al carrito (founder, 7-dic)
+
+    private val panA70 = CambioDePrecio(externalId = "l-pan", productId = "p-pan", productName = "Pan", catalogAt = cat, displayedUnitPriceCents = 6000, unitPriceCents = 7000)
+    private val combo = CartItem(
+        id = "l-combo", type = CartItemType.ProductItem("p-combo"), name = "Combo", unitPrice = 3000, catalogAt = cat,
+        promotionInstanceId = "pi-1", promotionId = "promo-1", promotionGroupId = "g-1", promotionOptionId = "o-1",
+    )
+    private val miel = SelectedModifier(groupId = "g-extras", groupName = "Extras", modifierId = "m-miel", modifierName = "Miel", priceInCents = 100)
+    private val conPromocion = base.copy(items = listOf(cafe.copy(selectedModifiers = listOf(miel)), pan, combo))
+
+    private fun precio409(cambios: List<CambioDePrecio>) =
+        Respuesta(Result.failure<CreateOrderResponse>(OrderRepository.ServerException(409, "El precio cambió.", cambiosDePrecio = cambios)))
+
+    @Test
+    fun `A-T0_21 r17 #3 - venta con premio y promoción (sin el total) - el 409 de precio cierra el cobro con tarjeta y en efectivo`() = runTest {
+        for (efectivo in listOf(false, true)) {
+            setup()
+            pedidos.clear()
+            cuandoSeCreaLaOrden(precio409(listOf(panA70)))
+            val montos = montoEnLaTerminal()
+            cobradoEnEfectivo()
+
+            vm.startPaymentFlow(conPromocion)
+            if (efectivo) { vm.selectPaymentMethod(PaymentMethod.CASH); vm.processCashPayment(20_000) } else tarjeta()
+            advanceUntilIdle()
+
+            assertNull("no viaja el total", pedidos.single().stampRewardExpectedTotal)
+            assertTrue("nada a la PAX", montos.isEmpty())
+            ningunEfectivo()
+            assertTrue("sale al carrito", vm.debeSalir.value)
+            val correccion = requireNotNull(vm.tomarTotalCambiado()).total
+            assertEquals(listOf(panA70), correccion.cambiosDePrecio)
+        }
+    }
+
+    @Test
+    fun `A-T0_21b r18 #2 - con «Ya pagó de otra forma» el 409 de precio se queda en el cobro, como hoy`() = runTest {
+        cuandoSeCreaLaOrden(precio409(listOf(panA70)))
+        cobradoEnEfectivo()
+
+        vm.startPaymentFlow(conPromocion)
+        vm.confirmManualChoice(ManualPaymentChoice.Fixed(ManualPaymentMethod.entries.first()))
+        advanceUntilIdle()
+
+        assertFalse(vm.debeSalir.value)
+        assertNull(vm.tomarTotalCambiado())
+        assertTrue("${vm.state.value}", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+    }
+
+    @Test
+    fun `A-T0_21c r22 #2 - el 409 de precio de la venta con promoción corrige sólo precios, como hoy`() = runTest {
+        for (venta in listOf(conPromocion)) {
+            setup()
+            cuandoSeCreaLaOrden(precio409(listOf(panA70)))
+            montoEnLaTerminal()
+
+            vm.startPaymentFlow(venta)
+            tarjeta()
+            advanceUntilIdle()
+
+            val correccion = requireNotNull(vm.tomarTotalCambiado()).total
+            assertEquals(listOf(panA70), correccion.cambiosDePrecio)
+            assertEquals("sin descuentos: el carrito no toma media información", emptyList<DescuentoVigente>(), correccion.descuentos)
+        }
+    }
+
+    @Test
+    fun `A-T0_21 sin premio el 409 de precio sigue como hoy, dentro del cobro`() = runTest {
+        cuandoSeCreaLaOrden(precio409(listOf(panA70)))
+        montoEnLaTerminal()
+
+        vm.startPaymentFlow(conPromocion.copy(pendingStampReward = null))
+        tarjeta()
+        advanceUntilIdle()
+
+        assertFalse(vm.debeSalir.value)
+        assertNull(vm.tomarTotalCambiado())
+    }
+
+    @Test
+    fun `A-T1c v27 - el precio de los extras viaja con el total - con promoción no, con la venta completa sí (tras un 409: A-T0_31)`() = runTest {
+        cuandoSeCreaLaOrden(creada(), creada())
+        montoEnLaTerminal()
+        val conMiel = base.copy(items = listOf(cafe.copy(selectedModifiers = listOf(miel)), pan))
+
+        for (venta in listOf(conPromocion, conMiel)) {
+            setup()
+            vm.startPaymentFlow(venta)
+            tarjeta()
+            advanceUntilIdle()
+        }
+
+        assertFalse("con promoción: como hoy", pedidos[0].preciosDeExtras)
+        assertNull(pedidos[0].stampRewardExpectedTotal)
+        assertTrue("completa: viajan el total y los extras (B13)", pedidos[1].preciosDeExtras)
+        assertNotNull(pedidos[1].stampRewardExpectedTotal)
+    }
+
+    @Test
+    fun `A-T0_7 v18 - «Transferencia» recibe el 409 de precio y se queda; la tarjeta recibe el de total; la corrección trae los dos`() = runTest {
+        cuandoSeCreaLaOrden(precio409(listOf(panA70)), totalCambiado409())
+        cobradoEnEfectivo()
+        montoEnLaTerminal()
+
+        vm.startPaymentFlow(base)
+        vm.confirmManualChoice(ManualPaymentChoice.Fixed(ManualPaymentMethod.entries.first()))
+        advanceUntilIdle()
+        assertTrue("${vm.state.value}", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+        tarjeta()
+        advanceUntilIdle()
+
+        val correccion = requireNotNull(vm.tomarTotalCambiado())
+        assertEquals(listOf(7000), correccion.total.cambiosDePrecio.map { it.unitPriceCents })
+        assertEquals(panDelDia20.descuentos, correccion.total.descuentos)
+    }
+
+    /** La lectura local de la caja abierta se queda esperando hasta abrir la puerta. */
+    private fun cajaQueEspera(): CompletableDeferred<Unit> {
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { cashDrawerRepository.getOpenSession() } coAnswers { puerta.await(); null }
+        return puerta
+    }
+
+    @Test
+    fun `A-T0_22c r19 #3 - la pantalla se va mientras la tarjeta lee la caja - ni venta ni terminal; al girar, sigue`() = runTest {
+        for (gira in listOf(false, true)) {
+            setup()
+            pedidos.clear()
+            cuandoSeCreaLaOrden(creada())
+            val montos = montoEnLaTerminal()
+            val caja = cajaQueEspera()
+
+            vm.startPaymentFlow(base)
+            tarjeta()
+            runCurrent()
+            vm.alSalirDeLaPantalla(gira = gira)
+            caja.complete(Unit)
+            advanceUntilIdle()
+
+            if (gira) assertEquals("al girar sigue", 1, pedidos.size)
+            else { assertTrue("ni venta", pedidos.isEmpty()); assertTrue("ni terminal", montos.isEmpty()) }
+        }
+    }
+
+    @Test
+    fun `A-T0_22d r20 #3 - «Cancelar» con la lectura de la caja detenida y otra venta abierta - la lectura vieja no toca el cobro nuevo`() = runTest {
+        cuandoSeCreaLaOrden(creada())
+        montoEnLaTerminal()
+        val caja = cajaQueEspera()
+
+        vm.startPaymentFlow(base)
+        tarjeta()
+        runCurrent()
+        vm.cancel()
+        vm.startPaymentFlow(CartState(items = listOf(cafe)))
+        caja.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue("nada se crea", pedidos.isEmpty())
+        assertFalse(vm.debeSalir.value)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(4500), vm.state.value)
+    }
+
+    @Test
+    fun `A-T0_22e r20 #2 - el efectivo con premio y la pantalla se va durante su lectura de la caja - ni venta ni efectivo`() = runTest {
+        cuandoSeCreaLaOrden(creada())
+        cobradoEnEfectivo()
+        val caja = cajaQueEspera()
+
+        vm.startPaymentFlow(base)
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        vm.processCashPayment(5000)
+        runCurrent()
+        vm.alSalirDeLaPantalla()
+        caja.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue("ni venta", pedidos.isEmpty())
+        ningunEfectivo()
+    }
+
+    @Test
+    fun `A-T0_22f r22 #1 - la transferencia tampoco se registra si la pantalla se va antes de llegar al SERVIDOR; la venta queda sin pagar`() = runTest {
+        cuandoSeCreaLaOrden(creada())
+        cobradoEnEfectivo()
+        val caja = cajaQueEspera()
+
+        vm.startPaymentFlow(base)
+        vm.confirmManualChoice(ManualPaymentChoice.Fixed(ManualPaymentMethod.TRANSFER))
+        runCurrent()
+        vm.alSalirDeLaPantalla()
+        caja.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue("regla del 7-dic: salir anula todo lo que no llegó al SERVIDOR", pedidos.isEmpty())
+        ningunEfectivo()
+        assertTrue("${vm.state.value}", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+    }
+
+    /** Un borrado que el disco no dejó escribir en una venta anterior: se reintenta antes del cobro (sin «Cancelar»). */
+    private fun borradoPendiente(): CompletableDeferred<Unit> {
+        @Suppress("UNCHECKED_CAST")
+        val pendientes = PaymentFlowViewModel::class.java.getDeclaredField("porDescartar").apply { isAccessible = true }.get(vm) as MutableSet<String>
+        pendientes += "llave-vieja"
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { cashPaymentRepository.descartarReservaRechazada("llave-vieja") } coAnswers { puerta.await() }
+        return puerta
+    }
+
+    @Test
+    fun `A-T0_25 - el efectivo con premio espera el borrado pendiente y luego sí cobra (la continuación no se anula sola)`() = runTest {
+        cuandoSeCreaLaOrden(creada())
+        cobradoEnEfectivo()
+
+        vm.startPaymentFlow(base)
+        val borrado = borradoPendiente()
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        vm.processCashPayment(5000)
+        runCurrent()
+        borrado.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(1, pedidos.size)
+    }
+
+    @Test
+    fun `A-T0_25b - lo mismo y la pantalla se va durante el borrado - ni venta ni efectivo, y vuelve a «Elige cómo cobrar»`() = runTest {
+        cuandoSeCreaLaOrden(creada())
+        cobradoEnEfectivo()
+
+        vm.startPaymentFlow(base)
+        val borrado = borradoPendiente()
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        vm.processCashPayment(5000)
+        runCurrent()
+        vm.alSalirDeLaPantalla()
+        borrado.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(pedidos.isEmpty())
+        ningunEfectivo()
+        assertTrue("${vm.state.value}", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+    }
+
+    @Test
+    fun `A-T0_28 (A-T5_14b) r18 #1 - con la promoción, el segundo «Cobrar» tras corregir el precio cobra lo del carrito, como hoy`() = runTest {
+        cuandoSeCreaLaOrden(creada())
+        val montos = montoEnLaTerminal()
+        val corregida = conPromocion.copy(items = listOf(cafe.copy(selectedModifiers = listOf(miel)), pan.copy(unitPrice = 7000), combo))
+
+        vm.startPaymentFlow(corregida)
+        tarjeta()
+        advanceUntilIdle()
+
+        assertNull(pedidos.single().stampRewardExpectedTotal)
+        assertFalse(pedidos.single().preciosDeExtras)
+        assertEquals("café $46 + pan $70 − $10 + combo $30 − premio $45", listOf(9100), montos)
+    }
+
+    @Test
+    fun `A-T0_29 r22 #4 - un segundo toque del mismo efectivo mientras el primero lee la caja no anula al primero`() = runTest {
+        cuandoSeCreaLaOrden(creada())
+        cobradoEnEfectivo()
+        val caja = cajaQueEspera()
+
+        vm.startPaymentFlow(base)
+        vm.confirmCashPreset(5000)
+        runCurrent()
+        vm.confirmCashPreset(5000)
+        caja.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("se cobra una vez", 1, pedidos.size)
+    }
+
+    @Test
+    fun `A-T0_30 r22 #5 - la tarjeta que espera un borrado local no sale si la pantalla se va`() = runTest {
+        cuandoSeCreaLaOrden(creada())
+        val montos = montoEnLaTerminal()
+
+        vm.startPaymentFlow(base)
+        val borrado = borradoPendiente()
+        tarjeta()
+        runCurrent()
+        vm.alSalirDeLaPantalla()
+        borrado.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue("ni venta", pedidos.isEmpty())
+        assertTrue("ni terminal", montos.isEmpty())
+        assertTrue("${vm.state.value}", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+    }
+
+    // Aquí no hay `createComposeRule`: el cableado de la pantalla se revisa en la fuente, como en AvisoQuitarValeTest.
+    @Test
+    fun `A-T0_26 r19 #2 - abrir «Ya pagó de otra forma» o «Personalizado» anula los toques pendientes; girar no es salir`() {
+        val seleccion = java.io.File("src/main/java/com/avoqado/pos/payment/presentation/PaymentMethodSelectionScreen.kt").readLines()
+        val aperturas = seleccion.withIndex().filter { (_, l) -> l.trim() == "showManualMethodSheet = true" || l.trim() == "showCustomCashSheet = true" }
+        assertEquals("las cinco aperturas de hoja", 5, aperturas.size)
+        aperturas.forEach { (i, l) -> assertEquals("antes de «${l.trim()}» (línea ${i + 1})", "onHojaAbierta()", seleccion[i - 1].trim()) }
+        val flujo = java.io.File("src/main/java/com/avoqado/pos/payment/presentation/PaymentFlowScreen.kt").readText()
+        assertEquals(2, Regex("onHojaAbierta = viewModel::toqueDeLaCajera").findAll(flujo).count())
+        assertTrue(flujo.contains("viewModel.alSalirDeLaPantalla(gira = actividad?.isChangingConfigurations == true)"))
     }
 
     // MARK: - Andamiaje
@@ -587,6 +983,8 @@ class TotalConPremioCobroTest {
 
     @Before
     fun setup() {
+        // v32: casi todas estas pruebas hablan con un SERVIDOR que ya mostró que revisa el total; las de A-T0_2b/2c lo apagan.
+        com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor = true
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = false)
         coEvery { terminalPaymentService.fetchOnlineTerminals(any()) } returns
             TerminalListResult.Success(listOf(OnlineTerminal(terminalId = "t1", name = "Terminal 1", isOnline = true, hasSocket = true)))

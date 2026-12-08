@@ -456,7 +456,7 @@ class PaymentFlowConSaldoTest {
         subject.startPaymentFlow(cart,resumeOrderId="o",origen=com.avoqado.pos.payment.domain.OrigenDelCobro.CUENTA_ABIERTA_DESDE_LA_COPIA)
         val fila=subject.conductaDeSaldo()
         assertFalse(fila.visible);assertFalse(fila.habilitada)
-        assertFalse(subject.abrirSaldoDesdeConsultar(identified) { fail("no abre la hoja del saldo") })
+        assertFalse(subject.abrirSaldoDesdeConsultar(identified, subject.toqueActual) { fail("no abre la hoja del saldo") })
         assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.NoSalio)
         assertEquals(0,server.requestCount)
     }
@@ -469,7 +469,7 @@ class PaymentFlowConSaldoTest {
             subject.startPaymentFlow(cart,resumeOrderId="o",origen=origen)
             val fila=subject.conductaDeSaldo()
             assertFalse("$origen",fila.visible);assertFalse("$origen",fila.habilitada)
-            assertFalse(subject.abrirSaldoDesdeConsultar(identified) { fail("no abre la hoja del saldo") })
+            assertFalse(subject.abrirSaldoDesdeConsultar(identified, subject.toqueActual) { fail("no abre la hoja del saldo") })
             assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.NoSalio)
             assertEquals(0,server.requestCount)
             subject.viewModelScope.cancel()

@@ -211,7 +211,6 @@ class PrecioQueVioElClienteTest {
 
     @Test fun `D7 B se lee el 409 del total cambiado, en centavos`() {
         val t = OrderRepository.leerTotalCambiado(totalCambiadoJson)!!
-        assertEquals(4000, t.amountDueCents)
         assertTrue(t.premioAplicado)
         assertEquals(4500, t.premioCents)
         assertNull(t.motivoDelPremio)
@@ -223,7 +222,6 @@ class PrecioQueVioElClienteTest {
         val t = OrderRepository.leerTotalCambiado(
             """{"code":"ORDER_TOTAL_CHANGED","details":{"amountDue":85.5,"stampReward":{"applied":false,"reason":"Este premio ya venció.","code":"X"}}}""",
         )!!
-        assertEquals(8550, t.amountDueCents)
         assertEquals(false, t.premioAplicado)
         assertNull(t.premioCents)
         assertEquals("Este premio ya venció.", t.motivoDelPremio)
@@ -264,18 +262,13 @@ class PrecioQueVioElClienteTest {
         pendingStampReward = com.avoqado.pos.loyalty.data.PremioPorAplicar(id = "rw1", etiqueta = "Café gratis", tipo = "FIXED_AMOUNT", valor = 5.0),
     )
 
-    @Test fun `D7 el total viaja sólo con premio estimado, cobrado en el mostrador, sin promoción, con catalogAt y una vez por venta`() {
-        assertEquals(10000, totalQueVioElCliente(conPremio(linea("cafe", 4500), linea("pan", 6000)), cobradoPorFuera = false))
-        assertNull("«Ya pagó de otra forma» o un tipo que no abre el cajón", totalQueVioElCliente(conPremio(linea("cafe", 4500)), cobradoPorFuera = true))
-        assertNull("sin premio", totalQueVioElCliente(CartState(items = listOf(linea("cafe", 4500))), cobradoPorFuera = false))
+    @Test fun `D7 el total viaja sólo con premio estimado, cobrado en el mostrador, sin promoción y con catalogAt (v27 - en cada «Cobrar»)`() {
+        assertEquals(10000, totalQueVioElCliente(conPremio(linea("cafe", 4500), linea("pan", 6000))))
+        assertEquals("v33: quien llama decide si el dinero entra por fuera", 4500, totalQueVioElCliente(conPremio(linea("cafe", 4500))))
+        assertNull("sin premio", totalQueVioElCliente(CartState(items = listOf(linea("cafe", 4500)))))
         val delCombo = linea("cafe", 4500).copy(promotionInstanceId = "pi1")
-        assertNull("r7 #4: el combo o la promoción se queda como hoy", totalQueVioElCliente(conPremio(delCombo, linea("pan", 6000)), cobradoPorFuera = false))
-        assertNull("r8 #5: un producto sin la hora del catálogo", totalQueVioElCliente(conPremio(linea("cafe", 4500).copy(catalogAt = null)), cobradoPorFuera = false))
-        // Una sola revisión por venta (v13): mientras le quede un renglón del 409, no viaja; con otros renglones nada más, sí (r12 #4).
-        val revisada = conPremio(linea("cafe", 4500), linea("pan", 6000)).copy(renglonesRevisados = setOf("cafe", "pan"))
-        assertNull(totalQueVioElCliente(revisada, cobradoPorFuera = false))
-        assertNull("quitar uno no la des-revisa", totalQueVioElCliente(revisada.copy(items = listOf(linea("pan", 6000), linea("te", 3000))), cobradoPorFuera = false))
-        assertEquals("té $30 − premio $5", 2500, totalQueVioElCliente(revisada.copy(items = listOf(linea("te", 3000))), cobradoPorFuera = false))
+        assertNull("r7 #4: el combo o la promoción se queda como hoy", totalQueVioElCliente(conPremio(delCombo, linea("pan", 6000))))
+        assertNull("r8 #5: un producto sin la hora del catálogo", totalQueVioElCliente(conPremio(linea("cafe", 4500).copy(catalogAt = null))))
     }
 
     private fun pan(descuento: String? = "d-pan", tipo: String = "FIXED_AMOUNT", valor: Double = 10.0) = CartItem(
@@ -294,18 +287,18 @@ class PrecioQueVioElClienteTest {
         assertEquals(emptyList<String>(), igual)
     }
 
-    @Test fun `D7 el aviso nombra precios y descuentos, el premio sólo si se revisa, y el total del carrito`() {
-        assertEquals("El descuento de Pan cambió.\nTotal nuevo: \$40.00.", avisoDelTotalNuevo(emptyList(), listOf("Pan"), false, 5000, 4000))
+    @Test fun `D7 el aviso nombra precios y descuentos, por qué salió el premio, y el total del carrito`() {
+        assertEquals("El descuento de Pan cambió.\nTotal nuevo: \$40.00.", avisoDelTotalNuevo(emptyList(), listOf("Pan"), null, 5000, 4000))
         assertEquals(
             "Cambiaron los descuentos de Pan, Café y Té.\nTotal nuevo: \$40.00.",
-            avisoDelTotalNuevo(emptyList(), listOf("Pan", "Café", "Té"), false, 5000, 4000),
+            avisoDelTotalNuevo(emptyList(), listOf("Pan", "Café", "Té"), null, 5000, 4000),
         )
         assertEquals(
-            "Café bajó de precio: ahora cuesta \$45.00.\nEl premio se revisa al cobrar.\nTotal nuevo: \$55.00.",
-            avisoDelTotalNuevo(listOf(cambio("e1", 5000, 4500)), emptyList(), true, 6000, 5500),
+            "Café bajó de precio: ahora cuesta \$45.00.\nEl premio no se aplicó: Este premio ya venció.\nTotal nuevo: \$100.00.",
+            avisoDelTotalNuevo(listOf(cambio("e1", 5000, 4500)), emptyList(), "El premio no se aplicó: Este premio ya venció.", 6000, 10000),
         )
-        // Sólo cambió el premio (vencido, otra categoría): el carrito no se mueve y el SERVIDOR lo decide al cobrar.
-        assertEquals("El premio se revisa al cobrar.\nTotal: \$50.00.", avisoDelTotalNuevo(emptyList(), emptyList(), false, 5000, 5000))
+        assertEquals("Total: \$50.00.", avisoDelTotalNuevo(emptyList(), emptyList(), null, 5000, 5000))
+        assertEquals("El premio ahora descuenta \$50.00.\nTotal nuevo: \$45.00.", avisoDelTotalNuevo(emptyList(), emptyList(), avisoDelPremioCambiado(5000), 5000, 4500))
     }
 
     // MARK: - D7 (hz:ca384958:D7): el cambio de precio de un EXTRA (`modifierId`), en su origen
