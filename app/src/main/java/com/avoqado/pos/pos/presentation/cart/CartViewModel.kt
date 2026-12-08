@@ -1020,8 +1020,14 @@ class CartViewModel @Inject constructor(
     val avisoDelCobroAbierto: StateFlow<String?> = _avisoDelCobroAbierto.asStateFlow()
     fun consumeAvisoDelCobroAbierto() { _avisoDelCobroAbierto.value = null }
 
-    fun cerrarCobro() {
+    /**
+     * Cierra el cobro. [correccion] = lo que dejó un 409 `ORDER_TOTAL_CHANGED` (D7, hz:ca384958:D7; `PaymentFlowViewModel.tomarTotalCambiado`):
+     * sin default, así que toda salida del cobro la pasa. Se toma SÓLO si el cobro seguía abierto (con él abierto el carrito no pudo
+     * cambiar) y antes de volver a pintar la pantalla del cliente; con el cobro ya cerrado se descarta (la cajera pudo cambiar la venta).
+     */
+    fun cerrarCobro(correccion: com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro?) {
         val estabaAbierto = cobroAbierto
+        if (estabaAbierto && correccion != null) delCobro { aplicarTotalCambiado(correccion) }
         cobroAbierto = false
         _avisoDelCobroAbierto.value = null   // decía «cancela el cobro»: ya no aplica (Codex r2 #11)
         vendedoresPorAplicar?.let { vendedoresPorAplicar = null; aplicarVendedores(it, alCerrarElCobro = true) }
@@ -1646,6 +1652,52 @@ class CartViewModel @Inject constructor(
      */
     private val _avisoDelPremio = MutableStateFlow<String?>(null)
     val avisoDelPremio: StateFlow<String?> = _avisoDelPremio.asStateFlow()
+
+    /** D7: «Revisa el total», tras un 409 `ORDER_TOTAL_CHANGED` que el carrito ya tomó. Se queda hasta «Entendido». */
+    private val _avisoDelTotal = MutableStateFlow<String?>(null)
+    val avisoDelTotal: StateFlow<String?> = _avisoDelTotal.asStateFlow()
+    fun descartarAvisoDelTotal() { _avisoDelTotal.value = null }
+
+    /**
+     * 🔴 DINERO. D7 v27 (hz:ca384958:D7, «1 · candado»): el SERVIDOR no creó la venta porque no podía registrar lo que vio el cliente. El
+     * carrito toma lo que dijo que cambió (precios, también de extras, y la definición de cada descuento de renglón), recalcula con su regla
+     * de siempre (la cuenta en % sola) y avisa; el siguiente «Cobrar» vuelve a mandar su total y el SERVIDOR lo registra tal cual. El premio
+     * sale de la venta (como si la cajera lo quitara: no se gastó) si el SERVIDOR dijo que ya no aplica, o si no hubo nada que tomar: el
+     * mismo «Cobrar» daría el mismo 409 una y otra vez. Otra venta en pantalla: nada.
+     */
+    private fun aplicarTotalCambiado(c: com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro) {
+        val antes = _cartState.value
+        if (antes.identidadDeVenta != c.identidadDeVenta) return
+        val conPrecios = antes.conPreciosDelServidor(c.total.cambiosDePrecio, congelar = false)
+        val (items, descuentosCambiados) = com.avoqado.pos.pos.data.model.conDescuentosVigentes(conPrecios.items, c.total.descuentos)
+        _cartState.value = conPrecios.copy(items = items)
+        // v29 («1 · candado» tal cual): el premio sólo sale si el SERVIDOR dice que no aplica (el mismo toque de la cajera: D2 devuelve el
+        // descuento del cliente, si toca; si no se pudo, el aviso no lo dice). Si aplica con OTRO monto, se queda con el del SERVIDOR para
+        // ESTA cuenta (la huella: cualquier edición lo suelta) y el siguiente «Cobrar» manda el total que lo incluye. El 409 de precio de una
+        // venta sin el total (`premioCents` null) no lo toca, como en la v21.
+        val premio = antes.pendingStampReward
+        val delPremio = when {
+            premio == null -> null
+            !c.total.premioAplicado ->
+                (c.total.motivoDelPremio?.let { "El premio no se aplicó: $it" } ?: "El premio ya no aplica.").takeIf { setPendingStampReward(null) }
+            // v31 (r32 #1): el monto del 409 se calculó con la cuenta que viajó; sólo vale si el 409 no movió nada. Si movió precios o
+            // descuentos, el carrito vuelve a estimar con su regla (como la v21) y el siguiente «Cobrar» se revisa con esa cuenta.
+            else -> c.total.premioCents?.takeIf { items == antes.items && it != _cartState.value.stampRewardCents }?.let { cents ->
+                val ahora = _cartState.value
+                val huella = com.avoqado.pos.loyalty.data.huellaDeLaCuenta(ahora.items, ahora.baseDelPremioCents)
+                _cartState.value = ahora.copy(pendingStampReward = premio.copy(montoDelServidor = com.avoqado.pos.loyalty.data.MontoDelServidor(cents, huella)))
+                com.avoqado.pos.pos.data.model.avisoDelPremioCambiado(cents)
+            }
+        }
+        val despues = _cartState.value
+        // v30 (r31 #3): nada que tomar del 409 de total ⇒ el SERVIDOR calcula distinto algo que el 409 no trae: se dice la salida.
+        val sinSalida = c.total.premioCents != null && delPremio == null && despues == antes
+        refreshProducts()
+        _avisoDelTotal.value = com.avoqado.pos.pos.data.model.avisoDelTotalNuevo(
+            c.total.cambiosDePrecio, descuentosCambiados, delPremio ?: com.avoqado.pos.pos.data.model.AVISO_SIN_NADA_QUE_TOMAR.takeIf { sinSalida },
+            antes.totalCents, despues.totalCents,
+        )
+    }
 
     fun descartarAvisoDelPremio() {
         _avisoDelPremio.value = null

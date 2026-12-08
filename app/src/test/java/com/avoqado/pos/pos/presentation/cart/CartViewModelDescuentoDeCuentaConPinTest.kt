@@ -723,7 +723,7 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         vm.soltarPinDeCuentaGastado("tok-gerente")
 
         vm.abrirCobro() // p. ej. la venta salió sin el descuento (compra mínima) y su orden pudo quedar viva
-        vm.cerrarCobro()
+        vm.cerrarCobro(null)
 
         assertFalse(vm.pidePinAlCobrar)
         assertTrue(vm.detenerCobroPorDescuentoDelCliente())
