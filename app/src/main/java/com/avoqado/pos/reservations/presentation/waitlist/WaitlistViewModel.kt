@@ -23,6 +23,8 @@ data class WaitlistUiState(
     val isLoading: Boolean = false,
     val statusFilter: WaitlistStatus? = WaitlistStatus.WAITING,
     val error: String? = null,
+    /** hz:fa9494ad:D9 (Codex r4 #4): «Quitar» que el SERVIDOR rechazó (sin permiso, sin red); antes no decía nada. */
+    val avisoAlQuitar: String? = null,
 )
 
 @HiltViewModel
@@ -85,7 +87,22 @@ class WaitlistViewModel @Inject constructor(
 
     fun removeEntry(id: String) {
         viewModelScope.launch {
-            repository.removeEntry(id).onSuccess { load() }
+            repository.removeEntry(id)
+                .onSuccess { load() }
+                .onFailure { e ->
+                    _state.update {
+                        it.copy(
+                            avisoAlQuitar = com.avoqado.pos.core.data.network.ServerErrorText.humanize(
+                                e,
+                                "No se pudo quitar de la lista de espera. Inténtalo de nuevo.",
+                            ),
+                        )
+                    }
+                }
         }
+    }
+
+    fun descartarAvisoAlQuitar() {
+        _state.update { it.copy(avisoAlQuitar = null) }
     }
 }

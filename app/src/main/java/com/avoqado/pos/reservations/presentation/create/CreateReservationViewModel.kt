@@ -208,11 +208,9 @@ class CreateReservationViewModel @Inject constructor(
             val prefillCustomerId = handle.get<String>("prefillCustomerId")
             val prefillGuestName = handle.get<String>("prefillGuestName")
             // Codex p1 #4 de D9: con el teléfono de la lista de espera, el SERVIDOR reconoce a la persona si ya tiene esa cita.
-            // Codex r2 #7 y r3 #4: la lista de espera admite uno de más de 20 caracteres que el alta rechaza; sin espacios ni signos
-            // cabe y el SERVIDOR lo sigue reconociendo.
-            val prefillGuestPhone = handle.get<String>("prefillGuestPhone")
-                ?.let { t -> if (t.length <= 20) t else t.filter { it.isDigit() || it == '+' } }
-                ?.takeIf { it.length <= 20 }
+            // Codex r2 #7 y r4 #1: uno de más de 20 caracteres (la lista de espera lo admite; puede traer extensión) el alta lo
+            // rechaza: se deja vacío, como antes, en vez de inventar otro número.
+            val prefillGuestPhone = handle.get<String>("prefillGuestPhone")?.takeIf { it.length <= 20 }
             val prefillPartySize = handle.get<String>("prefillPartySize")?.toIntOrNull()
             val prefillStart = handle.get<String>("prefillStart")?.let {
                 runCatching { VenueTimeZone.at(java.time.Instant.parse(it), zone.id) }.getOrNull()

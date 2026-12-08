@@ -398,12 +398,12 @@ class CreateReservationViewModelTest {
     }
 
     @Test
-    fun `D9 - un telefono de mas de 20 caracteres de la lista de espera se precarga sin formato (Codex r3 4)`() = runTest(dispatcher) {
+    fun `D9 - un telefono de mas de 20 caracteres de la lista de espera no se precarga (Codex r4 1)`() = runTest(dispatcher) {
         val vm = vmEditando(
             mockk(relaxed = true),
-            SavedStateHandle(mapOf("promoteWaitlistId" to "w1", "prefillGuestPhone" to "+52 (55) 2468 - 13 - 57")),
+            SavedStateHandle(mapOf("promoteWaitlistId" to "w1", "prefillGuestPhone" to "+52 (55) 2468-1357 x 12")),
         )
         advanceUntilIdle()
-        assertEquals("+525524681357", vm.draft.value.guestPhone)
+        assertNull(vm.draft.value.guestPhone)
     }
 }
