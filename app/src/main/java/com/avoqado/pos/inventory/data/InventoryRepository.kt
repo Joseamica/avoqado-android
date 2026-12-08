@@ -94,16 +94,7 @@ data class RecepcionPendiente(
     val llave: String,
     val items: List<ReceiveItemRequest>,
     val enDuda: Boolean = false,
-    /** Cuándo se guardó (reloj del aparato). Al abrir la app no se carga una de más de [VIGENCIA_DE_RECEPCION_PENDIENTE_MS]. */
-    val guardadaEnMillis: Long,
 )
-
-/**
- * Una recepción guardada hace más de un día ya no se carga al abrir la app: la lista de órdenes ya trae lo que entró, y una que se
- * quedó sin salida (la orden se canceló) no deja la orden trabada para siempre. Si se repitiera, el SERVIDOR la reconoce igual (su
- * constancia dura un año) o choca con lo que vio (`quantityReceivedBefore`): nunca suma dos veces.
- */
-const val VIGENCIA_DE_RECEPCION_PENDIENTE_MS = 24L * 60 * 60 * 1000
 
 /**
  * El SERVIDOR ya resolvió ese número (409 «ya entró con otras cantidades» u «orden cambió»): la orden abierta quedó vieja.
@@ -113,7 +104,14 @@ class RecepcionYaResuelta(message: String) : Exception(message)
 
 /** Tras «La orden cambió» la captura se descarta: la pantalla vuelve a la lista con este aviso (hz:b269897f:D1). */
 const val LA_ORDEN_CAMBIO =
-    "Alguien más recibió mercancía de esta orden mientras capturabas: se borró tu captura. Vuelve a abrirla y captura lo que llegó."
+    "Alguien más cambió esta orden mientras capturabas: se borró tu captura. Vuelve a abrirla y captura lo que llegó."
+
+/** Si tras el 409 la lista no se pudo recargar, abrir la orden enseñaría lo de antes: el aviso lo dice (Codex r7 #5). */
+const val NO_SE_PUDO_RECARGAR =
+    "No se pudo cargar cómo quedó: cuando vuelva la conexión, desliza la lista hacia abajo para actualizarla y vuelve a abrirla."
+
+const val LA_ORDEN_CAMBIO_SIN_RECARGA =
+    "Alguien más cambió esta orden mientras capturabas: se borró tu captura. " + NO_SE_PUDO_RECARGAR
 
 const val NO_SE_GUARDO_LA_RECEPCION =
     "No se pudo guardar la recepción en el aparato, así que no se mandó. Vuelve a tocar «Confirmar recepcion»."
@@ -897,9 +895,10 @@ class InventoryRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Purchase orders fetch failed: HTTP $responseCode")
-                // La copia del aparato también aquí, no sólo sin red: una orden recién creada se guarda en Room y, si la lista falla
-                // con un error HTTP, debe seguir viéndose (hz:b269897f:D1 codex r6 #5).
-                loadCachedPurchaseOrders()
+                // La copia del aparato también con el SERVIDOR caído (5xx), no sólo sin red: una orden recién creada se guarda en Room
+                // y debe seguir viéndose (hz:b269897f:D1 codex r6 #5). Con un 4xx (401, 403, 404) no: la copia es por sucursal y
+                // enseñaría las órdenes que guardó otro usuario de la tablet sin permiso de verlas (Codex r7 #7).
+                if (responseCode !in 400..499) loadCachedPurchaseOrders()
                 Result.failure(Exception("Purchase orders HTTP $responseCode"))
             }
         } catch (e: Exception) {
@@ -1038,12 +1037,12 @@ class InventoryRepository @Inject constructor(
     private val candadoDePendientes = Any()
     private val listaDePendientes = kotlinx.serialization.builtins.ListSerializer(RecepcionPendiente.serializer())
 
-    // Las del disco vuelven EN DUDA: la app murió sin saber si entraron (hz:b269897f:D1, Codex r4 #1).
+    // Las del disco vuelven EN DUDA, sin vencer nunca: la app murió sin saber si entraron (hz:b269897f:D1, Codex r4 #1). Sólo las
+    // suelta una respuesta del SERVIDOR («entró», «ya entró» o «La orden cambió», también si la orden ya se cerró): con una vigencia,
+    // al día siguiente volvía «Recibir mercancía» y recapturar lo mismo sumaba otra vez (Codex r7 #3).
     private val _recepcionesPendientes = MutableStateFlow<Map<String, RecepcionPendiente>>(
         try {
-            val desde = System.currentTimeMillis() - VIGENCIA_DE_RECEPCION_PENDIENTE_MS
             json.decodeFromString(listaDePendientes, secureStorage.recepcionesPendientesJson() ?: "[]")
-                .filter { it.guardadaEnMillis >= desde }
                 .associate { it.poId to it.copy(enDuda = true) }
         } catch (_: Exception) {
             emptyMap()
@@ -1128,14 +1127,14 @@ class InventoryRepository @Inject constructor(
             llave = java.util.UUID.randomUUID().toString(),
             items = items,
             enDuda = false,
-            guardadaEnMillis = System.currentTimeMillis(),
         )
-        // Sin el número guardado en el aparato no se manda (hz:b269897f:D1, Codex r4 #1): la hoja sigue abierta con lo capturado.
-        if (previa == null && !withContext(Dispatchers.IO) { cambiarPendientes { it + (poId to pendiente) } }) {
-            return Result.failure(Exception(NO_SE_GUARDO_LA_RECEPCION))
-        }
 
         return try {
+            // Sin el número guardado en el aparato no se manda (hz:b269897f:D1, Codex r4 #1): la hoja sigue abierta con lo capturado.
+            // Dentro del try: si cancelan la pantalla mientras se guarda, el catch lo deja en duda con «Confirmar» (Codex r7 #4).
+            if (previa == null && !withContext(Dispatchers.IO) { cambiarPendientes { it + (poId to pendiente) } }) {
+                return Result.failure(Exception(NO_SE_GUARDO_LA_RECEPCION))
+            }
             val requestBody = json.encodeToString(
                 ReceivePORequest.serializer(),
                 ReceivePORequest(items = pendiente.items),
@@ -1182,13 +1181,14 @@ class InventoryRepository @Inject constructor(
                 // se vuelve a capturar sobre la orden al día (hz:b269897f:D1, como NetSuite y Business Central).
                 "RECEIVE_KEY_REUSED", "RECEIVE_ORDER_CHANGED" -> {
                     soltarRecepcion(poId, pendiente.llave)
-                    fetchPurchaseOrders()
+                    val recargada = fetchPurchaseOrders().isSuccess
                     return Result.failure(
                         RecepcionYaResuelta(
-                            if (delServidor.optString("code") == "RECEIVE_ORDER_CHANGED") {
-                                LA_ORDEN_CAMBIO
-                            } else {
-                                extractApiMessage(body, fallback = LA_ORDEN_CAMBIO)
+                            when {
+                                delServidor.optString("code") != "RECEIVE_ORDER_CHANGED" ->
+                                    extractApiMessage(body, fallback = LA_ORDEN_CAMBIO) + if (recargada) "" else " $NO_SE_PUDO_RECARGAR"
+                                recargada -> LA_ORDEN_CAMBIO
+                                else -> LA_ORDEN_CAMBIO_SIN_RECARGA
                             },
                         ),
                     )

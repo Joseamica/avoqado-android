@@ -3,9 +3,8 @@ package com.avoqado.pos.inventory
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.inventory.data.LA_ORDEN_CAMBIO
+import com.avoqado.pos.inventory.data.LA_ORDEN_CAMBIO_SIN_RECARGA
 import com.avoqado.pos.inventory.data.NO_SE_GUARDO_LA_RECEPCION
-import com.avoqado.pos.inventory.data.RecepcionPendiente
-import com.avoqado.pos.inventory.data.VIGENCIA_DE_RECEPCION_PENDIENTE_MS
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
 import com.avoqado.pos.inventory.data.RecepcionEnDuda
 import com.avoqado.pos.inventory.data.RecepcionYaResuelta
@@ -13,7 +12,9 @@ import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
 import com.avoqado.pos.inventory.data.local.PurchaseOrderEntity
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -158,7 +159,8 @@ class InventoryRepositoryRecepcionTest {
         server.enqueue(
             error(409, """{"message":"Ese envío ya había entrado con otras cantidades. Revisa «Ya recibidos».","code":"RECEIVE_KEY_REUSED"}"""),
         )
-        listaDeOrdenes()
+        // La lista se recarga bien: el aviso es el del SERVIDOR tal cual (si fallara, agrega «No se pudo cargar cómo quedó…», r7 #5).
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(2)}]}"""))
         val r = repo.receivePurchaseOrder("po-1", tres)
         recepcion()
 
@@ -251,20 +253,35 @@ class InventoryRepositoryRecepcionTest {
         assertNull(repo.recepcionesPendientes.value["po-1"])
     }
 
+    // Codex r7 #3: con una vigencia de un día, al día siguiente volvía «Recibir mercancía» y recapturar lo mismo sumaba otra vez. Ya no
+    // vence: también la que guardó la versión anterior (con su fecha, que ya no se lee) vuelve en duda.
     @Test
-    fun `D1 r4 1 una recepcion guardada hace mas de un dia no se carga al abrir la app`() {
-        val ahora = System.currentTimeMillis()
-        val vieja = RecepcionPendiente("po-viejo", "k-viejo", dos, guardadaEnMillis = ahora - VIGENCIA_DE_RECEPCION_PENDIENTE_MS - 60_000)
-        val reciente = RecepcionPendiente("po-1", "k-1", dos, guardadaEnMillis = ahora - 60_000)
-        enDisco = kotlinx.serialization.json.Json.encodeToString(
-            kotlinx.serialization.builtins.ListSerializer(RecepcionPendiente.serializer()),
-            listOf(vieja, reciente),
-        )
+    fun `D1 r7 3 una recepcion guardada hace dias sigue en duda al abrir la app`() {
+        val hace3Dias = System.currentTimeMillis() - 3L * 24 * 60 * 60 * 1000
+        enDisco = """[{"poId":"po-1","llave":"k-1","items":[{"purchaseOrderItemId":"item-1","receivedQuantity":2,"quantityReceivedBefore":0}],"guardadaEnMillis":$hace3Dias}]"""
 
         val abierta = nuevoRepo().recepcionesPendientes.value
 
-        assertEquals(setOf("po-1"), abierta.keys)
+        assertEquals("k-1", abierta.getValue("po-1").llave)
+        assertEquals(dos, abierta.getValue("po-1").items)
         assertTrue(abierta.getValue("po-1").enDuda)
+    }
+
+    // Codex r7 #4: si cancelan la pantalla mientras el aparato guarda el envío, ya no queda un pendiente sin «Confirmar» ni «Recibir».
+    @Test
+    fun `D1 r7 4 cancelar mientras se guarda deja el envio en duda sin mandarlo`() = runBlocking {
+        every { secure.guardarRecepcionesPendientesJson(any()) } answers {
+            Thread.sleep(400)
+            enDisco = firstArg()
+        }
+        val envio = async { repo.receivePurchaseOrder("po-1", dos) }
+        delay(100)
+        envio.cancel()
+        envio.join()
+
+        assertEquals(0, server.requestCount)
+        assertTrue(repo.recepcionesPendientes.value.getValue("po-1").enDuda)
+        assertNotNull(enDisco)
     }
 
     @Test
@@ -383,5 +400,20 @@ class InventoryRepositoryRecepcionTest {
         val r = withTimeoutOrNull(5_000) { repo.receivePurchaseOrder("po-1", dos) }
         assertTrue("tardó ${(System.nanoTime() - inicio) / 1_000_000} ms", System.nanoTime() - inicio < 2_000_000_000L)
         assertTrue(r!!.exceptionOrNull() is RecepcionYaResuelta)
+        // Codex r7 #5: la lista no se recargó, así que el aviso no manda a abrir la orden vieja: dice que actualice la lista.
+        assertEquals(LA_ORDEN_CAMBIO_SIN_RECARGA, r.exceptionOrNull()!!.message)
+    }
+
+    // Codex r7 #7: la copia del aparato es por sucursal; con un 403 enseñaba las órdenes que guardó otro usuario de la tablet.
+    @Test
+    fun `D1 r7 7 con un 403 de la lista no se ensena la copia del aparato`() = runBlocking {
+        every { purchaseOrderDao.getByVenue(any()) } returns flowOf(
+            listOf(PurchaseOrderEntity(id = "po-de-otro", venueId = "venue-1", supplierName = "Proveedor", status = "SENT", createdAt = "2026-12-07", createdByName = "")),
+        )
+        server.enqueue(error(403, """{"message":"No tienes permiso"}"""))
+
+        assertTrue(repo.fetchPurchaseOrders().isFailure)
+
+        assertTrue(repo.purchaseOrders.value.isEmpty())
     }
 }
