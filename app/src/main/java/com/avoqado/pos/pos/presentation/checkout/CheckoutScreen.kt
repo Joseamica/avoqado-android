@@ -1435,8 +1435,9 @@ fun CheckoutScreen(
                         if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@respuesta }
                         tarjetaPreseleccionada = it; consultaDeTarjeta = null; proceedToPayment()
                         // D9 (Codex r3 #3): si una puerta frenó el cobro (el teclado del gerente, un aviso), la tarjeta no se queda
-                        // elegida para el siguiente «Cobrar», que puede ser de otra venta.
-                        if (!showPaymentFlow) tarjetaPreseleccionada = null
+                        // elegida para el siguiente «Cobrar», que puede ser de otra venta. La ventana del motivo sigue con ESTE cobro
+                        // al tocar «Continuar» (r4 #2): ahí se conserva.
+                        if (!showPaymentFlow && motivosPorPedir == null) tarjetaPreseleccionada = null
                     } }
                 })
         }

@@ -714,4 +714,20 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         assertEquals(DESCUENTO_DE_CUENTA_PIDE_GERENTE, vm.avisoDeDescuento.value)
         coVerify(exactly = 1) { coordinador.preauthorize(any(), any(), any()) } // sólo el de tocar
     }
+
+    @Test
+    fun `D9 r4 1 - abrir otro cobro tras soltar el PIN borra la marca - lo que siga vuelve al aviso`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento)
+        vm.soltarPinDeCuentaGastado("tok-gerente")
+
+        vm.abrirCobro() // p. ej. la venta salió sin el descuento (compra mínima) y su orden pudo quedar viva
+        vm.cerrarCobro()
+
+        assertFalse(vm.cartState.value.pinGastadoAlAnular)
+        assertTrue(vm.detenerCobroPorDescuentoDelCliente())
+        assertEquals(DESCUENTO_DE_CUENTA_PIDE_GERENTE, vm.avisoDeDescuento.value)
+        coVerify(exactly = 1) { coordinador.preauthorize(any(), any(), any()) } // sólo el de tocar
+    }
 }

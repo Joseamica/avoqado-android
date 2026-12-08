@@ -979,7 +979,12 @@ class CartViewModel @Inject constructor(
             // Bloqueo de pantalla (hz:5e806e4b): con el cobro abierto (la entrada común del botón y de F12) la caja no está en reposo.
             com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value = value
         }
-    fun abrirCobro() { cobroAbierto = true }
+    fun abrirCobro() {
+        cobroAbierto = true
+        // D9 (Codex r4 #1): la marca sólo vale para el «Cobrar» que sigue a la anulación; abrir otro cobro (otra venta, otra
+        // orden que pudo quedar viva) la borra y lo que siga vuelve al aviso de quitar y volver a poner.
+        if (_cartState.value.pinGastadoAlAnular) _cartState.update { it.copy(pinGastadoAlAnular = false) }
+    }
 
     /** Un carrito que se va con el cobro abierto no deja la caja «sin reposo» para siempre (bloqueo de pantalla, hz:5e806e4b). */
     override fun onCleared() {
