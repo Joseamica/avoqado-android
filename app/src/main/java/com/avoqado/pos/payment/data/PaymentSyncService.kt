@@ -615,7 +615,7 @@ class PaymentSyncService @Inject constructor(
             val request = Request.Builder().url("${ApiConstants.BASE_URL}/mobile/venues/${payment.venueId}/sync/recovery")
                 .post(buildJsonObject { put("externalOrderIds",kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(external)))) }.toString().toRequestBody(JSON_MEDIA))
                 .conSelloDeLaPasada().build()
-            withContext(Dispatchers.IO) { client.newCall(request).execute().use { it.code to it.body?.string() } }
+            withContext(despachadorDeRed) { client.newCall(request).execute().use { it.code to it.body?.string() } }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (error: Exception) {
             // Sin respuesta (sin red, conexión rechazada, transporte) o sesión sin renovar ⇒ pausa, sin gastar reintentos.
@@ -668,7 +668,7 @@ class PaymentSyncService @Inject constructor(
         if (syncOutbox.trabajoSinResolverDeLaOrden(payment.venueId, identidades).enCamino > 0) return retenida
         if (!vigente() || dao.findForVenue(payment.venueId, payment.id) != payment) return retenida
         val (code, body) = try {
-            withContext(Dispatchers.IO) {
+            withContext(despachadorDeRed) {
                 if (!vigente()) return@withContext 401 to ""
                 val url = "${ApiConstants.BASE_URL}/mobile/venues/".toHttpUrl()
                     .newBuilder().addPathSegment(payment.venueId).addPathSegment("payments")
@@ -1206,7 +1206,7 @@ class PaymentSyncService @Inject constructor(
 
     private suspend fun consultarRevisionCortesia(venue: String, body: JsonObject, vigente: () -> Boolean): JsonObject? {
         if (!vigente()) return null
-        return withContext(Dispatchers.IO) {
+        return withContext(despachadorDeRed) {
             // La espera del dispatcher también puede cambiar sesión/permisos. El cliente conserva su autenticación instalada.
             if (!vigente() || !connectivityMonitor.isConnected.value || !connectivityMonitor.isServerReachable.value) return@withContext null
             val request = Request.Builder().url("${ApiConstants.BASE_URL}/mobile/venues/$venue/orders/courtesy-review")
@@ -1320,7 +1320,7 @@ class PaymentSyncService @Inject constructor(
             put("includeCancelledPaymentEvidence", true)
         }.toString()
         return try {
-            withContext(Dispatchers.IO) {
+            withContext(despachadorDeRed) {
                 val request = Request.Builder().url("${ApiConstants.BASE_URL}/mobile/venues/${row.venueId}/sync/recovery")
                     .post(body.toRequestBody(JSON_MEDIA)).build()
                 client.newCall(request).execute().use { response ->
@@ -1567,6 +1567,13 @@ class PaymentSyncService @Inject constructor(
     internal var ahora: () -> Long = { System.currentTimeMillis() }
 
     /**
+     * Dónde corre el HTTP de la pasada: `Dispatchers.IO`. Costura de prueba (hz:34b8fc6d:D2): las pruebas de reloj lo ponen en el mismo
+     * despachador de la pasada para que TODA la pasada corra en el hilo de la prueba. Si no, tras cada respuesta la pasada seguía en el
+     * hilo de OkHttp mientras la prueba movía el reloj o la red, y con la máquina cargada se cruzaban (C28 y C33 fallaban a veces).
+     */
+    internal var despachadorDeRed: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
+
+    /**
      * Cuánto le falta a la pausa entre reintentos de [fila] (de 1 ms a la pausa entera), o `null` si no está en pausa. Un último
      * intento EN EL FUTURO (se corrigió la hora del aparato) no es una espera: se reintenta (Codex apps r7 #2).
      */
@@ -1664,7 +1671,7 @@ class PaymentSyncService @Inject constructor(
                 .conSelloDeLaPasada()
                 .build()
 
-            val (code, responseBody, headers) = withContext(Dispatchers.IO) {
+            val (code, responseBody, headers) = withContext(despachadorDeRed) {
                 val response = client.newCall(request).execute()
                 Triple(
                     response.code,
@@ -1718,7 +1725,7 @@ class PaymentSyncService @Inject constructor(
             .build()
 
         return try {
-            val respuesta = withContext(Dispatchers.IO) {
+            val respuesta = withContext(despachadorDeRed) {
                 client.newCall(request).execute().use { response ->
                     // Codex r1 #2: el 401 se decide con el estado; su cuerpo no importa y leerlo con la red cortada gastaba un intento.
                     if (response.code == 401) return@use null
