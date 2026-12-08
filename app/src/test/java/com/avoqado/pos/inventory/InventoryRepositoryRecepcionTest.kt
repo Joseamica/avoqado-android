@@ -127,17 +127,20 @@ class InventoryRepositoryRecepcionTest {
     }
 
     @Test
-    fun `P1 con la duda abierta un 403 conserva el numero para otra sesion o el PIN`() = runBlocking {
+    // Codex r8 #3 y #4: el envío ya es sólo de quien lo capturó (otra sesión no lo confirma), y un 403 también lo suelta: si el
+    // primero llegara a entrar, la captura nueva lleva lo que vio y choca.
+    fun `D1 r8 3 con la duda abierta un 403 tambien suelta el numero`() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         repo.receivePurchaseOrder("po-1", dos)
         val llave = recepcion().getHeader("Idempotency-Key")
 
         server.enqueue(error(403, """{"error":"Forbidden","message":"Permiso requerido"}"""))
+        listaDeOrdenes()
         val r = repo.receivePurchaseOrder("po-1", dos)
-        recepcion()
 
+        assertEquals(llave, recepcion().getHeader("Idempotency-Key"))
         assertEquals("Permiso requerido", r.exceptionOrNull()!!.message)
-        assertEquals(llave, repo.recepcionesPendientes.value.getValue("po-1").llave)
+        assertNull(repo.recepcionesPendientes.value["po-1"])
     }
 
     @Test
@@ -310,17 +313,46 @@ class InventoryRepositoryRecepcionTest {
     }
 
     @Test
-    fun `P1 con la duda abierta un rechazo del servidor conserva el numero`() = runBlocking {
+    // Codex r8 #3: con la duda abierta, un rechazo que se repite siempre (0.0004 t que queda en cero) dejaba la orden sin «Recibir
+    // mercancía» para siempre. Ahora todo rechazo del SERVIDOR suelta el número y recarga la lista; la captura nueva lleva lo que vio.
+    fun `D1 r8 3 con la duda abierta un rechazo del servidor suelta el numero y recarga la lista`() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         repo.receivePurchaseOrder("po-1", dos)
         val llave = recepcion().getHeader("Idempotency-Key")
 
-        server.enqueue(error(400, """{"message":"No se puede recibir stock en estado CANCELLED"}"""))
+        server.enqueue(error(400, """{"message":"0.0004 TON de \"Harina\" es menos de lo que el inventario registra en KILOGRAM (3 decimales)."}"""))
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(0)}]}"""))
         val r = repo.receivePurchaseOrder("po-1", dos)
 
         assertEquals(llave, recepcion().getHeader("Idempotency-Key"))
-        assertEquals("No se puede recibir stock en estado CANCELLED", r.exceptionOrNull()!!.message)
-        assertEquals(llave, repo.recepcionesPendientes.value.getValue("po-1").llave)
+        assertTrue(r.exceptionOrNull()!!.message!!.startsWith("0.0004 TON"))
+        assertNull(repo.recepcionesPendientes.value["po-1"])
+        assertNull(enDisco)
+        assertTrue(server.takeRequest(2, TimeUnit.SECONDS)!!.path!!.endsWith("/purchase-orders"))
+    }
+
+    // Codex r8 #4: tras reabrir la app, la recepción en duda de ALMACÉN A no la ve ni la confirma ALMACÉN B en la misma tablet.
+    @Test
+    fun `D1 r8 4 la recepcion pendiente es de quien la capturo`() = runBlocking {
+        every { secure.userId } returns "almacen-a"
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        repo.receivePurchaseOrder("po-1", dos)
+        val llaveDeA = recepcion().getHeader("Idempotency-Key")
+
+        every { secure.userId } returns "almacen-b"
+        val otra = nuevoRepo()
+        assertNull(otra.recepcionPendiente("po-1"))
+        assertTrue(!otra.esDeQuienEntro(otra.recepcionesPendientes.value.getValue("po-1")))
+        // B captura lo suyo: va con su propio número y lo que él vio, no con el envío de A.
+        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+        listaDeOrdenes()
+        assertTrue(otra.receivePurchaseOrder("po-1", tres).isSuccess)
+        val deB = recepcion()
+        assertNotEquals(llaveDeA, deB.getHeader("Idempotency-Key"))
+        assertTrue(deB.body.readUtf8().contains(""""receivedQuantity":3"""))
+
+        every { secure.userId } returns "almacen-a"
+        assertNull(nuevoRepo().recepcionPendiente("po-1"))
     }
 
     @Test
@@ -402,6 +434,22 @@ class InventoryRepositoryRecepcionTest {
         assertTrue(r!!.exceptionOrNull() is RecepcionYaResuelta)
         // Codex r7 #5: la lista no se recargó, así que el aviso no manda a abrir la orden vieja: dice que actualice la lista.
         assertEquals(LA_ORDEN_CAMBIO_SIN_RECARGA, r.exceptionOrNull()!!.message)
+    }
+
+    // Codex r8 #5: la copia que se cargó con un 503 no se queda en pantalla cuando el siguiente intento contesta 403.
+    @Test
+    fun `D1 r8 5 tras un 503 con la copia del aparato, un 403 vacia la lista`() = runBlocking {
+        every { purchaseOrderDao.getByVenue(any()) } returns flowOf(
+            listOf(PurchaseOrderEntity(id = "po-de-otro", venueId = "venue-1", supplierName = "Proveedor", status = "SENT", createdAt = "2026-12-07", createdByName = "")),
+        )
+        server.enqueue(MockResponse().setResponseCode(503))
+        repo.fetchPurchaseOrders()
+        assertEquals("po-de-otro", repo.purchaseOrders.value.single().id)
+
+        server.enqueue(error(403, """{"message":"No tienes permiso"}"""))
+        assertTrue(repo.fetchPurchaseOrders().isFailure)
+
+        assertTrue(repo.purchaseOrders.value.isEmpty())
     }
 
     // Codex r7 #7: la copia del aparato es por sucursal; con un 403 enseñaba las órdenes que guardó otro usuario de la tablet.

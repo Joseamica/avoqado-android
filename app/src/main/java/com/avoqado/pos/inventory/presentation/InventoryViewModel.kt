@@ -20,6 +20,7 @@ import com.avoqado.pos.inventory.data.ResultadoDeCierreCoordinado
 import com.avoqado.pos.inventory.data.ConflictoRevision
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
 import com.avoqado.pos.inventory.data.RecepcionEnDuda
+import com.avoqado.pos.inventory.data.RecepcionPendiente
 import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.data.ResultadoDeAvanceCoordinado
@@ -518,13 +519,16 @@ class InventoryViewModel @Inject constructor(
     /** Envíos de «Confirmar recepcion» sin respuesta definitiva, por orden (hz:a66e7173:D1, 2a). */
     val recepcionesPendientes = repository.recepcionesPendientes
 
+    /** Sólo quien capturó una recepción pendiente la ve y la confirma (Codex r8 #4). */
+    fun esDeQuienEntro(pendiente: RecepcionPendiente) = repository.esDeQuienEntro(pendiente)
+
     /** Un toque a la vez: mientras una recepción viaja, otro toque no hace nada (no basta con apagar el botón). */
     private var recepcionEnVuelo = false
 
 
     /** «Confirmar» del aviso: manda el cuerpo guardado, tal cual, con su mismo número. */
     fun confirmarRecepcionPendiente(poId: String) {
-        val pendiente = repository.recepcionesPendientes.value[poId] ?: return
+        val pendiente = repository.recepcionPendiente(poId) ?: return
         receivePurchaseOrder(poId, pendiente.items)
     }
 

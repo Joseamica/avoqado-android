@@ -86,7 +86,9 @@ data class ReceiveItemRequest(
  * Viaja con el mismo número (`Idempotency-Key`) en cada reintento o corrección: si el primero ya entró, el SERVIDOR contesta
  * «ya entró» y no suma otra vez. `enDuda` = algún envío con ese número terminó sin respuesta definitiva (sin red, tiempo
  * agotado, 5xx, 408, 429 o una respuesta sin el cuerpo JSON del SERVIDOR). Se guarda en el aparato antes de mandarse
- * (hz:b269897f:D1, Codex r4 #1): si la app muere, al abrirla vuelve en duda, con «Confirmar».
+ * (hz:b269897f:D1, Codex r4 #1): si la app muere, al abrirla vuelve en duda, con «Confirmar». `quien` = el usuario que lo capturó:
+ * sólo él lo ve y lo confirma (Codex r8 #4); para otro de la misma tablet la orden enseña «Recibir mercancía» (el «vi» frena una
+ * captura doble).
  */
 @Serializable
 data class RecepcionPendiente(
@@ -94,6 +96,7 @@ data class RecepcionPendiente(
     val llave: String,
     val items: List<ReceiveItemRequest>,
     val enDuda: Boolean = false,
+    val quien: String? = null,
 )
 
 /**
@@ -898,7 +901,8 @@ class InventoryRepository @Inject constructor(
                 // La copia del aparato también con el SERVIDOR caído (5xx), no sólo sin red: una orden recién creada se guarda en Room
                 // y debe seguir viéndose (hz:b269897f:D1 codex r6 #5). Con un 4xx (401, 403, 404) no: la copia es por sucursal y
                 // enseñaría las órdenes que guardó otro usuario de la tablet sin permiso de verlas (Codex r7 #7).
-                if (responseCode !in 400..499) loadCachedPurchaseOrders()
+                // Y con el 4xx se vacía lo que ya estaba en pantalla: una copia que se cargó con un 503 no se queda (Codex r8 #5).
+                if (responseCode !in 400..499) loadCachedPurchaseOrders() else _purchaseOrders.value = emptyList()
                 Result.failure(Exception("Purchase orders HTTP $responseCode"))
             }
         } catch (e: Exception) {
@@ -1052,6 +1056,12 @@ class InventoryRepository @Inject constructor(
     /** Los envíos de «Confirmar recepcion» sin respuesta definitiva, por orden de compra. */
     val recepcionesPendientes: StateFlow<Map<String, RecepcionPendiente>> = _recepcionesPendientes.asStateFlow()
 
+    /** La recepción la capturó quien está dentro ahora (o la guardó una versión sin `quien`). */
+    fun esDeQuienEntro(pendiente: RecepcionPendiente) = pendiente.quien == null || pendiente.quien == secureStorage.userId
+
+    /** La recepción pendiente de esa orden, si es de quien está dentro (Codex r8 #4). */
+    fun recepcionPendiente(poId: String) = _recepcionesPendientes.value[poId]?.takeIf(::esDeQuienEntro)
+
     /**
      * Guarda en el aparato cómo quedan los envíos pendientes y sólo entonces lo publica. `false` = el disco no lo guardó y, salvo
      * `publicarSiFalla`, nada cambia.
@@ -1121,12 +1131,13 @@ class InventoryRepository @Inject constructor(
 
         // Con un envío guardado, se repite ESE cuerpo con su número: otro cuerpo con el mismo número no se manda nunca
         // (Codex 2a r6 #2: la hoja abierta podía cambiar el 2 por 3).
-        val previa = _recepcionesPendientes.value[poId]
+        val previa = recepcionPendiente(poId)
         val pendiente = previa ?: RecepcionPendiente(
             poId = poId,
             llave = java.util.UUID.randomUUID().toString(),
             items = items,
             enDuda = false,
+            quien = secureStorage.userId,
         )
 
         return try {
@@ -1193,10 +1204,13 @@ class InventoryRepository @Inject constructor(
                         ),
                     )
                 }
-                // Sin duda, un rechazo se porta como hoy. Con duda, ningún otro rechazo prueba que el primer envío no vaya a
-                // entrar (un 400 puede salir antes de revisar el número, o la causa se puede corregir): el número se queda y
-                // el aviso lo enseña hasta que el SERVIDOR diga «entró» o uno de los dos 409 (r6 #3, #4).
-                else -> if (!pendiente.enDuda) soltarRecepcion(poId, pendiente.llave)
+                // Cualquier otro rechazo del SERVIDOR también suelta el número, con o sin duda (Codex r8 #3): guardarlo dejaba la orden
+                // sin «Recibir mercancía» para siempre ante un rechazo que se repite (0.0004 t que queda en cero). Si el primer envío
+                // todavía entrara, la captura nueva lleva lo que vio y choca (409): nunca suma dos veces. Con duda, se recarga la lista.
+                else -> {
+                    soltarRecepcion(poId, pendiente.llave)
+                    if (pendiente.enDuda) fetchPurchaseOrders()
+                }
             }
             Result.failure(Exception(extractApiMessage(body, fallback = "Error al recibir mercancía ($code)")))
         } catch (e: kotlinx.coroutines.CancellationException) {
