@@ -2484,7 +2484,7 @@ class CartViewModel @Inject constructor(
     private fun pedirPinDelDescuentoDeCuenta(
         discount: Discount,
         motivo: com.avoqado.pos.pos.domain.MotivoElegido?,
-        alAutorizar: (() -> Unit)? = null,
+        alCobrar: Boolean = false,
     ): Boolean {
         if (discount.couponCode != null || discount.source != null || discount.pideAprobacion ||
             discount.id.startsWith(CORTESIA_DE_CUENTA_PREFIJO) || puedeAplicarDescuentos()
@@ -2535,11 +2535,11 @@ class CartViewModel @Inject constructor(
                 return@launch
             }
             val autorizacion = AutorizacionDeCuenta(token, etiqueta, venta = venta, valor = valor)
-            if (alAutorizar == null) return@launch ponerDescuentoDeCuenta(discount, motivo, autorizacion)
-            // D9: al cobrar sólo faltaba el PIN; el descuento (su motivo, su monto) se queda como está, si sigue siendo ése.
+            if (!alCobrar) return@launch ponerDescuentoDeCuenta(discount, motivo, autorizacion)
+            // D9: al cobrar sólo faltaba el PIN; el descuento (su motivo, su monto) se queda como está, si sigue siendo ése. El cobro
+            // no sigue solo (Codex D9 r1 #4 a #6): la cajera toca «Cobrar» otra vez y pasa por todas las puertas con la venta de ahora.
             if (_cartState.value.orderDiscount != discount) return@launch
             _cartState.update { it.copy(autorizacionDeCuenta = autorizacion) }
-            alAutorizar()
         }
         return true
     }
@@ -3453,15 +3453,15 @@ class CartViewModel @Inject constructor(
      * 🔴 DINERO (D2, spec punto 18). La entrada del cobro («Cobrar», F12, upsell, dividir): una venta con el descuento del cliente
      * sin permiso ni PIN suficiente (un carrito restaurado por otra sesión, una cuenta que creció) no se manda; se dice con el texto
      * del 403. Una venta a medio cobrar ya tiene su orden: no se vuelve a crear. true = detenerse.
-     * D9: el descuento de cuenta sin PIN vigente pide aquí el del gerente y, con él, llama [alAutorizar] (el mismo «Cobrar»).
+     * D9: el descuento de cuenta sin PIN vigente pide aquí el del gerente; con él, el siguiente «Cobrar» ya sale.
      */
-    fun detenerCobroPorDescuentoDelCliente(alAutorizar: () -> Unit = {}): Boolean {
+    fun detenerCobroPorDescuentoDelCliente(): Boolean {
         if (hayVentaAMedias()) return false
         // 🔴 D6: el descuento de cuenta sin «Aplicar descuentos» ni un PIN vigente (carrito restaurado, otra sesión, el PIN que gastó
         // una venta anulada) no sale. D9: en vez de «Quítalo y vuelve a ponerlo», el teclado del gerente sale aquí.
         if (_cartState.value.descuentoDeCuentaPideGerente(puedeAplicarDescuentos())) {
             val descuento = _cartState.value.orderDiscount
-            if (descuento == null || !pedirPinDelDescuentoDeCuenta(descuento, motivo = null, alAutorizar = alAutorizar)) {
+            if (descuento == null || !pedirPinDelDescuentoDeCuenta(descuento, motivo = null, alCobrar = true)) {
                 _avisoDeDescuento.value = DESCUENTO_DE_CUENTA_PIDE_GERENTE
             }
             return true

@@ -193,6 +193,86 @@ class PaymentFlowCancelacionDurableTest {
         viewModel.selectTerminalAndPay("t1")
     }
 
+    // MARK: - D9 (hz:cf6cbc51:D9): el PIN de cuenta que gastó una orden anulada
+
+    /** D9: la venta lleva el 10 % del catálogo con el PIN del gerente que pidió al tocarlo (D21: de ESTE carrito y ESTE valor). */
+    private fun cartConPinDeCuenta(): CartState {
+        val diez = com.avoqado.pos.pos.data.model.Discount(
+            id = "cmn3a6xr8000kn227eg8zeh50", name = "10%", value = 10.0, type = "PERCENTAGE", scope = "ORDER",
+        )
+        val cart = cardCart().copy(orderDiscount = diez)
+        return cart.copy(
+            autorizacionDeCuenta = com.avoqado.pos.pos.data.model.AutorizacionDeCuenta("tok-cuenta", diez.id, cart.identidadDeVenta, "p100000"),
+        )
+    }
+
+    @Test
+    fun `D9 - anular con el cobro en vuelo y constar que no se cobro suelta el PIN de cuenta que gasto la orden`() = runTest {
+        stubOrdenCreada()
+        cobroEnVuelo()
+        transporte.programarEstados(cancelado)
+        val cart = cartConPinDeCuenta()
+        assertEquals("tok-cuenta", cart.autorizacionQueViaja)
+
+        cobrarConTarjeta(cart)
+        advanceTimeBy(1_000)
+        assertNull("con el cobro en vuelo todavía no se suelta", viewModel.pinDeCuentaGastado())
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertTrue(viewModel.debeSalir.value)
+        assertEquals("tok-cuenta", viewModel.pinDeCuentaGastado())
+    }
+
+    @Test
+    fun `D9 r1 1 - una cancelacion que no consta y Salir (queda pendiente) NO sueltan el PIN gastado`() = runTest {
+        stubOrdenCreada()
+        cobroEnVuelo()
+        transporte.programarEstados(ChargeStatusProbe.Known("UNKNOWN", false))
+
+        cobrarConTarjeta(cartConPinDeCuenta())
+        advanceTimeBy(1_000)
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+        viewModel.salirDejandoPendiente()
+
+        assertTrue(viewModel.debeSalir.value)
+        assertNull("la tarjeta todavía puede aprobarse: el SERVIDOR sigue frenando otra orden", viewModel.pinDeCuentaGastado())
+    }
+
+    @Test
+    fun `D9 r1 1 - desde Cobro sin confirmar, Salir (queda pendiente) NO suelta el PIN gastado`() = runTest {
+        stubOrdenCreada()
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Undetermined(CardChargeDecisionMessage, "req-1")
+
+        cobrarConTarjeta(cartConPinDeCuenta())
+        advanceUntilIdle()
+        viewModel.salirDejandoPendiente()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.debeSalir.value)
+        assertNull(viewModel.pinDeCuentaGastado())
+    }
+
+    @Test
+    fun `D9 - sin PIN de cuenta en la venta, anular no suelta nada`() = runTest {
+        stubOrdenCreada()
+        cobroEnVuelo()
+        transporte.programarEstados(cancelado)
+
+        cobrarConTarjeta()
+        advanceTimeBy(1_000)
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertTrue(viewModel.debeSalir.value)
+        assertNull(viewModel.pinDeCuentaGastado())
+    }
+
     // MARK: - La intención se guarda ANTES de la red, y el borrado es barrera
 
     @Test

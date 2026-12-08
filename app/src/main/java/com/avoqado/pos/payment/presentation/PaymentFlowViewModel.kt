@@ -1606,12 +1606,16 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private var ordenCreadaPorEsteFlujo = false
 
+    /** D9: consta que la orden que creó ESTE cobro se anuló sin cobrarse (su cancelación cerró sin dinero). */
+    private var ordenAnuladaPorEsteFlujo = false
+
     /**
-     * D9 (hz:cf6cbc51:D9): el PIN del descuento de cuenta con que nació la orden que creó ESTE cobro. El SERVIDOR lo gasta aunque la
-     * orden se anule, así que al cerrar el cobro sin cobrar el carrito lo suelta y el siguiente «Cobrar» pide otro. null: no creó
-     * orden o no lo llevaba.
+     * D9 (hz:cf6cbc51:D9): el PIN del descuento de cuenta con que nació la orden que creó ESTE cobro, si consta que esa orden se
+     * anuló sin cobrarse. El SERVIDOR lo gasta aunque la orden se anule, así que el carrito lo suelta y el siguiente «Cobrar» pide
+     * otro. null en todo lo demás (Codex D9 r1 #1): con el cobro pendiente («Salir (queda pendiente)»), la orden viva o la
+     * respuesta perdida, el PIN gastado se queda y el SERVIDOR sigue frenando una segunda orden de la misma venta.
      */
-    fun pinDeCuentaGastado(): String? = cartState?.takeIf { ordenCreadaPorEsteFlujo }
+    fun pinDeCuentaGastado(): String? = cartState?.takeIf { ordenAnuladaPorEsteFlujo }
         ?.let { venta -> venta.autorizacionDeCuenta?.token?.takeIf { it == venta.autorizacionQueViaja } }
 
     /** El último cobro que ESTE flujo mandó a una terminal, y si consta que no llegó a crearse. */
@@ -4575,6 +4579,7 @@ class PaymentFlowViewModel @Inject constructor(
         // C4: tampoco hereda un teclado de PIN de gerente de la venta anterior.
         descartarEsperaDelPin()
         ordenCreadaPorEsteFlujo = false
+        ordenAnuladaPorEsteFlujo = false
         ultimoIntento = null
         cobroAplicadoTrasCancelar = null
         _debeSalir.value = false
@@ -8431,8 +8436,11 @@ class PaymentFlowViewModel @Inject constructor(
             }
             // Consta que no se cobró: el dinero ya está resuelto. Lo que quede de la orden lo
             // termina el coordinador solo, y el cajero puede seguir vendiendo.
-            is com.avoqado.pos.payment.data.EstadoDeCancelacion.NoSeCobroOrdenPendiente -> terminarLaCancelacion(id)
-            is com.avoqado.pos.payment.data.EstadoDeCancelacion.Cerrada -> terminarLaCancelacion(id)
+            is com.avoqado.pos.payment.data.EstadoDeCancelacion.NoSeCobroOrdenPendiente,
+            is com.avoqado.pos.payment.data.EstadoDeCancelacion.Cerrada -> {
+                ordenAnuladaPorEsteFlujo = ordenCreadaPorEsteFlujo // D9: sin dinero; su PIN de cuenta ya se gastó
+                terminarLaCancelacion(id)
+            }
             is com.avoqado.pos.payment.data.EstadoDeCancelacion.SeCobro -> aplicarElCobroQueSiOcurrio(id)
         }
     }

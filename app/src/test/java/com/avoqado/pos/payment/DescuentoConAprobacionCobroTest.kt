@@ -458,12 +458,12 @@ class DescuentoConAprobacionCobroTest {
     }
 
     @Test
-    fun `D9 - la venta nacio con el PIN del gerente - el cobro dice que lo gasto (el carrito lo suelta si se anula)`() = runTest {
+    fun `D9 - una venta cobrada con el PIN del gerente no tiene PIN que soltar (no se anulo)`() = runTest {
         every { roles.canApplyDiscounts } returns false
         cobrarEnEfectivo(conPinDelGerente(listOf(playera)))
         advanceUntilIdle()
 
-        assertEquals("tok-tocar", vm.pinDeCuentaGastado())
+        assertNull(vm.pinDeCuentaGastado())
     }
 
     @Test

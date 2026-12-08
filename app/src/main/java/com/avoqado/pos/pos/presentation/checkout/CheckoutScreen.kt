@@ -611,8 +611,8 @@ fun CheckoutScreen(
         if (cartViewModel.detenerPorPagarDespues()) return
         // 🔴 D2 (spec punto 18): el descuento del cliente sin permiso ni PIN suficiente (carrito restaurado por otra sesión, cuenta que
         // creció tras el PIN) no llega al cobro: lo dice con el texto del 403. Todos los caminos al cobro pasan por aquí.
-        // D9: si al descuento de cuenta le falta el PIN del gerente, se pide aquí y, con él, este mismo «Cobrar» sigue solo.
-        if (!isTablePaying && cartViewModel.detenerCobroPorDescuentoDelCliente { proceedToPayment() }) return
+        // D9: si al descuento de cuenta le falta el PIN del gerente, se pide aquí; con él, el siguiente «Cobrar» ya sale.
+        if (!isTablePaying && cartViewModel.detenerCobroPorDescuentoDelCliente()) return
         // Mientras se consulta un código leído, el cobro no se abre: lo leído entra ANTES de fotografiar el carrito, y un
         // vale no queda en la sesión de vales sin cobrarse. Lo cuenta el CARRITO, que sobrevive a que esta pantalla se
         // recree (pendientes, Codex r2 #1 a r4 #1). Es una fracción de segundo; el siguiente «Cobrar» ya abre. Todos los
@@ -2471,7 +2471,7 @@ fun CheckoutScreen(
                     tarjetaPreseleccionada = null
                     showPaymentFlow = false
                     cartViewModel.cerrarCobro()
-                    // D9: la orden de este cobro ya gastó el PIN del gerente (aunque se anule): el siguiente «Cobrar» pide otro.
+                    // D9: la orden de este cobro se anuló sin cobrarse y ya gastó el PIN del gerente: el siguiente «Cobrar» pide otro.
                     paymentFlowViewModel.pinDeCuentaGastado()?.let(cartViewModel::soltarPinDeCuentaGastado)
                     paymentCartSnapshot = null
                     // Se congela al abrir el cobro y se suelta al cerrarlo: el
@@ -2497,7 +2497,6 @@ fun CheckoutScreen(
                     if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte
                     showPaymentFlow = false
                     cartViewModel.cerrarCobro()
-                    paymentFlowViewModel.pinDeCuentaGastado()?.let(cartViewModel::soltarPinDeCuentaGastado) // D9: como la X
                     paymentCartSnapshot = null
                     cartViewModel.releaseChargingOrder()
                     pendingSplitConfig = SplitConfig()
