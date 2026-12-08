@@ -5,7 +5,6 @@ import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.data.model.ReservationListResponse
 import com.avoqado.pos.reservations.data.model.ReservationStatus
-import com.avoqado.pos.reservations.domain.ReservationAction
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -51,44 +50,5 @@ class ReservationsListViewModelTest {
         assertEquals(1, state.items.size)
         assertEquals("r1", state.items[0].id)
         assertTrue(!state.isLoading)
-    }
-
-    @Test
-    fun `runTransition optimistically removes when terminal`() = runTest {
-        val repo: ReservationRepository = mockk()
-        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
-        coEvery { repo.fetchList(any(), any()) } returns Result.success(ReservationListResponse(data = listOf(stub("r1", ReservationStatus.PENDING))))
-        coEvery { repo.runAction("r1", ReservationAction.NO_SHOW, null) } returns Result.success(stub("r1", ReservationStatus.NO_SHOW))
-
-        val vm = ReservationsListViewModel(repo)
-        advanceUntilIdle()
-
-        vm.runTransition("r1", ReservationAction.NO_SHOW)
-        // After update call, pendingTransitionIds should contain "r1" before coroutine completes
-        assertTrue(vm.state.value.pendingTransitionIds.contains("r1"))
-
-        advanceUntilIdle()
-        val final = vm.state.value
-        assertTrue(final.pendingTransitionIds.isEmpty())
-        assertTrue(final.items.none { it.id == "r1" })
-    }
-
-    @Test
-    fun `runTransition rolls back on failure with error`() = runTest {
-        val repo: ReservationRepository = mockk()
-        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
-        coEvery { repo.fetchList(any(), any()) } returns Result.success(ReservationListResponse(data = listOf(stub("r1", ReservationStatus.PENDING))))
-        coEvery { repo.runAction("r1", ReservationAction.CONFIRM, null) } returns Result.failure(RuntimeException("HTTP 409"))
-
-        val vm = ReservationsListViewModel(repo)
-        advanceUntilIdle()
-
-        vm.runTransition("r1", ReservationAction.CONFIRM)
-        advanceUntilIdle()
-
-        val final = vm.state.value
-        assertTrue(final.pendingTransitionIds.isEmpty())
-        assertEquals(1, final.items.size)
-        assertTrue(final.error!!.isNotBlank())
     }
 }

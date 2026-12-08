@@ -309,7 +309,6 @@ class MoreMenuViewModelCambiarUsuarioTest {
             tpvSettingsRepository = tpv,
             vigilanteDePedidos = mockk(relaxed = true),
             pedidosEnLineaRepository = mockk(relaxed = true) { coEvery { porCobrarGuardado() } returns null },
-            pendingReservationDao = mockk { coEvery { all() } returns emptyList() },
             cashDrawerRepository = null,
             avisosDeCambioDeMesa = avisos,
         )
