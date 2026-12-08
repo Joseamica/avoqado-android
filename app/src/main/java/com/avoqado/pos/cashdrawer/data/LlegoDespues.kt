@@ -24,7 +24,10 @@ data class MovimientoQueLlegoDespues(
     val montoCents: Int,
     val horaDelCobro: Long,
     val llave: String? = null,
+    /** El nombre de la terminal que lo subió, tal cual lo manda el SERVIDOR; `null` = «Aparato no disponible». */
     val aparato: String? = null,
+    /** El id del movimiento en el SERVIDOR (`eventoId`); `null` = servidor viejo. Empata la copia local ya confirmada con ese id. */
+    val eventoId: String? = null,
 )
 
 /**
@@ -45,6 +48,9 @@ data class LoQueLlegoDespues(
 
     /** Las llaves de lo que llegó después: un retiro de este aparato con esa llave no va dentro del corte. */
     val llaves: Set<String> get() = movimientos.mapNotNullTo(mutableSetOf()) { it.llave }
+
+    /** Los ids del SERVIDOR de lo que llegó después: un retiro de este aparato ya confirmado lleva ese id en Room, no su llave. */
+    val eventoIds: Set<String> get() = movimientos.mapNotNullTo(mutableSetOf()) { it.eventoId }
 }
 
 /**
@@ -56,7 +62,7 @@ data class LoQueLlegoDespues(
 internal data class LlegoDespuesGuardado(val bloque: LoQueLlegoDespues, val idsDelCorte: List<String> = emptyList()) {
     fun quedoFuera(m: com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity): Boolean {
         if (m.type !in TIPOS_DE_DINERO) return false
-        if (m.id in bloque.llaves) return true
+        if (m.id in bloque.llaves || m.id in bloque.eventoIds) return true
         return idsDelCorte.isNotEmpty() && m.id !in idsDelCorte
     }
 }
@@ -94,6 +100,7 @@ object LlegoDespues {
                 horaDelCobro = hora?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: return@mapNotNull null,
                 llave = obj["llave"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
                 aparato = obj["aparato"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                eventoId = obj["eventoId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
             )
         }
         return LoQueLlegoDespues(

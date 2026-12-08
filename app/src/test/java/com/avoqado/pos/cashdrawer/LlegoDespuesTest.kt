@@ -3,6 +3,7 @@ package com.avoqado.pos.cashdrawer
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.LlegoDespues
+import com.avoqado.pos.cashdrawer.data.LlegoDespuesGuardado
 import com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues
 import com.avoqado.pos.cashdrawer.data.MovimientoQueLlegoDespues
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
@@ -126,6 +127,30 @@ class LlegoDespuesTest {
         assertEquals(1, lineas.size)
         assertTrue(lineas.single(), lineas.single().startsWith("Última actividad de Barra: "))
         assertTrue(LlegoDespues.leerAparatosSinConectar(obj("""{"success":true,"data":null}""")).isEmpty())
+    }
+
+    @Test
+    fun `el nombre del aparato se pinta tal cual y el eventoId se lee`() {
+        val conEvento = renglon("PAY_OUT", "-50", "loc-retiro", aparato = "Barra").dropLast(1) + ",\"eventoId\":\"srv-ev-9\"}"
+        val l = LlegoDespues.leer(obj(sesionCerradaJson(eventosDelCorte, llegoDespues = "[$conEvento]", total = "-50", diferencia = "50")))!!
+        val m = l.movimientos.single()
+        assertEquals("srv-ev-9", m.eventoId)
+        assertTrue(LlegoDespues.detalle(m, cerrada).endsWith(" · Barra"))
+    }
+
+    /**
+     * El retiro de ESTE aparato, hecho sin red y confirmado tras la firma, ya vive en Room con el id del SERVIDOR (perdió su llave). Con
+     * `eventoId` se empata con su renglón: sale del corte y se ve una sola vez, abajo. Sin `eventoId` (servidor viejo), como antes.
+     */
+    @Test
+    fun `P1 el retiro tardio ya confirmado se empata por eventoId y sale del corte`() {
+        val retiro = eventoLocal("srv-ev-9", "srv-1", CashDrawerEventType.PAY_OUT.name, 5_000)
+        val renglon = MovimientoQueLlegoDespues("PAY_OUT", -5_000, cobro, llave = "loc-retiro", eventoId = "srv-ev-9")
+        val conEventoId = LlegoDespuesGuardado(LoQueLlegoDespues(listOf(renglon), totalCents = -5_000))
+        assertTrue(conEventoId.quedoFuera(retiro))
+        val servidorViejo = LlegoDespuesGuardado(LoQueLlegoDespues(listOf(renglon.copy(eventoId = null)), totalCents = -5_000))
+        assertFalse("sin eventoId ni lista del corte no se adivina", servidorViejo.quedoFuera(retiro))
+        assertFalse("la apertura nunca sale", conEventoId.quedoFuera(eventoLocal("srv-ev-9", "srv-1", CashDrawerEventType.OPEN.name, 1)))
     }
 
     // MARK: - El corte firmado no se recalcula
