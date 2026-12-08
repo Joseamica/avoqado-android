@@ -2,9 +2,12 @@ package com.avoqado.pos.inventory
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.inventory.data.InventoryRepository
+import com.avoqado.pos.inventory.data.LA_ORDEN_CAMBIO
+import com.avoqado.pos.inventory.data.NO_SE_GUARDO_LA_RECEPCION
+import com.avoqado.pos.inventory.data.RecepcionPendiente
+import com.avoqado.pos.inventory.data.VIGENCIA_DE_RECEPCION_PENDIENTE_MS
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
 import com.avoqado.pos.inventory.data.RecepcionEnDuda
-import com.avoqado.pos.inventory.data.RecepcionRechazada
 import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
 import com.avoqado.pos.inventory.data.local.PurchaseOrderEntity
@@ -16,12 +19,13 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -40,6 +44,11 @@ class InventoryRepositoryRecepcionTest {
     private val server = MockWebServer()
     private lateinit var repo: InventoryRepository
     private val purchaseOrderDao = mockk<PurchaseOrderDao>(relaxed = true)
+    private val secure = mockk<SecureStorage>(relaxed = true)
+    private lateinit var client: OkHttpClient
+
+    // El disco del aparato (hz:b269897f:D1, Codex r4 #1): lo que se guardó de las recepciones pendientes.
+    private var enDisco: String? = null
 
     // hz:b269897f:D1: cada renglón lleva los «Ya recibidos» que vio ALMACÉN al capturar.
     private val dos = listOf(ReceiveItemRequest(purchaseOrderItemId = "item-1", receivedQuantity = 2, quantityReceivedBefore = 0))
@@ -50,15 +59,19 @@ class InventoryRepositoryRecepcionTest {
         // 127.0.0.1 literal: en GitHub «localhost» tiene dos direcciones y, tras una respuesta cortada, OkHttp prueba la otra.
         server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
         System.setProperty("avoqado.test.baseUrl", "http://127.0.0.1:${server.port}/api/v1")
-        val secure = mockk<SecureStorage>(relaxed = true)
         every { secure.venueId } returns "venue-1"
-        val client = OkHttpClient.Builder()
+        every { secure.recepcionesPendientesJson() } answers { enDisco }
+        every { secure.guardarRecepcionesPendientesJson(any()) } answers { enDisco = firstArg() }
+        client = OkHttpClient.Builder()
             .connectTimeout(1, TimeUnit.SECONDS)
             .readTimeout(1, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
             .build()
-        repo = InventoryRepository(secure, client, purchaseOrderDao, mockk(relaxed = true))
+        repo = nuevoRepo()
     }
+
+    /** Otro repositorio con el mismo disco: la app que se vuelve a abrir. */
+    private fun nuevoRepo() = InventoryRepository(secure, client, purchaseOrderDao, mockk(relaxed = true))
 
     @After
     fun tearDown() {
@@ -152,8 +165,6 @@ class InventoryRepositoryRecepcionTest {
         assertTrue(r.exceptionOrNull() is RecepcionYaResuelta)
         assertEquals("Ese envío ya había entrado con otras cantidades. Revisa «Ya recibidos».", r.exceptionOrNull()!!.message)
         assertNull(repo.recepcionesPendientes.value["po-1"])
-        // Sólo «La orden cambió» deja captura para proponer (hz:b269897f:D1).
-        assertNull(repo.recepcionRechazada("po-1"))
     }
 
     @Test
@@ -174,36 +185,92 @@ class InventoryRepositoryRecepcionTest {
     }
 
     @Test
-    fun `D1 el 409 RECEIVE_ORDER_CHANGED guarda el cuerpo que se mando aunque venga del aviso de duda`() = runBlocking {
+    fun `D1 el 409 RECEIVE_ORDER_CHANGED suelta el numero, recarga la lista y dice que se borro la captura`() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         repo.receivePurchaseOrder("po-1", dos)
         recepcion()
 
         server.enqueue(error(409, """{"message":"La orden cambió. Vuelve a abrirla.","code":"RECEIVE_ORDER_CHANGED"}"""))
-        listaDeOrdenes()
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(4)}]}"""))
         val r = repo.receivePurchaseOrder("po-1", tres)
+        // Lo que viajó es el envío en duda, con lo que vio.
         assertTrue(recepcion().body.readUtf8().contains(""""quantityReceivedBefore":0"""))
 
         assertTrue(r.exceptionOrNull() is RecepcionYaResuelta)
-        assertEquals("La orden cambió. Vuelve a abrirla.", r.exceptionOrNull()!!.message)
+        assertEquals(LA_ORDEN_CAMBIO, r.exceptionOrNull()!!.message)
         assertNull(repo.recepcionesPendientes.value["po-1"])
-        // Lo que viajó (el envío en duda), no lo que trajo el segundo toque. Leerla no la gasta: cerrar y volver a abrir la
-        // hoja la propone igual (codex r5 #4).
-        assertEquals(dos, repo.recepcionRechazada("po-1")!!.items)
-        assertEquals(dos, repo.recepcionRechazada("po-1")!!.items)
+        assertNull(enDisco)
+        // La lista quedó al día: al volver a abrir la orden la hoja propone lo que falta sobre los 4 ya recibidos.
+        assertEquals(4, repo.purchaseOrders.value.single().items.single().receivedQuantity)
     }
 
     @Test
-    fun `D1 recibir con exito descarta la captura rechazada`() = runBlocking {
-        server.enqueue(error(409, """{"message":"La orden cambió. Vuelve a abrirla.","code":"RECEIVE_ORDER_CHANGED"}"""))
-        listaDeOrdenes()
-        repo.receivePurchaseOrder("po-1", dos)
-        recepcion()
+    fun `D1 r4 1 la recepcion se guarda en el aparato antes del POST y al abrir la app vuelve en duda con su numero`() = runBlocking {
+        var enDiscoAlLlegar: String? = null
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                enDiscoAlLlegar = enDisco
+                return MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
+            }
+        }
+        assertTrue(repo.receivePurchaseOrder("po-1", dos).exceptionOrNull() is RecepcionEnDuda)
+        val llave = recepcion().getHeader("Idempotency-Key")!!
+        assertTrue(enDiscoAlLlegar!!.contains(llave))
 
-        server.enqueue(MockResponse().setBody("""{"success":true}"""))
-        listaDeOrdenes()
-        assertTrue(repo.receivePurchaseOrder("po-1", tres).isSuccess)
-        assertNull(repo.recepcionRechazada("po-1"))
+        // La app muere y se vuelve a abrir: la orden enseña «Confirmar» con lo mismo y el mismo número.
+        val otra = nuevoRepo()
+        val vuelta = otra.recepcionesPendientes.value.getValue("po-1")
+        assertEquals(llave, vuelta.llave)
+        assertEquals(dos, vuelta.items)
+        assertTrue(vuelta.enDuda)
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path!!.endsWith("/receive")) {
+                    MockResponse().setBody("""{"success":true,"data":{"recepcionYaRegistrada":true}}""")
+                } else {
+                    MockResponse().setResponseCode(503)
+                }
+        }
+        assertTrue(otra.receivePurchaseOrder("po-1", tres).isSuccess)
+        val repetida = recepcion()
+        assertEquals(llave, repetida.getHeader("Idempotency-Key"))
+        assertTrue(repetida.body.readUtf8().contains(""""receivedQuantity":2"""))
+        assertNull(otra.recepcionesPendientes.value["po-1"])
+        assertNull(enDisco)
+    }
+
+    @Test
+    fun `D1 r4 1 si el aparato no guarda la recepcion no se manda`() = runBlocking {
+        every { secure.guardarRecepcionesPendientesJson(any()) } throws SecureStorage.NoSeGuardoEnDisco("recepcionesPendientes")
+
+        val r = repo.receivePurchaseOrder("po-1", dos)
+
+        assertEquals(NO_SE_GUARDO_LA_RECEPCION, r.exceptionOrNull()!!.message)
+        assertEquals(0, server.requestCount)
+        assertNull(repo.recepcionesPendientes.value["po-1"])
+    }
+
+    @Test
+    fun `D1 r4 1 una recepcion guardada hace mas de un dia no se carga al abrir la app`() {
+        val ahora = System.currentTimeMillis()
+        val vieja = RecepcionPendiente("po-viejo", "k-viejo", dos, guardadaEnMillis = ahora - VIGENCIA_DE_RECEPCION_PENDIENTE_MS - 60_000)
+        val reciente = RecepcionPendiente("po-1", "k-1", dos, guardadaEnMillis = ahora - 60_000)
+        enDisco = kotlinx.serialization.json.Json.encodeToString(
+            kotlinx.serialization.builtins.ListSerializer(RecepcionPendiente.serializer()),
+            listOf(vieja, reciente),
+        )
+
+        val abierta = nuevoRepo().recepcionesPendientes.value
+
+        assertEquals(setOf("po-1"), abierta.keys)
+        assertTrue(abierta.getValue("po-1").enDuda)
+    }
+
+    @Test
+    fun `D1 r4 1 un disco ilegible no tumba la app`() {
+        enDisco = "{no es json"
+        assertTrue(nuevoRepo().recepcionesPendientes.value.isEmpty())
     }
 
     @Test
@@ -287,43 +354,6 @@ class InventoryRepositoryRecepcionTest {
 
     private val ordenCambio = """{"message":"La orden cambió. Vuelve a abrirla.","code":"RECEIVE_ORDER_CHANGED"}"""
 
-    @Test
-    fun `D1 r5 3 si la recarga tras el 409 falla la captura no siembra la hoja`() = runBlocking {
-        server.enqueue(error(409, ordenCambio))
-        server.enqueue(MockResponse().setResponseCode(503))
-        repo.receivePurchaseOrder("po-1", dos)
-        recepcion()
-
-        assertEquals(RecepcionRechazada(dos, ordenAlDia = false), repo.recepcionRechazada("po-1"))
-    }
-
-    @Test
-    fun `D1 r5 3 con la recarga buena tras el 409 la captura siembra la hoja`() = runBlocking {
-        server.enqueue(error(409, ordenCambio))
-        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(1)}]}"""))
-        repo.receivePurchaseOrder("po-1", dos)
-        recepcion()
-
-        assertEquals(RecepcionRechazada(dos, ordenAlDia = true), repo.recepcionRechazada("po-1"))
-    }
-
-    @Test
-    fun `D1 r5 3 al abrir la hoja se vuelve a leer la orden y sin ella no hay orden con que proponer`() = runBlocking {
-        server.enqueue(error(409, ordenCambio))
-        server.enqueue(MockResponse().setResponseCode(503))
-        repo.receivePurchaseOrder("po-1", dos)
-        recepcion()
-        server.takeRequest(2, TimeUnit.SECONDS)
-
-        server.enqueue(MockResponse().setResponseCode(503))
-        assertNull(repo.recargarOrdenRechazada("po-1"))
-        assertFalse(repo.recepcionRechazada("po-1")!!.ordenAlDia)
-
-        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(1)}]}"""))
-        assertEquals(1, repo.recargarOrdenRechazada("po-1")!!.items.single().receivedQuantity)
-        assertTrue(repo.recepcionRechazada("po-1")!!.ordenAlDia)
-    }
-
     // Codex r6 #5: con la lectura única de la copia del aparato, una orden recién creada (guardada en Room) no aparecía si la lista
     // del SERVIDOR contestaba un error HTTP: sólo la falla de red leía la copia. Ahora las dos la leen.
     @Test
@@ -339,7 +369,7 @@ class InventoryRepositoryRecepcionTest {
     }
 
     @Test
-    fun `D1 r5 3 sin red la recarga no se queda colgada en la copia del aparato`() = runBlocking {
+    fun `D1 sin red la recarga tras el 409 no se queda colgada en la copia del aparato`() = runBlocking {
         // Room nunca termina su Flow: leerlo con collect dejaba «Enviando...» (y luego el botón) girando para siempre.
         every { purchaseOrderDao.getByVenue(any()) } returns flow<List<PurchaseOrderEntity>> {
             emit(emptyList())
@@ -349,14 +379,9 @@ class InventoryRepositoryRecepcionTest {
         // Corta la lectura de la lista ya enviada (en la conexión reusada, DISCONNECT_AT_START contestaría un 200 vacío).
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
 
-        var inicio = System.nanoTime()
+        val inicio = System.nanoTime()
         val r = withTimeoutOrNull(5_000) { repo.receivePurchaseOrder("po-1", dos) }
         assertTrue("tardó ${(System.nanoTime() - inicio) / 1_000_000} ms", System.nanoTime() - inicio < 2_000_000_000L)
         assertTrue(r!!.exceptionOrNull() is RecepcionYaResuelta)
-
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
-        inicio = System.nanoTime()
-        withTimeoutOrNull(5_000) { repo.recargarOrdenRechazada("po-1") }
-        assertTrue("tardó ${(System.nanoTime() - inicio) / 1_000_000} ms", System.nanoTime() - inicio < 2_000_000_000L)
     }
 }

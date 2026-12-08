@@ -34,7 +34,6 @@ import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
-import com.avoqado.pos.inventory.data.ReceiveItemRequest
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
@@ -48,10 +47,6 @@ fun PurchaseOrderDetailView(
     onBack: () -> Unit,
 ) {
     var showReceiveSheet by remember { mutableStateOf(false) }
-    // Lo que «La orden cambió» dejó en esta orden; se lee al abrir la hoja (hz:b269897f:D1). `sinRecargar`: la orden no se pudo
-    // volver a leer y la hoja no propone nada (codex r5 #3).
-    var rechazado by remember { mutableStateOf<List<ReceiveItemRequest>?>(null) }
-    var sinRecargar by remember { mutableStateOf(false) }
     val isSaving by viewModel.isSaving.collectAsState()
     // Una recepción cuya respuesta se perdió (hz:a66e7173:D1, 2a): el gerente la ve y la confirma.
     val pendientes by viewModel.recepcionesPendientes.collectAsState()
@@ -66,8 +61,6 @@ fun PurchaseOrderDetailView(
             order = order,
             viewModel = viewModel,
             onDismiss = { showReceiveSheet = false },
-            rechazado = rechazado,
-            sinRecargar = sinRecargar,
         )
     } else if (error != null && pendiente != null) {
         // «Confirmar» del aviso se toca fuera de la hoja: su respuesta se enseña aquí.
@@ -262,13 +255,7 @@ fun PurchaseOrderDetailView(
                     order.canReceiveStock && pendiente == null -> {
                         PrimaryButton(
                             text = "Recibir mercancía",
-                            onClick = {
-                                viewModel.abrirRecepcion(order.id) { r, sinOrden ->
-                                    rechazado = r
-                                    sinRecargar = sinOrden
-                                    showReceiveSheet = true
-                                }
-                            },
+                            onClick = { showReceiveSheet = true },
                             isLoading = isSaving,
                         )
                     }

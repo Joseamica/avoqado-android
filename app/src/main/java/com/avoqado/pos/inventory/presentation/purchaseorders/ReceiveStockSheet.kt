@@ -20,7 +20,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -34,85 +33,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
-import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
-// MARK: - Qué propone la hoja (hz:b269897f:D1)
-
-/**
- * Qué propone la hoja al abrirse. Sin envío rechazado: todo lo que falta, como siempre. Tras «La orden cambió. Vuelve a
- * abrirla.»: lo capturado en cada renglón que sigue con los «Ya recibidos» que se vieron, y 0 en los que cambiaron o no venían.
- */
-fun cantidadesPropuestas(order: PurchaseOrder, rechazado: List<ReceiveItemRequest>?): Map<String, Int> =
-    order.items.associate { item ->
-        val falta = (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0)
-        item.id to if (rechazado == null) {
-            falta
-        } else {
-            rechazado.firstOrNull { it.purchaseOrderItemId == item.id }
-                ?.takeIf { it.quantityReceivedBefore == item.receivedQuantity }
-                ?.receivedQuantity?.coerceAtMost(falta) ?: 0
-        }
-    }
-
-/** Los renglones del envío rechazado cuyo «Ya recibidos» ya no es el que se vio: los que hay que volver a capturar. */
-fun renglonesQueCambiaron(order: PurchaseOrder, rechazado: List<ReceiveItemRequest>?): List<String> =
-    order.items.filter { item ->
-        rechazado.orEmpty().any { it.purchaseOrderItemId == item.id && it.quantityReceivedBefore != item.receivedQuantity }
-    }.map { it.productName ?: "artículo" }
-
 // MARK: - Receive Stock Sheet
 
-/**
- * @param rechazado lo que el SERVIDOR rechazó con «La orden cambió» en esta orden, si hay (hz:b269897f:D1).
- * @param sinRecargar tras ese 409 la orden no se pudo volver a leer: la hoja lo dice y no propone nada (codex r5 #3).
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReceiveStockSheet(
     order: PurchaseOrder,
     viewModel: InventoryViewModel,
     onDismiss: () -> Unit,
-    rechazado: List<ReceiveItemRequest>? = null,
-    sinRecargar: Boolean = false,
 ) {
-    if (sinRecargar) {
-        AvoqadoModalBottomSheet(
-            onDismissRequest = onDismiss,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            com.avoqado.pos.designsystem.components.ImmersiveWindow()
-            Column(modifier = Modifier.fillMaxWidth().padding(AvoqadoTheme.spacing.lg)) {
-                Text(
-                    text = "Recibir mercancia",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                AvisoAmbar("No se pudo recargar la orden. Revisa tu conexión y vuelve a tocar «Recibir mercancía».")
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
-            }
-        }
-        return
-    }
     val isSaving by viewModel.isSaving.collectAsState()
 
     // La orden tal como se vio al abrir la hoja: sus «Ya recibidos» viajan como `quantityReceivedBefore`. Si la orden se
     // recarga con la hoja abierta, lo que se ve y lo que se manda no cambian (hz:b269897f:D1).
     val foto = remember { order }
-    val porCapturar = remember { renglonesQueCambiaron(foto, rechazado) }
 
     val invSheetError by viewModel.errorMessage.collectAsState()
     androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.clearErrorMessage() }
     val receivedQuantities = remember {
         mutableStateMapOf<String, String>().apply {
-            cantidadesPropuestas(foto, rechazado).forEach { (id, n) -> put(id, n.toString()) }
+            // Cada renglón propone lo que falta (pedido − ya recibido).
+            foto.items.forEach { item -> put(item.id, (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0).toString()) }
         }
     }
 
@@ -155,11 +102,6 @@ fun ReceiveStockSheet(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-
-            if (porCapturar.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                AvisoAmbar("Vuelve a capturar: " + porCapturar.joinToString(", ") { "«$it»" })
-            }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
 
@@ -256,24 +198,6 @@ fun ReceiveStockSheet(
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
         }
-    }
-}
-
-/** Aviso en ámbar, no en rojo: no es un error, es lo que la persona tiene que saber antes de capturar (hz:b269897f:D1). */
-@Composable
-private fun AvisoAmbar(texto: String) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
-        color = Warning.copy(alpha = 0.12f),
-    ) {
-        Text(
-            text = texto,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(AvoqadoTheme.spacing.md),
-        )
     }
 }
 

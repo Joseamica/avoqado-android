@@ -85,14 +85,25 @@ data class ReceiveItemRequest(
  *
  * Viaja con el mismo número (`Idempotency-Key`) en cada reintento o corrección: si el primero ya entró, el SERVIDOR contesta
  * «ya entró» y no suma otra vez. `enDuda` = algún envío con ese número terminó sin respuesta definitiva (sin red, tiempo
- * agotado, 5xx, 408, 429 o una respuesta sin el cuerpo JSON del SERVIDOR). Vive en memoria: si la app muere se pierde.
+ * agotado, 5xx, 408, 429 o una respuesta sin el cuerpo JSON del SERVIDOR). Se guarda en el aparato antes de mandarse
+ * (hz:b269897f:D1, Codex r4 #1): si la app muere, al abrirla vuelve en duda, con «Confirmar».
  */
+@Serializable
 data class RecepcionPendiente(
     val poId: String,
     val llave: String,
     val items: List<ReceiveItemRequest>,
     val enDuda: Boolean = false,
+    /** Cuándo se guardó (reloj del aparato). Al abrir la app no se carga una de más de [VIGENCIA_DE_RECEPCION_PENDIENTE_MS]. */
+    val guardadaEnMillis: Long,
 )
+
+/**
+ * Una recepción guardada hace más de un día ya no se carga al abrir la app: la lista de órdenes ya trae lo que entró, y una que se
+ * quedó sin salida (la orden se canceló) no deja la orden trabada para siempre. Si se repitiera, el SERVIDOR la reconoce igual (su
+ * constancia dura un año) o choca con lo que vio (`quantityReceivedBefore`): nunca suma dos veces.
+ */
+const val VIGENCIA_DE_RECEPCION_PENDIENTE_MS = 24L * 60 * 60 * 1000
 
 /**
  * El SERVIDOR ya resolvió ese número (409 «ya entró con otras cantidades» u «orden cambió»): la orden abierta quedó vieja.
@@ -100,11 +111,12 @@ data class RecepcionPendiente(
  */
 class RecepcionYaResuelta(message: String) : Exception(message)
 
-/**
- * Lo que el SERVIDOR rechazó con «La orden cambió» en una orden (hz:b269897f:D1). `ordenAlDia` = la lista se leyó bien DESPUÉS
- * del 409: sólo entonces la hoja «Recibir» propone con la orden que se ve; si no, la vuelve a leer antes (codex r5 #3).
- */
-data class RecepcionRechazada(val items: List<ReceiveItemRequest>, val ordenAlDia: Boolean)
+/** Tras «La orden cambió» la captura se descarta: la pantalla vuelve a la lista con este aviso (hz:b269897f:D1). */
+const val LA_ORDEN_CAMBIO =
+    "Alguien más recibió mercancía de esta orden mientras capturabas: se borró tu captura. Vuelve a abrirla y captura lo que llegó."
+
+const val NO_SE_GUARDO_LA_RECEPCION =
+    "No se pudo guardar la recepción en el aparato, así que no se mandó. Vuelve a tocar «Confirmar recepcion»."
 
 /** El envío puede haber entrado o no: se reintenta con el mismo número. */
 class RecepcionEnDuda : Exception(
@@ -1023,31 +1035,52 @@ class InventoryRepository @Inject constructor(
 
     // MARK: - Recepción con número de envío (hz:a66e7173:D1, 2a)
 
-    private val _recepcionesPendientes = MutableStateFlow<Map<String, RecepcionPendiente>>(emptyMap())
+    private val candadoDePendientes = Any()
+    private val listaDePendientes = kotlinx.serialization.builtins.ListSerializer(RecepcionPendiente.serializer())
+
+    // Las del disco vuelven EN DUDA: la app murió sin saber si entraron (hz:b269897f:D1, Codex r4 #1).
+    private val _recepcionesPendientes = MutableStateFlow<Map<String, RecepcionPendiente>>(
+        try {
+            val desde = System.currentTimeMillis() - VIGENCIA_DE_RECEPCION_PENDIENTE_MS
+            json.decodeFromString(listaDePendientes, secureStorage.recepcionesPendientesJson() ?: "[]")
+                .filter { it.guardadaEnMillis >= desde }
+                .associate { it.poId to it.copy(enDuda = true) }
+        } catch (_: Exception) {
+            emptyMap()
+        },
+    )
 
     /** Los envíos de «Confirmar recepcion» sin respuesta definitiva, por orden de compra. */
     val recepcionesPendientes: StateFlow<Map<String, RecepcionPendiente>> = _recepcionesPendientes.asStateFlow()
 
-    private fun soltarRecepcion(poId: String, llave: String) {
-        _recepcionesPendientes.update { m -> if (m[poId]?.llave == llave) m - poId else m }
+    /**
+     * Guarda en el aparato cómo quedan los envíos pendientes y sólo entonces lo publica. `false` = el disco no lo guardó y, salvo
+     * `publicarSiFalla`, nada cambia.
+     */
+    private fun cambiarPendientes(
+        publicarSiFalla: Boolean = false,
+        cambio: (Map<String, RecepcionPendiente>) -> Map<String, RecepcionPendiente>,
+    ): Boolean = synchronized(candadoDePendientes) {
+        val nuevo = cambio(_recepcionesPendientes.value)
+        if (nuevo == _recepcionesPendientes.value) return true
+        val guardado = try {
+            secureStorage.guardarRecepcionesPendientesJson(
+                // Lo que se guarda es lo que se mandó: la duda vive sólo en memoria (al abrir la app todas vuelven en duda).
+                nuevo.values.takeIf { it.isNotEmpty() }?.let { v -> json.encodeToString(listaDePendientes, v.map { it.copy(enDuda = false) }) },
+            )
+            true
+        } catch (e: Exception) {
+            Log.e("📦", "❌ Recepción pendiente sin guardar en el aparato: ${e.message}")
+            false
+        }
+        if (guardado || publicarSiFalla) _recepcionesPendientes.value = nuevo
+        guardado
     }
 
-    // El cuerpo que el SERVIDOR rechazó con «La orden cambió», por orden (hz:b269897f:D1, codex r4 #2): la hoja «Recibir» lo propone
-    // en los renglones que no cambiaron. Vive en memoria, como el envío en duda, y sólo se va cuando una recepción de ESA orden
-    // sale bien: cerrar y volver a abrir la hoja, o salir de la orden, no lo gastan (codex r5 #4).
-    private val recepcionesRechazadas = java.util.concurrent.ConcurrentHashMap<String, RecepcionRechazada>()
-
-    fun recepcionRechazada(poId: String): RecepcionRechazada? = recepcionesRechazadas[poId]
-
-    /**
-     * Vuelve a leer la lista para una orden cuya recarga falló tras «La orden cambió». Devuelve la orden recién leída, o null si
-     * no se pudo: con la vieja, la hoja propondría lo que otro ya recibió (codex r5 #3).
-     */
-    suspend fun recargarOrdenRechazada(poId: String): PurchaseOrder? {
-        if (fetchPurchaseOrders().isFailure) return null
-        val orden = _purchaseOrders.value.firstOrNull { it.id == poId } ?: return null
-        recepcionesRechazadas.computeIfPresent(poId) { _, r -> r.copy(ordenAlDia = true) }
-        return orden
+    // Si el disco no la suelta se suelta igual en memoria: la que quede en el disco vuelve al abrir la app con «Confirmar», y el
+    // SERVIDOR contesta «ya entró» o «La orden cambió» sin sumar.
+    private fun soltarRecepcion(poId: String, llave: String) {
+        cambiarPendientes(publicarSiFalla = true) { m -> if (m[poId]?.llave == llave) m - poId else m }
     }
 
     /** Reemplaza en la lista (y en Room) la orden que trae el acuse; si no se puede leer, se queda la recarga. */
@@ -1065,7 +1098,8 @@ class InventoryRepository @Inject constructor(
         }
     }
 
-    private fun ponerEnDuda(poId: String, llave: String) {
+    // Sólo en memoria: en el disco ya está desde antes del POST, y al abrir la app vuelve en duda.
+    private fun ponerEnDuda(poId: String, llave: String) = synchronized(candadoDePendientes) {
         _recepcionesPendientes.update { m ->
             val p = m[poId]
             if (p?.llave == llave) m + (poId to p.copy(enDuda = true)) else m
@@ -1094,8 +1128,12 @@ class InventoryRepository @Inject constructor(
             llave = java.util.UUID.randomUUID().toString(),
             items = items,
             enDuda = false,
+            guardadaEnMillis = System.currentTimeMillis(),
         )
-        _recepcionesPendientes.update { it + (poId to pendiente) }
+        // Sin el número guardado en el aparato no se manda (hz:b269897f:D1, Codex r4 #1): la hoja sigue abierta con lo capturado.
+        if (previa == null && !withContext(Dispatchers.IO) { cambiarPendientes { it + (poId to pendiente) } }) {
+            return Result.failure(Exception(NO_SE_GUARDO_LA_RECEPCION))
+        }
 
         return try {
             val requestBody = json.encodeToString(
@@ -1124,7 +1162,6 @@ class InventoryRepository @Inject constructor(
             if (code in 200..299 && exito) {
                 Log.d("📦", "✅ PO items received: $poId")
                 soltarRecepcion(poId, pendiente.llave)
-                recepcionesRechazadas.remove(poId)
                 // La orden del acuse se guarda YA: si la recarga falla, la lista no vuelve a «Recibido: 0» (r6 #1).
                 ponerOrdenDelAcuse(body)
                 fetchPurchaseOrders()
@@ -1141,16 +1178,19 @@ class InventoryRepository @Inject constructor(
                 return Result.failure(RecepcionEnDuda())
             }
             when (delServidor.optString("code")) {
+                // No entró nada: se suelta el número, se recarga la lista y la pantalla vuelve a ella. Lo capturado se descarta y
+                // se vuelve a capturar sobre la orden al día (hz:b269897f:D1, como NetSuite y Business Central).
                 "RECEIVE_KEY_REUSED", "RECEIVE_ORDER_CHANGED" -> {
                     soltarRecepcion(poId, pendiente.llave)
-                    val recargada = fetchPurchaseOrders().isSuccess
-                    // Lo que viajó (también el envío en duda que se repitió), para volverlo a proponer sin lo que cambió. Con la
-                    // lista sin recargar, la hoja la vuelve a leer antes de proponer (codex r5 #3).
-                    if (delServidor.optString("code") == "RECEIVE_ORDER_CHANGED") {
-                        recepcionesRechazadas[poId] = RecepcionRechazada(pendiente.items, ordenAlDia = recargada)
-                    }
+                    fetchPurchaseOrders()
                     return Result.failure(
-                        RecepcionYaResuelta(extractApiMessage(body, fallback = "La orden cambió. Vuelve a abrirla.")),
+                        RecepcionYaResuelta(
+                            if (delServidor.optString("code") == "RECEIVE_ORDER_CHANGED") {
+                                LA_ORDEN_CAMBIO
+                            } else {
+                                extractApiMessage(body, fallback = LA_ORDEN_CAMBIO)
+                            },
+                        ),
                     )
                 }
                 // Sin duda, un rechazo se porta como hoy. Con duda, ningún otro rechazo prueba que el primer envío no vaya a
