@@ -104,8 +104,6 @@ class ReservationDetailViewModelTest {
         connectivity: ConnectivityMonitor = connectivity(),
         // D6 · Codex A3 #10: la ficha lee al ABRIRSE el aviso que dejó una hoja cerrada (sin uno, no hay).
         aviso: ReservationRepository.Aviso? = null,
-        // Codex A4 #1: el candado de la comanda es del aparato; dos fichas de la misma reserva lo comparten.
-        comandas: ComandasDeLlegadaEnCamino = ComandasDeLlegadaEnCamino(),
         avisosDeHojas: kotlinx.coroutines.flow.SharedFlow<String> = kotlinx.coroutines.flow.MutableSharedFlow(),
     ) = run {
         every { repo.tomarAviso(any()) } returns aviso
@@ -119,7 +117,6 @@ class ReservationDetailViewModelTest {
         productsRepository = productsRepository,
         savedStateHandle = SavedStateHandle(mapOf("reservationId" to "r1")),
         connectivity = connectivity,
-        comandasEnCamino = comandas,
     ) }
 
     @Test
@@ -365,7 +362,7 @@ class ReservationDetailViewModelTest {
     }
 
     @Test
-    fun `se cierra la ficha mientras guarda la llegada - la comanda sale igual`() = runTest(dispatcher) {
+    fun `se cierra la ficha mientras guarda la llegada - no sale comanda, como en produccion (Codex A5 3)`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk(relaxed = true)
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
         coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
@@ -389,7 +386,7 @@ class ReservationDetailViewModelTest {
         )
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -417,109 +414,10 @@ class ReservationDetailViewModelTest {
         coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
     }
 
-    @Test
-    fun `Reimprimir comanda - solo en una reserva que ya llego, y la manda a la impresora`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk()
-        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
-        coEvery { repo.fetchOne("r1") } returns Result.success(
-            stub(ReservationStatus.CHECKED_IN, productId = "prod-1", product = ProductLite(id = "prod-1", name = "Corte")),
-        )
-        val station = StationInfo(id = "st1", name = "Estación 1", printerId = "pr1", active = true)
-        val config = PrintConfig(stations = listOf(station), defaultStationId = "st1")
-        val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
-        coEvery { comandaPrinter.printComandas(any(), config, any(), any(), any()) } returns
-            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
-        val vm = buildVm(repo, printConfigRepository = defaultPrintConfigRepository(config), comandaPrinter = comandaPrinter)
-        advanceUntilIdle()
-        assertTrue(vm.state.value.canReprint)
-
-        vm.reimprimirComanda()
-        advanceUntilIdle()
-
-        coVerify(exactly = 1) { comandaPrinter.printComandas(any(), config, any(), any(), any()) }
-        assertEquals("Comanda enviada a la impresora.", vm.state.value.notice)
-        assertFalse(vm.state.value.reprinting)
-    }
-
-    @Test
-    fun `Reimprimir comanda que no sale - lo dice, sin decir que salio`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk()
-        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
-        coEvery { repo.fetchOne("r1") } returns Result.success(
-            stub(ReservationStatus.CHECKED_IN, productId = "prod-1", product = ProductLite(id = "prod-1", name = "Corte")),
-        )
-        val station = StationInfo(id = "st1", name = "Estación 1", printerId = "pr1", active = true)
-        val config = PrintConfig(stations = listOf(station), defaultStationId = "st1")
-        val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
-        coEvery { comandaPrinter.printComandas(any(), config, any(), any(), any()) } returns
-            ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = "timeout")
-        val vm = buildVm(repo, printConfigRepository = defaultPrintConfigRepository(config), comandaPrinter = comandaPrinter)
-        advanceUntilIdle()
-
-        vm.reimprimirComanda()
-        advanceUntilIdle()
-
-        assertNull(vm.state.value.notice)
-        assertEquals("No salió la comanda: revisa la impresora.", vm.state.value.error)
-    }
-
-    @Test
-    fun `Reimprimir comanda no aparece antes de la llegada ni sin permiso`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk()
-        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
-        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
-        val vm = buildVm(repo)
-        advanceUntilIdle()
-        assertFalse(vm.state.value.canReprint)
-
-        canUpdate = false
-        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CHECKED_IN))
-        val sinPermiso = buildVm(repo)
-        advanceUntilIdle()
-        assertFalse(sinPermiso.state.value.canReprint)
-        canUpdate = true
-    }
-
-    // MARK: - Codex A4: la comanda y la ficha
-
     private val estacion = StationInfo(id = "st1", name = "Estación 1", printerId = "pr1", active = true)
     private val conEstacion = PrintConfig(stations = listOf(estacion), defaultStationId = "st1")
     private fun llego(venueId: String = "v") =
         stub(ReservationStatus.CHECKED_IN, productId = "prod-1", product = ProductLite(id = "prod-1", name = "Corte")).copy(venueId = venueId)
-
-    @Test
-    fun `Codex A4 1 - Reimprimir comanda apagado mientras la original va en camino, en esta ficha y en otra abierta`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk()
-        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
-        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
-        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(llego())
-        val papel = kotlinx.coroutines.CompletableDeferred<ComandaPrinter.Result>()
-        val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } coAnswers { papel.await() }
-        val comandas = ComandasDeLlegadaEnCamino()
-        val ficha = buildVm(repo, printConfigRepository = defaultPrintConfigRepository(conEstacion), comandaPrinter = comandaPrinter, comandas = comandas)
-        advanceUntilIdle()
-
-        ficha.runAction(ReservationAction.CHECK_IN)
-        advanceUntilIdle()
-        // La ficha ya dice «En curso» y el papel todavía no sale.
-        assertTrue(ficha.state.value.canReprint)
-        assertTrue("el botón va apagado mientras sale la original", ficha.state.value.reprinting)
-        ficha.reimprimirComanda()
-        // Otra ficha de la misma reserva, abierta en este aparato mientras tanto.
-        coEvery { repo.fetchOne("r1") } returns Result.success(llego())
-        val otra = buildVm(repo, printConfigRepository = defaultPrintConfigRepository(conEstacion), comandaPrinter = comandaPrinter, comandas = comandas)
-        advanceUntilIdle()
-        assertTrue(otra.state.value.reprinting)
-        otra.reimprimirComanda()
-        advanceUntilIdle()
-
-        coVerify(exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
-        papel.complete(ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null))
-        advanceUntilIdle()
-        assertFalse(ficha.state.value.reprinting)
-        assertFalse(otra.state.value.reprinting)
-    }
 
     @Test
     fun `Codex A4 5 - la llegada de otra sucursal no imprime en las impresoras de la abierta`() = runTest(dispatcher) {
@@ -545,43 +443,31 @@ class ReservationDetailViewModelTest {
     }
 
     @Test
-    fun `Codex A4 6 - Reimprimir comanda usa la configuracion y el catalogo que ya tiene, sin pedirlos a la red`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk()
-        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
-        coEvery { repo.fetchOne("r1") } returns Result.success(llego())
-        val printConfigRepository = defaultPrintConfigRepository(conEstacion)
-        val productsRepository = mockk<ProductsRepository>(relaxed = true)
-        val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
-        coEvery { comandaPrinter.printComandas(any(), conEstacion, any(), any(), any()) } returns
-            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
-        val vm = buildVm(repo, printConfigRepository = printConfigRepository, comandaPrinter = comandaPrinter, productsRepository = productsRepository)
-        advanceUntilIdle()
+    fun `Codex A5 3 - la comanda usa las estaciones de la sucursal de la reserva, aunque la memoria ya traiga las de otra`() =
+        runTest(dispatcher) {
+            val repo: ReservationRepository = mockk()
+            every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+            coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED))
+            coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(llego())
+            // A media espera, la memoria pasó a la configuración de otra sucursal (otra estación, otra impresora).
+            val deOtra = PrintConfig(
+                stations = listOf(StationInfo(id = "st-b", name = "Barra B", printerId = "pr-b", active = true)),
+                defaultStationId = "st-b",
+            )
+            val printConfigRepository = mockk<PrintConfigRepository>(relaxed = true)
+            coEvery { printConfigRepository.refresh(any()) } returns Unit
+            every { printConfigRepository.getCurrentConfig() } returns deOtra
+            coEvery { printConfigRepository.savedConfig("v") } returns conEstacion
+            val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
+            val vm = buildVm(repo, printConfigRepository = printConfigRepository, comandaPrinter = comandaPrinter)
+            advanceUntilIdle()
 
-        vm.reimprimirComanda()
-        advanceUntilIdle()
+            vm.runAction(ReservationAction.CHECK_IN)
+            advanceUntilIdle()
 
-        assertEquals("Comanda enviada a la impresora.", vm.state.value.notice)
-        coVerify(exactly = 0) { printConfigRepository.refresh(any()) }
-        coVerify(exactly = 0) { productsRepository.fetchProducts(any()) }
-    }
-
-    @Test
-    fun `Codex A4 6 - Reimprimir comanda que no contesta se corta a su tope`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk()
-        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
-        coEvery { repo.fetchOne("r1") } returns Result.success(llego())
-        val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
-        val vm = buildVm(repo, printConfigRepository = defaultPrintConfigRepository(conEstacion), comandaPrinter = comandaPrinter)
-        advanceUntilIdle()
-
-        vm.reimprimirComanda()
-        advanceTimeBy(ReservationDetailViewModel.TOPE_DE_REIMPRESION_MS + 1)
-        runCurrent()
-
-        assertFalse(vm.state.value.reprinting)
-        assertEquals("No salió la comanda: revisa la impresora.", vm.state.value.error)
-    }
+            coVerify(exactly = 1) { comandaPrinter.printComandas(any(), conEstacion, any(), any(), any()) }
+            coVerify(exactly = 0) { comandaPrinter.printComandas(any(), deOtra, any(), any(), any()) }
+        }
 
     @Test
     fun `Codex A4 6 - el aviso de una hoja cerrada llega a la ficha abierta sin volver a pedirla a la red`() = runTest(dispatcher) {

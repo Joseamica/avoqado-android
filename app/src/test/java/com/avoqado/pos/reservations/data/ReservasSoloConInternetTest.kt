@@ -135,7 +135,8 @@ class ReservasSoloConInternetTest {
         val e = repo.runAction("r1", ReservationAction.CHECK_IN).exceptionOrNull() as ReservationRepository.UnknownOutcomeException
 
         assertEquals(
-            "Sin conexión: no sabemos si se guardó. Revisa la reserva. Si la comanda no salió, toca «Reimprimir comanda».",
+            "Sin conexión: no sabemos si se guardó. Revisa la reserva. " +
+                "Si ya dice «En curso», puede que su comanda no haya salido: confírmalo con quien la atiende.",
             e.message,
         )
         coVerify(exactly = 1) { api.checkIn("r1", any()) }
@@ -192,7 +193,7 @@ class ReservasSoloConInternetTest {
 
         val e = repo.runAction("r1", ReservationAction.CHECK_IN).exceptionOrNull() as ReservationRepository.AlreadyDoneException
 
-        assertEquals("Ya estaba así: no se cambió nada. Si la comanda no salió, toca «Reimprimir comanda».", e.message)
+        assertEquals("Ya estaba así: no se cambió nada.", e.message)
         assertEquals(ReservationStatus.CHECKED_IN, e.current?.status)
     }
 

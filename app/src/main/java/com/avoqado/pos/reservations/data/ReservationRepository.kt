@@ -203,7 +203,7 @@ class ReservationRepository @Inject constructor(
             _changes.tryEmit(Unit)
             val reserva = r.getOrNull()
             return@withContext when {
-                reserva?.outcome == "already" -> Result.failure(AlreadyDoneException(reserva, yaEstaba(action)))
+                reserva?.outcome == "already" -> Result.failure(AlreadyDoneException(reserva, YA_ESTABA))
                 primera || reserva == null -> r
                 else -> Result.success(reserva.copy(outcome = REPETIDA))
             }
@@ -387,13 +387,11 @@ class ReservationRepository @Inject constructor(
         const val REAGENDADA_PERO_CANCELADA = "La cita ya está cancelada."
         const val NO_QUEDO_EN_ESE_HORARIO = "La cita no quedó en ese horario: así está ahora."
         const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa la reserva."
-        const val SI_LA_COMANDA_NO_SALIO = "Si la comanda no salió, toca «Reimprimir comanda»."
+        /** hz:ea4f509b:D6 (opción A): sin respuesta, la comanda de la llegada no salió de esta tablet, y no hay reimpresión. */
+        const val SI_LA_COMANDA_NO_SALIO = "Si ya dice «En curso», puede que su comanda no haya salido: confírmalo con quien la atiende."
 
         fun sinSaberSiSeGuardo(action: ReservationAction): String =
             if (action == ReservationAction.CHECK_IN) "$SIN_SABER_SI_SE_GUARDO $SI_LA_COMANDA_NO_SALIO" else SIN_SABER_SI_SE_GUARDO
-
-        fun yaEstaba(action: ReservationAction): String =
-            if (action == ReservationAction.CHECK_IN) "$YA_ESTABA $SI_LA_COMANDA_NO_SALIO" else YA_ESTABA
         const val SIN_SABER_SI_SE_CREO =
             "Sin conexión: no sabemos si se creó. Toca «Crear» otra vez cuando regrese el internet: no se duplica."
         const val YA_SE_MANDO_CON_OTROS_DATOS = "Ya se había mandado con otros datos: revisa la agenda antes de crearla otra vez."

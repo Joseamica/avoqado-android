@@ -135,17 +135,6 @@ fun ReservationDetailScreen(
                         if (state.canUndoNoShow) {
                             SiLlegoButton(online = isOnline, busy = undoUi.busyId != null, onClick = viewModel::undoNoShow)
                         }
-                        // D6: la salida manual de la comanda de llegada (respuesta perdida, impresora apagada). No pide internet.
-                        if (state.canReprint) {
-                            OutlinedButton(
-                                onClick = viewModel::reimprimirComanda,
-                                enabled = !state.reprinting,
-                                shape = RoundedCornerShape(50),
-                            ) {
-                                if (state.reprinting) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                else Text("Reimprimir comanda")
-                            }
-                        }
                         InfoSection("Cita") {
                             InfoRow("Fecha", formatter.formatDate(r.startsAt))
                             InfoRow("Hora", "${formatter.formatTime(r.startsAt)} – ${formatter.formatTime(r.endsAt)}")

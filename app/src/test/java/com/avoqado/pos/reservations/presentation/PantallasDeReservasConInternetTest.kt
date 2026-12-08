@@ -85,11 +85,11 @@ class PantallasDeReservasConInternetTest {
         assertTrue(calendario.contains("(error as? ReservationRepository.AvisoConReserva)?.current?.let { releida ->"))
     }
 
-    /** «Reimprimir comanda» vive en la ficha de una reserva que ya llegó. */
+    /** hz:ea4f509b:D6, opción A (8-dic): la comanda de la llegada sale una vez, como en producción; la ficha no la reimprime. */
     @Test
-    fun `la ficha ofrece Reimprimir comanda`() {
+    fun `la ficha no ofrece Reimprimir comanda`() {
         val ficha = fuente("reservations/presentation/detail/ReservationDetailScreen.kt")
-        assertTrue(ficha.contains("if (state.canReprint)"))
-        assertTrue(ficha.contains("onClick = viewModel::reimprimirComanda"))
+        assertFalse(ficha.contains("reimprimirComanda"))
+        assertFalse(ficha.contains("Reimprimir comanda"))
     }
 }
