@@ -256,6 +256,9 @@ private fun TabletCashDrawerLayout(
             efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
             cerrando = viewModel.cerrandoCaja.collectAsState().value,
             preferencias = preferenciasDelCierre,
+            actividadDeOtrosAparatos = androidx.compose.runtime.produceState(emptyList<String>()) {
+                value = viewModel.actividadDeOtrosAparatos()
+            }.value,
             onConfirm = { actualCents, note, fondoCents ->
                 scope.launch {
                     // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no
@@ -296,12 +299,12 @@ private fun CorteDeCajaEnPantalla(
     val caja = corte.caja
     val tenderBreakdown by viewModel.tenderBreakdown.collectAsState()
     LaunchedEffect(caja.id, caja.closedAt) {
-        viewModel.loadTenderBreakdown(caja.openedAt, caja.closedAt ?: System.currentTimeMillis())
+        viewModel.loadTenderBreakdown(caja.openedAt, caja.closedAt ?: System.currentTimeMillis(), caja.id)
     }
     // D68 #13: si el corte se abrió sin red, al volver la red se pide el desglose otra vez (sólo si falta).
     val enLineaDelCorte by viewModel.enLinea.collectAsState()
     LaunchedEffect(caja.id, enLineaDelCorte) {
-        if (enLineaDelCorte) viewModel.recargarDesgloseSiFalta(caja.openedAt, caja.closedAt ?: System.currentTimeMillis())
+        if (enLineaDelCorte) viewModel.recargarDesgloseSiFalta(caja.openedAt, caja.closedAt ?: System.currentTimeMillis(), caja.id)
     }
     val isPrintingCorte by viewModel.isPrintingCorte.collectAsState()
     DailyReportView(
@@ -315,8 +318,11 @@ private fun CorteDeCajaEnPantalla(
         venueName = viewModel.venueName,
         tenderBreakdown = tenderBreakdown,
         isPrinting = isPrintingCorte,
-        onRetryBreakdown = { viewModel.loadTenderBreakdown(caja.openedAt, caja.closedAt ?: System.currentTimeMillis()) },
+        onRetryBreakdown = { viewModel.loadTenderBreakdown(caja.openedAt, caja.closedAt ?: System.currentTimeMillis(), caja.id) },
         sinConfirmar = corte.estado.porConfirmar,
+        firmado = corte.firmaDelServidor,
+        llegoDespues = corte.llegoDespues,
+        onVerMasLlegoDespues = { viewModel.verMasLlegoDespues(caja.id) },
         cuentaRecienCerrada = cuentaRecienCerrada,
         puedeRetirar = puedeRetirar,
         cierreRechazado = cuentaRecienCerrada != null && viewModel.cierreRechazado(caja.id),
@@ -616,6 +622,9 @@ private fun PhoneCashDrawerLayout(
             efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
             cerrando = viewModel.cerrandoCaja.collectAsState().value,
             preferencias = preferenciasDelCierre,
+            actividadDeOtrosAparatos = androidx.compose.runtime.produceState(emptyList<String>()) {
+                value = viewModel.actividadDeOtrosAparatos()
+            }.value,
             onConfirm = { actualCents, note, fondoCents ->
                 scope.launch {
                     // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no

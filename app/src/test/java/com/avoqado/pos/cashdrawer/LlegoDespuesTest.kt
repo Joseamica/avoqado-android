@@ -1,0 +1,293 @@
+package com.avoqado.pos.cashdrawer
+
+import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
+import com.avoqado.pos.cashdrawer.data.LlegoDespues
+import com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues
+import com.avoqado.pos.cashdrawer.data.MovimientoQueLlegoDespues
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
+import com.avoqado.pos.printing.data.model.PaperWidth
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * hz:de3ca3e4:D1 (plan v12 §5, §9 y B9): el corte firmado por el SERVIDOR no cambia; lo que llega después sale DEBAJO, en
+ * «Llegó después», con su total y la diferencia «con lo que llegó después».
+ */
+class LlegoDespuesTest {
+
+    private fun obj(s: String) = Json.parseToJsonElement(s).jsonObject
+
+    private val cerrada = haceMinutos(60)
+    private val cobro = haceMinutos(90)
+
+    /** La sesión cerrada como la manda `GET /history` del SERVIDOR (formatSession, montos en pesos). */
+    private fun sesionCerradaJson(
+        eventos: String,
+        llegoDespues: String = "[]",
+        siguiente: String? = null,
+        total: String? = "0",
+        diferencia: String? = "0",
+    ) = """
+        {"id":"srv-1","venueId":"venue-1","deviceName":"Sunmi D3","status":"CLOSED",
+         "openedByStaffId":"staff-1","openedByName":"Ana Ruiz",
+         "openedAt":"${isoDe(haceMinutos(600))}","startingAmount":5000,
+         "closedByStaffId":"staff-1","closedByName":"Ana Ruiz","closedAt":"${isoDe(cerrada)}",
+         "actualAmount":5280,"expectedAmount":5280,"overShort":0,"closingNote":null,
+         "events":[$eventos],
+         "llegoDespues":$llegoDespues,
+         ${if (siguiente == null) "\"llegoDespuesSiguiente\":null," else "\"llegoDespuesSiguiente\":\"$siguiente\","}
+         ${if (total == null) "" else "\"totalLlegoDespues\":$total,"}
+         "diferenciaConLoQueLlego":${diferencia ?: "null"}}
+    """.trimIndent()
+
+    private fun renglon(tipo: String, monto: String, llave: String?, aparato: String? = "Barra", hora: Long = cobro) =
+        """{"tipo":"$tipo","monto":$monto,"hora":"${isoDe(hora)}","horaDeRegistro":"${isoDe(haceMinutos(5))}",""" +
+            """"llave":${llave?.let { "\"$it\"" } ?: "null"},"aparato":${aparato?.let { "\"$it\"" } ?: "null"}}"""
+
+    private val eventosDelCorte = listOf(
+        eventoJson("srv-open", "OPEN", "5000", createdAt = haceMinutos(600)),
+        eventoJson("srv-venta", "CASH_SALE", "280", localId = "srv-cash-sale:p1", createdAt = haceMinutos(300)),
+        eventoJson("srv-close", "CLOSE", "5280", createdAt = cerrada),
+    ).joinToString(",")
+
+    // MARK: - Lo que manda el SERVIDOR
+
+    @Test
+    fun `lee los renglones con signo, la hora del cobro, el total y la diferencia`() {
+        val l = LlegoDespues.leer(
+            obj(
+                sesionCerradaJson(
+                    eventosDelCorte,
+                    llegoDespues = "[${renglon("CASH_SALE", "80", "srv-cash-sale:p9")},${renglon("PAY_OUT", "-50", "loc-retiro", aparato = null)}]",
+                    siguiente = "c1",
+                    total = "30",
+                    diferencia = "-30",
+                ),
+            ),
+        )!!
+        assertEquals(listOf(8_000, -5_000), l.movimientos.map { it.montoCents })
+        assertEquals(cobro / 1000, l.movimientos.first().horaDelCobro / 1000)
+        assertEquals(3_000, l.totalCents)
+        assertEquals(-3_000, l.diferenciaCents)
+        assertEquals("c1", l.siguiente)
+        assertNull(l.movimientos[1].aparato)
+        assertTrue(l.hayAlgo)
+        assertEquals(setOf("srv-cash-sale:p9", "loc-retiro"), l.llaves)
+    }
+
+    @Test
+    fun `un servidor que no manda el bloque no inventa nada`() {
+        assertNull(LlegoDespues.leer(obj(sesionCerradaJson(eventosDelCorte, total = null))))
+    }
+
+    @Test
+    fun `sin nada que llego despues la seccion no sale`() {
+        assertFalse(LlegoDespues.leer(obj(sesionCerradaJson(eventosDelCorte)))!!.hayAlgo)
+    }
+
+    @Test
+    fun `la diferencia nula no se pinta y la cero dice sin diferencia`() {
+        assertNull(LlegoDespues.lineaDeDiferencia(null))
+        assertEquals("Con lo que llegó después: sobrante $20.00", LlegoDespues.lineaDeDiferencia(2_000))
+        assertEquals("Con lo que llegó después: faltante $20.00", LlegoDespues.lineaDeDiferencia(-2_000))
+        assertEquals("Con lo que llegó después: sin diferencia", LlegoDespues.lineaDeDiferencia(0))
+    }
+
+    @Test
+    fun `el aparato que no se sabe dice Aparato no disponible y la devolucion se nombra`() {
+        val m = MovimientoQueLlegoDespues("PAY_OUT", -5_000, cobro, llave = "srv-refund:r1", aparato = null)
+        assertTrue(LlegoDespues.detalle(m, cerrada).endsWith(LlegoDespues.APARATO_NO_DISPONIBLE))
+        assertEquals("Devolución en efectivo", LlegoDespues.etiquetaDelTipo(m))
+        assertEquals("Retiro", LlegoDespues.etiquetaDelTipo(m.copy(llave = "loc-1")))
+        assertEquals("-$50.00", LlegoDespues.importeConSigno(-5_000))
+        assertEquals("+$80.00", LlegoDespues.importeConSigno(8_000))
+    }
+
+    @Test
+    fun `la pagina siguiente se pega y manda su cursor y su total`() {
+        val antes = LoQueLlegoDespues(listOf(MovimientoQueLlegoDespues("PAY_IN", 100, cobro)), "c1", 300, 10)
+        val pagina = LoQueLlegoDespues(listOf(MovimientoQueLlegoDespues("PAY_IN", 200, cobro)), null, 300, 10)
+        val junta = LlegoDespues.conLaSiguiente(antes, pagina)
+        assertEquals(listOf(100, 200), junta.movimientos.map { it.montoCents })
+        assertNull(junta.siguiente)
+    }
+
+    @Test
+    fun `aparatos sin conectar del servidor salen como linea informativa y sin el campo no sale nada`() {
+        val raiz = obj("""{"success":true,"data":null,"aparatosSinConectar":[{"nombre":"Barra","ultimaVez":"${isoDe(haceMinutos(20))}"}]}""")
+        val lineas = LlegoDespues.leerAparatosSinConectar(raiz)
+        assertEquals(1, lineas.size)
+        assertTrue(lineas.single(), lineas.single().startsWith("Última actividad de Barra: "))
+        assertTrue(LlegoDespues.leerAparatosSinConectar(obj("""{"success":true,"data":null}""")).isEmpty())
+    }
+
+    // MARK: - El corte firmado no se recalcula
+
+    /** La caja firmada: $5,000 de fondo, contó $5,280 y el SERVIDOR firmó diferencia $0. En Room hay un retiro de $50 que llegó tarde. */
+    private val caja = sesionLocal("srv-1", haceMinutos(600), status = "CLOSED").copy(actualAmountCents = 528_000, overShortCents = 0, closedAt = cerrada)
+    private val conRetiroTardio = listOf(
+        eventoLocal("srv-open", "srv-1", CashDrawerEventType.OPEN.name, FONDO_CENTS),
+        eventoLocal("srv-venta", "srv-1", CashDrawerEventType.CASH_SALE.name, 28_000),
+        eventoLocal("loc-retiro", "srv-1", CashDrawerEventType.PAY_OUT.name, 5_000),
+    )
+
+    @Test
+    fun `P1 con firma del servidor el esperado es el suyo aunque Room tenga un retiro tardio`() {
+        val firmado = CorteTicketBuilder.cifras(caja, conRetiroTardio, null, LlegoDespues.esperadoFirmadoCents(caja))
+        assertEquals(528_000, firmado.esperadoCents)
+        val sinFirma = CorteTicketBuilder.cifras(caja, conRetiroTardio, null)
+        assertEquals("sin firma se calcula como siempre", 523_000, sinFirma.esperadoCents)
+    }
+
+    @Test
+    fun `sin conteo no hay esperado firmado`() {
+        assertNull(LlegoDespues.esperadoFirmadoCents(caja.copy(actualAmountCents = null)))
+        assertNull(LlegoDespues.esperadoFirmadoCents(caja.copy(overShortCents = null)))
+    }
+
+    @Test
+    fun `el papel imprime la diferencia firmada y la seccion de lo que llego despues`() {
+        val l = LoQueLlegoDespues(
+            listOf(MovimientoQueLlegoDespues("PAY_OUT", -5_000, cobro, llave = "loc-retiro", aparato = null)),
+            siguiente = null,
+            totalCents = -5_000,
+            diferenciaCents = 5_000,
+        )
+        val papel = String(
+            CorteTicketBuilder.build(
+                session = caja,
+                events = conRetiroTardio.filterNot { it.id == "loc-retiro" },
+                tenders = emptyList(),
+                venueName = "Un negocio",
+                paperWidth = PaperWidth.MM80,
+                isPartial = false,
+                firmado = true,
+                llegoDespues = l,
+            ),
+            Charsets.ISO_8859_1,
+        )
+        assertTrue(papel, papel.contains("LLEG"))
+        assertTrue(papel, papel.contains("Aparato no disponible"))
+        assertTrue(papel, papel.contains("sobrante $50.00"))
+        assertFalse("la firma dice diferencia cero: ni sobrante ni faltante en el corte", papel.contains("Faltante"))
+    }
+
+    @Test
+    fun `sin nada que llego despues el papel no trae la seccion`() {
+        val papel = String(
+            CorteTicketBuilder.build(
+                session = caja,
+                events = conRetiroTardio.take(2),
+                tenders = emptyList(),
+                venueName = "Un negocio",
+                paperWidth = PaperWidth.MM80,
+                isPartial = false,
+                firmado = true,
+                llegoDespues = LoQueLlegoDespues(),
+            ),
+            Charsets.ISO_8859_1,
+        )
+        assertFalse(papel, papel.contains("LLEG"))
+    }
+
+    // MARK: - El repositorio: guarda, filtra y pagina
+
+    private fun historial(llegoDespues: String, siguiente: String?, total: String, diferencia: String) =
+        """{"success":true,"sessions":[${sesionCerradaJson(eventosDelCorte, llegoDespues, siguiente, total, diferencia)}],"pagination":{"page":1,"pageSize":20,"total":1,"totalPages":1}}"""
+
+    private fun daoConLaCajaFirmada() = FakeCashDrawerDao().apply {
+        sessions["srv-1"] = caja
+        listOf(
+            eventoLocal("srv-open", "srv-1", CashDrawerEventType.OPEN.name, FONDO_CENTS, createdAt = haceMinutos(600)),
+            eventoLocal("srv-venta", "srv-1", CashDrawerEventType.CASH_SALE.name, 28_000, createdAt = haceMinutos(300)),
+            eventoLocal("srv-close", "srv-1", CashDrawerEventType.CLOSE.name, 528_000, createdAt = cerrada),
+            // Un retiro de ESTE aparato, hecho sin red y confirmado después de la firma: ya con el id del SERVIDOR.
+            eventoLocal("srv-retiro-tarde", "srv-1", CashDrawerEventType.PAY_OUT.name, 5_000, createdAt = haceMinutos(70)),
+        ).forEach { events[it.id] = it }
+    }
+
+    @Test
+    fun `P1 el historial guarda lo que llego despues y el retiro tardio sale del corte`() = runTest {
+        val dao = daoConLaCajaFirmada()
+        val almacen = AlmacenDelCierre()
+        val rutas = mutableMapOf(
+            "/cash-drawer/current" to (200 to """{"success":true,"data":null}"""),
+            "/cash-drawer/history" to (200 to historial("[${renglon("PAY_OUT", "-50", "loc-retiro")}]", "c1", "-50", "50")),
+        )
+        val repo = cashDrawerRepo(dao, clienteDelCierre(mutableListOf()) { rutas }, secureStorage = almacen.st)
+
+        repo.syncFromApi()
+        val corte = repo.corteDe("srv-1")!!
+
+        assertTrue("el SERVIDOR firmó: conteo y diferencia en la fila, sin cierre en la cola", corte.firmaDelServidor)
+        assertFalse("el retiro tardío no va dentro del corte", corte.movimientos.any { it.id == "srv-retiro-tarde" })
+        assertEquals(-5_000, corte.llegoDespues!!.totalCents)
+        assertEquals(5_000, corte.llegoDespues!!.diferenciaCents)
+        assertEquals(1, corte.llegoDespues!!.movimientos.size)
+    }
+
+    @Test
+    fun `Ver mas pide la pagina con sesionId y cursor y la pega`() = runTest {
+        val dao = daoConLaCajaFirmada()
+        val almacen = AlmacenDelCierre()
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val rutas = mutableMapOf(
+            "/cash-drawer/current" to (200 to """{"success":true,"data":null}"""),
+            "/cash-drawer/history" to (200 to historial("[${renglon("PAY_OUT", "-50", "loc-retiro")}]", "c1", "-130", "130")),
+            "/cash-drawer/history?sesionId=srv-1&llegoDespuesCursor=c1" to
+                (200 to historial("[${renglon("PAY_OUT", "-80", "loc-retiro-2")}]", null, "-130", "130")),
+        )
+        val repo = cashDrawerRepo(dao, clienteDelCierre(llamadas) { rutas }, secureStorage = almacen.st)
+        repo.syncFromApi()
+
+        assertTrue(repo.cargarMasLlegoDespues("srv-1"))
+        val l = repo.corteDe("srv-1")!!.llegoDespues!!
+        assertEquals(listOf(-5_000, -8_000), l.movimientos.map { it.montoCents })
+        assertNull("ya no hay más", l.siguiente)
+        assertFalse("sin cursor no vuelve a pedir", repo.cargarMasLlegoDespues("srv-1"))
+    }
+
+    @Test
+    fun `sin red Ver mas no borra lo ya leido`() = runTest {
+        val dao = daoConLaCajaFirmada()
+        val almacen = AlmacenDelCierre()
+        val rutas = mutableMapOf(
+            "/cash-drawer/current" to (200 to """{"success":true,"data":null}"""),
+            "/cash-drawer/history" to (200 to historial("[${renglon("PAY_OUT", "-50", "loc-retiro")}]", "c1", "-130", "130")),
+        )
+        val repo = cashDrawerRepo(dao, clienteDelCierre(mutableListOf()) { rutas }, secureStorage = almacen.st)
+        repo.syncFromApi()
+        rutas.clear() // se fue la red
+
+        assertFalse(repo.cargarMasLlegoDespues("srv-1"))
+        assertEquals(1, repo.corteDe("srv-1")!!.llegoDespues!!.movimientos.size)
+    }
+
+    @Test
+    fun `con el cierre en la cola no hay firma aunque la fila traiga numeros`() = runTest {
+        val dao = daoConLaCajaFirmada()
+        val almacen = AlmacenDelCierre()
+        val repo = cashDrawerRepo(dao, clienteDelCierre(mutableListOf()) { emptyMap() }, secureStorage = almacen.st)
+        almacen.porVerificar = """["srv-1"]"""
+        assertFalse(repo.corteDe("srv-1")!!.firmaDelServidor)
+    }
+
+    @Test
+    fun `la hoja de cerrar caja lee los aparatos sin conectar y si falla no trae nada`() = runTest {
+        val almacen = AlmacenDelCierre()
+        val rutas = mutableMapOf(
+            "/cash-drawer/current" to (200 to """{"success":true,"data":null,"aparatosSinConectar":[{"nombre":"Barra","ultimaVez":"${isoDe(haceMinutos(20))}"}]}"""),
+        )
+        val repo: CashDrawerRepository = cashDrawerRepo(FakeCashDrawerDao(), clienteDelCierre(mutableListOf()) { rutas }, secureStorage = almacen.st)
+        assertEquals(1, repo.aparatosSinConectar().size)
+        rutas.clear()
+        assertTrue(repo.aparatosSinConectar().isEmpty())
+    }
+}

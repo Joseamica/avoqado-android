@@ -161,6 +161,11 @@ object CorteTicketBuilder {
         session: CashDrawerSessionEntity,
         events: List<CashDrawerEventEntity>,
         tenders: List<CashDrawerRepository.TenderRow>?,
+        /**
+         * hz:de3ca3e4:D1 (plan v12 §1 y §5): el esperado que FIRMÓ el SERVIDOR ([LlegoDespues.esperadoFirmadoCents]). Con él, el corte
+         * firmado no se recalcula con lo que haya en el aparato. `null` = sin firma del servidor: se calcula como siempre.
+         */
+        esperadoFirmadoCents: Int? = null,
     ): Cifras {
         fun deTipo(type: CashDrawerEventType) = events.filter { it.type == type.name }
         val ventas = deTipo(CashDrawerEventType.CASH_SALE)
@@ -178,7 +183,7 @@ object CorteTicketBuilder {
             ingresosCents = ingresos,
             egresosCents = egresosTodos - reembolsos,
             reembolsosCents = reembolsos,
-            esperadoCents = session.startingAmountCents + cajon + ingresos - egresosTodos,
+            esperadoCents = esperadoFirmadoCents ?: (session.startingAmountCents + cajon + ingresos - egresosTodos),
             transacciones = ventas.size,
             ventasCents = if (tenders != null) ventasNetasCents(tenders) else ventasEnEfectivo,
             ticketPromedioCents = ticketPromedioEfectivoCents(ventasEnEfectivo, ventas.size, tenders),
@@ -224,6 +229,25 @@ object CorteTicketBuilder {
     fun importeDelRedondeo(cents: Int): String =
         (if (cents > 0) "+" else "") + com.avoqado.pos.core.util.formatMoneyFromCents(cents)
 
+    /** «LLEGÓ DESPUÉS»: un renglón por movimiento (tipo e importe, luego hora y aparato), el total y la diferencia con eso. */
+    private fun imprimirLlegoDespues(p: ESCPOSPrinter, l: LoQueLlegoDespues, cierre: Long?, ancho: Int) {
+        p.setBold(true)
+        p.printLine(LlegoDespues.TITULO.uppercase())
+        p.setBold(false)
+        com.avoqado.pos.printing.receiptlayout.ReceiptText.wrap(LlegoDespues.EXPLICACION, ancho).forEach { p.printLine(it) }
+        l.movimientos.forEach { m ->
+            p.printTwoColumns(LlegoDespues.etiquetaDelTipo(m), LlegoDespues.importeConSigno(m.montoCents))
+            p.printLine("  " + LlegoDespues.detalle(m, cierre))
+        }
+        if (l.siguiente != null) p.printLine("Hay más: velos en la pantalla.")
+        p.setBold(true)
+        p.printTwoColumns("Total", LlegoDespues.importeConSigno(l.totalCents))
+        p.setBold(false)
+        LlegoDespues.lineaDeDiferencia(l.diferenciaCents)?.let { linea ->
+            com.avoqado.pos.printing.receiptlayout.ReceiptText.wrap(linea, ancho).forEach { p.printLine(it) }
+        }
+    }
+
     fun build(
         session: CashDrawerSessionEntity,
         events: List<CashDrawerEventEntity>,
@@ -264,6 +288,10 @@ object CorteTicketBuilder {
         conteoNoGuardado: String? = null,
         /** Varias cajas: el nombre de la caja del corte; sólo se imprime si NO es la principal ([lineaDeLaCaja]). */
         nombreDeLaCaja: String? = null,
+        /** El SERVIDOR firmó el corte ([CashDrawerRepository.CorteDeLaCaja.firmaDelServidor]): esperado y diferencia son los suyos. */
+        firmado: Boolean = false,
+        /** Lo que llegó después de la firma; sale debajo del corte sólo si hay algo (plan v12 §5). */
+        llegoDespues: LoQueLlegoDespues? = null,
     ): ByteArray {
         val fecha = java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy", java.util.Locale("es", "MX"))
         val hora = java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale("es", "MX"))
@@ -271,7 +299,7 @@ object CorteTicketBuilder {
         fun money(cents: Int) = com.avoqado.pos.core.util.formatMoneyFromCents(cents)
         fun at(millis: Long) = com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.ofEpochMilli(millis))
 
-        val c = cifras(session, events, tenders)
+        val c = cifras(session, events, tenders, if (firmado && !isPartial) LlegoDespues.esperadoFirmadoCents(session) else null)
         val cashSales = c.ventasEnEfectivoCents
         val payIns = c.ingresosCents
         val payOuts = c.egresosCents
@@ -439,6 +467,10 @@ object CorteTicketBuilder {
             }
             // En dos renglones: cabe en el papel de 58 mm.
             conteoNoGuardado?.split(": ", limit = 2)?.let { partes -> partes.forEachIndexed { i, t -> p.printLine(if (i < partes.lastIndex) "$t:" else t) } }
+        }
+        if (!isPartial && llegoDespues?.hayAlgo == true) {
+            p.printDivider()
+            imprimirLlegoDespues(p, llegoDespues, session.closedAt, paperWidth.charsPerLine)
         }
         if (valesSinCobrar != null) {
             p.printDivider()

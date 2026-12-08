@@ -2249,6 +2249,7 @@ class CashDrawerRepository @Inject constructor(
             try {
                 val root = json.decodeFromString<JsonObject>(body)
                 val sessionsArray = root["sessions"]?.jsonArray
+                val llegados = mutableMapOf<String, LlegoDespuesGuardado>()
                 sessionsArray?.forEach { sessionJson ->
                     val obj = sessionJson.jsonObject
                     // Codex final #1: una caja sin las llaves de sus cobros no se adopta ([LecturaSinLlaves]); las demás, sí.
@@ -2274,7 +2275,12 @@ class CashDrawerRepository @Inject constructor(
                     }
                     // Codex llave r3 #2: ya está el corte oficial de esta caja; deja de estar «por confirmar».
                     if (session.status == CashDrawerStatus.CLOSED.name) quitarCortePorVerificar(session.id)
+                    // Plan v12 §5 y B9: lo que llegó después de firmarla, y qué movimientos SÍ firmó.
+                    if (session.status == CashDrawerStatus.CLOSED.name) {
+                        LlegoDespues.leer(obj)?.let { llegados[session.id] = LlegoDespuesGuardado(it, idsDelServidor.toList()) }
+                    }
                 }
+                if (llegados.isNotEmpty()) guardarLlegoDespues(sucursal, llegados)
                 Log.d(TAG, "✅ Synced ${sessionsArray?.size ?: 0} history sessions from API")
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Parse history error: ${e.message}")
@@ -4308,7 +4314,17 @@ class CashDrawerRepository @Inject constructor(
         val caja: CashDrawerSessionEntity,
         val movimientos: List<CashDrawerEventEntity>,
         val estado: EstadoDelCorte,
-    )
+        /** Lo que el SERVIDOR registró después de firmar este corte (plan v12 §5, B9). `null` = no lo dijo (servidor viejo o sin leer). */
+        val llegoDespues: LoQueLlegoDespues? = null,
+    ) {
+        /**
+         * El SERVIDOR ya firmó este corte: ningún cierre en la cola ni «por verificar», y la fila trae su conteo y su diferencia. Sólo
+         * entonces se pintan sus cifras y la frase «Este corte ya no cambia…» (plan v12 §9, B5).
+         */
+        val firmaDelServidor: Boolean
+            get() = !estado.porConfirmar && caja.status == CashDrawerStatus.CLOSED.name &&
+                caja.actualAmountCents != null && caja.overShortCents != null
+    }
 
     /** Una tarjeta del historial: la caja y su [EstadoDelCorte] (la tarjeta no enseña movimientos). */
     data class CajaCerrada(val caja: CashDrawerSessionEntity, val estado: EstadoDelCorte)
@@ -4328,11 +4344,23 @@ class CashDrawerRepository @Inject constructor(
 
     /** El corte de [sessionId] (por alias: la fila del servidor si ya existe). `null` = la caja no está en el aparato. */
     suspend fun corteDe(sessionId: String): CorteDeLaCaja? {
+        // Codex llave r4 #5: quien escribe pone la fila ANTES que las marcas. Aquí se leen las marcas PRIMERO y la fila después: si se ve
+        // una marca, la fila ya viene con ella (nunca «la cerró otro aparato» con el conteo descartado).
+        val cola = pendientes()
+        val marcas = cajasYaCerradas()
+        val porVerificar = cortesPorVerificarGuardados()
+        val llegados = llegoDespuesGuardado()
         val caja = filaDeLaCaja(sessionId) ?: return null
+        val ids = idsRelacionados(caja.id)
+        val guardado = llegados.entries.firstOrNull { it.key in ids }?.value
+        val movimientos = dao.getSessionEvents(caja.id)
         return CorteDeLaCaja(
             caja = caja,
-            movimientos = dao.getSessionEvents(caja.id),
-            estado = estadoDelCorte(idsRelacionados(caja.id), pendientes(), cajasYaCerradas(), cortesPorVerificarGuardados()),
+            // Plan v12 §5: un movimiento que el SERVIDOR dejó fuera del corte firmado (llegó después) no va dentro del corte, aunque
+            // esté en Room: un retiro de este aparato que se confirmó tarde sale en «Llegó después».
+            movimientos = guardado?.let { g -> movimientos.filterNot { g.quedoFuera(it) } } ?: movimientos,
+            estado = estadoDelCorte(ids, cola, marcas, porVerificar),
+            llegoDespues = guardado?.bloque,
         )
     }
 
@@ -4349,6 +4377,82 @@ class CashDrawerRepository @Inject constructor(
 
     /** [cajasCerradas], vivo. */
     fun historial(): Flow<List<CajaCerrada>> = alCambiar().map { cajasCerradas() }.distinctUntilChanged()
+
+    // MARK: - «Llegó después» y aparatos sin conectar (hz:de3ca3e4:D1, plan v12 §5, §9 y B9)
+
+    /** Lo guardado por caja cerrada, POR VENUE: id de la caja del SERVIDOR → bloque (aparte de Room; sin red se reimprime con él). */
+    private fun llegoDespuesGuardado(sucursal: String = venueId): Map<String, LlegoDespuesGuardado> = synchronized(candadoDeLaCola) {
+        try {
+            secureStorage.drawerLlegoDespuesJson(sucursal)?.takeIf { it.isNotBlank() }
+                ?.let { json.decodeFromString(MAPA_DE_LLEGO_DESPUES, it) } ?: emptyMap()
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ «Llegó después» ilegible: ${e.message}")
+            emptyMap()
+        }
+    }
+
+    /** Suma [nuevos] a lo guardado (los nuevos ganan) y conserva las [TOPE_DE_CAJAS_YA_CERRADAS] más recientes. Nunca lanza. */
+    private fun guardarLlegoDespues(sucursal: String, nuevos: Map<String, LlegoDespuesGuardado>) {
+        synchronized(candadoDeLaCola) {
+            val todo = LinkedHashMap(llegoDespuesGuardado(sucursal))
+            nuevos.forEach { (id, g) -> todo.remove(id); todo[id] = g }
+            val recortado = todo.entries.toList().takeLast(TOPE_DE_CAJAS_YA_CERRADAS).associate { it.key to it.value }
+            runCatching { secureStorage.setDrawerLlegoDespuesJson(sucursal, json.encodeToString(MAPA_DE_LLEGO_DESPUES, recortado)) }
+                .onFailure { Log.e(TAG, "❌ «Llegó después» no se guardó en el disco: ${it.message}") }
+        }
+        avisarCambio()
+    }
+
+    /**
+     * La página siguiente de «Llegó después» de [sessionId] (B9: `GET /history?sesionId=&llegoDespuesCursor=`), pegada a lo ya leído.
+     * `false` = no había más, sin red, o la sucursal cambió mientras tanto: lo leído se queda como estaba. Nunca lanza.
+     */
+    suspend fun cargarMasLlegoDespues(sessionId: String): Boolean = runCatching {
+        val sucursal = venueId
+        val caja = filaDeLaCaja(sessionId) ?: return@runCatching false
+        val (llave, guardado) = llegoDespuesGuardado(sucursal).entries.firstOrNull { it.key in idsRelacionados(caja.id) }
+            ?.toPair() ?: return@runCatching false
+        val cursor = guardado.bloque.siguiente ?: return@runCatching false
+        val request = Request.Builder()
+            .url(
+                "${baseUrlDe(sucursal)}/history".toHttpUrl().newBuilder()
+                    .addQueryParameter("sesionId", llave)
+                    .addQueryParameter("llegoDespuesCursor", cursor)
+                    .build(),
+            )
+            .get()
+            .build()
+        val (code, body) = withContext(Dispatchers.IO) { client.leerConTope(request).use { it.code to (it.body?.string() ?: "") } }
+        if (code !in 200..299 || body.isBlank() || venueId != sucursal) return@runCatching false
+        val sesion = json.parseToJsonElement(body).jsonObject["sessions"]?.jsonArray
+            ?.firstOrNull { (it as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull == llave }?.jsonObject
+            ?: return@runCatching false
+        val pagina = LlegoDespues.leer(sesion) ?: return@runCatching false
+        // Otra lectura pudo cambiarlo mientras tanto: se pega a lo guardado AHORA, y sólo si sigue esperando este cursor.
+        val actual = llegoDespuesGuardado(sucursal)[llave] ?: return@runCatching false
+        if (actual.bloque.siguiente != cursor) return@runCatching false
+        guardarLlegoDespues(sucursal, mapOf(llave to actual.copy(bloque = LlegoDespues.conLaSiguiente(actual.bloque, pagina))))
+        true
+    }.getOrDefault(false)
+
+    /**
+     * Plan v12 §9: las otras cajas POS calladas que dice el SERVIDOR (`/current.aparatosSinConectar`), ya como «Última actividad de
+     * Barra: 20:45», para la hoja de «Cerrar caja». Informativo: si la lectura falla, tarda o no trae el campo, lista vacía. Nunca lanza.
+     */
+    suspend fun aparatosSinConectar(): List<String> = runCatching {
+        val sucursal = venueId
+        if (sucursal.isBlank() || enNinguna()) return@runCatching emptyList()
+        val request = Request.Builder()
+            .url("${baseUrlDe(sucursal)}/current".toHttpUrl().newBuilder().addQueryParameter("caja", cajaActual() ?: CAJA_PRINCIPAL).build())
+            .get()
+            .build()
+        val (code, body) = withContext(Dispatchers.IO) {
+            client.newCall(request).apply { timeout().timeout(TOPE_ANTES_DE_ABRIR_S, TimeUnit.SECONDS) }.execute()
+                .use { it.code to (it.body?.string() ?: "") }
+        }
+        if (code !in 200..299 || body.isBlank()) return@runCatching emptyList()
+        LlegoDespues.leerAparatosSinConectar(json.parseToJsonElement(body).jsonObject)
+    }.getOrDefault(emptyList())
 
     // MARK: - Cortes por confirmar tras el 200 corto (Codex llave r3 #2)
 

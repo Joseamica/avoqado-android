@@ -566,6 +566,7 @@ internal class AlmacenDelCierre {
     var alias: String? = null
     var yaCerradas: String? = null
     var porVerificar: String? = null
+    var llegoDespues: String? = null
     val st: SecureStorage = mockk<SecureStorage>(relaxed = true).also { st ->
         every { st.venueId } returns VENUE_ID
         every { st.userId } returns "staff-1"
@@ -581,6 +582,8 @@ internal class AlmacenDelCierre {
         every { st.setDrawerClosedElsewhereJson(any(), any()) } answers { yaCerradas = secondArg() }
         every { st.drawerCortesPorVerificarJson(any()) } answers { porVerificar }
         every { st.setDrawerCortesPorVerificarJson(any(), any()) } answers { porVerificar = secondArg() }
+        every { st.drawerLlegoDespuesJson(any()) } answers { llegoDespues }
+        every { st.setDrawerLlegoDespuesJson(any(), any()) } answers { llegoDespues = secondArg() }
     }
     fun laCola(): List<PendingDrawerOp> = cola
         ?.let { Json { ignoreUnknownKeys = true }.decodeFromString(ListSerializer(PendingDrawerOp.serializer()), it) } ?: emptyList()

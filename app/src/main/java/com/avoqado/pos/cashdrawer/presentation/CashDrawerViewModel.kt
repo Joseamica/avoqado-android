@@ -155,33 +155,34 @@ class CashDrawerViewModel @Inject constructor(
      */
     private var cargandoDesglose = false
     private var generacionDelDesglose = 0
-    private var reintentoPendiente: Pair<Long, Long>? = null
+    private var reintentoPendiente: Triple<Long, Long, String?>? = null
 
     /** Fetch the payment-method breakdown for a session's window (corte de caja). */
-    fun loadTenderBreakdown(fromMillis: Long, toMillis: Long) {
+    /** [sesionId]: la caja del corte (plan v12 §6): el SERVIDOR contesta con la foto que firmó, no con lo que llegó después. */
+    fun loadTenderBreakdown(fromMillis: Long, toMillis: Long, sesionId: String? = null) {
         val generacion = ++generacionDelDesglose
         cargandoDesglose = true
         reintentoPendiente = null
         viewModelScope.launch {
             var desglose: List<CashDrawerRepository.TenderRow>? = null
             try {
-                desglose = repository.getTenderBreakdown(fromMillis, toMillis)
+                desglose = repository.getTenderBreakdown(fromMillis, toMillis, sesionId)
             } finally {
                 if (generacion == generacionDelDesglose) {
                     _tenderBreakdown.value = desglose
                     cargandoDesglose = false
                     val otra = reintentoPendiente
                     reintentoPendiente = null
-                    if (desglose == null && otra != null) loadTenderBreakdown(otra.first, otra.second)
+                    if (desglose == null && otra != null) loadTenderBreakdown(otra.first, otra.second, otra.third)
                 }
             }
         }
     }
 
     /** D68 #13: al volver la red, si el corte está en «No se pudo consultar», se pide otra vez (o al terminar la que va en vuelo). */
-    fun recargarDesgloseSiFalta(fromMillis: Long, toMillis: Long) {
+    fun recargarDesgloseSiFalta(fromMillis: Long, toMillis: Long, sesionId: String? = null) {
         if (_tenderBreakdown.value != null) return
-        if (cargandoDesglose) reintentoPendiente = fromMillis to toMillis else loadTenderBreakdown(fromMillis, toMillis)
+        if (cargandoDesglose) reintentoPendiente = Triple(fromMillis, toMillis, sesionId) else loadTenderBreakdown(fromMillis, toMillis, sesionId)
     }
 
     /** D68 #13: con red y servidor; lo observa sólo la pantalla del corte (perezoso: las pruebas que no lo leen no lo arman). */
@@ -971,8 +972,18 @@ class CashDrawerViewModel @Inject constructor(
             sinConfirmar = corte.estado.porConfirmar,
             textoSinConteo = corte.estado.textoSinConteo,
             conteoNoGuardado = corte.estado.conteoNoGuardado,
+            firmado = corte.firmaDelServidor,
+            llegoDespues = corte.llegoDespues,
         )
     }
+
+    /** «Ver más» de «Llegó después» (B9): la página siguiente; la pantalla la ve sola al guardarse. */
+    fun verMasLlegoDespues(sessionId: String) {
+        viewModelScope.launch { repository.cargarMasLlegoDespues(sessionId) }
+    }
+
+    /** Plan v12 §9: «Última actividad de Barra: 20:45» de las otras cajas calladas, para la hoja de «Cerrar caja». Vacía si falla. */
+    suspend fun actividadDeOtrosAparatos(): List<String> = repository.aparatosSinConectar()
 
     /** El papel del corte, ya dentro de la guarda de [unCorteALaVez]. */
     private suspend fun imprimirElCorte(
@@ -988,6 +999,8 @@ class CashDrawerViewModel @Inject constructor(
         sinConfirmar: Boolean,
         textoSinConteo: String = CorteTicketBuilder.SIN_CONTEO,
         conteoNoGuardado: String? = null,
+        firmado: Boolean = false,
+        llegoDespues: com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues? = null,
     ) {
         val printer = printerService.getDefaultPrinter(PrinterRole.RECEIPT)
         if (printer == null) {
@@ -1016,6 +1029,8 @@ class CashDrawerViewModel @Inject constructor(
                 tablaDeAcentos = com.avoqado.pos.printing.data.model.TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
                 sinConfirmar = sinConfirmar,
                 valesSinCobrar = valesSinCobrar,
+                firmado = firmado,
+                llegoDespues = llegoDespues,
             )
             printerService.sendPrintData(data, printer)
             _printCorteResult.value = PrintCorteResult.Success(isPartial)
