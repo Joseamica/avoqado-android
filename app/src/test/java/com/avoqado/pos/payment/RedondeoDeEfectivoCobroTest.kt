@@ -179,6 +179,42 @@ class RedondeoDeEfectivoCobroTest {
         assertEquals("el cambio sale de lo que entró al cajón", 1000, (vm.state.value as PaymentFlowState.Success).changeAmount)
     }
 
+    /** Fase 2 (hz:ca384958:D3, r12 #1): con un combo en efectivo, el SERVIDOR mide si alcanza con el MODO del intento, aunque r sea 0. */
+    @Test
+    fun `combo en efectivo con al mas cercano y ajuste 0 ($100_00) - stampRewardCash lleva roundingMode NEAREST, no null ni OFF`() = runTest {
+        modo.value = ModoDeRedondeo.NEAREST
+        val combo = com.avoqado.pos.loyalty.data.PremioPorAplicar(
+            id = "rw1", etiqueta = "Gel y limonada", tipo = "FREE_PRODUCT", valor = null, version = "2026-12-01T10:00:00.000Z",
+            partes = listOf(
+                com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel"),
+                com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada"),
+            ),
+        )
+        val cart = CartState(
+            items = listOf(
+                linea(8000, "l-gel").copy(type = CartItemType.ProductItem("p-gel")),
+                linea(3500, "l-limonada").copy(type = CartItemType.ProductItem("p-limonada")),
+                linea(10000, "l-pan").copy(type = CartItemType.ProductItem("p-pan")),
+            ),
+            pendingStampReward = combo,
+        )
+        assertEquals("el combo deja la venta en \$100.00", 10000, cart.totalCents)
+        val efectivo = mutableListOf<com.avoqado.pos.payment.data.EfectivoDelCombo?>()
+        val versiones = mutableListOf<String?>()
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = captureNullable(versiones), stampRewardCash = captureNullable(efectivo))
+        } returns Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", total = 100.0,
+            stampReward = com.avoqado.pos.payment.data.model.StampRewardOnOrder(applied = true, discountAmount = 115.0))))
+        pagoResponde(Result.success(OrderRepository.CashPayResult("pay-1", null)))
+
+        cobrar(cart, recibido = 10000)
+        advanceUntilIdle()
+
+        assertEquals(listOf<String?>("2026-12-01T10:00:00.000Z"), versiones)
+        assertEquals(listOf<com.avoqado.pos.payment.data.EfectivoDelCombo?>(com.avoqado.pos.payment.data.EfectivoDelCombo(10000, 0, "NEAREST")), efectivo)
+    }
+
     @Test
     fun `un abono que no liquida va con r 0 aunque haya modo`() = runTest {
         modo.value = ModoDeRedondeo.UP

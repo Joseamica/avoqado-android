@@ -5,6 +5,8 @@ import com.avoqado.pos.loyalty.data.PremioPorAplicar
 import com.avoqado.pos.loyalty.data.ScannedReward
 import com.avoqado.pos.loyalty.data.WalletScanResponse
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
+import com.avoqado.pos.loyalty.data.conMontoDelServidor
+import com.avoqado.pos.loyalty.data.versionSiEsCombo
 import com.avoqado.pos.loyalty.data.premioEstimadoCents
 import com.avoqado.pos.loyalty.data.premioParaOfrecer
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
@@ -342,5 +344,56 @@ class PremioPorAplicarTest {
         assertEquals(categoriaSinFoto, premioParaOfrecer(listOf(categoriaSinFoto, cafe), cafeEnElCombo))
         // El importe sigue sin calcularse con promociones: «Se calcula al cobrar».
         assertEquals(0, premioEstimadoCents(premioConParte(parteCafe), cuenta, baseCents = 15500))
+    }
+
+    // MARK: - Fase 2 (hz:ca384958:D3): el combo
+
+    @Test
+    fun `un cafe suelto y una promocion de otro producto - «2 de Cafes» dice «Agrega Cafe» aunque el monto quede por confirmar`() {
+        val dosDeCafe = PremioPorAplicar(id = "rw1", etiqueta = "2 cafés", tipo = "FREE_PRODUCT", valor = null, partes = listOf(parteCafe, parteCafe))
+        val promo = producto("p-pan", 2500).copy(id = "l-promo", promotionInstanceId = "inst-1", promotionId = "p-2x1")
+        val cuenta = listOf(promo, producto("p-cafe", 4500))
+
+        assertEquals("un café cubre una parte, no dos", "Agrega Café para usar el premio", queFaltaAlPremio(dosDeCafe, cuenta, baseCents = 0))
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.FALTA, com.avoqado.pos.loyalty.data.estadoDelPremio(dosDeCafe, cuenta, 0))
+        assertEquals("con promociones el monto queda «Se calcula al cobrar»", 0, premioEstimadoCents(dosDeCafe, cuenta, baseCents = 7000))
+        // Con el segundo café fuera de la promoción ya caben las dos partes.
+        val conDos = cuenta + producto("p-cafe", 4500).copy(id = "l-cafe-2")
+        assertNull(queFaltaAlPremio(dosDeCafe, conDos, baseCents = 0))
+    }
+
+    @Test
+    fun `con montoDelServidor vigente las faltantes se siguen calculando`() {
+        val gel = ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel")
+        val limonada = ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada")
+        val cuenta = listOf(producto("p-gel", 8000))
+        val combo = PremioPorAplicar(id = "rw1", etiqueta = "Gel y limonada", tipo = "FREE_PRODUCT", valor = null, partes = listOf(gel, limonada))
+            .conMontoDelServidor(80.0, cuenta, baseCents = 8000)
+
+        assertEquals("Agrega Limonada para usar el premio", queFaltaAlPremio(combo, cuenta, baseCents = 8000))
+    }
+
+    @Test
+    fun `los rechazos nuevos del combo se dicen con su texto`() {
+        fun aviso(code: String) = com.avoqado.pos.payment.data.model.cobroConPremio(
+            10000, 0, com.avoqado.pos.payment.data.model.StampRewardOnOrder(applied = false, code = code, reason = "x"),
+        ).aviso
+        assertEquals("Actualiza la app para canjear este premio. Se cobra el precio completo.", aviso("STAMP_REWARD_UPDATE_APP"))
+        assertEquals("El premio cambió: vuelve a leer la tarjeta. Se cobra el precio completo.", aviso("STAMP_REWARD_CHANGED"))
+        assertEquals("Este premio no se puede usar sin una parte. Se cobra el precio completo.", aviso("STAMP_REWARD_SKIP_INVALID"))
+        assertEquals("El premio necesita internet: quítalo o cóbralo con red. Se cobra el precio completo.", aviso("STAMP_REWARD_NEEDS_NETWORK"))
+        assertEquals(
+            "El premio combo se usa al cobrar: cóbralo ahora o guárdalo para otra visita. Se cobra el precio completo.",
+            aviso("STAMP_REWARD_ONLY_AT_CHECKOUT"),
+        )
+    }
+
+    @Test
+    fun `el escaneo lleva la version del premio a la venta`() {
+        val ofrecido = ScannedReward(id = "rw1", rewardLabel = "Combo", rewardType = "FREE_PRODUCT", parts = listOf(parteCafe, parteCafes),
+            version = "2026-12-01T10:00:00.000Z")
+        assertEquals("2026-12-01T10:00:00.000Z", ofrecido.comoPremioPorAplicar().version)
+        assertEquals("2026-12-01T10:00:00.000Z", ofrecido.comoPremioPorAplicar().versionSiEsCombo())
+        assertNull("un premio de una parte no la manda", ofrecido.copy(parts = listOf(parteCafe)).comoPremioPorAplicar().versionSiEsCombo())
     }
 }

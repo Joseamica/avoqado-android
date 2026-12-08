@@ -28,7 +28,15 @@ data class PremioPorAplicar(
      * siendo «producto gratis» con sus partes; este monto sólo vale mientras la cuenta sea la que el SERVIDOR calculó ([MontoDelServidor.huella]).
      */
     val montoDelServidor: MontoDelServidor? = null,
+    /**
+     * Fase 2 (hz:ca384958:D3): la versión del premio que leyó el escaneo (su `createdAt`; sólo cambia si el premio se vuelve a ganar).
+     * Viaja en la venta sólo con un combo ([versionSiEsCombo]): si el SERVIDOR ve otra, contesta «El premio cambió: vuelve a leer la tarjeta».
+     */
+    val version: String? = null,
 )
+
+/** `stampRewardVersion` de la venta: la versión, sólo si el premio es un combo (es la señal del SERVIDOR, r10 #9). */
+fun PremioPorAplicar.versionSiEsCombo(): String? = version?.takeIf { esCombo(partes) }
 
 /** El monto del SERVIDOR (centavos) y la huella de la cuenta para la que lo calculó: si la venta se edita, deja de valer. */
 @kotlinx.serialization.Serializable
@@ -53,35 +61,31 @@ private fun PremioPorAplicar.montoVigente(items: List<CartItem>, baseCents: Int)
     montoDelServidor?.takeIf { it.huella == huellaDeLaCuenta(items, baseCents) }?.cents
 
 fun ScannedReward.comoPremioPorAplicar(): PremioPorAplicar =
-    PremioPorAplicar(id = id, etiqueta = rewardLabel, tipo = rewardType, valor = rewardValue, partes = parts)
+    PremioPorAplicar(id = id, etiqueta = rewardLabel, tipo = rewardType, valor = rewardValue, partes = parts, version = version)
 
 /** Qué ve la caja del premio en ESTA cuenta (ronda 1, C6): lo que SABE que falta, lo que sólo el SERVIDOR puede confirmar, o nada. */
 private class LecturaDelPremio(val partes: List<ParteDelPremio>, val faltantes: List<Int>, val enDuda: Boolean)
 
-/** ¿Hay un renglón de ESTE producto que cobra algo y NO es parte de una promoción? Ése sí es una pieza segura (su importe sí se sabe). */
-private fun hayFueraDeLaPromo(productId: String?, items: List<CartItem>): Boolean = productId != null && items.any {
-    (it.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId == productId &&
-        it.promotionInstanceId == null && !it.isCortesia && it.weightKg == null && it.totalPrice > 0
-}
-
-/** `null` = nada que leer: no es un «producto gratis» con partes, o el SERVIDOR ya confirmó la pieza para esta misma cuenta. */
+/**
+ * `null` = nada que leer: no es un «producto gratis» con partes. Primero QUÉ PARTES CABEN (decide las faltantes y `premioAplica`),
+ * siempre, también con el monto del SERVIDOR vigente; después si el IMPORTE queda en duda (r3 #7).
+ */
 private fun leerPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents: Int): LecturaDelPremio? {
     if (premio.tipo != "FREE_PRODUCT") return null
     val partes = premio.partes?.takeIf { it.isNotEmpty() } ?: return null
-    if (premio.montoVigente(items, baseCents) != null) return null
     val r = elegirPiezas(partes, items)
-    if (items.none { it.promotionInstanceId != null }) return LecturaDelPremio(partes, r.faltantes, r.dudosas.isNotEmpty())
-    // Con promociones en la cuenta el precio de cada línea ya viene repartido: el IMPORTE no se calcula (ver `premioEstimadoCents`).
-    // Pero que un PRODUCTO exacto no esté en la cuenta sí se sabe: ni una promoción lo trae.
-    val seguros = partes.indices.filter { i ->
-        partes[i].tipo == "PRODUCTO" &&
-            items.none { (it.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId == partes[i].productId }
+    val enDuda = if (items.none { it.promotionInstanceId != null }) {
+        r.dudosas.isNotEmpty()
+    } else {
+        // Con promociones el precio de cada línea ya viene repartido: el IMPORTE no se calcula (ver `premioEstimadoCents`). Pero las
+        // UNIDADES sí se cuentan: un producto exacto sin unidades que alcancen falta, aunque haya una promoción. Lo que sólo cabe con
+        // una línea de la promoción, o una categoría, queda por confirmar (ronda 2, D4).
+        val sueltas = elegirPiezas(partes, items.filter { it.promotionInstanceId == null })
+        r.dudosas.isNotEmpty() || partes.any { it.tipo != "PRODUCTO" } || sueltas.faltantes.size > r.faltantes.size
     }
-    // Ronda 2, D4: un producto exacto que SÍ está fuera de la promoción es una pieza segura (sólo su importe queda por confirmar).
-    val enDuda = partes.indices.any { i ->
-        i !in seguros && !(partes[i].tipo == "PRODUCTO" && hayFueraDeLaPromo(partes[i].productId, items))
-    }
-    return LecturaDelPremio(partes, seguros, enDuda)
+    val faltantes = r.faltantes.filter { partes[it].tipo == "PRODUCTO" || items.none { i -> i.promotionInstanceId != null } }
+    // El monto que el SERVIDOR calculó para ESTA cuenta ya no está en duda; lo que falta, sí se sigue diciendo.
+    return LecturaDelPremio(partes, faltantes, enDuda && premio.montoVigente(items, baseCents) == null)
 }
 
 /**

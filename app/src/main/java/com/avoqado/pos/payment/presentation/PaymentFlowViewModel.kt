@@ -30,6 +30,7 @@ import com.avoqado.pos.kds.domain.KDSOrderBus
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.loyalty.data.SaleStampOutcome
 import com.avoqado.pos.loyalty.data.SaleStampReason
+import com.avoqado.pos.loyalty.data.versionSiEsCombo
 import com.avoqado.pos.loyalty.domain.RenglonDelSello
 import com.avoqado.pos.loyalty.domain.TextosDelSello
 import com.avoqado.pos.payment.data.CashPaymentRepository
@@ -4406,7 +4407,8 @@ class PaymentFlowViewModel @Inject constructor(
                 val vaciar = vaciarDeSaldo ?: return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 val payload = Json.parseToJsonElement(OrderRepository.buildCreateOrderPayload(buildOrderRequest(snapshot),selectedStaffId(),attachedCustomerId,
                     orderType=snapshot.orderType,stampRewardId=snapshot.pendingStampReward?.id?.takeIf { snapshot.premioAplica },
-                    stampRewardExpectedDiscount=snapshot.stampRewardCents,stampRewardExpectedZeroExplicit=true)).jsonObject
+                    stampRewardExpectedDiscount=snapshot.stampRewardCents,stampRewardExpectedZeroExplicit=true,
+                    stampRewardVersion=snapshot.pendingStampReward?.takeIf { snapshot.premioAplica }?.versionSiEsCombo())).jsonObject
                 var identidadEntregada: String? = null
                 coordinator.cobrarNuevaCuenta(venue,payload,foto,identificada.prueba,montoCents,monto.propinaCents,vaciar,
                     destinoVigente = { viewModelScope.isActive && identidadEntregada != null && ventaVivaDeSaldo?.invoke()?.identidadDeVenta == identidadEntregada }) { photo ->
@@ -5802,6 +5804,7 @@ class PaymentFlowViewModel @Inject constructor(
                             stampRewardExpectedDiscount = cart.stampRewardCents.takeIf { it > 0 },
                             capturedVenueId = venueCapturado,
                             permisoDeGerente = permisoCapturado,
+                            stampRewardVersion = cart.pendingStampReward?.takeIf { cart.premioAplica }?.versionSiEsCombo(),
                         )
 
                         orderResult.fold(
@@ -6756,6 +6759,11 @@ class PaymentFlowViewModel @Inject constructor(
                                 stampRewardExpectedDiscount = cart.stampRewardCents.takeIf { it > 0 },
                                 capturedVenueId = venueCapturado,
                                 permisoDeGerente = permisoCapturado,
+                                stampRewardVersion = cart.pendingStampReward?.takeIf { cart.premioAplica }?.versionSiEsCombo(),
+                                // Fase 2 (S4): con un combo, lo recibido y el MODO del intento aunque su ajuste sea 0 (`modoCapturado`
+                                // queda null con ajuste 0, r12 #1). «Ya pagó de otra forma» y un tipo del catálogo: el total, OFF.
+                                stampRewardCash = efectivoDelCombo(cart, cashReceivedCents, total, tipCapturado, modoDelIntento,
+                                    exacto = manualCapturado != null || tenderCapturado != null),
                             )
                             orderResult.fold(
                                 onSuccess = { orderResponse ->
@@ -9802,6 +9810,18 @@ class PaymentFlowViewModel @Inject constructor(
         val cuenta = estadoDeLaCuenta.value?.takeIf { it.esRepartible() }
         if (cuenta != null) return baseDeLaParteCents == cuenta.faltaCents
         return esPagoCompleto() || baseDeLaParteCents == (loQueFaltabaEnPantalla(createdOrderId) ?: cartState?.totalCents)
+    }
+
+    /**
+     * Tarjeta de sellos fase 2 (hz:ca384958:D3): el `stampRewardCash` de una venta en efectivo con combo, o null sin combo. [totalCents]
+     * ya trae la propina. [exacto] = «Ya pagó de otra forma» o un tipo del catálogo: va el total y `OFF`, como manda el SERVIDOR (S4).
+     */
+    private fun efectivoDelCombo(
+        cart: CartState, recibidoCents: Int, totalCents: Int, propinaCents: Int, modo: ModoDeRedondeo?, exacto: Boolean,
+    ): com.avoqado.pos.payment.data.EfectivoDelCombo? {
+        if (cart.pendingStampReward?.takeIf { cart.premioAplica }?.partes.let { !com.avoqado.pos.loyalty.data.esCombo(it) }) return null
+        return if (exacto) com.avoqado.pos.payment.data.EfectivoDelCombo(totalCents, propinaCents, ModoDeRedondeo.OFF.name)
+        else com.avoqado.pos.payment.data.EfectivoDelCombo(recibidoCents, propinaCents, modo?.name ?: ModoDeRedondeo.OFF.name)
     }
 
     /** El modo que aplica a un cobro en efectivo de [baseCents], o null (no liquida, pedido de plataforma, máquina o sin modo). */

@@ -338,6 +338,19 @@ class PaymentFlowConSaldoTest {
         assertFalse(body.containsKey("stampRewardId"));assertFalse(body.containsKey("stampRewardAware"))
         assertFalse(body.containsKey("stampRewardPartsAware"));assertFalse(body.containsKey("stampRewardExpectedDiscount"))
     }
+    /** Fase 2 (hz:ca384958:D3): con un combo, el saldo de regalo declara que la caja lo entiende y la versión que leyó. */
+    @Test fun elSaldoMandaStampRewardComboAwareYStampRewardVersionDelCombo()=runTest {
+        val combo=premioDeCafe.copy(version="2026-12-01T10:00:00.000Z",
+            partes=listOf(parteCafe,com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO",productId="p-pan",nombre="Pan")))
+        cart=cart.copy(items=cart.items+cafeEnLaCuenta()+CartItem(id="pan",type=CartItemType.ProductItem("p-pan"),name="Pan",unitPrice=2000),
+            pendingStampReward=combo)
+        server.enqueue(response())
+        assertTrue(vm().cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        val body=Json.parseToJsonElement(server.takeRequest(1,TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertTrue(body.getValue("stampRewardComboAware").jsonPrimitive.boolean)
+        assertEquals("2026-12-01T10:00:00.000Z",body.getValue("stampRewardVersion").jsonPrimitive.content)
+        assertFalse("el saldo no es efectivo",body.containsKey("stampRewardCash"))
+    }
     @Test fun elSaldoMandaElPremioQueAplicaConLaMarcaYLoQueDescontoLaCaja()=runTest {
         cart=cart.copy(items=cart.items+cafeEnLaCuenta(),pendingStampReward=premioDeCafe)
         server.enqueue(response())

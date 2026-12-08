@@ -5,7 +5,8 @@ import com.avoqado.pos.pos.data.model.CartItemType
 import kotlinx.serialization.Serializable
 
 /**
- * Tarjeta de sellos, fase 1 (hz:ca384958:D2): la PARTE que regala un premio y la pieza de la cuenta que la cubre.
+ * Tarjeta de sellos, fase 1 (hz:ca384958:D2) y fase 2, el combo (hz:ca384958:D3): las PARTES que regala un premio y la pieza de la
+ * cuenta que cubre cada una.
  *
  * 🔴 DINERO. Es el espejo, caso por caso, de `avoqado-server/src/services/wallet/partesDelPremio.ts` (`elegirPiezas`): el SERVIDOR
  * canjea el premio con esa misma regla y, con la marca `stampRewardPartsAware`, EXIGE el monto que esta caja descontó. Si cambias una,
@@ -57,14 +58,12 @@ data class ResultadoDePiezas(
     val piezas: List<PiezaDelPremio>,
     val faltantes: List<Int>,
     val dudosas: List<Int> = emptyList(),
-    /**
-     * Ronda 2, D5: por parte, TODOS los renglones que empatan para ser la pieza (mismos centavos y mismo precio unitario), con el elegido
-     * primero. El SERVIDOR desempata por el id de SU renglón, que la caja no conoce: cualquiera de ellos pudo ser el regalo.
-     */
-    val empates: Map<Int, List<String>> = emptyMap(),
 ) {
     val totalCents: Int get() = piezas.sumOf { it.centavos }
 }
+
+/** ¿El premio es un combo (fase 2, hz:ca384958:D3)? Más de una parte. Una sola parte se comporta exactamente como en la fase 1. */
+fun esCombo(partes: List<ParteDelPremio>?): Boolean = (partes?.size ?: 0) > 1
 
 /** Un renglón de la cuenta como lo lee la regla: sólo los productos del catálogo pueden regalarse. */
 private class RenglonParaPartes(
@@ -77,7 +76,10 @@ private class RenglonParaPartes(
     val cantidad: Int,
     /** Lo que el renglón TODAVÍA cobra, en total: un descuento de la línea la baja; una cortesía la deja en 0. */
     val capacidadCents: Int,
-)
+) {
+    /** Lo que vale su PRIMERA unidad: un renglón cuenta para una parte sólo si es mayor a 0 (y le queda una unidad). */
+    val primeraUnidadCents: Int get() = if (cantidad < 1) 0 else minOf(unitPriceCents, capacidadCents)
+}
 
 private fun CartItem.comoRenglonParaPartes(): RenglonParaPartes? {
     val productId = (type as? CartItemType.ProductItem)?.productId ?: return null
@@ -91,78 +93,84 @@ private fun CartItem.comoRenglonParaPartes(): RenglonParaPartes? {
     )
 }
 
+/** PRODUCTO = el mismo `productId`; CATEGORIA = la categoría del renglón, o su producto está en la foto. */
+private fun ParteDelPremio.coincide(r: RenglonParaPartes): Boolean =
+    if (tipo == "PRODUCTO") productId != null && r.productId == productId
+    else (categoryId != null && r.categoryId == categoryId) || productIds?.contains(r.productId) == true
+
+/** Una parte que la caja no puede decidir: un tipo que esta versión no conoce, o la foto de la categoría OMITIDA (ronda 1, C5). */
+private fun ParteDelPremio.indecidible(): Boolean =
+    (tipo != "PRODUCTO" && tipo != "CATEGORIA") || (tipo == "CATEGORIA" && productIds == null)
+
+/** Por parte, los renglones que pueden cubrirla, en el orden del SERVIDOR: más centavos, mayor precio unitario, `id` menor. */
+private fun candidatos(partes: List<ParteDelPremio>, renglones: List<RenglonParaPartes>): List<List<RenglonParaPartes>> =
+    partes.map { parte ->
+        if (parte.indecidible()) emptyList()
+        else renglones.filter { parte.coincide(it) && it.primeraUnidadCents > 0 }
+            .sortedWith(
+                compareByDescending<RenglonParaPartes> { it.primeraUnidadCents }.thenByDescending { it.unitPriceCents }.thenBy { it.id },
+            )
+    }
+
 /**
- * Para cada parte, en orden, elige UNA pieza de la cuenta: entre los renglones que coinciden y aún tienen una unidad libre, el de
- * mayor `min(precio unitario, lo que aún cobra)` mayor a 0; empate: mayor precio unitario y luego `id` menor. Consume esa unidad y
- * esos centavos (una parte siguiente ya no los ve). Sin pieza ⇒ la parte va en [ResultadoDePiezas.faltantes] (o en
- * [ResultadoDePiezas.dudosas] si la caja no puede afirmarlo) y el premio no se estima.
+ * Elige UNA pieza de la cuenta por parte: entre todas las asignaciones posibles, la que cubre más partes y vale más. Es el espejo,
+ * paso por paso, de `elegirPiezas` del SERVIDOR (fase 2, hz:ca384958:D3), y los casos dorados (`partesDelPremio.casos.json`) lo atan.
+ * En la caja «lo que baja la cuenta» (`cobraCents` del SERVIDOR) es igual al total: no hay % de artículo que se re-derive.
  *
- * Coincidencia: PRODUCTO = el mismo `productId`; CATEGORIA = la categoría del renglón, o su producto está en la foto. Una cortesía
- * (capacidad 0) y una línea por peso no cuentan.
+ * Un renglón cuenta si le queda una unidad libre y su PRIMERA unidad vale más de 0; cada pieza regala `min(precio, lo que el renglón
+ * aún cobra)`. Gana: más partes cubiertas → mayor total → la que primero cubre las primeras partes → la primera en el orden de
+ * candidatos. Poda: por parte sólo sus N mejores renglones (N = número de partes; con N ≤ 5, a lo más 6⁵ hojas).
+ *
+ * Lo que la caja no puede ver no se declara faltante (queda en [ResultadoDePiezas.dudosas]): una parte [indecidible], o una parte de
+ * CATEGORIA sin pieza con un producto que la caja no sabe de qué categoría es. Con una parte, igual que la fase 1.
  */
 fun elegirPiezas(partes: List<ParteDelPremio>, items: List<CartItem>): ResultadoDePiezas {
     val renglones = items.mapNotNull { it.comoRenglonParaPartes() }
+    val n = partes.size
+    val podados = candidatos(partes, renglones).map { it.take(n) }
+
     val unidadesUsadas = mutableMapOf<String, Int>()
     val centavosUsados = mutableMapOf<String, Int>()
-    val piezas = mutableListOf<PiezaDelPremio>()
-    val faltantes = mutableListOf<Int>()
-    val dudosas = mutableListOf<Int>()
-    val empates = mutableMapOf<Int, List<String>>()
+    val actual = ArrayList<PiezaDelPremio>()
+    var mejor: List<PiezaDelPremio>? = null
+    var mejorTotal = 0
+    var mejorMascara = 0
 
-    partes.forEachIndexed { indice, parte ->
-        if (parte.tipo != "PRODUCTO" && parte.tipo != "CATEGORIA") {
-            dudosas += indice
-            return@forEachIndexed
-        }
-        // 🔴 Ronda 1, C5: con la foto de la categoría OMITIDA, el SERVIDOR puede ver otro candidato (quizá más caro) que la caja no ve.
-        // Una pieza local nunca es definitiva: estimarla daría un «monto cambiado». La parte queda en duda y decide el SERVIDOR.
-        if (parte.tipo == "CATEGORIA" && parte.productIds == null) {
-            dudosas += indice
-            return@forEachIndexed
-        }
-        val enLaFoto = parte.productIds?.toSet()
-        fun coincide(r: RenglonParaPartes): Boolean =
-            if (parte.tipo == "PRODUCTO") parte.productId != null && r.productId == parte.productId
-            else (parte.categoryId != null && r.categoryId == parte.categoryId) || (enLaFoto != null && r.productId in enLaFoto)
-
-        var mejor: RenglonParaPartes? = null
-        var mejorCentavos = 0
-        var haySinCategoria = false
-        for (r in renglones) {
-            if (r.cantidad - (unidadesUsadas[r.id] ?: 0) < 1) continue
-            val centavos = minOf(r.unitPriceCents, r.capacidadCents - (centavosUsados[r.id] ?: 0))
-            if (centavos <= 0) continue
-            if (!coincide(r)) {
-                // Un producto cuya categoría la caja no sabe podría ser de la categoría del premio para el SERVIDOR.
-                if (parte.tipo == "CATEGORIA" && r.categoryId == null) haySinCategoria = true
-                continue
-            }
-            val actual = mejor
-            if (actual == null || centavos > mejorCentavos ||
-                (centavos == mejorCentavos && (r.unitPriceCents > actual.unitPriceCents ||
-                    (r.unitPriceCents == actual.unitPriceCents && r.id < actual.id)))
+    fun recorrer(i: Int, total: Int, mascara: Int) {
+        if (i == n) {
+            val previo = mejor
+            if (previo == null || actual.size > previo.size ||
+                (actual.size == previo.size && (total > mejorTotal || (total == mejorTotal && mascara > mejorMascara)))
             ) {
-                mejor = r
-                mejorCentavos = centavos
+                mejor = actual.toList(); mejorTotal = total; mejorMascara = mascara
             }
+            return
         }
-
-        if (mejor == null) {
-            // Sólo una categoría puede tener algo que la caja no ve; un producto exacto se encuentra o no.
-            if (haySinCategoria) dudosas += indice else faltantes += indice
-            return@forEachIndexed
+        for (r in podados[i]) {
+            val usadas = unidadesUsadas[r.id] ?: 0
+            if (r.cantidad - usadas < 1) continue
+            val ya = centavosUsados[r.id] ?: 0
+            val centavos = minOf(r.unitPriceCents, r.capacidadCents - ya)
+            unidadesUsadas[r.id] = usadas + 1
+            centavosUsados[r.id] = ya + centavos
+            actual += PiezaDelPremio(parte = i, renglonId = r.id, centavos = centavos)
+            recorrer(i + 1, total + centavos, mascara or (1 shl (n - 1 - i)))
+            actual.removeAt(actual.lastIndex)
+            unidadesUsadas[r.id] = usadas
+            centavosUsados[r.id] = ya
         }
-        val elegido: RenglonParaPartes = mejor
-        val iguales = renglones.filter { r ->
-            r.id != elegido.id && coincide(r) && r.cantidad - (unidadesUsadas[r.id] ?: 0) >= 1 && r.unitPriceCents == elegido.unitPriceCents &&
-                minOf(r.unitPriceCents, r.capacidadCents - (centavosUsados[r.id] ?: 0)) == mejorCentavos
-        }
-        if (iguales.isNotEmpty()) empates[indice] = listOf(elegido.id) + iguales.map { it.id }
-        unidadesUsadas[mejor.id] = (unidadesUsadas[mejor.id] ?: 0) + 1
-        centavosUsados[mejor.id] = (centavosUsados[mejor.id] ?: 0) + mejorCentavos
-        piezas += PiezaDelPremio(parte = indice, renglonId = mejor.id, centavos = mejorCentavos)
+        recorrer(i + 1, total, mascara) // la parte sin cubrir
     }
-    return ResultadoDePiezas(piezas, faltantes, dudosas, empates)
+    recorrer(0, 0, 0)
+
+    val piezas = mejor.orEmpty()
+    val cubiertas = piezas.map { it.parte }.toSet()
+    // Un producto cuya categoría la caja no sabe podría ser, para el SERVIDOR, de la categoría de una parte sin pieza.
+    val haySinCategoria = renglones.any { it.categoryId == null && it.primeraUnidadCents > 0 }
+    val (dudosas, faltantes) = partes.indices.filter { it !in cubiertas }.partition { i ->
+        partes[i].indecidible() || (partes[i].tipo == "CATEGORIA" && haySinCategoria)
+    }
+    return ResultadoDePiezas(piezas, faltantes, dudosas)
 }
 
 /** «Agrega Cafés para usar el premio». Con varias partes: «Agrega Café y Pan…» / «Agrega A, B y C…». Nada que agregar ⇒ ''. */
@@ -200,6 +208,8 @@ fun ventaCalifica(regla: ReglaDeSello?, items: List<CartItem>): Boolean {
  * (cota conservadora: avisar de más sólo calla una promesa; callarla de menos promete un sello que no llega):
  *  - un «producto gratis» regala UNA pieza: si esa pieza (o, si no se sabe cuál, cualquiera de una sola unidad) es lo único que da
  *    sello, lo deja en $0;
+ *  - un combo (fase 2) regala una pieza por parte: si algún reparto posible deja en $0 todo lo que da sello, o la caja no puede
+ *    seguirlo (duda, promoción, más de [TOPE_DE_ESCENARIOS] repartos), tampoco se promete;
  *  - un descuento de la cuenta que cubre todo, o uno dirigido a todo lo que da sello.
  * Sin regla de qué da sello (toda venta suma) o sin renglón que dé sello, `false`.
  */
@@ -223,6 +233,9 @@ fun puedeDejarSinSello(
     if (premio?.tipo == "FREE_PRODUCT") {
         val escenarios = regaloDelPremio(premio, items)
         if (escenarios == null) {
+            // Fase 2 (r4 #9, r5 #12): un combo que la caja no puede seguir (duda, promoción o más escenarios que el tope) podría cubrir
+            // todo lo que da sello: sólo el avance.
+            if (esCombo(premio.partes)) return true
             // No se sabe qué pieza regalará el SERVIDOR: si lo único que da sello es UNA unidad, podría ser esa.
             if (califican.size == 1 && califican[0].totalPrice <= califican[0].unitPrice) return true
         } else if (escenarios.any { regalo -> califican.all { (regalo[it.id] ?: 0) >= it.totalPrice } }) {
@@ -248,11 +261,12 @@ fun puedeDejarSinSello(
 }
 
 /**
- * Los repartos POSIBLES del regalo (renglón → centavos que el premio le quita); `null` = no se sabe (promociones o una parte en duda).
- * Con un empate de piezas el SERVIDOR desempata por SU id de renglón: cada pieza empatada es un escenario (ronda 2, D5).
- * ponytail: con varias partes (fase 2) los empates se prueban de uno en uno, no todas las combinaciones.
+ * Los repartos POSIBLES del regalo (renglón → centavos que el premio le quita); `null` = no se sabe (promociones, una parte en duda o,
+ * en un combo, más de [TOPE_DE_ESCENARIOS]). El SERVIDOR desempata por el id de SU renglón, que la caja no conoce: cada reparto que
+ * pudo elegir es un escenario (ronda 2, D5). Con una parte, cada renglón empatado (mismos centavos y mismo precio), como la fase 1. Con
+ * un combo, TODAS las asignaciones completas del mismo total, sin la poda de [elegirPiezas] (que conserva el valor, no los empates).
  */
-private fun regaloDelPremio(premio: PremioPorAplicar, items: List<CartItem>): List<Map<String, Int>>? {
+internal fun regaloDelPremio(premio: PremioPorAplicar, items: List<CartItem>): List<Map<String, Int>>? {
     if (items.any { it.promotionInstanceId != null }) return null
     val partes = premio.partes?.takeIf { it.isNotEmpty() }
     if (partes == null) {
@@ -264,9 +278,54 @@ private fun regaloDelPremio(premio: PremioPorAplicar, items: List<CartItem>): Li
     val r = elegirPiezas(partes, items)
     if (r.dudosas.isNotEmpty()) return null
     if (r.faltantes.isNotEmpty()) return listOf(emptyMap()) // sin su pieza el premio no se aplica: no quita nada
-    val base = r.piezas.groupBy({ it.renglonId }, { it.centavos }).mapValues { it.value.sum() }
-    val variantes = r.piezas.flatMap { pieza ->
-        r.empates[pieza.parte].orEmpty().drop(1).map { otro -> (base - pieza.renglonId) + (otro to pieza.centavos) }
+    val renglones = items.mapNotNull { it.comoRenglonParaPartes() }
+    if (!esCombo(partes)) {
+        val pieza = r.piezas.single()
+        val precio = renglones.first { it.id == pieza.renglonId }.unitPriceCents
+        return candidatos(partes, renglones).single()
+            .filter { it.unitPriceCents == precio && it.primeraUnidadCents == pieza.centavos }
+            .map { mapOf(it.id to pieza.centavos) }
     }
-    return listOf(base) + variantes
+    return asignacionesDelMismoTotal(candidatos(partes, renglones), r.totalCents)
+}
+
+/** Más escenarios que éstos y la caja no promete nada del sello: sólo enseña el avance (r4 #9, r5 #12). */
+internal const val TOPE_DE_ESCENARIOS = 20
+
+/**
+ * Los repartos distintos de las asignaciones que cubren TODAS las partes y suman [total] (el máximo). `null` si pasan de
+ * [TOPE_DE_ESCENARIOS]. Corta las ramas que ya no llegan al total.
+ * ponytail: tope de 100,000 pasos; una cuenta que lo pase (muchos renglones que caben en varias partes) se trata como «no se sabe».
+ */
+private fun asignacionesDelMismoTotal(candidatos: List<List<RenglonParaPartes>>, total: Int): List<Map<String, Int>>? {
+    val n = candidatos.size
+    // Lo más que pueden sumar las partes desde la i: cada una, a lo más su mejor primera unidad.
+    val techo = IntArray(n + 1).also { t -> for (i in n - 1 downTo 0) t[i] = t[i + 1] + (candidatos[i].maxOfOrNull { it.primeraUnidadCents } ?: 0) }
+    val unidadesUsadas = mutableMapOf<String, Int>()
+    val centavosUsados = mutableMapOf<String, Int>()
+    val escenarios = LinkedHashSet<Map<String, Int>>()
+    var pasos = 0
+
+    fun recorrer(i: Int, suma: Int): Boolean { // false = se pasó del tope
+        if (++pasos > 100_000) return false
+        if (suma + techo[i] < total) return true
+        if (i == n) {
+            if (suma == total) escenarios += centavosUsados.filterValues { it > 0 }.toMap()
+            return escenarios.size <= TOPE_DE_ESCENARIOS
+        }
+        for (r in candidatos[i]) {
+            val usadas = unidadesUsadas[r.id] ?: 0
+            if (r.cantidad - usadas < 1) continue
+            val ya = centavosUsados[r.id] ?: 0
+            val centavos = minOf(r.unitPriceCents, r.capacidadCents - ya)
+            unidadesUsadas[r.id] = usadas + 1
+            centavosUsados[r.id] = ya + centavos
+            val sigue = recorrer(i + 1, suma + centavos)
+            unidadesUsadas[r.id] = usadas
+            if (ya == 0) centavosUsados.remove(r.id) else centavosUsados[r.id] = ya
+            if (!sigue) return false
+        }
+        return true
+    }
+    return if (recorrer(0, 0)) escenarios.toList() else null
 }

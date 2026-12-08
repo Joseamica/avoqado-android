@@ -3,6 +3,7 @@ package com.avoqado.pos.pos.presentation.cart
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.giftcards.domain.aFoto
 import com.avoqado.pos.giftcards.domain.aCartState
+import com.avoqado.pos.loyalty.data.versionSiEsCombo
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -4453,6 +4454,8 @@ class CartViewModel @Inject constructor(
                 externalId = llave,
                 stampRewardId = premio,
                 stampRewardExpectedDiscount = venta.stampRewardCents.takeIf { it > 0 },
+                // Fase 2 (hz:ca384958:D3): con un combo el SERVIDOR contesta «sólo al cobrar» en vez de «el premio cambió».
+                stampRewardVersion = premio?.let { venta.pendingStampReward?.versionSiEsCombo() },
                 isOfflineReplay = reenvio,
                 createdAtLocal = capturadaEn.takeIf { reenvio },
             )

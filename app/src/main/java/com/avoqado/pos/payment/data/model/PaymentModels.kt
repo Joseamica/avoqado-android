@@ -615,8 +615,17 @@ private fun queSePasoConElPremio(resultado: StampRewardOnOrder?): String = when 
     // premio (sigue sin gastar para la próxima venta): se dice cuánto descuenta ahora.
     resultado?.code == "STAMP_REWARD_AMOUNT_CHANGED" && resultado.discount != null ->
         "El premio ahora descuenta ${com.avoqado.pos.core.util.formatMoney(resultado.discount)}. No se aplicó a esta venta."
-    else -> "No se aplicó el premio: ${motivoDelPremio(resultado)}"
+    // Tarjeta de sellos fase 2 (hz:ca384958:D3): los rechazos del combo, con su texto fijo (no el `reason` del servidor).
+    else -> textoDelRechazoDelCombo[resultado?.code] ?: "No se aplicó el premio: ${motivoDelPremio(resultado)}"
 }
+
+private val textoDelRechazoDelCombo = mapOf(
+    "STAMP_REWARD_UPDATE_APP" to "Actualiza la app para canjear este premio.",
+    "STAMP_REWARD_CHANGED" to "El premio cambió: vuelve a leer la tarjeta.",
+    "STAMP_REWARD_SKIP_INVALID" to "Este premio no se puede usar sin una parte.",
+    "STAMP_REWARD_NEEDS_NETWORK" to "El premio necesita internet: quítalo o cóbralo con red.",
+    "STAMP_REWARD_ONLY_AT_CHECKOUT" to "El premio combo se usa al cobrar: cóbralo ahora o guárdalo para otra visita.",
+)
 
 private fun motivoDelPremio(resultado: StampRewardOnOrder?): String =
     resultado?.reason?.trim()?.takeIf { it.isNotEmpty() } ?: "el servidor no lo confirmó."

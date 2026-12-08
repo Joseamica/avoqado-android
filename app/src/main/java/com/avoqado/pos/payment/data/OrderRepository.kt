@@ -756,6 +756,10 @@ class OrderRepository @Inject constructor(
              * el cobro siguiente de una venta ya revisada. Los demás pedidos salen byte a byte como hoy.
              */
             preciosDeExtras: Boolean = false,
+            /** Fase 2 (hz:ca384958:D3): la versión del premio que leyó el escaneo, SÓLO si es combo (`versionSiEsCombo`). */
+            stampRewardVersion: String? = null,
+            /** Fase 2: con un combo en efectivo, lo recibido para que el SERVIDOR no cree la venta si no alcanza (S4). */
+            stampRewardCash: EfectivoDelCombo? = null,
         ): String {
             return buildJsonObject {
                 put(
@@ -956,6 +960,17 @@ class OrderRepository @Inject constructor(
                     // caro). El servidor calcula igual y EXIGE lo que la caja descontó: otro monto ⇒ no aplica el premio y avisa cuánto
                     // descuenta ahora. Sin la marca, calcula como siempre. Viaja con el id del premio, también en la venta con saldo.
                     put("stampRewardPartsAware", true)
+                    // Fase 2 (hz:ca384958:D3): «esta caja entiende el premio combo». Sin la marca el SERVIDOR no canjea un combo
+                    // («Actualiza la app para canjear este premio»); un premio de una parte sigue igual.
+                    put("stampRewardComboAware", true)
+                    stampRewardVersion?.takeIf { it.isNotBlank() }?.let { put("stampRewardVersion", it) }
+                    stampRewardCash?.let { e ->
+                        put("stampRewardCash", buildJsonObject {
+                            put("receivedCents", e.receivedCents)
+                            put("tipCents", e.tipCents)
+                            put("roundingMode", e.roundingMode)
+                        })
+                    }
                     // Si el servidor no lo confirma igual (pasa al reconectar una venta cobrada sin red),
                     // lo deja en la bitácora en vez de dejar la cuenta debiendo en silencio.
                     stampRewardExpectedDiscount?.takeIf { d -> d > 0 || (d == 0 && stampRewardExpectedZeroExplicit) }
@@ -1094,6 +1109,9 @@ class OrderRepository @Inject constructor(
          * no abre el teclado ni toma el token aquí), así que viaja a mano en `X-Permission-Override`. null = no se manda nada.
          */
         permisoDeGerente: String? = null,
+        /** Fase 2: ver [buildCreateOrderPayload]. */
+        stampRewardVersion: String? = null,
+        stampRewardCash: EfectivoDelCombo? = null,
     ): Result<CreateOrderResponse> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
@@ -1116,6 +1134,8 @@ class OrderRepository @Inject constructor(
                 stampRewardId = stampRewardId,
                 stampRewardExpectedDiscount = stampRewardExpectedDiscount,
                 preciosDeExtras = stampRewardId != null && request.preciosDeExtras,
+                stampRewardVersion = stampRewardVersion,
+                stampRewardCash = stampRewardCash,
             )
             val body = payload.toRequestBody("application/json".toMediaType())
 
@@ -1962,3 +1982,10 @@ class OrderRepository @Inject constructor(
         }
     }
 }
+
+/**
+ * Tarjeta de sellos fase 2 (hz:ca384958:D3): el efectivo de una venta con combo (`stampRewardCash`). El SERVIDOR canjea el combo y
+ * mide en la misma transacción si [receivedCents] alcanza el total con la propina y el redondeo de [roundingMode] (`OFF` · `DOWN` ·
+ * `NEAREST` · `UP`); si no, no crea la venta. 🔴 [roundingMode] es el modo del intento aunque su ajuste sea 0 (r12 #1).
+ */
+data class EfectivoDelCombo(val receivedCents: Int, val tipCents: Int, val roundingMode: String)

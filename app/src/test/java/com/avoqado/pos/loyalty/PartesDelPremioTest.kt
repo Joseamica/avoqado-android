@@ -11,6 +11,11 @@ import com.avoqado.pos.loyalty.data.ventaCalifica
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -308,6 +313,133 @@ class PartesDelPremioTest {
         // Sin empate (el té vale más) el regalo es el té y el café que da sello se queda cobrando: el sello se sigue prometiendo.
         val sinEmpate = listOf(renglon("r2", "p-cafe", "c-bebidas", precio = 4000), renglon("r1", "p-te", "c-bebidas", precio = 6000))
         assertFalse(puedeDejarSinSello(reglaDeCafeSolo, sinEmpate, bebidas, null, 0))
+    }
+
+    // MARK: - Fase 2 (hz:ca384958:D3): el combo, igual que el SERVIDOR
+
+    /** Los casos dorados del SERVIDOR (`partesDelPremio.casos.json`, copia exacta): un renglón del SERVIDOR como renglón del carrito. */
+    private fun renglonDorado(r: kotlinx.serialization.json.JsonObject): CartItem {
+        fun texto(k: String) = r[k]?.let { if (it is kotlinx.serialization.json.JsonNull) null else it.jsonPrimitive.content }
+        fun entero(k: String) = r.getValue(k).jsonPrimitive.int
+        val precio = entero("unitPriceCents")
+        val cantidad = entero("cantidad")
+        val capacidad = entero("capacidadCents")
+        return renglon(
+            id = texto("id")!!,
+            productId = texto("productId"),
+            categoria = texto("categoryIdActual"),
+            precio = precio,
+            cantidad = cantidad,
+            peso = if (r.getValue("porPeso").jsonPrimitive.boolean) 1.0 else null,
+            // Lo que el renglón ya no cobra (2x1, descuento de línea, cortesía) es su descuento de línea; los extras no suben la capacidad
+            // de la caja más allá de precio × cantidad, igual que en el SERVIDOR la primera unidad vale `min(precio, capacidad)`.
+            descuentoFijoPesos = (precio * cantidad - capacidad).takeIf { it > 0 }?.let { it / 100.0 },
+        )
+    }
+
+    private fun parteDorada(p: kotlinx.serialization.json.JsonObject) = ParteDelPremio(
+        tipo = p.getValue("tipo").jsonPrimitive.content,
+        productId = p["productId"]?.jsonPrimitive?.content,
+        categoryId = p["categoryId"]?.jsonPrimitive?.content,
+        nombre = p.getValue("nombre").jsonPrimitive.content,
+        productIds = p["productIds"]?.jsonArray?.map { it.jsonPrimitive.content },
+    )
+
+    /** Los mismos renglones con los ids en orden inverso y en el otro orden en la lista (como `conIdsAlReves` del SERVIDOR). */
+    private fun conIdsAlReves(renglones: List<CartItem>): List<CartItem> {
+        val ids = renglones.map { it.id }.sorted()
+        val nuevo = ids.mapIndexed { i, id -> id to ids[ids.size - 1 - i] }.toMap()
+        return renglones.map { it.copy(id = nuevo.getValue(it.id)) }.reversed()
+    }
+
+    @Test
+    fun `los casos dorados del servidor dan lo mismo`() {
+        val casos = json.parseToJsonElement(java.io.File("src/test/resources/partesDelPremio.casos.json").readText())
+            .jsonObject.getValue("casos").jsonArray.map { it.jsonObject }
+        assertTrue("se esperaban los 14 casos del plan, llegaron ${casos.size}", casos.size >= 14)
+        for (caso in casos) {
+            val nombre = caso.getValue("nombre").jsonPrimitive.content
+            val partes = caso.getValue("partes").jsonArray.map { parteDorada(it.jsonObject) }
+            val renglones = caso.getValue("renglones").jsonArray.map { renglonDorado(it.jsonObject) }
+            val esperado = caso.getValue("esperado").jsonObject
+            val faltantes = esperado.getValue("faltantes").jsonArray.map { it.jsonPrimitive.int }
+            val total = esperado.getValue("totalCents").jsonPrimitive.int
+
+            val r = elegirPiezas(partes, renglones)
+            assertEquals("$nombre: faltantes", faltantes, r.faltantes)
+            assertEquals("$nombre: total", total, r.totalCents)
+            assertEquals("$nombre: nada en duda", emptyList<Int>(), r.dudosas)
+            esperado["piezas"]?.jsonArray?.let { piezas ->
+                val esperadas = piezas.map { val o = it.jsonObject
+                    PiezaDelPremio(o.getValue("parte").jsonPrimitive.int, o.getValue("renglonId").jsonPrimitive.content, o.getValue("centavos").jsonPrimitive.int)
+                }
+                assertEquals("$nombre: piezas", esperadas, r.piezas)
+            }
+            val alReves = elegirPiezas(partes, conIdsAlReves(renglones))
+            assertEquals("$nombre (ids al revés): faltantes", faltantes, alReves.faltantes)
+            assertEquals("$nombre (ids al revés): total", total, alReves.totalCents)
+        }
+    }
+
+    @Test
+    fun `con foto omitida no busca y queda por confirmar`() {
+        val pan = ParteDelPremio("PRODUCTO", productId = "p-pan", nombre = "Pan")
+        val partes = listOf(cafes.copy(productIds = null), pan)
+        val cuenta = listOf(renglon("r1", "p-latte", "c-cafes", precio = 4500), renglon("r2", "p-pan", "c-panes", precio = 2000))
+        val r = elegirPiezas(partes, cuenta)
+        assertEquals(listOf(0), r.dudosas)
+        assertEquals(emptyList<Int>(), r.faltantes)
+        val combo = com.avoqado.pos.loyalty.data.PremioPorAplicar("rw1", "Café y pan", "FREE_PRODUCT", null, partes = partes)
+        assertEquals("sin estimado: «Se calcula al cobrar»", 0, com.avoqado.pos.loyalty.data.premioEstimadoCents(combo, cuenta, baseCents = 6500))
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.POR_CONFIRMAR,
+            com.avoqado.pos.loyalty.data.estadoDelPremio(combo, cuenta, baseCents = 6500))
+    }
+
+    private val panParte = ParteDelPremio("PRODUCTO", productId = "p-pan", nombre = "Pan")
+    private val cafeYPan = com.avoqado.pos.loyalty.data.PremioPorAplicar(
+        id = "rw1", etiqueta = "Café y pan", tipo = "FREE_PRODUCT", valor = null, partes = listOf(cafes, panParte),
+    )
+
+    @Test
+    fun `regaloDelPremio de un combo con empate da los dos escenarios`() {
+        // Dos cafés de $45 empatan para la parte «Cafés»: el SERVIDOR desempata por el id de SU renglón.
+        val cuenta = listOf(
+            renglon("r1", "p-latte", "c-cafes", precio = 4500),
+            renglon("r2", "p-americano", "c-cafes", precio = 4500),
+            renglon("r3", "p-pan", "c-panes", precio = 2000),
+        )
+        val escenarios = com.avoqado.pos.loyalty.data.regaloDelPremio(cafeYPan, cuenta)
+        assertEquals(setOf(mapOf("r1" to 4500, "r3" to 2000), mapOf("r2" to 4500, "r3" to 2000)), escenarios?.toSet())
+        // Y con un café solo, un escenario.
+        assertEquals(listOf(mapOf("r1" to 4500, "r3" to 2000)), com.avoqado.pos.loyalty.data.regaloDelPremio(cafeYPan, cuenta - cuenta[1]))
+    }
+
+    private val dosCafes = com.avoqado.pos.loyalty.data.PremioPorAplicar(
+        id = "rw1", etiqueta = "2 cafés", tipo = "FREE_PRODUCT", valor = null,
+        partes = listOf(cafes.copy(productIds = emptyList()), cafes.copy(productIds = emptyList())),
+    )
+
+    @Test
+    fun `«2 de Cafés» con tres cafes del mismo precio y solo dos que dan sello - incierto (solo el avance), con los ids en los dos ordenes`() {
+        val regla = ReglaDeSello(productIds = listOf("p-latte", "p-capuchino"))
+        val cuenta = listOf(
+            renglon("r1", "p-latte", "c-cafes", precio = 4500),
+            renglon("r2", "p-capuchino", "c-cafes", precio = 4500),
+            renglon("r3", "p-americano", "c-cafes", precio = 4500),
+        )
+        // El SERVIDOR puede regalar justo los dos que dan sello (latte y capuchino): no se promete «le suma otro».
+        assertTrue(puedeDejarSinSello(regla, cuenta, dosCafes, descuento = null, descuentoCents = 0))
+        assertTrue("con los ids al revés, lo mismo", puedeDejarSinSello(regla, conIdsAlReves(cuenta), dosCafes, null, 0))
+    }
+
+    @Test
+    fun `con 7 renglones iguales que caben en las dos partes (21 pares) no promete el sello - solo el avance`() {
+        val regla = ReglaDeSello(productIds = listOf("p-latte"))
+        val siete = (1..7).map { renglon("r$it", "p-latte", "c-cafes", precio = 4500) }
+        // Ningún par deja en $0 los siete, pero son 21 escenarios: pasa del tope de 20 y la caja no puede asegurarlo.
+        assertTrue(puedeDejarSinSello(regla, siete, dosCafes, null, 0))
+        // Control: con tres (3 pares, ninguno deja todo en $0) el sello sí se promete.
+        assertFalse(puedeDejarSinSello(regla, siete.take(3), dosCafes, null, 0))
     }
 
     // MARK: - El contrato del escaneo
