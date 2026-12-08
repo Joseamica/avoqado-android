@@ -47,4 +47,16 @@ class RenglonesDeLaMesaParaVerTest {
         val vistos = renglonesDeLaMesaParaVer(emptyList(), enCola, subtotalCents = 6500)
         assertEquals(3, vistos.sumOf { it.quantity })
     }
+
+    private fun enCola(nombre: String, centavos: Int) =
+        CartItem(id = nombre, type = CartItemType.ProductItem("p-$nombre"), name = nombre, unitPrice = centavos)
+
+    @Test
+    fun `D14 el papel de una cuenta abierta sin red lleva sus rondas solo si cuadran y solo si es de esta caja`() {
+        val rondas = listOf(enCola("Agua", 2000), enCola("Cafe", 3000))
+        assertEquals(rondas, renglonesDelPapelSinRed(provisional = true, rondas, subtotalCents = 5000))
+        assertTrue("cuenta del SERVIDOR: «Cuenta Mesa N» (D4)", renglonesDelPapelSinRed(provisional = false, rondas, 5000).isEmpty())
+        assertTrue("no cuadran con lo cobrado", renglonesDelPapelSinRed(provisional = true, rondas, 4500).isEmpty())
+        assertTrue("sin rondas", renglonesDelPapelSinRed(provisional = true, emptyList(), 0).isEmpty())
+    }
 }

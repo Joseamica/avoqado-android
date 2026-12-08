@@ -17,6 +17,10 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -83,6 +87,13 @@ class PaymentSyncService @Inject constructor(
     companion object {
         private const val TAG = "🔄 PaymentSync"
         private const val MAX_RETRIES = 10
+        /**
+         * hz:77672fb6:D6 (B, founder 6-dic): un 408/429 o un 4xx de un intermediario no dice nada de la venta. Con la pasada que espera
+         * su pausa se reintenta cada 30 s, y con el tope de siempre llegaba a «por revisar» en ~3.5 min. Con éste, en ≈ 30 min (2 + 4 + 8 + 16 s
+         * y 59 × 30 s), como Square, que vence los cobros sin red por tiempo y no por intentos. El contador es el mismo: tras más de
+         * [MAX_RETRIES] intentos del camino, un 5xx o un corte la mandan a revisión al primer fallo.
+         */
+        private const val MAX_RETRIES_DEL_CAMINO = 63
         /** D67: un corte de red gasta a lo más un intento por ventana (10 intentos ≈ 30 min de cortes seguidos). */
         internal const val VENTANA_DE_CORTES_MS = 3L * 60 * 1000
         private const val SYNC_INTERVAL_MS = 15L * 60 * 1000  // 15 minutes
@@ -141,7 +152,13 @@ class PaymentSyncService @Inject constructor(
          * read both — OrderRepository.parseCreateOrderResponse learned this on day one and
          * this parser never did, which is why a successful creation looked like a failure.
          */
-        internal fun classifyOrderCreation(code: Int, body: String): OrderResolution = when {
+        internal fun classifyOrderCreation(
+            code: Int,
+            body: String,
+            contentType: String? = null,
+            ngrokError: String? = null,
+            correlationId: String? = null,
+        ): OrderResolution = when {
             code in 200..299 -> {
                 val orderId = extractOrderId(body)
                 if (orderId.isNullOrBlank()) {
@@ -154,6 +171,12 @@ class PaymentSyncService @Inject constructor(
                 }
             }
             code == 401 -> OrderResolution.AuthExpired
+            // hz:77672fb6:D2: 408/429 y el 4xx de un INTERMEDIARIO (portal cautivo, proxy, túnel caído) no dicen nada de la venta.
+            // Se reintenta con el MISMO pedido congelado (lleva su externalId: el SERVIDOR deduplica), con el tope del camino
+            // (MAX_RETRIES_DEL_CAMINO → «por revisar», D6). Mandarlo a revisión al primer intento dejaba el efectivo cobrado sin subir solo.
+            // Codex r1 #1: y un 4xx sin `X-Correlation-ID` (el SERVIDOR la pone en CADA respuesta, D14) tampoco lo contestó nuestra API.
+            code in 400..499 && (OrderRepository.isTransient4xx(code, contentType, ngrokError, body) || correlationId.isNullOrBlank()) ->
+                OrderResolution.RetryableFailure("Respuesta $code de la red, no del servidor de Avoqado", delCamino = true)
             code in 400..499 -> OrderResolution.PermanentFailure("Order recreate failed ($code): $body")
             else -> OrderResolution.RetryableFailure("Order recreate server error ($code)")
         }
@@ -304,6 +327,17 @@ class PaymentSyncService @Inject constructor(
     )
     private var timerJob: Job? = null
     private var connectivityJob: Job? = null
+    /**
+     * hz:77672fb6:D6: otro disparo (otra venta, «Reintentar», el reloj de 15 min, la red que vuelve) llegó mientras la pasada espera la
+     * pausa de su venta ([esperarSuPausa]): da su vuelta ya. CONFLATED: varios disparos seguidos son una sola vuelta.
+     */
+    private val otroDisparo = Channel<Unit>(Channel.CONFLATED)
+    /**
+     * D6: hasta cuándo (según [ahora]) espera la pasada la pausa de su venta; `null` si no espera. Sólo lo lee
+     * [esperarSincronizacionActualQ16] (pruebas): se pone ya con el plazo armado, y uno vencido no cuenta (la pasada que lo dejó
+     * puede seguir en otro hilo tras la red).
+     */
+    private val enSuPausaHasta = MutableStateFlow<Long?>(null)
 
     /**
      * D67 (Codex r3 #1, misma familia por tercera vez): la generación de sesión con que arrancó la pasada. Los envíos de la cola
@@ -341,9 +375,19 @@ class PaymentSyncService @Inject constructor(
     }
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** Lo que la cola necesita de la respuesta al recrear la venta: el estado, el cuerpo y las marcas de quién contestó. */
+    private data class RespuestaDeCrear(
+        val code: Int,
+        val body: String,
+        val contentType: String?,
+        val ngrokError: String?,
+        val correlationId: String?,
+    )
+
     internal sealed interface OrderResolution {
         data class Ready(val orderId: String) : OrderResolution
-        data class RetryableFailure(val message: String) : OrderResolution
+        /** [delCamino] = un 4xx que no contestó nuestra API (hz:77672fb6:D2): antes iba a revisión al instante y no frenaba la pasada. */
+        data class RetryableFailure(val message: String, val delCamino: Boolean = false) : OrderResolution
         data class PermanentFailure(val message: String) : OrderResolution
         data object AuthExpired : OrderResolution
         /** D67: la red se cortó (sin red, conexión rechazada o cortada a media petición): pendiente sin gastar reintentos. */
@@ -380,8 +424,18 @@ class PaymentSyncService @Inject constructor(
         }.toSet()).also { consultas.seleccionadas = it }
     }
 
-    /** Waits for the real launched drain; no alternate test pipeline. */
-    internal suspend fun esperarSincronizacionActualQ16() { syncJob?.join() }
+    /**
+     * Waits for the real launched drain; no alternate test pipeline. D6: también regresa si la pasada se quedó esperando una pausa
+     * que todavía no vence ([esperarSuPausa]); en ese caso sigue viva, con el turno.
+     */
+    internal suspend fun esperarSincronizacionActualQ16() {
+        val job = syncJob ?: return
+        coroutineScope {
+            val enPausa = launch { enSuPausaHasta.first { hasta -> hasta != null && hasta > ahora() } }
+            select<Unit> { job.onJoin {}; enPausa.onJoin {} }
+            enPausa.cancel()
+        }
+    }
 
     // MARK: - Lifecycle
 
@@ -476,6 +530,76 @@ class PaymentSyncService @Inject constructor(
         }
     }
 
+    // MARK: - La pasada espera la pausa de su venta
+
+    /**
+     * hz:77672fb6:D6, «la pasada espera su pausa» (founder, 7-dic, tras siete rondas de Codex con un despertar aparte de la pasada, cuyos
+     * cruces salían de su propio estado: hora o marca en memoria, finalizador que reprograma, lectura fuera de la pasada). Tras un fallo
+     * contado (408/429 o 4xx de un intermediario, que deja al SERVIDOR por vivo) la venta queda en su pausa entre reintentos (2, 4, 8, 16 y
+     * luego 30 s) y el drenado se corta en ella. Antes nada la despertaba al vencer: esperaba al reloj de 15 min, a la red, a otra venta o a
+     * «Reintentar» (medido en la SAMSUNG: 11 min 25 s con el internet ya bien). Ahora la MISMA pasada espera esa pausa sin soltar el turno
+     * y da otra vuelta completa (caja → outbox → cobros), como Firestore: el temporizador del reintento vive dentro del flujo que reintenta.
+     * La pausa sólo vive en la fila (`retryCount`, `lastRetryAt`); la espera se mide con el reloj de la corrutina, así que corregir la hora
+     * del aparato no la alarga.
+     * - Otro disparo ([syncNow] con la pasada en curso) la despierta antes: da la vuelta ya (la caja y el outbox salen como hoy) y, si la
+     *   pausa no ha vencido, el drenado vuelve a cortarse en la venta y espera lo que falta. Nunca intenta antes de la pausa.
+     * - Antes de cada vuelta, bajo el candado, las guardas de siempre: sigue arrancado, mismo ciclo y alcance, la MISMA sesión que la
+     *   empezó (D80: si entró otra persona, termina y su pedido arranca la pasada con su sello), red del aparato y SERVIDOR vivos. Si una
+     *   falla, la pasada termina como hoy y la venta espera al siguiente disparo (la reconexión, el reloj de 15 min).
+     * - Sin tormenta: sólo se espera una pausa que dejó un intento contado (con tope y luego «por revisar»), y una vuelta que truena
+     *   termina la pasada como hoy. `stop()` y el cambio de alcance la cancelan en plena espera.
+     */
+    /**
+     * D6: espera la [PausaArmada] y dice si la pasada da otra vuelta: `null` = termina, como hoy; `true` = la pidió un disparo (cuenta
+     * pase del cierre, como cada disparo en `develop`); `false` = venció la pausa (no cuenta pase: Codex r8 #2 y r9 #3–#4).
+     * Si la red o el SERVIDOR cayeron mientras tanto, termina: la vuelta la da la reconexión tras su espera, como hoy (Codex r8 #1, r9 #1–#2).
+     */
+    private suspend fun esperarSuPausa(armada: PausaArmada, scope: CoroutineScope, cycle: Long, contexto: SyncContext, sello: Long): Boolean? {
+        Log.d(TAG, "⏳ La venta está en su pausa entre reintentos: la pasada la espera y vuelve a intentar")
+        var porAviso = false
+        var cayo = false
+        try {
+            enSuPausaHasta.value = armada.hasta // el plazo ya corre (lo arrancó la pasada): una prueba puede mover el reloj
+            select<Unit> {
+                armada.caida.onJoin {} // primero: con la caída y el plazo listos a la vez, gana la caída
+                otroDisparo.onReceive { porAviso = true }
+                armada.plazo.onJoin {}
+            }
+            cayo = armada.caida.isCompleted // antes de cancelarlo: un vigía cancelado también cuenta como terminado
+        } finally {
+            enSuPausaHasta.value = null
+            armada.cancelar()
+        }
+        return synchronized(this) {
+            val sigue = !cayo &&
+                isStarted && syncCycle == cycle && syncScope === scope && syncContext() == contexto &&
+                secureStorage.generacion == sello &&
+                connectivityMonitor.isConnected.value && connectivityMonitor.isServerReachable.value
+            if (!sigue) return@synchronized null
+            // Esta vuelta atiende lo que se pidió mientras esperaba, también el aviso que llegó junto con el que la despertó
+            // (Codex r8 #5: si se quedaba en el canal, la siguiente espera daba otra vuelta de más).
+            // Siempre se vacía el canal (Codex r10 #5: con `||` el aviso que llegaba después del que la despertó se quedaba).
+            val sobrante = otroDisparo.tryReceive().isSuccess
+            val pedida = porAviso || sobrante || syncRequested != null
+            syncRequested = null
+            pedida
+        }
+    }
+
+    /** D6: la pausa de una venta, armada en cuanto el drenado se cortó: su plazo y el vigía de caídas de la red o del SERVIDOR. */
+    private class PausaArmada(val plazo: Job, val caida: Job, val hasta: Long) {
+        fun cancelar() { plazo.cancel(); caida.cancel() }
+    }
+
+    /** UNDISPATCHED: el plazo y el vigía quedan armados antes de seguir con la consulta de salud del cierre (Codex r8 #3). */
+    private fun CoroutineScope.armarPausa(pausa: Long): PausaArmada = PausaArmada(
+        plazo = launch(start = CoroutineStart.UNDISPATCHED) { delay(pausa) },
+        caida = launch(start = CoroutineStart.UNDISPATCHED) {
+            combine(connectivityMonitor.isConnected, connectivityMonitor.isServerReachable) { red, servidor -> red && servidor }.first { !it }
+        },
+        hasta = ahora() + pausa,
+    )
+
     /**
      * Q16: intenta soltar o adoptar una fila retenida. Una escritura que no se logra (CAS) o un alias ilegible SUBEN y
      * cortan la vuelta; sin respuesta del servidor o con la sesión muerta es [Recuperacion.Pausa] (Codex N5).
@@ -540,7 +664,7 @@ class PaymentSyncService @Inject constructor(
             contexto.venue == payment.venueId && !contexto.actor.isNullOrBlank() &&
             connectivityMonitor.isConnected.value
         if (!vigente()) return Recuperacion.Pausa
-        if (payment.retryCount > 0 && System.currentTimeMillis() - (payment.lastRetryAt ?: 0) in 0 until calculateBackoff(payment.retryCount)) return retenida
+        if (pausaRestante(payment) != null) return retenida
         if (syncOutbox.trabajoSinResolverDeLaOrden(payment.venueId, identidades).enCamino > 0) return retenida
         if (!vigente() || dao.findForVenue(payment.venueId, payment.id) != payment) return retenida
         val (code, body) = try {
@@ -659,6 +783,7 @@ class PaymentSyncService @Inject constructor(
     fun syncNow() {
         if (syncJob?.isActive == true) {
             syncRequested = syncContext()
+            otroDisparo.trySend(Unit) // D6: si espera la pausa de su venta, da su vuelta ya
             Log.d(TAG, "Sync already in progress, one wake requested")
             return
         }
@@ -667,6 +792,7 @@ class PaymentSyncService @Inject constructor(
         val cycle = syncCycle
         val context = syncContext()
         syncRequested = null
+        otroDisparo.tryReceive() // D6: un aviso de antes no adelanta la espera de esta pasada
         val sello = secureStorage.generacion
         selloDeLaPasada = sello
         // Install the owner and completion hook before the body can finish, even on an immediate dispatcher.
@@ -687,48 +813,71 @@ class PaymentSyncService @Inject constructor(
                 // conserva la regla global de hoy. Y como el cierre de una caja espera a SUS cobros (barrera 2), una sola
                 // sincronización da hasta [MAX_VUELTAS] vueltas caja → outbox → cobros mientras alguna avance: apertura A,
                 // cobros de A, cierre de A, apertura B, cobros de B — en ese orden y sin esperar al siguiente ciclo.
-                val esperan = mutableSetOf<String>()
-                val bloqueadas = mutableSetOf<String>()
-                val consultasQ15 = ConsultasDeResultadoQ15()
-                var limpiado = false
-                // El tope del cierre que espera a sus ventas cuenta intentos (ver [contarPaseDelCierre]): qué cierres retuvo esta
-                // sincronización y si, después de retenerlos, la subida de cobros tuvo su oportunidad.
-                val retenidos = mutableListOf<com.avoqado.pos.cashdrawer.data.PendingDrawerOp>()
-                var corrioElDrenado = false
-                var ultimaBarrera: Pair<Boolean, Set<String>> = true to emptySet()
-                for (vuelta in 1..MAX_VUELTAS) {
-                    val vivasAntes = cajon.operacionesVivasDelCajon()
-                    val sinCajaPuedenSalir = cajon.sincronizarCajonPrimero()
-                    cajon.cierreQueEspera()?.let { retenidos += it }
-                    val cajasEsperando = cajon.cajasQueEsperanSuApertura()
-                    ultimaBarrera = sinCajaPuedenSalir to cajasEsperando
-                    val avanzoElCajon = cajon.operacionesVivasDelCajon() < vivasAntes
-                    if (!sinCajaPuedenSalir) {
-                        Log.w(TAG, "⏸️ La apertura de la caja aún no llega al servidor: los cobros SIN caja esperan al siguiente ciclo")
+                // D6: si el drenado se corta en una venta que está en su pausa entre reintentos, esta MISMA pasada la espera y da
+                // otra vuelta ([esperarSuPausa]).
+                var armada: PausaArmada? = null
+                var porDisparo = true // la primera vuelta la pidió un disparo
+                try { do {
+                    val esperan = mutableSetOf<String>()
+                    val bloqueadas = mutableSetOf<String>()
+                    val consultasQ15 = ConsultasDeResultadoQ15()
+                    var limpiado = false
+                    // El tope del cierre que espera a sus ventas cuenta intentos (ver [contarPaseDelCierre]): qué cierres retuvo esta
+                    // sincronización y si, después de retenerlos, la subida de cobros tuvo su oportunidad.
+                    val retenidos = mutableListOf<com.avoqado.pos.cashdrawer.data.PendingDrawerOp>()
+                    var corrioElDrenado = false
+                    var ultimaBarrera: Pair<Boolean, Set<String>> = true to emptySet()
+                    var pausa: Long? = null // D6: la de la venta en que se cortó el drenado
+                    for (vuelta in 1..MAX_VUELTAS) {
+                        val vivasAntes = cajon.operacionesVivasDelCajon()
+                        val sinCajaPuedenSalir = cajon.sincronizarCajonPrimero()
+                        cajon.cierreQueEspera()?.let { retenidos += it }
+                        val cajasEsperando = cajon.cajasQueEsperanSuApertura()
+                        ultimaBarrera = sinCajaPuedenSalir to cajasEsperando
+                        val avanzoElCajon = cajon.operacionesVivasDelCajon() < vivasAntes
+                        if (!sinCajaPuedenSalir) {
+                            Log.w(TAG, "⏸️ La apertura de la caja aún no llega al servidor: los cobros SIN caja esperan al siguiente ciclo")
+                        }
+                        if (!limpiado) {
+                            // Cleanup old synced payments. D6 (Codex r6 #4): borrar lo ya subido no es requisito para subir lo pendiente; si
+                            // falla, se registra y la pasada sigue (antes tumbaba la pasada).
+                            try {
+                                dao.deleteSynced(System.currentTimeMillis() - CLEANUP_AFTER_MS)
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (e: Exception) { Log.e(TAG, "No se pudo limpiar lo ya sincronizado: ${e.message}") }
+                            limpiado = true
+                        }
+                        // El efectivo de MESAS (`PAY_CASH` del outbox) también es cobro de su caja: sin esta vuelta, el cierre de A
+                        // esperaría a un cobro de A que sólo sale con el siguiente disparo del outbox.
+                        val delOutbox = try {
+                            secureStorage.venueId?.takeIf { it.isNotBlank() }?.let { syncOutbox.replayNow(it) } ?: 0
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (e: Exception) { Log.e(TAG, "El outbox no se pudo reproducir en esta vuelta: ${e.message}"); 0 }
+                        darPorCobradasLasAbandonadas()
+                        val drenado = drenarCobros(sinCajaPuedenSalir, cajasEsperando, esperan, bloqueadas, consultasQ15)
+                        if (retenidos.isNotEmpty() && drenado.corrio) corrioElDrenado = true
+                        if (drenado.cortada) { pausa = drenado.pausa; break }
+                        if (!avanzoElCajon && delOutbox == 0 && drenado.resueltos == 0) break
+                        if (vuelta < MAX_VUELTAS) {
+                            Log.d(TAG, "🔁 La vuelta $vuelta avanzó (cajón=$avanzoElCajon, outbox=$delOutbox, cobros=${drenado.resueltos}): otra vuelta caja → cobros")
+                        }
                     }
-                    if (!limpiado) {
-                        // Cleanup old synced payments
-                        dao.deleteSynced(System.currentTimeMillis() - CLEANUP_AFTER_MS)
-                        limpiado = true
+                    // D6 (Codex r8 #3): la pausa corre desde que el drenado se cortó, no desde que termina la consulta de salud del cierre.
+                    armada = pausa?.let { armarPausa(it) }
+                    // D6 (Codex r8 #2, r9 #3–#4): el pase del cierre lo cuenta una vuelta que pidió un disparo, como en `develop`; las
+                    // vueltas al vencer una pausa (cada 2–30 s) no, para que el cierre no se firme sin haber intentado subir sus ventas.
+                    if (porDisparo) {
+                        contarPaseDelCierre(retenidos, corrioElDrenado) {
+                            val respaldo = drenarCobros(ultimaBarrera.first, ultimaBarrera.second, esperan, bloqueadas, consultasQ15)
+                            // D6 (Codex r8 #4): si el drenado de respaldo deja una venta en su pausa, la pasada también la espera.
+                            if (armada == null) armada = respaldo.pausa?.let { armarPausa(it) }
+                            respaldo.corrio
+                        }
                     }
-                    // El efectivo de MESAS (`PAY_CASH` del outbox) también es cobro de su caja: sin esta vuelta, el cierre de A
-                    // esperaría a un cobro de A que sólo sale con el siguiente disparo del outbox.
-                    val delOutbox = try {
-                        secureStorage.venueId?.takeIf { it.isNotBlank() }?.let { syncOutbox.replayNow(it) } ?: 0
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (e: Exception) { Log.e(TAG, "El outbox no se pudo reproducir en esta vuelta: ${e.message}"); 0 }
-                    darPorCobradasLasAbandonadas()
-                    val drenado = drenarCobros(sinCajaPuedenSalir, cajasEsperando, esperan, bloqueadas, consultasQ15)
-                    if (retenidos.isNotEmpty() && drenado.corrio) corrioElDrenado = true
-                    if (drenado.cortada) break
-                    if (!avanzoElCajon && delOutbox == 0 && drenado.resueltos == 0) break
-                    if (vuelta < MAX_VUELTAS) {
-                        Log.d(TAG, "🔁 La vuelta $vuelta avanzó (cajón=$avanzoElCajon, outbox=$delOutbox, cobros=${drenado.resueltos}): otra vuelta caja → cobros")
-                    }
-                }
-                contarPaseDelCierre(retenidos, corrioElDrenado) {
-                    drenarCobros(ultimaBarrera.first, ultimaBarrera.second, esperan, bloqueadas, consultasQ15).corrio
-                }
+                    val otraVuelta = armada?.let { esperarSuPausa(it, scope, cycle, context, sello) }
+                    porDisparo = otraVuelta == true
+                } while (otraVuelta != null)
+                } finally { armada?.cancelar() }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
@@ -739,16 +888,17 @@ class PaymentSyncService @Inject constructor(
         job.invokeOnCompletion { cause ->
             synchronized(this@PaymentSyncService) {
                 // stop/new owner may already have replaced it; an old finalizer owns nothing now.
-                if (syncJob !== job) return@synchronized
-                syncJob = null
-                // D80: despierta la pasada que pidió la sesión VIGENTE, aunque no sea la de la pasada que termina (entró otra persona y
-                // pidió la suya con `start()`). Un pedido de una sesión que ya salió no despierta nada, como antes.
-                val pedida = syncRequested
-                val wake = pedida != null && syncContext() == pedida && cause == null && !job.isCancelled &&
-                    syncScope === scope && scope.isActive && syncCycle == cycle
-                syncRequested = null
-                // The Job is REALLY completed and released here, never merely in its still-active finally.
-                if (wake) syncNow()
+                if (syncJob === job) {
+                    syncJob = null
+                    // D80: despierta la pasada que pidió la sesión VIGENTE, aunque no sea la de la pasada que termina (entró otra persona y
+                    // pidió la suya con `start()`). Un pedido de una sesión que ya salió no despierta nada, como antes.
+                    val pedida = syncRequested
+                    val wake = pedida != null && syncContext() == pedida && cause == null && !job.isCancelled &&
+                        syncScope === scope && scope.isActive && syncCycle == cycle
+                    syncRequested = null
+                    // The Job is REALLY completed and released here, never merely in its still-active finally.
+                    if (wake) syncNow()
+                }
             }
         }
         job.start()
@@ -777,9 +927,10 @@ class PaymentSyncService @Inject constructor(
     /**
      * Lo que dejó UNA pasada del drenado. [cortada] = la red, el backoff, la sesión o un error detienen la sincronización.
      * [corrio] = la pasada recorrió la cola (no se detuvo antes de empezar por el servidor marcado caído o el servicio detenido):
-     * sin eso, la sincronización no intentó subir nada y no le cuenta un pase al cierre ([contarPaseDelCierre]).
+     * sin eso, la sincronización no intentó subir nada y no le cuenta un pase al cierre ([contarPaseDelCierre]). [pausa] (D6) = se
+     * cortó en una venta que está en su pausa entre reintentos: cuánto le falta (0 = ya venció); la pasada la espera ([esperarSuPausa]).
      */
-    private data class Drenado(val resueltos: Int, val cortada: Boolean, val corrio: Boolean = true)
+    private data class Drenado(val resueltos: Int, val cortada: Boolean, val corrio: Boolean = true, val pausa: Long? = null)
 
     /**
      * 🔴 EL TOPE DEL CIERRE QUE ESPERA A SUS VENTAS CUENTA INTENTOS, NO MINUTOS (founder, 24-oct-2026). Cuatro rondas de Codex
@@ -894,16 +1045,10 @@ class PaymentSyncService @Inject constructor(
                     }
                 }
 
-                // FIFO: si el más viejo sigue en backoff, no adelantamos
-                // cobros posteriores y esperamos el próximo trigger.
-                if (payment.retryCount > 0) {
-                    val backoff = calculateBackoff(payment.retryCount)
-                    val timeSinceLastRetry = System.currentTimeMillis() - (payment.lastRetryAt ?: 0)
-                    // Codex apps r7 #2: un último intento EN EL FUTURO (se corrigió la hora del aparato) no es una espera: se reintenta.
-                    if (timeSinceLastRetry in 0 until backoff) {
-                        Log.d(TAG, "Stopping drain at ${payment.id} — backoff not elapsed")
-                        return Drenado(resueltos, cortada = true)
-                    }
+                // FIFO: si el más viejo sigue en backoff, no adelantamos cobros posteriores; la pasada espera su pausa (D6).
+                pausaRestante(payment)?.let { falta ->
+                    Log.d(TAG, "Stopping drain at ${payment.id} — backoff not elapsed")
+                    return Drenado(resueltos, cortada = true, pausa = falta)
                 }
 
                 if (ConciliacionDelCobro.leerCaptura(payment.q15CaptureJson, payment.venueId, payment.id) == null) {
@@ -934,7 +1079,12 @@ class PaymentSyncService @Inject constructor(
                     if (fila != null && fila.syncStatus == PaymentSyncStatus.PENDING.name && fila.q15Reason != null) {
                         esperar(payment, identidades + listOfNotNull(resuelta)); continue
                     }
-                    return Drenado(resueltos, cortada = true)
+                    // D6: si ESTE intento contó (`retryCount` subió), la venta quedó en su pausa y la pasada la espera; si la pausa ya
+                    // venció mientras se guardaba el intento (aparato trabado, Codex r1 #3), da la vuelta enseguida. Un intento que no
+                    // contó (sesión vencida, un corte dentro de su ventana) termina la pasada como hoy.
+                    val pausa = fila?.takeIf { it.syncStatus == PaymentSyncStatus.PENDING.name && it.retryCount > payment.retryCount }
+                        ?.let { pausaRestante(it) ?: 0L }
+                    return Drenado(resueltos, cortada = true, pausa = pausa)
                 }
                 resueltos++
             }
@@ -1413,6 +1563,20 @@ class PaymentSyncService @Inject constructor(
         )
     }
 
+    /** El reloj de la pausa entre reintentos: con él se guarda `lastRetryAt` y se mide cuánto falta. Costura de prueba (hz:77672fb6:D6). */
+    internal var ahora: () -> Long = { System.currentTimeMillis() }
+
+    /**
+     * Cuánto le falta a la pausa entre reintentos de [fila] (de 1 ms a la pausa entera), o `null` si no está en pausa. Un último
+     * intento EN EL FUTURO (se corrigió la hora del aparato) no es una espera: se reintenta (Codex apps r7 #2).
+     */
+    private fun pausaRestante(fila: PendingPaymentEntity): Long? {
+        if (fila.retryCount <= 0) return null
+        val pausa = calculateBackoff(fila.retryCount)
+        val desde = ahora() - (fila.lastRetryAt ?: 0)
+        return if (desde in 0 until pausa) pausa - desde else null
+    }
+
     // MARK: - Single Payment Sync
 
     /** [alResolverOrden] recibe la orden que creó `/orders`, para bloquear su cuenta si el envío termina retenido (Codex N1). */
@@ -1457,8 +1621,12 @@ class PaymentSyncService @Inject constructor(
                         return false
                     }
                     is OrderResolution.RetryableFailure -> {
-                        handleNetworkError(payment, result.message)
-                        return true
+                        val tope = if (result.delCamino) MAX_RETRIES_DEL_CAMINO else MAX_RETRIES
+                        handleNetworkError(payment, result.message, tope)
+                        // Codex r1 #3: si un 4xx del camino agotó el tope, la fila ya quedó «por revisar» y la pasada sigue con el cobro
+                        // siguiente, como antes con el rechazo permanente. Un 5xx o un error siguen deteniéndola (Codex r2 #5: el servidor
+                        // caído no debe mandar a revisión otras filas en la misma pasada).
+                        return !(result.delCamino && payment.retryCount >= tope)
                     }
                 }
             }
@@ -1550,15 +1718,25 @@ class PaymentSyncService @Inject constructor(
             .build()
 
         return try {
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
-                response.code to (response.body?.string() ?: "")
-            }
+            val respuesta = withContext(Dispatchers.IO) {
+                client.newCall(request).execute().use { response ->
+                    // Codex r1 #2: el 401 se decide con el estado; su cuerpo no importa y leerlo con la red cortada gastaba un intento.
+                    if (response.code == 401) return@use null
+                    RespuestaDeCrear(
+                        response.code,
+                        response.body?.string() ?: "",
+                        response.header("content-type"),
+                        response.header("ngrok-error-code"),
+                        response.header("X-Correlation-ID"),
+                    )
+                }
+            } ?: return OrderResolution.AuthExpired
+            val (code, body) = respuesta
 
             if (code in 200..299 && !CortesiaPersistida.confirmada(orderRequestJson, body)) {
                 return OrderResolution.PermanentFailure(CortesiaPersistida.AVISO)
             }
-            classifyOrderCreation(code, body).also {
+            classifyOrderCreation(code, body, respuesta.contentType, respuesta.ngrokError, respuesta.correlationId).also {
                 if (it is OrderResolution.Ready) {
                     Log.d(TAG, "✅ Recreated order for queued payment ${payment.id}: ${it.orderId}")
                 }
@@ -1657,8 +1835,9 @@ class PaymentSyncService @Inject constructor(
             // túnel caído) no dice nada de la venta: es red, no negocio. Mandarlo
             // a cuarentena marcaba un cobro legítimo como fallido permanente.
             OrderRepository.isTransient4xx(code, contentType, ngrokError, body) -> {
-                handleNetworkError(payment, "Respuesta $code de la red, no del servidor de Avoqado")
-                true
+                handleNetworkError(payment, "Respuesta $code de la red, no del servidor de Avoqado", MAX_RETRIES_DEL_CAMINO)
+                // Codex r4 #5: como al recrear la orden, si agotó el tope del camino la fila ya quedó «por revisar» y la pasada sigue.
+                payment.retryCount < MAX_RETRIES_DEL_CAMINO
             }
             code in 400..499 -> {
                 // Rechazo de NEGOCIO de nuestra API — permanente, a cuarentena.
@@ -1685,13 +1864,13 @@ class PaymentSyncService @Inject constructor(
         (reason as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
     }.getOrNull()
 
-    private suspend fun handleNetworkError(payment: PendingPaymentEntity, error: String) {
-        if (payment.retryCount >= MAX_RETRIES) {
+    private suspend fun handleNetworkError(payment: PendingPaymentEntity, error: String, tope: Int = MAX_RETRIES) {
+        if (payment.retryCount >= tope) {
             Log.e(TAG, "❌ Payment ${payment.id} exceeded max retries — marking FAILED")
             dao.updateStatusWithError(payment.id, PaymentSyncStatus.FAILED.name, error)
         } else {
-            Log.w(TAG, "⚠️ Payment ${payment.id} retry ${payment.retryCount + 1}/$MAX_RETRIES: $error")
-            dao.incrementRetry(payment.id)
+            Log.w(TAG, "⚠️ Payment ${payment.id} retry ${payment.retryCount + 1}/$tope: $error")
+            dao.incrementRetry(payment.id, ahora())
         }
     }
 
@@ -1703,7 +1882,7 @@ class PaymentSyncService @Inject constructor(
      * revisar» y suelta la cola. Viaja con su llave: reenviarlo no duplica.
      */
     private suspend fun sinRespuesta(payment: PendingPaymentEntity, error: String) {
-        val desdeElUltimo = System.currentTimeMillis() - (payment.lastRetryAt ?: 0)
+        val desdeElUltimo = ahora() - (payment.lastRetryAt ?: 0)
         if (payment.retryCount > 0 && desdeElUltimo in 0 until VENTANA_DE_CORTES_MS) {
             Log.w(TAG, "⚠️ Corte de red al subir ${payment.id}: queda pendiente sin gastar otro intento ($error)")
             dao.updateStatus(payment.id, PaymentSyncStatus.PENDING.name)

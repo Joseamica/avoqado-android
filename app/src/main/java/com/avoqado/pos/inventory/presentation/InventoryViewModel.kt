@@ -19,6 +19,8 @@ import com.avoqado.pos.inventory.data.InventoryCountSyncCoordinator
 import com.avoqado.pos.inventory.data.ResultadoDeCierreCoordinado
 import com.avoqado.pos.inventory.data.ConflictoRevision
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
+import com.avoqado.pos.inventory.data.RecepcionEnDuda
+import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.data.ResultadoDeAvanceCoordinado
 import com.avoqado.pos.inventory.data.ConteoNoAplicado
@@ -146,6 +148,11 @@ class InventoryViewModel @Inject constructor(
     val transfers = repository.transfers
     val suppliers = repository.suppliers
     val isLoading = repository.isLoading
+    /** hz:fadcb147:D27/D28 — la lista vacía es por falta de red, no porque no haya nada. */
+    val existenciasSinRed = repository.existenciasSinRed
+    val insumosSinRed = repository.insumosSinRed
+    val conteosSinRed = repository.conteosSinRed
+    val conteosCargando = repository.conteosCargando
 
     private val _selectedSection = MutableStateFlow(InventorySection.OVERVIEW)
     val selectedSection: StateFlow<InventorySection> = _selectedSection.asStateFlow()
@@ -508,11 +515,26 @@ class InventoryViewModel @Inject constructor(
 
     // MARK: - Receive Purchase Order
 
+    /** Envíos de «Confirmar recepcion» sin respuesta definitiva, por orden (hz:a66e7173:D1, 2a). */
+    val recepcionesPendientes = repository.recepcionesPendientes
+
+    /** Un toque a la vez: mientras una recepción viaja, otro toque no hace nada (no basta con apagar el botón). */
+    private var recepcionEnVuelo = false
+
+
+    /** «Confirmar» del aviso: manda el cuerpo guardado, tal cual, con su mismo número. */
+    fun confirmarRecepcionPendiente(poId: String) {
+        val pendiente = repository.recepcionesPendientes.value[poId] ?: return
+        receivePurchaseOrder(poId, pendiente.items)
+    }
+
     fun receivePurchaseOrder(
         poId: String,
         items: List<ReceiveItemRequest>,
         onSuccess: () -> Unit = {},
     ) {
+        if (recepcionEnVuelo) return
+        recepcionEnVuelo = true
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -527,10 +549,20 @@ class InventoryViewModel @Inject constructor(
                     onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "❌ Receive PO failed: ${e.message}")
-                    _errorMessage.value = ServerErrorText.humanize(e.message, "Error al recibir mercancía")
+                    if (e is RecepcionYaResuelta) {
+                        // La orden abierta quedó vieja: a la lista, ya recargada (r4 #1 y #2).
+                        _selectedPurchaseOrder.value = null
+                        refreshStockLevels()
+                    }
+                    _errorMessage.value = if (e is RecepcionEnDuda || e is RecepcionYaResuelta) {
+                        e.message
+                    } else {
+                        ServerErrorText.humanize(e.message, "Error al recibir mercancía")
+                    }
                 }
             } finally {
                 _isSaving.value = false
+                recepcionEnVuelo = false
             }
         }
     }
@@ -791,7 +823,11 @@ class InventoryViewModel @Inject constructor(
                     // (la primera respuesta se perdió y el conteo ya estaba cancelado, Codex r1); sin red (`0`) no.
                     if (cambio.borrador == null && cambio.respuesta?.code?.let { it in 200..499 } == true) {
                         // Con 2xx se canceló de verdad: el detalle que siga abierto ya no ofrece «Continuar conteo» (Codex r2).
-                        if (cambio.respuesta.code in 200..299 && _selectedDetail.value?.id == cambio.countId) {
+                        // También con el 409 que dice CANCELLED: el 200 se perdió y el reintento lo encontró ya cancelado
+                        // (hz:7dc9092c:D10, Codex plan r1 #7).
+                        val cancelado = cambio.respuesta.code in 200..299 ||
+                            cambio.respuesta.conflictoRevision?.status == "CANCELLED"
+                        if (cancelado && _selectedDetail.value?.id == cambio.countId) {
                             selectCountDetail(null)
                         }
                         viewModelScope.launch { repository.fetchStockCounts() }
@@ -804,26 +840,36 @@ class InventoryViewModel @Inject constructor(
         } else {
         // Al volver la red sale lo que se quedó en el aparato: el avance y, si la hubo, la cancelación.
         viewModelScope.launch {
-            var huboCorte = false
             // El flanco lo da la señal COMBINADA: un servidor que vuelve sin que el WiFi se haya
             // movido es exactamente el caso que antes no reproducía nada.
             conectado.collect { hayRed ->
-                if (!hayRed) {
-                    huboCorte = true
-                    return@collect
-                }
+                if (!hayRed) return@collect
                 enviarCancelacionesPendientes()
                 // 🔴 Con la pantalla del conteo cerrada, `enviarPendientes` salía en su primera
                 // línea (`_activeCount` es null tras «Guardar el avance») y lo pendiente se
                 // quedaba aquí hasta que alguien volviera a abrir ese conteo. La cola vive en el
                 // DISCO, no en la pantalla — igual que la del cajón.
                 if (_activeCount.value != null) enviarPendientes() else enviarPendientesDelDisco()
-                if (huboCorte) {
-                    huboCorte = false
-                    recuperarCatalogoSiQuedoVacio()
-                }
             }
         }
+        }
+        // hz:fadcb147:D27/D28 — la pantalla promete «aparecerán al recuperar la conexión»: lo que quedó vacío se vuelve a
+        // pedir al volver la red. Antes sólo pasaba sin coordinador, y en producción siempre hay coordinador.
+        viewModelScope.launch {
+            var huboCorte = false
+            conectado.collect { hayRed ->
+                if (!hayRed) {
+                    huboCorte = true
+                    return@collect
+                }
+                if (!huboCorte) return@collect
+                huboCorte = false
+                // En su propia corrutina: el `collect` no se suspende y no se pierde el siguiente corte (Codex r2 #2).
+                viewModelScope.launch {
+                    recuperarCatalogoSiQuedoVacio()
+                    if (repository.stockCounts.value.isEmpty()) repository.fetchStockCounts()
+                }
+            }
         }
     }
 
@@ -1212,8 +1258,16 @@ class InventoryViewModel @Inject constructor(
         // Sólo lo PENDIENTE gana: una línea que este aparato ya subió y el servidor confirmó
         // vuelve con el valor bueno —el de quien la haya corregido después—, y resucitar el mío
         // sería pisar esa corrección y sellarla al confirmar.
+        // hz:fadcb147:D35 (Codex plan r1 #3, r2 #6) — salvo que el detalle sea MÁS VIEJO que lo que el aparato ya sabe del
+        // servidor (su guardado se reconoció después de que el detalle se pidió): ahí gana todo lo contado aquí, y la nota.
+        val detalleAtrasado = local?.revision != null && count.revision != null && local.revision > count.revision
+        val notaDelServidorVigente = notaDelServidorConfirmada && !detalleAtrasado
         actualizarLineas(
-            ConteoEnCurso.fusionar(count.items, local?.lineas, local?.pendientesDeEnviar.orEmpty()),
+            ConteoEnCurso.fusionar(
+                count.items,
+                local?.lineas,
+                if (detalleAtrasado) ConteoEnCurso.idsContadas(local!!.lineas) else local?.pendientesDeEnviar.orEmpty(),
+            ),
         )
         val conflictoRevisionVigente = conflictoRevision ?: local?.conflictoRevision
         val indiceSeleccionado = ConteoEnCurso.primerPendiente(_countItems.value)
@@ -1228,14 +1282,14 @@ class InventoryViewModel @Inject constructor(
         }
         val notaLocalPendiente = local?.let(ConteoEnCurso::notaPendienteDeEnviar) == true
         notaReconocidaPorServidor = when {
-            notaDelServidorConfirmada -> count.note.orEmpty()
+            notaDelServidorVigente -> count.note.orEmpty()
             local?.notaPendienteDeEnviar == false -> local.nota
             else -> null
         }
         notaPendienteDeEnviar = notaLocalPendiente
         _countNote.value = when {
             notaLocalPendiente -> local!!.nota
-            notaDelServidorConfirmada -> count.note.orEmpty()
+            notaDelServidorVigente -> count.note.orEmpty()
             else -> local?.nota ?: count.note.orEmpty()
         }
         // Un pendiente cuya línea el servidor ya no tiene no se puede mandar NUNCA (`fusionar` la
@@ -1528,14 +1582,12 @@ class InventoryViewModel @Inject constructor(
                     enviando = false
                 }
                 // hz:7dc9092c:D9 — sólo tras un 2xx se encadena (lo que se tecleó mientras viajaba): tras un 400 eran ~9 PUT por
-                // segundo. Un `0` se le pide UNA vez a la cola: si de verdad no hay red, no manda nada y sale al volver; si
-                // llegó la cabecera y se cortó el cuerpo, nadie más la despertaría (Codex r1).
+                // segundo. Una respuesta pasajera (`0`, 5xx, «se está aplicando») la vuelve a mandar la cola sola, con espera
+                // (hz:7dc9092c:D10): aquí ya no se decide ningún reintento.
                 if (codigo in 200..299 && _activeCount.value?.id == countId &&
                     _pendientesDeEnviar.value.isNotEmpty() && _conflictoDeRevision.value == null
                 ) {
                     enviarPendientes()
-                } else if (codigo == 0) {
-                    coordinator.solicitarSync()
                 }
             }
             return
@@ -2124,6 +2176,8 @@ class InventoryViewModel @Inject constructor(
         val countId = _activeCount.value?.id
         val coordinator = inventoryCountSyncCoordinator
         if (coordinator != null) {
+            // hz:fadcb147:D26 — sin nada contado no hay borrador: la revisión del conteo abierto es la que viaja.
+            val revision = _activeCount.value?.revision
             val venueId = _venueDelConteo ?: repository.venueIdActual()
             if (venueId == null) {
                 _errorMessage.value = "No se pudo identificar la sucursal del conteo."
@@ -2132,7 +2186,7 @@ class InventoryViewModel @Inject constructor(
             viewModelScope.launch {
                 _isSaving.value = true
                 try {
-                    if (!coordinator.descartarManualmente(venueId, countId)) {
+                    if (!coordinator.descartarManualmente(venueId, countId, revision)) {
                         _errorMessage.value = "No se pudo descartar el conteo en este aparato. Intenta de nuevo."
                         aplicarBorradorVigente(borradores.leer(venueId))
                         return@launch

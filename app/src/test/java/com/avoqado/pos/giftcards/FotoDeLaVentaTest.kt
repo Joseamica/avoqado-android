@@ -78,12 +78,23 @@ class FotoDeLaVentaTest {
         val delCarrito = CartState::class.java.declaredFields.filterNot { it.isSynthetic || java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet() - "identidadDeVenta" -
             // Sólo pantalla del cobro de un pedido en línea, que nunca ofrece saldo de tarjeta (decisión 5 de ROOT): no se fotografía.
             "renglonesParaVer" -
+            // D14: sólo el ticket del cobro de una cuenta de Mesas abierta sin red, que la mesa siembra al abrir el cobro: como
+            // `renglonesParaVer`, una venta restaurada de la foto no es esa cuenta y no lo lleva.
+            "renglonesDelPapel" -
             // Máquina de efectivo (Codex código r1 #2): la identidad de la venta para la máquina, como `identidadDeVenta`: lo que se
             // restaura de la foto es otra venta (y con la máquina activa el saldo no se ofrece: sólo la máquina o la tarjeta).
             "llaveDeLaMaquina" -
             // Máquina de efectivo (Codex código POS r8 #2): «nació en esta caja» NUNCA viaja: lo que vuelve de una foto es «restaurado».
-            "nacioEnEstaCaja"
-        val deFoto = FotoDeLaVenta::class.java.declaredFields.filterNot { it.isSynthetic || java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet() - setOf("clienteId", "clienteNombre", "clienteDescuento")
+            "nacioEnEstaCaja" -
+            // D6 (Codex r3 #2 y #9): el PIN del gerente del descuento de cuenta sirve a la venta donde se pidió: no se fotografía y la
+            // venta restaurada lo vuelve a pedir («Este descuento lo autoriza un gerente…»).
+            "autorizacionDeCuenta" -
+            // D21 (hz:a3cf9914:D21): la generación del PIN de cuenta es de ESA venta, como el PIN: la restaurada estrena identidad y
+            // un PIN que llegue en camino se descarta por la identidad, así que la cuenta vuelve a empezar en 0.
+            "generacionDelPinDeCuenta"
+        val deFoto = FotoDeLaVenta::class.java.declaredFields.filterNot { it.isSynthetic || java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet() - setOf("clienteId", "clienteNombre", "clienteDescuento") -
+            // D19 (Codex r8 #2): dice de qué app es la FOTO (si ya conocía la «Compra mínima»), no es un dato del carrito.
+            "minimoConocido"
         assertEquals(delCarrito, deFoto)
     }
 }

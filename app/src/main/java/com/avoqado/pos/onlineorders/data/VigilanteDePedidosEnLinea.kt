@@ -15,6 +15,7 @@ import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.domain.TarjetaPorAbrir
 import com.avoqado.pos.onlineorders.presentation.conLoCobradoEnElAparato
 import com.avoqado.pos.onlineorders.presentation.numeroDeSeccion
+import com.avoqado.pos.onlineorders.presentation.seccionAlLlegarVisible
 import com.avoqado.pos.onlineorders.presentation.cobradosConTarjetaEnLaLista
 import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.core.data.sync.SyncOutbox
@@ -246,6 +247,21 @@ class VigilanteDePedidosEnLinea internal constructor(
      */
     val foliosPorPagar: StateFlow<Int> = _foliosPorPagar.asStateFlow()
 
+    private val _alLlegar = MutableStateFlow(0)
+
+    /** «Se prepara al llegar»: cuántos guardados esperan a su clienta (se suma a la insignia). NUNCA suena: no entra al sonido. */
+    val alLlegar: StateFlow<Int> = _alLlegar.asStateFlow()
+
+    private val _hayAlLlegar = MutableStateFlow(false)
+
+    /** La sección se pinta ([seccionAlLlegarVisible], también un «Venció» reciente): la entrada se abre aunque no haya plan. */
+    val hayAlLlegar: StateFlow<Boolean> = _hayAlLlegar.asStateFlow()
+
+    private fun olvidarAlLlegar() {
+        _alLlegar.value = 0
+        _hayAlLlegar.value = false
+    }
+
     /** La última lista de folios aplicada: sin red se vuelve a contar con la cola del aparato (lo cobrado aquí ya no cuenta). */
     @Volatile private var ultimaListaDeFolios: ListaPorPagar? = null
 
@@ -294,6 +310,7 @@ class VigilanteDePedidosEnLinea internal constructor(
         huboLecturaDeFolios = false
         ultimaListaDeFolios = null
         _foliosPorPagar.value = 0
+        olvidarAlLlegar()
         olvidarTarjetas()
         actualizarAbiertos()
         _sinConexion.value = false
@@ -445,6 +462,7 @@ class VigilanteDePedidosEnLinea internal constructor(
             ultimaListaDeFolios = null
             _foliosPorPagar.value = 0
             hayFolios = false
+            olvidarAlLlegar()
             olvidarTarjetas()
             actualizarAbiertos()
             return INTERVALO_MS
@@ -590,7 +608,10 @@ class VigilanteDePedidosEnLinea internal constructor(
         if (!lista.disponible) {
             _foliosPorPagar.value = 0
             hayFolios = false
+            olvidarAlLlegar()
         } else {
+            _alLlegar.value = lista.counts.alLlegar
+            _hayAlLlegar.value = seccionAlLlegarVisible(lista)
             // A3 (m2): el mismo número que la pantalla: lo cobrado en efectivo en este aparato que aún no sube ya no está «por pagar».
             val enCola = try { efectivoEnCola().keys } catch (e: CancellationException) { throw e } catch (e: Exception) { emptySet() }
             // R100: lo cobrado aquí con tarjeta que esta lista todavía no cuenta, igual que en la pantalla.
@@ -603,7 +624,9 @@ class VigilanteDePedidosEnLinea internal constructor(
             _foliosPorPagar.value = numeroDeSeccion(vista.counts.toPay, vista.porPagar.size, vista.nextCursors.toPay != null)
             hayFolios = lista.counts.toPay + lista.counts.toDeliver > 0 || lista.porPagar.isNotEmpty() || lista.porEntregar.isNotEmpty() ||
                 // D661: un pagado en línea por abrir también abre el menú, aunque el plan haya vencido.
-                lista.tarjetasPorAbrir.isNotEmpty()
+                lista.tarjetasPorAbrir.isNotEmpty() ||
+                // «Se prepara al llegar»: con la sección a la vista el menú se atiende aunque el plan haya vencido.
+                _hayAlLlegar.value
         }
         actualizarAbiertos()
     }

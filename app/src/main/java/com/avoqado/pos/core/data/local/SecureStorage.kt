@@ -122,6 +122,15 @@ class SecureStorage @Inject constructor(
     fun clearPendingCustomerAssignment(pending: PendingCustomerAssignment): Boolean =
         prefs.edit().remove(customerAssignmentKey(pending.actorId, pending.venueId, pending.paymentId)).commit()
 
+    /** Un texto suelto por llave (preferencias del aparato, no dinero: `apply()`). `null` borra. */
+    fun leerTexto(llave: String): String? = prefs.getString(llave, null)
+
+    fun guardarTexto(llave: String, valor: String?) {
+        val e = prefs.edit()
+        if (valor == null) e.remove(llave) else e.putString(llave, valor)
+        e.apply()
+    }
+
     private fun customerAssignmentKey(actorId: String, venueId: String, paymentId: String) =
         "pendingCustomerAssignment.$actorId.$venueId.$paymentId"
 
@@ -414,8 +423,24 @@ class SecureStorage @Inject constructor(
      * cuesta unos milisegundos en un camino que ya iba a tocar la red; la cola del cajón es lo
      * único de esta clase que se escribe en el camino del dinero.
      */
-    fun setPendingDrawerOpsJson(venueId: String, value: String?) {
-        prefs.edit().putString("pendingDrawerOps.$venueId", value).commit()
+    fun setPendingDrawerOpsJson(venueId: String, value: String?) = guardarDelCajon("pendingDrawerOps.$venueId", value)
+
+    /** El disco no guardó una marca del cajón ni al segundo intento ([guardarDelCajon]). */
+    class NoSeGuardoEnDisco(llave: String) : IllegalStateException("No se pudo guardar «$llave» en el disco")
+
+    /**
+     * hz:211a4ce9:D3: la cola y las marcas del cajón se escriben con `commit()` y se USA su resultado. Si da `false` se intenta
+     * una vez más; si vuelve a fallar, la memoria regresa a lo que había (en ANDROID, `SharedPreferences` ya trae el valor nuevo
+     * aunque el disco no lo haya guardado; en WINDOWS `PreferenciasEnArchivo` ya lo regresa sola) y se lanza [NoSeGuardoEnDisco]:
+     * quien llama no sigue como si se hubiera guardado. Así, en las dos, lo que se relee es lo que hay en el disco.
+     */
+    private fun guardarDelCajon(llave: String, valor: String?) {
+        // Codex r1 #6: un valor anterior que no se puede descifrar no frena la escritura (quien lo lee ya lo trata como vacío).
+        val antes = runCatching { prefs.getString(llave, null) }.getOrNull()
+        if (prefs.edit().putString(llave, valor).commit()) return
+        if (prefs.edit().putString(llave, valor).commit()) return
+        prefs.edit().putString(llave, antes).commit()
+        throw NoSeGuardoEnDisco(llave)
     }
 
     /**
@@ -437,6 +462,21 @@ class SecureStorage @Inject constructor(
     fun setDrawerSessionAliasesJson(venueId: String, value: String?) {
         prefs.edit().putString("drawerSessionAliases.$venueId", value).commit()
     }
+
+    /**
+     * Cajas que este aparato contó y cerró, pero cuyo cierre ya lo había firmado OTRO aparato (el servidor contestó 404 al
+     * cierre, hz:de3ca3e4:D1), POR VENUE (JSON), con la marca de si el cajero ya vio el aviso. Aparte de Room: el historial
+     * reescribe la fila de la caja con el corte del otro aparato, y la marca no puede irse con ella.
+     */
+    fun drawerClosedElsewhereJson(venueId: String): String? = prefs.getString("drawerClosedElsewhere.$venueId", null)
+    fun setDrawerClosedElsewhereJson(venueId: String, value: String?) = guardarDelCajon("drawerClosedElsewhere.$venueId", value)
+
+    /**
+     * Cajas cuyo cierre el SERVIDOR confirmó con el 200 corto del reintento (sin importes ni movimientos), POR VENUE (JSON): su
+     * corte sigue «por confirmar» hasta que el historial traiga el oficial (hz:de3ca3e4:D1). Aparte de la cola: el cierre ya salió.
+     */
+    fun drawerCortesPorVerificarJson(venueId: String): String? = prefs.getString("drawerCortesPorVerificar.$venueId", null)
+    fun setDrawerCortesPorVerificarJson(venueId: String, value: String?) = guardarDelCajon("drawerCortesPorVerificar.$venueId", value)
 
     var venuePermissions: List<String>
         get() {

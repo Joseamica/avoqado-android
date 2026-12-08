@@ -112,12 +112,22 @@ fun EndOfDayScreen(
         ) {
             CircleBackButton(onClick = onDismiss)
             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
-            Text(
-                text = "Cierre del día",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Column {
+                Text(
+                    text = "Cierre del día",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                // hz:117e7d39:D12: de qué día es (a la 1:30 a. m. todavía es el de anoche).
+                summary?.from?.let { textoDelDiaDelCierre(it) }?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -200,7 +210,7 @@ fun EndOfDayScreen(
             ReportSectionTitle(text = "Desglose por método de pago")
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             if (s.sales.tenders.isEmpty()) {
-                ReportRow(label = "Sin ventas hoy", value = money(0))
+                ReportRow(label = etiquetaSinDesglose(s.sales.transactionCount), value = money(0))
             } else {
                 s.sales.tenders.forEach { t ->
                     ReportRow(
@@ -345,3 +355,24 @@ private fun ChecklistItem(
         }
     }
 }
+
+/**
+ * hz:117e7d39:D12: el día del cierre, desde el `from` del SERVIDOR: «Viernes 4 de diciembre · de 4:00 a. m. a 4:00 a. m.». Si el
+ * SERVIDOR todavía corta a medianoche (no conoce la marca), sólo la fecha. `null` si no se puede leer.
+ */
+internal fun textoDelDiaDelCierre(from: String, zona: String? = null): String? {
+    val inicio = runCatching { java.time.Instant.parse(from) }.getOrNull() ?: return null
+    val local = com.avoqado.pos.core.util.VenueTimeZone.at(inicio, zona)
+    val fecha = local.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", java.util.Locale("es", "MX")))
+        .replaceFirstChar { it.titlecase(java.util.Locale("es", "MX")) }
+    val esDiaDeNegocio = local.hour == com.avoqado.pos.core.util.DiaDeNegocio.HORA_DE_CORTE && local.minute == 0
+    return if (esDiaDeNegocio) "$fecha · de 4:00 a. m. a 4:00 a. m." else fecha
+}
+
+/**
+ * El renglón del desglose cuando ningún método quedó con saldo (Codex D12 r1 #3 y r2 #3): «Sin ventas hoy» sólo si de verdad no
+ * hubo cobros. Si los hubo y suman cero, puede ser una venta con su devolución o una cortesía cerrada con un cobro de $0: se
+ * nombran las dos.
+ */
+internal fun etiquetaSinDesglose(transacciones: Int): String =
+    if (transacciones == 0) "Sin ventas hoy" else "Sin importe (cortesías o devoluciones)"

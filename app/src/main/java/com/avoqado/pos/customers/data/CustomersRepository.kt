@@ -56,7 +56,8 @@ class CustomersRepository @Inject constructor(
     private fun tic(): Long = ++reloj
 
     /** Sólo la lista: para quien no pinta el total (selectores de cliente de reservas). */
-    suspend fun fetchCustomers(search: String? = null): Result<List<Customer>> = buscarClientes(search).map { it.clientes }
+    suspend fun fetchCustomers(search: String? = null, background: Boolean = false): Result<List<Customer>> =
+        buscarClientes(search, background).map { it.clientes }
 
     /**
      * `GET /mobile/venues/:venueId/customers`. 🔴 El servidor lee `pageSize`: la app mandaba `limit`, recibía los 20 de
@@ -64,7 +65,7 @@ class CustomersRepository @Inject constructor(
      * sobre TODO el negocio (teléfono por dígitos, nombre sin acentos). Devuelve también cuántos cumplen en TODO el negocio
      * y si el servidor topó la búsqueda (auditoría A #10 y B3): antes ese total se tiraba.
      */
-    suspend fun buscarClientes(search: String? = null): Result<PaginaDeClientes> {
+    suspend fun buscarClientes(search: String? = null, background: Boolean = false): Result<PaginaDeClientes> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
 
         val salida = tic()
@@ -75,7 +76,10 @@ class CustomersRepository @Inject constructor(
                 .addQueryParameter("sortOrder", "desc")
                 .apply { search?.trim()?.takeIf { it.isNotEmpty() }?.let { addQueryParameter("search", it) } }
                 .build()
-            val request = Request.Builder().url(url).get().build()
+            // [background]: nadie la pidió con un toque (D3), así que un 403 no abre el PIN de gerente.
+            val request = Request.Builder().url(url).get()
+                .apply { if (background) header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1") }
+                .build()
 
             val (code, body) = withContext(Dispatchers.IO) {
                 client.newCall(request).execute().use { response -> response.code to (response.body?.string() ?: "") }

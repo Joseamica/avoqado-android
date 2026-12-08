@@ -211,6 +211,12 @@ fun textoDeCuentaCambiada(aviso: PaymentFlowViewModel.CuentaDeValesCambio, carri
 /** hz:bdd815fd:D4: cuánto espera la relectura de los vales tras «la cuenta cambió» antes de salir con el saldo del rechazo. */
 const val RELEER_VALES_TRAS_CAMBIO_MS = 5_000L
 
+/**
+ * D13 (Codex r1 #6): lo más que espera la cajera en «Procesando…» al tocar «Reintentar» con la bandera vieja: resolver, conectar y leer la
+ * salud del SERVIDOR, todo junto. Al vencer cuenta como «no contestó» y sale el aviso «Sin conexión…» de siempre.
+ */
+const val PLAZO_DE_LA_PREGUNTA_AL_SERVIDOR_MS = 8_000L
+
 /** D39 (D3, 26-nov): el cobro de una cuenta con canje de esta caja se quedó sin respuesta; «Reintentar» manda la misma llave. */
 const val COBRO_SIN_RESPUESTA_SOLO_CON_RED =
     "No se sabe si el pago entró. Toca «Reintentar» con conexión: si ya había entrado, no se cobra otra vez."
@@ -514,6 +520,12 @@ class PaymentFlowViewModel @Inject constructor(
     /// Success (same collector as the processing flag) and on cancel/reset.
     private var paymentIdempotencyKey: String? = null
 
+    /**
+     * hz:f32fb920:D1: el pago de vales en efectivo que se quedó sin respuesta, con la generación de su venta. «Reintentar» lo manda
+     * igual (misma llave y orden) mientras siga siendo esa venta; cualquier otro camino lo deja atrás.
+     */
+    private var pagoDeValesSinRespuesta: Pair<Int, suspend () -> Unit>? = null
+
     private fun sessionIdempotencyKey(): String =
         paymentIdempotencyKey ?: java.util.UUID.randomUUID().toString().also { paymentIdempotencyKey = it }
 
@@ -565,9 +577,19 @@ class PaymentFlowViewModel @Inject constructor(
             .map { (it as? PaymentFlowState.Success)?.takeIf { exito -> exito.isQueued } }
             .distinctUntilChanged()
             .flatMapLatest { exito ->
-                if (exito == null) flowOf(SincronizacionDelCobro.NINGUNA) else sincronizacionDe(exito.colaDelCobro)
+                if (exito == null) flowOf(SincronizacionDelCobro.NINGUNA) else conRedSeEstaRegistrando(sincronizacionDe(exito.colaDelCobro))
             }
             .stateIn(viewModelScope, SharingStarted.Eagerly, com.avoqado.pos.payment.data.model.SincronizacionDelCobro.NINGUNA)
+
+    /**
+     * Pendiente CON red (WiFi y SERVIDOR) = se está subiendo, no espera a la conexión. E1 (obs. 2) lo hizo para la máquina; D9
+     * (hz:77672fb6:D9, QA de D6 en la SAMSUNG) para toda la cola: con un 408/429 de un intermediario o la red lenta, el recibo
+     * decía «Se sincronizará cuando haya conexión» con el WiFi bien. Sólo la pantalla: los desenlaces siguen leyendo [sincronizacionDe].
+     */
+    private fun conRedSeEstaRegistrando(estado: Flow<SincronizacionDelCobro>): Flow<SincronizacionDelCobro> = combine(
+        estado,
+        connectivityMonitor?.let { m -> combine(m.isConnected, m.isServerReachable) { ruta, servidor -> ruta && servidor } } ?: flowOf(false),
+    ) { s, conRed -> if (s == SincronizacionDelCobro.PENDIENTE && conRed) SincronizacionDelCobro.REGISTRANDO else s }
 
     /**
      * E1 (recorrido real, el FAIL) y full-testing (WARN 1): lo que la pantalla de éxito de un cobro de la MÁQUINA afirma de su cierre, en vivo
@@ -589,11 +611,8 @@ class PaymentFlowViewModel @Inject constructor(
     private fun sincronizacionDe(cola: ColaDelCobro?): Flow<SincronizacionDelCobro> = when (cola) {
         is ColaDelCobro.Pagos -> cashPaymentRepository.observarEstado(cola.id).map(SincronizacionDelCobro::dePago)
         is ColaDelCobro.Outbox -> syncOutbox.observarEstado(cola.intentId).map(SincronizacionDelCobro::deIntent)
-        // E1 (obs. 2): la máquina encola SIEMPRE, también con red: con red, lo pendiente se está registrando, no espera a la conexión.
-        is ColaDelCobro.Maquina -> combine(
-            maquinaDeEfectivo?.sincronizacion(cola.referenceCC) ?: flowOf(SincronizacionDelCobro.PENDIENTE),
-            connectivityMonitor?.let { m -> combine(m.isConnected, m.isServerReachable) { ruta, servidor -> ruta && servidor } } ?: flowOf(false),
-        ) { s, conRed -> if (s == SincronizacionDelCobro.PENDIENTE && conRed) SincronizacionDelCobro.REGISTRANDO else s }
+        // E1 (obs. 2): la máquina encola SIEMPRE, también con red; «Registrando la venta…» lo pone [conRedSeEstaRegistrando].
+        is ColaDelCobro.Maquina -> maquinaDeEfectivo?.sincronizacion(cola.referenceCC) ?: flowOf(SincronizacionDelCobro.PENDIENTE)
         // Encolado sin fila que mirar: se queda como hasta hoy, pendiente.
         null -> flowOf(SincronizacionDelCobro.PENDIENTE)
     }
@@ -614,11 +633,18 @@ class PaymentFlowViewModel @Inject constructor(
      * —timeout, socket cerrado— conserva la llave a propósito: ahí el intento
      * lento SÍ pudo aterrizar, y estrenarla crearía una SEGUNDA orden en vez de
      * deduplicar contra la primera. Es la regla 2.4 de offline-first.
+     *
+     * 🔴 hz:ca384958:D14: tampoco un 4xx que NO dijo nuestra API (`rechazoDeLaApi = false`): 408/429, el JSON o la página de un
+     * intermediario, o el 409 que arma la app tras un 201. Tras una respuesta perdida, la orden A pudo crearse; con llave nueva el
+     * siguiente «Reintentar» creaba y cobraba B, y A quedaba abierta (con el premio canjeado, si lo llevaba).
      */
     private fun estrenarLlaveTrasRechazoDeOrden(error: Throwable) {
-        val esRechazoDeNegocio = error is OrderRepository.ServerException && error.code in 400..499
-        if (esRechazoDeNegocio) paymentIdempotencyKey = null
+        if (esNoDeLaApiAlCrear(error)) paymentIdempotencyKey = null
     }
+
+    /** D14: el SERVIDOR dijo «no» a crear esta venta (4xx con su marca). Sólo así la creación queda resuelta y la llave se estrena. */
+    private fun esNoDeLaApiAlCrear(error: Throwable): Boolean =
+        error is OrderRepository.ServerException && error.code in 400..499 && error.rechazoDeLaApi
 
     /**
      * 🔴 D4 (5-nov): la identidad de este intento, en disco ANTES de salir, en la fila de los paquetes de esta venta. Si la app muere, con
@@ -719,7 +745,9 @@ class PaymentFlowViewModel @Inject constructor(
         // Encargo 1afe04 (Codex r2 #2 y r3): con un descuento que pide aprobación o un «Ajuste de precio» el apartado se guarda igual
         // (si la app muere tras crear la venta, el efectivo no se pierde), pero NO se da por cobrado solo: sin red esa venta no se
         // cobra ni se encola (D4 r2 #1), así que subirlo al reiniciar la registraría sin aprobar. Queda «sin confirmar» para una persona.
-        val seDaPorCobrada = !((cart.pideAprobacionDeGerente || pideAprobacionPorElServidor) && ordenExistente == null)
+        // D13 (Codex r3 #1): la cortesía con PIN, igual (D15: sin red no se encola; su token no va a disco).
+        val seDaPorCobrada = !((cart.pideAprobacionDeGerente || pideAprobacionPorElServidor || cortesiaDeProductoConPin(cart)) &&
+            ordenExistente == null)
         try {
             cashPaymentRepository.reservarCobro(
                 orderRequest = pedido,
@@ -1031,6 +1059,25 @@ class PaymentFlowViewModel @Inject constructor(
     private val permisosDeGerente = linkedMapOf<String, String>()
     private var pidiendoPinDeCortesia = false
 
+    /**
+     * D13 (hz:ca384958): la venta ([ventaEnCurso]) cuya cajera tocó «Reintentar». Tras una caída, la bandera «sin servidor» sólo se
+     * apaga con una respuesta buena o con el ping de cada 10 s: con ella, [primeroElPinDeCortesia] decía «Sin conexión» sin intentar.
+     * Con esta marca, si la bandera dice «sin red», se le pregunta UNA vez al SERVIDOR antes de decidir. Se gasta al usarla.
+     */
+    private var reintentoDeLaVenta: Pair<Int, PaymentMethod?>? = null
+
+    /**
+     * D13 (Codex r1 #2/#3/#5): la pregunta al SERVIDOR en curso: de qué venta y generación del cobro es, y qué había en pantalla antes de
+     * «Procesando…». Sólo cuenta como candado mientras sigan siendo las de ahora ([preguntaVigente]): «Cancelar», «Salir» u otra venta
+     * suben la generación o la venta y la sueltan solas, sin que un toque de la venta siguiente se pierda.
+     */
+    private class PreguntaAlServidor(val venta: Int, val generacion: Int, val anterior: PaymentFlowState, val avisoSinRed: String)
+
+    private var preguntaAlServidor: PreguntaAlServidor? = null
+
+    private fun preguntaVigente(): PreguntaAlServidor? =
+        preguntaAlServidor?.takeIf { it.venta == ventaEnCurso && it.generacion == paymentGeneration }
+
     /** hz:e0b12f00:D2 (Codex r1 #1): el SERVIDOR dijo que el descuento de esta venta regala aunque la app no lo esperaba. */
     private var pideCortesiaPorElServidor = false
 
@@ -1061,7 +1108,7 @@ class PaymentFlowViewModel @Inject constructor(
      * teclado no manda ni guarda nada. D4: un descuento que pide aprobación no se cobra sin red para nadie (lo subiría la cola sin aprobar).
      */
     private fun primeroElPinDeCortesia(seguir: () -> Unit): Boolean {
-        if (pidiendoPinDeCortesia) return true
+        if (pidiendoPinDeCortesia || preguntaVigente() != null) return true
         val cart = cartState ?: return false
         // Con la orden ya creada (mesa, parte siguiente de una venta dividida) su descuento ya lo decidió el servidor al crearla.
         if (!createdOrderId.isNullOrBlank()) return false
@@ -1070,6 +1117,14 @@ class PaymentFlowViewModel @Inject constructor(
         // rápida sí crea su orden (`esVentaRapidaDividida`); los vales los decide el SERVIDOR (sin PIN).
         if (valesDelCobro() != null || !(hasProductItems(cart) || esVentaRapidaDividida(cart, _splitType.value))) return false
         val sinRed = connectivityMonitor?.let { !(it.isConnected.value && it.isServerReachable.value) } == true
+        // La marca es de ESTA venta y del medio que se reintentó (Codex r1 #4): el efectivo tras reintentar la lista de terminales no pregunta.
+        val pidioReintento = reintentoDeLaVenta == (ventaEnCurso to selectedMethod)
+        reintentoDeLaVenta = null
+        // Sólo con red en el aparato: sin WiFi ni datos no hay a quién preguntarle y el aviso sale al instante, como siempre.
+        if (sinRed && pidioReintento && connectivityMonitor?.isConnected?.value == true && hayQueDecidirSinRed(cart)) {
+            preguntarAlServidorAntesDeDecidir(avisoSinRed(cart), seguir)
+            return true
+        }
         if (cart.pideAprobacionDeGerente && sinRed) {
             _state.value = PaymentFlowState.Error(DESCUENTO_CON_APROBACION_SIN_RED, PaymentErrorSource.NETWORK)
             return true
@@ -1116,9 +1171,66 @@ class PaymentFlowViewModel @Inject constructor(
         return true
     }
 
+    /** D13: ¿con la bandera «sin red» este cobro se detendría por su descuento con aprobación o por un PIN de gerente? */
+    private fun hayQueDecidirSinRed(cart: CartState): Boolean {
+        if (cart.pideAprobacionDeGerente) return true
+        val roles = rolesDeSaldo ?: return false
+        return permisosQueFaltan(cart, roles).any { it !in permisosDeGerente } &&
+            tpvSettingsRepository.managerPinOverrideEnabled.value && managerOverrideCoordinator != null
+    }
+
+    /**
+     * D13 (hz:ca384958): la cajera tocó «Reintentar» y la bandera todavía dice «sin red». Se le pregunta UNA vez a la salud profunda
+     * del SERVIDOR (`elServidorContesta`, que apaga la bandera si contesta bien) mientras ella ve «Procesando…». Si contesta, el cobro
+     * sigue por el mismo camino (PIN si hace falta, y la venta); si no, el mismo aviso de siempre, sin PIN, sin crear y sin encolar.
+     * «Cancelar» u otra venta mientras pregunta: no sale nada.
+     */
+    private fun preguntarAlServidorAntesDeDecidir(avisoSinRed: String, seguir: () -> Unit) {
+        val monitor = connectivityMonitor ?: return
+        // Codex r1 #5: lo que había en pantalla (el aviso con «Reintentar») regresa antes de seguir: si el gerente cierra el PIN, la cajera
+        // queda donde estaba y no en un «Procesando…» sin salida.
+        val pregunta = PreguntaAlServidor(ventaEnCurso, paymentGeneration, _state.value, avisoSinRed)
+        preguntaAlServidor = pregunta
+        _state.value = PaymentFlowState.Processing(currentBaseAmount() + currentTipCents)
+        viewModelScope.launch {
+            // Codex r1 #6: plazo TOTAL (resolver, conectar y leer); al vencer cuenta como «no».
+            val contesto = monitor.elServidorContestaEn(PLAZO_DE_LA_PREGUNTA_AL_SERVIDOR_MS, aunqueNadieContestara = true)
+            // Codex r1 #2/#3: la soltaron «Cancelar», «Salir», otra venta o la salida de la pantalla: no sale nada.
+            if (preguntaAlServidor !== pregunta) return@launch
+            preguntaAlServidor = null
+            if (preguntaSoltada(pregunta)) return@launch
+            // No contestó: el aviso sin red de ESTA venta, el que valía al preguntar, sin volver a leer la bandera (Codex r1 #1) ni los
+            // permisos (Codex r2 #1): nada sigue solo. La marca ya se gastó, así que nunca pregunta en bucle.
+            if (!contesto) {
+                _state.value = PaymentFlowState.Error(pregunta.avisoSinRed, PaymentErrorSource.NETWORK)
+                return@launch
+            }
+            // Contestó: la bandera ya se apagó y el cobro sigue (PIN si hace falta) desde la pantalla que había.
+            _state.value = pregunta.anterior
+            seguir()
+        }
+    }
+
+    /** D13: el aviso que el cobro daría sin red para este carrito (el mismo que pone [primeroElPinDeCortesia]). */
+    private fun avisoSinRed(cart: CartState): String {
+        if (cart.pideAprobacionDeGerente) return DESCUENTO_CON_APROBACION_SIN_RED
+        val faltaCortesia = rolesDeSaldo?.let { roles -> permisosQueFaltan(cart, roles).firstOrNull { it !in permisosDeGerente } } == PERMISO_DE_CORTESIA
+        return if (faltaCortesia) textoDeCortesia(cart, CORTESIA_DE_PRODUCTO_SIN_RED, CORTESIA_DE_CUENTA_SIN_RED) else DESCUENTO_CON_APROBACION_SIN_RED
+    }
+
+    private fun preguntaSoltada(pregunta: PreguntaAlServidor): Boolean =
+        pregunta.venta != ventaEnCurso || pregunta.generacion != paymentGeneration || _state.value !is PaymentFlowState.Processing
+
+    /** D13 (Codex r1 #3): la pantalla del cobro se fue a media pregunta: su respuesta ya no hace nada y el aviso vuelve a su lugar. */
+    private fun soltarPreguntaAlServidor() {
+        val pregunta = preguntaAlServidor ?: return
+        preguntaAlServidor = null
+        if (!preguntaSoltada(pregunta)) _state.value = pregunta.anterior
+    }
+
     /** D4: los nombres de los descuentos de esta venta que piden aprobación, para el teclado del gerente. */
     private fun nombresQuePidenAprobacion(cart: CartState): String? =
-        (listOfNotNull(cart.orderDiscount?.takeIf { it.pideAprobacion }?.name) +
+        (listOfNotNull(cart.orderDiscount?.takeIf { it.pideAprobacion && !cart.descuentoDeCuentaDormido }?.name) +
             cart.items.filter { it.itemDiscountPideAprobacion && !it.isCortesia }.mapNotNull { it.itemDiscountName } +
             // Encargo 1afe04: el encargado ve también que aprueba un «Ajuste de precio».
             listOfNotNull(AJUSTE_DE_PRECIO.takeIf { cart.llevaAjusteDePrecio }))
@@ -1407,6 +1519,7 @@ class PaymentFlowViewModel @Inject constructor(
      * desenlace (o la siguiente venta) lo termina.
      */
     fun alSalirDeLaPantalla() {
+        soltarPreguntaAlServidor()
         // C1: con efectivo de esta venta apartado tampoco: lo termina su desenlace («Cancelar», el cobro, otra venta o `onCleared`).
         if (!isProcessingPayment && apartadosDeEstaVenta.isEmpty()) terminarPermiso(cobrado = false)
     }
@@ -1498,6 +1611,19 @@ class PaymentFlowViewModel @Inject constructor(
      * split borraba una cuenta que ya existía y que nadie pidió cancelar.
      */
     private var ordenCreadaPorEsteFlujo = false
+
+    /** D9: consta que el SERVIDOR borró, sin dinero, la orden que creó ESTE cobro (su cancelación cerró con ESA orden). */
+    private var ordenAnuladaPorEsteFlujo = false
+
+    /**
+     * D9 (hz:cf6cbc51:D9): el PIN del descuento de cuenta con que nació la orden que creó ESTE cobro, si consta que esa orden se
+     * anuló sin cobrarse. El SERVIDOR lo gasta aunque la orden se anule, así que el carrito lo suelta y el siguiente «Cobrar» pide
+     * otro. null en todo lo demás (Codex D9 r1 #1 y r2 #1, #2 y #4): con el cobro pendiente («Salir (queda pendiente)»), la orden
+     * por borrar o con dinero, la cancelación de OTRA venta o la respuesta perdida, el PIN gastado se queda y el SERVIDOR sigue
+     * frenando una segunda orden de la misma venta (founder 7-dic: «A»).
+     */
+    fun pinDeCuentaGastado(): String? = cartState?.takeIf { ordenAnuladaPorEsteFlujo }
+        ?.let { venta -> venta.autorizacionDeCuenta?.token?.takeIf { it == venta.autorizacionQueViaja } }
 
     /** El último cobro que ESTE flujo mandó a una terminal, y si consta que no llegó a crearse. */
     private data class UltimoIntentoDeCobro(val requestId: String?, val noSeCreo: Boolean)
@@ -4144,6 +4270,10 @@ class PaymentFlowViewModel @Inject constructor(
                 // con un 403 «No tienes permiso».
                 if (rolesDeSaldo?.let { permisosQueFaltan(snapshot, it).isNotEmpty() } == true)
                     return DesenlaceDeCobro.NoSalio(SALDO_NO_LLEVA_PIN_DE_GERENTE).also { resultadoDeSaldo.value = it }
+                // 🔴 D6: el descuento de cuenta sin «Aplicar descuentos» ni el PIN vigente que se pidió al ponerlo no sale.
+                if (snapshot.descuentoDeCuentaPideGerente(rolesDeSaldo?.canApplyDiscounts == true))
+                    return DesenlaceDeCobro.NoSalio(com.avoqado.pos.pos.presentation.cart.DESCUENTO_DE_CUENTA_PIDE_GERENTE)
+                        .also { resultadoDeSaldo.value = it }
                 if (!snapshot.puedeCrearOrdenConDescuentoDelCliente(attachedCustomerId, rolesDeSaldo?.canApplyDiscounts == true)) {
                     alFrenarPorDescuentoDelCliente()
                     return DesenlaceDeCobro.NoSalio(
@@ -4456,6 +4586,7 @@ class PaymentFlowViewModel @Inject constructor(
         // C4: tampoco hereda un teclado de PIN de gerente de la venta anterior.
         descartarEsperaDelPin()
         ordenCreadaPorEsteFlujo = false
+        ordenAnuladaPorEsteFlujo = false
         ultimoIntento = null
         cobroAplicadoTrasCancelar = null
         _debeSalir.value = false
@@ -5386,6 +5517,7 @@ class PaymentFlowViewModel @Inject constructor(
         val permisoCapturado = tomarPermisoDeCortesia()
         // N2: un cobro nuevo deja atrás el «Cancelar» que falló; si no, «Reintentar» de SU error cancelaría la venta.
         cancelacionFallida = false
+        pagoDeValesSinRespuesta = null // hz:f32fb920:D1: lo deja atrás un intento nuevo
         apartadoDelIntento = null // este intento no aparta efectivo
         val venueCapturado = secureStorage.venueId.orEmpty()
         val actorCapturado = secureStorage.userId.orEmpty()
@@ -5549,7 +5681,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     cancelarLoCreadoTrasCancelar(orderId = null)
                                     return@fold
                                 }
-                                if (error is OrderRepository.ServerException && error.code in 400..499) onCreacionResuelta(orderExternalId)
+                                if (esNoDeLaApiAlCrear(error)) onCreacionResuelta(orderExternalId) // D14: un 4xx del camino no la resuelve
                                 // 409 de precio: nada se creó ni se cobró. Antes de mirar si es encolable.
                                 val cambios = (error as? OrderRepository.ServerException)?.cambiosDePrecio.orEmpty()
                                 if (cambios.isNotEmpty()) {
@@ -6132,6 +6264,7 @@ class PaymentFlowViewModel @Inject constructor(
         // N2: un cobro nuevo deja atrás el «Cancelar» que falló; si no, tras dos fallos de disco «Reintentar» cancelaría la venta
         // y borraría el apartado nuevo.
         cancelacionFallida = false
+        pagoDeValesSinRespuesta = null // hz:f32fb920:D1: lo deja atrás un intento nuevo
         apartadoDelIntento = null // lo fija `reservarEfectivo` si este intento aparta
         lastCashTenderedCents = cashReceivedCents
         val cart = cartState
@@ -6619,7 +6752,7 @@ class PaymentFlowViewModel @Inject constructor(
                                         cancelarLoCreadoTrasCancelar(orderId = null)
                                         return@fold
                                     }
-                                    if (error is OrderRepository.ServerException && error.code in 400..499) onCreacionResuelta(orderExternalId)
+                                    if (esNoDeLaApiAlCrear(error)) onCreacionResuelta(orderExternalId) // D14: un 4xx del camino no la resuelve
                                 // 409 de precio: nada se creó ni se cobró. Antes de mirar si es encolable.
                                     val cambios = (error as? OrderRepository.ServerException)?.cambiosDePrecio.orEmpty()
                                     if (cambios.isNotEmpty()) {
@@ -6966,7 +7099,7 @@ class PaymentFlowViewModel @Inject constructor(
             }
         }
         // Sólo si se puede encolar: un cobro que no admite cola (vales por área) sigue en línea, como hoy.
-        val payResult = if (permiteColaCapturada && laCajaEsperaSuApertura(cajaCapturada)) Result.failure(CajaEsperandoSuApertura()) else orderRepository.recordCashPayment(
+        val payResultDelEnvio = if (permiteColaCapturada && laCajaEsperaSuApertura(cajaCapturada)) Result.failure(CajaEsperandoSuApertura()) else orderRepository.recordCashPayment(
             orderId = orderId,
             amount = subtotal,
             staffId = empleadoCapturado,
@@ -6988,6 +7121,20 @@ class PaymentFlowViewModel @Inject constructor(
             // efectivo de siempre (Codex D3 #2): el apartado de un método del negocio no se borra tras un rechazo y quedaría vivo.
             expectedRemainingCents = intentoMixto?.preparado?.saldoBaseEsperadoCents?.takeIf { recibido != null },
         )
+        // hz:f32fb920:D1, opción A del founder (7-dic): el REENVÍO de un pago de vales recibió un rechazo (no «sin respuesta»). Ningún
+        // tipo de error prueba si el primer envío entró (Codex r4-r6), así que se le pregunta al SERVIDOR por la llave: si lo tiene, la
+        // venta sigue por el éxito normal con lo que él registró (importe, propina, redondeo y saldo; Codex r7 #1). Si no lo tiene o no
+        // contesta, el rechazo se enseña y el reenvío sigue (un primer envío lento puede guardarse después, r7 #2): «Cancelar» sale.
+        // Sólo efectivo puro: `by-key` no ve otros métodos.
+        val payResult = payResultDelEnvio.exceptionOrNull()
+            ?.takeIf { error ->
+                pagoDeValesSinRespuesta?.first == generacion && manualCapturado == null && tenderCapturado == null &&
+                    error !is OrderRepository.CobroRegistradoSinGuardar && !OrderRepository.isQueueableError(error) &&
+                    !(error is OrderRepository.ServerException && OrderRepository.isQueueableHttpCode(error.code))
+            }
+            ?.let { orderRepository.pagoDeValesPorLlave(venueCapturado, llaveCapturada, orderId) }
+            ?.let { Result.success(it) }
+            ?: payResultDelEnvio
         payResult.fold(
             onSuccess = { result ->
                 // Una segunda caja pudo mover la orden mientras cobrábamos. En
@@ -7111,6 +7258,28 @@ class PaymentFlowViewModel @Inject constructor(
                     }
                 } else {
                     if (generacion != paymentGeneration) return@fold // ronda 1 (I2): otra venta en pantalla
+                    // hz:f32fb920:D1: los vales no van a la cola. Sin respuesta no se sabe si el pago entró, y el latido puede olvidar el
+                    // apartado (lo ve PAID) mientras la CAJERA lee el aviso: «Reintentar» manda ESTE mismo pago, con su llave y su orden,
+                    // sin volver a armar los vales. Si ya había entrado, el SERVIDOR contesta el mismo cobro.
+                    if (isQueueable && !permiteColaCapturada && !soloConConexion) {
+                        pagoDeValesSinRespuesta = generacion to suspend {
+                            recordCashPaymentForOrder(
+                                generacion = generacion, orderId = orderId, total = total, cashReceivedCents = cashReceivedCents,
+                                changeCents = changeCents, orderRequest = orderRequest, tipCapturado = tipCapturado,
+                                splitCapturado = splitCapturado, llaveCapturada = llaveCapturada, manualCapturado = manualCapturado,
+                                tenderCapturado = tenderCapturado, venueCapturado = venueCapturado, actorCapturado = actorCapturado,
+                                nombreActorCapturado = nombreActorCapturado, empleadoCapturado = empleadoCapturado,
+                                clienteCapturado = clienteCapturado, ratingCapturado = ratingCapturado,
+                                provisionalCapturada = provisionalCapturada, permiteColaCapturada = permiteColaCapturada,
+                                cajaCapturada = cajaCapturada, conApartado = conApartado, mesaCapturada = mesaCapturada,
+                                precioAceptadoEnPantalla = precioAceptadoEnPantalla, papel = papel, capturaPrevia = capturaPrevia,
+                                cajaParaElServidor = cajaParaElServidor, restanteEsperadoCents = restanteEsperadoCents,
+                                intentoMixto = intentoMixto, redondeoCents = redondeoCents, modoDeRedondeo = modoDeRedondeo,
+                            )
+                        }
+                        _state.value = PaymentFlowState.Error(message = COBRO_SIN_RESPUESTA_SOLO_CON_RED, source = PaymentErrorSource.SERVER)
+                        return@fold
+                    }
                     // A3 (decisión 16): un folio cuya cuenta ya se canceló. El 400 prueba que nada se registró (se decide bajo el
                     // candado de la orden, después de la llave): sus apartados se borran ANTES de enseñar el error, así salir sin
                     // «Cancelar» ya no los da por cobrados. Si el disco falla, siguen del flujo como hoy («Cancelar» reintenta).
@@ -7234,6 +7403,22 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun retry() {
+        // D9 (hz:ca384958): la cajera pide intentar otra vez ESTA venta: su orden y su efectivo vuelven a tocar la red aunque la última
+        // se haya quedado sin respuesta (`RendirseRapido`). Con la misma llave: si la primera sí llegó, el SERVIDOR devuelve la misma orden.
+        // D13 (Codex r1 #2): mientras se le pregunta al SERVIDOR, otro toque no hace nada (ni otra pregunta ni otra marca).
+        if (preguntaVigente() != null) return
+        connectivityMonitor?.pedirReintento(paymentIdempotencyKey)
+        // hz:f32fb920:D1: el pago de vales sin respuesta se reenvía tal cual; su apartado pudo olvidarse ya (el latido lo vio PAID).
+        // No se gasta al tocar (Codex r4 #1): un 408/429/400 de un intermediario tampoco dice qué pasó con el primer envío, y la misma
+        // llave hace inofensivo reenviarlo. Lo dejan atrás otro intento o otra venta (la generación).
+        pagoDeValesSinRespuesta?.let { (generacion, reenviar) ->
+            if (generacion == paymentGeneration && _state.value is PaymentFlowState.Error) {
+                isProcessingPayment = true
+                _state.value = PaymentFlowState.Processing(currentBaseAmount() + currentTipCents, efectivoEnVuelo = true)
+                viewModelScope.launch(alFallarElEfectivo(generacion)) { reenviar() }
+                return
+            }
+        }
         (_state.value as? LeyendoLaCuenta)?.let { lectura ->
             if (lectura.paso == Paso.REINTENTAR) {
                 if (parteCobradaMixta != null) leerSaldoDeLaParteCobrada(lectura.aviso)
@@ -7273,8 +7458,12 @@ class PaymentFlowViewModel @Inject constructor(
         }
         if (bloquearCobroMixto()) return
         when (selectedMethod) {
+            // D13 (Codex r2 #3/#4): con tarjeta no se arma la pregunta: volver a pedir la lista de terminales ya le pregunta al SERVIDOR
+            // (cualquier respuesta suya apaga la bandera) y sin él la lista dice «Sin conexión…».
             PaymentMethod.CARD -> if (!aplazarCobroHastaLeerLaMesa()) ofrecerTerminales(currentBaseAmount() + currentTipCents)
             PaymentMethod.CASH -> {
+                // D13 (hz:ca384958): su PIN o su descuento con aprobación no se deciden con la bandera vieja (`primeroElPinDeCortesia`).
+                reintentoDeLaVenta = ventaEnCurso to PaymentMethod.CASH
                 val tendered = lastCashTenderedCents ?: (currentBaseAmount() + currentTipCents)
                 processCashPayment(tendered)
             }
@@ -7955,6 +8144,7 @@ class PaymentFlowViewModel @Inject constructor(
             // internet y, sin red, ya no se podía volver a cobrar.
             estado is PaymentFlowState.SelectingTerminal && estado.sinLista == TARJETA_SIN_RED -> {
                 selectedMethod = null
+                reintentoDeLaVenta = null // D13 (Codex r1 #4): el siguiente toque es un «Cobrar» nuevo, no un «Reintentar»
                 _state.value = PaymentFlowState.SelectingPaymentMethod(currentBaseAmount() + currentTipCents)
             }
 
@@ -8303,7 +8493,11 @@ class PaymentFlowViewModel @Inject constructor(
             // Consta que no se cobró: el dinero ya está resuelto. Lo que quede de la orden lo
             // termina el coordinador solo, y el cajero puede seguir vendiendo.
             is com.avoqado.pos.payment.data.EstadoDeCancelacion.NoSeCobroOrdenPendiente -> terminarLaCancelacion(id)
-            is com.avoqado.pos.payment.data.EstadoDeCancelacion.Cerrada -> terminarLaCancelacion(id)
+            is com.avoqado.pos.payment.data.EstadoDeCancelacion.Cerrada -> {
+                // D9: sólo si la orden que borró es la que creó ESTE cobro (r2 #4: no la de otra venta).
+                ordenAnuladaPorEsteFlujo = ordenCreadaPorEsteFlujo && estado.ordenAnulada != null && estado.ordenAnulada == createdOrderId
+                terminarLaCancelacion(id)
+            }
             is com.avoqado.pos.payment.data.EstadoDeCancelacion.SeCobro -> aplicarElCobroQueSiOcurrio(id)
         }
     }
@@ -8912,6 +9106,14 @@ class PaymentFlowViewModel @Inject constructor(
                     totalPrice = baseAmount,
                 ),
             )
+            // hz:b0c28cec:D14: una cuenta abierta SIN red en esta caja (provisional) sólo existe aquí: sus rondas en cola son la
+            // cuenta entera, así que el papel lleva sus productos ([CartState.renglonesDelPapel], vacío si no suman al centavo), con
+            // combos y modificadores como cualquier venta. Sólo si este cobro se lleva la cuenta completa. Una cuenta del SERVIDOR
+            // sigue en «Cuenta Mesa N» (D4 de abajo); con red, el papel sale de la relectura (`conDatosDeLaMesa`).
+            cuentaSoloDeEstaCaja() && splitTypeValue == "FULLPAYMENT" && splitBaseAmountOverride == null &&
+                cart.taxCents == 0 && cart.renglonesDelPapel.isNotEmpty() &&
+                cart.renglonesDelPapel.sumOf { it.grossPrice } == cart.subtotalCents && cobrado == cart.subtotalCents ->
+                cart.renglonesDelPapel.toReceiptItemsConCombos()
             else -> cart.items.toReceiptItemsConCombos()
         }
 
@@ -8944,6 +9146,17 @@ class PaymentFlowViewModel @Inject constructor(
             cargo = cargoDeLaMesa,
             impuestoAgregado = if (cart != null && isFullPayment) cart.taxCents else 0,
         )
+    }
+
+    /**
+     * D14 (Codex r2 #1): la cuenta de este cobro se abrió sin red aquí y, al armar el papel, el SERVIDOR todavía no la conoce para
+     * esta caja: la sesión viva de la MISMA apertura sigue provisional. Si ya llegó su acuse (promovida) otra caja pudo cambiarla y el
+     * papel vuelve a «Cuenta Mesa N» (D4). Un acuse perdido no se distingue desde aquí (riesgo aceptado, extremadamente raro).
+     */
+    private fun cuentaSoloDeEstaCaja(): Boolean {
+        val mesa = mesaDelCobro?.takeIf { it.isProvisional } ?: return false
+        // Una provisional lleva el id LOCAL; al promoverse cambia al del SERVIDOR y deja de coincidir.
+        return tableSession.current()?.takeIf { it.orderId == mesa.orderId }?.isProvisional == true
     }
 
     /** Lo que [papelDelCobro] imprime. [copia] es el D1: la fotocopia de estos renglones para lo que de verdad se cobra. */
@@ -9018,6 +9231,8 @@ class PaymentFlowViewModel @Inject constructor(
         // Folio real del backend; solo si falta cae a los últimos 4 del id (mejor
         // algo que "---", pero lo normal es el folio).
         val folio = maquinaDelTicket?.referenceCC ?: createdOrderNumber?.takeIf { it.isNotBlank() }
+            // D14: en una mesa, el folio de su cuenta (el que imprimió la comanda; sin red, el local «86-004»), no el id cortado.
+            ?: mesaDelCobro?.takeIf { it.orderId == createdOrderId }?.orderNumber?.takeIf { it.isNotBlank() }
             ?: createdOrderId?.takeLast(4)
             ?: "---"
         // URL del recibo digital para el QR (misma que la pantalla del cliente).
@@ -9118,9 +9333,12 @@ class PaymentFlowViewModel @Inject constructor(
             // D2: la etiqueta y el PIN del descuento del cliente, igual en el cobro, `pay-new-order` y la cola sin red.
             descuentoDelClienteId = cart.descuentoDelClienteQueViaja,
             autorizacionDelDescuento = cart.autorizacionQueViaja,
+            // D21: el carrito que pidió el PIN del descuento de cuenta (sólo junto a ese PIN).
+            ventaDelDescuento = cart.ventaDelDescuentoQueViaja,
             // D4: la etiqueta del descuento de cuenta del catálogo (el importe sigue en `discount`).
             descuentoDeCatalogoId = cart.descuentoDeCatalogoQueViaja,
             descuentoDeCatalogoPideAprobacion = cart.orderDiscount?.pideAprobacion == true,
+            descuentoDeCuentaCreaOrden = descuentoDeCuentaCreaOrden(cart),
             // f998c8: el motivo del descuento de la cuenta (o la razón de la cortesía de la cuenta), sólo si es del descuento de ahora.
             orderDiscountReason = cart.motivoDeCuentaQueViaja,
             orderDiscountReasonComment = cart.comentarioDeCuentaQueViaja,
@@ -9527,7 +9745,16 @@ class PaymentFlowViewModel @Inject constructor(
         cart != null && cart.items.isNotEmpty() &&
             (split != "FULLPAYMENT" || cart.couponCode != null || cart.descuentoDelClienteQueViaja != null ||
                 // D4: `/fast` no lleva el descuento que pide aprobación ni su PIN: la venta crea su orden.
-                (cart.orderDiscount?.pideAprobacion == true && cart.descuentoDeCatalogoQueViaja != null))
+                (cart.orderDiscount?.pideAprobacion == true && cart.descuentoDeCatalogoQueViaja != null) ||
+                // D6: ni el descuento de cuenta que puso un gerente con su PIN: con orden el SERVIDOR lo juzga y lo registra.
+                descuentoDeCuentaCreaOrden(cart))
+
+    /**
+     * D6: la venta de puros importes con el descuento de cuenta que autorizó un gerente (su PIN viaja) crea su orden
+     * ([esVentaRapidaDividida], `aceptaCrearOrden`). Quien tiene «Aplicar descuentos» sigue por `/fast` como hoy (Codex r4 #7).
+     */
+    private fun descuentoDeCuentaCreaOrden(cart: CartState): Boolean =
+        cart.pinDeCuentaVigente && rolesDeSaldo?.hasVenuePermission("orders:create") != false
 
     /** Esta apertura del cobro: una orden de vales armada sólo se reusa dentro de ella (regla 4, `AreaTicketSession.cobroQueLaArmo`). */
     private var cobroDeValesId: String = java.util.UUID.randomUUID().toString()

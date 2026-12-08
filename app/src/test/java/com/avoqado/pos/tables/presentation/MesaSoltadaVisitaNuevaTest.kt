@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.tables.escribeConLaCola
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.lan.Apertura
@@ -33,7 +34,7 @@ class MesaSoltadaVisitaNuevaTest {
     @get:Rule val main = MainDispatcherRule()
 
     private val venue = "test-d8-visita-nueva"
-    private val repository = mockk<TableServiceRepository>(relaxed = true)
+    private val repository = mockk<TableServiceRepository>(relaxed = true).escribeConLaCola()
     private val outbox = mockk<SyncOutbox>(relaxed = true)
     private val session = TableSession()
     private val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns venue }
@@ -44,7 +45,7 @@ class MesaSoltadaVisitaNuevaTest {
         every { repository.tables } returns MutableStateFlow(listOf(table))
         every { repository.isLoading } returns MutableStateFlow(false)
         every { outbox.nextLocalFolio(venue) } returns "LOCAL-001"
-        coEvery { outbox.enqueue(any(), any(), capture(payloads), any(), any(), any()) } answers { arg<String>(3) }
+        coEvery { outbox.enqueue(any(), any(), capture(payloads), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { arg<String>(3) }
         val hub = mockk<LanHubService>(relaxed = true)
         every { hub.abrirApertura(any(), any(), any()) } answers { Apertura("ap-1", firstArg(), secondArg(), thirdArg(), venue, 0L) }
         coEvery { hub.esperarApertura(any(), any(), any()) } returns LeaseOutcome.NoHub
@@ -66,7 +67,7 @@ class MesaSoltadaVisitaNuevaTest {
         val payload = abrir().single()
 
         coVerify(exactly = 0) { repository.openTable(any(), any(), any()) }
-        coVerify(exactly = 1) { outbox.enqueue(venue, SyncIntentTypes.OPEN_TABLE, any(), any(), false, any()) }
+        coVerify(exactly = 1) { outbox.enqueue(venue, SyncIntentTypes.OPEN_TABLE, any(), any(), false, any(), any(), any(), any(), any(), any(), any(), any()) }
         assertEquals("true", payload["visitaNueva"]?.jsonPrimitive?.content)
         assertTrue(requireNotNull(session.current()).isProvisional)
     }

@@ -90,7 +90,8 @@ data class PaymentMethodBreakdown(
     val percentage: Double = 0.0,
 ) {
     // Todos los valores del enum `PaymentMethod` del servidor tienen nombre: «BANK_TRANSFER» salía crudo en el informe
-    // (visto en iOS el 30-oct, igual aquí). Mismos nombres que `PaymentMethodDisplay`.
+    // (visto en iOS el 30-oct, igual aquí). Crédito y débito se llaman «Tarjeta» porque el informe los junta en un renglón
+    // (`conTarjetasEnUnRenglon`), como el «Resumen de ventas» del DASHBOARD.
     val label: String
         get() = when (method.uppercase()) {
             "CASH" -> "Efectivo"
@@ -113,6 +114,24 @@ data class PaymentMethodBreakdown(
             "GIFT_CARD" -> "giftcard"
             else -> "creditcard"
         }
+}
+
+/**
+ * hz:e9a05344:D1: un día con crédito y débito pintaba DOS renglones «Tarjeta». Como el «Resumen de ventas» del DASHBOARD,
+ * crédito, débito y el «CARD» viejo van en UN renglón «Tarjeta» que suma importe (al centavo), conteo y porcentaje. El orden
+ * sigue siendo el del servidor: de mayor a menor importe.
+ */
+internal fun List<PaymentMethodBreakdown>.conTarjetasEnUnRenglon(): List<PaymentMethodBreakdown> {
+    val (tarjetas, resto) = partition { it.method.uppercase() in setOf("CARD", "CREDIT_CARD", "DEBIT_CARD") }
+    if (tarjetas.size < 2) return this
+    val tarjeta = PaymentMethodBreakdown(
+        id = "CARD",
+        method = "CARD",
+        amount = Math.round(tarjetas.sumOf { it.amount } * 100) / 100.0,
+        count = tarjetas.sumOf { it.count },
+        percentage = tarjetas.sumOf { it.percentage },
+    )
+    return (resto + tarjeta).sortedByDescending { it.amount }
 }
 
 // MARK: - Period Sales

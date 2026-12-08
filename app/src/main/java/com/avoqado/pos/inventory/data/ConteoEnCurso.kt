@@ -69,6 +69,23 @@ data class CancelacionPendienteDeConteo(
     val countId: String,
     val expectedRevision: Int? = null,
     val conflictoRevision: ConflictoRevision? = null,
+    /** hz:fadcb147:D35 — el número del guardado cuya respuesta se perdió, si salió desde [expectedRevision]. */
+    val writeId: String? = null,
+    val writeSeq: Int? = null,
+)
+
+/**
+ * hz:fadcb147:D35 — el número con el que este aparato escribe un conteo desde la revisión [base]: TODOS sus envíos desde esa
+ * revisión llevan el mismo [writeId] y un [seq] que sube en cada intento. Si la respuesta de uno se pierde, el SERVIDOR ve que
+ * lo último escrito fue de este mismo envío y acepta el siguiente encima, sin el «El conteo cambió» falso. Al reconocerse un
+ * guardado la base cambia y el siguiente envío estrena número.
+ */
+@Serializable
+data class EnvioDeConteo(
+    val countId: String,
+    val writeId: String,
+    val base: Int,
+    val seq: Int,
 )
 
 /** Qué hacer con la respuesta de un PUT incremental. */
@@ -208,6 +225,13 @@ object ConteoEnCurso {
     /** Compatibilidad segura: antes del marcador, una nota no vacía nunca se había enviado en el avance. */
     fun notaPendienteDeEnviar(borrador: BorradorDeConteo): Boolean =
         borrador.notaPendienteDeEnviar ?: borrador.nota.isNotBlank()
+
+    /**
+     * hz:7dc9092c:D10 — el servidor no contestó (o se cortó el cuerpo), falló, o pidió esperar («se está aplicando»): la cola
+     * lo vuelve a mandar sola, con espera. Un rechazo de negocio, un permiso, un 404 o un conflicto no son pasajeros.
+     */
+    fun esPasajera(r: RespuestaHttp): Boolean =
+        r.code == 0 || r.code in 500..599 || r.code == 408 || r.code == 429 || r.codigo == CODIGO_APLICANDO
 
     fun puedeReintentarConfirmacion(borrador: BorradorDeConteo): Boolean =
         borrador.revisionConPutFinalConfirmado != null &&
@@ -370,4 +394,9 @@ object ConteoEnCurso {
 
     fun decodificarCancelacionesConRevision(raw: String?): List<CancelacionPendienteDeConteo>? =
         raw?.let { runCatching { json.decodeFromString<List<CancelacionPendienteDeConteo>>(it) }.getOrNull() }
+
+    fun codificarEnvio(envio: EnvioDeConteo): String = json.encodeToString(envio)
+
+    fun decodificarEnvio(raw: String?): EnvioDeConteo? =
+        raw?.let { runCatching { json.decodeFromString<EnvioDeConteo>(it) }.getOrNull() }
 }

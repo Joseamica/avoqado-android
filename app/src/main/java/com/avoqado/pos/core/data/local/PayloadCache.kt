@@ -40,8 +40,11 @@ class PayloadCache @Inject constructor(
 
     /** A local mutation must be on disk before the caller lets the user continue. */
     suspend fun saveDurable(type: String, venueId: String, json: String) {
-        dao.upsert(CachedPayloadEntity(key(type, venueId), venueId, json, System.currentTimeMillis()))
+        dao.upsert(fila(type, venueId, json))
     }
+
+    /** La fila que [saveDurable] escribiría, para guardarla dentro de otra transacción (D16: con su `OPEN_TABLE`). */
+    fun fila(type: String, venueId: String, json: String) = CachedPayloadEntity(key(type, venueId), venueId, json, System.currentTimeMillis())
 
     /** Al cambiar de venue no arrastramos catálogo ajeno. */
     suspend fun pruneOtherVenues(venueId: String) {

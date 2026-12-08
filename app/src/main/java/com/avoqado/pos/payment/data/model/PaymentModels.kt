@@ -304,6 +304,8 @@ data class CreateOrderRequest(
     val descuentoDelClienteId: String? = null,
     /** D2: el token del PIN de gerente atado al monto. Viaja en el CUERPO, nunca en `X-Permission-Override` ni en la llave. */
     val autorizacionDelDescuento: String? = null,
+    /** D21: el carrito que pidió el PIN del descuento de cuenta ([autorizacionDelDescuento]); viaja sólo con él. Null = el cuerpo no cambia. */
+    val ventaDelDescuento: String? = null,
     /**
      * D4: el id del descuento de cuenta del catálogo ([com.avoqado.pos.pos.presentation.cart.CartState.descuentoDeCatalogoQueViaja]).
      * Etiqueta junto a [discount], que no cambia: el SERVIDOR revisa si pide aprobación. Null = el cuerpo no cambia.
@@ -311,6 +313,12 @@ data class CreateOrderRequest(
     val descuentoDeCatalogoId: String? = null,
     /** D4, sólo en el aparato (no viaja): ese descuento pide aprobación, así que la venta lleva ORDEN aunque sean puros importes. */
     val descuentoDeCatalogoPideAprobacion: Boolean = false,
+    /**
+     * D6 (hz:1d10e3f9:D6), sólo en el aparato (no viaja): la venta trae un descuento de cuenta (catálogo o manual) y quien cobra puede
+     * crear órdenes, así que lleva ORDEN aunque sean puros importes: `/fast` no lleva el descuento y el SERVIDOR no lo juzgaba ni lo
+     * registraba.
+     */
+    val descuentoDeCuentaCreaOrden: Boolean = false,
     /**
      * f998c8: el motivo (y comentario) del descuento de la CUENTA. Se OMITE cuando es null. Con motivo, la venta lleva ORDEN aunque
      * sean puros importes ([com.avoqado.pos.payment.data.OrderRepository.aceptaCrearOrden]): `/fast` no lleva descuento ni motivo.

@@ -304,6 +304,54 @@ class PremioDeCartillaCobroTest {
         assertEquals(7000, impreso.captured.total)
     }
 
+    /**
+     * D9 (hz:ca384958, SAMSUNG 3-dic): «Reintentar» tras una venta con premio sin respuesta. El reintento avisa que la persona pide
+     * intentar de verdad ANTES de volver a crear la venta (si no, `RendirseRapido` la saca al instante con el recuerdo de la falla) y
+     * viaja con la MISMA llave: si la primera sí llegó al SERVIDOR, éste devuelve la misma orden y no se cobra dos veces.
+     */
+    @Test
+    fun `P1 D9 Reintentar pide un intento de verdad y manda la misma llave`() = runTest {
+        val conectividad = mockk<com.avoqado.pos.core.util.ConnectivityMonitor>(relaxed = true)
+        every { conectividad.isConnected } returns kotlinx.coroutines.flow.MutableStateFlow(true)
+        every { conectividad.isServerReachable } returns kotlinx.coroutines.flow.MutableStateFlow(false)
+        every { conectividad.sinRespuesta } returns kotlinx.coroutines.flow.MutableStateFlow(false)
+        paymentViewModel = crearViewModel(conectividad)
+        val llaves = mutableListOf<String>()
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), capture(llaves), any(), any(), capturedVenueId = any())
+        } returnsMany listOf(
+            Result.failure(java.net.SocketTimeoutException("sin respuesta")),
+            respuesta(StampRewardOnOrder(applied = true, discountAmount = 30.0)),
+        )
+
+        every { cashPaymentRepository.processCashPayment(7000, 10000) } returns CashPaymentResult.Success(changeCents = 3000)
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+
+        paymentViewModel.startPaymentFlow(carritoConPremio)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        paymentViewModel.processCashPayment(10000)
+        advanceUntilIdle()
+        val primero = paymentViewModel.state.value
+        assertTrue("$primero", primero is PaymentFlowState.Error && primero.message.contains("necesita internet"))
+
+        paymentViewModel.retry()
+        advanceUntilIdle()
+
+        io.mockk.coVerifyOrder {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+            conectividad.pedirReintento(llaves[0])
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+        }
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Success)
+        assertEquals(2, llaves.size)
+        assertEquals("el reintento usa la llave del primer intento", llaves[0], llaves[1])
+        io.mockk.coVerify(exactly = 0) {
+            cashPaymentRepository.queueCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), venueId = any(), lineasDelTicket = any())
+        }
+    }
+
     @Test
     fun `P1 sin red, una venta con premio NO se encola ni se registra - el premio necesita internet`() = runTest {
         // Regla offline §5 (y Square): el canje de lealtad es online a propósito. Encolar el premio
@@ -839,7 +887,11 @@ class PremioDeCartillaCobroTest {
         coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 0, printed = 0, skippedNoPrinter = 0, lastError = null)
 
-        paymentViewModel = PaymentFlowViewModel(
+        paymentViewModel = crearViewModel()
+    }
+
+    private fun crearViewModel(conectividad: com.avoqado.pos.core.util.ConnectivityMonitor? = null) =
+        PaymentFlowViewModel(
             orderRepository = orderRepository,
             cashPaymentRepository = cashPaymentRepository,
             tenderTypeRepository = mockk(relaxed = true),
@@ -864,8 +916,8 @@ class PremioDeCartillaCobroTest {
             areaTicketRepository = areaTicketRepository,
             cancelacionDeCobro = mockk(relaxed = true),
             savedStateHandle = androidx.lifecycle.SavedStateHandle(),
+            connectivityMonitor = conectividad,
         )
-    }
 
     // MARK: - D5 (5-nov): el cupón cobra lo que dice el SERVIDOR y, como el premio, sin red no se encola
 

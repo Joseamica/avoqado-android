@@ -85,6 +85,31 @@ class TenderTypeRepositoryTest {
     }
 
     @Test
+    fun `D2 una respuesta vieja de la misma sucursal que llega tarde no pisa la nueva`() = runBlocking {
+        val llegada = CompletableDeferred<Unit>()
+        val liberar = CountDownLatch(1)
+        val llamadas = java.util.concurrent.atomic.AtomicInteger()
+        val fixture = Fixture {
+            if (llamadas.incrementAndGet() == 1) {
+                llegada.complete(Unit)
+                check(liberar.await(5, TimeUnit.SECONDS))
+                Respuesta(200, catalogo("lista-vieja"))
+            } else Respuesta(200, catalogo("lista-nueva"))
+        }
+        val vieja = async(start = CoroutineStart.UNDISPATCHED) { fixture.repo.refresh() }
+        try {
+            withTimeout(5_000) { llegada.await() }
+            assertEquals(listOf("lista-nueva"), fixture.repo.refresh().map { it.id })
+        } finally {
+            liberar.countDown()
+        }
+
+        assertEquals(listOf("lista-nueva"), withTimeout(5_000) { vieja.await() }.map { it.id })
+        assertEquals(listOf("lista-nueva"), fixture.repo.tenderTypes.value.map { it.id })
+        assertEquals(catalogo("lista-nueva"), fixture.cache[NORTE])
+    }
+
+    @Test
     fun `el fallo de red conserva todos los metodos validos de la misma sucursal`() = runBlocking {
         var respuesta = Respuesta(200, catalogo("vale-norte", "transferencia-norte"))
         val fixture = Fixture { respuesta }

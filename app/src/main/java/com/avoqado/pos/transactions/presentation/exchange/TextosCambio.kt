@@ -7,6 +7,8 @@ object TextosCambio {
     const val ELIGE_METODO = "Elige cómo se paga la diferencia"
     const val ELIGE_DEVOLUCION = "Elige cómo se devuelve la diferencia"
     const val SIN_TERMINALES = "No hay terminales conectadas. Abre la app en la terminal e inténtalo de nuevo."
+    /** D2: debajo de «¿Lo cobraste en una terminal de Avoqado?» al cobrar la diferencia con una tarjeta del negocio. */
+    const val CONSEJO_TERMINAL_CAMBIO = "Para cobrar la diferencia con la terminal de Avoqado, toca «Tarjeta»."
     const val PIN_EFECTIVO = "Necesitarás que un encargado autorice la devolución en efectivo con su código."
     const val EFECTIVO_SIN_PERMISO = "Devolver efectivo de un cobro con otro medio necesita permiso de un encargado"
     const val GUARDADO_FALLIDO = "No se pudo guardar el cambio en el aparato. No se envió; inténtalo de nuevo."
