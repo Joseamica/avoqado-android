@@ -38,13 +38,21 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import com.avoqado.pos.dactilar.DactilarEntryPoint
+import com.avoqado.pos.dactilar.DelDedo
+import com.avoqado.pos.dactilar.TecladoConHuella
+import com.avoqado.pos.dactilar.alTeclado
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
-import com.avoqado.pos.timeclock.data.model.StaffData
+import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalTime
@@ -53,7 +61,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 // MARK: - Screen state machine (matching iOS: 3 screens)
 
-private enum class TimeClockScreen {
+internal enum class TimeClockScreen {
     PIN_ENTRY,
     IDENTIFIED,
     BREAK_SELECTION,
@@ -75,6 +83,10 @@ private val defaultBreakTypes = listOf(
     BreakType("quick", "Descanso rápido", "10 min"),
 )
 
+/**
+ * El reloj checador. hz:45c542ef:D1: con lector de huellas en la sucursal, el teclado también escucha el dedo; quien se identifica con
+ * él checa con el PIN que la caja tiene de esa persona (ver [EstadoDelChecador]).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimeClockSheet(
@@ -83,11 +95,23 @@ fun TimeClockSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    var pin by remember { mutableStateOf("") }
-    var staffData by remember { mutableStateOf<StaffData?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val contexto = LocalContext.current
+    val venueId = remember(repository) { repository.venueId }
+    val checador = remember(repository, venueId) {
+        val dedoAPin = venueId?.let {
+            runCatching {
+                EntryPointAccessors.fromApplication(contexto.applicationContext, DactilarEntryPoint::class.java).dedoAPin()
+            }.getOrNull()
+        }
+        // El olvido de un PIN viejo corre aparte: no muere si se cierra la hoja.
+        EstadoDelChecador(repository, venueId, dedoAPin, CoroutineScope(SupervisorJob() + Dispatchers.Default))
+    }
+    // Quién se identificó, su PIN, el aviso y el paso viven en [checador]: un `HUELLA_PIN_VIEJO` los regresa al teclado.
+    var pin by checador::pin
+    val staffData by checador::staffData
+    var error by checador::error
+    var currentScreen by checador::pantalla
     var isLoading by remember { mutableStateOf(false) }
-    var currentScreen by remember { mutableStateOf(TimeClockScreen.PIN_ENTRY) }
     var note by remember { mutableStateOf("") }
     /**
      * Acuse de lo que acaba de quedar registrado.
@@ -116,11 +140,8 @@ fun TimeClockSheet(
 
     AvoqadoModalBottomSheet(
         onDismissRequest = {
-            pin = ""
-            staffData = null
-            error = null
+            checador.empezarDeNuevo()
             note = ""
-            currentScreen = TimeClockScreen.PIN_ENTRY
             onDismiss()
         },
         sheetState = sheetState,
@@ -174,10 +195,8 @@ fun TimeClockSheet(
                     text = "Entendido",
                     onClick = {
                         acuse = null
-                        pin = ""
-                        staffData = null
+                        checador.empezarDeNuevo()
                         note = ""
-                        currentScreen = TimeClockScreen.PIN_ENTRY
                         onDismiss()
                     },
                     fullWidth = true,
@@ -211,30 +230,21 @@ fun TimeClockSheet(
                     // hz:6ee38407:D3: lo mismo para «Identificar» y para Enter; dos Enter seguidos no identifican dos veces. Tras
                     // identificar, este teclado sigue vivo hasta el siguiente cuadro (con el PIN todavía escrito y `isLoading` ya
                     // libre): por eso también se revisa que la pantalla siga siendo la del PIN.
-                    val identificar: () -> Unit = identificar@{
-                        if (isLoading || currentScreen != TimeClockScreen.PIN_ENTRY || pin.length !in 4..10) return@identificar
+                    // hz:6ee38407:D3 (Codex r4): se identifica con el PIN que se confirmó; uno rechazado se borra (Codex r2), como en
+                    // «Cambiar usuario» y la autorización: si no, sostener Enter repetía la identificación con el mismo PIN.
+                    val enviarPin: (String, DelDedo?) -> Unit = enviarPin@{ confirmado, dedo ->
+                        if (isLoading || currentScreen != TimeClockScreen.PIN_ENTRY || confirmado.length !in 4..10) return@enviarPin
                         isLoading = true
-                        // hz:6ee38407:D3 (Codex r4): se identifica con el PIN que se confirmó.
-                        val confirmado = pin
                         scope.launch {
-                            error = null
-                            repository.identifyStaff(confirmado).fold(
-                                onSuccess = {
-                                    staffData = it
-                                    currentScreen = TimeClockScreen.IDENTIFIED
-                                },
-                                // hz:6ee38407:D3 (Codex r2): se borra como en «Cambiar usuario» y la autorización; si no, sostener
-                                // Enter repetía la identificación rechazada con el mismo PIN.
-                                onFailure = {
-                                    error = it.message ?: "PIN incorrecto"
-                                    pin = ""
-                                },
-                            )
+                            checador.identificar(confirmado, dedo)
                             isLoading = false
                         }
                     }
+                    val identificar: () -> Unit = { enviarPin(pin, checador.primeraVez) }
 
-                    PinPadView(
+                    TecladoConHuella(
+                        venueId = venueId,
+                        alDedo = { dedo -> dedo.alTeclado(isLoading, enviarPin) { checador.recordar(it) } },
                         pin = pin,
                         leerPin = { pin },
                         // hz:6ee38407:D3 (Codex r3 #2 y r4 #1): mientras identifica, y ya identificada la persona (este teclado vive
@@ -245,6 +255,7 @@ fun TimeClockSheet(
                         minLength = 4,
                         compact = compactSheetLayout,
                         onConfirmar = identificar,
+                        aviso = null,   // el error va en su renglón de abajo, como hoy
                     )
 
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xs))
@@ -397,11 +408,8 @@ fun TimeClockSheet(
                                     } else {
                                         scope.launch {
                                             isLoading = true
-                                            error = null
-                                            repository.clockIn(pin, note.ifBlank { null }).fold(
-                                                onSuccess = { acuse = "Entrada registrada a las ${horaActual()}." },
-                                                onFailure = { error = it.message },
-                                            )
+                                            checador.conSuPin { suPin, huella -> repository.clockIn(suPin, note.ifBlank { null }, huella) }
+                                                .onSuccess { acuse = "Entrada registrada a las ${horaActual()}." }
                                             isLoading = false
                                         }
                                     }
@@ -424,11 +432,8 @@ fun TimeClockSheet(
                                     onClick = {
                                         scope.launch {
                                             isLoading = true
-                                            error = null
-                                            repository.endBreak(pin, note.ifBlank { null }).fold(
-                                                onSuccess = { acuse = "Descanso terminado a las ${horaActual()}." },
-                                                onFailure = { error = it.message },
-                                            )
+                                            checador.conSuPin { suPin, huella -> repository.endBreak(suPin, note.ifBlank { null }, huella) }
+                                                .onSuccess { acuse = "Descanso terminado a las ${horaActual()}." }
                                             isLoading = false
                                         }
                                     },
@@ -441,17 +446,14 @@ fun TimeClockSheet(
                                 onClick = {
                                     scope.launch {
                                         isLoading = true
-                                        error = null
-                                        repository.clockOut(pin, note.ifBlank { null }).fold(
-                                            onSuccess = {
+                                        checador.conSuPin { suPin, huella -> repository.clockOut(suPin, note.ifBlank { null }, huella) }
+                                            .onSuccess {
                                                 val trabajado = staff.clockInTime
                                                     ?.let { duracionDesde(it) }
                                                     ?.let { " Trabajaste $it." }
                                                     .orEmpty()
                                                 acuse = "Salida registrada a las ${horaActual()}.$trabajado"
-                                            },
-                                            onFailure = { error = it.message },
-                                        )
+                                            }
                                         isLoading = false
                                     }
                                 },
@@ -465,11 +467,8 @@ fun TimeClockSheet(
 
                     // "Cambiar usuario" button (matching iOS)
                     TextButton(onClick = {
-                        pin = ""
-                        staffData = null
-                        error = null
+                        checador.empezarDeNuevo()
                         note = ""
-                        currentScreen = TimeClockScreen.PIN_ENTRY
                     }) {
                         Text("Cambiar usuario")
                     }
@@ -494,18 +493,16 @@ fun TimeClockSheet(
                     fun marcarEntrada(selfie: ByteArray?) {
                         scope.launch {
                             isLoading = true
-                            error = null
-                            repository.clockInConSelfie(pin, note.ifBlank { null }, selfie).fold(
-                                onSuccess = { guardada ->
+                            // hz:45c542ef:D1: un `HUELLA_PIN_VIEJO` aquí también regresa al teclado (nunca se reintenta con ese PIN).
+                            checador.conSuPin { suPin, huella -> repository.clockInConSelfie(suPin, note.ifBlank { null }, selfie, huella) }
+                                .onSuccess { guardada ->
                                     acuse = when {
                                         guardada -> "Entrada registrada a las ${horaActual()}, con tu foto."
                                         selfie != null ->
                                             "Entrada registrada a las ${horaActual()}. Tu foto no se pudo guardar: tu gerente la verá «Sin foto»."
                                         else -> "Entrada registrada a las ${horaActual()}, sin foto (este aparato no pudo tomarla)."
                                     }
-                                },
-                                onFailure = { error = it.message },
-                            )
+                                }
                             isLoading = false
                         }
                     }
@@ -551,14 +548,11 @@ fun TimeClockSheet(
                                 onClick = {
                                     scope.launch {
                                         isLoading = true
-                                        error = null
-                                        repository.startBreak(pin, breakType.id).fold(
-                                            onSuccess = {
+                                        checador.conSuPin { suPin, huella -> repository.startBreak(suPin, breakType.id, huella) }
+                                            .onSuccess {
                                                 acuse = "Descanso iniciado a las ${horaActual()} " +
                                                     "(${breakType.duration} ${breakType.name})."
-                                            },
-                                            onFailure = { error = it.message },
-                                        )
+                                            }
                                         isLoading = false
                                     }
                                 },

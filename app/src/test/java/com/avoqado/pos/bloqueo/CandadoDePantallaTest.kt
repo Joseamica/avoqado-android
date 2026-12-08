@@ -1,6 +1,12 @@
 package com.avoqado.pos.bloqueo
 
+import com.avoqado.pos.dactilar.DedoAPin
+import com.avoqado.pos.dactilar.DedoDePrueba
+import com.avoqado.pos.dactilar.HuellaDeLaSucursal
+import com.avoqado.pos.dactilar.HuellaDelPin
+import com.avoqado.pos.dactilar.ParametrosDactilares
 import com.avoqado.pos.payment.domain.PaymentOverlayState
+import io.mockk.coVerify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -42,6 +48,11 @@ class CandadoDePantallaTest {
         var alLeerLaMaquina: () -> Unit = {}
         var respuesta: RespuestaDelServidor = RespuestaDelServidor.SinRespuesta
         val llamadas = mutableListOf<Pair<String, Boolean>>()
+        /** La huella que viajó con cada `destapar` (hz:45c542ef:D1). */
+        val huellas = mutableListOf<HuellaDelPin?>()
+        /** Lo que pasa dentro de `screen-unlock` (el relevo instala la sesión de quien entró). */
+        var alDestapar: () -> Unit = {}
+        var enLinea = true
         var preparaciones = 0
         var entradas = 0
 
@@ -78,10 +89,13 @@ class CandadoDePantallaTest {
             return sinEnviar
         }
         override suspend fun prepararRelevo() { preparaciones++ }
-        override suspend fun destapar(pin: String, puedeRelevo: Boolean): RespuestaDelServidor {
+        override suspend fun destapar(pin: String, puedeRelevo: Boolean, huella: HuellaDelPin?): RespuestaDelServidor {
             llamadas += pin to puedeRelevo
+            huellas += huella
+            alDestapar()
             return respuesta
         }
+        override fun enLinea() = enLinea
         override suspend fun aprender(pin: String): RespuestaDelServidor {
             llamadas += pin to false
             return respuesta
@@ -507,5 +521,173 @@ class CandadoDePantallaTest {
         val c = CandadoDePantalla(conOtroSello, reloj = { ahora }, pared = { pared }, pesado = Dispatchers.Unconfined)
         assertEquals("Ya entró otra persona en este aparato.", c.aprender("1234"))
         assertNull(fuente.verificador)
+    }
+
+    // MARK: - El dedo (hz:45c542ef:D1)
+
+    /** La huella de la titular (Ana tiene la sesión). La de [DedoDePrueba] por default es de otra persona. */
+    private val deAna = HuellaDeLaSucursal("sv-ana", "ana", "Ana López", "CASHIER", "rev-a", ParametrosDactilares.FORMATO, listOf("AQ=="))
+    private val suMensaje = "No pude usar tu huella: escribe tu PIN"
+
+    /** Un candado que escucha el dedo de [dedo], ya tapado. */
+    private suspend fun tapadoCon(dedo: DedoDePrueba): CandadoDePantalla {
+        val c = CandadoDePantalla(fuente, reloj = { ahora }, pared = { pared }, pesado = Dispatchers.Unconfined, dedoAPin = dedo.dedoAPin)
+        c.tic()
+        repeat(120) { ahora += 1_000; pared += 1_000; c.tic() }
+        assertTrue(c.estado.value.tapada)
+        return c
+    }
+
+    /** El SERVIDOR releva: «Cambiar usuario» instala la sesión de [staffId] y `saveLogin` sube la generación. */
+    private fun entraConElRelevo(staffId: String) {
+        fuente.respuesta = RespuestaDelServidor.Entro("Otra")
+        fuente.alDestapar = {
+            fuente.sesion = SesionDelCandado(staffId, "v1", "sid-2")
+            fuente.sello++
+        }
+    }
+
+    @Test fun `PrimeraVez con el PIN de otra persona entra esa persona y no guarda`() = runTest {
+        val dedo = DedoDePrueba("v1")
+        val c = tapadoCon(dedo)
+        entraConElRelevo("st-otra")
+        assertEquals(ResultadoDelDestape.ENTRO_OTRA_PERSONA, c.destapar("5555", dedo.primeraVez()))
+        assertEquals("Lo tecleado va sin huella: entra quien diga el PIN", listOf<HuellaDelPin?>(null), fuente.huellas)
+        assertNull(dedo.guardado())
+    }
+
+    @Test fun `PrimeraVez con su PIN guarda`() = runTest {
+        // La titular pone el dedo por primera vez en esta caja y teclea su PIN: abre con su verificador, como hoy, y queda guardado.
+        val dedo = DedoDePrueba("v1", deAna)
+        val c = tapadoCon(dedo)
+        assertEquals(ResultadoDelDestape.ABIERTA, c.destapar("1234", dedo.primeraVez()))
+        assertEquals("1234", dedo.guardado())
+    }
+
+    @Test fun `PrimeraVez desde el candado como otra persona guarda aunque saveLogin subió la generación`() = runTest {
+        val dedo = DedoDePrueba("v1")
+        val c = tapadoCon(dedo)
+        val primera = dedo.primeraVez()
+        entraConElRelevo("st-1")
+        assertEquals(ResultadoDelDestape.ENTRO_OTRA_PERSONA, c.destapar("2468", primera))
+        assertEquals("El relevo subió la generación", 8L, fuente.sello)
+        assertEquals("Quien entró es la persona del dedo: se guarda con la época del aparato", "2468", dedo.guardado())
+    }
+
+    @Test fun `MandarPin con HUELLA_PIN_VIEJO quita de la cajita y avisa`() = runTest {
+        val dedo = DedoDePrueba("v1")
+        try {
+            val c = tapadoCon(dedo)
+            val mandar = dedo.conPinGuardado("4321")
+            fuente.respuesta = RespuestaDelServidor.Mensaje(suMensaje, DedoAPin.HUELLA_PIN_VIEJO)
+
+            assertEquals("Nunca entra otra persona con ese rechazo", ResultadoDelDestape.SIGUE_TAPADA, c.destapar(mandar.pin, mandar))
+
+            assertEquals(listOf<HuellaDelPin?>(dedo.suHuella), fuente.huellas)
+            assertEquals(suMensaje, c.estado.value.error)
+            dedo.esperarQueSeQuite()
+            coVerify(timeout = 5_000) { dedo.sinc.pedirAhora("v1", true) }
+        } finally {
+            dedo.soltarLaLista()
+        }
+    }
+
+    @Test fun `el rechazo de la cajita no suma intentos`() = runTest {
+        val dedo = DedoDePrueba("v1")
+        try {
+            val c = tapadoCon(dedo)
+            val mandar = dedo.conPinGuardado("4321")
+            fuente.respuesta = RespuestaDelServidor.Mensaje(suMensaje, DedoAPin.HUELLA_PIN_VIEJO)
+
+            repeat(3) { c.destapar(mandar.pin, mandar) }
+            c.tic()
+
+            assertEquals("Sin espera", 0, c.estado.value.esperaSegundos)
+            assertEquals(0, fuente.intentos?.fallos ?: 0)
+            assertEquals("La titular entra sin esperar", ResultadoDelDestape.ABIERTA, c.destapar("1234"))
+        } finally {
+            dedo.soltarLaLista()
+        }
+    }
+
+    @Test fun `el corte por operaciones sin enviar no toca la cajita`() = runTest {
+        // Codex r2 #13: la titular tiene operaciones sin enviar y otra persona pone su dedo. El SERVIDOR contesta el corte de hoy
+        // (422 PIN_INCORRECTO): el PIN de la cajita sigue siendo suyo, así que ni se borra ni cuenta como PIN equivocado.
+        fuente.sinEnviar = 2
+        val dedo = DedoDePrueba("v1")
+        val c = tapadoCon(dedo)
+        val mandar = dedo.conPinGuardado("4321")
+        fuente.respuesta = RespuestaDelServidor.Incorrecto
+
+        repeat(3) { assertEquals(ResultadoDelDestape.SIGUE_TAPADA, c.destapar(mandar.pin, mandar)) }
+        c.tic()
+
+        assertEquals(List(3) { "4321" to false }, fuente.llamadas)
+        assertEquals("Por ahora sólo entra Ana López: hay 2 operaciones sin enviar", c.estado.value.error)
+        assertEquals("No es un PIN equivocado: sin espera", 0, c.estado.value.esperaSegundos)
+        assertEquals("4321", dedo.guardado())
+        coVerify(exactly = 0) { dedo.sinc.pedirAhora(any(), any()) }
+    }
+
+    @Test fun `el dedo de la titular abre sin red`() = runTest {
+        val dedo = DedoDePrueba("v1", deAna)
+        val c = tapadoCon(dedo)
+        val mandar = dedo.conPinGuardado("1234")
+        fuente.enLinea = false
+
+        assertEquals(ResultadoDelDestape.ABIERTA, c.destapar(mandar.pin, mandar))
+        assertTrue("Sin red ni se pregunta: su verificador abre", fuente.llamadas.isEmpty())
+    }
+
+    @Test fun `con red, el dedo va primero al SERVIDOR con paraStaffVenueId y huellaRevision`() = runTest {
+        // Codex plan-c-r3 #3: con red el SERVIDOR sabe si ese PIN guardado sigue siendo suyo; el verificador local no lo sabe.
+        val dedo = DedoDePrueba("v1", deAna)
+        val c = tapadoCon(dedo)
+        val mandar = dedo.conPinGuardado("1234")
+        fuente.respuesta = RespuestaDelServidor.Abierto(pinVersion = "sv-ana:3")
+
+        assertEquals(ResultadoDelDestape.ABIERTA, c.destapar(mandar.pin, mandar))
+        assertEquals(listOf("1234" to true), fuente.llamadas)
+        assertEquals(listOf<HuellaDelPin?>(HuellaDelPin("sv-ana", "rev-a")), fuente.huellas)
+    }
+
+    @Test fun `con red y el SERVIDOR sin contestar, el dedo de la titular abre con su verificador`() = runTest {
+        val dedo = DedoDePrueba("v1", deAna)
+        val c = tapadoCon(dedo)
+        val mandar = dedo.conPinGuardado("1234")
+        fuente.respuesta = RespuestaDelServidor.SinRespuesta
+
+        assertEquals(ResultadoDelDestape.ABIERTA, c.destapar(mandar.pin, mandar))
+        assertEquals("Se preguntó primero", 1, fuente.llamadas.size)
+    }
+
+    @Test fun `el PIN de la cajita de otra persona nunca abre con el verificador de la titular`() = runTest {
+        // Sin red, el dedo de OTRA persona no se revisa contra el verificador de la titular, aunque su PIN guardado coincida.
+        val dedo = DedoDePrueba("v1")
+        val c = tapadoCon(dedo)
+        val mandar = dedo.conPinGuardado("1234")
+        fuente.enLinea = false
+        fuente.respuesta = RespuestaDelServidor.SinRespuesta
+
+        assertEquals(ResultadoDelDestape.SIGUE_TAPADA, c.destapar(mandar.pin, mandar))
+        assertEquals("Sin conexión · por ahora sólo entra Ana López", c.estado.value.error)
+    }
+
+    @Test fun `401, 403, 429 y sin red no tocan la cajita`() = runTest {
+        val dedo = DedoDePrueba("v1")
+        val c = tapadoCon(dedo)
+        val mandar = dedo.conPinGuardado("4321")
+        for (r in listOf(
+            RespuestaDelServidor.Mensaje("Tu sesión terminó. Vuelve a iniciar sesión."),   // 401
+            RespuestaDelServidor.Mensaje("No puedes abrir la caja en este aparato."),       // 403
+            RespuestaDelServidor.Mensaje("Demasiados intentos. Espera unos minutos."),      // 429
+            RespuestaDelServidor.SinRespuesta,                                               // sin red o tiempo agotado
+        )) {
+            fuente.respuesta = r
+            assertEquals(ResultadoDelDestape.SIGUE_TAPADA, c.destapar(mandar.pin, mandar))
+        }
+
+        assertEquals("4321", dedo.guardado())
+        coVerify(exactly = 0) { dedo.sinc.pedirAhora(any(), any()) }
     }
 }

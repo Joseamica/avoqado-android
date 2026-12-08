@@ -1,6 +1,11 @@
 package com.avoqado.pos.bloqueo
 
 import android.os.SystemClock
+import com.avoqado.pos.dactilar.DedoAPin
+import com.avoqado.pos.dactilar.DelDedo
+import com.avoqado.pos.dactilar.HuellaDelPin
+import com.avoqado.pos.dactilar.QuienEntro
+import com.avoqado.pos.dactilar.huellaDelPin
 import com.avoqado.pos.payment.domain.PaymentOverlayState
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -56,7 +61,10 @@ interface FuenteDelCandado {
     suspend fun sinEnviarParaElRelevo(): Int
     /** La preparación de «Cambiar usuario» de hoy (subir la merma con la sesión actual). */
     suspend fun prepararRelevo()
-    suspend fun destapar(pin: String, puedeRelevo: Boolean): RespuestaDelServidor
+    /** [huella]: el PIN vino de la cajita y sólo vale como esa persona (hz:45c542ef:D1). `null` = lo tecleado de siempre. */
+    suspend fun destapar(pin: String, puedeRelevo: Boolean, huella: HuellaDelPin?): RespuestaDelServidor
+    /** Hay red y el SERVIDOR contesta: con el dedo, se le pregunta primero a él (hz:45c542ef:D1, Codex plan-c-r3 #3). */
+    fun enLinea(): Boolean
     suspend fun aprender(pin: String): RespuestaDelServidor
     /** Lo que hace «Cambiar usuario» de hoy al entrar otra persona (modo, complementos, avisos de mesa). */
     suspend fun alEntrarOtraPersona()
@@ -92,8 +100,13 @@ class CandadoDePantalla internal constructor(
     private val pared: () -> Long,
     /** PBKDF2 fuera del hilo principal. */
     private val pesado: CoroutineDispatcher = Dispatchers.Default,
+    /** hz:45c542ef:D1: lo que el dedo hace con la respuesta (guardar su PIN la «Primera vez», olvidarlo si ya no es suyo). */
+    private val dedoAPin: DedoAPin? = null,
+    /** Vive lo que el candado: vigila, y el olvido de un PIN viejo no muere al destaparse la pantalla. */
+    private val alcance: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
-    @Inject constructor(fuente: FuenteRealDelCandado) : this(fuente, SystemClock::elapsedRealtime, System::currentTimeMillis)
+    @Inject constructor(fuente: FuenteRealDelCandado, dedoAPin: DedoAPin) :
+        this(fuente, SystemClock::elapsedRealtime, System::currentTimeMillis, dedoAPin = dedoAPin)
 
     private val _estado = MutableStateFlow(EstadoDelCandado())
     val estado: StateFlow<EstadoDelCandado> = _estado.asStateFlow()
@@ -114,7 +127,7 @@ class CandadoDePantalla internal constructor(
     @Synchronized
     fun arrancar() {
         if (vigilando != null) return
-        vigilando = CoroutineScope(SupervisorJob() + Dispatchers.Default).launch { vigilar() }
+        vigilando = alcance.launch { vigilar() }
     }
 
     /** Decide el arranque (una vez por proceso) y luego revisa cada segundo. */
@@ -183,8 +196,15 @@ class CandadoDePantalla internal constructor(
         if (listo()) tapar(listo)
     }
 
-    /** «Entrar» en el teclado del candado. Una petición por envío; mientras va, el teclado espera. */
-    suspend fun destapar(pin: String): ResultadoDelDestape {
+    /**
+     * «Entrar» en el teclado del candado. Una petición por envío; mientras va, el teclado espera.
+     *
+     * hz:45c542ef:D1, con [dedo]: lo tecleado tras una «Primera vez» va como hoy (entra quien diga el PIN) y, si entra la persona del
+     * dedo, su PIN queda en la cajita. El PIN de la cajita (`MandarPin`) sólo se revisa con el verificador de aquí si es de la titular,
+     * y con red va primero al SERVIDOR con su huella: él sabe si ese PIN sigue siendo suyo (Codex plan-c-r3 #3). Su rechazo nunca suma
+     * a la espera: no es un PIN que alguien esté adivinando.
+     */
+    suspend fun destapar(pin: String, dedo: DelDedo? = null): ResultadoDelDestape {
         val actual = _estado.value
         if (!actual.tapada || actual.enviando) return ResultadoDelDestape.SIGUE_TAPADA
         val sesion = fuente.sesion() ?: return ResultadoDelDestape.SIGUE_TAPADA
@@ -200,51 +220,66 @@ class CandadoDePantalla internal constructor(
         val sello = fuente.sello()
         _estado.update { it.copy(enviando = true, error = null) }
         try {
+            val deLaCajita = dedo as? DelDedo.MandarPin
             val v = fuente.verificador()
-            // PBKDF2 una sola vez por envío: lo usan el paso 1 (vigente) y el 3 (viejo, sin respuesta).
-            val esDeLaTitular = v != null && v.esDe(sesion) && withContext(pesado) { v.coincide(pin) }
-            // 1. El verificador vigente abre sin red: el PIN de la titular nunca sale del aparato.
+            // PBKDF2 una sola vez por envío: lo usan el paso 1 (vigente) y el 3 (viejo, sin respuesta). El PIN de la cajita de OTRA
+            // persona nunca se revisa contra el de la titular.
+            val esDeLaTitular = (deLaCajita == null || deLaCajita.huella.staffId == sesion.staffId) &&
+                v != null && v.esDe(sesion) && withContext(pesado) { v.coincide(pin) }
+            // 1. El verificador vigente abre sin red: el PIN de la titular nunca sale del aparato. Con el PIN de la cajita, sólo sin red.
             // Abrir va en un solo paso con quien guarda la versión: si la huella acaba de traer una nueva, ya no abre aquí y se pregunta
             // al SERVIDOR (Codex bloqueo r5).
-            if (esDeLaTitular && estadoDelVerificador(v, sesion, versionDe(sesion)) == EstadoDelVerificador.VIGENTE) {
+            if (esDeLaTitular && (deLaCajita == null || !fuente.enLinea()) &&
+                estadoDelVerificador(v, sesion, versionDe(sesion)) == EstadoDelVerificador.VIGENTE
+            ) {
                 var abierta: ResultadoDelDestape? = null
                 fuente.siLaVersionSigue(sesion.sid, v!!.pinVersion) { abierta = abrir(sesion) }
-                abierta?.let { return it }
+                abierta?.let { return conElDedo(sesion, dedo, pin, sesion.staffId, it) }
             }
             // 2. El SERVIDOR, con la MISMA preparación de «Cambiar usuario» antes de un posible relevo.
             val pendientes = fuente.sinEnviarParaElRelevo() + fuente.cobrosSinDesenlace()
             val puedeRelevo = pendientes == 0
             if (puedeRelevo) fuente.prepararRelevo()
-            return when (val r = fuente.destapar(pin, puedeRelevo)) {
+            return when (val r = fuente.destapar(pin, puedeRelevo, dedo.huellaDelPin())) {
                 is RespuestaDelServidor.Abierto -> {
                     val nuevo = r.pinVersion?.let { version -> withContext(pesado) { VerificadorDePin.crear(pin, sesion, version) } }
                     // Calculado con un PIN más viejo que el que ya trajo la huella (lo cambiaron mientras viajaba o mientras se calculaba
                     // el verificador): no destapa. Comparar y abrir van en un solo paso con quien guarda la versión (Codex bloqueo r2, r3 y
                     // r4). Se dice «PIN incorrecto» sin sumar a la espera, porque el SERVIDOR no lo rechazó.
-                    val version = r.pinVersion ?: return abrir(sesion)
+                    val version = r.pinVersion ?: return conElDedo(sesion, dedo, pin, sesion.staffId, abrir(sesion))
                     var resultado = ResultadoDelDestape.SIGUE_TAPADA
                     val sigue = fuente.siLaVersionSigue(sesion.sid, version) {
                         nuevo?.let { fuente.guardarVerificador(sello, it) }
                         resultado = abrir(sesion)
                     }
                     if (!sigue) _estado.update { it.copy(error = PIN_INCORRECTO) }
-                    resultado
+                    conElDedo(sesion, dedo, pin, sesion.staffId, resultado)
                 }
                 is RespuestaDelServidor.Entro -> {
                     fuente.alEntrarOtraPersona()
-                    sidVisto = fuente.sesion()?.sid
+                    // Quien entró se lee DESPUÉS del relevo, y su PIN se guarda antes de destapar (al destaparse, la pantalla se va).
+                    val ahora = fuente.sesion()
+                    sidVisto = ahora?.sid
+                    conElDedo(sesion, dedo, pin, ahora?.staffId, ResultadoDelDestape.ENTRO_OTRA_PERSONA)
                     reposo.actividad()
                     quitar()
                     ResultadoDelDestape.ENTRO_OTRA_PERSONA
                 }
-                RespuestaDelServidor.Incorrecto -> fallo(sesion, PIN_INCORRECTO)
+                RespuestaDelServidor.Incorrecto -> if (deLaCajita == null) fallo(sesion, PIN_INCORRECTO) else {
+                    // Con huella, el SERVIDOR sólo contesta esto en el corte del relevo (la titular tiene operaciones sin enviar, Codex
+                    // r2 #13): el PIN sigue siendo de esa persona. Se dice el corte y la cajita no se toca.
+                    _estado.update { it.copy(error = textoDelRelevo(fuente.nombre(), pendientes) ?: PIN_INCORRECTO) }
+                    ResultadoDelDestape.SIGUE_TAPADA
+                }
                 is RespuestaDelServidor.Mensaje -> {
                     _estado.update { it.copy(error = r.texto) }
+                    // Primero su texto; después, con `HUELLA_PIN_VIEJO`, se olvida ese PIN en el alcance del candado (no espera la lista).
+                    dedoAPin?.alContestar(sesion.venueId, dedo, pin, null, r.code, alcance)
                     ResultadoDelDestape.SIGUE_TAPADA
                 }
                 // 3. Sin respuesta (o 5xx): el verificador viejo de la titular SÍ abre. Otro PIN no cuenta como equivocado: no se sabe
                 // (Codex bloqueo r1 #5).
-                RespuestaDelServidor.SinRespuesta -> if (esDeLaTitular) abrir(sesion) else {
+                RespuestaDelServidor.SinRespuesta -> if (esDeLaTitular) conElDedo(sesion, dedo, pin, sesion.staffId, abrir(sesion)) else {
                     _estado.update { it.copy(error = textoSinConexion(fuente.nombre())) }
                     ResultadoDelDestape.SIGUE_TAPADA
                 }
@@ -252,6 +287,20 @@ class CandadoDePantalla internal constructor(
         } finally {
             _estado.update { it.copy(enviando = false) }
         }
+    }
+
+    /** Abrió (o entró otra persona) tras una «Primera vez»: el PIN se guarda en la cajita si [quien] es la persona del dedo. */
+    private suspend fun conElDedo(
+        sesion: SesionDelCandado,
+        dedo: DelDedo?,
+        pin: String,
+        quien: String?,
+        resultado: ResultadoDelDestape,
+    ): ResultadoDelDestape {
+        if (resultado != ResultadoDelDestape.SIGUE_TAPADA && quien != null) {
+            dedoAPin?.alContestar(sesion.venueId, dedo, pin, QuienEntro.Staff(quien), null, alcance)
+        }
+        return resultado
     }
 
     /** La franja: aprende el PIN de quien tiene la sesión. null = quedó armado; si no, lo que se dice. */

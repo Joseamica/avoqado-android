@@ -127,6 +127,18 @@ internal fun TecladoConHuella(
     }
 }
 
+/**
+ * Lo que cada teclado hace con un dedo, igual en todos: el PIN de la cajita se manda solo y sin pintarlo, como si se hubiera tecleado
+ * y confirmado ([enviarPin] revisa si ya se manda algo); la «Primera vez» se recuerda, si no se está mandando nada, para que viaje
+ * con lo que se teclee después.
+ */
+fun DelDedo.alTeclado(enviando: Boolean, enviarPin: (pin: String, dedo: DelDedo) -> Unit, recordar: (DelDedo.PrimeraVez) -> Unit) {
+    when (this) {
+        is DelDedo.MandarPin -> enviarPin(pin, this)
+        is DelDedo.PrimeraVez -> if (!enviando) recordar(this)
+    }
+}
+
 /** «{nombre}» es el nombre de pila. */
 private fun textoDePrimeraVez(huella: HuellaDeLaSucursal) =
     "Hola, ${huella.nombre.trim().substringBefore(' ')}. Primera vez con tu huella en esta caja: escribe tu PIN"

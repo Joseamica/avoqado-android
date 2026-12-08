@@ -34,6 +34,9 @@ class TimeEntryRepository @Inject constructor(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val pinRegex = Regex("^\\d{4,10}$")
 
+    /** La sucursal de la sesión: la del dedo en el teclado del checador (hz:45c542ef:D1). */
+    val venueId: String? get() = secureStorage.venueId
+
     /** [huella]: el PIN viene de la cajita y sólo vale como esa persona (hz:45c542ef:D1). Sin ella, el cuerpo es el de siempre. */
     suspend fun identifyStaff(pin: String, huella: HuellaDelPin? = null): Result<StaffData> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue"))

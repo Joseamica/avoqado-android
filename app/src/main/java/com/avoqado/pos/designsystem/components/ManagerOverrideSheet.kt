@@ -18,6 +18,7 @@ import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.data.network.OverrideResult
 import com.avoqado.pos.dactilar.DelDedo
 import com.avoqado.pos.dactilar.TecladoConHuella
+import com.avoqado.pos.dactilar.alTeclado
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import kotlinx.coroutines.launch
 
@@ -150,13 +151,9 @@ fun ManagerOverrideSheet(
             TecladoConHuella(
                 venueId = venueId,
                 alDedo = { dedo ->
-                    when (dedo) {
-                        // El PIN de la cajita nunca se pinta: se manda tal cual, como si lo hubiera tecleado.
-                        is DelDedo.MandarPin -> enviarPin(dedo.pin, dedo)
-                        is DelDedo.PrimeraVez -> if (!isLoading) {
-                            primeraVez = dedo
-                            error = null
-                        }
+                    dedo.alTeclado(isLoading, enviarPin) {
+                        primeraVez = it
+                        error = null
                     }
                 },
                 pin = pin,

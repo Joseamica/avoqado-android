@@ -290,14 +290,16 @@ fun AvoqadoNavGraph(
                     encabezado = listOfNotNull("Pantalla bloqueada", secureStorageDelCandado.venueDisplayName).joinToString(" · "),
                     // «Cerrar sesión» del candado hace lo mismo que el de Más, con sus frenos y avisos aquí, visibles.
                     avisoDeSesion = sessionGuardMessage,
-                    onEntrar = { pin ->
+                    onEntrar = { pin, dedo ->
                         // Entró otra persona: el MISMO refresco de pestañas que «Cambiar usuario».
-                        if (candado.destapar(pin) == com.avoqado.pos.bloqueo.ResultadoDelDestape.ENTRO_OTRA_PERSONA) {
+                        if (candado.destapar(pin, dedo) == com.avoqado.pos.bloqueo.ResultadoDelDestape.ENTRO_OTRA_PERSONA) {
                             appState.refreshTabs()
                         }
                     },
                     onCerrarSesion = { appState.onLogout() },
                     onCerrarAviso = appState::clearSessionGuard,
+                    // hz:45c542ef:D1: el dedo de la sucursal de la sesión (la de antes de un relevo).
+                    venueId = secureStorageDelCandado.venueId,
                 )
             }
         }

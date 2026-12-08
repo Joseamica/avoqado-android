@@ -10,7 +10,11 @@ import org.junit.Assert.fail
  * Pedir la lista se queda colgado a propósito hasta [soltarLaLista]: si el aviso de un rechazo esperara esa descarga, la prueba no
  * terminaría.
  */
-internal class DedoDePrueba(private val venueId: String) {
+internal class DedoDePrueba(
+    private val venueId: String,
+    val huella: HuellaDeLaSucursal =
+        HuellaDeLaSucursal("sv-1", "st-1", "Persona Uno", "MANAGER", "rev-1", ParametrosDactilares.FORMATO, listOf("AQ==")),
+) {
     val almacen = AlmacenEnMemoria()
     val cajita = CajitaDePines(almacen)
     private val lista = CompletableDeferred<Boolean>()
@@ -18,10 +22,9 @@ internal class DedoDePrueba(private val venueId: String) {
         coEvery { it.pedirAhora(any(), any()) } coAnswers { lista.await() }
     }
     val dedoAPin = DedoAPin(cajita, sinc)
-    val huella = HuellaDeLaSucursal("sv-1", "st-1", "Persona Uno", "MANAGER", "rev-1", ParametrosDactilares.FORMATO, listOf("AQ=="))
 
     /** Lo que se le manda al SERVIDOR con el PIN de la cajita de esta persona. */
-    val suHuella = HuellaDelPin("sv-1", "rev-1")
+    val suHuella = HuellaDelPin(huella.staffVenueId, huella.revision)
 
     /** Puso el dedo y la caja todavía no tiene su PIN. */
     fun primeraVez() = dedoAPin.que(venueId, huella) as DelDedo.PrimeraVez

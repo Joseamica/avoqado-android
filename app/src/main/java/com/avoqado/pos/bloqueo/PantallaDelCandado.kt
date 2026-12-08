@@ -37,6 +37,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.dactilar.DelDedo
+import com.avoqado.pos.dactilar.Prioridad
+import com.avoqado.pos.dactilar.TecladoConHuella
+import com.avoqado.pos.dactilar.alTeclado
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -52,27 +56,37 @@ import kotlinx.coroutines.launch
 /**
  * El candado: teclado de PIN que se usa con el dedo o el mouse (en WINDOWS el teclado físico se descarta) y cabe en la ventana; si
  * es chica, se desplaza. «Cerrar sesión» siempre a la vista, con el aviso de su freno ([avisoDeSesion]) aquí mismo.
+ *
+ * hz:45c542ef:D1: con lector de huellas en [venueId], también escucha el dedo, por encima de cualquier otro teclado. El PIN que la caja
+ * tiene de esa persona se manda solo; en su «Primera vez», [onEntrar] recibe ese dedo junto con lo que teclee.
  */
 @Composable
 fun PantallaDelCandado(
     estado: EstadoDelCandado,
     encabezado: String,
     avisoDeSesion: String?,
-    onEntrar: suspend (String) -> Unit,
+    onEntrar: suspend (pin: String, dedo: DelDedo?) -> Unit,
     onCerrarSesion: () -> Unit,
     onCerrarAviso: () -> Unit,
+    venueId: String? = null,
 ) {
     var pin by remember { mutableStateOf("") }
+    // La «Primera vez» de quien puso el dedo: viaja con lo que teclee después (se queda hasta otro dedo).
+    var primeraVez by remember { mutableStateOf<DelDedo.PrimeraVez?>(null) }
     val scope = rememberCoroutineScope()
     val enEspera = estado.esperaSegundos > 0
-    // Con la espera de 3 PIN rechazados, dígitos y «Entrar» en gris con la cuenta regresiva; «Cerrar sesión» siempre activo.
-    val puedeEntrar = pin.length in 4..10 && !estado.enviando && !enEspera
+    // Con la espera de 3 PIN rechazados, dígitos, dedo y «Entrar» en gris con la cuenta regresiva; «Cerrar sesión» siempre activo.
+    val ocupado = estado.enviando || enEspera
+    val puedeEntrar = pin.length in 4..10 && !ocupado
+    val enviarPin: (String, DelDedo?) -> Unit = enviarPin@{ confirmado, dedo ->
+        if (ocupado) return@enviarPin
+        // Se manda el PIN que se confirmó y se borra de la pantalla en el mismo toque (como «Cambiar usuario»).
+        pin = ""
+        scope.launch { onEntrar(confirmado, dedo) }
+    }
     val entrar: () -> Unit = entrar@{
         if (!puedeEntrar) return@entrar
-        // Se manda el PIN que se confirmó y se borra de la pantalla en el mismo toque (como «Cambiar usuario»).
-        val confirmado = pin
-        pin = ""
-        scope.launch { onEntrar(confirmado) }
+        enviarPin(pin, primeraVez)
     }
     val loQueDice: @Composable () -> Unit = {
         Icon(
@@ -121,7 +135,10 @@ fun PantallaDelCandado(
                 )
             }
             Box(modifier = Modifier.alpha(if (enEspera) 0.38f else 1f)) {
-                PinPadView(
+                TecladoConHuella(
+                    venueId = venueId,
+                    prioridad = Prioridad.CANDADO,
+                    alDedo = { dedo -> dedo.alTeclado(ocupado, enviarPin) { primeraVez = it } },
                     pin = pin,
                     leerPin = { pin },
                     onPinChange = { if (!estado.enviando && !enEspera) pin = it },
