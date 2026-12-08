@@ -187,7 +187,7 @@ class TecladoConHuellaEnLaEscenaTest {
 
         val hola = "Hola, Persona. Primera vez con tu huella en esta caja: escribe tu PIN"
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(hola).fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(listOf<DelDedo>(DelDedo.PrimeraVez(persona)), dedos.toList())
+        assertEquals(listOf<DelDedo>(DelDedo.PrimeraVez(persona, caja.almacen.epoca())), dedos.toList())
         listOf("4", "3", "2", "1").forEach { onNodeWithText(it).performClick() }
         assertEquals("4321", pin.value)
         assertTrue(onAllNodesWithText(ponTuDedo).fetchSemanticsNodes().isEmpty(), "el «Hola» reemplaza a «Pon tu dedo»")

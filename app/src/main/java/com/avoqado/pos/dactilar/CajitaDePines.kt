@@ -26,6 +26,9 @@ sealed interface QuienEntro {
 class CajitaDePines @Inject constructor(private val almacen: AlmacenDactilar) {
     private val candado = Any()   // leer-cambiar-escribir de un mismo mapa, de uno en uno
 
+    /** La época del aparato ahora: se toma al poner el dedo y se pasa a [guardarSiEsSuyo]. */
+    fun epoca(): Long = almacen.epoca()
+
     /** El PIN guardado de esa persona, sólo si lo guardó para esta [revision] de su huella. */
     fun pinDe(venueId: String, staffVenueId: String, revision: String): String? = seguro(null) {
         leerMapa(venueId)[staffVenueId]?.takeIf { it.revision == revision }?.pin

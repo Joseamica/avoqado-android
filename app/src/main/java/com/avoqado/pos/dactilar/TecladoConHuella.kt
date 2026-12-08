@@ -37,10 +37,11 @@ interface DactilarEntryPoint {
  * - Al reconocer a alguien llama [alDedo] con lo que decidió [DedoAPin]: con `PrimeraVez` dice «Hola, {nombre}. Primera vez con tu
  *   huella en esta caja: escribe tu PIN» y deja teclear.
  * - Mientras está en pantalla quiere el dedo con [prioridad]; el candado usa [Prioridad.CANDADO].
+ * - [venueId] `null`: sólo el teclado de hoy, sin escuchar el dedo (un PIN que no puede viajar con huella).
  */
 @Composable
 fun TecladoConHuella(
-    venueId: String,
+    venueId: String?,
     prioridad: Prioridad = Prioridad.TECLADO,
     alDedo: (DelDedo) -> Unit,
     aviso: String?,
@@ -53,8 +54,10 @@ fun TecladoConHuella(
     onConfirmar: (() -> Unit)? = null,
 ) {
     val contexto = LocalContext.current
-    // Sin inyector (una vista previa, una prueba sin la app armada) es el teclado de hoy.
-    val dactilar = remember(contexto) {
+    // Sin inyector (una vista previa, una prueba sin la app armada) es el teclado de hoy; sin sucursal ni se busca el lector.
+    val sinDedo = venueId == null
+    val dactilar = remember(contexto, sinDedo) {
+        if (sinDedo) return@remember null
         runCatching {
             EntryPointAccessors.fromApplication(contexto.applicationContext, DactilarEntryPoint::class.java)
                 .let { it.escuchaDelDedo() to it.dedoAPin() }
@@ -70,7 +73,7 @@ fun TecladoConHuella(
 internal fun TecladoConHuella(
     escucha: EscuchaDelDedo?,
     dedoAPin: DedoAPin?,
-    venueId: String,
+    venueId: String?,
     prioridad: Prioridad = Prioridad.TECLADO,
     alDedo: (DelDedo) -> Unit,
     aviso: String?,
@@ -83,7 +86,7 @@ internal fun TecladoConHuella(
     onConfirmar: (() -> Unit)? = null,
 ) {
     var linea by remember { mutableStateOf(AvisoDelDedo.PON_TU_DEDO.texto) }
-    val disponible = if (escucha != null && dedoAPin != null) {
+    val disponible = if (escucha != null && dedoAPin != null && venueId != null) {
         val alDedoVigente by rememberUpdatedState(alDedo)
         LaunchedEffect(escucha, venueId, prioridad) {
             // El aviso y quien puso el dedo llegan en orden, en este mismo hilo: el «Hola» queda hasta el siguiente aviso.

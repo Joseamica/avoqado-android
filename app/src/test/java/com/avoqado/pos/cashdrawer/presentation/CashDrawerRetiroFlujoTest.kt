@@ -16,6 +16,9 @@ import com.avoqado.pos.core.data.network.OverrideResult
 import com.avoqado.pos.core.data.network.PermissionOverrideRepository
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.dactilar.DedoAPin
+import com.avoqado.pos.dactilar.DedoDePrueba
+import com.avoqado.pos.dactilar.DelDedo
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.SavedPrinter
@@ -122,8 +125,8 @@ class CashDrawerRetiroFlujoTest {
         scope.cancel()
     }
 
-    private fun vm(comprobantes: ComprobantesDeRetiroPorImprimir = store) =
-        CashDrawerViewModel(repo, printer, roles, ajustes, red, override, comprobantes, storage).also { pantallas += it }
+    private fun vm(comprobantes: ComprobantesDeRetiroPorImprimir = store, dedoAPin: DedoAPin? = null) =
+        CashDrawerViewModel(repo, printer, roles, ajustes, red, override, comprobantes, storage, dedoAPin).also { pantallas += it }
 
     private fun gerente() { conPermiso = true; rol = "MANAGER"; nombre = "Daniel" }
 
@@ -747,18 +750,80 @@ class CashDrawerRetiroFlujoTest {
         assertFalse(vm.retiroReimpreso.value)
     }
 
+    // MARK: - El dedo en «Autorizar retiro» (hz:45c542ef:D1)
+
+    private val dedo = DedoDePrueba(VENUE_ID)
+    private val suMensaje = "No pude usar tu huella: escribe tu PIN"
+
+    /** El cajero confirma un retiro de $5,000.00 y el gerente pone su dedo (y, si es «Primera vez», teclea [pin]). */
+    private fun autorizarCon(pin: String, d: DelDedo, contesta: OverrideResult): Pair<CashDrawerViewModel, OverrideResult> {
+        coEvery { override.requestToken(any(), any(), any(), any(), any()) } returns contesta
+        val vm = vm(dedoAPin = dedo.dedoAPin)
+        vm.tocarRetiro()
+        vm.confirmarRetiro(500_000, "Bajada")
+        return vm to runBlocking { vm.teclearPinDelRetiro(pin, d) }
+    }
+
     @Test
-    fun `con paraStaffVenueId lo manda, sin él el retiro pide el PIN como hoy`() {
+    fun `PrimeraVez con el PIN de otra persona entra esa persona y no guarda`() {
+        val (_, r) = autorizarCon("5555", dedo.primeraVez(), OverrideResult.Granted("tok-1", "Otra persona", "sv-otra"))
+
+        assertTrue(r is OverrideResult.Granted)
+        coVerify { override.requestToken(VENUE_ID, "5555", "cash-drawer:pay-out", any(), null) }   // lo tecleado va sin huella
+        coVerify { repo.addPayOut(500_000, "Bajada", any(), "tok-1", any()) }
+        assertNull(dedo.guardado())
+    }
+
+    @Test
+    fun `PrimeraVez con su PIN guarda`() {
+        autorizarCon("1234", dedo.primeraVez(), OverrideResult.Granted("tok-1", "Persona", "sv-1"))
+
+        assertEquals("1234", dedo.guardado())
+    }
+
+    /** El aviso sale sin esperar la lista de la sucursal (que aquí no contesta nunca), y el retiro no sale. */
+    @Test
+    fun `MandarPin con HUELLA_PIN_VIEJO quita de la cajita y avisa`() {
+        val mandar = dedo.conPinGuardado("4321")
+
+        val (vm, r) = autorizarCon(mandar.pin, mandar, OverrideResult.Failed(suMensaje, DedoAPin.HUELLA_PIN_VIEJO))
+
+        assertEquals(OverrideResult.Failed(suMensaje, DedoAPin.HUELLA_PIN_VIEJO), r)
+        assertTrue("el teclado sigue abierto", vm.retiro.value is RetiroUi.PidiendoPin)
+        dedo.esperarQueSeQuite()
+        coVerify(timeout = 5_000) { dedo.sinc.pedirAhora(VENUE_ID, true) }
+        coVerify(exactly = 0) { repo.addPayOut(any(), any(), any(), any(), any()) }
+        dedo.soltarLaLista()
+    }
+
+    @Test
+    fun `401, 403, 429 y sin red no tocan la cajita`() {
+        val mandar = dedo.conPinGuardado("4321")
+        for (fallo in listOf(
+            OverrideResult.WrongPin,
+            OverrideResult.Insufficient,
+            OverrideResult.TooManyAttempts,
+            OverrideResult.Failed("Sin conexión"),
+        )) {
+            assertEquals(fallo, autorizarCon(mandar.pin, mandar, fallo).second)
+        }
+
+        assertEquals("4321", dedo.guardado())
+        coVerify(exactly = 0) { dedo.sinc.pedirAhora(any(), any()) }
+    }
+
+    @Test
+    fun `MandarPin manda la huella con su revisión, sin dedo el retiro pide el PIN como hoy`() {
         coEvery { override.requestToken(any(), any(), any(), any(), any()) } returns OverrideResult.Granted("tok-1", "Daniel", "sv-9")
-        val vm = vm()
+        val vm = vm(dedoAPin = dedo.dedoAPin)
         vm.tocarRetiro()
         val h = hoja(vm)
         vm.confirmarRetiro(500_000, "Bajada")
-        val huella = com.avoqado.pos.dactilar.HuellaDelPin("csv0000000000000000000001", "crv0000000000000000000001")
+        val mandar = dedo.conPinGuardado("1234")
 
-        runBlocking { vm.teclearPinDelRetiro("1234", huella) }
+        runBlocking { vm.teclearPinDelRetiro(mandar.pin, mandar) }
 
-        coVerify { override.requestToken(VENUE_ID, "1234", "cash-drawer:pay-out", "pay-out:${h.localId}:500000", huella) }
+        coVerify { override.requestToken(VENUE_ID, "1234", "cash-drawer:pay-out", "pay-out:${h.localId}:500000", dedo.suHuella) }
         val vm2 = vm()
         vm2.tocarRetiro()
         val h2 = hoja(vm2)

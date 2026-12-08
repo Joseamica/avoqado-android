@@ -16,8 +16,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.data.network.OverrideResult
+import com.avoqado.pos.dactilar.DelDedo
+import com.avoqado.pos.dactilar.TecladoConHuella
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
-import com.avoqado.pos.timeclock.presentation.PinPadView
 import kotlinx.coroutines.launch
 
 /**
@@ -46,6 +47,21 @@ fun ManagerOverrideSheet(
     /** El texto bajo el título. Por omisión, «Para <acción>…»; el retiro pasa el suyo («Retiro de $X · concepto…»). */
     description: String = prompt.contexto?.let { "$it. Pide a un encargado su código." }
         ?: "Para ${prompt.actionLabel}. Pide a un encargado su código.",
+) = ManagerOverrideSheet(prompt, venueId = null, onSubmit = { pin, _ -> onSubmit(pin) }, onDismiss, title, description)
+
+/**
+ * El mismo teclado, que además escucha el dedo del encargado en [venueId] (hz:45c542ef:D1): si la caja ya tiene su PIN, se manda
+ * solo; si es su «Primera vez», teclea su PIN y [onSubmit] lo recibe junto con ese dedo. `null` = sólo PIN, como el de arriba.
+ */
+@Composable
+fun ManagerOverrideSheet(
+    prompt: ManagerOverrideCoordinator.Prompt,
+    venueId: String?,
+    onSubmit: suspend (pin: String, dedo: DelDedo?) -> OverrideResult,
+    onDismiss: () -> Unit,
+    title: String = "Se necesita autorización",
+    description: String = prompt.contexto?.let { "$it. Pide a un encargado su código." }
+        ?: "Para ${prompt.actionLabel}. Pide a un encargado su código.",
 ) {
     // 🔴 Keyed por el teclado, no por el slot de composición.
     //
@@ -58,18 +74,17 @@ fun ManagerOverrideSheet(
     var pin by remember(prompt.id) { mutableStateOf("") }
     var error by remember(prompt.id) { mutableStateOf<String?>(null) }
     var isLoading by remember(prompt.id) { mutableStateOf(false) }
+    // La «Primera vez» de quien puso el dedo: viaja con lo que teclee después, en ESTE teclado.
+    var primeraVez by remember(prompt.id) { mutableStateOf<DelDedo.PrimeraVez?>(null) }
     val scope = rememberCoroutineScope()
-    // hz:6ee38407:D3: lo mismo para el botón «Autorizar» y para Enter.
-    val autorizar: () -> Unit = autorizar@{
-        // 🔴 Se marca ANTES del `launch`: dos toques en el mismo cuadro (antes de que el botón se pinte deshabilitado)
-        // pedían dos autorizaciones con el mismo PIN.
-        if (isLoading || pin.length !in 4..10) return@autorizar
+    // 🔴 Se marca ANTES del `launch`: dos toques en el mismo cuadro (antes de que el botón se pinte deshabilitado), o un toque y
+    // un dedo, pedían dos autorizaciones.
+    val enviarPin: (String, DelDedo?) -> Unit = enviarPin@{ confirmado, dedo ->
+        if (isLoading) return@enviarPin
         isLoading = true
-        // hz:6ee38407:D3 (Codex r4 #2): se manda el PIN que se confirmó, no el que haya cuando arranque la corrutina.
-        val confirmado = pin
         scope.launch {
             error = null
-            val result = onSubmit(confirmado)
+            val result = onSubmit(confirmado, dedo)
             isLoading = false
             when (result) {
                 // El coordinator cierra el diálogo, pero el código
@@ -99,6 +114,11 @@ fun ManagerOverrideSheet(
             }
         }
     }
+    // hz:6ee38407:D3: lo mismo para el botón «Autorizar» y para Enter. Se manda el PIN que se confirmó (Codex r4 #2).
+    val autorizar: () -> Unit = autorizar@{
+        if (pin.length !in 4..10) return@autorizar
+        enviarPin(pin, primeraVez)
+    }
 
     AvoqadoDialog(
         title = title,
@@ -127,7 +147,18 @@ fun ManagerOverrideSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
         ) {
-            PinPadView(
+            TecladoConHuella(
+                venueId = venueId,
+                alDedo = { dedo ->
+                    when (dedo) {
+                        // El PIN de la cajita nunca se pinta: se manda tal cual, como si lo hubiera tecleado.
+                        is DelDedo.MandarPin -> enviarPin(dedo.pin, dedo)
+                        is DelDedo.PrimeraVez -> if (!isLoading) {
+                            primeraVez = dedo
+                            error = null
+                        }
+                    }
+                },
                 pin = pin,
                 leerPin = { pin },
                 // hz:6ee38407:D3: mientras se manda el PIN, no cambia (teclado ni dedo).

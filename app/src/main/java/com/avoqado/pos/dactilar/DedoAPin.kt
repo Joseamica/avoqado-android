@@ -1,6 +1,9 @@
 package com.avoqado.pos.dactilar
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
@@ -11,9 +14,15 @@ sealed interface DelDedo {
         override fun toString() = "MandarPin(huella=$huella)"   // el PIN no sale ni por accidente
     }
 
-    /** Primera vez con su dedo en esta caja: teclea su PIN, y si el SERVIDOR dice que es suyo se guarda en la cajita. */
-    data class PrimeraVez(val huella: HuellaDeLaSucursal) : DelDedo
+    /**
+     * Primera vez con su dedo en esta caja: teclea su PIN, y si el SERVIDOR dice que es suyo se guarda en la cajita. [epoca] es la del
+     * aparato cuando puso el dedo (nunca la generación de la sesión: `saveLogin` la sube en cada relevo y tiraría el PIN).
+     */
+    data class PrimeraVez(val huella: HuellaDeLaSucursal, val epoca: Long) : DelDedo
 }
+
+/** La huella que viaja con el PIN: sólo la de un PIN de la cajita. Con «Primera vez» lo tecleado va sin ella (entra quien diga el PIN). */
+fun DelDedo?.huellaDelPin(): HuellaDelPin? = (this as? DelDedo.MandarPin)?.huella?.paraElPin()
 
 /**
  * Decide qué PIN manda el dedo de una persona en esta caja (hz:45c542ef:D1): el de la cajita, si lo guardó para esta revisión de su
@@ -25,7 +34,24 @@ class DedoAPin @Inject constructor(
     private val sincronizador: SincronizadorDeHuellas,
 ) {
     fun que(venueId: String, h: HuellaDeLaSucursal): DelDedo =
-        cajita.pinDe(venueId, h.staffVenueId, h.revision)?.let { DelDedo.MandarPin(it, h) } ?: DelDedo.PrimeraVez(h)
+        cajita.pinDe(venueId, h.staffVenueId, h.revision)?.let { DelDedo.MandarPin(it, h) } ?: DelDedo.PrimeraVez(h, cajita.epoca())
+
+    /**
+     * Lo que se hace con la respuesta del SERVIDOR a un PIN que trajo dedo, igual en «Cambiar usuario» y en la autorización:
+     * - «Primera vez» y entró alguien: se guarda [pin] si [entro] es la persona del dedo, con la época de cuando lo puso. Se guarda
+     *   aunque la hoja ya se esté cerrando (al autorizar o al entrar, la hoja se va sola).
+     * - Un PIN de la cajita con `HUELLA_PIN_VIEJO`: [rechazado] corre en [alcance], así el aviso no espera la lista de la sucursal.
+     * Cualquier otra respuesta (401, 403, 429, sin red…) no toca la cajita.
+     */
+    suspend fun alContestar(venueId: String, dedo: DelDedo?, pin: String, entro: QuienEntro?, code: String?, alcance: CoroutineScope) {
+        when (dedo) {
+            is DelDedo.PrimeraVez -> if (entro != null) {
+                withContext(Dispatchers.IO + NonCancellable) { cajita.guardarSiEsSuyo(venueId, dedo.huella, pin, entro, dedo.epoca) }
+            }
+            is DelDedo.MandarPin -> if (code == HUELLA_PIN_VIEJO) alcance.launch { rechazado(venueId, dedo.huella, code) }
+            null -> Unit
+        }
+    }
 
     /** Sólo el PIN de la revisión [h] que se mandó: un rechazo tardío de la huella vieja no borra el de la nueva. */
     suspend fun rechazado(venueId: String, h: HuellaDeLaSucursal, code: String) {

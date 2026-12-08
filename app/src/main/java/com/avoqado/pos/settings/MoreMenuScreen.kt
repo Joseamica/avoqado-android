@@ -1320,7 +1320,8 @@ fun MoreMenuScreen(
     // Cambiar de usuario con PIN
     if (showSwitchUser) {
         SwitchUserSheet(
-            onSubmit = { pin -> viewModel.switchUser(pin) },
+            venueId = viewModel.currentVenueId,
+            onSubmit = { pin, dedo -> viewModel.switchUser(pin, dedo) },
             onSuccess = { result ->
                 showSwitchUser = false
                 // Reiniciar la navegación es lo que hace que la UI se repinte con los permisos de

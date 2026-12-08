@@ -61,10 +61,10 @@ class DedoAPinTest {
 
     @Test fun `sin PIN guardado es PrimeraVez`() {
         val h = huella()
-        assertEquals(DelDedo.PrimeraVez(h), dedo.que(v1, h))
+        assertEquals(DelDedo.PrimeraVez(h, almacen.epoca()), dedo.que(v1, h))
 
         guardarPin(huella(revision = "rev-vieja"))
-        assertEquals("el PIN de otra revisión de su huella no se manda", DelDedo.PrimeraVez(h), dedo.que(v1, h))
+        assertEquals("el PIN de otra revisión de su huella no se manda", DelDedo.PrimeraVez(h, almacen.epoca()), dedo.que(v1, h))
     }
 
     @Test fun `rechazado lo quita`() = runBlocking {
@@ -76,7 +76,7 @@ class DedoAPinTest {
         dedo.rechazado(v1, h, DedoAPin.HUELLA_PIN_VIEJO)
 
         assertNull(cajita.pinDe(v1, "sv-1", "rev-1"))
-        assertEquals("la próxima vez es «Primera vez»", DelDedo.PrimeraVez(h), dedo.que(v1, h))
+        assertEquals("la próxima vez es «Primera vez»", DelDedo.PrimeraVez(h, almacen.epoca()), dedo.que(v1, h))
         assertEquals("y la caja pide la lista de la sucursal sin esperar", "/api/v1/mobile/venues/v1/dactilar?version=0", s.pedido().path)
     }
 

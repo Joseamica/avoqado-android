@@ -1,6 +1,11 @@
 package com.avoqado.pos.core.data.network
 
+import com.avoqado.pos.dactilar.DedoAPin
+import com.avoqado.pos.dactilar.DedoDePrueba
+import com.avoqado.pos.dactilar.DelDedo
+import com.avoqado.pos.dactilar.HuellaDelPin
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -10,6 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.inject.Provider
 import kotlin.concurrent.thread
 
 /**
@@ -31,7 +37,8 @@ class ManagerOverrideCoordinatorTest {
     private class TestCoordinator(
         repository: PermissionOverrideRepository,
         override val promptTimeoutMs: Long = 30_000L,
-    ) : ManagerOverrideCoordinator(repository)
+        dedoAPin: DedoAPin? = null,
+    ) : ManagerOverrideCoordinator(repository, dedoAPin?.let { d -> Provider { d } })
 
     private fun repoReturning(vararg results: OverrideResult): PermissionOverrideRepository {
         val repo = mockk<PermissionOverrideRepository>()
@@ -416,6 +423,115 @@ class ManagerOverrideCoordinatorTest {
         )
     }
 
+    // MARK: - El dedo en la autorización (hz:45c542ef:D1)
+
+    private val dedo = DedoDePrueba("venue_1")
+    private val suMensaje = "No pude usar tu huella: escribe tu PIN"
+
+    /** Abre el teclado con [permiso] (y su [llave]), manda [pin] con [d] y lo cierra si no autorizó. */
+    private fun autorizarCon(
+        coordinator: ManagerOverrideCoordinator,
+        pin: String,
+        d: DelDedo?,
+        permiso: String = "orders:merge",
+        llave: String? = null,
+    ): OverrideResult {
+        val listo = CountDownLatch(1)
+        thread { runBlocking { coordinator.preauthorize(permiso, llave) }; listo.countDown() }
+        val id = coordinator.esperarTeclado().id
+        val r = runBlocking { coordinator.submitPin("venue_1", pin, id, d) }
+        if (r !is OverrideResult.Granted) coordinator.cancel(id)
+        assertTrue(listo.await(3, TimeUnit.SECONDS))
+        return r
+    }
+
+    private fun repoQueContesta(vararg r: OverrideResult): Pair<PermissionOverrideRepository, MutableList<HuellaDelPin?>> {
+        val repo = mockk<PermissionOverrideRepository>()
+        val huellas = mutableListOf<HuellaDelPin?>()
+        var i = 0
+        coEvery { repo.requestToken(any(), any(), any(), any(), any()) } answers {
+            huellas.add(arg(4))
+            r[minOf(i++, r.size - 1)]
+        }
+        return repo to huellas
+    }
+
+    @Test
+    fun `PrimeraVez con el PIN de otra persona entra esa persona y no guarda`() {
+        val (repo, huellas) = repoQueContesta(OverrideResult.Granted("tok", "Otra", "sv-otra"))
+        val primera = dedo.primeraVez()
+
+        val r = autorizarCon(TestCoordinator(repo, dedoAPin = dedo.dedoAPin), "5555", primera)
+
+        assertTrue(r is OverrideResult.Granted)
+        assertEquals("lo tecleado va sin huella: autoriza quien diga el PIN", listOf<HuellaDelPin?>(null), huellas)
+        assertNull(dedo.guardado())
+    }
+
+    @Test
+    fun `PrimeraVez con su PIN guarda`() {
+        val (repo, _) = repoQueContesta(OverrideResult.Granted("tok", "Persona", "sv-1"))
+
+        autorizarCon(TestCoordinator(repo, dedoAPin = dedo.dedoAPin), "1234", dedo.primeraVez())
+
+        assertEquals("1234", dedo.guardado())
+    }
+
+    /** Un SERVIDOR viejo no dice quién autorizó: no se sabe si el PIN es de la persona del dedo, así que no se guarda. */
+    @Test
+    fun `PrimeraVez sin authorizedById no guarda`() {
+        val (repo, _) = repoQueContesta(OverrideResult.Granted("tok", "Persona"))
+
+        autorizarCon(TestCoordinator(repo, dedoAPin = dedo.dedoAPin), "1234", dedo.primeraVez())
+
+        assertNull(dedo.guardado())
+    }
+
+    /** Con el mismo grupo y la misma llave de operación que un PIN tecleado; sólo cambia de quién es el PIN. */
+    @Test
+    fun `MandarPin manda la huella con su revisión`() {
+        val repo = mockk<PermissionOverrideRepository>()
+        coEvery { repo.requestToken(any(), any(), any(), any(), any()) } returns OverrideResult.Granted("tok", "Persona", "sv-1")
+        val mandar = dedo.conPinGuardado("4321")
+
+        val r = autorizarCon(TestCoordinator(repo, dedoAPin = dedo.dedoAPin), mandar.pin, mandar, "discounts:apply", "descuento:c:d:1000")
+
+        coVerify(exactly = 1) { repo.requestToken("venue_1", "4321", "discounts:apply", "descuento:c:d:1000", dedo.suHuella) }
+        assertEquals("sv-1", (r as OverrideResult.Granted).authorizedById)
+    }
+
+    /** El aviso sale sin esperar la lista de la sucursal (que aquí no contesta nunca). */
+    @Test
+    fun `MandarPin con HUELLA_PIN_VIEJO quita de la cajita y avisa`() {
+        val (repo, _) = repoQueContesta(OverrideResult.Failed(suMensaje, DedoAPin.HUELLA_PIN_VIEJO))
+        val mandar = dedo.conPinGuardado("4321")
+
+        val r = autorizarCon(TestCoordinator(repo, dedoAPin = dedo.dedoAPin), mandar.pin, mandar)
+
+        assertEquals(OverrideResult.Failed(suMensaje, DedoAPin.HUELLA_PIN_VIEJO), r)
+        dedo.esperarQueSeQuite()
+        coVerify(timeout = 5_000) { dedo.sinc.pedirAhora("venue_1", true) }
+        dedo.soltarLaLista()
+    }
+
+    @Test
+    fun `401, 403, 429 y sin red no tocan la cajita`() {
+        val mandar = dedo.conPinGuardado("4321")
+        for (fallo in listOf(
+            OverrideResult.WrongPin,
+            OverrideResult.Insufficient,
+            OverrideResult.TooManyAttempts,
+            OverrideResult.Failed("Sin conexión"),
+        )) {
+            val (repo, _) = repoQueContesta(fallo)
+
+            assertEquals(fallo, autorizarCon(TestCoordinator(repo, dedoAPin = dedo.dedoAPin), mandar.pin, mandar))
+        }
+
+        assertEquals("4321", dedo.guardado())
+        coVerify(exactly = 0) { dedo.sinc.pedirAhora(any(), any()) }
+    }
+
     @Test
     fun `con paraStaffVenueId lo manda al repositorio y el Granted trae authorizedById`() {
         val repo = mockk<PermissionOverrideRepository>()
@@ -425,14 +541,14 @@ class ManagerOverrideCoordinatorTest {
             OverrideResult.Granted("tok", "Laura", "sv-7")
         }
         val coordinator = TestCoordinator(repo)
-        val huella = com.avoqado.pos.dactilar.HuellaDelPin("csv0000000000000000000001", "crv0000000000000000000001")
+        val mandar = dedo.conPinGuardado("1234")
         val listo = CountDownLatch(1)
         thread { coordinator.awaitToken("orders:merge"); listo.countDown() }
         coordinator.esperarTeclado()
-        val resultado = runBlocking { coordinator.submitPin("venue_1", "1234", huella = huella) }
+        val resultado = runBlocking { coordinator.submitPin("venue_1", "1234", dedo = mandar) }
         assertTrue(listo.await(3, TimeUnit.SECONDS))
 
-        assertEquals(listOf<com.avoqado.pos.dactilar.HuellaDelPin?>(huella), huellas)
+        assertEquals(listOf<HuellaDelPin?>(dedo.suHuella), huellas)
         assertEquals("sv-7", (resultado as OverrideResult.Granted).authorizedById)
     }
 }

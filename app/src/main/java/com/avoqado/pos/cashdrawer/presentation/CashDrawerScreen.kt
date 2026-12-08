@@ -389,7 +389,8 @@ private fun RetiroDeCaja(viewModel: CashDrawerViewModel) {
         ManagerOverrideSheet(
             // El gerente ve QUÉ autoriza («Retiro de $5,000.00 · Bajada»): no firma en blanco.
             prompt = ManagerOverrideCoordinator.Prompt(id = p.hashCode().toLong(), permission = PERMISO_RETIRAR, actionLabel = p.etiqueta),
-            onSubmit = { pin -> viewModel.teclearPinDelRetiro(pin) },
+            venueId = viewModel.venueId,
+            onSubmit = { pin, dedo -> viewModel.teclearPinDelRetiro(pin, dedo) },
             onDismiss = { viewModel.cancelarPin() },
             title = "Autorizar retiro",
             description = "${p.etiqueta}. Pide a un encargado su código.",
