@@ -211,11 +211,6 @@ data class CartState(
      * se queda sin productos). El PIN que llega con otra generación ya no es de esta venta: no se pone.
      */
     val generacionDelPinDeCuenta: Int = 0,
-    /**
-     * D9 (hz:cf6cbc51:D9, founder «A»): el PIN de cuenta se soltó porque el SERVIDOR borró sin dinero la venta que lo gastó. Sólo así
-     * «Cobrar» pide ahí mismo el del gerente; en lo demás (carrito restaurado, otra sesión) sigue el aviso de quitar y volver a poner.
-     */
-    val pinGastadoAlAnular: Boolean = false,
 ) {
     /** La venta para la máquina de efectivo (Codex código r1 #2): sobrevive a «Restaurar» la copia guardada. */
     val llaveParaLaMaquina: String get() = llaveDeLaMaquina ?: identidadDeVenta
@@ -310,7 +305,6 @@ data class CartState(
         reservationId = if (restantes.isEmpty()) null else reservationId,
         autorizacionDeCuenta = if (restantes.isEmpty()) null else autorizacionDeCuenta,
         generacionDelPinDeCuenta = generacionDelPinDeCuenta + if (restantes.isEmpty() && items.isNotEmpty()) 1 else 0,
-        pinGastadoAlAnular = pinGastadoAlAnular && restantes.isNotEmpty(),
     )
 
     /**
@@ -981,9 +975,8 @@ class CartViewModel @Inject constructor(
         }
     fun abrirCobro() {
         cobroAbierto = true
-        // D9 (Codex r4 #1): la marca sólo vale para el «Cobrar» que sigue a la anulación; abrir otro cobro (otra venta, otra
-        // orden que pudo quedar viva) la borra y lo que siga vuelve al aviso de quitar y volver a poner.
-        if (_cartState.value.pinGastadoAlAnular) _cartState.update { it.copy(pinGastadoAlAnular = false) }
+        // D9 (Codex r4 #1): abrir otro cobro (otra orden que pudo quedar viva) acaba con el PIN por pedir de la venta anulada.
+        carritoAlSoltarPin = null
     }
 
     /** Un carrito que se va con el cobro abierto no deja la caja «sin reposo» para siempre (bloqueo de pantalla, hz:5e806e4b). */
@@ -2477,7 +2470,6 @@ class CartViewModel @Inject constructor(
                 orderDiscountReason = motivo?.motivo?.takeIf { discount != null },
                 orderDiscountReasonComment = motivo?.comentario?.takeIf { discount != null },
                 autorizacionDeCuenta = autorizacion,
-                pinGastadoAlAnular = false,
             )
         }
         // D2: quitar un manual (o cupón) que estaba antes deja lugar al del cliente, si no se le quitó en esta venta.
@@ -2551,7 +2543,8 @@ class CartViewModel @Inject constructor(
             // D9: al cobrar sólo faltaba el PIN; el descuento (su motivo, su monto) se queda como está, si sigue siendo ése. El cobro
             // no sigue solo (Codex D9 r1 #4 a #6): la cajera toca «Cobrar» otra vez y pasa por todas las puertas con la venta de ahora.
             if (_cartState.value.orderDiscount != discount) return@launch
-            _cartState.update { it.copy(autorizacionDeCuenta = autorizacion, pinGastadoAlAnular = false) }
+            _cartState.update { it.copy(autorizacionDeCuenta = autorizacion) }
+            carritoAlSoltarPin = null
         }
         return true
     }
@@ -2560,10 +2553,23 @@ class CartViewModel @Inject constructor(
      * D9 (hz:cf6cbc51:D9): el cobro se cerró sin cobrar y su orden ya había nacido con este PIN: el SERVIDOR lo gastó (también si se
      * anuló). Se suelta por el camino de D21 (sin PIN y la generación +1) y el siguiente «Cobrar» lo pide otra vez. Sólo ESE token.
      */
-    fun soltarPinDeCuentaGastado(token: String) = _cartState.update {
-        if (it.autorizacionDeCuenta?.token != token) it
-        else it.copy(autorizacionDeCuenta = null, generacionDelPinDeCuenta = it.generacionDelPinDeCuenta + 1, pinGastadoAlAnular = true)
+    fun soltarPinDeCuentaGastado(token: String) {
+        if (_cartState.value.autorizacionDeCuenta?.token != token) return
+        _cartState.update { it.copy(autorizacionDeCuenta = null, generacionDelPinDeCuenta = it.generacionDelPinDeCuenta + 1) }
+        // Copia propia de los renglones: si alguno cambiara por dentro, la comparación falla y se queda el aviso (lado seguro).
+        carritoAlSoltarPin = _cartState.value.let { it.copy(items = it.items.map { item -> item.copy() }) }
     }
+
+    /**
+     * D9 (founder «A»; Codex r3 a r5: una marca que había que borrar camino por camino sobrevivía a otros que crean una venta): el
+     * carrito TAL CUAL quedó al soltar el PIN gastado. «Cobrar» pide ahí mismo el del gerente sólo si el carrito sigue idéntico y no
+     * se abrió ningún cobro desde entonces ([abrirCobro]); cualquier cambio (cantidad, premio, cliente, descuento, «Pagar después»)
+     * vuelve al aviso de quitar y volver a poner. No viaja con el carrito guardado ni con su foto.
+     */
+    private var carritoAlSoltarPin: CartState? = null
+
+    /** D9: «Cobrar» pediría ahí mismo el PIN del gerente (para las pruebas). */
+    internal val pidePinAlCobrar: Boolean get() = carritoAlSoltarPin?.let { it == _cartState.value } == true
 
     fun setOrderNote(note: String?) {
         if (cobroLoImpide()) return
@@ -3406,8 +3412,6 @@ class CartViewModel @Inject constructor(
                     // Ponerle cliente a una venta sin cliente lo conserva (límite declarado A5 de la promesa).
                     autorizacionDeCuenta = e.autorizacionDeCuenta.takeIf { previous == null },
                     generacionDelPinDeCuenta = e.generacionDelPinDeCuenta + if (previous != null) 1 else 0,
-                    // D9 (Codex r3 #2): la venta de otro cliente ya no es la anulada: vuelve al aviso de quitar y volver a poner.
-                    pinGastadoAlAnular = e.pinGastadoAlAnular && previous == null,
                 )
             }
             // 🔴 El premio es de UN cliente: con otro, el servidor no lo aplica y el carrito ya
@@ -3476,7 +3480,7 @@ class CartViewModel @Inject constructor(
         val estado = _cartState.value
         if (estado.descuentoDeCuentaPideGerente(puedeAplicarDescuentos())) {
             val descuento = estado.orderDiscount
-            if (descuento == null || !estado.pinGastadoAlAnular ||
+            if (descuento == null || !pidePinAlCobrar ||
                 !pedirPinDelDescuentoDeCuenta(descuento, motivo = null, alCobrar = true)
             ) {
                 _avisoDeDescuento.value = DESCUENTO_DE_CUENTA_PIDE_GERENTE

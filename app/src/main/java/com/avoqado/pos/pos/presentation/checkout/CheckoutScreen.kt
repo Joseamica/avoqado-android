@@ -1508,7 +1508,8 @@ fun CheckoutScreen(
                 motivosPorPedir = null
                 siguiente()
             },
-            onCancelar = { motivosPorPedir = null },
+            // D9 (Codex r5 #2): sin motivo no hay cobro: la tarjeta de regalo elegida no se queda para la siguiente venta.
+            onCancelar = { motivosPorPedir = null; tarjetaPreseleccionada = null },
         )
     }
     // f998c8: el motivo del ajuste de precio de un producto que ya estaba en el carrito.

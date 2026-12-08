@@ -673,12 +673,12 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         val vm = carrito().apply { addProduct(playera) }
         vm.applyOrderDiscount(diezPorCiento)
         vm.soltarPinDeCuentaGastado("tok-gerente")
-        assertTrue(vm.cartState.value.pinGastadoAlAnular)
+        assertTrue(vm.pidePinAlCobrar)
 
         vm.removeItem(vm.cartState.value.items.single().id)
         vm.addProduct(playera)
 
-        assertFalse(vm.cartState.value.pinGastadoAlAnular)
+        assertFalse(vm.pidePinAlCobrar)
         assertTrue(vm.cartState.value.descuentoDeCuentaPideGerente(conPermiso = false)) // D21 A3: el descuento se queda sin PIN
         assertTrue(vm.detenerCobroPorDescuentoDelCliente())
         assertEquals(DESCUENTO_DE_CUENTA_PIDE_GERENTE, vm.avisoDeDescuento.value)
@@ -695,7 +695,7 @@ class CartViewModelDescuentoDeCuentaConPinTest {
 
         vm.detenerCobroPorDescuentoDelCliente()
 
-        assertFalse(vm.cartState.value.pinGastadoAlAnular)
+        assertFalse(vm.pidePinAlCobrar)
         assertEquals("tok-otra-vez", vm.cartState.value.autorizacionQueViaja)
     }
 
@@ -709,7 +709,7 @@ class CartViewModelDescuentoDeCuentaConPinTest {
 
         vm.setSelectedCustomer("cli-luis", "Luis")
 
-        assertFalse(vm.cartState.value.pinGastadoAlAnular)
+        assertFalse(vm.pidePinAlCobrar)
         assertTrue(vm.detenerCobroPorDescuentoDelCliente())
         assertEquals(DESCUENTO_DE_CUENTA_PIDE_GERENTE, vm.avisoDeDescuento.value)
         coVerify(exactly = 1) { coordinador.preauthorize(any(), any(), any()) } // sólo el de tocar
@@ -725,7 +725,23 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         vm.abrirCobro() // p. ej. la venta salió sin el descuento (compra mínima) y su orden pudo quedar viva
         vm.cerrarCobro()
 
-        assertFalse(vm.cartState.value.pinGastadoAlAnular)
+        assertFalse(vm.pidePinAlCobrar)
+        assertTrue(vm.detenerCobroPorDescuentoDelCliente())
+        assertEquals(DESCUENTO_DE_CUENTA_PIDE_GERENTE, vm.avisoDeDescuento.value)
+        coVerify(exactly = 1) { coordinador.preauthorize(any(), any(), any()) } // sólo el de tocar
+    }
+
+    @Test
+    fun `D9 r5 1 - cualquier cambio del carrito tras soltar el PIN (cantidad o premio) vuelve al aviso`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera); addProduct(playera) }
+        vm.applyOrderDiscount(diezPorCiento)
+        vm.soltarPinDeCuentaGastado("tok-gerente")
+        assertTrue(vm.pidePinAlCobrar)
+
+        vm.addProduct(playera) // p. ej. baja y sube la cantidad, o quita un premio para volver a alcanzar el mínimo
+
+        assertFalse(vm.pidePinAlCobrar)
         assertTrue(vm.detenerCobroPorDescuentoDelCliente())
         assertEquals(DESCUENTO_DE_CUENTA_PIDE_GERENTE, vm.avisoDeDescuento.value)
         coVerify(exactly = 1) { coordinador.preauthorize(any(), any(), any()) } // sólo el de tocar
