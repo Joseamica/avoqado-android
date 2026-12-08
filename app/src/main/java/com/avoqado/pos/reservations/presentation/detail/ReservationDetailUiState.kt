@@ -25,7 +25,7 @@ data class ReservationDetailUiState(
     val notice: String? = null,
     /** «Marcar resuelto» que no salió: sin red en ámbar, un rechazo con su texto humanizado (nunca crudo). */
     val resolveNotice: com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow.Notice? = null,
-    /** «Reimprimir comanda» en camino. */
+    /** Una comanda de esta reserva va en camino en este aparato, la original o la reimpresión (Codex A4 #1): el botón se apaga. */
     val reprinting: Boolean = false,
 ) {
     /** D6: «Reimprimir comanda» en una reserva que ya llegó, con permiso de editar reservaciones. */

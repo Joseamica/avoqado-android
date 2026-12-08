@@ -43,6 +43,7 @@ class ReservationDetailViewModel @Inject constructor(
     private val productsRepository: ProductsRepository,
     savedStateHandle: SavedStateHandle,
     connectivity: ConnectivityMonitor,
+    private val comandasEnCamino: ComandasDeLlegadaEnCamino = ComandasDeLlegadaEnCamino(),
 ) : ViewModel() {
 
     private val reservationId: String = checkNotNull(savedStateHandle["reservationId"])
@@ -74,6 +75,20 @@ class ReservationDetailViewModel @Inject constructor(
         reload()
         viewModelScope.launch {
             repository.changes.collect { silentRefresh() }
+        }
+        // Codex A4 #6: el aviso de una hoja que se cerró a media escritura llega sin volver a pedir la reserva (la API pudo
+        // estar colgada; pedirla por el cliente general podría prender «Sin conexión» en la caja).
+        viewModelScope.launch {
+            repository.avisosDeHojas.collect { id ->
+                if (id != reservationId) return@collect
+                repository.tomarAviso(id)?.let { a ->
+                    _state.update { it.copy(error = a.texto, errorSinRed = a.sinRed, reservation = a.reserva ?: it.reservation) }
+                }
+            }
+        }
+        // Codex A4 #1: «Reimprimir comanda» va apagado mientras cualquier comanda de esta reserva va en camino en este aparato.
+        viewModelScope.launch {
+            comandasEnCamino.enCamino.collect { enCamino -> _state.update { it.copy(reprinting = reservationId in enCamino) } }
         }
     }
 
@@ -130,66 +145,83 @@ class ReservationDetailViewModel @Inject constructor(
         // on the same reservation (e.g. confirm + no-show racing).
         if (_state.value.pendingAction != null) return
         val before = _state.value.reservation
+        // Codex A4 #1: la comanda de la llegada toma su candado desde que se manda; si ya va una (la reimpresión), no sale otra.
+        val tomoLaComanda = action == ReservationAction.CHECK_IN && comandasEnCamino.tomar(reservationId)
         _state.update { it.copy(pendingAction = action, error = null, errorSinRed = false, justCompletedAction = null) }
         // D6 · B (Codex A2 #3): cerrar la hoja a media escritura no corta la respuesta: la comanda sale igual y el aviso pasa a la
         // ficha ([cerrado]). Lo acota el repositorio (un solo intento con su tope), como el cobro en `PaymentFlowViewModel`.
         viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
-            val r = repository.runAction(reservationId, action, payload)
-            val apiError = r.exceptionOrNull() as? ReservationApiException
-            if (
-                action == ReservationAction.RESCHEDULE &&
-                payload is ReservationRepository.ActionPayload.Reschedule &&
-                apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED"
-            ) {
-                val pregunta = buildString {
-                    append(apiError.message)
-                    apiError.preview?.let { append("\nOcupación: $it.") }
-                }
-                if (cerrado) {
-                    repository.dejarAviso(reservationId, ReservationRepository.Aviso(pregunta, sinRed = false))
-                } else {
-                    pendingOverCapacityReschedule = payload
-                    _overCapacityConfirmation.value = pregunta
-                }
-                _state.update { it.copy(reservation = before, pendingAction = null, error = null) }
-                return@launch
-            }
-            val aviso = r.exceptionOrNull() as? ReservationRepository.AvisoNeutro
-            _state.update { current ->
-                when {
-                    r.isSuccess -> {
-                        val updated = r.getOrNull() ?: before
-                        current.copy(reservation = updated, pendingAction = null, justCompletedAction = action)
+            try {
+                val r = repository.runAction(reservationId, action, payload)
+                val apiError = r.exceptionOrNull() as? ReservationApiException
+                if (
+                    action == ReservationAction.RESCHEDULE &&
+                    payload is ReservationRepository.ActionPayload.Reschedule &&
+                    apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED"
+                ) {
+                    val pregunta = buildString {
+                        append(apiError.message)
+                        apiError.preview?.let { append("\nOcupación: $it.") }
                     }
-                    // D6 · B: sin red, «Ya estaba así» (lo dijo el SERVIDOR) o «no sabemos si se guardó» son avisos, no errores: en
-                    // gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer (sólo para verla; no se deduce nada).
-                    aviso != null -> current.copy(
-                        reservation = (aviso as? ReservationRepository.AvisoConReserva)?.current ?: before,
-                        pendingAction = null,
-                        errorSinRed = true,
-                        error = aviso.message,
-                    )
-                    r.exceptionOrNull() is SesionSinRenovar -> current.copy(
-                        reservation = before,
-                        pendingAction = null,
-                        errorSinRed = !(r.exceptionOrNull() as SesionSinRenovar).motivo.startsWith("servidor:"),
-                        error = ServerErrorText.humanize(r.exceptionOrNull()),
-                    )
-                    else -> current.copy(
-                        reservation = before,
-                        pendingAction = null,
-                        error = ServerErrorText.humanize(r.exceptionOrNull(), "No se pudo completar la acción. Inténtalo de nuevo."),
-                    )
+                    if (cerrado) {
+                        repository.dejarAviso(reservationId, ReservationRepository.Aviso(pregunta, sinRed = false))
+                    } else {
+                        pendingOverCapacityReschedule = payload
+                        _overCapacityConfirmation.value = pregunta
+                    }
+                    _state.update { it.copy(reservation = before, pendingAction = null, error = null) }
+                    return@launch
                 }
-            }
-            if (r.isFailure && cerrado) {
-                _state.value.error?.let { repository.dejarAviso(reservationId, ReservationRepository.Aviso(it, _state.value.errorSinRed)) }
-            }
-            // Sólo con un `applied` real (o un SERVIDOR viejo sin `outcome`): «Ya estaba así» y la respuesta repetida de una llave
-            // que ya imprimió en este aparato (Codex A3 #2) no sacan otra comanda. Si no salió, está «Reimprimir comanda».
-            val marcada = r.getOrNull()
-            if (action == ReservationAction.CHECK_IN && marcada != null && marcada.outcome != ReservationRepository.REPETIDA) {
-                printCheckInComandas(marcada)
+                val aviso = r.exceptionOrNull() as? ReservationRepository.AvisoNeutro
+                // Codex A4 #7: la llegada quedó, pero su cuenta no se abrió: se dice en vez de «¡Cliente registrado!».
+                val sinCuenta = action == ReservationAction.CHECK_IN && r.getOrNull()?.orderError != null
+                _state.update { current ->
+                    when {
+                        sinCuenta -> current.copy(reservation = r.getOrNull(), pendingAction = null, error = LLEGADA_SIN_CUENTA)
+                        r.isSuccess -> {
+                            val updated = r.getOrNull() ?: before
+                            current.copy(reservation = updated, pendingAction = null, justCompletedAction = action)
+                        }
+                        // D6 · B: sin red, «Ya estaba así» (lo dijo el SERVIDOR) o «no sabemos si se guardó» son avisos, no errores: en
+                        // gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer (sólo para verla; no se deduce nada).
+                        aviso != null -> current.copy(
+                            reservation = (aviso as? ReservationRepository.AvisoConReserva)?.current ?: before,
+                            pendingAction = null,
+                            errorSinRed = true,
+                            error = aviso.message,
+                        )
+                        r.exceptionOrNull() is SesionSinRenovar -> current.copy(
+                            reservation = before,
+                            pendingAction = null,
+                            errorSinRed = !(r.exceptionOrNull() as SesionSinRenovar).motivo.startsWith("servidor:"),
+                            error = ServerErrorText.humanize(r.exceptionOrNull()),
+                        )
+                        else -> current.copy(
+                            reservation = before,
+                            pendingAction = null,
+                            error = ServerErrorText.humanize(r.exceptionOrNull(), "No se pudo completar la acción. Inténtalo de nuevo."),
+                        )
+                    }
+                }
+                if ((r.isFailure || sinCuenta) && cerrado) {
+                    _state.value.error?.let {
+                        val releida = (r.exceptionOrNull() as? ReservationRepository.AvisoConReserva)?.current
+                        repository.dejarAviso(reservationId, ReservationRepository.Aviso(it, _state.value.errorSinRed, releida))
+                    }
+                }
+                // Sólo con un `applied` real (o un SERVIDOR viejo sin `outcome`): «Ya estaba así» y la respuesta repetida de una llave
+                // que ya imprimió en este aparato (Codex A3 #2) no sacan otra comanda. Si no salió, está «Reimprimir comanda».
+                // Codex A4 #5: y sólo si la reserva es de la sucursal abierta; si cambiaron de sucursal mientras tanto, la comanda
+                // saldría en las impresoras de la otra: queda para «Reimprimir comanda».
+                val marcada = r.getOrNull()
+                if (
+                    tomoLaComanda && marcada != null && marcada.outcome != ReservationRepository.REPETIDA &&
+                    marcada.venueId == secureStorage.venueId
+                ) {
+                    printCheckInComandas(marcada)
+                }
+            } finally {
+                if (tomoLaComanda) comandasEnCamino.soltar(reservationId)
             }
         }
     }
@@ -246,10 +278,14 @@ class ReservationDetailViewModel @Inject constructor(
     fun reimprimirComanda() {
         val s = _state.value
         val reserva = s.reservation ?: return
-        if (!s.canReprint || s.reprinting) return
+        if (!s.canReprint || !comandasEnCamino.tomar(reservationId)) return
         _state.update { it.copy(reprinting = true, notice = null, error = null, errorSinRed = false) }
         viewModelScope.launch {
-            val salio = printCheckInComandas(reserva, reimpresion = true)
+            val salio = try {
+                printCheckInComandas(reserva, reimpresion = true)
+            } finally {
+                comandasEnCamino.soltar(reservationId)
+            }
             _state.update {
                 when (salio) {
                     true -> it.copy(reprinting = false, notice = COMANDA_REIMPRESA)
@@ -277,13 +313,19 @@ class ReservationDetailViewModel @Inject constructor(
         try {
             val venueId = secureStorage.venueId ?: return null
 
-            printConfigRepository.refresh(venueId)
-            val cfg = printConfigRepository.getCurrentConfig()
+            // Codex A4 #6: la reimpresión usa la configuración y el catálogo que ya tiene el aparato, sin pedirlos a la red (con
+            // la API colgada esperaba sin tope y podía prender «Sin conexión» en la caja).
+            val cfg = if (reimpresion) {
+                printConfigRepository.savedConfig(venueId)
+            } else {
+                printConfigRepository.refresh(venueId)
+                printConfigRepository.getCurrentConfig()
+            }
             if (cfg.stations.none { it.active }) return null
 
             // Warm the product cache so categoryId resolves below; safe no-op if already loaded,
             // and if it fails/stays empty the mapper falls back to the venue default station.
-            productsRepository.fetchProducts(venueId)
+            if (!reimpresion) productsRepository.fetchProducts(venueId)
 
             val services = reservation.services
             val items = if (!services.isNullOrEmpty()) {
@@ -312,12 +354,20 @@ class ReservationDetailViewModel @Inject constructor(
             // «No lleva comanda»: el check-in es una venta del POS.
             val plans = PrintRoutingMapper.rutear(items, cfg, omitirSinComanda = true).plans
             if (plans.isEmpty()) return null
-            val r = comandaPrinter.printComandas(
-                plans = plans,
-                config = cfg,
-                orderNumber = reservation.confirmationCode.takeLast(4).ifBlank { "RES" },
-                orderType = if (reimpresion) "Reservación · REIMPRESIÓN" else "Reservación",
-            )
+            val imprimir: suspend () -> ComandaPrinter.Result = {
+                comandaPrinter.printComandas(
+                    plans = plans,
+                    config = cfg,
+                    orderNumber = reservation.confirmationCode.takeLast(4).ifBlank { "RES" },
+                    orderType = if (reimpresion) "Reservación · REIMPRESIÓN" else "Reservación",
+                )
+            }
+            // Codex A4 #6: la reimpresión con su tope (la automática ya corre suelta, sin nadie esperando).
+            val r = if (reimpresion) {
+                kotlinx.coroutines.withTimeoutOrNull(TOPE_DE_REIMPRESION_MS) { imprimir() } ?: return false
+            } else {
+                imprimir()
+            }
             return !r.nothingPrinted && r.stationsSinComanda.isEmpty()
         } catch (e: Exception) {
             Log.w(TAG, "⚠️ Check-in comanda print failed (check-in already succeeded): ${e.message}")
@@ -333,5 +383,28 @@ class ReservationDetailViewModel @Inject constructor(
         const val COMANDA_REIMPRESA = "Comanda enviada a la impresora."
         const val COMANDA_NO_SALIO = "No salió la comanda: revisa la impresora."
         const val SIN_COMANDA = "Esta cita no lleva comanda: no hay estación de comandas para su servicio."
+        const val LLEGADA_SIN_CUENTA = "Se registró la llegada, pero no se abrió su cuenta: cóbrala desde «Cobrar»."
+
+        /** Codex A4 #6: lo más que espera «Reimprimir comanda» (cada impresora ya corta sola a los ~10 s). */
+        const val TOPE_DE_REIMPRESION_MS = 30_000L
     }
+}
+
+/**
+ * Codex A4 #1: la comanda de llegada de cada reserva que va en camino en este aparato, la original o la reimpresión. Mientras
+ * una va, «Reimprimir comanda» está apagado en todas las fichas de esa reserva: un solo papel a la vez.
+ */
+@javax.inject.Singleton
+class ComandasDeLlegadaEnCamino @Inject constructor() {
+    private val _enCamino = MutableStateFlow<Set<String>>(emptySet())
+    val enCamino: StateFlow<Set<String>> = _enCamino.asStateFlow()
+
+    /** false si ya va una de esa reserva. */
+    fun tomar(reservationId: String): Boolean {
+        var tomo = false
+        _enCamino.update { if (reservationId in it) it.also { tomo = false } else (it + reservationId).also { tomo = true } }
+        return tomo
+    }
+
+    fun soltar(reservationId: String) = _enCamino.update { it - reservationId }
 }

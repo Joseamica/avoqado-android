@@ -57,6 +57,11 @@ data class Reservation(
      * primera respuesta se perdió); `already` = ya estaba marcada. Null en un SERVIDOR viejo: cuenta como aplicada, como antes.
      */
     val outcome: String? = null,
+    /**
+     * Codex A4 #7: sólo en la respuesta de la llegada. La llegada quedó guardada pero no se abrió su cuenta para cobrar
+     * (`ORDER_CREATION_FAILED`). Null si se abrió, si no lleva cuenta o en un SERVIDOR viejo.
+     */
+    val orderError: String? = null,
 ) {
     val displayName: String get() = customer?.fullName ?: guestName ?: "Sin nombre"
     val displayPhone: String? get() = customer?.phone ?: guestPhone

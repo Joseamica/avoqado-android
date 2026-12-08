@@ -234,4 +234,53 @@ class CreateReservationViewModelTest {
         assertEquals(2, llaves.size)
         org.junit.Assert.assertNotEquals(llaves[0], llaves[1])
     }
+
+    // MARK: - Codex A4
+
+    @Test
+    fun `Codex A4 2 - tras Ya se habia mandado con otros datos, el siguiente Crear lleva la misma llave`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        val llaves = mutableListOf<String>()
+        coEvery { repository.createReservation(any(), capture(llaves)) } returnsMany listOf(
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_CREO)),
+            Result.failure(ReservationRepository.LlaveYaUsadaException()),
+            Result.success(reservaParaEditar),
+        )
+        // «Registrar sin cita»: su hora es «ahora», así que nunca es un horario pasado.
+        val vm = vmEditando(repository, SavedStateHandle(mapOf("walkin" to "true")))
+        advanceUntilIdle()
+
+        vm.submit(); advanceUntilIdle() // se pierde la respuesta
+        vm.submit(); advanceUntilIdle() // cambió algo: «Ya se había mandado con otros datos»
+        vm.submit(); advanceUntilIdle() // regresó al dato original: la misma llave, el mismo folio
+
+        assertEquals(3, llaves.size)
+        assertEquals(1, llaves.toSet().size)
+    }
+
+    @Test
+    fun `Codex A4 9 - Editar con duda ensena la reserva como la tiene el SERVIDOR`() = runTest(dispatcher) {
+        val repository: ReservationRepository = mockk(relaxed = true)
+        coEvery { repository.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(internalNotes = "lo que había"))
+        val llaves = mutableListOf<String>()
+        val releida = reservaParaEditar.copy(internalNotes = "lo que guardó otra persona")
+        coEvery { repository.updateReservation("r1", any(), capture(llaves)) } returnsMany listOf(
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO, releida)),
+            Result.success(releida),
+        )
+        val vm = vmEditando(repository)
+        advanceUntilIdle()
+        vm.update { it.copy(internalNotes = "lo que escribí") }
+
+        vm.submit(); advanceUntilIdle()
+
+        assertEquals("lo que guardó otra persona", vm.draft.value.internalNotes)
+        assertEquals(
+            "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora.",
+            vm.result.value?.exceptionOrNull()?.message,
+        )
+        // Lo que se toque ahora es otro cambio, sobre lo que tiene el SERVIDOR: otra llave.
+        vm.submit(); advanceUntilIdle()
+        org.junit.Assert.assertNotEquals(llaves[0], llaves[1])
+    }
 }

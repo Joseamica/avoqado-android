@@ -115,7 +115,7 @@ class ReservationRepository @Inject constructor(
     ): Result<Reservation?> {
         if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(action)))
         val toque = Toque(reservationId, action, payload)
-        return conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llaveDe(toque)) { llave ->
+        val r = conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llaveDe(toque)) { llave ->
             when (action) {
                 ReservationAction.CONFIRM -> api.confirm(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave).map { it as Reservation? }
@@ -134,6 +134,27 @@ class ReservationRepository @Inject constructor(
                 ReservationAction.CREATE -> error("CREATE is not a runAction transition; call createReservation()")
                 ReservationAction.UPDATE -> error("UPDATE is not a runAction transition; call updateReservation()")
             }
+        }
+        return if (action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule) {
+            comoQuedoAlReagendar(reservationId, payload, r)
+        } else {
+            r
+        }
+    }
+
+    /**
+     * Codex A4 #3: el éxito de reagendar puede ser la respuesta guardada de esa llave (la primera se perdió) aunque otra persona
+     * ya haya cancelado o movido la cita. Antes de celebrar se relee: si no quedó en el nuevo horario, o está cancelada, se dice
+     * en gris lo que hay. Sin relectura, manda la respuesta del SERVIDOR.
+     */
+    private suspend fun comoQuedoAlReagendar(id: String, p: ActionPayload.Reschedule, r: Result<Reservation?>): Result<Reservation?> {
+        val releida = withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { runCatching { api.releer(id) }.getOrNull() }?.getOrNull() ?: return r
+        val enElNuevoHorario = runCatching { java.time.Instant.parse(releida.startsAt) == java.time.Instant.parse(p.startsAt) }.getOrDefault(true)
+        return when {
+            releida.status == com.avoqado.pos.reservations.data.model.ReservationStatus.CANCELLED ->
+                Result.failure(AvisoConReserva(REAGENDADA_PERO_CANCELADA, releida))
+            !enElNuevoHorario -> Result.failure(AvisoConReserva(NO_QUEDO_EN_ESE_HORARIO, releida))
+            else -> r
         }
     }
 
@@ -205,14 +226,23 @@ class ReservationRepository @Inject constructor(
         }
     }
 
-    /** El aviso de una hoja que se cerró a media escritura: lo enseña la ficha de la reserva (Codex A2 #3). */
-    data class Aviso(val texto: String, val sinRed: Boolean)
+    /**
+     * El aviso de una hoja que se cerró a media escritura: lo enseña la ficha de la reserva (Codex A2 #3), con la reserva como la
+     * releyó el SERVIDOR cuando se pudo ([reserva]).
+     */
+    data class Aviso(val texto: String, val sinRed: Boolean, val reserva: Reservation? = null)
+
+    private val _avisosDeHojas = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    /** El id de la reserva que tiene un aviso nuevo de una hoja cerrada. Sólo lo oye la ficha: no recarga las pantallas. */
+    val avisosDeHojas: SharedFlow<String> = _avisosDeHojas.asSharedFlow()
 
     private val avisos = java.util.concurrent.ConcurrentHashMap<String, Pair<Aviso, Long>>()
 
+    /** Codex A4 #6: sólo avisa a la ficha; no manda a recargar las pantallas por el cliente general. */
     fun dejarAviso(reservationId: String, aviso: Aviso) {
         avisos[reservationId] = aviso to reloj()
-        _changes.tryEmit(Unit)
+        _avisosDeHojas.tryEmit(reservationId)
     }
 
     /** Una sola vez; si nadie volvió a la ficha en un minuto, ya no se enseña. */
@@ -274,8 +304,23 @@ class ReservationRepository @Inject constructor(
      */
     suspend fun createReservation(request: CreateReservationRequest, llave: String): Result<Reservation?> {
         if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(ReservationAction.CREATE)))
-        return conLlave(null, ReservationAction.CREATE, null, SIN_SABER_SI_SE_CREO, llave to 0L) { api.create(request, it).map { r -> r as Reservation? } }
+        // Codex A4 #2: tras un alta dudosa, el mismo formulario capturado otra vez (otra pantalla, otra llave) repite la llave de
+        // aquélla durante 10 min: si sí entró, el SERVIDOR repite su respuesta y queda un solo folio.
+        val ahora = reloj()
+        val usada = altasDudosas[request]?.takeIf { ahora - it.second < VIGENCIA_DE_LLAVE_MS }?.first ?: llave
+        val r = conLlave(null, ReservationAction.CREATE, null, SIN_SABER_SI_SE_CREO, usada to 0L) { api.create(request, it).map { r -> r as Reservation? } }
+        when {
+            r.isSuccess -> altasDudosas.remove(request)
+            r.exceptionOrNull() is UnknownOutcomeException -> {
+                altasDudosas.values.removeIf { ahora - it.second >= VIGENCIA_DE_LLAVE_MS }
+                altasDudosas[request] = usada to ahora
+            }
+        }
+        return r
     }
+
+    /** Lo que se mandó en un alta dudosa → su llave y desde cuándo. */
+    private val altasDudosas = java.util.concurrent.ConcurrentHashMap<CreateReservationRequest, Pair<String, Long>>()
 
     suspend fun updateReservation(id: String, request: UpdateReservationRequest, llave: String): Result<Reservation?> {
         if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(ReservationAction.UPDATE)))
@@ -335,6 +380,8 @@ class ReservationRepository @Inject constructor(
         const val REPETIDA = "repeated"
 
         const val YA_ESTABA = "Ya estaba así: no se cambió nada."
+        const val REAGENDADA_PERO_CANCELADA = "La cita ya está cancelada."
+        const val NO_QUEDO_EN_ESE_HORARIO = "La cita no quedó en ese horario: así está ahora."
         const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa la reserva."
         const val SI_LA_COMANDA_NO_SALIO = "Si la comanda no salió, toca «Reimprimir comanda»."
 

@@ -387,6 +387,100 @@ class ReservasSoloConInternetTest {
         assertEquals(null, repo.tomarAviso("r2"))
     }
 
+    @Test
+    fun `Codex A4 6 - el aviso de una hoja cerrada no manda a recargar las pantallas, sólo avisa a la ficha`() = runTest {
+        val cambios = mutableListOf<Unit>()
+        val avisos = mutableListOf<String>()
+        val oye = launch(start = CoroutineStart.UNDISPATCHED) { repo.changes.collect { cambios += it } }
+        val oyeAvisos = launch(start = CoroutineStart.UNDISPATCHED) { repo.avisosDeHojas.collect { avisos += it } }
+
+        repo.dejarAviso("r1", ReservationRepository.Aviso(ReservationRepository.SIN_SABER_SI_SE_GUARDO, sinRed = true))
+        advanceUntilIdle()
+        oye.cancel(); oyeAvisos.cancel()
+
+        assertTrue("sin recargas por el cliente compartido", cambios.isEmpty())
+        assertEquals(listOf("r1"), avisos)
+    }
+
+    // MARK: - Codex A4 #3: tras reagendar, no se celebra algo que contradiga la reserva releída
+
+    private val mover = ReservationRepository.ActionPayload.Reschedule(
+        startsAt = "2026-11-21T18:00:00Z",
+        endsAt = "2026-11-21T19:00:00Z",
+    )
+
+    @Test
+    fun `Codex A4 3 - reagendar con exito pero la cita releida esta cancelada - lo dice, sin celebrar`() = runTest {
+        conRed()
+        coEvery { api.reschedule("r1", any(), any()) } returns Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z"))
+        val cancelada = reserva(ReservationStatus.CANCELLED, startsAt = "2026-11-21T18:00:00.000Z")
+        coEvery { api.releer("r1") } returns Result.success(cancelada)
+
+        val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
+
+        assertTrue("un aviso en gris con la reserva releída: $e", e is ReservationRepository.AvisoConReserva)
+        assertEquals("La cita ya está cancelada.", e!!.message)
+        assertSame(cancelada, (e as ReservationRepository.AvisoConReserva).current)
+    }
+
+    @Test
+    fun `Codex A4 3 - reagendar con exito pero la releida no quedo en el nuevo horario - lo dice`() = runTest {
+        conRed()
+        coEvery { api.reschedule("r1", any(), any()) } returns Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z"))
+        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CONFIRMED))
+
+        val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
+
+        assertTrue(e is ReservationRepository.AvisoConReserva)
+        assertEquals("La cita no quedó en ese horario: así está ahora.", e!!.message)
+    }
+
+    @Test
+    fun `Codex A4 3 - reagendar con exito y la releida en el nuevo horario - exito, y sin relectura no se inventa nada`() = runTest {
+        conRed()
+        coEvery { api.reschedule("r1", any(), any()) } returns Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z"))
+        coEvery { api.releer("r1") } returnsMany listOf(
+            Result.success(reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z")),
+            Result.failure(SocketTimeoutException("timeout")),
+        )
+
+        assertTrue(repo.runAction("r1", ReservationAction.RESCHEDULE, mover).isSuccess)
+        assertTrue("sin poder releer, manda la respuesta del SERVIDOR", repo.runAction("r1", ReservationAction.RESCHEDULE, mover.copy(customMessage = "otra")).isSuccess)
+    }
+
+    // MARK: - Codex A4 #2: el alta dudosa recuerda su llave por lo que se mandó
+
+    @Test
+    fun `Codex A4 2 - el mismo formulario capturado otra vez tras un alta dudosa repite su llave, un solo folio`() = runTest {
+        conRed()
+        var ahora = 0L
+        repo.reloj = { ahora }
+        val llaves = mutableListOf<String?>()
+        val alta = CreateReservationRequest(guestName = "Ana", partySize = 1, startsAt = "2026-11-21T18:00:00Z", endsAt = "2026-11-21T19:00:00Z", duration = 60)
+        coEvery { api.create(any(), captureNullable(llaves)) } returnsMany listOf(
+            Result.failure(SocketTimeoutException("timeout")),
+            Result.success(reserva(ReservationStatus.CONFIRMED)),
+            Result.success(reserva(ReservationStatus.CONFIRMED)),
+            Result.failure(SocketTimeoutException("timeout")),
+            Result.success(reserva(ReservationStatus.CONFIRMED)),
+        )
+
+        repo.createReservation(alta, "k-primer-formulario")
+        // Cerró el formulario y lo capturó igual en otro: la misma llave (el SERVIDOR repite la primera respuesta).
+        repo.createReservation(alta.copy(), "k-segundo-formulario")
+        // Ya contestó: otra cita igual, después, es otra.
+        repo.createReservation(alta, "k-tercer-formulario")
+        // Pasados 10 min, el recuerdo de un alta dudosa ya no vale.
+        repo.createReservation(alta, "k-cuarto-formulario")
+        ahora += 10 * 60_000L
+        repo.createReservation(alta, "k-quinto-formulario")
+
+        assertEquals(
+            listOf<String?>("k-primer-formulario", "k-primer-formulario", "k-tercer-formulario", "k-cuarto-formulario", "k-quinto-formulario"),
+            llaves,
+        )
+    }
+
     // MARK: - Filas que dejó una versión anterior: todas a «Operaciones por revisar»
 
     @Test
@@ -415,10 +509,11 @@ class ReservasSoloConInternetTest {
     private fun reserva(
         status: ReservationStatus,
         outcome: String? = null,
+        startsAt: String = "2026-11-20T16:00:00.000Z",
     ) = Reservation(
         id = "r1", venueId = "v", confirmationCode = "X", cancelSecret = "s",
         status = status, channel = ReservationChannel.DASHBOARD,
-        startsAt = "2026-11-20T16:00:00.000Z", endsAt = "2026-11-20T17:00:00.000Z",
+        startsAt = startsAt, endsAt = "2026-11-20T17:00:00.000Z",
         duration = 60, createdAt = "2026-11-01T00:00:00.000Z", updatedAt = "2026-11-01T00:00:00.000Z",
         outcome = outcome,
     )

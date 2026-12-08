@@ -457,7 +457,7 @@ class CreateReservationViewModel @Inject constructor(
             val requestDraft = d
             val useBaseWindow = usesStaffAwareAppointment(requestDraft)
             val llave = llaveDelFormulario()
-            val r = if (_isEditing.value && editingId != null) {
+            val respuesta = if (_isEditing.value && editingId != null) {
                 repository.updateReservation(editingId!!, requestDraft.toUpdateRequest(), llave)
             } else {
                 repository.createReservation(
@@ -469,8 +469,22 @@ class CreateReservationViewModel @Inject constructor(
                     llave,
                 )
             }
-            // Esa llave ya dio su resultado con otros datos: el siguiente intento lleva otra.
-            if (r.exceptionOrNull() is ReservationRepository.LlaveYaUsadaException) savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
+            // Al EDITAR, esa llave ya dio su resultado con otros datos: el siguiente intento lleva otra. Al CREAR no (Codex A4 #2):
+            // ese resultado es una cita que sí se creó; si la persona regresa a los datos de entonces, la misma llave repite ese
+            // folio en vez de hacer otro.
+            val r = when {
+                !_isEditing.value -> respuesta
+                respuesta.exceptionOrNull() is ReservationRepository.LlaveYaUsadaException -> respuesta.also {
+                    savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
+                }
+                // Codex A4 #9: con la duda, el formulario enseña la reserva como la tiene el SERVIDOR (no lo que se escribió), y lo
+                // que se toque después es otro cambio sobre ella: otra llave.
+                else -> (respuesta.exceptionOrNull() as? ReservationRepository.UnknownOutcomeException)?.current?.let { releida ->
+                    _draft.update { borrador -> seedFromReservation(borrador, releida) }
+                    savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
+                    Result.failure(ReservationRepository.UnknownOutcomeException(EDITAR_SIN_SABER_CON_RELEIDA, releida))
+                } ?: respuesta
+            }
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED") {
                 _isSubmitting.value = false
@@ -523,5 +537,7 @@ class CreateReservationViewModel @Inject constructor(
 
     companion object {
         const val LLAVE_DEL_FORMULARIO = "d6LlaveDelFormulario"
+        const val EDITAR_SIN_SABER_CON_RELEIDA =
+            "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora."
     }
 }

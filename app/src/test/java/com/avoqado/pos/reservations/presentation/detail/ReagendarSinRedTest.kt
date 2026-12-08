@@ -36,7 +36,10 @@ class ReagendarSinRedTest {
     @Before fun s() { Dispatchers.setMain(dispatcher) }
     @After fun t() { Dispatchers.resetMain() }
 
-    private fun vm(repo: ReservationRepository) = run { io.mockk.every { repo.tomarAviso(any()) } returns null }.let { ReservationDetailViewModel(
+    private fun vm(repo: ReservationRepository) = run {
+        io.mockk.every { repo.tomarAviso(any()) } returns null
+        io.mockk.every { repo.avisosDeHojas } returns MutableSharedFlow()
+    }.let { ReservationDetailViewModel(
         repository = repo,
         capabilityProvider = { ReservationsCapability(true, true, true, true) },
         secureStorage = mockk<SecureStorage>(relaxed = true).also {
