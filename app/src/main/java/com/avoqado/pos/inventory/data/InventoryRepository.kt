@@ -123,6 +123,9 @@ const val LA_ORDEN_CAMBIO_SIN_RECARGA =
 const val RECEPCION_DE_OTRA_SUCURSAL =
     "Esta recepción se capturó en otra sucursal: entra a esa sucursal para confirmarla. Sigue guardada; no se suma dos veces."
 
+const val ORDEN_POR_RELEER =
+    "Esta orden cambió y todavía no se pudo cargar cómo quedó: desliza la lista hacia abajo para actualizarla y vuelve a abrirla."
+
 const val RECEPCION_YA_SE_ESTA_MANDANDO =
     "Esta recepción ya se está mandando desde esta tablet: espera a que termine."
 
@@ -386,6 +389,9 @@ class InventoryRepository @Inject constructor(
     /** Sube al cambiar de sucursal: lo que venía en camino es de la que se deja y no se aplica al llegar. */
     private val generacionDeSucursal = java.util.concurrent.atomic.AtomicLong(0)
     private val ultimaConsultaDeCompras = java.util.concurrent.atomic.AtomicLong(0)
+    /** La última lectura de compras que publicó una lista buena, y para quién quedó la negativa (Codex r12 #4). */
+    private val ultimaCompraBuena = java.util.concurrent.atomic.AtomicLong(0)
+    @Volatile private var negadaPara: String? = null
 
     /** ¿Esta consulta es más nueva que la última aplicada? Si sí, queda anotada como la aplicada. */
     private fun java.util.concurrent.atomic.AtomicLong.avanzaA(consulta: Long): Boolean {
@@ -891,12 +897,15 @@ class InventoryRepository @Inject constructor(
     suspend fun fetchPurchaseOrders(): Result<Unit> {
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
-        // Sólo la lectura más nueva de esta sucursal publica la lista y la negativa (Codex r11 #4): un 200 viejo no repone lo que un 403
-        // vació, y el 403 de quien salió no le cierra la ficha a quien entra (la negativa se olvida en cuanto sale otra lectura).
+        // Sólo la lectura más nueva de esta sucursal publica una lista (Codex r11 #4): un 200 viejo no repone lo que un 403 vació. Un
+        // 4xx sí vale aunque llegue tarde, salvo que una lectura posterior ya haya traído una lista buena: si la más nueva falló por
+        // red, el 403 de la anterior es lo último que dijo el SERVIDOR (Codex r12 #4). La negativa se queda hasta una lectura buena
+        // (sin red no se enseña la copia del aparato); la de otra persona se olvida al leer.
         val estaConsulta = ultimaConsultaDeCompras.incrementAndGet()
         val sucursal = generacionDeSucursal.get()
         fun vigente() = estaConsulta == ultimaConsultaDeCompras.get() && sucursal == generacionDeSucursal.get()
-        _comprasNegadas.value = false
+        val quien = secureStorage.userId
+        if (negadaPara != quien) _comprasNegadas.value = false
 
         return try {
             val request = Request.Builder()
@@ -908,12 +917,16 @@ class InventoryRepository @Inject constructor(
                 response.code to (response.body?.string() ?: "")
             }
             Log.d("📦", "PO response: HTTP $responseCode, body length=${body.length}")
-            if (!vigente()) return Result.success(Unit) // ya salió una lectura más nueva: ésa publica
+            val negadaAhora = responseCode in 400..499 && sucursal == generacionDeSucursal.get() &&
+                estaConsulta > ultimaCompraBuena.get() && quien == secureStorage.userId
+            if (!vigente() && !negadaAhora) return Result.success(Unit) // ya salió una lectura más nueva: ésa publica
             if (responseCode in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<PurchaseOrdersResponse>(body)
                 val orders = result.resolved
                 _purchaseOrders.value = orders
+                ultimaCompraBuena.set(estaConsulta)
                 _comprasNegadas.value = false
+                _ordenesPorReleer.value = emptySet()
 
                 // Cache to Room
                 val entities = orders.map { it.toEntity() }
@@ -928,9 +941,10 @@ class InventoryRepository @Inject constructor(
                 // enseñaría las órdenes que guardó otro usuario de la tablet sin permiso de verlas (Codex r7 #7).
                 // Y con el 4xx se vacía lo que ya estaba en pantalla: una copia que se cargó con un 503 no se queda (Codex r8 #5).
                 if (responseCode !in 400..499) {
-                    loadCachedPurchaseOrders()
+                    if (!_comprasNegadas.value) loadCachedPurchaseOrders()
                 } else {
                     _purchaseOrders.value = emptyList()
+                    negadaPara = quien
                     _comprasNegadas.value = true
                 }
                 Result.failure(Exception("Purchase orders HTTP $responseCode"))
@@ -939,8 +953,8 @@ class InventoryRepository @Inject constructor(
             Log.e("📦", "❌ Purchase orders fetch error: ${e.message}")
             if (!vigente()) return Result.success(Unit)
             // Fall back to cached data — la UI se llena del caché, pero el fetch FALLÓ
-            // y el gate no debe sellar su reloj (spec refresco §4.3).
-            loadCachedPurchaseOrders()
+            // y el gate no debe sellar su reloj (spec refresco §4.3). Con la negativa del SERVIDOR en pie, no (Codex r12 #4).
+            if (!_comprasNegadas.value) loadCachedPurchaseOrders()
             Result.failure(e)
         }
     }
@@ -1092,6 +1106,11 @@ class InventoryRepository @Inject constructor(
     // Las órdenes cuya recepción va en camino desde esta tablet, sea quien sea el que esté dentro (Codex r11 #5): el candado del
     // ViewModel se queda con quien salió, y quien entra veía «Confirmar» encendido mientras la copia de antes seguía viajando.
     private val _recepcionesEnVuelo = MutableStateFlow<Set<String>>(emptySet())
+
+    // Las órdenes que cambiaron («La orden cambió») sin poder leer cómo quedaron (Codex r12 #5): no se capturan sobre la copia vieja
+    // hasta que una lectura de la lista salga bien.
+    private val _ordenesPorReleer = MutableStateFlow<Set<String>>(emptySet())
+    val ordenesPorReleer: StateFlow<Set<String>> = _ordenesPorReleer.asStateFlow()
     val recepcionesEnVuelo: StateFlow<Set<String>> = _recepcionesEnVuelo.asStateFlow()
 
     /**
@@ -1234,6 +1253,7 @@ class InventoryRepository @Inject constructor(
                 "RECEIVE_KEY_REUSED", "RECEIVE_ORDER_CHANGED" -> {
                     soltarRecepcion(poId, pendiente.llave)
                     val recargada = fetchPurchaseOrders().isSuccess
+                    if (!recargada) _ordenesPorReleer.update { it + poId }
                     return Result.failure(
                         RecepcionYaResuelta(
                             when {

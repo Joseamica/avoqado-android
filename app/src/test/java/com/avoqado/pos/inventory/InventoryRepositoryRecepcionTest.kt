@@ -12,8 +12,10 @@ import com.avoqado.pos.inventory.data.RecepcionEnDuda
 import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
 import com.avoqado.pos.inventory.data.local.PurchaseOrderEntity
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -525,15 +527,26 @@ class InventoryRepositoryRecepcionTest {
     // Codex r11 #4: la negativa (403) de quien salió no le cierra la ficha a quien entra si su primera lectura falla, y un 200 viejo
     // que llega después de un 403 no repone la lista.
     @Test
-    fun `D1 r11 4 la negativa se olvida con la siguiente lectura y un 200 viejo no repone la lista`() = runBlocking {
+    fun `D1 r11 4 y r12 4 la negativa sigue sin red, la de otra persona se olvida y un 200 viejo no repone la lista`() = runBlocking {
         every { purchaseOrderDao.getByVenue(any()) } returns flowOf(emptyList())
+        every { secure.userId } returns "gerente-a"
         server.enqueue(error(403, """{"message":"No tienes permiso"}"""))
         repo.fetchPurchaseOrders()
         server.takeRequest(2, TimeUnit.SECONDS)
         assertTrue(repo.comprasNegadas.value)
 
+        // Sin red, la negativa del SERVIDOR sigue en pie y no se enseña la copia del aparato (Codex r12 #4).
+        clearMocks(purchaseOrderDao, answers = false)
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
         assertTrue(repo.fetchPurchaseOrders().isFailure)
+        server.takeRequest(2, TimeUnit.SECONDS)
+        assertTrue(repo.comprasNegadas.value)
+        verify(exactly = 0) { purchaseOrderDao.getByVenue(any()) }
+
+        // Entra otra persona: la negativa de la anterior no es suya (Codex r11 #4).
+        every { secure.userId } returns "gerente-b"
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        repo.fetchPurchaseOrders()
         server.takeRequest(2, TimeUnit.SECONDS)
         assertTrue(!repo.comprasNegadas.value)
 
@@ -546,5 +559,32 @@ class InventoryRepositoryRecepcionTest {
 
         assertTrue(repo.purchaseOrders.value.isEmpty())
         assertTrue(repo.comprasNegadas.value)
+    }
+
+    @Test
+    fun `D1 r12 4 un 403 que llega despues de una lectura nueva que fallo por red cierra la ficha`() = runBlocking {
+        every { purchaseOrderDao.getByVenue(any()) } returns flowOf(emptyList())
+        server.enqueue(error(403, """{"message":"No tienes permiso"}""").setHeadersDelay(500, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        val vieja = async(Dispatchers.IO) { repo.fetchPurchaseOrders() }
+        server.takeRequest(2, TimeUnit.SECONDS)
+        assertTrue(repo.fetchPurchaseOrders().isFailure) // la nueva falla por red primero
+        vieja.await()
+
+        assertTrue(repo.comprasNegadas.value)
+        assertTrue(repo.purchaseOrders.value.isEmpty())
+    }
+
+    @Test
+    fun `D1 r12 5 la orden que cambio sin poder releerse no deja recibir hasta una lectura buena`() = runBlocking {
+        server.enqueue(error(409, ordenCambio))
+        listaDeOrdenes() // la recarga falla
+        val r = repo.receivePurchaseOrder("po-1", dos)
+        assertEquals(LA_ORDEN_CAMBIO_SIN_RECARGA, r.exceptionOrNull()!!.message)
+        assertTrue("po-1" in repo.ordenesPorReleer.value)
+
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(4)}]}"""))
+        repo.fetchPurchaseOrders()
+        assertTrue(repo.ordenesPorReleer.value.isEmpty())
     }
 }

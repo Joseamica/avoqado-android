@@ -34,6 +34,7 @@ import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
+import com.avoqado.pos.inventory.data.ORDEN_POR_RELEER
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
@@ -54,6 +55,7 @@ fun PurchaseOrderDetailView(
     // También lo que otra sesión de esta tablet sigue mandando (Codex r11 #5): nada se repite mientras viaja.
     val enVuelo by viewModel.recepcionesEnVuelo.collectAsState()
     val mandando = isSaving || order.id in enVuelo
+    val porReleer by viewModel.ordenesPorReleer.collectAsState()
     val error by viewModel.errorMessage.collectAsState()
     // Con la duda abierta la hoja se cierra: queda el aviso, que sólo repite lo guardado (Codex 2a r6 #2).
     LaunchedEffect(pendiente?.enDuda) { if (pendiente?.enDuda == true) showReceiveSheet = false }
@@ -253,6 +255,14 @@ fun PurchaseOrderDetailView(
                                 )
                             },
                             isLoading = isSaving,
+                        )
+                    }
+                    // «La orden cambió» y no se pudo leer cómo quedó: no se captura sobre la copia vieja (Codex r12 #5).
+                    order.canReceiveStock && pendiente == null && order.id in porReleer -> {
+                        Text(
+                            text = ORDEN_POR_RELEER,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     // Con una recepción sin confirmar no se abre otra: tendría otro número y podría sumar dos veces.

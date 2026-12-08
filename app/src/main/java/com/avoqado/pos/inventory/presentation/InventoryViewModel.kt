@@ -524,6 +524,9 @@ class InventoryViewModel @Inject constructor(
     /** Las órdenes cuya recepción va en camino desde esta tablet, también la que mandó otra sesión (Codex r11 #5). */
     val recepcionesEnVuelo = repository.recepcionesEnVuelo
 
+    /** Las órdenes que cambiaron sin poder leer cómo quedaron: no se capturan hasta actualizar la lista (Codex r12 #5). */
+    val ordenesPorReleer = repository.ordenesPorReleer
+
     /** Un toque a la vez: mientras una recepción viaja, otro toque no hace nada (no basta con apagar el botón). */
     private var recepcionEnVuelo = false
 
