@@ -520,6 +520,12 @@ class PaymentFlowViewModel @Inject constructor(
     /// Success (same collector as the processing flag) and on cancel/reset.
     private var paymentIdempotencyKey: String? = null
 
+    /**
+     * hz:f32fb920:D1: el pago de vales en efectivo que se quedó sin respuesta, con la generación de su venta. «Reintentar» lo manda
+     * igual (misma llave y orden) mientras siga siendo esa venta; cualquier otro camino lo deja atrás.
+     */
+    private var pagoDeValesSinRespuesta: Pair<Int, suspend () -> Unit>? = null
+
     private fun sessionIdempotencyKey(): String =
         paymentIdempotencyKey ?: java.util.UUID.randomUUID().toString().also { paymentIdempotencyKey = it }
 
@@ -5497,6 +5503,7 @@ class PaymentFlowViewModel @Inject constructor(
         val permisoCapturado = tomarPermisoDeCortesia()
         // N2: un cobro nuevo deja atrás el «Cancelar» que falló; si no, «Reintentar» de SU error cancelaría la venta.
         cancelacionFallida = false
+        pagoDeValesSinRespuesta = null // hz:f32fb920:D1: lo deja atrás un intento nuevo
         apartadoDelIntento = null // este intento no aparta efectivo
         val venueCapturado = secureStorage.venueId.orEmpty()
         val actorCapturado = secureStorage.userId.orEmpty()
@@ -6243,6 +6250,7 @@ class PaymentFlowViewModel @Inject constructor(
         // N2: un cobro nuevo deja atrás el «Cancelar» que falló; si no, tras dos fallos de disco «Reintentar» cancelaría la venta
         // y borraría el apartado nuevo.
         cancelacionFallida = false
+        pagoDeValesSinRespuesta = null // hz:f32fb920:D1: lo deja atrás un intento nuevo
         apartadoDelIntento = null // lo fija `reservarEfectivo` si este intento aparta
         lastCashTenderedCents = cashReceivedCents
         val cart = cartState
@@ -7077,7 +7085,7 @@ class PaymentFlowViewModel @Inject constructor(
             }
         }
         // Sólo si se puede encolar: un cobro que no admite cola (vales por área) sigue en línea, como hoy.
-        val payResult = if (permiteColaCapturada && laCajaEsperaSuApertura(cajaCapturada)) Result.failure(CajaEsperandoSuApertura()) else orderRepository.recordCashPayment(
+        val payResultDelEnvio = if (permiteColaCapturada && laCajaEsperaSuApertura(cajaCapturada)) Result.failure(CajaEsperandoSuApertura()) else orderRepository.recordCashPayment(
             orderId = orderId,
             amount = subtotal,
             staffId = empleadoCapturado,
@@ -7099,6 +7107,20 @@ class PaymentFlowViewModel @Inject constructor(
             // efectivo de siempre (Codex D3 #2): el apartado de un método del negocio no se borra tras un rechazo y quedaría vivo.
             expectedRemainingCents = intentoMixto?.preparado?.saldoBaseEsperadoCents?.takeIf { recibido != null },
         )
+        // hz:f32fb920:D1, opción A del founder (7-dic): el REENVÍO de un pago de vales recibió un rechazo (no «sin respuesta»). Ningún
+        // tipo de error prueba si el primer envío entró (Codex r4-r6), así que se le pregunta al SERVIDOR por la llave: si lo tiene, la
+        // venta sigue por el éxito normal con lo que él registró (importe, propina, redondeo y saldo; Codex r7 #1). Si no lo tiene o no
+        // contesta, el rechazo se enseña y el reenvío sigue (un primer envío lento puede guardarse después, r7 #2): «Cancelar» sale.
+        // Sólo efectivo puro: `by-key` no ve otros métodos.
+        val payResult = payResultDelEnvio.exceptionOrNull()
+            ?.takeIf { error ->
+                pagoDeValesSinRespuesta?.first == generacion && manualCapturado == null && tenderCapturado == null &&
+                    error !is OrderRepository.CobroRegistradoSinGuardar && !OrderRepository.isQueueableError(error) &&
+                    !(error is OrderRepository.ServerException && OrderRepository.isQueueableHttpCode(error.code))
+            }
+            ?.let { orderRepository.pagoDeValesPorLlave(venueCapturado, llaveCapturada, orderId) }
+            ?.let { Result.success(it) }
+            ?: payResultDelEnvio
         payResult.fold(
             onSuccess = { result ->
                 // Una segunda caja pudo mover la orden mientras cobrábamos. En
@@ -7222,6 +7244,28 @@ class PaymentFlowViewModel @Inject constructor(
                     }
                 } else {
                     if (generacion != paymentGeneration) return@fold // ronda 1 (I2): otra venta en pantalla
+                    // hz:f32fb920:D1: los vales no van a la cola. Sin respuesta no se sabe si el pago entró, y el latido puede olvidar el
+                    // apartado (lo ve PAID) mientras la CAJERA lee el aviso: «Reintentar» manda ESTE mismo pago, con su llave y su orden,
+                    // sin volver a armar los vales. Si ya había entrado, el SERVIDOR contesta el mismo cobro.
+                    if (isQueueable && !permiteColaCapturada && !soloConConexion) {
+                        pagoDeValesSinRespuesta = generacion to suspend {
+                            recordCashPaymentForOrder(
+                                generacion = generacion, orderId = orderId, total = total, cashReceivedCents = cashReceivedCents,
+                                changeCents = changeCents, orderRequest = orderRequest, tipCapturado = tipCapturado,
+                                splitCapturado = splitCapturado, llaveCapturada = llaveCapturada, manualCapturado = manualCapturado,
+                                tenderCapturado = tenderCapturado, venueCapturado = venueCapturado, actorCapturado = actorCapturado,
+                                nombreActorCapturado = nombreActorCapturado, empleadoCapturado = empleadoCapturado,
+                                clienteCapturado = clienteCapturado, ratingCapturado = ratingCapturado,
+                                provisionalCapturada = provisionalCapturada, permiteColaCapturada = permiteColaCapturada,
+                                cajaCapturada = cajaCapturada, conApartado = conApartado, mesaCapturada = mesaCapturada,
+                                precioAceptadoEnPantalla = precioAceptadoEnPantalla, papel = papel, capturaPrevia = capturaPrevia,
+                                cajaParaElServidor = cajaParaElServidor, restanteEsperadoCents = restanteEsperadoCents,
+                                intentoMixto = intentoMixto, redondeoCents = redondeoCents, modoDeRedondeo = modoDeRedondeo,
+                            )
+                        }
+                        _state.value = PaymentFlowState.Error(message = COBRO_SIN_RESPUESTA_SOLO_CON_RED, source = PaymentErrorSource.SERVER)
+                        return@fold
+                    }
                     // A3 (decisión 16): un folio cuya cuenta ya se canceló. El 400 prueba que nada se registró (se decide bajo el
                     // candado de la orden, después de la llave): sus apartados se borran ANTES de enseñar el error, así salir sin
                     // «Cancelar» ya no los da por cobrados. Si el disco falla, siguen del flujo como hoy («Cancelar» reintenta).
@@ -7350,6 +7394,17 @@ class PaymentFlowViewModel @Inject constructor(
         // D13 (Codex r1 #2): mientras se le pregunta al SERVIDOR, otro toque no hace nada (ni otra pregunta ni otra marca).
         if (preguntaVigente() != null) return
         connectivityMonitor?.pedirReintento(paymentIdempotencyKey)
+        // hz:f32fb920:D1: el pago de vales sin respuesta se reenvía tal cual; su apartado pudo olvidarse ya (el latido lo vio PAID).
+        // No se gasta al tocar (Codex r4 #1): un 408/429/400 de un intermediario tampoco dice qué pasó con el primer envío, y la misma
+        // llave hace inofensivo reenviarlo. Lo dejan atrás otro intento o otra venta (la generación).
+        pagoDeValesSinRespuesta?.let { (generacion, reenviar) ->
+            if (generacion == paymentGeneration && _state.value is PaymentFlowState.Error) {
+                isProcessingPayment = true
+                _state.value = PaymentFlowState.Processing(currentBaseAmount() + currentTipCents, efectivoEnVuelo = true)
+                viewModelScope.launch(alFallarElEfectivo(generacion)) { reenviar() }
+                return
+            }
+        }
         (_state.value as? LeyendoLaCuenta)?.let { lectura ->
             if (lectura.paso == Paso.REINTENTAR) {
                 if (parteCobradaMixta != null) leerSaldoDeLaParteCobrada(lectura.aviso)

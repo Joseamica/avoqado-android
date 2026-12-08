@@ -12,6 +12,7 @@ import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.payment.domain.ResultadoDeCancelarOrden
 import com.avoqado.pos.pos.data.model.CambioDePrecio
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -24,6 +25,7 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -1433,6 +1435,33 @@ class OrderRepository @Inject constructor(
         /** Redondeo de efectivo que el SERVIDOR registró (centavos con signo, `payment.cashRoundingCents`); null = no vino. */
         val cashRoundingCents: Int? = null,
     )
+
+    /**
+     * hz:f32fb920:D1 (opción A del founder): el pago de vales en efectivo con esa llave, si el SERVIDOR lo tiene, leído como la respuesta
+     * del `/pay` ([ResultadoDeEfectivoPorLlave.pagoDeVales]). null = no lo tiene TODAVÍA, no se pudo saber (sin red, 403, 5xx) o no es
+     * nuestra API: nunca prueba que el pago no entró (un primer envío lento puede guardarse después, Codex r7 #2).
+     */
+    suspend fun pagoDeValesPorLlave(venueId: String, llave: String, orderId: String): CashPayResult? = try {
+        val url = "${ApiConstants.BASE_URL}/mobile/venues/".toHttpUrl().newBuilder()
+            .addPathSegment(venueId).addPathSegment("payments").addPathSegment("by-key").addPathSegment(llave).build()
+        val request = Request.Builder().url(url).header(ForbiddenInterceptor.BACKGROUND_HEADER, "1").get().build()
+        // Codex r8 #2, r9 y r10: la CAJERA espera esto en «Procesando pago…» sin «Cancelar». Tope de 5 s a la ESPERA: la llamada corre
+        // en su propio hilo (`execute`, cuyo error se atrapa aquí; con `enqueue` OkHttp relanza un error que no es de red en su hilo y
+        // tumba la app) y se corta aunque el autenticador esté renovando la sesión o el DNS siga colgado. Sin respuesta = null.
+        val call = client.newCall(request)
+        val resultado = kotlinx.coroutines.CompletableDeferred<String?>()
+        Dispatchers.IO.asExecutor().execute {
+            resultado.complete(runCatching { call.execute().use { if (it.isSuccessful) it.body?.string() else null } }.getOrNull())
+        }
+        // Al vencer o al cerrarse la pantalla (Codex r11), la llamada se cancela: no se queda ocupando un hilo.
+        val body = try { kotlinx.coroutines.withTimeoutOrNull(5_000) { resultado.await() } } finally { if (!resultado.isCompleted) call.cancel() }
+        body?.let { ResultadoDeEfectivoPorLlave.pagoDeVales(it, venueId, llave, orderId) }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("OrderRepository", "No se pudo consultar el pago por llave: ${e.message}")
+        null
+    }
 
     suspend fun recordCashPayment(
         orderId: String,
