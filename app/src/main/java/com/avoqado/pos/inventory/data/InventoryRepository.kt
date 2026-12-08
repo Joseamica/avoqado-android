@@ -137,7 +137,8 @@ internal fun textoDeRepetida(delServidor: org.json.JSONObject, ahoraMs: Long = S
         val por = r.optString("por").takeIf { it.isNotBlank() && it != "null" }
         buildString {
             append(if (minutos != null) "Hace $minutos min" else "Hace poco")
-            append(" ya se registraron $cantidad de ${r.optString("nombre", "este artículo")}")
+            append(if (cantidad == "1") " ya se registró 1 de " else " ya se registraron $cantidad de ")
+            append(r.optString("nombre", "este artículo"))
             if (por != null) append(", por $por")
             append(".")
         }
@@ -887,7 +888,7 @@ class InventoryRepository @Inject constructor(
 
     // MARK: - Purchase Orders
 
-    suspend fun fetchPurchaseOrders(): Result<Unit> {
+    suspend fun fetchPurchaseOrders(cliente: OkHttpClient = client): Result<Unit> {
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
 
@@ -897,7 +898,7 @@ class InventoryRepository @Inject constructor(
                 .build()
 
             val (responseCode, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
+                val response = cliente.newCall(request).execute()
                 response.code to (response.body?.string() ?: "")
             }
             Log.d("📦", "PO response: HTTP $responseCode, body length=${body.length}")
@@ -1077,13 +1078,19 @@ class InventoryRepository @Inject constructor(
      * Tras «La orden cambió» o una respuesta perdida: recarga la lista y relee ESTA orden. Lo que decide si el aviso puede mandar a
      * abrirla es la orden con `success: true`, no la lista: un 200 `{}` de la lista contaba como recargada (Codex r14 #7).
      */
+    // Con el SERVIDOR colgado, «Recibir» daba vueltas 90 s: 30 del envío y 30 + 30 de las dos relecturas (full-testing en aparato,
+    // 8-dic). Rendirse pronto no duplica: cada renglón lleva sus «Ya recibidos», y un envío que entra tarde hace que la recaptura
+    // choque con «La orden cambió». Peor caso ahora: 15 + 6 + 6 s.
+    private val clienteDelEnvio by lazy { client.newBuilder().callTimeout(15, java.util.concurrent.TimeUnit.SECONDS).build() }
+    private val clienteDeRelectura by lazy { client.newBuilder().callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build() }
+
     private suspend fun releerLaOrden(base: String, poId: String): Boolean {
         // La orden se relee aunque falle la lista (Codex r16 #5): la lista puede fallar por OTRA orden que no se deja leer, y esta
         // orden quedaría sin poderse abrir. Si llega, va arriba de la lista.
-        fetchPurchaseOrders()
+        fetchPurchaseOrders(clienteDeRelectura)
         return try {
             val body = withContext(Dispatchers.IO) {
-                client.newCall(Request.Builder().url("$base/purchase-orders/$poId").build()).execute().use { r ->
+                clienteDeRelectura.newCall(Request.Builder().url("$base/purchase-orders/$poId").build()).execute().use { r ->
                     if (r.isSuccessful) r.body?.string() else null
                 }
             } ?: return false
@@ -1128,7 +1135,7 @@ class InventoryRepository @Inject constructor(
                 .build()
 
             val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
+                val response = clienteDelEnvio.newCall(request).execute()
                 response.code to (response.body?.string() ?: "")
             }
 

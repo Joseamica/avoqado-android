@@ -295,6 +295,6 @@ class InventoryRepositoryRecepcionTest {
             org.json.JSONObject("""{"details":{"repetidos":[${(1..5).joinToString(",") { uno(it) }}]}}"""),
             ahoraMs = java.time.Instant.parse("2026-12-08T10:03:10Z").toEpochMilli(),
         )
-        assertEquals((1..5).map { "Hace 3 min ya se registraron 1 de Insumo $it." }, t.lines())
+        assertEquals((1..5).map { "Hace 3 min ya se registró 1 de Insumo $it." }, t.lines())
     }
 }
