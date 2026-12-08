@@ -19,6 +19,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -64,7 +65,14 @@ fun ReservationDetailScreen(
     val snack = remember { SnackbarHostState() }
     var successLabel by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(state.error) { state.error?.let { snack.showSnackbar(it); viewModel.consumeError() } }
+    // hz:fa9494ad:D13: los avisos («no sabemos si se guardó», «Ya estaba así», un rechazo) duran ~10 s, no ~4 s: si RECEPCIÓN no
+    // estaba mirando, alcanza a leer por qué la cita quedó como quedó.
+    LaunchedEffect(state.error) {
+        state.error?.let {
+            snack.showSnackbar(it, duration = SnackbarDuration.Long)
+            viewModel.consumeError()
+        }
+    }
     LaunchedEffect(state.justCompletedAction) {
         successLabel = state.justCompletedAction?.let { successCopy(it) }
         if (successLabel != null) viewModel.consumeJustCompleted()
