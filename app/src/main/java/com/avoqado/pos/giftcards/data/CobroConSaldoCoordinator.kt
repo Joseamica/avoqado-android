@@ -256,6 +256,8 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
         return try { withContext(NonCancellable) { bloque() } } finally { mutex.unlock() }
     }
     private fun texto(f: FalloDeTarjeta): String = when {
+        // D21: el PIN del descuento de cuenta no cubre esta venta: el SERVIDOR dice qué hacer (quitarlo y volver a ponerlo).
+        f.http == 403 && f.code == "DESCUENTO_DE_CUENTA_SIN_AUTORIZACION" && !f.message.isNullOrBlank() -> f.message
         f.http == 403 -> TextosDeTarjetas.SIN_PERMISO_COBRAR
         f.code == null && f.http == 400 && f.message == "Order is already paid" -> TextosDeTarjetas.CUENTA_YA_PAGADA
         f.code == null && f.http == 404 -> TextosDeTarjetas.CUENTA_NO_ENCONTRADA

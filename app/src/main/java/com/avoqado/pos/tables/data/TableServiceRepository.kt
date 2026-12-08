@@ -73,10 +73,12 @@ class TableServiceRepository @Inject constructor(
         venueId: String,
         type: String,
         offlineValue: T,
+        /** hz:6d7988af:D4: el id del intent; quien mandó una llave en el POST pasa la MISMA, para que el SERVIDOR reconozca el reenvío. */
+        id: String = java.util.UUID.randomUUID().toString(),
         payload: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
     ): Result<T> = recoverCatching { e ->
         if (!isNetworkError(e)) throw e
-        syncOutbox.enqueue(venueId, type, kotlinx.serialization.json.buildJsonObject(payload))
+        syncOutbox.enqueue(venueId, type, kotlinx.serialization.json.buildJsonObject(payload), id = id)
         Log.w(TAG, "📴 $type sin red — encolado al outbox")
         offlineValue
     }
@@ -915,13 +917,21 @@ class TableServiceRepository @Inject constructor(
     }.onFailure { Log.e(TAG, "❌ getServiceCharges failed: ${it.message}") }
 
     /** Aplica un cobro por servicio a la cuenta (SUMA al total). */
-    suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String): Result<Unit> = runCatching {
-        apiService.applyServiceCharge(venueId, orderId, ApplyServiceChargeRequest(serviceChargeId))
-        Unit
-    }.orQueueOffline(venueId, "APPLY_SERVICE_CHARGE", Unit) {
-        putOrderRef(orderId)
-        put("serviceChargeId", kotlinx.serialization.json.JsonPrimitive(serviceChargeId))
-    }.onFailure { Log.e(TAG, "❌ applyServiceCharge failed: ${it.message}") }
+    /**
+     * Aplica un cobro por servicio. hz:6d7988af:D4, la misma llave: el POST lleva la llave del toque y, si falla por red, la cola lo
+     * encola con ESE id. Si el POST sí entró y se perdió la respuesta, el SERVIDOR ve su recibo y el reenvío no vuelve a poner el
+     * cargo, aunque la cajera ya lo haya quitado (como Square y Stripe: una llave por operación).
+     */
+    suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String): Result<Unit> {
+        val toque = java.util.UUID.randomUUID().toString()
+        return runCatching {
+            apiService.applyServiceCharge(venueId, orderId, ApplyServiceChargeRequest(serviceChargeId, llaveDelCanje(toque, syncOutbox.deviceId)))
+            Unit
+        }.orQueueOffline(venueId, "APPLY_SERVICE_CHARGE", Unit, id = toque) {
+            putOrderRef(orderId)
+            put("serviceChargeId", kotlinx.serialization.json.JsonPrimitive(serviceChargeId))
+        }.onFailure { Log.e(TAG, "❌ applyServiceCharge failed: ${it.message}") }
+    }
 
     /** Quita un cobro por servicio aplicado. */
     suspend fun removeServiceCharge(venueId: String, orderId: String, orderServiceChargeId: String): Result<Unit> = runCatching {

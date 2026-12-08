@@ -275,12 +275,16 @@ class PaymentFlowConSaldoTest {
         assertEquals(DesenlaceDeCobro.NoSalio(com.avoqado.pos.pos.presentation.cart.DESCUENTO_DE_CUENTA_PIDE_GERENTE),r)
         assertEquals(0,server.requestCount);assertEquals(0,cleared);assertFalse(cart.isEmpty)
 
-        cart=cart.copy(autorizacionDeCuenta=com.avoqado.pos.pos.data.model.AutorizacionDeCuenta("tok-cuenta",diez.id))
+        cart=cart.copy(autorizacionDeCuenta=com.avoqado.pos.pos.data.model.AutorizacionDeCuenta("tok-cuenta",diez.id,cart.identidadDeVenta,"p100000"))
+        val venta=cart.identidadDeVenta
         server.enqueue(response())
         assertTrue(vm().cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
         val req=server.takeRequest(1,TimeUnit.SECONDS)!!
         assertTrue(req.path!!.endsWith("/gift-cards/pay-new-order"))
-        assertTrue(req.body.readUtf8().contains("\"autorizacionDelDescuento\":\"tok-cuenta\""))
+        val cuerpo=req.body.readUtf8()
+        assertTrue(cuerpo.contains("\"autorizacionDelDescuento\":\"tok-cuenta\""))
+        // D21: el carrito que pidió el PIN viaja con él (el SERVIDOR sólo lo gasta para esa venta).
+        assertTrue(cuerpo.contains("\"ventaDelDescuento\":\"$venta\""))
     }
     /**
      * D15 (Codex r1 #2): `pay-new-order` no lleva el PIN de un gerente. Una venta que regala un producto, de una sesión sin el permiso de
