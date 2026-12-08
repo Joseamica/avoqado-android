@@ -124,7 +124,7 @@ class CustomerCreditsViewModel @Inject constructor(
             val fila = pendingGrantQueue.guardarVentaDeFicha(pack, customerId, customerName)
             if (fila == null) {
                 _sellingPackId.value = null
-                _avisoDeVenta.value = pendingGrantQueue.avisoSinVentas ?: "No se pudo guardar la venta en este aparato. Intenta de nuevo."
+                _avisoDeVenta.value = pendingGrantQueue.avisoSinVentas?.takeIf { it.isNotBlank() } ?: "No se pudo guardar la venta en este aparato. Intenta de nuevo."
                 return@launch
             }
             val desenlace = pendingGrantQueue.entregarDeFicha(fila.id)
