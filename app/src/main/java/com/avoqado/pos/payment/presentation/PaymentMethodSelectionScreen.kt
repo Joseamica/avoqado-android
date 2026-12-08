@@ -100,6 +100,8 @@ import androidx.compose.ui.input.key.utf16CodePoint
 @Composable
 fun PaymentMethodSelectionScreen(
     paymentContext: PaymentContext,
+    /** D7 v18 (r19 #2): se abrió la hoja de «Ya pagó de otra forma» o de «Personalizado»: ya es otro toque (anula los pendientes). */
+    onHojaAbierta: () -> Unit = {},
     onMethodSelected: (PaymentMethod) -> Unit,
     onCashPresetSelected: ((Int) -> Unit)? = null,
     onCashCustomSelected: ((Int) -> Unit)? = null,
@@ -285,6 +287,7 @@ fun PaymentMethodSelectionScreen(
             elegirEfectivoMixto()
         } else if (onCashCustomSelected != null) {
             efectivoConTotal = true
+            onHojaAbierta()
             showCustomCashSheet = true
         } else {
             onMethodSelected(PaymentMethod.CASH)
@@ -547,6 +550,7 @@ fun PaymentMethodSelectionScreen(
                             otraForma = {
                                 if (puedeElegirMetodoMixto()) {
                                     montoDeOtraForma = montoActual()
+                                    onHojaAbierta()
                                     showManualMethodSheet = true
                                 }
                             },
@@ -583,6 +587,7 @@ fun PaymentMethodSelectionScreen(
                             onOtroMetodo = {
                                 if (puedeElegirMetodoMixto()) {
                                     montoDeOtraForma = montoActual()
+                                    onHojaAbierta()
                                     showManualMethodSheet = true
                                 }
                             },
@@ -760,6 +765,7 @@ fun PaymentMethodSelectionScreen(
                                     if (!metodosVigentes) return@clickable
                                     if (onCashCustomSelected != null) {
                                         efectivoConTotal = false
+                                        onHojaAbierta()
                                         showCustomCashSheet = true
                                     } else {
                                         onMethodSelected(PaymentMethod.CASH)
@@ -856,6 +862,7 @@ fun PaymentMethodSelectionScreen(
                         .clickable(enabled = metodosHabilitados) {
                             if (metodosVigentes) {
                                 montoDeOtraForma = null
+                                onHojaAbierta()
                                 showManualMethodSheet = true
                             }
                         }

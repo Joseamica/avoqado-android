@@ -18,6 +18,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -205,6 +206,8 @@ class OrderRepository @Inject constructor(
          * app tras un 201 sin la cortesía confirmada. Quien cobra conserva la llave y la creación sigue incierta. Los demás, true.
          */
         val rechazoDeLaApi: Boolean = true,
+        /** D7 B (hz:ca384958:D7): el 409 `ORDER_TOTAL_CHANGED` de crear una venta con premio. null en cualquier otro rechazo. */
+        val totalCambiado: com.avoqado.pos.pos.data.model.TotalCambiado? = null,
     ) : Exception(message)
 
     /**
@@ -244,6 +247,46 @@ class OrderRepository @Inject constructor(
             val lista = (raiz["details"] as? JsonObject)?.get("priceChanges") as? JsonArray ?: return emptyList()
             return lista.mapNotNull { runCatching { errorParserJson.decodeFromJsonElement(CambioDePrecio.serializer(), it) }.getOrNull() }
         }
+
+        private const val CODIGO_TOTAL_CAMBIADO = "ORDER_TOTAL_CHANGED"
+
+        /**
+         * 🔴 DINERO. D7 B: el 409 `ORDER_TOTAL_CHANGED` al crear una venta con premio (pesos en el cuerpo, centavos en el modelo). PURA. Sólo
+         * con ese `code` y los números legibles (`amountDue`, `stampReward`); otro código, un proxy o basura dan null y el rechazo se lee
+         * como siempre. Un descuento o un precio ilegible se salta.
+         */
+        fun leerTotalCambiado(body: String): com.avoqado.pos.pos.data.model.TotalCambiado? = runCatching {
+            val raiz = errorParserJson.parseToJsonElement(body) as? JsonObject ?: return null
+            if ((raiz["code"] as? JsonPrimitive)?.contentOrNull != CODIGO_TOTAL_CAMBIADO) return null
+            val d = raiz["details"] as? JsonObject ?: return null
+            (d["amountDue"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it >= 0 } ?: return null
+            val premio = d["stampReward"] as? JsonObject ?: return null
+            val aplicado = (premio["applied"] as? JsonPrimitive)?.booleanOrNull ?: return null
+            val premioCents = if (aplicado) {
+                (premio["discount"] as? JsonPrimitive)?.doubleOrNull?.let { kotlin.math.round(it * 100).toInt() } ?: return null
+            } else {
+                null
+            }
+            fun texto(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            com.avoqado.pos.pos.data.model.TotalCambiado(
+                premioAplicado = aplicado,
+                premioCents = premioCents,
+                motivoDelPremio = if (aplicado) null else texto(premio, "reason"),
+                descuentos = ((d["discounts"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull { e ->
+                    val o = e as? JsonObject ?: return@mapNotNull null
+                    com.avoqado.pos.pos.data.model.DescuentoVigente(
+                        id = texto(o, "id") ?: return@mapNotNull null,
+                        name = texto(o, "name"),
+                        type = texto(o, "type") ?: return@mapNotNull null,
+                        value = (o["value"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null,
+                        maxDiscountAmount = (o["maxDiscountAmount"] as? JsonPrimitive)?.doubleOrNull,
+                    )
+                },
+                cambiosDePrecio = ((d["priceChanges"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull {
+                    runCatching { errorParserJson.decodeFromJsonElement(CambioDePrecio.serializer(), it) }.getOrNull()
+                },
+            )
+        }.getOrNull()
 
         private val idExtractorJson = Json { ignoreUnknownKeys = true }
         private val errorParserJson = Json { ignoreUnknownKeys = true }
@@ -707,6 +750,12 @@ class OrderRepository @Inject constructor(
             isOfflineReplay: Boolean = false,
             /** Epoch ms del aparato al CAPTURAR la venta (una sola vez). Viaja sólo con [isOfflineReplay]. */
             createdAtLocal: Long? = null,
+            /**
+             * D7 (hz:ca384958:D7): el precio de cada extra que vio el cliente (`displayedModifierPrices`) en los renglones con `catalogAt`.
+             * Sólo el alta del mostrador con premio ([createOrder]), con o sin el total: el SERVIDOR respeta el precio que se vio también en
+             * el cobro siguiente de una venta ya revisada. Los demás pedidos salen byte a byte como hoy.
+             */
+            preciosDeExtras: Boolean = false,
         ): String {
             return buildJsonObject {
                 put(
@@ -791,6 +840,9 @@ class OrderRepository @Inject constructor(
                                         if (displayed != null && horaDelCatalogo != null) {
                                             put("displayedUnitPrice", displayed)
                                             put("catalogAt", horaDelCatalogo)
+                                            item.modifiers.filter { it.modifierId.isNotBlank() }.distinctBy { it.modifierId }
+                                                .takeIf { preciosDeExtras && !isOfflineReplay && it.isNotEmpty() }
+                                                ?.let { extras -> put("displayedModifierPrices", buildJsonObject { extras.forEach { put(it.modifierId, it.price) } }) }
                                         }
                                         // D12: el «Ajuste de precio» (la cola sin red arma el pedido por aquí también).
                                         item.adjustedUnitPrice?.takeIf { !item.isCortesia }?.let { put("adjustedUnitPrice", it) }
@@ -802,6 +854,11 @@ class OrderRepository @Inject constructor(
                                     }
 
                                     if (promotionRef == null) {
+                                        // 🔴 D7 v16 (r17 #2): lo que valía el renglón para el cliente, sólo junto con el total que se revisa; nunca en
+                                        // la cola (esa venta ya ocurrió). El SERVIDOR rechaza la venta si valora distinto un renglón aunque la suma cuadre.
+                                        if (request.stampRewardExpectedTotal != null && !isOfflineReplay && !item.isCortesia) {
+                                            item.lineaQueVioElCliente?.let { put("displayedLineTotal", it) }
+                                        }
                                         if (item.isCortesia) {
                                             put("isCortesia", true)
                                             item.cortesiaReason?.trim()?.takeIf { it.isNotEmpty() }?.let { put("cortesiaReason", it) }
@@ -903,6 +960,9 @@ class OrderRepository @Inject constructor(
                     // lo deja en la bitácora en vez de dejar la cuenta debiendo en silencio.
                     stampRewardExpectedDiscount?.takeIf { d -> d > 0 || (d == 0 && stampRewardExpectedZeroExplicit) }
                         ?.let { d -> put("stampRewardExpectedDiscount", d) }
+                    // D7 (hz:ca384958:D7): el total que vio el cliente. Si el SERVIDOR calcula otro, no crea nada y contesta 409
+                    // `ORDER_TOTAL_CHANGED`. Nunca en la cola: esa venta ya ocurrió.
+                    request.stampRewardExpectedTotal?.takeIf { it >= 0 && !isOfflineReplay }?.let { put("stampRewardExpectedTotal", it) }
                 }
                 request.splitType?.let { put("splitType", it) }
                 request.note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it) }
@@ -1055,6 +1115,7 @@ class OrderRepository @Inject constructor(
                 externalId = externalId,
                 stampRewardId = stampRewardId,
                 stampRewardExpectedDiscount = stampRewardExpectedDiscount,
+                preciosDeExtras = stampRewardId != null && request.preciosDeExtras,
             )
             val body = payload.toRequestBody("application/json".toMediaType())
 
@@ -1102,6 +1163,7 @@ class OrderRepository @Inject constructor(
                     ServerException(
                         responseCode, message, leerCambiosDePrecio(responseBody), requerido = permisoRequerido(responseCode, responseBody),
                         rechazoDeLaApi = esRechazoDeLaApi(responseCode, respuesta.contentType, respuesta.ngrokError, respuesta.correlationId, responseBody),
+                        totalCambiado = if (responseCode == 409) leerTotalCambiado(responseBody) else null,
                     ),
                 )
             }

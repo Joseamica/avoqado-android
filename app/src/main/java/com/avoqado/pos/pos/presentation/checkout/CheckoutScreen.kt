@@ -1429,7 +1429,8 @@ fun CheckoutScreen(
                 onCerrar = { consultaDeTarjeta = null }, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
                     // D9 (Codex r1 #10): si otro abrió el cobro con la consulta abierta, no se le cambia la tarjeta ni el saldo.
                     if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@cobrarConEsta }
-                    checkoutScope.launch { paymentFlowViewModel.abrirSaldoDesdeConsultar(tarjeta) respuesta@{
+                    val desde = paymentFlowViewModel.toqueActual // D7 v21 (r22 #6): el toque de «Cobrar con esta», antes del refresco
+                    checkoutScope.launch { paymentFlowViewModel.abrirSaldoDesdeConsultar(tarjeta, desde) respuesta@{
                         // D9 (Codex r3 #7): si la cajera cerró la consulta y abrió otro cobro mientras respondía, la tarjeta no
                         // se le pone encima a ése.
                         if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@respuesta }
@@ -1755,7 +1756,7 @@ fun CheckoutScreen(
     LaunchedEffect(showPaymentFlow, aperturaDeTarjetas) {
         if (showPaymentFlow || aperturaDeTarjetas != null) cartViewModel.abrirCobro()
         else {
-            cartViewModel.cerrarCobro()
+            cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
             // D9: «Inscribir y cobrar» que llegó con el cobro abierto se quedó guardado; entra ahora sólo si el carrito quedó
             // vacío (el cobro terminó). Si no —cancelaron un cobro ajeno—, entra al volver a Mostrador, como siempre (Codex r7).
             if (cartViewModel.cartState.value.isEmpty) cartViewModel.consumePendingClassSeed()
@@ -2318,7 +2319,7 @@ fun CheckoutScreen(
                 alFrenarPorDescuentoDelCliente = cartViewModel::releerAvisoDelDescuento,
                 pruebaPreseleccionada = tarjetaPreseleccionada,
                 onCuentaConSaldo = { id ->
-                    showPaymentFlow = false; cartViewModel.cerrarCobro(); paymentCartSnapshot = null
+                    showPaymentFlow = false; cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado()); paymentCartSnapshot = null
                     cartViewModel.releaseChargingOrder(); pendingSplitConfig = SplitConfig(); tarjetaPreseleccionada = null
                     cuentaConSaldoVisible = id
                 },
@@ -2461,7 +2462,7 @@ fun CheckoutScreen(
                 onDone = {
                     cuentaConSaldoVisible = cuentaConSaldoPendiente; cuentaConSaldoPendiente = null; tarjetaPreseleccionada = null
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro()
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
                     paymentCartSnapshot = null
                     // Se congela al abrir el cobro y se suelta al cerrarlo: el
                     // próximo lo vuelve a resolver contra el carrito de entonces,
@@ -2475,7 +2476,7 @@ fun CheckoutScreen(
                 onCancel = {
                     tarjetaPreseleccionada = null
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro()
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
                     // D9: la orden de este cobro se anuló sin cobrarse y ya gastó el PIN del gerente: el siguiente «Cobrar» pide otro.
                     paymentFlowViewModel.pinDeCuentaGastado()?.let(cartViewModel::soltarPinDeCuentaGastado)
                     paymentCartSnapshot = null
@@ -2499,9 +2500,9 @@ fun CheckoutScreen(
                 // se la llevaría ésa. Costo: un upsell cobrado en partes no cuenta como convertido.
                 onSplitImporte = onSplitImporte@{
                     // D1 (founder «B»): sin conexión no se divide; el cobro sigue abierto para cobrar todo junto.
-                    if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte
+                    if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro()
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
                     paymentCartSnapshot = null
                     cartViewModel.releaseChargingOrder()
                     pendingSplitConfig = SplitConfig()
@@ -2509,6 +2510,7 @@ fun CheckoutScreen(
                     cartViewModel.refreshCustomerDisplay()
                     if (cartViewModel.hasCreditPack) showPackNoSplitAlert = true
                     else showSplitPayment = true
+                    true
                 },
                 // Se resolvió un cobro que había quedado de OTRA venta: el flujo se cierra y
                 // el cajero vuelve a su carrito intacto. El aviso lo pinta ESTA pantalla,
@@ -2516,7 +2518,7 @@ fun CheckoutScreen(
                 // mientras ya le pedían la calificación de la venta siguiente.
                 onPreviousChargeResolved = { message ->
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro()
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
                     paymentCartSnapshot = null
                     // Se congela al abrir el cobro y se suelta al cerrarlo: el
                     // próximo lo vuelve a resolver contra el carrito de entonces,
@@ -2593,6 +2595,17 @@ fun CheckoutScreen(
         AvoqadoSuccessToast(
             message = "¡Carrito guardado!",
             onDismiss = { showSavedSnackbar = false },
+        )
+    }
+
+    // D7 (hz:ca384958:D7): el SERVIDOR revisó el total de la venta con premio y el carrito ya tomó lo nuevo.
+    val avisoDelTotal by cartViewModel.avisoDelTotal.collectAsState()
+    avisoDelTotal?.let { aviso ->
+        AvoqadoWarningToast(
+            message = "Revisa el total",
+            subtitle = aviso,
+            onDismiss = { cartViewModel.descartarAvisoDelTotal() },
+            secondaryLabel = "Entendido",
         )
     }
 
