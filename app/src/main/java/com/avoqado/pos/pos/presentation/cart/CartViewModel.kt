@@ -152,11 +152,6 @@ data class CartState(
     val carritoGuardadoId: String? = null,
     val vinoDeCarritoGuardado: Boolean = false,
     val creacionIncierta: String? = null,
-    /**
-     * 🔴 DINERO. D7 (hz:ca384958:D7): los renglones (`CartItem.id`) que había cuando un 409 `ORDER_TOTAL_CHANGED` revisó esta venta. Mientras
-     * le quede alguno ([yaRevisado]), sus cobros salen como hoy, sin el total: una sola revisión por venta. La foto de la venta lo conserva.
-     */
-    val renglonesRevisados: Set<String> = emptySet(),
     /** Identidad de la venta en memoria; guardar una copia no la cambia. */
     val identidadDeVenta: String = UUID.randomUUID().toString(),
     /** Máquina de efectivo (Codex código r1 #2): la de la copia restaurada ([SavedCart.llaveDeLaMaquina]); null = [identidadDeVenta]. */
@@ -488,8 +483,6 @@ data class CartState(
 
     val totalCents: Int get() = (subtotalCents - discountCents - stampRewardCents + taxCents).coerceAtLeast(0)
     val isEmpty: Boolean get() = items.isEmpty()
-    /** D7: un 409 de total ya revisó esta venta (le queda algún renglón de entonces). */
-    val yaRevisado: Boolean get() = items.any { it.id in renglonesRevisados }
 
     /**
      * D10 (27-oct, founder «Sí, gris en esos casos»): por qué «Por producto» sale en gris, o null si se puede. En estas dos
@@ -1608,21 +1601,43 @@ class CartViewModel @Inject constructor(
     fun descartarAvisoDelTotal() { _avisoDelTotal.value = null }
 
     /**
-     * 🔴 DINERO. D7 (hz:ca384958:D7), «una sola revisión por venta»: el SERVIDOR no creó la venta porque su total no era el que vio el
-     * cliente. El carrito toma lo que el SERVIDOR dijo que cambió (precios, también de extras, y la definición de cada descuento de
-     * renglón), recalcula con su regla de siempre (la cuenta en % sola) y queda revisado: sus cobros siguientes salen como hoy, sin el
-     * total, y el premio (que no se toca) lo decide el SERVIDOR con el aviso de premio de hoy. Otra venta en pantalla: nada.
+     * 🔴 DINERO. D7 v27 (hz:ca384958:D7, «1 · candado»): el SERVIDOR no creó la venta porque no podía registrar lo que vio el cliente. El
+     * carrito toma lo que dijo que cambió (precios, también de extras, y la definición de cada descuento de renglón), recalcula con su regla
+     * de siempre (la cuenta en % sola) y avisa; el siguiente «Cobrar» vuelve a mandar su total y el SERVIDOR lo registra tal cual. El premio
+     * sale de la venta (como si la cajera lo quitara: no se gastó) si el SERVIDOR dijo que ya no aplica, o si no hubo nada que tomar: el
+     * mismo «Cobrar» daría el mismo 409 una y otra vez. Otra venta en pantalla: nada.
      */
     private fun aplicarTotalCambiado(c: com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro) {
         val antes = _cartState.value
         if (antes.identidadDeVenta != c.identidadDeVenta) return
         val conPrecios = antes.conPreciosDelServidor(c.total.cambiosDePrecio, congelar = false)
         val (items, descuentosCambiados) = com.avoqado.pos.pos.data.model.conDescuentosVigentes(conPrecios.items, c.total.descuentos)
-        val despues = conPrecios.copy(items = items, renglonesRevisados = items.map { it.id }.toSet())
-        _cartState.value = despues
+        _cartState.value = conPrecios.copy(items = items)
+        // v29 («1 · candado» tal cual): el premio sólo sale si el SERVIDOR dice que no aplica (el mismo toque de la cajera: D2 devuelve el
+        // descuento del cliente, si toca; si no se pudo, el aviso no lo dice). Si aplica con OTRO monto, se queda con el del SERVIDOR para
+        // ESTA cuenta (la huella: cualquier edición lo suelta) y el siguiente «Cobrar» manda el total que lo incluye. El 409 de precio de una
+        // venta sin el total (`premioCents` null) no lo toca, como en la v21.
+        val premio = antes.pendingStampReward
+        val delPremio = when {
+            premio == null -> null
+            !c.total.premioAplicado ->
+                (c.total.motivoDelPremio?.let { "El premio no se aplicó: $it" } ?: "El premio ya no aplica.").takeIf { setPendingStampReward(null) }
+            // v31 (r32 #1): el monto del 409 se calculó con la cuenta que viajó; sólo vale si el 409 no movió nada. Si movió precios o
+            // descuentos, el carrito vuelve a estimar con su regla (como la v21) y el siguiente «Cobrar» se revisa con esa cuenta.
+            else -> c.total.premioCents?.takeIf { items == antes.items && it != _cartState.value.stampRewardCents }?.let { cents ->
+                val ahora = _cartState.value
+                val huella = com.avoqado.pos.loyalty.data.huellaDeLaCuenta(ahora.items, ahora.baseDelPremioCents)
+                _cartState.value = ahora.copy(pendingStampReward = premio.copy(montoDelServidor = com.avoqado.pos.loyalty.data.MontoDelServidor(cents, huella)))
+                com.avoqado.pos.pos.data.model.avisoDelPremioCambiado(cents)
+            }
+        }
+        val despues = _cartState.value
+        // v30 (r31 #3): nada que tomar del 409 de total ⇒ el SERVIDOR calcula distinto algo que el 409 no trae: se dice la salida.
+        val sinSalida = c.total.premioCents != null && delPremio == null && despues == antes
         refreshProducts()
         _avisoDelTotal.value = com.avoqado.pos.pos.data.model.avisoDelTotalNuevo(
-            c.total.cambiosDePrecio, descuentosCambiados, premioSeRevisa = !c.total.premioAplicado, antes.totalCents, despues.totalCents,
+            c.total.cambiosDePrecio, descuentosCambiados, delPremio ?: com.avoqado.pos.pos.data.model.AVISO_SIN_NADA_QUE_TOMAR.takeIf { sinSalida },
+            antes.totalCents, despues.totalCents,
         )
     }
 

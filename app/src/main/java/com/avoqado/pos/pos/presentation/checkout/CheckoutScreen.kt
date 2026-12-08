@@ -1428,7 +1428,8 @@ fun CheckoutScreen(
                 onCerrar = { consultaDeTarjeta = null }, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
                     // D9 (Codex r1 #10): si otro abrió el cobro con la consulta abierta, no se le cambia la tarjeta ni el saldo.
                     if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@cobrarConEsta }
-                    checkoutScope.launch { paymentFlowViewModel.abrirSaldoDesdeConsultar(tarjeta) respuesta@{
+                    val desde = paymentFlowViewModel.toqueActual // D7 v21 (r22 #6): el toque de «Cobrar con esta», antes del refresco
+                    checkoutScope.launch { paymentFlowViewModel.abrirSaldoDesdeConsultar(tarjeta, desde) respuesta@{
                         // D9 (Codex r3 #7): si la cajera cerró la consulta y abrió otro cobro mientras respondía, la tarjeta no
                         // se le pone encima a ése.
                         if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@respuesta }
@@ -2491,7 +2492,7 @@ fun CheckoutScreen(
                 // se la llevaría ésa. Costo: un upsell cobrado en partes no cuenta como convertido.
                 onSplitImporte = onSplitImporte@{
                     // D1 (founder «B»): sin conexión no se divide; el cobro sigue abierto para cobrar todo junto.
-                    if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte
+                    if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false
                     showPaymentFlow = false
                     cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
                     paymentCartSnapshot = null
@@ -2501,6 +2502,7 @@ fun CheckoutScreen(
                     cartViewModel.refreshCustomerDisplay()
                     if (cartViewModel.hasCreditPack) showPackNoSplitAlert = true
                     else showSplitPayment = true
+                    true
                 },
                 // Se resolvió un cobro que había quedado de OTRA venta: el flujo se cierra y
                 // el cajero vuelve a su carrito intacto. El aviso lo pinta ESTA pantalla,

@@ -129,7 +129,6 @@ data class DescuentoVigente(val id: String, val name: String?, val type: String,
  * y NO creó nada (ni gastó el premio). Centavos donde dice `Cents`. [premioCents] sólo si el premio se aplicó; [motivoDelPremio] sólo si no.
  */
 data class TotalCambiado(
-    val amountDueCents: Int,
     val premioAplicado: Boolean,
     val premioCents: Int?,
     val motivoDelPremio: String?,
@@ -164,27 +163,43 @@ fun conDescuentosVigentes(items: List<CartItem>, vigentes: List<DescuentoVigente
 data class TotalCambiadoDelCobro(val identidadDeVenta: String, val total: TotalCambiado)
 
 /**
- * 🔴 DINERO. D7: el total que vio el cliente (centavos, sin propina) que viaja con la venta de mostrador para que el SERVIDOR lo revise
- * antes de crear; null = no viaja y la venta sale como hoy. Sólo con un premio que se descuenta ya en la caja, cobrado en el mostrador
- * ([cobradoPorFuera] = «Ya pagó de otra forma» o un tipo que no abre el cajón), sin renglones de promoción (el SERVIDOR los reparte a
- * su modo), con la hora del catálogo en todo producto (sin ella no puede nombrar un precio cambiado) y **una sola vez por venta**: si
- * ya la revisó un 409 ([CartState.yaRevisado]), los cobros siguientes salen como hoy.
+ * 🔴 DINERO. D7: el total que vio el cliente (centavos, sin propina) que viaja con la venta de mostrador para que el SERVIDOR lo registre
+ * tal cual o no cree nada; null = no viaja y la venta sale como hoy. Sólo con un premio que se descuenta ya en la caja (quien lo pide
+ * decide si el dinero entra por fuera: ahí no viaja, v35), sin renglones de promoción (el SERVIDOR los
+ * reparte a su modo) y con la hora del catálogo en todo producto (sin ella no puede nombrar un precio cambiado). v27 («1 · candado»):
+ * viaja en CADA «Cobrar», también en el que sigue a un 409: el 201 siempre es el total que vio la cajera.
  */
-fun totalQueVioElCliente(cart: CartState, cobradoPorFuera: Boolean): Int? = cart.totalCents.takeIf {
-    !cobradoPorFuera && cart.pendingStampReward != null && cart.premioAplica && cart.stampRewardCents > 0 && !cart.yaRevisado &&
-        cart.items.none { it.promotionInstanceId != null } &&
-        cart.items.filter { it.type is CartItemType.ProductItem }.all { it.catalogAt != null }
+fun totalQueVioElCliente(cart: CartState): Int? = cart.totalCents.takeIf {
+    cart.pendingStampReward != null && cart.premioAplica && cart.stampRewardCents > 0 && renglonesCompletos(cart)
 }
 
 /**
- * D7: el aviso del CARRITO tras el 409 `ORDER_TOTAL_CHANGED`: los precios y los descuentos que cambiaron; «El premio se revisa al
- * cobrar.» si el SERVIDOR dijo que no aplica ([premioSeRevisa]) o si no hay nada más que nombrar (lo distinto fue el premio: el
- * siguiente cobro sale como hoy y el SERVIDOR decide); y el total del carrito, «nuevo» sólo si cambió.
+ * D7 v32 (r33 #2): este SERVIDOR revisa el total (ya contestó un 201 con `totalRevisado` o un 409 `ORDER_TOTAL_CHANGED`). Hasta verlo, la
+ * caja no manda el precio visto de los extras: un SERVIDOR anterior lo respetaría sin revisar el total y la caja cobraría otro número.
+ * Vive lo que vive el proceso: tras reiniciar la app se vuelve a aprender con la primera venta con premio.
  */
+object RevisionDelTotal {
+    @Volatile var laHaceElServidor = false
+}
+
+/** D7 (v21, r22 #3): todos los renglones dicen su precio: sin promoción y con la hora del catálogo en todo producto. */
+fun renglonesCompletos(cart: CartState): Boolean =
+    cart.items.none { it.promotionInstanceId != null } && cart.items.filter { it.type is CartItemType.ProductItem }.all { it.catalogAt != null }
+
+/**
+ * D7: el aviso del CARRITO tras el 409: los precios y los descuentos que cambiaron; qué pasó con el premio ([delPremio]: salió, o cambió
+ * de monto; null = sigue igual); y el total del carrito, «nuevo» sólo si cambió.
+ */
+/** D7 v30 (r31 #3): el 409 de total no trae nada que la caja pueda tomar; la cuenta difiere en algo que no viaja. */
+const val AVISO_SIN_NADA_QUE_TOMAR = "El sistema calcula otro total para esta venta. Quita el premio y vuelve a cobrar."
+
+/** D7 v29: el 409 dijo que el premio aplica con otro monto; la venta lo conserva con ése. */
+fun avisoDelPremioCambiado(cents: Int): String = "El premio ahora descuenta ${formatMoneyFromCents(cents)}."
+
 fun avisoDelTotalNuevo(
     cambiosDePrecio: List<CambioDePrecio>,
     descuentosCambiados: List<String>,
-    premioSeRevisa: Boolean,
+    delPremio: String?,
     totalAntesCents: Int,
     totalNuevoCents: Int,
 ): String {
@@ -196,7 +211,7 @@ fun avisoDelTotalNuevo(
         1 -> renglones += "El descuento de ${descuentosCambiados[0]} cambió."
         else -> renglones += "Cambiaron los descuentos de ${descuentosCambiados.dropLast(1).joinToString(", ")} y ${descuentosCambiados.last()}."
     }
-    if (premioSeRevisa || renglones.isEmpty()) renglones += "El premio se revisa al cobrar."
+    delPremio?.let { renglones += it }
     renglones += if (totalNuevoCents != totalAntesCents) "Total nuevo: ${formatMoneyFromCents(totalNuevoCents)}." else "Total: ${formatMoneyFromCents(totalNuevoCents)}."
     return renglones.joinToString("\n")
 }

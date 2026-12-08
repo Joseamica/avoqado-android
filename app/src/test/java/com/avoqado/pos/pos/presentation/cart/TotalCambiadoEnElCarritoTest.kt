@@ -330,7 +330,7 @@ class TotalCambiadoEnElCarritoTest {
     )
 
     @Test
-    fun `A-T5_15 r18 #1 - el 409 de precio corrige sin marcar la venta; sin la promoción el siguiente «Cobrar» manda el total`() {
+    fun `A-T5_15 r18 #1 - el 409 de precio corrige sin marcar la venta, sin la promoción el siguiente «Cobrar» manda el total`() {
         val combo = CartItem(
             id = "l-combo", type = CartItemType.ProductItem("p-combo"), name = "Combo", unitPrice = 3000, catalogAt = cat,
             promotionInstanceId = "pi-1", promotionId = "promo-1", promotionGroupId = "g-1", promotionOptionId = "o-1",

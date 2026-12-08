@@ -186,7 +186,7 @@ class TotalConPremioCobroTest {
     }
 
     @Test
-    fun `A-T0_2b v32 (r33 #2) - sin haber visto que el SERVIDOR revisa, el total viaja y los extras no; el 201 con totalRevisado lo enseña`() = runTest {
+    fun `A-T0_2b v32 (r33 #2) - sin haber visto que el SERVIDOR revisa, el total viaja y los extras no, el 201 con totalRevisado lo enseña`() = runTest {
         com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor = false
         cuandoSeCreaLaOrden(creada())
         montoEnLaTerminal()
@@ -379,24 +379,18 @@ class TotalConPremioCobroTest {
     }
 
     @Test
-    fun `A-T0_7 un 409 de precio y luego el de total - la corrección trae los dos`() = runTest {
+    fun `A-T0_7 v21 - con la tarjeta, el 409 de precio de una venta con premio regresa al carrito con el precio nuevo, sin cobrar`() = runTest {
         val panA70 = CambioDePrecio(externalId = "l-pan", productId = "p-pan", productName = "Pan", catalogAt = cat, displayedUnitPriceCents = 6000, unitPriceCents = 7000)
-        cuandoSeCreaLaOrden(
-            Respuesta(Result.failure(OrderRepository.ServerException(409, "Cambió el precio", cambiosDePrecio = listOf(panA70)))),
-            totalCambiado409(),
-        )
-        montoEnLaTerminal()
+        cuandoSeCreaLaOrden(Respuesta(Result.failure(OrderRepository.ServerException(409, "Cambió el precio", cambiosDePrecio = listOf(panA70)))))
+        val montos = montoEnLaTerminal()
 
         vm.startPaymentFlow(base)
-        tarjeta()
-        advanceUntilIdle()
-        assertTrue("${vm.state.value}", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
         tarjeta()
         advanceUntilIdle()
 
         val correccion = requireNotNull(vm.tomarTotalCambiado())
         assertEquals(listOf(7000), correccion.total.cambiosDePrecio.map { it.unitPriceCents })
-        assertEquals(panDelDia20.descuentos, correccion.total.descuentos)
+        assertTrue("no cobró nada", montos.isEmpty())
     }
 
     // MARK: - A-T0.11/12/14/15 · toques y desenlaces tardíos
@@ -739,7 +733,7 @@ class TotalConPremioCobroTest {
     }
 
     @Test
-    fun `A-T1c v27 - el precio de los extras viaja con el total - con promoción no, con la venta completa sí (tras un 409: A-T0_31)`() = runTest {
+    fun `A-T1c v27 - el precio de los extras viaja con el total - con promoción no, con la venta completa sí (tras un 409 - A-T0_31)`() = runTest {
         cuandoSeCreaLaOrden(creada(), creada())
         montoEnLaTerminal()
         val conMiel = base.copy(items = listOf(cafe.copy(selectedModifiers = listOf(miel)), pan))
@@ -758,7 +752,7 @@ class TotalConPremioCobroTest {
     }
 
     @Test
-    fun `A-T0_7 v18 - «Transferencia» recibe el 409 de precio y se queda; la tarjeta recibe el de total; la corrección trae los dos`() = runTest {
+    fun `A-T0_7 v18 - «Transferencia» recibe el 409 de precio y se queda, la tarjeta recibe el de total, la corrección trae los dos`() = runTest {
         cuandoSeCreaLaOrden(precio409(listOf(panA70)), totalCambiado409())
         cobradoEnEfectivo()
         montoEnLaTerminal()
@@ -783,7 +777,7 @@ class TotalConPremioCobroTest {
     }
 
     @Test
-    fun `A-T0_22c r19 #3 - la pantalla se va mientras la tarjeta lee la caja - ni venta ni terminal; al girar, sigue`() = runTest {
+    fun `A-T0_22c r19 #3 - la pantalla se va mientras la tarjeta lee la caja - ni venta ni terminal, al girar, sigue`() = runTest {
         for (gira in listOf(false, true)) {
             setup()
             pedidos.clear()
@@ -841,7 +835,7 @@ class TotalConPremioCobroTest {
     }
 
     @Test
-    fun `A-T0_22f r22 #1 - la transferencia tampoco se registra si la pantalla se va antes de llegar al SERVIDOR; la venta queda sin pagar`() = runTest {
+    fun `A-T0_22f r22 #1 - la transferencia tampoco se registra si la pantalla se va antes de llegar al SERVIDOR, la venta queda sin pagar`() = runTest {
         cuandoSeCreaLaOrden(creada())
         cobradoEnEfectivo()
         val caja = cajaQueEspera()
@@ -954,7 +948,7 @@ class TotalConPremioCobroTest {
 
     // Aquí no hay `createComposeRule`: el cableado de la pantalla se revisa en la fuente, como en AvisoQuitarValeTest.
     @Test
-    fun `A-T0_26 r19 #2 - abrir «Ya pagó de otra forma» o «Personalizado» anula los toques pendientes; girar no es salir`() {
+    fun `A-T0_26 r19 #2 - abrir «Ya pagó de otra forma» o «Personalizado» anula los toques pendientes, girar no es salir`() {
         val seleccion = java.io.File("src/main/java/com/avoqado/pos/payment/presentation/PaymentMethodSelectionScreen.kt").readLines()
         val aperturas = seleccion.withIndex().filter { (_, l) -> l.trim() == "showManualMethodSheet = true" || l.trim() == "showCustomCashSheet = true" }
         assertEquals("las cinco aperturas de hoja", 5, aperturas.size)

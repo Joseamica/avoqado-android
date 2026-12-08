@@ -150,7 +150,7 @@ class PrecioMostradoEnElPedidoTest {
     }
 
     @Test
-    fun `D7 v16 (A-T8) con el total viaja lo que valía cada renglón; sin el total, en la cola o en cortesía no`() {
+    fun `D7 v16 (A-T8) con el total viaja lo que valía cada renglón, sin el total, en la cola o en cortesía no`() {
         val conDescuento = cafeConExtras().copy(itemDiscountId = "d1", itemDiscountType = "FIXED_AMOUNT", itemDiscountValue = 5.0)
         assertEquals(conDescuento.totalPrice, pedidoConPremio(conDescuento).linea().getValue("displayedLineTotal").jsonPrimitive.int)
         assertFalse(pedidoConPremio(conDescuento, total = null).linea().containsKey("displayedLineTotal"))

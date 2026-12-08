@@ -264,7 +264,7 @@ class PrecioQueVioElClienteTest {
 
     @Test fun `D7 el total viaja sólo con premio estimado, cobrado en el mostrador, sin promoción y con catalogAt (v27 - en cada «Cobrar»)`() {
         assertEquals(10000, totalQueVioElCliente(conPremio(linea("cafe", 4500), linea("pan", 6000))))
-        assertEquals("v33: quien llama decide si el dinero entra por fuera", 4500, totalQueVioElCliente(conPremio(linea("cafe", 4500))))
+        assertEquals("v33: quien llama decide si el dinero entra por fuera", 4000, totalQueVioElCliente(conPremio(linea("cafe", 4500))))
         assertNull("sin premio", totalQueVioElCliente(CartState(items = listOf(linea("cafe", 4500)))))
         val delCombo = linea("cafe", 4500).copy(promotionInstanceId = "pi1")
         assertNull("r7 #4: el combo o la promoción se queda como hoy", totalQueVioElCliente(conPremio(delCombo, linea("pan", 6000))))

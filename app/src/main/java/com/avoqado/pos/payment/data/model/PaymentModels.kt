@@ -421,6 +421,12 @@ data class OrderItemRequest(
      */
     val discountReason: String? = null,
     val discountReasonComment: String? = null,
+    /**
+     * 🔴 D7 v16 (hz:ca384958:D7): lo que el cliente vio que cuesta este renglón ya con su descuento (centavos; null en cortesía). Sólo
+     * viaja como `displayedLineTotal` junto con el total que se revisa ([OrderRepository.buildCreateOrderPayload]); nunca se serializa.
+     */
+    @kotlinx.serialization.Transient
+    val lineaQueVioElCliente: Int? = null,
 ) {
     /** Línea de promoción: el ref y nada más. Ver [promotionRef]. */
     companion object {
@@ -678,6 +684,11 @@ data class StampRewardOnOrder(
     val code: String? = null,
     /** Con [code]: lo que el premio descuenta ahora, en PESOS (como todo el dinero de esta respuesta). */
     val discount: Double? = null,
+    /**
+     * D7 (aditivo; hz:ca384958:D7): true sólo del SERVIDOR que revisó el total que vio el cliente (`stampRewardExpectedTotal`) y creó la
+     * venta por ése. Sin él (un SERVIDOR anterior, o el reintento con la misma llave), el cobro sale como hoy.
+     */
+    val totalRevisado: Boolean? = null,
 ) {
     /** Lo que el servidor descontó, en centavos. 0 si no se aplicó. */
     val discountCents: Int

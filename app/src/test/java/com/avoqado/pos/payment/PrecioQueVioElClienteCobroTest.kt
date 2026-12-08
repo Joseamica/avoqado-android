@@ -376,26 +376,20 @@ class PrecioQueVioElClienteCobroTest {
     }
 
     @Test
-    fun `el total nuevo es el que de verdad se cobra, con el premio que confirmó el servidor`() = runTest {
+    fun `D7 - con premio, el 409 de precio regresa al carrito con el precio nuevo y no cobra (hz-ca384958-D7)`() = runTest {
         val premio30 = PremioPorAplicar(id = "rw1", etiqueta = "\$30 de premio", tipo = "FIXED_AMOUNT", valor = 30.0)
-        cuandoSeCreaLaOrden(
-            rechazo409(cambio("e1", 9000, 10000)),
-            creada(1.0, premio = StampRewardOnOrder(applied = true, discountAmount = 25.0)),
-        )
+        cuandoSeCreaLaOrden(rechazo409(cambio("e1", 9000, 10000)))
         val montos = montoEnLaTerminal()
 
         vm.startPaymentFlow(CartState(items = listOf(linea("e1", 9000)), pendingStampReward = premio30))
         vm.selectPaymentMethod(PaymentMethod.CARD)
         vm.selectTerminalAndPay("t1")
         advanceUntilIdle()
-        assertEquals("Café cambió de precio: ahora cuesta \$100.00.\nTotal nuevo: \$70.00.", vm.avisoDePrecio.value)
 
-        vm.selectPaymentMethod(PaymentMethod.CARD)
-        vm.selectTerminalAndPay("t1")
-        advanceUntilIdle()
-
-        assertEquals(listOf(7500), montos)
-        assertEquals("Café cambió de precio: ahora cuesta \$100.00.\nTotal nuevo: \$75.00.", vm.avisoDePrecio.value)
+        // D7: una venta con premio cobrada en la caja no se queda en el cobro: el CARRITO toma el precio nuevo y lo avisa.
+        assertNull(vm.avisoDePrecio.value)
+        assertEquals(listOf(cambio("e1", 9000, 10000)), vm.tomarTotalCambiado()?.total?.cambiosDePrecio)
+        assertTrue("no cobró nada", montos.isEmpty())
     }
 
     // MARK: - Lo derivado del total cuadra con la orden

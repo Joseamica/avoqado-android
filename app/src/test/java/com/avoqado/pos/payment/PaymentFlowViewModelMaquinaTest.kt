@@ -60,6 +60,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -1303,6 +1304,9 @@ class PaymentFlowViewModelMaquinaTest {
     @Test
     fun `D7 A-T0_32 r23 #2 - «Transferencia» espera al disco y «Dividir importe» no sale (sin conexión) - la transferencia sigue, como hoy`() = runTest {
         val vm = vm(activa = false)
+        every { cashPaymentRepository.processCashPayment(any(), any()) } answers {
+            com.avoqado.pos.payment.data.CashPaymentResult.Success(changeCents = secondArg<Int>() - firstArg<Int>())
+        }
         val creando = kotlinx.coroutines.CompletableDeferred<Result<com.avoqado.pos.payment.data.model.CreateOrderResponse>>()
         coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any()) } coAnswers { creando.await() }
         vm.startPaymentFlow(CartState(nacioEnEstaCaja = true, items = listOf(cafe)))

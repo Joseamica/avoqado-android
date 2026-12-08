@@ -257,7 +257,7 @@ class OrderRepository @Inject constructor(
             val raiz = errorParserJson.parseToJsonElement(body) as? JsonObject ?: return null
             if ((raiz["code"] as? JsonPrimitive)?.contentOrNull != CODIGO_TOTAL_CAMBIADO) return null
             val d = raiz["details"] as? JsonObject ?: return null
-            val falta = (d["amountDue"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it >= 0 } ?: return null
+            (d["amountDue"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it >= 0 } ?: return null
             val premio = d["stampReward"] as? JsonObject ?: return null
             val aplicado = (premio["applied"] as? JsonPrimitive)?.booleanOrNull ?: return null
             val premioCents = if (aplicado) {
@@ -267,7 +267,6 @@ class OrderRepository @Inject constructor(
             }
             fun texto(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
             com.avoqado.pos.pos.data.model.TotalCambiado(
-                amountDueCents = kotlin.math.round(falta * 100).toInt(),
                 premioAplicado = aplicado,
                 premioCents = premioCents,
                 motivoDelPremio = if (aplicado) null else texto(premio, "reason"),
@@ -853,6 +852,11 @@ class OrderRepository @Inject constructor(
                                     }
 
                                     if (promotionRef == null) {
+                                        // 🔴 D7 v16 (r17 #2): lo que valía el renglón para el cliente, sólo junto con el total que se revisa; nunca en
+                                        // la cola (esa venta ya ocurrió). El SERVIDOR rechaza la venta si valora distinto un renglón aunque la suma cuadre.
+                                        if (request.stampRewardExpectedTotal != null && !isOfflineReplay && !item.isCortesia) {
+                                            item.lineaQueVioElCliente?.let { put("displayedLineTotal", it) }
+                                        }
                                         if (item.isCortesia) {
                                             put("isCortesia", true)
                                             item.cortesiaReason?.trim()?.takeIf { it.isNotEmpty() }?.let { put("cortesiaReason", it) }
