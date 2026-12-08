@@ -5,6 +5,8 @@ import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.inventory.data.LA_ORDEN_CAMBIO
 import com.avoqado.pos.inventory.data.LA_ORDEN_CAMBIO_SIN_RECARGA
 import com.avoqado.pos.inventory.data.NO_SE_GUARDO_LA_RECEPCION
+import com.avoqado.pos.inventory.data.RECEPCION_DE_OTRA_SUCURSAL
+import com.avoqado.pos.inventory.data.RECEPCION_YA_SE_ESTA_MANDANDO
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
 import com.avoqado.pos.inventory.data.RecepcionEnDuda
 import com.avoqado.pos.inventory.data.RecepcionYaResuelta
@@ -12,6 +14,7 @@ import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
 import com.avoqado.pos.inventory.data.local.PurchaseOrderEntity
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -477,5 +480,71 @@ class InventoryRepositoryRecepcionTest {
         assertTrue(repo.fetchPurchaseOrders().isFailure)
 
         assertTrue(repo.purchaseOrders.value.isEmpty())
+    }
+
+    // Codex r11 #1: la recepción de la sucursal A quedó en duda; con la tablet ya en la sucursal B, «Confirmar» iba a la URL de B, el
+    // SERVIDOR contestaba «no encontrada» antes de mirar el número y la tablet la soltaba aunque hubiera entrado.
+    @Test
+    fun `D1 r11 1 la recepcion en duda de otra sucursal no se manda ni se suelta`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        repo.receivePurchaseOrder("po-1", dos)
+        val llave = recepcion().getHeader("Idempotency-Key")
+
+        every { secure.venueId } returns "venue-2"
+        val r = repo.receivePurchaseOrder("po-1", dos)
+        assertEquals(RECEPCION_DE_OTRA_SUCURSAL, r.exceptionOrNull()!!.message)
+        assertNull(server.takeRequest(300, TimeUnit.MILLISECONDS))
+        assertTrue(repo.recepcionPendiente("po-1")!!.enDuda)
+
+        every { secure.venueId } returns "venue-1"
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"recepcionYaRegistrada":true}}"""))
+        listaDeOrdenes()
+        assertTrue(repo.receivePurchaseOrder("po-1", dos).isSuccess)
+        assertEquals(llave, recepcion().getHeader("Idempotency-Key"))
+    }
+
+    // Codex r11 #5: el candado de «mandando» vivía en el ViewModel de quien tocó «Confirmar». Quien entra a la tablet mientras esa
+    // copia viaja tiene otro ViewModel y podía mandar otra copia. Ahora el candado es de la tablet (el repositorio es uno).
+    @Test
+    fun `D1 r11 5 mientras una recepcion viaja la tablet no manda otra copia`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{}}""").setHeadersDelay(500, TimeUnit.MILLISECONDS))
+        listaDeOrdenes()
+        val primera = async(Dispatchers.IO) { repo.receivePurchaseOrder("po-1", dos) }
+        recepcion()
+        assertTrue("po-1" in repo.recepcionesEnVuelo.value)
+
+        val segunda = repo.receivePurchaseOrder("po-1", dos)
+        assertEquals(RECEPCION_YA_SE_ESTA_MANDANDO, segunda.exceptionOrNull()!!.message)
+
+        assertTrue(primera.await().isSuccess)
+        assertTrue(repo.recepcionesEnVuelo.value.isEmpty())
+        // Sólo salió la primera copia (lo que sigue es la recarga de la lista).
+        assertTrue(server.takeRequest(2, TimeUnit.SECONDS)!!.path!!.endsWith("/purchase-orders"))
+    }
+
+    // Codex r11 #4: la negativa (403) de quien salió no le cierra la ficha a quien entra si su primera lectura falla, y un 200 viejo
+    // que llega después de un 403 no repone la lista.
+    @Test
+    fun `D1 r11 4 la negativa se olvida con la siguiente lectura y un 200 viejo no repone la lista`() = runBlocking {
+        every { purchaseOrderDao.getByVenue(any()) } returns flowOf(emptyList())
+        server.enqueue(error(403, """{"message":"No tienes permiso"}"""))
+        repo.fetchPurchaseOrders()
+        server.takeRequest(2, TimeUnit.SECONDS)
+        assertTrue(repo.comprasNegadas.value)
+
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        assertTrue(repo.fetchPurchaseOrders().isFailure)
+        server.takeRequest(2, TimeUnit.SECONDS)
+        assertTrue(!repo.comprasNegadas.value)
+
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden(0)}]}""").setHeadersDelay(500, TimeUnit.MILLISECONDS))
+        server.enqueue(error(403, """{"message":"No tienes permiso"}"""))
+        val vieja = async(Dispatchers.IO) { repo.fetchPurchaseOrders() }
+        server.takeRequest(2, TimeUnit.SECONDS)
+        repo.fetchPurchaseOrders()
+        vieja.await()
+
+        assertTrue(repo.purchaseOrders.value.isEmpty())
+        assertTrue(repo.comprasNegadas.value)
     }
 }

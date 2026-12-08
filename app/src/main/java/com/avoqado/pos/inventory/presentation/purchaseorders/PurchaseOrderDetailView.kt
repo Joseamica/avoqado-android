@@ -51,6 +51,9 @@ fun PurchaseOrderDetailView(
     // Una recepción cuya respuesta se perdió (hz:a66e7173:D1, 2a): el gerente la ve y la confirma.
     val pendientes by viewModel.recepcionesPendientes.collectAsState()
     val pendiente = pendientes[order.id]
+    // También lo que otra sesión de esta tablet sigue mandando (Codex r11 #5): nada se repite mientras viaja.
+    val enVuelo by viewModel.recepcionesEnVuelo.collectAsState()
+    val mandando = isSaving || order.id in enVuelo
     val error by viewModel.errorMessage.collectAsState()
     // Con la duda abierta la hoja se cierra: queda el aviso, que sólo repite lo guardado (Codex 2a r6 #2).
     LaunchedEffect(pendiente?.enDuda) { if (pendiente?.enDuda == true) showReceiveSheet = false }
@@ -215,7 +218,7 @@ fun PurchaseOrderDetailView(
             RecepcionPendienteCard(
                 pendiente = pendiente,
                 order = order,
-                enviando = isSaving,
+                enviando = mandando,
                 onConfirmar = { viewModel.confirmarRecepcionPendiente(order.id) },
             )
         }
@@ -257,7 +260,7 @@ fun PurchaseOrderDetailView(
                         PrimaryButton(
                             text = "Recibir mercancía",
                             onClick = { showReceiveSheet = true },
-                            isLoading = isSaving,
+                            isLoading = mandando,
                         )
                     }
                 }

@@ -521,6 +521,9 @@ class InventoryViewModel @Inject constructor(
     /** Envíos de «Confirmar recepcion» sin respuesta definitiva, por orden (hz:a66e7173:D1, 2a). */
     val recepcionesPendientes = repository.recepcionesPendientes
 
+    /** Las órdenes cuya recepción va en camino desde esta tablet, también la que mandó otra sesión (Codex r11 #5). */
+    val recepcionesEnVuelo = repository.recepcionesEnVuelo
+
     /** Un toque a la vez: mientras una recepción viaja, otro toque no hace nada (no basta con apagar el botón). */
     private var recepcionEnVuelo = false
 
