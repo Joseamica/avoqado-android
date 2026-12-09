@@ -41,6 +41,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -51,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.avoqado.pos.designsystem.components.DateVisualTransformation
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -59,7 +61,6 @@ import com.avoqado.pos.inventory.data.CreatePOItemRequest
 import com.avoqado.pos.inventory.data.lineasDeYaPedido
 import com.avoqado.pos.inventory.data.model.Supplier
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -123,14 +124,17 @@ fun CreatePurchaseOrderSheet(
     var showProductPicker by remember { mutableStateOf(false) }
     var showSupplierPicker by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
-    // hz:77bc0e80:D54 — «Ya pedido»: se pregunta al servidor al cambiar los artículos y cada minuto. Sólo avisa; si la consulta
-    // falla, no hay red o tarda más de 10 s, no se enseña nada (tampoco un aviso de antes): lo que se ve tiene a lo más ~70 s.
+    // hz:77bc0e80:D54 — «Ya pedido»: se pregunta al servidor al cambiar los artículos y al volver a la app; no se relee solo con
+    // la hoja abierta (dirección B, founder 9-dic: sin consultas de fondo). Sólo avisa; si la consulta falla, no hay red o tarda
+    // más de 10 s, no se enseña nada (tampoco un aviso de antes).
     val idsDeLaOrden = selectedItems.map { it.productId }.sorted()
-    val yaPedido by produceState(emptyMap<String, ArticuloYaPedido>(), idsDeLaOrden) {
-        while (true) {
-            value = withTimeoutOrNull(10_000) { viewModel.yaPedidoDe(idsDeLaOrden) } ?: emptyMap()
-            delay(60_000)
-        }
+    var vueltasALaApp by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        vueltasALaApp++
+        onPauseOrDispose { }
+    }
+    val yaPedido by produceState(emptyMap<String, ArticuloYaPedido>(), idsDeLaOrden, vueltasALaApp) {
+        value = withTimeoutOrNull(10_000) { viewModel.yaPedidoDe(idsDeLaOrden) } ?: emptyMap()
     }
 
     if (invSheetError != null) {
