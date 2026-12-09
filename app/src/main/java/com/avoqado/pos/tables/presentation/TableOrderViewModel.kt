@@ -191,6 +191,8 @@ private const val IMPORTE_RONDA_FUERA_DE_LIMITE = "El importe de esta ronda exce
 
 /** hz:9520ac8a:D2 (Codex r4 #1): mientras un cupón se valida, no sale otro descuento de la misma cuenta. */
 internal const val CUPON_VALIDANDOSE = "Espera a que termine de validarse el cupón."
+/** hz:9520ac8a:D2 (Codex r6 #2): con el cobro ya preparado el importe está fijado; el cupón va antes de cobrar. */
+internal const val CUPON_CON_COBRO_ABIERTO = "Esta cuenta se está cobrando: aplica el cupón antes de cobrar."
 /** hz:9520ac8a:D2 (Codex r4 #3): un efectivo rechazado o por revisar no se arregla esperando: lo resuelve un gerente. */
 internal const val CUPON_CON_EFECTIVO_POR_REVISAR =
     "Esta cuenta tiene un cobro en efectivo por revisar: un gerente lo resuelve en Operaciones por revisar antes de aplicar el cupón."
@@ -2019,6 +2021,8 @@ class TableOrderViewModel @Inject constructor(
         // Codex r2 #1 y #5: ni con otro cambio de la cuenta en camino (un descuento que todavía no llega ni a la cola) ni con otro
         // cupón validándose: el segundo se adelantaría o se mediría contra una cuenta que ya no es.
         if (hayMutacionEnVuelo || _aplicandoCupon.value) { showError(CUPON_CON_CAMBIOS_POR_SUBIR); return }
+        // Codex r6 #2: ni con el cobro de esta cuenta preparándose o abierto (su importe ya está fijado).
+        if (preparandoCobro > 0 || cobroDeLaMesa.abierto) { showError(CUPON_CON_COBRO_ABIERTO); return }
         _aplicandoCupon.value = true
         viewModelScope.launch {
             try {
@@ -3173,7 +3177,25 @@ class TableOrderViewModel @Inject constructor(
         loadCheck()
     }
 
+    /**
+     * hz:9520ac8a:D2 (Codex r6 #2, decisión del 9-dic: «lo que sea mejor y no dé problemas después»): el cobro no arranca mientras un
+     * cupón se valida (fijaría el importe de antes del cupón, p. ej. 2 × $50 con la cuenta ya en $80), y el cupón no sale mientras el
+     * cobro se prepara o está abierto ([applyCoupon]). Espera de ≈1 s para el MESERO; ningún importe viejo llega a la terminal.
+     */
     suspend fun preparePagar(saldoConfirmadoCents: Int? = null): Boolean {
+        if (_aplicandoCupon.value) { showBlockedReason(CUPON_VALIDANDOSE); return false }
+        preparandoCobro++
+        try {
+            return prepararElCobro(saldoConfirmadoCents)
+        } finally {
+            preparandoCobro--
+        }
+    }
+
+    /** Cobros de esta cuenta preparándose ahora ([preparePagar]): el cupón no sale mientras tanto. */
+    private var preparandoCobro = 0
+
+    private suspend fun prepararElCobro(saldoConfirmadoCents: Int?): Boolean {
         // B3 (visto 1): la cuenta ya se cerró (su cobro y su liberación subieron) con la pantalla abierta: se dice, no se calla.
         if (tableSession.current() == null) { showBlockedReason(CUENTA_CERRADA); return false }
         if (tableSession.contextoActual() != contextoDeSesion || venueId != venueDeSesion) {

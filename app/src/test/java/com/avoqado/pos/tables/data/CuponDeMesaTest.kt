@@ -138,4 +138,15 @@ class CuponDeMesaTest {
         val dentroDePuerta = Regex("""mutarCuenta\([^\n]*\{\s*(?:\n\s*)?mutar \{""").findAll(vm).count()
         assertEquals(mutaciones, dentroDePuerta)
     }
+
+    @Test fun `Codex r6 2 - el cobro no arranca con un cupon validandose y el cupon no sale con el cobro preparandose o abierto`() {
+        val vm = fuente("TableOrderViewModel.kt")
+        val pagar = vm.substringAfter("suspend fun preparePagar(saldoConfirmadoCents: Int? = null): Boolean {").substringBefore("\n    }\n")
+        assertTrue(pagar.trimStart().startsWith("if (_aplicandoCupon.value) { showBlockedReason(CUPON_VALIDANDOSE); return false }"))
+        assertTrue(pagar.contains("preparandoCobro++") && pagar.contains("preparandoCobro--"))
+        val cupon = vm.substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
+        assertTrue(cupon.contains("if (preparandoCobro > 0 || cobroDeLaMesa.abierto) { showError(CUPON_CON_COBRO_ABIERTO); return }"))
+        // «Dividir la cuenta» pasa por el mismo preparePagar
+        assertTrue(vm.substringAfter("suspend fun preparePagar(openSplit: Boolean): Boolean {").substringBefore("\n    }\n").contains("val ok = preparePagar()"))
+    }
 }
