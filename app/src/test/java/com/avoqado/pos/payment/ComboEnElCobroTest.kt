@@ -238,6 +238,58 @@ class ComboEnElCobroTest {
         assertNull("se entrega una vez", paymentViewModel.tomarPremioTrasSalir())
     }
 
+    /**
+     * Codex r4 #1: la caja de la venta todavía espera su apertura en el SERVIDOR: el alta no sale del aparato (va como sin red). Nada se
+     * mandó: «Cancelar» conserva el premio en el carrito (como uno de una parte) y la venta no queda «en duda» para el saldo de regalo.
+     */
+    @Test
+    fun `Codex r4 1 - la caja espera su apertura - el alta nunca salio - conserva el premio y no queda en duda`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns
+            mockk<com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity>(relaxed = true) { every { id } returns "caja-local" }
+        every { cashDrawerRepository.cajasQueEsperanSuApertura() } returns setOf("caja-local")
+        val enDuda = mutableMapOf<String, String>()
+
+        paymentViewModel.startPaymentFlow(
+            carritoConCombo, onCreacionIncierta = { venta, llave -> enDuda[llave] = venta }, onCreacionResuelta = { enDuda.remove(it) },
+        )
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        paymentViewModel.processCashPayment(10000)
+        advanceUntilIdle()
+
+        io.mockk.coVerify(exactly = 0) {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        }
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Error)
+        assertTrue("nada salió: la venta no queda en duda", enDuda.isEmpty())
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+        assertNull("el alta nunca salió: el carrito conserva el premio", paymentViewModel.tomarPremioTrasSalir())
+    }
+
+    /** Codex r4 #1: los otros altos antes de la red (sin sesión, y `RendirseRapido`, que lanza antes de mandar): la misma regla. */
+    @Test
+    fun `Codex r4 1 - un alto antes de la red - conserva el premio y no queda en duda`() = runTest {
+        for (alto in listOf(OrderRepository.AltaSinSalir("Not authenticated"), com.avoqado.pos.core.data.network.RendirseRapido.SinRespuestaReciente())) {
+            coEvery {
+                orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                    stampRewardVersion = any(), stampRewardCash = any())
+            } returns Result.failure(alto)
+            val enDuda = mutableMapOf<String, String>()
+            paymentViewModel = crearViewModel()
+            paymentViewModel.startPaymentFlow(
+                carritoConCombo, onCreacionIncierta = { venta, llave -> enDuda[llave] = venta }, onCreacionResuelta = { enDuda.remove(it) },
+            )
+            paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+            paymentViewModel.selectTerminalAndPay("t1")
+            advanceUntilIdle()
+
+            assertTrue("$alto: ${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Error)
+            assertTrue("$alto: nada salió", enDuda.isEmpty())
+            assertNull("$alto: el carrito conserva el premio", paymentViewModel.tomarPremioTrasSalir())
+        }
+    }
+
     @Test
     fun `Salir con ventaConCombo desde Cobro sin confirmar - sin el premio con su aviso`() = runTest {
         creaLaVenta(comboCanjeado())

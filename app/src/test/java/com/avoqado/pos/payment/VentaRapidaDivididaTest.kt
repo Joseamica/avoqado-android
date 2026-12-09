@@ -66,6 +66,8 @@ class VentaRapidaDivididaTest {
             val result = repository.createOrder(pedido("FULLPAYMENT"), "staff-A", externalId = "venta-rapida")
             assertTrue(result.isFailure)
             assertEquals("No hay productos válidos para crear la orden", result.exceptionOrNull()?.message)
+            // hz:ca384958:D3 (Codex r4 #1): la prueba de que nada salió, para que quien crea borre su marca de «en duda».
+            assertTrue(result.exceptionOrNull() is OrderRepository.AltaSinSalir)
             assertEquals(0, server.requestCount)
         }
     }

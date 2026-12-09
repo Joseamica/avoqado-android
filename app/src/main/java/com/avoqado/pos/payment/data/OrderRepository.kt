@@ -192,6 +192,12 @@ class OrderRepository @Inject constructor(
      * @param cambiosDePrecio sólo en el 409 `ORDER_PRICE_CHANGED` al crear una orden («se cobra el precio que vio el cliente»):
      *   qué líneas cobraría hoy el servidor a otro precio. Vacío en cualquier otro rechazo, que se lee como siempre.
      */
+    /**
+     * hz:ca384958:D3 (Codex r4 #1): crear la venta se detuvo en el aparato, antes de tocar la red (sin sucursal, sin sesión, sin
+     * empleado o sin productos). Prueba de que el SERVIDOR no recibió nada: quien la crea borra su marca de «en duda». El texto es el de siempre.
+     */
+    class AltaSinSalir(message: String) : Exception(message)
+
     class ServerException(
         val code: Int,
         message: String,
@@ -1129,13 +1135,13 @@ class OrderRepository @Inject constructor(
         stampRewardCash: EfectivoDelCombo? = null,
         stampRewardSkipParts: List<com.avoqado.pos.loyalty.data.ParteQueSeSalta>? = null,
     ): Result<CreateOrderResponse> {
-        if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
-        val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
-        val token = secureStorage.accessToken ?: return Result.failure(Exception("Not authenticated"))
-        if (staffId.isBlank()) return Result.failure(Exception("No staff"))
+        if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(AltaSinSalir("No venue"))
+        val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(AltaSinSalir("No venue selected"))
+        val token = secureStorage.accessToken ?: return Result.failure(AltaSinSalir("Not authenticated"))
+        if (staffId.isBlank()) return Result.failure(AltaSinSalir("No staff"))
 
         if (!aceptaCrearOrden(request)) {
-            return Result.failure(Exception("No hay productos válidos para crear la orden"))
+            return Result.failure(AltaSinSalir("No hay productos válidos para crear la orden"))
         }
 
         Log.d("📦", "Creating order for venue: $venueId, total: ${request.total}")

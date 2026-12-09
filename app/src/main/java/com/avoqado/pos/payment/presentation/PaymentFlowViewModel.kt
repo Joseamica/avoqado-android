@@ -660,6 +660,20 @@ class PaymentFlowViewModel @Inject constructor(
         error is OrderRepository.ServerException && error.code in 400..499 && error.rechazoDeLaApi
 
     /**
+     * hz:ca384958:D3 (Codex r4 #1): crear la venta nunca salió del aparato. Las marcas («combo enviado» y «creación en duda») se ponen
+     * antes de llamar, para que un «Cancelar» a media conexión no las pierda; TODA salida local que prueba que nada salió las quita
+     * aquí, en un solo lugar: el cajón que espera su apertura, cualquier alto de [OrderRepository.createOrder] antes de la red
+     * ([OrderRepository.AltaSinSalir]) y [com.avoqado.pos.core.data.network.RendirseRapido], que lanza antes de mandar nada. Un fallo
+     * de conexión común no prueba nada (OkHttp pudo reenviar el POST que ya había salido): ése sigue en duda.
+     */
+    private fun noSalioDelAparato(error: Throwable): Boolean =
+        error is CajaEsperandoSuApertura || error is OrderRepository.AltaSinSalir ||
+            error is com.avoqado.pos.core.data.network.RendirseRapido.SinRespuestaReciente
+
+    /** La creación quedó resuelta sin venta en el SERVIDOR: su «no» (D14) o un alta que nunca salió (Codex r4 #1). */
+    private fun altaSinVenta(error: Throwable): Boolean = esNoDeLaApiAlCrear(error) || noSalioDelAparato(error)
+
+    /**
      * 🔴 D4 (5-nov): la identidad de este intento, en disco ANTES de salir, en la fila de los paquetes de esta venta. Si la app muere, con
      * ella se pregunta si el cobro sucedió; sin intentos no salió ninguno. false = no se pudo guardar y el cobro no debe salir.
      */
@@ -1781,9 +1795,12 @@ class PaymentFlowViewModel @Inject constructor(
         if (comboEnviado != null && premio?.applied == false && premio.cobrable != false && premio.combo != true) comboSinCanjear = true
     }
 
-    /** El alta falló: un «no» de NUESTRA API prueba que no se creó (el 409 local de una llave ya cancelada no es prueba). */
+    /**
+     * El alta falló: un «no» de NUESTRA API o un alta que nunca salió del aparato prueban que no se creó (el 409 local de una llave ya
+     * cancelada no es prueba).
+     */
     private fun alFallarElAlta(error: Throwable) {
-        if (comboEnviado != null && esNoDeLaApiAlCrear(error) &&
+        if (comboEnviado != null && altaSinVenta(error) &&
             error.message != OrderRepository.VENTA_CANCELADA_CON_ESTA_LLAVE
         ) comboSinCanjear = true
     }
@@ -6115,7 +6132,7 @@ class PaymentFlowViewModel @Inject constructor(
                             onFailure = { error ->
                                 // D14: un 4xx del camino no la resuelve. D7 (r9 #2): lo primero, también tras «Cancelar» o con otra venta: sólo
                                 // borra la marca de creación incierta de ESE id.
-                                if (esNoDeLaApiAlCrear(error)) resolverCreacion(orderExternalId)
+                                if (altaSinVenta(error)) resolverCreacion(orderExternalId)
                                 if (!otraVenta(venta)) alFallarElAlta(error)
                                 if (!otraVenta(venta) && generacion == paymentGeneration && salirPorRechazoDelCombo(error, cart)) return@fold
                                 if (!otraVenta(venta) && generacion == paymentGeneration && ventaConComboCanceladaAlCrear(error)) return@fold
@@ -7257,7 +7274,7 @@ class PaymentFlowViewModel @Inject constructor(
                                 },
                                 onFailure = { error ->
                                     // D14: un 4xx del camino no la resuelve. D7 (r9 #2): lo primero (sólo borra la marca de ESE id).
-                                    if (esNoDeLaApiAlCrear(error)) resolverCreacion(orderExternalId)
+                                    if (altaSinVenta(error)) resolverCreacion(orderExternalId)
                                     if (otraVenta(venta)) return@fold // ronda final (A3): otra venta en pantalla
                                     alFallarElAlta(error)
                                     // Fase 2 (r9 #4): el efectivo no alcanzó para el combo: el SERVIDOR no creó nada; vuelve al carrito con el premio.
