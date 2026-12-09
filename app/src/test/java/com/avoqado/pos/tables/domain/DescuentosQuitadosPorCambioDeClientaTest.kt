@@ -25,7 +25,7 @@ class DescuentosQuitadosPorCambioDeClientaTest {
         assertNull(avisoDeDescuentosQuitados(emptyList()))
     }
 
-    @Test fun `el aviso de lo quitado dura 5 s; los demás éxitos, 1_6 s (visto en la SAMSUNG)`() {
+    @Test fun `el aviso de lo quitado dura 5 s y los demás éxitos 1_6 s (visto en la SAMSUNG)`() {
         val aviso = avisoDeDescuentosQuitados(listOf("Recompensas — 2000 puntos"))!!
         assertEquals(5_000L, com.avoqado.pos.tables.presentation.TableOrderViewModel.duracionDelAvisoDeExito(aviso))
         assertEquals(5_000L, com.avoqado.pos.tables.presentation.TableOrderViewModel.duracionDelAvisoDeExito(avisoDeDescuentosQuitados(listOf("A", "B"))!!))
