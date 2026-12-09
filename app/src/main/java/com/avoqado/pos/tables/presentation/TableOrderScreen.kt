@@ -924,12 +924,14 @@ fun TableOrderScreen(
 
         if (!showPayment) actionMessage?.let { mensaje ->
             if (actionIsError) {
-                AvoqadoErrorToast(
-                    message = mensaje,
-                    subtitle = actionHint,
-                    onDismiss = { viewModel.consumeActionMessage() },
-                    durationMs = TableOrderViewModel.duracionDelAvisoDeError(actionHint),
-                )
+                androidx.compose.runtime.key(mensaje) {
+                    AvoqadoErrorToast(
+                        message = mensaje,
+                        subtitle = actionHint,
+                        onDismiss = { viewModel.consumeActionMessage() },
+                        durationMs = TableOrderViewModel.duracionDelAvisoDeError(actionHint, mensaje),
+                    )
+                }
             } else if (mensaje == mensajeSinRed) {
                 // D14: «Sin conexión… necesita internet» es un estado normal: gris con el wifi, y con tiempo para leerlo.
                 com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
