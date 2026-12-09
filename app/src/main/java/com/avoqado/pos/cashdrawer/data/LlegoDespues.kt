@@ -59,7 +59,16 @@ data class LoQueLlegoDespues(
  * corte: es un retiro de este aparato confirmado tarde, o una copia que el servidor todavía no conoce.
  */
 @Serializable
-internal data class LlegoDespuesGuardado(val bloque: LoQueLlegoDespues, val idsDelCorte: List<String> = emptyList()) {
+internal data class LlegoDespuesGuardado(
+    val bloque: LoQueLlegoDespues,
+    val idsDelCorte: List<String> = emptyList(),
+    /**
+     * El último historial (trae los ~20 cortes más recientes) ya no trajo esta caja: [bloque] es lo último que se supo y lo que le llegue
+     * tarde ya no baja a la tablet; se ve en el panel ([LlegoDespues.LINEA_DEL_PANEL]). Lo marca el mismo escritor del historial; el
+     * historial que sí la trae y el cierre local lo dejan en `false`.
+     */
+    val fueraDelHistorial: Boolean = false,
+) {
     fun quedoFuera(m: com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity): Boolean {
         if (m.type !in TIPOS_DE_DINERO) return false
         if (m.id in bloque.llaves || m.id in bloque.eventoIds) return true
@@ -87,6 +96,12 @@ object LlegoDespues {
 
     /** Plan v12 §9 y B5: sale en la pantalla del corte sólo cuando el SERVIDOR ya confirmó la firma. */
     const val FRASE_CORTE_FIRMADO = "Este corte ya no cambia, aunque después lleguen cobros hechos sin internet."
+
+    /**
+     * Debajo de [FRASE_CORTE_FIRMADO], sólo en pantalla, cuando el aparato ya no tiene al día el «Llegó después» de ese corte (salió de
+     * los ~20 que trae el historial). Como Square, que manda al panel para las cajas anteriores.
+     */
+    const val LINEA_DEL_PANEL = "Si a este corte le llegó algo después, se ve en el panel: Turnos › Caja física."
 
     const val APARATO_NO_DISPONIBLE = "Aparato no disponible"
     const val VER_MAS = "Ver más"

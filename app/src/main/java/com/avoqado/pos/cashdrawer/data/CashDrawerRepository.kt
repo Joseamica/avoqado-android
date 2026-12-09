@@ -2280,7 +2280,7 @@ class CashDrawerRepository @Inject constructor(
                     if (session.status == CashDrawerStatus.CLOSED.name) llegados[session.id] = llegoDespuesDe(obj)
                 }
                 // Codex v12 clientes r2 B4: el bloque vive mientras viva la fila de su caja (nada de recortes).
-                guardarLlegoDespues(sucursal, llegados, podar = true)
+                guardarLlegoDespues(sucursal, llegados, delHistorial = true)
                 Log.d(TAG, "✅ Synced ${sessionsArray?.size ?: 0} history sessions from API")
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Parse history error: ${e.message}")
@@ -4318,6 +4318,8 @@ class CashDrawerRepository @Inject constructor(
         val estado: EstadoDelCorte,
         /** Lo que el SERVIDOR registró después de firmar este corte (plan v12 §5, B9). `null` = no lo dijo (servidor viejo o sin leer). */
         val llegoDespues: LoQueLlegoDespues? = null,
+        /** [LlegoDespuesGuardado.fueraDelHistorial]: el último historial ya no trajo esta caja. */
+        val fueraDelHistorial: Boolean = false,
     ) {
         /**
          * El SERVIDOR ya firmó este corte: ningún cierre en la cola ni «por verificar», y la fila trae su conteo y su diferencia. Sólo
@@ -4330,6 +4332,9 @@ class CashDrawerRepository @Inject constructor(
         val firmaDelServidor: Boolean
             get() = !estado.porConfirmar && caja.status == CashDrawerStatus.CLOSED.name &&
                 caja.actualAmountCents != null && caja.overShortCents != null && llegoDespues != null
+
+        /** Firmado, pero el último historial ya no lo trajo: lo que le llegue tarde sólo se ve en el panel ([LlegoDespues.LINEA_DEL_PANEL]). */
+        val llegoDespuesEnElPanel: Boolean get() = firmaDelServidor && fueraDelHistorial
     }
 
     /** Una tarjeta del historial: la caja y su [EstadoDelCorte] (la tarjeta no enseña movimientos). */
@@ -4367,6 +4372,7 @@ class CashDrawerRepository @Inject constructor(
             movimientos = guardado?.let { g -> movimientos.filterNot { g.quedoFuera(it) } } ?: movimientos,
             estado = estadoDelCorte(ids, cola, marcas, porVerificar),
             llegoDespues = guardado?.bloque,
+            fueraDelHistorial = guardado?.fueraDelHistorial == true,
         )
     }
 
@@ -4401,18 +4407,20 @@ class CashDrawerRepository @Inject constructor(
 
     /**
      * Suma [nuevos] a lo guardado (los nuevos ganan; `null` = el SERVIDOR ya no lo manda y se borra). Codex v12 clientes r2 B4: sin
-     * recorte; con [podar], un bloque sólo se va cuando ya no está la fila de su caja. Codex v12 clientes r3 B4: la poda y toda escritura
-     * del bloque van bajo [candadoDelLlegoDespues], y las filas vigentes se leen DENTRO, justo antes de filtrar: el bloque de un corte que
-     * se cerró mientras llegaba el historial ya tiene su fila en la lista. Nunca lanza.
+     * recorte; con [delHistorial], un bloque sólo se va cuando ya no está la fila de su caja. Codex v12 clientes r3 B4: la poda y toda
+     * escritura del bloque van bajo [candadoDelLlegoDespues], y las filas vigentes se leen DENTRO, justo antes de filtrar: el bloque de un
+     * corte que se cerró mientras llegaba el historial ya tiene su fila en la lista. Con [delHistorial], además, lo guardado que este
+     * historial no trajo queda [LlegoDespuesGuardado.fueraDelHistorial]. Nunca lanza.
      */
-    private suspend fun guardarLlegoDespues(sucursal: String, nuevos: Map<String, LlegoDespuesGuardado?>, podar: Boolean = false) {
+    private suspend fun guardarLlegoDespues(sucursal: String, nuevos: Map<String, LlegoDespuesGuardado?>, delHistorial: Boolean = false) {
         candadoDelLlegoDespues.withLock {
-            val vigentes = if (podar) dao.idsDeCajasNoAbiertas(sucursal).flatMap { idsRelacionados(it) }.toSet() else null
+            val vigentes = if (delHistorial) dao.idsDeCajasNoAbiertas(sucursal).flatMap { idsRelacionados(it) }.toSet() else null
             synchronized(candadoDeLaCola) {
                 val antes = llegoDespuesGuardado(sucursal)
                 val todo = LinkedHashMap(antes)
                 nuevos.forEach { (id, g) -> todo.remove(id); if (g != null) todo[id] = g }
                 if (vigentes != null) todo.keys.retainAll(vigentes)
+                if (delHistorial) todo.keys.filter { it !in nuevos }.forEach { todo[it] = todo.getValue(it).copy(fueraDelHistorial = true) }
                 if (todo == antes) return
                 runCatching { secureStorage.setDrawerLlegoDespuesJson(sucursal, json.encodeToString(MAPA_DE_LLEGO_DESPUES, todo)) }
                     .onFailure { Log.e(TAG, "❌ «Llegó después» no se guardó en el disco: ${it.message}") }

@@ -352,6 +352,38 @@ class LlegoDespuesTest {
         assertFalse(repo.corteDe("srv-1")!!.firmaDelServidor)
     }
 
+    // El historial trae los ~20 cortes más recientes y es el único que escribe «Llegó después». Un corte firmado que ya no viene en él
+    // conserva lo último que se supo, pero lo que le llegue tarde ya no baja a la tablet: la pantalla manda al panel. Con el corte en el
+    // historial (aunque no le haya llegado nada), o sin firma, no.
+    @Test
+    fun `P2 el corte firmado que ya no trae el historial manda al panel y el que si trae no`() = runTest {
+        val dao = daoConLaCajaFirmada()
+        val almacen = AlmacenDelCierre()
+        val rutas = mutableMapOf(
+            "/cash-drawer/current" to (200 to """{"success":true,"data":null}"""),
+            "/cash-drawer/history" to (200 to historial("[]", null, "0", "0")),
+        )
+        val repo = cashDrawerRepo(dao, clienteDelCierre(mutableListOf()) { rutas }, secureStorage = almacen.st)
+        repo.syncFromApi()
+        assertTrue(repo.corteDe("srv-1")!!.firmaDelServidor)
+        assertFalse("con dato, aunque no llegó nada: no sale", repo.corteDe("srv-1")!!.llegoDespuesEnElPanel)
+
+        val otras = (1..20).joinToString(",") { sesionCerradaJson("").replace("\"id\":\"srv-1\"", "\"id\":\"srv-o$it\"") }
+        rutas["/cash-drawer/history"] = 200 to """{"success":true,"sessions":[$otras]}"""
+        repo.syncFromApi()
+        val fuera = repo.corteDe("srv-1")!!
+        assertTrue("sigue firmado", fuera.firmaDelServidor)
+        assertTrue("fuera del historial y firmado: sale", fuera.llegoDespuesEnElPanel)
+        assertFalse("los que sí trajo: no sale", repo.corteDe("srv-o1")!!.llegoDespuesEnElPanel)
+
+        almacen.porVerificar = """["srv-1"]"""
+        assertFalse("sin firma: no sale", repo.corteDe("srv-1")!!.llegoDespuesEnElPanel)
+
+        rutas["/cash-drawer/history"] = 200 to historial("[]", null, "0", "0")
+        repo.syncFromApi()
+        assertFalse("vuelve a venir en el historial: no sale", repo.corteDe("srv-1")!!.llegoDespuesEnElPanel)
+    }
+
     @Test
     fun `el cierre con un servidor de D1 queda firmado al momento y sin red`() = runTest {
         val dao = FakeCashDrawerDao().apply {
@@ -368,6 +400,7 @@ class LlegoDespuesTest {
         rutas.clear() // se fue la red
 
         assertTrue(repo.corteDe("srv-1")!!.firmaDelServidor)
+        assertFalse("el corte recién cerrado tiene su dato: no manda al panel", repo.corteDe("srv-1")!!.llegoDespuesEnElPanel)
     }
 
     // Codex v12 clientes r2 B4: el bloque guardado vive mientras viva la fila de su caja (sin recorte a 50).

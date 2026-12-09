@@ -101,6 +101,8 @@ fun DailyReportView(
     firmado: Boolean = false,
     /** Lo que llegó después de firmarlo; la sección sale sólo si hay algo. */
     llegoDespues: com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues? = null,
+    /** El aparato ya no tiene al día el «Llegó después» de este corte: bajo la frase del corte firmado sale [LlegoDespues.LINEA_DEL_PANEL]. */
+    llegoDespuesEnElPanel: Boolean = false,
     /** «Ver más» de [llegoDespues] cuando el SERVIDOR dice que hay otra página. */
     onVerMasLlegoDespues: () -> Unit = {},
     /** «Ver más» ya pidió la página: apagado hasta que conteste (un segundo toque no repite la petición). */
@@ -505,6 +507,14 @@ fun DailyReportView(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (llegoDespuesEnElPanel) {
+                            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxs))
+                            Text(
+                                text = com.avoqado.pos.cashdrawer.data.LlegoDespues.LINEA_DEL_PANEL,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

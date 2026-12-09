@@ -328,6 +328,7 @@ private fun CorteDeCajaEnPantalla(
         sinConfirmar = corte.estado.porConfirmar,
         firmado = corte.firmaDelServidor,
         llegoDespues = llegoDespues,
+        llegoDespuesEnElPanel = corte.llegoDespuesEnElPanel,
         onVerMasLlegoDespues = { corte.llegoDespues?.let { viewModel.verMasLlegoDespues(caja.id, it) } },
         cargandoLlegoDespues = cargandoLlegoDespues,
         cuentaRecienCerrada = cuentaRecienCerrada,
