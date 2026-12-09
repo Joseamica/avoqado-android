@@ -752,13 +752,25 @@ internal const val REFERRAL_DISCOUNT_SOURCE = "REFERRAL_NEW_CUSTOMER"
  */
 internal fun descuentoDeCuentaRestaurado(guardado: Discount?, catalogoVivo: Map<String, Discount>): Discount? =
     guardado?.takeIf { it.source != REFERRAL_DISCOUNT_SOURCE }?.let { g ->
-        catalogoVivo[g.id]?.let { vivo ->
-            vivo.copy(
-                source = g.source,
-                minPurchaseAmount = if (g.source == DESCUENTO_DEL_CLIENTE_SOURCE) g.minPurchaseAmount else vivo.minPurchaseAmount,
-            )
-        } ?: g
+        val vivo = catalogoVivo[g.id] ?: return@let g
+        // hz:3f9045b4:D2: el dueño le puso un cupón después de guardar: ya sólo se da con su código (el del cliente sí vuelve: es suyo).
+        if (vivo.soloConCupon && g.source != DESCUENTO_DEL_CLIENTE_SOURCE) return@let null
+        vivo.copy(
+            source = g.source,
+            minPurchaseAmount = if (g.source == DESCUENTO_DEL_CLIENTE_SOURCE) g.minPurchaseAmount else vivo.minPurchaseAmount,
+        )
     }
+
+/** hz:3f9045b4:D2: el renglón guardado sin su descuento si éste ya sólo se da con su código de cupón. */
+internal fun SavedCartItem.sinDescuentoQueYaEsDeCupon(catalogoVivo: Map<String, Discount>): SavedCartItem =
+    if (itemDiscountId?.let { catalogoVivo[it] }?.soloConCupon == true) {
+        copy(itemDiscountId = null, itemDiscountType = null, itemDiscountValue = null, itemDiscountName = null, itemDiscountMax = null)
+    } else {
+        this
+    }
+
+internal const val AVISO_CARRITO_SIN_DESCUENTO_DE_CUPON =
+    "Un descuento de este carrito ahora se da sólo con su código de cupón: se quitó. Si el cliente lo trae, ponlo en «Cupón»."
 
 /** El permiso que pide el descuento del cliente (y su PIN). */
 const val PERMISO_DESCUENTO_DEL_CLIENTE = "discounts:apply"
@@ -4010,7 +4022,8 @@ class CartViewModel @Inject constructor(
         // de D13 no trae el tope: copiarlo como null cobraba de menos y la venta quedaba debiendo. Si el descuento no está (catálogo
         // sin cargar todavía, desactivado, o uno manual), se queda lo guardado.
         val catalogoVivo = discountsRepository.discounts.value.associateBy { it.id }
-        val items = savedCart.items.map { savedItem ->
+        val renglones = savedCart.items.map { it.sinDescuentoQueYaEsDeCupon(catalogoVivo) }
+        val items = renglones.map { savedItem ->
             val vivo = savedItem.itemDiscountId?.let { catalogoVivo[it] }
             CartItem(
                 id = savedItem.lineId ?: UUID.randomUUID().toString(),
@@ -4091,7 +4104,12 @@ class CartViewModel @Inject constructor(
         // D13 (IVA por producto, plan 7a): «Agregar impuesto» ya no existe — en México el precio ya trae el IVA (LFPC 7 Bis).
         // Un carrito guardado con impuesto aparte se restaura SIN él, y se dice; uno sin impuesto limpia el aviso anterior
         // (r1 #15). Lo ya cobrado y lo encolado no se tocan. La copia guardada se conserva hasta el primer cobro confirmado.
-        _avisoDelCarrito.value = if ((savedCart.orderTaxPercent ?: 0) > 0) AVISO_CARRITO_SIN_IMPUESTO else null
+        val quitoDescuentoDeCupon = renglones != savedCart.items ||
+            (savedCart.orderDiscount != null && restoredDiscount == null && savedCart.orderDiscount?.source != REFERRAL_DISCOUNT_SOURCE)
+        _avisoDelCarrito.value = listOfNotNull(
+            AVISO_CARRITO_SIN_IMPUESTO.takeIf { (savedCart.orderTaxPercent ?: 0) > 0 },
+            AVISO_CARRITO_SIN_DESCUENTO_DE_CUPON.takeIf { quitoDescuentoDeCupon },
+        ).joinToString(" ").ifEmpty { null }
         // 🔴 DINERO. Este camino reemplaza el carrito SIN pasar por `clearCart()`,
         // así que el vínculo con una venta a medio cobrar se limpia aquí. Hoy los
         // ids restaurados son UUID nuevos y el guard de `resolvePendingSplit…` ya

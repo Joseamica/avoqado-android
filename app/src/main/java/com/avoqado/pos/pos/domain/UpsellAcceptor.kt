@@ -129,7 +129,8 @@ class CounterUpsellAcceptor(
         val vivos = cartViewModel.discountsRepository.discounts.value
         if (vivos.isEmpty()) return ligado.toDiscount()
         val vivo = vivos.firstOrNull { it.id == ligado.id } ?: return null
-        if (!vivo.active) return null
+        // hz:3f9045b4:D2: el de cupón sólo se da con su código (el SERVIDOR ya no lo liga; esto cubre la lista guardada).
+        if (!vivo.seOfreceEnCaja) return null
         // El server rechaza la orden entera si el descuento no aplica al producto
         // (`validateDiscountScopeForItem`). Mejor perder la tarjeta que la venta.
         if (!vivo.appliesTo(product.id, product.categoryId)) return null
