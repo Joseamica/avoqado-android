@@ -7844,9 +7844,14 @@ class PaymentFlowViewModel @Inject constructor(
                         }
                         return@fold
                     }
-                    val delFolio = if (conApartado && error is OrderRepository.ServerException && error.code == 400 &&
-                        error.codigo == CODIGO_CUENTA_CANCELADA
-                    ) siLaCuentaSeCancelo?.invoke() else null
+                    val cuentaCancelada = error is OrderRepository.ServerException && error.code == 400 && error.codigo == CODIGO_CUENTA_CANCELADA
+                    // hz:ca384958:D3 (Codex r4, regresión): la venta con combo que la limpieza canceló, también sin apartado de efectivo
+                    // (el cierre en $0 del combo): sin DELETE y sólo «Volver al carrito», como el reintento que vuelve por la terminal.
+                    if (cuentaCancelada && !conApartado && ventaConCombo) {
+                        mostrarVentaConComboCanceladaSola()
+                        return@fold
+                    }
+                    val delFolio = if (conApartado && cuentaCancelada) siLaCuentaSeCancelo?.invoke() else null
                     if (delFolio != null) {
                         val llaves = apartadosDeEstaVenta.toList()
                         val borrados = descartar(llaves)

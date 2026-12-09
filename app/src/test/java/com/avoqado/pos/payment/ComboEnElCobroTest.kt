@@ -793,6 +793,43 @@ class ComboEnElCobroTest {
         assertEquals(0, impreso.captured.tipAmount ?: 0)
     }
 
+    /**
+     * Codex r4 (regresión): el cierre en $0 falla, la limpieza cancela la venta y la CAJERA toca «Reintentar»: el `/pay` contesta que la
+     * cuenta está cancelada. La caja dice que la venta se canceló sola y deja sólo «Volver al carrito», como el reintento por la terminal.
+     */
+    @Test
+    fun `Codex r4 - combo en cero - Reintentar sobre la venta que la limpieza cancelo enseña la venta cancelada sola`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
+        paymentViewModel = crearViewModel()
+        creaLaVenta(comboCanjeado(debe = 0))
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returnsMany listOf(
+            Result.failure(OrderRepository.ServerException(403, "Sin permiso")),
+            Result.failure(OrderRepository.ServerException(400, "Esta cuenta está cancelada, abre una nueva.", codigo = "ORDER_CANCELLED_NO_NEW_CHARGE")),
+        )
+
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        paymentViewModel.submitTip(500)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Error)
+        paymentViewModel.retry()
+        advanceUntilIdle()
+        if (paymentViewModel.state.value is PaymentFlowState.SelectingTerminal) paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        sinTarjeta()
+        val estado = paymentViewModel.state.value as PaymentFlowState.Error
+        assertEquals(com.avoqado.pos.pos.data.model.VENTA_CON_COMBO_CANCELADA_SOLA, estado.message)
+        assertTrue("sólo «Volver al carrito»", estado.soloVolverAlCarrito)
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+        io.mockk.verify(exactly = 0) { cancelacion.registrar(any()) }
+        assertTrue(paymentViewModel.debeSalir.value)
+    }
+
     /** Revisión de r3: la venta que sigue a un combo en $0 empieza con SU importe, no con el $0 de la anterior. */
     @Test
     fun `Codex r3 1b - la venta siguiente no hereda el cobro en 0 del combo`() = runTest {
