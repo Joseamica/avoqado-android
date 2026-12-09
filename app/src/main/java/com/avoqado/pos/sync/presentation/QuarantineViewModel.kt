@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.payment.data.CortesiaPersistida
@@ -657,6 +658,10 @@ class QuarantineViewModel @Inject constructor(
         return when {
         code == 401 ->
             "La sesión expiró. Inicia sesión de nuevo cuando no queden operaciones pendientes y vuelve a intentar."
+        // hz:ddfcd1d0:D5: llegó con las ventas apagadas. No es del puesto de nadie, y se recupera con «Reintentar».
+        code == 403 && error.indexOf('{').let { it >= 0 && RespuestaProhibida.esVentasApagadas(error.substring(it)) } ->
+            "La sucursal tenía las ventas apagadas y este cobro no se registró. Si aquí sí se vende, pide al dueño que " +
+                "prenda las ventas en el panel y después un gerente toca «Reintentar»."
         code == 403 ->
             "El empleado no tenía permiso para registrar este cobro. Un gerente debe revisar el rol y reintentarlo."
         code == 404 ->

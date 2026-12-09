@@ -491,7 +491,7 @@ private fun MainScaffold(
     // eso, y este puede aparecer sobre CUALQUIER pantalla de la app.
     val errorNotifier = remember { entryPoint.errorNotifier() }
     val forbiddenError by errorNotifier.forbiddenError.collectAsState()
-    var forbiddenDialog by remember { mutableStateOf<String?>(null) }
+    var forbiddenDialog by remember { mutableStateOf<com.avoqado.pos.core.data.network.AvisoDeRechazo?>(null) }
     LaunchedEffect(forbiddenError) {
         forbiddenError?.let {
             forbiddenDialog = it
@@ -499,10 +499,10 @@ private fun MainScaffold(
         }
     }
     // Con la caja tapada el aviso espera a que se destape (bloqueo de pantalla, hz:5e806e4b).
-    forbiddenDialog?.takeIf { !tapada }?.let { motivo ->
+    forbiddenDialog?.takeIf { !tapada }?.let { aviso ->
         AvoqadoDialog(
-            title = "No tienes permiso",
-            description = motivo,
+            title = aviso.titulo,
+            description = aviso.mensaje,
             onDismiss = { forbiddenDialog = null },
             actionButton = {
                 PrimaryButton(text = "Entendido", onClick = { forbiddenDialog = null })
