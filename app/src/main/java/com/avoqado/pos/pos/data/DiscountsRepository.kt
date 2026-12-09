@@ -110,7 +110,7 @@ class DiscountsRepository @Inject constructor(
     }
 
     /** Sin red: hidratar del caché si el estado está vacío. */
-    private fun cargarCopiaGuardada(venue: String) {
+    private suspend fun cargarCopiaGuardada(venue: String) {
         if (_discounts.value.isNotEmpty()) return
         payloadCache.load("discounts", venue)?.let { cached ->
             runCatching { json.decodeFromString<DiscountsResponse>(cached.json) }.getOrNull()?.let { result ->
