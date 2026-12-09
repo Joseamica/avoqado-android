@@ -119,6 +119,25 @@ class CajaAbreSinEsperarAlServidorTest {
         esperar("al contestar, la pantalla no quedó en la caja del servidor") { vm.currentSession.value?.id == "srv-1" }
     }
 
+    /** Codex D9 r1 #1: la hora de apertura de la nueva queda después de lo que se manda de la anterior. */
+    @Test
+    fun `con algo pendiente de antes se manda primero y con la cola vacia no se toca la red`() = runBlocking {
+        var hayRed = false
+        var llegaron = 0
+        val repo = repositorio {
+            if (!hayRed) throw UnknownHostException("sin red")
+            llegaron++
+            201 to sesionJson("srv-$llegaron", cajaCreada = true, startingAmount = 500.00)
+        }
+        var alPintar = -1
+        repo.openSession(50_000) { alPintar = llegaron }
+        assertEquals("con la cola vacía no se espera a nadie", 0, alPintar)
+
+        hayRed = true
+        repo.openSession(50_000) { alPintar = llegaron }
+        assertEquals("lo pendiente tenía que salir antes de guardar la nueva", 1, alPintar)
+    }
+
     @Test
     fun `cuando la cola confirma despues el aviso de sin conexion se quita sin salir de Caja`() {
         var hayRed = false

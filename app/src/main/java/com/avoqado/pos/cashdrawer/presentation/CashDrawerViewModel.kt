@@ -180,7 +180,7 @@ class CashDrawerViewModel @Inject constructor(
         viewModelScope.launch {
             var filas: List<CashDrawerRepository.TenderRow>? = null
             try {
-                filas = repository.getTenderBreakdown(fromMillis, hasta, sesionId)
+                filas = desgloseDelServidor(fromMillis, hasta, sesionId)
             } finally {
                 if (lecturasDelDesglose[corte] == lectura) {
                     publicarDesglose(corte, DesgloseDelCorte(filas))
@@ -189,6 +189,17 @@ class CashDrawerViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * `null` = no se pudo consultar. Una lista VACÍA del servidor con una venta en efectivo en este aparato (todavía no sube) no
+     * es «No hubo cobros»: la pantalla y el papel se contradecían con su propio efectivo (hz:bac4f430:D9).
+     */
+    private suspend fun desgloseDelServidor(from: Long, to: Long, sesionId: String?): List<CashDrawerRepository.TenderRow>? {
+        val filas = repository.getTenderBreakdown(from, to, sesionId)
+        if (filas?.isEmpty() != true || sesionId == null) return filas
+        val hayEfectivo = repository.getEvents(sesionId).any { it.type == CashDrawerEventType.CASH_SALE.name }
+        return filas.takeUnless { hayEfectivo }
     }
 
     private fun publicarDesglose(corte: String, desglose: DesgloseDelCorte) {
@@ -447,13 +458,20 @@ class CashDrawerViewModel @Inject constructor(
     private suspend fun releerLaCaja() {
         _rechazadas.value = runCatching { repository.operacionesRechazadas() }.getOrDefault(emptyList())
         _cajasAdoptadas.value = runCatching { repository.cajasAdoptadas() }.getOrDefault(emptyList())
-        // Varias cajas (Task 17): en «Ninguna», la caja que quedó abierta de antes, para poder cerrarla.
-        val session = repository.getOpenSession()
-            ?: if (repository.aparatoEnNinguna()) runCatching { repository.sesionQueQuedoAbierta() }.getOrNull() else null
-        pintarLaCaja(session)
-        _estadoDeLaApertura.value = runCatching { repository.estadoDeApertura(session?.id) }
-            .getOrDefault(EstadoDeLaApertura.CONFIRMADA)
+        // Codex D9 r1 #5: si la cola confirma a media lectura, la caja cambia de id; se lee una vez más para no quedarse con la
+        // provisional.
+        for (intento in 1..2) {
+            val session = cajaGuardada()
+            pintarLaCaja(session)
+            _estadoDeLaApertura.value = runCatching { repository.estadoDeApertura(session?.id) }
+                .getOrDefault(EstadoDeLaApertura.CONFIRMADA)
+            if (cajaGuardada()?.id == session?.id) return
+        }
     }
+
+    // Varias cajas (Task 17): en «Ninguna», la caja que quedó abierta de antes, para poder cerrarla.
+    private suspend fun cajaGuardada(): CashDrawerSessionEntity? = repository.getOpenSession()
+        ?: if (repository.aparatoEnNinguna()) runCatching { repository.sesionQueQuedoAbierta() }.getOrNull() else null
 
     private suspend fun pintarLaCaja(session: CashDrawerSessionEntity?) {
         _currentSession.value = session
@@ -1158,7 +1176,7 @@ class CashDrawerViewModel @Inject constructor(
             // `null` si no se pudo consultar — NUNCA `emptyList()`, que significa "no hubo cobros".
             val tenders = runCatching {
                 // M5 (revisión de la Task 15): el corte es de ESTA sesión; no se deduce por su hora de apertura.
-                repository.getTenderBreakdown(session.openedAt, hasta, sesionId = session.id)
+                desgloseDelServidor(session.openedAt, hasta, session.id)
             }.getOrNull()
             // hz:nube0000:na12fc7f: la impresión NUNCA escribe en la pantalla ni toca su reintento. Si su lectura salió bien (hay red),
             // la pantalla del parcial vuelve a leer por SU camino, para que pantalla y papel no se queden distintos (Codex r1 #6).

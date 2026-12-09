@@ -2292,14 +2292,16 @@ class CashDrawerRepository @Inject constructor(
 
     /**
      * hz:bac4f430:D9: la caja se guarda en el aparato ANTES de tocar la red y [alGuardar] avisa a la pantalla: con WiFi malo seguía
-     * 3–30 s diciendo «No hay turno de caja abierto». Lo pendiente de la caja ANTERIOR (su apertura, sus movimientos, su cierre) va
-     * delante en la cola, que es FIFO, así que no hace falta mandarlo antes de guardar ésta.
+     * 3–30 s diciendo «No hay turno de caja abierto». Sólo si quedó algo de la caja ANTERIOR por subir se manda antes: la hora de
+     * apertura de ésta tiene que quedar DESPUÉS de que el servidor firme aquel cierre, o un cobro con tarjeta entra en los dos
+     * cortes (Codex D9 r1 #1). Con la cola vacía no se toca la red.
      */
     suspend fun openSession(
         startingAmountCents: Int,
         alGuardar: suspend (CashDrawerSessionEntity) -> Unit = {},
     ): CashDrawerSessionEntity {
-        // M2 (revisión de la Task 15) vive en [abrirSinEsperarAlServidor]: «Ninguna» no tiene gaveta.
+        if (enNinguna()) throw AperturaEnNinguna()
+        if (pendientes().any { it.rechazadaEn == null }) reproducirPendientes()
         val session = abrirSinEsperarAlServidor(startingAmountCents)
         alGuardar(session)
 
