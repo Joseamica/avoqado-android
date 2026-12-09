@@ -43,6 +43,11 @@ data class PremioPorAplicar(
      * regalaría otro importe, la elección se borra y hay que volver a preguntar. `null` = sin elección (o de una versión anterior).
      */
     val montoSinPartesCents: Int? = null,
+    /**
+     * Codex r3 #2: la mercancía que cubría «Usar sin …» al confirmarse ([mercanciaDeLaCuenta]). Cualquier diferencia (otro producto
+     * del mismo precio, otra cantidad) borra la elección. `null` = sin elección (o de una versión anterior).
+     */
+    val mercanciaSinPartes: String? = null,
 )
 
 /** `stampRewardVersion` de la venta: la versión, sólo si el premio es un combo (es la señal del SERVIDOR, r10 #9). */
@@ -98,6 +103,11 @@ data class MontoDelServidor(val cents: Int, val huella: String)
  * Qué renglones, a qué precio y en qué cantidad tenía la cuenta, y cuánto quedaba por pagar tras sus descuentos ([baseCents]: el de
  * la cuenta y el cupón también): cualquier edición de la venta —quitar el cupón incluido— la cambia.
  */
+/** Los renglones de producto de la cuenta (renglón, producto y cantidad): lo que cubre una elección «Usar sin …» (Codex r3 #2). */
+fun mercanciaDeLaCuenta(items: List<CartItem>): String = items.mapNotNull { item ->
+    (item.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.let { "${item.id},${it.productId},${item.quantity}" }
+}.joinToString("|")
+
 fun huellaDeLaCuenta(items: List<CartItem>, baseCents: Int): String = items.joinToString("|") {
     listOf(
         it.id, (it.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId.orEmpty(), it.unitPrice, it.quantity,

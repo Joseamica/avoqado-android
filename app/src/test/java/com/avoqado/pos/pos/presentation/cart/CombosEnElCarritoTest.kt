@@ -199,6 +199,48 @@ class CombosEnElCarritoTest {
         assertEquals(10000, requireNotNull(vm.prepararUsarSin()).montoCents)
     }
 
+    /**
+     * Codex r3 #2: confirmado con un Gel de $80, se cambia por OTRO Gel de $80 (mismo precio): la mercancía que cubría la elección ya
+     * no es la misma. La elección se borra y hay que volver a preguntar.
+     */
+    @Test
+    fun `Codex r3 2 - cambiar el producto por otro del mismo precio borra la eleccion Usar sin`() {
+        val gelB = Product(id = "p-gel-b", name = "Gel B", priceValue = 80.0, categoryId = "c-pelo")
+        val pelo = com.avoqado.pos.loyalty.data.ParteDelPremio("CATEGORIA", categoryId = "c-pelo", nombre = "Pelo", productIds = listOf("p-gel", "p-gel-b"))
+        val vm = createViewModel().also { vm ->
+            vm.addProduct(gel)
+            vm.addProduct(pan)
+            vm.setPendingStampReward(gelYLimonada.copy(partes = listOf(pelo, parte("p-limonada", "Limonada"))))
+        }
+        assertTrue(vm.usarSinLoQueFalta(requireNotNull(vm.prepararUsarSin())))
+        val lineaA = vm.cartState.value.items.first { (it.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId == "p-gel" }.id
+
+        vm.addProduct(gelB)
+        vm.removeItem(lineaA)
+
+        val s = vm.cartState.value
+        assertEquals(8000, com.avoqado.pos.loyalty.data.premioEstimadoCents(s.pendingStampReward!!.copy(sinPartes = listOf(1)), s.items, s.baseDelPremioCents))
+        assertTrue("la elección se borró", s.pendingStampReward!!.sinPartes.isEmpty())
+        assertFalse(s.premioAplica)
+    }
+
+    /** Codex r3 #4 (promesa: «Dividir» en gris con su motivo): el menú «Opciones de sección» enseña «Dividir cuenta» apagado con el texto fijo. */
+    @Test
+    fun `Codex r3 4 - con un combo Dividir cuenta sale en gris con su motivo`() {
+        val vm = conSoloElGel()
+        assertNull(motivoSinDividir(vm.cartState.value))
+        assertTrue(vm.usarSinLoQueFalta(requireNotNull(vm.prepararUsarSin())))
+        assertEquals(com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO, motivoSinDividir(vm.cartState.value))
+        var d: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+        var panel: java.io.File? = null
+        while (d != null && panel == null) {
+            panel = java.io.File(d, "app/src/main/java/com/avoqado/pos/pos/presentation/cart/CartPanelView.kt").takeIf { it.exists() }
+            d = d.parentFile
+        }
+        val fuente = requireNotNull(panel).readText()
+        assertTrue(fuente.contains("enabled = motivoSinDividir(cartState) == null"))
+    }
+
     @Test
     fun `confirmar cuando la cuenta ya cambio no aplica`() {
         val vm = conSoloElGel()

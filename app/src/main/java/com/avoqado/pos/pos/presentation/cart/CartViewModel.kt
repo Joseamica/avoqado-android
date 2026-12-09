@@ -3513,7 +3513,8 @@ class CartViewModel @Inject constructor(
         _cartState.update {
             if (it.identidadDeVenta != confirmacion.identidadDeVenta) it
             else it.copy(pendingStampReward = it.pendingStampReward?.copy(sinPartes = confirmacion.sinPartes,
-                montoSinPartesCents = confirmacion.montoCents))
+                montoSinPartesCents = confirmacion.montoCents,
+                mercanciaSinPartes = com.avoqado.pos.loyalty.data.mercanciaDeLaCuenta(it.items)))
         }
         return true
     }
@@ -4863,8 +4864,10 @@ internal fun normalizarEleccion(s: CartState): CartState {
     val mismoImporte = premio.montoSinPartesCents?.let {
         com.avoqado.pos.loyalty.data.premioEstimadoCents(premio, s.items, s.baseDelPremioCents) == it
     } ?: true
-    if (mismoImporte && com.avoqado.pos.loyalty.data.eleccionVigente(premio, s.items)) return s
-    return s.copy(pendingStampReward = premio.copy(sinPartes = emptyList(), montoSinPartesCents = null))
+    // Codex r3 #2: y la misma mercancía: otro producto del mismo precio también vuelve a preguntar.
+    val mismaMercancia = premio.mercanciaSinPartes?.let { it == com.avoqado.pos.loyalty.data.mercanciaDeLaCuenta(s.items) } ?: true
+    if (mismoImporte && mismaMercancia && com.avoqado.pos.loyalty.data.eleccionVigente(premio, s.items)) return s
+    return s.copy(pendingStampReward = premio.copy(sinPartes = emptyList(), montoSinPartesCents = null, mercanciaSinPartes = null))
 }
 
 /** El carrito con [normalizarEleccion] en cada escritura (`value =`, `update {}` y `compareAndSet`). */

@@ -705,6 +705,42 @@ class ComboEnElCobroTest {
         assertEquals(r.total, r.subtotal - (r.discountAmount ?: 0) + r.taxAmount + (r.tipAmount ?: 0))
     }
 
+    /**
+     * Codex r3 #1 (regresión de r2 #2): el SERVIDOR dijo que la mercancía quedó en $0; el registro de $0 falla (403) y la cajera toca
+     * «Reintentar» y vuelve a elegir la terminal. Ningún camino manda dinero a la terminal por esta venta: sólo se vuelve a registrar $0.
+     */
+    @Test
+    fun `Codex r3 1 - combo en cero - Reintentar tras fallar el registro de 0 nunca manda la propina a la terminal`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
+        paymentViewModel = crearViewModel()
+        creaLaVenta(comboCanjeado(debe = 0))
+        val registrados = mutableListOf<Int>()
+        coEvery {
+            orderRepository.recordCashPayment(any(), capture(registrados), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returnsMany listOf(
+            Result.failure(OrderRepository.ServerException(403, "Sin permiso")),
+            Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null)),
+        )
+        val impreso = slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { printerService.autoPrintReceipt(capture(impreso)) } returns Unit
+
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        paymentViewModel.submitTip(500)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Error)
+        paymentViewModel.retry()
+        advanceUntilIdle()
+        if (paymentViewModel.state.value is PaymentFlowState.SelectingTerminal) paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        sinTarjeta()
+        assertEquals(listOf(0, 0), registrados)
+        assertEquals(0, impreso.captured.total)
+        assertEquals(0, impreso.captured.tipAmount ?: 0)
+    }
+
     // MARK: - Andamiaje
 
     private val orderRepository = mockk<OrderRepository>(relaxed = true)

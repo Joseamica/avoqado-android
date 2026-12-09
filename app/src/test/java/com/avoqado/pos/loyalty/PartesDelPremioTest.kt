@@ -517,6 +517,29 @@ class PartesDelPremioTest {
         assertEquals(emptyList<Int>(), r2.dudosas)
     }
 
+    /**
+     * Codex r3 #3: «2 Cafés + 1 de Panadería» con un Café, un Pan y una promoción ajena sin categoría. El segundo Café falta de seguro:
+     * ningún renglón sin categoría trae Café y ningún Café está cubriendo una parte de categoría (nada que el SERVIDOR pueda liberar).
+     */
+    @Test
+    fun `Codex r3 3 - una promocion ajena no deja en duda la segunda unidad de un producto repetido`() {
+        val panaderia = ParteDelPremio("CATEGORIA", categoryId = "c-panes", nombre = "Panadería", productIds = listOf("p-pan"))
+        val cuenta = listOf(
+            renglon("r1", "p-cafe", "c-cafes", precio = 4500),
+            renglon("r2", "p-pan", "c-panes", precio = 3000),
+            renglon("r3", "p-x", null, precio = 100),
+        )
+        val r = elegirPiezas(listOf(cafe, cafe, panaderia), cuenta)
+        assertEquals(1, r.faltantes.size)
+        assertEquals(emptyList<Int>(), r.dudosas)
+        // Si el Café que hay cubre una parte de CATEGORIA, el SERVIDOR podría cubrirla con el renglón sin categoría y liberar el Café:
+        // la parte de producto que queda sin cubrir sí está en duda (el caso de A1 r1).
+        val cafesCat = ParteDelPremio("CATEGORIA", categoryId = "c-cafes", nombre = "Cafés", productIds = listOf("p-cafe"))
+        val libera = elegirPiezas(listOf(cafesCat, cafe), listOf(renglon("r1", "p-cafe", "c-cafes", precio = 4500), renglon("r3", "p-x", null, precio = 100)))
+        assertEquals(emptyList<Int>(), libera.faltantes)
+        assertEquals(listOf(1), libera.dudosas)
+    }
+
     private val gelParte = ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel")
     private val limonadaParte = ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada")
     private val gelYLimonada = com.avoqado.pos.loyalty.data.PremioPorAplicar(

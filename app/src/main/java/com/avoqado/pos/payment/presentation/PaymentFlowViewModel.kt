@@ -1738,6 +1738,12 @@ class PaymentFlowViewModel @Inject constructor(
     /** La venta que creó ESTE cobro volvió con `stampReward.combo = true` (S5). Nunca se decide por el carrito (r10 #6). */
     private var ventaConCombo = false
 
+    /**
+     * Codex r3 #1: el SERVIDOR dijo que la mercancía de ESTA venta quedó en $0 (combo). Desde ahí ningún camino (reintentar, volver a
+     * elegir la terminal, confirmar) pide dinero por ella: la base es 0 y lo único que se hace es registrar $0 o «Cancelar».
+     */
+    private var mercanciaEnCeroPorCombo = false
+
     /** El aviso que reemplaza al de [com.avoqado.pos.pos.data.model.AVISO_PREMIO_QUITADO] en la salida (p. ej. «Salir»). */
     private var avisoDelComboAlSalir: String? = null
 
@@ -4925,6 +4931,7 @@ class PaymentFlowViewModel @Inject constructor(
         ordenCreadaPorEsteFlujo = false
         ordenAnuladaPorEsteFlujo = false
         ventaConCombo = false
+        mercanciaEnCeroPorCombo = false
         comboEnviado = null
         comboSinCanjear = false
         avisoDelComboAlSalir = null
@@ -6294,12 +6301,13 @@ class PaymentFlowViewModel @Inject constructor(
                 // con un registro de $0, igual que una cortesía total.
                 val ordenEnCero = ordenCapturada
                 // Fase 2 (r12 #6): con combo, el cierre mira sólo la mercancía; la propina no va a la terminal y se dice.
-                val ceroPorCombo = ventaConCombo && tipCapturado > 0 && total - tipCapturado <= 0
+                val ceroPorCombo = ventaConCombo && (mercanciaEnCeroPorCombo || tipCapturado > 0 && total - tipCapturado <= 0)
                 if ((total <= 0 || ceroPorCombo) && !ordenEnCero.isNullOrBlank() && pedidoCapturado != null) {
                     if (ceroPorCombo) {
                         _avisoDelPremio.value = com.avoqado.pos.pos.data.model.CUENTA_EN_CERO_SIN_PROPINA_CON_TARJETA
                         // Codex r2 #2: la propina no se registra (se cobra en efectivo aparte): el ticket imprime lo registrado.
                         currentTipCents = 0
+                        mercanciaEnCeroPorCombo = true
                     }
                     // Ronda 1 (M1): el cierre en $0 es un `/pay` en efectivo: sin «Cancelar» mientras viaja.
                     _state.value = PaymentFlowState.Processing(0, efectivoEnVuelo = true)
@@ -7960,7 +7968,9 @@ class PaymentFlowViewModel @Inject constructor(
         when (selectedMethod) {
             // D13 (Codex r2 #3/#4): con tarjeta no se arma la pregunta: volver a pedir la lista de terminales ya le pregunta al SERVIDOR
             // (cualquier respuesta suya apaga la bandera) y sin él la lista dice «Sin conexión…».
-            PaymentMethod.CARD -> if (!aplazarCobroHastaLeerLaMesa()) ofrecerTerminales(currentBaseAmount() + currentTipCents)
+            // Codex r3 #1: con la mercancía en $0 por el combo, «Reintentar» vuelve a registrar $0 (sin lista de terminales).
+            PaymentMethod.CARD -> if (mercanciaEnCeroPorCombo && selectedTerminalId != null) confirmPayment()
+                else if (!aplazarCobroHastaLeerLaMesa()) ofrecerTerminales(currentBaseAmount() + currentTipCents)
             PaymentMethod.CASH -> {
                 // D13 (hz:ca384958): su PIN o su descuento con aprobación no se deciden con la bandera vieja (`primeroElPinDeCortesia`).
                 reintentoDeLaVenta = ventaEnCurso to PaymentMethod.CASH
@@ -10058,6 +10068,7 @@ class PaymentFlowViewModel @Inject constructor(
     private fun currentBaseAmount(): Int {
         // El total del server llega CON propina (se la mandamos al crear la
         // orden); la base es lo que queda al quitársela.
+        if (mercanciaEnCeroPorCombo) return 0 // Codex r3 #1
         serverTotalOverrideCents?.let { return (it - currentTipCents).coerceAtLeast(0) }
         return splitBaseAmountOverride
             ?: estadoDeLaCuenta.value?.takeIf { it.admitePagoMixto }?.faltaCents

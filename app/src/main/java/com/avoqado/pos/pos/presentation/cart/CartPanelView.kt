@@ -84,6 +84,10 @@ import com.avoqado.pos.pos.presentation.product.inicialesDeTile
 import com.avoqado.pos.referrals.presentation.ReferralCaptureSection
 import com.avoqado.pos.referrals.presentation.ReferralCaptureUiState
 
+/** Por qué «Dividir cuenta» sale en gris (fase 2, Codex r3 #4): con un premio combo, «El premio combo se cobra en un solo pago». null = se puede. */
+internal fun motivoSinDividir(s: CartState): String? =
+    if (s.comboQueAplica) com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO else null
+
 @Composable
 fun CartPanelView(
     cartState: CartState,
@@ -324,8 +328,15 @@ fun CartPanelView(
                                     expanded = showSectionMenu,
                                     onDismissRequest = { showSectionMenu = false },
                                 ) {
+                                    val sinDividir = motivoSinDividir(cartState)
                                     DropdownMenuItem(
-                                        text = { Text("Dividir cuenta") },
+                                        text = {
+                                            Column {
+                                                Text("Dividir cuenta")
+                                                sinDividir?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                            }
+                                        },
+                                        enabled = motivoSinDividir(cartState) == null,
                                         leadingIcon = {
                                             Icon(
                                                 Icons.AutoMirrored.Filled.CallSplit,
