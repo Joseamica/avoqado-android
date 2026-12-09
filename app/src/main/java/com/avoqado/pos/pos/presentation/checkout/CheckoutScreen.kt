@@ -1203,6 +1203,8 @@ fun CheckoutScreen(
         // La barrera la pone la propia ficha (HojaConAtajo): Esc la cierra (D20) y F12/F3 esperan. Otra aquí dejaría dos
         // barreras y Esc no respondería.
         val discounts by cartViewModel.discountsRepository.discounts.collectAsState()
+        // hz:3f9045b4:D2: al abrir la ficha se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
+        LaunchedEffect(product.id) { cartViewModel.discountsRepository.fetchDiscounts() }
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,

@@ -604,6 +604,9 @@ internal fun OrderDiscountsContent(
 ) {
     val discounts by discountsRepository.discounts.collectAsState()
     val cartState by cartViewModel.cartState.collectAsState()
+    // hz:3f9045b4:D2: la lista se vuelve a pedir al abrir, para que un cupón puesto en el panel en pleno turno ya no salga aquí
+    // (lo que ya está en el carrito se queda, como Square). Sin red sigue la guardada.
+    LaunchedEffect(Unit) { discountsRepository.fetchDiscounts() }
     // hz:3f9045b4:D2: los de cupón no se ofrecen; se dan con su código.
     val orderDiscounts = discounts.filter { it.seOfreceEnCaja && it.discountScope == com.avoqado.pos.pos.data.model.DiscountScope.ORDER }
     var showManualDiscount by remember { mutableStateOf(false) }

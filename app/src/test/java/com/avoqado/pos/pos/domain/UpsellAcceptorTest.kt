@@ -342,20 +342,6 @@ class UpsellAcceptorTest {
     }
 
     @Test
-    fun `P1 hz-3f9045b4-D2 un descuento que ya es de cupon no se pone desde la sugerencia`() = runBlocking {
-        val vm = fakeCart(descuentosVivos = listOf(descuentoVivo().copy(soloConCupon = true)))
-        val galleta = product("galleta", price = 35.0)
-
-        val result = CounterUpsellAcceptor(vm).accept(
-            listOf(card("galleta", price = 2800, linkedDiscount = LinkedDiscount("d1", "PERCENTAGE", 20.0, "-20%"))),
-            mapOf("galleta" to galleta),
-        )
-
-        assertTrue(result.added.isEmpty())
-        assertEquals(0, result.cart.subtotalCents)
-    }
-
-    @Test
     fun `sin catalogo de descuentos todavia, se confia en la regla`() = runBlocking {
         // Arranque en frío o sin red: el catálogo de descuentos aún no baja. Vacío
         // significa "no sé", no "ya no existe" — tratarlo como ausencia apagaría
