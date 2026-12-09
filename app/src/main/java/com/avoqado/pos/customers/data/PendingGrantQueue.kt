@@ -274,7 +274,12 @@ class PendingGrantQueue @Inject constructor(
      * Lo que nunca intentó cobrar (otra venta, o un paquete que ya se quitó del carrito) se borra: no hubo cobro. Lo que sí lo intentó
      * se queda y lo decide su evidencia. Sin [lineas] la venta no vende paquetes y nada queda en pantalla.
      */
+    /** hz:ddfcd1d0:D5: el texto si esta sucursal no vende (almacén o ventas apagadas): no se arma ni se guarda ninguna venta de paquete. */
+    val avisoSinVentas: String?
+        get() = secureStorage.avisoSinVentasDe(secureStorage.venueId)?.takeIf { it.isNotBlank() }
+
     fun armar(venta: String?, lineas: List<LineaDePaquete>, customerId: String?, clienteNombre: String?): Boolean {
+        if (lineas.isNotEmpty() && avisoSinVentas != null) return false
         val venue = secureStorage.venueId
         val catalogo = articlesRepository.creditPacks.value
         val hayQueArmar = venta != null && customerId != null && venue != null && lineas.isNotEmpty()
@@ -385,6 +390,7 @@ class PendingGrantQueue @Inject constructor(
      * antes de la red: si se pierde la respuesta, se reintenta con la misma llave. null = el disco no aceptó y no se vende.
      */
     fun guardarVentaDeFicha(pack: CreditPack, customerId: String, clienteNombre: String?): PendingGrant? {
+        if (avisoSinVentas != null) return null
         val venue = secureStorage.venueId ?: return null
         val fila = PendingGrant(
             id = java.util.UUID.randomUUID().toString(),

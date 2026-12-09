@@ -3842,11 +3842,16 @@ class CashDrawerRepository @Inject constructor(
 
     /** El corte de [sessionId] (por alias: la fila del servidor si ya existe). `null` = la caja no está en el aparato. */
     suspend fun corteDe(sessionId: String): CorteDeLaCaja? {
+        // Codex llave r4 #5 y D6 (hz:7790b122:D6): quien escribe pone la fila ANTES que las marcas. Aquí se leen las marcas PRIMERO y
+        // la fila después: si se ve una marca, la fila ya viene con ella (nunca «la cerró otro aparato» con el conteo descartado).
+        val cola = pendientes()
+        val marcas = cajasYaCerradas()
+        val porVerificar = cortesPorVerificarGuardados()
         val caja = filaDeLaCaja(sessionId) ?: return null
         return CorteDeLaCaja(
             caja = caja,
             movimientos = dao.getSessionEvents(caja.id),
-            estado = estadoDelCorte(idsRelacionados(caja.id), pendientes(), cajasYaCerradas(), cortesPorVerificarGuardados()),
+            estado = estadoDelCorte(idsRelacionados(caja.id), cola, marcas, porVerificar),
         )
     }
 
