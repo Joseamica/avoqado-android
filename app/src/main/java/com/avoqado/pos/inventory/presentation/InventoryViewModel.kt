@@ -642,6 +642,8 @@ class InventoryViewModel @Inject constructor(
         notes: String? = null,
         onSuccess: () -> Unit = {},
     ) {
+        // Un segundo toque antes de que la pantalla se apague crearía otra transferencia igual.
+        if (_isSaving.value) return
         viewModelScope.launch {
             _isSaving.value = true
             try {

@@ -13,8 +13,10 @@ import com.avoqado.pos.inventory.presentation.AvisoDeExito
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import com.avoqado.pos.scale.ScaleSettingsRepository
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -26,7 +28,7 @@ import org.junit.Rule
 import org.junit.Test
 import kotlin.time.Duration
 
-/** hz:8a5afd58:D1 — crear una transferencia o cambiar su estado festeja con la palomita; si falla, no. */
+/** hz:8a5afd58:D1 y D4 — crear o cambiar de estado una transferencia festeja (si falla, no) y dos toques no crean dos. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AvisoDeTransferenciasTest {
     private val scheduler = TestCoroutineScheduler()
@@ -97,6 +99,19 @@ class AvisoDeTransferenciasTest {
                 .map { AvisoDeExito(it, "Almacén → Barra") },
             dicho,
         )
+    }
+
+    @Test
+    fun `con una transferencia en camino otro toque no manda otra`() = runTest(scheduler) {
+        val respuesta = CompletableDeferred<Result<InventoryTransfer>>()
+        coEvery { repository.createTransfer(any(), any(), any(), any()) } coAnswers { respuesta.await() }
+        val vm = viewModel()
+
+        vm.createTransfer("Almacén", "Barra")
+        vm.createTransfer("Almacén", "Barra")
+        respuesta.complete(Result.success(transferencia))
+
+        coVerify(exactly = 1) { repository.createTransfer(any(), any(), any(), any()) }
     }
 
     @Test
