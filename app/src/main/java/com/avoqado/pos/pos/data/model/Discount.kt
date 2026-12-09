@@ -59,7 +59,15 @@ data class Discount(
      * como Square): el carrito es la única autoridad; el SERVIDOR no revisa el mínimo de un descuento que llega como importe.
      */
     val minPurchaseAmount: Double? = null,
+    /**
+     * hz:3f9045b4:D2: tiene un cupón activo (lo manda el SERVIDOR en la lista). Se da tecleando su código en «Cupón»: la caja no lo
+     * ofrece en sus listas (regla «a» del founder del 8-dic, como la TPV y Toast). Ausente = false (servidor viejo: se ve como antes).
+     */
+    val soloConCupon: Boolean = false,
 ) {
+    /** hz:3f9045b4:D2: lo que la caja ofrece en sus listas de descuentos (cuenta, Mesas y producto). */
+    val seOfreceEnCaja: Boolean get() = active && !soloConCupon
+
     /** D4: un % o fijo que pide aprobación de un gerente (una cortesía la decide `orders:comp`). */
     val pideAprobacion: Boolean get() = requiresApproval && !type.equals("COMP", ignoreCase = true)
 

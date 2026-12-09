@@ -604,7 +604,8 @@ internal fun OrderDiscountsContent(
 ) {
     val discounts by discountsRepository.discounts.collectAsState()
     val cartState by cartViewModel.cartState.collectAsState()
-    val orderDiscounts = discounts.filter { it.discountScope == com.avoqado.pos.pos.data.model.DiscountScope.ORDER }
+    // hz:3f9045b4:D2: los de cupón no se ofrecen; se dan con su código.
+    val orderDiscounts = discounts.filter { it.seOfreceEnCaja && it.discountScope == com.avoqado.pos.pos.data.model.DiscountScope.ORDER }
     var showManualDiscount by remember { mutableStateOf(false) }
     // f998c8: con «Pedir motivo», el descuento elegido espera su motivo antes de ponerse (como Toast).
     var esperandoMotivo by remember { mutableStateOf<Discount?>(null) }

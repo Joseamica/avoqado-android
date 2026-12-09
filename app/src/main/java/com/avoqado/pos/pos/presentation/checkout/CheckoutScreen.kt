@@ -1206,7 +1206,8 @@ fun CheckoutScreen(
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
-            discounts = discounts,
+            // hz:3f9045b4:D2: los de cupón no se ofrecen por producto; se dan con su código.
+            discounts = discounts.filter { it.seOfreceEnCaja },
             motivos = cartViewModel.motivosDeDescuento,
             // D40 (Codex r1 #3/#4): con vales por área la venta puede salir por el vale, que no lleva la nota de cada parte.
             conNotaPorParte = areaOperationsState.settings?.areaTickets?.let { it.entitled && it.enabled } != true,
