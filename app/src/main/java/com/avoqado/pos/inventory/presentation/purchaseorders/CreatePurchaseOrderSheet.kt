@@ -1,5 +1,6 @@
 package com.avoqado.pos.inventory.presentation.purchaseorders
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.runtime.LaunchedEffect
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -59,6 +60,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.data.ArticuloYaPedido
 import com.avoqado.pos.inventory.data.CreatePOItemRequest
 import com.avoqado.pos.inventory.data.lineasDeYaPedido
+import com.avoqado.pos.inventory.data.yaPedidoSigueVigente
 import com.avoqado.pos.inventory.data.model.Supplier
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import kotlinx.coroutines.withTimeoutOrNull
@@ -133,8 +135,12 @@ fun CreatePurchaseOrderSheet(
         vueltasALaApp++
         onPauseOrDispose { }
     }
+    val leidoEnMs = remember { longArrayOf(0L) }
     val yaPedido by produceState(emptyMap<String, ArticuloYaPedido>(), idsDeLaOrden, vueltasALaApp) {
+        // Un aviso viejo no se queda a la vista mientras llega el nuevo (Codex r4 #2).
+        if (!yaPedidoSigueVigente(leidoEnMs[0], SystemClock.elapsedRealtime())) value = emptyMap()
         value = withTimeoutOrNull(10_000) { viewModel.yaPedidoDe(idsDeLaOrden) } ?: emptyMap()
+        leidoEnMs[0] = SystemClock.elapsedRealtime()
     }
 
     if (invSheetError != null) {

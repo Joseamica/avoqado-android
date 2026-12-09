@@ -7,6 +7,7 @@ import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.inventory.data.OrdenQueYaLoTrae
 import com.avoqado.pos.inventory.data.lineasDeYaPedido
 import com.avoqado.pos.inventory.data.yaPedidoPorArticulo
+import com.avoqado.pos.inventory.data.yaPedidoSigueVigente
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -111,6 +113,13 @@ class YaPedidoTest {
     fun `P1 una orden En camino sale como Por recibir, el aviso no afirma que la mercancia ya salio (Codex r3 11)`() {
         val pedido = ArticuloYaPedido(productId = "p1", totalDeOrdenes = 1, ordenes = listOf(orden("o1", "OC-9", "SHIPPED", 3.0, "KILOGRAM")))
         assertEquals(listOf("Ya pedido: 3 kg en la orden OC-9 · Por recibir"), lineasDeYaPedido(pedido))
+    }
+
+    @Test
+    fun `P1 un aviso leido hace mas de 90 s, o nunca leido, no se deja a la vista mientras llega el nuevo (Codex r4 2)`() {
+        assertTrue(yaPedidoSigueVigente(leidoEnMs = 1_000, ahoraMs = 91_000))
+        assertFalse(yaPedidoSigueVigente(leidoEnMs = 1_000, ahoraMs = 91_001))
+        assertFalse(yaPedidoSigueVigente(leidoEnMs = 0, ahoraMs = 10))
     }
 
     @Test

@@ -39,6 +39,15 @@ internal data class YaPedidoResponse(val data: List<ArticuloYaPedido> = emptyLis
  */
 internal const val YA_PEDIDO_POR_CONSULTA = 50
 
+/**
+ * Lo leído hace más de esto ya pudo recibirse o cancelarse: al volver a leer (otro artículo, o al regresar a la app) no se deja
+ * a la vista mientras llega la lectura nueva. Lo mismo que el panel (`VIGENCIA_MS`; Codex r4 #2).
+ */
+internal const val YA_PEDIDO_VIGENCIA_MS = 90_000L
+
+/** `leidoEnMs` = 0 es «todavía no se ha leído». Los dos relojes son el de arranque del aparato (cuenta también el reposo). */
+fun yaPedidoSigueVigente(leidoEnMs: Long, ahoraMs: Long): Boolean = leidoEnMs > 0 && ahoraMs - leidoEnMs <= YA_PEDIDO_VIGENCIA_MS
+
 /** El aviso de cada artículo de la hoja, por su id (de producto o de insumo). */
 fun yaPedidoPorArticulo(pedidos: List<ArticuloYaPedido>): Map<String, ArticuloYaPedido> =
     pedidos.mapNotNull { pedido -> (pedido.productId ?: pedido.rawMaterialId)?.let { it to pedido } }.toMap()
