@@ -2050,7 +2050,13 @@ class TableOrderViewModel @Inject constructor(
                     showError(CUPON_CON_CAMBIOS_POR_SUBIR)
                     return@launch
                 }
-                mutarCuenta(vId, session, pasaConCupon = true) { mutar { repository.applyOrderCoupon(vId, session.orderId, limpio) } }.fold(
+                val resultado = mutarCuenta(vId, session, pasaConCupon = true) {
+                    mutar { repository.applyOrderCoupon(vId, session.orderId, limpio) }
+                }
+                // Codex r7 #2: el freno se suelta en cuanto contesta el SERVIDOR (la cuenta ya se releyó en `mutar`); el refresco del
+                // plano de abajo ya no detiene «Pagar» si tarda.
+                _aplicandoCupon.value = false
+                resultado.fold(
                     onSuccess = { showMessage("Cupón aplicado"); repository.refresh(vId) },
                     onFailure = { e ->
                         if (repository.esFalloDeRed(e)) showSinRed(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR)

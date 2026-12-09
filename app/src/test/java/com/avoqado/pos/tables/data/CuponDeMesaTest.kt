@@ -128,7 +128,7 @@ class CuponDeMesaTest {
         val vm = fuente("TableOrderViewModel.kt")
         val puerta = vm.substringAfter("private suspend fun <T> mutarCuenta(").substringBefore("\n    }\n")
         assertTrue(puerta.contains("if (_aplicandoCupon.value && !pasaConCupon) return Result.failure(IllegalStateException(CUPON_VALIDANDOSE))"))
-        assertTrue(vm.contains("mutarCuenta(vId, session, pasaConCupon = true) { mutar { repository.applyOrderCoupon("))
+        assertTrue(vm.contains("mutarCuenta(vId, session, pasaConCupon = true) {\n                    mutar { repository.applyOrderCoupon("))
         // Codex r6 #1: sólo pasan el cupón y la ronda (ya guardada en la cola; sube la cuenta). Nada más se salta el freno.
         assertEquals(3, Regex("pasaConCupon = true").findAll(vm).count())
         assertEquals(2, Regex("""mutarCuenta\(vId, session, revisarSaldo = false, pasaConCupon = true\) \{ mutar \{ repository\.addRound\(""").findAll(vm).count())
@@ -148,5 +148,11 @@ class CuponDeMesaTest {
         assertTrue(cupon.contains("if (preparandoCobro > 0 || cobroDeLaMesa.abierto) { showError(CUPON_CON_COBRO_ABIERTO); return }"))
         // «Dividir la cuenta» pasa por el mismo preparePagar
         assertTrue(vm.substringAfter("suspend fun preparePagar(openSplit: Boolean): Boolean {").substringBefore("\n    }\n").contains("val ok = preparePagar()"))
+    }
+
+    @Test fun `Codex r7 2 - el freno se suelta al contestar el SERVIDOR, antes del refresco del plano`() {
+        val cupon = fuente("TableOrderViewModel.kt").substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
+        val suelta = cupon.indexOf("_aplicandoCupon.value = false\n                resultado.fold(")
+        assertTrue(suelta in 0 until cupon.indexOf("repository.refresh(vId)"))
     }
 }
