@@ -120,6 +120,7 @@ private class LecturaDelPremio(val partes: List<ParteDelPremio>, val faltantes: 
 private fun leerPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents: Int): LecturaDelPremio? {
     if (premio.tipo != "FREE_PRODUCT") return null
     val partes = partesQueRegala(premio, items)?.takeIf { it.isNotEmpty() } ?: return null
+    if (!esCombo(partes) && items.any { it.promotionInstanceId != null }) return leerPremioDeUnaParteConPromocion(premio, partes, items, baseCents)
     val r = elegirPiezas(partes, items)
     val enDuda = if (items.none { it.promotionInstanceId != null }) {
         r.dudosas.isNotEmpty()
@@ -133,6 +134,24 @@ private fun leerPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCent
     val faltantes = r.faltantes.filter { partes[it].tipo == "PRODUCTO" || items.none { i -> i.promotionInstanceId != null } }
     // El monto que el SERVIDOR calculó para ESTA cuenta ya no está en duda; lo que falta, sí se sigue diciendo.
     return LecturaDelPremio(partes, faltantes, enDuda && premio.montoVigente(items, baseCents) == null)
+}
+
+/**
+ * Codex r1 #4: un premio de una parte con una promoción en la cuenta, exactamente como la fase 1. El precio de una línea de promoción
+ * viene repartido (puede redondear a $0 por pieza aunque la línea cobre un centavo): sólo se afirma que falta un producto exacto que
+ * ningún renglón trae; uno que está fuera de la promoción es una pieza segura; lo demás lo confirma el SERVIDOR.
+ */
+private fun leerPremioDeUnaParteConPromocion(
+    premio: PremioPorAplicar, partes: List<ParteDelPremio>, items: List<CartItem>, baseCents: Int,
+): LecturaDelPremio {
+    fun productoDe(i: CartItem) = (i.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId
+    val seguros = partes.indices.filter { i -> partes[i].tipo == "PRODUCTO" && items.none { productoDe(it) == partes[i].productId } }
+    val enDuda = partes.indices.any { i ->
+        i !in seguros && !(partes[i].tipo == "PRODUCTO" && partes[i].productId != null && items.any {
+            productoDe(it) == partes[i].productId && it.promotionInstanceId == null && !it.isCortesia && it.weightKg == null && it.totalPrice > 0
+        })
+    }
+    return LecturaDelPremio(partes, seguros, enDuda && premio.montoVigente(items, baseCents) == null)
 }
 
 /**

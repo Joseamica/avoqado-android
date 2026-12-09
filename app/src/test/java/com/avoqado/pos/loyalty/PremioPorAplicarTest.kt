@@ -431,6 +431,29 @@ class PremioPorAplicarTest {
         assertNull(com.avoqado.pos.loyalty.data.partesQueSePuedenDejar(gelYLimonada, listOf(producto("p-pan", 10000))))
     }
 
+    // MARK: - Codex r1 del código ANDROID (fase 2)
+
+    @Test
+    fun `Codex r1 4 - premio de una parte con un renglon de promocion que redondea a cero por pieza viaja como en la fase 1`() {
+        // Tres cafés de una promoción por $0.01: la caja reparte 0 por pieza; el SERVIDOR conserva el centavo y decide.
+        val cuenta = listOf(producto("p-cafe", 0, cantidad = 3).copy(promotionInstanceId = "inst-1", promotionId = "p-tres"), producto("p-pan", 5000))
+        val premio = premioConParte(parteCafe)
+        assertNull(queFaltaAlPremio(premio, cuenta, baseCents = 5000))
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.POR_CONFIRMAR,
+            com.avoqado.pos.loyalty.data.estadoDelPremio(premio, cuenta, baseCents = 5000))
+        assertTrue(CartState(items = cuenta, pendingStampReward = premio).premioAplica)
+    }
+
+    @Test
+    fun `Codex r1 3 - una promocion ajena sin categoria no esconde la Limonada que falta`() {
+        val geles = ParteDelPremio("CATEGORIA", categoryId = "c-geles", nombre = "Geles", productIds = listOf("p-gel"))
+        val premio = gelYLimonada.copy(partes = listOf(geles, limonada))
+        val cuenta = listOf(producto("p-gel", 8000, "c-geles"), producto("p-x", 100).copy(id = "l-promo", promotionInstanceId = "promo-1"))
+        assertEquals("Agrega Limonada para usar el premio", queFaltaAlPremio(premio, cuenta, baseCents = 8100))
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.FALTA,
+            com.avoqado.pos.loyalty.data.estadoDelPremio(premio, cuenta, baseCents = 8100))
+    }
+
     @Test
     fun `huellaDeLaCuenta no cambia con la eleccion`() {
         val antes = com.avoqado.pos.loyalty.data.huellaDeLaCuenta(soloGel, 18000)

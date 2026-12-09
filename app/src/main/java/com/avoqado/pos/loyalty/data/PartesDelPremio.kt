@@ -170,7 +170,10 @@ fun elegirPiezas(partes: List<ParteDelPremio>, items: List<CartItem>): Resultado
     // A1 r1: si ese renglón cubriera la parte de categoría, otra pieza quedaría libre para otra parte: con una parte de categoría en el
     // premio, nada sin cubrir se puede afirmar como faltante. Con una sola parte es lo mismo que antes.
     val todoEnDuda = haySinCategoria && partes.any { it.tipo == "CATEGORIA" }
-    val (dudosas, faltantes) = partes.indices.filter { it !in cubiertas }.partition { i -> partes[i].indecidible() || todoEnDuda }
+    // Codex r1 #3: un producto exacto que ningún renglón trae falta de seguro: ningún renglón sin categoría lo puede cubrir.
+    val (dudosas, faltantes) = partes.indices.filter { it !in cubiertas }.partition { i ->
+        partes[i].indecidible() || (todoEnDuda && (partes[i].tipo != "PRODUCTO" || podados[i].isNotEmpty()))
+    }
     return ResultadoDePiezas(piezas, faltantes, dudosas)
 }
 

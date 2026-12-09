@@ -1125,7 +1125,7 @@ private fun PremioDeCartillaRow(
             title = { Text(c.pregunta) },
             text = { Text(c.detalle) },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { acciones?.usarSin?.invoke(c); confirmacion = null }) { Text("Usar sin") }
+                androidx.compose.material3.TextButton(onClick = { acciones?.usarSin?.invoke(c); confirmacion = null }) { Text(c.boton) }
             },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmacion = null }) { Text("Cancelar") } },
         )

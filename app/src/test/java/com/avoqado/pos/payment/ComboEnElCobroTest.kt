@@ -571,6 +571,93 @@ class ComboEnElCobroTest {
         assertEquals(com.avoqado.pos.pos.data.model.VENTA_CON_COMBO_CANCELADA_SOLA, (estado as PaymentFlowState.Error).message)
     }
 
+    // MARK: - Codex r1 del código ANDROID
+
+    /** El combo con una promoción aparte: la caja no sabe el importe («Se calcula al cobrar»). */
+    private val carritoConComboYPromocion = carritoConCombo.copy(
+        items = cuentaDelCombo + base.copy(id = "l-promo", type = CartItemType.ProductItem("p-x"), unitPrice = 4000, promotionInstanceId = "inst-1"),
+    )
+
+    @Test
+    fun `Codex r1 1 - combo sin importe conocido - Ya pago de otra forma no se ofrece ni registra nada`() = runTest {
+        creaLaVenta(comboCanjeado(debe = 4000))
+        assertTrue(carritoConComboYPromocion.comboQueAplica)
+        assertEquals(0, carritoConComboYPromocion.stampRewardCents)
+
+        paymentViewModel.startPaymentFlow(carritoConComboYPromocion)
+        assertEquals(com.avoqado.pos.pos.data.model.COMBO_CON_PROMOCION_SIN_SALDO, paymentViewModel.motivoSinOtraForma())
+        paymentViewModel.confirmManualChoice(
+            com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER),
+        )
+        advanceUntilIdle()
+
+        io.mockk.coVerify(exactly = 0) {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        }
+        // Con el importe conocido sigue como hoy; con un premio de una parte, también.
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        assertNull(paymentViewModel.motivoSinOtraForma())
+        paymentViewModel.startPaymentFlow(carritoConPremioDeUnaParte)
+        assertNull(paymentViewModel.motivoSinOtraForma())
+    }
+
+    @Test
+    fun `Codex r1 2 - la llave ya era de la venta con combo que la limpieza cancelo - Volver al carrito sin el premio`() = runTest {
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        } returns Result.failure(OrderRepository.ServerException(409, OrderRepository.VENTA_CANCELADA_CON_ESTA_LLAVE))
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+
+        val estado = paymentViewModel.state.value
+        assertTrue("$estado", estado is PaymentFlowState.Error && estado.soloVolverAlCarrito)
+        assertEquals(com.avoqado.pos.pos.data.model.VENTA_CON_COMBO_CANCELADA_SOLA, (estado as PaymentFlowState.Error).message)
+        paymentViewModel.volverAlCarritoSinCancelar()
+        assertTrue(paymentViewModel.tomarPremioTrasSalir()!!.quitar)
+    }
+
+    @Test
+    fun `Codex r1 5 - sin red al guardar un combo para tarjeta - el aviso del premio, no el de la tarjeta`() = runTest {
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        } returns Result.failure(java.net.UnknownHostException("sin red"))
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
+            Result.failure(java.net.UnknownHostException("sin red"))
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+        assertEquals(com.avoqado.pos.payment.data.model.MENSAJE_PREMIO_SIN_RED, (paymentViewModel.state.value as PaymentFlowState.Error).message)
+
+        // Un premio de una parte, como hoy.
+        paymentViewModel.tomarPremioTrasSalir()
+        cobrarConTarjeta(carritoConPremioDeUnaParte)
+        advanceUntilIdle()
+        assertEquals(PaymentFlowViewModel.TARJETA_SIN_RED, (paymentViewModel.state.value as PaymentFlowState.Error).message)
+    }
+
+    @Test
+    fun `Codex r1 6 - Cancelar sin confirmar con el combo en la venta - el aviso de la venta sin confirmar`() = runTest {
+        creaLaVenta(comboCanjeado())
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("Tarjeta rechazada")
+        every { cancelacion.registrar(any()) } returns true
+        every { cancelacion.estado(any()) } returns
+            kotlinx.coroutines.flow.flowOf(com.avoqado.pos.payment.data.EstadoDeCancelacion.NoSeCobroOrdenPendiente(sinRed = true))
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+
+        val tras = paymentViewModel.tomarPremioTrasSalir()
+        assertEquals(com.avoqado.pos.pos.data.model.AVISO_PREMIO_EN_LA_VENTA_SIN_CONFIRMAR, tras?.aviso)
+        assertTrue(tras!!.quitar)
+    }
+
     // MARK: - Andamiaje
 
     private val orderRepository = mockk<OrderRepository>(relaxed = true)

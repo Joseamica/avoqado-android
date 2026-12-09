@@ -500,12 +500,17 @@ class PartesDelPremioTest {
 
     @Test
     fun `un renglon sin categoria deja en duda toda parte sin cubrir si el premio tiene una de categoria`() {
-        val partes = listOf(cafes.copy(productIds = emptyList()), panParte)
-        // Un pan suelto sin categoría en la caja: podría ser un café para el SERVIDOR y el pan quedaría libre.
-        val cuenta = listOf(renglon("r1", "p-misterio", null, precio = 3000))
-        val r = elegirPiezas(partes, cuenta)
+        val latte = ParteDelPremio("PRODUCTO", productId = "p-latte-viejo", nombre = "Latte")
+        // Un solo latte (de la categoría Cafés) y un renglón sin categoría: si ese renglón fuera un café para el SERVIDOR, el latte
+        // quedaría libre para su parte. Ninguna parte sin cubrir se puede afirmar como faltante.
+        val cuenta = listOf(renglon("r1", "p-latte-viejo", "c-cafes", precio = 4500), renglon("r2", "p-misterio", null, precio = 3000))
+        val r = elegirPiezas(listOf(cafes, latte), cuenta)
         assertEquals(emptyList<Int>(), r.faltantes)
         assertEquals(2, r.piezas.size + r.dudosas.size)
+        // Codex r1 #3: un producto exacto que ningún renglón trae falta de seguro, con o sin renglones sin categoría.
+        val r3 = elegirPiezas(listOf(cafes.copy(productIds = emptyList()), panParte), listOf(renglon("r1", "p-misterio", null, precio = 3000)))
+        assertEquals(listOf(1), r3.faltantes)
+        assertEquals(listOf(0), r3.dudosas)
         // Sin parte de categoría, un renglón sin categoría no cambia nada.
         val r2 = elegirPiezas(listOf(cafe, panParte), listOf(renglon("r1", "p-cafe", null, precio = 4500)))
         assertEquals(listOf(1), r2.faltantes)

@@ -3500,6 +3500,7 @@ class CartViewModel @Inject constructor(
             customerId = _selectedCustomer.value?.id,
             pregunta = "¿El cliente quiere usar su premio sin $sinNombres?",
             detalle = "Se regala $quedan (${formatCents(monto)}) y el premio se gasta.",
+            boton = "Usar sin $sinNombres",
         )
     }
 
@@ -4887,6 +4888,8 @@ data class ConfirmacionSinPartes(
     val pregunta: String,
     /** «Se regala Gel ($80.00) y el premio se gasta.» */
     val detalle: String,
+    /** El botón que confirma: «Usar sin Limonada». */
+    val boton: String,
 )
 
 /** «El premio combo se usa al cobrar…»: «Pagar después» y «Usar puntos» llevan la venta sin el combo (r5 #5). */

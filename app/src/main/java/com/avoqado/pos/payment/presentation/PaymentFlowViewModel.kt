@@ -1802,6 +1802,19 @@ class PaymentFlowViewModel @Inject constructor(
         return true
     }
 
+    /**
+     * Codex r1 #2: la llave ya era de la venta con combo que la limpieza canceló (respuesta perdida y luego «Reintentar»): el 409 local de
+     * [OrderRepository.VENTA_CANCELADA_CON_ESTA_LLAVE]. No se ofrece guardarla otra vez con el premio en pantalla: la venta cancelada sola.
+     */
+    private fun ventaConComboCanceladaAlCrear(error: Throwable): Boolean {
+        if (comboEnviado == null || (error as? OrderRepository.ServerException)?.message != OrderRepository.VENTA_CANCELADA_CON_ESTA_LLAVE) {
+            return false
+        }
+        estrenarLlaveTrasRechazoDeOrden(error)
+        mostrarVentaConComboCanceladaSola()
+        return true
+    }
+
     /** La venta con combo que la limpieza canceló: el texto de v19 y sólo «Volver al carrito» (sin DELETE). */
     private fun mostrarVentaConComboCanceladaSola() {
         undeterminedRequestId = null
@@ -1867,6 +1880,13 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** Un solo pago (fase 2): con un combo que aplica no se divide ni se paga mixto. */
     fun unSoloPagoPorCombo(): Boolean = cartState?.comboQueAplica == true || ventaConCombo
+
+    /**
+     * Codex r1 #1: con un combo y la caja sin saber su importe (una promoción en la cuenta), «Ya pagó de otra forma» registraría el
+     * importe del SERVIDOR mientras el cliente transfirió el estimado: en gris con su motivo (efectivo o tarjeta). null = como hoy.
+     */
+    fun motivoSinOtraForma(): String? = com.avoqado.pos.pos.data.model.COMBO_CON_PROMOCION_SIN_SALDO
+        .takeIf { cartState?.let { it.comboQueAplica && it.stampRewardCents <= 0 } == true }
 
     /** D9: consta que el SERVIDOR borró, sin dinero, la orden que creó ESTE cobro (su cancelación cerró con ESA orden). */
     private var ordenAnuladaPorEsteFlujo = false
@@ -5492,6 +5512,7 @@ class PaymentFlowViewModel @Inject constructor(
         // R4-5: con la máquina, «Ya pagó de otra forma» no existe en esta PC (ni su propina en cero).
         if (conMaquina()) return
         if (isProcessingPayment || bloquearCuentaSinRed() || bloquearCobroMixto()) return
+        if (motivoSinOtraForma() != null) return // Codex r1 #1
         toqueDeLaCajera() // D7 v17
         siLaVentaNoEsperaALaMaquina { confirmarManual(choice, montoMixtoCents) }
     }
@@ -6053,6 +6074,7 @@ class PaymentFlowViewModel @Inject constructor(
                                 if (esNoDeLaApiAlCrear(error)) resolverCreacion(orderExternalId)
                                 if (!otraVenta(venta)) alFallarElAlta(error)
                                 if (!otraVenta(venta) && generacion == paymentGeneration && salirPorRechazoDelCombo(error, cart)) return@fold
+                                if (!otraVenta(venta) && generacion == paymentGeneration && ventaConComboCanceladaAlCrear(error)) return@fold
                                 // Ronda final (A3): con otra venta en pantalla nada de ésta se escribe en ella. Agregado 7 de la ronda
                                 // corta: pero lo durable se conserva: el efectivo de ESTA venta que no llegó al servidor se encola igual.
                                 val otra = otraVenta(venta)
@@ -6166,8 +6188,9 @@ class PaymentFlowViewModel @Inject constructor(
                                     // Testarudo 15-oct): se dice como en el selector de terminal, nunca con el
                                     // mensaje crudo del servidor. La llave se conserva: si la orden sí aterrizó,
                                     // el reintento la deduplica.
+                                    // Codex r1 #5: con un combo, el efectivo tampoco sirve sin red: el aviso del premio.
                                     _state.value = PaymentFlowState.Error(
-                                        message = TARJETA_SIN_RED,
+                                        message = if (comboEnviado != null) MENSAJE_PREMIO_SIN_RED else TARJETA_SIN_RED,
                                         source = PaymentErrorSource.NETWORK,
                                     )
                                 } else {
@@ -7189,6 +7212,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     alFallarElAlta(error)
                                     // Fase 2 (r9 #4): el efectivo no alcanzó para el combo: el SERVIDOR no creó nada; vuelve al carrito con el premio.
                                     if (generacion == paymentGeneration && salirPorRechazoDelCombo(error, cart)) return@fold
+                                    if (generacion == paymentGeneration && ventaConComboCanceladaAlCrear(error)) return@fold
                                     // 🔴 D7: el SERVIDOR no creó la venta (su total no era el que vio el cliente): ni apartado ni registro; el
                                     // cobro se cierra y el CARRITO toma la corrección.
                                     val totalCambiado = correccionDelRechazo(error, cart, cobradoPorFuera(manualCapturado, tenderCapturado))
@@ -8956,7 +8980,11 @@ class PaymentFlowViewModel @Inject constructor(
             }
             // Consta que no se cobró: el dinero ya está resuelto. Lo que quede de la orden lo
             // termina el coordinador solo, y el cajero puede seguir vendiendo.
-            is com.avoqado.pos.payment.data.EstadoDeCancelacion.NoSeCobroOrdenPendiente -> terminarLaCancelacion(id)
+            is com.avoqado.pos.payment.data.EstadoDeCancelacion.NoSeCobroOrdenPendiente -> {
+                // Codex r1 #6: la venta sigue viva hasta que el SERVIDOR la cancele: el premio combo quedó en ella sin confirmar.
+                avisoDelComboAlSalir = com.avoqado.pos.pos.data.model.AVISO_PREMIO_EN_LA_VENTA_SIN_CONFIRMAR
+                terminarLaCancelacion(id)
+            }
             is com.avoqado.pos.payment.data.EstadoDeCancelacion.Cerrada -> {
                 // D9: sólo si la orden que borró es la que creó ESTE cobro (r2 #4: no la de otra venta).
                 ordenAnuladaPorEsteFlujo = ordenCreadaPorEsteFlujo && estado.ordenAnulada != null && estado.ordenAnulada == createdOrderId

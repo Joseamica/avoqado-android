@@ -156,6 +156,7 @@ class CombosEnElCarritoTest {
         val c = requireNotNull(vm.prepararUsarSin())
         assertEquals(8000, c.montoCents)
         assertTrue(c.pregunta.contains("Limonada"))
+        assertEquals("Codex r1 #7: el botón nombra la parte", "Usar sin Limonada", c.boton)
 
         assertTrue(vm.usarSinLoQueFalta(c))
 
