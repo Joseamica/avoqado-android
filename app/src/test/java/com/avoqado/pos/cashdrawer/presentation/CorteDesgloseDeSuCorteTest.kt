@@ -286,24 +286,16 @@ class CorteDesgloseDeSuCorteTest {
         assertEquals(emptyList<CashDrawerRepository.TenderRow>(), CorteTicketBuilder.desgloseCreible(emptyList(), emptyList()))
     }
 
-    /** Codex D9 r3 #1: la lista vacía (la venta aún no sube) se enseña como «No se pudo consultar»: al volver la red se pide otra vez. */
-    @Test fun `P1 al volver la red una lista vacia se pide otra vez`() {
+    /** Codex D9 r4 #1: una lista vacía que sí llegó es un dato; la vuelta de la red no la cambia por «No se pudo consultar». */
+    @Test fun `al volver la red un corte sin cobros no se vuelve a pedir`() {
         val repo = mockk<CashDrawerRepository>(relaxed = true)
-        val primera = CompletableDeferred<List<CashDrawerRepository.TenderRow>?>()
-        var lecturas = 0
-        coEvery { repo.getTenderBreakdown(10L, 20L, any()) } coAnswers {
-            lecturas++
-            when (lecturas) { 1 -> emptyList() ; 2 -> primera.await() ; else -> deA }
-        }
+        coEvery { repo.getTenderBreakdown(10L, 20L, any()) } returnsMany listOf(emptyList(), null)
         val vm = pantalla(repo)
         val a = llaveDelCorte(caja("caja-A", 10L, 20L))
 
         vm.loadTenderBreakdown(a, 10L, 20L)
-        vm.recargarDesgloseSiFalta(a, 10L, 20L) // volvió la red
-        assertEquals("no se volvió a pedir", 2, lecturas)
-        vm.recargarDesgloseSiFalta(a, 10L, 20L) // y otra vez con esa lectura en vuelo
-        primera.complete(emptyList()) // la venta seguía sin subir
+        vm.recargarDesgloseSiFalta(a, 10L, 20L)
 
-        assertEquals(deA, vm.desgloses.value[a]?.filas)
+        assertEquals(emptyList<CashDrawerRepository.TenderRow>(), vm.desgloses.value[a]?.filas)
     }
 }

@@ -185,7 +185,7 @@ class CashDrawerViewModel @Inject constructor(
                 if (lecturasDelDesglose[corte] == lectura) {
                     publicarDesglose(corte, DesgloseDelCorte(filas))
                     val otra = reintentosDelDesglose.remove(corte)
-                    if (filas.isNullOrEmpty() && otra != null) loadTenderBreakdown(corte, otra.first, otra.second, otra.third)
+                    if (filas == null && otra != null) loadTenderBreakdown(corte, otra.first, otra.second, otra.third)
                 }
             }
         }
@@ -198,8 +198,7 @@ class CashDrawerViewModel @Inject constructor(
     /** D68 #13: al volver la red, si el corte [corte] está en «No se pudo consultar», se pide otra vez (o al terminar la que va en vuelo). */
     fun recargarDesgloseSiFalta(corte: String, fromMillis: Long, toMillis: Long?, sesionId: String? = null) {
         val actual = _desgloses.value[corte]
-        // Codex D9 r3 #1: una lista vacía puede estarse enseñando como «No se pudo consultar» (la venta aún no sube): también se repite.
-        if (!actual?.filas.isNullOrEmpty()) return
+        if (actual?.filas != null) return
         if (actual?.consultando == true) {
             reintentosDelDesglose[corte] = Triple(fromMillis, toMillis, sesionId)
         } else {
