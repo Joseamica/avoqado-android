@@ -533,7 +533,7 @@ class PagoMixtoViewModelTest {
         val vm = modelo()
         abrir(vm, prepararMedios = true)
         runCurrent()
-        vm.prepararPagoDeMesa(20_000, FormaPreparadaDeMesa.Efectivo(null))
+        vm.prepararPagoDeMesa(20_000, FormaPreparadaDeMesa.Efectivo(50_000))
         val leyendo = CompletableDeferred<Unit>()
         val contestar = CompletableDeferred<Unit>()
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } coAnswers {
@@ -552,6 +552,30 @@ class PagoMixtoViewModelTest {
         assertNull(vm.preparacionDeMesa.value.intento)
         assertTrue(reservas.isEmpty())
         coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
+
+        // Codex v12 clientes r2 B1 (por diseño): la fila preparada conserva importe y recibido, y el SEGUNDO toque es otro toque, con B
+        // abierta y la cajera avisada: registra UNA vez, con llave nueva, y nada del intento viejo se envía.
+        val fila = vm.preparacionDeMesa.value.pagos.single()
+        assertEquals(20_000, fila.montoCents)
+        assertEquals(FormaPreparadaDeMesa.Efectivo(50_000), fila.forma)
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(cuenta(total = 100_000, falta = 100_000))
+        every { cajas.cajaDelCobroParaElServidor(any(), any()) } answers { firstArg() }
+        val llaves = mutableListOf<String>()
+        val cajasEnviadas = mutableListOf<String?>()
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            llaves += arg<String>(5)
+            cajasEnviadas += arg<String?>(12)
+            marcarConciliado(arg(5))
+            publicarSaldoTrasCobro(20_000, 80_000, listOf(abono("p-b", 20_000)))
+            Result.success(OrderRepository.CashPayResult("p-b", null, remainingBalanceCents = 80_000, orderPaymentStatus = "PARTIAL"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        assertEquals(1, llaves.size)
+        assertEquals(listOf("srv-B"), cajasEnviadas)
+        assertEquals(listOf(llaves.single()), reservas.keys.toList())
     }
 
     // hz:52819893:D3: el efectivo preparado viaja con lo que faltaba al leer la cuenta, igual que la tarjeta del pago mixto.

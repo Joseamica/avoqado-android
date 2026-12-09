@@ -8,6 +8,7 @@ import com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues
 import com.avoqado.pos.cashdrawer.data.MovimientoQueLlegoDespues
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.printing.data.model.PaperWidth
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -370,6 +371,77 @@ class LlegoDespuesTest {
         rutas.clear() // sin red: se queda lo guardado
         assertFalse(repo.refrescarLlegoDespues("srv-1"))
         assertEquals(1, repo.corteDe("srv-1")!!.llegoDespues!!.movimientos.size)
+    }
+
+    // Codex v12 clientes r2 B2: una lectura dirigida a la vez por caja; una respuesta vieja nunca pisa a una nueva.
+    @Test
+    fun `abrir el mismo corte dos veces a la vez hace una sola lectura`() = runTest {
+        val dao = daoConLaCajaFirmada()
+        val almacen = AlmacenDelCierre()
+        val llamadas = java.util.Collections.synchronizedList(mutableListOf<LlamadaCapturada>())
+        val entro = java.util.concurrent.CountDownLatch(1)
+        val suelta = java.util.concurrent.CountDownLatch(1)
+        val respuesta = mapOf("/cash-drawer/history?sesionId=srv-1" to (200 to historial("[]", null, "0", "0")))
+        val repo = cashDrawerRepo(dao, clienteDelCierre(llamadas) {
+            entro.countDown()
+            suelta.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            respuesta
+        }, secureStorage = almacen.st)
+
+        val primera = async(kotlinx.coroutines.Dispatchers.Default) { repo.refrescarLlegoDespues("srv-1") }
+        assertTrue(entro.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val segunda = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { repo.refrescarLlegoDespues("srv-1") }
+        suelta.countDown()
+
+        assertFalse("la segunda no sale mientras la primera sigue", segunda)
+        assertTrue(primera.await())
+        assertEquals(1, llamadas.size)
+    }
+
+    // Codex v12 clientes r2 B3: el conteo corregido en el panel y su «Con lo que llegó después» llegan juntos, nunca de dos versiones.
+    @Test
+    fun `P1 abrir un corte con el conteo corregido trae las cifras oficiales con su bloque`() = runTest {
+        val dao = daoConLaCajaFirmada()
+        val almacen = AlmacenDelCierre()
+        val corregida = sesionCerradaJson(eventosDelCorte, "[${renglon("PAY_OUT", "-50", "loc-retiro")}]", null, "-50", "70")
+            .replace("\"actualAmount\":5280", "\"actualAmount\":5300").replace("\"overShort\":0", "\"overShort\":20")
+        val rutas = mutableMapOf(
+            "/cash-drawer/history?sesionId=srv-1" to (200 to """{"success":true,"sessions":[$corregida]}"""),
+        )
+        val repo = cashDrawerRepo(dao, clienteDelCierre(mutableListOf()) { rutas }, secureStorage = almacen.st)
+
+        assertTrue(repo.refrescarLlegoDespues("srv-1"))
+
+        val corte = repo.corteDe("srv-1")!!
+        assertEquals(530_000, corte.caja.actualAmountCents)
+        assertEquals(2_000, corte.caja.overShortCents)
+        assertEquals(7_000, corte.llegoDespues!!.diferenciaCents)
+    }
+
+    // Codex v12 clientes r2 B4: el bloque (y la frase) vive mientras viva la fila de su caja; se va sólo cuando se va la fila.
+    @Test
+    fun `P1 el bloque guardado no se recorta mientras viva la fila de su caja`() = runTest {
+        val dao = daoConLaCajaFirmada()
+        val almacen = AlmacenDelCierre()
+        val rutas = mutableMapOf(
+            "/cash-drawer/current" to (200 to """{"success":true,"data":null}"""),
+            "/cash-drawer/history" to (200 to historial("[]", null, "0", "0")),
+        )
+        val repo = cashDrawerRepo(dao, clienteDelCierre(mutableListOf()) { rutas }, secureStorage = almacen.st)
+        repo.syncFromApi()
+        val otras = (1..60).joinToString(",") { sesionCerradaJson("").replace("\"id\":\"srv-1\"", "\"id\":\"srv-o$it\"") }
+        rutas["/cash-drawer/history"] = 200 to """{"success":true,"sessions":[$otras]}"""
+        repo.syncFromApi()
+        rutas.clear() // sin red
+
+        assertTrue("la fila sigue: su frase también", repo.corteDe("srv-1")!!.firmaDelServidor)
+
+        dao.sessions.remove("srv-o1")
+        rutas["/cash-drawer/current"] = 200 to """{"success":true,"data":null}"""
+        rutas["/cash-drawer/history"] = 200 to historial("[]", null, "0", "0")
+        repo.syncFromApi()
+        assertFalse("sin su fila, su bloque se va", almacen.llegoDespues!!.contains("\"srv-o1\""))
+        assertTrue(almacen.llegoDespues!!.contains("\"srv-o2\""))
     }
 
     @Test

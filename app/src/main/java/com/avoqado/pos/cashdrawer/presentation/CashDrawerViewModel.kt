@@ -958,8 +958,6 @@ class CashDrawerViewModel @Inject constructor(
     ) = unCorteALaVez {
         // 🔴 Codex llave r4 #6: el papel sale de la MISMA fuente que la pantalla, leída al imprimir: la fila y SUS movimientos juntos.
         // Si mientras se veía llegó el corte oficial, sale el oficial completo, nunca su conteo con los movimientos viejos.
-        // Codex v12 clientes r1 #2: reimprimir trae antes el «Llegó después» de ESTA caja (tope de 4 s; si falla, lo guardado).
-        repository.refrescarLlegoDespues(sessionId)
         val corte = corte(sessionId).first()
         if (corte == null) {
             _printCorteResult.value = PrintCorteResult.Failure("No se encontró esta caja en el aparato.")

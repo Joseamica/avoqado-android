@@ -146,17 +146,16 @@ class CorteNoEsperaALosValesTest {
 
     // MARK: - «Llegó después» (Codex v12 clientes r1 #2 y «Ver más»)
 
+    // Codex v12 clientes r2 B2 y B6: imprimir lee sólo lo guardado; no espera la red ni la renovación de la sesión.
     @Test
-    fun `reimprimir pide antes el Llego despues de esa caja`() {
+    fun `imprimir el corte no pide el Llego despues a la red`() {
         coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
         val vm = vm()
 
         imprimir(vm)
 
-        io.mockk.coVerifyOrder {
-            repo.refrescarLlegoDespues("s1")
-            repo.corte("s1")
-        }
+        assertEquals(1, papeles.size)
+        coVerify(exactly = 0) { repo.refrescarLlegoDespues(any()) }
     }
 
     @Test
