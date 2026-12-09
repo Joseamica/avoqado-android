@@ -373,6 +373,16 @@ object AvoqadoDatabaseMigrations {
         }
     }
 
+
+    /**
+     * v26 — hz:7790b122:D2: los fallos del SERVIDOR (5xx, corte, 409, error) se cuentan aparte de los del camino (408/429). Una
+     * venta que ya venía en cola arranca en 0: lo que ya juntó con 429 no cuenta para el tope corto.
+     */
+    val MIGRATION_25_26 = object : Migration(25, 26) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE pending_payments ADD COLUMN fallosDelServidor INTEGER NOT NULL DEFAULT 0")
+        }
+    }
     /** Identity-only legacy link, inside the migration transaction. Evidence and monetary fields stay NULL. */
     fun restaurarReferenciasQ15(db: SupportSQLiteDatabase) {
         fun tabla(nombre: String, venueCol: String, originalCol: String, payload: Boolean) {

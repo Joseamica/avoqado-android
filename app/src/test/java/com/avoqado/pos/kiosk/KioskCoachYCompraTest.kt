@@ -22,7 +22,6 @@ import com.avoqado.pos.kiosk.domain.textoDelCoach
 import com.avoqado.pos.kiosk.domain.tickerOwnsScreen
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.PrinterService.PrintOutcome
-import com.avoqado.pos.reservations.data.ReservationActionsRetrier
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -72,7 +71,6 @@ class KioskCoachYCompraTest {
     private val printer = mockk<PrinterService>().also {
         coEvery { it.tieneIntegrada() } returns true
     }
-    private val retrier = mockk<ReservationActionsRetrier>().also { coEvery { it.drain(any()) } returns emptyMap() }
 
     // Perezoso: KioskState toma Dispatchers.Main al construirse, y la regla lo cambia hasta que empieza la prueba.
     private val kiosk by lazy { KioskState() }
@@ -90,7 +88,7 @@ class KioskCoachYCompraTest {
     }
 
     private fun TestScope.arrancar() {
-        KioskDriver(kiosk, dates, api, FakeReservationDao(), retrier, printer).apply {
+        KioskDriver(kiosk, dates, api, printer).apply {
             mono = { testScheduler.currentTime * 1_000_000 }
             conIntegrada = { modeloConIntegrada }
             attach()

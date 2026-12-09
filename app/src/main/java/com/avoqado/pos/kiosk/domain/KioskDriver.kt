@@ -2,15 +2,10 @@ package com.avoqado.pos.kiosk.domain
 
 import com.avoqado.pos.designsystem.components.Countries
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
-import com.avoqado.pos.kiosk.data.KioskPhone
 import com.avoqado.pos.kiosk.data.KioskRosterDto
-import com.avoqado.pos.kiosk.data.KioskTap
 import com.avoqado.pos.kiosk.data.PackStatus
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.ReciboDeCompraDelKiosco
-import com.avoqado.pos.reservations.data.PendingReservationActionDao
-import com.avoqado.pos.reservations.data.ReservationActionsRetrier
-import com.avoqado.pos.reservations.data.ReservationRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,8 +44,8 @@ import javax.inject.Singleton
  * online-only a propósito y lo dice** (gris, «Reintentar»): la app nueva nunca guarda una llegada sin código.
  * - la lista CADUCA sola al cerrar su ventana ([KioskState.expireRoster]), sin borrar a quien teclea o paga, y esperando
  *   a quien confirma en ese instante;
- * - la cola de la versión anterior (filas `KioskTap`/`KioskPhone` ya guardadas) la sigue mandando el
- *   [ReservationActionsRetrier] por su ruta vieja, y cada respuesta buena de la lista también la vacía.
+ * - la cola de la versión anterior (filas `KioskTap`/`KioskPhone` ya guardadas) ya no se manda (D6 · A, founder 7-dic): esas
+ *   llegadas esperan a una persona en «Operaciones por revisar» y aquí no llevan ✓ hasta que el SERVIDOR las tenga.
  *
  * Singleton y no ViewModel: la segunda pantalla sigue viva sin importar en qué
  * pantalla ande el cajero.
@@ -60,8 +55,6 @@ class KioskDriver @Inject constructor(
     private val kiosk: KioskState,
     private val dates: VenueDateTimeFormatter,
     private val kioskCheckIn: KioskCheckInApi,
-    private val pendingDao: PendingReservationActionDao,
-    private val retrier: ReservationActionsRetrier,
     private val printer: PrinterService,
 ) {
 
@@ -109,9 +102,6 @@ class KioskDriver @Inject constructor(
     private class Ventana(val pedidaAt: Long, val closesAt: String, val closesInMs: Long)
 
     private var ventana: Ventana? = null
-
-    /** Quién da por llegado el SERVIDOR en la última lista pintada: a ellos nunca se les quita la ✓. */
-    private var llegadosSegunServidor: Set<String> = emptySet()
 
     /** Lo que le queda a la ventana ahora, contado desde que se pidió la lista. */
     private fun Ventana.restaMs(): Long = closesInMs - (mono() - pedidaAt) / 1_000_000
@@ -273,54 +263,9 @@ class KioskDriver @Inject constructor(
         val roster = respuesta.getOrElse { return } // Sin lista: deja lo que ya estaba, no parpadea.
 
         pintar(roster, pedidaAt, turno, epoca)
-
-        // 🔴 Disparador (Codex 0.e r1 #2): la cola general sólo se vacía cuando vuelve la red, y con WiFi sin datos nunca
-        // «vuelve». Una respuesta buena de la lista acaba de probar que hay red, haya clase o no.
-        // Asistencia verificada: los teléfonos tecleados sin red salen por el mismo mensajero.
-        if (pendingDao.countPending(KioskPhone.ACTION, ReservationRepository.MAX_ATTEMPTS) > 0) retrier.drain(KioskPhone.ACTION)
-        if (pendingDao.countPending(KioskTap.ACTION, ReservationRepository.MAX_ATTEMPTS) > 0) {
-            retrier.drain(KioskTap.ACTION)
-            // Lo que se pintó arriba con la cola puede haber salido rechazado en este envío; y lo que ya salió deja de estar
-            // «por subir».
-            val quitar = rechazadas()
-            val sigue = pendingDao.pendingIds(KioskTap.ACTION, ReservationRepository.MAX_ATTEMPTS).toSet()
-            val actual = kiosk.content.value as? KioskContent.Roster
-            if (actual != null) {
-                // Codex r5: lo que ya subió cuenta YA (sus lugares, una sola vez) y se pide la lista con los totales del SERVIDOR.
-                val subieron = actual.porSubir - sigue - quitar
-                val nueva = actual.copy(
-                    people = actual.people.sinPalomita(quitar),
-                    porSubir = actual.porSubir intersect sigue,
-                    arrivedCount = actual.arrivedCount + actual.people.filter { it.reservationId in subieron }.sumOf { it.partySize },
-                )
-                if (nueva != actual) kiosk.show(nueva)
-                if (subieron.isNotEmpty()) pedirListaYa()
-            }
-        }
     }
-
-    /**
-     * 🔴 Con red, un rechazo no pinta ✓ (Codex código r1 #1 y r2 #1). Quién debe perderla: tiene una llegada del kiosco en
-     * CUARENTENA (el servidor la rechazó, o se agotó), ninguna otra todavía en camino, y el SERVIDOR no la da por llegada.
-     * Se lee de la tabla, así cubre el rechazo de CUALQUIER envío: el del toque, el del refresco o el de fondo.
-     */
-    private suspend fun rechazadas(): Set<String> {
-        val cuarentena = pendingDao.exhausted(ReservationRepository.MAX_ATTEMPTS)
-            .filter { it.action == KioskTap.ACTION }
-            .map { it.reservationId }
-            .toSet()
-        if (cuarentena.isEmpty()) return emptySet()
-        return cuarentena - pendingDao.pendingIds(KioskTap.ACTION, ReservationRepository.MAX_ATTEMPTS).toSet() -
-            llegadosSegunServidor - confirmadasAqui.keys
-    }
-
-    private fun List<KioskPerson>.sinPalomita(ids: Set<String>): List<KioskPerson> =
-        map { if (it.reservationId in ids && it.checkedIn) it.copy(checkedIn = false) else it }
 
     private suspend fun pintar(roster: KioskRosterDto?, pedidaAt: Long, turno: Int, epoca: Int) {
-        // Las llegadas que siguen en la cola vieja llevan su ✓ aunque el servidor todavía no las tenga.
-        val enCola = if (roster == null) emptyList() else pendingDao.pendingIds(KioskTap.ACTION, ReservationRepository.MAX_ATTEMPTS)
-
         // 🔴 Los guardias de arriba se miraron ANTES de la red. Si mientras esperábamos alguien
         // tocó «¿No apareces?», la respuesta llega tarde y no puede taparle el teclado
         // (Codex r1, 26-oct). Cubre también al `force`: quien pidió salir ya está en la lista.
@@ -341,7 +286,6 @@ class KioskDriver @Inject constructor(
         val previo = (kiosk.content.value as? KioskContent.Roster)?.takeIf { clase == claseActual }
         if (previo == null) confirmadasAqui.clear()
         claseActual = clase
-        llegadosSegunServidor = roster.people.filter { it.checkedIn }.map { it.reservationId }.toSet()
         val ids = roster.people.map { it.reservationId }.toSet()
 
         // El ✓ que el SERVIDOR nos confirmó resiste a una consulta que salió ANTES de la confirmación; la primera que salió
@@ -369,7 +313,7 @@ class KioskDriver @Inject constructor(
                 people = sortRoster(
                     roster.people.map {
                         val p = it.copy(classSessionId = roster.classSessionId)
-                        if (it.reservationId in enCola || it.reservationId in retenidas) p.copy(checkedIn = true) else p
+                        if (it.reservationId in retenidas) p.copy(checkedIn = true) else p
                     },
                 ),
                 // Lugares, no nombres: el contador es del SERVIDOR (con los ✓ retenidos encima).
@@ -380,8 +324,6 @@ class KioskDriver @Inject constructor(
                 panels = previo?.panels.orEmpty().filter { (k, p) -> k in ids || p.note == Note.ClassChanged },
                 openPanelId = previo?.openPanelId?.takeIf { it in ids || previo.panels[it]?.note == Note.ClassChanged },
                 classSessionId = roster.classSessionId,
-                // Codex r4 #6: la ✓ de la cola vieja se rotula aparte y no entra al contador del SERVIDOR.
-                porSubir = enCola.toSet().intersect(ids) - llegadosSegunServidor - retenidas,
             ),
         )
         caducarAlCerrar(Ventana(pedidaAt, roster.closesAt, roster.closesInMs))
@@ -1004,15 +946,14 @@ class KioskDriver @Inject constructor(
         val r = guardada() ?: return
         val person = r.people.firstOrNull { it.reservationId == id } ?: return
         confirmadasAqui[id] = refreshGen
-        // Codex r5: sus lugares cuentan si la lista todavía no los contaba (sin ✓, o ✓ «por subir»), también con
-        // ALREADY_CHECKED_IN (recepción la registró después del último refresco). Una vez: después ya tiene ✓ y no está
-        // «por subir». Los totales del SERVIDOR llegan con la lista que se pide aquí.
-        val suma = !person.checkedIn || id in r.porSubir
+        // Codex r5: sus lugares cuentan si la lista todavía no los contaba (sin ✓), también con ALREADY_CHECKED_IN (recepción
+        // la registró después del último refresco). Una vez: después ya tiene ✓. Los totales del SERVIDOR llegan con la lista
+        // que se pide aquí.
+        val suma = !person.checkedIn
         editRoster {
             r.copy(
                 people = r.people.map { if (it.reservationId == id) it.copy(checkedIn = true) else it },
                 arrivedCount = if (suma) r.arrivedCount + person.partySize else r.arrivedCount,
-                porSubir = r.porSubir - id,
                 panels = r.panels - id,
                 openPanelId = r.openPanelId.takeIf { it != id },
             )

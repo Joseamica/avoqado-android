@@ -166,6 +166,7 @@ class PaymentSyncServiceTest {
         paymentType = "ORDER",
         orderId = "order-1",
         retryCount = retryCount,
+        fallosDelServidor = retryCount, // los intentos de estas pruebas son fallos del servidor (409, 5xx), no del camino
     )
 
     @Test
