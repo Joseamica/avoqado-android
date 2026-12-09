@@ -103,6 +103,8 @@ fun DailyReportView(
     llegoDespues: com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues? = null,
     /** «Ver más» de [llegoDespues] cuando el SERVIDOR dice que hay otra página. */
     onVerMasLlegoDespues: () -> Unit = {},
+    /** «Ver más» ya pidió la página: apagado hasta que conteste (un segundo toque no repite la petición). */
+    cargandoLlegoDespues: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -509,7 +511,7 @@ fun DailyReportView(
 
             if (!isPartial && llegoDespues?.hayAlgo == true) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
-                LlegoDespuesDelCorte(llegoDespues, session.closedAt, onVerMasLlegoDespues)
+                LlegoDespuesDelCorte(llegoDespues, session.closedAt, onVerMasLlegoDespues, cargandoLlegoDespues)
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
@@ -550,6 +552,7 @@ private fun LlegoDespuesDelCorte(
     l: com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues,
     cierre: Long?,
     onVerMas: () -> Unit,
+    cargando: Boolean,
 ) {
     val ld = com.avoqado.pos.cashdrawer.data.LlegoDespues
     ReportSectionTitle(text = ld.TITULO)
@@ -580,6 +583,7 @@ private fun LlegoDespuesDelCorte(
             if (l.siguiente != null) {
                 Button(
                     onClick = onVerMas,
+                    enabled = !cargando,
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.surface,

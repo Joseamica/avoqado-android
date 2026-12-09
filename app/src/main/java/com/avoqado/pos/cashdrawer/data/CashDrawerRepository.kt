@@ -2249,7 +2249,7 @@ class CashDrawerRepository @Inject constructor(
             try {
                 val root = json.decodeFromString<JsonObject>(body)
                 val sessionsArray = root["sessions"]?.jsonArray
-                val llegados = mutableMapOf<String, LlegoDespuesGuardado>()
+                val llegados = mutableMapOf<String, LlegoDespuesGuardado?>()
                 sessionsArray?.forEach { sessionJson ->
                     val obj = sessionJson.jsonObject
                     // Codex final #1: una caja sin las llaves de sus cobros no se adopta ([LecturaSinLlaves]); las demás, sí.
@@ -2276,9 +2276,8 @@ class CashDrawerRepository @Inject constructor(
                     // Codex llave r3 #2: ya está el corte oficial de esta caja; deja de estar «por confirmar».
                     if (session.status == CashDrawerStatus.CLOSED.name) quitarCortePorVerificar(session.id)
                     // Plan v12 §5 y B9: lo que llegó después de firmarla, y qué movimientos SÍ firmó.
-                    if (session.status == CashDrawerStatus.CLOSED.name) {
-                        LlegoDespues.leer(obj)?.let { llegados[session.id] = LlegoDespuesGuardado(it, idsDelServidor.toList()) }
-                    }
+                    // Codex v12 clientes r1 #3: sin la clave (servidor de antes), se borra la marca: el corte vuelve a verse como antes de D1.
+                    if (session.status == CashDrawerStatus.CLOSED.name) llegados[session.id] = llegoDespuesDe(obj)
                 }
                 if (llegados.isNotEmpty()) guardarLlegoDespues(sucursal, llegados)
                 Log.d(TAG, "✅ Synced ${sessionsArray?.size ?: 0} history sessions from API")
@@ -4202,6 +4201,8 @@ class CashDrawerRepository @Inject constructor(
             false
         } else {
             adoptServerSession(caja, fotoDeAntes = fotoDeAntes, cajaSiNoLaDice = dao.getSession(sessionId)?.cajaId)
+            // Codex v12 clientes r1 #3: el corte recién firmado por un SERVIDOR de D1 ya cuenta como firmado, sin esperar al historial.
+            guardarLlegoDespues(venueId, mapOf(sessionId to llegoDespuesDe(caja)))
             Log.d(TAG, "✅ Corte de $sessionId tomado del servidor")
             true
         }
@@ -4320,10 +4321,14 @@ class CashDrawerRepository @Inject constructor(
         /**
          * El SERVIDOR ya firmó este corte: ningún cierre en la cola ni «por verificar», y la fila trae su conteo y su diferencia. Sólo
          * entonces se pintan sus cifras y la frase «Este corte ya no cambia…» (plan v12 §9, B5).
+         *
+         * Codex v12 clientes r1 #3: y sólo con un SERVIDOR que de verdad firma. El de D1 manda `totalLlegoDespues` en todo corte cerrado
+         * (aunque sea 0); uno viejo no lo manda y todavía puede recalcular la diferencia. Esa marca es [llegoDespues] (guardado en el
+         * disco con la caja, vale sin red): sin ella, el corte se ve como antes de D1.
          */
         val firmaDelServidor: Boolean
             get() = !estado.porConfirmar && caja.status == CashDrawerStatus.CLOSED.name &&
-                caja.actualAmountCents != null && caja.overShortCents != null
+                caja.actualAmountCents != null && caja.overShortCents != null && llegoDespues != null
     }
 
     /** Una tarjeta del historial: la caja y su [EstadoDelCorte] (la tarjeta no enseña movimientos). */
@@ -4391,17 +4396,56 @@ class CashDrawerRepository @Inject constructor(
         }
     }
 
-    /** Suma [nuevos] a lo guardado (los nuevos ganan) y conserva las [TOPE_DE_CAJAS_YA_CERRADAS] más recientes. Nunca lanza. */
-    private fun guardarLlegoDespues(sucursal: String, nuevos: Map<String, LlegoDespuesGuardado>) {
+    /**
+     * Suma [nuevos] a lo guardado (los nuevos ganan; `null` = el SERVIDOR ya no lo manda y se borra) y conserva las
+     * [TOPE_DE_CAJAS_YA_CERRADAS] más recientes. Nunca lanza.
+     */
+    private fun guardarLlegoDespues(sucursal: String, nuevos: Map<String, LlegoDespuesGuardado?>) {
         synchronized(candadoDeLaCola) {
             val todo = LinkedHashMap(llegoDespuesGuardado(sucursal))
-            nuevos.forEach { (id, g) -> todo.remove(id); todo[id] = g }
+            nuevos.forEach { (id, g) -> todo.remove(id); if (g != null) todo[id] = g }
             val recortado = todo.entries.toList().takeLast(TOPE_DE_CAJAS_YA_CERRADAS).associate { it.key to it.value }
             runCatching { secureStorage.setDrawerLlegoDespuesJson(sucursal, json.encodeToString(MAPA_DE_LLEGO_DESPUES, recortado)) }
                 .onFailure { Log.e(TAG, "❌ «Llegó después» no se guardó en el disco: ${it.message}") }
         }
         avisarCambio()
     }
+
+    /** El bloque de una caja cerrada del SERVIDOR con los movimientos que SÍ firmó. `null` = servidor de antes de D1 (sin la clave). */
+    private fun llegoDespuesDe(sesion: JsonObject): LlegoDespuesGuardado? = LlegoDespues.leer(sesion)?.let { bloque ->
+        LlegoDespuesGuardado(
+            bloque,
+            (sesion["events"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull },
+        )
+    }
+
+    /**
+     * Codex v12 clientes r1 #2: al ABRIR o reimprimir un corte cerrado, la primera página de «Llegó después» de ESA caja
+     * (`GET /history?sesionId=`, la misma del «Ver más» sin cursor), con tope de [TOPE_ANTES_DE_ABRIR_S]. Así un corte que ya salió
+     * de los 20 más recientes también recibe lo que llegó tarde. Sólo esta caja, nunca un barrido. `false` = sin red, tardó, la caja
+     * no es del SERVIDOR o la sucursal cambió: se queda la copia guardada. Nunca lanza.
+     */
+    suspend fun refrescarLlegoDespues(sessionId: String): Boolean = runCatching {
+        val sucursal = venueId
+        val caja = filaDeLaCaja(sessionId)?.takeIf { it.status == CashDrawerStatus.CLOSED.name } ?: return@runCatching false
+        val llave = idDeCajaParaElServidor(caja.id, sucursal)?.takeIf { runCatching { UUID.fromString(it) }.isFailure }
+            ?: return@runCatching false
+        val request = Request.Builder()
+            .url("${baseUrlDe(sucursal)}/history".toHttpUrl().newBuilder().addQueryParameter("sesionId", llave).build())
+            .get()
+            .build()
+        val (code, body) = withContext(Dispatchers.IO) {
+            client.newCall(request).apply { timeout().timeout(TOPE_ANTES_DE_ABRIR_S, TimeUnit.SECONDS) }.execute()
+                .use { it.code to (it.body?.string() ?: "") }
+        }
+        if (code !in 200..299 || body.isBlank() || venueId != sucursal) return@runCatching false
+        val sesion = json.parseToJsonElement(body).jsonObject["sessions"]?.jsonArray
+            ?.firstOrNull { (it as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull == llave }?.jsonObject
+            ?.takeIf { it["status"]?.jsonPrimitive?.contentOrNull == CashDrawerStatus.CLOSED.name }
+            ?: return@runCatching false
+        guardarLlegoDespues(sucursal, mapOf(llave to llegoDespuesDe(sesion)))
+        true
+    }.getOrDefault(false)
 
     /**
      * La página siguiente de «Llegó después» de [sessionId] (B9: `GET /history?sesionId=&llegoDespuesCursor=`), pegada a lo ya leído.

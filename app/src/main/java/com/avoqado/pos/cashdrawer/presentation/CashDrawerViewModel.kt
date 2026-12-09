@@ -958,6 +958,8 @@ class CashDrawerViewModel @Inject constructor(
     ) = unCorteALaVez {
         // 🔴 Codex llave r4 #6: el papel sale de la MISMA fuente que la pantalla, leída al imprimir: la fila y SUS movimientos juntos.
         // Si mientras se veía llegó el corte oficial, sale el oficial completo, nunca su conteo con los movimientos viejos.
+        // Codex v12 clientes r1 #2: reimprimir trae antes el «Llegó después» de ESTA caja (tope de 4 s; si falla, lo guardado).
+        repository.refrescarLlegoDespues(sessionId)
         val corte = corte(sessionId).first()
         if (corte == null) {
             _printCorteResult.value = PrintCorteResult.Failure("No se encontró esta caja en el aparato.")
@@ -977,10 +979,20 @@ class CashDrawerViewModel @Inject constructor(
         )
     }
 
-    /** «Ver más» de «Llegó después» (B9): la página siguiente; la pantalla la ve sola al guardarse. */
+    private val _cargandoLlegoDespues = MutableStateFlow(false)
+    /** «Ver más» esperando su página: el botón se apaga y otro toque no lanza otra petición. */
+    val cargandoLlegoDespues: StateFlow<Boolean> = _cargandoLlegoDespues.asStateFlow()
+
+    /** «Ver más» de «Llegó después» (B9): la página siguiente; la pantalla la ve sola al guardarse. Una a la vez. */
     fun verMasLlegoDespues(sessionId: String) {
-        viewModelScope.launch { repository.cargarMasLlegoDespues(sessionId) }
+        if (!_cargandoLlegoDespues.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try { repository.cargarMasLlegoDespues(sessionId) } finally { _cargandoLlegoDespues.value = false }
+        }
     }
+
+    /** Codex v12 clientes r1 #2: la primera página de «Llegó después» del corte que se abre (sólo esa caja). */
+    suspend fun refrescarLlegoDespues(sessionId: String): Boolean = repository.refrescarLlegoDespues(sessionId)
 
     /** Plan v12 §9: «Última actividad de Barra: 20:45» de las otras cajas calladas, para la hoja de «Cerrar caja». Vacía si falla. */
     suspend fun actividadDeOtrosAparatos(): List<String> = repository.aparatosSinConectar()

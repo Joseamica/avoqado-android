@@ -295,6 +295,83 @@ class LlegoDespuesTest {
         assertEquals(1, repo.corteDe("srv-1")!!.llegoDespues!!.movimientos.size)
     }
 
+    // Codex v12 clientes r1 #3: un SERVIDOR de antes de D1 no manda `totalLlegoDespues` y todavía puede recalcular la diferencia.
+    @Test
+    fun `P1 un servidor viejo sin totalLlegoDespues no firma el corte`() = runTest {
+        val dao = daoConLaCajaFirmada()
+        val almacen = AlmacenDelCierre()
+        val viejo = """{"success":true,"sessions":[${sesionCerradaJson(eventosDelCorte, total = null, diferencia = null)}]}"""
+        val rutas = mutableMapOf(
+            "/cash-drawer/current" to (200 to """{"success":true,"data":null}"""),
+            "/cash-drawer/history" to (200 to viejo),
+        )
+        val repo = cashDrawerRepo(dao, clienteDelCierre(mutableListOf()) { rutas }, secureStorage = almacen.st)
+
+        repo.syncFromApi()
+
+        assertFalse("sin la clave: como antes de D1, sin frase", repo.corteDe("srv-1")!!.firmaDelServidor)
+    }
+
+    @Test
+    fun `si el servidor deja de mandar la clave se borra la marca guardada`() = runTest {
+        val dao = daoConLaCajaFirmada()
+        val almacen = AlmacenDelCierre()
+        val rutas = mutableMapOf(
+            "/cash-drawer/current" to (200 to """{"success":true,"data":null}"""),
+            "/cash-drawer/history" to (200 to historial("[]", null, "0", "0")),
+        )
+        val repo = cashDrawerRepo(dao, clienteDelCierre(mutableListOf()) { rutas }, secureStorage = almacen.st)
+        repo.syncFromApi()
+        assertTrue(repo.corteDe("srv-1")!!.firmaDelServidor)
+
+        rutas["/cash-drawer/history"] = 200 to """{"success":true,"sessions":[${sesionCerradaJson(eventosDelCorte, total = null, diferencia = null)}]}"""
+        repo.syncFromApi()
+
+        assertFalse(repo.corteDe("srv-1")!!.firmaDelServidor)
+    }
+
+    @Test
+    fun `el cierre con un servidor de D1 queda firmado al momento y sin red`() = runTest {
+        val dao = FakeCashDrawerDao().apply {
+            sessions["srv-1"] = caja.copy(status = "OPEN", actualAmountCents = null, overShortCents = null, closedAt = null)
+            events["srv-open"] = eventoLocal("srv-open", "srv-1", CashDrawerEventType.OPEN.name, FONDO_CENTS, createdAt = haceMinutos(600))
+        }
+        val almacen = AlmacenDelCierre()
+        val rutas = mutableMapOf(
+            "/cash-drawer/close" to (200 to """{"success":true,"data":${sesionCerradaJson(eventosDelCorte)}}"""),
+        )
+        val repo = cashDrawerRepo(dao, clienteDelCierre(mutableListOf()) { rutas }, secureStorage = almacen.st)
+
+        repo.closeSession("srv-1", 528_000, null)
+        rutas.clear() // se fue la red
+
+        assertTrue(repo.corteDe("srv-1")!!.firmaDelServidor)
+    }
+
+    // Codex v12 clientes r1 #2: un corte que ya salió de los 20 del historial también recibe lo que llegó tarde al abrirlo.
+    @Test
+    fun `P1 abrir un corte viejo con red trae su Llego despues aunque no venga en el historial`() = runTest {
+        val dao = daoConLaCajaFirmada()
+        val almacen = AlmacenDelCierre()
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val rutas = mutableMapOf(
+            "/cash-drawer/history?sesionId=srv-1" to (200 to historial("[${renglon("PAY_OUT", "-50", "loc-retiro")}]", null, "-50", "50")),
+        )
+        val repo = cashDrawerRepo(dao, clienteDelCierre(llamadas) { rutas }, secureStorage = almacen.st)
+        assertNull("antes de abrirlo no hay nada guardado", repo.corteDe("srv-1")!!.llegoDespues)
+
+        assertTrue(repo.refrescarLlegoDespues("srv-1"))
+
+        val corte = repo.corteDe("srv-1")!!
+        assertEquals(listOf(-5_000), corte.llegoDespues!!.movimientos.map { it.montoCents })
+        assertFalse("el retiro tardío sale del corte", corte.movimientos.any { it.id == "srv-retiro-tarde" })
+        assertEquals("sólo esa caja, una petición", 1, llamadas.size)
+
+        rutas.clear() // sin red: se queda lo guardado
+        assertFalse(repo.refrescarLlegoDespues("srv-1"))
+        assertEquals(1, repo.corteDe("srv-1")!!.llegoDespues!!.movimientos.size)
+    }
+
     @Test
     fun `con el cierre en la cola no hay firma aunque la fila traiga numeros`() = runTest {
         val dao = daoConLaCajaFirmada()

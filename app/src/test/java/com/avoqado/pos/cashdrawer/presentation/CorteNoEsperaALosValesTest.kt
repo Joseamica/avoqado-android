@@ -144,6 +144,36 @@ class CorteNoEsperaALosValesTest {
         despachador.scheduler.runCurrent()
     }
 
+    // MARK: - «Llegó después» (Codex v12 clientes r1 #2 y «Ver más»)
+
+    @Test
+    fun `reimprimir pide antes el Llego despues de esa caja`() {
+        coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
+        val vm = vm()
+
+        imprimir(vm)
+
+        io.mockk.coVerifyOrder {
+            repo.refrescarLlegoDespues("s1")
+            repo.corte("s1")
+        }
+    }
+
+    @Test
+    fun `Ver mas se apaga mientras carga y un segundo toque no pide otra pagina`() {
+        val contesta = CompletableDeferred<Boolean>()
+        coEvery { repo.cargarMasLlegoDespues("s1") } coAnswers { contesta.await() }
+        val vm = vm()
+
+        vm.verMasLlegoDespues("s1")
+        assertTrue(vm.cargandoLlegoDespues.value)
+        vm.verMasLlegoDespues("s1")
+        contesta.complete(true)
+
+        assertFalse(vm.cargandoLlegoDespues.value)
+        coVerify(exactly = 1) { repo.cargarMasLlegoDespues("s1") }
+    }
+
     // MARK: - El servidor contesta
 
     @Test

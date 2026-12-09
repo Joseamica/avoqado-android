@@ -522,6 +522,38 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
     }
 
+    // D1 (Codex v12 clientes r1 #4): la sesión de caja del efectivo preparado se toma al tocar «Finalizar», antes de leer la cuenta.
+    // Si mientras se lee la cuenta se firma A y la tablet adopta B, el intento conserva A y el cobro se detiene: nunca se registra en B.
+    @Test fun `D1 Finalizar un efectivo preparado no toma la sesion que se abrio mientras leia la cuenta`() = runTest {
+        simularDiscoDePreparacion()
+        val sesionA = com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity(id = "srv-A", venueId = "venue-1",
+            deviceName = "Caja", openedByStaffId = "staff-1", openedByName = "Cajera", openedAt = 1L, startingAmountCents = 0, status = "OPEN")
+        var abierta = sesionA
+        coEvery { cajas.getOpenSession() } coAnswers { abierta }
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(20_000, FormaPreparadaDeMesa.Efectivo(null))
+        val leyendo = CompletableDeferred<Unit>()
+        val contestar = CompletableDeferred<Unit>()
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } coAnswers {
+            leyendo.complete(Unit)
+            contestar.await()
+            Result.success(cuenta(total = 100_000, falta = 100_000))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertTrue(leyendo.isCompleted)
+        abierta = sesionA.copy(id = "srv-B", openedAt = 2L)
+        contestar.complete(Unit)
+        runCurrent()
+
+        assertNull(vm.preparacionDeMesa.value.intento)
+        assertTrue(reservas.isEmpty())
+        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
+    }
+
     // hz:52819893:D3: el efectivo preparado viaja con lo que faltaba al leer la cuenta, igual que la tarjeta del pago mixto.
     @Test fun `D3 el efectivo preparado manda lo que faltaba al leer la cuenta`() = runTest {
         simularDiscoDePreparacion()

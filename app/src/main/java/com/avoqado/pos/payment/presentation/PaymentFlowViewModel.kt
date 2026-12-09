@@ -3044,6 +3044,9 @@ class PaymentFlowViewModel @Inject constructor(
         viewModelScope.launch {
             fun sigue(): Boolean = _state.value === fase && preparacionDeMesa.value === foto &&
                 secureStorage.generacion == sesion && sigueLaAperturaMixta(apertura, generacion, contexto)
+            // D1 (Codex v12 clientes r1 #4): la sesión de caja del TOQUE, antes de esperar la cuenta. Si mientras tanto se firma A y
+            // la tablet adopta B, el intento conserva A y el cobro se detiene con «Cambió el turno de caja»: nunca se registra en B.
+            val turnoDelToque = cajaAbiertaAlConfirmar(cajaDelAparatoCapturada)
             val fresca = if (sinConexionDePagoMixto()) cuenta else kotlinx.coroutines.withTimeoutOrNull(5_000) {
                 tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)
             }
@@ -3091,7 +3094,7 @@ class PaymentFlowViewModel @Inject constructor(
                 saldoBaseEsperadoCents = fresca.faltaCents,
                 pagosAntesIds = foto.pagosAntesIds,
                 operadorId = secureStorage.userId.orEmpty(),
-                turnoId = cajaAbiertaAlConfirmar(cajaDelAparatoCapturada),
+                turnoId = turnoDelToque,
             )
             if (!sigue()) return@launch
             if (intento.operadorId.isBlank()) {
