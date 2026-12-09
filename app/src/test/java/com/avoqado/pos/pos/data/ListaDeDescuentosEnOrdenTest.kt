@@ -58,4 +58,21 @@ class ListaDeDescuentosEnOrdenTest {
         assertTrue(repo.publicar(deB, "B", lista("de B")))
         assertEquals("de B", repo.discounts.value.single().id)
     }
+
+    @Test fun `al salir de A con lista vacia del servidor, B sin red si usa su copia guardada`() {
+        assertTrue(repo.publicar(repo.siguienteNumero(), "A", emptyList()))
+        repo.clearCache()
+        sucursal = "B"
+        assertTrue(repo.publicarCopiaGuardada("B", lista("guardada de B")))
+    }
+
+    @Test fun `A, B y de vuelta a A, la respuesta vieja de A no entra si ya publico B`() {
+        val viejaDeA = repo.siguienteNumero()
+        sucursal = "B"
+        repo.clearCache()
+        assertTrue(repo.publicar(repo.siguienteNumero(), "B", lista("de B")))
+        sucursal = "A"
+        repo.clearCache()
+        assertFalse(repo.publicar(viejaDeA, "A", lista("vieja de A")))
+    }
 }

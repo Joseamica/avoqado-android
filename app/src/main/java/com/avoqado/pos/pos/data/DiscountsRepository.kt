@@ -43,25 +43,27 @@ class DiscountsRepository @Inject constructor(
      * hz:3f9045b4:D2 (Codex r3 a r5): cada consulta lleva su número.
      * - Una respuesta del SERVIDOR se publica si es de la sucursal actual y ninguna más nueva ya publicó: una vieja que llega
      *   tarde no pisa la lista, y una nueva que se cancela o falla no tira la buena.
-     * - La copia del disco sólo llena la lista si todavía no llegó nada del SERVIDOR (nunca le gana a una respuesta real).
-     * - Al cambiar de sucursal se vacía y se empieza de cero; lo que venía en camino de la anterior no pasa la revisión de sucursal.
+     * - La copia del disco sólo llena la lista si todavía no llegó nada del SERVIDOR para esa sucursal (nunca le gana a una
+     *   respuesta real).
+     * - Al cambiar de sucursal o salir se vacía; lo que venía en camino de otra sucursal no pasa la revisión de sucursal, y el
+     *   contador NO vuelve a cero (Codex r6 #2: si volviera, una respuesta vieja de A entraría al regresar a A).
      */
     private val pedidas = java.util.concurrent.atomic.AtomicLong()
     private var publicada = 0L
-    private var hayDelServidor = false
+    private var delServidorDe: String? = null
 
     internal fun siguienteNumero(): Long = pedidas.incrementAndGet()
 
     internal fun publicar(numero: Long, venue: String, lista: List<Discount>): Boolean = synchronized(this) {
         if (venue != secureStorage.venueId || numero <= publicada) return false
         publicada = numero
-        hayDelServidor = true
+        delServidorDe = venue
         _discounts.value = lista
         true
     }
 
     internal fun publicarCopiaGuardada(venue: String, lista: List<Discount>): Boolean = synchronized(this) {
-        if (venue != secureStorage.venueId || hayDelServidor || _discounts.value.isNotEmpty()) return false
+        if (venue != secureStorage.venueId || delServidorDe == venue || _discounts.value.isNotEmpty()) return false
         _discounts.value = lista
         true
     }
@@ -96,20 +98,26 @@ class DiscountsRepository @Inject constructor(
                 Log.d("📦", "✅ Loaded ${_discounts.value.size} discounts")
             } else {
                 Log.e("📦", "❌ Discounts fetch failed: $codigo")
+                // Codex r6 #3: un servidor caído (5xx) es como no tener red; un 4xx (p. ej. sin permiso) no abre la copia.
+                if (codigo >= 500) cargarCopiaGuardada(venue)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Sin red: hidratar del cache si el estado está vacío.
-            if (_discounts.value.isEmpty()) {
-                payloadCache.load("discounts", venue)?.let { cached ->
-                    runCatching { json.decodeFromString<DiscountsResponse>(cached.json) }.getOrNull()?.let { result ->
-                        if (!publicarCopiaGuardada(venue, result.data.filter { it.active })) return@let
-                        Log.w("📦", "⚠️ Descuentos sin red — cache (hace ${cached.ageMinutes} min)")
-                    }
+            cargarCopiaGuardada(venue)
+            Log.e("📦", "❌ Discounts fetch error: ${e.message}")
+        }
+    }
+
+    /** Sin red: hidratar del caché si el estado está vacío. */
+    private fun cargarCopiaGuardada(venue: String) {
+        if (_discounts.value.isNotEmpty()) return
+        payloadCache.load("discounts", venue)?.let { cached ->
+            runCatching { json.decodeFromString<DiscountsResponse>(cached.json) }.getOrNull()?.let { result ->
+                if (publicarCopiaGuardada(venue, result.data.filter { it.active })) {
+                    Log.w("📦", "⚠️ Descuentos sin red — cache (hace ${cached.ageMinutes} min)")
                 }
             }
-            Log.e("📦", "❌ Discounts fetch error: ${e.message}")
         }
     }
 
@@ -172,8 +180,7 @@ class DiscountsRepository @Inject constructor(
 
     /** Al cambiar de sucursal o salir: se empieza de cero (lo del anterior lo frena la revisión de sucursal en [publicar]). */
     fun clearCache() = synchronized(this) {
-        publicada = 0L
-        hayDelServidor = false
+        delServidorDe = null
         _discounts.value = emptyList()
     }
 }
