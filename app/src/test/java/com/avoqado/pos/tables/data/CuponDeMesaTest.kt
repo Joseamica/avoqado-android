@@ -83,7 +83,8 @@ class CuponDeMesaTest {
         assertTrue(cola in 0 until llamada && cobros in 0 until llamada)
         assertTrue(cuerpo.contains("showError(CUPON_CON_CAMBIOS_POR_SUBIR)"))
         // si no se pudo leer la cola, tampoco se adelanta
-        assertTrue(cuerpo.contains("catch (_: Exception) { true }"))
+        assertTrue(cuerpo.contains("catch (_: Exception) { null }"))
+        assertTrue(cuerpo.contains("val porSubir = filas == null ||"))
     }
 
     @Test fun `la ventana de Descuentos de la mesa ofrece Cupon con su campo y Aplicar cupon`() {
@@ -121,5 +122,17 @@ class CuponDeMesaTest {
         }
         val pantalla = fuente("TableOrderScreen.kt")
         assertTrue(pantalla.contains(".clickable(enabled = !aplicandoCupon) { onApply(d.id) }"))
+    }
+
+    @Test fun `Codex r5 1 - todo cambio de la cuenta pasa por mutarCuenta y se rechaza mientras el cupon se valida, menos el propio cupon`() {
+        val vm = fuente("TableOrderViewModel.kt")
+        val puerta = vm.substringAfter("private suspend fun <T> mutarCuenta(").substringBefore("\n    }\n")
+        assertTrue(puerta.contains("if (_aplicandoCupon.value && !esElCupon) return Result.failure(IllegalStateException(CUPON_VALIDANDOSE))"))
+        assertTrue(vm.contains("mutarCuenta(vId, session, esElCupon = true) { mutar { repository.applyOrderCoupon("))
+        // Los cambios de la cuenta de esta pantalla (cortesía de renglón, separar, descuentos…) entran por mutarCuenta: un `mutar {` suelto
+        // sólo existe dentro de un mutarCuenta.
+        val mutaciones = Regex("""mutar \{""").findAll(vm).count()
+        val dentroDePuerta = Regex("""mutarCuenta\([^\n]*\{\s*(?:\n\s*)?mutar \{""").findAll(vm).count()
+        assertEquals(mutaciones, dentroDePuerta)
     }
 }

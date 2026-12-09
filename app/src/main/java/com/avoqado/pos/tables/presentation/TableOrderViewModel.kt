@@ -429,8 +429,11 @@ class TableOrderViewModel @Inject constructor(
         }) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.COMPROBANDO_COBRO else null
     }
     private suspend fun <T> mutarCuenta(vId: String, session: TableSession.Active, source: String? = null,
-        revisarSaldo: Boolean = true, bloque: suspend () -> Result<T>): Result<T> {
+        revisarSaldo: Boolean = true, esElCupon: Boolean = false, bloque: suspend () -> Result<T>): Result<T> {
         bloqueoDeSaldo(vId, session, source, revisarSaldo)?.let { return Result.failure(IllegalStateException(it)) }
+        // hz:9520ac8a:D2 (Codex r5 #1): mientras un cupón se valida, NINGÚN otro cambio de la cuenta sale de esta pantalla (cortesía de
+        // un renglón, separar, mover, descuentos…): todos pasan por aquí. Así el cupón nunca se cruza con algo que empezó después.
+        if (_aplicandoCupon.value && !esElCupon) return Result.failure(IllegalStateException(CUPON_VALIDANDOSE))
         return bloque()
     }
 
@@ -2042,7 +2045,7 @@ class TableOrderViewModel @Inject constructor(
                     showError(CUPON_CON_CAMBIOS_POR_SUBIR)
                     return@launch
                 }
-                mutarCuenta(vId, session) { mutar { repository.applyOrderCoupon(vId, session.orderId, limpio) } }.fold(
+                mutarCuenta(vId, session, esElCupon = true) { mutar { repository.applyOrderCoupon(vId, session.orderId, limpio) } }.fold(
                     onSuccess = { showMessage("Cupón aplicado"); repository.refresh(vId) },
                     onFailure = { e ->
                         if (repository.esFalloDeRed(e)) showSinRed(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR)
