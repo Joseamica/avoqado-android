@@ -2010,10 +2010,16 @@ class TableOrderViewModel @Inject constructor(
                 // Codex r1 #3: el cupón va directo al SERVIDOR; si este aparato todavía tiene cambios o cobros de esta cuenta por subir
                 // (una ronda, un descuento, un efectivo), se adelantaría a ellos y se mediría contra una cuenta que ya no es. Espera a que suban.
                 // Codex r2 #2: una fila ya RECHAZADA no va a subir ni cambia la cuenta: no frena el cupón (la cuarentena se atiende aparte).
+                // Codex r3 #2: salvo un EFECTIVO (rechazado o por revisar): ese dinero ya se recibió y el cupón no va encima de él.
                 val porSubir = try {
-                    syncOutbox.filasSinResolverDeLaOrden(vId, session.idsDeLaOrden).any { it.estado != SyncIntentEntity.STATUS_REJECTED }
+                    syncOutbox.filasSinResolverDeLaOrden(vId, session.idsDeLaOrden).any {
+                        it.estado != SyncIntentEntity.STATUS_REJECTED || it.tipo == SyncIntentTypes.PAY_CASH || it.requiereRevision
+                    }
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { true }
-                if (porSubir || cobrosEnColaDeCobros(session)?.first != EfectivoDelPedido.NINGUNO) {
+                // Codex r3 #3: las lecturas de arriba suspenden; si mientras tanto salió otro cambio de la cuenta, se vuelve a revisar
+                // justo antes de enviar (de aquí a `mutar` no hay otra suspensión).
+                val cobrosPorSubir = cobrosEnColaDeCobros(session)?.first != EfectivoDelPedido.NINGUNO
+                if (porSubir || cobrosPorSubir || hayMutacionEnVuelo) {
                     showError(CUPON_CON_CAMBIOS_POR_SUBIR)
                     return@launch
                 }

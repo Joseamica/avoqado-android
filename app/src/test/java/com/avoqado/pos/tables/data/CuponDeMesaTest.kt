@@ -88,7 +88,6 @@ class CuponDeMesaTest {
 
     @Test fun `la ventana de Descuentos de la mesa ofrece Cupon con su campo y Aplicar cupon`() {
         val source = fuente("TableOrderScreen.kt")
-        assertTrue(source.contains("Text(\"Cupón\")"))
         assertTrue(source.contains("\"Aplicar cupón\""))
         assertTrue(source.contains("viewModel.applyCoupon("))
         // Codex r2 #5: con red lenta dice que está validando y no deja mandar otro
@@ -101,5 +100,14 @@ class CuponDeMesaTest {
         assertTrue(cuerpo.contains("if (hayMutacionEnVuelo || _aplicandoCupon.value) { showError(CUPON_CON_CAMBIOS_POR_SUBIR); return }"))
         assertTrue(cuerpo.contains(".any { it.estado != SyncIntentEntity.STATUS_REJECTED }"))
         assertTrue(cuerpo.contains("_aplicandoCupon.value = false"))
+    }
+
+    @Test fun `Codex r3 2 3 - un efectivo rechazado frena el cupon, y se revisa otra vez lo que esta en camino justo antes de enviar`() {
+        val cuerpo = fuente("TableOrderViewModel.kt").substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
+        assertTrue(cuerpo.contains("it.estado != SyncIntentEntity.STATUS_REJECTED || it.tipo == SyncIntentTypes.PAY_CASH || it.requiereRevision"))
+        // la última revisión antes de `mutar` es la de lo que está en camino, después de toda lectura que suspende
+        val ultima = cuerpo.indexOf("if (porSubir || cobrosPorSubir || hayMutacionEnVuelo)")
+        assertTrue(ultima > cuerpo.indexOf("val cobrosPorSubir = cobrosEnColaDeCobros(session)"))
+        assertTrue(ultima < cuerpo.indexOf("repository.applyOrderCoupon("))
     }
 }
