@@ -429,11 +429,12 @@ class TableOrderViewModel @Inject constructor(
         }) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.COMPROBANDO_COBRO else null
     }
     private suspend fun <T> mutarCuenta(vId: String, session: TableSession.Active, source: String? = null,
-        revisarSaldo: Boolean = true, esElCupon: Boolean = false, bloque: suspend () -> Result<T>): Result<T> {
+        revisarSaldo: Boolean = true, pasaConCupon: Boolean = false, bloque: suspend () -> Result<T>): Result<T> {
         bloqueoDeSaldo(vId, session, source, revisarSaldo)?.let { return Result.failure(IllegalStateException(it)) }
-        // hz:9520ac8a:D2 (Codex r5 #1): mientras un cupón se valida, NINGÚN otro cambio de la cuenta sale de esta pantalla (cortesía de
-        // un renglón, separar, mover, descuentos…): todos pasan por aquí. Así el cupón nunca se cruza con algo que empezó después.
-        if (_aplicandoCupon.value && !esElCupon) return Result.failure(IllegalStateException(CUPON_VALIDANDOSE))
+        // hz:9520ac8a:D2 (Codex r5 #1): mientras un cupón se valida, ningún cambio que BAJE la cuenta sale de esta pantalla (cortesía de
+        // un renglón, separar, mover, descuentos…): todos pasan por aquí. Pasan el propio cupón y la ronda (Codex r6 #1): la ronda ya se
+        // guardó en la cola antes de llegar aquí y sólo SUBE la cuenta; frenarla la mandaba por la cola como envío incierto.
+        if (_aplicandoCupon.value && !pasaConCupon) return Result.failure(IllegalStateException(CUPON_VALIDANDOSE))
         return bloque()
     }
 
@@ -1434,12 +1435,12 @@ class TableOrderViewModel @Inject constructor(
         session: TableSession.Active,
         conLlaves: List<AddOrderItemRequest>,
     ): Result<com.avoqado.pos.tables.data.UpdatedOrder> {
-        val primero = conPresupuesto(PRESUPUESTO_RONDA_MS) { mutarCuenta(vId, session, revisarSaldo = false) { mutar { repository.addRound(vId, session.orderId, conLlaves, session.version)  }} }
+        val primero = conPresupuesto(PRESUPUESTO_RONDA_MS) { mutarCuenta(vId, session, revisarSaldo = false, pasaConCupon = true) { mutar { repository.addRound(vId, session.orderId, conLlaves, session.version)  }} }
         val error = primero.exceptionOrNull()
         if (error !is retrofit2.HttpException || error.code() != 409) return primero
         val fresca = conPresupuesto(PRESUPUESTO_VERSION_MS) { repository.getOrderDetail(vId, session.orderId) }
             .getOrNull()?.version ?: return primero
-        return conPresupuesto(PRESUPUESTO_RONDA_MS) { mutarCuenta(vId, session, revisarSaldo = false) { mutar { repository.addRound(vId, session.orderId, conLlaves, fresca)  }} }
+        return conPresupuesto(PRESUPUESTO_RONDA_MS) { mutarCuenta(vId, session, revisarSaldo = false, pasaConCupon = true) { mutar { repository.addRound(vId, session.orderId, conLlaves, fresca)  }} }
     }
 
     /**
@@ -2045,7 +2046,7 @@ class TableOrderViewModel @Inject constructor(
                     showError(CUPON_CON_CAMBIOS_POR_SUBIR)
                     return@launch
                 }
-                mutarCuenta(vId, session, esElCupon = true) { mutar { repository.applyOrderCoupon(vId, session.orderId, limpio) } }.fold(
+                mutarCuenta(vId, session, pasaConCupon = true) { mutar { repository.applyOrderCoupon(vId, session.orderId, limpio) } }.fold(
                     onSuccess = { showMessage("Cupón aplicado"); repository.refresh(vId) },
                     onFailure = { e ->
                         if (repository.esFalloDeRed(e)) showSinRed(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR)
