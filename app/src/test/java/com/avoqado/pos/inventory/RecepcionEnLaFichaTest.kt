@@ -15,6 +15,7 @@ import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
 import com.avoqado.pos.inventory.domain.StockRefresher
+import com.avoqado.pos.inventory.presentation.AvisoDeExito
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import com.avoqado.pos.inventory.presentation.purchaseorders.capturaDe
 import com.avoqado.pos.scale.ScaleSettingsRepository
@@ -202,5 +203,35 @@ class RecepcionEnLaFichaTest {
         respuesta.complete(Result.failure(RecepcionRepetida("Hace 3 min…")))
         assertTrue(!vm.recibiendo.value)
         assertEquals("Hace 3 min…", vm.recepcionRepetida.value!!.texto)
+    }
+
+    @Test
+    fun `D14 al entrar la recepcion queda puesto el aviso de Stock recibido con el proveedor hasta que se ve`() = runTest(scheduler) {
+        val vm = viewModel()
+        vm.selectPurchaseOrder(orden(0))
+        coEvery { repository.receivePurchaseOrder("po-1", dos, false) } returns Result.success(Unit)
+
+        vm.receivePurchaseOrder("po-1", dos)
+
+        assertEquals(AvisoDeExito("¡Stock recibido!", "Proveedor"), vm.avisoDeExito.value)
+        assertNull(vm.selectedPurchaseOrder.value)
+        vm.avisoDeExitoVisto()
+        assertNull(vm.avisoDeExito.value)
+    }
+
+    @Test
+    fun `D14 sin saber si entro, repetida o rechazada no se festeja`() = runTest(scheduler) {
+        listOf(
+            RecepcionRepetida("Hace 3 min…"),
+            RecepcionYaResuelta(NO_SUPIMOS_SI_SE_GUARDO, releida = true),
+            Exception("La orden está cancelada"),
+        ).forEach { fallo ->
+            val vm = viewModel()
+            coEvery { repository.receivePurchaseOrder("po-1", dos, false) } returns Result.failure(fallo)
+
+            vm.receivePurchaseOrder("po-1", dos)
+
+            assertNull(vm.avisoDeExito.value)
+        }
     }
 }

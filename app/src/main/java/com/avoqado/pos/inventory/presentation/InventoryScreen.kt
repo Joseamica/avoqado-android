@@ -147,6 +147,12 @@ fun InventoryScreen(
         }
     }
 
+    // Va ANTES de los returns tempranos: sale encima de lo que quede en pantalla (la lista, tras recibir).
+    val avisoDeExito by viewModel.avisoDeExito.collectAsState()
+    avisoDeExito?.let {
+        AvoqadoSuccessToast(message = it.titulo, subtitle = it.subtitulo, onDismiss = viewModel::avisoDeExitoVisto)
+    }
+
     // Disparadores del spec de refresco §4.8: entrada + regreso de background.
     // Van ANTES de los returns tempranos (composición incondicional). La doble
     // llamada la absorbe el single-flight del gate; con un conteo en curso el

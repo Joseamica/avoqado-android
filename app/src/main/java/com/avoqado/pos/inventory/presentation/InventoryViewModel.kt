@@ -105,6 +105,9 @@ data class ConfirmacionDeDescarteLocal internal constructor(
     internal val venueId: String,
 )
 
+/** La palomita verde de Inventario (`AvoqadoSuccessToast`): qué se hizo y, si ayuda, con quién. */
+data class AvisoDeExito(val titulo: String, val subtitulo: String? = null)
+
 @HiltViewModel
 class InventoryViewModel @Inject constructor(
     private val repository: InventoryRepository,
@@ -187,6 +190,12 @@ class InventoryViewModel @Inject constructor(
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     fun clearErrorMessage() { _errorMessage.value = null }
+
+    // Vive aquí y la pinta `InventoryScreen`: la hoja y la ficha que hicieron la acción suelen cerrarse al terminar (hz:b269897f:D14).
+    private val _avisoDeExito = MutableStateFlow<AvisoDeExito?>(null)
+    val avisoDeExito: StateFlow<AvisoDeExito?> = _avisoDeExito.asStateFlow()
+
+    fun avisoDeExitoVisto() { _avisoDeExito.value = null }
 
     // Saving state
     private val _isSaving = MutableStateFlow(false)
@@ -557,6 +566,9 @@ class InventoryViewModel @Inject constructor(
                 val result = repository.receivePurchaseOrder(poId, items, confirmarRepetida)
                 result.onSuccess {
                     Log.d(TAG, "✅ PO received: $poId")
+                    // Antes de refrescar existencias: la palomita sale junto con la lista, no después de otra espera.
+                    val proveedor = repository.purchaseOrders.value.firstOrNull { it.id == poId }?.supplierName
+                    _avisoDeExito.value = AvisoDeExito("¡Stock recibido!", proveedor?.takeIf { it.isNotBlank() })
                     // Refresh the selected PO to reflect updated quantities
                     _selectedPurchaseOrder.value = null
                     // Recibir mercancía SUBE el stock — misma pantalla, mismo
