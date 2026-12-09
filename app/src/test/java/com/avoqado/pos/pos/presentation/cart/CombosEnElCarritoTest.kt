@@ -172,6 +172,33 @@ class CombosEnElCarritoTest {
         )
     }
 
+    /**
+     * Codex r2 #4 (hz:ca384958:D3): confirmado a $80, otro artículo de la parte «Pelo» sube lo que se regala a $100. La caja no cobra con
+     * un importe que la ventana no enseñó: la elección se borra y la fila vuelve a ofrecer «Agrega …/Usar sin …».
+     */
+    @Test
+    fun `Codex r2 4 - si cambia el importe confirmado la eleccion Usar sin se borra`() {
+        val cera = Product(id = "p-cera", name = "Cera", priceValue = 100.0, categoryId = "c-pelo")
+        val pelo = com.avoqado.pos.loyalty.data.ParteDelPremio("CATEGORIA", categoryId = "c-pelo", nombre = "Pelo", productIds = listOf("p-gel", "p-cera"))
+        val vm = createViewModel().also { vm ->
+            vm.addProduct(gel)
+            vm.addProduct(pan)
+            vm.setPendingStampReward(gelYLimonada.copy(partes = listOf(pelo, parte("p-limonada", "Limonada"))))
+        }
+        val c = requireNotNull(vm.prepararUsarSin())
+        assertEquals(8000, c.montoCents)
+        assertTrue(vm.usarSinLoQueFalta(c))
+        assertEquals(8000, vm.cartState.value.stampRewardCents)
+
+        vm.addProduct(cera)
+
+        val s = vm.cartState.value
+        assertTrue("la elección se borró", s.pendingStampReward!!.sinPartes.isEmpty())
+        assertFalse(s.premioAplica)
+        assertEquals(listOf(1), s.partesQueSePuedenDejar)
+        assertEquals(10000, requireNotNull(vm.prepararUsarSin()).montoCents)
+    }
+
     @Test
     fun `confirmar cuando la cuenta ya cambio no aplica`() {
         val vm = conSoloElGel()

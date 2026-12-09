@@ -371,6 +371,27 @@ class PaymentFlowConSaldoTest {
         assertEquals(COMBO_UN_SOLO_PAGO,tras?.aviso)
         assertFalse(tras!!.quitar)
     }
+    /**
+     * Codex r2 #1 y #3: «Reintentar» tras una respuesta perdida con un combo sólo CONFIRMA (consulta la llave). Sin cobro en el
+     * SERVIDOR no se reenvía nada: el premio no se gastó, la venta vuelve al carrito con el premio y la hoja se cierra (sale el flujo).
+     */
+    @Test fun saldoConComboReintentarSinCobroNoReenviaYVuelveAlCarrito()=runTest {
+        conCombo()
+        server.enqueue(response(429,"""{"code":"RATE_LIMITED","message":"Too many requests","retryAfter":0}"""))
+        val subject=vm()
+        val primero=subject.cobrarConSaldo(identified,cart.totalCents)
+        assertTrue("$primero",primero is DesenlaceDeCobro.Reintentable)
+        server.enqueue(response(body="""{"success":true,"data":{"found":false}}"""))
+        server.enqueue(response(409,"""{"code":"STAMP_COMBO_ONE_PAYMENT","message":"One payment"}"""))
+        val r=subject.reintentarSaldo()
+        assertEquals("sólo la consulta, ningún reenvío",2,server.requestCount)
+        assertTrue("$r",r is DesenlaceDeCobro.Rechazado)
+        assertTrue("sale al carrito",subject.debeSalir.value)
+        val tras=subject.tomarPremioTrasSalir()
+        assertEquals(TextosDeTarjetas.COMBO_NO_SE_COBRO,tras?.aviso)
+        assertFalse(tras!!.quitar)
+        assertTrue("el carrito recibió la venta con el premio",cart.pendingStampReward!=null)
+    }
     /** Fix round 1 #7: el alta por saldo también anota el combo enviado; sin respuesta, la salida lo quita. */
     @Test fun saldoConComboSinRespuestaSaleSinElPremio()=runTest {
         conCombo()

@@ -73,7 +73,14 @@ internal fun saldoMostrado(tarjeta: TarjetaIdentificada, resultado: DesenlaceDeC
 }
 
 internal fun hojaDeSaldoVigente(resultado: DesenlaceDeCobro?, ocupado: Boolean, llave: String?, venue: String?,
-    solicitudes: List<SolicitudDeTarjeta>, entradaDisponible: Boolean = true): Boolean = when (resultado) {
+    solicitudes: List<SolicitudDeTarjeta>, entradaDisponible: Boolean = true, saliendo: Boolean = false): Boolean = when {
+        // Codex r2 #3 (hz:ca384958:D3): el flujo ya decidió salir al carrito (combo): la hoja se cierra sola, salvo saldo en vuelo.
+        saliendo && !ocupado -> false
+        else -> hojaDeSaldoVigenteSinSalir(resultado, ocupado, llave, venue, solicitudes, entradaDisponible)
+    }
+
+private fun hojaDeSaldoVigenteSinSalir(resultado: DesenlaceDeCobro?, ocupado: Boolean, llave: String?, venue: String?,
+    solicitudes: List<SolicitudDeTarjeta>, entradaDisponible: Boolean): Boolean = when (resultado) {
         is DesenlaceDeCobro.Cobrado -> false
         is DesenlaceDeCobro.Incierto, is DesenlaceDeCobro.Reintentable -> ocupado || solicitudes.any {
             it.llave == llave && it.venueId == venue && it.mandado && !it.porTerminar && !it.porRecuperar

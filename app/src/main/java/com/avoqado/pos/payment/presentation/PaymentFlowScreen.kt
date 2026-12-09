@@ -175,8 +175,10 @@ fun PaymentFlowScreen(
     val ocupadoDeSaldo by viewModel.procesandoSaldo.collectAsState()
     val solicitudesDeSaldo = LocalSolicitudesDeSaldo.current
     val cuentasDeSaldoCerradas = LocalCuentasDeSaldoCerradas.current
+    // Codex r2 #3: con la salida decidida (combo en un solo pago o sin cobro), la hoja se cierra y el flujo llega a su salida.
+    val debeSalir by viewModel.debeSalir.collectAsState()
     val hojaVigente = hojaDeSaldoVigente(resultadoDeSaldo, ocupadoDeSaldo, viewModel.llaveDeLaSolicitudDeSaldo,
-        viewModel.venueParaSaldo, solicitudesDeSaldo, entradaDisponible = filaDeSaldo.visible)
+        viewModel.venueParaSaldo, solicitudesDeSaldo, entradaDisponible = filaDeSaldo.visible, saliendo = debeSalir)
     var hojaDelSaldo by remember { mutableStateOf<HojaDeSaldo?>(null) }
     val hojaMostrada = hojaDelSaldo
     val muestraSaldo = hojaMostrada != null
@@ -516,7 +518,8 @@ fun PaymentFlowScreen(
         if (!hojaVigente && hojaDelSaldo === hojaMostrada && hojaMostrada != null) {
             hojaDelSaldo = null
             when (resultadoDeSaldo) {
-                is DesenlaceDeCobro.Incierto, is DesenlaceDeCobro.Reintentable -> cancelarEstaApertura()
+                // Con la salida ya decidida, la sale `debeSalir` (abajo): un solo `onCancel`.
+                is DesenlaceDeCobro.Incierto, is DesenlaceDeCobro.Reintentable -> if (!debeSalir) cancelarEstaApertura()
                 else -> Unit
             }
         }
@@ -1200,7 +1203,6 @@ fun PaymentFlowScreen(
 
     // El flujo terminó por una cancelación (se canceló la venta, o el cajero salió dejándola
     // pendiente): cerrar es decisión del ViewModel, que es quien sabe si el cobro ya se resolvió.
-    val debeSalir by viewModel.debeSalir.collectAsState()
     LaunchedEffect(debeSalir) {
         if (debeSalir) {
             viewModel.consumirSalida()?.let(onPaymentCommitted)

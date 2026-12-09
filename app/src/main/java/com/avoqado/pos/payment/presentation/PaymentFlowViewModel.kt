@@ -1885,6 +1885,9 @@ class PaymentFlowViewModel @Inject constructor(
      * Codex r1 #1: con un combo y la caja sin saber su importe (una promoción en la cuenta), «Ya pagó de otra forma» registraría el
      * importe del SERVIDOR mientras el cliente transfirió el estimado: en gris con su motivo (efectivo o tarjeta). null = como hoy.
      */
+    /** Codex r2 #5: sin red, con un combo en el carrito el aviso es el del premio (no manda a cobrar en efectivo); un premio de una parte, como hoy. */
+    private fun textoDeTarjetaSinRed(): String = if (cartState?.comboQueAplica == true) MENSAJE_PREMIO_SIN_RED else TARJETA_SIN_RED
+
     fun motivoSinOtraForma(): String? = com.avoqado.pos.pos.data.model.COMBO_CON_PROMOCION_SIN_SALDO
         .takeIf { cartState?.let { it.comboQueAplica && it.stampRewardCents <= 0 } == true }
 
@@ -4605,18 +4608,31 @@ class PaymentFlowViewModel @Inject constructor(
                 if (fila.fila == FilaDeLaCaja.T1 && comboEnviado != null && (resultado is DesenlaceDeCobro.Rechazado ||
                         resultado is DesenlaceDeCobro.SaldoInsuficiente || resultado is DesenlaceDeCobro.NoSalio)) comboSinCanjear = true
                 // Fix round 1 #6: el SERVIDOR pide un solo pago: vuelve al carrito con el texto fijo y el premio.
-                if (resultado is DesenlaceDeCobro.Rechazado && resultado.codigo == "STAMP_COMBO_ONE_PAYMENT") {
-                    val conTexto = resultado.copy(texto = com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO)
-                    resultadoDeSaldo.value = conTexto
-                    salirAlCarritoConElPremio(cartState, com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO)
-                    return conTexto
-                }
+                salidaDelComboConSaldo(resultado)?.let { return it }
                 resultadoDeSaldo.value=resultado
                 if (resultado is DesenlaceDeCobro.Cobrado) mostrarCobroConSaldo(resultado.cobro)
                 if (resultado is DesenlaceDeCobro.Reintentable) volverAIntentarSaldoEn=System.currentTimeMillis()+(resultado.retryAfterSeg ?: 0)*1000L
             }
             return resultado
         } finally { cobrandoSaldo=false;saldoEnVuelo.value=false }
+    }
+
+    /**
+     * Fase 2 (hz:ca384958:D3): el saldo de una venta con combo no se cobró y el premio sigue (`STAMP_COMBO_ONE_PAYMENT`, o Codex r2 #1:
+     * el SERVIDOR no tiene el cobro de la llave). Se dice su texto y el flujo sale al carrito con el premio: la pantalla cierra la hoja
+     * al ver `debeSalir` (Codex r2 #3). null = no es ese caso.
+     */
+    private fun salidaDelComboConSaldo(r: DesenlaceDeCobro): DesenlaceDeCobro? {
+        if (r !is DesenlaceDeCobro.Rechazado) return null
+        val texto = when (r.codigo) {
+            "STAMP_COMBO_ONE_PAYMENT" -> com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
+            com.avoqado.pos.giftcards.data.CobroConSaldoCoordinator.COMBO_NO_SALIO -> r.texto
+            else -> return null
+        }
+        val conTexto = r.copy(texto = texto)
+        resultadoDeSaldo.value = conTexto
+        salirAlCarritoConElPremio(cartState, texto)
+        return conTexto
     }
 
     private fun restaurarEnEsteCobro(photo: com.avoqado.pos.giftcards.domain.FotoDeLaVenta, venue: String, epoch: Int): CartState? {
@@ -4647,6 +4663,8 @@ class PaymentFlowViewModel @Inject constructor(
                 restaurarEnEsteCobro(photo, venue, epoch)?.also { identidadEntregada = it.identidadDeVenta } != null
             } ?: DesenlaceDeCobro.Incierto)
             if(venue==secureStorage.venueId && epoch==paymentGeneration) {
+                // Codex r2 #3: «Reintentar» con un combo: «un solo pago» o «no salió» también vuelve al carrito con el premio.
+                salidaDelComboConSaldo(result)?.let { return it }
                 resultadoDeSaldo.value=result
                 if (result is DesenlaceDeCobro.Cobrado) mostrarCobroConSaldo(result.cobro)
                 if(result is DesenlaceDeCobro.Cobrado || SolicitudesDeTarjeta.leer(secureStorage.giftCardRequestsJson).none { it.llave==llave }) llaveDelSaldo=null
@@ -5646,7 +5664,7 @@ class PaymentFlowViewModel @Inject constructor(
                 // líneas ámbar de otras ventas. La pantalla se queda, lo dice en lugar de la lista (sin red: que la tarjeta
                 // necesita internet) y ofrece «Reintentar».
                 is TerminalListResult.Error -> (_state.value as? PaymentFlowState.SelectingTerminal)?.let {
-                    _state.value = it.copy(sinLista = if (result.sinRed) TARJETA_SIN_RED else result.message)
+                    _state.value = it.copy(sinLista = if (result.sinRed) textoDeTarjetaSinRed() else result.message)
                 }
             }
         }
@@ -6278,7 +6296,11 @@ class PaymentFlowViewModel @Inject constructor(
                 // Fase 2 (r12 #6): con combo, el cierre mira sólo la mercancía; la propina no va a la terminal y se dice.
                 val ceroPorCombo = ventaConCombo && tipCapturado > 0 && total - tipCapturado <= 0
                 if ((total <= 0 || ceroPorCombo) && !ordenEnCero.isNullOrBlank() && pedidoCapturado != null) {
-                    if (ceroPorCombo) _avisoDelPremio.value = com.avoqado.pos.pos.data.model.CUENTA_EN_CERO_SIN_PROPINA_CON_TARJETA
+                    if (ceroPorCombo) {
+                        _avisoDelPremio.value = com.avoqado.pos.pos.data.model.CUENTA_EN_CERO_SIN_PROPINA_CON_TARJETA
+                        // Codex r2 #2: la propina no se registra (se cobra en efectivo aparte): el ticket imprime lo registrado.
+                        currentTipCents = 0
+                    }
                     // Ronda 1 (M1): el cierre en $0 es un `/pay` en efectivo: sin «Cancelar» mientras viaja.
                     _state.value = PaymentFlowState.Processing(0, efectivoEnVuelo = true)
                     recordCashPaymentForOrder(
@@ -8628,7 +8650,7 @@ class PaymentFlowViewModel @Inject constructor(
             // D37 (ensayo general F2, D3 12-nov): la lista dijo «Sin conexión… Cobra en efectivo»: «Cancelar» regresa a elegir
             // método con ESTE cobro, donde está el efectivo. Salir del cobro tiraba la lectura al día de una mesa abierta con
             // internet y, sin red, ya no se podía volver a cobrar.
-            estado is PaymentFlowState.SelectingTerminal && estado.sinLista == TARJETA_SIN_RED -> {
+            estado is PaymentFlowState.SelectingTerminal && (estado.sinLista == TARJETA_SIN_RED || estado.sinLista == MENSAJE_PREMIO_SIN_RED) -> {
                 selectedMethod = null
                 reintentoDeLaVenta = null // D13 (Codex r1 #4): el siguiente toque es un «Cobrar» nuevo, no un «Reintentar»
                 _state.value = PaymentFlowState.SelectingPaymentMethod(currentBaseAmount() + currentTipCents)

@@ -38,6 +38,11 @@ data class PremioPorAplicar(
      * sea vigente ([eleccionVigente]); el carrito la borra en cuanto deja de serlo. No entra en [huellaDeLaCuenta] (r5 #9).
      */
     val sinPartes: List<Int> = emptyList(),
+    /**
+     * Codex r2 #4: el importe que enseñó la ventana de «Usar sin …» al confirmarse (centavos). Si la cuenta cambia y el premio ya
+     * regalaría otro importe, la elección se borra y hay que volver a preguntar. `null` = sin elección (o de una versión anterior).
+     */
+    val montoSinPartesCents: Int? = null,
 )
 
 /** `stampRewardVersion` de la venta: la versión, sólo si el premio es un combo (es la señal del SERVIDOR, r10 #9). */

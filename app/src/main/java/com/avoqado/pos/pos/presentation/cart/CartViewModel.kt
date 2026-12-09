@@ -3512,7 +3512,8 @@ class CartViewModel @Inject constructor(
         if (ahora != confirmacion) return false
         _cartState.update {
             if (it.identidadDeVenta != confirmacion.identidadDeVenta) it
-            else it.copy(pendingStampReward = it.pendingStampReward?.copy(sinPartes = confirmacion.sinPartes))
+            else it.copy(pendingStampReward = it.pendingStampReward?.copy(sinPartes = confirmacion.sinPartes,
+                montoSinPartesCents = confirmacion.montoCents))
         }
         return true
     }
@@ -4852,11 +4853,18 @@ class CartViewModel @Inject constructor(
     fun getCartForPayment(): CartState = _cartState.value
 }
 
-/** Borra «Usar sin …» si ya no vale para la cuenta de [s] (fase 2, hz:ca384958:D3). */
+/**
+ * Borra «Usar sin …» si ya no vale para la cuenta de [s] (fase 2, hz:ca384958:D3), o si el premio ya regalaría otro importe que el que
+ * enseñó la ventana al confirmarse (Codex r2 #4): la fila vuelve a «Agrega …/Usar sin …» y nunca se cobra un importe no confirmado.
+ */
 internal fun normalizarEleccion(s: CartState): CartState {
     val premio = s.pendingStampReward ?: return s
-    if (premio.sinPartes.isEmpty() || com.avoqado.pos.loyalty.data.eleccionVigente(premio, s.items)) return s
-    return s.copy(pendingStampReward = premio.copy(sinPartes = emptyList()))
+    if (premio.sinPartes.isEmpty()) return s
+    val mismoImporte = premio.montoSinPartesCents?.let {
+        com.avoqado.pos.loyalty.data.premioEstimadoCents(premio, s.items, s.baseDelPremioCents) == it
+    } ?: true
+    if (mismoImporte && com.avoqado.pos.loyalty.data.eleccionVigente(premio, s.items)) return s
+    return s.copy(pendingStampReward = premio.copy(sinPartes = emptyList(), montoSinPartesCents = null))
 }
 
 /** El carrito con [normalizarEleccion] en cada escritura (`value =`, `update {}` y `compareAndSet`). */

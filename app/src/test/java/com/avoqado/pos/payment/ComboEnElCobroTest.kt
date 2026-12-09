@@ -658,6 +658,53 @@ class ComboEnElCobroTest {
         assertTrue(tras!!.quitar)
     }
 
+    // MARK: - Codex r2 del código ANDROID
+
+    @Test
+    fun `Codex r2 5 - sin red al cargar Seleccionar terminal con un combo - el aviso del premio y Cancelar vuelve a los metodos`() = runTest {
+        coEvery { terminalPaymentService.fetchOnlineTerminals(any()) } returns
+            com.avoqado.pos.payment.data.TerminalListResult.Error("sin red", sinRed = true)
+
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        assertEquals(com.avoqado.pos.payment.data.model.MENSAJE_PREMIO_SIN_RED,
+            (paymentViewModel.state.value as PaymentFlowState.SelectingTerminal).sinLista)
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.SelectingPaymentMethod)
+
+        // Un premio de una parte, como hoy.
+        paymentViewModel.tomarPremioTrasSalir()
+        paymentViewModel.startPaymentFlow(carritoConPremioDeUnaParte)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        assertEquals(PaymentFlowViewModel.TARJETA_SIN_RED, (paymentViewModel.state.value as PaymentFlowState.SelectingTerminal).sinLista)
+    }
+
+    @Test
+    fun `Codex r2 2 - combo en cero con propina por tarjeta - el ticket imprime lo registrado, sin propina`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
+        paymentViewModel = crearViewModel()
+        creaLaVenta(comboCanjeado(debe = 0))
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+        val impreso = slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { printerService.autoPrintReceipt(capture(impreso)) } returns Unit
+
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        paymentViewModel.submitTip(500)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        val r = impreso.captured
+        assertEquals(0, r.total)
+        assertEquals("la propina no se registró", 0, r.tipAmount ?: 0)
+        assertEquals(r.total, r.subtotal - (r.discountAmount ?: 0) + r.taxAmount + (r.tipAmount ?: 0))
+    }
+
     // MARK: - Andamiaje
 
     private val orderRepository = mockk<OrderRepository>(relaxed = true)

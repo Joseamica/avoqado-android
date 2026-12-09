@@ -93,6 +93,30 @@ class CobroConSaldoCoordinatorTest {
         assertEquals(s.cuerpo, post.body.readUtf8()); assertEquals("Bearer Beatriz", post.getHeader("Authorization"))
         assertEquals(0, vaciados)
     }
+    /** Codex r2 #1 (hz:ca384958:D3): la venta con combo sólo se CONFIRMA. Sin cobro en el SERVIDOR (found=false o 404) no se reenvía: queda por recuperar. */
+    @Test fun comboSinCobroEnElServidorNoSeReenviaYQuedaPorRecuperar() = runBlocking {
+        for (sinCobro in listOf(respuesta(body = """{"success":true,"data":{"found":false}}"""), respuesta(404, """{"code":"NOT_FOUND","message":"No existe"}"""))) {
+            store.quitar("k")
+            var posts = 0
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    if (request.method == "GET") sinCobro else { posts++; respuesta() }
+            }
+            val combo = fila(nueva = true).copy(cuerpo = """{ "idempotencyKey": "k", "amount": 80.00, "stampRewardVersion": "2026-12-01T10:00:00.000Z" }""")
+            assertTrue(store.guardar(combo))
+            val r = coordinator.resolver("k")
+            assertEquals("sólo la consulta, ningún reenvío", 0, posts)
+            assertTrue("$r", r is DesenlaceDeCobro.Rechazado)
+            assertTrue(store.delNegocio("a").single().porRecuperar)
+        }
+        // Sin combo, como hoy: found=false reenvía.
+        store.quitar("k"); assertTrue(store.guardar(fila(nueva = true)))
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") respuesta(body = """{"success":true,"data":{"found":false}}""") else respuesta()
+        }
+        assertTrue(coordinator.resolver("k") is DesenlaceDeCobro.Cobrado)
+    }
     @Test fun foundTrueNoReenvia() = runBlocking {
         assertTrue(store.guardar(fila()))
         val pago = Json.parseToJsonElement(exito()).jsonObject["data"]!!
