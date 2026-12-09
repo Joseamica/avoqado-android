@@ -326,10 +326,6 @@ fun TableOrderScreen(
     var showCustomerPicker by remember { mutableStateOf(false) }
     var showFulfillmentDialog by remember { mutableStateOf(false) }
     var showDiscountsDialog by remember { mutableStateOf(false) }
-    // f998c8: el descuento de la mesa que espera su motivo (id y si pide aprobación).
-    var descuentoDeMesaEsperandoMotivo by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-    // 7133e3: el descuento manual de la mesa que espera su motivo.
-    var descuentoManualEsperandoMotivo by remember { mutableStateOf<DescuentoManualPendiente?>(null) }
     var showSplitCheckDialog by remember { mutableStateOf(false) }
     var showSortCartDialog by remember { mutableStateOf(false) }
     var showCalculator by remember { mutableStateOf(false) }
@@ -1478,61 +1474,9 @@ fun TableOrderScreen(
         )
     }
 
-    if (showDiscountsDialog) {
-        val allDiscounts by catalogViewModel.discountsRepository.discounts.collectAsState()
-        val aplicandoCupon by viewModel.aplicandoCupon.collectAsState()
-        // hz:3f9045b4:D2: al abrir se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
-        LaunchedEffect(Unit) { catalogViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
-        OrderDiscountsDialog(
-            // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
-            available = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja },
-            applied = check?.discounts ?: emptyList(),
-            // D4: el que pide la aprobación de un gerente no se encola sin red y abre el PIN si hace falta.
-            // f998c8: con «Pedir motivo», primero el motivo (sirve sin red: la lista está guardada en el aparato).
-            onApply = { id ->
-                val pide = allDiscounts.firstOrNull { it.id == id }?.pideAprobacion == true
-                if (viewModel.motivosDeDescuento.sePide) descuentoDeMesaEsperandoMotivo = id to pide
-                else viewModel.applyDiscount(id, pideAprobacion = pide)
-            },
-            onRemove = { id -> viewModel.removeDiscount(id) },
-            onDismiss = { showDiscountsDialog = false },
-            // 7133e3: con «Pedir motivo», primero el motivo (como el del catálogo y como MOSTRADOR).
-            onManual = { name, value, isPercentage ->
-                val manual = DescuentoManualPendiente(if (isPercentage) "PERCENTAGE" else "FIXED_AMOUNT", value, name)
-                if (viewModel.motivosDeDescuento.sePide) descuentoManualEsperandoMotivo = manual
-                else viewModel.applyManualDiscount(manual.type, manual.value, manual.name)
-            },
-            onCoupon = { codigo -> viewModel.applyCoupon(codigo) },
-            aplicandoCupon = aplicandoCupon,
-        )
-    }
-    descuentoManualEsperandoMotivo?.let { manual ->
-        com.avoqado.pos.pos.presentation.components.DialogoMotivoDeDescuento(
-            motivos = viewModel.motivosDeDescuento.lista,
-            titulo = "Motivo del descuento",
-            detalle = listOf(manual.name.trim().ifBlank { "Descuento manual" }),
-            textoConfirmar = "Aplicar descuento",
-            onConfirmar = { motivo ->
-                viewModel.applyManualDiscount(manual.type, manual.value, manual.name, motivo)
-                descuentoManualEsperandoMotivo = null
-            },
-            onCancelar = { descuentoManualEsperandoMotivo = null },
-        )
-    }
-    descuentoDeMesaEsperandoMotivo?.let { (id, pide) ->
-        val allDiscounts by catalogViewModel.discountsRepository.discounts.collectAsState()
-        com.avoqado.pos.pos.presentation.components.DialogoMotivoDeDescuento(
-            motivos = viewModel.motivosDeDescuento.lista,
-            titulo = "Motivo del descuento",
-            detalle = listOfNotNull(allDiscounts.firstOrNull { it.id == id }?.name),
-            textoConfirmar = "Aplicar descuento",
-            onConfirmar = { motivo ->
-                viewModel.applyDiscount(id, pideAprobacion = pide, motivo = motivo)
-                descuentoDeMesaEsperandoMotivo = null
-            },
-            onCancelar = { descuentoDeMesaEsperandoMotivo = null },
-        )
-    }
+    // hz:9520ac8a:D2: la ventana de Descuentos (y sus motivos) vive en su propia función: `TableOrderScreen` se pasaba del tamaño
+    // máximo de un método de la JVM al compilar WINDOWS («Method too large»).
+    if (showDiscountsDialog) DescuentosDeLaCuenta(viewModel, catalogViewModel, check?.discounts ?: emptyList()) { showDiscountsDialog = false }
 
     if (showWholeCortesia) {
         WholeCortesiaDialog(
@@ -3317,6 +3261,77 @@ private fun FulfillmentDialog(
                 }
             }
         }
+    }
+}
+
+// MARK: - Ventana de Descuentos de la cuenta (fuera de `TableOrderScreen`, que ya no cabe en un método de la JVM)
+
+/** hz:9520ac8a:D2: la ventana «Descuentos» de la cuenta y los motivos que pide; sus estados viven aquí. */
+@Composable
+private fun DescuentosDeLaCuenta(
+    viewModel: TableOrderViewModel,
+    catalogViewModel: CartViewModel,
+    aplicados: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
+    alCerrar: () -> Unit,
+) {
+    // f998c8: el descuento de la mesa que espera su motivo (id y si pide aprobación).
+    var descuentoDeMesaEsperandoMotivo by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    // 7133e3: el descuento manual de la mesa que espera su motivo.
+    var descuentoManualEsperandoMotivo by remember { mutableStateOf<DescuentoManualPendiente?>(null) }
+    run {
+        val allDiscounts by catalogViewModel.discountsRepository.discounts.collectAsState()
+        val aplicandoCupon by viewModel.aplicandoCupon.collectAsState()
+        // hz:3f9045b4:D2: al abrir se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
+        LaunchedEffect(Unit) { catalogViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
+        OrderDiscountsDialog(
+            // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
+            available = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja },
+            applied = aplicados,
+            // D4: el que pide la aprobación de un gerente no se encola sin red y abre el PIN si hace falta.
+            // f998c8: con «Pedir motivo», primero el motivo (sirve sin red: la lista está guardada en el aparato).
+            onApply = { id ->
+                val pide = allDiscounts.firstOrNull { it.id == id }?.pideAprobacion == true
+                if (viewModel.motivosDeDescuento.sePide) descuentoDeMesaEsperandoMotivo = id to pide
+                else viewModel.applyDiscount(id, pideAprobacion = pide)
+            },
+            onRemove = { id -> viewModel.removeDiscount(id) },
+            onDismiss = alCerrar,
+            // 7133e3: con «Pedir motivo», primero el motivo (como el del catálogo y como MOSTRADOR).
+            onManual = { name, value, isPercentage ->
+                val manual = DescuentoManualPendiente(if (isPercentage) "PERCENTAGE" else "FIXED_AMOUNT", value, name)
+                if (viewModel.motivosDeDescuento.sePide) descuentoManualEsperandoMotivo = manual
+                else viewModel.applyManualDiscount(manual.type, manual.value, manual.name)
+            },
+            onCoupon = { codigo -> viewModel.applyCoupon(codigo) },
+            aplicandoCupon = aplicandoCupon,
+        )
+    }
+    descuentoManualEsperandoMotivo?.let { manual ->
+        com.avoqado.pos.pos.presentation.components.DialogoMotivoDeDescuento(
+            motivos = viewModel.motivosDeDescuento.lista,
+            titulo = "Motivo del descuento",
+            detalle = listOf(manual.name.trim().ifBlank { "Descuento manual" }),
+            textoConfirmar = "Aplicar descuento",
+            onConfirmar = { motivo ->
+                viewModel.applyManualDiscount(manual.type, manual.value, manual.name, motivo)
+                descuentoManualEsperandoMotivo = null
+            },
+            onCancelar = { descuentoManualEsperandoMotivo = null },
+        )
+    }
+    descuentoDeMesaEsperandoMotivo?.let { (id, pide) ->
+        val allDiscounts by catalogViewModel.discountsRepository.discounts.collectAsState()
+        com.avoqado.pos.pos.presentation.components.DialogoMotivoDeDescuento(
+            motivos = viewModel.motivosDeDescuento.lista,
+            titulo = "Motivo del descuento",
+            detalle = listOfNotNull(allDiscounts.firstOrNull { it.id == id }?.name),
+            textoConfirmar = "Aplicar descuento",
+            onConfirmar = { motivo ->
+                viewModel.applyDiscount(id, pideAprobacion = pide, motivo = motivo)
+                descuentoDeMesaEsperandoMotivo = null
+            },
+            onCancelar = { descuentoDeMesaEsperandoMotivo = null },
+        )
     }
 }
 
