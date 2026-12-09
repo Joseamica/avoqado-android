@@ -39,8 +39,22 @@ class DiscountsRepository @Inject constructor(
     private val _discounts = MutableStateFlow<List<Discount>>(emptyList())
     val discounts: StateFlow<List<Discount>> = _discounts.asStateFlow()
 
-    /** hz:3f9045b4:D2 (Codex r3): la respuesta más nueva gana; una más vieja que llega tarde no pisa la lista. */
+    /**
+     * hz:3f9045b4:D2 (Codex r3 y r4): cada consulta lleva su número; se publica sólo si ninguna MÁS NUEVA ya publicó. Una vieja que
+     * llega tarde no pisa la lista, y una nueva que se cancela o falla no tira la buena que ya llegó. La copia del disco pasa por
+     * la misma guarda.
+     */
     private val pedidas = java.util.concurrent.atomic.AtomicLong()
+    private var publicada = 0L
+
+    internal fun siguienteNumero(): Long = pedidas.incrementAndGet()
+
+    internal fun publicar(numero: Long, lista: List<Discount>): Boolean = synchronized(this) {
+        if (numero <= publicada) return false
+        publicada = numero
+        _discounts.value = lista
+        true
+    }
 
     /**
      * @param enFondo la pide la caja sola (al abrir un selector, hz:3f9045b4:D2): un 403 no abre el aviso de permisos ni el PIN
@@ -49,7 +63,7 @@ class DiscountsRepository @Inject constructor(
     suspend fun fetchDiscounts(venueId: String? = null, enFondo: Boolean = false) {
         val venue = venueId ?: secureStorage.venueId ?: return
         Log.d("📦", "Fetching discounts for venue: $venue")
-        val numero = pedidas.incrementAndGet()
+        val numero = siguienteNumero()
 
         try {
             val token = secureStorage.accessToken ?: return
@@ -66,20 +80,21 @@ class DiscountsRepository @Inject constructor(
             if (exito) {
                 body ?: return
                 val result = json.decodeFromString<DiscountsResponse>(body)
-                if (numero != pedidas.get()) return
-                _discounts.value = result.data.filter { it.active }
+                if (!publicar(numero, result.data.filter { it.active })) return
                 // Offline-first: el picker de Descuentos necesita el catálogo sin red.
                 payloadCache.save("discounts", venue, body)
                 Log.d("📦", "✅ Loaded ${_discounts.value.size} discounts")
             } else {
                 Log.e("📦", "❌ Discounts fetch failed: $codigo")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Sin red: hidratar del cache si el estado está vacío.
             if (_discounts.value.isEmpty()) {
                 payloadCache.load("discounts", venue)?.let { cached ->
                     runCatching { json.decodeFromString<DiscountsResponse>(cached.json) }.getOrNull()?.let { result ->
-                        _discounts.value = result.data.filter { it.active }
+                        if (!publicar(numero, result.data.filter { it.active })) return@let
                         Log.w("📦", "⚠️ Descuentos sin red — cache (hace ${cached.ageMinutes} min)")
                     }
                 }
@@ -145,8 +160,9 @@ class DiscountsRepository @Inject constructor(
         }
     }
 
+    /** Al cambiar de negocio o salir: lo que venía en camino del anterior ya no se publica. */
     fun clearCache() {
-        _discounts.value = emptyList()
+        publicar(siguienteNumero(), emptyList())
     }
 }
 
