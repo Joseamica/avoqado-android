@@ -1203,10 +1203,13 @@ fun CheckoutScreen(
         // La barrera la pone la propia ficha (HojaConAtajo): Esc la cierra (D20) y F12/F3 esperan. Otra aquí dejaría dos
         // barreras y Esc no respondería.
         val discounts by cartViewModel.discountsRepository.discounts.collectAsState()
+        // hz:3f9045b4:D2: al abrir la ficha se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
+        LaunchedEffect(product.id) { cartViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
-            discounts = discounts,
+            // hz:3f9045b4:D2: los de cupón no se ofrecen por producto; se dan con su código.
+            discounts = discounts.filter { it.seOfreceEnCaja },
             motivos = cartViewModel.motivosDeDescuento,
             // D40 (Codex r1 #3/#4): con vales por área la venta puede salir por el vale, que no lleva la nota de cada parte.
             conNotaPorParte = areaOperationsState.settings?.areaTickets?.let { it.entitled && it.enabled } != true,
