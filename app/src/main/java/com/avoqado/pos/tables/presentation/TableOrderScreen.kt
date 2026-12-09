@@ -1480,6 +1480,7 @@ fun TableOrderScreen(
 
     if (showDiscountsDialog) {
         val allDiscounts by catalogViewModel.discountsRepository.discounts.collectAsState()
+        val aplicandoCupon by viewModel.aplicandoCupon.collectAsState()
         // hz:3f9045b4:D2: al abrir se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
         LaunchedEffect(Unit) { catalogViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
         OrderDiscountsDialog(
@@ -1502,6 +1503,7 @@ fun TableOrderScreen(
                 else viewModel.applyManualDiscount(manual.type, manual.value, manual.name)
             },
             onCoupon = { codigo -> viewModel.applyCoupon(codigo) },
+            aplicandoCupon = aplicandoCupon,
         )
     }
     descuentoManualEsperandoMotivo?.let { manual ->
@@ -3334,6 +3336,8 @@ private fun OrderDiscountsDialog(
     onManual: (name: String, value: Double, isPercentage: Boolean) -> Unit = { _, _, _ -> },
     /** hz:9520ac8a:D2: el código del cupón que dio la clienta (el descuento con cupón ya no sale en «Disponibles»). */
     onCoupon: (codigo: String) -> Unit = {},
+    /** Codex r2 #5: el cupón anterior todavía se está validando (red lenta): «Validando cupón…» y sin mandar otro. */
+    aplicandoCupon: Boolean = false,
 ) {
     var conManual by remember { mutableStateOf(false) }
     var conCupon by remember { mutableStateOf(false) }
@@ -3410,10 +3414,11 @@ private fun OrderDiscountsDialog(
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 OutlinedButton(
                     onClick = { conCupon = !conCupon },
+                    enabled = !aplicandoCupon,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
                 ) {
-                    Text("Cupón")
+                    Text(if (aplicandoCupon) "Validando cupón…" else "Cupón")
                 }
                 if (conCupon) {
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))

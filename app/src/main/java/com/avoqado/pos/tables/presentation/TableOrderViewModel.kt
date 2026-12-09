@@ -2001,25 +2001,38 @@ class TableOrderViewModel @Inject constructor(
             showSinRed(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR)
             return
         }
+        // Codex r2 #1 y #5: ni con otro cambio de la cuenta en camino (un descuento que todavía no llega ni a la cola) ni con otro
+        // cupón validándose: el segundo se adelantaría o se mediría contra una cuenta que ya no es.
+        if (hayMutacionEnVuelo || _aplicandoCupon.value) { showError(CUPON_CON_CAMBIOS_POR_SUBIR); return }
+        _aplicandoCupon.value = true
         viewModelScope.launch {
-            // Codex r1 #3: el cupón va directo al SERVIDOR; si este aparato todavía tiene cambios o cobros de esta cuenta por subir
-            // (una ronda, un descuento, un efectivo), se adelantaría a ellos y se mediría contra una cuenta que ya no es. Espera a que suban.
-            val porSubir = try {
-                syncOutbox.filasSinResolverDeLaOrden(vId, session.idsDeLaOrden).isNotEmpty()
-            } catch (e: CancellationException) { throw e } catch (_: Exception) { true }
-            if (porSubir || cobrosEnColaDeCobros(session)?.first != EfectivoDelPedido.NINGUNO) {
-                showError(CUPON_CON_CAMBIOS_POR_SUBIR)
-                return@launch
+            try {
+                // Codex r1 #3: el cupón va directo al SERVIDOR; si este aparato todavía tiene cambios o cobros de esta cuenta por subir
+                // (una ronda, un descuento, un efectivo), se adelantaría a ellos y se mediría contra una cuenta que ya no es. Espera a que suban.
+                // Codex r2 #2: una fila ya RECHAZADA no va a subir ni cambia la cuenta: no frena el cupón (la cuarentena se atiende aparte).
+                val porSubir = try {
+                    syncOutbox.filasSinResolverDeLaOrden(vId, session.idsDeLaOrden).any { it.estado != SyncIntentEntity.STATUS_REJECTED }
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { true }
+                if (porSubir || cobrosEnColaDeCobros(session)?.first != EfectivoDelPedido.NINGUNO) {
+                    showError(CUPON_CON_CAMBIOS_POR_SUBIR)
+                    return@launch
+                }
+                mutarCuenta(vId, session) { mutar { repository.applyOrderCoupon(vId, session.orderId, limpio) } }.fold(
+                    onSuccess = { showMessage("Cupón aplicado"); repository.refresh(vId) },
+                    onFailure = { e ->
+                        if (repository.esFalloDeRed(e)) showSinRed(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR)
+                        else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el cupón"))
+                    },
+                )
+            } finally {
+                _aplicandoCupon.value = false
             }
-            mutarCuenta(vId, session) { mutar { repository.applyOrderCoupon(vId, session.orderId, limpio) } }.fold(
-                onSuccess = { showMessage("Cupón aplicado"); repository.refresh(vId) },
-                onFailure = { e ->
-                    if (repository.esFalloDeRed(e)) showSinRed(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR)
-                    else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el cupón"))
-                },
-            )
         }
     }
+
+    /** Codex r2 #5: mientras el cupón se valida, «Descuentos» dice «Validando cupón…» y no deja mandar otro. */
+    private val _aplicandoCupon = MutableStateFlow(false)
+    val aplicandoCupon: StateFlow<Boolean> = _aplicandoCupon.asStateFlow()
 
     /**
      * Encargo 7133e3 (hz:0555ee15:D2): «Descuento manual» (% o fijo) de la cuenta de MESAS, con los candados de MOSTRADOR:

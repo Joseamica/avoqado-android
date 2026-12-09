@@ -91,5 +91,15 @@ class CuponDeMesaTest {
         assertTrue(source.contains("Text(\"Cupón\")"))
         assertTrue(source.contains("\"Aplicar cupón\""))
         assertTrue(source.contains("viewModel.applyCoupon("))
+        // Codex r2 #5: con red lenta dice que está validando y no deja mandar otro
+        assertTrue(source.contains("Text(if (aplicandoCupon) \"Validando cupón…\" else \"Cupón\")"))
+        assertTrue(source.contains("enabled = !aplicandoCupon"))
+    }
+
+    @Test fun `Codex r2 1 2 5 - no se adelanta a un cambio en camino ni a otro cupon, y una fila rechazada no lo frena`() {
+        val cuerpo = fuente("TableOrderViewModel.kt").substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
+        assertTrue(cuerpo.contains("if (hayMutacionEnVuelo || _aplicandoCupon.value) { showError(CUPON_CON_CAMBIOS_POR_SUBIR); return }"))
+        assertTrue(cuerpo.contains(".any { it.estado != SyncIntentEntity.STATUS_REJECTED }"))
+        assertTrue(cuerpo.contains("_aplicandoCupon.value = false"))
     }
 }
