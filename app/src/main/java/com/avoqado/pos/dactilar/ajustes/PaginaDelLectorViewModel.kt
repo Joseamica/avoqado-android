@@ -1,5 +1,6 @@
 package com.avoqado.pos.dactilar.ajustes
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -548,6 +549,9 @@ class PaginaDelLectorViewModel internal constructor(
                     val paso = enTrabajo {
                         registro.agregar(p?.takeIf { comparador.contra(it)(it) >= ParametrosDactilares.UMBRAL_IDENTIFICAR })
                     }
+                    // Sólo el desenlace y un número de parecido, nunca la toma ni la plantilla (sesión del dedo, 9-dic: sin esto no se sabía por qué
+                    // costaba tantos toques).
+                    Log.i(TAG, "Registro: toma ${if (p == null) "ilegible" else "leída"} · parecido mínimo ${registro.ultimoMinimo?.let { "%.1f".format(it) } ?: "-"} · ${paso?.let { it::class.simpleName }}")
                     when (paso) {
                         is RegistroDeTomas.Paso.Otra -> enTomas { it.copy(llevas = paso.llevas, aviso = null) }
                         is RegistroDeTomas.Paso.Lista -> lista = paso.plantillas
@@ -812,6 +816,7 @@ class PaginaDelLectorViewModel internal constructor(
     }
 
     companion object {
+        private const val TAG = "Dactilar"
         const val PERMISO = "teams:update"
         const val HUELLA_PIN_DE_LA_PERSONA = "HUELLA_PIN_DE_LA_PERSONA"
         const val HUELLA_PERMISO_CAMBIO = "HUELLA_PERMISO_CAMBIO"

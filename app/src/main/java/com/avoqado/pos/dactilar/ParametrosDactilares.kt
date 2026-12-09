@@ -8,7 +8,8 @@ object ParametrosDactilares {
     const val UMBRAL_IDENTIFICAR = 60.0
     const val MARGEN_SOBRE_EL_SEGUNDO = 10.0
     const val UMBRAL_ENTRE_TOMAS = 40.0
-    const val TOMAS = 6
+    /** 4 y no 6 (sesión del dedo, 9-dic): con 6 el registro se vencía antes de juntarlas; la medición del 8-dic da 4.1 toques y reconoce 100 %. */
+    const val TOMAS = 4
     const val TOQUES_MAXIMOS = 12
     const val FALLOS_SEGUIDOS = 3
     const val PAUSA_TRAS_FALLOS_MS = 30_000L

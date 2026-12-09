@@ -103,7 +103,7 @@ class LectorUsb(
         } catch (e: Throwable) {
             return poner(EstadoDelLector.SinLector, e)
         }
-        abierto = transporte to Lector4500(transporte)
+        abierto = transporte to Lector4500(transporte) { Log.i(TAG, it) }   // interrupciones y tamaños, nunca la imagen
         rutaAbierta = pedida
         try {
             abierto?.second?.arrancar()

@@ -174,6 +174,8 @@ class HuellasDeLaSucursal @Inject constructor(
 
         val (primera, mejor) = puntajes[0]
         val segundo = puntajes.getOrNull(1)?.second
+        // Sólo números (sesión del dedo, 9-dic): sin esto no se sabía si un «no te reconocí» era el dedo mal puesto o el umbral.
+        Log.i(TAG, "Identificar: mejor %.1f · segundo %s · %d persona(s)".format(mejor, segundo?.let { "%.1f".format(it) } ?: "-", personas.size))
         return when {
             mejor < UMBRAL_IDENTIFICAR -> Identificacion.NoReconocida
             segundo == null || mejor - segundo >= MARGEN_SOBRE_EL_SEGUNDO -> Identificacion.Persona(primera.huella)
