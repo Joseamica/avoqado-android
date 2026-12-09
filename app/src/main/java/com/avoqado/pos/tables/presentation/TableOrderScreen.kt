@@ -942,6 +942,7 @@ fun TableOrderScreen(
                 AvoqadoSuccessToast(
                     message = mensaje,
                     onDismiss = { viewModel.consumeActionMessage() },
+                    durationMs = TableOrderViewModel.duracionDelAvisoDeExito(mensaje),
                 )
             }
         }

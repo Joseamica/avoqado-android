@@ -802,6 +802,14 @@ class TableOrderViewModel @Inject constructor(
         fun duracionDelAvisoDeError(pista: String?): Long =
             if (pista == PISTA_COMANDA_SIN_IMPRESORA || pista == PISTA_COMANDA_REINTENTO) AVISO_DE_COMANDA_MS else 2_200L
         const val AVISO_DE_COMANDA_MS = 60_000L
+
+        /**
+         * hz:d8f737a3:D3 (visto en la SAMSUNG): el aviso de lo que quitó el cambio de clienta es una frase con el nombre del descuento;
+         * en el 1.6 s de siempre no se alcanza a leer. Ése se queda 5 s; los demás éxitos, como siempre.
+         */
+        fun duracionDelAvisoDeExito(mensaje: String): Long =
+            if (com.avoqado.pos.tables.domain.esAvisoDeDescuentosQuitados(mensaje)) AVISO_DE_DESCUENTOS_QUITADOS_MS else 1_600L
+        const val AVISO_DE_DESCUENTOS_QUITADOS_MS = 5_000L
     }
 
     // MARK: - Check (server truth)

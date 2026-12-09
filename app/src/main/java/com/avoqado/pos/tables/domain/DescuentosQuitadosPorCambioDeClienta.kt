@@ -16,3 +16,7 @@ fun avisoDeDescuentosQuitados(nombres: List<String>): String? {
         "Se quitaron los descuentos $lista porque eran del cliente anterior."
     }
 }
+
+/** Si [mensaje] es el aviso de [avisoDeDescuentosQuitados] (la pantalla lo deja más tiempo para leerlo). */
+fun esAvisoDeDescuentosQuitados(mensaje: String): Boolean =
+    mensaje.startsWith("Se quitó el descuento «") || mensaje.startsWith("Se quitaron los descuentos «")
