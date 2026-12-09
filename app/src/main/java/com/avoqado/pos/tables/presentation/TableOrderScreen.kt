@@ -1480,8 +1480,11 @@ fun TableOrderScreen(
 
     if (showDiscountsDialog) {
         val allDiscounts by catalogViewModel.discountsRepository.discounts.collectAsState()
+        // hz:3f9045b4:D2: al abrir se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
+        LaunchedEffect(Unit) { catalogViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
         OrderDiscountsDialog(
-            available = allDiscounts.filter { it.scope == "ORDER" && it.active },
+            // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
+            available = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja },
             applied = check?.discounts ?: emptyList(),
             // D4: el que pide la aprobación de un gerente no se encola sin red y abre el PIN si hace falta.
             // f998c8: con «Pedir motivo», primero el motivo (sirve sin red: la lista está guardada en el aparato).

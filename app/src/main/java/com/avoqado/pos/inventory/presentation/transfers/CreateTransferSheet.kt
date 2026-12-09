@@ -278,7 +278,7 @@ fun CreateTransferSheet(
                 },
                 // Se exige al menos un artículo: una transferencia sin líneas no
                 // mueve nada y sólo ensucia el historial de inventario.
-                enabled = faltaParaCrear == null,
+                enabled = faltaParaCrear == null && !isSaving,
                 fullWidth = true,
             )
 

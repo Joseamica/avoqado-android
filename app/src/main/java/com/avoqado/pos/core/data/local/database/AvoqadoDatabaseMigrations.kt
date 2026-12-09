@@ -374,11 +374,21 @@ object AvoqadoDatabaseMigrations {
     }
 
     /**
-     * v26 — varias cajas por sucursal (hz:de3ca3e4:D1): de qué caja es cada sesión del cajón. Aditiva: una fila vieja queda con
+     * v26 — hz:7790b122:D2: los fallos del SERVIDOR (5xx, corte, 409, error) se cuentan aparte de los del camino (408/429). Una
+     * venta que ya venía en cola arranca en 0: lo que ya juntó con 429 no cuenta para el tope corto.
+     */
+    val MIGRATION_25_26 = object : Migration(25, 26) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE pending_payments ADD COLUMN fallosDelServidor INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    /**
+     * v27 — varias cajas por sucursal (hz:de3ca3e4:D1): de qué caja es cada sesión del cajón. Aditiva: una fila vieja queda con
      * `cajaId` NULL, que es la «Caja principal», lo único que existía. Y de qué caja del aparato empezó cada cobro de la cola
      * (`pending_payments.cajaDelCobro`). `MigracionCajaDeLaSesionTest` la corre sobre SQLite.
      */
-    val MIGRATION_25_26 = object : Migration(25, 26) {
+    val MIGRATION_26_27 = object : Migration(26, 27) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("ALTER TABLE cash_drawer_sessions ADD COLUMN cajaId TEXT")
             // Task 15: la caja del aparato con la que empezó cada cobro de la cola (NULL = cobro de antes: sube sin el campo).

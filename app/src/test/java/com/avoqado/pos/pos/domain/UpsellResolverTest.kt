@@ -481,4 +481,14 @@ class UpsellResolverTest {
         )
         assertEquals(1, cards.size)
     }
+
+    @Test
+    fun `hz-3f9045b4-D2 al ofrecer, la regla cuyo descuento ya es de cupon se sugiere sin el descuento`() {
+        val conCupon = rule(id = "r1", linkedDiscount = LinkedDiscount("d1", "PERCENTAGE", 20.0, "-20%"))
+        val otra = rule(id = "r2", linkedDiscount = LinkedDiscount("d2", "PERCENTAGE", 10.0, "-10%"))
+        val quedan = listOf(conCupon, otra).sinDescuentosDeCupon(setOf("d1"))
+        assertEquals(null, quedan[0].linkedDiscount)
+        assertEquals("d2", quedan[1].linkedDiscount?.id)
+        assertEquals(listOf(conCupon, otra), listOf(conCupon, otra).sinDescuentosDeCupon(emptySet()))
+    }
 }

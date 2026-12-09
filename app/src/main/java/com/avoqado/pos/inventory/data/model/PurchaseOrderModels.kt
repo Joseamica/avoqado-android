@@ -81,7 +81,16 @@ data class PurchaseOrderItem(
     @SerialName("quantityOrdered") val orderedQuantity: Int = 0,
     @SerialName("quantityReceived") val receivedQuantity: Int = 0,
     val unitCost: Double? = null,
+    /** PENDING · RECEIVED · DAMAGED · NOT_PROCESSED (lo manda el SERVIDOR; una versión vieja no lo trae). */
+    val receiveStatus: String? = null,
 ) {
+    /**
+     * «Dañado» o «No se tramitará» sin mercancía: el renglón ya se cerró y la hoja de «Recibir» no lo ofrece, igual que el panel
+     * (hz:b269897f:D1, Codex r14 #3). Si sí llegó, primero lo regresan a pendiente en el panel.
+     */
+    val cerradoSinMercancia: Boolean
+        get() = (receiveStatus == "DAMAGED" || receiveStatus == "NOT_PROCESSED") && receivedQuantity == 0
+
     val isComplete: Boolean
         get() = receivedQuantity >= orderedQuantity
 

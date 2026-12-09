@@ -14,12 +14,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,12 +49,10 @@ fun PurchaseOrderDetailView(
 ) {
     var showReceiveSheet by remember { mutableStateOf(false) }
     val isSaving by viewModel.isSaving.collectAsState()
-    // Una recepción cuya respuesta se perdió (hz:a66e7173:D1, 2a): el gerente la ve y la confirma.
-    val pendientes by viewModel.recepcionesPendientes.collectAsState()
-    val pendiente = pendientes[order.id]
+    // Con una recepción en camino no se abre otra hoja: su respuesta es de la captura que la mandó (Codex r20 #1).
+    val recibiendo by viewModel.recibiendo.collectAsState()
     val error by viewModel.errorMessage.collectAsState()
-    // Con la duda abierta la hoja se cierra: queda el aviso, que sólo repite lo guardado (Codex 2a r6 #2).
-    LaunchedEffect(pendiente?.enDuda) { if (pendiente?.enDuda == true) showReceiveSheet = false }
+    val repetida by viewModel.recepcionRepetida.collectAsState()
 
     // Receive stock bottom sheet
     if (showReceiveSheet) {
@@ -62,17 +61,17 @@ fun PurchaseOrderDetailView(
             viewModel = viewModel,
             onDismiss = { showReceiveSheet = false },
         )
-    } else if (error != null && pendiente != null) {
-        // «Confirmar» del aviso se toca fuera de la hoja: su respuesta se enseña aquí.
-        AvoqadoDialog(
-            title = "No se pudo completar",
-            description = error ?: "",
-            onDismiss = { viewModel.clearErrorMessage() },
-            actionButton = {
-                PrimaryButton(text = "Entendido", fullWidth = true, onClick = { viewModel.clearErrorMessage() })
-            },
-            content = {},
+    } else if (repetida?.poId == order.id) {
+        // La hoja se cerró a medio envío y el SERVIDOR contestó «¿Son otras?»: aquí ya no hay captura que confirmar, así que se dice
+        // que la entrega NO se registró y cómo volver a capturarla (Codex r22 #2). Antes el rechazo llegaba sin aviso.
+        AvisoDeLaFicha(
+            titulo = "No se registró la entrega",
+            texto = repetida?.texto.orEmpty() + "\n\n" + SI_SON_OTRAS_CAPTURA_DE_NUEVO,
+            onCerrar = { viewModel.cerrarRepetida() },
         )
+    } else if (error != null) {
+        // Con la hoja cerrada, la respuesta se enseña aquí (hz:b269897f:D1, Codex r9 #5).
+        AvisoDeLaFicha(titulo = "No se pudo completar", texto = error ?: "", onCerrar = { viewModel.clearErrorMessage() })
     }
 
     Column(
@@ -209,16 +208,6 @@ fun PurchaseOrderDetailView(
             )
         }
 
-        // Sólo con duda: mientras el envío viaja ya existe (se guarda antes de la red), pero todavía no hay nada que confirmar.
-        if (pendiente != null && pendiente.enDuda) {
-            RecepcionPendienteCard(
-                pendiente = pendiente,
-                order = order,
-                enviando = isSaving,
-                onConfirmar = { viewModel.confirmarRecepcionPendiente(order.id) },
-            )
-        }
-
         // Items list
         LazyColumn(
             modifier = Modifier.weight(1f),
@@ -251,12 +240,11 @@ fun PurchaseOrderDetailView(
                             isLoading = isSaving,
                         )
                     }
-                    // Con una recepción sin confirmar no se abre otra: tendría otro número y podría sumar dos veces.
-                    order.canReceiveStock && pendiente == null -> {
+                    order.canReceiveStock -> {
                         PrimaryButton(
                             text = "Recibir mercancía",
                             onClick = { showReceiveSheet = true },
-                            isLoading = isSaving,
+                            isLoading = isSaving || recibiendo,
                         )
                     }
                 }
@@ -328,6 +316,27 @@ private fun InfoCard(
             text = label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+
+/**
+ * Un aviso de la ficha con la hoja ya cerrada. Su texto cede espacio y se desplaza; «Entendido» queda fijo y a la vista aunque el
+ * texto sea largo o la letra grande (Codex r23 #2 y r24 #1). Todo aviso de esta ficha sale por aquí.
+ */
+@Composable
+internal fun AvisoDeLaFicha(titulo: String, texto: String, onCerrar: () -> Unit) {
+    AvoqadoDialog(
+        title = titulo,
+        onDismiss = onCerrar,
+        actionButton = { PrimaryButton(text = "Entendido", fullWidth = true, onClick = onCerrar) },
+    ) {
+        Text(
+            text = texto,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.verticalScroll(rememberScrollState()),
         )
     }
 }

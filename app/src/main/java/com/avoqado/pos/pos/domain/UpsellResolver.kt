@@ -218,3 +218,10 @@ private fun UpsellRule.toCard(product: Product): UpsellCard {
         modifiers = suggestedModifiers,
     )
 }
+
+/**
+ * hz:3f9045b4:D2 (Codex r3 #4): al OFRECER, una regla cuyo descuento ya es de cupón en el catálogo vivo se sugiere sin él (el SERVIDOR
+ * hace lo mismo al servir las reglas, `COUPON_ONLY`). Lo ya mostrado o aceptado no se toca: la regla vale al elegir.
+ */
+fun List<UpsellRule>.sinDescuentosDeCupon(idsDeCupon: Set<String>): List<UpsellRule> =
+    if (idsDeCupon.isEmpty()) this else map { if (it.linkedDiscount?.id in idsDeCupon) it.copy(linkedDiscount = null) else it }

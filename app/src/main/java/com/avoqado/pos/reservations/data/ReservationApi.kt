@@ -262,7 +262,12 @@ class ReservationApiException(
     override val message: String,
     val code: String? = null,
     val preview: String? = null,
+    /** hz:fa9494ad:D9: la cita que ya existe, en el 409 POSSIBLE_DUPLICATE_RESERVATION. */
+    val existing: CitaQueYaExiste? = null,
 ) : Exception(message)
+
+/** hz:fa9494ad:D9: la cita activa de la misma persona, a la misma hora y con el mismo servicio. */
+data class CitaQueYaExiste(val id: String, val confirmationCode: String, val startsAt: String, val nombre: String?)
 
 private fun reservationApiException(status: Int, body: String): ReservationApiException {
     val payload = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
@@ -284,5 +289,15 @@ private fun reservationApiException(status: Int, body: String): ReservationApiEx
         code = payload?.get("code")?.jsonPrimitive?.contentOrNull
             ?: (payload?.get("error") as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("IDEMPOTENCY_") },
         preview = preview,
+        existing = (details?.get("existing") as? JsonObject)?.let { e ->
+            val id = e["id"]?.jsonPrimitive?.contentOrNull
+            val folio = e["confirmationCode"]?.jsonPrimitive?.contentOrNull
+            val startsAt = e["startsAt"]?.jsonPrimitive?.contentOrNull
+            if (id != null && folio != null && startsAt != null) {
+                CitaQueYaExiste(id, folio, startsAt, e["nombre"]?.jsonPrimitive?.contentOrNull)
+            } else {
+                null
+            }
+        },
     )
 }

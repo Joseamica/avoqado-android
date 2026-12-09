@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -76,6 +77,8 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 @Composable
 fun CreateReservationScreen(
     onClose: () -> Unit,
+    /** hz:fa9494ad:D9: «Ver la cita» de «Puede que esta cita ya exista» abre la ficha de esa cita en lugar de este formulario. */
+    onOpenReservation: (String) -> Unit,
     viewModel: CreateReservationViewModel = hiltViewModel(),
 ) {
     val draft by viewModel.draft.collectAsStateWithLifecycle()
@@ -86,6 +89,7 @@ fun CreateReservationScreen(
     val eligibleStaffAvailable by viewModel.eligibleStaffAvailable.collectAsStateWithLifecycle()
     val requiresSlotReselection by viewModel.requiresSlotReselection.collectAsStateWithLifecycle()
     val overCapacityConfirmation by viewModel.overCapacityConfirmation.collectAsStateWithLifecycle()
+    val citaDuplicada by viewModel.citaDuplicada.collectAsStateWithLifecycle()
     val editLoaded by viewModel.editLoaded.collectAsStateWithLifecycle()
     val editLoadError by viewModel.editLoadError.collectAsStateWithLifecycle()
 
@@ -289,6 +293,30 @@ fun CreateReservationScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            },
+        )
+    }
+
+    citaDuplicada?.let { aviso ->
+        AvoqadoDialog(
+            title = "Puede que esta cita ya exista",
+            description = aviso.texto,
+            onDismiss = viewModel::descartarCitaDuplicada,
+            actionButton = {
+                PrimaryButton(
+                    text = "Ver la cita",
+                    onClick = { viewModel.verCitaExistente(onOpenReservation) },
+                    isLoading = isSubmitting,
+                    fullWidth = true,
+                )
+            },
+            content = {
+                OutlinedButton(
+                    onClick = viewModel::crearOtra,
+                    modifier = Modifier.fillMaxWidth().height(AvoqadoTheme.dimensions.buttonLarge),
+                    shape = RoundedCornerShape(50),
+                    enabled = !isSubmitting,
+                ) { Text("Crear otra", style = MaterialTheme.typography.titleMedium) }
             },
         )
     }

@@ -754,6 +754,10 @@ private fun MainScaffold(
                                         encodeNavArg(entry.guestName),
                                     )
                                 }
+                                // hz:fa9494ad:D9 (Codex p1 #4): con su teléfono, el SERVIDOR reconoce si ya tiene esa cita.
+                                if (entry.customerId == null && !entry.guestPhone.isNullOrBlank()) {
+                                    append("&prefillGuestPhone=").append(encodeNavArg(entry.guestPhone))
+                                }
                                 append("&prefillPartySize=").append(entry.partySize)
                                 append("&prefillStart=").append(
                                     encodeNavArg(entry.desiredStartAt),
@@ -770,7 +774,7 @@ private fun MainScaffold(
                     )
                 }
                 composable(
-                    route = "reservations/create?date={date}&time={time}&walkin={walkin}&promoteWaitlistId={promoteWaitlistId}&prefillCustomerId={prefillCustomerId}&prefillGuestName={prefillGuestName}&prefillPartySize={prefillPartySize}&prefillStart={prefillStart}",
+                    route = "reservations/create?date={date}&time={time}&walkin={walkin}&promoteWaitlistId={promoteWaitlistId}&prefillCustomerId={prefillCustomerId}&prefillGuestName={prefillGuestName}&prefillGuestPhone={prefillGuestPhone}&prefillPartySize={prefillPartySize}&prefillStart={prefillStart}",
                     arguments = listOf(
                         navArgument("date") {
                             type = NavType.StringType
@@ -802,6 +806,11 @@ private fun MainScaffold(
                             nullable = true
                             defaultValue = null
                         },
+                        navArgument("prefillGuestPhone") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
                         navArgument("prefillPartySize") {
                             type = NavType.StringType
                             nullable = true
@@ -816,6 +825,10 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
                         onClose = { navController.popBackStack() },
+                        onOpenReservation = { id ->
+                            navController.popBackStack()
+                            navController.navigate("reservations/$id")
+                        },
                     )
                 }
                 composable(
@@ -875,6 +888,10 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
                         onClose = { navController.popBackStack() },
+                        onOpenReservation = { id ->
+                            navController.popBackStack()
+                            navController.navigate("reservations/$id")
+                        },
                     )
                 }
                 composable(
@@ -1091,6 +1108,10 @@ private fun MainScaffold(
                                         encodeNavArg(entry.guestName),
                                     )
                                 }
+                                // hz:fa9494ad:D9 (Codex p1 #4): con su teléfono, el SERVIDOR reconoce si ya tiene esa cita.
+                                if (entry.customerId == null && !entry.guestPhone.isNullOrBlank()) {
+                                    append("&prefillGuestPhone=").append(encodeNavArg(entry.guestPhone))
+                                }
                                 append("&prefillPartySize=").append(entry.partySize)
                                 append("&prefillStart=").append(
                                     encodeNavArg(entry.desiredStartAt),
@@ -1107,7 +1128,7 @@ private fun MainScaffold(
                     )
                 }
                 composable(
-                    route = "reservations/create?date={date}&time={time}&walkin={walkin}&promoteWaitlistId={promoteWaitlistId}&prefillCustomerId={prefillCustomerId}&prefillGuestName={prefillGuestName}&prefillPartySize={prefillPartySize}&prefillStart={prefillStart}",
+                    route = "reservations/create?date={date}&time={time}&walkin={walkin}&promoteWaitlistId={promoteWaitlistId}&prefillCustomerId={prefillCustomerId}&prefillGuestName={prefillGuestName}&prefillGuestPhone={prefillGuestPhone}&prefillPartySize={prefillPartySize}&prefillStart={prefillStart}",
                     arguments = listOf(
                         navArgument("date") {
                             type = NavType.StringType
@@ -1139,6 +1160,11 @@ private fun MainScaffold(
                             nullable = true
                             defaultValue = null
                         },
+                        navArgument("prefillGuestPhone") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
                         navArgument("prefillPartySize") {
                             type = NavType.StringType
                             nullable = true
@@ -1153,6 +1179,10 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
                         onClose = { navController.popBackStack() },
+                        onOpenReservation = { id ->
+                            navController.popBackStack()
+                            navController.navigate("reservations/$id")
+                        },
                     )
                 }
                 composable(
@@ -1212,6 +1242,10 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
                         onClose = { navController.popBackStack() },
+                        onOpenReservation = { id ->
+                            navController.popBackStack()
+                            navController.navigate("reservations/$id")
+                        },
                     )
                 }
                 composable(

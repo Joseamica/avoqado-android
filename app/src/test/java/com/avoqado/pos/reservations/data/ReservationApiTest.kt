@@ -309,6 +309,20 @@ class ReservationApiTest {
         assertEquals("OVER_CAPACITY_CONFIRMATION_REQUIRED", error.code)
         assertEquals("2 de 1", error.preview)
     }
+
+    @Test
+    fun `D9 - el 409 de cita duplicada trae la cita que ya existe`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(409).setBody(
+                """{"message":"Puede que esta cita ya exista.","code":"POSSIBLE_DUPLICATE_RESERVATION","details":{"existing":{"id":"r-antes","confirmationCode":"RES-AB12","startsAt":"2026-12-09T17:30:00.000Z","nombre":null}}}""",
+            ),
+        )
+
+        val error = api.get("res-1").exceptionOrNull() as ReservationApiException
+
+        assertEquals("POSSIBLE_DUPLICATE_RESERVATION", error.code)
+        assertEquals(CitaQueYaExiste("r-antes", "RES-AB12", "2026-12-09T17:30:00.000Z", null), error.existing)
+    }
     // MARK: - hz:ea4f509b:D6 · dirección B: cada toque lleva su llave; escrituras y relectura con plazo propio
 
     private val una get() = File("src/test/resources/fixtures/reservation_single.json").readText()

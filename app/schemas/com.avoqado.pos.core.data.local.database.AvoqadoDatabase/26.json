@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 26,
-    "identityHash": "34ffbec6a3275dba0d9ef8331e55e8fa",
+    "identityHash": "5798d653aa386de700a3bd485af355ee",
     "entities": [
       {
         "tableName": "pending_payments",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `venueId` TEXT NOT NULL, `staffId` TEXT NOT NULL, `amountCents` INTEGER NOT NULL, `tipCents` INTEGER NOT NULL, `method` TEXT NOT NULL, `paymentType` TEXT NOT NULL, `orderId` TEXT, `orderNumber` TEXT, `cashTenderedCents` INTEGER, `changeCents` INTEGER, `rating` INTEGER, `itemsJson` TEXT, `orderRequestJson` TEXT, `syncStatus` TEXT NOT NULL, `retryCount` INTEGER NOT NULL, `lastError` TEXT, `createdAt` INTEGER NOT NULL, `lastRetryAt` INTEGER, `tenderTypeId` TEXT, `tenderRevision` INTEGER, `customerId` TEXT, `splitType` TEXT NOT NULL DEFAULT 'FULLPAYMENT', `q15CaptureJson` TEXT, `q15InitialResultJson` TEXT, `q15ResultJson` TEXT, `q15Reason` TEXT, `q15DetectedAt` INTEGER, `q15ReviewedAt` INTEGER, `q15ReviewedBy` TEXT, `q15ReviewRole` TEXT, `capturedOrderRef` TEXT, `cashDrawerSessionId` TEXT, `lineasDelTicketJson` TEXT, `cashRoundingCents` INTEGER NOT NULL DEFAULT 0, `cashRoundingMode` TEXT, `cajaDelCobro` TEXT, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `venueId` TEXT NOT NULL, `staffId` TEXT NOT NULL, `amountCents` INTEGER NOT NULL, `tipCents` INTEGER NOT NULL, `method` TEXT NOT NULL, `paymentType` TEXT NOT NULL, `orderId` TEXT, `orderNumber` TEXT, `cashTenderedCents` INTEGER, `changeCents` INTEGER, `rating` INTEGER, `itemsJson` TEXT, `orderRequestJson` TEXT, `syncStatus` TEXT NOT NULL, `retryCount` INTEGER NOT NULL, `lastError` TEXT, `createdAt` INTEGER NOT NULL, `lastRetryAt` INTEGER, `tenderTypeId` TEXT, `tenderRevision` INTEGER, `customerId` TEXT, `splitType` TEXT NOT NULL DEFAULT 'FULLPAYMENT', `q15CaptureJson` TEXT, `q15InitialResultJson` TEXT, `q15ResultJson` TEXT, `q15Reason` TEXT, `q15DetectedAt` INTEGER, `q15ReviewedAt` INTEGER, `q15ReviewedBy` TEXT, `q15ReviewRole` TEXT, `capturedOrderRef` TEXT, `cashDrawerSessionId` TEXT, `lineasDelTicketJson` TEXT, `cashRoundingCents` INTEGER NOT NULL DEFAULT 0, `cashRoundingMode` TEXT, `fallosDelServidor` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -203,9 +203,11 @@
             "affinity": "TEXT"
           },
           {
-            "fieldPath": "cajaDelCobro",
-            "columnName": "cajaDelCobro",
-            "affinity": "TEXT"
+            "fieldPath": "fallosDelServidor",
+            "columnName": "fallosDelServidor",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           }
         ],
         "primaryKey": {
@@ -363,7 +365,7 @@
       },
       {
         "tableName": "cash_drawer_sessions",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `venueId` TEXT NOT NULL, `deviceName` TEXT, `openedByStaffId` TEXT NOT NULL, `openedByName` TEXT NOT NULL, `openedAt` INTEGER NOT NULL, `startingAmountCents` INTEGER NOT NULL, `closedByStaffId` TEXT, `closedByName` TEXT, `closedAt` INTEGER, `actualAmountCents` INTEGER, `overShortCents` INTEGER, `closingNote` TEXT, `status` TEXT NOT NULL, `cajaId` TEXT, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `venueId` TEXT NOT NULL, `deviceName` TEXT, `openedByStaffId` TEXT NOT NULL, `openedByName` TEXT NOT NULL, `openedAt` INTEGER NOT NULL, `startingAmountCents` INTEGER NOT NULL, `closedByStaffId` TEXT, `closedByName` TEXT, `closedAt` INTEGER, `actualAmountCents` INTEGER, `overShortCents` INTEGER, `closingNote` TEXT, `status` TEXT NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -441,11 +443,6 @@
             "columnName": "status",
             "affinity": "TEXT",
             "notNull": true
-          },
-          {
-            "fieldPath": "cajaId",
-            "columnName": "cajaId",
-            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -1454,7 +1451,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '34ffbec6a3275dba0d9ef8331e55e8fa')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '5798d653aa386de700a3bd485af355ee')"
     ]
   }
 }

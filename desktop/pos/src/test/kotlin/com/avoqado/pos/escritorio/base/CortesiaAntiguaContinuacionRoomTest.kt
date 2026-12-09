@@ -48,7 +48,7 @@ class CortesiaAntiguaContinuacionRoomTest {
             val sesiones = f.filas("cash_drawer_sessions")
 
             assertEquals(1, f.pagos.reanudarCortesiaAntiguaQ4(original) { true })
-            val esperado = original.copy(syncStatus = "PENDING", retryCount = 0, lastError = null, lastRetryAt = null)
+            val esperado = original.copy(syncStatus = "PENDING", retryCount = 0, fallosDelServidor = 0, lastError = null, lastRetryAt = null)
             assertEquals(esperado, f.fuente(), "La igualdad de la entidad cubre sus 34 columnas, incluidos los JSON y NULL")
             assertEquals(ack, f.reconocimientos(), "El ACK físico completo permanece, aunque su versión sea histórica")
             assertEquals(eventos, f.db.cashDrawerDao().getSessionEvents(id(70)))
@@ -69,7 +69,7 @@ class CortesiaAntiguaContinuacionRoomTest {
             val original = f.sembrar()
             val ack = f.reconocimientos()
             val eventos = f.filas("cash_drawer_events")
-            val cambiado = original.copy(lastError = "Diagnóstico posterior de la misma cortesía", retryCount = 9,
+            val cambiado = original.copy(lastError = "Diagnóstico posterior de la misma cortesía", retryCount = 9, fallosDelServidor = 5,
                 lastRetryAt = f.primera + 9000)
             val otra = DatabaseModule.provideDatabase(f.contexto)
             try {
@@ -87,7 +87,7 @@ class CortesiaAntiguaContinuacionRoomTest {
                 assertEquals(cambiado, f.fuente(), "La misma K de otro venue no se adopta")
                 assertEquals(1, f.pagos.reanudarCortesiaAntiguaQ4(cambiado) { true },
                     "La fuente posterior sigue siendo elegible si se usa su foto exacta")
-                assertEquals(cambiado.copy(syncStatus = "PENDING", retryCount = 0, lastError = null, lastRetryAt = null),
+                assertEquals(cambiado.copy(syncStatus = "PENDING", retryCount = 0, fallosDelServidor = 0, lastError = null, lastRetryAt = null),
                     otra.pendingPaymentDao().findForVenue(original.venueId, original.id))
                 assertEquals(ack, f.reconocimientos())
                 assertEquals(eventos, f.filas("cash_drawer_events"))
@@ -234,14 +234,14 @@ class CortesiaAntiguaContinuacionRoomTest {
             assertEquals(1, reconocimientos().size, "El ACK real existe antes de probar cualquier CAS")
 
             // Historia propia igual a la familia Task21; no inventa datos monetarios ni toca los JSON originales.
-            val original = reservada.copy(syncStatus = "FAILED", retryCount = 4, lastRetryAt = primera + 2,
+            val original = reservada.copy(syncStatus = "FAILED", retryCount = 4, fallosDelServidor = 3, lastRetryAt = primera + 2,
                 lastError = "Cortesía no confirmada", orderNumber = "ORIGINAL-110",
                 q15InitialResultJson = "{\"error\":\"initial-failure\"}", q15ResultJson = "{\"error\":\"courtesy-not-confirmed\"}",
                 q15DetectedAt = primera + 3, q15ReviewedAt = primera + 4, q15ReviewedBy = id(92), q15ReviewRole = "MANAGER")
             pagos.insertRaw(original)
             assertEquals(original, fuente())
             BundledSQLiteDriver().open(carpeta.resolve("databases/avoqado_db").toString()).use {
-                assertEquals(26L, it.leerLargo("PRAGMA user_version"))   // v20–v24: la tabla de la máquina de efectivo; v25: el redondeo de efectivo; v26: la caja de cada sesión
+                assertEquals(27L, it.leerLargo("PRAGMA user_version"))   // v20–v24: la tabla de la máquina de efectivo; v25: el redondeo de efectivo; v26: los fallos del servidor; v27: la caja de cada sesión
             }
             return original
         }
