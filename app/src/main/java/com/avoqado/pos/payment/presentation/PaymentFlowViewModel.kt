@@ -1841,6 +1841,8 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** CPAD: la llave del alta en EFECTIVO que llevó un combo (también «Ya pagó de otra forma»). Ver [registrarLaLlaveDelAltaEnDuda]. */
     private var altaDeEfectivoConCombo: String? = null
+    /** La que borra la marca de alta en duda del carrito de ESA alta (D7 r10 #2: se captura al mandarla). */
+    private var resolverDeLaAltaConCombo: (String) -> Unit = {}
 
     /** La venta que creó ESTE cobro volvió con `stampReward.combo = true` (S5). Nunca se decide por el carrito (r10 #6). */
     private var ventaConCombo = false
@@ -7168,7 +7170,10 @@ class PaymentFlowViewModel @Inject constructor(
                             onCreacionIncierta(cart.identidadDeVenta, orderExternalId)
                             if (!otraVenta(venta)) {
                                 anotarComboEnviado(cart)
-                                if (comboEnviado != null) altaDeEfectivoConCombo = orderExternalId
+                                if (comboEnviado != null) {
+                                    altaDeEfectivoConCombo = orderExternalId
+                                    resolverDeLaAltaConCombo = resolverCreacion
+                                }
                             }
                             val salioAntes = intentoDeAlta(orderExternalId)
                             val orderResult = if (laCajaEsperaSuApertura(cajaCapturada)) Result.failure(CajaEsperandoSuApertura()) else orderRepository.createOrder(
@@ -9059,6 +9064,10 @@ class PaymentFlowViewModel @Inject constructor(
         )
         if (!cancelacionDeCobro.registrar(intencion)) return false
         altaDeEfectivoConCombo = null
+        // Codex r6 §2: con la intención en disco la llave es del coordinador (la cierra, o cancela su venta). Esa venta nació sin folio,
+        // sin pago ni apartado y no va a la cola: no puede llevar dinero que un cobro con saldo repetiría. La marca del carrito («Tarjeta
+        // de regalo» en gris) ya no protege nada y se borra.
+        resolverDeLaAltaConCombo(llave)
         cancelacionDeCobro.procesarAhora(intencion.id)
         return true
     }

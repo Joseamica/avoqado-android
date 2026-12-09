@@ -377,10 +377,10 @@ class ComboEnElCobroTest {
 
     /** El alta en efectivo con combo sale y su respuesta se pierde: queda el Error de hoy. Devuelve la llave del alta. */
     private fun kotlinx.coroutines.test.TestScope.efectivoConComboSinRespuesta(
+        enDuda: MutableMap<String, String> = mutableMapOf(),
         cobrar: () -> Unit = { paymentViewModel.processCashPayment(10000) },
     ): String {
         altaFalla(java.net.SocketTimeoutException("sin respuesta"))
-        val enDuda = mutableMapOf<String, String>()
         paymentViewModel.startPaymentFlow(
             carritoConCombo, onCreacionIncierta = { venta, llave -> enDuda[llave] = venta }, onCreacionResuelta = { enDuda.remove(it) },
         )
@@ -482,7 +482,8 @@ class ComboEnElCobroTest {
     @Test
     fun `CPAD - el disco no guarda la intencion - lo dice y no sale del cobro`() = runTest {
         every { cancelacion.registrar(any()) } returns false
-        efectivoConComboSinRespuesta()
+        val enDuda = mutableMapOf<String, String>()
+        val llave = efectivoConComboSinRespuesta(enDuda)
 
         paymentViewModel.cancelarVenta()
         advanceUntilIdle()
@@ -490,6 +491,39 @@ class ComboEnElCobroTest {
         assertEquals(com.avoqado.pos.payment.domain.CancelacionDeCobro.NO_SE_PUDO_GUARDAR, paymentViewModel.cancelFailure.value)
         assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Error)
         io.mockk.verify(exactly = 0) { cancelacion.procesarAhora(any()) }
+        assertEquals("sin la intención en disco, la duda del carrito sigue", setOf(llave), enDuda.keys)
+    }
+
+    /**
+     * Codex r6 §2: con la intención en disco, la llave vieja queda en manos del coordinador (la cierra, o cancela la venta que encuentre:
+     * nació sin folio, sin pago y sin apartado, y no va a la cola). La marca de alta en duda del carrito se borra y «Tarjeta de regalo»
+     * vuelve a ofrecerse en ese carrito; antes seguía en gris («Esta venta quedó guardada en el aparato sin conexión…»).
+     */
+    @Test
+    fun `CPAD - con la intencion en disco se borra la marca de alta en duda del carrito`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val enDuda = mutableMapOf<String, String>()
+        val llave = efectivoConComboSinRespuesta(enDuda)
+        assertEquals(setOf(llave), enDuda.keys)
+
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+
+        esLaDeLaLlave(intencionGuardada(), llave)
+        assertEquals(emptySet<String>(), enDuda.keys)
+    }
+
+    /** Lo mismo si la pantalla se destruye sin que la cajera decida (el carrito sobrevive a la pantalla del cobro). */
+    @Test
+    fun `CPAD - al destruirse la pantalla tambien se borra la marca de alta en duda`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val enDuda = mutableMapOf<String, String>()
+        val llave = efectivoConComboSinRespuesta(enDuda)
+
+        PaymentFlowViewModel::class.java.getDeclaredMethod("onCleared").apply { isAccessible = true }.invoke(paymentViewModel)
+
+        esLaDeLaLlave(intencionGuardada(), llave)
+        assertEquals(emptySet<String>(), enDuda.keys)
     }
 
     @Test
