@@ -939,11 +939,15 @@ fun TableOrderScreen(
                     sinRed = true,
                 )
             } else {
-                AvoqadoSuccessToast(
-                    message = mensaje,
-                    onDismiss = { viewModel.consumeActionMessage() },
-                    durationMs = TableOrderViewModel.duracionDelAvisoDeExito(mensaje),
-                )
+                // hz:d8f737a3:D3 (Codex r11 #3): cada aviso distinto monta el suyo con su propio reloj; sin esto, el de lo quitado
+                // heredaba lo que le quedaba al de 1.6 s (o al revés) si llegaban dos seguidos.
+                androidx.compose.runtime.key(mensaje) {
+                    AvoqadoSuccessToast(
+                        message = mensaje,
+                        onDismiss = { viewModel.consumeActionMessage() },
+                        durationMs = TableOrderViewModel.duracionDelAvisoDeExito(mensaje),
+                    )
+                }
             }
         }
     if (showPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
