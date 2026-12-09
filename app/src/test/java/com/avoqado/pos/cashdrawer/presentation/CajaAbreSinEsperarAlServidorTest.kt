@@ -156,4 +156,18 @@ class CajaAbreSinEsperarAlServidorTest {
         esperar("el aviso se quedó puesto") { vm.estadoDeLaApertura.value == EstadoDeLaApertura.CONFIRMADA }
         esperar("la pantalla no quedó en la caja del servidor") { vm.currentSession.value?.id == "srv-1" }
     }
+
+    /** Codex D9 r3 #2: el aviso de «ya estaba abierta» se guarda justo después de la caja; una relectura en medio lo perdía. */
+    @Test
+    fun `P1 el aviso de caja ligada que llega despues de la relectura si se ensena`() {
+        val repo = mockk<CashDrawerRepository>(relaxed = true)
+        var avisos = emptyList<CashDrawerRepository.CajaAdoptada>()
+        every { repo.cajasAdoptadas() } answers { avisos }
+        val vm = pantalla(repo)
+
+        avisos = listOf(CashDrawerRepository.CajaAdoptada("srv-1", "Beto", 1L, 10_000, 5_000))
+        vm.alCambiarLasMarcas()
+
+        assertEquals(avisos, vm.cajasAdoptadas.value)
+    }
 }
