@@ -140,6 +140,7 @@ class CashPaymentRepository @Inject constructor(
         require(venueId == null || venueId.isNotBlank()) { "No venue" }
         val venue = venueId ?: secureStorage.venueId.orEmpty()
         val original = idempotencyKey?.takeIf { it.isNotBlank() }?.let { pendingPaymentDao.findForVenue(venue, it) }
+        if (original == null) noSeVendeAqui(venue)
         val hora = original?.createdAt ?: capturadaEn ?: orderRequest.createdAtLocal ?: System.currentTimeMillis()
         val entity = construirFila(
             orderRequest, staffId, cashTenderedCents, changeCents, rating, orderId ?: original?.orderId,
@@ -185,6 +186,14 @@ class CashPaymentRepository @Inject constructor(
 
     /** Read-only presentation scope; never releases a live reservation. */
     fun salesNoticeReservedIds(): Set<String> = reservasDeEsteProceso.toSet()
+
+    /**
+     * hz:ddfcd1d0:D5: en una sucursal que no vende no se guarda un cobro NUEVO en el aparato (la pantalla ya lo frena; esto cubre la
+     * marca que llega entre el toque y el guardado). El de una llave ya guardada sigue: ese efectivo ya se recibió.
+     */
+    private fun noSeVendeAqui(venue: String) {
+        secureStorage.avisoSinVentasDe(venue)?.takeIf { it.isNotBlank() }?.let { error(it) }
+    }
 
     /**
      * D15, Codex r19: las llaves que este proceso ya apartó, para siempre. «Cancelar» borra la fila, pero la venta conserva su llave (para
@@ -266,6 +275,7 @@ class CashPaymentRepository @Inject constructor(
         require(venueId == null || venueId.isNotBlank()) { "No venue" }
         val venue = venueId ?: secureStorage.venueId.orEmpty()
         val original = pendingPaymentDao.findForVenue(venue, idempotencyKey)
+        if (original == null) noSeVendeAqui(venue)
         val hora = capturadaEn ?: orderRequest.createdAtLocal ?: System.currentTimeMillis()
         // Codex r20: la llave se marca sólo cuando su reserva QUEDÓ guardada (abajo). Si el guardado falla no sale el POST: el
         // reintento sigue siendo la primera vez y toma su foto.

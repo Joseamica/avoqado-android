@@ -32,13 +32,24 @@ private data class ForbiddenResponse(
     val overridable: Boolean? = null,
 )
 
+/** hz:ddfcd1d0:D5: casi siempre es falta de permiso, pero no todo «no» lo es (las ventas apagadas tampoco). */
+data class AvisoDeRechazo(val titulo: String, val mensaje: String)
+
 @Singleton
 class ErrorNotifier @Inject constructor() {
-    private val _forbiddenError = MutableStateFlow<String?>(null)
-    val forbiddenError: StateFlow<String?> = _forbiddenError.asStateFlow()
+    private val _forbiddenError = MutableStateFlow<AvisoDeRechazo?>(null)
+    val forbiddenError: StateFlow<AvisoDeRechazo?> = _forbiddenError.asStateFlow()
 
-    fun notify(message: String) {
-        _forbiddenError.value = message
+    /** Título y texto viajan JUNTOS (Codex r16): dos rechazos casi a la vez no pueden cruzar el título de uno con el texto del otro. */
+    fun notify(message: String, titulo: String = TITULO_SIN_PERMISO) {
+        _forbiddenError.value = AvisoDeRechazo(titulo, message)
+    }
+
+    companion object {
+        const val TITULO_SIN_PERMISO = "No tienes permiso"
+        const val TITULO_VENTAS_APAGADAS = "Ventas apagadas"
+        const val VENTAS_APAGADAS =
+            "Esta sucursal tiene las ventas apagadas: aquí no se vende. Si aquí sí se debe vender, pídele al dueño que las prenda en el panel."
     }
 
     fun clear() {
@@ -157,6 +168,15 @@ class ForbiddenInterceptor(
                 "403 sin cuerpo nuestro en ${request.url.encodedPath} " +
                     "(${response.header("Content-Type")}) — intermediario, no permisos",
             )
+            return response
+        }
+
+        // hz:ddfcd1d0:D5 (full-testing en la D3): las ventas apagadas tampoco. La tablet lo sabe desde que entra y ni llega aquí;
+        // esto es la ventana en que el dueño las apagó con la caja ya abierta (se entera sola al renovar la sesión, ≤ 10 min).
+        // Decía «No tienes permiso» y mandaba al gerente a revisar el puesto.
+        if (RespuestaProhibida.esVentasApagadas(body)) {
+            Log.w("🔒 RBAC", "403 de ventas apagadas en ${request.url.encodedPath} — no es falta de permiso")
+            errorNotifier.notify(ErrorNotifier.VENTAS_APAGADAS, ErrorNotifier.TITULO_VENTAS_APAGADAS)
             return response
         }
 

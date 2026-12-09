@@ -122,7 +122,11 @@ class TokenRefreshAuthenticator @Inject constructor(
      * intent; un rechazo de NEGOCIO se propaga tal cual").
      */
     private sealed class RefreshOutcome {
-        data class Success(val accessToken: String, val refreshToken: String) : RefreshOutcome()
+        data class Success(
+            val accessToken: String,
+            val refreshToken: String,
+            val marcasDeSucursal: List<com.avoqado.pos.core.data.local.MarcaDeSucursal> = emptyList(),
+        ) : RefreshOutcome()
         /** [motivo] = `red:<clase del fallo>`, para el reporte. Nunca lleva tokens. */
         data class NetworkFailure(val motivo: String) : RefreshOutcome()
 
@@ -298,9 +302,12 @@ class TokenRefreshAuthenticator @Inject constructor(
                 } else {
                     // Se guarda aquí, comparando con la llave que se mandó: si la sesión ya es otra, no se pisa.
                     when (val r = refreshTokens(refreshToken)) {
-                        is RefreshOutcome.Success ->
+                        is RefreshOutcome.Success -> {
+                            // hz:ddfcd1d0:D5: las marcas son de las sucursales, no de la sesión: se guardan aunque la sesión ya sea otra.
+                            secureStorage.anotarMarcas(r.marcasDeSucursal)
                             if (secureStorage.updateTokensSiSigue(refreshToken, r.accessToken, r.refreshToken)) r
                             else RefreshOutcome.SesionCambiada
+                        }
                         // El rechazo cierra sólo la sesión que se renovó: uno tardío no expulsa a quien entró después. Y uno «fue un
                         // relevo» con el relevo en camino no cierra (hz:5e806e4b:D7, B′): lo anota para cuando el relevo termine.
                         is RefreshOutcome.Rejected ->
@@ -452,7 +459,7 @@ class TokenRefreshAuthenticator @Inject constructor(
                         json.decodeFromString<TokenRefreshResponse>(it)
                     }
                     if (tokens != null) {
-                        RefreshOutcome.Success(tokens.accessToken, tokens.refreshToken)
+                        RefreshOutcome.Success(tokens.accessToken, tokens.refreshToken, tokens.marcasDeSucursal)
                     } else {
                         // 200 sin cuerpo utilizable: SÍ hubo respuesta, pero
                         // ninguna que afirme que el refresh token es
@@ -506,4 +513,5 @@ private data class TokenRefreshRequest(val refreshToken: String)
 private data class TokenRefreshResponse(
     val accessToken: String,
     val refreshToken: String,
+    val marcasDeSucursal: List<com.avoqado.pos.core.data.local.MarcaDeSucursal> = emptyList(),
 )
