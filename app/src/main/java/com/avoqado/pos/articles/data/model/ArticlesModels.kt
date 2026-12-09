@@ -252,7 +252,9 @@ data class AdminDiscount(
 
     val formattedValue: String
         get() = when (discountType) {
-            DiscountType.PERCENTAGE -> "${String.format(Locale.US, "%.0f", value)}%"
+            // hz:9520ac8a:D4 · B (Codex B r4 #5): con sus decimales (12.5 %, no 13 %); un entero se ve igual que antes.
+            DiscountType.PERCENTAGE ->
+                "${java.math.BigDecimal.valueOf(value).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()}%"
             DiscountType.FIXED -> "$${String.format(Locale.US, "%.2f", value)}"
             DiscountType.COMP -> "Cortesía"
         }

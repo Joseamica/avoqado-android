@@ -92,7 +92,7 @@ class DiscountsRepository @Inject constructor(
             if (exito) {
                 body ?: return
                 val result = json.decodeFromString<DiscountsResponse>(body)
-                if (!publicar(numero, venue, result.data.filter { it.active })) return
+                if (!publicar(numero, venue, result.data.filter { it.esDeLaListaGeneral })) return
                 // Offline-first: el picker de Descuentos necesita el catálogo sin red.
                 payloadCache.save("discounts", venue, body)
                 Log.d("📦", "✅ Loaded ${_discounts.value.size} discounts")
@@ -114,7 +114,7 @@ class DiscountsRepository @Inject constructor(
         if (_discounts.value.isNotEmpty()) return
         payloadCache.load("discounts", venue)?.let { cached ->
             runCatching { json.decodeFromString<DiscountsResponse>(cached.json) }.getOrNull()?.let { result ->
-                if (publicarCopiaGuardada(venue, result.data.filter { it.active })) {
+                if (publicarCopiaGuardada(venue, result.data.filter { it.esDeLaListaGeneral })) {
                     Log.w("📦", "⚠️ Descuentos sin red — cache (hace ${cached.ageMinutes} min)")
                 }
             }
