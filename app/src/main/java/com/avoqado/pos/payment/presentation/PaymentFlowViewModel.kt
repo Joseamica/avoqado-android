@@ -4896,6 +4896,7 @@ class PaymentFlowViewModel @Inject constructor(
         // El total autoritativo es de la venta ANTERIOR: arrastrarlo cobraría
         // esta venta al precio de la pasada.
         serverTotalOverrideCents = null
+        mercanciaEnCeroPorCombo = false // antes de `currentBaseAmount()`: la venta nueva no hereda el $0 del combo anterior
         serverOrderTotalCents = null
         serverRemainingBalanceCents = null
         ultimoCobroConSaldo = null
@@ -4931,7 +4932,6 @@ class PaymentFlowViewModel @Inject constructor(
         ordenCreadaPorEsteFlujo = false
         ordenAnuladaPorEsteFlujo = false
         ventaConCombo = false
-        mercanciaEnCeroPorCombo = false
         comboEnviado = null
         comboSinCanjear = false
         avisoDelComboAlSalir = null

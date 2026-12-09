@@ -741,6 +741,25 @@ class ComboEnElCobroTest {
         assertEquals(0, impreso.captured.tipAmount ?: 0)
     }
 
+    /** Revisión de r3: la venta que sigue a un combo en $0 empieza con SU importe, no con el $0 de la anterior. */
+    @Test
+    fun `Codex r3 1b - la venta siguiente no hereda el cobro en 0 del combo`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
+        paymentViewModel = crearViewModel()
+        creaLaVenta(comboCanjeado(debe = 0))
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        paymentViewModel.submitTip(500)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        paymentViewModel.startPaymentFlow(CartState(items = listOf(base)))
+        assertEquals(PaymentFlowState.CollectingTip(amount = 10000, rating = null), paymentViewModel.state.value)
+    }
+
     // MARK: - Andamiaje
 
     private val orderRepository = mockk<OrderRepository>(relaxed = true)
