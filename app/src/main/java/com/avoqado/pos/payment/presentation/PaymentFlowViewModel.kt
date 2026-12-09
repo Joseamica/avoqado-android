@@ -670,8 +670,25 @@ class PaymentFlowViewModel @Inject constructor(
         error is CajaEsperandoSuApertura || error is OrderRepository.AltaSinSalir ||
             error is com.avoqado.pos.core.data.network.RendirseRapido.SinRespuestaReciente
 
-    /** La creación quedó resuelta sin venta en el SERVIDOR: su «no» (D14) o un alta que nunca salió (Codex r4 #1). */
-    private fun altaSinVenta(error: Throwable): Boolean = esNoDeLaApiAlCrear(error) || noSalioDelAparato(error)
+    /**
+     * Codex r5 #1: las llaves con algún intento de alta que pudo salir del aparato. Se anota justo antes de mandar ([intentoDeAlta]); un
+     * alto local sólo prueba que ESE intento no salió, así que no resuelve la llave si uno anterior de la misma ya pudo salir (su
+     * respuesta perdida pudo dejar la venta creada, con el premio apartado). Se quita al resolverse la creación.
+     */
+    private val llavesConAltaEnviada = mutableSetOf<String>()
+
+    /** Justo antes de mandar el alta con [llave]: true si un intento anterior de esa llave ya pudo salir. */
+    private fun intentoDeAlta(llave: String): Boolean = !llavesConAltaEnviada.add(llave)
+
+    /**
+     * La creación quedó resuelta sin venta en el SERVIDOR: su «no» (D14) o un alta que nunca salió del aparato, ni este intento ni uno
+     * anterior de la misma llave (Codex r4 #1, r5 #1). Se llama una vez por fallo.
+     */
+    private fun altaSinVenta(error: Throwable, llave: String, salioAntes: Boolean): Boolean {
+        val sinVenta = esNoDeLaApiAlCrear(error) || (noSalioDelAparato(error) && !salioAntes)
+        if (sinVenta) llavesConAltaEnviada -= llave
+        return sinVenta
+    }
 
     /**
      * 🔴 D4 (5-nov): la identidad de este intento, en disco ANTES de salir, en la fila de los paquetes de esta venta. Si la app muere, con
@@ -1799,8 +1816,8 @@ class PaymentFlowViewModel @Inject constructor(
      * El alta falló: un «no» de NUESTRA API o un alta que nunca salió del aparato prueban que no se creó (el 409 local de una llave ya
      * cancelada no es prueba).
      */
-    private fun alFallarElAlta(error: Throwable) {
-        if (comboEnviado != null && altaSinVenta(error) &&
+    private fun alFallarElAlta(error: Throwable, sinVenta: Boolean) {
+        if (comboEnviado != null && sinVenta &&
             error.message != OrderRepository.VENTA_CANCELADA_CON_ESTA_LLAVE
         ) comboSinCanjear = true
     }
@@ -6052,6 +6069,7 @@ class PaymentFlowViewModel @Inject constructor(
                         if (cerradoPorElTotal) return@launch // D7: la orden con premio nace sólo aquí
                         onCreacionIncierta(cart.identidadDeVenta, orderExternalId)
                         if (!otraVenta(venta)) anotarComboEnviado(cart)
+                        val salioAntes = intentoDeAlta(orderExternalId)
                         val orderResult = orderRepository.createOrder(
                             orderRequest,
                             staffId = empleadoCapturado,
@@ -6095,6 +6113,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     return@fold
                                 }
                                 resolverCreacion(orderExternalId)
+                                llavesConAltaEnviada -= orderExternalId
                                 createdOrderId = orderId
                                 createdOrderNumber = response.data?.orderNumber
                                 recordarFolio()
@@ -6132,8 +6151,9 @@ class PaymentFlowViewModel @Inject constructor(
                             onFailure = { error ->
                                 // D14: un 4xx del camino no la resuelve. D7 (r9 #2): lo primero, también tras «Cancelar» o con otra venta: sólo
                                 // borra la marca de creación incierta de ESE id.
-                                if (altaSinVenta(error)) resolverCreacion(orderExternalId)
-                                if (!otraVenta(venta)) alFallarElAlta(error)
+                                val sinVenta = altaSinVenta(error, orderExternalId, salioAntes)
+                                if (sinVenta) resolverCreacion(orderExternalId)
+                                if (!otraVenta(venta)) alFallarElAlta(error, sinVenta)
                                 if (!otraVenta(venta) && generacion == paymentGeneration && salirPorRechazoDelCombo(error, cart)) return@fold
                                 if (!otraVenta(venta) && generacion == paymentGeneration && ventaConComboCanceladaAlCrear(error)) return@fold
                                 // Ronda final (A3): con otra venta en pantalla nada de ésta se escribe en ella. Agregado 7 de la ronda
@@ -7041,6 +7061,7 @@ class PaymentFlowViewModel @Inject constructor(
                             if (cerradoPorElTotal) return@launch // D7: la orden con premio nace sólo aquí
                             onCreacionIncierta(cart.identidadDeVenta, orderExternalId)
                             if (!otraVenta(venta)) anotarComboEnviado(cart)
+                            val salioAntes = intentoDeAlta(orderExternalId)
                             val orderResult = if (laCajaEsperaSuApertura(cajaCapturada)) Result.failure(CajaEsperandoSuApertura()) else orderRepository.createOrder(
                                 orderRequest,
                                 staffId = empleadoCapturado,
@@ -7115,6 +7136,7 @@ class PaymentFlowViewModel @Inject constructor(
                                         return@fold
                                     }
                                     resolverCreacion(orderExternalId)
+                                    llavesConAltaEnviada -= orderExternalId
                                     createdOrderId = orderId
                                     // Como en la tarjeta: el folio real va en el ticket de esta parte y de las siguientes.
                                     createdOrderNumber = orderResponse.data?.orderNumber
@@ -7274,9 +7296,10 @@ class PaymentFlowViewModel @Inject constructor(
                                 },
                                 onFailure = { error ->
                                     // D14: un 4xx del camino no la resuelve. D7 (r9 #2): lo primero (sólo borra la marca de ESE id).
-                                    if (altaSinVenta(error)) resolverCreacion(orderExternalId)
+                                    val sinVenta = altaSinVenta(error, orderExternalId, salioAntes)
+                                    if (sinVenta) resolverCreacion(orderExternalId)
                                     if (otraVenta(venta)) return@fold // ronda final (A3): otra venta en pantalla
-                                    alFallarElAlta(error)
+                                    alFallarElAlta(error, sinVenta)
                                     // Fase 2 (r9 #4): el efectivo no alcanzó para el combo: el SERVIDOR no creó nada; vuelve al carrito con el premio.
                                     if (generacion == paymentGeneration && salirPorRechazoDelCombo(error, cart)) return@fold
                                     if (generacion == paymentGeneration && ventaConComboCanceladaAlCrear(error)) return@fold

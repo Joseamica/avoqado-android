@@ -290,6 +290,89 @@ class ComboEnElCobroTest {
         }
     }
 
+    private fun altaFalla(vararg errores: Throwable) = coEvery {
+        orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+            stampRewardVersion = any(), stampRewardCash = any())
+    } returnsMany errores.map { Result.failure<CreateOrderResponse>(it) }
+
+    /** Codex r5 #1: el primer alta (tarjeta) salió y su respuesta se perdió; «Reintentar» → «Seleccionar terminal» sin red → «Cancelar». */
+    private fun kotlinx.coroutines.test.TestScope.primerAltaSinRespuestaYVolverALosMetodos(carrito: CartState, enDuda: MutableMap<String, String>): String {
+        paymentViewModel.startPaymentFlow(
+            carrito, onCreacionIncierta = { venta, llave -> enDuda[llave] = venta }, onCreacionResuelta = { enDuda.remove(it) },
+        )
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Error)
+        val llave = enDuda.keys.single()
+        coEvery { terminalPaymentService.fetchOnlineTerminals(any()) } returns TerminalListResult.Error("sin red", sinRed = true)
+        paymentViewModel.retry()
+        advanceUntilIdle()
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.SelectingTerminal)
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.SelectingPaymentMethod)
+        return llave
+    }
+
+    /**
+     * Codex r5 #1: tras el primer alta sin respuesta, la cajera elige efectivo con la MISMA llave y el cajón que espera su apertura
+     * detiene ese segundo intento en el aparato. Ese alto sólo prueba que el segundo no salió: la duda sigue y «Cancelar» quita el
+     * premio, que puede seguir apartado en la primera venta.
+     */
+    @Test
+    fun `Codex r5 1 - el primer alta salio sin respuesta y el efectivo se detiene en el cajon - la duda sigue y Cancelar quita el premio`() = runTest {
+        altaFalla(java.net.SocketTimeoutException("sin respuesta"))
+        coEvery { cashDrawerRepository.getOpenSession() } returns
+            mockk<com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity>(relaxed = true) { every { id } returns "caja-local" }
+        var cajonPendiente = false
+        every { cashDrawerRepository.cajasQueEsperanSuApertura() } answers { if (cajonPendiente) setOf("caja-local") else emptySet() }
+        val enDuda = mutableMapOf<String, String>()
+        val llave = primerAltaSinRespuestaYVolverALosMetodos(carritoConCombo, enDuda)
+
+        cajonPendiente = true
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        paymentViewModel.processCashPayment(10000)
+        advanceUntilIdle()
+
+        io.mockk.coVerify(exactly = 1) {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        }
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Error)
+        assertEquals("el primer alta pudo crear la venta: la duda sigue", carritoConCombo.identidadDeVenta, enDuda[llave])
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+        val tras = paymentViewModel.tomarPremioTrasSalir()
+        assertEquals("rw1", tras?.premioId)
+        assertTrue("el premio puede seguir apartado en la primera venta: se quita", tras!!.quitar)
+    }
+
+    /**
+     * Codex r5 #1, sin combo: el segundo intento (otra vez tarjeta, sin «Reintentar») lo detiene `RendirseRapido` antes de la red. La
+     * duda de la llave sigue, así que el renglón de saldo de regalo sigue bloqueado y no puede crear y pagar OTRA orden.
+     */
+    @Test
+    fun `Codex r5 1 - sin combo - el segundo intento se detiene antes de la red y la duda sigue para el saldo de regalo`() = runTest {
+        altaFalla(java.net.SocketTimeoutException("sin respuesta"), com.avoqado.pos.core.data.network.RendirseRapido.SinRespuestaReciente())
+        val sinPremio = CartState(items = listOf(base))
+        val enDuda = mutableMapOf<String, String>()
+        val llave = primerAltaSinRespuestaYVolverALosMetodos(sinPremio, enDuda)
+
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        val llaves = mutableListOf<String>()
+        io.mockk.coVerify(exactly = 2) {
+            orderRepository.createOrder(any(), any(), any(), any(), capture(llaves), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        }
+        assertEquals("los dos intentos llevan la misma llave", listOf(llave, llave), llaves)
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Error)
+        assertEquals("el primer alta pudo crear la venta: la duda sigue", sinPremio.identidadDeVenta, enDuda[llave])
+    }
+
     @Test
     fun `Salir con ventaConCombo desde Cobro sin confirmar - sin el premio con su aviso`() = runTest {
         creaLaVenta(comboCanjeado())
