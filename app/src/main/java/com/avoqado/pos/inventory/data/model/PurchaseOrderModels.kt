@@ -4,6 +4,21 @@ import com.avoqado.pos.core.util.formatMoney
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+/** El estado de una orden de compra como lo lee el personal. Uno que la app no conoce sale tal cual. */
+fun estadoDeOrdenDeCompra(status: String): String = when (status) {
+    "DRAFT" -> "Borrador"
+    "PENDING_APPROVAL" -> "Por aprobar"
+    "REJECTED" -> "Rechazada"
+    "APPROVED" -> "Aprobada"
+    "SENT" -> "Enviada al proveedor"
+    "CONFIRMED" -> "Confirmada"
+    "SHIPPED" -> "En camino"
+    "PARTIAL" -> "Recibida en parte"
+    "RECEIVED" -> "Recibida"
+    "CANCELLED" -> "Cancelada"
+    else -> status
+}
+
 @Serializable
 data class PurchaseOrder(
     val id: String,
@@ -36,19 +51,7 @@ data class PurchaseOrder(
         get() = status !in setOf("RECEIVED", "CANCELLED", "REJECTED")
 
     val statusDisplay: String
-        get() = when (status) {
-            "DRAFT" -> "Borrador"
-            "PENDING_APPROVAL" -> "Por aprobar"
-            "REJECTED" -> "Rechazada"
-            "APPROVED" -> "Aprobada"
-            "SENT" -> "Enviada al proveedor"
-            "CONFIRMED" -> "Confirmada"
-            "SHIPPED" -> "En camino"
-            "PARTIAL" -> "Recibida en parte"
-            "RECEIVED" -> "Recibida"
-            "CANCELLED" -> "Cancelada"
-            else -> status
-        }
+        get() = estadoDeOrdenDeCompra(status)
 
     val totalItems: Int
         get() = items.sumOf { it.orderedQuantity }

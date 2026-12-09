@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,9 +54,12 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.components.DateVisualTransformation
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.inventory.data.ArticuloYaPedido
 import com.avoqado.pos.inventory.data.CreatePOItemRequest
+import com.avoqado.pos.inventory.data.lineasDeYaPedido
 import com.avoqado.pos.inventory.data.model.Supplier
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -118,6 +122,15 @@ fun CreatePurchaseOrderSheet(
     var showProductPicker by remember { mutableStateOf(false) }
     var showSupplierPicker by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
+    // hz:77bc0e80:D54 — «Ya pedido»: se pregunta al servidor al cambiar los artículos y cada minuto. Sólo avisa; si la consulta
+    // falla o no hay red, no se enseña nada (tampoco un aviso de antes).
+    val idsDeLaOrden = selectedItems.map { it.productId }.sorted()
+    val yaPedido by produceState(emptyMap<String, ArticuloYaPedido>(), idsDeLaOrden) {
+        while (true) {
+            value = viewModel.yaPedidoDe(idsDeLaOrden)
+            delay(60_000)
+        }
+    }
 
     if (invSheetError != null) {
         AvoqadoDialog(
@@ -303,6 +316,15 @@ fun CreatePurchaseOrderSheet(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                yaPedido[item.productId]?.let { pedido ->
+                                    lineasDeYaPedido(pedido).forEach { linea ->
+                                        Text(
+                                            text = linea,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
                         }
                         // Quantity controls + remove

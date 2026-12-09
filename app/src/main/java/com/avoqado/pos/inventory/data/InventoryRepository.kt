@@ -39,6 +39,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -922,6 +923,38 @@ class InventoryRepository @Inject constructor(
             // Fall back to cached data — la UI se llena del caché, pero el fetch FALLÓ
             // y el gate no debe sellar su reloj (spec refresco §4.3).
             loadCachedPurchaseOrders()
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * hz:77bc0e80:D54 — lo ya pedido de estos artículos en otras órdenes abiertas de la sucursal. Se pide al servidor cada vez
+     * (nunca de un guardado) y sólo informa: si falla, quien llama no enseña nada. Va «de fondo» para que un 403 no abra el
+     * diálogo de permisos encima de la hoja.
+     */
+    suspend fun fetchYaPedido(productIds: List<String>): Result<List<ArticuloYaPedido>> {
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val ids = productIds.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return Result.success(emptyList())
+        return try {
+            withContext(Dispatchers.IO) {
+                Result.success(
+                    ids.chunked(YA_PEDIDO_POR_CONSULTA).flatMap { lote ->
+                        val url = "$base/purchase-orders/on-order".toHttpUrl().newBuilder()
+                            .addQueryParameter("productIds", lote.joinToString(","))
+                            .build()
+                        client.newCall(Request.Builder().url(url).marcarDeFondo(true).build()).execute().use { r ->
+                            val body = r.body?.string().orEmpty()
+                            if (!r.isSuccessful) throw java.io.IOException("Ya pedido HTTP ${r.code}")
+                            json.decodeFromString<YaPedidoResponse>(body).data
+                        }
+                    },
+                )
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("📦", "Ya pedido: no se pudo consultar (${e.message})")
             Result.failure(e)
         }
     }
