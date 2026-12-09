@@ -41,8 +41,16 @@ class CreateReservationViewModel @Inject constructor(
     private val staffRepository: StaffRepository,
     private val waitlistRepository: WaitlistRepository,
     private val secureStorage: SecureStorage,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
+
+    /**
+     * D6 · B: la llave del formulario, guardada ANTES de mandar y en el estado guardado (sobrevive si Android cierra la app en
+     * segundo plano). Todo «Crear» o «Guardar» de este formulario lleva la misma: el SERVIDOR hace una sola cita.
+     */
+    private fun llaveDelFormulario(): String =
+        savedStateHandle.get<String>(LLAVE_DEL_FORMULARIO)
+            ?: java.util.UUID.randomUUID().toString().also { savedStateHandle[LLAVE_DEL_FORMULARIO] = it }
 
     val zone: ZoneId get() = ZoneId.of(secureStorage.venueTimezone ?: "America/Mexico_City")
 
@@ -57,6 +65,14 @@ class CreateReservationViewModel @Inject constructor(
 
     private val _isEditing = MutableStateFlow(false)
     val isEditing: StateFlow<Boolean> = _isEditing.asStateFlow()
+
+    /** D6 · A: al editar, si ya se leyó la reserva. Sin ella no se pinta un formulario vacío ni se puede «Guardar». */
+    private val _editLoaded = MutableStateFlow(true)
+    val editLoaded: StateFlow<Boolean> = _editLoaded.asStateFlow()
+
+    /** Por qué no se pudo leer la reserva a editar (sin red: «para editar necesitas internet»), con «Reintentar». */
+    private val _editLoadError = MutableStateFlow<String?>(null)
+    val editLoadError: StateFlow<String?> = _editLoadError.asStateFlow()
 
     // Slots REALMENTE reservables del día seleccionado — el server aplica
     // horario de operación, intervalo, pacing y aviso mínimo, así que el
@@ -81,6 +97,12 @@ class CreateReservationViewModel @Inject constructor(
 
     private val _overCapacityConfirmation = MutableStateFlow<String?>(null)
     val overCapacityConfirmation: StateFlow<String?> = _overCapacityConfirmation.asStateFlow()
+
+    /** hz:fa9494ad:D9: «Puede que esta cita ya exista»: la cita activa de la misma persona, a la misma hora y servicio. */
+    data class AvisoDeCitaDuplicada(val id: String, val texto: String)
+
+    private val _citaDuplicada = MutableStateFlow<AvisoDeCitaDuplicada?>(null)
+    val citaDuplicada: StateFlow<AvisoDeCitaDuplicada?> = _citaDuplicada.asStateFlow()
 
     private var allStaff: List<StaffMember> = emptyList()
     private var staffMappingJob: kotlinx.coroutines.Job? = null
@@ -175,11 +197,8 @@ class CreateReservationViewModel @Inject constructor(
         if (editId != null) {
             editingId = editId
             _isEditing.value = true
-            viewModelScope.launch {
-                repository.fetchOne(editId).onSuccess { r ->
-                    _draft.update { d -> seedFromReservation(d, r) }
-                }
-            }
+            _editLoaded.value = false
+            retryEditLoad()
             return
         }
 
@@ -188,6 +207,10 @@ class CreateReservationViewModel @Inject constructor(
             promoteWaitlistId = promoteId
             val prefillCustomerId = handle.get<String>("prefillCustomerId")
             val prefillGuestName = handle.get<String>("prefillGuestName")
+            // Codex p1 #4 de D9: con el teléfono de la lista de espera, el SERVIDOR reconoce a la persona si ya tiene esa cita.
+            // Codex r2 #7 y r4 #1: uno de más de 20 caracteres (la lista de espera lo admite; puede traer extensión) el alta lo
+            // rechaza: se deja vacío, como antes, en vez de inventar otro número.
+            val prefillGuestPhone = handle.get<String>("prefillGuestPhone")?.takeIf { it.length <= 20 }
             val prefillPartySize = handle.get<String>("prefillPartySize")?.toIntOrNull()
             val prefillStart = handle.get<String>("prefillStart")?.let {
                 runCatching { VenueTimeZone.at(java.time.Instant.parse(it), zone.id) }.getOrNull()
@@ -198,6 +221,7 @@ class CreateReservationViewModel @Inject constructor(
                     customerName = if (prefillCustomerId == null) prefillGuestName else null,
                     isGuest = prefillCustomerId == null,
                     guestName = if (prefillCustomerId == null) prefillGuestName else null,
+                    guestPhone = if (prefillCustomerId == null) prefillGuestPhone else null,
                     partySize = prefillPartySize ?: d.partySize,
                     date = prefillStart?.toLocalDate() ?: d.date,
                     time = prefillStart?.toLocalTime() ?: d.time,
@@ -387,9 +411,38 @@ class CreateReservationViewModel @Inject constructor(
         _customerError.value = null
     }
 
-    fun submit(allowOverCapacity: Boolean = false) {
-        if (_isSubmitting.value) return
+    fun retryEditLoad() {
+        val id = editingId ?: return
+        _editLoadError.value = null
+        viewModelScope.launch {
+            repository.fetchOne(id)
+                .onSuccess { r ->
+                    _draft.update { d -> seedFromReservation(d, r) }
+                    _editLoaded.value = true
+                }
+                .onFailure { e ->
+                    _editLoadError.value = if (com.avoqado.pos.core.data.network.ServerErrorText.isOffline(e)) {
+                        ReservationRepository.mensajeSinRed(com.avoqado.pos.reservations.domain.ReservationAction.UPDATE)
+                    } else {
+                        com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo cargar la reserva. Reintenta.")
+                    }
+                }
+        }
+    }
+
+    /**
+     * Codex A5 #5: el formulario tal como estaba cuando la persona tocó «Sobre-agendar». Mientras no cambie nada, cada «Crear»
+     * lleva ese permiso: el mismo cuerpo con la misma llave, y el SERVIDOR repite el folio en vez de «Revisa la agenda».
+     */
+    private var sobrecupoPara: CreateReservationDraft? = null
+
+    /** hz:fa9494ad:D9: igual que [sobrecupoPara], para «Crear otra». */
+    private var duplicadaPara: CreateReservationDraft? = null
+
+    fun submit(allowOverCapacity: Boolean = false, allowDuplicate: Boolean = false) {
+        if (_isSubmitting.value || !_editLoaded.value) return
         _overCapacityConfirmation.value = null
+        _citaDuplicada.value = null
         // 🔴 Cada intento arranca LIMPIO. El gate del final (que protege el
         // fallo de promoción de waitlist de ESTE intento) veía el failure
         // ATORADO del intento anterior y bloqueaba todos los updates: del
@@ -420,20 +473,43 @@ class CreateReservationViewModel @Inject constructor(
             _result.value = Result.failure(Exception("Ese horario ya pasó — elige una fecha y hora futura."))
             return
         }
+        if (allowOverCapacity) sobrecupoPara = d
+        val conSobrecupo = allowOverCapacity || sobrecupoPara == d
+        if (allowDuplicate) duplicadaPara = d
+        val conDuplicada = allowDuplicate || duplicadaPara == d
         viewModelScope.launch {
             _isSubmitting.value = true
             val requestDraft = d
             val useBaseWindow = usesStaffAwareAppointment(requestDraft)
-            val r = if (_isEditing.value && editingId != null) {
-                repository.updateReservation(editingId!!, requestDraft.toUpdateRequest())
+            val llave = llaveDelFormulario()
+            val respuesta = if (_isEditing.value && editingId != null) {
+                repository.updateReservation(editingId!!, requestDraft.toUpdateRequest(), llave)
             } else {
                 repository.createReservation(
                     requestDraft.toRequest(
                         zone = zone,
                         useBaseWindow = useBaseWindow,
-                        allowOverCapacity = allowOverCapacity,
+                        allowOverCapacity = conSobrecupo,
+                        allowDuplicate = conDuplicada,
                     ),
+                    llave,
                 )
+            }
+            // Al EDITAR, esa llave ya dio su resultado con otros datos: el siguiente intento lleva otra. Al CREAR no (Codex A4 #2):
+            // ese resultado es una cita que sí se creó; si la persona regresa a los datos de entonces, la misma llave repite ese
+            // folio en vez de hacer otro.
+            val r = when {
+                !_isEditing.value -> respuesta
+                respuesta.exceptionOrNull() is ReservationRepository.LlaveYaUsadaException -> respuesta.also {
+                    savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
+                }
+                // Codex A4 #9: con la duda, el formulario enseña la reserva como la tiene el SERVIDOR (no lo que se escribió), y lo
+                // que se toque después es otro cambio sobre ella: otra llave.
+                else -> (respuesta.exceptionOrNull() as? ReservationRepository.UnknownOutcomeException)?.current?.let { releida ->
+                    _draft.update { borrador -> seedFromReservation(borrador, releida) }
+                    savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
+                    Result.failure(ReservationRepository.UnknownOutcomeException(EDITAR_SIN_SABER_CON_RELEIDA, releida))
+                } ?: respuesta
             }
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED") {
@@ -442,6 +518,12 @@ class CreateReservationViewModel @Inject constructor(
                     append(apiError.message)
                     apiError.preview?.let { append("\nOcupación: $it.") }
                 }
+                return@launch
+            }
+            val existente = apiError?.existing
+            if (apiError?.code == "POSSIBLE_DUPLICATE_RESERVATION" && existente != null) {
+                _isSubmitting.value = false
+                _citaDuplicada.value = AvisoDeCitaDuplicada(existente.id, textoDeCitaDuplicada(existente))
                 return@launch
             }
             if (apiError?.code == "APPOINTMENT_WINDOW_CHANGED") {
@@ -483,5 +565,39 @@ class CreateReservationViewModel @Inject constructor(
 
     fun dismissOverCapacityConfirmation() {
         _overCapacityConfirmation.value = null
+    }
+
+    /** hz:fa9494ad:D9: «Crear otra»: la persona ya vio la que existe y quiere otra igual (dos personas con la misma ficha). */
+    fun crearOtra() {
+        if (_citaDuplicada.value == null) return
+        submit(allowDuplicate = true)
+    }
+
+    fun descartarCitaDuplicada() {
+        _citaDuplicada.value = null
+    }
+
+    /**
+     * hz:fa9494ad:D9: «Ver la cita» sólo abre la que ya existe. Si se llegó por «Promover», la entrada de la lista de espera se queda
+     * como está (Codex r3 #1): puede ser de otra persona con el mismo teléfono, y quien atiende decide al verla.
+     */
+    fun verCitaExistente(abrir: (String) -> Unit) {
+        val aviso = _citaDuplicada.value ?: return
+        _citaDuplicada.value = null
+        abrir(aviso.id)
+    }
+
+    private fun textoDeCitaDuplicada(c: com.avoqado.pos.reservations.data.CitaQueYaExiste): String {
+        val cuando = runCatching { VenueTimeZone.at(java.time.Instant.parse(c.startsAt), zone.id) }.getOrNull()
+        val fecha = cuando?.let { " el ${it.dayOfMonth} ${MESES[it.monthValue - 1]} a las %02d:%02d".format(it.hour, it.minute) }.orEmpty()
+        val quien = c.nombre?.takeIf { it.isNotBlank() }?.let { " de $it" }.orEmpty()
+        return "Ya hay una cita$quien$fecha (${c.confirmationCode})."
+    }
+
+    companion object {
+        const val LLAVE_DEL_FORMULARIO = "d6LlaveDelFormulario"
+        private val MESES = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+        const val EDITAR_SIN_SABER_CON_RELEIDA =
+            "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora."
     }
 }

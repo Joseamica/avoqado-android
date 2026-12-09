@@ -90,8 +90,8 @@ class PaymentSyncService @Inject constructor(
         /**
          * hz:77672fb6:D6 (B, founder 6-dic): un 408/429 o un 4xx de un intermediario no dice nada de la venta. Con la pasada que espera
          * su pausa se reintenta cada 30 s, y con el tope de siempre llegaba a «por revisar» en ~3.5 min. Con éste, en ≈ 30 min (2 + 4 + 8 + 16 s
-         * y 59 × 30 s), como Square, que vence los cobros sin red por tiempo y no por intentos. El contador es el mismo: tras más de
-         * [MAX_RETRIES] intentos del camino, un 5xx o un corte la mandan a revisión al primer fallo.
+         * y 59 × 30 s), como Square, que vence los cobros sin red por tiempo y no por intentos. Los fallos del servidor se cuentan
+         * aparte (`fallosDelServidor`, hz:7790b122:D2): un 5xx o un corte después de muchos 408/429 tiene sus propios [MAX_RETRIES].
          */
         private const val MAX_RETRIES_DEL_CAMINO = 63
         /** D67: un corte de red gasta a lo más un intento por ventana (10 intentos ≈ 30 min de cortes seguidos). */
@@ -615,7 +615,7 @@ class PaymentSyncService @Inject constructor(
             val request = Request.Builder().url("${ApiConstants.BASE_URL}/mobile/venues/${payment.venueId}/sync/recovery")
                 .post(buildJsonObject { put("externalOrderIds",kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(external)))) }.toString().toRequestBody(JSON_MEDIA))
                 .conSelloDeLaPasada().build()
-            withContext(Dispatchers.IO) { client.newCall(request).execute().use { it.code to it.body?.string() } }
+            withContext(despachadorDeRed) { client.newCall(request).execute().use { it.code to it.body?.string() } }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (error: Exception) {
             // Sin respuesta (sin red, conexión rechazada, transporte) o sesión sin renovar ⇒ pausa, sin gastar reintentos.
@@ -668,7 +668,7 @@ class PaymentSyncService @Inject constructor(
         if (syncOutbox.trabajoSinResolverDeLaOrden(payment.venueId, identidades).enCamino > 0) return retenida
         if (!vigente() || dao.findForVenue(payment.venueId, payment.id) != payment) return retenida
         val (code, body) = try {
-            withContext(Dispatchers.IO) {
+            withContext(despachadorDeRed) {
                 if (!vigente()) return@withContext 401 to ""
                 val url = "${ApiConstants.BASE_URL}/mobile/venues/".toHttpUrl()
                     .newBuilder().addPathSegment(payment.venueId).addPathSegment("payments")
@@ -1206,7 +1206,7 @@ class PaymentSyncService @Inject constructor(
 
     private suspend fun consultarRevisionCortesia(venue: String, body: JsonObject, vigente: () -> Boolean): JsonObject? {
         if (!vigente()) return null
-        return withContext(Dispatchers.IO) {
+        return withContext(despachadorDeRed) {
             // La espera del dispatcher también puede cambiar sesión/permisos. El cliente conserva su autenticación instalada.
             if (!vigente() || !connectivityMonitor.isConnected.value || !connectivityMonitor.isServerReachable.value) return@withContext null
             val request = Request.Builder().url("${ApiConstants.BASE_URL}/mobile/venues/$venue/orders/courtesy-review")
@@ -1320,7 +1320,7 @@ class PaymentSyncService @Inject constructor(
             put("includeCancelledPaymentEvidence", true)
         }.toString()
         return try {
-            withContext(Dispatchers.IO) {
+            withContext(despachadorDeRed) {
                 val request = Request.Builder().url("${ApiConstants.BASE_URL}/mobile/venues/${row.venueId}/sync/recovery")
                     .post(body.toRequestBody(JSON_MEDIA)).build()
                 client.newCall(request).execute().use { response ->
@@ -1567,6 +1567,13 @@ class PaymentSyncService @Inject constructor(
     internal var ahora: () -> Long = { System.currentTimeMillis() }
 
     /**
+     * Dónde corre el HTTP de la pasada: `Dispatchers.IO`. Costura de prueba (hz:34b8fc6d:D2): las pruebas de reloj lo ponen en el mismo
+     * despachador de la pasada para que TODA la pasada corra en el hilo de la prueba. Si no, tras cada respuesta la pasada seguía en el
+     * hilo de OkHttp mientras la prueba movía el reloj o la red, y con la máquina cargada se cruzaban (C28 y C33 fallaban a veces).
+     */
+    internal var despachadorDeRed: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
+
+    /**
      * Cuánto le falta a la pausa entre reintentos de [fila] (de 1 ms a la pausa entera), o `null` si no está en pausa. Un último
      * intento EN EL FUTURO (se corrigió la hora del aparato) no es una espera: se reintenta (Codex apps r7 #2).
      */
@@ -1622,7 +1629,7 @@ class PaymentSyncService @Inject constructor(
                     }
                     is OrderResolution.RetryableFailure -> {
                         val tope = if (result.delCamino) MAX_RETRIES_DEL_CAMINO else MAX_RETRIES
-                        handleNetworkError(payment, result.message, tope)
+                        handleNetworkError(payment, result.message, result.delCamino)
                         // Codex r1 #3: si un 4xx del camino agotó el tope, la fila ya quedó «por revisar» y la pasada sigue con el cobro
                         // siguiente, como antes con el rechazo permanente. Un 5xx o un error siguen deteniéndola (Codex r2 #5: el servidor
                         // caído no debe mandar a revisión otras filas en la misma pasada).
@@ -1664,16 +1671,17 @@ class PaymentSyncService @Inject constructor(
                 .conSelloDeLaPasada()
                 .build()
 
-            val (code, responseBody, headers) = withContext(Dispatchers.IO) {
+            val (code, responseBody, headers) = withContext(despachadorDeRed) {
                 val response = client.newCall(request).execute()
                 Triple(
                     response.code,
-                    response.body?.string() ?: "",
-                    response.header("content-type") to response.header("ngrok-error-code"),
+                    response.cuerpoOVacioSiEsDelCamino(),
+                    Triple(response.header("content-type"), response.header("ngrok-error-code"), response.header("X-Correlation-ID")),
                 )
             }
 
-            return handleSyncResult(payment, code, responseBody, headers.first, headers.second, aliasComprobado)
+            return handleSyncResult(payment, code, responseBody, headers.first, headers.second, aliasComprobado,
+                deNuestraApi = !headers.third.isNullOrBlank())
 
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (e: com.avoqado.pos.core.data.network.SesionSinRenovar) {
@@ -1718,13 +1726,13 @@ class PaymentSyncService @Inject constructor(
             .build()
 
         return try {
-            val respuesta = withContext(Dispatchers.IO) {
+            val respuesta = withContext(despachadorDeRed) {
                 client.newCall(request).execute().use { response ->
                     // Codex r1 #2: el 401 se decide con el estado; su cuerpo no importa y leerlo con la red cortada gastaba un intento.
                     if (response.code == 401) return@use null
                     RespuestaDeCrear(
                         response.code,
-                        response.body?.string() ?: "",
+                        response.cuerpoOVacioSiEsDelCamino(),
                         response.header("content-type"),
                         response.header("ngrok-error-code"),
                         response.header("X-Correlation-ID"),
@@ -1755,6 +1763,10 @@ class PaymentSyncService @Inject constructor(
 
     private fun extractOrderId(body: String): String? = Companion.extractOrderId(body)
 
+    /** hz:7790b122:D2 (Codex r2 #3): un 408/429 ya dice lo que es sin su cuerpo; si la red se corta al leerlo, sigue siendo del camino. */
+    private fun okhttp3.Response.cuerpoOVacioSiEsDelCamino(): String =
+        try { body?.string() ?: "" } catch (e: java.io.IOException) { if (code == 408 || code == 429) "" else throw e }
+
     @androidx.annotation.VisibleForTesting
     internal suspend fun handleSyncResult(
         payment: PendingPaymentEntity,
@@ -1763,6 +1775,8 @@ class PaymentSyncService @Inject constructor(
         contentType: String? = null,
         ngrokError: String? = null,
         aliasComprobado: Pair<String,String>? = null,
+        /** hz:7790b122:D3: ¿la respuesta trae `X-Correlation-ID`? El SERVIDOR la pone en CADA respuesta (D14); un intermediario no. */
+        deNuestraApi: Boolean = true,
     ): Boolean {
         return when {
             code in 200..299 -> {
@@ -1834,8 +1848,9 @@ class PaymentSyncService @Inject constructor(
             // 🔴 Un 4xx de un INTERMEDIARIO (portal cautivo, proxy de plaza,
             // túnel caído) no dice nada de la venta: es red, no negocio. Mandarlo
             // a cuarentena marcaba un cobro legítimo como fallido permanente.
-            OrderRepository.isTransient4xx(code, contentType, ngrokError, body) -> {
-                handleNetworkError(payment, "Respuesta $code de la red, no del servidor de Avoqado", MAX_RETRIES_DEL_CAMINO)
+            // hz:7790b122:D3: y un 4xx con JSON pero sin `X-Correlation-ID` tampoco lo contestó nuestra API (como al crear, D14).
+            code in 400..499 && (OrderRepository.isTransient4xx(code, contentType, ngrokError, body) || !deNuestraApi) -> {
+                handleNetworkError(payment, "Respuesta $code de la red, no del servidor de Avoqado", delCamino = true)
                 // Codex r4 #5: como al recrear la orden, si agotó el tope del camino la fila ya quedó «por revisar» y la pasada sigue.
                 payment.retryCount < MAX_RETRIES_DEL_CAMINO
             }
@@ -1864,12 +1879,21 @@ class PaymentSyncService @Inject constructor(
         (reason as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
     }.getOrNull()
 
-    private suspend fun handleNetworkError(payment: PendingPaymentEntity, error: String, tope: Int = MAX_RETRIES) {
-        if (payment.retryCount >= tope) {
+    /**
+     * hz:7790b122:D2: dos topes. Un fallo del camino (408/429/4xx de un intermediario) va a revisión al llegar el TOTAL a
+     * [MAX_RETRIES_DEL_CAMINO]; uno del SERVIDOR o de la red, a los [MAX_RETRIES] fallos del servidor (`fallosDelServidor`) o
+     * con el total agotado. Antes compartían el total: tras 10 × 429, un solo 503 mandaba el efectivo a revisión.
+     */
+    private suspend fun handleNetworkError(payment: PendingPaymentEntity, error: String, delCamino: Boolean = false) {
+        val agotado = payment.retryCount >= MAX_RETRIES_DEL_CAMINO || (!delCamino && payment.fallosDelServidor >= MAX_RETRIES)
+        if (agotado) {
             Log.e(TAG, "❌ Payment ${payment.id} exceeded max retries — marking FAILED")
             dao.updateStatusWithError(payment.id, PaymentSyncStatus.FAILED.name, error)
+        } else if (delCamino) {
+            Log.w(TAG, "⚠️ Payment ${payment.id} retry ${payment.retryCount + 1}/$MAX_RETRIES_DEL_CAMINO (camino): $error")
+            dao.incrementRetryDelCamino(payment.id, ahora())
         } else {
-            Log.w(TAG, "⚠️ Payment ${payment.id} retry ${payment.retryCount + 1}/$tope: $error")
+            Log.w(TAG, "⚠️ Payment ${payment.id} retry ${payment.fallosDelServidor + 1}/$MAX_RETRIES (servidor): $error")
             dao.incrementRetry(payment.id, ahora())
         }
     }

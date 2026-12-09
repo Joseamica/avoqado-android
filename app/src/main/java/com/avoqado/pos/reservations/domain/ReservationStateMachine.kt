@@ -12,7 +12,8 @@ object ReservationStateMachine {
         ReservationAction.CHECK_IN to setOf(PENDING, CONFIRMED),
         ReservationAction.COMPLETE to setOf(CHECKED_IN),
         ReservationAction.NO_SHOW to setOf(PENDING, CONFIRMED),
-        ReservationAction.CANCEL to setOf(PENDING, CONFIRMED, CHECKED_IN),
+        // Como el SERVIDOR (Codex A2 #4): una vez que llegó, sólo se completa; un botón de cancelar ahí sólo daba un rechazo.
+        ReservationAction.CANCEL to setOf(PENDING, CONFIRMED),
         ReservationAction.RESCHEDULE to setOf(PENDING, CONFIRMED),
         ReservationAction.UPDATE to setOf(PENDING, CONFIRMED, CHECKED_IN),  // can edit before completion
     )
