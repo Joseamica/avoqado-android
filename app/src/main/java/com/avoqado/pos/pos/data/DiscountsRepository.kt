@@ -39,29 +39,40 @@ class DiscountsRepository @Inject constructor(
     private val _discounts = MutableStateFlow<List<Discount>>(emptyList())
     val discounts: StateFlow<List<Discount>> = _discounts.asStateFlow()
 
-    suspend fun fetchDiscounts(venueId: String? = null) {
+    /** hz:3f9045b4:D2 (Codex r3): la respuesta más nueva gana; una más vieja que llega tarde no pisa la lista. */
+    private val pedidas = java.util.concurrent.atomic.AtomicLong()
+
+    /**
+     * @param enFondo la pide la caja sola (al abrir un selector, hz:3f9045b4:D2): un 403 no abre el aviso de permisos ni el PIN
+     * de gerente, y sin `discounts:read` simplemente sigue la lista que ya había.
+     */
+    suspend fun fetchDiscounts(venueId: String? = null, enFondo: Boolean = false) {
         val venue = venueId ?: secureStorage.venueId ?: return
         Log.d("📦", "Fetching discounts for venue: $venue")
+        val numero = pedidas.incrementAndGet()
 
         try {
             val token = secureStorage.accessToken ?: return
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venue/discounts")
                 .header("Authorization", "Bearer $token")
+                .apply { if (enFondo) header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1") }
                 .build()
 
-            val response = withContext(Dispatchers.IO) {
-                client.newCall(request).execute()
+            // El cuerpo se lee también fuera del hilo de pantalla (Codex r3 #3: con una red lenta trababa los toques).
+            val (exito, codigo, body) = withContext(Dispatchers.IO) {
+                client.newCall(request).execute().use { Triple(it.isSuccessful, it.code, if (it.isSuccessful) it.body?.string() else null) }
             }
-            if (response.isSuccessful) {
-                val body = response.body?.string() ?: return
+            if (exito) {
+                body ?: return
                 val result = json.decodeFromString<DiscountsResponse>(body)
+                if (numero != pedidas.get()) return
                 _discounts.value = result.data.filter { it.active }
                 // Offline-first: el picker de Descuentos necesita el catálogo sin red.
                 payloadCache.save("discounts", venue, body)
                 Log.d("📦", "✅ Loaded ${_discounts.value.size} discounts")
             } else {
-                Log.e("📦", "❌ Discounts fetch failed: ${response.code}")
+                Log.e("📦", "❌ Discounts fetch failed: $codigo")
             }
         } catch (e: Exception) {
             // Sin red: hidratar del cache si el estado está vacío.

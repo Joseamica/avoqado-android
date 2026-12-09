@@ -1204,7 +1204,7 @@ fun CheckoutScreen(
         // barreras y Esc no respondería.
         val discounts by cartViewModel.discountsRepository.discounts.collectAsState()
         // hz:3f9045b4:D2: al abrir la ficha se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
-        LaunchedEffect(product.id) { cartViewModel.discountsRepository.fetchDiscounts() }
+        LaunchedEffect(product.id) { cartViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
