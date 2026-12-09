@@ -7305,7 +7305,8 @@ class PaymentFlowViewModel @Inject constructor(
                                     if (generacion != paymentGeneration) return@fold // ronda 1 (I2): otra venta en pantalla
                                     _state.value = PaymentFlowState.Error(
                                         message = error.message ?: "Error al registrar pago",
-                                        source = PaymentErrorSource.SERVER,
+                                        // hz:f32fb920:D9: un 403 ya se explicó con su ventana; «Reintentar» daría el mismo 403.
+                                        source = if (error is OrderRepository.ServerException && error.code == 403) PaymentErrorSource.RECHAZADO else PaymentErrorSource.SERVER,
                                     )
                                 }
                             },

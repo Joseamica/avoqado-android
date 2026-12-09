@@ -206,6 +206,21 @@ class EfectivoSinConfirmarTest {
         assertTrue(viewModel.state.value is PaymentFlowState.Error)
     }
 
+    /** hz:f32fb920:D9: un 403 del servidor no es una falla que se reintente: gris, sin «Reintentar» (la pantalla lo decide por esta fuente). */
+    @Test
+    fun `D9 un 403 del cobro rapido sale como RECHAZADO y no como error del servidor`() = runTest {
+        coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
+            Result.failure(OrderRepository.ServerException(403, OrderRepository.COBRO_RECHAZADO_SIN_PERMISO))
+
+        viewModel.startPaymentFlow(otroImporte())
+        viewModel.confirmCashCustom(10_000)
+        advanceUntilIdle()
+
+        val estado = viewModel.state.value as PaymentFlowState.Error
+        assertEquals(com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO, estado.source)
+        assertEquals(OrderRepository.COBRO_RECHAZADO_SIN_PERMISO, estado.message)
+    }
+
     // MARK: - Defecto 2: el aviso cambia cuando la cola sube la venta
 
     @Test

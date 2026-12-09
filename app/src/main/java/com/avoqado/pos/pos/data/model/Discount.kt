@@ -65,6 +65,12 @@ data class Discount(
      */
     val soloConCupon: Boolean = false,
 ) {
+    /**
+     * hz:9520ac8a:D4: va en la lista de la caja: activo y no es un premio de referidos (es de UNA clienta; le llega por su ficha). Codex B
+     * r1 #2: la copia guardada por una versión anterior, o un servidor anterior a D4, todavía los traía.
+     */
+    val esDeLaListaGeneral: Boolean get() = active && source != "REFERRAL_TIER"
+
     /** hz:3f9045b4:D2: lo que la caja ofrece en sus listas de descuentos (cuenta, Mesas y producto). */
     val seOfreceEnCaja: Boolean get() = active && !soloConCupon
 

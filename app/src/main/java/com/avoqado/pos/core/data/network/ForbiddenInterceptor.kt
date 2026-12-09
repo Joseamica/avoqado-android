@@ -49,7 +49,7 @@ class ErrorNotifier @Inject constructor() {
         const val TITULO_SIN_PERMISO = "No tienes permiso"
         const val TITULO_VENTAS_APAGADAS = "Ventas apagadas"
         const val VENTAS_APAGADAS =
-            "Esta sucursal tiene las ventas apagadas: aquí no se vende. Si aquí sí se debe vender, pídele al dueño que las prenda en el panel."
+            "Esta sucursal tiene las ventas apagadas: aquí no se vende. Si aquí sí se debe vender, pídele al dueño que lo revise en el panel."
     }
 
     fun clear() {
