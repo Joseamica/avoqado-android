@@ -373,6 +373,150 @@ class ComboEnElCobroTest {
         assertEquals("el primer alta pudo crear la venta: la duda sigue", sinPremio.identidadDeVenta, enDuda[llave])
     }
 
+    // MARK: - CPAD (hz:ca384958:D3): efectivo con combo, alta sin respuesta y la cajera se va
+
+    /** El alta en efectivo con combo sale y su respuesta se pierde: queda el Error de hoy. Devuelve la llave del alta. */
+    private fun kotlinx.coroutines.test.TestScope.efectivoConComboSinRespuesta(
+        cobrar: () -> Unit = { paymentViewModel.processCashPayment(10000) },
+    ): String {
+        altaFalla(java.net.SocketTimeoutException("sin respuesta"))
+        val enDuda = mutableMapOf<String, String>()
+        paymentViewModel.startPaymentFlow(
+            carritoConCombo, onCreacionIncierta = { venta, llave -> enDuda[llave] = venta }, onCreacionResuelta = { enDuda.remove(it) },
+        )
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        cobrar()
+        advanceUntilIdle()
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Error)
+        return enDuda.keys.single()
+    }
+
+    private fun intencionGuardada(): com.avoqado.pos.payment.data.IntencionDeCancelarCobro {
+        val guardada = slot<com.avoqado.pos.payment.data.IntencionDeCancelarCobro>()
+        io.mockk.verify(exactly = 1) { cancelacion.registrar(capture(guardada)) }
+        return guardada.captured
+    }
+
+    private fun esLaDeLaLlave(intencion: com.avoqado.pos.payment.data.IntencionDeCancelarCobro, llave: String) {
+        assertEquals("alta:$llave", intencion.id)
+        assertEquals(llave, intencion.externalId)
+        assertEquals(com.avoqado.pos.payment.data.FaseDeCancelacion.BUSCAR_POR_LLAVE, intencion.faseActual)
+        assertTrue("la venta, si nació, la creó este cobro", intencion.borrarOrden)
+        assertNull(intencion.requestId)
+        assertNull(intencion.orderId)
+        assertEquals("venue-1", intencion.venueId)
+        io.mockk.verify(exactly = 1) { cancelacion.procesarAhora("alta:$llave") }
+    }
+
+    @Test
+    fun `CPAD - efectivo con combo sin respuesta y Cancelar - se guarda la intencion por la llave del alta y el aviso no cambia`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val llave = efectivoConComboSinRespuesta()
+
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+
+        esLaDeLaLlave(intencionGuardada(), llave)
+        val tras = paymentViewModel.tomarPremioTrasSalir()
+        assertTrue("$tras", tras!!.quitar)
+        assertEquals(com.avoqado.pos.pos.data.model.AVISO_PREMIO_QUITADO, tras.aviso)
+    }
+
+    @Test
+    fun `CPAD - Ya pago de otra forma con combo sin respuesta - va por el mismo camino y se guarda igual`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val llave = efectivoConComboSinRespuesta {
+            paymentViewModel.confirmManualChoice(
+                com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER),
+            )
+        }
+
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+
+        esLaDeLaLlave(intencionGuardada(), llave)
+    }
+
+    /** Con el efectivo en vuelo «Cancelar» no hace nada (cobro protegido); al perderse la respuesta, el «Cancelar» del error lo guarda. */
+    @Test
+    fun `CPAD - Cancelar mientras el alta viaja no sale, y el del error lo guarda`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val enVuelo = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        } coAnswers { enVuelo.await(); Result.failure(java.net.SocketTimeoutException("sin respuesta")) }
+        val enDuda = mutableMapOf<String, String>()
+        paymentViewModel.startPaymentFlow(
+            carritoConCombo, onCreacionIncierta = { venta, llave -> enDuda[llave] = venta }, onCreacionResuelta = { enDuda.remove(it) },
+        )
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        paymentViewModel.processCashPayment(10000)
+        advanceUntilIdle()
+        val llave = enDuda.keys.single()
+
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Processing)
+        enVuelo.complete(Unit)
+        advanceUntilIdle()
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Error)
+        io.mockk.verify(exactly = 0) { cancelacion.registrar(any()) }
+
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+
+        esLaDeLaLlave(intencionGuardada(), llave)
+    }
+
+    @Test
+    fun `CPAD - la pantalla se destruye sin que la cajera decida - se guarda igual`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val llave = efectivoConComboSinRespuesta()
+
+        PaymentFlowViewModel::class.java.getDeclaredMethod("onCleared").apply { isAccessible = true }.invoke(paymentViewModel)
+
+        esLaDeLaLlave(intencionGuardada(), llave)
+    }
+
+    @Test
+    fun `CPAD - el disco no guarda la intencion - lo dice y no sale del cobro`() = runTest {
+        every { cancelacion.registrar(any()) } returns false
+        efectivoConComboSinRespuesta()
+
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+
+        assertEquals(com.avoqado.pos.payment.domain.CancelacionDeCobro.NO_SE_PUDO_GUARDAR, paymentViewModel.cancelFailure.value)
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Error)
+        io.mockk.verify(exactly = 0) { cancelacion.procesarAhora(any()) }
+    }
+
+    @Test
+    fun `CPAD - lo que no se guarda - un no de la API, la tarjeta (la limpia el SERVIDOR) y una venta sin combo`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        // Un «no» de NUESTRA API prueba que no nació.
+        altaFalla(OrderRepository.ServerException(422, "Producto inactivo"))
+        cobrarEnEfectivo(carritoConCombo)
+        advanceUntilIdle()
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+        // Tarjeta con combo sin respuesta: su venta la cancela sola la limpieza del SERVIDOR a los 10 min.
+        altaFalla(java.net.SocketTimeoutException("sin respuesta"))
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+        // Efectivo sin premio: va a la cola (el cobro ya ocurrió) y no hay premio que soltar.
+        altaFalla(java.net.SocketTimeoutException("sin respuesta"))
+        cobrarEnEfectivo(CartState(items = listOf(base)))
+        advanceUntilIdle()
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+
+        io.mockk.verify(exactly = 0) { cancelacion.registrar(match { it.id.startsWith("alta:") }) }
+    }
+
     @Test
     fun `Salir con ventaConCombo desde Cobro sin confirmar - sin el premio con su aviso`() = runTest {
         creaLaVenta(comboCanjeado())
