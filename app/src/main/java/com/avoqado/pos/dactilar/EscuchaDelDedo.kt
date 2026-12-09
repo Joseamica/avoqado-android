@@ -42,8 +42,16 @@ enum class AvisoDelDedo(val texto: String) {
     PON_TU_DEDO("Pon tu dedo o escribe tu PIN"),
     NO_TE_RECONOCI("No reconocí tu huella. Intenta otra vez o escribe tu PIN."),
 
-    /** Empate entre dos personas, o [ParametrosDactilares.FALLOS_SEGUIDOS] fallos seguidos: el dedo descansa la pausa. */
-    ESCRIBE_TU_PIN("Escribe tu PIN"),
+    /** [ParametrosDactilares.FALLOS_SEGUIDOS] fallos seguidos: el dedo descansa la pausa (sesión del dedo, 9-dic: la causa se dice). */
+    PAUSA_POR_FALLOS(
+        "No reconocí tu huella. Escribe tu PIN (el dedo vuelve en ${ParametrosDactilares.PAUSA_TRAS_FALLOS_MS / 1_000} s)",
+    ),
+
+    /** Empate entre dos personas: el dedo descansa la misma pausa. */
+    PAUSA_POR_EMPATE("No pude distinguir tu huella. Escribe tu PIN"),
+    ;
+
+    val esPausa get() = this == PAUSA_POR_FALLOS || this == PAUSA_POR_EMPATE
 }
 
 /**
@@ -100,6 +108,9 @@ class EscuchaDelDedo internal constructor(
     @Volatile
     private var pausaHasta = 0L   // en el tiempo de [reloj]
 
+    @Volatile
+    private var causaDeLaPausa = AvisoDelDedo.PAUSA_POR_FALLOS   // lo que dice todo teclado mientras dura la pausa
+
     private val disponibles = ConcurrentHashMap<String, StateFlow<Boolean>>()
 
     /** Lector listo, caja activada y al menos una huella de [venueId]: la línea del dedo se pinta. Uno por sucursal, siempre al día. */
@@ -122,11 +133,12 @@ class EscuchaDelDedo internal constructor(
                 turno(yo).first { it }
                 val restante = pausaHasta - reloj()
                 if (restante > 0) {
-                    if (ultimo != AvisoDelDedo.ESCRIBE_TU_PIN) emit(AvisoDelDedo.ESCRIBE_TU_PIN.also { ultimo = it })
+                    val causa = causaDeLaPausa
+                    if (ultimo != causa) emit(causa.also { ultimo = it })
                     delay(minOf(restante, REVISAR_PAUSA_MS))   // con [reloj]: la pausa se mide igual que se puso
                     continue
                 }
-                if (ultimo == null || ultimo == AvisoDelDedo.ESCRIBE_TU_PIN) emit(AvisoDelDedo.PON_TU_DEDO.also { ultimo = it })
+                if (ultimo == null || ultimo?.esPausa == true) emit(AvisoDelDedo.PON_TU_DEDO.also { ultimo = it })
 
                 val imagen = capturarEnTurno(yo) ?: continue
                 if (!esDueno(yo)) continue   // otro teclado se quedó con el lector a media toma
@@ -137,9 +149,9 @@ class EscuchaDelDedo internal constructor(
                         currentCoroutineContext().ensureActive()   // el teclado cerró mientras se comparaba: se descarta
                         if (esDueno(yo)) alReconocer(r.huella)
                     }
-                    Identificacion.Empate -> pausar()
+                    Identificacion.Empate -> pausar(AvisoDelDedo.PAUSA_POR_EMPATE)
                     Identificacion.NoReconocida -> if (contarFallo() >= ParametrosDactilares.FALLOS_SEGUIDOS) {
-                        pausar()
+                        pausar(AvisoDelDedo.PAUSA_POR_FALLOS)
                     } else {
                         emit(AvisoDelDedo.NO_TE_RECONOCI.also { ultimo = it })
                     }
@@ -172,8 +184,9 @@ class EscuchaDelDedo internal constructor(
         return ++fallos
     }
 
-    private fun pausar() {
+    private fun pausar(causa: AvisoDelDedo) {
         fallos = 0
+        causaDeLaPausa = causa   // antes que [pausaHasta]: quien vea la pausa ya ve su causa
         pausaHasta = reloj() + ParametrosDactilares.PAUSA_TRAS_FALLOS_MS
     }
 

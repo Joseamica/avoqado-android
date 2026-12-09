@@ -220,4 +220,61 @@ class TecladoConHuellaEnLaEscenaTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(hola).fetchSemanticsNodes().isNotEmpty() }
         onAllNodesWithText("PIN incorrecto").assertCountEquals(0)
     }
+
+    @Test fun `con el PIN cambiado dice «Tu PIN cambió» y no «Primera vez»`() = runComposeUiTest {
+        // Sesión del dedo (9-dic, paso 14): le cambiaron el PIN, el SERVIDOR rechazó el de la cajita y el dedo decía «Primera vez…».
+        val caja = Caja(EstadoDelLector.Listo)
+        caja.cajita.guardarSiEsSuyo("v1", persona, "7330", QuienEntro.Staff(persona.staffId), caja.almacen.epoca())
+        caja.cajita.quitar("v1", persona.staffVenueId, persona.revision)   // lo que hace `HUELLA_PIN_VIEJO`
+        val pin = mutableStateOf("")
+        setContent {
+            Escena {
+                TecladoConHuella(
+                    escucha = caja.escucha, dedoAPin = caja.dedoAPin, venueId = "v1", alDedo = {}, aviso = null,
+                    pin = pin.value, onPinChange = { pin.value = it }, leerPin = { pin.value },
+                )
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(ponTuDedo).fetchSemanticsNodes().isNotEmpty() }
+
+        caja.lector.dedos.trySend(1)
+
+        val cambio = "Hola, Persona. Tu PIN cambió: escríbelo una vez"
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(cambio).fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithText("Primera vez", substring = true).assertCountEquals(0)
+    }
+
+    @Composable
+    private fun Candado(caja: Caja) {
+        CompositionLocalProvider(LocalEsEscritorio provides true) {
+            PantallaDelCandado(
+                estado = EstadoDelCandado(armado = Armado.ARMADO, tapada = true, nombre = "Ana López"),
+                encabezado = "Pantalla bloqueada · Local", avisoDeSesion = null, onEntrar = { _, _ -> },
+                onCerrarSesion = {}, onCerrarAviso = {}, venueId = "v1", escucha = caja.escucha, dedoAPin = caja.dedoAPin,
+            )
+        }
+    }
+
+    @Test fun `el candado con dedo dice una sola vez «Pon tu dedo o escribe tu PIN»`() = runComposeUiTest {
+        // Sesión del dedo (9-dic, paso 5): título «Escribe tu PIN» y, abajo, «Pon tu dedo o escribe tu PIN»: la misma idea dos veces.
+        val caja = Caja(EstadoDelLector.Listo)
+        setContent { Escena { Candado(caja) } }
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(ponTuDedo).fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(300)
+        waitForIdle()
+        onAllNodesWithText(ponTuDedo).assertCountEquals(1)
+        onAllNodesWithText("Escribe tu PIN").assertCountEquals(0)
+    }
+
+    @Test fun `el candado sin lector dice «Escribe tu PIN»`() = runComposeUiTest {
+        val caja = Caja(EstadoDelLector.SinLector)
+        setContent { Escena { Candado(caja) } }
+        waitForIdle()
+        Thread.sleep(300)   // por si la línea del dedo fuera a llegar tarde
+        waitForIdle()
+
+        onAllNodesWithText("Escribe tu PIN").assertCountEquals(1)
+        onAllNodesWithText(ponTuDedo).assertCountEquals(0)
+    }
 }

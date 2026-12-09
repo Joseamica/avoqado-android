@@ -34,9 +34,10 @@ interface DactilarEntryPoint {
  * El teclado de PIN que además escucha el lector de huellas (hz:45c542ef:D1). Recibe los mismos parámetros que [PinPadView], tal cual.
  *
  * - Con lector, caja activada y huellas en la sucursal, arriba del teclado dice «Pon tu dedo o escribe tu PIN» (o «No reconocí…»,
- *   «Escribe tu PIN»). Sin eso se ve exactamente el teclado de hoy, y el PIN sigue igual en los dos casos.
+ *   las dos de la pausa). Sin eso se ve exactamente el teclado de hoy, y el PIN sigue igual en los dos casos.
  * - Al reconocer a alguien llama [alDedo] con lo que decidió [DedoAPin]: con `PrimeraVez` dice «Hola, {nombre}. Primera vez con tu
- *   huella en esta caja: escribe tu PIN» y deja teclear.
+ *   huella en esta caja: escribe tu PIN» (o «Hola, {nombre}. Tu PIN cambió: escríbelo una vez», si el SERVIDOR rechazó el que la caja
+ *   tenía) y deja teclear.
  * - Mientras está en pantalla quiere el dedo con [prioridad]; el candado usa [Prioridad.CANDADO].
  * - [venueId] `null`: sólo el teclado de hoy, sin escuchar el dedo (un PIN que no puede viajar con huella).
  */
@@ -93,6 +94,8 @@ internal fun TecladoConHuella(
     minLength: Int = 4,
     compact: Boolean = false,
     onConfirmar: (() -> Unit)? = null,
+    /** El candado ya dice «Pon tu dedo o escribe tu PIN» en su título: aquí sólo lo demás («No reconocí…», «Hola…», la pausa). */
+    ponTuDedoEnElTitulo: Boolean = false,
 ) {
     var linea by remember { mutableStateOf(AvisoDelDedo.PON_TU_DEDO.texto) }
     val disponible = if (escucha != null && dedoAPin != null && venueId != null) {
@@ -101,7 +104,7 @@ internal fun TecladoConHuella(
             // El aviso y quien puso el dedo llegan en orden, en este mismo hilo: el «Hola» queda hasta el siguiente aviso.
             escucha.escuchar(venueId, prioridad) { huella ->
                 val que = dedoAPin.que(venueId, huella)
-                linea = if (que is DelDedo.PrimeraVez) textoDePrimeraVez(huella) else AvisoDelDedo.PON_TU_DEDO.texto
+                linea = if (que is DelDedo.PrimeraVez) textoDePrimeraVez(que) else AvisoDelDedo.PON_TU_DEDO.texto
                 alDedoVigente(que)
             }.collect { linea = it.texto }
         }
@@ -115,7 +118,7 @@ internal fun TecladoConHuella(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
     ) {
-        if (disponible) {
+        if (disponible && !(ponTuDedoEnElTitulo && linea == AvisoDelDedo.PON_TU_DEDO.texto)) {
             Text(
                 text = linea,
                 style = MaterialTheme.typography.bodyMedium,
@@ -148,6 +151,8 @@ fun DelDedo.alTeclado(enviando: Boolean, enviarPin: (pin: String, dedo: DelDedo)
     }
 }
 
-/** «{nombre}» es el nombre de pila. */
-private fun textoDePrimeraVez(huella: HuellaDeLaSucursal) =
-    "Hola, ${huella.nombre.trim().substringBefore(' ')}. Primera vez con tu huella en esta caja: escribe tu PIN"
+/** «{nombre}» es el nombre de pila. Con el PIN cambiado, lo dice (sesión del dedo, 9-dic): no es su primera vez. */
+private fun textoDePrimeraVez(dedo: DelDedo.PrimeraVez): String {
+    val hola = "Hola, ${dedo.huella.nombre.trim().substringBefore(' ')}."
+    return if (dedo.pinCambio) "$hola Tu PIN cambió: escríbelo una vez" else "$hola Primera vez con tu huella en esta caja: escribe tu PIN"
+}

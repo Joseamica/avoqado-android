@@ -26,6 +26,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +38,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.dactilar.AvisoDelDedo
 import com.avoqado.pos.dactilar.DedoAPin
 import com.avoqado.pos.dactilar.DelDedo
 import com.avoqado.pos.dactilar.EscuchaDelDedo
@@ -99,6 +101,12 @@ internal fun PantallaDelCandado(
     // siguiente envío se vuelve a enseñar.
     var sinAvisoViejo by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    // Con el dedo disponible, el título lo dice todo en una línea (sesión del dedo, 9-dic: título y teclado repetían la idea).
+    val conDedo = if (escucha != null && dedoAPin != null && venueId != null) {
+        remember(escucha, venueId) { escucha.disponible(venueId) }.collectAsState().value
+    } else {
+        false
+    }
     val enEspera = estado.esperaSegundos > 0
     // Con la espera de 3 PIN rechazados, dígitos, dedo y «Entrar» en gris con la cuenta regresiva; «Cerrar sesión» siempre activo.
     val ocupado = estado.enviando || enEspera
@@ -128,7 +136,7 @@ internal fun PantallaDelCandado(
             textAlign = TextAlign.Center,
         )
         Text(
-            text = "Escribe tu PIN",
+            text = if (conDedo) AvisoDelDedo.PON_TU_DEDO.texto else "Escribe tu PIN",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -180,6 +188,7 @@ internal fun PantallaDelCandado(
                     compact = true,
                     onConfirmar = entrar,
                     aviso = if (enEspera || sinAvisoViejo) null else estado.error,
+                    ponTuDedoEnElTitulo = true,
                 )
             }
             Spacer(Modifier.height(AvoqadoTheme.spacing.md))

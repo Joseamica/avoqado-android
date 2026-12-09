@@ -31,7 +31,12 @@ class CajitaDePines @Inject constructor(private val almacen: AlmacenDactilar) {
 
     /** El PIN guardado de esa persona, sólo si lo guardó para esta [revision] de su huella. */
     fun pinDe(venueId: String, staffVenueId: String, revision: String): String? = seguro(null) {
-        leerMapa(venueId)[staffVenueId]?.takeIf { it.revision == revision }?.pin
+        leerMapa(venueId)[staffVenueId]?.takeIf { it.revision == revision }?.pin?.takeIf { it.isNotEmpty() }
+    }
+
+    /** El SERVIDOR rechazó por viejo el PIN que esta caja tenía de esa persona para esta [revision]: su PIN cambió ([quitar]). */
+    fun pinCambio(venueId: String, staffVenueId: String, revision: String): Boolean = seguro(false) {
+        leerMapa(venueId)[staffVenueId]?.let { it.revision == revision && it.pin.isEmpty() } == true
     }
 
     /** Guarda [pin] sólo si quien entró ES la persona de [huella]. [epoca] es la del aparato cuando empezó el intento. */
@@ -49,13 +54,17 @@ class CajitaDePines @Inject constructor(private val almacen: AlmacenDactilar) {
         }
     }
 
-    /** Quita el PIN de esa persona, pero sólo el de esa [revision]: un rechazo tardío de la huella vieja no borra el de la nueva. */
+    /**
+     * Quita el PIN de esa persona, pero sólo el de esa [revision]: un rechazo tardío de la huella vieja no borra el de la nueva. Deja la
+     * marca sin PIN ([pinCambio]): la próxima vez su dedo dice «Tu PIN cambió» y no «Primera vez» (sesión del dedo, 9-dic). La marca se
+     * va con [podar] (otra revisión o ya sin huella) o al guardar el PIN nuevo.
+     */
     fun quitar(venueId: String, staffVenueId: String, revision: String) = seguro(Unit) {
         synchronized(candado) {
             val epoca = almacen.epoca()
             val mapa = leerMapa(venueId)
             if (mapa[staffVenueId]?.revision != revision) return@seguro
-            mapa.remove(staffVenueId)
+            mapa[staffVenueId] = PinGuardado(revision, SIN_PIN)
             escribir(epoca, venueId, mapa)
         }
     }
@@ -97,6 +106,9 @@ class CajitaDePines @Inject constructor(private val almacen: AlmacenDactilar) {
 
     private companion object {
         const val TAG = "CajitaDePines"
+
+        /** La marca de [quitar]: un PIN vacío nunca se guarda ([guardarSiEsSuyo]) ni se manda ([pinDe]). */
+        const val SIN_PIN = ""
         val json = Json { ignoreUnknownKeys = true }
     }
 }

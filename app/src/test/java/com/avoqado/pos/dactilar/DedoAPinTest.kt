@@ -77,8 +77,38 @@ class DedoAPinTest {
         dedo.rechazado(v1, h, DedoAPin.HUELLA_PIN_VIEJO)
 
         assertNull(cajita.pinDe(v1, "sv-1", "rev-1"))
-        assertEquals("la próxima vez es «Primera vez»", DelDedo.PrimeraVez(h, almacen.epoca()), dedo.que(v1, h))
+        assertEquals(
+            "la próxima vez pide el PIN diciendo que cambió (sesión del dedo, paso 14), no «Primera vez»",
+            DelDedo.PrimeraVez(h, almacen.epoca(), pinCambio = true),
+            dedo.que(v1, h),
+        )
         assertEquals("y la caja pide la lista de la sucursal sin esperar", "/api/v1/mobile/venues/v1/dactilar?version=0", s.pedido().path)
+    }
+
+    @Test fun `tras PIN cambiado, al guardar el nuevo el dedo lo manda y ya no dice que cambio`() = runBlocking {
+        activada()
+        val h = huella()
+        guardarPin(h)
+        s.contesta(ServidorDeHuellas.bien("""{"version":0,"sinCambios":true}"""))
+        dedo.rechazado(v1, h, DedoAPin.HUELLA_PIN_VIEJO)
+
+        guardarPin(h, "5555")   // lo tecleó una vez tras «Tu PIN cambió»
+
+        assertEquals(DelDedo.MandarPin("5555", h), dedo.que(v1, h))
+    }
+
+    @Test fun `tras PIN cambiado, si vuelve a registrar el dedo es Primera vez de verdad`() = runBlocking {
+        activada()
+        val h = huella()
+        guardarPin(h)
+        s.contesta(ServidorDeHuellas.bien("""{"version":0,"sinCambios":true}"""))
+        dedo.rechazado(v1, h, DedoAPin.HUELLA_PIN_VIEJO)
+
+        cajita.podar(v1, mapOf("sv-1" to "rev-2"))   // la lista nueva trae otra revisión de su huella
+        val nueva = huella(revision = "rev-2")
+
+        assertEquals(DelDedo.PrimeraVez(nueva, almacen.epoca()), dedo.que(v1, nueva))
+        assertEquals("la marca vieja tampoco sobrevive para la revisión vieja", DelDedo.PrimeraVez(h, almacen.epoca()), dedo.que(v1, h))
     }
 
     @Test fun `HUELLA_PIN_VIEJO con otra revisión no borra la nueva`() = runBlocking {

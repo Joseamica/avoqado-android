@@ -1,6 +1,7 @@
 package com.avoqado.pos.dactilar
 
-import com.avoqado.pos.dactilar.AvisoDelDedo.ESCRIBE_TU_PIN
+import com.avoqado.pos.dactilar.AvisoDelDedo.PAUSA_POR_EMPATE
+import com.avoqado.pos.dactilar.AvisoDelDedo.PAUSA_POR_FALLOS
 import com.avoqado.pos.dactilar.AvisoDelDedo.NO_TE_RECONOCI
 import com.avoqado.pos.dactilar.AvisoDelDedo.PON_TU_DEDO
 import kotlinx.coroutines.CoroutineScope
@@ -166,7 +167,7 @@ class EscuchaDelDedoTest {
 
         repeat(2) { lector.dedos.send(9) }   // la cuenta empezó otra vez en ése: dos más seguidos son tres
         assertEquals(NO_TE_RECONOCI, teclado.avisos.siguiente())
-        assertEquals(ESCRIBE_TU_PIN, teclado.avisos.siguiente())
+        assertEquals(PAUSA_POR_FALLOS, teclado.avisos.siguiente())
     }
 
     @Test fun `3 fallos piden el PIN 30 s`() = runBlocking {
@@ -179,7 +180,7 @@ class EscuchaDelDedoTest {
 
         assertEquals(NO_TE_RECONOCI, teclado.avisos.siguiente())
         assertEquals(NO_TE_RECONOCI, teclado.avisos.siguiente())
-        assertEquals(ESCRIBE_TU_PIN, teclado.avisos.siguiente())
+        assertEquals(PAUSA_POR_FALLOS, teclado.avisos.siguiente())
         assertEquals(1, s.servidor.requestCount)
 
         lector.dedos.send(1)   // su dedo, en plena pausa: no se lee
@@ -200,9 +201,28 @@ class EscuchaDelDedoTest {
 
         lector.dedos.send(5)
 
-        assertEquals(ESCRIBE_TU_PIN, teclado.avisos.siguiente())
+        assertEquals(PAUSA_POR_EMPATE, teclado.avisos.siguiente())
         teclado.reconocidas.nada()
         assertNull("un empate no pide la lista", s.servidor.takeRequest(100, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun `la pausa dice su causa con el texto de la sesion del dedo`() {
+        // Sesión del dedo (9-dic, paso 13): «Escribe tu PIN» a secas no se entendía.
+        assertEquals("No reconocí tu huella. Escribe tu PIN (el dedo vuelve en 30 s)", PAUSA_POR_FALLOS.texto)
+        assertEquals("No pude distinguir tu huella. Escribe tu PIN", PAUSA_POR_EMPATE.texto)
+    }
+
+    @Test fun `un teclado que se abre en plena pausa por empate dice la causa del empate`() = runBlocking {
+        activadaCon(1, huella("a", 1), huella("c", 5), huella("d", 5))
+        val e = escucha()
+        val primero = oir(e)
+        assertEquals(PON_TU_DEDO, primero.avisos.siguiente())
+        lector.dedos.send(5)
+        assertEquals(PAUSA_POR_EMPATE, primero.avisos.siguiente())
+        primero.job.cancelAndJoin()
+
+        val otro = oir(e)   // la pausa es de la caja: el teclado nuevo dice lo mismo, no la de los fallos
+        assertEquals(PAUSA_POR_EMPATE, otro.avisos.siguiente())
     }
 
     @Test fun `el candado le quita el dedo al teclado y se lo devuelve`() = runBlocking {

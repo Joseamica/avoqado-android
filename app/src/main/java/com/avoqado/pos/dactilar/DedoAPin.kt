@@ -17,8 +17,9 @@ sealed interface DelDedo {
     /**
      * Primera vez con su dedo en esta caja: teclea su PIN, y si el SERVIDOR dice que es suyo se guarda en la cajita. [epoca] es la del
      * aparato cuando puso el dedo (nunca la generación de la sesión: `saveLogin` la sube en cada relevo y tiraría el PIN).
+     * [pinCambio]: no es la primera vez, el SERVIDOR rechazó el PIN que la caja tenía (`HUELLA_PIN_VIEJO`): el teclado dice «Tu PIN cambió».
      */
-    data class PrimeraVez(val huella: HuellaDeLaSucursal, val epoca: Long) : DelDedo
+    data class PrimeraVez(val huella: HuellaDeLaSucursal, val epoca: Long, val pinCambio: Boolean = false) : DelDedo
 }
 
 /** La huella que viaja con el PIN: sólo la de un PIN de la cajita. Con «Primera vez» lo tecleado va sin ella (entra quien diga el PIN). */
@@ -35,7 +36,8 @@ class DedoAPin @Inject constructor(
     private val huellas: HuellasDeLaSucursal,
 ) {
     fun que(venueId: String, h: HuellaDeLaSucursal): DelDedo =
-        cajita.pinDe(venueId, h.staffVenueId, h.revision)?.let { DelDedo.MandarPin(it, h) } ?: DelDedo.PrimeraVez(h, cajita.epoca())
+        cajita.pinDe(venueId, h.staffVenueId, h.revision)?.let { DelDedo.MandarPin(it, h) }
+            ?: DelDedo.PrimeraVez(h, cajita.epoca(), pinCambio = cajita.pinCambio(venueId, h.staffVenueId, h.revision))
 
     /**
      * Lo que se hace con la respuesta del SERVIDOR a un PIN que trajo dedo, igual en «Cambiar usuario» y en la autorización:
