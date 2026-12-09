@@ -155,4 +155,13 @@ class CuponDeMesaTest {
         val suelta = cupon.indexOf("_aplicandoCupon.value = false\n                resultado.fold(")
         assertTrue(suelta in 0 until cupon.indexOf("repository.refresh(vId)"))
     }
+
+    @Test fun `visto en la D3 - el campo del cupon no pasa lo tecleado por uppercase (se comia letras), el teclado escribe en mayusculas`() {
+        val mesa = fuente("TableOrderScreen.kt")
+        assertFalse(mesa.contains("codigoDelCupon = it.uppercase()"))
+        assertTrue(mesa.contains("capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters"))
+        val path = "src/main/java/com/avoqado/pos/pos/presentation/checkout/ShortcutsGridView.kt"
+        val cobrar = listOf(File(path), File("app/$path")).first { it.exists() }.readText()
+        assertFalse(cobrar.contains("couponCode = it.uppercase()"))
+    }
 }

@@ -3426,8 +3426,10 @@ private fun OrderDiscountsDialog(
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                     com.avoqado.pos.designsystem.components.AvoqadoPillTextField(
                         value = codigoDelCupon,
-                        onValueChange = { codigoDelCupon = it.uppercase() },
+                        // El código se manda en mayúsculas (repositorio); aquí NO se transforma: con el autocompletado se comía letras.
+                        onValueChange = { codigoDelCupon = it },
                         placeholder = "Código del cupón",
+                        capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))

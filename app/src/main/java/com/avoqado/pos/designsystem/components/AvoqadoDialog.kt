@@ -183,6 +183,9 @@ fun AvoqadoPillTextField(
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
+    /** hz:9520ac8a:D2: mayúsculas desde el TECLADO (un código de cupón). Pasar el texto por `uppercase()` en `onValueChange` se come
+     *  letras con el autocompletado del teclado (visto en la D3: «d2qaviejo» quedó «D2AVIEJ»). */
+    capitalization: androidx.compose.ui.text.input.KeyboardCapitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -221,7 +224,7 @@ fun AvoqadoPillTextField(
                     color = MaterialTheme.colorScheme.onSurface,
                 ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction, capitalization = capitalization),
                 keyboardActions = keyboardActions,
                 modifier = Modifier.fillMaxWidth(),
             )
