@@ -3396,6 +3396,8 @@ private fun OrderDiscountsDialog(
                 // 7133e3 (hz:0555ee15:D2): el descuento a mano de la cuenta, con el MISMO formulario de MOSTRADOR.
                 OutlinedButton(
                     onClick = { conManual = !conManual },
+                    // Codex r4 #1: mientras un cupón se valida no sale otro descuento.
+                    enabled = !aplicandoCupon,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
                 ) {
@@ -3454,7 +3456,7 @@ private fun OrderDiscountsDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onApply(d.id) }
+                            .clickable(enabled = !aplicandoCupon) { onApply(d.id) }
                             .padding(vertical = AvoqadoTheme.spacing.xs),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

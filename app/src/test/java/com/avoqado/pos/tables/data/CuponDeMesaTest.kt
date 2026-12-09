@@ -98,16 +98,28 @@ class CuponDeMesaTest {
     @Test fun `Codex r2 1 2 5 - no se adelanta a un cambio en camino ni a otro cupon, y una fila rechazada no lo frena`() {
         val cuerpo = fuente("TableOrderViewModel.kt").substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
         assertTrue(cuerpo.contains("if (hayMutacionEnVuelo || _aplicandoCupon.value) { showError(CUPON_CON_CAMBIOS_POR_SUBIR); return }"))
-        assertTrue(cuerpo.contains(".any { it.estado != SyncIntentEntity.STATUS_REJECTED }"))
+        assertTrue(cuerpo.contains("filas.any { it.estado != SyncIntentEntity.STATUS_REJECTED"))
         assertTrue(cuerpo.contains("_aplicandoCupon.value = false"))
     }
 
     @Test fun `Codex r3 2 3 - un efectivo rechazado frena el cupon, y se revisa otra vez lo que esta en camino justo antes de enviar`() {
         val cuerpo = fuente("TableOrderViewModel.kt").substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
         assertTrue(cuerpo.contains("it.estado != SyncIntentEntity.STATUS_REJECTED || it.tipo == SyncIntentTypes.PAY_CASH || it.requiereRevision"))
+        // Codex r4 #3: con un efectivo por revisar, el aviso dice que lo resuelve un gerente (esperar no lo arregla)
+        assertTrue(cuerpo.indexOf("showError(CUPON_CON_EFECTIVO_POR_REVISAR)") in 0 until cuerpo.indexOf("repository.applyOrderCoupon("))
         // la última revisión antes de `mutar` es la de lo que está en camino, después de toda lectura que suspende
         val ultima = cuerpo.indexOf("if (porSubir || cobrosPorSubir || hayMutacionEnVuelo)")
-        assertTrue(ultima > cuerpo.indexOf("val cobrosPorSubir = cobrosEnColaDeCobros(session)"))
+        assertTrue(ultima > cuerpo.indexOf("val cobros = cobrosEnColaDeCobros(session)"))
         assertTrue(ultima < cuerpo.indexOf("repository.applyOrderCoupon("))
+    }
+
+    @Test fun `Codex r4 1 - mientras un cupon se valida no sale otro descuento de la cuenta (ni del catalogo, ni manual, ni cortesia)`() {
+        val vm = fuente("TableOrderViewModel.kt")
+        for (firma in listOf("fun compWholeCheck(", "fun applyDiscount(", "fun applyManualDiscount(")) {
+            val cuerpo = vm.substringAfter(firma).substringBefore("\n    }\n")
+            assertTrue(firma, cuerpo.contains("if (_aplicandoCupon.value) { showError(CUPON_VALIDANDOSE); return }"))
+        }
+        val pantalla = fuente("TableOrderScreen.kt")
+        assertTrue(pantalla.contains(".clickable(enabled = !aplicandoCupon) { onApply(d.id) }"))
     }
 }
