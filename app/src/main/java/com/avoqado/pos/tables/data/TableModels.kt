@@ -397,6 +397,19 @@ data class VoidItemResponse(val success: Boolean = true, val data: UpdatedOrder?
 @Serializable
 data class SimpleSuccessResponse(val success: Boolean = true, val message: String? = null)
 
+/**
+ * POST .../orders/:orderId/details. hz:d8f737a3:D3: al cambiar o quitar la clienta, el SERVIDOR (D1, hz:1b1ff063:D1) quita lo que
+ * sólo era de la anterior y dice QUÉ quitó en `data.removedDiscounts` (campo opcional: un SERVIDOR viejo no lo manda ⇒ lista vacía).
+ */
+@Serializable
+data class OrderDetailsResponse(val success: Boolean = true, val data: OrderDetailsResult? = null)
+
+@Serializable
+data class OrderDetailsResult(val removedDiscounts: List<RemovedDiscount> = emptyList())
+
+@Serializable
+data class RemovedDiscount(val name: String = "")
+
 // MARK: - Full order detail (check panel)
 
 /** GET /mobile/venues/:id/orders/:orderId — note the envelope key is `order`, not `data`. */
