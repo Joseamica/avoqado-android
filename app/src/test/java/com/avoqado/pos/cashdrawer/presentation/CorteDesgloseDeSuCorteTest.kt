@@ -2,6 +2,7 @@ package com.avoqado.pos.cashdrawer.presentation
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
 import io.mockk.coEvery
@@ -273,21 +274,15 @@ class CorteDesgloseDeSuCorteTest {
     }
 
     /** hz:bac4f430:D9: el servidor contesta [] porque la venta en efectivo todavía no sube: eso no es «No hubo cobros». */
-    @Test fun `P1 una lista vacia con efectivo cobrado en el aparato no se toma como que no hubo cobros`() {
-        val repo = mockk<CashDrawerRepository>(relaxed = true)
-        coEvery { repo.getTenderBreakdown(10L, 20L, "caja-A") } returns emptyList()
-        coEvery { repo.getEvents("caja-A") } returns listOf(
-            CashDrawerEventEntity(
-                id = "e1", sessionId = "caja-A", venueId = "venue-1", type = "CASH_SALE", amountCents = 5_000, note = null,
-                staffId = "staff-1", staffName = "Ana", createdAt = 15L,
-            ),
+    @Test fun `P1 una lista vacia con efectivo en los movimientos del corte no se toma como que no hubo cobros`() {
+        val venta = CashDrawerEventEntity(
+            id = "e1", sessionId = "caja-A", venueId = "venue-1", type = "CASH_SALE", amountCents = 5_000, note = null,
+            staffId = "staff-1", staffName = "Ana", createdAt = 15L,
         )
-        val vm = pantalla(repo)
-        val a = llaveDelCorte(caja("caja-A", 10L, 20L))
 
-        vm.loadTenderBreakdown(a, 10L, 20L, "caja-A")
-
-        assertNull(vm.desgloses.value[a]?.filas)
-        assertFalse(estaConsultando(vm.desgloses.value[a]))
+        assertNull(CorteTicketBuilder.desgloseCreible(listOf(venta), emptyList()))
+        assertEquals(5_000, CorteTicketBuilder.cifras(caja("caja-A", 10L, 20L), listOf(venta), emptyList()).ventasCents)
+        // Codex D9 r2 #2: un corte firmado cuyos movimientos no traen esa venta sigue diciendo que no hubo cobros.
+        assertEquals(emptyList<CashDrawerRepository.TenderRow>(), CorteTicketBuilder.desgloseCreible(emptyList(), emptyList()))
     }
 }

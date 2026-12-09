@@ -138,6 +138,8 @@ fun DailyReportView(
 
     // Payment-method breakdown: prefer the server tender data (all methods),
     // fall back to local cash-only when it hasn't loaded (offline).
+    @Suppress("NAME_SHADOWING")
+    val tenderBreakdown = CorteTicketBuilder.desgloseCreible(events, tenderBreakdown)
     val cardCents = tenderBreakdown.orEmpty()
         .filter { it.method == "CREDIT_CARD" || it.method == "DEBIT_CARD" }
         .sumOf { it.totalCents }
