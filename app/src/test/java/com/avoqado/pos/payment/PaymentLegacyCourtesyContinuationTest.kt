@@ -64,7 +64,7 @@ class PaymentLegacyCourtesyContinuationTest {
             // Q16's small table/decoder omits persisted fields. Use the REAL
             // schema19 export for this full-source contract, keeping its owned
             // connection, server, service and production Q15 result SQL.
-            val entities = JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/26.json").readText())
+            val entities = JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/27.json").readText())
                 .getJSONObject("database").getJSONArray("entities")
             for (name in listOf("pending_payments", "sales_notice_acknowledgements")) {
                 val entity = (0 until entities.length()).map { entities.getJSONObject(it) }.single { it.getString("tableName") == name }
@@ -82,6 +82,7 @@ class PaymentLegacyCourtesyContinuationTest {
             every { f.storage.venuePermissions } answers { permissions }
             every { f.outbox.contextoDeSesionQ15() } answers { epoch }
             every { f.drawer.idDeCajaParaElServidor(BOX, Q16PrecioCapturadoTest.VENUE) } returns BOX
+            every { f.drawer.cajaDelCobroParaElServidor(BOX, Q16PrecioCapturadoTest.VENUE) } returns BOX
             coEvery { f.dao.insertRawSqlQ16(any()) } answers { save(firstArg()); Unit }
             coEvery { f.dao.findByIdQ15(any()) } answers { read(firstArg()) }
             coEvery { f.dao.findForVenue(any(), any()) } coAnswers {
@@ -544,6 +545,7 @@ class PaymentLegacyCourtesyContinuationTest {
             "lineasDelTicketJson" to p.lineasDelTicketJson,
             "cashRoundingCents" to p.cashRoundingCents, "cashRoundingMode" to p.cashRoundingMode,
             "fallosDelServidor" to p.fallosDelServidor,
+            "cajaDelCobro" to p.cajaDelCobro,
         )
         private fun decode(r: Map<String, Any?>): PendingPaymentEntity {
             fun i(k: String) = (r[k] as? Number)?.toInt()
@@ -560,7 +562,7 @@ class PaymentLegacyCourtesyContinuationTest {
                 q15ReviewedBy = s("q15ReviewedBy"), q15ReviewRole = s("q15ReviewRole"), capturedOrderRef = s("capturedOrderRef"),
                 cashDrawerSessionId = s("cashDrawerSessionId"), lineasDelTicketJson = s("lineasDelTicketJson"),
                 cashRoundingCents = i("cashRoundingCents") ?: 0, cashRoundingMode = s("cashRoundingMode"),
-                fallosDelServidor = i("fallosDelServidor") ?: 0)
+                fallosDelServidor = i("fallosDelServidor") ?: 0, cajaDelCobro = s("cajaDelCobro"))
         }
         private fun mutations(): List<Pair<String, (PendingPaymentEntity) -> PendingPaymentEntity>> = listOf(
             "id" to { it.copy(id = OTHER) }, "venueId" to { it.copy(venueId = OTHER) }, "staffId" to { it.copy(staffId = OTHER) },
@@ -580,6 +582,7 @@ class PaymentLegacyCourtesyContinuationTest {
             "lineasDelTicketJson" to { it.copy(lineasDelTicketJson = "{}") },
             "cashRoundingCents" to { it.copy(cashRoundingCents = 8, cashRoundingMode = "UP") }, "cashRoundingMode" to { it.copy(cashRoundingMode = "DOWN") },
             "fallosDelServidor" to { it.copy(fallosDelServidor = 7) },
+            "cajaDelCobro" to { it.copy(cajaDelCobro = "caja-barra") },
         )
     }
 }

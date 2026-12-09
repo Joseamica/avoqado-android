@@ -56,6 +56,7 @@ object DatabaseModule {
                 AvoqadoDatabaseMigrations.MIGRATION_23_24,
                 AvoqadoDatabaseMigrations.MIGRATION_24_25,
                 AvoqadoDatabaseMigrations.MIGRATION_25_26,
+                AvoqadoDatabaseMigrations.MIGRATION_26_27,
         )
             .build()
     }

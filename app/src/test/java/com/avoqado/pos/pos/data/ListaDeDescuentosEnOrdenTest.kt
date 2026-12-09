@@ -75,4 +75,11 @@ class ListaDeDescuentosEnOrdenTest {
         repo.clearCache()
         assertFalse(repo.publicar(viejaDeA, "A", lista("vieja de A")))
     }
+
+    @Test fun `hz9520ac8a D4 la lista de la caja nunca trae un premio de referidos, aunque venga de una copia vieja`() {
+        assertTrue(Discount(id = "promo", name = "promo", value = 5.0).esDeLaListaGeneral)
+        assertFalse(Discount(id = "p", name = "p", value = 5.0, source = "REFERRAL_TIER").esDeLaListaGeneral)
+        assertFalse(Discount(id = "apagado", name = "a", value = 5.0, active = false).esDeLaListaGeneral)
+    }
 }
+

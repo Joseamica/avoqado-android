@@ -74,7 +74,26 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     private val secure: SecureStorage, private val outbox: SyncOutbox, private val drawer: CashDrawerRepository,
     private val terminal: TerminalPaymentService, private val role: RoleManager, private val printer: PrinterService,
     private val monitor: ConnectivityMonitor, private val settings: TpvSettingsRepository,
-    private val customers: CustomersRepository, private val tenders: TenderTypeRepository) : ViewModel() {
+    private val customers: CustomersRepository, private val tenders: TenderTypeRepository,
+    /**
+     * Task 16 (hz:de3ca3e4:D1): la puerta de la caja antes de COBRAR la diferencia, y la gaveta por la caja con que se abrió el cambio.
+     * Default null = sin puerta (pruebas que arman el VM a mano); Hilt y Guice inyectan siempre el singleton.
+     */
+    private val puertaDeLaCaja: com.avoqado.pos.cashdrawer.data.PuertaDelCobro? = null) : ViewModel() {
+    // vc-r4 #2: el efectivo del Cambio va DIRECTO al SERVIDOR: espera a que la apertura de su caja llegue antes de cobrar.
+    private val hojaDeLaCaja = puertaDeLaCaja?.let {
+        com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja(it, viewModelScope, directoAlServidor = true)
+    }
+
+    /** La hoja «Abrir caja «X»» o el aviso «La caja «X» está cerrada…» antes de cobrar la diferencia del cambio. */
+    val puertaDeLaCajaEnPantalla: kotlinx.coroutines.flow.StateFlow<com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado?> =
+        hojaDeLaCaja?.estado ?: MutableStateFlow(null)
+
+    fun abrirCajaDesdeElCambio(fondoCents: Int) { hojaDeLaCaja?.abrir(fondoCents) }
+
+    /** Cerrar la hoja o el aviso: el cambio se queda en la elección de pago, sin nada guardado ni mandado. */
+    fun cerrarPuertaDeLaCaja() { hojaDeLaCaja?.descartar() }
+
     private val submission = ExchangeSubmission(repository, store)
     private val card = ExchangeCardCharge(terminal, submission)
     val state = submission.state
@@ -103,6 +122,9 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     private var transaction: Transaction? = null
     private var actorName = ""
     private var openJob: Job? = null
+    /** Varias cajas: la caja del aparato al abrir el cambio, como viaja en `cajaDelCobro`. */
+    internal var cajaDelCambio: String? = null
+        private set
     private var generation = 0L
 
     fun open(sale: Transaction, force: Boolean = false) {
@@ -111,6 +133,8 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
         val turn = ++generation
         val capturedVenue = secure.venueId
         transaction = sale; venue = secure.venueId; actor = secure.userId
+        // Varias cajas (vc-r3 #1): la caja del aparato se congela al ABRIR el cambio; el sondeo no la mueve a media venta.
+        cajaDelCambio = runCatching { drawer.cajaDelAparato()?.paraElCobro?.takeIf { it.isNotBlank() } }.getOrNull()
         actorName = listOfNotNull(secure.userFirstName, secure.userLastName).joinToString(" ")
         _ready.value = false
         _message.value = null; _draft.value = null; _terminals.value = emptyList()
@@ -223,6 +247,27 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
         val asSeen = option.method == "TENDER" && option.tenderTypeId != null && option.tenderRevision != null &&
             value.settlement.kind == "COLLECT"
         if (!allowed() || option.disabledReason != null || (option !in options(value) && !asSeen)) return
+        // Task 16: COBRAR la diferencia es un cobro del POS: pasa por la puerta de la caja ANTES de guardar o mandar nada. Devolver
+        // (PAYOUT) es un reembolso y no se frena; un cambio parejo no mueve dinero.
+        val hoja = hojaDeLaCaja
+        if (hoja != null && value.settlement.kind == "COLLECT") {
+            if (_busy.value) return
+            _busy.value = true
+            viewModelScope.launch {
+                val pasa = try {
+                    // vc-r3-final #7: la puerta revisa la caja con que EMPEZÓ el Cambio ([cajaDelCambio]), la misma que lee cada envío.
+                    hoja.revisarConLaCaja(value to option, cajaDelCambio) { choose(option) } != null
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { true }
+                finally { _busy.value = false }
+                if (pasa && _draft.value === value) elegir(value, option)
+            }
+            return
+        }
+        elegir(value, option)
+    }
+
+    private fun elegir(value: ExchangeDraft, option: ExchangeSettlementOption) {
         perform {
             if (option.method == "CARD_TERMINAL") {
                 when (val list = terminal.fetchOnlineTerminals()) {
@@ -248,10 +293,18 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     private suspend fun send(value: ExchangeDraft, option: ExchangeSettlementOption?, terminalId: String? = null) {
         if (!allowed()) return
         val session = if (option?.method == "CASH") {
-            val opened = try { drawer.getOpenSession() }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { null }
-            opened?.takeIf { it.venueId == venue && it.status == "OPEN" && it.id.matches(Regex("c[a-z0-9]{24}")) }?.id
+            if (puertaDeLaCaja != null) {
+                // Sección 2 (Task 16): la gaveta de la caja con que se ABRIÓ el cambio, no la actual del aparato.
+                val vigente = try { puertaDeLaCaja.sesionDelCobro(cajaDelCambio) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+                vigente?.takeIf { it.matches(Regex("c[a-z0-9]{24}")) }
+            } else {
+                val opened = try { drawer.getOpenSession() }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+                opened?.takeIf { it.venueId == venue && it.status == "OPEN" && it.id.matches(Regex("c[a-z0-9]{24}")) }?.id
+            }
         } else null
         if (!allowed()) return
         val settlement = ExchangeSettlementInput(value.settlement.kind, option?.method,
@@ -260,7 +313,7 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
             option?.tenderTypeId?.takeIf { option.method == "TENDER" }, option?.tenderRevision?.takeIf { option.method == "TENDER" })
         val label = option?.label?.takeIf { option.method == "TENDER" }
         val pending = PendingExchange(requireNotNull(venue), value.originalPaymentId, transaction!!.orderNumber.orEmpty(), actorName,
-            freezeExchange(value, settlement, requireNotNull(actor), outbox.deviceId, Instant.now().toString()), tenderLabel = label)
+            freezeExchange(value, settlement, requireNotNull(actor), outbox.deviceId, Instant.now().toString(), cajaDelCambio), tenderLabel = label)
         _draft.value = null; _terminals.value = emptyList()
         tenderLabel = label
         submission.submit(pending)

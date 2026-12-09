@@ -91,6 +91,18 @@ data class WalletScanResponse(
      * caja: no decide por su cuenta y deja el aviso de siempre. Ver [ventaCalifica].
      */
     val earnRule: ReglaDeSello? = null,
+    /**
+     * hz:9520ac8a:D4 · B, aditivo: lo de su ficha, leído con la misma regla que «Clientes». Con [FichaDelEscaneo] la caja elige a la
+     * clienta como desde la lista (su descuento, o `null` = ya no tiene y se quita). Sin ella (servidor viejo o no se pudo leer), la caja
+     * conserva lo que ya sabía de ESA clienta.
+     */
+    val ficha: FichaDelEscaneo? = null,
+)
+
+/** hz:9520ac8a:D4 · B: la parte de la ficha que viaja al escanear la tarjeta. */
+@Serializable
+data class FichaDelEscaneo(
+    val descuentoDelCliente: com.avoqado.pos.customers.data.model.DescuentoDelCliente? = null,
 )
 
 /**

@@ -156,6 +156,8 @@ object ReceiptLayoutInterpreter {
         val valores = listOfNotNull(
             emisor.legalName?.takeIf { it.isNotEmpty() },
             emisor.rfc?.takeIf { it.isNotEmpty() }?.let { "${L.RFC} $it" },
+            // hz:41d22374:D3 (CFF 29-A fr. I): debajo del RFC; sin dato no sale «Régimen:» vacío.
+            emisor.regimenFiscal?.takeIf { it.isNotEmpty() }?.let { "${L.REGIMEN} $it" },
             emisor.lugarExpedicion?.takeIf { it.isNotEmpty() }?.let { "${L.LUGAR_EXPEDICION} $it" },
         )
         return valores.flatMap { v -> T.wrap(T.force(v), width).map { text(it, block.align) } }

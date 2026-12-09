@@ -785,6 +785,13 @@ internal fun descuentoDeCuentaRestaurado(guardado: Discount?, catalogoVivo: Map<
         } ?: g
     }
 
+/** hz:9520ac8a:D4 · B: el permiso con que el SERVIDOR manda la ficha al escanear (el mismo de «Clientes»). */
+const val PERMISO_VER_CLIENTES = "customers:read"
+
+/** hz:9520ac8a:D4 · B: lo que dice el aviso cuando la tarjeta se leyó sin su ficha. */
+fun textoFichaSinLeer(nombre: String?): String =
+    "No se pudo consultar el descuento de ${nombreParaElDescuento(nombre)}. Para ponerlo, toca su nombre arriba del carrito › «Cambiar cliente» y elígelo otra vez."
+
 /** El permiso que pide el descuento del cliente (y su PIN). */
 const val PERMISO_DESCUENTO_DEL_CLIENTE = "discounts:apply"
 
@@ -3539,12 +3546,42 @@ class CartViewModel @Inject constructor(
     fun setSelectedCustomer(customer: com.avoqado.pos.customers.data.model.Customer) =
         elegirCliente(customer.id, customer.fullName, customer.descuentoDelCliente, traeSuDescuento = true)
 
+    /**
+     * hz:9520ac8a:D4 · B: la tarjeta escaneada con su ficha leída: como desde «Clientes», su descuento (o su `null`) manda aunque sea el
+     * mismo cliente (C10).
+     */
+    fun setSelectedCustomerConSuFicha(
+        customerId: String,
+        customerName: String?,
+        descuentoDelCliente: com.avoqado.pos.customers.data.model.DescuentoDelCliente?,
+    ) = elegirCliente(customerId, customerName, descuentoDelCliente, traeSuDescuento = true)
+
+    /**
+     * hz:9520ac8a:D4 · B (Codex B r3 #4): la tarjeta se leyó pero su ficha no (la consulta falló o tardó): la clienta queda ligada sin su
+     * descuento, y la cajera lo sabe.
+     */
+    fun avisarFichaSinLeer(nombre: String?) {
+        // Sin «ver clientes» el SERVIDOR no manda la ficha a propósito (B r3 #3): no es que fallara, no se avisa.
+        if (!com.avoqado.pos.core.domain.RoleManager(secureStorage).hasVenuePermission(PERMISO_VER_CLIENTES)) return
+        // Codex B r5 #3: con una venta a medias (su orden ya decidió el descuento) o cobrando una mesa, elegirla otra vez no cambia
+        // nada: el aviso mandaría a hacer pasos que no sirven.
+        if (hayVentaAMedias() || cobrandoUnaMesa()) return
+        _avisoDeDescuento.value = textoFichaSinLeer(nombre)
+    }
+
     /** Tarjeta escaneada, alta nueva, quitar al cliente: sin descuento, el MISMO cliente conserva el que ya se sabía. */
     fun setSelectedCustomer(
         customerId: String?,
         customerName: String? = null,
         descuentoDelCliente: com.avoqado.pos.customers.data.model.DescuentoDelCliente? = null,
     ) = elegirCliente(customerId, customerName, descuentoDelCliente, traeSuDescuento = false)
+
+    /**
+     * hz:9520ac8a:D4 · B (Codex B r4 #1): sube con CADA elección de cliente (aunque repita los mismos datos). Una tarjeta que se leyó antes
+     * de la última elección ya es vieja: no se aplica nada de ella.
+     */
+    @Volatile var revisionDeCliente: Long = 0L
+        private set
 
     private fun elegirCliente(
         customerId: String?,
@@ -3553,6 +3590,7 @@ class CartViewModel @Inject constructor(
         traeSuDescuento: Boolean,
     ) {
         if (cobroLoImpide()) return
+        revisionDeCliente++
         val anterior = _selectedCustomer.value
         val previous = anterior?.id
         val id = customerId?.trim()?.takeIf { it.isNotEmpty() }

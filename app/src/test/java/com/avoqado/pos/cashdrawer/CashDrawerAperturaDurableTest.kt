@@ -1,11 +1,13 @@
 package com.avoqado.pos.cashdrawer
 
+import com.avoqado.pos.cashdrawer.data.AperturaNoGuardada
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.CODIGO_CAJA_YA_ABIERTA
 import com.avoqado.pos.cashdrawer.data.CODIGO_CIERRE_EN_PROCESO
 import com.avoqado.pos.cashdrawer.data.DesenlaceDeLaApertura
 import com.avoqado.pos.cashdrawer.data.DestinoDeLaOperacion
 import com.avoqado.pos.cashdrawer.data.MOTIVO_CAJA_NO_REGISTRADA
+import com.avoqado.pos.cashdrawer.data.NO_SE_GUARDO_LA_APERTURA
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
 import com.avoqado.pos.cashdrawer.data.clasificarApertura
 import com.avoqado.pos.cashdrawer.data.clasificarRespuestaDelServer
@@ -179,12 +181,13 @@ class CashDrawerAperturaDurableTest {
     }
 
     /**
-     * 🔴 Y una cola ILEGIBLE no puede impedir que la apertura se intente. El disparo pasa por el
-     * replay para respetar el orden (C1), pero la intención del cajero no puede depender de que
-     * una lectura de disco funcione: el almacén de este test no recuerda nada.
+     * 🔴 Y una cola que NO RECUERDA la apertura ya no abre la caja (cambia a propósito, hz:de3ca3e4:D1, Codex r2 #7 del plan).
+     * Antes se intentaba igual con un POST de más; si tampoco había red quedaba una caja local que el servidor nunca iba a
+     * conocer y sus cobros salían sin turno. Ahora la cajera ve «No se pudo guardar la apertura. Intenta de nuevo.», no hay
+     * fila local y no sale nada a la red. `OpenSessionFailStopTest` cubre el `commit()` en false; aquí, la relectura vacía.
      */
     @Test
-    fun `con la cola ilegible la apertura se intenta igual`() = runTest {
+    fun `con la cola que no recuerda la apertura no se abre la caja y lo dice`() = runTest {
         val st = mockk<SecureStorage>(relaxed = true).also {
             every { it.venueId } returns VENUE_ID
             every { it.userId } returns "staff-1"
@@ -194,10 +197,12 @@ class CashDrawerAperturaDurableTest {
         val llamadas = mutableListOf<LlamadaCapturada>()
         val repo = repo(st, clienteConCodigos("/cash-drawer/open" to (201 to sesionJson("srv-1")), capturadas = llamadas), dao)
 
-        val sesion = repo.openSession(200_000)
+        val error = runCatching { repo.openSession(200_000) }.exceptionOrNull()
 
-        assertTrue("la apertura ni siquiera se intentó: $llamadas", llamadas.any { it.path.endsWith("/open") })
-        assertEquals("srv-1", sesion.id)
+        assertTrue("debía decir que no se guardó, fue: $error", error is AperturaNoGuardada)
+        assertEquals(NO_SE_GUARDO_LA_APERTURA, error?.message)
+        assertTrue("la apertura salió a la red sin estar en la cola: $llamadas", llamadas.none { it.path.endsWith("/open") })
+        assertNull("quedó una caja local sin su apertura en la cola", dao.getOpenSession(VENUE_ID, null))
     }
 
     // MARK: - 2. El orden del replay, y la apertura como barrera

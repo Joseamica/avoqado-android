@@ -69,9 +69,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.cashdrawer.data.LlegoDespues
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerStatus
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Error
@@ -256,6 +258,9 @@ private fun TabletCashDrawerLayout(
             efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
             cerrando = viewModel.cerrandoCaja.collectAsState().value,
             preferencias = preferenciasDelCierre,
+            actividadDeOtrosAparatos = androidx.compose.runtime.produceState(emptyList<String>()) {
+                value = viewModel.actividadDeOtrosAparatos()
+            }.value,
             onConfirm = { actualCents, note, fondoCents ->
                 scope.launch {
                     // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no
@@ -296,13 +301,17 @@ private fun CorteDeCajaEnPantalla(
     val caja = corte.caja
     val tenderBreakdown by viewModel.tenderBreakdown.collectAsState()
     LaunchedEffect(caja.id, caja.closedAt) {
-        viewModel.loadTenderBreakdown(caja.openedAt, caja.closedAt ?: System.currentTimeMillis())
+        viewModel.loadTenderBreakdown(caja.openedAt, caja.closedAt ?: System.currentTimeMillis(), caja.id)
     }
     // D68 #13: si el corte se abrió sin red, al volver la red se pide el desglose otra vez (sólo si falta).
     val enLineaDelCorte by viewModel.enLinea.collectAsState()
     LaunchedEffect(caja.id, enLineaDelCorte) {
-        if (enLineaDelCorte) viewModel.recargarDesgloseSiFalta(caja.openedAt, caja.closedAt ?: System.currentTimeMillis())
+        if (enLineaDelCorte) viewModel.recargarDesgloseSiFalta(caja.openedAt, caja.closedAt ?: System.currentTimeMillis(), caja.id)
+        viewModel.redDelCorteCambio(caja.id, enLineaDelCorte, cerrada = caja.status == CashDrawerStatus.CLOSED.name)
     }
+    val cargandoLlegoDespues by viewModel.cargandoLlegoDespues.collectAsState()
+    val masLlegoDespues by viewModel.masLlegoDespues.collectAsState()
+    val llegoDespues = corte.llegoDespues?.let { LlegoDespues.enPantalla(it, masLlegoDespues, caja.id) }
     val isPrintingCorte by viewModel.isPrintingCorte.collectAsState()
     DailyReportView(
         session = caja,
@@ -315,8 +324,13 @@ private fun CorteDeCajaEnPantalla(
         venueName = viewModel.venueName,
         tenderBreakdown = tenderBreakdown,
         isPrinting = isPrintingCorte,
-        onRetryBreakdown = { viewModel.loadTenderBreakdown(caja.openedAt, caja.closedAt ?: System.currentTimeMillis()) },
+        onRetryBreakdown = { viewModel.loadTenderBreakdown(caja.openedAt, caja.closedAt ?: System.currentTimeMillis(), caja.id) },
         sinConfirmar = corte.estado.porConfirmar,
+        firmado = corte.firmaDelServidor,
+        llegoDespues = llegoDespues,
+        llegoDespuesEnElPanel = corte.llegoDespuesEnElPanel,
+        onVerMasLlegoDespues = { corte.llegoDespues?.let { viewModel.verMasLlegoDespues(caja.id, it) } },
+        cargandoLlegoDespues = cargandoLlegoDespues,
         cuentaRecienCerrada = cuentaRecienCerrada,
         puedeRetirar = puedeRetirar,
         cierreRechazado = cuentaRecienCerrada != null && viewModel.cierreRechazado(caja.id),
@@ -616,6 +630,9 @@ private fun PhoneCashDrawerLayout(
             efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
             cerrando = viewModel.cerrandoCaja.collectAsState().value,
             preferencias = preferenciasDelCierre,
+            actividadDeOtrosAparatos = androidx.compose.runtime.produceState(emptyList<String>()) {
+                value = viewModel.actividadDeOtrosAparatos()
+            }.value,
             onConfirm = { actualCents, note, fondoCents ->
                 scope.launch {
                     // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no
@@ -805,7 +822,8 @@ private fun CurrentDrawerContent(
 
     if (session == null) {
         // Empty state
-        EmptyDrawerState(onOpenDrawer = onOpenDrawer)
+        // M2: con el aparato en «Ninguna» no se ofrece «Abrir caja» (abriría la principal en el servidor y aquí no se vería).
+        EmptyDrawerState(onOpenDrawer = onOpenDrawer.takeUnless { viewModel.aparatoEnNinguna })
     } else {
         // Open drawer view
         OpenDrawerContent(
@@ -832,7 +850,7 @@ private fun CurrentDrawerContent(
 // MARK: - Empty State
 
 @Composable
-private fun EmptyDrawerState(onOpenDrawer: () -> Unit) {
+private fun EmptyDrawerState(onOpenDrawer: (() -> Unit)?) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -854,26 +872,32 @@ private fun EmptyDrawerState(onOpenDrawer: () -> Unit) {
         )
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
         Text(
-            text = "Abre un turno de caja para comenzar a registrar movimientos de efectivo.",
+            text = if (onOpenDrawer == null) {
+                "Este aparato está en «Ninguna»: no pide caja; su efectivo sólo sale en «Cierre del día»."
+            } else {
+                "Abre un turno de caja para comenzar a registrar movimientos de efectivo."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
-        Button(
-            onClick = onOpenDrawer,
-            shape = RoundedCornerShape(50),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ),
-            modifier = Modifier.height(48.dp),
-        ) {
-            Text(
-                text = "Abrir caja",
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
+        if (onOpenDrawer != null) {
+            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+            Button(
+                onClick = onOpenDrawer,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier.height(48.dp),
+            ) {
+                Text(
+                    text = "Abrir caja",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
     }
 }

@@ -48,7 +48,7 @@ class CashDrawerSessionPromotionTest {
     @Test
     fun `abrir la caja con red deja UNA sola sesion, con el id del server`() = runTest {
         val dao = FakeCashDrawerDao()
-        val repo = cashDrawerRepo(dao, cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)))
+        val repo = cashDrawerRepo(dao, cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)), secureStorage = cashDrawerSecureStorageConCola())
 
         repo.openSession(FONDO_CENTS)
 
@@ -66,7 +66,7 @@ class CashDrawerSessionPromotionTest {
     @Test
     fun `abrir la caja SIN red sigue funcionando`() = runTest {
         val dao = FakeCashDrawerDao()
-        val repo = cashDrawerRepo(dao, cashDrawerClient()) // nada responde
+        val repo = cashDrawerRepo(dao, cashDrawerClient(), secureStorage = cashDrawerSecureStorageConCola()) // nada responde
 
         val sesion = repo.openSession(FONDO_CENTS)
 
@@ -83,7 +83,7 @@ class CashDrawerSessionPromotionTest {
     @Test
     fun `la caja abierta sin red se promueve al reconectar y sigue habiendo UNA`() = runTest {
         val dao = FakeCashDrawerDao()
-        val sinRed = cashDrawerRepo(dao, cashDrawerClient())
+        val sinRed = cashDrawerRepo(dao, cashDrawerClient(), secureStorage = cashDrawerSecureStorageConCola())
         val local = sinRed.openSession(FONDO_CENTS)
 
         val conRed = cashDrawerRepo(dao, cashDrawerClient("/cash-drawer/current" to sesionJson("srv-1", aperturaDelServer)))
@@ -139,7 +139,7 @@ class CashDrawerSessionPromotionTest {
     @Test
     fun `el esperado del corte CUADRA con lo que dice el server`() = runTest {
         val dao = FakeCashDrawerDao()
-        val alAbrir = cashDrawerRepo(dao, cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)))
+        val alAbrir = cashDrawerRepo(dao, cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)), secureStorage = cashDrawerSecureStorageConCola())
         alAbrir.openSession(FONDO_CENTS)
         alAbrir.addCashSale(VENTA_CENTS, "order-9") // el POS pinta la venta al instante
 
@@ -210,7 +210,7 @@ class CashDrawerSessionPromotionTest {
     @Test
     fun `un retiro confirmado por el server no se cuenta dos veces`() = runTest {
         val dao = FakeCashDrawerDao()
-        val abrir = cashDrawerRepo(dao, cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)))
+        val abrir = cashDrawerRepo(dao, cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)), secureStorage = cashDrawerSecureStorageConCola())
         abrir.openSession(FONDO_CENTS)
 
         val retirar = cashDrawerRepo(
@@ -253,7 +253,7 @@ class CashDrawerSessionPromotionTest {
                 super.deleteEvent(eventId)
             }
         }
-        cashDrawerRepo(dao, cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer))).openSession(FONDO_CENTS)
+        cashDrawerRepo(dao, cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)), secureStorage = cashDrawerSecureStorageConCola()).openSession(FONDO_CENTS)
 
         dao.falla = true
         val resp = "{\"success\":true,\"data\":" + eventoJson("srv-ev-retiro", "PAY_OUT", "50.00", note = "Propinas") + "}"
@@ -271,7 +271,7 @@ class CashDrawerSessionPromotionTest {
     @Test
     fun `un retiro que el server aun no conoce NO se borra al sincronizar`() = runTest {
         val dao = FakeCashDrawerDao()
-        val abrir = cashDrawerRepo(dao, cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)))
+        val abrir = cashDrawerRepo(dao, cashDrawerClient("/cash-drawer/open" to sesionJson("srv-1", aperturaDelServer)), secureStorage = cashDrawerSecureStorageConCola())
         abrir.openSession(FONDO_CENTS)
 
         val sinRed = cashDrawerRepo(dao, cashDrawerClient(), secureStorage = cashDrawerSecureStorageConCola()) // el POST del retiro no sale

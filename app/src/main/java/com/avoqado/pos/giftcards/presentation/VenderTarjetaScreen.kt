@@ -48,6 +48,13 @@ fun VenderTarjetaScreen(
     var montos by rememberSaveable { mutableStateOf(listOf("")) }
     val invalidos = form.invalidos(ajustes)
     LaunchedEffect(viewModel, venueId) { viewModel.alAbrir(venueId, ajustes) }
+    // Task 16 (hz:de3ca3e4:D1): la puerta de la caja antes de crear la venta.
+    val puertaDeLaCaja by viewModel.puertaDeLaCajaEnPantalla.collectAsState()
+    com.avoqado.pos.cashdrawer.presentation.PuertaDeLaCajaUi(
+        estado = puertaDeLaCaja,
+        onAbrir = viewModel::abrirCajaDesdeLaVenta,
+        onCerrar = viewModel::cerrarPuertaDeLaCaja,
+    )
     LaunchedEffect(estado) {
         when (val e = estado) {
             is VenderTarjetaViewModel.Estado.Cobro -> cuenta = e.orderId
