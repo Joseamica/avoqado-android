@@ -102,7 +102,12 @@ class PaginaDelLectorViewModelTest {
     private val escucha =
         EscuchaDelDedo(lector, comparador, huellas, sinc, reloj = { 0L }, alcance = alcance, trabajo = EmptyCoroutineContext)
     private var enLinea = true
-    private val conectividad = mockk<ConnectivityMonitor>().also { every { it.isOnline() } answers { enLinea } }
+    /** El aparato tiene red (WiFi o cable), conteste o no el SERVIDOR. */
+    private var redDelAparato = true
+    private val conectividad = mockk<ConnectivityMonitor>().also {
+        every { it.isOnline() } answers { enLinea }
+        every { it.isConnected } answers { MutableStateFlow(redDelAparato) }
+    }
     private val autorizaciones = mockk<PermissionOverrideRepository>().also {
         coEvery { it.requestToken(any(), any(), any(), any(), any()) } returns OverrideResult.Granted("tok", "Gerente", "sv-gerente")
     }
@@ -358,6 +363,7 @@ class PaginaDelLectorViewModelTest {
     }
 
     @Test fun `sin red al guardar, Reintentar manda la misma llave y plantillas sin pedir el dedo`() {
+        redDelAparato = false
         coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } returnsMany listOf(RespuestaDactilar.SinRed, Bien(guardada))
         descargas += { lista(6, huella("uno", "Uno Prueba", dedo = 7)); true }
         hastaLasTomas()
@@ -371,6 +377,19 @@ class PaginaDelLectorViewModelTest {
         assertEquals(PasoDelLector.Listo("Uno Prueba"), paso)
         coVerify(exactly = 2) { repo.guardarAlta(v1, "llave-1", List(ParametrosDactilares.TOMAS) { p(7) }, 0) }
         assertEquals("no pidió el dedo otra vez", ParametrosDactilares.TOMAS, lector.tomas.get())
+    }
+
+    @Test fun `con la red bien y el SERVIDOR sin contestar dice No se pudo guardar e Intenta otra vez, con Reintentar`() {
+        // Sesión del dedo (9-dic, paso 9): con el SERVIDOR colgado y el WiFi bien decía «revisa el internet».
+        coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } returnsMany listOf(RespuestaDactilar.SinRed, Bien(guardada))
+        descargas += { lista(6, huella("uno", "Uno Prueba", dedo = 7)); true }
+        hastaLasTomas()
+        seisTomas()
+
+        assertEquals(PasoDelLector.Error("No se pudo guardar. Intenta otra vez.", puedeReintentar = true), paso)
+
+        vm.reintentar()
+        assertEquals(PasoDelLector.Listo("Uno Prueba"), paso)
     }
 
     @Test fun `doble toque en Reintentar manda un POST`() {
@@ -778,7 +797,7 @@ class PaginaDelLectorViewModelTest {
         coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } returns RespuestaDactilar.SinRed
         hastaLasTomas()
         seisTomas()
-        assertEquals(PasoDelLector.Error(TextosDelLector.SIN_RED_AL_GUARDAR, puedeReintentar = true), paso)
+        assertEquals(PasoDelLector.Error(TextosDelLector.NO_SE_PUDO_GUARDAR, puedeReintentar = true), paso)
 
         pasaElTiempo(ParametrosDactilares.PLAZO_DEL_ALTA_MS)
         vm.reintentar()
@@ -810,7 +829,7 @@ class PaginaDelLectorViewModelTest {
         coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } returns RespuestaDactilar.SinRed
         hastaLasTomas()
         seisTomas()
-        assertEquals(PasoDelLector.Error(TextosDelLector.SIN_RED_AL_GUARDAR, puedeReintentar = true), paso)
+        assertEquals(PasoDelLector.Error(TextosDelLector.NO_SE_PUDO_GUARDAR, puedeReintentar = true), paso)
         descargas += {
             assertFalse("PIN y plantillas fuera antes de preguntar", vm.algoDeLaAltaEnMemoria())
             lista(1, huella("uno", "Uno Prueba", dedo = 7))   // con «rev-uno», la revisión de la llave

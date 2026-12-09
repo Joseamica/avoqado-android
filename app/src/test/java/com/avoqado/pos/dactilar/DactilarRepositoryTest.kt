@@ -159,6 +159,23 @@ class DactilarRepositoryTest {
 
     // -- lo que manda --
 
+    @Test fun `guardarAlta se rinde rapido con el SERVIDOR colgado aunque el cliente espere 30 s`() = runBlocking {
+        // Sesión del dedo (9-dic, paso 9): «Guardando…» esperó ~30 s. Como la ruta del dinero: 15 s en total y «Reintentar» (la misma
+        // llave: el SERVIDOR contesta lo guardado si ya llegó).
+        assertEquals(15_000L, DactilarRepository.PLAZO_DE_GUARDAR_MS)
+        val corto = DactilarRepository(s.api(coordinador, plazoSeg = 30), almacen, plazoDeGuardarMs = 500) { sesion }
+        activada()
+        s.contesta(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+
+        val desde = System.nanoTime()
+        val r = corto.guardarAlta(v1, "llave", listOf("AQ=="), 0)
+        val tardo = (System.nanoTime() - desde) / 1_000_000
+
+        assertEquals(SinRed, r)
+        assertTrue("se rindió a los $tardo ms", tardo < 3_000)
+        assertEquals("salió una vez", "/api/v1/mobile/venues/v1/dactilar/altas/guardar", s.pedido().path)
+    }
+
     @Test fun `guardarAlta manda la llave y las plantillas tal cual`() = runBlocking {
         activada()
         s.contesta(

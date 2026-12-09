@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import retrofit2.Response
@@ -128,11 +129,13 @@ private class ErrorDelServidor(val message: String? = null, val code: String? = 
 class DactilarRepository internal constructor(
     private val api: ApiService,
     private val almacen: AlmacenDactilar,
+    /** Lo más que espera [guardarAlta] (las pruebas lo acortan). */
+    private val plazoDeGuardarMs: Long = PLAZO_DE_GUARDAR_MS,
     /** La sucursal de la sesión ahora: una respuesta de otra sucursal no escribe nada (Codex windows r1 #4). */
     private val sucursalDeLaSesion: () -> String?,
 ) {
     @Inject
-    constructor(api: ApiService, almacen: AlmacenDactilar, sesion: SecureStorage) : this(api, almacen, { sesion.venueId })
+    constructor(api: ApiService, almacen: AlmacenDactilar, sesion: SecureStorage) : this(api, almacen, PLAZO_DE_GUARDAR_MS, { sesion.venueId })
 
     private val _caja = MutableStateFlow<EstadoDeLaCaja>(EstadoDeLaCaja.Desconocida)
     val caja: StateFlow<EstadoDeLaCaja> = _caja.asStateFlow()
@@ -204,13 +207,17 @@ class DactilarRepository internal constructor(
         api.empezarAltaDactilar(venueId, it, override, EmpezarAltaBody(staffVenueId, pin, permiso.version, permiso.sha256))
     }
 
-    /** Reintentar con la misma [llave] y las mismas [plantillas] es seguro: si ya se guardó, contesta lo guardado. */
+    /**
+     * Reintentar con la misma [llave] y las mismas [plantillas] es seguro: si ya se guardó, contesta lo guardado. Por eso se rinde rápido
+     * como la ruta del dinero (regla offline §2.5): a los [plazoDeGuardarMs] sin respuesta es [RespuestaDactilar.SinRed] y la página
+     * ofrece «Reintentar» (sesión del dedo, 9-dic: «Guardando…» esperaba ~30 s con el SERVIDOR colgado).
+     */
     suspend fun guardarAlta(
         venueId: String,
         llave: String,
         plantillas: List<String>,
         versionComparada: Int,
-    ): RespuestaDactilar<AltaGuardada> = llamar(venueId) {
+    ): RespuestaDactilar<AltaGuardada> = llamar(venueId, plazoMs = plazoDeGuardarMs) {
         api.guardarAltaDactilar(venueId, it, GuardarAltaBody(llave, ParametrosDactilares.FORMATO, plantillas, versionComparada))
     }
 
@@ -225,17 +232,28 @@ class DactilarRepository internal constructor(
 
     // MARK: - Una sola puerta para las siete rutas
 
-    /** [peticion] recibe el secreto de la caja (null al activar, o si esta caja no tiene uno). */
+    /**
+     * [peticion] recibe el secreto de la caja (null al activar, o si esta caja no tiene uno). Con [plazoMs], lo que tarde más es
+     * [RespuestaDactilar.SinRed] (la petición se cancela; sólo para rutas que se pueden repetir sin daño).
+     */
     private suspend fun <T> llamar(
         venueId: String,
         mandarSecreto: Boolean = true,
+        plazoMs: Long? = null,
         peticion: suspend (String?) -> Response<T>,
     ): RespuestaDactilar<T> {
         val disponible = almacen.disponible
         val epoca = almacen.epoca()   // DESPUÉS de mirar si está disponible: abrir el archivo puede subirla
         val secreto = if (mandarSecreto) secreto(venueId) else null
         val respuesta = try {
-            peticion(secreto)
+            if (plazoMs == null) {
+                peticion(secreto)
+            } else {
+                withTimeoutOrNull(plazoMs) { peticion(secreto) } ?: run {
+                    Log.w(TAG, "Huella sin respuesta del SERVIDOR en $plazoMs ms")
+                    return RespuestaDactilar.SinRed
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -300,6 +318,9 @@ class DactilarRepository internal constructor(
             "SIN_ALMACEN",
             "No pude guardar las huellas en esta computadora. Mientras, entren con su PIN.",
         )
+
+        /** Como la ruta del dinero: 15 s en total (regla offline §2.5). */
+        const val PLAZO_DE_GUARDAR_MS = 15_000L
 
         private const val TEXTO_GENERICO = "No se pudo completar. Intenta otra vez."
         private const val TAG = "DactilarRepository"

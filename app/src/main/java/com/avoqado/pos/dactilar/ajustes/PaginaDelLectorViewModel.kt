@@ -681,8 +681,11 @@ class PaginaDelLectorViewModel internal constructor(
             }
             r is RespuestaDactilar.SinRed && a.vencida -> vencio(a)   // venció mientras se guardaba
             r is RespuestaDactilar.Rechazo && r.code == HUELLA_LLAVE -> vencio(a, r.mensaje)
-            r is RespuestaDactilar.SinRed ->   // también HUELLA_REINTENTA: con la misma llave es seguro
-                _estado.update { it.copy(paso = PasoDelLector.Error(TextosDelLector.SIN_RED_AL_GUARDAR, puedeReintentar = true)) }
+            r is RespuestaDactilar.SinRed -> {   // también HUELLA_REINTENTA: con la misma llave es seguro
+                // «revisa el internet» sólo si el aparato no tiene red; con red, el SERVIDOR no contestó (sesión del dedo, 9-dic).
+                val texto = if (conectividad.isConnected.value) TextosDelLector.NO_SE_PUDO_GUARDAR else TextosDelLector.SIN_RED_AL_GUARDAR
+                _estado.update { it.copy(paso = PasoDelLector.Error(texto, puedeReintentar = true)) }
+            }
             r is RespuestaDactilar.SinPermiso -> {
                 forzarAutorizacion = true
                 terminarConError(TextosDelLector.AUTORIZACION_VENCIDA)
