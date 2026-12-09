@@ -5,11 +5,17 @@ import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.LlegoDespues
 import com.avoqado.pos.cashdrawer.data.LlegoDespuesGuardado
 import com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues
+import com.avoqado.pos.cashdrawer.data.MAPA_DE_LLEGO_DESPUES
 import com.avoqado.pos.cashdrawer.data.MovimientoQueLlegoDespues
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.printing.data.model.PaperWidth
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -349,76 +355,7 @@ class LlegoDespuesTest {
         assertTrue(repo.corteDe("srv-1")!!.firmaDelServidor)
     }
 
-    // Codex v12 clientes r1 #2: un corte que ya salió de los 20 del historial también recibe lo que llegó tarde al abrirlo.
-    @Test
-    fun `P1 abrir un corte viejo con red trae su Llego despues aunque no venga en el historial`() = runTest {
-        val dao = daoConLaCajaFirmada()
-        val almacen = AlmacenDelCierre()
-        val llamadas = mutableListOf<LlamadaCapturada>()
-        val rutas = mutableMapOf(
-            "/cash-drawer/history?sesionId=srv-1" to (200 to historial("[${renglon("PAY_OUT", "-50", "loc-retiro")}]", null, "-50", "50")),
-        )
-        val repo = cashDrawerRepo(dao, clienteDelCierre(llamadas) { rutas }, secureStorage = almacen.st)
-        assertNull("antes de abrirlo no hay nada guardado", repo.corteDe("srv-1")!!.llegoDespues)
-
-        assertTrue(repo.refrescarLlegoDespues("srv-1"))
-
-        val corte = repo.corteDe("srv-1")!!
-        assertEquals(listOf(-5_000), corte.llegoDespues!!.movimientos.map { it.montoCents })
-        assertFalse("el retiro tardío sale del corte", corte.movimientos.any { it.id == "srv-retiro-tarde" })
-        assertEquals("sólo esa caja, una petición", 1, llamadas.size)
-
-        rutas.clear() // sin red: se queda lo guardado
-        assertFalse(repo.refrescarLlegoDespues("srv-1"))
-        assertEquals(1, repo.corteDe("srv-1")!!.llegoDespues!!.movimientos.size)
-    }
-
-    // Codex v12 clientes r2 B2: una lectura dirigida a la vez por caja; una respuesta vieja nunca pisa a una nueva.
-    @Test
-    fun `abrir el mismo corte dos veces a la vez hace una sola lectura`() = runTest {
-        val dao = daoConLaCajaFirmada()
-        val almacen = AlmacenDelCierre()
-        val llamadas = java.util.Collections.synchronizedList(mutableListOf<LlamadaCapturada>())
-        val entro = java.util.concurrent.CountDownLatch(1)
-        val suelta = java.util.concurrent.CountDownLatch(1)
-        val respuesta = mapOf("/cash-drawer/history?sesionId=srv-1" to (200 to historial("[]", null, "0", "0")))
-        val repo = cashDrawerRepo(dao, clienteDelCierre(llamadas) {
-            entro.countDown()
-            suelta.await(2, java.util.concurrent.TimeUnit.SECONDS)
-            respuesta
-        }, secureStorage = almacen.st)
-
-        val primera = async(kotlinx.coroutines.Dispatchers.Default) { repo.refrescarLlegoDespues("srv-1") }
-        assertTrue(entro.await(5, java.util.concurrent.TimeUnit.SECONDS))
-        val segunda = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { repo.refrescarLlegoDespues("srv-1") }
-        suelta.countDown()
-
-        assertFalse("la segunda no sale mientras la primera sigue", segunda)
-        assertTrue(primera.await())
-        assertEquals(1, llamadas.size)
-    }
-
-    // Codex v12 clientes r2 B3: el conteo corregido en el panel y su «Con lo que llegó después» llegan juntos, nunca de dos versiones.
-    @Test
-    fun `P1 abrir un corte con el conteo corregido trae las cifras oficiales con su bloque`() = runTest {
-        val dao = daoConLaCajaFirmada()
-        val almacen = AlmacenDelCierre()
-        val corregida = sesionCerradaJson(eventosDelCorte, "[${renglon("PAY_OUT", "-50", "loc-retiro")}]", null, "-50", "70")
-            .replace("\"actualAmount\":5280", "\"actualAmount\":5300").replace("\"overShort\":0", "\"overShort\":20")
-        val rutas = mutableMapOf(
-            "/cash-drawer/history?sesionId=srv-1" to (200 to """{"success":true,"sessions":[$corregida]}"""),
-        )
-        val repo = cashDrawerRepo(dao, clienteDelCierre(mutableListOf()) { rutas }, secureStorage = almacen.st)
-
-        assertTrue(repo.refrescarLlegoDespues("srv-1"))
-
-        val corte = repo.corteDe("srv-1")!!
-        assertEquals(530_000, corte.caja.actualAmountCents)
-        assertEquals(2_000, corte.caja.overShortCents)
-        assertEquals(7_000, corte.llegoDespues!!.diferenciaCents)
-    }
-
-    // Codex v12 clientes r2 B4: el bloque (y la frase) vive mientras viva la fila de su caja; se va sólo cuando se va la fila.
+    // Codex v12 clientes r2 B4: el bloque guardado vive mientras viva la fila de su caja (sin recorte a 50).
     @Test
     fun `P1 el bloque guardado no se recorta mientras viva la fila de su caja`() = runTest {
         val dao = daoConLaCajaFirmada()
@@ -442,6 +379,66 @@ class LlegoDespuesTest {
         repo.syncFromApi()
         assertFalse("sin su fila, su bloque se va", almacen.llegoDespues!!.contains("\"srv-o1\""))
         assertTrue(almacen.llegoDespues!!.contains("\"srv-o2\""))
+    }
+
+    // Codex v12 clientes r3 B4: la CAJERA cierra mientras el historial poda. La poda lee las filas vigentes dentro del mismo candado
+    // que escribe el bloque del cierre: nunca usa una lista de cuando la caja seguía abierta para borrar el bloque recién guardado.
+    @Test
+    fun `P1 un cierre a media poda del historial conserva su firma`() = runTest {
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val leyo = CompletableDeferred<Unit>()
+        val sigue = CompletableDeferred<Unit>()
+        val dao = object : FakeCashDrawerDao() {
+            override suspend fun idsDeCajasNoAbiertas(venueId: String): List<String> {
+                val ids = super.idsDeCajasNoAbiertas(venueId)
+                // La poda del historial ya leyó (srv-1 abierta) y se detiene hasta que el cierre haga lo que pueda.
+                if (!leyo.isCompleted && llamadas.any { it.path.endsWith("/history") } && leyo.complete(Unit)) sigue.await()
+                return ids
+            }
+        }.apply {
+            sessions["srv-1"] = caja.copy(status = "OPEN", actualAmountCents = null, overShortCents = null, closedAt = null)
+            events["srv-open"] = eventoLocal("srv-open", "srv-1", CashDrawerEventType.OPEN.name, FONDO_CENTS, createdAt = haceMinutos(600))
+        }
+        val almacen = AlmacenDelCierre()
+        val rutas = mapOf(
+            // `/current` no contesta (500): la sincronización sigue con el historial sin tocar la caja abierta.
+            "/cash-drawer/current" to (500 to """{"success":false}"""),
+            "/cash-drawer/history" to (200 to """{"success":true,"sessions":[]}"""),
+            "/cash-drawer/close" to (200 to """{"success":true,"data":${sesionCerradaJson(eventosDelCorte)}}"""),
+        )
+        val repo = cashDrawerRepo(dao, clienteDelCierre(llamadas) { rutas }, secureStorage = almacen.st)
+
+        val sync = async { repo.syncFromApi() }
+        leyo.await()
+        val cierre = async { repo.closeSession("srv-1", 528_000, null) }
+        // Sin el candado, el cierre termina aquí (fila y bloque); con él, espera a que la poda acabe.
+        withContext(Dispatchers.Default) { withTimeoutOrNull(1_000) { while (!cierre.isCompleted) delay(10) } }
+        sigue.complete(Unit)
+        sync.await()
+        cierre.await()
+
+        assertTrue("el corte recién cerrado conserva «Este corte ya no cambia»", repo.corteDe("srv-1")!!.firmaDelServidor)
+    }
+
+    // Codex v12 clientes r3 B7: cuánto pesa lo guardado. Los ids del corte sí se usan aunque no haya llegado nada tarde (una venta de
+    // este aparato que el SERVIDOR todavía no conoce no entra al corte firmado), así que se guardan. Producción, cortes cerrados en 90
+    // días (8-dic): 12.7 movimientos en promedio, 30 el p90, 44 el p99, ids de 25 caracteres. Si este número cambia, revisa que 1,000
+    // cortes de un día cargado sigan debajo de ~1 MB.
+    @Test
+    fun `lo guardado pesa menos de 1 MB con 1000 cortes de un dia cargado`() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+        fun id(n: Int) = "c" + n.toString().padStart(24, '0')
+        fun bloque(caja: Int, movimientos: Int) =
+            LlegoDespuesGuardado(LoQueLlegoDespues(diferenciaCents = -1_234), (0 until movimientos).map { id(caja * 1_000 + it) })
+
+        val unCorte = json.encodeToString(MAPA_DE_LLEGO_DESPUES, mapOf(id(0) to bloque(0, 13))).length
+        val milCortes = json.encodeToString(
+            MAPA_DE_LLEGO_DESPUES,
+            (0 until 1_000).associate { id(it) to bloque(it, 30) },
+        ).length
+
+        assertEquals("un corte promedio (13 movimientos)", 446, unCorte)
+        assertEquals("1,000 cortes de 30 movimientos (p90)", 921_001, milCortes)
     }
 
     @Test

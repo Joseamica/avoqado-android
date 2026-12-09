@@ -989,9 +989,6 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
-    /** Codex v12 clientes r1 #2: la primera página de «Llegó después» del corte que se abre (sólo esa caja). */
-    suspend fun refrescarLlegoDespues(sessionId: String): Boolean = repository.refrescarLlegoDespues(sessionId)
-
     /** Plan v12 §9: «Última actividad de Barra: 20:45» de las otras cajas calladas, para la hoja de «Cerrar caja». Vacía si falla. */
     suspend fun actividadDeOtrosAparatos(): List<String> = repository.aparatosSinConectar()
 

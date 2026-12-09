@@ -144,19 +144,7 @@ class CorteNoEsperaALosValesTest {
         despachador.scheduler.runCurrent()
     }
 
-    // MARK: - «Llegó después» (Codex v12 clientes r1 #2 y «Ver más»)
-
-    // Codex v12 clientes r2 B2 y B6: imprimir lee sólo lo guardado; no espera la red ni la renovación de la sesión.
-    @Test
-    fun `imprimir el corte no pide el Llego despues a la red`() {
-        coEvery { repo.getEndOfDayDe(VENUE_ID) } returns hoy
-        val vm = vm()
-
-        imprimir(vm)
-
-        assertEquals(1, papeles.size)
-        coVerify(exactly = 0) { repo.refrescarLlegoDespues(any()) }
-    }
+    // MARK: - «Ver más» de «Llegó después»
 
     @Test
     fun `Ver mas se apaga mientras carga y un segundo toque no pide otra pagina`() {

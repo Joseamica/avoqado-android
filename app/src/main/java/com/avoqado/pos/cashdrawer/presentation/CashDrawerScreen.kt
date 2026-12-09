@@ -72,7 +72,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
-import com.avoqado.pos.cashdrawer.data.model.CashDrawerStatus
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Error
@@ -306,10 +305,6 @@ private fun CorteDeCajaEnPantalla(
     val enLineaDelCorte by viewModel.enLinea.collectAsState()
     LaunchedEffect(caja.id, enLineaDelCorte) {
         if (enLineaDelCorte) viewModel.recargarDesgloseSiFalta(caja.openedAt, caja.closedAt ?: System.currentTimeMillis(), caja.id)
-    }
-    // Codex v12 clientes r1 #2: al abrir un corte cerrado, su «Llegó después» de ESTA caja (con red y tope de 4 s; sin red, lo guardado).
-    LaunchedEffect(caja.id, caja.status, enLineaDelCorte) {
-        if (enLineaDelCorte && caja.status == CashDrawerStatus.CLOSED.name) viewModel.refrescarLlegoDespues(caja.id)
     }
     val cargandoLlegoDespues by viewModel.cargandoLlegoDespues.collectAsState()
     val isPrintingCorte by viewModel.isPrintingCorte.collectAsState()
