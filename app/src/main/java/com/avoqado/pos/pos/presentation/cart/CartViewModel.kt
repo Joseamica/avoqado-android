@@ -3514,7 +3514,7 @@ class CartViewModel @Inject constructor(
             if (it.identidadDeVenta != confirmacion.identidadDeVenta) it
             else it.copy(pendingStampReward = it.pendingStampReward?.copy(sinPartes = confirmacion.sinPartes,
                 montoSinPartesCents = confirmacion.montoCents,
-                mercanciaSinPartes = com.avoqado.pos.loyalty.data.mercanciaDeLaCuenta(it.items)))
+                mercanciaSinPartes = huellaDeLaEleccion(it)))
         }
         return true
     }
@@ -4867,11 +4867,22 @@ internal fun normalizarEleccion(s: CartState): CartState {
     val mismoImporte = premio.montoSinPartesCents?.let {
         com.avoqado.pos.loyalty.data.premioEstimadoCents(premio, s.items, s.baseDelPremioCents) == it
     } ?: true
-    // Codex r3 #2: y la misma mercancía: otro producto del mismo precio también vuelve a preguntar.
-    val mismaMercancia = premio.mercanciaSinPartes?.let { it == com.avoqado.pos.loyalty.data.mercanciaDeLaCuenta(s.items) } ?: true
-    if (mismoImporte && mismaMercancia && s.premioAplica && com.avoqado.pos.loyalty.data.eleccionVigente(premio, s.items)) return s
+    // Codex r3 #2 y r5 #2: y la venta EXACTA que vio el cliente: otro producto del mismo precio, otro precio, un modificador, un
+    // descuento de cuenta o cupón también vuelven a preguntar.
+    val mismaVenta = premio.mercanciaSinPartes == huellaDeLaEleccion(s)
+    if (mismoImporte && mismaVenta && s.premioAplica && com.avoqado.pos.loyalty.data.eleccionVigente(premio, s.items)) return s
     return s.copy(pendingStampReward = premio.copy(sinPartes = emptyList(), montoSinPartesCents = null, mercanciaSinPartes = null))
 }
+
+/**
+ * Codex r5 #2: la venta que cubre «Usar sin …»: cada renglón ([com.avoqado.pos.loyalty.data.huellaDeLaCuenta]: producto, cantidad, peso,
+ * precio, total, cortesía, promoción; [com.avoqado.pos.loyalty.data.mercanciaDeLaCuenta]: bloqueo y modificadores), la base del premio y
+ * el descuento de cuenta o cupón (también uno que todavía no rebaja nada). Lo que no cambia la venta (una nota, la pestaña) no la toca.
+ */
+internal fun huellaDeLaEleccion(s: CartState): String =
+    com.avoqado.pos.loyalty.data.huellaDeLaCuenta(s.items, s.baseDelPremioCents) + "#" +
+        com.avoqado.pos.loyalty.data.mercanciaDeLaCuenta(s.items) + "#cuenta=" +
+        s.orderDiscount?.let { "${it.id},${it.type},${it.value},${it.maxDiscountAmount},${it.minPurchaseAmount},${it.couponCode}" }
 
 /** El carrito con [normalizarEleccion] en cada escritura (`value =`, `update {}` y `compareAndSet`). */
 private fun MutableStateFlow<CartState>.normalizado(): MutableStateFlow<CartState> = CarritoNormalizado(this)

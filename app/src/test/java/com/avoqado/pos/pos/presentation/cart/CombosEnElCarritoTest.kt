@@ -295,6 +295,75 @@ class CombosEnElCarritoTest {
         assertEquals(listOf(1), sinVale.partesQueSePuedenDejar)
     }
 
+    // MARK: - Codex r5 #2 (hz:ca384958:D3): «Usar sin …» vale sólo para la venta EXACTA que vio el cliente
+
+    private fun usarSinConfirmado(vm: CartViewModel = conSoloElGel()): CartViewModel = vm.also {
+        assertTrue(it.usarSinLoQueFalta(requireNotNull(it.prepararUsarSin())))
+        assertEquals(listOf(1), it.cartState.value.pendingStampReward!!.sinPartes)
+    }
+
+    private fun lineaDe(vm: CartViewModel, productId: String) =
+        vm.cartState.value.items.first { (it.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId == productId }
+
+    private fun borrada(s: CartState) = assertTrue("la elección se borró", s.pendingStampReward!!.sinPartes.isEmpty())
+
+    @Test
+    fun `Codex r5 2 - precio a mano en otro renglon borra la eleccion`() {
+        val vm = usarSinConfirmado()
+        vm.updateItemPriceAdjustment(lineaDe(vm, "p-pan").id, 9000)
+        borrada(vm.cartState.value)
+        assertFalse(vm.cartState.value.premioAplica)
+    }
+
+    @Test
+    fun `Codex r5 2 - descuento de cuenta en porcentaje o en pesos borra la eleccion`() {
+        val confirmado = usarSinConfirmado().cartState.value
+        borrada(normalizarEleccion(confirmado.copy(orderDiscount = Discount(id = "d-10", name = "10 %", value = 10.0, type = "PERCENTAGE"))))
+        borrada(normalizarEleccion(confirmado.copy(orderDiscount = Discount(id = "d-20", name = "$20", value = 20.0, type = "FIXED"))))
+        // Uno que todavía no rebaja nada (bajo su compra mínima) también es otra venta.
+        borrada(normalizarEleccion(confirmado.copy(orderDiscount = Discount(id = "d-min", name = "10 %", value = 10.0, minPurchaseAmount = 9999.0))))
+    }
+
+    @Test
+    fun `Codex r5 2 - poner y quitar un cupon borra la eleccion`() {
+        val cupon = Discount(id = "cup-1", name = "Cupón", value = 10.0, type = "PERCENTAGE", couponCode = "HOLA")
+        val vm = usarSinConfirmado()
+        vm.applyOrderDiscount(cupon)
+        assertEquals("HOLA", vm.cartState.value.couponCode)
+        borrada(vm.cartState.value)
+
+        val conCupon = usarSinConfirmado(createViewModel().also {
+            it.addProduct(gel)
+            it.addProduct(pan)
+            it.applyOrderDiscount(cupon)
+            it.setPendingStampReward(gelYLimonada)
+        })
+        conCupon.applyOrderDiscount(null)
+        borrada(conCupon.cartState.value)
+    }
+
+    @Test
+    fun `Codex r5 2 - un modificador, aunque no cueste, borra la eleccion`() {
+        val confirmado = usarSinConfirmado().cartState.value
+        val extra = com.avoqado.pos.pos.data.model.SelectedModifier("g-1", "Aroma", "m-menta", "Menta", priceInCents = 0)
+        val conModificador = confirmado.copy(items = confirmado.items.map {
+            if ((it.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId == "p-gel") it.copy(selectedModifiers = listOf(extra)) else it
+        })
+        assertEquals("no cambia ningún total", confirmado.baseDelPremioCents, conModificador.baseDelPremioCents)
+        borrada(normalizarEleccion(conModificador))
+    }
+
+    @Test
+    fun `Codex r5 2 - lo que no cambia la venta no la borra`() {
+        val vm = usarSinConfirmado()
+        vm.selectCategory("c-pan")
+        vm.selectCategory(null)
+        vm.setOrderNote("para llevar")
+        assertEquals(listOf(1), vm.cartState.value.pendingStampReward!!.sinPartes)
+        assertTrue(vm.cartState.value.premioAplica)
+        assertEquals(8000, vm.cartState.value.stampRewardCents)
+    }
+
     @Test
     fun `un premio de una parte nunca ofrece Usar sin`() {
         val vm = createViewModel()

@@ -109,7 +109,8 @@ data class MontoDelServidor(val cents: Int, val huella: String)
  */
 fun mercanciaDeLaCuenta(items: List<CartItem>): String = items.joinToString("|") { item ->
     val tipo = (item.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId ?: item.type::class.simpleName
-    "${item.id},$tipo,${item.quantity},${item.weightKg},${item.locked},${item.promotionInstanceId},${item.isCortesia}"
+    val modificadores = item.selectedModifiers.joinToString(";") { it.modifierId } // Codex r5 #2: también uno de $0
+    "${item.id},$tipo,${item.quantity},${item.weightKg},${item.locked},${item.promotionInstanceId},${item.isCortesia},$modificadores"
 }
 
 fun huellaDeLaCuenta(items: List<CartItem>, baseCents: Int): String = items.joinToString("|") {
