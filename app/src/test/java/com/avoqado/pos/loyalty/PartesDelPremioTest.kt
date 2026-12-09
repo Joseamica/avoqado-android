@@ -540,6 +540,33 @@ class PartesDelPremioTest {
         assertEquals(listOf(1), libera.dudosas)
     }
 
+    /**
+     * Codex r4 #3: «2 Cafés + 1 de Panadería» con el ÚNICO Café dentro de una promoción (su renglón no trae categoría) y un Pan suelto.
+     * Esa unidad ya cubre una parte de Café y no puede cubrir la otra: el segundo Café falta de seguro, no «se calcula al cobrar».
+     */
+    @Test
+    fun `Codex r4 3 - la unica unidad de un producto repetido no cubre dos partes tampoco en la duda`() {
+        val panaderia = ParteDelPremio("CATEGORIA", categoryId = "c-panes", nombre = "Panadería", productIds = listOf("p-pan"))
+        val pan = renglon("r2", "p-pan", "c-panes", precio = 3000)
+        val cafeEnPromo = renglon("r1", "p-cafe", null, precio = 4500).copy(promotionInstanceId = "inst-1", promotionId = "p-2x1")
+        val r = elegirPiezas(listOf(cafe, cafe, panaderia), listOf(cafeEnPromo, pan))
+        assertEquals(listOf(1), r.faltantes)
+        assertEquals(emptyList<Int>(), r.dudosas)
+        // Dos unidades de Café en esa línea: las dos partes caben.
+        val dos = elegirPiezas(listOf(cafe, cafe, panaderia), listOf(cafeEnPromo.copy(quantity = 2), pan))
+        assertEquals(emptyList<Int>(), dos.faltantes)
+        assertEquals(3, dos.piezas.size)
+        // Tres Cafés pedidos con una sola unidad que aquí cubre una CATEGORIA: el SERVIDOR podría liberar ESA unidad para un Café, no
+        // para dos. Una parte queda en duda y la otra falta.
+        val cafesCat = ParteDelPremio("CATEGORIA", categoryId = "c-cafes", nombre = "Cafés", productIds = listOf("p-cafe"))
+        val libera = elegirPiezas(
+            listOf(cafesCat, cafe, cafe),
+            listOf(renglon("r1", "p-cafe", "c-cafes", precio = 4500), renglon("r3", "p-x", null, precio = 100)),
+        )
+        assertEquals(listOf(1), libera.dudosas)
+        assertEquals(listOf(2), libera.faltantes)
+    }
+
     private val gelParte = ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel")
     private val limonadaParte = ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada")
     private val gelYLimonada = com.avoqado.pos.loyalty.data.PremioPorAplicar(

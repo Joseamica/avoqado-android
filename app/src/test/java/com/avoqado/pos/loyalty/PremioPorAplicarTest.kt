@@ -399,6 +399,21 @@ class PremioPorAplicarTest {
 
     // MARK: - Fase 2 (hz:ca384958:D3): «Usar sin …»
 
+    /** Codex r4 #3, en el carrito: con el único Café dentro de una promoción, la fila dice «Agrega Café…», no «Se calcula al cobrar». */
+    @Test
+    fun `Codex r4 3 - dos Cafes y un Pan con el unico Cafe en una promocion - el carrito dice que falta el Cafe`() {
+        val panaderia = ParteDelPremio("CATEGORIA", categoryId = "c-panes", nombre = "Panadería", productIds = listOf("p-pan"))
+        val premio = PremioPorAplicar(id = "rw1", etiqueta = "Dos cafés y un pan", tipo = "FREE_PRODUCT", valor = null,
+            partes = listOf(parteCafe, parteCafe, panaderia))
+        val cuenta = listOf(
+            producto("p-cafe", 4500).copy(promotionInstanceId = "inst-1", promotionId = "p-2x1"),
+            producto("p-pan", 3000, "c-panes"),
+        )
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.FALTA, com.avoqado.pos.loyalty.data.estadoDelPremio(premio, cuenta, 7500))
+        assertTrue(queFaltaAlPremio(premio, cuenta, 7500).orEmpty().contains("Café"))
+        assertFalse(CartState(items = cuenta, pendingStampReward = premio).premioAplica)
+    }
+
     private val gel = ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel")
     private val limonada = ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada")
     private val gelYLimonada = PremioPorAplicar(id = "rw1", etiqueta = "Gel y limonada", tipo = "FREE_PRODUCT", valor = null,
