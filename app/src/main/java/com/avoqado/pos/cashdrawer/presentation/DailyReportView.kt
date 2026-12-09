@@ -94,6 +94,19 @@ fun DailyReportView(
     puedeRetirar: Boolean = true,
     /** El servidor rechazó este cierre: el recuadro no manda retirar ([CierreConFondo.textoDelRecuadro]). */
     cierreRechazado: Boolean = false,
+    /**
+     * hz:de3ca3e4:D1 (plan v12 §5, §9 y B5): el SERVIDOR firmó este corte. Esperado y diferencia son los suyos (no se recalculan con
+     * lo que tenga el aparato) y sale la frase [LlegoDespues.FRASE_CORTE_FIRMADO]. Sin firma: como siempre.
+     */
+    firmado: Boolean = false,
+    /** Lo que llegó después de firmarlo; la sección sale sólo si hay algo. */
+    llegoDespues: com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues? = null,
+    /** El aparato ya no tiene al día el «Llegó después» de este corte: bajo la frase del corte firmado sale [LlegoDespues.LINEA_DEL_PANEL]. */
+    llegoDespuesEnElPanel: Boolean = false,
+    /** «Ver más» de [llegoDespues] cuando el SERVIDOR dice que hay otra página. */
+    onVerMasLlegoDespues: () -> Unit = {},
+    /** «Ver más» ya pidió la página: apagado hasta que conteste (un segundo toque no repite la petición). */
+    cargandoLlegoDespues: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -106,7 +119,13 @@ fun DailyReportView(
 
     // Las MISMAS cifras que el papel (`CorteTicketBuilder.cifras`): ventas en efectivo exactas y el redondeo de efectivo aparte;
     // el esperado, con el dinero físico.
-    val cifras = CorteTicketBuilder.cifras(session, events, tenderBreakdown)
+    val firmaDelServidor = firmado && !isPartial
+    val cifras = CorteTicketBuilder.cifras(
+        session,
+        events,
+        tenderBreakdown,
+        if (firmaDelServidor) com.avoqado.pos.cashdrawer.data.LlegoDespues.esperadoFirmadoCents(session) else null,
+    )
     val cashSalesCents = cifras.ventasEnEfectivoCents
     val payInsCents = cifras.ingresosCents
     val reembolsosCents = cifras.reembolsosCents
@@ -481,8 +500,28 @@ fun DailyReportView(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    } else if (firmaDelServidor) {
+                        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                        Text(
+                            text = com.avoqado.pos.cashdrawer.data.LlegoDespues.FRASE_CORTE_FIRMADO,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (llegoDespuesEnElPanel) {
+                            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxs))
+                            Text(
+                                text = com.avoqado.pos.cashdrawer.data.LlegoDespues.LINEA_DEL_PANEL,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
+            }
+
+            if (!isPartial && llegoDespues?.hayAlgo == true) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+                LlegoDespuesDelCorte(llegoDespues, session.closedAt, onVerMasLlegoDespues, cargandoLlegoDespues)
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
@@ -516,6 +555,62 @@ fun DailyReportView(
 }
 
 // MARK: - Helper Composables
+
+/** «Llegó después» (plan v12 §5, B9): lo que el SERVIDOR registró tras firmar el corte. Informativo: sin colores de alarma. */
+@Composable
+private fun LlegoDespuesDelCorte(
+    l: com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues,
+    cierre: Long?,
+    onVerMas: () -> Unit,
+    cargando: Boolean,
+) {
+    val ld = com.avoqado.pos.cashdrawer.data.LlegoDespues
+    ReportSectionTitle(text = ld.TITULO)
+    Text(
+        text = ld.EXPLICACION,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
+    ) {
+        Column(modifier = Modifier.padding(AvoqadoTheme.spacing.lg)) {
+            l.movimientos.forEach { m ->
+                ReportRow(label = ld.etiquetaDelTipo(m), value = ld.importeConSigno(m.montoCents))
+                Text(
+                    text = ld.detalle(m, cierre),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
+                )
+            }
+            if (l.siguiente != null) {
+                Button(
+                    onClick = onVerMas,
+                    enabled = !cargando,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                ) {
+                    Text(text = ld.VER_MAS, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+            }
+            ReportRow(label = "Total", value = ld.importeConSigno(l.totalCents), isBold = true)
+            ld.lineaDeDiferencia(l.diferenciaCents)?.let {
+                Text(text = it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+}
 
 @Composable
 internal fun ReportSectionTitle(text: String) {

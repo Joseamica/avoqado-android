@@ -114,4 +114,9 @@ data class PendingPaymentEntity(
      * sigue topado en el del camino. Antes compartían uno: tras 10 × 429, un solo 503 mandaba el efectivo a revisión.
      */
     @ColumnInfo(defaultValue = "0") val fallosDelServidor: Int = 0,
+    /**
+     * Varias cajas (v27, hz:de3ca3e4:D1): la caja del APARATO cuando empezó este cobro, como viaja en `cajaDelCobro`: `PRINCIPAL`,
+     * `NINGUNA` o el id de la caja. No es [cashDrawerSessionId] (la gaveta). null = fila de antes de v27: sube sin el campo.
+     */
+    val cajaDelCobro: String? = null,
 )

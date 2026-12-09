@@ -75,6 +75,8 @@ data class DisplayModeRequestBinding(
 data class PollFingerprints(
     val customerDisplay: String? = null,
     val settings: String? = null,
+    /** Varias cajas (hz:de3ca3e4:D1): cambia al abrir o cerrar la caja de ESTE aparato o al cambiarlo de caja. */
+    val cajaDelAparato: String? = null,
 )
 
 /**
@@ -85,6 +87,8 @@ data class PollSignals(
     val fingerprints: PollFingerprints = PollFingerprints(),
     val designCapability: Int? = null,
     val capabilityReportRequested: Boolean = false,
+    /** Varias cajas: la caja del aparato. Sólo viene junto con una huella `cajaDelAparato` válida; si no, null y no se toca nada. */
+    val cajaDelAparato: com.avoqado.pos.cashdrawer.data.CajaDelAparato? = null,
 )
 
 /** El bloque de `GET …/customer-display`: la ficha cruda (se normaliza con `toFicha`) y los orígenes de imagen permitidos. */
@@ -344,7 +348,11 @@ class DisplayModeRemoteRepository @Inject constructor(
             fingerprints = PollFingerprints(
                 customerDisplay = fingerprints?.customerDisplay?.takeIf(::isPollFingerprint),
                 settings = fingerprints?.settings?.takeIf(::isPollFingerprint),
+                cajaDelAparato = fingerprints?.cajaDelAparato?.takeIf(::isPollFingerprint),
             ),
+            cajaDelAparato = data.cajaDelAparato?.takeIf { fingerprints?.cajaDelAparato?.let(::isPollFingerprint) == true }?.let { element ->
+                runCatching { json.decodeFromJsonElement(com.avoqado.pos.cashdrawer.data.CajaDelAparato.serializer(), element) }.getOrNull()
+            },
             designCapability = data.capabilities?.let { element ->
                 runCatching { json.decodeFromJsonElement(PollCapabilitiesWire.serializer(), element) }.getOrNull()
             }?.customerDisplayDesign?.takeIf { it > 0 },   // ≤ 0 = no anunciada
@@ -563,12 +571,14 @@ class DisplayModeRemoteRepository @Inject constructor(
         val fingerprints: JsonElement? = null,
         val capabilities: JsonElement? = null,
         val capabilityReport: JsonElement? = null,
+        val cajaDelAparato: JsonElement? = null,
     )
 
     @Serializable
     private data class PollFingerprintsWire(
         val customerDisplay: String? = null,
         val settings: String? = null,
+        val cajaDelAparato: String? = null,
     )
 
     @Serializable

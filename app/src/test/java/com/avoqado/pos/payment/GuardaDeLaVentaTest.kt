@@ -155,7 +155,7 @@ class GuardaDeLaVentaTest {
         every { terminalPaymentService.contextoDe(any()) } returns null
         every { terminalPaymentService.pendienteDeLaVenta(any()) } returns null
         coEvery { cashDrawerRepository.getOpenSession() } returns null
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
         every { secureStorage.venueId } returns VENUE
         every { secureStorage.userId } returns "user-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-1"
@@ -189,7 +189,7 @@ class GuardaDeLaVentaTest {
         advanceUntilIdle()
 
         assertTrue(vm.state.value is PaymentFlowState.Success)
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     // MARK: - Codex r9 #5: el éxito de A tras encolar, con B ya empezada
@@ -461,7 +461,7 @@ class GuardaDeLaVentaTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) { orderRepository.recordCashPayment("orden-A", 10_000, any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) }
-        coVerify(exactly = 1) { cashDrawerRepository.addCashSale(10_000, "orden-A", any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 1) { cashDrawerRepository.addCashSale(10_000, "orden-A", any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
         verify(exactly = 0) { cancelacionDeCobro.registrar(any()) }
         assertNull("la orden de A no es la de B", campo("createdOrderId"))
         assertEquals("B no cambia", deB, vm.state.value)
@@ -487,7 +487,7 @@ class GuardaDeLaVentaTest {
 
         assertEquals("el cobro de A quedó en la cola", listOf("PENDING"), disco.filas.values.map { it.syncStatus })
         assertEquals(10_000, disco.filas.values.single().let { it.amountCents + it.tipCents })
-        coVerify(exactly = 1) { cashDrawerRepository.addCashSale(10_000, any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 1) { cashDrawerRepository.addCashSale(10_000, any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
         assertEquals("B no cambia", deB, vm.state.value)
     }
 

@@ -95,6 +95,7 @@ class PaymentSyncWakeupTest {
             every { f.drawer.cierreQueEspera() } returns null
             every { f.drawer.cajasQueEsperanSuApertura() } returns emptySet()
             every { f.drawer.idDeCajaParaElServidor(BOX, Q16PrecioCapturadoTest.VENUE) } returns BOX
+            every { f.drawer.cajaDelCobroParaElServidor(BOX, Q16PrecioCapturadoTest.VENUE) } returns BOX
             coEvery { f.outbox.replayNow(any()) } returns 0
             coEvery { f.outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
 

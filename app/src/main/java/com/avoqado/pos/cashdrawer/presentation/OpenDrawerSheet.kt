@@ -34,6 +34,14 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 fun OpenDrawerSheet(
     onConfirm: (amountCents: Int) -> Unit,
     onDismiss: () -> Unit,
+    // Task 16 (hz:de3ca3e4:D1): lo que cambia cuando la hoja la pide un COBRO. Con los defaults se ve y se porta igual que en «Caja».
+    titulo: String = "Abrir caja",
+    lineaAntesDeAbrir: String? = null,
+    etiquetaDelCampo: String = "Monto inicial ($)",
+    abriendo: Boolean = false,
+    error: String? = null,
+    /** vc-r3-final #4: todavía no se sabe lo cobrado antes de abrir: el botón dice «Revisando…» y no se puede tocar. */
+    revisando: Boolean = false,
 ) {
     var amountText by remember { mutableStateOf("") }
 
@@ -53,7 +61,7 @@ fun OpenDrawerSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = "Abrir caja",
+                text = titulo,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -67,6 +75,15 @@ fun OpenDrawerSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            if (lineaAntesDeAbrir != null) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                Text(
+                    text = lineaAntesDeAbrir,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
             OutlinedTextField(
@@ -77,12 +94,21 @@ fun OpenDrawerSheet(
                         amountText = newValue
                     }
                 },
-                label = { Text("Monto inicial ($)") },
+                label = { Text(etiquetaDelCampo) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
             )
+
+            if (error != null) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
@@ -92,7 +118,7 @@ fun OpenDrawerSheet(
                     val cents = (amount * 100).roundToInt() // Codex 3ª: toInt() truncaba centavos al abrir
                     onConfirm(cents)
                 },
-                enabled = amountText.isNotBlank() && (amountText.toDoubleOrNull() ?: 0.0) >= 0,
+                enabled = !abriendo && !revisando && amountText.isNotBlank() && (amountText.toDoubleOrNull() ?: 0.0) >= 0,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -103,7 +129,7 @@ fun OpenDrawerSheet(
                     .height(48.dp),
             ) {
                 Text(
-                    text = "Abrir caja",
+                    text = if (revisando) "Revisando…" else "Abrir caja",
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
