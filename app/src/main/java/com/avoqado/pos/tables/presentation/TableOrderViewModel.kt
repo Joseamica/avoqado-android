@@ -189,6 +189,10 @@ internal const val CUENTA_SIN_LEER_ESPERA = CUENTA_SIN_LEER + ": espera a que vu
 
 private const val IMPORTE_RONDA_FUERA_DE_LIMITE = "El importe de esta ronda excede el límite de la cuenta. Ajusta la ronda antes de enviarla."
 
+/** hz:9520ac8a:D2 (Codex r1 #3): el cupón no se adelanta a lo que este aparato todavía no sube de la cuenta. */
+internal const val CUPON_CON_CAMBIOS_POR_SUBIR =
+    "Esta cuenta tiene cambios guardados en el aparato que todavía no suben. Aplica el cupón cuando terminen de subir."
+
 /** D4 (hz:f34960c5:D4): un descuento que pide la aprobación de un gerente no se aplica sin red (no hay PIN ni se encola). */
 internal const val DESCUENTO_CON_APROBACION_SIN_RED_MESA =
     "Sin conexión: este descuento necesita internet para que lo apruebe un gerente. Aplícalo cuando vuelva la red."
@@ -1976,6 +1980,42 @@ class TableOrderViewModel @Inject constructor(
                     if (pideAprobacion && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_CON_APROBACION_SIN_RED_MESA)
                     else if (conGerente && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_MANUAL_SIN_RESPUESTA)
                     else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el descuento"))
+                },
+            )
+        }
+    }
+
+    /**
+     * hz:9520ac8a:D2: el cupón que dio la clienta, por su código (el descuento con cupón ya no sale en la lista). Sólo en línea, como
+     * «Cupones» de Cobrar: sin red, o en una cuenta abierta sin red (todavía no existe en el SERVIDOR), lo dice antes de tocar la red y no
+     * se encola. Los rechazos (vencido, compra mínima, ya está en la cuenta, la cuenta tiene un abono…) los escribe el SERVIDOR en español.
+     * `mutar` relee la cuenta al final en todos los casos: si se perdió la respuesta, el cupón que sí entró se ve.
+     */
+    fun applyCoupon(codigo: String) {
+        val session = tableSession.current() ?: return
+        val vId = venueId ?: return
+        val limpio = codigo.trim()
+        if (limpio.isEmpty()) { showError("Escribe el código del cupón"); return }
+        bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
+        if (!connectivityMonitor.isConnected.value || session.isProvisional) {
+            showSinRed(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR)
+            return
+        }
+        viewModelScope.launch {
+            // Codex r1 #3: el cupón va directo al SERVIDOR; si este aparato todavía tiene cambios o cobros de esta cuenta por subir
+            // (una ronda, un descuento, un efectivo), se adelantaría a ellos y se mediría contra una cuenta que ya no es. Espera a que suban.
+            val porSubir = try {
+                syncOutbox.filasSinResolverDeLaOrden(vId, session.idsDeLaOrden).isNotEmpty()
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { true }
+            if (porSubir || cobrosEnColaDeCobros(session)?.first != EfectivoDelPedido.NINGUNO) {
+                showError(CUPON_CON_CAMBIOS_POR_SUBIR)
+                return@launch
+            }
+            mutarCuenta(vId, session) { mutar { repository.applyOrderCoupon(vId, session.orderId, limpio) } }.fold(
+                onSuccess = { showMessage("Cupón aplicado"); repository.refresh(vId) },
+                onFailure = { e ->
+                    if (repository.esFalloDeRed(e)) showSinRed(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR)
+                    else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el cupón"))
                 },
             )
         }

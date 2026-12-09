@@ -1,0 +1,95 @@
+package com.avoqado.pos.tables.data
+
+import com.avoqado.pos.core.data.local.PayloadCache
+import com.avoqado.pos.core.data.local.database.CachedPayloadDao
+import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.core.data.sync.SyncOutbox
+import io.mockk.*
+import kotlinx.coroutines.test.runTest
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+
+/**
+ * hz:9520ac8a:D2 · «Cupón» en la cuenta de MESAS. Desde hz:3f9045b4:D2 el descuento con cupón no sale en la lista: se teclea su código.
+ * - Sólo en línea: el cupón se valida contra el contador de usos del SERVIDOR. Nunca se encola (ni con la red caída a media llamada).
+ * - El código viaja limpio (sin espacios y en mayúsculas), como lo guarda el SERVIDOR.
+ * - Sin red o en una cuenta abierta sin red, la pantalla lo dice ANTES de tocar la red, con el mismo texto de «Cupones» de Cobrar.
+ */
+class CuponDeMesaTest {
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+    private val venue = "venue-d2"
+
+    private class Mundo(val repo: TableServiceRepository, val api: ApiService, val outbox: SyncOutbox)
+
+    private fun mundo(): Mundo {
+        val api = mockk<ApiService>()
+        val outbox = mockk<SyncOutbox>(relaxed = true)
+        val repo = TableServiceRepository(
+            api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true)), outbox, TableSession(), mockk(relaxed = true), mockk(relaxed = true),
+            coloresDeMesa,
+        )
+        return Mundo(repo, api, outbox)
+    }
+
+    @Test fun `en linea manda el codigo limpio a la cuenta y no encola nada`() = runTest {
+        val m = mundo()
+        val cuerpo = slot<ApplyOrderCouponRequest>()
+        coEvery { m.api.applyOrderCoupon(venue, "orden-1", capture(cuerpo)) } returns SimpleSuccessResponse(success = true)
+        assertTrue(m.repo.applyOrderCoupon(venue, "orden-1", "  cumple20 ").isSuccess)
+        assertEquals(ApplyOrderCouponRequest("CUMPLE20"), cuerpo.captured)
+        coVerify(exactly = 0) { m.outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    @Test fun `P1 la red cae a media llamada - falla y NO se encola (el cupon es solo en linea)`() = runTest {
+        val m = mundo()
+        coEvery { m.api.applyOrderCoupon(any(), any(), any()) } throws java.net.SocketTimeoutException("sin respuesta")
+        val r = m.repo.applyOrderCoupon(venue, "orden-1", "CUMPLE20")
+        assertTrue(r.isFailure)
+        assertTrue(m.repo.esFalloDeRed(r.exceptionOrNull()!!))
+        coVerify(exactly = 0) { m.outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    @Test fun `un rechazo del SERVIDOR sube tal cual y no se encola`() = runTest {
+        val m = mundo()
+        coEvery { m.api.applyOrderCoupon(any(), any(), any()) } throws
+            retrofit2.HttpException(retrofit2.Response.error<Any>(400, """{"success":false,"error":"Este cupón ya venció."}""".toResponseBody()))
+        val r = m.repo.applyOrderCoupon(venue, "orden-1", "VIEJO")
+        assertTrue(r.isFailure)
+        assertEquals("Este cupón ya venció.", com.avoqado.pos.core.data.network.ServerErrorText.humanize(r.exceptionOrNull(), "x"))
+        coVerify(exactly = 0) { m.outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    private fun fuente(ruta: String): String {
+        val path = "src/main/java/com/avoqado/pos/tables/presentation/$ruta"
+        return listOf(File(path), File("app/$path")).first { it.exists() }.readText()
+    }
+
+    @Test fun `sin red o en cuenta abierta sin red - avisa antes de tocar la red con el texto de Cupones de Cobrar`() {
+        val cuerpo = fuente("TableOrderViewModel.kt").substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
+        val aviso = cuerpo.indexOf("showSinRed(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR)")
+        assertTrue(aviso >= 0)
+        assertTrue(cuerpo.contains("!connectivityMonitor.isConnected.value || session.isProvisional"))
+        assertTrue(aviso < cuerpo.indexOf("repository.applyOrderCoupon("))
+        assertTrue(cuerpo.contains("bloqueoDeSaldo("))
+    }
+
+    @Test fun `Codex r1 3 - con cambios o cobros de la cuenta por subir no se adelanta a la cola`() {
+        val cuerpo = fuente("TableOrderViewModel.kt").substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
+        val cola = cuerpo.indexOf("syncOutbox.filasSinResolverDeLaOrden(vId, session.idsDeLaOrden)")
+        val cobros = cuerpo.indexOf("cobrosEnColaDeCobros(session)")
+        val llamada = cuerpo.indexOf("repository.applyOrderCoupon(")
+        assertTrue(cola in 0 until llamada && cobros in 0 until llamada)
+        assertTrue(cuerpo.contains("showError(CUPON_CON_CAMBIOS_POR_SUBIR)"))
+        // si no se pudo leer la cola, tampoco se adelanta
+        assertTrue(cuerpo.contains("catch (_: Exception) { true }"))
+    }
+
+    @Test fun `la ventana de Descuentos de la mesa ofrece Cupon con su campo y Aplicar cupon`() {
+        val source = fuente("TableOrderScreen.kt")
+        assertTrue(source.contains("Text(\"Cupón\")"))
+        assertTrue(source.contains("\"Aplicar cupón\""))
+        assertTrue(source.contains("viewModel.applyCoupon("))
+    }
+}

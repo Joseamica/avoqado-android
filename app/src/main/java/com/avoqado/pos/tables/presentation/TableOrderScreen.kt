@@ -1501,6 +1501,7 @@ fun TableOrderScreen(
                 if (viewModel.motivosDeDescuento.sePide) descuentoManualEsperandoMotivo = manual
                 else viewModel.applyManualDiscount(manual.type, manual.value, manual.name)
             },
+            onCoupon = { codigo -> viewModel.applyCoupon(codigo) },
         )
     }
     descuentoManualEsperandoMotivo?.let { manual ->
@@ -3331,8 +3332,12 @@ private fun OrderDiscountsDialog(
     onDismiss: () -> Unit,
     /** 7133e3: «Descuento manual» (% o $), como en MOSTRADOR. Recibe nombre, valor y si es %. */
     onManual: (name: String, value: Double, isPercentage: Boolean) -> Unit = { _, _, _ -> },
+    /** hz:9520ac8a:D2: el código del cupón que dio la clienta (el descuento con cupón ya no sale en «Disponibles»). */
+    onCoupon: (codigo: String) -> Unit = {},
 ) {
     var conManual by remember { mutableStateOf(false) }
+    var conCupon by remember { mutableStateOf(false) }
+    var codigoDelCupon by remember { mutableStateOf("") }
     AvoqadoDialog(
         title = "Descuentos",
         onDismiss = onDismiss,
@@ -3399,6 +3404,36 @@ private fun OrderDiscountsDialog(
                             onManual(name, value, isPercentage)
                             conManual = false
                         },
+                    )
+                }
+                // hz:9520ac8a:D2: el cupón se da con su código, como en «Cupones» de Cobrar (Square y Toast lo piden también).
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                OutlinedButton(
+                    onClick = { conCupon = !conCupon },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
+                ) {
+                    Text("Cupón")
+                }
+                if (conCupon) {
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    com.avoqado.pos.designsystem.components.AvoqadoPillTextField(
+                        value = codigoDelCupon,
+                        onValueChange = { codigoDelCupon = it.uppercase() },
+                        placeholder = "Código del cupón",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    PrimaryButton(
+                        text = "Aplicar cupón",
+                        // Se cierra al tocar: un segundo toque no manda el mismo cupón otra vez.
+                        onClick = {
+                            onCoupon(codigoDelCupon)
+                            codigoDelCupon = ""
+                            conCupon = false
+                        },
+                        enabled = codigoDelCupon.isNotBlank(),
+                        fullWidth = true,
                     )
                 }
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
