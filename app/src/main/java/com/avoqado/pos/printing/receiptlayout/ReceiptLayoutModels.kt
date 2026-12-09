@@ -186,6 +186,8 @@ data class ReceiptFiscalEmisor(
     val legalName: String? = null,
     val rfc: String? = null,
     val lugarExpedicion: String? = null,
+    /** hz:41d22374:D3 (CFF 29-A fr. I): «<clave> <nombre>» listo para imprimir. Un SERVIDOR viejo no lo manda. */
+    val regimenFiscal: String? = null,
     val merchantAccountIds: List<String> = emptyList(),
 )
 
@@ -245,6 +247,7 @@ object ReceiptLabels {
     const val PRESENTA_COMPROBANTE = "Presenta este comprobante en el área"
     const val FISCAL_NOTICE = "Este comprobante no es un CFDI"
     const val RFC = "RFC:"
+    const val REGIMEN = "Régimen:"
     const val LUGAR_EXPEDICION = "Lugar de expedición: CP"
     const val TEL = "Tel:"
     const val ID = "ID:"
