@@ -40,18 +40,28 @@ class DiscountsRepository @Inject constructor(
     val discounts: StateFlow<List<Discount>> = _discounts.asStateFlow()
 
     /**
-     * hz:3f9045b4:D2 (Codex r3 y r4): cada consulta lleva su número; se publica sólo si ninguna MÁS NUEVA ya publicó. Una vieja que
-     * llega tarde no pisa la lista, y una nueva que se cancela o falla no tira la buena que ya llegó. La copia del disco pasa por
-     * la misma guarda.
+     * hz:3f9045b4:D2 (Codex r3 a r5): cada consulta lleva su número.
+     * - Una respuesta del SERVIDOR se publica si es de la sucursal actual y ninguna más nueva ya publicó: una vieja que llega
+     *   tarde no pisa la lista, y una nueva que se cancela o falla no tira la buena.
+     * - La copia del disco sólo llena la lista si todavía no llegó nada del SERVIDOR (nunca le gana a una respuesta real).
+     * - Al cambiar de sucursal se vacía y se empieza de cero; lo que venía en camino de la anterior no pasa la revisión de sucursal.
      */
     private val pedidas = java.util.concurrent.atomic.AtomicLong()
     private var publicada = 0L
+    private var hayDelServidor = false
 
     internal fun siguienteNumero(): Long = pedidas.incrementAndGet()
 
-    internal fun publicar(numero: Long, lista: List<Discount>): Boolean = synchronized(this) {
-        if (numero <= publicada) return false
+    internal fun publicar(numero: Long, venue: String, lista: List<Discount>): Boolean = synchronized(this) {
+        if (venue != secureStorage.venueId || numero <= publicada) return false
         publicada = numero
+        hayDelServidor = true
+        _discounts.value = lista
+        true
+    }
+
+    internal fun publicarCopiaGuardada(venue: String, lista: List<Discount>): Boolean = synchronized(this) {
+        if (venue != secureStorage.venueId || hayDelServidor || _discounts.value.isNotEmpty()) return false
         _discounts.value = lista
         true
     }
@@ -80,7 +90,7 @@ class DiscountsRepository @Inject constructor(
             if (exito) {
                 body ?: return
                 val result = json.decodeFromString<DiscountsResponse>(body)
-                if (!publicar(numero, result.data.filter { it.active })) return
+                if (!publicar(numero, venue, result.data.filter { it.active })) return
                 // Offline-first: el picker de Descuentos necesita el catálogo sin red.
                 payloadCache.save("discounts", venue, body)
                 Log.d("📦", "✅ Loaded ${_discounts.value.size} discounts")
@@ -94,7 +104,7 @@ class DiscountsRepository @Inject constructor(
             if (_discounts.value.isEmpty()) {
                 payloadCache.load("discounts", venue)?.let { cached ->
                     runCatching { json.decodeFromString<DiscountsResponse>(cached.json) }.getOrNull()?.let { result ->
-                        if (!publicar(numero, result.data.filter { it.active })) return@let
+                        if (!publicarCopiaGuardada(venue, result.data.filter { it.active })) return@let
                         Log.w("📦", "⚠️ Descuentos sin red — cache (hace ${cached.ageMinutes} min)")
                     }
                 }
@@ -160,9 +170,11 @@ class DiscountsRepository @Inject constructor(
         }
     }
 
-    /** Al cambiar de negocio o salir: lo que venía en camino del anterior ya no se publica. */
-    fun clearCache() {
-        publicar(siguienteNumero(), emptyList())
+    /** Al cambiar de sucursal o salir: se empieza de cero (lo del anterior lo frena la revisión de sucursal en [publicar]). */
+    fun clearCache() = synchronized(this) {
+        publicada = 0L
+        hayDelServidor = false
+        _discounts.value = emptyList()
     }
 }
 
