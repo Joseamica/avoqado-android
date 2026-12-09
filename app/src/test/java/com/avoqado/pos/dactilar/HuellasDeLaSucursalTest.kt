@@ -113,9 +113,9 @@ class HuellasDeLaSucursalTest {
     }
 
     @Test fun `la segunda bajo el umbral pero pegada a la primera no es una persona segura`() {
-        // 65 contra 58: la primera pasa el umbral, la segunda no, pero ni 10 puntos de margen. Una huella que se parece a dos
+        // 45 contra 38 (umbral 40): la primera pasa el umbral, la segunda no, pero ni 10 puntos de margen. Una huella que se parece a dos
         // personas no escribe el PIN de ninguna: se pide el PIN (el desempate es del texto del plan: «le saca ≥ margen al segundo»).
-        val h = huellas(ComparadorDeTabla(mapOf((9 to 1) to 65.0, (9 to 2) to 58.0)))
+        val h = huellas(ComparadorDeTabla(mapOf((9 to 1) to 45.0, (9 to 2) to 38.0)))
         h.guardar(huella("a", listOf(1)), huella("b", listOf(2)))
 
         assertEquals(Identificacion.NoReconocida, h.identificar(venue, sonda))

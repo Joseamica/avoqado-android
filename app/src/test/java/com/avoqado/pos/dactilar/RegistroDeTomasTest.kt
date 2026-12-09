@@ -18,13 +18,13 @@ class RegistroDeTomasTest {
 
     private fun nombres(paso: Paso): List<Int> = (paso as Paso.Lista).plantillas.map { it[0].toInt() }
 
-    @Test fun `6 tomas parecidas dan Lista`() {
+    @Test fun `4 tomas parecidas dan Lista`() {
         val registro = RegistroDeTomas(ComparadorDeTabla(emptyMap()))
 
-        val pasos = (1..6).map { registro.agregar(toma(it)) }
+        val pasos = (1..4).map { registro.agregar(toma(it)) }
 
-        assertEquals((1..5).map { Paso.Otra(it) }, pasos.take(5))
-        assertEquals((1..6).toList(), nombres(pasos.last()))
+        assertEquals((1..3).map { Paso.Otra(it) }, pasos.take(3))
+        assertEquals((1..4).toList(), nombres(pasos.last()))
     }
 
     @Test fun `una distinta no entra`() {
@@ -35,13 +35,11 @@ class RegistroDeTomasTest {
         assertEquals(Paso.Otra(2), registro.agregar(toma(2)))
         assertEquals(Paso.NoCoincide, registro.agregar(toma(3)))
         assertEquals(Paso.Otra(3), registro.agregar(toma(4)))
-        assertEquals(Paso.Otra(4), registro.agregar(toma(5)))
-        assertEquals(Paso.Otra(5), registro.agregar(toma(6)))
 
-        assertEquals(listOf(1, 2, 4, 5, 6, 7), nombres(registro.agregar(toma(7))))
+        assertEquals(listOf(1, 2, 4, 5), nombres(registro.agregar(toma(5))))
     }
 
-    @Test fun `12 toques sin juntar 6 da SinSuerte`() {
+    @Test fun `12 toques sin juntar las tomas da SinSuerte`() {
         // Sólo la 1 entra: ninguna otra se le parece.
         val tabla = (2..12).associate { setOf<Byte>(1, it.toByte()) to 5.0 }
         val registro = RegistroDeTomas(ComparadorDeTabla(tabla))
