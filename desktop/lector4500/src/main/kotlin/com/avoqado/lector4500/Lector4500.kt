@@ -18,6 +18,12 @@ class Lector4500(private val usb: Transporte, private val log: (String) -> Unit 
     private val azar = SecureRandom()
     private val hilo = Executors.newSingleThreadExecutor { r -> Thread(r, "lector-imagen").apply { isDaemon = true } }
 
+    /**
+     * Ya se le dijo «espera el dedo» y no ha llegado. La caja espera en tramos de 1 s: volver a escribirlo en cada tramo hacía
+     * parpadear la luz y perdía el dedo que llegaba justo en ese momento (sesión del dedo, 9-dic). Se arma una vez por espera.
+     */
+    @Volatile private var esperandoDedo = false
+
     /** Enciende el lector igual que libfprint: lo reinicia si hace falta, lo apaga y lo vuelve a prender. */
     fun arrancar(): String {
         var hw = leer1(REG_HWSTAT)
@@ -51,8 +57,12 @@ class Lector4500(private val usb: Transporte, private val log: (String) -> Unit 
 
     /** Espera un dedo hasta [segundos], toma la imagen 384×290 en gris, la descifra y espera a que lo retire. */
     fun capturar(segundos: Int): ByteArray {
-        escribir1(REG_MODO, MODO_ESPERA_DEDO)
+        if (!esperandoDedo) {
+            escribir1(REG_MODO, MODO_ESPERA_DEDO)
+            esperandoDedo = true
+        }
         if (!esperarInterrupcion(IRQ_DEDO_PUESTO, segundos * 1000)) throw TiempoAgotado()
+        esperandoDedo = false
         val imagen = hilo.submit(Callable { usb.leerImagen(CABECERA + ALTO * ANCHO, 5_000) })
         Thread.sleep(20) // la lectura del canal de imagen va antes del cambio de modo, como en la grabación
         escribir1(REG_MODO, MODO_CAPTURA)
@@ -65,6 +75,7 @@ class Lector4500(private val usb: Transporte, private val log: (String) -> Unit 
     }
 
     fun apagar() {
+        esperandoDedo = false
         try {
             escribir1(REG_MODO, MODO_APAGADO)
         } catch (e: Exception) {
