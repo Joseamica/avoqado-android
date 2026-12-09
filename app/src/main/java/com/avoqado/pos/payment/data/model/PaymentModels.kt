@@ -24,6 +24,12 @@ enum class PaymentErrorSource {
 
     /** D14: no es una falla. Sólo la cobra alguien con el permiso, con su sesión (el PIN de gerente está apagado): nada que reintentar. */
     SOLO_GERENTE,
+
+    /**
+     * hz:f32fb920:D9: el SERVIDOR dijo «no» (403: permiso o ventas apagadas) y ya se explicó con su ventana. No es una falla ni
+     * hay nada que reintentar (daría el mismo 403): gris, «No se cobró» y la salida es «Volver al carrito».
+     */
+    RECHAZADO,
 }
 
 /** En qué cola quedó un cobro hecho sin red. Son dos: la de cobros y el outbox de mesas provisionales. */

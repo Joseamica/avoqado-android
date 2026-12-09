@@ -1080,13 +1080,17 @@ fun PaymentFlowScreen(
                         message = com.avoqado.pos.core.data.network.ServerErrorText.humanize(currentState.message, currentState.message),
                         sinRed = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NETWORK,
                         pideGerente = pideGerente,
-                        noSeCobro = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NO_SE_COBRO,
+                        noSeCobro = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NO_SE_COBRO ||
+                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO,
                         retryLabel = if (currentState.soloVolverAlCarrito || currentState.sinReintentar) null else when (fuente) {
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN -> "Volver a cobrar"
-                            com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE -> null
+                            com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE,
+                            com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO -> null
                             else -> "Reintentar"
                         },
-                        cancelLabel = if (pideGerente || currentState.soloVolverAlCarrito) "Volver al carrito" else "Cancelar",
+                        cancelLabel = if (pideGerente || currentState.soloVolverAlCarrito ||
+                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO
+                        ) "Volver al carrito" else "Cancelar",
                         onRetry = { if (errorVigente()) viewModel.retry() },
                         // Cancelar aquí NO borra la orden a ciegas: primero se resuelve el cobro (si
                         // llegó a existir) y sólo cuando conste que no se cobró se cancela la venta.

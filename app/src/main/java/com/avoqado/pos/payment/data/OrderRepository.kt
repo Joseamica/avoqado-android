@@ -240,6 +240,9 @@ class OrderRepository @Inject constructor(
         IllegalStateException("El resultado del cobro está por confirmar. Se conservó para revisión; no vuelvas a cobrar.", causa)
 
     companion object {
+        /** hz:f32fb920:D9: el 403 del cobro rápido, en llano. */
+        const val COBRO_RECHAZADO_SIN_PERMISO = "No tienes permiso para cobrar esto. Pídele a un gerente que lo cobre o que te dé el permiso."
+
         private const val CODIGO_PRECIO_CAMBIADO = "ORDER_PRICE_CHANGED"
 
         /**
@@ -1479,7 +1482,14 @@ class OrderRepository @Inject constructor(
                 }
             } else {
                 Log.e("💵", "❌ Fast cash payment failed ($code): $body")
-                Result.failure(ServerException(code, "Error al registrar pago rápido ($code)"))
+                // hz:f32fb920:D9: el «(403)» no le dice nada a la cajera; la ventana global ya dijo el motivo y aquí va el resumen en llano.
+                val texto = when {
+                    code == 403 && com.avoqado.pos.core.data.network.RespuestaProhibida.esVentasApagadas(body) ->
+                        com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS
+                    code == 403 -> COBRO_RECHAZADO_SIN_PERMISO
+                    else -> "Error al registrar pago rápido ($code)"
+                }
+                Result.failure(ServerException(code, texto))
             }
         } catch (e: Exception) {
             Log.e("💵", "❌ Fast cash payment error: ${e.message}")
