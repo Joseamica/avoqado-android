@@ -380,6 +380,9 @@ class SyncOutbox @Inject constructor(
         if (tarjetaDelPlano != null && expectedActorStaffId != null) check(actor == expectedActorStaffId && secureStorage.venueId == venueId) {
             "Cambió la sesión. Vuelve a abrir la mesa."
         }
+        // hz:ddfcd1d0:D5: en una sucursal que no vende (almacén o ventas apagadas) no se encola abrir mesa, ronda ni efectivo, ni sin
+        // red. Lo demás (liberar una mesa, marcas de cocina…) sigue como siempre.
+        if (type in TIPOS_DE_VENTA) secureStorage.avisoSinVentasDe(venueId)?.takeIf { it.isNotBlank() }?.let { error(it) }
         val originalPayload = json.encodeToString(JsonObject.serializer(), payload)
         // D5 · B2b, punto de paso ②: antes de escribirse. Si el disco falla, no se encola (y el llamador lo dice).
         if (type !in TIPOS_QUE_NO_TOCAN_LA_FOTO) fotos?.let { f ->
@@ -1028,6 +1031,8 @@ class SyncOutbox @Inject constructor(
          */
         internal val TIPOS_QUE_NO_TOCAN_LA_FOTO = setOf(SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH,
             SyncIntentTypes.KDS_ITEM_PROGRESS, SyncIntentTypes.KDS_TICKET_MARK, "CLEAR_TABLE")
+        /** hz:ddfcd1d0:D5: lo que crea o cobra una venta. Una sucursal que no vende no lo encola. */
+        internal val TIPOS_DE_VENTA = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
         /** El tipo de intent que MUEVE DINERO EN EFECTIVO. Espejo exacto del `SyncIntentType` del server. */
         internal const val TIPO_PAGO_EN_EFECTIVO = "PAY_CASH"
 

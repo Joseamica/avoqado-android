@@ -4383,6 +4383,10 @@ class PaymentFlowViewModel @Inject constructor(
             if (!identificada.tarjeta.usable || montoCents <= 0 || montoCents > monto.montoCents)
                 return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO).also {resultadoDeSaldo.value=it}
             val coordinator = cobroConSaldo ?: return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
+            // hz:ddfcd1d0:D5 (Codex r6 #2): en una sucursal que no vende el saldo no cobra, ni una cuenta nueva ni la que ya existe (la
+            // marca pudo llegar con la hoja abierta). El SERVIDOR también lo niega.
+            secureStorage.avisoSinVentasDe(venue)?.takeIf { it.isNotBlank() }
+                ?.let { aviso -> return DesenlaceDeCobro.NoSalio(aviso).also { resultadoDeSaldo.value = it } }
             val anteriores = SolicitudesDeTarjeta.leer(secureStorage.giftCardRequestsJson).map {it.llave}.toSet()
             val resultado = conTextoDelFolio(if (fila.fila == FilaDeLaCaja.T1) {
                 // 🔴 D2 (spec punto 18): esta entrada CREA la venta. Con el descuento del cliente y sin permiso ni PIN suficiente (un
@@ -4577,6 +4581,7 @@ class PaymentFlowViewModel @Inject constructor(
         continuacionDePagoMixto: Boolean = false,
         prepararMediosDeMesa: Boolean = false,
     ) {
+        if (bloquearSinVentas()) return
         // 🔴 La MISMA apertura (un toque de «Cobrar») no reinicia el cobro. La pantalla vuelve a
         // componerse al cambiar de pestaña o girar la tablet y relanza este arranque con lo que
         // haya en el carrito: tras cobrar, vacío. En la D3 (29-sep) eso volvía a pedir la
@@ -5119,6 +5124,7 @@ class PaymentFlowViewModel @Inject constructor(
 
     fun selectPaymentMethod(method: PaymentMethod, montoMixtoCents: Int? = null, montoEfectivoTecleado: Boolean = false) {
         if (cerradoPorElTotal) return // D7
+        if (bloquearSinVentas()) return
         if (impideEntradasLegadasDePreparacion) return
         val caja = maquina?.takeIf { conMaquina() }
         if (caja != null) {
@@ -5618,11 +5624,23 @@ class PaymentFlowViewModel @Inject constructor(
         if ((_state.value as? PaymentFlowState.Undetermined)?.fromPreviousSale == true) cobroEnRevision?.requestId
         else cobroPendienteDeEstaVenta()
 
+    /**
+     * hz:ddfcd1d0:D5: en una sucursal que no vende (almacén o ventas apagadas) no se cobra, con o sin red: el dato es de la sesión
+     * guardada. Se lee al arrancar y otra vez en cada toque que cobra (Codex r3 #1: la marca pudo llegar con «Cobrar» ya abierto).
+     * Gris (NO_SE_COBRO), no rojo: no falló nada, aquí no se vende.
+     */
+    private fun bloquearSinVentas(): Boolean {
+        val aviso = secureStorage.avisoSinVentas?.takeIf { it.isNotBlank() } ?: return false
+        _state.value = PaymentFlowState.Error(aviso, PaymentErrorSource.NO_SE_COBRO)
+        return true
+    }
+
     private fun cobroPendienteDeEstaVenta(): String? =
         undeterminedRequestId ?: terminalPaymentService.pendienteDeLaVenta(ordenEnCurso())?.takeIf { it.isNotBlank() }
 
     fun selectTerminalAndPay(terminalId: String) {
         if (cerradoPorElTotal) return // D7
+        if (bloquearSinVentas()) return
         if (aperturaMixta != null) {
             if (_state.value !is PaymentFlowState.SelectingTerminal || bloquearCobroMixto() || isProcessingPayment) return
             if (!conMaquina() && estadoDeLaCuenta.value?.esRepartible() == true && sinConexionDePagoMixto()) {
@@ -5642,6 +5660,7 @@ class PaymentFlowViewModel @Inject constructor(
 
     fun confirmPayment() {
         if (cerradoPorElTotal) return // D7
+        if (bloquearSinVentas()) return
         // D12: un cobro sólo de efectivo puro nunca manda nada a la terminal (su efectivo va por `processCashPayment`).
         if (origenDelCobro.soloEfectivoPuro) return
         if (isProcessingPayment) return
@@ -6407,6 +6426,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (cerradoPorElTotal) return // D7: una continuación que esperó al disco ya pasó la guarda pública
         if (descartandoApartados) return
         val toqueDelAlta = generacionDeToques // D7 v19 (r20 #2): la continuación conserva el número de su toque
+        if (bloquearSinVentas()) return
         if (bloquearCuentaSinRed() || bloquearCobroMixto()) return
         // D7 (r10 #2): «Consultar saldo» vuelve a llamar a `startPaymentFlow` con la función vacía; el alta en vuelo usa la suya.
         val resolverCreacion = onCreacionResuelta
