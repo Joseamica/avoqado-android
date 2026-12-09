@@ -60,6 +60,7 @@ import com.avoqado.pos.inventory.data.lineasDeYaPedido
 import com.avoqado.pos.inventory.data.model.Supplier
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -123,11 +124,11 @@ fun CreatePurchaseOrderSheet(
     var showSupplierPicker by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
     // hz:77bc0e80:D54 — «Ya pedido»: se pregunta al servidor al cambiar los artículos y cada minuto. Sólo avisa; si la consulta
-    // falla o no hay red, no se enseña nada (tampoco un aviso de antes).
+    // falla, no hay red o tarda más de 10 s, no se enseña nada (tampoco un aviso de antes): lo que se ve tiene a lo más ~70 s.
     val idsDeLaOrden = selectedItems.map { it.productId }.sorted()
     val yaPedido by produceState(emptyMap<String, ArticuloYaPedido>(), idsDeLaOrden) {
         while (true) {
-            value = viewModel.yaPedidoDe(idsDeLaOrden)
+            value = withTimeoutOrNull(10_000) { viewModel.yaPedidoDe(idsDeLaOrden) } ?: emptyMap()
             delay(60_000)
         }
     }

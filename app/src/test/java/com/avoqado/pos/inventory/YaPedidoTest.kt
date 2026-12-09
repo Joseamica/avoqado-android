@@ -6,9 +6,14 @@ import com.avoqado.pos.inventory.data.ArticuloYaPedido
 import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.inventory.data.OrdenQueYaLoTrae
 import com.avoqado.pos.inventory.data.lineasDeYaPedido
+import com.avoqado.pos.inventory.data.yaPedidoPorArticulo
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -96,6 +101,25 @@ class YaPedidoTest {
         assertEquals(listOf("Ya pedido: 0.25 BARREL en la orden OC-9 · ALGO_NUEVO"), lineasDeYaPedido(pedido))
     }
 
+    @Test
+    fun `P1 una cantidad chica no se lee como cero, en cualquier unidad (Codex r3 5)`() {
+        val pedido = ArticuloYaPedido(productId = "p1", totalDeOrdenes = 1, ordenes = listOf(orden("o1", "OC-9", "SENT", 0.004, "METER")))
+        assertEquals(listOf("Ya pedido: 0.004 m en la orden OC-9 · Enviada al proveedor"), lineasDeYaPedido(pedido))
+    }
+
+    @Test
+    fun `P1 una orden En camino sale como Por recibir, el aviso no afirma que la mercancia ya salio (Codex r3 11)`() {
+        val pedido = ArticuloYaPedido(productId = "p1", totalDeOrdenes = 1, ordenes = listOf(orden("o1", "OC-9", "SHIPPED", 3.0, "KILOGRAM")))
+        assertEquals(listOf("Ya pedido: 3 kg en la orden OC-9 · Por recibir"), lineasDeYaPedido(pedido))
+    }
+
+    @Test
+    fun `P1 el aviso se liga al articulo de la hoja sea producto o insumo (Codex r3 4)`() {
+        val deProducto = ArticuloYaPedido(productId = "p1", totalDeOrdenes = 1)
+        val deInsumo = ArticuloYaPedido(rawMaterialId = "rm1", totalDeOrdenes = 2)
+        assertEquals(mapOf("p1" to deProducto, "rm1" to deInsumo), yaPedidoPorArticulo(listOf(deProducto, deInsumo, ArticuloYaPedido())))
+    }
+
     // ---- La consulta ----
 
     @Test
@@ -115,7 +139,9 @@ class YaPedidoTest {
         val req = server.takeRequest(2, TimeUnit.SECONDS)!!
         assertEquals("GET", req.method)
         assertTrue(req.requestUrl!!.encodedPath.endsWith("/mobile/venues/venue-1/purchase-orders/on-order"))
+        // La hoja no sabe si un artículo es producto o insumo: cada id va de las dos formas y el servidor contesta por la que es.
         assertEquals("p1,p2", req.requestUrl!!.queryParameter("productIds"))
+        assertEquals("p1,p2", req.requestUrl!!.queryParameter("rawMaterialIds"))
         // De fondo: un 403 no abre el diálogo de permisos encima de la hoja.
         assertNotNull(req.getHeader(ForbiddenInterceptor.BACKGROUND_HEADER))
     }
@@ -127,15 +153,27 @@ class YaPedidoTest {
     }
 
     @Test
-    fun `P2 mas de cien articulos se preguntan por lotes de cien`() = runBlocking {
-        server.enqueue(MockResponse().setBody("""{"success":true,"data":[{"productId":"p0","totalDeOrdenes":1,"ordenes":[]}]}"""))
-        server.enqueue(MockResponse().setBody("""{"success":true,"data":[{"productId":"p100","totalDeOrdenes":1,"ordenes":[]}]}"""))
+    fun `P2 una orden larga se pregunta por lotes que caben en el tope del servidor`() = runBlocking {
+        repeat(3) { k -> server.enqueue(MockResponse().setBody("""{"success":true,"data":[{"productId":"lote$k","totalDeOrdenes":1,"ordenes":[]}]}""")) }
 
         val r = repo.fetchYaPedido((0..100).map { "p$it" })
 
-        assertEquals(listOf("p0", "p100"), r.getOrThrow().map { it.productId })
-        assertEquals(100, server.takeRequest(2, TimeUnit.SECONDS)!!.requestUrl!!.queryParameter("productIds")!!.split(",").size)
-        assertEquals("p100", server.takeRequest(2, TimeUnit.SECONDS)!!.requestUrl!!.queryParameter("productIds"))
+        assertEquals(listOf("lote0", "lote1", "lote2"), r.getOrThrow().map { it.productId })
+        // 50 artículos por llamada: van como producto y como insumo, y el servidor acepta 100 ids en total.
+        assertEquals(listOf(50, 50, 1), (0..2).map { server.takeRequest(2, TimeUnit.SECONDS)!!.requestUrl!!.queryParameter("productIds")!!.split(",").size })
+    }
+
+    @Test
+    fun `P1 cerrar la hoja corta la consulta en curso, no espera a que el servidor conteste (Codex r3 3)`() = runBlocking {
+        val lento = OkHttpClient.Builder().readTimeout(30, TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
+        val repoLento = InventoryRepository(secure, lento, mockk(relaxed = true), mockk(relaxed = true))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+
+        val consulta = launch(Dispatchers.Default) { repoLento.fetchYaPedido(listOf("p1")) }
+        server.takeRequest(5, TimeUnit.SECONDS)!!
+        withTimeout(3_000) { consulta.cancelAndJoin() }
+
+        assertTrue(consulta.isCancelled)
     }
 
     @Test

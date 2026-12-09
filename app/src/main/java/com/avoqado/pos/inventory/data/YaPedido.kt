@@ -1,7 +1,7 @@
 package com.avoqado.pos.inventory.data
 
 import com.avoqado.pos.inventory.data.model.estadoDeOrdenDeCompra
-import com.avoqado.pos.inventory.data.model.formatInvQty
+import com.avoqado.pos.inventory.data.model.unitSuffixOf
 import com.avoqado.pos.inventory.waste.domain.TextosMerma
 import kotlinx.serialization.Serializable
 
@@ -33,14 +33,30 @@ data class ArticuloYaPedido(
 @Serializable
 internal data class YaPedidoResponse(val data: List<ArticuloYaPedido> = emptyList())
 
-/** Lo más que acepta el servidor por consulta de «ya pedido». */
-internal const val YA_PEDIDO_POR_CONSULTA = 100
+/**
+ * Artículos por consulta. El servidor acepta 100 ids, y cada artículo va dos veces (como producto y como insumo): la hoja no
+ * sabe cuál de los dos es.
+ */
+internal const val YA_PEDIDO_POR_CONSULTA = 50
+
+/** El aviso de cada artículo de la hoja, por su id (de producto o de insumo). */
+fun yaPedidoPorArticulo(pedidos: List<ArticuloYaPedido>): Map<String, ArticuloYaPedido> =
+    pedidos.mapNotNull { pedido -> (pedido.productId ?: pedido.rawMaterialId)?.let { it to pedido } }.toMap()
+
+/** Tres decimales en cualquier unidad, como los guarda el servidor: 0.004 m no puede leerse «0» (Codex r3 #5). */
+private fun cantidadDelAviso(valor: Double): String =
+    String.format(java.util.Locale.US, "%.3f", valor).trimEnd('0').trimEnd('.')
+
+/** «En camino» afirmaría que la mercancía ya salió; el aviso sólo dice que falta por recibir (Codex r3 #11). */
+private fun estadoEnElAviso(status: String): String = if (status == "SHIPPED") "Por recibir" else estadoDeOrdenDeCompra(status)
 
 /** Las líneas que se enseñan bajo el artículo. Cada unidad o presentación va en su línea: nunca se suman. */
 fun lineasDeYaPedido(pedido: ArticuloYaPedido): List<String> {
     val lineas = pedido.ordenes.map { o ->
-        val unidad = o.presentationName?.takeIf { it.isNotBlank() } ?: TextosMerma.UNIDADES[o.unit.uppercase()] ?: o.unit
-        "Ya pedido: ${formatInvQty(o.pendiente, o.unit)} $unidad en la orden ${o.orderNumber} · ${estadoDeOrdenDeCompra(o.status)}"
+        val unidad = o.presentationName?.takeIf { it.isNotBlank() }
+            ?: TextosMerma.UNIDADES[o.unit.uppercase()]
+            ?: unitSuffixOf(o.unit).trim().ifEmpty { o.unit }
+        "Ya pedido: ${cantidadDelAviso(o.pendiente)} $unidad en la orden ${o.orderNumber} · ${estadoEnElAviso(o.status)}"
     }
     val demas = pedido.totalDeOrdenes - pedido.ordenes.map { it.id }.distinct().size
     return when {

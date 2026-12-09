@@ -8,6 +8,7 @@ import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshOutcome
 import com.avoqado.pos.inventory.data.ArticuloYaPedido
+import com.avoqado.pos.inventory.data.yaPedidoPorArticulo
 import com.avoqado.pos.inventory.data.CreatePOItemRequest
 import com.avoqado.pos.inventory.data.CreateTransferItemRequest
 import com.avoqado.pos.inventory.data.BorradorDeConteo
@@ -494,11 +495,9 @@ class InventoryViewModel @Inject constructor(
 
     // MARK: - Ya pedido (hz:77bc0e80:D54)
 
-    /** Lo ya pedido de los artículos de la hoja «Nueva orden», por id de producto. Si la consulta falla, nada: la hoja no avisa. */
-    suspend fun yaPedidoDe(productIds: List<String>): Map<String, ArticuloYaPedido> =
-        repository.fetchYaPedido(productIds).getOrDefault(emptyList())
-            .mapNotNull { pedido -> pedido.productId?.let { it to pedido } }
-            .toMap()
+    /** Lo ya pedido de los artículos de la hoja «Nueva orden», por id del artículo. Si la consulta falla, nada: la hoja no avisa. */
+    suspend fun yaPedidoDe(ids: List<String>): Map<String, ArticuloYaPedido> =
+        yaPedidoPorArticulo(repository.fetchYaPedido(ids).getOrDefault(emptyList()))
 
     // MARK: - Create Purchase Order
 
