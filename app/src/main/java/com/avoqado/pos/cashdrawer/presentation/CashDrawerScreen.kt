@@ -69,9 +69,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.cashdrawer.data.LlegoDespues
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerStatus
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Error
@@ -305,8 +307,11 @@ private fun CorteDeCajaEnPantalla(
     val enLineaDelCorte by viewModel.enLinea.collectAsState()
     LaunchedEffect(caja.id, enLineaDelCorte) {
         if (enLineaDelCorte) viewModel.recargarDesgloseSiFalta(caja.openedAt, caja.closedAt ?: System.currentTimeMillis(), caja.id)
+        viewModel.redDelCorteCambio(caja.id, enLineaDelCorte, cerrada = caja.status == CashDrawerStatus.CLOSED.name)
     }
     val cargandoLlegoDespues by viewModel.cargandoLlegoDespues.collectAsState()
+    val masLlegoDespues by viewModel.masLlegoDespues.collectAsState()
+    val llegoDespues = corte.llegoDespues?.let { LlegoDespues.enPantalla(it, masLlegoDespues, caja.id) }
     val isPrintingCorte by viewModel.isPrintingCorte.collectAsState()
     DailyReportView(
         session = caja,
@@ -322,8 +327,8 @@ private fun CorteDeCajaEnPantalla(
         onRetryBreakdown = { viewModel.loadTenderBreakdown(caja.openedAt, caja.closedAt ?: System.currentTimeMillis(), caja.id) },
         sinConfirmar = corte.estado.porConfirmar,
         firmado = corte.firmaDelServidor,
-        llegoDespues = corte.llegoDespues,
-        onVerMasLlegoDespues = { viewModel.verMasLlegoDespues(caja.id) },
+        llegoDespues = llegoDespues,
+        onVerMasLlegoDespues = { corte.llegoDespues?.let { viewModel.verMasLlegoDespues(caja.id, it) } },
         cargandoLlegoDespues = cargandoLlegoDespues,
         cuentaRecienCerrada = cuentaRecienCerrada,
         puedeRetirar = puedeRetirar,

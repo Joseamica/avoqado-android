@@ -7,6 +7,7 @@ import com.avoqado.pos.cashdrawer.data.LlegoDespuesGuardado
 import com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues
 import com.avoqado.pos.cashdrawer.data.MAPA_DE_LLEGO_DESPUES
 import com.avoqado.pos.cashdrawer.data.MovimientoQueLlegoDespues
+import com.avoqado.pos.cashdrawer.data.PaginasDeMas
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.printing.data.model.PaperWidth
 import kotlinx.coroutines.CompletableDeferred
@@ -118,13 +119,19 @@ class LlegoDespuesTest {
         assertEquals("+$80.00", LlegoDespues.importeConSigno(8_000))
     }
 
+    // Codex v12 clientes r4 B1: «Ver más» pega renglones y avanza el cursor; el total y la diferencia son SIEMPRE los del bloque guardado.
     @Test
-    fun `la pagina siguiente se pega y manda su cursor y su total`() {
-        val antes = LoQueLlegoDespues(listOf(MovimientoQueLlegoDespues("PAY_IN", 100, cobro)), "c1", 300, 10)
-        val pagina = LoQueLlegoDespues(listOf(MovimientoQueLlegoDespues("PAY_IN", 200, cobro)), null, 300, 10)
-        val junta = LlegoDespues.conLaSiguiente(antes, pagina)
+    fun `en pantalla Ver mas pega renglones pero el total y la diferencia son los del bloque guardado`() {
+        val guardado = LoQueLlegoDespues(listOf(MovimientoQueLlegoDespues("PAY_IN", 100, cobro)), "c1", 300, 10)
+        val mas = PaginasDeMas("s1", guardado, listOf(MovimientoQueLlegoDespues("PAY_IN", 200, cobro)), null)
+        val junta = LlegoDespues.enPantalla(guardado, mas, "s1")
         assertEquals(listOf(100, 200), junta.movimientos.map { it.montoCents })
         assertNull(junta.siguiente)
+        assertEquals(300, junta.totalCents)
+        assertEquals(10, junta.diferenciaCents)
+        assertEquals("otro bloque guardado: las páginas viejas no se pintan", guardado.copy(diferenciaCents = 99),
+            LlegoDespues.enPantalla(guardado.copy(diferenciaCents = 99), mas, "s1"))
+        assertEquals("otra caja", guardado, LlegoDespues.enPantalla(guardado, mas, "s2"))
     }
 
     @Test
@@ -265,29 +272,35 @@ class LlegoDespuesTest {
         assertEquals(1, corte.llegoDespues!!.movimientos.size)
     }
 
+    // Codex v12 clientes r4 B1: «Ver más» lee la página y NO escribe; una respuesta con otra diferencia (conteo corregido entre dos
+    // lecturas) no toca lo guardado.
     @Test
-    fun `Ver mas pide la pagina con sesionId y cursor y la pega`() = runTest {
+    fun `Ver mas lee la pagina con sesionId y cursor y no cambia el disco`() = runTest {
         val dao = daoConLaCajaFirmada()
         val almacen = AlmacenDelCierre()
-        val llamadas = mutableListOf<LlamadaCapturada>()
         val rutas = mutableMapOf(
             "/cash-drawer/current" to (200 to """{"success":true,"data":null}"""),
             "/cash-drawer/history" to (200 to historial("[${renglon("PAY_OUT", "-50", "loc-retiro")}]", "c1", "-130", "130")),
             "/cash-drawer/history?sesionId=srv-1&llegoDespuesCursor=c1" to
-                (200 to historial("[${renglon("PAY_OUT", "-80", "loc-retiro-2")}]", null, "-130", "130")),
+                (200 to historial("[${renglon("PAY_OUT", "-80", "loc-retiro-2")}]", null, "-200", "999")),
         )
-        val repo = cashDrawerRepo(dao, clienteDelCierre(llamadas) { rutas }, secureStorage = almacen.st)
+        val repo = cashDrawerRepo(dao, clienteDelCierre(mutableListOf()) { rutas }, secureStorage = almacen.st)
         repo.syncFromApi()
+        val enDisco = almacen.llegoDespues
 
-        assertTrue(repo.cargarMasLlegoDespues("srv-1"))
-        val l = repo.corteDe("srv-1")!!.llegoDespues!!
-        assertEquals(listOf(-5_000, -8_000), l.movimientos.map { it.montoCents })
-        assertNull("ya no hay más", l.siguiente)
-        assertFalse("sin cursor no vuelve a pedir", repo.cargarMasLlegoDespues("srv-1"))
+        val pagina = repo.paginaDeLlegoDespues("srv-1", "c1")!!
+
+        assertEquals(listOf(-8_000), pagina.movimientos.map { it.montoCents })
+        assertEquals("el disco no cambia", enDisco, almacen.llegoDespues)
+        val guardado = repo.corteDe("srv-1")!!.llegoDespues!!
+        val enPantalla = LlegoDespues.enPantalla(guardado, PaginasDeMas("srv-1", guardado, pagina.movimientos, pagina.siguiente), "srv-1")
+        assertEquals(listOf(-5_000, -8_000), enPantalla.movimientos.map { it.montoCents })
+        assertEquals("la diferencia es la del bloque guardado", 13_000, enPantalla.diferenciaCents)
+        assertEquals(-13_000, enPantalla.totalCents)
     }
 
     @Test
-    fun `sin red Ver mas no borra lo ya leido`() = runTest {
+    fun `sin red Ver mas no trae nada y no cambia el disco`() = runTest {
         val dao = daoConLaCajaFirmada()
         val almacen = AlmacenDelCierre()
         val rutas = mutableMapOf(
@@ -296,9 +309,11 @@ class LlegoDespuesTest {
         )
         val repo = cashDrawerRepo(dao, clienteDelCierre(mutableListOf()) { rutas }, secureStorage = almacen.st)
         repo.syncFromApi()
+        val enDisco = almacen.llegoDespues
         rutas.clear() // se fue la red
 
-        assertFalse(repo.cargarMasLlegoDespues("srv-1"))
+        assertNull(repo.paginaDeLlegoDespues("srv-1", "c1"))
+        assertEquals(enDisco, almacen.llegoDespues)
         assertEquals(1, repo.corteDe("srv-1")!!.llegoDespues!!.movimientos.size)
     }
 

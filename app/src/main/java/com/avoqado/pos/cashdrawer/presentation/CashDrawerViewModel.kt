@@ -4,6 +4,9 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.LlegoDespues
+import com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues
+import com.avoqado.pos.cashdrawer.data.PaginasDeMas
 import com.avoqado.pos.cashdrawer.data.ComprobanteDeRetiro
 import com.avoqado.pos.cashdrawer.data.ComprobantesDeRetiroPorImprimir
 import com.avoqado.pos.cashdrawer.data.ResultadoDelRetiro
@@ -981,12 +984,41 @@ class CashDrawerViewModel @Inject constructor(
     /** «Ver más» esperando su página: el botón se apaga y otro toque no lanza otra petición. */
     val cargandoLlegoDespues: StateFlow<Boolean> = _cargandoLlegoDespues.asStateFlow()
 
-    /** «Ver más» de «Llegó después» (B9): la página siguiente; la pantalla la ve sola al guardarse. Una a la vez. */
-    fun verMasLlegoDespues(sessionId: String) {
+    private val _masLlegoDespues = MutableStateFlow<PaginasDeMas?>(null)
+    /** Los renglones de «Ver más» ya leídos, sólo en memoria; la pantalla los pega con [LlegoDespues.enPantalla]. */
+    val masLlegoDespues: StateFlow<PaginasDeMas?> = _masLlegoDespues.asStateFlow()
+
+    /**
+     * «Ver más» de «Llegó después» (B9) sobre el bloque [guardado] que se ve. Una a la vez. Codex v12 clientes r4 B1: la página sólo
+     * agrega renglones y avanza el cursor EN MEMORIA; el total y la diferencia siguen siendo los del bloque guardado, y el disco no cambia.
+     */
+    fun verMasLlegoDespues(sessionId: String, guardado: LoQueLlegoDespues) {
+        val cursor = LlegoDespues.enPantalla(guardado, _masLlegoDespues.value, sessionId).siguiente ?: return
         if (!_cargandoLlegoDespues.compareAndSet(false, true)) return
         viewModelScope.launch {
-            try { repository.cargarMasLlegoDespues(sessionId) } finally { _cargandoLlegoDespues.value = false }
+            try {
+                val pagina = repository.paginaDeLlegoDespues(sessionId, cursor) ?: return@launch
+                val antes = _masLlegoDespues.value?.takeIf { it.sessionId == sessionId && it.base == guardado }
+                if (LlegoDespues.enPantalla(guardado, antes, sessionId).siguiente != cursor) return@launch
+                _masLlegoDespues.value = PaginasDeMas(
+                    sessionId, guardado, antes?.movimientos.orEmpty() + pagina.movimientos, pagina.siguiente,
+                )
+            } finally {
+                _cargandoLlegoDespues.value = false
+            }
         }
+    }
+
+    private var redDelCorte: Pair<String, Boolean>? = null
+
+    /**
+     * Codex v12 clientes r4 B2: con un corte CERRADO abierto, al VOLVER la red (sin red → con red) corre la misma sincronización del
+     * historial que al elegir «Historial»; así llega su «Llegó después» nuevo. Abrirlo ya con red no pide nada de más.
+     */
+    fun redDelCorteCambio(sessionId: String, enLinea: Boolean, cerrada: Boolean) {
+        val antes = redDelCorte?.takeIf { it.first == sessionId }?.second
+        redDelCorte = sessionId to enLinea
+        if (cerrada && enLinea && antes == false) loadHistory()
     }
 
     /** Plan v12 §9: «Última actividad de Barra: 20:45» de las otras cajas calladas, para la hoja de «Cerrar caja». Vacía si falla. */

@@ -72,6 +72,14 @@ private val TIPOS_DE_DINERO = setOf("CASH_SALE", "PAY_IN", "PAY_OUT")
 internal val MAPA_DE_LLEGO_DESPUES =
     kotlinx.serialization.builtins.MapSerializer(String.serializer(), LlegoDespuesGuardado.serializer())
 
+/** Las páginas de «Ver más» ya leídas de una caja, sólo en memoria: [base] es el bloque guardado sobre el que se pidieron. */
+data class PaginasDeMas(
+    val sessionId: String,
+    val base: LoQueLlegoDespues,
+    val movimientos: List<MovimientoQueLlegoDespues>,
+    val siguiente: String?,
+)
+
 object LlegoDespues {
 
     const val TITULO = "Llegó después"
@@ -111,9 +119,13 @@ object LlegoDespues {
         )
     }
 
-    /** La página siguiente pegada a lo ya leído: el total, la diferencia y el cursor son los de la respuesta más nueva. */
-    fun conLaSiguiente(antes: LoQueLlegoDespues, pagina: LoQueLlegoDespues): LoQueLlegoDespues =
-        pagina.copy(movimientos = antes.movimientos + pagina.movimientos)
+    /**
+     * Lo que se pinta (Codex v12 clientes r4 B1): el bloque [guardado], con su total y su diferencia SIEMPRE, y los renglones de «Ver más»
+     * pegados sólo si se pidieron sobre ESE bloque. Si el historial trae otro bloque, las páginas viejas dejan de pintarse.
+     */
+    fun enPantalla(guardado: LoQueLlegoDespues, mas: PaginasDeMas?, sessionId: String): LoQueLlegoDespues =
+        if (mas == null || mas.sessionId != sessionId || mas.base != guardado) guardado
+        else guardado.copy(movimientos = guardado.movimientos + mas.movimientos, siguiente = mas.siguiente)
 
     /**
      * El esperado que firmó el SERVIDOR: `actualAmount − overShort` (plan v12 §1). `null` si la caja no trae las dos cifras (sin conteo

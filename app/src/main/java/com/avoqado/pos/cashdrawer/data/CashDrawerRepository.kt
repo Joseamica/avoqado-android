@@ -4387,6 +4387,8 @@ class CashDrawerRepository @Inject constructor(
     // MARK: - «Llegó después» y aparatos sin conectar (hz:de3ca3e4:D1, plan v12 §5, §9 y B9)
 
     /** Lo guardado por caja cerrada, POR VENUE: id de la caja del SERVIDOR → bloque (aparte de Room; sin red se reimprime con él). */
+    // ponytail: se lee y se escribe el mapa entero de la sucursal. Medido (r3 B7): 446 bytes un corte promedio, 921 KB con 1,000 cortes
+    // de 30 movimientos (p90 de producción; ~3 años del negocio con más cierres). Si algún día pesa, la salida es una fila por corte.
     private fun llegoDespuesGuardado(sucursal: String = venueId): Map<String, LlegoDespuesGuardado> = synchronized(candadoDeLaCola) {
         try {
             secureStorage.drawerLlegoDespuesJson(sucursal)?.takeIf { it.isNotBlank() }
@@ -4430,15 +4432,14 @@ class CashDrawerRepository @Inject constructor(
     }
 
     /**
-     * La página siguiente de «Llegó después» de [sessionId] (B9: `GET /history?sesionId=&llegoDespuesCursor=`), pegada a lo ya leído.
-     * `false` = no había más, sin red, o la sucursal cambió mientras tanto: lo leído se queda como estaba. Nunca lanza.
+     * Una página de «Llegó después» de [sessionId] desde [cursor] (B9: `GET /history?sesionId=&llegoDespuesCursor=`). Codex v12 clientes
+     * r4 B1: sólo la LEE; no guarda nada. Lo guardado (total, diferencia) lo escriben el historial y el cierre; la pantalla pega estos
+     * renglones en memoria ([LlegoDespues.enPantalla]). `null` = sin red, sin respuesta o la sucursal cambió. Nunca lanza.
      */
-    suspend fun cargarMasLlegoDespues(sessionId: String): Boolean = runCatching {
+    suspend fun paginaDeLlegoDespues(sessionId: String, cursor: String): LoQueLlegoDespues? = runCatching {
         val sucursal = venueId
-        val caja = filaDeLaCaja(sessionId) ?: return@runCatching false
-        val (llave, guardado) = llegoDespuesGuardado(sucursal).entries.firstOrNull { it.key in idsRelacionados(caja.id) }
-            ?.toPair() ?: return@runCatching false
-        val cursor = guardado.bloque.siguiente ?: return@runCatching false
+        val caja = filaDeLaCaja(sessionId) ?: return@runCatching null
+        val llave = llegoDespuesGuardado(sucursal).keys.firstOrNull { it in idsRelacionados(caja.id) } ?: return@runCatching null
         val request = Request.Builder()
             .url(
                 "${baseUrlDe(sucursal)}/history".toHttpUrl().newBuilder()
@@ -4449,17 +4450,11 @@ class CashDrawerRepository @Inject constructor(
             .get()
             .build()
         val (code, body) = withContext(Dispatchers.IO) { client.leerConTope(request).use { it.code to (it.body?.string() ?: "") } }
-        if (code !in 200..299 || body.isBlank() || venueId != sucursal) return@runCatching false
-        val sesion = json.parseToJsonElement(body).jsonObject["sessions"]?.jsonArray
+        if (code !in 200..299 || body.isBlank() || venueId != sucursal) return@runCatching null
+        json.parseToJsonElement(body).jsonObject["sessions"]?.jsonArray
             ?.firstOrNull { (it as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull == llave }?.jsonObject
-            ?: return@runCatching false
-        val pagina = LlegoDespues.leer(sesion) ?: return@runCatching false
-        // Otra lectura pudo cambiarlo mientras tanto: se pega a lo guardado AHORA, y sólo si sigue esperando este cursor.
-        val actual = llegoDespuesGuardado(sucursal)[llave] ?: return@runCatching false
-        if (actual.bloque.siguiente != cursor) return@runCatching false
-        guardarLlegoDespues(sucursal, mapOf(llave to actual.copy(bloque = LlegoDespues.conLaSiguiente(actual.bloque, pagina))))
-        true
-    }.getOrDefault(false)
+            ?.let { LlegoDespues.leer(it) }
+    }.getOrNull()
 
     /**
      * Plan v12 §9: las otras cajas POS calladas que dice el SERVIDOR (`/current.aparatosSinConectar`), ya como «Última actividad de
