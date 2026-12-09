@@ -120,6 +120,24 @@ class ReceiptInputMapperTest {
     }
 
     @Test
+    fun `P1 D3 el regimen del emisor se lee de los ajustes guardados y un SERVIDOR viejo no lo trae`() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val nuevo = json.decodeFromString(
+            ReceiptInfo.serializer(),
+            """{"fiscalEmisors":[{"id":"emA","legalName":"NEGOCIO A","rfc":"NAA010101AA1","regimenFiscal":"612 Personas Físicas con Actividades Empresariales y Profesionales","merchantAccountIds":["maA"]}],"principalEmisorId":"emA"}""",
+        )
+        assertEquals(
+            "612 Personas Físicas con Actividades Empresariales y Profesionales",
+            map(receipt(), nuevo).venue.fiscalEmisors.single().regimenFiscal,
+        )
+        val viejo = json.decodeFromString(
+            ReceiptInfo.serializer(),
+            """{"fiscalEmisors":[{"id":"emA","legalName":"NEGOCIO A","rfc":"NAA010101AA1","merchantAccountIds":["maA"]}],"principalEmisorId":"emA"}""",
+        )
+        assertNull(map(receipt(), viejo).venue.fiscalEmisors.single().regimenFiscal)
+    }
+
+    @Test
     fun `lo que la pantalla ya puso en ReceiptData gana al cache`() {
         val v = map(receipt(legalName = "PUESTO POR LA PANTALLA")).venue
         assertEquals("PUESTO POR LA PANTALLA", v.fiscalEmisors.single().legalName)

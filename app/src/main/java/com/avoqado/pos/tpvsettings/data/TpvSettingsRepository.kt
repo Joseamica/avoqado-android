@@ -86,6 +86,8 @@ data class ReceiptInfo(
     val legalName: String? = null,
     val rfc: String? = null,
     val lugarExpedicion: String? = null,
+    /** hz:41d22374:D3: régimen del emisor principal, «<clave> <nombre>»; null sin datos fiscales o con un SERVIDOR viejo. */
+    val regimenFiscal: String? = null,
     /** Todos los emisores del venue con sus merchants: el ticket elige el de la cuenta que cobró. */
     val fiscalEmisors: List<ReceiptFiscalEmisor>? = null,
     val principalEmisorId: String? = null,
