@@ -4857,6 +4857,9 @@ class CartViewModel @Inject constructor(
 /**
  * Borra «Usar sin …» si ya no vale para la cuenta de [s] (fase 2, hz:ca384958:D3), o si el premio ya regalaría otro importe que el que
  * enseñó la ventana al confirmarse (Codex r2 #4): la fila vuelve a «Agrega …/Usar sin …» y nunca se cobra un importe no confirmado.
+ * Codex r4 #2: es el único punto (corre en cada escritura del carrito) y la regla es «en cuanto la venta deja de cumplir lo que se
+ * confirmó, se borra», por la causa que sea: si el premio deja de aplicar (un vale, otra cosa) o cambia cualquier renglón. Una
+ * elección borrada no revive al deshacer el cambio: se vuelve a preguntar.
  */
 internal fun normalizarEleccion(s: CartState): CartState {
     val premio = s.pendingStampReward ?: return s
@@ -4866,7 +4869,7 @@ internal fun normalizarEleccion(s: CartState): CartState {
     } ?: true
     // Codex r3 #2: y la misma mercancía: otro producto del mismo precio también vuelve a preguntar.
     val mismaMercancia = premio.mercanciaSinPartes?.let { it == com.avoqado.pos.loyalty.data.mercanciaDeLaCuenta(s.items) } ?: true
-    if (mismoImporte && mismaMercancia && com.avoqado.pos.loyalty.data.eleccionVigente(premio, s.items)) return s
+    if (mismoImporte && mismaMercancia && s.premioAplica && com.avoqado.pos.loyalty.data.eleccionVigente(premio, s.items)) return s
     return s.copy(pendingStampReward = premio.copy(sinPartes = emptyList(), montoSinPartesCents = null, mercanciaSinPartes = null))
 }
 

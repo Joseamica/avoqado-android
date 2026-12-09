@@ -263,6 +263,36 @@ class CombosEnElCarritoTest {
         assertTrue("la elección ya no es vigente: se BORRA", s.pendingStampReward!!.sinPartes.isEmpty())
         assertEquals(11500, s.stampRewardCents)
         assertNull(s.textoSinPartes)
+
+        // Codex r4 #2: quitar la Limonada no devuelve la elección borrada: se vuelve a preguntar.
+        vm.removeItem(s.items.first { (it.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId == "p-limonada" }.id)
+        val sinElla = vm.cartState.value
+        assertTrue(sinElla.pendingStampReward!!.sinPartes.isEmpty())
+        assertFalse(sinElla.premioAplica)
+        assertEquals(listOf(1), sinElla.partesQueSePuedenDejar)
+    }
+
+    /**
+     * Codex r4 #2: «Usar sin Limonada» confirmado, luego un vale (el premio deja de aplicar) y luego se quita el vale. La venta dejó de
+     * cumplir lo que se confirmó: la elección se borra en ese momento y, al quitar el vale, la fila vuelve a preguntar. [normalizarEleccion]
+     * es el punto único por el que pasa cada escritura del carrito (agregar y quitar el vale incluidos).
+     */
+    @Test
+    fun `Codex r4 2 - Usar sin confirmado, un vale y quitar el vale - vuelve a preguntar`() {
+        val vm = conSoloElGel()
+        assertTrue(vm.usarSinLoQueFalta(requireNotNull(vm.prepararUsarSin())))
+        val confirmado = vm.cartState.value
+        assertTrue(confirmado.premioAplica)
+        assertTrue("la huella cubre también los renglones que no son producto",
+            com.avoqado.pos.loyalty.data.mercanciaDeLaCuenta(confirmado.items) != com.avoqado.pos.loyalty.data.mercanciaDeLaCuenta(confirmado.items + vale))
+
+        val conVale = normalizarEleccion(confirmado.copy(items = confirmado.items + vale))
+        assertTrue("el premio dejó de aplicar: la elección se borra", conVale.pendingStampReward!!.sinPartes.isEmpty())
+
+        val sinVale = normalizarEleccion(conVale.copy(items = confirmado.items))
+        assertTrue("no revive al quitar el vale", sinVale.pendingStampReward!!.sinPartes.isEmpty())
+        assertFalse(sinVale.premioAplica)
+        assertEquals(listOf(1), sinVale.partesQueSePuedenDejar)
     }
 
     @Test

@@ -103,10 +103,14 @@ data class MontoDelServidor(val cents: Int, val huella: String)
  * Qué renglones, a qué precio y en qué cantidad tenía la cuenta, y cuánto quedaba por pagar tras sus descuentos ([baseCents]: el de
  * la cuenta y el cupón también): cualquier edición de la venta —quitar el cupón incluido— la cambia.
  */
-/** Los renglones de producto de la cuenta (renglón, producto y cantidad): lo que cubre una elección «Usar sin …» (Codex r3 #2). */
-fun mercanciaDeLaCuenta(items: List<CartItem>): String = items.mapNotNull { item ->
-    (item.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.let { "${item.id},${it.productId},${item.quantity}" }
-}.joinToString("|")
+/**
+ * TODOS los renglones de la cuenta (producto o no: vales, importes, promociones, cortesías, peso): lo que cubre una elección «Usar sin
+ * …» (Codex r3 #2). Codex r4 #2: también los que no son producto, así quitar un vale o una promoción ya no la devuelve.
+ */
+fun mercanciaDeLaCuenta(items: List<CartItem>): String = items.joinToString("|") { item ->
+    val tipo = (item.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId ?: item.type::class.simpleName
+    "${item.id},$tipo,${item.quantity},${item.weightKg},${item.locked},${item.promotionInstanceId},${item.isCortesia}"
+}
 
 fun huellaDeLaCuenta(items: List<CartItem>, baseCents: Int): String = items.joinToString("|") {
     listOf(
