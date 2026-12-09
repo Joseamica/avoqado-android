@@ -944,7 +944,7 @@ class InventoryRepository @Inject constructor(
                         .addQueryParameter("productIds", lote.joinToString(","))
                         .addQueryParameter("rawMaterialIds", lote.joinToString(","))
                         .build()
-                    val body = cuerpoOCancela(client.newCall(Request.Builder().url(url).marcarDeFondo(true).build()))
+                    val body = cuerpoOCancela(clienteDelAviso.newCall(Request.Builder().url(url).marcarDeFondo(true).build()))
                     json.decodeFromString<YaPedidoResponse>(body).data
                 },
             )
@@ -954,6 +954,16 @@ class InventoryRepository @Inject constructor(
             Log.w("📦", "Ya pedido: no se pudo consultar (${e.message})")
             Result.failure(e)
         }
+    }
+
+    /**
+     * El aviso «Ya pedido» es opcional: si su consulta falla (un 500, un corte), sólo no hay aviso. No mueve la bandera
+     * «Sin conexión» de toda la app (Codex r5 #3); mismo recorte que las escrituras de reservas, el resto del cliente se queda.
+     */
+    private val clienteDelAviso by lazy {
+        client.newBuilder()
+            .apply { interceptors().removeAll { it is com.avoqado.pos.core.data.network.ConnectivityInterceptor } }
+            .build()
     }
 
     /** El cuerpo de una respuesta 2xx. Si cancelan la corrutina, se cancela la llamada: no se queda esperando al servidor. */

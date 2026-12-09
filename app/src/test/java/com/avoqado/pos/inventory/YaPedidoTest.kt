@@ -1,7 +1,9 @@
 package com.avoqado.pos.inventory
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ConnectivityInterceptor
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.ArticuloYaPedido
 import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.inventory.data.OrdenQueYaLoTrae
@@ -10,6 +12,7 @@ import com.avoqado.pos.inventory.data.yaPedidoPorArticulo
 import com.avoqado.pos.inventory.data.yaPedidoSigueVigente
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -198,6 +201,23 @@ class YaPedidoTest {
 
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
         assertTrue(repo.fetchYaPedido(listOf("p1")).isFailure)
+    }
+
+    @Test
+    fun `P1 un 500 o un corte en la consulta del aviso no prende Sin conexion en toda la app (Codex r5 3)`() = runBlocking {
+        val monitor = mockk<ConnectivityMonitor>(relaxed = true)
+        val conBandera = OkHttpClient.Builder()
+            .addInterceptor(ConnectivityInterceptor(monitor))
+            .connectTimeout(1, TimeUnit.SECONDS).readTimeout(1, TimeUnit.SECONDS).retryOnConnectionFailure(false)
+            .build()
+        val repoConBandera = InventoryRepository(secure, conBandera, mockk(relaxed = true), mockk(relaxed = true))
+
+        server.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
+        assertTrue(repoConBandera.fetchYaPedido(listOf("p1")).isFailure)
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        assertTrue(repoConBandera.fetchYaPedido(listOf("p1")).isFailure)
+
+        verify(exactly = 0) { monitor.reportServerError() }
     }
 
     @Test
