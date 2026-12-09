@@ -2290,18 +2290,18 @@ class CashDrawerRepository @Inject constructor(
 
     // MARK: - Open Session
 
-    suspend fun openSession(startingAmountCents: Int): CashDrawerSessionEntity {
-        // M2 (revisión de la Task 15): «Ninguna» no tiene gaveta. Abrir aquí mandaba el OPEN sin caja, el SERVIDOR abría la PRINCIPAL
-        // y este aparato no la veía (con «Ninguna» no toma sesión): dejaba abrir otra vez. No se abre nada.
-        if (enNinguna()) throw AperturaEnNinguna()
-        // Lo que quedó pendiente de la caja ANTERIOR se manda primero y EN ORDEN (su apertura, sus
-        // movimientos, su cierre). Antes esto vivía dentro de `fireApiOpen` y sólo buscaba cerrar la
-        // caja previa en el server; ahora también tiene que aterrizar su APERTURA, o el cierre
-        // encolado no tendría contra qué caja mandarse. Se hace ANTES de crear la sesión local para
-        // que el replay no se cruce con la caja que estamos abriendo.
-        reproducirPendientes()
-
-        val session = guardarApertura(startingAmountCents)
+    /**
+     * hz:bac4f430:D9: la caja se guarda en el aparato ANTES de tocar la red y [alGuardar] avisa a la pantalla: con WiFi malo seguía
+     * 3–30 s diciendo «No hay turno de caja abierto». Lo pendiente de la caja ANTERIOR (su apertura, sus movimientos, su cierre) va
+     * delante en la cola, que es FIFO, así que no hace falta mandarlo antes de guardar ésta.
+     */
+    suspend fun openSession(
+        startingAmountCents: Int,
+        alGuardar: suspend (CashDrawerSessionEntity) -> Unit = {},
+    ): CashDrawerSessionEntity {
+        // M2 (revisión de la Task 15) vive en [abrirSinEsperarAlServidor]: «Ninguna» no tiene gaveta.
+        val session = abrirSinEsperarAlServidor(startingAmountCents)
+        alGuardar(session)
 
         // 🔴 YA NO SE DISPARA UN POST DIRECTO (hallazgo C1). El disparo inmediato se saltaba la
         // cola, así que la apertura de la caja NUEVA salía antes que el cierre no aterrizado de la
@@ -2323,8 +2323,9 @@ class CashDrawerRepository @Inject constructor(
     }
 
     /**
-     * 🔴 vc-r3-final #5 (hz:de3ca3e4:D1): abrir desde la hoja de un COBRO. Guarda la caja y su apertura en el aparato (cola primero) y
-     * regresa sin tocar la red: con el SERVIDOR colgado el cliente ya no espera para pagar. La subida va aparte, por la cola
+     * 🔴 vc-r3-final #5 (hz:de3ca3e4:D1): abrir desde la hoja de un COBRO (y primer paso de [openSession]). «Ninguna» no tiene gaveta:
+     * abrir ahí mandaba el OPEN sin caja y el SERVIDOR abría la PRINCIPAL sin que este aparato la viera.
+     * Guarda la caja y su apertura en el aparato (cola primero) y regresa sin tocar la red: con el SERVIDOR colgado el cliente ya no espera para pagar. La subida va aparte, por la cola
      * ([sincronizarCajonPrimero]), y la barrera de siempre manda la apertura antes que la venta. Lo pendiente de una caja ANTERIOR
      * tampoco se espera aquí: sigue en la cola, delante de esta apertura (el mismo estado que abrir sin red).
      */

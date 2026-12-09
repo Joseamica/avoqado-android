@@ -1,0 +1,140 @@
+package com.avoqado.pos.cashdrawer.presentation
+
+import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
+import com.avoqado.pos.cashdrawer.conectividadDePrueba
+import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.EstadoDeLaApertura
+import com.avoqado.pos.cashdrawer.esperarSuTrabajo
+import com.avoqado.pos.cashdrawer.llamadaFalsa
+import com.avoqado.pos.cashdrawer.sesionJson
+import com.avoqado.pos.cashdrawer.sinCobrosEnCola
+import com.avoqado.pos.core.data.local.SecureStorage
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import java.io.IOException
+import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * hz:bac4f430:D9 — la pantalla «Caja» con WiFi malo o el SERVIDOR colgado (medido el 9-dic: 4 s y 30 s diciendo «No hay turno de
+ * caja abierto» con la caja ya guardada en el aparato).
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CajaAbreSinEsperarAlServidorTest {
+    @get:Rule val main = MainDispatcherRule(UnconfinedTestDispatcher())
+
+    private val contesta = CountDownLatch(1)
+    private val pantallas = mutableListOf<CashDrawerViewModel>()
+
+    @After
+    fun soltar() {
+        contesta.countDown()
+        pantallas.forEach { it.esperarSuTrabajo() }
+    }
+
+    private fun almacen() = mockk<SecureStorage>(relaxed = true).also { st ->
+        var cola: String? = null
+        every { st.venueId } returns "venue-1"
+        every { st.userId } returns "staff-1"
+        every { st.userFirstName } returns "Ana"
+        every { st.userLastName } returns "Ruiz"
+        every { st.pendingDrawerOpsJson(any()) } answers { cola }
+        every { st.setPendingDrawerOpsJson(any(), any()) } answers { cola = secondArg() }
+    }
+
+    /** Sólo `/open` se programa; lo demás es «sin red». */
+    private fun cliente(open: () -> Pair<Int, String>): OkHttpClient = mockk {
+        every { newCall(any()) } answers {
+            val request = firstArg<Request>()
+            val call = llamadaFalsa()
+            every { call.execute() } answers {
+                if (!request.url.encodedPath.endsWith("/open")) throw UnknownHostException("sin red")
+                val (code, body) = open()
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("x")
+                    .body(body.toResponseBody("application/json".toMediaType())).build()
+            }
+            call
+        }
+    }
+
+    private fun repositorio(open: () -> Pair<Int, String>) = CashDrawerRepository(
+        dao = FakeCashDrawerDao(),
+        secureStorage = almacen(),
+        client = cliente(open),
+        pendingCashSales = sinCobrosEnCola(),
+        conectividad = conectividadDePrueba(),
+    )
+
+    private fun pantalla(repo: CashDrawerRepository) = CashDrawerViewModel(
+        repository = repo,
+        printerService = mockk(relaxed = true),
+        roleManager = mockk(relaxed = true),
+        tpvSettingsRepository = mockk(relaxed = true),
+        conectividad = mockk(relaxed = true),
+        permissionOverrideRepository = mockk(relaxed = true),
+        comprobantes = mockk(relaxed = true),
+        secureStorage = mockk(relaxed = true),
+    ).also { pantallas += it }
+
+    private fun esperar(que: String, cond: () -> Boolean) {
+        val limite = System.currentTimeMillis() + 4_000
+        while (System.currentTimeMillis() < limite) {
+            if (cond()) return
+            Thread.sleep(10)
+        }
+        fail(que)
+    }
+
+    @Test
+    fun `con el servidor sin contestar la caja se pinta ya y sin decir que no hay conexion`() {
+        val repo = repositorio {
+            if (!contesta.await(8, TimeUnit.SECONDS)) throw IOException("colgado")
+            201 to sesionJson("srv-1", cajaCreada = true, startingAmount = 500.00)
+        }
+        val vm = pantalla(repo)
+
+        vm.openSession(50_000)
+
+        esperar("la caja no se pintó mientras el servidor no contestaba") { vm.currentSession.value != null }
+        assertEquals(50_000, vm.expectedAmountCents.value)
+        assertEquals(EstadoDeLaApertura.CONFIRMADA, vm.estadoDeLaApertura.value)
+
+        contesta.countDown()
+        esperar("al contestar, la pantalla no quedó en la caja del servidor") { vm.currentSession.value?.id == "srv-1" }
+    }
+
+    @Test
+    fun `cuando la cola confirma despues el aviso de sin conexion se quita sin salir de Caja`() {
+        var hayRed = false
+        val repo = repositorio {
+            if (!hayRed) throw UnknownHostException("sin red")
+            201 to sesionJson("srv-1", cajaCreada = true, startingAmount = 500.00)
+        }
+        val vm = pantalla(repo)
+        vm.openSession(50_000)
+        esperar("sin red no salió el aviso") { vm.estadoDeLaApertura.value == EstadoDeLaApertura.PENDIENTE }
+
+        hayRed = true
+        runBlocking { repo.reproducirPendientes() } // el sincronizador, con la pantalla abierta
+        vm.alCambiarLasMarcas() // lo que hace la pantalla cuando cambia el cajón
+
+        esperar("el aviso se quedó puesto") { vm.estadoDeLaApertura.value == EstadoDeLaApertura.CONFIRMADA }
+        esperar("la pantalla no quedó en la caja del servidor") { vm.currentSession.value?.id == "srv-1" }
+    }
+}
