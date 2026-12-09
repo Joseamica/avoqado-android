@@ -693,7 +693,8 @@ class PaymentFlowViewModel @Inject constructor(
      * siguiente «Reintentar» creaba y cobraba B, y A quedaba abierta (con el premio canjeado, si lo llevaba).
      */
     private fun estrenarLlaveTrasRechazoDeOrden(error: Throwable) {
-        if (esNoDeLaApiAlCrear(error)) paymentIdempotencyKey = null
+        // Codex r6 #1: salvo que la llave siga en duda ([altaSinVenta]): un intento anterior pudo crear la venta y el reintento la recupera.
+        if (esNoDeLaApiAlCrear(error) && paymentIdempotencyKey !in llavesConAltaEnviada) paymentIdempotencyKey = null
     }
 
     /** D14: el SERVIDOR dijo «no» a crear esta venta (4xx con su marca). Sólo así la creación queda resuelta y la llave se estrena. */
@@ -724,12 +725,30 @@ class PaymentFlowViewModel @Inject constructor(
     /**
      * La creación quedó resuelta sin venta en el SERVIDOR: su «no» (D14) o un alta que nunca salió del aparato, ni este intento ni uno
      * anterior de la misma llave (Codex r4 #1, r5 #1). Se llama una vez por fallo.
+     *
+     * Codex r6 #1: con un combo y un intento anterior que pudo salir, sólo asienta un «no» que habla de la llave ([hablaDeLaLlave]). Los
+     * demás (un vendedor dado de baja, otra validación) el SERVIDOR los da antes del candado de la llave, mientras el primer intento
+     * todavía puede crear la venta y apartar el premio: la duda sigue y, al «Cancelar», A16 le pregunta al SERVIDOR.
      */
     private fun altaSinVenta(error: Throwable, llave: String, salioAntes: Boolean): Boolean {
-        val sinVenta = esNoDeLaApiAlCrear(error) || (noSalioDelAparato(error) && !salioAntes)
+        val noDeLaApi = esNoDeLaApiAlCrear(error) && (!salioAntes || comboEnviado == null || hablaDeLaLlave(error))
+        val sinVenta = noDeLaApi || (noSalioDelAparato(error) && !salioAntes)
         if (sinVenta) llavesConAltaEnviada -= llave
         return sinVenta
     }
+
+    /**
+     * Codex r6 #1: el «no» del alta prueba que esa llave no tiene venta. El SERVIDOR sólo da estos códigos dentro de la transacción del
+     * alta, después de tomar el candado de la llave y de ver que no tenía venta (`crearVentaDeMostradorEnTx`, order.mobile.service.ts):
+     * la llave cerrada, el precio o el total que cambiaron, el efectivo que no alcanza para el combo y el combo en un solo pago. La venta
+     * cancelada con esa llave la armamos aquí con la orden que el SERVIDOR devolvió por ella.
+     */
+    private fun hablaDeLaLlave(error: Throwable): Boolean = error is OrderRepository.ServerException &&
+        (error.codigo in NO_TRAS_EL_CANDADO_DE_LA_LLAVE || error.message == OrderRepository.VENTA_CANCELADA_CON_ESTA_LLAVE)
+
+    private val NO_TRAS_EL_CANDADO_DE_LA_LLAVE = setOf(
+        "ORDER_KEY_RELEASED", "ORDER_PRICE_CHANGED", "ORDER_TOTAL_CHANGED", "STAMP_COMBO_CASH_SHORT", "STAMP_COMBO_ONE_PAYMENT",
+    )
 
     /**
      * 🔴 D4 (5-nov): la identidad de este intento, en disco ANTES de salir, en la fila de los paquetes de esta venta. Si la app muere, con

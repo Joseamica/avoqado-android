@@ -551,6 +551,58 @@ class ComboEnElCobroTest {
         io.mockk.verify(exactly = 0) { cancelacion.registrar(match { it.id.startsWith("alta:") }) }
     }
 
+    /**
+     * Codex r6 #1: el primer alta en efectivo con combo salió y su respuesta se perdió. Al «Reintentar», un GERENTE ya dio de baja al
+     * vendedor y el SERVIDOR rechaza ese segundo intento ANTES de tomar el candado de la llave. Ese «no» no dice nada del primero (pudo
+     * crear la venta y apartar el premio): la duda sigue, la llave no se estrena y «Cancelar» le encarga a A16 preguntarle al SERVIDOR.
+     */
+    @Test
+    fun `Codex r6 1 - Reintentar recibe un no previo al candado de la llave - la duda sigue y Cancelar guarda la intencion`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val enDuda = mutableMapOf<String, String>()
+        val llave = efectivoConComboSinRespuesta(enDuda)
+        altaFalla(
+            OrderRepository.ServerException(400, "El vendedor ya no está activo"),
+            OrderRepository.ServerException(400, "El vendedor ya no está activo"),
+        )
+
+        paymentViewModel.retry()
+        advanceUntilIdle()
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Error)
+        assertEquals("el primer alta pudo crear la venta: la duda sigue", carritoConCombo.identidadDeVenta, enDuda[llave])
+        paymentViewModel.retry()
+        advanceUntilIdle()
+
+        val llaves = mutableListOf<String>()
+        io.mockk.coVerify(exactly = 3) {
+            orderRepository.createOrder(any(), any(), any(), any(), capture(llaves), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        }
+        assertEquals("la llave en duda no se estrena: si la venta nació, el reintento la recupera", listOf(llave, llave, llave), llaves)
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+        esLaDeLaLlave(intencionGuardada(), llave)
+        assertTrue("el premio puede seguir apartado en la primera venta: se quita", paymentViewModel.tomarPremioTrasSalir()!!.quitar)
+    }
+
+    /** Codex r6 #1, la contraria: un «no» que habla de la llave (`ORDER_KEY_RELEASED`, dentro de su candado) sí la asienta, como hoy. */
+    @Test
+    fun `Codex r6 1 - Reintentar recibe un no que habla de la llave - la asienta y Cancelar no guarda nada`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val enDuda = mutableMapOf<String, String>()
+        efectivoConComboSinRespuesta(enDuda)
+        altaFalla(OrderRepository.ServerException(409, "Esta venta ya regresó a «Carritos guardados»", codigo = "ORDER_KEY_RELEASED"))
+
+        paymentViewModel.retry()
+        advanceUntilIdle()
+        assertEquals("el SERVIDOR probó que esa llave no tiene venta", emptySet<String>(), enDuda.keys)
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+
+        io.mockk.verify(exactly = 0) { cancelacion.registrar(match { it.id.startsWith("alta:") }) }
+        assertNull("el premio no quedó en ninguna venta: el carrito lo conserva", paymentViewModel.tomarPremioTrasSalir())
+    }
+
     @Test
     fun `Salir con ventaConCombo desde Cobro sin confirmar - sin el premio con su aviso`() = runTest {
         creaLaVenta(comboCanjeado())
