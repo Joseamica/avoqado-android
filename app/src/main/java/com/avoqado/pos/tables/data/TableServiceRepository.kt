@@ -1195,11 +1195,14 @@ class TableServiceRepository @Inject constructor(
         put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
     }.onFailure { Log.e(TAG, "❌ compWholeOrder failed: ${it.message}") }
 
-    /** Detalles del cheque: nombre/notas/comensales/cliente (null = sin cambio). */
-    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest): Result<Unit> = runCatching {
+    /**
+     * Detalles del cheque: nombre/notas/comensales/cliente (null = sin cambio). hz:d8f737a3:D3: dice si el SERVIDOR lo aplicó ya
+     * ([Aplicado.AHORA]) o quedó en la cola ([Aplicado.AL_SINCRONIZAR]): sólo lo aplicado se anuncia como hecho y se compara.
+     */
+    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest): Result<Aplicado> = runCatching {
         apiService.updateOrderDetails(venueId, orderId, request)
-        Unit
-    }.orQueueOffline(venueId, "UPDATE_DETAILS", Unit) {
+        Aplicado.AHORA
+    }.orQueueOffline(venueId, "UPDATE_DETAILS", Aplicado.AL_SINCRONIZAR) {
         putOrderRef(orderId)
         cacheJson.encodeToJsonElement(OrderDetailsRequest.serializer(), request)
             .let { it as kotlinx.serialization.json.JsonObject }

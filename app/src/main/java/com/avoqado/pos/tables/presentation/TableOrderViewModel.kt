@@ -1928,14 +1928,26 @@ class TableOrderViewModel @Inject constructor(
     fun updateDetails(name: String? = null, notes: String? = null, covers: Int? = null, customerId: String? = null, orderType: String? = null) {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
+        // hz:d8f737a3:D3: al cambiar o quitar la clienta, el SERVIDOR quita lo que sólo era de la anterior (D1) y el total sube. Se
+        // guardan los descuentos de antes para decirle al mesero cuáles se fueron y por qué.
+        val antes = if (customerId != null) _check.value?.takeIf { it.id == session.orderId }?.discounts.orEmpty() else emptyList()
         viewModelScope.launch {
             mutarCuenta(vId, session, revisarSaldo = false) { mutar { repository.updateOrderDetails(
                 vId, session.orderId,
                 com.avoqado.pos.tables.data.OrderDetailsRequest(name = name, notes = notes, covers = covers, customerId = customerId, orderType = orderType),
             )  }}.fold(
-                onSuccess = {
-                    showMessage("Cuenta actualizada")
+                onSuccess = { aplicado ->
                     repository.refresh(vId)
+                    // Ola 8: lo encolado sin red no es un éxito todavía (aviso gris); su resultado llega con la cola.
+                    if (aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
+                        mostrarResultado(true, com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+                        return@fold
+                    }
+                    val aviso = if (antes.isEmpty()) null
+                    else repository.getOrderDetail(vId, session.orderId).getOrNull()
+                        ?.takeIf { it.id == session.orderId }
+                        ?.let { com.avoqado.pos.tables.domain.avisoDeDescuentosQuitados(antes, it) }
+                    showMessage(aviso ?: "Cuenta actualizada")
                 },
                 onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo actualizar la cuenta")) },
             )
