@@ -167,18 +167,19 @@ fun elegirPiezas(partes: List<ParteDelPremio>, items: List<CartItem>): Resultado
     val cubiertas = piezas.map { it.parte }.toSet()
     // Un producto cuya categoría la caja no sabe podría ser, para el SERVIDOR, de la categoría de una parte sin pieza.
     val haySinCategoria = renglones.any { it.categoryId == null && it.primeraUnidadCents > 0 }
-    // A1 r1: si ese renglón cubriera la parte de categoría, otra pieza quedaría libre para otra parte: nada sin cubrir se puede afirmar
-    // como faltante. Codex r5 #3: en un combo, sólo una parte de categoría SIN su foto ([indecidible]) pone esa duda; con la foto,
-    // [coincide] ya sabe si el producto del renglón es de la categoría. Con una sola parte, como en la fase 1.
-    val todoEnDuda = haySinCategoria && partes.any { it.tipo == "CATEGORIA" && (n == 1 || it.indecidible()) }
-    // Codex r1 #3, r3 #3, r4 #3 y r5 #3: la unidad que le falta a una parte de PRODUCTO falta de seguro, salvo que el SERVIDOR pudiera
+    // A1 r1: si ese renglón cubriera la parte de categoría, otra pieza quedaría libre para otra parte: con una parte de categoría en el
+    // premio, nada sin cubrir se puede afirmar como faltante. Con una sola parte es lo mismo que antes. Codex r6 #4: también con la foto
+    // de la parte, porque el SERVIDOR mira además la categoría de HOY. La caja le pone a cada renglón la categoría de su catálogo
+    // (`conCategoriaDelCatalogo`): sólo un producto que su catálogo no trae llega aquí sin ella.
+    val todoEnDuda = haySinCategoria && partes.any { it.tipo == "CATEGORIA" }
+    // Codex r1 #3, r3 #3 y r4 #3: la unidad que le falta a una parte de PRODUCTO falta de seguro, salvo que el SERVIDOR pudiera
     // conseguirla. Cada unidad cubre A LO MÁS una parte, también aquí: por producto, las unidades que tiene la cuenta menos las que ya
-    // cubren una parte (de producto o de categoría) son las únicas que el SERVIDOR podría darle. Cada parte sin cubrir gasta una; sin
-    // ninguna, falta («Agrega …»). Una promoción ajena, o la misma unidad ya usada por otra parte, no la vuelve dudosa.
-    val productoDe = renglones.associate { it.id to it.productId }
+    // cubren una parte de ese producto son las únicas que el SERVIDOR podría darle (una libre, o una que aquí cubre una parte de
+    // CATEGORIA que él podría cubrir con un renglón sin categoría). Cada parte sin cubrir gasta una; sin ninguna, falta («Agrega …»).
+    // Una promoción ajena, o la misma unidad ya usada por otra parte, no la vuelve dudosa.
     val disponibles = renglones.filter { it.primeraUnidadCents > 0 }.groupBy { it.productId }
         .mapValues { (_, rs) -> rs.sumOf { it.cantidad } }.toMutableMap()
-    piezas.forEach { p -> productoDe[p.renglonId]?.let { disponibles[it] = (disponibles[it] ?: 0) - 1 } }
+    piezas.forEach { p -> partes[p.parte].takeIf { it.tipo == "PRODUCTO" }?.productId?.let { disponibles[it] = (disponibles[it] ?: 0) - 1 } }
     fun tomarUnidad(productId: String?): Boolean {
         val quedan = disponibles[productId ?: return false] ?: 0
         if (quedan < 1) return false

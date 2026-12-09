@@ -499,19 +499,16 @@ class PartesDelPremioTest {
     // MARK: - Fase 2: «Usar sin …» y el renglón sin categoría (A1 r1)
 
     @Test
-    fun `un renglon sin categoria deja en duda una parte de categoria SIN foto, y con foto no`() {
+    fun `un renglon sin categoria deja en duda toda parte sin cubrir si el premio tiene una de categoria`() {
         val latte = ParteDelPremio("PRODUCTO", productId = "p-latte-viejo", nombre = "Latte")
+        // Un solo latte (de la categoría Cafés) y un renglón sin categoría: si ese renglón fuera un café para el SERVIDOR, el latte
+        // quedaría libre para su parte. Ninguna parte sin cubrir se puede afirmar como faltante.
         val cuenta = listOf(renglon("r1", "p-latte-viejo", "c-cafes", precio = 4500), renglon("r2", "p-misterio", null, precio = 3000))
-        // Sin la foto de Cafés, el renglón sin categoría podría ser un café para el SERVIDOR: Cafés queda en duda, no falta.
-        val sinFoto = elegirPiezas(listOf(cafes.copy(productIds = null), latte), cuenta)
-        assertEquals(emptyList<Int>(), sinFoto.faltantes)
-        assertEquals(listOf(0), sinFoto.dudosas)
-        // Codex r5 #3: con la foto, «p-misterio» no está en ella: no es un café. El único latte cubre una parte y la otra FALTA.
-        val conFoto = elegirPiezas(listOf(cafes, latte), cuenta)
-        assertEquals(listOf(1), conFoto.faltantes)
-        assertEquals(emptyList<Int>(), conFoto.dudosas)
+        val r = elegirPiezas(listOf(cafes, latte), cuenta)
+        assertEquals(emptyList<Int>(), r.faltantes)
+        assertEquals(2, r.piezas.size + r.dudosas.size)
         // Codex r1 #3: un producto exacto que ningún renglón trae falta de seguro, con o sin renglones sin categoría.
-        val r3 = elegirPiezas(listOf(cafes.copy(productIds = null), panParte), listOf(renglon("r1", "p-misterio", null, precio = 3000)))
+        val r3 = elegirPiezas(listOf(cafes.copy(productIds = emptyList()), panParte), listOf(renglon("r1", "p-misterio", null, precio = 3000)))
         assertEquals(listOf(1), r3.faltantes)
         assertEquals(listOf(0), r3.dudosas)
         // Sin parte de categoría, un renglón sin categoría no cambia nada.
@@ -535,12 +532,12 @@ class PartesDelPremioTest {
         val r = elegirPiezas(listOf(cafe, cafe, panaderia), cuenta)
         assertEquals(1, r.faltantes.size)
         assertEquals(emptyList<Int>(), r.dudosas)
-        // Codex r5 #3: si el Café que hay cubre una parte de CATEGORIA con foto, el renglón sin categoría no puede tomar su lugar («p-x»
-        // no está en la foto): el SERVIDOR no libera el Café y la parte de producto FALTA.
+        // Si el Café que hay cubre una parte de CATEGORIA, el SERVIDOR podría cubrirla con el renglón sin categoría y liberar el Café:
+        // la parte de producto que queda sin cubrir sí está en duda (el caso de A1 r1).
         val cafesCat = ParteDelPremio("CATEGORIA", categoryId = "c-cafes", nombre = "Cafés", productIds = listOf("p-cafe"))
         val libera = elegirPiezas(listOf(cafesCat, cafe), listOf(renglon("r1", "p-cafe", "c-cafes", precio = 4500), renglon("r3", "p-x", null, precio = 100)))
-        assertEquals(listOf(1), libera.faltantes)
-        assertEquals(emptyList<Int>(), libera.dudosas)
+        assertEquals(emptyList<Int>(), libera.faltantes)
+        assertEquals(listOf(1), libera.dudosas)
     }
 
     /**
@@ -559,42 +556,57 @@ class PartesDelPremioTest {
         val dos = elegirPiezas(listOf(cafe, cafe, panaderia), listOf(cafeEnPromo.copy(quantity = 2), pan))
         assertEquals(emptyList<Int>(), dos.faltantes)
         assertEquals(3, dos.piezas.size)
-        // Codex r5 #3: la única unidad ya cubre la parte de CATEGORIA (con foto); no se vuelve a contar para los dos Cafés: faltan.
+        // Tres Cafés pedidos con una sola unidad que aquí cubre una CATEGORIA: el SERVIDOR podría liberar ESA unidad para un Café, no
+        // para dos. Una parte queda en duda y la otra falta.
         val cafesCat = ParteDelPremio("CATEGORIA", categoryId = "c-cafes", nombre = "Cafés", productIds = listOf("p-cafe"))
         val libera = elegirPiezas(
             listOf(cafesCat, cafe, cafe),
             listOf(renglon("r1", "p-cafe", "c-cafes", precio = 4500), renglon("r3", "p-x", null, precio = 100)),
         )
-        assertEquals(emptyList<Int>(), libera.dudosas)
-        assertEquals(listOf(1, 2), libera.faltantes)
+        assertEquals(listOf(1), libera.dudosas)
+        assertEquals(listOf(2), libera.faltantes)
     }
 
     /**
-     * Codex r5 #3: combo «Cafés + Flan» con el Flan y un Pan que la caja no sabe de qué categoría es. La parte Cafés trae su foto y el
-     * Pan no está en ella: Cafés FALTA («Agrega Cafés…»), no «Se calcula al cobrar».
+     * Codex r6 #4: el DUEÑO agrega Americano a «Cafés» después de que nació el premio «1 de Cafés + Latte» (la foto sólo trae el Latte).
+     * La caja no sabe la categoría de un renglón (producto que su catálogo no trae): el SERVIDOR mira la categoría de HOY y puede darle
+     * Cafés al Americano y la parte Latte al Latte, así que el Latte queda en duda («Se calcula al cobrar»), nunca «Agrega Latte».
+     * Con la categoría del renglón (la caja la toma de su catálogo), decide la categoría y el combo completo cabe.
      */
     @Test
-    fun `Codex r5 3 - con la foto completa un renglon sin categoria no pone en duda la parte de categoria`() {
-        val flan = ParteDelPremio("PRODUCTO", productId = "p-flan", nombre = "Flan")
-        val cuenta = listOf(renglon("r1", "p-flan", "c-postres", precio = 5000), renglon("r2", "p-pan", null, precio = 3000))
-        val r = elegirPiezas(listOf(cafes, flan), cuenta)
-        assertEquals(listOf(0), r.faltantes)
-        assertEquals(emptyList<Int>(), r.dudosas)
-        assertEquals("Agrega Cafés para usar el premio", textoDeFaltantes(listOf(cafes, flan), r.faltantes))
-        // Si el renglón sin categoría SÍ está en la foto, cubre la parte (y nada queda en duda).
-        val enLaFoto = elegirPiezas(listOf(cafes, flan), listOf(cuenta[0], renglon("r2", "p-latte-viejo", null, precio = 4000)))
-        assertEquals(emptyList<Int>(), enLaFoto.faltantes)
-        assertEquals(9000, enLaFoto.totalCents)
-        // Con una parte SIN foto en el combo, la duda sigue (el SERVIDOR podría darle el Pan a esa parte); una unidad que ya cubre
-        // otra parte no se vuelve a contar.
-        val bebidas = ParteDelPremio("CATEGORIA", categoryId = "c-bebidas", nombre = "Bebidas", productIds = null)
-        val cafeExacto = ParteDelPremio("PRODUCTO", productId = "p-latte-viejo", nombre = "Latte")
-        val conSinFoto = elegirPiezas(
-            listOf(cafes, cafeExacto, bebidas),
-            listOf(renglon("r1", "p-latte-viejo", "c-cafes", precio = 4000), renglon("r2", "p-pan", null, precio = 3000)),
+    fun `Codex r6 4 - sin categoria es duda, con su categoria decide la categoria`() {
+        val cafesFoto = ParteDelPremio("CATEGORIA", categoryId = "c-cafes", nombre = "Cafés", productIds = listOf("p-latte"))
+        val latte = ParteDelPremio("PRODUCTO", productId = "p-latte", nombre = "Latte")
+        val sinCategoria = elegirPiezas(
+            listOf(cafesFoto, latte),
+            listOf(renglon("r1", "p-latte", null, precio = 6000), renglon("r2", "p-americano", null, precio = 4000)),
         )
-        assertEquals(listOf(2), conSinFoto.dudosas)
-        assertEquals("el único latte ya cubre Cafés", listOf(1), conSinFoto.faltantes)
+        assertEquals(emptyList<Int>(), sinCategoria.faltantes)
+        assertEquals(listOf(1), sinCategoria.dudosas)
+        assertEquals("", textoDeFaltantes(listOf(cafesFoto, latte), sinCategoria.faltantes))
+
+        val conCategoria = elegirPiezas(
+            listOf(cafesFoto, latte),
+            listOf(renglon("r1", "p-latte", "c-cafes", precio = 6000), renglon("r2", "p-americano", "c-cafes", precio = 4000)),
+        )
+        assertEquals(emptyList<Int>(), conCategoria.faltantes)
+        assertEquals(emptyList<Int>(), conCategoria.dudosas)
+        assertEquals(10000, conCategoria.totalCents)
+
+        // Codex r5 #3 (Cafés + Flan, con un Pan): sin la categoría del Pan, Cafés se calcula al cobrar; con ella (Panes), Cafés FALTA.
+        val flan = ParteDelPremio("PRODUCTO", productId = "p-flan", nombre = "Flan")
+        val flanYPan = { categoriaDelPan: String? ->
+            elegirPiezas(listOf(cafes, flan), listOf(renglon("r1", "p-flan", "c-postres", precio = 5000), renglon("r2", "p-pan", categoriaDelPan, precio = 3000)))
+        }
+        assertEquals(listOf(0), flanYPan(null).dudosas)
+        assertEquals(emptyList<Int>(), flanYPan(null).faltantes)
+        assertEquals(listOf(0), flanYPan("c-panes").faltantes)
+        assertEquals("Agrega Cafés para usar el premio", textoDeFaltantes(listOf(cafes, flan), flanYPan("c-panes").faltantes))
+
+        // Un importe libre (sin producto) no es «un renglón sin categoría»: no pone nada en duda.
+        val conImporte = elegirPiezas(listOf(cafes, flan), listOf(renglon("r1", "p-flan", "c-postres", precio = 5000), renglon("r2", null, null, precio = 3000)))
+        assertEquals(listOf(0), conImporte.faltantes)
+        assertEquals(emptyList<Int>(), conImporte.dudosas)
     }
 
     private val gelParte = ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel")

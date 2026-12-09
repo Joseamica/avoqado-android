@@ -972,9 +972,10 @@ class CartViewModel @Inject constructor(
 
     /**
      * Fase 2 (hz:ca384958:D3): toda escritura del carrito pasa por [normalizarEleccion]. «Usar sin …» que dejó de valer (la Limonada
-     * entró, cambió la cuenta) se BORRA en ese momento y no queda dormida para revivir si la cuenta vuelve a como estaba.
+     * entró, cambió la cuenta) se BORRA en ese momento y no queda dormida para revivir si la cuenta vuelve a como estaba. Antes, cada
+     * renglón de producto sin categoría la toma del catálogo ([conCategoriaDelCatalogo], Codex r6 #4).
      */
-    private val _cartState = MutableStateFlow(defaultCartState()).normalizado()
+    private val _cartState = MutableStateFlow(defaultCartState()).normalizado { it.conCategoriaDelCatalogo(productsRepository.products.value) }
     val cartState: StateFlow<CartState> = _cartState.asStateFlow()
 
     /**
@@ -1783,6 +1784,9 @@ class CartViewModel @Inject constructor(
         serviceCoursesRepository?.let { repository -> viewModelScope.launch {
             repository.courses.collect { freezePreparationForPendingProducts() }
         } }
+        // hz:ca384958:D3 (Codex r6 #4): un renglón que llegó antes que su producto al catálogo toma su categoría al cargar el catálogo.
+        // Con el cobro abierto no se toca la venta: la siguiente escritura del carrito la completa.
+        productsRepository.products.onEach { if (!cobroLoImpide(avisar = false)) _cartState.update { it } }.launchIn(viewModelScope)
         // Clear cart when venue changes (like iOS)
         viewModelScope.launch {
             authRepository.venueSwitched.collect {
@@ -4922,16 +4926,40 @@ internal fun huellaDeLaEleccion(s: CartState): String =
         com.avoqado.pos.loyalty.data.mercanciaDeLaCuenta(s.items) + "#cuenta=" +
         s.orderDiscount?.let { "${it.id},${it.type},${it.value},${it.maxDiscountAmount},${it.minPurchaseAmount},${it.couponCode}" }
 
-/** El carrito con [normalizarEleccion] en cada escritura (`value =`, `update {}` y `compareAndSet`). */
-private fun MutableStateFlow<CartState>.normalizado(): MutableStateFlow<CartState> = CarritoNormalizado(this)
+/**
+ * hz:ca384958:D3 (Codex r6 #4): la categoría de cada renglón de producto que nació sin ella (carrito guardado, combo, la categoría que el
+ * catálogo trae anidada), del catálogo vivo de la caja, como la lee la cuadrícula. El premio de combo la necesita igual que el SERVIDOR,
+ * que mira la categoría de HOY. Un producto que el catálogo no trae (borrado, o el catálogo aún sin cargar) se queda sin ella: el premio
+ * lo deja «Se calcula al cobrar». Nunca cambia una categoría que el renglón ya trae.
+ */
+internal fun CartState.conCategoriaDelCatalogo(catalogo: List<com.avoqado.pos.pos.data.model.Product>): CartState {
+    var cambio = false
+    val renglones = items.map { item ->
+        val productId = (item.type as? CartItemType.ProductItem)?.productId
+        if (item.categoryId != null || productId == null) return@map item
+        val producto = catalogo.firstOrNull { it.id == productId } ?: return@map item
+        val categoria = producto.categoryId ?: producto.category?.id ?: return@map item
+        cambio = true
+        item.copy(categoryId = categoria)
+    }
+    return if (cambio) copy(items = renglones) else this
+}
 
-private class CarritoNormalizado(private val real: MutableStateFlow<CartState>) : MutableStateFlow<CartState> by real {
+/** El carrito con [completar] y [normalizarEleccion] en cada escritura (`value =`, `update {}` y `compareAndSet`). */
+private fun MutableStateFlow<CartState>.normalizado(completar: (CartState) -> CartState): MutableStateFlow<CartState> =
+    CarritoNormalizado(this, completar)
+
+private class CarritoNormalizado(
+    private val real: MutableStateFlow<CartState>,
+    private val completar: (CartState) -> CartState,
+) : MutableStateFlow<CartState> by real {
+    private fun normalizar(v: CartState) = normalizarEleccion(completar(v))
     override var value: CartState
         get() = real.value
-        set(v) { real.value = normalizarEleccion(v) }
-    override fun compareAndSet(expect: CartState, update: CartState): Boolean = real.compareAndSet(expect, normalizarEleccion(update))
-    override suspend fun emit(value: CartState) = real.emit(normalizarEleccion(value))
-    override fun tryEmit(value: CartState): Boolean = real.tryEmit(normalizarEleccion(value))
+        set(v) { real.value = normalizar(v) }
+    override fun compareAndSet(expect: CartState, update: CartState): Boolean = real.compareAndSet(expect, normalizar(update))
+    override suspend fun emit(value: CartState) = real.emit(normalizar(value))
+    override fun tryEmit(value: CartState): Boolean = real.tryEmit(normalizar(value))
 }
 
 /**

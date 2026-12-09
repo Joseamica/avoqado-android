@@ -404,6 +404,64 @@ class CombosEnElCarritoTest {
         assertEquals(unaParte, unaParte.sinCombo())
     }
 
+    // MARK: - Codex r6 #4: la categoría de cada renglón la da el catálogo de la caja
+
+    private val cafesYLatte = gelYLimonada.copy(id = "rw-cafe", partes = listOf(
+        com.avoqado.pos.loyalty.data.ParteDelPremio("CATEGORIA", categoryId = "c-cafes", nombre = "Cafés", productIds = listOf("p-latte")),
+        parte("p-latte", "Latte"),
+    ))
+    private val latteYAmericano = com.avoqado.pos.pos.data.model.SavedCart(id = "g1", name = "Entrada", items = listOf(
+        com.avoqado.pos.pos.data.model.SavedCartItem(productId = "p-latte", name = "Latte", unitPrice = 6000, quantity = 1),
+        com.avoqado.pos.pos.data.model.SavedCartItem(productId = "p-americano", name = "Americano", unitPrice = 4000, quantity = 1),
+    ))
+    private fun estado(s: CartState) = com.avoqado.pos.loyalty.data.estadoDelPremio(s.pendingStampReward!!, s.items, s.baseDelPremioCents)
+
+    /**
+     * El DUEÑO pasó el Americano a «Cafés» después de que nació el premio «1 de Cafés + Latte» (su foto sólo trae el Latte). La CAJERA
+     * recupera de «Carritos guardados» un Latte y un Americano: los renglones vuelven con la categoría del catálogo (también la que el
+     * catálogo trae anidada, como la cuadrícula) y el combo cabe completo, como en el SERVIDOR. Nunca «Agrega Latte».
+     */
+    @Test
+    fun `Codex r6 4 - el carrito guardado toma la categoria del catalogo y el combo completo cabe`() {
+        every { productsRepository.products } returns MutableStateFlow(listOf(
+            Product(id = "p-latte", name = "Latte", priceValue = 60.0, categoryId = "c-cafes"),
+            Product(id = "p-americano", name = "Americano", priceValue = 40.0, category = ProductCategory(id = "c-cafes", name = "Cafés")),
+        ))
+        val vm = createViewModel()
+        vm.restoreSavedCart(latteYAmericano)
+        vm.setPendingStampReward(cafesYLatte)
+
+        val s = vm.cartState.value
+        assertEquals(listOf("c-cafes", "c-cafes"), s.items.map { it.categoryId })
+        assertEquals(emptyList<com.avoqado.pos.loyalty.data.ParteDelPremio>(), s.partesQueFaltan)
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.APLICA, estado(s))
+        assertEquals(10000, s.stampRewardCents)
+    }
+
+    /** Si el catálogo todavía no trae esos productos, el premio se calcula al cobrar; cuando el catálogo carga, toman su categoría. */
+    @Test
+    fun `Codex r6 4 - sin el producto en el catalogo queda en duda y al cargar el catalogo toma su categoria`() {
+        val catalogo = MutableStateFlow<List<Product>>(emptyList())
+        every { productsRepository.products } returns catalogo
+        val vm = createViewModel()
+        vm.restoreSavedCart(latteYAmericano)
+        vm.setPendingStampReward(cafesYLatte)
+
+        val antes = vm.cartState.value
+        assertEquals(listOf<String?>(null, null), antes.items.map { it.categoryId })
+        assertEquals("nunca «Agrega Latte» con las dos piezas en la venta", emptyList<com.avoqado.pos.loyalty.data.ParteDelPremio>(), antes.partesQueFaltan)
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.POR_CONFIRMAR, estado(antes))
+
+        catalogo.value = listOf(
+            Product(id = "p-latte", name = "Latte", priceValue = 60.0, categoryId = "c-cafes"),
+            Product(id = "p-americano", name = "Americano", priceValue = 40.0, categoryId = "c-cafes"),
+        )
+
+        val despues = vm.cartState.value
+        assertEquals(listOf("c-cafes", "c-cafes"), despues.items.map { it.categoryId })
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.APLICA, estado(despues))
+    }
+
     // MARK: - Fix round 1 (revisión de A2)
 
     private fun renglon(id: String, producto: String, cents: Int) = com.avoqado.pos.pos.data.model.CartItem(
