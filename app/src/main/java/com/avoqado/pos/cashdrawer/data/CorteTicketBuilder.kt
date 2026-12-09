@@ -157,6 +157,17 @@ object CorteTicketBuilder {
         val ticketPromedioCents: Int,
     )
 
+    /**
+     * hz:bac4f430:D9: el desglose que se puede creer, para la pantalla y el papel. Una lista VACÍA del servidor con una venta en
+     * efectivo entre los movimientos DE ESTE corte (todavía no sube) no es «No hubo cobros»: cuenta como «no se pudo consultar».
+     * Se mira la lista del corte, no todo lo guardado: la venta que quedó fuera de un corte ya firmado no lo contradice.
+     */
+    fun desgloseCreible(
+        events: List<CashDrawerEventEntity>,
+        tenders: List<CashDrawerRepository.TenderRow>?,
+    ): List<CashDrawerRepository.TenderRow>? =
+        tenders?.takeUnless { it.isEmpty() && events.any { e -> e.type == CashDrawerEventType.CASH_SALE.name } }
+
     fun cifras(
         session: CashDrawerSessionEntity,
         events: List<CashDrawerEventEntity>,
@@ -176,6 +187,7 @@ object CorteTicketBuilder {
         // Los reembolsos en efectivo van APARTE de los demás egresos (ver [build]); el esperado resta TODOS.
         val reembolsos = deTipo(CashDrawerEventType.PAY_OUT).filter { it.note?.startsWith(PREFIJO_REEMBOLSO) == true }.sumOf { it.amountCents }
         val ventasEnEfectivo = cajon - redondeo
+        val desglose = desgloseCreible(events, tenders)
         return Cifras(
             cajonPorVentasCents = cajon,
             ventasEnEfectivoCents = ventasEnEfectivo,
@@ -185,8 +197,8 @@ object CorteTicketBuilder {
             reembolsosCents = reembolsos,
             esperadoCents = esperadoFirmadoCents ?: (session.startingAmountCents + cajon + ingresos - egresosTodos),
             transacciones = ventas.size,
-            ventasCents = if (tenders != null) ventasNetasCents(tenders) else ventasEnEfectivo,
-            ticketPromedioCents = ticketPromedioEfectivoCents(ventasEnEfectivo, ventas.size, tenders),
+            ventasCents = if (desglose != null) ventasNetasCents(desglose) else ventasEnEfectivo,
+            ticketPromedioCents = ticketPromedioEfectivoCents(ventasEnEfectivo, ventas.size, desglose),
         )
     }
 
@@ -307,6 +319,8 @@ object CorteTicketBuilder {
         val expected = c.esperadoCents
         val actual = session.actualAmountCents ?: 0
         val diff = actual - expected
+        @Suppress("NAME_SHADOWING")
+        val tenders = desgloseCreible(events, tenders)
         val hasServerBreakdown = tenders != null
         val totalSales = c.ventasCents
         val txCount = c.transacciones

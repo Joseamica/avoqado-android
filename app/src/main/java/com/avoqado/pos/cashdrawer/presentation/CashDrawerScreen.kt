@@ -299,14 +299,18 @@ private fun CorteDeCajaEnPantalla(
     val fuente = remember(sessionId) { viewModel.corte(sessionId) }
     val corte = fuente.collectAsState(initial = null).value ?: return false
     val caja = corte.caja
-    val tenderBreakdown by viewModel.tenderBreakdown.collectAsState()
-    LaunchedEffect(caja.id, caja.closedAt) {
-        viewModel.loadTenderBreakdown(caja.openedAt, caja.closedAt ?: System.currentTimeMillis(), caja.id)
+    // hz:nube0000:na12fc7f: sólo el desglose de ESTE corte; mientras no llega, «Consultando…» (nunca el del corte anterior).
+    val llave = llaveDelCorte(caja)
+    val desgloses by viewModel.desgloses.collectAsState()
+    val propio = desgloses[llave]
+    val tenderBreakdown = propio?.filas
+    LaunchedEffect(llave) {
+        viewModel.loadTenderBreakdown(llave, caja.openedAt, caja.closedAt, caja.id)
     }
     // D68 #13: si el corte se abrió sin red, al volver la red se pide el desglose otra vez (sólo si falta).
     val enLineaDelCorte by viewModel.enLinea.collectAsState()
     LaunchedEffect(caja.id, enLineaDelCorte) {
-        if (enLineaDelCorte) viewModel.recargarDesgloseSiFalta(caja.openedAt, caja.closedAt ?: System.currentTimeMillis(), caja.id)
+        if (enLineaDelCorte) viewModel.recargarDesgloseSiFalta(llave, caja.openedAt, caja.closedAt, caja.id)
         viewModel.redDelCorteCambio(caja.id, enLineaDelCorte, cerrada = caja.status == CashDrawerStatus.CLOSED.name)
     }
     val cargandoLlegoDespues by viewModel.cargandoLlegoDespues.collectAsState()
@@ -323,8 +327,9 @@ private fun CorteDeCajaEnPantalla(
         // encabezados distintos según dónde lo mires.
         venueName = viewModel.venueName,
         tenderBreakdown = tenderBreakdown,
+        cargandoDesglose = estaConsultando(propio),
         isPrinting = isPrintingCorte,
-        onRetryBreakdown = { viewModel.loadTenderBreakdown(caja.openedAt, caja.closedAt ?: System.currentTimeMillis(), caja.id) },
+        onRetryBreakdown = { viewModel.loadTenderBreakdown(llave, caja.openedAt, caja.closedAt, caja.id) },
         sinConfirmar = corte.estado.porConfirmar,
         firmado = corte.firmaDelServidor,
         llegoDespues = llegoDespues,
@@ -749,6 +754,7 @@ private fun CurrentDrawerContent(
     val rechazadas by viewModel.rechazadas.collectAsState()
     val cajasAdoptadas by viewModel.cajasAdoptadas.collectAsState()
     val estadoDeLaApertura by viewModel.estadoDeLaApertura.collectAsState()
+    val abriendoCaja by viewModel.abriendoCaja.collectAsState()
     // Corte PARCIAL en pantalla. Antes el botón sólo mandaba a imprimir: sin
     // impresora configurada —o con ella caída— no había forma de ver cómo iba la
     // caja a media jornada, que es justo para lo que sirve.
@@ -756,29 +762,33 @@ private fun CurrentDrawerContent(
 
     val partialSession = session
     if (showPartialReport && partialSession != null) {
-        val partialTenders by viewModel.tenderBreakdown.collectAsState()
+        // hz:nube0000:na12fc7f: sólo el desglose de ESTE parcial; mientras no llega, «Consultando…».
+        val corteParcial = llaveDelCorte(partialSession)
+        val desgloses by viewModel.desgloses.collectAsState()
+        val propioDelParcial = desgloses[corteParcial]
         val confirmado by viewModel.confirmadoConServidor.collectAsState()
         LaunchedEffect(partialSession.id) {
             // El corte parcial también pregunta al servidor: sin eso enseña el esperado sin el
             // reembolso o la venta de la terminal que sólo él conoce.
             viewModel.alEntrar()
-            viewModel.loadTenderBreakdown(partialSession.openedAt, System.currentTimeMillis())
+            viewModel.loadTenderBreakdown(corteParcial, partialSession.openedAt, null, partialSession.id)
         }
         // D68 #13: lo mismo en el corte parcial.
         val enLineaDelParcial by viewModel.enLinea.collectAsState()
         LaunchedEffect(partialSession.id, enLineaDelParcial) {
-            if (enLineaDelParcial) viewModel.recargarDesgloseSiFalta(partialSession.openedAt, System.currentTimeMillis())
+            if (enLineaDelParcial) viewModel.recargarDesgloseSiFalta(corteParcial, partialSession.openedAt, null, partialSession.id)
         }
         DailyReportView(
             session = partialSession,
             events = events,
             venueName = viewModel.venueName,
-            tenderBreakdown = partialTenders,
+            tenderBreakdown = propioDelParcial?.filas,
+            cargandoDesglose = estaConsultando(propioDelParcial),
             isPartial = true,
             showExpected = viewModel.puedeVerEsperado,
             isPrinting = isPrintingCorte,
             onRetryBreakdown = {
-                viewModel.loadTenderBreakdown(partialSession.openedAt, System.currentTimeMillis())
+                viewModel.loadTenderBreakdown(corteParcial, partialSession.openedAt, null, partialSession.id)
             },
             sinConfirmar = !confirmado,
             onPrint = { viewModel.printPartialCorte(partialSession, events) },
@@ -823,7 +833,7 @@ private fun CurrentDrawerContent(
     if (session == null) {
         // Empty state
         // M2: con el aparato en «Ninguna» no se ofrece «Abrir caja» (abriría la principal en el servidor y aquí no se vería).
-        EmptyDrawerState(onOpenDrawer = onOpenDrawer.takeUnless { viewModel.aparatoEnNinguna })
+        EmptyDrawerState(onOpenDrawer = onOpenDrawer.takeUnless { viewModel.aparatoEnNinguna }, abriendo = abriendoCaja)
     } else {
         // Open drawer view
         OpenDrawerContent(
@@ -850,7 +860,7 @@ private fun CurrentDrawerContent(
 // MARK: - Empty State
 
 @Composable
-private fun EmptyDrawerState(onOpenDrawer: (() -> Unit)?) {
+private fun EmptyDrawerState(onOpenDrawer: (() -> Unit)?, abriendo: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -866,7 +876,7 @@ private fun EmptyDrawerState(onOpenDrawer: (() -> Unit)?) {
         )
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
         Text(
-            text = "No hay turno de caja abierto",
+            text = if (abriendo) "Abriendo caja…" else "No hay turno de caja abierto",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -885,6 +895,7 @@ private fun EmptyDrawerState(onOpenDrawer: (() -> Unit)?) {
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
             Button(
                 onClick = onOpenDrawer,
+                enabled = !abriendo,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -893,7 +904,7 @@ private fun EmptyDrawerState(onOpenDrawer: (() -> Unit)?) {
                 modifier = Modifier.height(48.dp),
             ) {
                 Text(
-                    text = "Abrir caja",
+                    text = if (abriendo) "Abriendo…" else "Abrir caja",
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
