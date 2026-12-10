@@ -97,6 +97,9 @@ class EscuchaDelDedo internal constructor(
     private class Suscriptor(val prioridad: Prioridad, val orden: Long)
 
     private val suscriptores = MutableStateFlow<List<Suscriptor>>(emptyList())
+
+    /** Cuántos teclados piden el lector ahora (para las pruebas: saber que uno ya pidió su turno, sin esperar a ciegas). */
+    internal val cuantosEscuchan: Int get() = suscriptores.value.size
     private val orden = AtomicLong()
 
     @Volatile

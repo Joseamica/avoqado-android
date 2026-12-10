@@ -239,34 +239,39 @@ class EscuchaDelDedoTest {
     }
 
     @Test fun `el candado le quita el dedo al teclado y se lo devuelve`() = runBlocking {
-        activadaCon(1, huella("a", 1))
-        val e = escucha()
-        val teclado = oir(e)
-        assertEquals(PON_TU_DEDO, teclado.avisos.siguiente())
+        var paso = "inicio"
+        try {
+            paso = "1"; activadaCon(1, huella("a", 1))
+            paso = "2"; val e = escucha()
+            paso = "3"; val teclado = oir(e)
+            paso = "4"; assertEquals(PON_TU_DEDO, teclado.avisos.siguiente())
 
-        val antes = lector.iniciadas.get()
-        val candado = oir(e, Prioridad.CANDADO)
-        assertEquals(PON_TU_DEDO, candado.avisos.siguiente())
-        unaTomaNueva(antes)   // el teclado soltó su toma y el candado abrió la suya
-        lector.dedos.send(1)
+            paso = "5"; val antes = lector.iniciadas.get()
+            paso = "6"; val candado = oir(e, Prioridad.CANDADO)
+            paso = "7"; assertEquals(PON_TU_DEDO, candado.avisos.siguiente())
+            paso = "8"; unaTomaNueva(antes)   // el teclado soltó su toma y el candado abrió la suya
+            paso = "9"; lector.dedos.send(1)
 
-        assertEquals("sv-a", candado.reconocidas.siguiente())
-        teclado.reconocidas.nada()
+            paso = "10"; assertEquals("sv-a", candado.reconocidas.siguiente())
+            paso = "11"; teclado.reconocidas.nada()
 
-        val otroTeclado = oir(e)   // uno más reciente, pero de menor prioridad: tampoco le quita el dedo al candado
-        delay(200)   // que alcance a pedir el turno
-        lectorQuieto()
-        lector.dedos.send(1)
-        assertEquals("sv-a", candado.reconocidas.siguiente())
-        otroTeclado.reconocidas.nada(50)
-        otroTeclado.job.cancelAndJoin()
+            paso = "12"; val otroTeclado = oir(e)   // uno más reciente, pero de menor prioridad: tampoco le quita el dedo al candado
+            paso = "13"; withTimeout(5_000) { while (e.cuantosEscuchan < 3) delay(10) }   // ya pidió su turno (Codex r8): sin esto la prueba podía pasar sin competencia
+            paso = "14"; lectorQuieto()
+            paso = "15"; lector.dedos.send(1)
+            paso = "16"; assertEquals("sv-a", candado.reconocidas.siguiente())
+            paso = "17"; otroTeclado.reconocidas.nada(50)
+            paso = "18"; otroTeclado.job.cancelAndJoin()
 
-        val conCandado = lector.iniciadas.get()
-        candado.job.cancelAndJoin()   // se quita el candado
-        unaTomaNueva(conCandado)
-        lector.dedos.send(1)
+            paso = "19"; val conCandado = lector.iniciadas.get()
+            paso = "20"; candado.job.cancelAndJoin()   // se quita el candado
+            paso = "21"; unaTomaNueva(conCandado)
+            paso = "22"; lector.dedos.send(1)
 
-        assertEquals("sv-a", teclado.reconocidas.siguiente())
+            paso = "23"; assertEquals("sv-a", teclado.reconocidas.siguiente())
+        } catch (t: Throwable) {
+            throw AssertionError("se atoró en el paso $paso (lector: iniciadas=${lector.iniciadas.get()} capturando=${lector.capturando.value})", t)
+        }
     }
 
     @Test fun `mientras se registra un dedo ningun teclado escucha el lector, ni el candado`() = runBlocking {
