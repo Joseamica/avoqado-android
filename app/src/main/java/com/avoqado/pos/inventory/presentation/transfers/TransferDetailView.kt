@@ -50,22 +50,23 @@ fun TransferDetailView(
     onBack: () -> Unit,
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
-    var porCancelar by remember { mutableStateOf(false) }
+    // El estado que el usuario VIO al abrir «¿Cancelar?»: si la ficha se refresca con el diálogo abierto, se manda ése (Codex r2 #1)
+    var cancelarDesde by remember { mutableStateOf<String?>(null) }
 
     // «Cancelar» junto a «Enviar» se leía como «cerrar» y dejaba la transferencia cancelada para siempre (hz:8a5afd58:D6).
-    if (porCancelar) {
+    cancelarDesde?.let { visto ->
         AvoqadoDialog(
             title = "¿Cancelar la transferencia?",
             description = "${transfer.fromLocationName} → ${transfer.toLocationName}. Quedará como «Cancelado» y no se puede deshacer.",
-            onDismiss = { porCancelar = false },
+            onDismiss = { cancelarDesde = null },
             actionButton = {
                 PrimaryButton(
                     text = "Cancelar transferencia",
                     fullWidth = true,
                     enabled = !isSaving,
                     onClick = {
-                        porCancelar = false
-                        viewModel.updateTransferStatus(transfer.id, "CANCELLED", transfer.status) { onBack() }
+                        cancelarDesde = null
+                        viewModel.updateTransferStatus(transfer.id, "CANCELLED", visto) { onBack() }
                     },
                 )
             },
@@ -116,6 +117,14 @@ fun TransferDetailView(
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        // Arriba y en todo estado: una nota larga no la tapa, y un «Completado» también se lee como si hubiera movido existencias
+        Text(
+            text = TRANSFERENCIA_SOLO_REGISTRO,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = AvoqadoTheme.spacing.lg, end = AvoqadoTheme.spacing.lg, top = AvoqadoTheme.spacing.md),
+        )
 
         // Info cards (From / To / Items)
         Row(
@@ -211,14 +220,6 @@ fun TransferDetailView(
         }
 
         // Action buttons based on status
-        // En todo estado: también un «Completado» se lee como si hubiera movido existencias (Codex r1 #2)
-        Text(
-            text = TRANSFERENCIA_SOLO_REGISTRO,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
-        )
-
         if (transfer.status == "DRAFT" || transfer.status == "IN_TRANSIT") {
             Row(
                 modifier = Modifier
@@ -228,7 +229,7 @@ fun TransferDetailView(
             ) {
                 // Cancel button
                 OutlinedButton(
-                    onClick = { porCancelar = true },
+                    onClick = { cancelarDesde = transfer.status },
                     enabled = !isSaving,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
