@@ -7,7 +7,6 @@ import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
-import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.inventory.data.local.InventoryTransferDao
 import com.avoqado.pos.inventory.data.local.InventoryTransferEntity
 import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
@@ -37,7 +36,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -1318,9 +1316,9 @@ class InventoryRepository @Inject constructor(
             val (code, body) = enviarTransferencia(request)
 
             if (code in 200..299) {
-                // Sin el «success» del servidor (una página de un intermediario) no se canta como hecho.
-                val confirmado = json.parseToJsonElement(body).jsonObject["success"]?.jsonPrimitive?.booleanOrNull
-                check(confirmado == true) { "2xx sin confirmación" }
+                // Hecho sólo si el servidor contesta ESA transferencia en el estado pedido: un 2xx de un intermediario no lo es.
+                val quedo = json.parseToJsonElement(body).jsonObject["data"]?.jsonObject?.get("status")?.jsonPrimitive?.contentOrNull
+                check(quedo == status) { "2xx sin confirmación" }
                 Log.d("📦", "✅ Transfer status updated: $transferId -> $status")
                 // Refresh the list to get the latest state
                 fetchTransfers()
@@ -1335,23 +1333,6 @@ class InventoryRepository @Inject constructor(
         }
     }
 
-    /** La transferencia abierta, por su id: la lista sólo trae las 20 más nuevas. `null` si no se pudo leer. */
-    suspend fun fetchTransfer(transferId: String): InventoryTransfer? {
-        val base = venueBaseUrl() ?: return null
-        return try {
-            withContext(Dispatchers.IO) {
-                client.newCall(Request.Builder().url("$base/transfers/$transferId").build()).execute().use { response ->
-                    if (!response.isSuccessful) return@use null
-                    json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject["data"]
-                        ?.let { json.decodeFromJsonElement(InventoryTransfer.serializer(), it) }
-                }
-            }
-        } catch (e: Exception) {
-            Log.e("📦", "❌ Transfer fetch error: ${e.message}")
-            null
-        }
-    }
-
     /**
      * Un envío que cambia una transferencia. El interceptor de RED sólo corre con la conexión ya abierta: si no corrió, nada pudo
      * llegar al servidor («Sin conexión»); si corrió y no hubo respuesta, no se sabe qué quedó guardado.
@@ -1362,7 +1343,7 @@ class InventoryRepository @Inject constructor(
         try {
             cliente.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
         } catch (e: IOException) {
-            throw IOException(if (!salio || e is SesionSinRenovar) TRANSFERENCIA_SIN_CONEXION else TRANSFERENCIA_SIN_CONFIRMAR, e)
+            throw IOException(if (!salio) TRANSFERENCIA_SIN_CONEXION else TRANSFERENCIA_SIN_CONFIRMAR, e)
         }
     }
 

@@ -667,7 +667,7 @@ class InventoryViewModel @Inject constructor(
                 }.onFailure { e ->
                     Log.e(TAG, "❌ Create transfer failed: ${e.message}")
                     _errorDeTransferencia.value = avisoDe(e, "Error al crear transferencia")
-                    releerTransferencias()
+                    releerTransferencias(e)
                 }
             } finally {
                 _isSaving.value = false
@@ -680,7 +680,7 @@ class InventoryViewModel @Inject constructor(
     fun updateTransferStatus(
         transferId: String,
         status: String,
-        onSuccess: () -> Unit = {},
+        alTerminar: () -> Unit = {},
     ) {
         // Como al crear: el segundo toque llegaría como un rechazo después del éxito.
         if (_isSaving.value) return
@@ -705,12 +705,13 @@ class InventoryViewModel @Inject constructor(
                     val ruta = repository.transfers.value.firstOrNull { it.id == transferId }
                         ?.let { "${it.fromLocationName} → ${it.toLocationName}" }
                     titulo?.let { _avisoDeExito.value = AvisoDeExito(it, ruta) }
-                    onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "Update transfer status failed: ${e.message}")
                     _errorDeTransferencia.value = avisoDe(e, "Error al actualizar estado de transferencia")
-                    releerTransferencias()
+                    releerTransferencias(e)
                 }
+                // El detalle se cierra también si falló: se vuelve a la lista recién leída, nunca a una ficha que puede estar vieja.
+                alTerminar()
             } finally {
                 _isSaving.value = false
             }
@@ -721,14 +722,10 @@ class InventoryViewModel @Inject constructor(
     private fun avisoDe(e: Throwable, respaldo: String) =
         if (e is RechazoYaAvisado) null else ServerErrorText.humanize(e.message, respaldo)
 
-    /** Tras una falla pudo haberse guardado, o la cambió otro aparato: se vuelven a leer la lista y el detalle abierto. */
-    private fun releerTransferencias() {
-        viewModelScope.launch {
-            repository.fetchTransfers()
-            val abierta = _selectedTransfer.value ?: return@launch
-            // Por su id: la lista sólo trae las 20 más nuevas. Si mientras tanto se abrió otra, no se pisa.
-            repository.fetchTransfer(abierta.id)?.let { if (_selectedTransfer.value?.id == it.id) _selectedTransfer.value = it }
-        }
+    /** Tras una falla pudo haberse guardado, o la cambió otro aparato. Sin permiso no cambió nada y releer pediría otra vez el PIN. */
+    private fun releerTransferencias(causa: Throwable) {
+        if (causa is RechazoYaAvisado) return
+        viewModelScope.launch { repository.fetchTransfers() }
     }
 
     // MARK: - Stock Counting

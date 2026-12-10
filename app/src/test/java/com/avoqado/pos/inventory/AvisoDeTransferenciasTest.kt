@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import kotlin.time.Duration
@@ -39,7 +40,6 @@ class AvisoDeTransferenciasTest {
 
     private val repository = mockk<InventoryRepository>(relaxed = true) {
         coEvery { fetchTransfers() } returns Result.success(Unit)
-        coEvery { fetchTransfer(any()) } returns null
     }
 
     private val transferencia = InventoryTransfer(
@@ -148,21 +148,20 @@ class AvisoDeTransferenciasTest {
     }
 
     @Test
-    fun `P2 D5 tras un rechazo el detalle se relee por su id aunque ya no salga en la lista`() = runTest(scheduler) {
+    fun `P2 D5 tras un rechazo se cierra el detalle y la lista se vuelve a leer`() = runTest(scheduler) {
         coEvery { repository.updateTransferStatus(any(), any()) } returns Result.failure(Exception("ya está «Cancelado»"))
-        coEvery { repository.fetchTransfer("tr-1") } returns transferencia.copy(status = "CANCELLED")
-        lista.value = emptyList()
         val vm = viewModel()
-        vm.selectTransfer(transferencia)
+        var cerrado = false
 
-        vm.updateTransferStatus("tr-1", "IN_TRANSIT")
+        vm.updateTransferStatus("tr-1", "IN_TRANSIT") { cerrado = true }
 
-        assertEquals("CANCELLED", vm.selectedTransfer.value?.status)
+        assertTrue(cerrado)
         assertEquals("ya está «Cancelado»", vm.errorDeTransferencia.value)
+        coVerify(exactly = 1) { repository.fetchTransfers() }
     }
 
     @Test
-    fun `P2 D5 si el aviso de permiso ya salio Inventario no pone otro`() = runTest(scheduler) {
+    fun `P2 D5 si el aviso de permiso ya salio no se pone otro ni se vuelve a leer`() = runTest(scheduler) {
         coEvery { repository.updateTransferStatus(any(), any()) } returns Result.failure(RechazoYaAvisado())
         val vm = viewModel()
 
@@ -170,6 +169,8 @@ class AvisoDeTransferenciasTest {
 
         assertNull(vm.errorDeTransferencia.value)
         assertNull(vm.avisoDeExito.value)
+        // Releer sin permiso volvería a pedir el PIN que la persona acaba de cerrar.
+        coVerify(exactly = 0) { repository.fetchTransfers() }
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.avoqado.pos.inventory
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.inventory.data.RechazoYaAvisado
 import com.avoqado.pos.inventory.data.TRANSFERENCIA_SIN_CONEXION
@@ -29,9 +30,11 @@ import java.util.concurrent.TimeUnit
 class InventoryRepositoryTransferenciasTest {
     private val server = MockWebServer()
     private val client = OkHttpClient.Builder().connectTimeout(1, TimeUnit.SECONDS).readTimeout(1, TimeUnit.SECONDS).build()
-    private val repo = InventoryRepository(
+    private val repo = repositorio(client)
+
+    private fun repositorio(http: OkHttpClient) = InventoryRepository(
         mockk<SecureStorage>(relaxed = true) { every { venueId } returns "venue-1" },
-        client,
+        http,
         mockk(relaxed = true),
         // Como Room: el Flow no termina nunca.
         mockk<InventoryTransferDao>(relaxed = true) { every { getByVenue(any()) } returns MutableStateFlow(emptyList()) },
@@ -84,16 +87,30 @@ class InventoryRepositoryTransferenciasTest {
     }
 
     @Test
-    fun `P2 D5 una respuesta 2xx que no es del servidor no se canta como hecha`() = runBlocking {
+    fun `P2 D5 un 2xx que no trae el estado pedido no se canta como hecho`() = runBlocking {
         server.start()
         apuntarA(server.url("/api/v1").toString())
         server.enqueue(MockResponse().setBody("<html>Bienvenido al WiFi</html>"))
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{}}"""))
 
         assertEquals(TRANSFERENCIA_SIN_CONFIRMAR, enviar())
+        assertEquals(TRANSFERENCIA_SIN_CONFIRMAR, enviar())
 
-        server.enqueue(MockResponse().setBody("""{"success":true,"data":{}}"""))
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"id":"tr-1","status":"IN_TRANSIT"}}"""))
         server.enqueue(MockResponse().setBody("""{"success":true,"data":[]}"""))
         assertTrue(repo.updateTransferStatus("tr-1", "IN_TRANSIT").isSuccess)
+    }
+
+    @Test
+    fun `P2 D5 si la sesion no se pudo renovar tras salir tampoco se dice sin conexion`() = runBlocking {
+        server.start()
+        apuntarA(server.url("/api/v1").toString())
+        server.enqueue(MockResponse().setResponseCode(401))
+        val repoSinSesion = repositorio(client.newBuilder().authenticator { _, _ -> throw SesionSinRenovar("sin red") }.build())
+
+        val dicho = repoSinSesion.updateTransferStatus("tr-1", "IN_TRANSIT").exceptionOrNull()?.message
+
+        assertEquals(TRANSFERENCIA_SIN_CONFIRMAR, dicho)
     }
 
     @Test
@@ -127,20 +144,5 @@ class InventoryRepositoryTransferenciasTest {
 
         assertTrue(repo.updateTransferStatus("tr-1", "IN_TRANSIT").exceptionOrNull() is RechazoYaAvisado)
         assertFalse(repo.updateTransferStatus("tr-1", "IN_TRANSIT").exceptionOrNull() is RechazoYaAvisado)
-    }
-
-    @Test
-    fun `P2 D5 la transferencia abierta se pide por su id`() = runBlocking {
-        server.start()
-        apuntarA(server.url("/api/v1").toString())
-        server.enqueue(
-            MockResponse().setBody(
-                """{"success":true,"data":{"id":"tr-1","venueId":"venue-1","fromLocationName":"Almacén",""" +
-                    """"toLocationName":"Barra","status":"CANCELLED","createdAt":"2026-12-08","createdByName":"Ana López"}}""",
-            ),
-        )
-
-        assertEquals("CANCELLED", repo.fetchTransfer("tr-1")?.status)
-        assertTrue(server.takeRequest().path!!.endsWith("/transfers/tr-1"))
     }
 }
