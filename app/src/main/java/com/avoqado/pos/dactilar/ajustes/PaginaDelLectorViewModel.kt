@@ -137,6 +137,8 @@ sealed interface PasoDelLector {
         val llevas: Int,
         val total: Int = ParametrosDactilares.TOMAS,
         val aviso: String? = null,
+        /** Tomas que no coincidieron en esta vuelta: la huella tiembla con cada una (T4, 9-dic), aunque el aviso sea el mismo. */
+        val fallos: Int = 0,
     ) : PasoDelLector
 
     data object Guardando : PasoDelLector
@@ -572,7 +574,8 @@ class PaginaDelLectorViewModel internal constructor(
                         is RegistroDeTomas.Paso.Otra -> enTomas { it.copy(llevas = paso.llevas, aviso = null) }
                         is RegistroDeTomas.Paso.Lista -> lista = paso.plantillas
                         RegistroDeTomas.Paso.SinSuerte -> return@conElLector null
-                        RegistroDeTomas.Paso.NoCoincide, null -> enTomas { it.copy(aviso = TextosDelLector.NO_PUDE_REGISTRAR) }
+                        RegistroDeTomas.Paso.NoCoincide, null ->
+                            enTomas { it.copy(aviso = TextosDelLector.NO_PUDE_REGISTRAR, fallos = it.fallos + 1) }
                     }
                 }
                 lista

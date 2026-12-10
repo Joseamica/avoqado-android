@@ -122,9 +122,15 @@ class EscuchaDelDedo internal constructor(
 
     /**
      * Mientras se recolecta, este teclado quiere el dedo; al dejar de recolectar (el teclado cerró) lo suelta. Emite la línea del dedo
-     * y llama a [alReconocer] con quien puso el dedo, en el mismo hilo en que se recolecta.
+     * y llama a [alReconocer] con quien puso el dedo, en el mismo hilo en que se recolecta. [alLeer] `true` en cuanto hay una toma y se
+     * empieza a comparar, y `false` al terminar, después del desenlace (la huella del teclado se llena mientras tanto; T4, 9-dic).
      */
-    fun escuchar(venueId: String, prioridad: Prioridad, alReconocer: (HuellaDeLaSucursal) -> Unit): Flow<AvisoDelDedo> = flow {
+    fun escuchar(
+        venueId: String,
+        prioridad: Prioridad,
+        alLeer: (Boolean) -> Unit = {},
+        alReconocer: (HuellaDeLaSucursal) -> Unit,
+    ): Flow<AvisoDelDedo> = flow {
         val yo = Suscriptor(prioridad, orden.incrementAndGet())
         suscriptores.update { it + yo }
         try {
@@ -142,19 +148,24 @@ class EscuchaDelDedo internal constructor(
 
                 val imagen = capturarEnTurno(yo) ?: continue
                 if (!esDueno(yo)) continue   // otro teclado se quedó con el lector a media toma
-                when (val r = reconocer(venueId, imagen)) {
-                    is Identificacion.Persona -> {
-                        fallos = 0
-                        if (ultimo != AvisoDelDedo.PON_TU_DEDO) emit(AvisoDelDedo.PON_TU_DEDO.also { ultimo = it })
-                        currentCoroutineContext().ensureActive()   // el teclado cerró mientras se comparaba: se descarta
-                        if (esDueno(yo)) alReconocer(r.huella)
+                alLeer(true)
+                try {
+                    when (val r = reconocer(venueId, imagen)) {
+                        is Identificacion.Persona -> {
+                            fallos = 0
+                            if (ultimo != AvisoDelDedo.PON_TU_DEDO) emit(AvisoDelDedo.PON_TU_DEDO.also { ultimo = it })
+                            currentCoroutineContext().ensureActive()   // el teclado cerró mientras se comparaba: se descarta
+                            if (esDueno(yo)) alReconocer(r.huella)
+                        }
+                        Identificacion.Empate -> pausar(AvisoDelDedo.PAUSA_POR_EMPATE)
+                        Identificacion.NoReconocida -> if (contarFallo() >= ParametrosDactilares.FALLOS_SEGUIDOS) {
+                            pausar(AvisoDelDedo.PAUSA_POR_FALLOS)
+                        } else {
+                            emit(AvisoDelDedo.NO_TE_RECONOCI.also { ultimo = it })
+                        }
                     }
-                    Identificacion.Empate -> pausar(AvisoDelDedo.PAUSA_POR_EMPATE)
-                    Identificacion.NoReconocida -> if (contarFallo() >= ParametrosDactilares.FALLOS_SEGUIDOS) {
-                        pausar(AvisoDelDedo.PAUSA_POR_FALLOS)
-                    } else {
-                        emit(AvisoDelDedo.NO_TE_RECONOCI.also { ultimo = it })
-                    }
+                } finally {
+                    alLeer(false)
                 }
             }
         } finally {

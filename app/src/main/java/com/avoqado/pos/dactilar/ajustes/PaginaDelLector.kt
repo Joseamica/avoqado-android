@@ -15,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -33,6 +32,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.util.RoleDisplay
 import com.avoqado.pos.dactilar.EstadoDelLector
+import com.avoqado.pos.dactilar.FormaDeLaHuella
+import com.avoqado.pos.dactilar.HuellaAnimada
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.ManagerOverrideSheet
@@ -214,7 +215,13 @@ private fun Tomas(e: EstadoDeLaPaginaDelLector, paso: PasoDelLector.Tomas, cance
         verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md, Alignment.CenterVertically),
     ) {
         Text(T.ponTuDedo(paso.llevas + 1), style = MaterialTheme.typography.titleMedium)
-        LinearProgressIndicator(progress = { paso.llevas.toFloat() / paso.total }, modifier = Modifier.fillMaxWidth())
+        // La huella se llena por tomas (1 de 4 … 4 de 4) y tiembla con cada una que no coincide (T4, 9-dic).
+        HuellaAnimada(
+            FormaDeLaHuella.LEYENDO,
+            llenado = paso.llevas.toFloat() / paso.total,
+            sacudida = paso.fallos,
+            tamano = AvoqadoTheme.dimensions.iconXLarge * 3,
+        )
         paso.aviso?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         when (e.lector) {
             EstadoDelLector.Listo -> Unit

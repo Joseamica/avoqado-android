@@ -619,6 +619,19 @@ class PaginaDelLectorViewModelTest {
         assertEquals("al toque 12 sin juntar 6 se empieza otra vez", Tomas(uno, llevas = 0, aviso = TextosDelLector.NO_PUDE_REGISTRAR), paso)
     }
 
+    @Test fun `cada toma que no coincide cuenta, para que la huella tiemble cada vez`() {
+        hastaLasTomas()
+        lector.dedos.trySend(7)
+        assertEquals(Tomas(uno, llevas = 1), paso)
+
+        lector.dedos.trySend(MALA.toInt())
+        assertEquals(Tomas(uno, llevas = 1, aviso = TextosDelLector.NO_PUDE_REGISTRAR, fallos = 1), paso)
+        lector.dedos.trySend(MALA.toInt())
+        assertEquals(Tomas(uno, llevas = 1, aviso = TextosDelLector.NO_PUDE_REGISTRAR, fallos = 2), paso)
+        lector.dedos.trySend(7)
+        assertEquals(Tomas(uno, llevas = 2, fallos = 2), paso)
+    }
+
     @Test fun `una busqueda que llega despues de elegir no regresa a la lista de personas`() {
         vm.abrir()
         vm.registrar()

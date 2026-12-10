@@ -38,6 +38,9 @@ interface DactilarEntryPoint {
  * - Al reconocer a alguien llama [alDedo] con lo que decidió [DedoAPin]: con `PrimeraVez` dice «Hola, {nombre}. Primera vez con tu
  *   huella en esta caja: escribe tu PIN» (o «Hola, {nombre}. Tu PIN cambió: escríbelo una vez», si el SERVIDOR rechazó el que la caja
  *   tenía) y deja teclear.
+ * - Arriba de la línea, una huella ([HuellaAnimada], T4 del 9-dic): en contorno esperando el dedo, se llena mientras lo compara,
+ *   palomita con «Hola, {nombre}» mientras el SERVIDOR contesta el PIN que mandó el dedo (antes se veía «Pon tu dedo…» con el botón
+ *   girando ~3 s con la red lenta), roja y temblando al no reconocerlo y gris en la pausa.
  * - Mientras está en pantalla quiere el dedo con [prioridad]; el candado usa [Prioridad.CANDADO].
  * - [venueId] `null`: sólo el teclado de hoy, sin escuchar el dedo (un PIN que no puede viajar con huella).
  */
@@ -54,11 +57,12 @@ fun TecladoConHuella(
     minLength: Int = 4,
     compact: Boolean = false,
     onConfirmar: (() -> Unit)? = null,
+    fallo: String? = aviso,
 ) {
     val dactilar = rememberDelDedo(venueId)
     TecladoConHuella(
         dactilar?.first, dactilar?.second, venueId, prioridad, alDedo, aviso,
-        pin, onPinChange, leerPin, maxLength, minLength, compact, onConfirmar,
+        pin, onPinChange, leerPin, maxLength, minLength, compact, onConfirmar, fallo = fallo,
     )
 }
 
@@ -96,18 +100,21 @@ internal fun TecladoConHuella(
     onConfirmar: (() -> Unit)? = null,
     /** El candado ya dice «Pon tu dedo o escribe tu PIN» en su título: aquí sólo lo demás («No reconocí…», «Hola…», la pausa). */
     ponTuDedoEnElTitulo: Boolean = false,
+    /** El rechazo del último PIN, se pinte aquí ([aviso]) o en otro renglón (el checador): al llegar, la palomita del dedo se quita. */
+    fallo: String? = aviso,
 ) {
-    var linea by remember { mutableStateOf(AvisoDelDedo.PON_TU_DEDO.texto) }
+    var vista by remember { mutableStateOf(VistaDelDedo()) }
     val disponible = if (escucha != null && dedoAPin != null && venueId != null) {
         val alDedoVigente by rememberUpdatedState(alDedo)
         LaunchedEffect(escucha, venueId, prioridad) {
-            // El aviso y quien puso el dedo llegan en orden, en este mismo hilo: el «Hola» queda hasta el siguiente aviso.
-            escucha.escuchar(venueId, prioridad) { huella ->
+            // El aviso y quien puso el dedo llegan en orden, en este mismo hilo: el «Hola» queda hasta el siguiente aviso (o un rechazo).
+            escucha.escuchar(venueId, prioridad, alLeer = { vista = vista.leyendo(it) }) { huella ->
                 val que = dedoAPin.que(venueId, huella)
-                linea = if (que is DelDedo.PrimeraVez) textoDePrimeraVez(que) else AvisoDelDedo.PON_TU_DEDO.texto
+                vista = vista.conDedo(que)
                 alDedoVigente(que)
-            }.collect { linea = it.texto }
+            }.collect { vista = vista.conAviso(it) }
         }
+        LaunchedEffect(fallo) { if (fallo != null) vista = vista.conError() }
         remember(escucha, venueId) { escucha.disponible(venueId) }.collectAsState().value
     } else {
         false
@@ -118,9 +125,10 @@ internal fun TecladoConHuella(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
     ) {
-        if (disponible && !(ponTuDedoEnElTitulo && linea == AvisoDelDedo.PON_TU_DEDO.texto)) {
+        if (disponible) HuellaAnimada(vista.forma, sacudida = vista.sacudidas)
+        if (disponible && !(ponTuDedoEnElTitulo && vista.texto == AvisoDelDedo.PON_TU_DEDO.texto)) {
             Text(
-                text = linea,
+                text = vista.texto,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -151,8 +159,3 @@ fun DelDedo.alTeclado(enviando: Boolean, enviarPin: (pin: String, dedo: DelDedo)
     }
 }
 
-/** «{nombre}» es el nombre de pila. Con el PIN cambiado, lo dice (sesión del dedo, 9-dic): no es su primera vez. */
-private fun textoDePrimeraVez(dedo: DelDedo.PrimeraVez): String {
-    val hola = "Hola, ${dedo.huella.nombre.trim().substringBefore(' ')}."
-    return if (dedo.pinCambio) "$hola Tu PIN cambió: escríbelo una vez" else "$hola Primera vez con tu huella en esta caja: escribe tu PIN"
-}

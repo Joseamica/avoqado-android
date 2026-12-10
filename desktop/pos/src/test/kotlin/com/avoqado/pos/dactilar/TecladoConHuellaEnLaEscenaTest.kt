@@ -244,6 +244,34 @@ class TecladoConHuellaEnLaEscenaTest {
         onAllNodesWithText("Primera vez", substring = true).assertCountEquals(0)
     }
 
+    @Test fun `con su PIN en la caja dice «Hola» mientras el SERVIDOR contesta y, si lo rechaza, vuelve a pedir el dedo`() = runComposeUiTest {
+        // Sesión del dedo (9-dic, T4): con la red lenta se veían ~3 s el botón girando y «Pon tu dedo o escribe tu PIN».
+        val caja = Caja(EstadoDelLector.Listo)
+        caja.cajita.guardarSiEsSuyo("v1", persona, "7330", QuienEntro.Staff(persona.staffId), caja.almacen.epoca())
+        val pin = mutableStateOf("")
+        val aviso = mutableStateOf<String?>(null)
+        val dedos = CopyOnWriteArrayList<DelDedo>()
+        setContent {
+            Escena {
+                TecladoConHuella(
+                    escucha = caja.escucha, dedoAPin = caja.dedoAPin, venueId = "v1", alDedo = { dedos += it }, aviso = aviso.value,
+                    pin = pin.value, onPinChange = { pin.value = it }, leerPin = { pin.value },
+                )
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(ponTuDedo).fetchSemanticsNodes().isNotEmpty() }
+
+        caja.lector.dedos.trySend(1)
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Hola, Persona").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(dedos.single() is DelDedo.MandarPin)
+        onAllNodesWithText(ponTuDedo).assertCountEquals(0)
+
+        aviso.value = "PIN incorrecto"   // el SERVIDOR lo rechazó
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(ponTuDedo).fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithText("Hola, Persona").assertCountEquals(0)
+    }
+
     @Composable
     private fun Candado(caja: Caja) {
         CompositionLocalProvider(LocalEsEscritorio provides true) {

@@ -315,6 +315,22 @@ class EscuchaDelDedoTest {
         withTimeout(5_000) { disponible.first { !it } }
     }
 
+    @Test fun `avisa que lee el dedo antes de reconocerlo y que termino despues`() = runBlocking {
+        // Sesión del dedo (9-dic, T4): la huella se llena mientras se compara.
+        activadaCon(1, huella("a", 1))
+        val pasos = Channel<String>(Channel.UNLIMITED)
+        val job = alcance.launch {
+            escucha().escuchar(v1, Prioridad.TECLADO, alLeer = { pasos.trySend("leyendo:$it") }) { pasos.trySend(it.staffVenueId) }
+                .collect {}
+        }
+        lector.dedos.send(1)
+
+        assertEquals("leyendo:true", pasos.siguiente())
+        assertEquals("sv-a", pasos.siguiente())
+        assertEquals("leyendo:false", pasos.siguiente())
+        job.cancelAndJoin()
+    }
+
     @Test fun `una toma cuyo teclado ya cerró se descarta`() = runBlocking {
         activadaCon(1, huella("a", 1))
         val entro = CountDownLatch(1)

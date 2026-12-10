@@ -274,6 +274,7 @@ fun TimeClockSheet(
                         compact = compactSheetLayout,
                         onConfirmar = identificar,
                         aviso = null,   // el error va en su renglón de abajo, como hoy
+                        fallo = error,   // y si rechaza el PIN que mandó el dedo, la palomita del «Hola» se quita
                     )
 
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xs))
