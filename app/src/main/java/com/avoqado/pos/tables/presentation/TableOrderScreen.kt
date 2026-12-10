@@ -1413,8 +1413,8 @@ fun TableOrderScreen(
     }
 
     if (showServiceCharges) {
-        val cargoEnCurso by viewModel.cargoEnCurso.collectAsState()
-        val cargosQuitados by viewModel.cargosQuitados.collectAsState()
+        val cargoEnCurso by viewModel.botonEnCurso.collectAsState()
+        val cargosQuitados by viewModel.botonesQuitados.collectAsState()
         ServiceChargesDialog(
             enCurso = cargoEnCurso,
             quitados = cargosQuitados,
@@ -3296,7 +3296,11 @@ private fun DescuentosDeLaCuenta(
         val aplicandoCupon by viewModel.aplicandoCupon.collectAsState()
         // hz:3f9045b4:D2: al abrir se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
         LaunchedEffect(Unit) { catalogViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
+        val botonEnCurso by viewModel.botonEnCurso.collectAsState()
+        val botonesQuitados by viewModel.botonesQuitados.collectAsState()
         OrderDiscountsDialog(
+            enCurso = botonEnCurso,
+            quitados = botonesQuitados,
             // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
             available = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja },
             applied = aplicados,
@@ -3357,6 +3361,8 @@ private data class DescuentoManualPendiente(val type: String, val value: Double,
 private fun OrderDiscountsDialog(
     available: List<com.avoqado.pos.pos.data.model.Discount>,
     applied: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
+    enCurso: String?,
+    quitados: Set<String>,
     onApply: (String) -> Unit,
     onRemove: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -3411,10 +3417,15 @@ private fun OrderDiscountsDialog(
                                     }
                                 }
                             }
-                            TextButton(onClick = { onRemove(d.id) }, enabled = quitar.quitarActivo) {
+                            val libre = quitar.quitarActivo && enCurso == null && d.id !in quitados
+                            TextButton(onClick = { onRemove(d.id) }, enabled = libre) {
                                 Text(
-                                    "Quitar",
-                                    color = if (quitar.quitarActivo) Color(0xFFD32F2F) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    when {
+                                        enCurso == d.id -> "Quitando…"
+                                        d.id in quitados -> "Quitado"
+                                        else -> "Quitar"
+                                    },
+                                    color = if (libre) Color(0xFFD32F2F) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }

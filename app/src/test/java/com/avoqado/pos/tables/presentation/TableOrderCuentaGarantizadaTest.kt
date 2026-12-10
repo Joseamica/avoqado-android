@@ -166,6 +166,55 @@ class TableOrderCuentaGarantizadaTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
+    @Test fun `hz-26a49023-D5 dos toques en Quitar un descuento mandan uno, hasta releer la cuenta`() = runTest {
+        val subject = vm()
+        val write = CompletableDeferred<Result<Unit>>()
+        val reread = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { repository.removeOrderDiscount(any(), any(), any()) } coAnswers { write.await() }
+            coEvery { repository.getOrderDetail(any(), any()) } coAnswers { reread.await() }
+            subject.removeDiscount("d1"); subject.removeDiscount("d1"); runCurrent()
+            write.complete(Result.success(Unit)); runCurrent()
+            // El SERVIDOR ya contestó, pero la hoja todavía enseña el descuento viejo: tampoco sale otro.
+            subject.removeDiscount("d1"); subject.removeDiscount("d2"); runCurrent()
+            coVerify(exactly = 1) { repository.removeOrderDiscount(any(), any(), any()) }
+            reread.complete(Result.success(detail(90.0))); advanceUntilIdle()
+            subject.removeDiscount("d2"); advanceUntilIdle()
+            coVerify(exactly = 2) { repository.removeOrderDiscount(any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-26a49023-D5 si quitar el descuento falla se puede intentar otra vez, y ya quitado no se repite`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
+        coEvery { repository.removeOrderDiscount(any(), any(), any()) } returns Result.failure(IOException("sin red"))
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            subject.removeDiscount("d1"); advanceUntilIdle()
+            coEvery { repository.removeOrderDiscount(any(), any(), any()) } returns Result.success(Unit)
+            subject.removeDiscount("d1"); advanceUntilIdle()
+            subject.removeDiscount("d1"); advanceUntilIdle()
+            coVerify(exactly = 2) { repository.removeOrderDiscount(any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-26a49023-D5 al salir y volver a entrar a la mesa, lo ya quitado no se vuelve a quitar`() = runTest {
+        val antes = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
+        coEvery { repository.removeOrderDiscount(any(), any(), any()) } returns Result.success(Unit)
+        antes.loadCheck(); advanceUntilIdle()
+        antes.removeDiscount("d1"); advanceUntilIdle()
+        antes.viewModelScope.cancel()
+        val despues = vm(keepSession = true)
+        try {
+            despues.loadCheck(); advanceUntilIdle()
+            despues.removeDiscount("d1"); advanceUntilIdle()
+            coVerify(exactly = 1) { repository.removeOrderDiscount(any(), any(), any()) }
+        } finally { despues.viewModelScope.cancel() }
+    }
+
     @Test fun `GET emitido antes de mutacion y recibido despues no sustituye cuenta vigente`() = runTest {
         val subject = vm()
         val old = CompletableDeferred<Result<OrderDetail>>()
