@@ -145,6 +145,8 @@ class AvisoDeTransferenciasTest {
 
         vm.errorDeTransferenciaVisto()
         assertNull(vm.errorDeTransferencia.value)
+        // Una al fallar y otra al cerrar el aviso: la primera puede haber caído con el servidor mudo.
+        coVerify(exactly = 2) { repository.fetchTransfers() }
     }
 
     @Test

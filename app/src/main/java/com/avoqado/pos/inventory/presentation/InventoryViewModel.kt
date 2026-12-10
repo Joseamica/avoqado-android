@@ -201,7 +201,11 @@ class InventoryViewModel @Inject constructor(
     private val _errorDeTransferencia = MutableStateFlow<String?>(null)
     val errorDeTransferencia: StateFlow<String?> = _errorDeTransferencia.asStateFlow()
 
-    fun errorDeTransferenciaVisto() { _errorDeTransferencia.value = null }
+    // Se lee otra vez: con el servidor mudo falla también la primera relectura, y «revisa la lista» mostraría la vieja.
+    fun errorDeTransferenciaVisto() {
+        _errorDeTransferencia.value = null
+        viewModelScope.launch { repository.fetchTransfers() }
+    }
 
     // Vive aquí y la pinta `InventoryScreen`: la hoja y la ficha que hicieron la acción suelen cerrarse al terminar (hz:b269897f:D14).
     private val _avisoDeExito = MutableStateFlow<AvisoDeExito?>(null)
