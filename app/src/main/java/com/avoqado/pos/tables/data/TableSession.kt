@@ -27,6 +27,12 @@ import javax.inject.Singleton
 @Singleton
 class TableSession @Inject constructor() {
 
+    /**
+     * hz:26a49023:D5: ids de cargos y descuentos que el SERVIDOR ya confirmó quitados. Vive aquí y no en la pantalla porque al salir y
+     * volver a entrar a la mesa la copia guardada puede traer todavía la fila vieja. Los ids no se reusan.
+     */
+    val botonesQuitados = MutableStateFlow(emptySet<String>())
+
     enum class Mode { ORDERING, PAYING }
 
     data class Active(

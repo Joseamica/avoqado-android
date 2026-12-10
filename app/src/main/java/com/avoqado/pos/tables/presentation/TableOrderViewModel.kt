@@ -2226,8 +2226,8 @@ class TableOrderViewModel @Inject constructor(
     val botonEnCurso: StateFlow<String?> = _botonEnCurso.asStateFlow()
 
     /** Los que el SERVIDOR ya confirmó quitados: si la cuenta no se pudo releer, su fila vieja (cargo o descuento) no ofrece «Quitar» otra vez. */
-    private val _botonesQuitados = MutableStateFlow(emptySet<String>())
-    val botonesQuitados: StateFlow<Set<String>> = _botonesQuitados.asStateFlow()
+    private val _botonesQuitados get() = tableSession.botonesQuitados
+    val botonesQuitados: StateFlow<Set<String>> get() = tableSession.botonesQuitados
 
     /**
      * Con la red lenta, dos toques mandaban dos veces. Se suelta cuando la cuenta ya se releyó: antes, la hoja todavía enseña la fila

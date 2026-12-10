@@ -200,6 +200,21 @@ class TableOrderCuentaGarantizadaTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
+    @Test fun `hz-26a49023-D5 al salir y volver a entrar a la mesa, lo ya quitado no se vuelve a quitar`() = runTest {
+        val antes = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
+        coEvery { repository.removeOrderDiscount(any(), any(), any()) } returns Result.success(Unit)
+        antes.loadCheck(); advanceUntilIdle()
+        antes.removeDiscount("d1"); advanceUntilIdle()
+        antes.viewModelScope.cancel()
+        val despues = vm(keepSession = true)
+        try {
+            despues.loadCheck(); advanceUntilIdle()
+            despues.removeDiscount("d1"); advanceUntilIdle()
+            coVerify(exactly = 1) { repository.removeOrderDiscount(any(), any(), any()) }
+        } finally { despues.viewModelScope.cancel() }
+    }
+
     @Test fun `GET emitido antes de mutacion y recibido despues no sustituye cuenta vigente`() = runTest {
         val subject = vm()
         val old = CompletableDeferred<Result<OrderDetail>>()
