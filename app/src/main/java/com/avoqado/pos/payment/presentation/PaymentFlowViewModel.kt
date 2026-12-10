@@ -1817,6 +1817,13 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** La intención de cancelar que esta pantalla está observando. */
     private var cancelacionObservada: String? = null
+
+    /**
+     * D1 (hz:34b8fc6d:D1): el cobro cuyo cancel aceptó la terminal y cuya venta se conservó para «Reintentar tarjeta». Se va al
+     * salir un cobro nuevo (ése es ahora el dueño de la venta) o al empezar otra cancelación; si la cajera sale antes, la venta
+     * se borra como hoy ([borrarLaVentaConservada]).
+     */
+    private var cobroConservado: String? = null
     private var observadorDeCancelacion: kotlinx.coroutines.Job? = null
 
     /**
@@ -1916,6 +1923,9 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        // D1: sin pantalla nadie ofrece «Reintentar tarjeta»: la cancelación en curso y la venta conservada borran como hoy.
+        cancelacionObservada?.let(cancelacionDeCobro::olvidarConservar)
+        borrarLaVentaConservada()
         maquina?.cerrar()
         terminarPermiso(cobrado = false)
         desvincularRecuperacionDeFoto?.invoke()
@@ -4729,6 +4739,7 @@ class PaymentFlowViewModel @Inject constructor(
         cancelacionFallida = false
         // Una venta nueva arranca sin cobro propio: el pendiente de SU orden se lee vivo de la lista, al elegir tarjeta.
         undeterminedRequestId = null
+        borrarLaVentaConservada() // D1: con su orden y su importe, antes de que la venta nueva los reemplace
         cartState = cart
         venueDelSaldo = secureStorage.venueId; llaveDelSaldo = null; resultadoDeSaldo.value = null; volverAIntentarSaldoEn = 0
         // 🔴 DINERO. El cobro de un pedido web (bandeja «Pedidos en línea») NUNCA adopta una mesa: una sesión que quedó en
@@ -5249,7 +5260,12 @@ class PaymentFlowViewModel @Inject constructor(
     /** Una salida del cobro: ningún toque pendiente sigue. */
     fun anularToquesPendientes() { generacionDeToques++ }
     /** v21 (r22 #4): un toque de forma de pago de la cajera. Con un cobro ya en curso no sube: ese toque se descarta y no anula al válido. */
-    fun toqueDeLaCajera() { if (!isProcessingPayment) generacionDeToques++ }
+    fun toqueDeLaCajera() {
+        if (isProcessingPayment) return
+        generacionDeToques++
+        // D1: otro medio elegido: la venta conservada ya no espera «Reintentar tarjeta» ni se borra al salir (como tras un rechazo).
+        cobroConservado = null
+    }
 
     private fun vigenciaDelToqueMixto(): () -> Boolean {
         // D7 (r11 #4, r12 #5): el toque es de ESTA apertura; si se abrió otro cobro o éste se cerró por el total, ya no vale.
@@ -6214,6 +6230,7 @@ class PaymentFlowViewModel @Inject constructor(
                 val preparandoUltimo = (_state.value as? PaymentFlowState.Processing)?.takeIf { it.registrandoUltimoDeMesa }
                 if (preparandoUltimo == null) _state.value = PaymentFlowState.SentToTerminal(total)
                 val generation = paymentGeneration
+                cobroConservado = null // D1: el cobro nuevo es ahora el dueño de la venta
                 // El servicio entrega la llave de ESTE envío bajo el candado antes de tocar la red.
                 if (envioMixto != null || pendingGrantQueue != null) {
                     terminalPaymentService.antesDelProximoEnvio = { requestId ->
@@ -8464,7 +8481,8 @@ class PaymentFlowViewModel @Inject constructor(
         if (estado is PaymentFlowState.CancelandoCobro || estado is PaymentFlowState.CancelacionPendiente) return
 
         val esDeVales = esCobroDeVales()
-        val cobro = objetivoDeCancelacion(estado)
+        // D1: «Cancelar venta» de la venta conservada no vuelve a cancelar su cobro (ya consta cancelado): borra la orden directo.
+        val cobro = if (estado is PaymentFlowState.Error && estado.source == PaymentErrorSource.CANCELADO) null else objetivoDeCancelacion(estado)
         if (soloSolicitud && cobro == null) return
         val orderId = createdOrderId
         // La cuenta de una MESA o la orden de un split que ya existía no las creó este flujo:
@@ -8485,6 +8503,9 @@ class PaymentFlowViewModel @Inject constructor(
                     orderNumber = createdOrderNumber,
                     creadaEn = System.currentTimeMillis(),
                     fase = com.avoqado.pos.payment.data.FaseDeCancelacion.PEDIR_CANCEL.name,
+                    // D1: sólo el cobro EN VUELO de una venta completa que creó este flujo; nunca el que ya se conservó.
+                    conservarSiCancelAceptado = cobro.enVuelo && cobro.requestId != cobroConservado && puedeBorrarLaOrden &&
+                        !soloSolicitud && envioMixtoEnCurso == null && esPagoCompleto(),
                 )
                 if (!cancelacionDeCobro.registrar(intencion)) return avisarQueNoSeGuardo()
                 // Con la intención ya en disco: el cobro en vuelo NO puede concluir nada por su
@@ -8537,6 +8558,8 @@ class PaymentFlowViewModel @Inject constructor(
      */
     fun salirDejandoPendiente() {
         if (ultimoPagoEnCurso()) return
+        // D1: nadie se queda para «Reintentar tarjeta»: si la terminal acepta el cancel, se borra como hoy.
+        cancelacionObservada?.let(cancelacionDeCobro::olvidarConservar)
         dejarDeObservarLaCancelacion()
         descartarEsperaDelPin()
         val cuenta = estadoDeLaCuenta.value?.takeIf { it.esRepartible() }
@@ -8650,6 +8673,8 @@ class PaymentFlowViewModel @Inject constructor(
         val terminalId: String?,
         val venueId: String,
         val orderId: String?,
+        /** D1: el cobro sigue en vuelo (no es el último intento de respaldo). */
+        val enVuelo: Boolean = false,
     )
 
     private fun objetivoDeCancelacion(estado: PaymentFlowState): CobroACancelar? {
@@ -8660,7 +8685,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (estado is PaymentFlowState.SentToTerminal || estado is PaymentFlowState.Processing) {
             terminalPaymentService.intentoEnVuelo()?.let { enVuelo ->
                 val ctx = terminalPaymentService.contextoDe(enVuelo.requestId)
-                return CobroACancelar(enVuelo.requestId, enVuelo.terminalId, enVuelo.venueId, ctx?.orderId)
+                return CobroACancelar(enVuelo.requestId, enVuelo.terminalId, enVuelo.venueId, ctx?.orderId, enVuelo = true)
             }
         }
         // 2) Un cobro de ESTE flujo cuyo desenlace no consta, o el último intento que sí llegó a
@@ -8674,7 +8699,9 @@ class PaymentFlowViewModel @Inject constructor(
         } ?: return null
         val ctx = terminalPaymentService.contextoDe(requestId)
         val venueId = ctx?.venueId ?: secureStorage.venueId ?: return null
-        return CobroACancelar(requestId, ctx?.terminalId ?: selectedTerminalId, venueId, ctx?.orderId)
+        return CobroACancelar(
+            requestId, ctx?.terminalId ?: selectedTerminalId, venueId, ctx?.orderId, enVuelo = estado is PaymentFlowState.SentToTerminal,
+        )
     }
 
     private fun objetivoDeCancelacionMixto(estado: PaymentFlowState): CobroACancelar? {
@@ -8791,6 +8818,7 @@ class PaymentFlowViewModel @Inject constructor(
 
     private fun empezarACancelar(id: String) {
         val envio = envioMixtoEnCurso?.takeIf { it.requestId == id && it.parte.sigueVigente() }
+        cobroConservado = null // D1: esta cancelación decide ya sobre la venta
         paymentGeneration++
         // La cancelación gobierna el desenlace del mismo envío, con su ruta y su saldo originales.
         if (envio != null) envioMixtoEnCurso = envio.copy(parte = envio.parte.copy(generacion = paymentGeneration))
@@ -8862,12 +8890,33 @@ class PaymentFlowViewModel @Inject constructor(
             // termina el coordinador solo, y el cajero puede seguir vendiendo.
             is com.avoqado.pos.payment.data.EstadoDeCancelacion.NoSeCobroOrdenPendiente -> terminarLaCancelacion(id)
             is com.avoqado.pos.payment.data.EstadoDeCancelacion.Cerrada -> {
+                if (estado.ventaConservada) return conservarLaVenta(id)
                 // D9: sólo si la orden que borró es la que creó ESTE cobro (r2 #4: no la de otra venta).
                 ordenAnuladaPorEsteFlujo = ordenCreadaPorEsteFlujo && estado.ordenAnulada != null && estado.ordenAnulada == createdOrderId
                 terminarLaCancelacion(id)
             }
             is com.avoqado.pos.payment.data.EstadoDeCancelacion.SeCobro -> aplicarElCobroQueSiOcurrio(id)
         }
+    }
+
+    /** D1 (hz:34b8fc6d:D1): la terminal aceptó el cancel; la venta y su orden se quedan para «Reintentar tarjeta». */
+    private fun conservarLaVenta(requestId: String) {
+        dejarDeObservarLaCancelacion()
+        cobroConservado = requestId
+        if (undeterminedRequestId == requestId) undeterminedRequestId = null
+        _state.value = PaymentFlowState.Error(CancelacionDeCobro.TEXTO_CANCELADO_REINTENTAR, PaymentErrorSource.CANCELADO)
+    }
+
+    /**
+     * D1 (Codex r4 #3, founder 10-dic «a»): la cajera sale con la venta conservada y sin cobro nuevo: su orden se borra como hoy,
+     * por la intención durable de sólo-orden.
+     */
+    private fun borrarLaVentaConservada() {
+        cobroConservado ?: return
+        cobroConservado = null
+        val intencion = intencionSoloDeOrden(createdOrderId ?: return)
+        if (cancelacionDeCobro.registrar(intencion)) cancelacionDeCobro.procesarAhora(intencion.id)
+        else Log.e("PaymentFlow", "⚠️ No se pudo guardar el borrado de la venta conservada ${intencion.orderId}")
     }
 
     private fun terminarLaCancelacion(requestId: String? = null) {
@@ -8942,6 +8991,7 @@ class PaymentFlowViewModel @Inject constructor(
      */
     /** El cajero salió sin cobrar sin pasar por «Cancelar»: una cuenta de vales que armó ESTE cobro se suelta (Codex r4 #6). */
     fun alSalirSinCobrar() {
+        borrarLaVentaConservada() // D1: la X también es salir
         cerrarEntradaDePagoMixto()
         if (areaTicketRepository.session.cobroQueLaArmo == cobroDeValesId) soltarApartadoDeVales()
     }
@@ -9029,6 +9079,7 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     private fun salirDelFlujo() {
+        borrarLaVentaConservada() // D1
         // Codex código r3 #5: salir de este cobro cierra su apertura en la máquina: lo que regrese tarde ya no la enciende.
         maquina?.cerrar()
         cerrarAperturaMixta()

@@ -23,6 +23,7 @@ import com.avoqado.pos.payment.data.TerminalPaymentResult
 import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.data.model.CreateOrderResponse
 import com.avoqado.pos.payment.data.model.OrderData
+import com.avoqado.pos.payment.data.model.PaymentErrorSource
 import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.domain.CancelacionDeCobro
@@ -221,6 +222,11 @@ class PaymentFlowCancelacionDurableTest {
         viewModel.cancelarVenta()
         advanceTimeBy(5_000)
         runCurrent()
+        // D1: la terminal aceptó el cancel; la venta se conserva y el PIN no se suelta hasta «Cancelar venta».
+        assertNull(viewModel.pinDeCuentaGastado())
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
 
         assertTrue(viewModel.debeSalir.value)
         assertEquals("tok-cuenta", viewModel.pinDeCuentaGastado())
@@ -270,6 +276,11 @@ class PaymentFlowCancelacionDurableTest {
         viewModel.cancelarVenta()
         advanceTimeBy(5_000)
         runCurrent()
+        // D1: la venta se conservó; la cajera elige «Cancelar venta».
+        assertEquals(conservada, viewModel.state.value)
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
         if (!viewModel.debeSalir.value) viewModel.salirDejandoPendiente()
         assertTrue(viewModel.debeSalir.value)
     }
@@ -299,6 +310,9 @@ class PaymentFlowCancelacionDurableTest {
         viewModel.cancelarVenta()
         advanceTimeBy(5_000)
         runCurrent()
+        viewModel.cancelarVenta() // D1: «Cancelar venta»
+        advanceTimeBy(5_000)
+        runCurrent()
 
         assertTrue(viewModel.debeSalir.value)
         assertNull(viewModel.pinDeCuentaGastado())
@@ -316,7 +330,7 @@ class PaymentFlowCancelacionDurableTest {
             guardadaAntesDelCancel = store.leer("req-1") != null
             gate.await()
         }
-        transporte.programarEstados(cancelado)
+        transporte.programarEstados(noCobrado) // D1: el cancel aceptado ahora conserva la venta
 
         cobrarConTarjeta()
         advanceTimeBy(1_000)
@@ -679,7 +693,7 @@ class PaymentFlowCancelacionDurableTest {
         runCurrent()
         val antes = transporte.llamadasEstado.size
 
-        transporte.programarEstados(cancelado)
+        transporte.programarEstados(noCobrado) // D1: el cancel aceptado ahora conserva la venta
         viewModel.volverAConsultarCancelacion()
         advanceTimeBy(5_000)
         runCurrent()
@@ -1168,7 +1182,7 @@ class PaymentFlowCancelacionDurableTest {
         viewModel.declararDesdeCancelacion()
         runCurrent()
 
-        transporte.programarEstados(cancelado)
+        transporte.programarEstados(noCobrado) // D1: el cancel aceptado ahora conserva la venta
         coordinador.procesarAhora("req-1")
         advanceTimeBy(5_000)
         runCurrent()
@@ -1291,7 +1305,7 @@ class PaymentFlowCancelacionDurableTest {
         assertNotNull("montaje: el teclado está abierto", viewModel.pidiendoPinDeGerente.value)
 
         // La terminal confirma sola: el coordinador cierra la cancelación.
-        transporte.programarEstados(cancelado)
+        transporte.programarEstados(noCobrado) // D1: el cancel aceptado ahora conserva la venta
         coordinador.procesarAhora("req-1")
         advanceTimeBy(5_000)
         runCurrent()
@@ -1301,6 +1315,269 @@ class PaymentFlowCancelacionDurableTest {
         viewModel.enviarPinDeGerente("1234")
         runCurrent()
         coVerify(exactly = 1) { terminalPaymentService.declararNoCobrado(any(), any(), any()) }
+    }
+
+    // MARK: - D1 (hz:34b8fc6d:D1): la terminal aceptó el cancel, la venta se conserva para «Reintentar tarjeta»
+
+    private val conservada = PaymentFlowState.Error(CancelacionDeCobro.TEXTO_CANCELADO_REINTENTAR, PaymentErrorSource.CANCELADO)
+
+    /** Cada `orderId` con que salió un cobro a la terminal; todos quedan en vuelo. */
+    private val ordenesEnviadas = mutableListOf<String?>()
+
+    /** Cobra con tarjeta, cancela con el cobro en vuelo y la terminal acepta el cancel: queda la venta conservada. */
+    private fun kotlinx.coroutines.test.TestScope.ventaConservada(cart: CartState = cartConPinDeCuenta()) {
+        stubOrdenCreada()
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            ordenesEnviadas += arg<String?>(4)
+            kotlinx.coroutines.delay(600_000)
+            TerminalPaymentResult.Undetermined("x", "req-1")
+        }
+        every { terminalPaymentService.intentoEnVuelo() } returns IntentoDeCobroEnVuelo("req-1", "t1", "venue-1")
+        transporte.programarEstados(cancelado)
+
+        cobrarConTarjeta(cart)
+        advanceTimeBy(1_000)
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals("montaje", conservada, viewModel.state.value)
+    }
+
+    @Test
+    fun `D1 - cancelar en vuelo con cancel aceptado muestra Reintentar tarjeta y no borra la orden`() = runTest {
+        ventaConservada()
+
+        assertEquals(listOf("CANCEL:req-1", "GET:req-1"), transporte.llamadas)
+        assertTrue("la orden no se borra", transporte.llamadasBorrar.isEmpty())
+        assertFalse("la pantalla se queda", viewModel.debeSalir.value)
+        assertNull("el PIN de cuenta no se suelta", viewModel.pinDeCuentaGastado())
+        assertTrue("la intención salió del disco", store.todas().isEmpty())
+    }
+
+    @Test
+    fun `D1 - Reintentar tarjeta cobra la MISMA orden sin crear orden ni pedir PIN`() = runTest {
+        ventaConservada()
+        every { terminalPaymentService.intentoEnVuelo() } returns IntentoDeCobroEnVuelo("req-2", "t1", "venue-1")
+
+        viewModel.retry()
+        runCurrent()
+        assertTrue("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.SelectingTerminal)
+        viewModel.selectTerminalAndPay("t1")
+        runCurrent()
+
+        assertTrue("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.SentToTerminal)
+        assertEquals(listOf<String?>("order-1", "order-1"), ordenesEnviadas)
+        coVerify(exactly = 1) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), capturedVenueId = any()) }
+        assertNull(viewModel.pinDeCuentaGastado())
+        assertTrue(transporte.llamadasBorrar.isEmpty())
+    }
+
+    @Test
+    fun `D1 - Cancelar venta borra la orden directo y suelta el PIN`() = runTest {
+        ventaConservada()
+        var intencionDelBorrado: com.avoqado.pos.payment.data.IntencionDeCancelarCobro? = null
+        transporte.antesDeContestarBorrar = { intencionDelBorrado = store.leer("orden:order-1") }
+
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals("sin otro cancel del cobro ya cancelado", listOf("CANCEL:req-1", "GET:req-1", "DELETE:order-1"), transporte.llamadas)
+        assertNotNull("borra con la intención de sólo-orden", intencionDelBorrado)
+        assertNull(intencionDelBorrado!!.requestId)
+        assertTrue(viewModel.debeSalir.value)
+        assertEquals("tok-cuenta", viewModel.pinDeCuentaGastado())
+        assertFalse(viewModel.state.value == conservada)
+    }
+
+    @Test
+    fun `D1 - cancelar el reintento en Procesando antes de enviar borra como hoy`() = runTest {
+        ventaConservada()
+        val caja = CompletableDeferred<Unit>()
+        coEvery { cashDrawerRepository.getOpenSession() } coAnswers { caja.await(); null }
+        viewModel.retry()
+        runCurrent()
+        viewModel.selectTerminalAndPay("t1")
+        runCurrent()
+        assertTrue("montaje: ${viewModel.state.value}", viewModel.state.value is PaymentFlowState.Processing)
+        var marcaAlCancelar: Boolean? = null
+        transporte.antesDeContestarCancel = { marcaAlCancelar = store.leer("req-1")?.conservarSiCancelAceptado }
+
+        // El servicio todavía nombra al cobro ya cancelado: es el conservado, así que no lleva la marca.
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+        caja.complete(Unit)
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(false, marcaAlCancelar)
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals("no sale un cobro nuevo", listOf<String?>("order-1"), ordenesEnviadas)
+        assertTrue(viewModel.debeSalir.value)
+    }
+
+    @Test
+    fun `D1 - Salir queda pendiente apaga la marca y al constar borra`() = runTest {
+        stubOrdenCreada()
+        cobroEnVuelo()
+        transporte.programarEstados(ChargeStatusProbe.Known("UNKNOWN", false))
+        cobrarConTarjeta()
+        advanceTimeBy(1_000)
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue("montaje", store.leer("req-1")!!.conservarSiCancelAceptado)
+
+        viewModel.salirDejandoPendiente()
+        assertFalse(store.leer("req-1")!!.conservarSiCancelAceptado)
+        transporte.programarEstados(cancelado)
+        coordinador.procesarAhora("req-1")
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertTrue(store.todas().isEmpty())
+    }
+
+    @Test
+    fun `D1 - salir del flujo con la venta conservada y sin cobro nuevo la borra`() = runTest {
+        ventaConservada()
+        every { terminalPaymentService.pendientesDeOtrasVentas(any()) } returns listOf(
+            ContextoDeCobro(requestId = "req-vieja", venueId = "venue-1", terminalId = "t1", orderId = "orden-vieja",
+                amountCents = 1500, tipCents = 0, desdeMillis = System.currentTimeMillis()),
+        )
+        coEvery { terminalPaymentService.resolveOutcome("req-vieja") } returns
+            TerminalPaymentResult.Undetermined(CardChargeDecision.UNDETERMINED_MESSAGE, "req-vieja")
+        viewModel.retry()
+        advanceUntilIdle()
+        viewModel.revisarCobroDeOtraVenta(viewModel.avisoDeOtroCobro.value!!.requestId)
+        advanceUntilIdle()
+        assertTrue("montaje", (viewModel.state.value as PaymentFlowState.Undetermined).fromPreviousSale)
+
+        viewModel.salirDejandoPendiente()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertTrue(viewModel.debeSalir.value)
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+    }
+
+    @Test
+    fun `D1 - la X con la venta conservada la borra`() = runTest {
+        ventaConservada()
+        viewModel.retry()
+        runCurrent()
+
+        viewModel.alSalirSinCobrar()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+    }
+
+    @Test
+    fun `D1 - una venta nueva con la venta anterior conservada borra la anterior`() = runTest {
+        ventaConservada()
+
+        viewModel.startPaymentFlow(cardCart())
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        // La venta nueva no hereda la conservada: al salir no borra nada más.
+        viewModel.alSalirSinCobrar()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+    }
+
+    @Test
+    fun `D1 - cobrar en efectivo la venta conservada la paga y al salir no la borra`() = runTest {
+        ventaConservada()
+        coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any()) } returns
+            Result.success(OrderRepository.CashPayResult(paymentId = "pago-1", receiptAccessKey = null))
+
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        runCurrent()
+        viewModel.confirmCashPreset(2_000)
+        advanceUntilIdle()
+        viewModel.alSalirSinCobrar()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        coVerify(exactly = 1) { orderRepository.recordCashPayment("order-1", any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any()) }
+        assertTrue("la venta pagada nunca se borra", transporte.llamadasBorrar.isEmpty())
+    }
+
+    @Test
+    fun `D1 - cierre por silencio borra y sale como hoy`() = runTest {
+        stubOrdenCreada()
+        cobroEnVuelo()
+        transporte.programarEstados(
+            ChargeStatusProbe.Known("FAILED", inProgress = false, outcome = "NOT_CHARGED", outcomeEvidence = "NO_EVIDENCE_AFTER_WINDOW"),
+        )
+
+        cobrarConTarjeta()
+        advanceTimeBy(1_000)
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertTrue(viewModel.debeSalir.value)
+    }
+
+    @Test
+    fun `D1 - pago dividido con cancel aceptado borra como hoy, sin la marca`() = runTest {
+        stubOrdenCreada()
+        cobroEnVuelo()
+        transporte.programarEstados(ChargeStatusProbe.Known("UNKNOWN", false))
+        viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
+
+        cobrarConTarjeta()
+        advanceTimeBy(1_000)
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(false, store.leer("req-1")?.conservarSiCancelAceptado)
+    }
+
+    @Test
+    fun `D1 - Cancelar desde el rechazo del banco no lleva la marca`() = runTest {
+        stubOrdenCreada()
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("El cobro fue rechazado. No se cobró la tarjeta.", requestId = "req-1")
+        every { terminalPaymentService.contextoDe("req-1") } returns
+            ContextoDeCobro(requestId = "req-1", venueId = "venue-1", terminalId = "t1", orderId = "order-1")
+        transporte.programarEstados(ChargeStatusProbe.Known("UNKNOWN", false))
+
+        cobrarConTarjeta()
+        advanceUntilIdle()
+        viewModel.cancelarVenta()
+        runCurrent()
+
+        assertEquals(false, store.leer("req-1")?.conservarSiCancelAceptado)
+    }
+
+    @Test
+    fun `D1 - la cuenta de una mesa no lleva la marca`() = runTest {
+        tableSession.start(
+            TableSession.Active(
+                tableId = "mesa-1", tableNumber = "4", areaName = null, orderId = "orden-mesa", orderNumber = "0042",
+                version = 1, totalCents = 1500, mode = TableSession.Mode.PAYING,
+            ),
+        )
+        cobroEnVuelo()
+        transporte.programarEstados(ChargeStatusProbe.Known("UNKNOWN", false))
+
+        cobrarConTarjeta()
+        advanceTimeBy(1_000)
+        viewModel.cancelarVenta()
+        runCurrent()
+
+        assertEquals(false, store.leer("req-1")?.conservarSiCancelAceptado)
     }
 
     private companion object {
