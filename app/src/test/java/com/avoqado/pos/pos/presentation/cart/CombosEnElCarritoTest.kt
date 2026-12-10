@@ -455,6 +455,38 @@ class CombosEnElCarritoTest {
         assertEquals(10000, s.stampRewardCents)
     }
 
+    /**
+     * Codex r7 §1: el DUEÑO saca el Americano de «Cafés» con la venta abierta. Al llegar el catálogo, el renglón toma la categoría de
+     * HOY (la que mira el SERVIDOR), no se queda con la que copió al agregarse. Y como eso borra un «Usar sin Latte» que la clienta ya
+     * había aceptado (ya no hay nada que regalar), se le dice a la CAJERA: ese cambio no lo hizo ella.
+     */
+    @Test
+    fun `Codex r7 1 - el renglon sigue la categoria del catalogo vivo y avisa si eso borra Usar sin`() {
+        val catalogo = MutableStateFlow(listOf(Product(id = "p-americano", name = "Americano", priceValue = 40.0, categoryId = "c-cafes")))
+        every { productsRepository.products } returns catalogo
+        val vm = createViewModel()
+        vm.restoreSavedCart(latteYAmericano.copy(items = latteYAmericano.items.drop(1)))
+        vm.setPendingStampReward(cafesYLatte)
+        usarSinConfirmado(vm)
+        assertNull(vm.avisoDelPremio.value)
+
+        catalogo.value = listOf(Product(id = "p-americano", name = "Americano", priceValue = 40.0, categoryId = "c-otros"))
+
+        val s = vm.cartState.value
+        assertEquals(listOf<String?>("c-otros"), s.items.map { it.categoryId })
+        borrada(s)
+        assertEquals(com.avoqado.pos.pos.data.model.PREMIO_CAMBIO_CON_EL_CATALOGO, vm.avisoDelPremio.value)
+    }
+
+    /** Codex r7 §1, la contraria: si quien cambia la venta es la CAJERA (agrega otro producto), la elección se borra sin ese aviso. */
+    @Test
+    fun `Codex r7 1 - la cajera cambia la venta y Usar sin se borra sin el aviso del catalogo`() {
+        val vm = usarSinConfirmado()
+        vm.addProduct(pan)
+        borrada(vm.cartState.value)
+        assertNull(vm.avisoDelPremio.value)
+    }
+
     /** Si el catálogo todavía no trae esos productos, el premio se calcula al cobrar; cuando el catálogo carga, toman su categoría. */
     @Test
     fun `Codex r6 4 - sin el producto en el catalogo queda en duda y al cargar el catalogo toma su categoria`() {

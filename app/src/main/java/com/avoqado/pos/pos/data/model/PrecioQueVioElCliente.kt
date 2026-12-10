@@ -191,6 +191,9 @@ const val AVISO_FALTO_EFECTIVO_COMBO = "Faltó efectivo. No se cobró y el premi
 /** `STAMP_COMBO_ONE_PAYMENT` (S3) y las entradas de dividir o pago mixto en gris con un combo. */
 const val COMBO_UN_SOLO_PAGO = "El premio combo se cobra en un solo pago"
 
+/** Codex r7 §1: el catálogo movió un producto de categoría y el premio combo ya regalaría otra cosa: «Usar sin …» se vuelve a preguntar. */
+const val PREMIO_CAMBIO_CON_EL_CATALOGO = "Se actualizó el catálogo y cambió lo que regala el premio. Elige otra vez cómo usarlo y revisa el total."
+
 /** La venta con combo que la limpieza del SERVIDOR canceló (`cuentaCancelada`, v19). Un solo botón: «Volver al carrito». */
 const val VENTA_CON_COMBO_CANCELADA_SOLA =
     "Esta venta se canceló sola porque nadie la cobró. Si el premio sigue en la tarjeta del cliente, escanéala otra vez desde el carrito."

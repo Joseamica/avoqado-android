@@ -741,14 +741,19 @@ class PaymentFlowViewModel @Inject constructor(
     /**
      * Codex r6 #1: el «no» del alta prueba que esa llave no tiene venta. El SERVIDOR sólo da estos códigos dentro de la transacción del
      * alta, después de tomar el candado de la llave y de ver que no tenía venta (`crearVentaDeMostradorEnTx`, order.mobile.service.ts):
-     * la llave cerrada, el precio o el total que cambiaron, el efectivo que no alcanza para el combo y el combo en un solo pago. La venta
-     * cancelada con esa llave la armamos aquí con la orden que el SERVIDOR devolvió por ella.
+     * la llave cerrada, el efectivo que no alcanza para el combo y el combo en un solo pago. La venta cancelada con esa llave la armamos
+     * aquí con la orden que el SERVIDOR devolvió por ella.
+     *
+     * Codex r7 §3: el precio o el total que cambiaron (`ORDER_PRICE_CHANGED`, `ORDER_TOTAL_CHANGED`) NO están: salen tras el candado pero
+     * dejan la llave abierta, y un intento anterior todavía en camino podría crear la venta si el precio regresa. Con ellos la duda
+     * sigue: en este cobro el reintento usa la MISMA llave (el SERVIDOR decide bajo su candado) y, al salir, [salirDelFlujo] se la
+     * encarga al coordinador.
      */
     private fun hablaDeLaLlave(error: Throwable): Boolean = error is OrderRepository.ServerException &&
         (error.codigo in NO_TRAS_EL_CANDADO_DE_LA_LLAVE || error.message == OrderRepository.VENTA_CANCELADA_CON_ESTA_LLAVE)
 
     private val NO_TRAS_EL_CANDADO_DE_LA_LLAVE = setOf(
-        "ORDER_KEY_RELEASED", "ORDER_PRICE_CHANGED", "ORDER_TOTAL_CHANGED", "STAMP_COMBO_CASH_SHORT", "STAMP_COMBO_ONE_PAYMENT",
+        "ORDER_KEY_RELEASED", "STAMP_COMBO_CASH_SHORT", "STAMP_COMBO_ONE_PAYMENT",
     )
 
     /**
@@ -1860,7 +1865,7 @@ class PaymentFlowViewModel @Inject constructor(
     private var comboSinCanjear = false
 
     /** CPAD: la llave del alta en EFECTIVO que llevó un combo (también «Ya pagó de otra forma»). Ver [registrarLaLlaveDelAltaEnDuda]. */
-    private var altaDeEfectivoConCombo: String? = null
+    private var llaveDelAltaConCombo: String? = null
     /** La que borra la marca de alta en duda del carrito de ESA alta (D7 r10 #2: se captura al mandarla). */
     private var resolverDeLaAltaConCombo: (String) -> Unit = {}
 
@@ -5084,7 +5089,7 @@ class PaymentFlowViewModel @Inject constructor(
         ventaConCombo = false
         comboEnviado = null
         comboSinCanjear = false
-        altaDeEfectivoConCombo = null
+        llaveDelAltaConCombo = null
         avisoDelComboAlSalir = null
         avisoSinQuitarAlSalir = null
         ventaPorReleer = null
@@ -6185,7 +6190,14 @@ class PaymentFlowViewModel @Inject constructor(
                         if (!otraVenta(venta)) externalIdDeLaVenta = orderExternalId
                         if (cerradoPorElTotal) return@launch // D7: la orden con premio nace sólo aquí
                         onCreacionIncierta(cart.identidadDeVenta, orderExternalId)
-                        if (!otraVenta(venta)) anotarComboEnviado(cart)
+                        if (!otraVenta(venta)) {
+                            anotarComboEnviado(cart)
+                            // Codex r7 §2: igual que el efectivo. Si la cajera se va con esta llave en duda, se le encarga al coordinador.
+                            if (comboEnviado != null) {
+                                llaveDelAltaConCombo = orderExternalId
+                                resolverDeLaAltaConCombo = resolverCreacion
+                            }
+                        }
                         val salioAntes = intentoDeAlta(orderExternalId)
                         val orderResult = orderRepository.createOrder(
                             orderRequest,
@@ -7194,7 +7206,7 @@ class PaymentFlowViewModel @Inject constructor(
                             if (!otraVenta(venta)) {
                                 anotarComboEnviado(cart)
                                 if (comboEnviado != null) {
-                                    altaDeEfectivoConCombo = orderExternalId
+                                    llaveDelAltaConCombo = orderExternalId
                                     resolverDeLaAltaConCombo = resolverCreacion
                                 }
                             }
@@ -8883,7 +8895,7 @@ class PaymentFlowViewModel @Inject constructor(
             }
 
             else -> {
-                // Nada que cancelar en el servidor (salvo la llave de un alta en efectivo con combo en duda): se sale como siempre. Con
+                // Nada que cancelar en el servidor (salvo la llave de un alta con combo en duda): se sale como siempre. Con
                 // vales se suelta su apartado (D1, 20-oct).
                 if (!registrarLaLlaveDelAltaEnDuda()) return avisarQueNoSeGuardo()
                 paymentGeneration++
@@ -9066,13 +9078,13 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /**
-     * hz:ca384958:D3 (CPAD): la cajera deja un cobro en EFECTIVO con premio combo cuyo alta salió y no volvió (sin folio). La venta pudo
-     * nacer con el combo canjeado, o nacer después con un alta tardío, y nadie la cobraría: la limpieza del SERVIDOR sólo suelta los
-     * combos de tarjeta. Se guarda en disco la intención de cerrar esa llave (o cancelar la venta que encuentre) y el coordinador la
+     * hz:ca384958:D3 (CPAD): la cajera deja un cobro con premio combo cuyo alta salió y no volvió (sin folio). La venta pudo nacer con
+     * el combo canjeado, o nacer después con un alta tardío, y nadie la cobraría: la limpieza del SERVIDOR sólo suelta los combos de
+     * tarjeta, y tarda 10 min (Codex r7 §2: por eso la tarjeta también pasa por aquí). Se guarda en disco la intención de cerrar esa llave (o cancelar la venta que encuentre) y el coordinador la
      * cumple aunque la app muera después. Fuera de ese caso no hace nada. `false` = no quedó en disco.
      */
     private fun registrarLaLlaveDelAltaEnDuda(): Boolean {
-        val llave = altaDeEfectivoConCombo?.takeIf {
+        val llave = llaveDelAltaConCombo?.takeIf {
             comboEnviado != null && !comboSinCanjear && createdOrderId == null && apartadosDeEstaVenta.isEmpty() && it in llavesConAltaEnviada
         } ?: return true
         val intencion = com.avoqado.pos.payment.data.IntencionDeCancelarCobro(
@@ -9086,7 +9098,7 @@ class PaymentFlowViewModel @Inject constructor(
             fase = com.avoqado.pos.payment.data.FaseDeCancelacion.BUSCAR_POR_LLAVE.name,
         )
         if (!cancelacionDeCobro.registrar(intencion)) return false
-        altaDeEfectivoConCombo = null
+        llaveDelAltaConCombo = null
         // Codex r6 §2: con la intención en disco la llave es del coordinador (la cierra, o cancela su venta). Esa venta nació sin folio,
         // sin pago ni apartado y no va a la cola: no puede llevar dinero que un cobro con saldo repetiría. La marca del carrito («Tarjeta
         // de regalo» en gris) ya no protege nada y se borra.
@@ -9434,6 +9446,9 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     private fun salirDelFlujo() {
+        // Codex r7 §2 y §3: toda salida del cobro con la llave de un alta con combo en duda se la encarga al coordinador (el siguiente
+        // «Cobrar» estrena llave y nadie más preguntaría por ésta). «Cancelar» ya lo hizo antes, y ahí sí frena si el disco no guarda.
+        if (!registrarLaLlaveDelAltaEnDuda()) Log.e("PaymentFlow", "⚠️ No se pudo guardar la cancelación del alta en duda")
         // Codex código r3 #5: salir de este cobro cierra su apertura en la máquina: lo que regrese tarde ya no la enciende.
         maquina?.cerrar()
         cerrarAperturaMixta()

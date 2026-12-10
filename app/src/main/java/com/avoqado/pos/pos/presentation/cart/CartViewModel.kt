@@ -981,7 +981,10 @@ class CartViewModel @Inject constructor(
      * entró, cambió la cuenta) se BORRA en ese momento y no queda dormida para revivir si la cuenta vuelve a como estaba. Antes, cada
      * renglón de producto sin categoría la toma del catálogo ([conCategoriaDelCatalogo], Codex r6 #4).
      */
-    private val _cartState = MutableStateFlow(defaultCartState()).normalizado { it.conCategoriaDelCatalogo(productsRepository.products.value) }
+    private val _cartState = MutableStateFlow(defaultCartState()).normalizado(
+        // Codex r7 §1: ese cambio no lo hizo la cajera: se le dice.
+        alBorrarLaEleccion = { _avisoDelPremio.value = com.avoqado.pos.pos.data.model.PREMIO_CAMBIO_CON_EL_CATALOGO },
+    ) { it.conCategoriaDelCatalogo(productsRepository.products.value) }
     val cartState: StateFlow<CartState> = _cartState.asStateFlow()
 
     /**
@@ -4931,33 +4934,47 @@ internal fun huellaDeLaEleccion(s: CartState): String =
         s.orderDiscount?.let { "${it.id},${it.type},${it.value},${it.maxDiscountAmount},${it.minPurchaseAmount},${it.couponCode}" }
 
 /**
- * hz:ca384958:D3 (Codex r6 #4): la categoría de cada renglón de producto que nació sin ella (carrito guardado, combo, la categoría que el
- * catálogo trae anidada), del catálogo vivo de la caja, como la lee la cuadrícula. El premio de combo la necesita igual que el SERVIDOR,
- * que mira la categoría de HOY. Un producto que el catálogo no trae (borrado, o el catálogo aún sin cargar) se queda sin ella: el premio
- * lo deja «Se calcula al cobrar». Nunca cambia una categoría que el renglón ya trae.
+ * hz:ca384958:D3 (Codex r6 #4 y r7 §1): la categoría de cada renglón de producto es la del catálogo vivo de la caja, como la lee la
+ * cuadrícula: la que le faltaba (carrito guardado, combo, la categoría que el catálogo trae anidada) y también la que el DUEÑO cambió
+ * después de agregarlo. El premio de combo la necesita igual que el SERVIDOR, que mira la categoría de HOY. Un producto que el catálogo
+ * no trae (borrado, o el catálogo aún sin cargar) conserva lo que tenga: sin categoría, el premio lo deja «Se calcula al cobrar».
+ * ponytail: busca cada renglón en la lista del catálogo en cada escritura; con un índice por id si el carrito se siente lento.
  */
 internal fun CartState.conCategoriaDelCatalogo(catalogo: List<com.avoqado.pos.pos.data.model.Product>): CartState {
     var cambio = false
     val renglones = items.map { item ->
-        val productId = (item.type as? CartItemType.ProductItem)?.productId
-        if (item.categoryId != null || productId == null) return@map item
+        val productId = (item.type as? CartItemType.ProductItem)?.productId ?: return@map item
         val producto = catalogo.firstOrNull { it.id == productId } ?: return@map item
         val categoria = producto.categoryId ?: producto.category?.id ?: return@map item
+        if (item.categoryId == categoria) return@map item
         cambio = true
         item.copy(categoryId = categoria)
     }
     return if (cambio) copy(items = renglones) else this
 }
 
-/** El carrito con [completar] y [normalizarEleccion] en cada escritura (`value =`, `update {}` y `compareAndSet`). */
-private fun MutableStateFlow<CartState>.normalizado(completar: (CartState) -> CartState): MutableStateFlow<CartState> =
-    CarritoNormalizado(this, completar)
+/**
+ * El carrito con [completar] y [normalizarEleccion] en cada escritura (`value =`, `update {}` y `compareAndSet`). Codex r7 §1:
+ * [alBorrarLaEleccion] avisa cuando lo que borra un «Usar sin …» ya confirmado es la categoría que trajo el catálogo, no la escritura.
+ */
+private fun MutableStateFlow<CartState>.normalizado(
+    alBorrarLaEleccion: () -> Unit,
+    completar: (CartState) -> CartState,
+): MutableStateFlow<CartState> = CarritoNormalizado(this, completar, alBorrarLaEleccion)
 
 private class CarritoNormalizado(
     private val real: MutableStateFlow<CartState>,
     private val completar: (CartState) -> CartState,
+    private val alBorrarLaEleccion: () -> Unit,
 ) : MutableStateFlow<CartState> by real {
-    private fun normalizar(v: CartState) = normalizarEleccion(completar(v))
+    private fun normalizar(v: CartState): CartState {
+        val completo = completar(v)
+        val fin = normalizarEleccion(completo)
+        if (completo !== v && fin.pendingStampReward?.sinPartes?.isEmpty() == true &&
+            normalizarEleccion(v).pendingStampReward?.sinPartes?.isNotEmpty() == true
+        ) alBorrarLaEleccion()
+        return fin
+    }
     override var value: CartState
         get() = real.value
         set(v) { real.value = normalizar(v) }

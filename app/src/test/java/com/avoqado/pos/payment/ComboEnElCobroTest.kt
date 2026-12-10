@@ -527,17 +527,11 @@ class ComboEnElCobroTest {
     }
 
     @Test
-    fun `CPAD - lo que no se guarda - un no de la API, la tarjeta (la limpia el SERVIDOR) y una venta sin combo`() = runTest {
+    fun `CPAD - lo que no se guarda - un no de la API y una venta sin combo`() = runTest {
         every { cancelacion.registrar(any()) } returns true
         // Un «no» de NUESTRA API prueba que no nació.
         altaFalla(OrderRepository.ServerException(422, "Producto inactivo"))
         cobrarEnEfectivo(carritoConCombo)
-        advanceUntilIdle()
-        paymentViewModel.cancelarVenta()
-        advanceUntilIdle()
-        // Tarjeta con combo sin respuesta: su venta la cancela sola la limpieza del SERVIDOR a los 10 min.
-        altaFalla(java.net.SocketTimeoutException("sin respuesta"))
-        cobrarConTarjeta(carritoConCombo)
         advanceUntilIdle()
         paymentViewModel.cancelarVenta()
         advanceUntilIdle()
@@ -583,6 +577,85 @@ class ComboEnElCobroTest {
         advanceUntilIdle()
         esLaDeLaLlave(intencionGuardada(), llave)
         assertTrue("el premio puede seguir apartado en la primera venta: se quita", paymentViewModel.tomarPremioTrasSalir()!!.quitar)
+    }
+
+    /**
+     * Codex r7 §2: tarjeta con combo, el alta salió y su respuesta se perdió. «Cancelar» hace lo mismo que en efectivo: le encarga la
+     * llave al coordinador y borra la marca de alta en duda del carrito («Tarjeta de regalo» ya no queda en gris). Antes la tarjeta
+     * esperaba a la limpieza del SERVIDOR (10 min) y la marca se quedaba.
+     */
+    @Test
+    fun `Codex r7 2 - tarjeta con combo sin respuesta y Cancelar - guarda la intencion y borra la marca`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val enDuda = mutableMapOf<String, String>()
+        altaFalla(java.net.SocketTimeoutException("sin respuesta"))
+        paymentViewModel.startPaymentFlow(
+            carritoConCombo, onCreacionIncierta = { venta, llave -> enDuda[llave] = venta }, onCreacionResuelta = { enDuda.remove(it) },
+        )
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value is PaymentFlowState.Error)
+        val llave = enDuda.keys.single()
+
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+
+        esLaDeLaLlave(intencionGuardada(), llave)
+        assertEquals(emptySet<String>(), enDuda.keys)
+    }
+
+    /**
+     * Codex r7 §3: el primer alta salió sin respuesta y «Reintentar» recibe el 409 de precio. Ese «no» sale tras el candado pero no
+     * cierra la llave: el primer intento, todavía en camino, podría crear la venta si el precio regresa. La duda sigue, el reintento
+     * usa la MISMA llave y «Cancelar» se la encarga al coordinador.
+     */
+    @Test
+    fun `Codex r7 3 - Reintentar recibe el 409 de precio - la duda sigue con la misma llave y Cancelar guarda la intencion`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val enDuda = mutableMapOf<String, String>()
+        val llave = efectivoConComboSinRespuesta(enDuda)
+        val precio = OrderRepository.ServerException(409, "El precio de algunos productos cambió.", codigo = "ORDER_PRICE_CHANGED")
+        altaFalla(precio, precio)
+
+        paymentViewModel.retry()
+        advanceUntilIdle()
+        assertEquals("el primer alta pudo crear la venta: la duda sigue", carritoConCombo.identidadDeVenta, enDuda[llave])
+        paymentViewModel.retry()
+        advanceUntilIdle()
+
+        val llaves = mutableListOf<String>()
+        io.mockk.coVerify(exactly = 3) {
+            orderRepository.createOrder(any(), any(), any(), any(), capture(llaves), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any())
+        }
+        assertEquals(listOf(llave, llave, llave), llaves)
+        paymentViewModel.cancelarVenta()
+        advanceUntilIdle()
+        esLaDeLaLlave(intencionGuardada(), llave)
+    }
+
+    /**
+     * Codex r7 §3: y el 409 del total (D7) cierra el cobro solo, sin «Cancelar»: esa salida también entrega la llave en duda, porque el
+     * siguiente «Cobrar» estrena llave y nadie más preguntaría por ésta.
+     */
+    @Test
+    fun `Codex r7 3 - el 409 del total cierra el cobro con la llave en duda - la salida guarda la intencion`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val enDuda = mutableMapOf<String, String>()
+        val llave = efectivoConComboSinRespuesta(enDuda)
+        altaFalla(OrderRepository.ServerException(
+            409, "El total de la venta cambió.", codigo = "ORDER_TOTAL_CHANGED",
+            totalCambiado = com.avoqado.pos.pos.data.model.TotalCambiado(
+                premioAplicado = true, premioCents = null, motivoDelPremio = null, descuentos = emptyList(), cambiosDePrecio = emptyList(),
+            ),
+        ))
+
+        paymentViewModel.retry()
+        advanceUntilIdle()
+
+        esLaDeLaLlave(intencionGuardada(), llave)
+        assertEquals("con la intención en disco el carrito deja de marcar el alta en duda", emptySet<String>(), enDuda.keys)
     }
 
     /** Codex r6 #1, la contraria: un «no» que habla de la llave (`ORDER_KEY_RELEASED`, dentro de su candado) sí la asienta, como hoy. */
