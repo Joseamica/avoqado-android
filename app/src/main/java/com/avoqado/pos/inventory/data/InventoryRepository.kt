@@ -947,9 +947,11 @@ class InventoryRepository @Inject constructor(
             currentCoroutineContext().ensureActive()
             Log.e("📦", "❌ Purchase orders fetch error: ${e.message}")
             // Fall back to cached data — la UI se llena del caché, pero el fetch FALLÓ
-            // y el gate no debe sellar su reloj (spec refresco §4.3).
-            loadCachedPurchaseOrders()
+            // y el gate no debe sellar su reloj (spec refresco §4.3). Sólo si es la última carga: una vieja que agota su
+            // espera no pisa la lista que otra ya trajo (Codex D2 r3 #1).
+            val guardadas = leerOrdenesGuardadas(venueId)
             currentCoroutineContext().ensureActive()
+            if (esLaUltimaCarga(venueId, carga) && guardadas != null) _purchaseOrders.value = guardadas
             marcarCargaDeOrdenes(venueId, carga, fallo = true)
             Result.failure(e)
         }
@@ -969,6 +971,8 @@ class InventoryRepository @Inject constructor(
     /** La copia guardada de las órdenes, sin escribirla en la lista; `null` si no se pudo leer. */
     private suspend fun leerOrdenesGuardadas(venueId: String): List<PurchaseOrder>? =
         try {
+            // Una sola lectura: el Flow de Room nunca termina, y con collect toda recarga sin red se quedaba esperando para
+            // siempre (también la de «La orden cambió», hz:b269897f:D1 codex r5 #3).
             purchaseOrderDao.getByVenue(venueId).first().map { it.toDomain() }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -1288,17 +1292,6 @@ class InventoryRepository @Inject constructor(
         } catch (e: Exception) {
             Log.e("📦", "❌ Receive PO error: ${e.message}")
             noSupimos()
-        }
-    }
-
-    private suspend fun loadCachedPurchaseOrders() {
-        val venueId = secureStorage.venueId ?: return
-        try {
-            // Una sola lectura: el Flow de Room nunca termina, y con collect toda recarga sin red se quedaba esperando para
-            // siempre (también la de «La orden cambió», hz:b269897f:D1 codex r5 #3).
-            _purchaseOrders.value = purchaseOrderDao.getByVenue(venueId).first().map { it.toDomain() }
-        } catch (e: Exception) {
-            Log.e("📦", "❌ Cache read error: ${e.message}")
         }
     }
 
