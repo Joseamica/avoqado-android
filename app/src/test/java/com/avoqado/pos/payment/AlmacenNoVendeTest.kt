@@ -106,6 +106,20 @@ class AlmacenNoVendeTest {
 
     private val cart = CartState(items = listOf(CartItem(type = CartItemType.CustomAmount, name = "Venta", unitPrice = 10000)))
 
+    /** hz:0fa69c17:D1: con las ventas apagadas (no almacén) la guardia dice a quién pedirlo, sin «Reintentar» (fuente RECHAZADO). */
+    @Test
+    fun `D1 con las ventas apagadas la guardia local dice a quien pedirlo y no ofrece reintentar`() = runTest {
+        val m = vm("Esta sucursal tiene las ventas apagadas: aquí no se vende.")
+
+        m.startPaymentFlow(cart)
+        runCurrent()
+
+        assertEquals(
+            PaymentFlowState.Error(com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS, PaymentErrorSource.RECHAZADO),
+            m.state.value,
+        )
+    }
+
     @Test
     fun `P1 en el almacen el cobro no arranca, dice por que en gris y no busca terminales`() = runTest {
         val m = vm(aviso)
@@ -113,7 +127,7 @@ class AlmacenNoVendeTest {
         m.startPaymentFlow(cart)
         runCurrent()
 
-        assertEquals(PaymentFlowState.Error(aviso, PaymentErrorSource.NO_SE_COBRO), m.state.value)
+        assertEquals(PaymentFlowState.Error(aviso, PaymentErrorSource.RECHAZADO), m.state.value)
         coVerify(exactly = 0) { terminal.fetchOnlineTerminals(any()) }
     }
 
@@ -150,7 +164,7 @@ class AlmacenNoVendeTest {
             toque(m)
             runCurrent()
 
-            assertEquals(nombre, PaymentFlowState.Error(aviso, PaymentErrorSource.NO_SE_COBRO), m.state.value)
+            assertEquals(nombre, PaymentFlowState.Error(aviso, PaymentErrorSource.RECHAZADO), m.state.value)
             verify { cash wasNot Called }
             coVerify(exactly = 0) { terminal.fetchOnlineTerminals(any()) }
         }

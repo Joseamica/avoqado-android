@@ -537,7 +537,7 @@ interface ApiService {
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body request: com.avoqado.pos.tables.data.OrderDetailsRequest,
-    ): com.avoqado.pos.tables.data.SimpleSuccessResponse
+    ): com.avoqado.pos.tables.data.OrderDetailsResponse
 
     // "Dar de cortesía" (TABLE_SERVICE) — comps one line with a required reason.
     @POST("mobile/venues/{venueId}/orders/{orderId}/items/{itemId}/comp")
