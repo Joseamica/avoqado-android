@@ -23,10 +23,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -45,6 +50,27 @@ fun TransferDetailView(
     onBack: () -> Unit,
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
+    var porCancelar by remember { mutableStateOf(false) }
+
+    // «Cancelar» junto a «Enviar» se leía como «cerrar» y dejaba la transferencia cancelada para siempre (hz:8a5afd58:D6).
+    if (porCancelar) {
+        AvoqadoDialog(
+            title = "¿Cancelar la transferencia?",
+            description = "${transfer.fromLocationName} → ${transfer.toLocationName}. Quedará como «Cancelado» y no se puede deshacer.",
+            onDismiss = { porCancelar = false },
+            actionButton = {
+                PrimaryButton(
+                    text = "Cancelar transferencia",
+                    fullWidth = true,
+                    enabled = !isSaving,
+                    onClick = {
+                        porCancelar = false
+                        viewModel.updateTransferStatus(transfer.id, "CANCELLED") { onBack() }
+                    },
+                )
+            },
+        ) {}
+    }
 
     Column(
         modifier = Modifier
@@ -194,11 +220,7 @@ fun TransferDetailView(
             ) {
                 // Cancel button
                 OutlinedButton(
-                    onClick = {
-                        viewModel.updateTransferStatus(transfer.id, "CANCELLED") {
-                            onBack()
-                        }
-                    },
+                    onClick = { porCancelar = true },
                     enabled = !isSaving,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
@@ -207,9 +229,10 @@ fun TransferDetailView(
                     ),
                 ) {
                     Text(
-                        text = "Cancelar",
+                        text = "Cancelar transferencia",
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
                     )
                 }
 

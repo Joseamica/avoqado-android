@@ -85,6 +85,7 @@ import com.avoqado.pos.inventory.data.ConteoEnCurso
 import com.avoqado.pos.inventory.data.model.StockCount
 import com.avoqado.pos.inventory.data.model.StockItem
 import com.avoqado.pos.inventory.data.model.StockSortOption
+import com.avoqado.pos.inventory.presentation.purchaseorders.AvisoDeLaFicha
 import com.avoqado.pos.inventory.presentation.purchaseorders.PurchaseOrderDetailView
 import com.avoqado.pos.inventory.presentation.purchaseorders.PurchaseOrdersView
 import com.avoqado.pos.inventory.presentation.transfers.TransferDetailView
@@ -151,6 +152,12 @@ fun InventoryScreen(
     val avisoDeExito by viewModel.avisoDeExito.collectAsState()
     avisoDeExito?.let {
         AvoqadoSuccessToast(message = it.titulo, subtitle = it.subtitulo, onDismiss = viewModel::avisoDeExitoVisto)
+    }
+
+    // También antes de los returns: se ve sobre el detalle y sobre la hoja de crear, y se queda hasta cerrarlo (hz:8a5afd58:D5).
+    val errorDeTransferencia by viewModel.errorDeTransferencia.collectAsState()
+    errorDeTransferencia?.let {
+        AvisoDeLaFicha(titulo = "No se pudo confirmar", texto = it, onCerrar = viewModel::errorDeTransferenciaVisto)
     }
 
     // Disparadores del spec de refresco §4.8: entrada + regreso de background.

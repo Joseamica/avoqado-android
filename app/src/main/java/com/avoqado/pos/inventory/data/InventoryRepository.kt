@@ -5,6 +5,7 @@ import com.avoqado.pos.BuildConfig
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.inventory.data.local.InventoryTransferDao
 import com.avoqado.pos.inventory.data.local.InventoryTransferEntity
@@ -31,6 +32,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -44,6 +47,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -154,6 +158,13 @@ data class CreateTransferRequest(
     val items: List<CreateTransferItemRequest>,
     val notes: String? = null,
 )
+
+/** Lo que ve quien opera cuando una transferencia no se confirma (hz:8a5afd58:D5). */
+const val TRANSFERENCIA_SIN_CONEXION = "Sin conexión: las transferencias necesitan internet."
+const val TRANSFERENCIA_SIN_CONFIRMAR = "No supimos si se guardó: revisa la lista antes de repetirlo."
+
+/** El «no» de permisos ya salió en el aviso de la app (o la persona canceló el PIN de gerente): Inventario no pone otro. */
+class RechazoYaAvisado : Exception()
 
 @Serializable
 data class CreateTransferItemRequest(
@@ -1254,7 +1265,12 @@ class InventoryRepository @Inject constructor(
 
     // MARK: - Inventory Transfers
 
-    suspend fun fetchTransfers(): Result<Unit> {
+    /** De una en una: con dos lecturas a la vez, la que salió primero podía llegar al final y pisar lo nuevo. */
+    private val lecturaDeTransferencias = Mutex()
+
+    suspend fun fetchTransfers(): Result<Unit> = lecturaDeTransferencias.withLock { leerTransferencias() }
+
+    private suspend fun leerTransferencias(): Result<Unit> {
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
 
@@ -1281,6 +1297,8 @@ class InventoryRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Transfers fetch failed: HTTP $responseCode")
+                // Un error del servidor tampoco vacía la lista: sin esto decía «Sin transferencias».
+                loadCachedTransfers()
                 Result.failure(Exception("Transfers HTTP $responseCode"))
             }
         } catch (e: Exception) {
@@ -1324,10 +1342,7 @@ class InventoryRepository @Inject constructor(
                 .post(requestBody)
                 .build()
 
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
-                response.code to (response.body?.string() ?: "")
-            }
+            val (code, body) = enviarTransferencia(request)
 
             if (code in 200..299 && body.isNotEmpty()) {
                 val transfer = json.decodeFromString<InventoryTransfer>(body)
@@ -1339,11 +1354,11 @@ class InventoryRepository @Inject constructor(
                 Result.success(transfer)
             } else {
                 Log.e("📦", "❌ Create transfer failed: $code - $body")
-                Result.failure(Exception("Error al crear transferencia ($code)"))
+                Result.failure(rechazoDeTransferencia(code, body, "Error al crear transferencia ($code)"))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Create transfer error: ${e.message}")
-            Result.failure(e)
+            Result.failure(fallaDeTransferencia(e))
         }
     }
 
@@ -1367,32 +1382,58 @@ class InventoryRepository @Inject constructor(
                 .put(requestBody)
                 .build()
 
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
-                response.code to (response.body?.string() ?: "")
-            }
+            val (code, body) = enviarTransferencia(request)
 
             if (code in 200..299) {
+                // Hecho sólo si el servidor contesta ESA transferencia en el estado pedido: un 2xx de un intermediario no lo es.
+                val dato = json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
+                check(dato?.get("id")?.jsonPrimitive?.contentOrNull == transferId && dato["status"]?.jsonPrimitive?.contentOrNull == status) {
+                    "2xx sin confirmación"
+                }
                 Log.d("📦", "✅ Transfer status updated: $transferId -> $status")
                 // Refresh the list to get the latest state
                 fetchTransfers()
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Update transfer status failed: $code - $body")
-                Result.failure(Exception("Error al actualizar estado ($code)"))
+                Result.failure(rechazoDeTransferencia(code, body, "Error al actualizar estado ($code)"))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Update transfer status error: ${e.message}")
-            Result.failure(e)
+            Result.failure(fallaDeTransferencia(e))
         }
     }
+
+    /**
+     * Un envío que cambia una transferencia. El interceptor de RED sólo corre con la conexión ya abierta: si no corrió, nada pudo
+     * llegar al servidor («Sin conexión»); si corrió y no hubo respuesta, no se sabe qué quedó guardado.
+     */
+    private suspend fun enviarTransferencia(request: Request): Pair<Int, String> = withContext(Dispatchers.IO) {
+        var salio = false
+        val cliente = client.newBuilder().addNetworkInterceptor { salio = true; it.proceed(it.request()) }.build()
+        try {
+            cliente.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
+        } catch (e: IOException) {
+            throw IOException(if (!salio) TRANSFERENCIA_SIN_CONEXION else TRANSFERENCIA_SIN_CONFIRMAR, e)
+        }
+    }
+
+    private fun rechazoDeTransferencia(code: Int, body: String, respaldo: String): Exception = when {
+        // Con 5xx o 408 pudo guardarse antes de fallar.
+        code >= 500 || code == 408 -> Exception(TRANSFERENCIA_SIN_CONFIRMAR)
+        code == 403 && RespuestaProhibida.esRechazoDeAcceso(body) -> RechazoYaAvisado()
+        // Con los demás 4xx el servidor dijo que no, y por qué.
+        else -> Exception(ServerErrorText.fromResponseBody(body, respaldo))
+    }
+
+    /** Una falla del envío ya trae su texto; cualquier otra pasó con la respuesta en la mano: no se sabe qué quedó. */
+    private fun fallaDeTransferencia(e: Exception): Exception = e as? IOException ?: Exception(TRANSFERENCIA_SIN_CONFIRMAR, e)
 
     private suspend fun loadCachedTransfers() {
         val venueId = secureStorage.venueId ?: return
         try {
-            inventoryTransferDao.getByVenue(venueId).collect { entities ->
-                _transfers.value = entities.map { it.toDomain() }
-            }
+            // Una sola lectura, como en las órdenes de compra: el Flow de Room nunca termina.
+            _transfers.value = inventoryTransferDao.getByVenue(venueId).first().map { it.toDomain() }
         } catch (e: Exception) {
             Log.e("📦", "❌ Cache read error: ${e.message}")
         }

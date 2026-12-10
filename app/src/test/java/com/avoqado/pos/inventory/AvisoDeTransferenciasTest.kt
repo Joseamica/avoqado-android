@@ -7,6 +7,7 @@ import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.BorradorDeConteoStore
 import com.avoqado.pos.inventory.data.InventoryRepository
+import com.avoqado.pos.inventory.data.RechazoYaAvisado
 import com.avoqado.pos.inventory.data.model.InventoryTransfer
 import com.avoqado.pos.inventory.domain.StockRefresher
 import com.avoqado.pos.inventory.presentation.AvisoDeExito
@@ -23,6 +24,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -36,7 +38,9 @@ class AvisoDeTransferenciasTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule(UnconfinedTestDispatcher(scheduler))
 
-    private val repository = mockk<InventoryRepository>(relaxed = true)
+    private val repository = mockk<InventoryRepository>(relaxed = true) {
+        coEvery { fetchTransfers() } returns Result.success(Unit)
+    }
 
     private val transferencia = InventoryTransfer(
         id = "tr-1",
@@ -48,10 +52,12 @@ class AvisoDeTransferenciasTest {
         createdByName = "",
     )
 
+    private val lista = MutableStateFlow(listOf(transferencia))
+
     private fun viewModel(): InventoryViewModel {
         val factory = mockk<RefreshGateFactory>()
         every { factory.create(any(), any()) } returns RefreshGate(clock = { Duration.ZERO }, random = { 0.5 })
-        every { repository.transfers } returns MutableStateFlow(listOf(transferencia))
+        every { repository.transfers } returns lista
         every { repository.purchaseOrders } returns MutableStateFlow(emptyList())
         every { repository.stockCounts } returns MutableStateFlow(emptyList())
         every { repository.stockItems } returns MutableStateFlow(emptyList())
@@ -124,5 +130,102 @@ class AvisoDeTransferenciasTest {
         vm.updateTransferStatus("tr-1", "IN_TRANSIT")
 
         assertNull(vm.avisoDeExito.value)
+    }
+
+    // hz:8a5afd58:D5 — el aviso de abajo (4 s) se llevaba el motivo, y en el detalle ni se veía.
+    @Test
+    fun `P2 D5 la falla queda en su propio aviso hasta que alguien lo cierra`() = runTest(scheduler) {
+        coEvery { repository.createTransfer(any(), any(), any(), any()) } returns Result.failure(Exception("Sin conexión"))
+        val vm = viewModel()
+
+        vm.createTransfer("Almacén", "Barra")
+
+        assertEquals("Sin conexión", vm.errorDeTransferencia.value)
+        assertNull(vm.errorMessage.value)
+
+        vm.errorDeTransferenciaVisto()
+        assertNull(vm.errorDeTransferencia.value)
+        // Una al fallar y otra al cerrar el aviso: la primera puede haber caído con el servidor mudo.
+        coVerify(exactly = 2) { repository.fetchTransfers() }
+    }
+
+    @Test
+    fun `P2 D5 tras un rechazo la ficha abierta dice lo que dice la lista recien leida y no se cierra`() = runTest(scheduler) {
+        coEvery { repository.updateTransferStatus(any(), any()) } returns Result.failure(Exception("ya está «Cancelado»"))
+        coEvery { repository.fetchTransfers() } coAnswers {
+            lista.value = listOf(transferencia.copy(status = "CANCELLED"))
+            Result.success(Unit)
+        }
+        val vm = viewModel()
+        vm.selectTransfer(transferencia)
+        var cerrado = false
+
+        vm.updateTransferStatus("tr-1", "IN_TRANSIT") { cerrado = true }
+
+        assertEquals("CANCELLED", vm.selectedTransfer.value?.status)
+        assertEquals("ya está «Cancelado»", vm.errorDeTransferencia.value)
+        assertFalse(cerrado)
+    }
+
+    @Test
+    fun `P2 D5 si tras fallar la transferencia ya no viene en la pagina se cierra su ficha y solo la suya`() = runTest(scheduler) {
+        coEvery { repository.updateTransferStatus(any(), any()) } returns Result.failure(Exception("ya está «Completado»"))
+        coEvery { repository.fetchTransfers() } coAnswers {
+            lista.value = emptyList()
+            Result.success(Unit)
+        }
+        val vm = viewModel()
+
+        vm.selectTransfer(transferencia)
+        vm.updateTransferStatus("tr-1", "COMPLETED")
+        assertNull(vm.selectedTransfer.value)
+
+        // La falla de una no cierra la ficha de otra.
+        vm.selectTransfer(transferencia.copy(id = "tr-2"))
+        vm.updateTransferStatus("tr-1", "COMPLETED")
+        assertEquals("tr-2", vm.selectedTransfer.value?.id)
+    }
+
+    @Test
+    fun `P2 D5 una ficha abierta mientras la lista cargaba se pone al dia cuando llega`() = runTest(scheduler) {
+        val vm = viewModel()
+        vm.selectTransfer(transferencia)
+        assertEquals("DRAFT", vm.selectedTransfer.value?.status)
+
+        lista.value = listOf(transferencia.copy(status = "CANCELLED"))
+        assertEquals("CANCELLED", vm.selectedTransfer.value?.status)
+
+        // Si ya no sale en la primera página, la ficha se queda con lo que se abrió.
+        lista.value = emptyList()
+        assertEquals("DRAFT", vm.selectedTransfer.value?.status)
+
+        vm.selectTransfer(null)
+        assertNull(vm.selectedTransfer.value)
+    }
+
+    @Test
+    fun `P2 D5 si el aviso de permiso ya salio no se pone otro ni se vuelve a leer`() = runTest(scheduler) {
+        coEvery { repository.updateTransferStatus(any(), any()) } returns Result.failure(RechazoYaAvisado())
+        val vm = viewModel()
+
+        vm.updateTransferStatus("tr-1", "IN_TRANSIT")
+
+        assertNull(vm.errorDeTransferencia.value)
+        assertNull(vm.avisoDeExito.value)
+        // Releer sin permiso volvería a pedir el PIN que la persona acaba de cerrar.
+        coVerify(exactly = 0) { repository.fetchTransfers() }
+    }
+
+    @Test
+    fun `P2 D5 con un cambio en camino otro toque no manda otro`() = runTest(scheduler) {
+        val respuesta = CompletableDeferred<Result<Unit>>()
+        coEvery { repository.updateTransferStatus(any(), any()) } coAnswers { respuesta.await() }
+        val vm = viewModel()
+
+        vm.updateTransferStatus("tr-1", "IN_TRANSIT")
+        vm.updateTransferStatus("tr-1", "IN_TRANSIT")
+        respuesta.complete(Result.success(Unit))
+
+        coVerify(exactly = 1) { repository.updateTransferStatus(any(), any()) }
     }
 }

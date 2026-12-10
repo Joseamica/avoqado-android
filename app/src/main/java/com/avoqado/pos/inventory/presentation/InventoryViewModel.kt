@@ -17,6 +17,7 @@ import com.avoqado.pos.inventory.data.ConteoEnCurso
 import com.avoqado.pos.inventory.data.DestinoDeLaCancelacion
 import com.avoqado.pos.inventory.data.DestinoDelEnvio
 import com.avoqado.pos.inventory.data.InventoryRepository
+import com.avoqado.pos.inventory.data.RechazoYaAvisado
 import com.avoqado.pos.inventory.data.InventoryCountSyncCoordinator
 import com.avoqado.pos.inventory.data.ResultadoDeCierreCoordinado
 import com.avoqado.pos.inventory.data.ConflictoRevision
@@ -185,13 +186,26 @@ class InventoryViewModel @Inject constructor(
 
     // Selected detail for transfer
     private val _selectedTransfer = MutableStateFlow<InventoryTransfer?>(null)
-    val selectedTransfer: StateFlow<InventoryTransfer?> = _selectedTransfer.asStateFlow()
+    // La ficha abierta dice lo que dice la lista: con una copia aparte quedaba ofreciendo un paso que ya no tocaba.
+    val selectedTransfer: StateFlow<InventoryTransfer?> =
+        combine(_selectedTransfer, repository.transfers) { abierta, lista -> lista.firstOrNull { it.id == abierta?.id } ?: abierta }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     // Error message for user feedback (Bug 4)
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     fun clearErrorMessage() { _errorMessage.value = null }
+
+    // Aparte de `errorMessage`: el aviso de abajo lo borraba a los 4 s y en el detalle de la transferencia no se ve.
+    private val _errorDeTransferencia = MutableStateFlow<String?>(null)
+    val errorDeTransferencia: StateFlow<String?> = _errorDeTransferencia.asStateFlow()
+
+    // Se lee otra vez: con el servidor mudo falla también la primera relectura, y «revisa la lista» mostraría la vieja.
+    fun errorDeTransferenciaVisto() {
+        _errorDeTransferencia.value = null
+        viewModelScope.launch { repository.fetchTransfers() }
+    }
 
     // Vive aquí y la pinta `InventoryScreen`: la hoja y la ficha que hicieron la acción suelen cerrarse al terminar (hz:b269897f:D14).
     private val _avisoDeExito = MutableStateFlow<AvisoDeExito?>(null)
@@ -667,7 +681,8 @@ class InventoryViewModel @Inject constructor(
                     onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "❌ Create transfer failed: ${e.message}")
-                    _errorMessage.value = ServerErrorText.humanize(e.message, "Error al crear transferencia")
+                    _errorDeTransferencia.value = avisoDe(e, "Error al crear transferencia")
+                    releerTransferencias(e)
                 }
             } finally {
                 _isSaving.value = false
@@ -682,18 +697,14 @@ class InventoryViewModel @Inject constructor(
         status: String,
         onSuccess: () -> Unit = {},
     ) {
+        // Como al crear: el segundo toque llegaría como un rechazo después del éxito.
+        if (_isSaving.value) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
                 val result = repository.updateTransferStatus(transferId, status)
                 result.onSuccess {
                     Log.d(TAG, "Transfer status updated: $transferId -> $status")
-                    // Update the selected transfer locally to reflect the new status
-                    _selectedTransfer.value?.let { current ->
-                        if (current.id == transferId) {
-                            _selectedTransfer.value = current.copy(status = status)
-                        }
-                    }
                     val titulo = when (status) {
                         "IN_TRANSIT" -> "¡Transferencia enviada!"
                         "COMPLETED" -> "¡Transferencia completada!"
@@ -706,10 +717,28 @@ class InventoryViewModel @Inject constructor(
                     onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "Update transfer status failed: ${e.message}")
-                    _errorMessage.value = ServerErrorText.humanize(e.message, "Error al actualizar estado de transferencia")
+                    _errorDeTransferencia.value = avisoDe(e, "Error al actualizar estado de transferencia")
+                    releerTransferencias(e, transferId)
                 }
             } finally {
                 _isSaving.value = false
+            }
+        }
+    }
+
+    /** `null` si el aviso ya lo puso la app (falta de permiso): no se enciman dos. */
+    private fun avisoDe(e: Throwable, respaldo: String) =
+        if (e is RechazoYaAvisado) null else ServerErrorText.humanize(e.message, respaldo)
+
+    /** Tras una falla pudo haberse guardado, o la cambió otro aparato. Sin permiso no cambió nada y releer pediría otra vez el PIN. */
+    private fun releerTransferencias(causa: Throwable, fallida: String? = null) {
+        if (causa is RechazoYaAvisado) return
+        viewModelScope.launch {
+            repository.fetchTransfers().onSuccess {
+                // Si ya no viene en la página, su ficha se quedaría con el estado viejo: se cierra.
+                if (_selectedTransfer.value?.id == fallida && repository.transfers.value.none { it.id == fallida }) {
+                    _selectedTransfer.value = null
+                }
             }
         }
     }
