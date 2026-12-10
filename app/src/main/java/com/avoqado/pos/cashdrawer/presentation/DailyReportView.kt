@@ -57,6 +57,11 @@ fun DailyReportView(
     /** `null` = no se pudo consultar el desglose; lista vacía = el corte no tuvo cobros. */
     tenderBreakdown: List<com.avoqado.pos.cashdrawer.data.CashDrawerRepository.TenderRow>? = null,
     /**
+     * hz:nube0000:na12fc7f: el desglose de ESTE corte todavía no llega. Se dice «Consultando…» en vez de enseñar el de otro corte
+     * o un «No se pudo consultar» que todavía no es cierto. Imprimir sigue disponible: sale el efectivo con su nota.
+     */
+    cargandoDesglose: Boolean = false,
+    /**
      * Corte PARCIAL: la caja sigue abierta y el dinero aún no se ha contado.
      *
      * Existe porque "Corte parcial" sólo imprimía: sin impresora configurada —o
@@ -94,6 +99,19 @@ fun DailyReportView(
     puedeRetirar: Boolean = true,
     /** El servidor rechazó este cierre: el recuadro no manda retirar ([CierreConFondo.textoDelRecuadro]). */
     cierreRechazado: Boolean = false,
+    /**
+     * hz:de3ca3e4:D1 (plan v12 §5, §9 y B5): el SERVIDOR firmó este corte. Esperado y diferencia son los suyos (no se recalculan con
+     * lo que tenga el aparato) y sale la frase [LlegoDespues.FRASE_CORTE_FIRMADO]. Sin firma: como siempre.
+     */
+    firmado: Boolean = false,
+    /** Lo que llegó después de firmarlo; la sección sale sólo si hay algo. */
+    llegoDespues: com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues? = null,
+    /** El aparato ya no tiene al día el «Llegó después» de este corte: bajo la frase del corte firmado sale [LlegoDespues.LINEA_DEL_PANEL]. */
+    llegoDespuesEnElPanel: Boolean = false,
+    /** «Ver más» de [llegoDespues] cuando el SERVIDOR dice que hay otra página. */
+    onVerMasLlegoDespues: () -> Unit = {},
+    /** «Ver más» ya pidió la página: apagado hasta que conteste (un segundo toque no repite la petición). */
+    cargandoLlegoDespues: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -106,7 +124,13 @@ fun DailyReportView(
 
     // Las MISMAS cifras que el papel (`CorteTicketBuilder.cifras`): ventas en efectivo exactas y el redondeo de efectivo aparte;
     // el esperado, con el dinero físico.
-    val cifras = CorteTicketBuilder.cifras(session, events, tenderBreakdown)
+    val firmaDelServidor = firmado && !isPartial
+    val cifras = CorteTicketBuilder.cifras(
+        session,
+        events,
+        tenderBreakdown,
+        if (firmaDelServidor) com.avoqado.pos.cashdrawer.data.LlegoDespues.esperadoFirmadoCents(session) else null,
+    )
     val cashSalesCents = cifras.ventasEnEfectivoCents
     val payInsCents = cifras.ingresosCents
     val reembolsosCents = cifras.reembolsosCents
@@ -114,6 +138,8 @@ fun DailyReportView(
 
     // Payment-method breakdown: prefer the server tender data (all methods),
     // fall back to local cash-only when it hasn't loaded (offline).
+    @Suppress("NAME_SHADOWING")
+    val tenderBreakdown = CorteTicketBuilder.desgloseCreible(events, tenderBreakdown)
     val cardCents = tenderBreakdown.orEmpty()
         .filter { it.method == "CREDIT_CARD" || it.method == "DEBIT_CARD" }
         .sumOf { it.totalCents }
@@ -229,7 +255,18 @@ fun DailyReportView(
             ReportSectionTitle(text = "Desglose por método de pago")
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
 
-            if (hasServerBreakdown && tenderBreakdown.orEmpty().isEmpty()) {
+            if (cargandoDesglose) {
+                ReportRow(label = "Efectivo", value = if (ciego) "Se revela al cerrar" else formatCurrency(displayCashCents))
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                Text(
+                    text = "Consultando el desglose por método de pago…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // Codex r2 #5: la consulta no tiene plazo total; si se atora, «Reintentar» sigue a la mano, como antes.
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                BotonReintentarDesglose(onRetryBreakdown)
+            } else if (hasServerBreakdown && tenderBreakdown.orEmpty().isEmpty()) {
                 // El server contestó y NO hubo cobros: eso es un dato, no una falla. Sin botón de
                 // reintentar — no hay nada que reintentar.
                 ReportRow(label = "Efectivo", value = if (ciego) "Se revela al cerrar" else formatCurrency(displayCashCents))
@@ -273,20 +310,7 @@ fun DailyReportView(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                Button(
-                    onClick = onRetryBreakdown,
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                ) {
-                    Text(
-                        text = "Reintentar",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                BotonReintentarDesglose(onRetryBreakdown)
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
@@ -481,8 +505,28 @@ fun DailyReportView(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    } else if (firmaDelServidor) {
+                        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                        Text(
+                            text = com.avoqado.pos.cashdrawer.data.LlegoDespues.FRASE_CORTE_FIRMADO,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (llegoDespuesEnElPanel) {
+                            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxs))
+                            Text(
+                                text = com.avoqado.pos.cashdrawer.data.LlegoDespues.LINEA_DEL_PANEL,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
+            }
+
+            if (!isPartial && llegoDespues?.hayAlgo == true) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+                LlegoDespuesDelCorte(llegoDespues, session.closedAt, onVerMasLlegoDespues, cargandoLlegoDespues)
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
@@ -516,6 +560,62 @@ fun DailyReportView(
 }
 
 // MARK: - Helper Composables
+
+/** «Llegó después» (plan v12 §5, B9): lo que el SERVIDOR registró tras firmar el corte. Informativo: sin colores de alarma. */
+@Composable
+private fun LlegoDespuesDelCorte(
+    l: com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues,
+    cierre: Long?,
+    onVerMas: () -> Unit,
+    cargando: Boolean,
+) {
+    val ld = com.avoqado.pos.cashdrawer.data.LlegoDespues
+    ReportSectionTitle(text = ld.TITULO)
+    Text(
+        text = ld.EXPLICACION,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
+    ) {
+        Column(modifier = Modifier.padding(AvoqadoTheme.spacing.lg)) {
+            l.movimientos.forEach { m ->
+                ReportRow(label = ld.etiquetaDelTipo(m), value = ld.importeConSigno(m.montoCents))
+                Text(
+                    text = ld.detalle(m, cierre),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
+                )
+            }
+            if (l.siguiente != null) {
+                Button(
+                    onClick = onVerMas,
+                    enabled = !cargando,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                ) {
+                    Text(text = ld.VER_MAS, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+            }
+            ReportRow(label = "Total", value = ld.importeConSigno(l.totalCents), isBold = true)
+            ld.lineaDeDiferencia(l.diferenciaCents)?.let {
+                Text(text = it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+}
 
 @Composable
 internal fun ReportSectionTitle(text: String) {
@@ -552,6 +652,25 @@ internal fun ReportRow(
             style = MaterialTheme.typography.bodyMedium,
             color = valueColor ?: MaterialTheme.colorScheme.onSurface,
             fontWeight = if (isBold) FontWeight.Bold else FontWeight.Medium,
+        )
+    }
+}
+
+/** «Reintentar» la consulta del desglose del corte: con «No se pudo consultar» y mientras consulta (Codex r2 #5). */
+@Composable
+private fun BotonReintentarDesglose(onRetryBreakdown: () -> Unit) {
+    Button(
+        onClick = onRetryBreakdown,
+        shape = RoundedCornerShape(50),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    ) {
+        Text(
+            text = "Reintentar",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }

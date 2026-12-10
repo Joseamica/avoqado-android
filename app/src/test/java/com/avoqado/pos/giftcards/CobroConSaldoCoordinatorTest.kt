@@ -67,6 +67,16 @@ class CobroConSaldoCoordinatorTest {
         assertTrue(vioDiario); assertEquals(1, server.requestCount)
         assertTrue(store.delNegocio("a").isEmpty())
     }
+    /** Varias cajas (hz:de3ca3e4:D1): el cobro con saldo manda la caja del aparato con que empezó; sin ella, el cuerpo queda como hoy. */
+    @Test fun laCajaDelCobroViajaSoloSiSeConoce() = runBlocking {
+        server.enqueue(respuesta()); server.enqueue(respuesta())
+        assertTrue(coordinator.cobrar("a", "o", prueba, 8000, 0, cajaDelCobro = "caja-barra") is DesenlaceDeCobro.Cobrado)
+        val con = Json.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertEquals("caja-barra", con["cajaDelCobro"]!!.jsonPrimitive.content)
+        assertTrue(cuenta() is DesenlaceDeCobro.Cobrado)
+        val sin = Json.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertTrue(!sin.containsKey("cajaDelCobro"))
+    }
     @Test fun tipEsPesosYNoViajanCamposProhibidos() = runBlocking {
         for (tip in listOf(0, 2000)) {
             server.enqueue(respuesta()); assertTrue(nueva(tip) is DesenlaceDeCobro.Cobrado)

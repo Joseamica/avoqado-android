@@ -276,7 +276,7 @@ class SyncOutboxCajonPrimeroTest {
     @Test
     fun `P1 el PAY_CASH y el OPEN_TABLE con caja viajan con la caja traducida al id del servidor`() = runTest {
         coEvery { cajon.sincronizarCajonPrimero() } returns true
-        every { cajon.idDeCajaParaElServidor("caja-A-local", any()) } returns "srv-A"
+        every { cajon.cajaDelCobroParaElServidor("caja-A-local", any()) } returns "srv-A"
         val outbox = outbox(listOf(intentConCaja("i1", 1, "OPEN_TABLE", "caja-A-local"), intentConCaja("i2", 2, "PAY_CASH", "caja-A-local")))
         outbox.start(VENUE)
 
@@ -290,7 +290,7 @@ class SyncOutboxCajonPrimeroTest {
     @Test
     fun `P1 una caja local sin alias se quita del cable y lo demas del payload no cambia`() = runTest {
         coEvery { cajon.sincronizarCajonPrimero() } returns true
-        every { cajon.idDeCajaParaElServidor("caja-sin-alias", any()) } returns null
+        every { cajon.cajaDelCobroParaElServidor("caja-sin-alias", any()) } returns null
         val fila = intentConCaja("i1", 1, "PAY_CASH", "caja-sin-alias")
         val outbox = outbox(listOf(fila))
         outbox.start(VENUE)
@@ -313,7 +313,7 @@ class SyncOutboxCajonPrimeroTest {
         outbox.replayNow(VENUE)
 
         assertEquals(kotlinx.serialization.json.Json.parseToJsonElement(fila.payloadJson), pedidos.flatMap { it.intents }.single().payload)
-        coVerify(exactly = 0) { cajon.idDeCajaParaElServidor(any(), any()) }
+        coVerify(exactly = 0) { cajon.cajaDelCobroParaElServidor(any(), any()) }
         outbox.stop()
     }
 
@@ -338,7 +338,7 @@ class SyncOutboxCajonPrimeroTest {
     fun `P1 un PAY_CASH de una caja confirmada sale aunque otra apertura siga pendiente`() = runTest {
         coEvery { cajon.sincronizarCajonPrimero() } returns false
         every { cajon.cajasQueEsperanSuApertura() } returns setOf("caja-B-local")
-        every { cajon.idDeCajaParaElServidor("srv-A", any()) } returns "srv-A"
+        every { cajon.cajaDelCobroParaElServidor("srv-A", any()) } returns "srv-A"
         val outbox = outbox(listOf(intentConCaja("i1", 1, "PAY_CASH", "srv-A")))
         outbox.start(VENUE)
 

@@ -31,14 +31,16 @@ data class ExchangeSettlementInput(val kind: String, val method: String?, val ex
 @Serializable
 data class ExchangeCreateBody(val idempotencyKey: String, val originalPaymentId: String,
     val returned: List<ExchangeReturnedInput>, val taken: List<ExchangeTakenInput>, val staffId: String,
-    val deviceId: String, val createdAtLocal: String, val settlement: ExchangeSettlementInput)
+    val deviceId: String, val createdAtLocal: String, val settlement: ExchangeSettlementInput,
+    /** Varias cajas (hz:de3ca3e4:D1): la caja del aparato al ABRIR el cambio (`PRINCIPAL`, `NINGUNA` o id). null = no viaja. */
+    val cajaDelCobro: String? = null)
 
 /** Freeze once; EVEN requires an explicit method:null despite the refund encoder's omitted nulls. */
 fun freezeExchange(draft: ExchangeDraft, settlement: ExchangeSettlementInput, staffId: String,
-    deviceId: String, createdAtLocal: String): String {
+    deviceId: String, createdAtLocal: String, cajaDelCobro: String? = null): String {
     require(settlement.kind == draft.settlement.kind && settlement.expectedDifferenceCents == draft.settlement.expectedDifferenceCents)
     val body = ExchangeCreateBody(UUID.randomUUID().toString().replace("-", ""), draft.originalPaymentId,
-        draft.returned, draft.taken, staffId, deviceId, createdAtLocal, settlement)
+        draft.returned, draft.taken, staffId, deviceId, createdAtLocal, settlement, cajaDelCobro?.takeIf { it.isNotBlank() })
     val encoded = jsonReembolsos.encodeToJsonElement(body).jsonObject
     val fields = encoded.getValue("settlement").jsonObject + ("method" to (settlement.method?.let(::JsonPrimitive) ?: JsonNull))
     return JsonObject(encoded + ("settlement" to JsonObject(fields))).toString()

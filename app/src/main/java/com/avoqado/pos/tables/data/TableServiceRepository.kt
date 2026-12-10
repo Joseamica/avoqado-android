@@ -1177,6 +1177,16 @@ class TableServiceRepository @Inject constructor(
         return resultado.onFailure { Log.e(TAG, "❌ applyManualOrderDiscount failed: ${it.message}") }
     }
 
+    /**
+     * hz:9520ac8a:D2: pone un cupón (por su código) en la cuenta abierta. 🔴 NUNCA se encola: el SERVIDOR lo valida contra su contador de
+     * usos y la compra mínima, y sin red no hay con qué. Si la respuesta se pierde, el segundo toque recibe «Este cupón ya está en la cuenta»
+     * y la pantalla relee la cuenta; nunca se pone dos veces.
+     */
+    suspend fun applyOrderCoupon(venueId: String, orderId: String, codigo: String): Result<Unit> = runCatching {
+        apiService.applyOrderCoupon(venueId, orderId, ApplyOrderCouponRequest(codigo.trim().uppercase()))
+        Unit
+    }.onFailure { Log.e(TAG, "❌ applyOrderCoupon failed: ${it.message}") }
+
     /** D4: ¿el fallo fue de red? (para decir «necesita internet» en vez de un error genérico). */
     fun esFalloDeRed(e: Throwable): Boolean = isNetworkError(e)
 

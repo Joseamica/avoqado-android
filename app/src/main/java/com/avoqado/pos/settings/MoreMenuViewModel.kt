@@ -65,6 +65,8 @@ class MoreMenuViewModel @Inject constructor(
     private val cobrosEnMaquinaDao: com.avoqado.pos.maquina.CobroEnMaquinaDao? = null,
     /** hz:52819893:D4: el relevo por PIN olvida los cambios por entregar de las mesas. Default para las pruebas que lo construyen a mano. */
     private val avisosDeCambioDeMesa: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+    /** Varias cajas (Task 17): la caja del aparato, para volver a pintar «Más» cuando cambia. Default para las pruebas a mano. */
+    private val cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore? = null,
 ) : ViewModel() {
 
     // MARK: - Pedidos en línea (A3)
@@ -211,6 +213,20 @@ class MoreMenuViewModel @Inject constructor(
 
     val canManageCashDrawer: Boolean
         get() = roleManager.canManageCashDrawer
+
+    // MARK: - Varias cajas (hz:de3ca3e4:D1, Task 17)
+
+    /** La caja del aparato: «Más» la escucha para volver a pintar «Caja» al pasar a «Ninguna» o volver a una caja. */
+    val cajaDelAparato: StateFlow<com.avoqado.pos.cashdrawer.data.CajaDelAparato?> =
+        cajaDelAparatoStore?.cajaDelAparato ?: MutableStateFlow(null)
+
+    /** Qué entradas de dinero enseña «Más» ([EntradasDeCaja]); [cajaQueQuedoAbierta] sale de [hayCajaQueQuedoAbierta]. */
+    fun entradasDeCaja(cajaQueQuedoAbierta: Boolean): EntradasDeCaja =
+        EntradasDeCaja.de(roleManager.puedeOperarCajon, roleManager.aparatoEnNinguna, cajaQueQuedoAbierta)
+
+    /** En «Ninguna»: ¿quedó abierta en este aparato la caja que abrió antes? (Room, sin red). Fuera de «Ninguna», false. */
+    suspend fun hayCajaQueQuedoAbierta(): Boolean =
+        runCatching { cashDrawerRepository?.sesionQueQuedoAbierta() != null }.getOrDefault(false)
 
     val canAccessKDS: Boolean
         get() = roleManager.canAccessKDS

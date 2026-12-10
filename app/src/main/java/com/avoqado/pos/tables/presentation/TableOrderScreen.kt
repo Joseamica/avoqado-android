@@ -326,10 +326,6 @@ fun TableOrderScreen(
     var showCustomerPicker by remember { mutableStateOf(false) }
     var showFulfillmentDialog by remember { mutableStateOf(false) }
     var showDiscountsDialog by remember { mutableStateOf(false) }
-    // f998c8: el descuento de la mesa que espera su motivo (id y si pide aprobación).
-    var descuentoDeMesaEsperandoMotivo by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-    // 7133e3: el descuento manual de la mesa que espera su motivo.
-    var descuentoManualEsperandoMotivo by remember { mutableStateOf<DescuentoManualPendiente?>(null) }
     var showSplitCheckDialog by remember { mutableStateOf(false) }
     var showSortCartDialog by remember { mutableStateOf(false) }
     var showCalculator by remember { mutableStateOf(false) }
@@ -1408,7 +1404,11 @@ fun TableOrderScreen(
     }
 
     if (showServiceCharges) {
+        val cargoEnCurso by viewModel.cargoEnCurso.collectAsState()
+        val cargosQuitados by viewModel.cargosQuitados.collectAsState()
         ServiceChargesDialog(
+            enCurso = cargoEnCurso,
+            quitados = cargosQuitados,
             options = serviceChargeOptions,
             applied = check?.serviceCharges ?: emptyList(),
             onDismiss = { showServiceCharges = false },
@@ -1478,58 +1478,9 @@ fun TableOrderScreen(
         )
     }
 
-    if (showDiscountsDialog) {
-        val allDiscounts by catalogViewModel.discountsRepository.discounts.collectAsState()
-        // hz:3f9045b4:D2: al abrir se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
-        LaunchedEffect(Unit) { catalogViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
-        OrderDiscountsDialog(
-            // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
-            available = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja },
-            applied = check?.discounts ?: emptyList(),
-            // D4: el que pide la aprobación de un gerente no se encola sin red y abre el PIN si hace falta.
-            // f998c8: con «Pedir motivo», primero el motivo (sirve sin red: la lista está guardada en el aparato).
-            onApply = { id ->
-                val pide = allDiscounts.firstOrNull { it.id == id }?.pideAprobacion == true
-                if (viewModel.motivosDeDescuento.sePide) descuentoDeMesaEsperandoMotivo = id to pide
-                else viewModel.applyDiscount(id, pideAprobacion = pide)
-            },
-            onRemove = { id -> viewModel.removeDiscount(id) },
-            onDismiss = { showDiscountsDialog = false },
-            // 7133e3: con «Pedir motivo», primero el motivo (como el del catálogo y como MOSTRADOR).
-            onManual = { name, value, isPercentage ->
-                val manual = DescuentoManualPendiente(if (isPercentage) "PERCENTAGE" else "FIXED_AMOUNT", value, name)
-                if (viewModel.motivosDeDescuento.sePide) descuentoManualEsperandoMotivo = manual
-                else viewModel.applyManualDiscount(manual.type, manual.value, manual.name)
-            },
-        )
-    }
-    descuentoManualEsperandoMotivo?.let { manual ->
-        com.avoqado.pos.pos.presentation.components.DialogoMotivoDeDescuento(
-            motivos = viewModel.motivosDeDescuento.lista,
-            titulo = "Motivo del descuento",
-            detalle = listOf(manual.name.trim().ifBlank { "Descuento manual" }),
-            textoConfirmar = "Aplicar descuento",
-            onConfirmar = { motivo ->
-                viewModel.applyManualDiscount(manual.type, manual.value, manual.name, motivo)
-                descuentoManualEsperandoMotivo = null
-            },
-            onCancelar = { descuentoManualEsperandoMotivo = null },
-        )
-    }
-    descuentoDeMesaEsperandoMotivo?.let { (id, pide) ->
-        val allDiscounts by catalogViewModel.discountsRepository.discounts.collectAsState()
-        com.avoqado.pos.pos.presentation.components.DialogoMotivoDeDescuento(
-            motivos = viewModel.motivosDeDescuento.lista,
-            titulo = "Motivo del descuento",
-            detalle = listOfNotNull(allDiscounts.firstOrNull { it.id == id }?.name),
-            textoConfirmar = "Aplicar descuento",
-            onConfirmar = { motivo ->
-                viewModel.applyDiscount(id, pideAprobacion = pide, motivo = motivo)
-                descuentoDeMesaEsperandoMotivo = null
-            },
-            onCancelar = { descuentoDeMesaEsperandoMotivo = null },
-        )
-    }
+    // hz:9520ac8a:D2: la ventana de Descuentos (y sus motivos) vive en su propia función: `TableOrderScreen` se pasaba del tamaño
+    // máximo de un método de la JVM al compilar WINDOWS («Method too large»).
+    if (showDiscountsDialog) DescuentosDeLaCuenta(viewModel, catalogViewModel, check?.discounts ?: emptyList()) { showDiscountsDialog = false }
 
     if (showWholeCortesia) {
         WholeCortesiaDialog(
@@ -3317,6 +3268,77 @@ private fun FulfillmentDialog(
     }
 }
 
+// MARK: - Ventana de Descuentos de la cuenta (fuera de `TableOrderScreen`, que ya no cabe en un método de la JVM)
+
+/** hz:9520ac8a:D2: la ventana «Descuentos» de la cuenta y los motivos que pide; sus estados viven aquí. */
+@Composable
+private fun DescuentosDeLaCuenta(
+    viewModel: TableOrderViewModel,
+    catalogViewModel: CartViewModel,
+    aplicados: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
+    alCerrar: () -> Unit,
+) {
+    // f998c8: el descuento de la mesa que espera su motivo (id y si pide aprobación).
+    var descuentoDeMesaEsperandoMotivo by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    // 7133e3: el descuento manual de la mesa que espera su motivo.
+    var descuentoManualEsperandoMotivo by remember { mutableStateOf<DescuentoManualPendiente?>(null) }
+    run {
+        val allDiscounts by catalogViewModel.discountsRepository.discounts.collectAsState()
+        val aplicandoCupon by viewModel.aplicandoCupon.collectAsState()
+        // hz:3f9045b4:D2: al abrir se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
+        LaunchedEffect(Unit) { catalogViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
+        OrderDiscountsDialog(
+            // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
+            available = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja },
+            applied = aplicados,
+            // D4: el que pide la aprobación de un gerente no se encola sin red y abre el PIN si hace falta.
+            // f998c8: con «Pedir motivo», primero el motivo (sirve sin red: la lista está guardada en el aparato).
+            onApply = { id ->
+                val pide = allDiscounts.firstOrNull { it.id == id }?.pideAprobacion == true
+                if (viewModel.motivosDeDescuento.sePide) descuentoDeMesaEsperandoMotivo = id to pide
+                else viewModel.applyDiscount(id, pideAprobacion = pide)
+            },
+            onRemove = { id -> viewModel.removeDiscount(id) },
+            onDismiss = alCerrar,
+            // 7133e3: con «Pedir motivo», primero el motivo (como el del catálogo y como MOSTRADOR).
+            onManual = { name, value, isPercentage ->
+                val manual = DescuentoManualPendiente(if (isPercentage) "PERCENTAGE" else "FIXED_AMOUNT", value, name)
+                if (viewModel.motivosDeDescuento.sePide) descuentoManualEsperandoMotivo = manual
+                else viewModel.applyManualDiscount(manual.type, manual.value, manual.name)
+            },
+            onCoupon = { codigo -> viewModel.applyCoupon(codigo) },
+            aplicandoCupon = aplicandoCupon,
+        )
+    }
+    descuentoManualEsperandoMotivo?.let { manual ->
+        com.avoqado.pos.pos.presentation.components.DialogoMotivoDeDescuento(
+            motivos = viewModel.motivosDeDescuento.lista,
+            titulo = "Motivo del descuento",
+            detalle = listOf(manual.name.trim().ifBlank { "Descuento manual" }),
+            textoConfirmar = "Aplicar descuento",
+            onConfirmar = { motivo ->
+                viewModel.applyManualDiscount(manual.type, manual.value, manual.name, motivo)
+                descuentoManualEsperandoMotivo = null
+            },
+            onCancelar = { descuentoManualEsperandoMotivo = null },
+        )
+    }
+    descuentoDeMesaEsperandoMotivo?.let { (id, pide) ->
+        val allDiscounts by catalogViewModel.discountsRepository.discounts.collectAsState()
+        com.avoqado.pos.pos.presentation.components.DialogoMotivoDeDescuento(
+            motivos = viewModel.motivosDeDescuento.lista,
+            titulo = "Motivo del descuento",
+            detalle = listOfNotNull(allDiscounts.firstOrNull { it.id == id }?.name),
+            textoConfirmar = "Aplicar descuento",
+            onConfirmar = { motivo ->
+                viewModel.applyDiscount(id, pideAprobacion = pide, motivo = motivo)
+                descuentoDeMesaEsperandoMotivo = null
+            },
+            onCancelar = { descuentoDeMesaEsperandoMotivo = null },
+        )
+    }
+}
+
 // MARK: - Descuentos de orden en el cheque
 
 /** 7133e3: el descuento manual que tecleó la caja, mientras elige su motivo. */
@@ -3331,8 +3353,14 @@ private fun OrderDiscountsDialog(
     onDismiss: () -> Unit,
     /** 7133e3: «Descuento manual» (% o $), como en MOSTRADOR. Recibe nombre, valor y si es %. */
     onManual: (name: String, value: Double, isPercentage: Boolean) -> Unit = { _, _, _ -> },
+    /** hz:9520ac8a:D2: el código del cupón que dio la clienta (el descuento con cupón ya no sale en «Disponibles»). */
+    onCoupon: (codigo: String) -> Unit = {},
+    /** Codex r2 #5: el cupón anterior todavía se está validando (red lenta): «Validando cupón…» y sin mandar otro. */
+    aplicandoCupon: Boolean = false,
 ) {
     var conManual by remember { mutableStateOf(false) }
+    var conCupon by remember { mutableStateOf(false) }
+    var codigoDelCupon by remember { mutableStateOf("") }
     AvoqadoDialog(
         title = "Descuentos",
         onDismiss = onDismiss,
@@ -3387,6 +3415,8 @@ private fun OrderDiscountsDialog(
                 // 7133e3 (hz:0555ee15:D2): el descuento a mano de la cuenta, con el MISMO formulario de MOSTRADOR.
                 OutlinedButton(
                     onClick = { conManual = !conManual },
+                    // Codex r4 #1: mientras un cupón se valida no sale otro descuento.
+                    enabled = !aplicandoCupon,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
                 ) {
@@ -3399,6 +3429,39 @@ private fun OrderDiscountsDialog(
                             onManual(name, value, isPercentage)
                             conManual = false
                         },
+                    )
+                }
+                // hz:9520ac8a:D2: el cupón se da con su código, como en «Cupones» de Cobrar (Square y Toast lo piden también).
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                OutlinedButton(
+                    onClick = { conCupon = !conCupon },
+                    enabled = !aplicandoCupon,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
+                ) {
+                    Text(if (aplicandoCupon) "Validando cupón…" else "Cupón")
+                }
+                if (conCupon) {
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    com.avoqado.pos.designsystem.components.AvoqadoPillTextField(
+                        value = codigoDelCupon,
+                        // El código se manda en mayúsculas (repositorio); aquí NO se transforma: con el autocompletado se comía letras.
+                        onValueChange = { codigoDelCupon = it },
+                        placeholder = "Código del cupón",
+                        capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    PrimaryButton(
+                        text = "Aplicar cupón",
+                        // Se cierra al tocar: un segundo toque no manda el mismo cupón otra vez.
+                        onClick = {
+                            onCoupon(codigoDelCupon)
+                            codigoDelCupon = ""
+                            conCupon = false
+                        },
+                        enabled = codigoDelCupon.isNotBlank(),
+                        fullWidth = true,
                     )
                 }
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
@@ -3414,7 +3477,7 @@ private fun OrderDiscountsDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onApply(d.id) }
+                            .clickable(enabled = !aplicandoCupon) { onApply(d.id) }
                             .padding(vertical = AvoqadoTheme.spacing.xs),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -3642,6 +3705,8 @@ private fun MenusDialog(
 private fun ServiceChargesDialog(
     options: List<com.avoqado.pos.tables.data.ServiceChargeOption>,
     applied: List<com.avoqado.pos.tables.data.AppliedServiceCharge>,
+    enCurso: String?,
+    quitados: Set<String>,
     onDismiss: () -> Unit,
     onApply: (String) -> Unit,
     onRemove: (String) -> Unit,
@@ -3672,7 +3737,17 @@ private fun ServiceChargesDialog(
                             // Un cargo automático se retira solo al corregir los
                             // comensales; quitarlo a mano volvería a aparecer.
                             if (!a.isAutomatic) {
-                                TextButton(onClick = { onRemove(a.id) }) { Text("Quitar", color = MaterialTheme.colorScheme.error) }
+                                val libre = enCurso == null && a.id !in quitados
+                                TextButton(onClick = { onRemove(a.id) }, enabled = libre) {
+                                    Text(
+                                        when {
+                                            enCurso == a.id -> "Quitando…"
+                                            a.id in quitados -> "Quitado"
+                                            else -> "Quitar"
+                                        },
+                                        color = if (libre) MaterialTheme.colorScheme.error else Color.Unspecified,
+                                    )
+                                }
                             }
                         }
                     }
@@ -3702,7 +3777,9 @@ private fun ServiceChargesDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        TextButton(onClick = { onApply(op.id) }) { Text("Aplicar") }
+                        TextButton(onClick = { onApply(op.id) }, enabled = enCurso == null) {
+                            Text(if (enCurso == op.id) "Aplicando…" else "Aplicar")
+                        }
                     }
                 }
             }

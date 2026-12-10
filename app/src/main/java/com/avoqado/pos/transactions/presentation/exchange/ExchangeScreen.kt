@@ -45,6 +45,13 @@ fun ExchangeScreen(viewModel: ExchangeViewModel, onClose: () -> Unit,
     val storeCreditCustomer by payments.storeCreditCustomer.collectAsState()
     val tenderTypes by payments.tenderTypes.collectAsState()
     val online by viewModel.online.collectAsState()
+    // Task 16 (hz:de3ca3e4:D1): la puerta de la caja antes de cobrar la diferencia.
+    val puertaDeLaCaja by payments.puertaDeLaCajaEnPantalla.collectAsState()
+    com.avoqado.pos.cashdrawer.presentation.PuertaDeLaCajaUi(
+        estado = puertaDeLaCaja,
+        onAbrir = payments::abrirCajaDesdeElCambio,
+        onCerrar = payments::cerrarPuertaDeLaCaja,
+    )
     var pickingCustomer by remember { mutableStateOf(false) }
     var createSearch by remember { mutableStateOf<String?>(null) }
     var cardTenderToConfirm by remember { mutableStateOf<ExchangeSettlementOption?>(null) }

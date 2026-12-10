@@ -92,7 +92,9 @@ fun CouponFormSheet(
     val isEditing = coupon != null
 
     val selectedDiscount = remember(discounts, selectedDiscountId) {
-        discounts.firstOrNull { it.id == selectedDiscountId }
+        // hz:9520ac8a:D4 · B (Codex B r1 #5): el descuento de un cupón que ya existe viaja con él. El premio de referidos ya no está en la
+        // lista (para no crearle cupones nuevos), y sin esto el editor de su cupón salía con «Descuento» en blanco.
+        discounts.firstOrNull { it.id == selectedDiscountId } ?: coupon?.discount?.takeIf { it.id == selectedDiscountId }
     }
 
     // D7 (Codex r2): si llega el «no» de los descuentos con la hoja abierta, un cupón NUEVO no se queda con el id que había
