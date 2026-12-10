@@ -211,13 +211,15 @@ fun TransferDetailView(
         }
 
         // Action buttons based on status
+        // En todo estado: también un «Completado» se lee como si hubiera movido existencias (Codex r1 #2)
+        Text(
+            text = TRANSFERENCIA_SOLO_REGISTRO,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+        )
+
         if (transfer.status == "DRAFT" || transfer.status == "IN_TRANSIT") {
-            Text(
-                text = TRANSFERENCIA_SOLO_REGISTRO,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = AvoqadoTheme.spacing.lg, end = AvoqadoTheme.spacing.lg, top = AvoqadoTheme.spacing.sm),
-            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
