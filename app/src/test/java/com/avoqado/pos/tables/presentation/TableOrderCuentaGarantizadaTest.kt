@@ -294,8 +294,9 @@ class TableOrderCuentaGarantizadaTest {
                 subject.loadCheck(); advanceUntilIdle()
                 coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, rejected, setOf("ADD_ITEMS"), 0)
                 assertFalse(subject.preparePagar())
-                assertEquals("Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen.", subject.blockedNotice.value)
-                assertEquals("Esta mesa tiene cambios sin sincronizar: la pre-cuenta sale cuando se sincronicen.", subject.motivoDePreCuentaAhora())
+                // hz:d8f737a3:D1: lo rechazado no se manda a esperar.
+                assertEquals(if (rejected > 0) MESA_CAMBIO_RECHAZADO else CAMBIOS_SIN_SINCRONIZAR, subject.blockedNotice.value)
+                assertEquals(if (rejected > 0) PRE_CUENTA_CON_RECHAZO else PRE_CUENTA_CON_PENDIENTES, subject.motivoDePreCuentaAhora())
             } finally { subject.viewModelScope.cancel() }
         }
     }
@@ -1373,6 +1374,70 @@ class TableOrderCuentaGarantizadaTest {
             acks.emit(SyncAck("otra-ronda", "ACKED", result = buildJsonObject { put("orderId", "o1") })); advanceUntilIdle()
             assertEquals("Codex r2: el acuse sólo quita su propio aviso",
                 "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón.", subject.blockedNotice.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    // hz:d8f737a3:D1 (Codex r1 #1): el SERVIDOR rechaza el cambio con el aviso «cuando se sincronicen» todavía en pantalla.
+    @Test fun `el rechazo cambia el aviso de espera que ya estaba en pantalla`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, 0, setOf("APPLY_DISCOUNT"), 0)
+            assertFalse(subject.preparePagar())
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, 1, setOf("APPLY_DISCOUNT"), 0)
+            acks.emit(SyncAck("descuento", "REJECTED")); advanceUntilIdle() // un rechazo puede llegar sin resultado
+            assertEquals(MESA_CAMBIO_RECHAZADO, subject.blockedNotice.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    // Codex r2 #2: el rechazo llegó entre que «Pagar» leyó la cola y escribió el aviso.
+    @Test fun `un aviso escrito con una lectura vieja se corrige solo`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, 1, setOf("APPLY_DISCOUNT"), 0)
+            subject.showBlockedReason(CAMBIOS_SIN_SINCRONIZAR); advanceUntilIdle()
+            assertEquals(MESA_CAMBIO_RECHAZADO, subject.blockedNotice.value)
+            // Codex r2 #1: el botón gris de «Imprimir cuenta» sin red tampoco manda a esperar la conexión.
+            subject.showBlockedReason(PRE_CUENTA_SIN_CONEXION); advanceUntilIdle()
+            assertEquals(PRE_CUENTA_CON_RECHAZO, subject.blockedNotice.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    // Codex r4 #1: la lectura lenta de antes de «Marcar resuelta» no revive el rechazo.
+    @Test fun `una lectura vieja no revive un rechazo ya resuelto`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } coAnswers {
+                kotlinx.coroutines.delay(100); TrabajoSinResolver(1, 1, setOf("APPLY_DISCOUNT"), 0)
+            }
+            subject.showBlockedReason(CAMBIOS_SIN_SINCRONIZAR); testScheduler.runCurrent()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
+            subject.ponerAlDiaElAvisoDeLaCola(); advanceUntilIdle()
+            assertEquals(CAMBIOS_SIN_SINCRONIZAR, subject.blockedNotice.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    // Codex r2 #3: «Marcar resuelta» no manda acuse.
+    @Test fun `resuelto el rechazo el aviso pasa a lo que sigue o se quita`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(2, 1, setOf("APPLY_DISCOUNT"), 0)
+            subject.showBlockedReason(CAMBIOS_SIN_SINCRONIZAR); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, 0, setOf("APPLY_DISCOUNT"), 0)
+            subject.ponerAlDiaElAvisoDeLaCola(); advanceUntilIdle()
+            assertEquals(CAMBIOS_SIN_SINCRONIZAR, subject.blockedNotice.value)
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, 1, setOf("APPLY_DISCOUNT"), 0)
+            subject.ponerAlDiaElAvisoDeLaCola(); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
+            subject.ponerAlDiaElAvisoDeLaCola(); advanceUntilIdle()
+            assertNull(subject.blockedNotice.value)
         } finally { subject.viewModelScope.cancel() }
     }
 

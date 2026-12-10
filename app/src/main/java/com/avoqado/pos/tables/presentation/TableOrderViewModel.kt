@@ -102,9 +102,9 @@ internal fun renglonesDePreCuenta(items: List<OrderDetailItem>): List<ReceiptIte
 internal fun motivoParaNoImprimirPreCuenta(hayImpresora: Boolean, cheque: OrderDetail?, orderId: String,
     chequeAlDia: Boolean, enVuelo: Boolean, trabajo: TrabajoSinResolver?): String? = when {
     !hayImpresora -> "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón."
-    cheque == null || cheque.id != orderId -> "La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la pre-cuenta."
+    cheque == null || cheque.id != orderId -> PRE_CUENTA_SIN_LEER
     trabajo == null -> "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."
-    trabajo.intents > 0 -> "Esta mesa tiene cambios sin sincronizar: la pre-cuenta sale cuando se sincronicen."
+    trabajo.intents > 0 -> avisoDePreCuentaConCambios(trabajo)
     enVuelo -> "La cuenta se está actualizando. Intenta en un momento."
     !chequeAlDia -> "La cuenta no se pudo actualizar: la pre-cuenta sale cuando vuelva la conexión."
     cheque.status in setOf("CANCELLED", "COMPLETED", "DELETED") -> "Esta cuenta ya está finalizada. No se imprime la pre-cuenta."
@@ -143,9 +143,9 @@ internal fun motivoParaNoCobrarLaMesa(provisional: Boolean, cheque: OrderDetail?
     trabajo == null -> "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."
     // También la provisional espera una mutación en vuelo: el ajuste aún podría no estar persistido en el outbox.
     enVuelo -> "La cuenta se está actualizando. Intenta en un momento."
-    provisional -> if (trabajo.rechazados == 0 && trabajo.tipos.all { it in setOf("OPEN_TABLE", "ADD_ITEMS", "PAY_CASH") }) null
-        else "Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen."
-    trabajo.intents > 0 -> "Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen."
+    trabajo.rechazados > 0 -> motivoDeRechazo(trabajo.cobroRechazado)
+    provisional -> if (trabajo.tipos.all { it in setOf("OPEN_TABLE", "ADD_ITEMS", "PAY_CASH") }) null else CAMBIOS_SIN_SINCRONIZAR
+    trabajo.intents > 0 -> CAMBIOS_SIN_SINCRONIZAR
     // D59: el SERVIDOR ya la marcó pagada (la cobraron en la terminal con esta pantalla abierta): «Pagar $0.00» no se ofrece.
     cheque?.id == orderId && cheque.paymentStatus.equals("PAID", ignoreCase = true) -> MESA_YA_PAGADA
     // Sin lectura fresca del servidor no se sabe si cambió: se dice lo cierto (no se pudo confirmar), no «cambió».
@@ -178,13 +178,15 @@ internal const val FIRMA_SIN_LEER = "sin-leer"
 internal fun motivoSinArticulos(cuentaCompletaAqui: Boolean, cargando: Boolean): String = when {
     cuentaCompletaAqui -> "Esta cuenta todavía no tiene cargos. Agrega productos y envíalos antes de cobrar."
     cargando -> "La cuenta se está actualizando. Intenta en un momento."
-    else -> "$CUENTA_SIN_LEER: cóbrala cuando vuelva la conexión."
+    else -> CUENTA_SIN_LEER_COBRAR
 }
 
 /** Codex r1: no se manda a cobrar «en el aparato donde se tomó la orden»: con una ronda en su cola tampoco puede (27b). */
 internal const val CUENTA_SIN_LEER =
     "La cuenta todavía no se puede leer del servidor, así que este aparato no ve lo que ya tiene. No vuelvas a capturar lo que ya se pidió"
 internal const val CUENTA_SIN_LEER_ESPERA = CUENTA_SIN_LEER + ": espera a que vuelva la conexión."
+internal const val CUENTA_SIN_LEER_COBRAR = CUENTA_SIN_LEER + ": cóbrala cuando vuelva la conexión."
+internal const val PRE_CUENTA_SIN_LEER = "La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la pre-cuenta."
 
 
 private const val IMPORTE_RONDA_FUERA_DE_LIMITE = "El importe de esta ronda excede el límite de la cuenta. Ajusta la ronda antes de enviarla."
@@ -616,7 +618,7 @@ class TableOrderViewModel @Inject constructor(
     }
 
     internal suspend fun motivoDePreCuentaAhora(): String? {
-        val s = tableSession.current() ?: return "La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la pre-cuenta."
+        val s = tableSession.current() ?: return PRE_CUENTA_SIN_LEER
         val vId = venueId
         val epoch = generacion
         val read = checkLoadGeneration
@@ -644,6 +646,8 @@ class TableOrderViewModel @Inject constructor(
 
     /** Pendientes de sincronizar del outbox (badge global de la pantalla). */
     val outboxPending: StateFlow<Int> = syncOutbox.pendingCount
+    /** hz:d8f737a3:D1: «Marcar resuelta» no manda acuse; la pantalla avisa cuando cambia lo rechazado. */
+    val outboxRechazados: StateFlow<Int> get() = syncOutbox.rejectedCount
 
     init {
         // Offline-first: cuando el replay confirma intents de ESTA sesión, el
@@ -656,6 +660,7 @@ class TableOrderViewModel @Inject constructor(
                 if (tableSession.contextoActual() != contextoDeSesion || ackEpoch != contextoDeSesion || venueId != venueDeSesion) return@collect
                 val vId = venueId ?: return@collect
                 val session = tableSession.current() ?: return@collect
+                ponerAlDiaElAvisoDeLaCola() // hz:d8f737a3:D1: un rechazo puede llegar sin resultado
                 val result = ack.result ?: return@collect
                 val ackOrder = result["orderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
                 val localRef = result["localOrderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
@@ -1198,9 +1203,9 @@ class TableOrderViewModel @Inject constructor(
             printerService.getDefaultPrinter(PrinterRole.RECEIPT) == null ->
                 "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón."
             _check.value?.id != tableSession.current()?.orderId || _check.value == null ->
-                "La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la pre-cuenta."
+                PRE_CUENTA_SIN_LEER
             hayMutacionEnVuelo -> "La cuenta se está actualizando. Intenta en un momento."
-            !cuentaAlDiaAqui -> "La cuenta no se pudo actualizar: la pre-cuenta sale cuando vuelva la conexión."
+            !cuentaAlDiaAqui -> PRE_CUENTA_SIN_CONEXION
             _check.value?.status in setOf("CANCELLED", "COMPLETED", "DELETED") ->
                 "Esta cuenta ya está finalizada. No se imprime la pre-cuenta."
             _check.value?.preBillBalance == null && _check.value?.payments?.any { it.status == "COMPLETED" } == true ->
@@ -1572,6 +1577,33 @@ class TableOrderViewModel @Inject constructor(
         pararAvisoDeColas()
         _blockedNotice.value = motivo
         avisoDeRecompensas = false
+        ponerAlDiaElAvisoDeLaCola() // la cola pudo cambiar entre leerla y escribir el aviso
+    }
+
+    /**
+     * hz:d8f737a3:D1: los avisos que salen de la cola de ESTA mesa se vuelven a calcular con ella: nunca mandan a esperar algo
+     * rechazado ni se quedan después de que el gerente lo resolvió. Otros avisos no se tocan.
+     */
+    private var lecturaDelAviso: kotlinx.coroutines.Job? = null
+    fun ponerAlDiaElAvisoDeLaCola() {
+        val aviso = _blockedNotice.value ?: return
+        val deRechazo = aviso == MESA_CAMBIO_RECHAZADO || aviso == PRE_CUENTA_CON_RECHAZO
+        val preCuenta = aviso == PRE_CUENTA_CON_PENDIENTES || aviso == PRE_CUENTA_SIN_CONEXION || aviso == PRE_CUENTA_SIN_LEER ||
+            aviso == PRE_CUENTA_CON_RECHAZO
+        if (!deRechazo && !preCuenta && aviso != CAMBIOS_SIN_SINCRONIZAR && aviso != CUENTA_SIN_LEER_COBRAR) return
+        val cuenta = tableSession.current() ?: return
+        lecturaDelAviso?.cancel() // una lectura vieja no le gana a la nueva
+        lecturaDelAviso = viewModelScope.launch {
+            val trabajo = leerTrabajo(cuenta) ?: return@launch
+            // La lectura pudo terminar ya en otra cuenta con el mismo texto.
+            if (_blockedNotice.value != aviso || tableSession.current()?.orderId != cuenta.orderId) return@launch
+            _blockedNotice.value = when {
+                trabajo.rechazados > 0 -> if (preCuenta) avisoDePreCuentaConCambios(trabajo) else motivoDeRechazo(trabajo.cobroRechazado)
+                !deRechazo -> aviso
+                trabajo.intents > 0 -> if (preCuenta) PRE_CUENTA_CON_PENDIENTES else CAMBIOS_SIN_SINCRONIZAR
+                else -> null
+            }
+        }
     }
 
     fun dismissBlockedNotice() {
@@ -2981,7 +3013,7 @@ class TableOrderViewModel @Inject constructor(
     /** GET sólo para el documento: no acredita el cheque, el draft ni el saldo de cobro. */
     private suspend fun prepararPreCuenta(): OrderDetail? {
         fun reject(reason: String): OrderDetail? { showBlockedReason(reason); return null }
-        val session = tableSession.current() ?: return reject("La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la pre-cuenta.")
+        val session = tableSession.current() ?: return reject(PRE_CUENTA_SIN_LEER)
         val vId = venueId ?: return reject("La cuenta se está actualizando. Intenta en un momento.")
         val epoch = generacion
         val read = checkLoadGeneration
@@ -2998,7 +3030,7 @@ class TableOrderViewModel @Inject constructor(
             catch (_: Exception) { null }
         if (!vigente()) return reject("La cuenta se está actualizando. Intenta en un momento.")
         if (workBefore == null) return reject("No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo.")
-        if (workBefore.intents > 0) return reject("Esta mesa tiene cambios sin sincronizar: la pre-cuenta sale cuando se sincronicen.")
+        if (workBefore.intents > 0) return reject(avisoDePreCuentaConCambios(workBefore))
         val detail = repository.getOrderDetail(vId, session.orderId).getOrNull()
         if (detail == null || detail.id != session.orderId) return reject("La cuenta no se pudo leer del servidor: la pre-cuenta sale cuando vuelva la conexión.")
         val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids) }
