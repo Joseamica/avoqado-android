@@ -62,27 +62,49 @@ class InventoryRepositoryCorreoYEstadoTest {
     }
 
     @Test
-    fun `P1 mandar lleva la llave, la version, el correo y el ultimo intento que se vio`() = runBlocking {
+    fun `P1 mandar lleva la llave, la version, el correo y la marca de los intentos que se vio (Codex r11 4)`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true,"data":{"estado":"ENVIADO","correo":"a@b.mx"}}"""))
 
-        repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z", sello = 5L)
+        repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", "3", sello = 5L)
 
         val cuerpo = JSONObject(server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8())
         assertEquals("llave-1", cuerpo.getString("confirmationKey"))
         assertEquals("2026-12-09T18:05:00.000Z", cuerpo.getString("updatedAt"))
         assertEquals("compras@proveedor.mx", cuerpo.getString("correo"))
-        assertEquals("2026-12-09T18:06:00.000Z", cuerpo.getString("ultimoVisto"))
+        assertEquals("3", cuerpo.getString("marcaVista"))
+        assertTrue(!cuerpo.has("ultimoVisto"))
     }
 
     @Test
-    fun `P1 Codex r10 3 - sin intentos vistos manda ultimoVisto null`() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true,"data":{"estado":"ENVIADO","correo":"a@b.mx"}}"""))
+    fun `P1 Codex r11 6 - un reintento que ya no se puede repetir igual dice no se confirmo, sin reintentar`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(409).setBody(
+                """{"success":false,"code":"PURCHASE_ORDER_EMAIL_UNCONFIRMED","message":"No sabemos si el correo de tu primer intento salió."}""",
+            ),
+        )
 
-        repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", null, sello = 5L)
+        val r = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", "1", sello = 5L)
 
-        val cuerpo = JSONObject(server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8())
-        assertTrue(cuerpo.has("ultimoVisto"))
-        assertTrue(cuerpo.isNull("ultimoVisto"))
+        assertEquals(
+            com.avoqado.pos.inventory.data.DesenlaceDelCorreo.NoSalio(
+                "No sabemos si el correo de tu primer intento salió.", reintentar = false, ordenCambio = true, enDuda = true,
+            ),
+            r,
+        )
+    }
+
+    @Test
+    fun `P2 Codex r11 7 - el servidor no contesto a tiempo no se dice sin conexion`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("{}").setHeadersDelay(3, TimeUnit.SECONDS))
+
+        val r = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", "0", sello = 5L)
+
+        assertEquals(
+            com.avoqado.pos.inventory.data.DesenlaceDelCorreo.NoSalio(
+                com.avoqado.pos.inventory.data.SIN_RESPUESTA_CORREO, reintentar = true,
+            ),
+            r,
+        )
     }
 
     @Test
@@ -93,7 +115,7 @@ class InventoryRepositoryCorreoYEstadoTest {
             ),
         )
 
-        val r = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", null, sello = 5L)
+        val r = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", "0", sello = 5L)
 
         assertEquals(
             com.avoqado.pos.inventory.data.DesenlaceDelCorreo.NoSalio(

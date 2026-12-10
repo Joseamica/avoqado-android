@@ -141,8 +141,9 @@ fun cantidadLegible(cantidad: Double): String =
 
 /**
  * hz:99a60f18:D1 (founder, «A», como Square): el correo al proveedor es un paso aparte de «Enviar orden». El SERVIDOR dice a dónde va,
- * si se puede mandar (si no, `motivo` lo explica en llano), cómo terminó el último intento (`ultimo`) y el último que sí salió
- * (`enviado`, Codex r10 #4), aunque después otro no saliera.
+ * si se puede mandar (si no, `motivo` lo explica en llano), cómo terminó el último intento (`ultimo`) y lo que pudo llegarle
+ * (`pudoLlegar`: el último que salió o, si ninguno, el último en duda; Codex r10 #4 y r11 #2). [marca] se devuelve al confirmar: si
+ * cambió, alguien más lo intentó mientras la ventana estaba abierta (Codex r11 #4). Sin ella (un SERVIDOR de antes) no se pregunta.
  */
 @Serializable
 data class CorreoAlProveedor(
@@ -150,19 +151,19 @@ data class CorreoAlProveedor(
     val puedeMandar: Boolean = false,
     val motivo: String? = null,
     val ultimo: UltimoCorreo? = null,
-    val enviado: UltimoCorreo? = null,
+    val pudoLlegar: UltimoCorreo? = null,
+    val marca: String? = null,
 )
 
-/** El que ya salió. Un SERVIDOR de antes de `enviado` sólo lo dice en `ultimo`. */
-val CorreoAlProveedor.yaSalio: UltimoCorreo?
-    get() = enviado ?: ultimo?.takeIf { it.estado == "ENVIADO" }
-
-/** Lo que dice la ficha: cómo terminó el último intento y, si ése no salió, el que sí salió antes. */
+/** Lo que dice la ficha: cómo terminó el último intento y, si ése no salió, lo que pudo llegarle antes. */
 fun CorreoAlProveedor.textoDeLaFicha(): String? {
     val ultimo = ultimo ?: return null
-    val antes = yaSalio?.takeIf { ultimo.estado != "ENVIADO" }
-    return listOfNotNull(ultimo.textoDeLaFicha(), antes?.let { "Ya se le había mandado a ${it.correo} · ${cuandoLegible(it.fecha)}" })
-        .joinToString("\n")
+    val antes = pudoLlegar?.takeIf { ultimo.estado != "ENVIADO" && it != ultimo }
+    val lineaDeAntes = antes?.let {
+        val cuando = cuandoLegible(it.fecha)
+        if (it.estado == "ENVIADO") "Ya se le había mandado a ${it.correo} · $cuando" else "No sabemos si salió el correo a ${it.correo} · $cuando"
+    }
+    return listOfNotNull(ultimo.textoDeLaFicha(), lineaDeAntes).joinToString("\n")
 }
 
 /** `estado`: ENVIADO, NO_SALIO o EN_DUDA (no se supo si salió). `fecha` en UTC, es cuándo EMPEZÓ ese intento. */

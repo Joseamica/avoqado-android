@@ -96,11 +96,19 @@ data class NuevaOrdenDeCompra(
 /** hz:99a60f18:D1: cómo terminó «Mandar por correo». `reintentar`: con la misma llave es seguro (no le llega dos veces). */
 sealed interface DesenlaceDelCorreo {
     data class Enviado(val correo: String) : DesenlaceDelCorreo
-    data class NoSalio(val mensaje: String, val reintentar: Boolean, val ordenCambio: Boolean = false) : DesenlaceDelCorreo
+    /** [enDuda]: el correo pudo haber salido (la ventana dice «no se confirmó», no «no se mandó»). */
+    data class NoSalio(
+        val mensaje: String,
+        val reintentar: Boolean,
+        val ordenCambio: Boolean = false,
+        val enDuda: Boolean = reintentar,
+    ) : DesenlaceDelCorreo
 }
 
 internal const val SIN_CONEXION_CORREO = "Sin conexión. Toca «Reintentar» cuando vuelva la red: si el correo ya salió, no se le manda otro."
 internal const val EN_DUDA_CORREO = "No sabemos si el correo salió. Toca «Reintentar»: si ya le llegó, no se le manda otro."
+/** Codex r11 #6: el SERVIDOR no contestó a tiempo (15 s). La petición pudo llegar: no es «sin conexión». */
+internal const val SIN_RESPUESTA_CORREO = "El servidor no contestó. Toca «Reintentar»: si el correo ya salió, no se le manda otro."
 
 sealed interface DesenlaceDeAlta {
     data class Creada(val orden: PurchaseOrder) : DesenlaceDeAlta
@@ -1259,12 +1267,12 @@ class InventoryRepository @Inject constructor(
         llave: String,
         version: String,
         correo: String,
-        ultimoVisto: String?,
+        marcaVista: String,
         sello: Long,
     ): DesenlaceDelCorreo {
         val base = venueBaseUrl() ?: return DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
         val cuerpo = org.json.JSONObject().put("confirmationKey", llave).put("updatedAt", version).put("correo", correo)
-            .put("ultimoVisto", ultimoVisto ?: org.json.JSONObject.NULL).toString()
+            .put("marcaVista", marcaVista).toString()
         val request = Request.Builder()
             .url("$base/purchase-orders/$poId/email")
             .post(cuerpo.toRequestBody("application/json".toMediaType()))
@@ -1284,6 +1292,14 @@ class InventoryRepository @Inject constructor(
                     data.optString("mensaje").ifBlank { EN_DUDA_CORREO },
                     reintentar = data.optString("estado") == "EN_DUDA",
                 )
+                // Codex r11 #6: el primer intento pudo salir y ya no se puede repetir igual. Nunca «no salió»: la ventana dice «no se
+                // confirmó», sin «Reintentar», y la ficha se pone al día.
+                respuesta?.optString("code") == "PURCHASE_ORDER_EMAIL_UNCONFIRMED" -> DesenlaceDelCorreo.NoSalio(
+                    extractApiMessage(body, fallback = EN_DUDA_CORREO),
+                    reintentar = false,
+                    ordenCambio = true,
+                    enDuda = true,
+                )
                 // Un 4xx con texto del SERVIDOR es un «no» de negocio: reintentar lo mismo no cambia nada.
                 code in 400..499 && code != 408 && code != 429 && respuesta?.has("message") == true -> DesenlaceDelCorreo.NoSalio(
                     extractApiMessage(body, fallback = "No se pudo mandar el correo ($code)"),
@@ -1297,8 +1313,12 @@ class InventoryRepository @Inject constructor(
             throw e
         } catch (e: Exception) {
             Log.e("📦", "❌ Correo de la orden: ${e.message}")
-            if (e is SesionCambiada) DesenlaceDelCorreo.NoSalio("Cambió la cuenta: el correo no salió.", reintentar = false)
-            else DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
+            when (e) {
+                is SesionCambiada -> DesenlaceDelCorreo.NoSalio("Cambió la cuenta: el correo no salió.", reintentar = false)
+                // Se acabó el tiempo esperando la respuesta (también el `callTimeout`): la petición pudo llegar.
+                is java.io.InterruptedIOException -> DesenlaceDelCorreo.NoSalio(SIN_RESPUESTA_CORREO, reintentar = true)
+                else -> DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
+            }
         }
     }
 

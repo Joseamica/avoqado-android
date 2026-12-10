@@ -12,7 +12,6 @@ import com.avoqado.pos.inventory.data.CostoSugerido
 import com.avoqado.pos.inventory.data.DesenlaceDeAlta
 import com.avoqado.pos.inventory.data.DesenlaceDelCorreo
 import com.avoqado.pos.inventory.data.model.textoDeLaFicha
-import com.avoqado.pos.inventory.data.model.yaSalio
 import com.avoqado.pos.inventory.data.NuevaOrdenDeCompra
 import com.avoqado.pos.inventory.data.yaPedidoPorArticulo
 import com.avoqado.pos.inventory.data.CreateTransferItemRequest
@@ -122,8 +121,9 @@ internal const val SIN_CONEXION_ESTADO_DE_ORDEN = "Sin conexión. Revisa la orde
 
 /**
  * hz:99a60f18:D1 (founder, «A», como Square): el aviso «¿Mandar el pedido por correo?» de la ficha. [llave] es de ESTA confirmación
- * («Reintentar» la repite: al proveedor no le llega dos veces), [version] es la orden que se vio y [ultimoVisto], la fecha del último
- * intento que se vio (Codex r10 #3: si otra persona lo mandó mientras tanto, el SERVIDOR no lo manda otra vez).
+ * («Reintentar» la repite: al proveedor no le llega dos veces), [version] es la orden que se vio y [marcaVista], la `marca` del correo
+ * que se vio (Codex r10 #3 y r11 #4: si otra persona lo mandó mientras tanto, el SERVIDOR no lo manda otra vez). [enDuda]: el correo
+ * pudo haber salido (título «El correo no se confirmó»).
  */
 data class CorreoPorMandar(
     val poId: String,
@@ -131,11 +131,12 @@ data class CorreoPorMandar(
     val correo: String,
     val llave: String,
     val version: String,
-    val ultimoVisto: String? = null,
+    val marcaVista: String,
     val yaSeLeMando: String? = null,
     val enviando: Boolean = false,
     val error: String? = null,
     val reintentar: Boolean = false,
+    val enDuda: Boolean = false,
 )
 
 @HiltViewModel
@@ -486,7 +487,7 @@ class InventoryViewModel @Inject constructor(
         val correo: String,
         val persona: String?,
         val venue: String?,
-        val ultimoVisto: String?,
+        val marcaVista: String,
     )
     private val llavesSinDesenlace = mutableMapOf<String, LlaveSinDesenlace>()
 
@@ -499,20 +500,22 @@ class InventoryViewModel @Inject constructor(
         val pendiente = llavesSinDesenlace[order.id]?.takeIf {
             it.version == version && it.correo == correo && it.persona == repository.personaEnSesion() && it.venue == repository.venueIdActual()
         }
-        val salio = info.yaSalio
+        // Sin la marca (un SERVIDOR de antes) no se sabe si alguien más lo mandó mientras tanto: no se pregunta (Codex r11 #4).
+        val marca = pendiente?.marcaVista ?: info.marca ?: return false
+        val llego = info.pudoLlegar
         _correoPorMandar.value = CorreoPorMandar(
             poId = order.id,
             proveedor = order.supplierName,
             correo = correo,
             llave = pendiente?.llave ?: java.util.UUID.randomUUID().toString(),
             version = version,
-            ultimoVisto = if (pendiente != null) pendiente.ultimoVisto else info.ultimo?.fecha,
+            marcaVista = marca,
             yaSeLeMando = when {
                 // La misma confirmación: si el primero ya le llegó, el SERVIDOR no manda otro.
                 pendiente != null -> "${info.ultimo?.textoDeLaFicha() ?: "No sabemos si salió el correo"}. Si ya le llegó, no se le manda otro."
-                // Codex r10 #4: el que ya salió, aunque el último no saliera.
-                salio != null -> "${salio.textoDeLaFicha()}: le llegará otra vez."
-                info.ultimo?.estado == "EN_DUDA" -> "${info.ultimo.textoDeLaFicha()}: podría recibirlo dos veces."
+                // Codex r10 #4 y r11 #2: el que ya salió, aunque el último no saliera; si ninguno, el que pudo salir.
+                llego?.estado == "ENVIADO" -> "${llego.textoDeLaFicha()}: le llegará otra vez."
+                llego?.estado == "EN_DUDA" -> "${llego.textoDeLaFicha()}: podría recibirlo dos veces."
                 else -> null
             },
         )
@@ -532,9 +535,9 @@ class InventoryViewModel @Inject constructor(
         val persona = repository.personaEnSesion()
         val venue = repository.venueIdActual()
         _correoPorMandar.value = actual.copy(enviando = true, error = null)
-        llavesSinDesenlace[actual.poId] = LlaveSinDesenlace(actual.llave, actual.version, actual.correo, persona, venue, actual.ultimoVisto)
+        llavesSinDesenlace[actual.poId] = LlaveSinDesenlace(actual.llave, actual.version, actual.correo, persona, venue, actual.marcaVista)
         viewModelScope.launch {
-            val desenlace = repository.mandarCorreo(actual.poId, actual.llave, actual.version, actual.correo, actual.ultimoVisto, sello)
+            val desenlace = repository.mandarCorreo(actual.poId, actual.llave, actual.version, actual.correo, actual.marcaVista, sello)
             if (desenlace is DesenlaceDelCorreo.Enviado || (desenlace is DesenlaceDelCorreo.NoSalio && !desenlace.reintentar)) {
                 llavesSinDesenlace.remove(actual.poId)
             }
@@ -549,7 +552,7 @@ class InventoryViewModel @Inject constructor(
                     traerCorreoDeLaFicha(actual.poId)
                 }
                 is DesenlaceDelCorreo.NoSalio -> {
-                    _correoPorMandar.value = actual.copy(error = desenlace.mensaje, reintentar = desenlace.reintentar)
+                    _correoPorMandar.value = actual.copy(error = desenlace.mensaje, reintentar = desenlace.reintentar, enDuda = desenlace.enDuda)
                     if (desenlace.ordenCambio) {
                         // La ficha se pone al día: el siguiente «Mandar por correo» ya va con lo que se ve.
                         val releida = repository.leerOrden(actual.poId, sello)
@@ -916,7 +919,14 @@ class InventoryViewModel @Inject constructor(
                         // se envió sea lo que la persona vio: la ficha ya la enseña al día y ahí está «Mandar por correo».
                         // Si no se ofrece (sin correo, sin permiso de mandarlo, o lo de arriba), la palomita de siempre.
                         val ofrecido = version != null && !releida && devuelta != null && ofrecerCorreo(devuelta)
-                        if (!ofrecido) _avisoDeExito.value = AvisoDeExito("¡Orden enviada!", devuelta?.supplierName?.takeIf { it.isNotBlank() })
+                        if (!ofrecido) {
+                            // Codex r11 #7: no se preguntó pero sí se puede mandar: la palomita dice dónde.
+                            val sePuede = devuelta?.correoAlProveedor?.puedeMandar == true && puedeMandarCorreo
+                            _avisoDeExito.value = AvisoDeExito(
+                                "¡Orden enviada!",
+                                if (sePuede) "Para mandársela por correo, toca «Mandar por correo»" else devuelta?.supplierName?.takeIf { it.isNotBlank() },
+                            )
+                        }
                     }
                     onSuccess()
                 }.onFailure { e ->

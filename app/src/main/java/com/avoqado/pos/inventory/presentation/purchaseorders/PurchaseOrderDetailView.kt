@@ -394,10 +394,10 @@ private fun FilaDeTotal(etiqueta: String, monto: Double, fuerte: Boolean = false
 @Composable
 private fun DialogoDelCorreo(c: com.avoqado.pos.inventory.presentation.CorreoPorMandar, onMandar: () -> Unit, onCerrar: () -> Unit) {
     AvoqadoDialog(
-        // Con «Reintentar» no se sabe cómo terminó (sin red o sin respuesta): el título no dice «no se mandó» (Codex r8, 👁).
+        // Si pudo salir (sin red, sin respuesta, o ya no se puede repetir igual) el título no dice «no se mandó» (Codex r8 y r11, 👁).
         title = when {
             c.error == null -> "¿Mandar el pedido a ${c.proveedor} por correo?"
-            c.reintentar -> "El correo no se confirmó"
+            c.enDuda -> "El correo no se confirmó"
             else -> "No se mandó el correo"
         },
         onDismiss = onCerrar,
@@ -444,8 +444,9 @@ private fun LineaDelCorreo(
 ) {
     // Sin intentos registrados no se afirma «todavía no se le manda» (Codex r9 #3): un correo del panel de antes de esta versión no
     // dejó registro. Sólo queda el botón, como Square.
-    val texto = info.textoDeLaFicha()
-        ?: info.motivo?.takeIf { !info.puedeMandar && mostrarMotivo }
+    // Codex r11: lo que pasó con el correo Y, si ya no se puede mandar, por qué.
+    val texto = listOfNotNull(info.textoDeLaFicha(), info.motivo?.takeIf { !info.puedeMandar && mostrarMotivo })
+        .joinToString("\n").ifEmpty { null }
     if (texto == null && !puedeMandar) return
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg),
