@@ -416,6 +416,20 @@ data class RemovedDiscount(val name: String = "")
 
 // MARK: - Full order detail (check panel)
 
+/**
+ * hz:d8f737a3:D6 (visto en la SAMSUNG): lo que el panel «Cliente» y el cobro enseñan como la clienta de la cuenta. Manda
+ * `customerId`: sin él, null («Sin cliente asignado»), aunque la etiqueta siga diciendo «Ana». Con él, su nombre; si la ficha no
+ * tiene nombre (sólo teléfono o correo, que no viajan), «Cliente sin nombre», para que «Quitar» siga a la vista.
+ */
+fun OrderDetail.clientaLigada(): String? =
+    if (customerId.isNullOrBlank()) null else customerDisplayName?.trim()?.takeIf { it.isNotEmpty() } ?: "Cliente sin nombre"
+
+/**
+ * Lo que enseña el cobro arriba a la derecha (y el recibo): la clienta ligada; sin clienta, la etiqueta de la cuenta, como antes.
+ * Codex r4: con `null` el cobro pinta «Agregar cliente», y ligar ahí a alguien reescribe la etiqueta que el mesero escribió a mano.
+ */
+fun OrderDetail.nombreParaElCobro(): String? = clientaLigada() ?: customerName
+
 /** GET /mobile/venues/:id/orders/:orderId — note the envelope key is `order`, not `data`. */
 @Serializable
 data class OrderDetailResponse(val success: Boolean = true, val order: OrderDetail? = null)
@@ -441,6 +455,8 @@ data class OrderDetail(
     val customerName: String? = null,
     /** Cliente adjunto — necesario para leer su saldo de puntos (Recompensas). */
     val customerId: String? = null,
+    /** Aditivo (hz:d8f737a3:D6): el nombre de la clienta LIGADA; `customerName` es la etiqueta y no la sigue al cambiarla. */
+    val customerDisplayName: String? = null,
     val specialRequests: String? = null,
     val covers: Int? = null,
     /** Cumplimiento actual del cheque. */

@@ -798,6 +798,13 @@ class TableOrderViewModel @Inject constructor(
         /** D55: un renglón que «Enviar» ya está mandando no se quita ni se cambia hasta que termine (D16: sólo «Enviar» decide). */
         const val RENGLON_EN_VUELO = "Ya se está enviando a cocina. Espera a que termine para cambiarlo."
 
+        /** hz:61702e3d:D4: «Pagar» gris con productos por enviar. Se va solo cuando ya no queda nada por enviar. */
+        const val PRIMERO_ENVIA_PARA_COBRAR = "Primero envía los productos a cocina. Toca «Enviar» y después podrás cobrar."
+
+        /** hz:61702e3d:D4: «Pagar» gris mientras «Enviar» va en camino (red lenta). Se va solo al terminar el envío. No promete el cobro:
+         *  la ronda puede rechazarse o quedar en la cola (Codex r1 #3). */
+        const val PAGAR_EN_VUELO = "Ya se está enviando a cocina. Espera a que termine para cobrar."
+
         /** D16: la ronda no entró a la cola y el disco no dejó deshacerla: sigue en el borrador y se manda sola al reabrir. */
         const val RONDA_SE_RECUPERA_AL_REABRIR = "No se pudo terminar de guardar la ronda. No la vuelvas a enviar: se manda sola al reabrir la cuenta."
 
@@ -1526,7 +1533,11 @@ class TableOrderViewModel @Inject constructor(
 
     init {
         // D55 (Codex r1 #2): «Ya se está enviando…» describe el envío; al terminar deja de ser cierto y se quita (sólo ESE aviso).
-        viewModelScope.launch { _isSending.collect { if (!it && _blockedNotice.value == RENGLON_EN_VUELO) invalidateBlockedNotice() } }
+        viewModelScope.launch {
+            _isSending.collect { if (!it && (_blockedNotice.value == RENGLON_EN_VUELO || _blockedNotice.value == PAGAR_EN_VUELO)) invalidateBlockedNotice() }
+        }
+        // hz:61702e3d:D4: «Toca «Enviar»…» deja de ser cierto en cuanto no queda nada por enviar (envío terminado o borrado).
+        viewModelScope.launch { _pending.collect { if (it.isEmpty() && _blockedNotice.value == PRIMERO_ENVIA_PARA_COBRAR) invalidateBlockedNotice() } }
         // hz:52819893:D7 (Codex D7 r2 #2): igual con «Primero entrega el cambio…» al irse el aviso («Listo», relevo, vencido).
         viewModelScope.launch {
             cambiosPorEntregar.collect { if (it.isEmpty() && _blockedNotice.value == PRIMERO_ENTREGA_EL_CAMBIO) invalidateBlockedNotice() }
@@ -1597,10 +1608,19 @@ class TableOrderViewModel @Inject constructor(
     val actionHint: StateFlow<String?> = _actionHint.asStateFlow()
 
     fun showBlockedReason(motivo: String) {
+        // hz:61702e3d:D4 (Codex r1 #1): la pantalla manda el texto de su último dibujo; un toque que cae entre el fin del envío y el
+        // repintado traería uno viejo. El de «Pagar» gris se decide aquí, con el estado de este momento.
+        val aviso = if (motivo == PAGAR_EN_VUELO || motivo == PRIMERO_ENVIA_PARA_COBRAR) motivoDePagarSinEnviar() ?: return else motivo
         pararAvisoDeColas()
-        _blockedNotice.value = motivo
+        _blockedNotice.value = aviso
         avisoDeRecompensas = false
         ponerAlDiaElAvisoDeLaCola() // la cola pudo cambiar entre leerla y escribir el aviso
+    }
+
+    private fun motivoDePagarSinEnviar(): String? = when {
+        _isSending.value -> PAGAR_EN_VUELO
+        _pending.value.isNotEmpty() -> PRIMERO_ENVIA_PARA_COBRAR
+        else -> null
     }
 
     /**
