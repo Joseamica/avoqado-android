@@ -814,9 +814,23 @@ class TableOrderViewModel @Inject constructor(
          * D16 (2.ª pasada con aparatos, B9): «No salió la comanda de: …» pide una acción (avisar a cocina); en los 2.2 s de un aviso
          * cualquiera no da tiempo de leerlo. El de la comanda se queda 60 s (se cierra antes tocando fuera); los demás, como siempre.
          */
-        fun duracionDelAvisoDeError(pista: String?): Long =
-            if (pista == PISTA_COMANDA_SIN_IMPRESORA || pista == PISTA_COMANDA_REINTENTO) AVISO_DE_COMANDA_MS else 2_200L
+        fun duracionDelAvisoDeError(pista: String?, mensaje: String = ""): Long = when {
+            pista == PISTA_COMANDA_SIN_IMPRESORA || pista == PISTA_COMANDA_REINTENTO -> AVISO_DE_COMANDA_MS
+            // hz:d8f737a3:D3 (visto en la SAMSUNG): un rechazo largo del SERVIDOR (p. ej. «Esta cuenta ya recibió un pago… Cóbrala a su
+            // nombre…», ~190 letras) no se alcanza a leer en 2.2 s.
+            mensaje.length > AVISO_LARGO_LETRAS -> AVISO_DE_DESCUENTOS_QUITADOS_MS
+            else -> 2_200L
+        }
+        const val AVISO_LARGO_LETRAS = 80
         const val AVISO_DE_COMANDA_MS = 60_000L
+
+        /**
+         * hz:d8f737a3:D3 (visto en la SAMSUNG): el aviso de lo que quitó el cambio de clienta es una frase con el nombre del descuento;
+         * en el 1.6 s de siempre no se alcanza a leer. Ése se queda 5 s; los demás éxitos, como siempre.
+         */
+        fun duracionDelAvisoDeExito(mensaje: String): Long =
+            if (com.avoqado.pos.tables.domain.esAvisoDeDescuentosQuitados(mensaje)) AVISO_DE_DESCUENTOS_QUITADOS_MS else 1_600L
+        const val AVISO_DE_DESCUENTOS_QUITADOS_MS = 5_000L
     }
 
     // MARK: - Check (server truth)
@@ -1951,8 +1965,17 @@ class TableOrderViewModel @Inject constructor(
                 vId, session.orderId,
                 com.avoqado.pos.tables.data.OrderDetailsRequest(name = name, notes = notes, covers = covers, customerId = customerId, orderType = orderType),
             )  }}.fold(
-                onSuccess = {
-                    showMessage("Cuenta actualizada")
+                onSuccess = { guardado ->
+                    // hz:d8f737a3:D3: el aviso sale en cuanto el SERVIDOR contesta (antes de recargar el plano) y sólo en la cuenta que
+                    // se cambió. Lo que se quitó lo dice el SERVIDOR (D1): nunca se adivina comparando lecturas. Lo encolado sin red no es
+                    // un éxito todavía (Ola 8): aviso gris; su resultado llega con la cola.
+                    if (tableSession.current()?.orderId == session.orderId) {
+                        if (guardado.aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
+                            mostrarResultado(true, com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+                        } else {
+                            showMessage(com.avoqado.pos.tables.domain.avisoDeDescuentosQuitados(guardado.descuentosQuitados) ?: "Cuenta actualizada")
+                        }
+                    }
                     repository.refresh(vId)
                 },
                 onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo actualizar la cuenta")) },
