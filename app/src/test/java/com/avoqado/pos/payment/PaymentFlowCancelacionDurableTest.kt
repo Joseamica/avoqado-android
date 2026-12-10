@@ -1400,10 +1400,9 @@ class PaymentFlowCancelacionDurableTest {
         viewModel.selectTerminalAndPay("t1")
         runCurrent()
         assertTrue("montaje: ${viewModel.state.value}", viewModel.state.value is PaymentFlowState.Processing)
-        var marcaAlCancelar: Boolean? = null
-        transporte.antesDeContestarCancel = { marcaAlCancelar = store.leer("req-1")?.conservarSiCancelAceptado }
+        val antes = transporte.llamadas.toList()
 
-        // El servicio todavía nombra al cobro ya cancelado: es el conservado, así que no lleva la marca.
+        // El servicio todavía nombra al cobro ya cancelado: es el conservado, así que no se vuelve a cancelar.
         viewModel.cancelarVenta()
         advanceTimeBy(5_000)
         runCurrent()
@@ -1411,10 +1410,73 @@ class PaymentFlowCancelacionDurableTest {
         advanceTimeBy(5_000)
         runCurrent()
 
-        assertEquals(false, marcaAlCancelar)
-        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals("sólo se borra la orden", antes + listOf("DELETE:order-1"), transporte.llamadas)
         assertEquals("no sale un cobro nuevo", listOf<String?>("order-1"), ordenesEnviadas)
         assertTrue(viewModel.debeSalir.value)
+    }
+
+    @Test
+    fun `D1 - cancelar desde el selector de terminales tras Reintentar tarjeta borra sin volver a cancelar el cobro`() = runTest {
+        ventaConservada()
+        // El POST viejo por fin contesta: el último intento de este flujo es el cobro conservado.
+        advanceTimeBy(600_000)
+        runCurrent()
+        viewModel.retry()
+        runCurrent()
+        assertTrue("montaje: ${viewModel.state.value}", viewModel.state.value is PaymentFlowState.SelectingTerminal)
+
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(listOf("CANCEL:req-1", "GET:req-1", "DELETE:order-1"), transporte.llamadas)
+        assertTrue(viewModel.debeSalir.value)
+        assertEquals("tok-cuenta", viewModel.pinDeCuentaGastado())
+    }
+
+    @Test
+    fun `D1 - con vales no se pone la marca`() = runTest {
+        val sesion = com.avoqado.pos.areatickets.data.AreaTicketCheckout(
+            id = "checkout-vales", status = "MATERIALIZED", version = 2,
+            expiresAt = "2026-10-21T00:00:00.000Z", createdAt = "2026-10-20T00:00:00.000Z",
+            order = com.avoqado.pos.areatickets.data.AreaTicketCheckoutOrder(
+                id = "order-vales", orderNumber = "AREA-77", paymentStatus = "PENDING", status = "OPEN",
+                paidAmount = "0.00", total = "3.00", remainingBalance = "3.00",
+            ),
+            tickets = listOf(
+                com.avoqado.pos.areatickets.data.AreaTicket(
+                    id = "vale-a", code = "947a", status = "CLAIMED",
+                    fulfillmentArea = com.avoqado.pos.areatickets.data.AreaTicketArea(id = "cocina", name = "Cocina", fulfillmentMode = "PICKUP"),
+                    subtotal = "3.00", total = "3.00", issuedAt = "2026-10-20T00:00:00.000Z",
+                    lines = listOf(
+                        com.avoqado.pos.areatickets.data.AreaTicketLine(
+                            id = "a", clientLineId = "c-a", productNameSnapshot = "Torta", quantity = "1", unitPrice = "3.00", total = "3.00",
+                        ),
+                    ),
+                ),
+            ),
+            totals = com.avoqado.pos.areatickets.data.AreaTicketCheckoutTotals(subtotal = "3.00", discountAmount = "0.00", total = "3.00"),
+        )
+        every { areaTicketRepository.session.current() } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            kotlinx.coroutines.delay(600_000)
+            TerminalPaymentResult.Undetermined("x", "req-1")
+        }
+        every { terminalPaymentService.intentoEnVuelo() } returns IntentoDeCobroEnVuelo("req-1", "t1", "venue-1")
+        transporte.programarEstados(ChargeStatusProbe.Known("UNKNOWN", false))
+        val vale = CartItem(
+            id = "area-ticket:vale-a:a", type = CartItemType.CustomAmount, name = "Torta", unitPrice = 300,
+            areaTicketId = "vale-a", areaTicketLineId = "a", locked = true,
+        )
+
+        cobrarConTarjeta(CartState(items = listOf(vale)))
+        advanceTimeBy(1_000)
+        assertTrue("montaje: ${viewModel.state.value}", viewModel.state.value is PaymentFlowState.SentToTerminal)
+        viewModel.cancelarVenta()
+        runCurrent()
+
+        assertEquals(false, store.leer("req-1")?.conservarSiCancelAceptado)
     }
 
     @Test
