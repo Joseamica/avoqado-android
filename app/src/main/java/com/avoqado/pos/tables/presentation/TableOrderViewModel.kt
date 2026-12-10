@@ -661,6 +661,7 @@ class TableOrderViewModel @Inject constructor(
                 val vId = venueId ?: return@collect
                 val session = tableSession.current() ?: return@collect
                 ponerAlDiaElAvisoDeLaCola() // hz:d8f737a3:D1: un rechazo puede llegar sin resultado
+                ponerAlDiaLasRondasDeLaCola() // hz:61702e3d:D3: y la ronda rechazada deja de decir «por sincronizar»
                 val result = ack.result ?: return@collect
                 val ackOrder = result["orderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
                 val localRef = result["localOrderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
@@ -956,6 +957,7 @@ class TableOrderViewModel @Inject constructor(
                         }
                     } catch (_: Exception) { showError("No se pudo recuperar el pedido guardado", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
                 } } finally { recuperandoBorrador-- }
+                ponerAlDiaLasRondasDeLaCola() // hz:61702e3d:D3: al reabrir, la rechazada sale marcada
             }
         } catch (_: Exception) { draftRecoveryFailed = true; showError("No se pudo recuperar el pedido guardado", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
     }
@@ -1617,6 +1619,41 @@ class TableOrderViewModel @Inject constructor(
                 trabajo.intents > 0 -> if (preCuenta) PRE_CUENTA_CON_PENDIENTES else CAMBIOS_SIN_SINCRONIZAR
                 else -> null
             }
+        }
+    }
+
+    /**
+     * hz:61702e3d:D3: las rondas «por sincronizar» de ESTA cuenta que el SERVIDOR rechazó. Nunca van a sincronizar: la pantalla
+     * las pinta como rechazadas (las resuelve un gerente) en vez de con el relojito.
+     */
+    private val _rondasRechazadas = MutableStateFlow<Set<String>>(emptySet())
+    val rondasRechazadas: StateFlow<Set<String>> = _rondasRechazadas.asStateFlow()
+    private var lecturaDeRondas: kotlinx.coroutines.Job? = null
+
+    /**
+     * hz:61702e3d:D3: vuelve a leer en la cola cómo van las rondas pintadas «por sincronizar». Las rechazadas se marcan; la que un
+     * gerente marcó resuelta («Marcar resuelta» la saca del borrador en disco ANTES que su fila, y no manda acuse) se quita y se
+     * relee la cuenta, en vez de esperar a que el mesero salga al plano. Las que siguen esperando la red no se tocan.
+     */
+    fun ponerAlDiaLasRondasDeLaCola() {
+        val vId = venueId ?: return
+        val scope = draftScope ?: return
+        val store = draftStore ?: return
+        lecturaDeRondas?.cancel() // una lectura vieja no le gana a la nueva
+        lecturaDeRondas = viewModelScope.launch {
+            val llaves = _queued.value.mapNotNull { rondaDe(it.externalId) }.distinct()
+                .filter { it != rondaEnVuelo && it !in rondasConfirmadas }
+            val estados = llaves.associateWith { llave ->
+                try { syncOutbox.observarEstado(llave).first() } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
+            }
+            val enDisco = try { store.load(scope.first, scope.second).rounds.keys } catch (_: Exception) { return@launch }
+            if (draftScope != scope || venueId != vId) return@launch
+            _rondasRechazadas.value = llaves.filter { estados[it] == com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED }.toSet()
+            val resueltas = llaves.filter { estados[it] == null && it !in enDisco }.toSet()
+            if (resueltas.isEmpty()) return@launch
+            draftRounds = draftRounds - resueltas
+            _queued.value = _queued.value.filterNot { rondaDe(it.externalId) in resueltas }
+            loadCheck()
         }
     }
 
