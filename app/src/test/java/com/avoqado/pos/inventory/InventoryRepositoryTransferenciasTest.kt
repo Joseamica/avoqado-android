@@ -92,9 +92,9 @@ class InventoryRepositoryTransferenciasTest {
         apuntarA(server.url("/api/v1").toString())
         server.enqueue(MockResponse().setBody("<html>Bienvenido al WiFi</html>"))
         server.enqueue(MockResponse().setBody("""{"success":true,"data":{}}"""))
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"id":"otra","status":"IN_TRANSIT"}}"""))
 
-        assertEquals(TRANSFERENCIA_SIN_CONFIRMAR, enviar())
-        assertEquals(TRANSFERENCIA_SIN_CONFIRMAR, enviar())
+        repeat(3) { assertEquals(TRANSFERENCIA_SIN_CONFIRMAR, enviar()) }
 
         server.enqueue(MockResponse().setBody("""{"success":true,"data":{"id":"tr-1","status":"IN_TRANSIT"}}"""))
         server.enqueue(MockResponse().setBody("""{"success":true,"data":[]}"""))

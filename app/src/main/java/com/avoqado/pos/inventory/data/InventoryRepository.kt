@@ -1317,8 +1317,10 @@ class InventoryRepository @Inject constructor(
 
             if (code in 200..299) {
                 // Hecho sólo si el servidor contesta ESA transferencia en el estado pedido: un 2xx de un intermediario no lo es.
-                val quedo = json.parseToJsonElement(body).jsonObject["data"]?.jsonObject?.get("status")?.jsonPrimitive?.contentOrNull
-                check(quedo == status) { "2xx sin confirmación" }
+                val dato = json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
+                check(dato?.get("id")?.jsonPrimitive?.contentOrNull == transferId && dato["status"]?.jsonPrimitive?.contentOrNull == status) {
+                    "2xx sin confirmación"
+                }
                 Log.d("📦", "✅ Transfer status updated: $transferId -> $status")
                 // Refresh the list to get the latest state
                 fetchTransfers()

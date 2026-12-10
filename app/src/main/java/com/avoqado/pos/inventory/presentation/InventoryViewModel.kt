@@ -184,7 +184,10 @@ class InventoryViewModel @Inject constructor(
 
     // Selected detail for transfer
     private val _selectedTransfer = MutableStateFlow<InventoryTransfer?>(null)
-    val selectedTransfer: StateFlow<InventoryTransfer?> = _selectedTransfer.asStateFlow()
+    // La ficha abierta dice lo que dice la lista: con una copia aparte quedaba ofreciendo un paso que ya no tocaba.
+    val selectedTransfer: StateFlow<InventoryTransfer?> =
+        combine(_selectedTransfer, repository.transfers) { abierta, lista -> lista.firstOrNull { it.id == abierta?.id } ?: abierta }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     // Error message for user feedback (Bug 4)
     private val _errorMessage = MutableStateFlow<String?>(null)
@@ -680,7 +683,7 @@ class InventoryViewModel @Inject constructor(
     fun updateTransferStatus(
         transferId: String,
         status: String,
-        alTerminar: () -> Unit = {},
+        onSuccess: () -> Unit = {},
     ) {
         // Como al crear: el segundo toque llegaría como un rechazo después del éxito.
         if (_isSaving.value) return
@@ -690,12 +693,6 @@ class InventoryViewModel @Inject constructor(
                 val result = repository.updateTransferStatus(transferId, status)
                 result.onSuccess {
                     Log.d(TAG, "Transfer status updated: $transferId -> $status")
-                    // Update the selected transfer locally to reflect the new status
-                    _selectedTransfer.value?.let { current ->
-                        if (current.id == transferId) {
-                            _selectedTransfer.value = current.copy(status = status)
-                        }
-                    }
                     val titulo = when (status) {
                         "IN_TRANSIT" -> "¡Transferencia enviada!"
                         "COMPLETED" -> "¡Transferencia completada!"
@@ -705,13 +702,12 @@ class InventoryViewModel @Inject constructor(
                     val ruta = repository.transfers.value.firstOrNull { it.id == transferId }
                         ?.let { "${it.fromLocationName} → ${it.toLocationName}" }
                     titulo?.let { _avisoDeExito.value = AvisoDeExito(it, ruta) }
+                    onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "Update transfer status failed: ${e.message}")
                     _errorDeTransferencia.value = avisoDe(e, "Error al actualizar estado de transferencia")
                     releerTransferencias(e)
                 }
-                // El detalle se cierra también si falló: se vuelve a la lista recién leída, nunca a una ficha que puede estar vieja.
-                alTerminar()
             } finally {
                 _isSaving.value = false
             }

@@ -24,8 +24,8 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import kotlin.time.Duration
@@ -148,16 +148,38 @@ class AvisoDeTransferenciasTest {
     }
 
     @Test
-    fun `P2 D5 tras un rechazo se cierra el detalle y la lista se vuelve a leer`() = runTest(scheduler) {
+    fun `P2 D5 tras un rechazo la ficha abierta dice lo que dice la lista recien leida y no se cierra`() = runTest(scheduler) {
         coEvery { repository.updateTransferStatus(any(), any()) } returns Result.failure(Exception("ya está «Cancelado»"))
+        coEvery { repository.fetchTransfers() } coAnswers {
+            lista.value = listOf(transferencia.copy(status = "CANCELLED"))
+            Result.success(Unit)
+        }
         val vm = viewModel()
+        vm.selectTransfer(transferencia)
         var cerrado = false
 
         vm.updateTransferStatus("tr-1", "IN_TRANSIT") { cerrado = true }
 
-        assertTrue(cerrado)
+        assertEquals("CANCELLED", vm.selectedTransfer.value?.status)
         assertEquals("ya está «Cancelado»", vm.errorDeTransferencia.value)
-        coVerify(exactly = 1) { repository.fetchTransfers() }
+        assertFalse(cerrado)
+    }
+
+    @Test
+    fun `P2 D5 una ficha abierta mientras la lista cargaba se pone al dia cuando llega`() = runTest(scheduler) {
+        val vm = viewModel()
+        vm.selectTransfer(transferencia)
+        assertEquals("DRAFT", vm.selectedTransfer.value?.status)
+
+        lista.value = listOf(transferencia.copy(status = "CANCELLED"))
+        assertEquals("CANCELLED", vm.selectedTransfer.value?.status)
+
+        // Si ya no sale en la primera página, la ficha se queda con lo que se abrió.
+        lista.value = emptyList()
+        assertEquals("DRAFT", vm.selectedTransfer.value?.status)
+
+        vm.selectTransfer(null)
+        assertNull(vm.selectedTransfer.value)
     }
 
     @Test
