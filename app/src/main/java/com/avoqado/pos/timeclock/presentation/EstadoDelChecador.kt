@@ -11,10 +11,7 @@ import com.avoqado.pos.dactilar.huellaDelPin
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
 import com.avoqado.pos.timeclock.data.SinRespuesta
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
-import com.avoqado.pos.timeclock.data.model.LastEntryPayload
 import com.avoqado.pos.timeclock.data.model.StaffData
-import com.avoqado.pos.timeclock.data.model.horasNetas
-import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +35,6 @@ internal class EstadoDelChecador(
     private val alcance: CoroutineScope,
     /** ISO del SERVIDOR → «HH:mm» del negocio (null si no se puede leer). */
     private val horaDelNegocio: (String) -> String? = { null },
-    private val reloj: () -> Instant = Instant::now,
 ) {
     var pantalla by mutableStateOf(TimeClockScreen.PIN_ENTRY)
     /** Lo tecleado. El PIN de la cajita nunca pasa por aquí: no se pinta. */
@@ -85,78 +81,60 @@ internal class EstadoDelChecador(
     }
 
     /**
-     * La Entrada. Ante un 400 sin `code` («Ya tienes entrada registrada») se relee a la persona y la hoja se pone al día (botones y
-     * «Entrada: HH:mm»). Sólo es ÉXITO si esta hoja tuvo antes un intento de Entrada SIN respuesta y el turno abierto nació en ese
-     * intento (empezó ≥ su hora − [MARGEN_DEL_INTENTO_MS]): la respuesta se perdió y la entrada sí quedó (W3, hz:45c542ef:D1). Si
-     * no, el 400 se dice tal cual: la entrada la marcó otra caja. Nunca se manda otra entrada.
+     * La Entrada. Tras un rechazo o una respuesta perdida, la hoja relee a la persona, se pone al día y dice SÓLO lo que el SERVIDOR
+     * tiene (W3', hz:45c542ef:D1): «Ya tienes entrada desde las HH:mm.» si la tiene; si no, el aviso de este intento. Nunca dice que la
+     * registró este toque (pudo ser otra caja) y nunca manda otra entrada. Si estaba en «Foto de entrada», vuelve a la persona.
      */
-    suspend fun <T> checarEntrada(accion: suspend (pin: String, huella: HuellaDelPin?) -> Result<T>): Result<Checada<T>> =
-        checar(TipoDeChecada.ENTRADA, { pin, huella, _ -> accion(pin, huella) }) { _, ahora, duda ->
-            val inicio = ahora.clockInTime?.takeIf { ahora.clockedIn }
-            inicio?.takeIf { duda != null && nacioEnElIntento(it, duda) }?.let { Checada.YaEstaba(it) }
+    suspend fun <T> checarEntrada(accion: suspend (pin: String, huella: HuellaDelPin?) -> Result<T>): Result<T> =
+        checar({ pin, huella, _ -> accion(pin, huella) }) { _, ahora, _ ->
+            val desde = ahora.clockInTime?.let(horaDelNegocio)
+            when {
+                !ahora.clockedIn -> null
+                desde != null -> "Ya tienes entrada desde las $desde."
+                else -> "Ya tienes entrada."
+            }
         }
 
     /**
      * La Salida, con el turno que enseña la hoja ([StaffData.entryId], W2): si ya no es el abierto, el SERVIDOR no cierra nada (409
-     * `TURNO_YA_CERRADO`) y la hoja relee y enseña lo que hay, con «Ese turno ya se cerró a las HH:mm». Sólo es ÉXITO si esta hoja
-     * tuvo antes una Salida de ESE turno sin respuesta, y ese turno se cerró después de ese intento y no por la regla de «salida
-     * olvidada» (W3).
+     * `TURNO_YA_CERRADO`). Tras un rechazo o una respuesta perdida, relee y, si ese turno ya no está abierto, dice cuándo se cerró
+     * («Tu último turno se cerró a las HH:mm.», o la hora del 409), nunca «Salida registrada» (W3').
      */
-    suspend fun <T> checarSalida(accion: suspend (pin: String, huella: HuellaDelPin?, turno: String?) -> Result<T>): Result<Checada<T>> =
-        checar(TipoDeChecada.SALIDA, accion) { antes, ahora, duda ->
-            val turno = ahora.lastEntry?.takeIf { !ahora.clockedIn && esElTurno(antes, it) && !it.autoClockOut }
-            val salida = turno?.clockOutTime?.takeIf { duda != null && duda.turno == antes.entryId && nacioEnElIntento(it, duda) }
-            salida?.let { Checada.YaEstaba(it, turno.totalHours.horasNetas()) }
+    suspend fun <T> checarSalida(accion: suspend (pin: String, huella: HuellaDelPin?, turno: String?) -> Result<T>): Result<T> =
+        checar(accion) { antes, ahora, cierreDelTurno ->
+            if (ahora.clockedIn && esElTurno(antes, ahora.entryId, ahora.clockInTime)) return@checar null   // sigue abierto: no pasó nada
+            val ultimo = ahora.lastEntry?.takeIf { !ahora.clockedIn && esElTurno(antes, it.id, it.clockInTime) }?.clockOutTime?.let(horaDelNegocio)
+            val delRechazo = cierreDelTurno?.let(horaDelNegocio)
+            when {
+                ultimo != null -> "Tu último turno se cerró a las $ultimo."
+                delRechazo != null -> "Ese turno ya se cerró a las $delRechazo."
+                else -> "Ese turno ya se cerró."
+            }
         }
 
+    /** [verdad]: lo que dice la hoja con lo que el SERVIDOR tiene ahora (null = el aviso de este intento); recibe el `clockOutTime` del 409. */
     private suspend fun <T> checar(
-        tipo: TipoDeChecada,
         accion: suspend (pin: String, huella: HuellaDelPin?, turno: String?) -> Result<T>,
-        yaEstaba: (antes: StaffData, ahora: StaffData, duda: IntentoEnDuda?) -> Checada.YaEstaba?,
-    ): Result<Checada<T>> {
+        verdad: (antes: StaffData, ahora: StaffData, cierreDelTurno: String?) -> String?,
+    ): Result<T> {
         val antes = staffData
-        val turno = antes?.entryId
-        val hora = reloj()
-        val r = conSuPin { pin, huella -> accion(pin, huella, turno) }
-        val falla = r.exceptionOrNull()
-        if (r.isSuccess) intentoEnDuda = null
-        if (falla is SinRespuesta || (falla as? ErrorDelServidor)?.status?.let { it >= 500 } == true) {
-            intentoEnDuda = IntentoEnDuda(tipo, turno, hora)
-        }
+        val r = conSuPin { pin, huella -> accion(pin, huella, antes?.entryId) }
+        val falla = r.exceptionOrNull() ?: return r
         val rechazo = falla as? ErrorDelServidor
-        val releer = rechazo != null && (rechazo.status == 400 && rechazo.code == null || rechazo.code == TURNO_YA_CERRADO)
-        if (antes == null || !releer) return r.map { Checada.Nueva(it) }
+        val releer = falla is SinRespuesta || (rechazo?.status ?: 0) >= 500 ||
+            (rechazo?.status == 400 && rechazo?.code == null) || rechazo?.code == TURNO_YA_CERRADO
+        if (antes == null || !releer) return r
         val ahora = ocupado { repository.identifyStaff(pinDeLasAcciones, dedoDeLasAcciones.huellaDelPin()) }.getOrNull()
-            ?.takeIf { it.id == antes.id } ?: return r.map { Checada.Nueva(it) }
+            ?.takeIf { it.id == antes.id } ?: return r
         staffData = ahora   // el botón dice lo que el SERVIDOR tiene, también si no fue esta caja
-        val duda = intentoEnDuda?.takeIf { it.tipo == tipo }
-        intentoEnDuda = null
-        yaEstaba(antes, ahora, duda)?.let {
-            error = null
-            return Result.success(it)
-        }
-        if (rechazo?.code == TURNO_YA_CERRADO) {
-            val cierre = ahora.lastEntry?.takeIf { esElTurno(antes, it) }?.clockOutTime?.let(horaDelNegocio)
-            error = cierre?.let { "Ese turno ya se cerró a las $it." } ?: rechazo.message
-        }
-        return r.map { Checada.Nueva(it) }
+        if (pantalla == TimeClockScreen.SELFIE && ahora.clockedIn) pantalla = TimeClockScreen.IDENTIFIED
+        verdad(antes, ahora, rechazo?.clockOutTime)?.let { error = it }
+        return r
     }
 
-    /** El turno cerrado es el que la hoja enseñaba: por su id; con un SERVIDOR que no manda ids, por su hora de entrada. */
-    private fun esElTurno(antes: StaffData, cerrado: LastEntryPayload): Boolean =
-        if (antes.entryId != null) cerrado.id == antes.entryId else antes.clockInTime != null && cerrado.clockInTime == antes.clockInTime
-
-    private fun nacioEnElIntento(horaIso: String, duda: IntentoEnDuda): Boolean {
-        val hora = runCatching { Instant.parse(horaIso) }.getOrNull() ?: return false
-        return !hora.isBefore(duda.hora.minusMillis(MARGEN_DEL_INTENTO_MS))
-    }
-
-    /** El último intento de esta hoja que salió sin respuesta (el SERVIDOR pudo registrarlo). Se olvida al contestar o con otra persona. */
-    private var intentoEnDuda: IntentoEnDuda? = null
-
-    private class IntentoEnDuda(val tipo: TipoDeChecada, val turno: String?, val hora: Instant)
-
-    private enum class TipoDeChecada { ENTRADA, SALIDA }
+    /** El turno ([id], [inicio]) es el que la hoja enseñaba: por su id; con un SERVIDOR que no manda ids, por su hora de entrada. */
+    private fun esElTurno(antes: StaffData, id: String?, inicio: String?): Boolean =
+        if (antes.entryId != null) id == antes.entryId else antes.clockInTime != null && inicio == antes.clockInTime
 
     /** Un toque o una tecla en la hoja: reinicia la cuenta de [volverAlInicioSinTocar]. */
     fun tocaron() {
@@ -210,7 +188,6 @@ internal class EstadoDelChecador(
         pinDeLasAcciones = ""
         dedoDeLasAcciones = null
         staffData = null
-        intentoEnDuda = null
         pantalla = TimeClockScreen.PIN_ENTRY
     }
 }
@@ -218,17 +195,5 @@ internal class EstadoDelChecador(
 /** Sin tocar nada, el checador vuelve al teclado tras esto (T2). */
 internal const val SIN_TOCAR_MS = 60_000L
 
-/** Holgura entre el reloj de la caja y el del SERVIDOR al decidir si un turno nació en el intento sin respuesta (W3). */
-internal const val MARGEN_DEL_INTENTO_MS = 120_000L
-
 /** El SERVIDOR no cerró nada: el turno que mandó la hoja ya no es el abierto (W2). */
 internal const val TURNO_YA_CERRADO = "TURNO_YA_CERRADO"
-
-/** Lo que dejó una Entrada o una Salida. */
-internal sealed interface Checada<out T> {
-    /** Se registró con esta petición. */
-    data class Nueva<T>(val valor: T) : Checada<T>
-
-    /** El SERVIDOR ya la tenía (se perdió la respuesta de un intento de esta hoja): su hora, ISO; en la Salida, sus horas netas. */
-    data class YaEstaba(val horaIso: String, val horas: Double? = null) : Checada<Nothing>
-}

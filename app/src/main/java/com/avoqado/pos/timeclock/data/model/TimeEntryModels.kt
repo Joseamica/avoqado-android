@@ -36,14 +36,7 @@ data class LastEntryPayload(
     val id: String? = null,
     val clockInTime: String? = null,
     val clockOutTime: String? = null,
-    /** Lo cerró la regla de «salida olvidada», no la persona. */
-    val autoClockOut: Boolean = false,
-    /** Horas netas del SERVIDOR (ya sin descansos). Llega como texto («7.5») o número: ver [horasNetas]. */
-    val totalHours: kotlinx.serialization.json.JsonPrimitive? = null,
 )
-
-/** «7.5», 7.5 o nada → las horas netas que dio el SERVIDOR; la caja nunca las calcula restando horas. */
-fun kotlinx.serialization.json.JsonPrimitive?.horasNetas(): Double? = this?.content?.toDoubleOrNull()
 
 @Serializable
 data class IdentifiedStaffPayload(

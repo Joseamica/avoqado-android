@@ -145,7 +145,12 @@ class TimeEntryRepository @Inject constructor(
                 Log.d("⏰", "✅ Time clock action: $action")
                 Result.success(responseBody)
             } else {
-                Result.failure(ErrorDelServidor(parseErrorMessage(responseBody, "Error en acción: $action"), parseErrorCode(responseBody), responseCode))
+                Result.failure(
+                    ErrorDelServidor(
+                        parseErrorMessage(responseBody, "Error en acción: $action"), parseErrorCode(responseBody), responseCode,
+                        parseClockOutTime(responseBody),
+                    ),
+                )
             }
         } catch (e: Exception) {
             Log.e("⏰", "Time clock error: ${e.message}")
@@ -191,11 +196,11 @@ internal fun fotoGuardada(body: String): Boolean = runCatching {
 /**
  * El rechazo del SERVIDOR al checador: su `message` tal cual y su `code` si trae uno (hz:45c542ef:D1: `HUELLA_PIN_VIEJO`).
  * Es una `Exception` como siempre; quien no mira el `code` no nota nada. [status]: el HTTP de la respuesta (el checador relee ante un 400
- * sin `code`, T2).
+ * sin `code`, T2). [clockOutTime]: en un 409 `TURNO_YA_CERRADO`, cuándo se cerró ese turno (ISO; campo opcional del SERVIDOR, W3').
  */
-class ErrorDelServidor(message: String, val code: String? = null, val status: Int? = null) : Exception(message)
+class ErrorDelServidor(message: String, val code: String? = null, val status: Int? = null, val clockOutTime: String? = null) : Exception(message)
 
-/** La petición del checador salió (o pudo salir) y no hubo respuesta: el SERVIDOR pudo haberla registrado (W3, hz:45c542ef:D1). */
+/** La petición del checador salió (o pudo salir) y no hubo respuesta: el SERVIDOR pudo haberla registrado; la hoja relee (W3', hz:45c542ef:D1). */
 class SinRespuesta(message: String) : Exception(message)
 
 @Serializable
@@ -210,6 +215,13 @@ private fun parseErrorCode(responseBody: String): String? {
     if (responseBody.isBlank()) return null
     return runCatching { timeClockErrorJson.decodeFromString<TimeClockErrorResponse>(responseBody).code?.takeIf { it.isNotBlank() } }.getOrNull()
 }
+
+/** `clockOutTime` del rechazo, arriba o en `details` (como lo arme el SERVIDOR). */
+private fun parseClockOutTime(responseBody: String): String? = runCatching {
+    val cuerpo = timeClockErrorJson.parseToJsonElement(responseBody).jsonObject
+    val campo = cuerpo["clockOutTime"] ?: (cuerpo["details"] as? kotlinx.serialization.json.JsonObject)?.get("clockOutTime")
+    (campo as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+}.getOrNull()
 
 private fun parseErrorMessage(responseBody: String, fallback: String): String {
     if (responseBody.isBlank()) return fallback

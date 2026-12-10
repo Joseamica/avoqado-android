@@ -432,7 +432,7 @@ fun TimeClockSheet(
                                         scope.launch {
                                             isLoading = true
                                             checador.checarEntrada { suPin, huella -> repository.clockIn(suPin, note.ifBlank { null }, huella) }
-                                                .onSuccess { acuse = "Entrada registrada a las ${horaDe(it)}." }
+                                                .onSuccess { acuse = "Entrada registrada a las ${horaActual()}." }
                                             isLoading = false
                                         }
                                     }
@@ -470,11 +470,10 @@ fun TimeClockSheet(
                                     scope.launch {
                                         isLoading = true
                                         checador.checarSalida { suPin, huella, turno -> repository.clockOut(suPin, note.ifBlank { null }, huella, turno) }
-                                            .onSuccess { checada ->
+                                            .onSuccess { horas ->
                                                 // Las horas netas del SERVIDOR (sin descansos); la caja nunca las resta a mano (W3).
-                                                val horas = (checada as? Checada.YaEstaba)?.horas ?: (checada as? Checada.Nueva)?.valor
                                                 val trabajado = horas?.let { " Trabajaste ${horasEnPalabras(it)}." }.orEmpty()
-                                                acuse = "Salida registrada a las ${horaDe(checada)}.$trabajado"
+                                                acuse = "Salida registrada a las ${horaActual()}.$trabajado"
                                             }
                                         isLoading = false
                                     }
@@ -517,11 +516,8 @@ fun TimeClockSheet(
                             isLoading = true
                             // hz:45c542ef:D1: un `HUELLA_PIN_VIEJO` aquí también regresa al teclado (nunca se reintenta con ese PIN).
                             checador.checarEntrada { suPin, huella -> repository.clockInConSelfie(suPin, note.ifBlank { null }, selfie, huella) }
-                                .onSuccess { checada ->
-                                    val guardada = (checada as? Checada.Nueva)?.valor
+                                .onSuccess { guardada ->
                                     acuse = when {
-                                        // La entrada ya estaba (respuesta perdida): no se sabe si con foto, así que no se dice.
-                                        guardada == null -> "Entrada registrada a las ${horaDe(checada)}."
                                         guardada -> "Entrada registrada a las ${horaActual()}, con tu foto."
                                         selfie != null ->
                                             "Entrada registrada a las ${horaActual()}. Tu foto no se pudo guardar: tu gerente la verá «Sin foto»."
@@ -635,10 +631,6 @@ internal fun horasEnPalabras(horas: Double): String {
         else -> "$resto min"
     }
 }
-
-/** La hora del acuse: la del SERVIDOR si ya tenía la checada (respuesta perdida, T2); si no, la de ahora. */
-private fun horaDe(checada: Checada<*>): String =
-    (checada as? Checada.YaEstaba)?.let { formatClockInTime(it.horaIso) } ?: horaActual()
 
 private fun formatClockInTime(iso: String): String? = try {
     java.time.Instant.parse(iso)

@@ -4,7 +4,6 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
-import com.avoqado.pos.timeclock.data.model.horasNetas
 import io.mockk.every
 import io.mockk.mockk
 import java.util.Collections
@@ -219,6 +218,9 @@ class TimeEntryRepositoryHttpTest {
         server.enqueue(MockResponse().setBody("""{"success":true,"timeEntry":{"id":"te-1","totalHours":"5.25"}}"""))
         server.enqueue(MockResponse().setBody("""{"success":true,"timeEntry":{"id":"te-1","totalHours":7.5}}"""))
         server.enqueue(MockResponse().setResponseCode(409).setBody("""{"success":false,"code":"TURNO_YA_CERRADO","message":"Ese turno ya se cerró."}"""))
+        // W3': el SERVIDOR nuevo puede mandar la hora de cierre del turno pedido, arriba o en `details` (campo opcional).
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"code":"TURNO_YA_CERRADO","message":"Ese turno ya se cerró.","clockOutTime":"2026-12-10T02:05:00.000Z"}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"code":"TURNO_YA_CERRADO","message":"Ese turno ya se cerró.","details":{"clockOutTime":"2026-12-10T02:06:00.000Z"}}"""))
         server.enqueue(MockResponse().setBody(
             """{"success":true,"staff":{"id":"staff-1","firstName":"Ana","lastName":"Prueba"},"currentEntry":{"id":"te-2","status":"CLOCKED_IN","clockInTime":"2026-12-09T20:20:00.000Z"}}""",
         ))
@@ -231,9 +233,13 @@ class TimeEntryRepositoryHttpTest {
         assertEquals(7.5, repository.clockOut("81726394").getOrNull())
         val cerrado = repository.clockOut("81726394", null, null, "te-1").exceptionOrNull() as com.avoqado.pos.timeclock.data.ErrorDelServidor
         assertEquals(Triple("TURNO_YA_CERRADO", 409, "Ese turno ya se cerró."), Triple(cerrado.code, cerrado.status, cerrado.message))
+        assertEquals(null, cerrado.clockOutTime)
+        suspend fun conHora() = repository.clockOut("81726394", null, null, "te-1").exceptionOrNull() as com.avoqado.pos.timeclock.data.ErrorDelServidor
+        assertEquals("2026-12-10T02:05:00.000Z", conHora().clockOutTime)
+        assertEquals("2026-12-10T02:06:00.000Z", conHora().clockOutTime)
         assertEquals("te-2", repository.identifyStaff("81726394").getOrNull()?.entryId)
         val ultimo = repository.identifyStaff("81726394").getOrNull()?.lastEntry
-        assertEquals("te-1" to 5.25, ultimo?.id to ultimo?.totalHours.horasNetas())
+        assertEquals("te-1" to "b", ultimo?.id to ultimo?.clockOutTime)
 
         assertEquals("""{"pin":"81726394","timeEntryId":"te-1"}""", server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8())
         assertEquals("""{"pin":"81726394"}""", server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8())
