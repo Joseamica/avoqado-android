@@ -116,7 +116,7 @@ internal class EstadoDelChecador(
      * registró este toque (pudo ser otra caja) y nunca manda otra entrada. Si estaba en «Foto de entrada», vuelve a la persona.
      */
     suspend fun <T> checarEntrada(accion: suspend (pin: String, huella: HuellaDelPin?) -> Result<T>): Result<T> =
-        checar("tu entrada", "Entrada", { pin, huella, _ -> accion(pin, huella) }) { _, ahora, _ ->
+        checar("tu entrada", { pin, huella, _ -> accion(pin, huella) }) { _, ahora, _ ->
             val desde = ahora.clockInTime?.let(horaDelNegocio)
             when {
                 !ahora.clockedIn -> null
@@ -131,7 +131,7 @@ internal class EstadoDelChecador(
      * («Tu último turno se cerró a las HH:mm.», o la hora del 409), nunca «Salida registrada» (W3').
      */
     suspend fun <T> checarSalida(accion: suspend (pin: String, huella: HuellaDelPin?, turno: String?) -> Result<T>): Result<T> =
-        checar("tu salida", "Salida", accion) { antes, ahora, cierreDelTurno ->
+        checar("tu salida", accion) { antes, ahora, cierreDelTurno ->
             if (ahora.clockedIn && esElTurno(antes, ahora.entryId, ahora.clockInTime)) return@checar null   // sigue abierto: no pasó nada
             val ultimo = ahora.lastEntry?.takeIf { !ahora.clockedIn && esElTurno(antes, it.id, it.clockInTime) }?.clockOutTime?.let(horaDelNegocio)
             val delRechazo = cierreDelTurno?.let(horaDelNegocio)
@@ -152,7 +152,6 @@ internal class EstadoDelChecador(
      */
     private suspend fun <T> checar(
         que: String,
-        boton: String,
         accion: suspend (pin: String, huella: HuellaDelPin?, turno: String?) -> Result<T>,
         verdad: (antes: StaffData, ahora: StaffData, cierreDelTurno: String?) -> String?,
     ): Result<T> {
@@ -162,7 +161,8 @@ internal class EstadoDelChecador(
         val rechazo = falla as? ErrorDelServidor
         if (falla is SinRespuesta || (rechazo?.status ?: 0) >= 500) {
             val inicio = if (falla is SinRespuesta) "Sin conexión: no" else "No"
-            error = "$inicio se pudo confirmar $que. Vuelve a tocar «$boton» para revisar."
+            // Sin nombrar un botón (Codex r5): en «Foto de entrada» el que hay es otro. Reintentar no duplica: si ya quedó, sale el 400/409 y se relee.
+            error = "$inicio se pudo confirmar $que. Inténtalo otra vez: si ya quedó, no se repite."
             neutro = true
             sinConfirmar = true
             return r

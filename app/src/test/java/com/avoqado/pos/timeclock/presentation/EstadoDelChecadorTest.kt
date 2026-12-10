@@ -162,8 +162,8 @@ class EstadoDelChecadorTest {
     private val sinRespuesta = com.avoqado.pos.timeclock.data.SinRespuesta("Sin conexión. El reloj necesita internet para registrar tu turno; revisa la red e inténtalo de nuevo.")
     private val entrada = "2026-12-09T20:20:00.000Z"
     private val salida = "2026-12-10T02:05:00.000Z"
-    private val entradaSinRed = "Sin conexión: no se pudo confirmar tu entrada. Vuelve a tocar «Entrada» para revisar."
-    private val salidaSinRed = "Sin conexión: no se pudo confirmar tu salida. Vuelve a tocar «Salida» para revisar."
+    private val entradaSinRed = "Sin conexión: no se pudo confirmar tu entrada. Inténtalo otra vez: si ya quedó, no se repite."
+    private val salidaSinRed = "Sin conexión: no se pudo confirmar tu salida. Inténtalo otra vez: si ya quedó, no se repite."
     private fun adentro(turno: String? = "te-1", desde: String = entrada) = persona("st-1").copy(clockedIn = true, clockInTime = desde, entryId = turno)
     private fun afuera(ultimo: LastEntryPayload?) = persona("st-1").copy(lastEntry = ultimo)
 
@@ -193,7 +193,7 @@ class EstadoDelChecadorTest {
         for ((falla, aviso) in listOf(
             sinRespuesta to entradaSinRed,
             ErrorDelServidor("El servidor tuvo un problema. Inténtalo de nuevo.", null, 503) to
-                "No se pudo confirmar tu entrada. Vuelve a tocar «Entrada» para revisar.",
+                "No se pudo confirmar tu entrada. Inténtalo otra vez: si ya quedó, no se repite.",
         )) {
             coEvery { repo.clockIn("2468", null, null) } returns Result.failure(falla)
             assertTrue(checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) }.isFailure)
