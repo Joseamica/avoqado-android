@@ -12,10 +12,6 @@ import java.math.RoundingMode
 /** Cantidad del renglón: entera y mayor que cero (el SERVIDOR pide enteros). «1,5», vacío o ≤ 0 → null. */
 fun leerCantidad(texto: String): Int? = texto.trim().toIntOrNull()?.takeIf { it > 0 }
 
-/** Lo que entra a «Cantidad» y a «Costo» tal cual (sólo con tope de largo): borrar una coma o un signo pegados cambiaba el número
- *  sin avisar («1,5» → 15, «-12.50» → 12.50; Codex r12 #7). Lo que no se puede leer lo dice [faltaDelRenglon]. */
-fun entradaDeCantidad(texto: String): String = texto.take(9)
-fun entradaDeCosto(texto: String): String = texto.take(20)
 
 /** Una coma seguida de tres cifras es de miles en México («1,500»): no se adivina si era decimal (D47). */
 private val comaDeMiles = Regex(",\\d{3}(?!\\d)")
@@ -26,21 +22,26 @@ fun leerCosto(texto: String, decimales: Int): Double? {
     val limpio = texto.trim().replace(',', '.')
     val numero = limpio.toBigDecimalOrNull() ?: return null
     if (numero.signum() <= 0 || numero.stripTrailingZeros().scale() > decimales) return null
-    return numero.toDouble()
+    // Codex r14 #5: un número pegado larguísimo se vuelve infinito y el estimado cerraba la app.
+    return numero.toDouble().takeIf { it.isFinite() }
 }
 
 /** [comision]: la de la orden, que ya va dentro del total (Codex r8 #11); la hoja de alta no la estima. */
 data class Estimado(val subtotal: Double, val iva: Double, val total: Double, val comision: Double = 0.0)
 
-/** (cantidad, costo, ivaCompra) → subtotal, IVA y total al centavo. IVA_16 = 16 %; IVA_0 y EXENTO no llevan IVA. */
+/**
+ * (cantidad, costo, ivaCompra) → subtotal, IVA y total al centavo. IVA_16 = 16 %; IVA_0 y EXENTO no llevan IVA. Como el SERVIDOR
+ * (`calcularTotalesPorRenglon`): cada renglón al centavo, y el IVA se redondea UNA vez sobre la suma de su tasa (Codex r14 #2).
+ */
 fun estimar(renglones: List<Triple<Double, Double, String>>): Estimado {
     var subtotal = BigDecimal.ZERO
-    var iva = BigDecimal.ZERO
+    var gravado = BigDecimal.ZERO
     renglones.forEach { (cantidad, costo, ivaCompra) ->
         val importe = BigDecimal.valueOf(cantidad).multiply(BigDecimal.valueOf(costo)).setScale(2, RoundingMode.HALF_UP)
         subtotal += importe
-        if (ivaCompra == "IVA_16") iva += importe.multiply(BigDecimal("0.16")).setScale(2, RoundingMode.HALF_UP)
+        if (ivaCompra == "IVA_16") gravado += importe
     }
+    val iva = gravado.multiply(BigDecimal("0.16")).setScale(2, RoundingMode.HALF_UP)
     return Estimado(subtotal.toDouble(), iva.toDouble(), (subtotal + iva).toDouble())
 }
 

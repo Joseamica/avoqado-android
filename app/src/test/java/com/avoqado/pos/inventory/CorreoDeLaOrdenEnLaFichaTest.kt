@@ -354,6 +354,85 @@ class CorreoDeLaOrdenEnLaFichaTest {
     }
 
     @Test
+    fun `P1 Codex r13 1 - tras correo enviado, la siguiente ventana avisa aunque la ficha no se pudo releer`() = runTest(scheduler) {
+        correoResponde(DesenlaceDelCorreo.Enviado("compras@proveedor.mx"))
+        coEvery { repository.leerOrden(any(), any()) } returns null
+        val vm = viewModel()
+        enviarOrden(vm)
+        vm.mandarCorreo()
+
+        assertTrue(vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!))
+
+        assertTrue(vm.correoPorMandar.value!!.yaSeLeMando!!.endsWith("le llegará otra vez."))
+    }
+
+    @Test
+    fun `P1 Codex r13 2 - al reabrir con el correo en duda, el no del siguiente toque sigue en duda y la llave se queda`() = runTest(scheduler) {
+        correoResponde(
+            DesenlaceDelCorreo.NoSalio("No sabemos si el correo salió.", reintentar = true),
+            DesenlaceDelCorreo.NoSalio("No tienes permiso para esta acción.", reintentar = false),
+            DesenlaceDelCorreo.Enviado("compras@proveedor.mx"),
+        )
+        val vm = viewModel()
+        enviarOrden(vm)
+        vm.mandarCorreo()
+        vm.cerrarCorreo()
+        vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
+
+        vm.mandarCorreo()
+
+        val c = vm.correoPorMandar.value!!
+        assertEquals(true, c.enDuda)
+        assertEquals("No sabemos si salió el correo de tu primer intento. No tienes permiso para esta acción.", c.error)
+        // Ya con permiso, es la MISMA confirmación: al proveedor no le llega otro.
+        vm.cerrarCorreo()
+        vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
+        vm.mandarCorreo()
+        assertEquals(1, llaves.toSet().size)
+    }
+
+    @Test
+    fun `P1 Codex r14 3 - una relectura que empezo antes del envio no borra Correo enviado`() = runTest(scheduler) {
+        correoResponde(DesenlaceDelCorreo.Enviado("compras@proveedor.mx"))
+        val vieja = CompletableDeferred<PurchaseOrder?>()
+        val vm = viewModel()
+        enviarOrden(vm)
+        coEvery { repository.leerOrden(any(), any()) } coAnswers { vieja.await() }
+        vm.selectPurchaseOrder(enviada)
+        vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
+        coEvery { repository.leerOrden(any(), any()) } returns null
+        vm.mandarCorreo()
+
+        vieja.complete(enviada)
+
+        assertTrue(vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!))
+        assertTrue(vm.correoPorMandar.value!!.yaSeLeMando!!.endsWith("le llegará otra vez."))
+    }
+
+    @Test
+    fun `P1 Codex r14 4 - al reabrir, un no salio de la llave no se pinta en duda y la suelta`() = runTest(scheduler) {
+        // Sin red la petición pudo no salir nunca; al volver, el SERVIDOR contesta por la LLAVE (todos sus intentos): no salió.
+        correoResponde(
+            DesenlaceDelCorreo.NoSalio("Sin conexión.", reintentar = true),
+            DesenlaceDelCorreo.NoSalio("El correo del proveedor no es válido.", reintentar = false, deLaLlave = true),
+        )
+        val vm = viewModel()
+        enviarOrden(vm)
+        vm.mandarCorreo()
+        vm.cerrarCorreo()
+        vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
+
+        vm.mandarCorreo()
+
+        val c = vm.correoPorMandar.value!!
+        assertEquals(false, c.enDuda)
+        assertEquals("El correo del proveedor no es válido.", c.error)
+        vm.cerrarCorreo()
+        vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
+        assertNotEquals(llaves[0], vm.correoPorMandar.value!!.llave)
+    }
+
+    @Test
     fun `P2 un no salio del servidor no esta en duda`() = runTest(scheduler) {
         correoResponde(DesenlaceDelCorreo.NoSalio("El correo del proveedor no existe.", reintentar = false))
         val vm = viewModel()

@@ -94,6 +94,22 @@ class InventoryRepositoryCorreoYEstadoTest {
     }
 
     @Test
+    fun `P1 Codex r14 4 - el desenlace de la llave es de todos sus intentos, un 403 sólo de este toque`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"success":true,"data":{"estado":"NO_SALIO","correo":"a@b.mx","mensaje":"El correo del proveedor no es válido."}}""",
+            ),
+        )
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"success":false,"message":"No tienes permiso para esta acción."}"""))
+
+        val deLaLlave = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", sello = 5L)
+        val delToque = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", sello = 5L)
+
+        assertEquals(true, (deLaLlave as com.avoqado.pos.inventory.data.DesenlaceDelCorreo.NoSalio).deLaLlave)
+        assertEquals(false, (delToque as com.avoqado.pos.inventory.data.DesenlaceDelCorreo.NoSalio).deLaLlave)
+    }
+
+    @Test
     fun `P2 Codex r11 7 - el servidor no contesto a tiempo no se dice sin conexion`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(200).setBody("{}").setHeadersDelay(3, TimeUnit.SECONDS))
 

@@ -102,12 +102,16 @@ data class NuevaOrdenDeCompra(
 /** hz:99a60f18:D1: cómo terminó «Mandar por correo». `reintentar`: con la misma llave es seguro (no le llega dos veces). */
 sealed interface DesenlaceDelCorreo {
     data class Enviado(val correo: String) : DesenlaceDelCorreo
-    /** [enDuda]: el correo pudo haber salido (la ventana dice «no se confirmó», no «no se mandó»). */
+    /**
+     * [enDuda]: el correo pudo haber salido (la ventana dice «no se confirmó», no «no se mandó»). [deLaLlave]: el SERVIDOR contestó por
+     * la LLAVE, o sea por todos sus intentos (Codex r14 #4); si no, el «no» es sólo de este toque (sin permiso, la orden cambió).
+     */
     data class NoSalio(
         val mensaje: String,
         val reintentar: Boolean,
         val ordenCambio: Boolean = false,
         val enDuda: Boolean = reintentar,
+        val deLaLlave: Boolean = false,
     ) : DesenlaceDelCorreo
 }
 
@@ -1354,6 +1358,7 @@ class InventoryRepository @Inject constructor(
                 data != null -> DesenlaceDelCorreo.NoSalio(
                     data.optString("mensaje").ifBlank { EN_DUDA_CORREO },
                     reintentar = data.optString("estado") == "EN_DUDA",
+                    deLaLlave = true,
                 )
                 // Codex r11 #6: el primer intento pudo salir y ya no se puede repetir igual. Nunca «no salió»: la ventana dice «no se
                 // confirmó», sin «Reintentar», y la ficha se pone al día.

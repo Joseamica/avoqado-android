@@ -35,13 +35,31 @@ class CuentasDeLaOrdenTest {
     }
 
     @Test
-    fun `P1 Codex r12 7 - lo pegado en Cantidad o Costo no se recorta en silencio`() {
-        // Pegar «1,5» guardaba 15 y «-12.50» guardaba 12.50: el campo borraba la coma o el signo antes de revisar.
-        assertEquals("1,5", entradaDeCantidad("1,5"))
-        assertEquals("-12.50", entradaDeCosto("-12.50"))
+    fun `P1 Codex r12 7 y r13 3 - lo pegado en Cantidad o Costo se lee entero, sin recortar`() {
+        // Pegar «1,5» guardaba 15 y «-12.50» guardaba 12.50 (r12); con tope de largo, «0000000012» quedaba en 1 y un costo con
+        // espacios delante perdía su último dígito (r13). Los campos guardan lo pegado tal cual y aquí se lee o se rechaza.
         val sugerencia = CostoSugerido(id = "x", tipo = "PRODUCT", nombre = "Refresco", costo = 12.0, ivaCompra = "IVA_16", comprable = true)
-        assertEquals("La cantidad es un número entero mayor que cero", faltaDelRenglon(entradaDeCantidad("1,5"), "10", false, sugerencia))
-        assertTrue(faltaDelRenglon("2", entradaDeCosto("-12.50"), false, sugerencia) != null)
+        assertEquals("La cantidad es un número entero mayor que cero", faltaDelRenglon("1,5", "10", false, sugerencia))
+        assertTrue(faltaDelRenglon("2", "-12.50", false, sugerencia) != null)
+        assertEquals(12, leerCantidad("0000000012"))
+        assertEquals(12345.67, leerCosto("             12345.67", 2)!!, 0.0)
+        // Lo que no cabe en un número no se adivina: se rechaza.
+        assertNull(leerCantidad("99999999999"))
+    }
+
+    @Test
+    fun `P1 Codex r14 2 - el IVA estimado se redondea por tasa, como lo guarda el servidor`() {
+        // Dos renglones de $100.03 con 16 %: por renglón daba $32.00 de IVA; la orden guardada y el correo llevan $32.01.
+        val e = estimar(listOf(Triple(1.0, 100.03, "IVA_16"), Triple(1.0, 100.03, "IVA_16"), Triple(1.0, 10.0, "EXENTO")))
+        assertEquals(210.06, e.subtotal, 0.0)
+        assertEquals(32.01, e.iva, 0.0)
+        assertEquals(242.07, e.total, 0.0)
+    }
+
+    @Test
+    fun `P1 Codex r14 5 - un costo pegado larguisimo se rechaza en vez de cerrar la app`() {
+        assertNull(leerCosto("9".repeat(309), 2))
+        assertNull(leerCosto("1e400", 8))
     }
 
     @Test
