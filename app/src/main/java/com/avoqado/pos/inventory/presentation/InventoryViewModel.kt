@@ -480,12 +480,12 @@ class InventoryViewModel @Inject constructor(
     private data class LlaveSinDesenlace(val llave: String, val version: String, val correo: String, val persona: String?, val venue: String?)
     private val llavesSinDesenlace = mutableMapOf<String, LlaveSinDesenlace>()
 
-    /** «Mandar por correo» de la ficha, o justo después de «Enviar orden». Una confirmación nueva lleva otra llave. */
-    fun ofrecerCorreo(order: PurchaseOrder) {
-        val info = order.correoAlProveedor ?: return
-        val correo = info.correo ?: return
-        val version = order.updatedAt ?: return
-        if (!info.puedeMandar || !puedeMandarCorreo) return
+    /** «Mandar por correo» de la ficha, o justo después de «Enviar orden». Una confirmación nueva lleva otra llave. Dice si la abrió. */
+    fun ofrecerCorreo(order: PurchaseOrder): Boolean {
+        val info = order.correoAlProveedor ?: return false
+        val correo = info.correo ?: return false
+        val version = order.updatedAt ?: return false
+        if (!info.puedeMandar || !puedeMandarCorreo) return false
         val pendiente = llavesSinDesenlace[order.id]?.takeIf {
             it.version == version && it.correo == correo && it.persona == repository.personaEnSesion() && it.venue == repository.venueIdActual()
         }
@@ -503,6 +503,7 @@ class InventoryViewModel @Inject constructor(
                 }
             },
         )
+        return true
     }
 
     /** «Ahora no» o «Cerrar». Mientras se manda no se cierra: su respuesta todavía tiene que decir cómo terminó. */
@@ -877,10 +878,14 @@ class InventoryViewModel @Inject constructor(
                 // Codex r8 #7: sin respuesta (red lenta, 5xx) no se adivina: se relee la orden. Si ya quedó Enviada, es como si hubiera
                 // contestado que sí; si no se puede leer o quedó en otro estado (borrador, cancelada), se dice el error de siempre.
                 val fallo = result.exceptionOrNull()
+                var releida = false
                 if (fallo != null && status == "SENT" && fallo !is com.avoqado.pos.core.data.network.SesionCambiada &&
                     fallo !is com.avoqado.pos.inventory.data.OrdenCambiada
                 ) {
-                    repository.leerOrden(poId, sello)?.takeIf { it.status == status }?.let { result = Result.success(it) }
+                    repository.leerOrden(poId, sello)?.takeIf { it.status == status }?.let {
+                        result = Result.success(it)
+                        releida = true
+                    }
                 }
                 if (persona != repository.personaEnSesion() || venue != repository.venueIdActual()) return@launch
                 result.onSuccess { devuelta ->
@@ -893,8 +898,12 @@ class InventoryViewModel @Inject constructor(
                     }
                     // «Enviar orden» sólo cambia el estado; el correo es el paso siguiente y lo confirma quien la manda (founder, «A»).
                     if (status == "SENT") {
-                        if (devuelta?.correoAlProveedor?.puedeMandar == true) ofrecerCorreo(devuelta)
-                        else _avisoDeExito.value = AvisoDeExito("¡Orden enviada!", devuelta?.supplierName?.takeIf { it.isNotBlank() })
+                        // Codex r10 #1: el correo se ofrece sólo si «Enviar orden» comprobó la versión que se veía Y fue su respuesta la que
+                        // dijo «Enviada». Sin versión (la copia del aparato) o releída tras perder la respuesta, nadie comprobó que lo que
+                        // se envió sea lo que la persona vio: la ficha ya la enseña al día y ahí está «Mandar por correo».
+                        // Si no se ofrece (sin correo, sin permiso de mandarlo, o lo de arriba), la palomita de siempre.
+                        val ofrecido = version != null && !releida && devuelta != null && ofrecerCorreo(devuelta)
+                        if (!ofrecido) _avisoDeExito.value = AvisoDeExito("¡Orden enviada!", devuelta?.supplierName?.takeIf { it.isNotBlank() })
                     }
                     onSuccess()
                 }.onFailure { e ->

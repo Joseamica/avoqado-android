@@ -230,15 +230,24 @@ class CorreoDeLaOrdenEnLaFichaTest {
     }
 
     @Test
-    fun `P2 al abrir la ficha trae lo del correo sin cambiar la version que se ve`() = runTest(scheduler) {
+    fun `P2 al abrir la ficha se queda con la orden del servidor entera, con su version y su correo (Codex r9 8)`() = runTest(scheduler) {
         val vm = viewModel()
-        coEvery { repository.leerOrden("po-1", any()) } returns enviada.copy(updatedAt = "2026-12-09T19:00:00.000Z")
-        val vista = enviada.copy(correoAlProveedor = null)
+        val delServidor = enviada.copy(updatedAt = "2026-12-09T19:00:00.000Z")
+        coEvery { repository.leerOrden("po-1", any()) } returns delServidor
 
-        vm.selectPurchaseOrder(vista)
+        vm.selectPurchaseOrder(enviada.copy(correoAlProveedor = null))
 
-        assertEquals(correo, vm.selectedPurchaseOrder.value?.correoAlProveedor)
-        assertEquals("2026-12-09T18:05:00.000Z", vm.selectedPurchaseOrder.value?.updatedAt)
+        assertEquals(delServidor, vm.selectedPurchaseOrder.value)
+    }
+
+    @Test
+    fun `P2 al abrir la ficha no pisa una version mas nueva que ya tiene`() = runTest(scheduler) {
+        val vm = viewModel()
+        coEvery { repository.leerOrden("po-1", any()) } returns enviada.copy(updatedAt = "2026-12-09T17:00:00.000Z")
+
+        vm.selectPurchaseOrder(enviada)
+
+        assertEquals(enviada, vm.selectedPurchaseOrder.value)
     }
 
     @Test
@@ -307,7 +316,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
     }
 
     @Test
-    fun `P1 Codex r8 7 - enviar orden sin respuesta relee y si ya quedo enviada sigue como si hubiera contestado`() = runTest(scheduler) {
+    fun `P1 Codex r8 7 y r10 1 - enviar orden sin respuesta relee - si ya quedo enviada lo dice, pero no ofrece el correo`() = runTest(scheduler) {
         val vm = viewModel()
         coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", any(), any()) } returns Result.failure(java.net.SocketTimeoutException("lento"))
         coEvery { repository.leerOrden("po-1", 7L) } returns enviada
@@ -315,8 +324,22 @@ class CorreoDeLaOrdenEnLaFichaTest {
         enviarOrden(vm)
 
         assertNull(vm.errorMessage.value)
-        assertEquals("SENT", vm.selectedPurchaseOrder.value?.status)
-        assertNotNull(vm.correoPorMandar.value)
+        assertEquals(enviada, vm.selectedPurchaseOrder.value)
+        // Releída no prueba que nadie la cambiara antes de enviarse: la persona la ve en la ficha y la manda con «Mandar por correo».
+        assertNull(vm.correoPorMandar.value)
+        assertEquals("¡Orden enviada!", vm.avisoDeExito.value?.titulo)
+    }
+
+    @Test
+    fun `P1 Codex r10 1 - sin version (la copia del aparato) enviar orden no ofrece el correo`() = runTest(scheduler) {
+        val vm = viewModel()
+
+        vm.selectPurchaseOrder(borrador.copy(updatedAt = null))
+        vm.updatePurchaseOrderStatus("po-1", "SENT")
+
+        assertEquals(enviada, vm.selectedPurchaseOrder.value)
+        assertNull(vm.correoPorMandar.value)
+        assertEquals("¡Orden enviada!", vm.avisoDeExito.value?.titulo)
     }
 
     @Test
@@ -333,18 +356,18 @@ class CorreoDeLaOrdenEnLaFichaTest {
     }
 
     @Test
-    fun `P1 Codex r9 2 - enviar orden va con la version que se ve; si cambio en el panel, se relee y no se ofrece el correo`() = runTest(scheduler) {
+    fun `P1 Codex r9 2 - enviar orden va con la version que se ve - si cambio en el panel, se relee y no se ofrece el correo`() = runTest(scheduler) {
         val vm = viewModel()
         val vista = borrador.copy(updatedAt = "2026-12-09T18:00:00.000Z")
         val cambiada = borrador.copy(updatedAt = "2026-12-09T18:04:00.000Z", total = 990000L)
         val motivo = "La orden cambió desde que la abriste. Revísala y vuelve a tocar «Enviar orden»."
         coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", any(), "2026-12-09T18:00:00.000Z") } returns
             Result.failure(com.avoqado.pos.inventory.data.OrdenCambiada(motivo))
-        coEvery { repository.leerOrden("po-1", 7L) } returns cambiada
+        // Al abrir la ficha el servidor todavía tenía la que se ve; el panel la cambió después.
+        coEvery { repository.leerOrden("po-1", 7L) } returnsMany listOf(vista, cambiada)
 
         vm.selectPurchaseOrder(vista)
         vm.updatePurchaseOrderStatus("po-1", "SENT")
-        advanceUntilIdle()
 
         assertEquals(motivo, vm.errorMessage.value)
         assertEquals(cambiada, vm.selectedPurchaseOrder.value)
