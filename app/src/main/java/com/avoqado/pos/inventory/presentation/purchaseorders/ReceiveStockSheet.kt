@@ -36,6 +36,8 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
+import com.avoqado.pos.inventory.data.model.cantidadLegible
+import com.avoqado.pos.inventory.data.model.renglonConDecimales
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
@@ -46,13 +48,17 @@ internal const val SI_SON_LAS_MISMAS = "Si son las mismas, toca «Volver» y pon
 /** Lo que dice la ficha si «¿Son otras?» llegó con la hoja ya cerrada: ahí no hay captura que confirmar (Codex r22 #2). */
 internal const val SI_SON_OTRAS_CAPTURA_DE_NUEVO = "Si son otras, abre «Recibir mercancía» y captúralas de nuevo."
 
+/** Lo que falta por recibir, en piezas enteras: la tablet recibe en enteros (un renglón con decimales se recibe en el panel: 0 aquí). */
+internal fun porRecibir(item: PurchaseOrderItem): Int =
+    if (renglonConDecimales(item)) 0 else (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0.0).toInt()
+
 /** Lo que la hoja manda: los renglones con cantidad, topada a lo que falta, y el «Ya recibidos» que se vio en cada uno. */
 internal fun capturaDe(renglones: List<PurchaseOrderItem>, cantidades: Map<String, String>): List<ReceiveItemRequest> =
     renglones.mapNotNull { item ->
-        val falta = (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0)
+        val falta = porRecibir(item)
         val qty = (cantidades[item.id]?.toIntOrNull() ?: 0).coerceAtMost(falta)
         if (qty > 0) {
-            ReceiveItemRequest(purchaseOrderItemId = item.id, receivedQuantity = qty, quantityReceivedBefore = item.receivedQuantity)
+            ReceiveItemRequest(purchaseOrderItemId = item.id, receivedQuantity = qty, quantityReceivedBefore = item.receivedQuantity.toInt())
         } else {
             null
         }
@@ -109,7 +115,7 @@ internal fun ReceiveStockContenido(
     val receivedQuantities = remember {
         mutableStateMapOf<String, String>().apply {
             // Cada renglón propone lo que falta (pedido − ya recibido).
-            renglones.forEach { item -> put(item.id, (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0).toString()) }
+            renglones.forEach { item -> put(item.id, porRecibir(item).toString()) }
         }
     }
 
@@ -229,7 +235,7 @@ internal fun ReceiveStockContenido(
 
         // Item rows
         renglones.forEach { item ->
-            val maxReceivable = (item.orderedQuantity - item.receivedQuantity).coerceAtLeast(0)
+            val maxReceivable = porRecibir(item)
             ReceiveItemRow(
                 item = item,
                 maxReceivable = maxReceivable,
@@ -293,13 +299,13 @@ private fun ReceiveItemRow(
             )
             if (item.receivedQuantity > 0) {
                 Text(
-                    text = "Ya recibidos: ${item.receivedQuantity}",
+                    text = "Ya recibidos: ${cantidadLegible(item.receivedQuantity)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Text(
-                text = "Por recibir: $maxReceivable",
+                text = if (renglonConDecimales(item)) "Recíbelo desde el panel" else "Por recibir: $maxReceivable",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -307,7 +313,7 @@ private fun ReceiveItemRow(
 
         // Ordered quantity
         Text(
-            text = "${item.orderedQuantity}",
+            text = cantidadLegible(item.orderedQuantity),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
@@ -317,7 +323,8 @@ private fun ReceiveItemRow(
         OutlinedTextField(
             value = receivedText,
             onValueChange = onReceivedChange,
-            enabled = enabled,
+            // Un renglón con fracción (1.5 kg) no se captura aquí: el campo queda en 0 y apagado.
+            enabled = enabled && !renglonConDecimales(item),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),

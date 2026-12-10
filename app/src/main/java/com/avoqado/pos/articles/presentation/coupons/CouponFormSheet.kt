@@ -166,12 +166,14 @@ fun CouponFormSheet(
                 )
                 OutlinedTextField(
                     value = code,
-                    onValueChange = { code = it.uppercase() },
+                    // hz:9520ac8a:D5: sin `uppercase()` aquí (se come letras). El teclado escribe en mayúsculas y se envía así.
+                    onValueChange = { code = it },
                     label = { Text("Código") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Characters,
+                        autoCorrectEnabled = false,
                     ),
                     isError = code.isBlank(),
                 )

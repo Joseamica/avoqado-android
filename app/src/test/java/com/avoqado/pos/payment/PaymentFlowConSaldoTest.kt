@@ -239,7 +239,7 @@ class PaymentFlowConSaldoTest {
             val antes=server.requestCount;val vaciados=cleared
             storage.anotarMarcas(listOf(com.avoqado.pos.core.data.local.MarcaDeSucursal("a", salesEnabled=false)))
             val r=subject.cobrarConSaldo(identified,8000)
-            assertEquals("orden=$orden",DesenlaceDeCobro.NoSalio("Esta sucursal tiene las ventas apagadas: aquí no se vende."),r)
+            assertEquals("orden=$orden",DesenlaceDeCobro.NoSalio(com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS),r)
             assertEquals("orden=$orden",antes,server.requestCount);assertEquals(vaciados,cleared)
             storage.anotarMarcas(listOf(com.avoqado.pos.core.data.local.MarcaDeSucursal("a", salesEnabled=true)))
             server.enqueue(response())

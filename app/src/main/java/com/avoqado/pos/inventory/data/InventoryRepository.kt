@@ -5,6 +5,7 @@ import com.avoqado.pos.BuildConfig
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.inventory.data.local.InventoryTransferDao
 import com.avoqado.pos.inventory.data.local.InventoryTransferEntity
@@ -26,11 +27,15 @@ import com.avoqado.pos.inventory.data.model.SuppliersResponse
 import com.avoqado.pos.inventory.data.model.TransferItem
 import com.avoqado.pos.inventory.data.model.TransfersResponse
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -44,6 +49,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -154,6 +160,13 @@ data class CreateTransferRequest(
     val items: List<CreateTransferItemRequest>,
     val notes: String? = null,
 )
+
+/** Lo que ve quien opera cuando una transferencia no se confirma (hz:8a5afd58:D5). */
+const val TRANSFERENCIA_SIN_CONEXION = "Sin conexión: las transferencias necesitan internet."
+const val TRANSFERENCIA_SIN_CONFIRMAR = "No supimos si se guardó: revisa la lista antes de repetirlo."
+
+/** El «no» de permisos ya salió en el aviso de la app (o la persona canceló el PIN de gerente): Inventario no pone otro. */
+class RechazoYaAvisado : Exception()
 
 @Serializable
 data class CreateTransferItemRequest(
@@ -293,6 +306,13 @@ class InventoryRepository @Inject constructor(
     private val _purchaseOrders = MutableStateFlow<List<PurchaseOrder>>(emptyList())
     val purchaseOrders: StateFlow<List<PurchaseOrder>> = _purchaseOrders.asStateFlow()
 
+    /** La última carga de órdenes de compra falló: la lista que se ve es la guardada (o nada), no «Sin órdenes» (hz:8a5afd58:D2). */
+    private val _purchaseOrdersLoadFailed = MutableStateFlow(false)
+    val purchaseOrdersLoadFailed: StateFlow<Boolean> = _purchaseOrdersLoadFailed.asStateFlow()
+
+    /** Número de la última carga de órdenes: sólo ella escribe el aviso (dos cargas que se cruzan, Codex D2 r2). */
+    private val cargaDeOrdenes = java.util.concurrent.atomic.AtomicLong()
+
     private val _transfers = MutableStateFlow<List<InventoryTransfer>>(emptyList())
     val transfers: StateFlow<List<InventoryTransfer>> = _transfers.asStateFlow()
 
@@ -327,6 +347,7 @@ class InventoryRepository @Inject constructor(
         rawMaterialIdSet = emptySet()
         _stockCounts.value = emptyList()
         _purchaseOrders.value = emptyList()
+        _purchaseOrdersLoadFailed.value = false
         _transfers.value = emptyList()
         _suppliers.value = emptyList()
         _isLoading.value = false
@@ -892,6 +913,7 @@ class InventoryRepository @Inject constructor(
     suspend fun fetchPurchaseOrders(cliente: OkHttpClient = client): Result<Unit> {
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val carga = cargaDeOrdenes.incrementAndGet()
 
         return try {
             val request = Request.Builder()
@@ -913,19 +935,62 @@ class InventoryRepository @Inject constructor(
                 purchaseOrderDao.deleteForVenue(venueId)
                 purchaseOrderDao.insertAll(entities)
                 Log.d("📦", "✅ Loaded ${orders.size} purchase orders")
+                marcarCargaDeOrdenes(venueId, carga, fallo = false)
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Purchase orders fetch failed: HTTP $responseCode")
+                // Un 503 con la lista vacía también enseña lo guardado, no sólo un corte de red (Codex D2 r1 #1). Si ya hay lista,
+                // se queda: puede traer una recepción más nueva que la copia guardada. Se revisa DESPUÉS de leer: otra carga pudo
+                // llenarla mientras tanto (Codex D2 r2 #1).
+                val guardadas = leerOrdenesGuardadas(venueId)
+                currentCoroutineContext().ensureActive()
+                if (esLaUltimaCarga(venueId, carga) && _purchaseOrders.value.isEmpty() && guardadas != null) {
+                    _purchaseOrders.value = guardadas
+                }
+                marcarCargaDeOrdenes(venueId, carga, fallo = true)
                 Result.failure(Exception("Purchase orders HTTP $responseCode"))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Cancelar la carga (salir de la sección) no es un fallo: no prende el aviso (Codex D2 r1 #4).
+            throw e
         } catch (e: Exception) {
+            // Un GET cancelado puede terminar con el tiempo agotado: sigue siendo una cancelación (Codex D2 r2 #3).
+            currentCoroutineContext().ensureActive()
             Log.e("📦", "❌ Purchase orders fetch error: ${e.message}")
             // Fall back to cached data — la UI se llena del caché, pero el fetch FALLÓ
-            // y el gate no debe sellar su reloj (spec refresco §4.3).
-            loadCachedPurchaseOrders()
+            // y el gate no debe sellar su reloj (spec refresco §4.3). Sólo si es la última carga: una vieja que agota su
+            // espera no pisa la lista que otra ya trajo (Codex D2 r3 #1).
+            val guardadas = leerOrdenesGuardadas(venueId)
+            currentCoroutineContext().ensureActive()
+            if (esLaUltimaCarga(venueId, carga) && guardadas != null) _purchaseOrders.value = guardadas
+            marcarCargaDeOrdenes(venueId, carga, fallo = true)
             Result.failure(e)
         }
     }
+
+    /**
+     * Sólo la carga más reciente, y en la misma sucursal, escribe el aviso: una respuesta tardía (de la sucursal anterior o de
+     * una carga más vieja de ésta) no lo prende ni lo apaga (Codex D2 r1 #3 y r2 #2).
+     */
+    private fun esLaUltimaCarga(venueId: String, carga: Long): Boolean =
+        cargaDeOrdenes.get() == carga && secureStorage.venueId == venueId
+
+    private fun marcarCargaDeOrdenes(venueId: String, carga: Long, fallo: Boolean) {
+        if (esLaUltimaCarga(venueId, carga)) _purchaseOrdersLoadFailed.value = fallo
+    }
+
+    /** La copia guardada de las órdenes, sin escribirla en la lista; `null` si no se pudo leer. */
+    private suspend fun leerOrdenesGuardadas(venueId: String): List<PurchaseOrder>? =
+        try {
+            // Una sola lectura: el Flow de Room nunca termina, y con collect toda recarga sin red se quedaba esperando para
+            // siempre (también la de «La orden cambió», hz:b269897f:D1 codex r5 #3).
+            purchaseOrderDao.getByVenue(venueId).first().map { it.toDomain() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("📦", "❌ Cache read error: ${e.message}")
+            null
+        }
 
     /**
      * hz:77bc0e80:D54 — lo ya pedido de estos artículos en otras órdenes abiertas de la sucursal. Se pide al servidor cada vez
@@ -1241,20 +1306,14 @@ class InventoryRepository @Inject constructor(
         }
     }
 
-    private suspend fun loadCachedPurchaseOrders() {
-        val venueId = secureStorage.venueId ?: return
-        try {
-            // Una sola lectura: el Flow de Room nunca termina, y con collect toda recarga sin red se quedaba esperando para
-            // siempre (también la de «La orden cambió», hz:b269897f:D1 codex r5 #3).
-            _purchaseOrders.value = purchaseOrderDao.getByVenue(venueId).first().map { it.toDomain() }
-        } catch (e: Exception) {
-            Log.e("📦", "❌ Cache read error: ${e.message}")
-        }
-    }
-
     // MARK: - Inventory Transfers
 
-    suspend fun fetchTransfers(): Result<Unit> {
+    /** De una en una: con dos lecturas a la vez, la que salió primero podía llegar al final y pisar lo nuevo. */
+    private val lecturaDeTransferencias = Mutex()
+
+    suspend fun fetchTransfers(): Result<Unit> = lecturaDeTransferencias.withLock { leerTransferencias() }
+
+    private suspend fun leerTransferencias(): Result<Unit> {
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
 
@@ -1281,6 +1340,8 @@ class InventoryRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Transfers fetch failed: HTTP $responseCode")
+                // Un error del servidor tampoco vacía la lista: sin esto decía «Sin transferencias».
+                loadCachedTransfers()
                 Result.failure(Exception("Transfers HTTP $responseCode"))
             }
         } catch (e: Exception) {
@@ -1324,10 +1385,7 @@ class InventoryRepository @Inject constructor(
                 .post(requestBody)
                 .build()
 
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
-                response.code to (response.body?.string() ?: "")
-            }
+            val (code, body) = enviarTransferencia(request)
 
             if (code in 200..299 && body.isNotEmpty()) {
                 val transfer = json.decodeFromString<InventoryTransfer>(body)
@@ -1339,11 +1397,11 @@ class InventoryRepository @Inject constructor(
                 Result.success(transfer)
             } else {
                 Log.e("📦", "❌ Create transfer failed: $code - $body")
-                Result.failure(Exception("Error al crear transferencia ($code)"))
+                Result.failure(rechazoDeTransferencia(code, body, "Error al crear transferencia ($code)"))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Create transfer error: ${e.message}")
-            Result.failure(e)
+            Result.failure(fallaDeTransferencia(e))
         }
     }
 
@@ -1367,32 +1425,58 @@ class InventoryRepository @Inject constructor(
                 .put(requestBody)
                 .build()
 
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
-                response.code to (response.body?.string() ?: "")
-            }
+            val (code, body) = enviarTransferencia(request)
 
             if (code in 200..299) {
+                // Hecho sólo si el servidor contesta ESA transferencia en el estado pedido: un 2xx de un intermediario no lo es.
+                val dato = json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
+                check(dato?.get("id")?.jsonPrimitive?.contentOrNull == transferId && dato["status"]?.jsonPrimitive?.contentOrNull == status) {
+                    "2xx sin confirmación"
+                }
                 Log.d("📦", "✅ Transfer status updated: $transferId -> $status")
                 // Refresh the list to get the latest state
                 fetchTransfers()
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Update transfer status failed: $code - $body")
-                Result.failure(Exception("Error al actualizar estado ($code)"))
+                Result.failure(rechazoDeTransferencia(code, body, "Error al actualizar estado ($code)"))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Update transfer status error: ${e.message}")
-            Result.failure(e)
+            Result.failure(fallaDeTransferencia(e))
         }
     }
+
+    /**
+     * Un envío que cambia una transferencia. El interceptor de RED sólo corre con la conexión ya abierta: si no corrió, nada pudo
+     * llegar al servidor («Sin conexión»); si corrió y no hubo respuesta, no se sabe qué quedó guardado.
+     */
+    private suspend fun enviarTransferencia(request: Request): Pair<Int, String> = withContext(Dispatchers.IO) {
+        var salio = false
+        val cliente = client.newBuilder().addNetworkInterceptor { salio = true; it.proceed(it.request()) }.build()
+        try {
+            cliente.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
+        } catch (e: IOException) {
+            throw IOException(if (!salio) TRANSFERENCIA_SIN_CONEXION else TRANSFERENCIA_SIN_CONFIRMAR, e)
+        }
+    }
+
+    private fun rechazoDeTransferencia(code: Int, body: String, respaldo: String): Exception = when {
+        // Con 5xx o 408 pudo guardarse antes de fallar.
+        code >= 500 || code == 408 -> Exception(TRANSFERENCIA_SIN_CONFIRMAR)
+        code == 403 && RespuestaProhibida.esRechazoDeAcceso(body) -> RechazoYaAvisado()
+        // Con los demás 4xx el servidor dijo que no, y por qué.
+        else -> Exception(ServerErrorText.fromResponseBody(body, respaldo))
+    }
+
+    /** Una falla del envío ya trae su texto; cualquier otra pasó con la respuesta en la mano: no se sabe qué quedó. */
+    private fun fallaDeTransferencia(e: Exception): Exception = e as? IOException ?: Exception(TRANSFERENCIA_SIN_CONFIRMAR, e)
 
     private suspend fun loadCachedTransfers() {
         val venueId = secureStorage.venueId ?: return
         try {
-            inventoryTransferDao.getByVenue(venueId).collect { entities ->
-                _transfers.value = entities.map { it.toDomain() }
-            }
+            // Una sola lectura, como en las órdenes de compra: el Flow de Room nunca termina.
+            _transfers.value = inventoryTransferDao.getByVenue(venueId).first().map { it.toDomain() }
         } catch (e: Exception) {
             Log.e("📦", "❌ Cache read error: ${e.message}")
         }

@@ -31,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,12 +48,16 @@ import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
+import kotlinx.coroutines.launch
 
 // MARK: - Purchase Orders List
 
 @Composable
 fun PurchaseOrdersView(viewModel: InventoryViewModel) {
     val purchaseOrders by viewModel.purchaseOrders.collectAsState()
+    val cargaFallo by viewModel.purchaseOrdersLoadFailed.collectAsState()
+    val scope = rememberCoroutineScope()
+    var reintentando by remember { mutableStateOf(false) }
     val searchQuery by viewModel.poSearchQuery.collectAsState()
     var showCreateSheet by remember { mutableStateOf(false) }
 
@@ -104,7 +109,53 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
             }
         }
 
-        if (filteredOrders.isEmpty()) {
+        // Con algo guardado, el aviso va arriba de todo: también si la búsqueda no encuentra nada (Codex D2 r1 #5).
+        if (cargaFallo && purchaseOrders.isNotEmpty()) {
+            Text(
+                text = "No se pudo actualizar: estas son las órdenes guardadas en este aparato.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
+            )
+        }
+
+        if (cargaFallo && purchaseOrders.isEmpty()) {
+            // La carga falló y no hay nada guardado: decirlo, nunca «Sin órdenes de compra» (hz:8a5afd58:D2).
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "No se pudieron cargar las órdenes de compra",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    Text(
+                        text = "Revisa tu conexión y vuelve a intentarlo.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+                    PrimaryButton(
+                        text = "Reintentar",
+                        isLoading = reintentando,
+                        enabled = !reintentando,
+                        onClick = {
+                            reintentando = true
+                            scope.launch {
+                                try {
+                                    viewModel.reintentarOrdenesDeCompra().join()
+                                } finally {
+                                    reintentando = false
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        } else if (filteredOrders.isEmpty()) {
             // Empty state
             Box(
                 modifier = Modifier.fillMaxSize(),
