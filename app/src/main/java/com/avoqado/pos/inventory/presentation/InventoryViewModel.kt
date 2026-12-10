@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -151,6 +152,7 @@ class InventoryViewModel @Inject constructor(
     val countableRawMaterials = repository.countableRawMaterials
     val stockCounts = repository.stockCounts
     val purchaseOrders = repository.purchaseOrders
+    val purchaseOrdersLoadFailed = repository.purchaseOrdersLoadFailed
     val transfers = repository.transfers
     val suppliers = repository.suppliers
     val isLoading = repository.isLoading
@@ -494,12 +496,20 @@ class InventoryViewModel @Inject constructor(
         stockRefresher.refreshAfterStockChange()
     }
 
-    private fun loadPurchaseOrders() {
+    /**
+     * «Reintentar» de la lista de órdenes: pide las órdenes directo, sin unirse a un refresco de otra sección (Codex D2 r1 #6).
+     * El Job es sólo el de las órdenes: el botón no espera a los proveedores (Codex D2 r2 #4).
+     */
+    fun reintentarOrdenesDeCompra(): Job {
+        viewModelScope.launch { repository.fetchSuppliers() }
+        return viewModelScope.launch { repository.fetchPurchaseOrders() }
+    }
+
+    private fun loadPurchaseOrders(): Job =
         viewModelScope.launch {
             repository.fetchPurchaseOrders()
             repository.fetchSuppliers()
         }
-    }
 
     private fun loadTransfers() {
         viewModelScope.launch {
