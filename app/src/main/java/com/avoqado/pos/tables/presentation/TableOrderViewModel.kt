@@ -38,7 +38,9 @@ import com.avoqado.pos.tables.domain.soloLaCuenta
 import com.avoqado.pos.tables.data.paraLaCuenta
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1331,7 +1333,14 @@ class TableOrderViewModel @Inject constructor(
             val roundKey = java.util.UUID.randomUUID().toString()
             rondaEnVuelo = roundKey
             try { enviarRondaGuardada(vId, session, lines, requests, roundKey, onDone) }
-            finally { if (rondaEnVuelo == roundKey) rondaEnVuelo = null }
+            finally {
+                if (rondaEnVuelo == roundKey) rondaEnVuelo = null
+                // hz:61702e3d:D3 (Codex r2 #1): lo que la cola dijo de ESTA ronda mientras viajaba (p. ej. ya resuelta) se aplica ahora.
+                // Codex r3 #1 / r4: sólo si la ronda sigue pintada en la cuenta a la vista (si el mesero cambió de cuenta, no se relee
+                // la otra). No por el id del borrador: el folio que el SERVIDOR le da a una mesa abierta sin red lo cambia.
+                if (_queued.value.any { rondaDe(it.externalId) == roundKey })
+                    estadosDeRondas?.takeIf { roundKey in it }?.let { aplicarEstadosDeRondas(it) }
+            }
         }
     }
 
@@ -1637,6 +1646,55 @@ class TableOrderViewModel @Inject constructor(
                 trabajo.intents > 0 -> if (preCuenta) PRE_CUENTA_CON_PENDIENTES else CAMBIOS_SIN_SINCRONIZAR
                 else -> null
             }
+        }
+    }
+
+    /**
+     * hz:61702e3d:D3: las rondas «por sincronizar» de ESTA cuenta que el SERVIDOR rechazó. Nunca van a sincronizar: la pantalla
+     * las pinta como rechazadas (las resuelve un gerente) en vez de con el relojito.
+     */
+    private val _rondasRechazadas = MutableStateFlow<Set<String>>(emptySet())
+    val rondasRechazadas: StateFlow<Set<String>> = _rondasRechazadas.asStateFlow()
+
+    /**
+     * hz:61702e3d:D3: lo que la cola dice de cada ronda pintada «por sincronizar» (llave → estado; `null` = ya no tiene fila). La
+     * rechazada se marca. La que un gerente marcó resuelta («Marcar resuelta» la saca del borrador en disco ANTES que su fila, D29, y
+     * no manda acuse) se quita y se relee la cuenta, en vez de esperar a que el mesero salga al plano. Una ronda sin fila pero todavía
+     * en el borrador (la app no alcanzó a encolarla), en vuelo o ya confirmada no se quita.
+     */
+    private var estadosDeRondas: Map<String, String?>? = null
+    private fun aplicarEstadosDeRondas(estados: Map<String, String?>) {
+        estadosDeRondas = estados
+        _rondasRechazadas.value = estados.filterValues { it == com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED }.keys
+        val sinFila = estados.filter { (llave, estado) -> estado == null && llave != rondaEnVuelo && llave !in rondasConfirmadas }.keys
+        if (sinFila.isEmpty()) return
+        val scope = draftScope ?: return
+        val enDisco = try { draftStore?.load(scope.first, scope.second)?.rounds?.keys ?: return } catch (_: Exception) { return }
+        val resueltas = sinFila - enDisco
+        if (resueltas.isEmpty()) return
+        // Codex r1 #5 / r2 #3: sin la ronda, el saldo guardado puede ser viejo (otra caja pudo cambiar la cuenta): «por confirmar»
+        // hasta que llegue la relectura, no «Pagar $X» con el número de antes.
+        tableSession.current()?.let { s -> venueId?.let { v -> tableSession.marcarSaldoDesconocido(v, s.idsDeLaOrden, contextoDeSesion) } }
+        saldoSinRedDelServidor = null // Codex r3 #2: con el piloto sin red, el saldo guardado en memoria también incluía la ronda
+        draftRounds = draftRounds - resueltas
+        _queued.value = _queued.value.filterNot { rondaDe(it.externalId) in resueltas }
+        loadCheck()
+    }
+
+    init { // va DESPUÉS de declarar `_rondasRechazadas`: viewModelScope arranca la observación en el acto
+        // hz:61702e3d:D3 (Codex r1 #1 y #2): cada ronda pintada «por sincronizar» se OBSERVA en la cola: Room avisa cada cambio de su
+        // fila (el rechazo, «Marcar resuelta»), sin depender de un acuse, del contador de rechazos ni de que «Guardar» haya terminado.
+        viewModelScope.launch {
+            @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+            _queued.map { lineas -> lineas.mapNotNull { rondaDe(it.externalId) }.distinct() }
+                .distinctUntilChanged()
+                .flatMapLatest { llaves ->
+                    if (llaves.isEmpty()) kotlinx.coroutines.flow.flowOf(emptyMap())
+                    else combine(llaves.map { llave -> syncOutbox.observarEstado(llave).map { llave to it } }) { it.toMap() }
+                }
+                // Codex r2 #2: si Room falla una vez, se vuelve a observar en 2 s (no se apaga para toda la pantalla).
+                .retryWhen { causa, _ -> if (causa is CancellationException) false else { kotlinx.coroutines.delay(2_000); true } }
+                .collect { aplicarEstadosDeRondas(it) }
         }
     }
 

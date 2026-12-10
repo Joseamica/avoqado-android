@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
@@ -218,6 +219,7 @@ fun TableOrderScreen(
     val cuentaSinLeer = !cuentaCompletaAqui && !cargandoCuenta
     val pendingLines by viewModel.pending.collectAsState()
     val queuedLines by viewModel.queued.collectAsState()
+    val rondasRechazadas by viewModel.rondasRechazadas.collectAsState()
     val selectedCourse by viewModel.selectedCourse.collectAsState()
     val availableCourses by viewModel.availableCourses.collectAsState()
     val courseNotice by viewModel.courseNotice.collectAsState()
@@ -602,6 +604,7 @@ fun TableOrderScreen(
                                 isLoadingCheck = isLoadingCheck,
                                 pendingLines = pendingLines,
                                 queuedLines = queuedLines,
+                                rondasRechazadas = rondasRechazadas,
                                 selectedCourse = selectedCourse,
                                 availableCourses = availableCourses,
                                 hideSent = hideSent,
@@ -804,6 +807,7 @@ fun TableOrderScreen(
                                 isLoadingCheck = isLoadingCheck,
                                 pendingLines = pendingLines,
                                 queuedLines = queuedLines,
+                                rondasRechazadas = rondasRechazadas,
                                 selectedCourse = selectedCourse,
                                 availableCourses = availableCourses,
                                 hideSent = hideSent,
@@ -1702,6 +1706,8 @@ internal fun TableCheckPanel(
     pendingLines: List<TableOrderViewModel.PendingLine>,
     /** Offline-first: rondas enviadas SIN red (impresas + en outbox), esperando sync. */
     queuedLines: List<TableOrderViewModel.PendingLine> = emptyList(),
+    /** hz:61702e3d:D3: las rondas de [queuedLines] que el SERVIDOR rechazó (no van a sincronizar). */
+    rondasRechazadas: Set<String> = emptySet(),
     selectedCourse: String?,
     availableCourses: List<com.avoqado.pos.pos.data.model.ServiceCourseSnapshot>,
     hideSent: Boolean,
@@ -1796,8 +1802,15 @@ internal fun TableCheckPanel(
             }
 
             // ── Offline: rondas impresas esperando sincronizar ───────────
-            if (queuedLines.isNotEmpty()) {
-                QueuedRoundsCard(queuedLines = queuedLines)
+            val (lineasRechazadas, porSincronizar) = queuedLines.partition { linea ->
+                rondasRechazadas.any { linea.externalId?.startsWith("sync:$it:") == true }
+            }
+            if (porSincronizar.isNotEmpty()) {
+                QueuedRoundsCard(queuedLines = porSincronizar)
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+            }
+            if (lineasRechazadas.isNotEmpty()) {
+                QueuedRoundsCard(queuedLines = lineasRechazadas, rechazada = true)
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
             }
 
@@ -2397,7 +2410,7 @@ internal fun ReadOnlyOwnershipBanner(ownerName: String?, puedeCobrar: Boolean = 
 /** Rondas enviadas SIN red: ya se imprimieron en cocina y viven en el outbox.
  *  Relojito, nunca error — offline es estado normal, no falla. */
 @Composable
-internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>) {
+internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>, rechazada: Boolean = false) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2410,18 +2423,21 @@ internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
         ) {
+            // hz:61702e3d:D3: una ronda rechazada no va a sincronizar; lo dice y dice quién la resuelve (no es la cuenta del servidor).
             Icon(
-                Icons.Default.Schedule,
+                if (rechazada) Icons.Default.ErrorOutline else Icons.Default.Schedule,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (rechazada) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = if (queuedLines.any { it.item.serviceCourse?.preparationVersion == 1 })
-                    "Comanda registrada — por sincronizar"
-                else "Por sincronizar — enviado a cocina",
+                text = when {
+                    rechazada -> "El servidor rechazó esta ronda: un gerente la revisa en Operaciones por revisar"
+                    queuedLines.any { it.item.serviceCourse?.preparationVersion == 1 } -> "Comanda registrada — por sincronizar"
+                    else -> "Por sincronizar — enviado a cocina"
+                },
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (rechazada) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         queuedLines.forEach { line ->
