@@ -395,6 +395,7 @@ class CancelacionDeCobroCoordinator internal constructor(
             }
         }
         store.quitar(intencion.id)
+        sinConservar.remove(intencion.id)
         refrescarPendientes()
         return EstadoDeCancelacion.SeCobro(paymentId)
     }
@@ -405,6 +406,7 @@ class CancelacionDeCobroCoordinator internal constructor(
         ventaConservada: Boolean = false,
     ): EstadoDeCancelacion {
         store.quitar(intencion.id)
+        sinConservar.remove(intencion.id)
         refrescarPendientes()
         return EstadoDeCancelacion.Cerrada(ordenAnulada, ventaConservada)
     }

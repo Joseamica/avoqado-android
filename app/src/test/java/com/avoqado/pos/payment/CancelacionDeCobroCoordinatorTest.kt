@@ -730,6 +730,21 @@ class CancelacionDeCobroCoordinatorTest {
     }
 
     @Test
+    fun `D1 - al arrancar, si el disco rechaza la reescritura, el cancel aceptado igual borra`() = runTest {
+        store.registrar(intencion().copy(conservarSiCancelAceptado = true))
+        val transporte = CancelacionTransportFalso().apply { programarEstados(cancelado) }
+
+        almacen.fallarAlEscribir = true
+        val c = coordinador(transporte)
+        almacen.fallarAlEscribir = false
+
+        assertEquals("el disco no aceptó: la marca sigue guardada", true, store.leer("req-1")!!.conservarSiCancelAceptado)
+        c.procesar("req-1")
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
+    }
+
+    @Test
     fun `D1 - registrar una intencion nueva con el mismo id limpia el estado publicado`() = runTest {
         val transporte = CancelacionTransportFalso().apply { programarEstados(cancelado) }
         val c = coordinador(transporte)
@@ -740,6 +755,6 @@ class CancelacionDeCobroCoordinatorTest {
 
         assertTrue(c.registrar(intencion()))
 
-        assertTrue("el desenlace viejo no se lee como el de la intención nueva", c.estadoActual("req-1") != viejo)
+        assertNull("el desenlace viejo no se lee como el de la intención nueva", c.estadoActual("req-1"))
     }
 }
