@@ -105,6 +105,67 @@ class TableOrderCuentaGarantizadaTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
+    @Test fun `hz-26a49023-D2 dos toques en un cargo por servicio mandan uno, hasta releer la cuenta`() = runTest {
+        val subject = vm()
+        val write = CompletableDeferred<Result<Unit>>()
+        val reread = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { repository.removeServiceCharge(any(), any(), any()) } coAnswers { write.await() }
+            coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.getOrderDetail(any(), any()) } coAnswers { reread.await() }
+            subject.removeServiceCharge("c1"); subject.removeServiceCharge("c1"); runCurrent()
+            subject.applyServiceCharge("s1"); runCurrent()
+            write.complete(Result.success(Unit)); runCurrent()
+            // El SERVIDOR ya contestó, pero la hoja todavía enseña el cargo viejo: tampoco sale otro.
+            subject.removeServiceCharge("c1"); runCurrent()
+            coVerify(exactly = 1) { repository.removeServiceCharge(any(), any(), any()) }
+            coVerify(exactly = 0) { repository.applyServiceCharge(any(), any(), any()) }
+            reread.complete(Result.success(detail(90.0))); advanceUntilIdle()
+            subject.applyServiceCharge("s1"); advanceUntilIdle()
+            coVerify(exactly = 1) { repository.applyServiceCharge(any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-26a49023-D2 si el cargo falla y la cuenta no se puede releer, se puede intentar otra vez`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
+        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.failure(IOException("sin red"))
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            subject.applyServiceCharge("s1"); advanceUntilIdle()
+            subject.applyServiceCharge("s1"); advanceUntilIdle()
+            coVerify(exactly = 2) { repository.applyServiceCharge(any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-26a49023-D2 quitado el cargo y sin poder releer la cuenta, no se vuelve a quitar`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
+        coEvery { repository.removeServiceCharge(any(), any(), any()) } returns Result.success(Unit)
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            subject.removeServiceCharge("c1"); advanceUntilIdle()
+            subject.removeServiceCharge("c1"); advanceUntilIdle()
+            coVerify(exactly = 1) { repository.removeServiceCharge(any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-26a49023-D2 un refresco lento del plano no detiene el siguiente cargo`() = runTest {
+        val subject = vm()
+        val plano = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.refresh(any()) } coAnswers { plano.await() }
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            subject.applyServiceCharge("s1"); advanceUntilIdle()
+            subject.applyServiceCharge("s2"); advanceUntilIdle()
+            coVerify(exactly = 2) { repository.applyServiceCharge(any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `GET emitido antes de mutacion y recibido despues no sustituye cuenta vigente`() = runTest {
         val subject = vm()
         val old = CompletableDeferred<Result<OrderDetail>>()

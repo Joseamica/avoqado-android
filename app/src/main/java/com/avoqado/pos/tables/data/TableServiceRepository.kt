@@ -18,6 +18,9 @@ private const val TAG = "TableServiceRepository"
  * trabajo de la cuenta, o sin red); su resultado real llega con la cola, y si se rechaza, a la cuarentena. Sólo [AHORA] se anuncia como hecho.
  */
 enum class Aplicado { AHORA, AL_SINCRONIZAR }
+
+/** hz:d8f737a3:D3: cómo quedó editar la cuenta y, si el SERVIDOR lo aplicó ya, qué descuentos quitó por ser sólo de la clienta anterior. */
+data class DetallesGuardados(val aplicado: Aplicado, val descuentosQuitados: List<String> = emptyList())
 /**
  * Cobrada en el servidor: no se reabre (otro cobro es venta nueva). Cancelada o borrada NO cuentan: un abono cobrado sin red
  * que llega tarde la reabre (avoqado-server `estadoAlRecibirDinero`, `services/shared/orderBalance.ts`; Codex r7).
@@ -1205,11 +1208,14 @@ class TableServiceRepository @Inject constructor(
         put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
     }.onFailure { Log.e(TAG, "❌ compWholeOrder failed: ${it.message}") }
 
-    /** Detalles del cheque: nombre/notas/comensales/cliente (null = sin cambio). */
-    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest): Result<Unit> = runCatching {
-        apiService.updateOrderDetails(venueId, orderId, request)
-        Unit
-    }.orQueueOffline(venueId, "UPDATE_DETAILS", Unit) {
+    /**
+     * Detalles del cheque: nombre/notas/comensales/cliente (null = sin cambio). hz:d8f737a3:D3: dice si el SERVIDOR lo aplicó ya
+     * ([Aplicado.AHORA], con lo que quitó al cambiar la clienta) o quedó en la cola ([Aplicado.AL_SINCRONIZAR]).
+     */
+    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest): Result<DetallesGuardados> = runCatching {
+        val respuesta = apiService.updateOrderDetails(venueId, orderId, request)
+        DetallesGuardados(Aplicado.AHORA, respuesta.data?.removedDiscounts.orEmpty().map { it.name })
+    }.orQueueOffline(venueId, "UPDATE_DETAILS", DetallesGuardados(Aplicado.AL_SINCRONIZAR)) {
         putOrderRef(orderId)
         cacheJson.encodeToJsonElement(OrderDetailsRequest.serializer(), request)
             .let { it as kotlinx.serialization.json.JsonObject }

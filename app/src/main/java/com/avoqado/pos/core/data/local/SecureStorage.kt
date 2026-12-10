@@ -1488,11 +1488,14 @@ data class MarcaDeSucursal(
     val salesEnabled: Boolean? = null,
 )
 
+/** El aviso corto de una sucursal con las ventas apagadas (no almacén); la pantalla del cobro lo amplía con a quién pedirlo. */
+const val AVISO_VENTAS_APAGADAS = "Esta sucursal tiene las ventas apagadas: aquí no se vende."
+
 /** El texto que ve quien toca algo que cobra en una sucursal que no vende; null = vende (también sin dato, como antes). */
 fun avisoSinVentas(marca: MarcaDeSucursal?): String? = when {
     marca?.salesEnabled != false -> null
     marca.operationalRole == "CEDIS" -> "Esta sucursal es un almacén: aquí no se vende."
-    else -> "Esta sucursal tiene las ventas apagadas: aquí no se vende."
+    else -> AVISO_VENTAS_APAGADAS
 }
 
 @kotlinx.serialization.Serializable

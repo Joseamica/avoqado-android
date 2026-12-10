@@ -7,11 +7,13 @@ import com.avoqado.pos.areatickets.data.ScaleIntegrationSettings
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshOutcome
+import com.avoqado.pos.inventory.data.ArticuloYaPedido
 import com.avoqado.pos.inventory.data.CostoSugerido
 import com.avoqado.pos.inventory.data.DesenlaceDeAlta
 import com.avoqado.pos.inventory.data.DesenlaceDelCorreo
 import com.avoqado.pos.inventory.data.model.textoDeLaFicha
 import com.avoqado.pos.inventory.data.NuevaOrdenDeCompra
+import com.avoqado.pos.inventory.data.yaPedidoPorArticulo
 import com.avoqado.pos.inventory.data.CreateTransferItemRequest
 import com.avoqado.pos.inventory.data.BorradorDeConteo
 import com.avoqado.pos.inventory.data.BorradorDeConteoStore
@@ -586,6 +588,12 @@ class InventoryViewModel @Inject constructor(
             repository.fetchTransfers()
         }
     }
+
+    // MARK: - Ya pedido (hz:77bc0e80:D54)
+
+    /** Lo ya pedido de los artículos de la hoja «Nueva orden», por id del artículo. Si la consulta falla, nada: la hoja no avisa. */
+    suspend fun yaPedidoDe(ids: List<String>): Map<String, ArticuloYaPedido> =
+        yaPedidoPorArticulo(repository.fetchYaPedido(ids).getOrDefault(emptyList()))
 
     // MARK: - Alta de la orden con llave (hz:99a60f18:D1)
 
