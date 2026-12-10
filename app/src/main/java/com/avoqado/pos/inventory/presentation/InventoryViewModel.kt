@@ -78,8 +78,8 @@ enum class InventorySection(val label: String) {
     COUNTS("Conteos"),
     PURCHASE_ORDERS("Órdenes de compra"),
     TRANSFERS("Transferencias"),
-    // Traslados de insumos ENTRE sucursales (CEDIS) — distinto del legacy
-    // TRANSFERS, que es la vista de auditoría de movimientos internos.
+    // Traslados de insumos ENTRE sucursales (CEDIS): sí mueven existencias. TRANSFERS es otra
+    // cosa: un registro de lo que se movió entre ubicaciones, sin tocar existencias (hz:a96be2f0:D3).
     INTER_VENUE("Traslados"),
     METRICS("Métricas"),
 }
@@ -705,6 +705,7 @@ class InventoryViewModel @Inject constructor(
     fun updateTransferStatus(
         transferId: String,
         status: String,
+        fromStatus: String,
         onSuccess: () -> Unit = {},
     ) {
         // Como al crear: el segundo toque llegaría como un rechazo después del éxito.
@@ -712,7 +713,7 @@ class InventoryViewModel @Inject constructor(
         viewModelScope.launch {
             _isSaving.value = true
             try {
-                val result = repository.updateTransferStatus(transferId, status)
+                val result = repository.updateTransferStatus(transferId, status, fromStatus)
                 result.onSuccess {
                     Log.d(TAG, "Transfer status updated: $transferId -> $status")
                     val titulo = when (status) {

@@ -51,6 +51,9 @@ import com.avoqado.pos.inventory.presentation.purchaseorders.StatusBadge
 
 // MARK: - Transfers List
 
+/** hz:a96be2f0:D3: «Transferencias» sólo anota; «Completar» no suma ni resta existencias. Se dice en la pantalla. */
+internal const val TRANSFERENCIA_SOLO_REGISTRO = "Sólo es un registro: no cambia tus existencias."
+
 @Composable
 fun TransfersView(viewModel: InventoryViewModel) {
     val transfers by viewModel.transfers.collectAsState()
@@ -106,6 +109,13 @@ fun TransfersView(viewModel: InventoryViewModel) {
             }
         }
 
+        Text(
+            text = TRANSFERENCIA_SOLO_REGISTRO,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
+        )
+
         if (filteredTransfers.isEmpty()) {
             // Empty state
             Box(
@@ -130,7 +140,7 @@ fun TransfersView(viewModel: InventoryViewModel) {
                         text = if (searchQuery.isNotEmpty()) {
                             "Intenta con otro término de búsqueda"
                         } else {
-                            "Crea tu primera transferencia para mover inventario entre ubicaciones"
+                            "Anota lo que mueves entre ubicaciones"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
