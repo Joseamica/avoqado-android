@@ -90,6 +90,7 @@ import com.avoqado.pos.pos.data.model.buildOrderItemRequests
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.pos.presentation.cart.comentarioDeCuentaQueViaja
 import com.avoqado.pos.pos.presentation.cart.motivoDeCuentaQueViaja
+import com.avoqado.pos.core.data.local.AVISO_VENTAS_APAGADAS
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.core.util.formatMoneyFromCents
@@ -5711,11 +5712,14 @@ class PaymentFlowViewModel @Inject constructor(
     /**
      * hz:ddfcd1d0:D5: en una sucursal que no vende (almacén o ventas apagadas) no se cobra, con o sin red: el dato es de la sesión
      * guardada. Se lee al arrancar y otra vez en cada toque que cobra (Codex r3 #1: la marca pudo llegar con «Cobrar» ya abierto).
-     * Gris (NO_SE_COBRO), no rojo: no falló nada, aquí no se vende.
+     * Gris, no rojo: no falló nada, aquí no se vende. hz:0fa69c17:D1: igual que el 403 del servidor (D9), sin «Reintentar» (daría el mismo
+     * aviso: la marca de la sucursal sólo cambia al renovar la sesión) y con «Volver al carrito»; con las ventas apagadas (no almacén)
+     * dice también a quién pedirlo, con el mismo texto de la ventana global.
      */
     private fun bloquearSinVentas(): Boolean {
         val aviso = secureStorage.avisoSinVentas?.takeIf { it.isNotBlank() } ?: return false
-        _state.value = PaymentFlowState.Error(aviso, PaymentErrorSource.NO_SE_COBRO)
+        val texto = if (aviso == AVISO_VENTAS_APAGADAS) com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS else aviso
+        _state.value = PaymentFlowState.Error(texto, PaymentErrorSource.RECHAZADO)
         return true
     }
 
