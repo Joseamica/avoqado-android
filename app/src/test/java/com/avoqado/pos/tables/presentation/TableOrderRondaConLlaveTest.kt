@@ -836,9 +836,12 @@ class TableOrderRondaConLlaveTest {
             advanceUntilIdle()
             assertEquals("ya se envió todo", emptyList<Any>(), vm.pending.value)
             org.junit.Assert.assertNull("al terminar, el aviso de «Pagar» ya no es cierto", vm.blockedNotice.value)
+            vm.showBlockedReason(TableOrderViewModel.PAGAR_EN_VUELO) // toque tardío con el texto del dibujo anterior (Codex r1 #1)
+            org.junit.Assert.assertNull("un toque tardío no lo revive", vm.blockedNotice.value)
 
             vm.addCustomAmount("Agua", 2000)
-            vm.showBlockedReason(TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR)
+            vm.showBlockedReason(TableOrderViewModel.PAGAR_EN_VUELO)
+            assertEquals("sin envío en curso dice lo de hoy", TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR, vm.blockedNotice.value)
             vm.clearPending()
             runCurrent()
             org.junit.Assert.assertNull("sin nada por enviar, «Toca «Enviar»» tampoco", vm.blockedNotice.value)
