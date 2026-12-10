@@ -78,8 +78,8 @@ enum class InventorySection(val label: String) {
     COUNTS("Conteos"),
     PURCHASE_ORDERS("Órdenes de compra"),
     TRANSFERS("Transferencias"),
-    // Traslados de insumos ENTRE sucursales (CEDIS) — distinto del legacy
-    // TRANSFERS, que es la vista de auditoría de movimientos internos.
+    // Traslados de insumos ENTRE sucursales (CEDIS): sí mueven existencias. TRANSFERS es otra
+    // cosa: un registro de lo que se movió entre ubicaciones, sin tocar existencias (hz:a96be2f0:D3).
     INTER_VENUE("Traslados"),
     METRICS("Métricas"),
 }

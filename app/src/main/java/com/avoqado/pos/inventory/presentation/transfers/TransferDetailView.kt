@@ -212,6 +212,12 @@ fun TransferDetailView(
 
         // Action buttons based on status
         if (transfer.status == "DRAFT" || transfer.status == "IN_TRANSIT") {
+            Text(
+                text = TRANSFERENCIA_SOLO_REGISTRO,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = AvoqadoTheme.spacing.lg, end = AvoqadoTheme.spacing.lg, top = AvoqadoTheme.spacing.sm),
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
