@@ -512,7 +512,7 @@ fun PaymentFlowScreen(
             if (!preseleccionConsumida && pruebaPreseleccionada != null) {
                 preseleccionConsumida = true
                 viewModel.abrirSaldoDesdeConsultar(pruebaPreseleccionada, desde) {
-                    viewModel.descartarSaldoInsuficienteAlIdentificar()
+                    viewModel.descartarAvisoAlIdentificar()
                     hojaDelSaldo = HojaDeSaldo(it)
                 }
             }
@@ -544,7 +544,7 @@ fun PaymentFlowScreen(
                 IdentificarTarjetaSheet(venue, viewModel.ajustesDelSaldo(),
                     onIdentificada = {
                         if (sigueLaHoja?.invoke() != false) {
-                            viewModel.descartarSaldoInsuficienteAlIdentificar()
+                            viewModel.descartarAvisoAlIdentificar()
                             hojaDelSaldo = hojaMostrada.alIdentificar(it)
                         }
                     },
