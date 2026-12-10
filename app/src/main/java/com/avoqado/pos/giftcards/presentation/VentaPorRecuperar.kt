@@ -13,6 +13,10 @@ import com.avoqado.pos.pos.presentation.cart.CartViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import javax.inject.Inject
 
 @HiltViewModel class RecuperacionDeSaldoViewModel @Inject constructor(
@@ -43,6 +47,22 @@ import javax.inject.Inject
 
 internal fun avisosDeCuentasConSaldo(rows: List<SolicitudDeTarjeta>): List<SolicitudDeTarjeta> =
     rows.filter { it.tipo == "GIFT_CARD_REDEEM" && it.porTerminar && it.orderId != null }.distinctBy { it.orderId }
+
+/**
+ * hz:6855eadb:D1: el texto de la franja de Cobrar mientras haya cobros con saldo de [venue] mandados y sin desenlace (la misma
+ * regla que `cuentaTrabada` y `hayDudas()` del resolutor). Tras «Lo reviso después» el carrito queda vacío: sin esto, sin red se
+ * podía volver a armar la venta y cobrarla en efectivo, y al volver la red el saldo también se cobraba. null = no hay ninguno.
+ */
+internal fun avisoDeSaldoSinConfirmar(rows: List<SolicitudDeTarjeta>, venue: String?): String? {
+    val dudas = rows.filter { venue != null && it.venueId == venue && it.tipo == "GIFT_CARD_REDEEM" && it.mandado && !it.porTerminar && !it.porRecuperar }
+    if (dudas.isEmpty()) return null
+    val montos = dudas.map { s -> runCatching {
+        val cuerpo = kotlinx.serialization.json.Json.parseToJsonElement(s.cuerpo).jsonObject
+        val saldo = cuerpo.getValue("amount").jsonPrimitive.double
+        kotlin.math.round((saldo + (cuerpo["tip"]?.jsonPrimitive?.doubleOrNull ?: 0.0)) * 100).toInt()
+    }.getOrNull() }
+    return TextosDeTarjetas.saldoSinConfirmar(dudas.size, if (montos.any { it == null }) null else montos.sumOf { it!! })
+}
 
 @Composable fun VentaPorRecuperar(cart: CartViewModel, vm: RecuperacionDeSaldoViewModel = hiltViewModel()) {
     val rows by vm.solicitudes.collectAsState()

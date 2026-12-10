@@ -141,6 +141,17 @@ object TextosDeTarjetas {
     const val FOLIO_FALTA_EN_POR_PAGAR = "Cobra lo que falta en «Pedidos en línea», en «Por pagar»."
     fun cobroRecuperado(montoCents: Int, ultimos4: String, folio: String) =
         "Se terminó un cobro con saldo que había quedado pendiente: se cobraron ${formatMoneyFromCents(montoCents)} con la tarjeta •••• $ultimos4 en la venta #$folio."
+    /**
+     * hz:6855eadb:D1: franja fija en Cobrar mientras un cobro con saldo de este aparato sigue sin respuesta (tras «Lo reviso
+     * después» el carrito queda vacío). [cents] = lo PEDIDO (saldo + propina; el SERVIDOR puede cobrar menos, Codex r1 #2); null si
+     * no se pudo leer. No promete cuándo se resuelve (Codex r1 #3: una sesión sin permiso lo deja esperando aun con red). iOS lo
+     * copia igual.
+     */
+    fun saldoSinConfirmar(n: Int, cents: Int?): String {
+        val monto = cents?.let { ": se pidieron ${formatMoneyFromCents(it)}" }.orEmpty()
+        return if (n == 1) "Cobro con saldo sin confirmar$monto. Todavía puede cobrarse: no cobres otra vez esa venta."
+        else "$n cobros con saldo sin confirmar$monto. Todavía pueden cobrarse: no cobres otra vez esas ventas."
+    }
     fun cobrar(totalCents: Int) = "Cobrar ${formatMoneyFromCents(totalCents)}"
     fun yaPago(xCents: Int, yCents: Int) = "Ya pagó ${formatMoneyFromCents(xCents)} con saldo; faltan ${formatMoneyFromCents(yCents)}"
     fun venceEl(fecha: String) = "Vence el $fecha"
