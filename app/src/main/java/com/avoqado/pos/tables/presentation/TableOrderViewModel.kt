@@ -1325,13 +1325,14 @@ class TableOrderViewModel @Inject constructor(
             }
             val roundKey = java.util.UUID.randomUUID().toString()
             rondaEnVuelo = roundKey
-            val cuentaAlEnviar = draftScope
             try { enviarRondaGuardada(vId, session, lines, requests, roundKey, onDone) }
             finally {
                 if (rondaEnVuelo == roundKey) rondaEnVuelo = null
                 // hz:61702e3d:D3 (Codex r2 #1): lo que la cola dijo de ESTA ronda mientras viajaba (p. ej. ya resuelta) se aplica ahora.
-                // Codex r3 #1: sólo si el mesero sigue en la MISMA cuenta (si cambió, el mapa es de la otra y no se toca su saldo).
-                if (draftScope == cuentaAlEnviar) estadosDeRondas?.takeIf { roundKey in it }?.let { aplicarEstadosDeRondas(it) }
+                // Codex r3 #1 / r4: sólo si la ronda sigue pintada en la cuenta a la vista (si el mesero cambió de cuenta, no se relee
+                // la otra). No por el id del borrador: el folio que el SERVIDOR le da a una mesa abierta sin red lo cambia.
+                if (_queued.value.any { rondaDe(it.externalId) == roundKey })
+                    estadosDeRondas?.takeIf { roundKey in it }?.let { aplicarEstadosDeRondas(it) }
             }
         }
     }
