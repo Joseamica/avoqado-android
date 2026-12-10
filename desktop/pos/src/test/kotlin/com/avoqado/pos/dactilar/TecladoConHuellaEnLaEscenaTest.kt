@@ -272,6 +272,44 @@ class TecladoConHuellaEnLaEscenaTest {
         onAllNodesWithText("Hola, Persona").assertCountEquals(0)
     }
 
+    @Test fun `mientras se manda el PIN de un dedo, otro dedo no cambia el «Hola» ni se manda`() = runComposeUiTest {
+        // Codex windows arreglos r1 #5 (hz:45c542ef:D1): con red lenta, el dedo de B mientras entraba A pintaba «Hola, B».
+        val caja = Caja(EstadoDelLector.Listo)
+        val otra = HuellaDeLaSucursal(
+            "sv-2", "st-2", "Otra Dos", "CASHIER", "rev-2", ParametrosDactilares.FORMATO,
+            listOf(Base64.getEncoder().encodeToString(byteArrayOf(2))),
+        )
+        check(caja.huellas.reemplazar("v1", 2, listOf(persona, otra), 2, caja.almacen.epoca()))
+        caja.cajita.guardarSiEsSuyo("v1", persona, "7330", QuienEntro.Staff(persona.staffId), caja.almacen.epoca())
+        caja.cajita.guardarSiEsSuyo("v1", otra, "8441", QuienEntro.Staff(otra.staffId), caja.almacen.epoca())
+        val pin = mutableStateOf("")
+        val mandados = CopyOnWriteArrayList<DelDedo>()
+        var enviando = false   // como cada hoja: se marca al mandar y nadie contesta en la escena
+        setContent {
+            Escena {
+                TecladoConHuella(
+                    escucha = caja.escucha, dedoAPin = caja.dedoAPin, venueId = "v1",
+                    alDedo = { if (!enviando && it is DelDedo.MandarPin) { enviando = true; mandados += it } },
+                    aviso = null, pin = pin.value, onPinChange = { pin.value = it }, leerPin = { pin.value },
+                    ocupado = { enviando },
+                )
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(ponTuDedo).fetchSemanticsNodes().isNotEmpty() }
+
+        caja.lector.dedos.trySend(1)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Hola, Persona").fetchSemanticsNodes().isNotEmpty() }
+        caja.lector.dedos.trySend(2)   // B, mientras A espera al SERVIDOR
+        caja.lector.dedos.trySend(9)   // y un dedo que nadie tiene
+        Thread.sleep(1_000)   // la escena no tiene a quién esperar: se da tiempo a que lea y compare los dos dedos
+        waitForIdle()
+
+        onAllNodesWithText("Hola, Otra").assertCountEquals(0)
+        onAllNodesWithText("No reconocí", substring = true).assertCountEquals(0)
+        onAllNodesWithText("Hola, Persona").assertCountEquals(1)
+        assertEquals(listOf(persona.staffVenueId), mandados.map { (it as DelDedo.MandarPin).huella.staffVenueId })
+    }
+
     @Composable
     private fun Candado(caja: Caja) {
         CompositionLocalProvider(LocalEsEscritorio provides true) {

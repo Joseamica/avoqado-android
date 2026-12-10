@@ -121,6 +121,7 @@ fun SwitchUserSheet(
                 compact = true,
                 onConfirmar = cambiar,
                 aviso = error,
+                ocupado = { isLoading },   // otro dedo mientras entra quien puso el suyo no cambia el «Hola» (hz:45c542ef:D1)
             )
         }
     }

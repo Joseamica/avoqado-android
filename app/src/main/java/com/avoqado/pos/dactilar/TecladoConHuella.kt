@@ -58,11 +58,12 @@ fun TecladoConHuella(
     compact: Boolean = false,
     onConfirmar: (() -> Unit)? = null,
     fallo: String? = aviso,
+    ocupado: () -> Boolean = { false },
 ) {
     val dactilar = rememberDelDedo(venueId)
     TecladoConHuella(
         dactilar?.first, dactilar?.second, venueId, prioridad, alDedo, aviso,
-        pin, onPinChange, leerPin, maxLength, minLength, compact, onConfirmar, fallo = fallo,
+        pin, onPinChange, leerPin, maxLength, minLength, compact, onConfirmar, fallo = fallo, ocupado = ocupado,
     )
 }
 
@@ -102,19 +103,38 @@ internal fun TecladoConHuella(
     ponTuDedoEnElTitulo: Boolean = false,
     /** El rechazo del último PIN, se pinte aquí ([aviso]) o en otro renglón (el checador): al llegar, la palomita del dedo se quita. */
     fallo: String? = aviso,
+    /**
+     * La hoja ya manda un PIN (del dedo o tecleado): lo que lea el lector mientras tanto se ignora como hoy y NO cambia lo que se ve
+     * (Codex windows arreglos r1 #5: el dedo de B pintaba «Hola, B» mientras entraba A). Se lee al momento, no en el cuadro siguiente.
+     */
+    ocupado: () -> Boolean = { false },
 ) {
     var vista by remember { mutableStateOf(VistaDelDedo()) }
+    // Pausa o «Pon tu dedo» que llegó mientras se mandaba: se enseña si el envío falla (el «No reconocí» de entonces, no).
+    var avisoGuardado by remember { mutableStateOf<AvisoDelDedo?>(null) }
     val disponible = if (escucha != null && dedoAPin != null && venueId != null) {
         val alDedoVigente by rememberUpdatedState(alDedo)
+        val ocupadoVigente by rememberUpdatedState(ocupado)
         LaunchedEffect(escucha, venueId, prioridad) {
             // El aviso y quien puso el dedo llegan en orden, en este mismo hilo: el «Hola» queda hasta el siguiente aviso (o un rechazo).
-            escucha.escuchar(venueId, prioridad, alLeer = { vista = vista.leyendo(it) }) { huella ->
+            escucha.escuchar(venueId, prioridad, alLeer = { if (!ocupadoVigente()) vista = vista.leyendo(it) }) { huella ->
                 val que = dedoAPin.que(venueId, huella)
-                vista = vista.conDedo(que)
+                if (!ocupadoVigente()) vista = vista.conDedo(que)
                 alDedoVigente(que)
-            }.collect { vista = vista.conAviso(it) }
+            }.collect { aviso ->
+                when {
+                    !ocupadoVigente() -> vista = vista.conAviso(aviso)
+                    aviso != AvisoDelDedo.NO_TE_RECONOCI -> avisoGuardado = aviso
+                }
+            }
         }
-        LaunchedEffect(fallo) { if (fallo != null) vista = vista.conError() }
+        LaunchedEffect(fallo) {
+            if (fallo == null) return@LaunchedEffect
+            val quitaElHola = vista.mandado
+            vista = vista.conError()
+            if (quitaElHola) avisoGuardado?.let { vista = vista.conAviso(it) }
+            avisoGuardado = null
+        }
         remember(escucha, venueId) { escucha.disponible(venueId) }.collectAsState().value
     } else {
         false

@@ -189,6 +189,7 @@ internal fun PantallaDelCandado(
                     onConfirmar = entrar,
                     aviso = if (enEspera || sinAvisoViejo) null else estado.error,
                     ponTuDedoEnElTitulo = true,
+                    ocupado = { ocupado },
                 )
             }
             Spacer(Modifier.height(AvoqadoTheme.spacing.md))

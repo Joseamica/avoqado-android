@@ -195,6 +195,7 @@ internal fun ManagerOverrideSheet(
                     compact = true,
                     onConfirmar = autorizar,
                     aviso = error,
+                    ocupado = { isLoading },
                 )
             }
         }
