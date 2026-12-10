@@ -145,7 +145,8 @@ open class PermissionOverrideRepository internal constructor(
                             if (err?.code == "OVERRIDE_INSUFFICIENT") {
                                 OverrideResult.Insufficient
                             } else {
-                                OverrideResult.Failed(err?.message ?: "No se pudo autorizar.")
+                                // El `code` viaja (p. ej. `OVERRIDE_DISABLED`): la página del lector cierra la ventana en vez de repetir el rojo.
+                                OverrideResult.Failed(err?.message ?: "No se pudo autorizar.", err?.code)
                             }
                         }
                         // hz:45c542ef:D1: un 422 con `code` (p. ej. `HUELLA_PIN_VIEJO`) trae su texto y su code tal cual; sin `code`, lo de hoy.

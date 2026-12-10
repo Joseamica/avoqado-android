@@ -1058,6 +1058,41 @@ class PaginaDelLectorViewModelTest {
             coVerify(exactly = 3) { repo.empezarAlta(v1, "sv-uno", "1234", permiso, any()) }
         }
 
+    @Test fun `con la autorizacion apagada en el negocio se cierra la ventana y dice que entre otro gerente`() = runBlocking {
+        val apagada = "Este negocio no tiene activada la autorización con código de encargado"
+        coEvery { autorizaciones.requestToken(any(), any(), any(), any(), any()) } returns
+            OverrideResult.Failed(apagada, PaginaDelLectorViewModel.OVERRIDE_DISABLED)
+        coEvery { repo.empezarAlta(v1, "sv-uno", any(), permiso, null) } returns
+            Rechazo("HUELLA_TU_MISMO", "Pide a otro gerente que registre tu huella.")
+        vm.abrir()
+        vm.registrar()
+        vm.elegir(uno)
+        vm.aceptar("1234")
+        assertNotNull(vm.estado.value.autorizacion)
+
+        vm.autorizar("5555", null)
+
+        assertNull("no se queda el teclado que nunca va a servir", vm.estado.value.autorizacion)
+        assertEquals(PasoDelLector.Error(TextosDelLector.AUTORIZACION_APAGADA_TU, puedeReintentar = false), paso)
+        coVerify(exactly = 1) { repo.empezarAlta(any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun `con la autorizacion apagada y sin permiso dice que lo haga un gerente`() = runBlocking {
+        sesionPuede = false
+        coEvery { autorizaciones.requestToken(any(), any(), any(), any(), any()) } returns
+            OverrideResult.Failed("apagada", PaginaDelLectorViewModel.OVERRIDE_DISABLED)
+        vm.abrir()
+        vm.registrar()
+        vm.elegir(uno)
+        vm.aceptar("1234")
+
+        vm.autorizar("5555", null)
+
+        assertNull(vm.estado.value.autorizacion)
+        assertEquals(PasoDelLector.Error(TextosDelLector.AUTORIZACION_APAGADA, puedeReintentar = false), paso)
+        coVerify(exactly = 0) { repo.empezarAlta(any(), any(), any(), any(), any()) }
+    }
+
     private companion object {
         const val MALA: Byte = 99
     }

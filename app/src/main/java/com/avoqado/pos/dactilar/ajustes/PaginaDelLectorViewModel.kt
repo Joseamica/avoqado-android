@@ -87,6 +87,11 @@ object TextosDelLector {
     const val AUTORIZACION_VENCIDA = "La autorización venció. Pide otra vez que autorice un gerente."
     const val NO_SE_PUDO_GUARDAR = "No se pudo guardar. Intenta otra vez."
     const val SE_VENCIO = "Se venció el registro. Empieza otra vez."
+    /** El negocio tiene apagada la autorización con código (`OVERRIDE_DISABLED`): nadie puede autorizar desde esta ventana (prueba final 10-dic). */
+    const val AUTORIZACION_APAGADA_TU =
+        "Este negocio no usa la autorización de un encargado. Pide a otro gerente que entre con su usuario («Cambiar usuario») y registre tu huella."
+    const val AUTORIZACION_APAGADA =
+        "Este negocio no usa la autorización de un encargado. Pide a un gerente que entre con su usuario («Cambiar usuario») y lo haga aquí."
 
     fun pila(nombre: String) = nombre.trim().substringBefore(' ')
     fun escribeTuPin(nombre: String) = "${pila(nombre)}, escribe tu PIN para aceptar"
@@ -112,7 +117,7 @@ object TextosDelLector {
         CONECTADO, NO_VEO_EL_LECTOR, FALTA_EL_CONTROLADOR, ELIGE_EL_LECTOR, RUTA_CAMBIANTE, SIN_ACTIVAR, ACTIVAR, CON_HUELLA,
         NADIE_CON_HUELLA, REGISTRAR, QUITAR, HUELLA_QUITADA, YA_HABIA_CAMBIADO, NO_SE_GUARDA_EN_LA_COMPUTADORA, SIN_INTERNET, BUSCAR,
         VER_MAS, YA_TIENE_HUELLA, TU_OTRO_GERENTE, ACEPTAR, CANCELAR, NO_PUDE_REGISTRAR, SE_PARECE, GUARDANDO, SIN_RED_AL_GUARDAR, REINTENTAR,
-        ENTENDIDO, AUTORIZACION_VENCIDA, NO_SE_PUDO_GUARDAR, SE_VENCIO, EN_TODAS_LAS_CAJAS,
+        ENTENDIDO, AUTORIZACION_VENCIDA, NO_SE_PUDO_GUARDAR, SE_VENCIO, EN_TODAS_LAS_CAJAS, AUTORIZACION_APAGADA_TU, AUTORIZACION_APAGADA,
     )
 }
 
@@ -829,6 +834,12 @@ class PaginaDelLectorViewModel internal constructor(
                 is Pendiente.Quitar -> quitarYa(p.huella)
                 null -> Unit
             }
+        } else if (r is OverrideResult.Failed && r.code == OVERRIDE_DISABLED && _estado.value.autorizacion?.id == prompt.id) {
+            // Nadie puede autorizar aquí: en vez de un error rojo que se repite con cada PIN, se cierra y se dice qué hacer.
+            val p = pendiente.also { pendiente = null }
+            val tuMismo = p == Pendiente.Empezar && roleManager.hasVenuePermission(PERMISO)
+            _estado.update { it.copy(autorizacion = null) }
+            terminarConError(if (tuMismo) TextosDelLector.AUTORIZACION_APAGADA_TU else TextosDelLector.AUTORIZACION_APAGADA)
         }
         dedoAPin.alContestar(
             v, dedo, pin,
@@ -891,6 +902,7 @@ class PaginaDelLectorViewModel internal constructor(
         const val HUELLA_AUTORIZO = "HUELLA_AUTORIZO"
         const val HUELLA_LLAVE = "HUELLA_LLAVE"
         const val HUELLA_TU_MISMO = "HUELLA_TU_MISMO"
+        const val OVERRIDE_DISABLED = "OVERRIDE_DISABLED"
         private const val ESPERA_DE_UNA_TOMA_MS = 10_000L
         private const val ESPERA_DE_LA_BUSQUEDA_MS = 300L
 
