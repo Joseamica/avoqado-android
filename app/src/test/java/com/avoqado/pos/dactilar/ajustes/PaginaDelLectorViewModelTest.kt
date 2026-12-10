@@ -877,6 +877,34 @@ class PaginaDelLectorViewModelTest {
         assertTrue("la lista se pidió", descargas.isEmpty())
     }
 
+    // -- W4 (hz:45c542ef:D1, Codex windows arreglos r1 #4): «Guardando…» nunca pasa de ~15 s, tampoco por la lista que sigue --
+
+    @Test fun `guardado bueno y la lista colgada no deja Guardando mas de 15 s`() {
+        descargas.clear()
+        coEvery { sinc.pedirAhora(v1, true) } coAnswers { kotlinx.coroutines.delay(10 * 60_000L); true }
+        hastaLasTomas()
+        seisTomas()
+        assertEquals(PasoDelLector.Guardando, paso)
+
+        pasaElTiempo(DactilarRepository.PLAZO_DE_GUARDAR_MS)
+
+        assertEquals("Guardó: la lista que no llega no cambia el desenlace", PasoDelLector.Listo("Uno Prueba"), paso)
+    }
+
+    @Test fun `al vencer tras un guardar sin respuesta, la lista colgada no deja Guardando mas de 15 s`() {
+        coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } returns RespuestaDactilar.SinRed
+        hastaLasTomas()
+        seisTomas()
+        assertEquals(PasoDelLector.Error(TextosDelLector.NO_SE_PUDO_GUARDAR, puedeReintentar = true), paso)
+        coEvery { sinc.pedirAhora(v1, true) } coAnswers { kotlinx.coroutines.delay(10 * 60_000L); true }
+
+        pasaElTiempo(ParametrosDactilares.PLAZO_DEL_ALTA_MS)
+        assertEquals(PasoDelLector.Guardando, paso)
+        pasaElTiempo(DactilarRepository.PLAZO_DE_GUARDAR_MS)
+
+        assertEquals(PasoDelLector.Error(TextosDelLector.SE_VENCIO, puedeReintentar = false), paso)
+    }
+
     @Test fun `HUELLA_LLAVE en Reintentar con la persona en la lista dice Huella guardada`() {
         coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } returnsMany
             listOf(RespuestaDactilar.SinRed, Rechazo("HUELLA_LLAVE", TextosDelLector.SE_VENCIO))

@@ -50,6 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Base64
 import javax.inject.Inject
 import kotlin.coroutines.CoroutineContext
@@ -587,10 +588,18 @@ class PaginaDelLectorViewModel internal constructor(
             _estado.update { it.copy(paso = PasoDelLector.Guardando) }
             val empezada = a.empezada ?: return@launch
             // Alguien se registró en otra caja después de que esta bajó su lista: primero la lista, luego comparar.
-            if (huellas.version(v()) < empezada.version) sinc.pedirAhora(v(), forzar = true)
+            if (huellas.version(v()) < empezada.version) listaAlGuardar(v())
             compararYGuardar(a, listaVieja = 0)
         }
     }
+
+    /**
+     * La lista de la sucursal mientras la página dice «Guardando…»: a lo más [ESPERA_DE_LA_LISTA_AL_GUARDAR_MS] (W4, hz:45c542ef:D1). Con
+     * el SERVIDOR colgado, la lista que sigue al guardar esperaba el plazo normal de la red y «Guardando…» pasaba de 15 s. Sin lista a
+     * tiempo es false, como sin red.
+     */
+    private suspend fun listaAlGuardar(v: String): Boolean =
+        withTimeoutOrNull(ESPERA_DE_LA_LISTA_AL_GUARDAR_MS) { sinc.pedirAhora(v, forzar = true) } ?: false
 
     /** [bloque] en [trabajo]; lo que falla (no la cancelación) es null. */
     private suspend fun <T> enTrabajo(bloque: () -> T?): T? = withContext(trabajo) {
@@ -632,7 +641,7 @@ class PaginaDelLectorViewModel internal constructor(
         olvidarLaAlta()   // también suelta el lector, si estaba en las tomas
         _estado.update { it.copy(paso = PasoDelLector.Guardando, ocupado = false) }
         viewModelScope.launch(trabajosDeLaAlta) {
-            sinc.pedirAhora(v, forzar = true)
+            listaAlGuardar(v)
             val guardada = huellas.de(v).any { it.staffVenueId == persona.staffVenueId && it.revision == revision }
             val paso = if (guardada) PasoDelLector.Listo(persona.nombre) else PasoDelLector.Error(texto, puedeReintentar = false)
             _estado.update { it.copy(paso = paso) }
@@ -681,7 +690,7 @@ class PaginaDelLectorViewModel internal constructor(
                 val nombre = a.persona.nombre
                 soltarLaAlta()   // sin cancelar esta tarea: falta pedir la lista
                 // La lista se le pide al SERVIDOR: la página no agrega a nadie por su cuenta.
-                val bajo = sinc.pedirAhora(v(), forzar = true)
+                val bajo = listaAlGuardar(v())
                 val laTrae = huellas.de(v()).any { it.staffVenueId == r.valor.staffVenueId && it.revision == r.valor.revision }
                 _estado.update {
                     it.copy(
@@ -695,7 +704,7 @@ class PaginaDelLectorViewModel internal constructor(
             }
             r is RespuestaDactilar.Rechazo && r.code == HUELLA_LISTA_VIEJA -> {
                 if (listaVieja >= ParametrosDactilares.REINTENTOS_LISTA_VIEJA) return terminarConError(TextosDelLector.NO_SE_PUDO_GUARDAR)
-                sinc.pedirAhora(v(), forzar = true)
+                listaAlGuardar(v())
                 compararYGuardar(a, listaVieja + 1)   // con las mismas plantillas, contra la lista nueva
             }
             r is RespuestaDactilar.SinRed && a.vencida -> vencio(a)   // venció mientras se guardaba
@@ -857,6 +866,8 @@ class PaginaDelLectorViewModel internal constructor(
         const val HUELLA_LLAVE = "HUELLA_LLAVE"
         const val HUELLA_TU_MISMO = "HUELLA_TU_MISMO"
         private const val ESPERA_DE_UNA_TOMA_MS = 10_000L
+        /** Corto: con el SERVIDOR colgado, la lista no alarga «Guardando…» (W4). Con red lenta (3 s ± 1) sí alcanza. */
+        private const val ESPERA_DE_LA_LISTA_AL_GUARDAR_MS = 5_000L
         private const val ESPERA_DE_LA_BUSQUEDA_MS = 300L
 
         /** Cada cuánto vuelve a mirar qué lectores hay con la página abierta (lo mismo que revisa el USB la caja). */
