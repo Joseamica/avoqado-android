@@ -65,7 +65,7 @@ fun TransferDetailView(
                     enabled = !isSaving,
                     onClick = {
                         porCancelar = false
-                        viewModel.updateTransferStatus(transfer.id, "CANCELLED") { onBack() }
+                        viewModel.updateTransferStatus(transfer.id, "CANCELLED", transfer.status) { onBack() }
                     },
                 )
             },
@@ -249,7 +249,7 @@ fun TransferDetailView(
                     PrimaryButton(
                         text = "Enviar",
                         onClick = {
-                            viewModel.updateTransferStatus(transfer.id, "IN_TRANSIT") {
+                            viewModel.updateTransferStatus(transfer.id, "IN_TRANSIT", transfer.status) {
                                 onBack()
                             }
                         },
@@ -261,7 +261,7 @@ fun TransferDetailView(
                     PrimaryButton(
                         text = "Completar",
                         onClick = {
-                            viewModel.updateTransferStatus(transfer.id, "COMPLETED") {
+                            viewModel.updateTransferStatus(transfer.id, "COMPLETED", transfer.status) {
                                 onBack()
                             }
                         },

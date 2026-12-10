@@ -705,6 +705,7 @@ class InventoryViewModel @Inject constructor(
     fun updateTransferStatus(
         transferId: String,
         status: String,
+        fromStatus: String,
         onSuccess: () -> Unit = {},
     ) {
         // Como al crear: el segundo toque llegaría como un rechazo después del éxito.
@@ -712,7 +713,7 @@ class InventoryViewModel @Inject constructor(
         viewModelScope.launch {
             _isSaving.value = true
             try {
-                val result = repository.updateTransferStatus(transferId, status)
+                val result = repository.updateTransferStatus(transferId, status, fromStatus)
                 result.onSuccess {
                     Log.d(TAG, "Transfer status updated: $transferId -> $status")
                     val titulo = when (status) {

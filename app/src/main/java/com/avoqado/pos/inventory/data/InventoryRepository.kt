@@ -76,6 +76,13 @@ private data class UpdateStatusRequest(
     val status: String,
 )
 
+/** El estado que la tablet VIO: si otra ya la cambió, el SERVIDOR no guarda y dice cómo quedó (hz:a96be2f0:D2). */
+@Serializable
+private data class CambioDeTransferencia(
+    val status: String,
+    val fromStatus: String,
+)
+
 @Serializable
 data class ReceiveItemRequest(
     val purchaseOrderItemId: String,
@@ -1410,14 +1417,14 @@ class InventoryRepository @Inject constructor(
      * @param transferId Transfer ID
      * @param status New status (DRAFT, IN_TRANSIT, COMPLETED, CANCELLED)
      */
-    suspend fun updateTransferStatus(transferId: String, status: String): Result<Unit> {
+    suspend fun updateTransferStatus(transferId: String, status: String, fromStatus: String): Result<Unit> {
         val base = venueBaseUrl()
             ?: return Result.failure(Exception("No venue selected"))
 
         return try {
             val requestBody = json.encodeToString(
-                UpdateStatusRequest.serializer(),
-                UpdateStatusRequest(status = status),
+                CambioDeTransferencia.serializer(),
+                CambioDeTransferencia(status = status, fromStatus = fromStatus),
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
