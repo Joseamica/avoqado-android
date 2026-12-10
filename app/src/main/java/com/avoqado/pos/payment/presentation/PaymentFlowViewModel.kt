@@ -4466,7 +4466,7 @@ class PaymentFlowViewModel @Inject constructor(
             // hz:ddfcd1d0:D5 (Codex r6 #2): en una sucursal que no vende el saldo no cobra, ni una cuenta nueva ni la que ya existe (la
             // marca pudo llegar con la hoja abierta). El SERVIDOR también lo niega.
             secureStorage.avisoSinVentasDe(venue)?.takeIf { it.isNotBlank() }
-                ?.let { aviso -> return DesenlaceDeCobro.NoSalio(aviso).also { resultadoDeSaldo.value = it } }
+                ?.let { aviso -> return DesenlaceDeCobro.NoSalio(textoDeSinVentas(aviso)).also { resultadoDeSaldo.value = it } }
             val anteriores = SolicitudesDeTarjeta.leer(secureStorage.giftCardRequestsJson).map {it.llave}.toSet()
             val resultado = conTextoDelFolio(if (fila.fila == FilaDeLaCaja.T1) {
                 // 🔴 D2 (spec punto 18): esta entrada CREA la venta. Con el descuento del cliente y sin permiso ni PIN suficiente (un
@@ -5718,10 +5718,13 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private fun bloquearSinVentas(): Boolean {
         val aviso = secureStorage.avisoSinVentas?.takeIf { it.isNotBlank() } ?: return false
-        val texto = if (aviso == AVISO_VENTAS_APAGADAS) com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS else aviso
-        _state.value = PaymentFlowState.Error(texto, PaymentErrorSource.RECHAZADO)
+        _state.value = PaymentFlowState.Error(textoDeSinVentas(aviso), PaymentErrorSource.RECHAZADO)
         return true
     }
+
+    /** hz:0fa69c17:D2: el aviso de «no se vende» que ve la cajera, con a quién pedirlo cuando son ventas apagadas; igual en el cobro y en el saldo. */
+    private fun textoDeSinVentas(aviso: String): String =
+        if (aviso == AVISO_VENTAS_APAGADAS) com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS else aviso
 
     private fun cobroPendienteDeEstaVenta(): String? =
         undeterminedRequestId ?: terminalPaymentService.pendienteDeLaVenta(ordenEnCurso())?.takeIf { it.isNotBlank() }
