@@ -69,7 +69,7 @@ class TimeEntryRepository @Inject constructor(
                     Result.failure(Exception(result.message ?: "No se pudo identificar al usuario"))
                 }
             } else {
-                Result.failure(ErrorDelServidor(parseErrorMessage(responseBody, "PIN incorrecto"), parseErrorCode(responseBody)))
+                Result.failure(ErrorDelServidor(parseErrorMessage(responseBody, "PIN incorrecto"), parseErrorCode(responseBody), responseCode))
             }
         } catch (e: Exception) {
             Log.e("⏰", "Identify staff error: ${e.message}")
@@ -139,7 +139,7 @@ class TimeEntryRepository @Inject constructor(
                 Log.d("⏰", "✅ Time clock action: $action")
                 Result.success(responseBody)
             } else {
-                Result.failure(ErrorDelServidor(parseErrorMessage(responseBody, "Error en acción: $action"), parseErrorCode(responseBody)))
+                Result.failure(ErrorDelServidor(parseErrorMessage(responseBody, "Error en acción: $action"), parseErrorCode(responseBody), responseCode))
             }
         } catch (e: Exception) {
             Log.e("⏰", "Time clock error: ${e.message}")
@@ -178,9 +178,10 @@ internal fun fotoGuardada(body: String): Boolean = runCatching {
 
 /**
  * El rechazo del SERVIDOR al checador: su `message` tal cual y su `code` si trae uno (hz:45c542ef:D1: `HUELLA_PIN_VIEJO`).
- * Es una `Exception` como siempre; quien no mira el `code` no nota nada.
+ * Es una `Exception` como siempre; quien no mira el `code` no nota nada. [status]: el HTTP de la respuesta (el checador relee ante un 400
+ * sin `code`, T2).
  */
-class ErrorDelServidor(message: String, val code: String? = null) : Exception(message)
+class ErrorDelServidor(message: String, val code: String? = null, val status: Int? = null) : Exception(message)
 
 @Serializable
 private data class TimeClockErrorResponse(

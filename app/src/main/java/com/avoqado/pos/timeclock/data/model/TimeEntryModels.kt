@@ -26,6 +26,16 @@ data class StaffIdentifyResponse(
      * Un servidor viejo no lo manda: false, y la entrada sigue como siempre.
      */
     val requireClockInPhoto: Boolean = false,
+    /** El último turno cerrado (el SERVIDOR lo manda sólo sin turno abierto): con él, una salida cuya respuesta se perdió dice su hora. */
+    val lastEntry: LastEntryPayload? = null,
+)
+
+@Serializable
+data class LastEntryPayload(
+    val clockInTime: String? = null,
+    val clockOutTime: String? = null,
+    /** Lo cerró la regla de «salida olvidada», no la persona. */
+    val autoClockOut: Boolean = false,
 )
 
 @Serializable
@@ -57,6 +67,8 @@ data class StaffData(
     val clockInTime: String? = null,
     /** El negocio pide selfie al marcar Entrada (ver [StaffIdentifyResponse.requireClockInPhoto]). */
     val requireClockInPhoto: Boolean = false,
+    /** Ver [StaffIdentifyResponse.lastEntry]. */
+    val lastEntry: LastEntryPayload? = null,
 )
 
 @Serializable
@@ -92,5 +104,6 @@ fun StaffIdentifyResponse.toStaffDataOrNull(): StaffData? {
         onBreak = currentEntryPayload?.isOnBreak == true || currentEntryPayload?.status == "ON_BREAK",
         clockInTime = currentEntryPayload?.clockInTime,
         requireClockInPhoto = requireClockInPhoto,
+        lastEntry = lastEntry,
     )
 }

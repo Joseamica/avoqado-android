@@ -4,6 +4,7 @@ import com.avoqado.pos.dactilar.DedoAPin
 import com.avoqado.pos.dactilar.DedoDePrueba
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
+import com.avoqado.pos.timeclock.data.model.LastEntryPayload
 import com.avoqado.pos.timeclock.data.model.StaffData
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -12,10 +13,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -145,5 +151,110 @@ class EstadoDelChecadorTest {
         assertEquals(TimeClockScreen.IDENTIFIED, checador.pantalla)
         assertEquals("4321", dedo.guardado())
         coVerify(exactly = 0) { dedo.sinc.pedirAhora(any(), any()) }
+    }
+
+    // MARK: - T2 · respuesta perdida al checar (hz:45c542ef:D1, sesión del dedo, paso 10a)
+
+    private val yaAdentro = ErrorDelServidor("Ya tienes entrada registrada. Primero marca la salida.", null, 400)
+    private val sinEntrada = ErrorDelServidor("No tienes entrada registrada", null, 400)
+    private val entrada = "2026-12-09T20:20:00.000Z"
+
+    @Test fun `Entrada que el SERVIDOR ya tenia (respuesta perdida) relee y devuelve su hora, sin otra entrada`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(
+            Result.success(persona("st-1")),
+            Result.success(persona("st-1").copy(clockedIn = true, clockInTime = entrada)),
+        )
+        coEvery { repo.clockIn("2468", null, null) } returns Result.failure(yaAdentro)
+
+        checador.identificar("2468", null)
+        val r = checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) }
+
+        assertEquals(Checada.YaEstaba(entrada), r.getOrNull())
+        assertNull("No se dice el 400: la entrada sí quedó", checador.error)
+        assertEquals(true, checador.staffData?.clockedIn)
+        coVerify(exactly = 1) { repo.clockIn(any(), any(), any()) }
+    }
+
+    @Test fun `Salida que el SERVIDOR ya tenia devuelve su hora y la de esa entrada`() = runTest {
+        val salida = "2026-12-10T02:05:00.000Z"
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(
+            Result.success(persona("st-1").copy(clockedIn = true, clockInTime = entrada)),
+            Result.success(persona("st-1").copy(lastEntry = LastEntryPayload(clockInTime = entrada, clockOutTime = salida))),
+        )
+        coEvery { repo.clockOut("2468", null, null) } returns Result.failure(sinEntrada)
+
+        checador.identificar("2468", null)
+        val r = checador.checarSalida { pin, huella -> repo.clockOut(pin, null, huella) }
+
+        assertEquals(Checada.YaEstaba(salida, entrada), r.getOrNull())
+        assertNull(checador.error)
+    }
+
+    @Test fun `Salida rechazada cuyo turno cerro otro (cierre automatico u otra entrada) se dice y no se pinta como registrada`() = runTest {
+        for (ultimo in listOf(
+            LastEntryPayload(clockInTime = entrada, clockOutTime = "2026-12-10T06:00:00.000Z", autoClockOut = true),
+            LastEntryPayload(clockInTime = "2026-12-08T15:00:00.000Z", clockOutTime = "2026-12-08T23:00:00.000Z"),
+        )) {
+            coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(
+                Result.success(persona("st-1").copy(clockedIn = true, clockInTime = entrada)),
+                Result.success(persona("st-1").copy(lastEntry = ultimo)),
+            )
+            coEvery { repo.clockOut("2468", null, null) } returns Result.failure(sinEntrada)
+
+            checador.identificar("2468", null)
+            val r = checador.checarSalida { pin, huella -> repo.clockOut(pin, null, huella) }
+
+            assertTrue(r.isFailure)
+            assertEquals(sinEntrada.message, checador.error)
+            assertEquals("El botón ya dice lo que el SERVIDOR tiene", false, checador.staffData?.clockedIn)
+        }
+    }
+
+    @Test fun `Otros rechazos y sin red no releen`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returns Result.success(persona("st-1"))
+        checador.identificar("2468", null)
+        for (falla in listOf(
+            ErrorDelServidor("PIN inválido", null, 401),
+            ErrorDelServidor("Tu turno de ayer quedó sin salida.", "SALIDA_OLVIDADA", 400),
+            Exception("Sin conexión. El reloj necesita internet para registrar tu turno; revisa la red e inténtalo de nuevo."),
+        )) {
+            coEvery { repo.clockIn("2468", null, null) } returns Result.failure(falla)
+            val r = checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) }
+            assertTrue(r.isFailure)
+            assertEquals(falla.message, checador.error)
+        }
+        coVerify(exactly = 1) { repo.identifyStaff(any(), any()) }
+    }
+
+    // MARK: - T2 · «Hola, X» no se queda abierto (como un kiosco)
+
+    @Test fun `Identificado y 60 s sin tocar nada vuelve al teclado, y un toque reinicia la cuenta`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returns Result.success(persona("st-1"))
+        var vueltas = 0
+        backgroundScope.launch { checador.volverAlInicioSinTocar { vueltas++ } }
+        checador.identificar("2468", null)
+
+        advanceTimeBy(59_000); runCurrent()
+        assertEquals(TimeClockScreen.IDENTIFIED, checador.pantalla)
+        checador.tocaron()
+        advanceTimeBy(59_000); runCurrent()
+        assertEquals("El toque reinició la cuenta", TimeClockScreen.IDENTIFIED, checador.pantalla)
+        advanceTimeBy(1_001); runCurrent()
+
+        assertEquals(TimeClockScreen.PIN_ENTRY, checador.pantalla)
+        assertNull("Nadie checa por otra persona", checador.staffData)
+        assertEquals(1, vueltas)
+    }
+
+    @Test fun `Mientras espera al SERVIDOR no vuelve al teclado y cuenta otra vez al contestar`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returns Result.success(persona("st-1"))
+        backgroundScope.launch { checador.volverAlInicioSinTocar {} }
+        checador.identificar("2468", null)
+
+        backgroundScope.launch { checador.conSuPin { _, _ -> delay(90_000); Result.success(Unit) } }
+        advanceTimeBy(91_000); runCurrent()
+        assertEquals(TimeClockScreen.IDENTIFIED, checador.pantalla)
+        advanceTimeBy(60_001); runCurrent()
+        assertEquals(TimeClockScreen.PIN_ENTRY, checador.pantalla)
     }
 }

@@ -12,6 +12,9 @@ import com.avoqado.pos.timeclock.data.ErrorDelServidor
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.timeclock.data.model.StaffData
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * Lo que el reloj checador recuerda entre pasos: quién se identificó y con qué PIN, y si fue con el dedo (hz:45c542ef:D1), con qué
@@ -51,7 +54,7 @@ internal class EstadoDelChecador(
 
     suspend fun identificar(confirmado: String, dedo: DelDedo?) {
         error = null
-        val r = repository.identifyStaff(confirmado, dedo.huellaDelPin())
+        val r = ocupado { repository.identifyStaff(confirmado, dedo.huellaDelPin()) }
         r.onSuccess {
             staffData = it
             pinDeLasAcciones = confirmado
@@ -69,9 +72,78 @@ internal class EstadoDelChecador(
         error = null
         val pinUsado = pinDeLasAcciones
         val dedo = dedoDeLasAcciones
-        val r = accion(pinUsado, dedo.huellaDelPin()).onFailure { error = it.message }
+        val r = ocupado { accion(pinUsado, dedo.huellaDelPin()) }.onFailure { error = it.message }
         alContestar(dedo, pinUsado, null, r)
         return r
+    }
+
+    /**
+     * La Entrada. Si el SERVIDOR contesta 400 sin `code` («Ya tienes entrada registrada»), casi siempre es que la respuesta del
+     * intento anterior se perdió y la entrada SÍ quedó (sesión del dedo, paso 10a): se relee a la persona y, si ya está adentro, es
+     * un éxito con la hora del SERVIDOR. Nunca se manda otra entrada.
+     */
+    suspend fun <T> checarEntrada(accion: suspend (pin: String, huella: HuellaDelPin?) -> Result<T>): Result<Checada<T>> =
+        checar(accion) { antes, ahora -> ahora.clockInTime?.takeIf { ahora.clockedIn }?.let { Checada.YaEstaba(it) } }
+
+    /**
+     * La Salida, con la misma relectura ante «No tienes entrada registrada». Sólo es éxito si el último turno cerrado es el MISMO que
+     * la hoja enseñaba (misma hora de entrada) y no lo cerró la regla de «salida olvidada».
+     */
+    suspend fun <T> checarSalida(accion: suspend (pin: String, huella: HuellaDelPin?) -> Result<T>): Result<Checada<T>> =
+        checar(accion) { antes, ahora ->
+            val turno = ahora.lastEntry?.takeIf {
+                !ahora.clockedIn && !it.autoClockOut && antes.clockInTime != null && it.clockInTime == antes.clockInTime
+            }
+            turno?.clockOutTime?.let { Checada.YaEstaba(it, turno.clockInTime) }
+        }
+
+    private suspend fun <T> checar(
+        accion: suspend (pin: String, huella: HuellaDelPin?) -> Result<T>,
+        yaEstaba: (antes: StaffData, ahora: StaffData) -> Checada.YaEstaba?,
+    ): Result<Checada<T>> {
+        val antes = staffData
+        val r = conSuPin(accion)
+        val rechazo = r.exceptionOrNull() as? ErrorDelServidor
+        if (r.isSuccess || antes == null || rechazo?.status != 400 || rechazo.code != null) return r.map { Checada.Nueva(it) }
+        val ahora = ocupado { repository.identifyStaff(pinDeLasAcciones, dedoDeLasAcciones.huellaDelPin()) }.getOrNull()
+            ?.takeIf { it.id == antes.id } ?: return r.map { Checada.Nueva(it) }
+        staffData = ahora   // el botón dice lo que el SERVIDOR tiene, también si no fue esta caja
+        val ya = yaEstaba(antes, ahora) ?: return r.map { Checada.Nueva(it) }
+        error = null
+        return Result.success(ya)
+    }
+
+    /** Un toque o una tecla en la hoja: reinicia la cuenta de [volverAlInicioSinTocar]. */
+    fun tocaron() {
+        toques.value++
+    }
+
+    /**
+     * Con alguien identificado, [SIN_TOCAR_MS] sin tocar nada regresa al teclado, como un kiosco: «Hola, X» se quedó abierto una hora
+     * y otra persona podía marcar por él. No cuenta mientras espera al SERVIDOR (al contestar, la cuenta empieza otra vez). Corre
+     * mientras la hoja esté abierta; [alVolver] limpia lo que la hoja guarda aparte (la nota).
+     */
+    suspend fun volverAlInicioSinTocar(alVolver: () -> Unit) {
+        toques.collectLatest {
+            delay(SIN_TOCAR_MS)
+            if (enCurso == 0 && pantalla != TimeClockScreen.PIN_ENTRY) {
+                empezarDeNuevo()
+                alVolver()
+            }
+        }
+    }
+
+    private val toques = MutableStateFlow(0L)
+    private var enCurso = 0
+
+    private suspend fun <R> ocupado(peticion: suspend () -> R): R {
+        enCurso++
+        try {
+            return peticion()
+        } finally {
+            enCurso--
+            tocaron()
+        }
     }
 
     fun empezarDeNuevo() {
@@ -95,4 +167,16 @@ internal class EstadoDelChecador(
         staffData = null
         pantalla = TimeClockScreen.PIN_ENTRY
     }
+}
+
+/** Sin tocar nada, el checador vuelve al teclado tras esto (T2). */
+internal const val SIN_TOCAR_MS = 60_000L
+
+/** Lo que dejó una Entrada o una Salida. */
+internal sealed interface Checada<out T> {
+    /** Se registró con esta petición. */
+    data class Nueva<T>(val valor: T) : Checada<T>
+
+    /** El SERVIDOR ya la tenía (se perdió la respuesta de un intento anterior): su hora, ISO; en la Salida, también la de su entrada. */
+    data class YaEstaba(val horaIso: String, val entradaIso: String? = null) : Checada<Nothing>
 }

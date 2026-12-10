@@ -34,6 +34,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -131,8 +134,21 @@ fun TimeClockSheet(
     }
     val timeDisplay = currentTime.format(DateTimeFormatter.ofPattern("HH:mm"))
 
+    // T2: identificado y 60 s sin tocar nada, de vuelta al teclado (como un kiosco). Con el acuse en pantalla no corre: «Entendido»
+    // cierra la hoja.
+    LaunchedEffect(checador, acuse == null) {
+        if (acuse == null) checador.volverAlInicioSinTocar { note = "" }
+    }
+    // T2 · punto 3 (hz:45c542ef:D1): la hoja salió una vez de la pantalla con una identificación en curso y no se supo quién la
+    // quitó. Si nadie la cerró (X, Esc, tocar afuera, «Entendido»), la quitó la pantalla de atrás: lo deja dicho en la bitácora.
+    val cerradaPor = remember { arrayOfNulls<String>(1) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { android.util.Log.i("⏰", "Hoja del checador fuera de la pantalla: ${cerradaPor[0] ?: "no la cerró nadie (la pantalla de atrás se rehízo)"}") }
+    }
+
     AvoqadoModalBottomSheet(
         onDismissRequest = {
+            cerradaPor[0] = "X, Esc o tocar afuera"
             checador.empezarDeNuevo()
             note = ""
             onDismiss()
@@ -144,6 +160,14 @@ fun TimeClockSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                // T2: cualquier toque (dedo o mouse) en la hoja cuenta como «alguien la está usando». Initial: antes que los botones.
+                .pointerInput(checador) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) checador.tocaron()
+                        }
+                    }
+                }
                 // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
                 // a su ventana, asi que el ajuste va en el contenido.
                 .imePadding()
@@ -187,6 +211,7 @@ fun TimeClockSheet(
                 PrimaryButton(
                     text = "Entendido",
                     onClick = {
+                        cerradaPor[0] = "Entendido"
                         acuse = null
                         checador.empezarDeNuevo()
                         note = ""
@@ -371,7 +396,10 @@ fun TimeClockSheet(
                     // Optional note field
                     OutlinedTextField(
                         value = note,
-                        onValueChange = { note = it },
+                        onValueChange = {
+                            note = it
+                            checador.tocaron()
+                        },
                         placeholder = {
                             Text(
                                 "Agregar nota (opcional)",
@@ -401,8 +429,8 @@ fun TimeClockSheet(
                                     } else {
                                         scope.launch {
                                             isLoading = true
-                                            checador.conSuPin { suPin, huella -> repository.clockIn(suPin, note.ifBlank { null }, huella) }
-                                                .onSuccess { acuse = "Entrada registrada a las ${horaActual()}." }
+                                            checador.checarEntrada { suPin, huella -> repository.clockIn(suPin, note.ifBlank { null }, huella) }
+                                                .onSuccess { acuse = "Entrada registrada a las ${horaDe(it)}." }
                                             isLoading = false
                                         }
                                     }
@@ -439,13 +467,15 @@ fun TimeClockSheet(
                                 onClick = {
                                     scope.launch {
                                         isLoading = true
-                                        checador.conSuPin { suPin, huella -> repository.clockOut(suPin, note.ifBlank { null }, huella) }
-                                            .onSuccess {
-                                                val trabajado = staff.clockInTime
-                                                    ?.let { duracionDesde(it) }
+                                        checador.checarSalida { suPin, huella -> repository.clockOut(suPin, note.ifBlank { null }, huella) }
+                                            .onSuccess { checada ->
+                                                // Si el SERVIDOR ya la tenía (respuesta perdida), las dos horas son las suyas.
+                                                val ya = checada as? Checada.YaEstaba
+                                                val trabajado = (ya?.entradaIso ?: staff.clockInTime)
+                                                    ?.let { duracionDesde(it, ya?.horaIso) }
                                                     ?.let { " Trabajaste $it." }
                                                     .orEmpty()
-                                                acuse = "Salida registrada a las ${horaActual()}.$trabajado"
+                                                acuse = "Salida registrada a las ${horaDe(checada)}.$trabajado"
                                             }
                                         isLoading = false
                                     }
@@ -487,9 +517,12 @@ fun TimeClockSheet(
                         scope.launch {
                             isLoading = true
                             // hz:45c542ef:D1: un `HUELLA_PIN_VIEJO` aquí también regresa al teclado (nunca se reintenta con ese PIN).
-                            checador.conSuPin { suPin, huella -> repository.clockInConSelfie(suPin, note.ifBlank { null }, selfie, huella) }
-                                .onSuccess { guardada ->
+                            checador.checarEntrada { suPin, huella -> repository.clockInConSelfie(suPin, note.ifBlank { null }, selfie, huella) }
+                                .onSuccess { checada ->
+                                    val guardada = (checada as? Checada.Nueva)?.valor
                                     acuse = when {
+                                        // La entrada ya estaba (respuesta perdida): no se sabe si con foto, así que no se dice.
+                                        guardada == null -> "Entrada registrada a las ${horaDe(checada)}."
                                         guardada -> "Entrada registrada a las ${horaActual()}, con tu foto."
                                         selfie != null ->
                                             "Entrada registrada a las ${horaActual()}. Tu foto no se pudo guardar: tu gerente la verá «Sin foto»."
@@ -598,9 +631,10 @@ private fun horaActual(): String =
  * Va en el acuse de salida porque es lo que el empleado quiere confirmar: no que
  * "se guardó", sino cuántas horas le van a pagar.
  */
-private fun duracionDesde(clockInIso: String): String? {
+private fun duracionDesde(clockInIso: String, hastaIso: String? = null): String? {
     val inicio = runCatching { java.time.Instant.parse(clockInIso) }.getOrNull() ?: return null
-    val minutos = java.time.Duration.between(inicio, java.time.Instant.now()).toMinutes()
+    val fin = hastaIso?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() ?: return null } ?: java.time.Instant.now()
+    val minutos = java.time.Duration.between(inicio, fin).toMinutes()
     if (minutos < 0) return null
     val horas = minutos / 60
     val resto = minutos % 60
@@ -610,6 +644,10 @@ private fun duracionDesde(clockInIso: String): String? {
         else -> "$resto min"
     }
 }
+
+/** La hora del acuse: la del SERVIDOR si ya tenía la checada (respuesta perdida, T2); si no, la de ahora. */
+private fun horaDe(checada: Checada<*>): String =
+    (checada as? Checada.YaEstaba)?.let { formatClockInTime(it.horaIso) } ?: horaActual()
 
 private fun formatClockInTime(iso: String): String? = try {
     java.time.Instant.parse(iso)
