@@ -328,6 +328,58 @@ class EstadoDelChecadorTest {
         assertEquals("Ese turno ya se cerró.", checador.error)
     }
 
+    @Test fun `TURNO_YA_CERRADO con hora y la relectura falla dice la hora del 409`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(adentro("te-1")), Result.failure(sinRespuesta))
+        coEvery { repo.clockOut("2468", null, null, "te-1") } returns Result.failure(turnoCerrado(salida))
+
+        checador.identificar("2468", null)
+        checador.checarSalida { pin, huella, turno -> repo.clockOut(pin, null, huella, turno) }
+
+        assertEquals("Ese turno ya se cerró a las 02:05.", checador.error)
+        assertEquals(true, checador.delServidor)
+    }
+
+    @Test fun `Cambiar usuario mientras la accion espera descarta su resultado - ni aviso ni registrada en el teclado`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returns Result.success(persona("st-1"))
+        checador.identificar("2468", null)
+        for (desenlace in listOf<Result<Unit>>(Result.failure(sinRespuesta), Result.success(Unit))) {
+            val respuesta = CompletableDeferred<Result<Unit>>()
+            coEvery { repo.clockIn("2468", null, null) } coAnswers { respuesta.await() }
+            var r: Result<Unit>? = null
+            val toque = launch { r = checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) } }
+            runCurrent()
+            checador.empezarDeNuevo()   // «Cambiar usuario» con la Entrada en vuelo
+            respuesta.complete(desenlace)
+            toque.join()
+
+            assertNull("El teclado de la siguiente persona no dice el aviso de la anterior", checador.error)
+            assertTrue("Sin «Entrada registrada» para la siguiente persona", r!!.isFailure)
+            assertEquals(TimeClockScreen.PIN_ENTRY, checador.pantalla)
+            checador.identificar("2468", null)
+        }
+    }
+
+    @Test fun `HUELLA_PIN_VIEJO de la persona anterior no saca a la que ya se identifico`() = runTest {
+        val mandar = dedo.conPinGuardado("4321")
+        coEvery { repo.identifyStaff("4321", dedo.suHuella) } returns Result.success(persona("st-1"))
+        coEvery { repo.identifyStaff("5555", null) } returns Result.success(persona("st-2"))
+        val respuesta = CompletableDeferred<Result<Unit>>()
+        coEvery { repo.clockIn("4321", null, dedo.suHuella) } coAnswers { respuesta.await() }
+
+        checador.identificar(mandar.pin, mandar)
+        val toque = launch { checador.conSuPin { pin, huella -> repo.clockIn(pin, null, huella) } }
+        runCurrent()
+        checador.empezarDeNuevo()
+        checador.identificar("5555", null)
+        respuesta.complete(pinViejo())
+        toque.join()
+
+        assertEquals("st-2", checador.staffData?.id)
+        assertEquals(TimeClockScreen.IDENTIFIED, checador.pantalla)
+        assertNull(checador.error)
+        dedo.esperarQueSeQuite()   // la cajita sí suelta el PIN viejo
+    }
+
     @Test fun `Salida rechazada sin turno abierto y el ultimo es otro dice Ese turno ya se cerro`() = runTest {
         coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(
             Result.success(adentro("te-1")),

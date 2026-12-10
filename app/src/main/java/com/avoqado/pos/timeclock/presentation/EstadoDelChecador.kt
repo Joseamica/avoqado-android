@@ -83,14 +83,21 @@ internal class EstadoDelChecador(
         alContestar(dedo, confirmado, r.getOrNull()?.let { QuienEntro.Staff(it.id) }, r)
     }
 
-    /** Una acción de quien se identificó, con su PIN y su huella. Si falla, [error] ya dice por qué. */
+    /**
+     * Una acción de quien se identificó, con su PIN y su huella. Si falla, [error] ya dice por qué. Si mientras esperaba la hoja cambió
+     * de persona o volvió al teclado (W8), su resultado no se pinta: devuelve [Descartada] (sin acuse) y no toca a quien sigue; la
+     * cajita del dedo sí recibe la respuesta (un `HUELLA_PIN_VIEJO` suelta ese PIN igual).
+     */
     suspend fun <T> conSuPin(accion: suspend (pin: String, huella: HuellaDelPin?) -> Result<T>): Result<T> {
         error = null
         val pinUsado = pinDeLasAcciones
         val dedo = dedoDeLasAcciones
-        val r = ocupado { accion(pinUsado, dedo.huellaDelPin()) }.onFailure { error = it.message }
-        alContestar(dedo, pinUsado, null, r)
-        return r
+        val esteIntento = intento
+        val r = ocupado { accion(pinUsado, dedo.huellaDelPin()) }
+        val vigente = intento == esteIntento
+        if (vigente) r.onFailure { error = it.message }
+        alContestar(dedo, pinUsado, null, r, vigente)
+        return if (vigente) r else Result.failure(Descartada())
     }
 
     /**
@@ -145,7 +152,15 @@ internal class EstadoDelChecador(
         if (antes == null || !releer) return r
         val esteIntento = intento
         val ahora = ocupado { repository.identifyStaff(pinDeLasAcciones, dedoDeLasAcciones.huellaDelPin()) }.getOrNull()
-            ?.takeIf { it.id == antes.id && intento == esteIntento } ?: return r
+        if (intento != esteIntento) return r
+        if (ahora == null || ahora.id != antes.id) {
+            // Sin relectura, el 409 ya trae la hora en que se cerró ese turno.
+            rechazo?.clockOutTime?.takeIf { rechazo?.code == TURNO_YA_CERRADO }?.let(horaDelNegocio)?.let {
+                error = "Ese turno ya se cerró a las $it."
+                delServidor = true
+            }
+            return r
+        }
         staffData = ahora   // el botón dice lo que el SERVIDOR tiene, también si no fue esta caja
         if (pantalla == TimeClockScreen.SELFIE && ahora.clockedIn) pantalla = TimeClockScreen.IDENTIFIED
         verdad(antes, ahora, rechazo?.clockOutTime)?.let {
@@ -199,9 +214,9 @@ internal class EstadoDelChecador(
     }
 
     /** Primero el texto (ya está en [error]); después lo que el dedo hace con la respuesta. */
-    private suspend fun alContestar(dedo: DelDedo?, pinUsado: String, entro: QuienEntro?, r: Result<*>) {
+    private suspend fun alContestar(dedo: DelDedo?, pinUsado: String, entro: QuienEntro?, r: Result<*>, vigente: Boolean = true) {
         val code = (r.exceptionOrNull() as? ErrorDelServidor)?.code
-        if (code == DedoAPin.HUELLA_PIN_VIEJO) olvidarA()
+        if (code == DedoAPin.HUELLA_PIN_VIEJO && vigente) olvidarA()
         if (venueId != null) dedoAPin?.alContestar(venueId, dedo, pinUsado, entro, code, alcance)
     }
 
@@ -215,6 +230,9 @@ internal class EstadoDelChecador(
         pantalla = TimeClockScreen.PIN_ENTRY
     }
 }
+
+/** La respuesta llegó cuando la hoja ya era de otra persona o del teclado (W8): no se pinta nada. */
+internal class Descartada : Exception()
 
 /** Sin tocar nada, el checador vuelve al teclado tras esto (T2). */
 internal const val SIN_TOCAR_MS = 60_000L
