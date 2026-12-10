@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -481,12 +482,14 @@ class InventoryViewModel @Inject constructor(
         stockRefresher.refreshAfterStockChange()
     }
 
-    private fun loadPurchaseOrders() {
+    /** «Reintentar» de la lista de órdenes: pide las órdenes directo, sin unirse a un refresco de otra sección (Codex D2 r1 #6). */
+    fun reintentarOrdenesDeCompra(): Job = loadPurchaseOrders()
+
+    private fun loadPurchaseOrders(): Job =
         viewModelScope.launch {
             repository.fetchPurchaseOrders()
             repository.fetchSuppliers()
         }
-    }
 
     private fun loadTransfers() {
         viewModelScope.launch {

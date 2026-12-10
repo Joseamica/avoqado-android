@@ -918,21 +918,32 @@ class InventoryRepository @Inject constructor(
                 purchaseOrderDao.deleteForVenue(venueId)
                 purchaseOrderDao.insertAll(entities)
                 Log.d("📦", "✅ Loaded ${orders.size} purchase orders")
-                _purchaseOrdersLoadFailed.value = false
+                marcarCargaDeOrdenes(venueId, fallo = false)
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Purchase orders fetch failed: HTTP $responseCode")
-                _purchaseOrdersLoadFailed.value = true
+                // Un 503 con la lista vacía también enseña lo guardado, no sólo un corte de red (Codex D2 r1 #1). Si ya hay lista,
+                // se queda: puede traer una recepción más nueva que la copia guardada.
+                if (_purchaseOrders.value.isEmpty()) loadCachedPurchaseOrders()
+                marcarCargaDeOrdenes(venueId, fallo = true)
                 Result.failure(Exception("Purchase orders HTTP $responseCode"))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Cancelar la carga (salir de la sección) no es un fallo: no prende el aviso (Codex D2 r1 #4).
+            throw e
         } catch (e: Exception) {
             Log.e("📦", "❌ Purchase orders fetch error: ${e.message}")
             // Fall back to cached data — la UI se llena del caché, pero el fetch FALLÓ
             // y el gate no debe sellar su reloj (spec refresco §4.3).
             loadCachedPurchaseOrders()
-            _purchaseOrdersLoadFailed.value = true
+            marcarCargaDeOrdenes(venueId, fallo = true)
             Result.failure(e)
         }
+    }
+
+    /** Sólo si la sucursal sigue siendo la de la petición: una respuesta tardía de la anterior no prende ni apaga el aviso (Codex D2 r1 #3). */
+    private fun marcarCargaDeOrdenes(venueId: String, fallo: Boolean) {
+        if (secureStorage.venueId == venueId) _purchaseOrdersLoadFailed.value = fallo
     }
 
     /**

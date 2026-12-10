@@ -3,6 +3,7 @@ package com.avoqado.pos.inventory
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
+import com.avoqado.pos.inventory.data.local.PurchaseOrderEntity
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
 import com.avoqado.pos.inventory.data.model.cantidadLegible
 import com.avoqado.pos.inventory.data.model.renglonConDecimales
@@ -10,6 +11,10 @@ import com.avoqado.pos.inventory.presentation.purchaseorders.capturaDe
 import com.avoqado.pos.inventory.presentation.purchaseorders.porRecibir
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -30,6 +35,7 @@ class OrdenesDeCompraConDecimalesTest {
     private val server = MockWebServer()
     private lateinit var repo: InventoryRepository
     private val secure = mockk<SecureStorage>(relaxed = true)
+    private val dao = mockk<PurchaseOrderDao>(relaxed = true)
 
     @Before
     fun setUp() {
@@ -37,7 +43,7 @@ class OrdenesDeCompraConDecimalesTest {
         System.setProperty("avoqado.test.baseUrl", "http://127.0.0.1:${server.port}/api/v1")
         every { secure.venueId } returns "venue-1"
         val client = OkHttpClient.Builder().readTimeout(1, TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
-        repo = InventoryRepository(secure, client, mockk<PurchaseOrderDao>(relaxed = true), mockk(relaxed = true))
+        repo = InventoryRepository(secure, client, dao, mockk(relaxed = true))
     }
 
     @After
@@ -92,5 +98,33 @@ class OrdenesDeCompraConDecimalesTest {
         assertEquals("10", cantidadLegible(10.0))
         assertEquals("1.125", cantidadLegible(1.125))
         assertEquals("0", cantidadLegible(0.0))
+    }
+
+    @Test
+    fun `D2 un 503 con la lista vacia ensena lo guardado y marca el fallo`() = runBlocking {
+        every { dao.getByVenue("venue-1") } returns flowOf(
+            listOf(
+                PurchaseOrderEntity(
+                    id = "po-9", venueId = "venue-1", supplierName = "Guardado", status = "SENT",
+                    itemsJson = """[{"id":"i","quantityOrdered":1.5,"quantityReceived":0}]""",
+                    createdAt = "2026-12-09", createdByName = "",
+                ),
+            ),
+        )
+        server.enqueue(MockResponse().setResponseCode(503).setBody("{}"))
+        assertTrue(repo.fetchPurchaseOrders().isFailure)
+        assertEquals(listOf("po-9"), repo.purchaseOrders.value.map { it.id })
+        assertEquals(1.5, repo.purchaseOrders.value.single().items.single().orderedQuantity, 0.0)
+        assertTrue(repo.purchaseOrdersLoadFailed.value)
+    }
+
+    @Test
+    fun `D2 cancelar la carga no prende el aviso`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[]}""").setHeadersDelay(3, TimeUnit.SECONDS))
+        val carga = launch(Dispatchers.Default) { repo.fetchPurchaseOrders() }
+        delay(300)
+        carga.cancel()
+        carga.join()
+        assertFalse(repo.purchaseOrdersLoadFailed.value)
     }
 }
