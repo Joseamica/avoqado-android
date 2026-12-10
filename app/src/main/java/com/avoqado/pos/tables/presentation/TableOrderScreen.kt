@@ -920,12 +920,14 @@ fun TableOrderScreen(
 
         if (!showPayment) actionMessage?.let { mensaje ->
             if (actionIsError) {
-                AvoqadoErrorToast(
-                    message = mensaje,
-                    subtitle = actionHint,
-                    onDismiss = { viewModel.consumeActionMessage() },
-                    durationMs = TableOrderViewModel.duracionDelAvisoDeError(actionHint),
-                )
+                androidx.compose.runtime.key(mensaje) {
+                    AvoqadoErrorToast(
+                        message = mensaje,
+                        subtitle = actionHint,
+                        onDismiss = { viewModel.consumeActionMessage() },
+                        durationMs = TableOrderViewModel.duracionDelAvisoDeError(actionHint, mensaje),
+                    )
+                }
             } else if (mensaje == mensajeSinRed) {
                 // D14: «Sin conexión… necesita internet» es un estado normal: gris con el wifi, y con tiempo para leerlo.
                 com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
@@ -935,10 +937,15 @@ fun TableOrderScreen(
                     sinRed = true,
                 )
             } else {
-                AvoqadoSuccessToast(
-                    message = mensaje,
-                    onDismiss = { viewModel.consumeActionMessage() },
-                )
+                // hz:d8f737a3:D3 (Codex r11 #3): cada aviso distinto monta el suyo con su propio reloj; sin esto, el de lo quitado
+                // heredaba lo que le quedaba al de 1.6 s (o al revés) si llegaban dos seguidos.
+                androidx.compose.runtime.key(mensaje) {
+                    AvoqadoSuccessToast(
+                        message = mensaje,
+                        onDismiss = { viewModel.consumeActionMessage() },
+                        durationMs = TableOrderViewModel.duracionDelAvisoDeExito(mensaje),
+                    )
+                }
             }
         }
     if (showPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
@@ -1404,7 +1411,11 @@ fun TableOrderScreen(
     }
 
     if (showServiceCharges) {
+        val cargoEnCurso by viewModel.cargoEnCurso.collectAsState()
+        val cargosQuitados by viewModel.cargosQuitados.collectAsState()
         ServiceChargesDialog(
+            enCurso = cargoEnCurso,
+            quitados = cargosQuitados,
             options = serviceChargeOptions,
             applied = check?.serviceCharges ?: emptyList(),
             onDismiss = { showServiceCharges = false },
@@ -3701,6 +3712,8 @@ private fun MenusDialog(
 private fun ServiceChargesDialog(
     options: List<com.avoqado.pos.tables.data.ServiceChargeOption>,
     applied: List<com.avoqado.pos.tables.data.AppliedServiceCharge>,
+    enCurso: String?,
+    quitados: Set<String>,
     onDismiss: () -> Unit,
     onApply: (String) -> Unit,
     onRemove: (String) -> Unit,
@@ -3731,7 +3744,17 @@ private fun ServiceChargesDialog(
                             // Un cargo automático se retira solo al corregir los
                             // comensales; quitarlo a mano volvería a aparecer.
                             if (!a.isAutomatic) {
-                                TextButton(onClick = { onRemove(a.id) }) { Text("Quitar", color = MaterialTheme.colorScheme.error) }
+                                val libre = enCurso == null && a.id !in quitados
+                                TextButton(onClick = { onRemove(a.id) }, enabled = libre) {
+                                    Text(
+                                        when {
+                                            enCurso == a.id -> "Quitando…"
+                                            a.id in quitados -> "Quitado"
+                                            else -> "Quitar"
+                                        },
+                                        color = if (libre) MaterialTheme.colorScheme.error else Color.Unspecified,
+                                    )
+                                }
                             }
                         }
                     }
@@ -3761,7 +3784,9 @@ private fun ServiceChargesDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        TextButton(onClick = { onApply(op.id) }) { Text("Aplicar") }
+                        TextButton(onClick = { onApply(op.id) }, enabled = enCurso == null) {
+                            Text(if (enCurso == op.id) "Aplicando…" else "Aplicar")
+                        }
                     }
                 }
             }

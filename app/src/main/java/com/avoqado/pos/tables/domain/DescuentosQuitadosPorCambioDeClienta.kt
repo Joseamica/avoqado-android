@@ -1,0 +1,22 @@
+package com.avoqado.pos.tables.domain
+
+/**
+ * hz:d8f737a3:D3 (D1 del SERVIDOR, hz:1b1ff063:D1): al cambiar o quitar la clienta de una cuenta abierta, el SERVIDOR quita lo que sólo
+ * era de la anterior (su premio de referidos, su cupón asignado, sus canjes de puntos o sellos) y dice cuáles en su respuesta. El mesero
+ * tiene que ver por qué subió el total. Sin el total: la pantalla ya enseña el suyo, al día (con lo que falte por enviar).
+ * null = no se quitó nada (el aviso de siempre).
+ */
+fun avisoDeDescuentosQuitados(nombres: List<String>): String? {
+    val quitados = nombres.map { it.ifBlank { "Descuento" } }
+    if (quitados.isEmpty()) return null
+    return if (quitados.size == 1) {
+        "Se quitó el descuento «${quitados[0]}» porque era del cliente anterior."
+    } else {
+        val lista = quitados.dropLast(1).joinToString(", ") { "«$it»" } + " y «${quitados.last()}»"
+        "Se quitaron los descuentos $lista porque eran del cliente anterior."
+    }
+}
+
+/** Si [mensaje] es el aviso de [avisoDeDescuentosQuitados] (la pantalla lo deja más tiempo para leerlo). */
+fun esAvisoDeDescuentosQuitados(mensaje: String): Boolean =
+    mensaje.startsWith("Se quitó el descuento «") || mensaje.startsWith("Se quitaron los descuentos «")
