@@ -36,6 +36,13 @@ object RespuestaProhibida {
             (objeto["message"] as? JsonPrimitive)?.takeIf { it.isString }?.content in RECHAZOS_DEL_NEGOCIO
     }
 
+    /**
+     * hz:ddfcd1d0:D5: ¿el «no» es porque la sucursal tiene las ventas apagadas? Lo dice el campo `code` (`ventasApagadas.ts` del
+     * SERVIDOR), no el texto: no es falta de permiso y ningún puesto lo arregla.
+     */
+    fun esVentasApagadas(cuerpo: String): Boolean =
+        (objeto(cuerpo)?.get("code") as? JsonPrimitive)?.takeIf { it.isString }?.content == "VENUE_SALES_DISABLED"
+
     private val RECHAZOS_DEL_NEGOCIO = setOf(
         "No access to this venue",
         "No tienes acceso a este establecimiento",

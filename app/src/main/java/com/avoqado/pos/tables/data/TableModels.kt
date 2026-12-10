@@ -351,6 +351,10 @@ data class MergeOrdersRequest(
 @Serializable
 data class SplitOrderRequest(val itemIds: List<String>)
 
+/** hz:9520ac8a:D2: POST .../orders/:orderId/discounts/coupon — el código del cupón que dio la clienta (sólo en línea). */
+@Serializable
+data class ApplyOrderCouponRequest(val couponCode: String)
+
 /** POST .../orders/:orderId/discounts body. */
 @Serializable
 data class ApplyOrderDiscountRequest(

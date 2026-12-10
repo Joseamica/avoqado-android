@@ -28,7 +28,9 @@ fun configValue(key: String, defaultValue: String): String {
 
 val releaseBaseUrl = "https://api.avoqado.io/api/v1"
 val defaultDebugBaseUrl = "https://patchiest-noncommemorational-willia.ngrok-free.dev/api/v1"
-val debugBaseUrl = configValue("avoqado.devBaseUrl", defaultDebugBaseUrl).trim()
+// Sin diagonal final, como `releaseBaseUrl`: el código arma `"${ApiConstants.BASE_URL}/mobile/…"` y Retrofit le pone su propia "/".
+// Con `-Pavoqado.devBaseUrl=http://…/api/v1/` salía `/api/v1//mobile/…` y 24 pruebas de rutas exactas fallaban (hz:9520ac8a:D3).
+val debugBaseUrl = configValue("avoqado.devBaseUrl", defaultDebugBaseUrl).trim().trimEnd('/')
 // Isolated device QA can coexist with DEV and production without replacing their sessions.
 val debugApplicationIdSuffix = configValue("avoqado.devApplicationIdSuffix", ".dev").trim()
 check(debugApplicationIdSuffix.matches(Regex("\\.[a-z][a-z0-9_]*"))) { "Invalid development application suffix" }
@@ -78,7 +80,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 73
-        versionName = "2.25.76"
+        versionName = "2.25.77"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

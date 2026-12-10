@@ -234,6 +234,9 @@ class OrderRepository @Inject constructor(
         IllegalStateException("El resultado del cobro está por confirmar. Se conservó para revisión; no vuelvas a cobrar.", causa)
 
     companion object {
+        /** hz:f32fb920:D9: el 403 del cobro rápido, en llano. */
+        const val COBRO_RECHAZADO_SIN_PERMISO = "No tienes permiso para cobrar esto. Pídele a un gerente que lo cobre o que te dé el permiso."
+
         private const val CODIGO_PRECIO_CAMBIADO = "ORDER_PRICE_CHANGED"
 
         /**
@@ -638,6 +641,10 @@ class OrderRepository @Inject constructor(
             /** Redondeo de efectivo: el ajuste de caja (con signo) y su modo. Sólo viajan con `r ≠ 0`: sin él, el cuerpo es el de hoy. */
             cashRoundingCents: Int = 0,
             cashRoundingMode: String? = null,
+            /** Varias cajas (hz:de3ca3e4:D1): `PRINCIPAL`, `NINGUNA` o el id de la caja del aparato al empezar. null = no viaja. */
+            cajaDelCobro: String? = null,
+            /** vc-r7 #2: la gaveta capturada al tocar, con el id del servidor. En blanco o de más de 64 no viaja (sería un 400). */
+            cashDrawerSessionId: String? = null,
         ): String = buildString {
             append("{")
             append("\"venueId\":\"$venueId\",")
@@ -658,9 +665,15 @@ class OrderRepository @Inject constructor(
             append("\"source\":\"AVOQADO_ANDROID\",")
             append("\"idempotencyKey\":\"$idempotencyKey\"")
             customerId?.trim()?.takeIf { it.isNotEmpty() }?.let { append(",\"customerId\":\"$it\"") }
+            cashDrawerSessionId?.takeIf { it.isNotBlank() && it.length <= 64 }?.let { append(",\"cashDrawerSessionId\":${JsonPrimitive(it)}") }
             append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
+            append(campoDeLaCaja(cajaDelCobro))
             append("}")
         }
+
+        /** `,"cajaDelCobro":"…"` si se conoce la caja del aparato; vacío si no (el cuerpo queda byte a byte como hoy). */
+        internal fun campoDeLaCaja(cajaDelCobro: String?): String =
+            cajaDelCobro?.takeIf { it.isNotBlank() }?.let { ",\"cajaDelCobro\":${JsonPrimitive(it)}" }.orEmpty()
 
         /** `,"cashRoundingCents":8,"cashRoundingMode":"UP"` con `r ≠ 0` y modo; vacío si no (el cuerpo queda byte a byte como hoy). */
         internal fun camposDeRedondeo(cashRoundingCents: Int, cashRoundingMode: String?): String =
@@ -1370,6 +1383,10 @@ class OrderRepository @Inject constructor(
         /** Redondeo de efectivo: el ajuste de caja y su modo, decididos por el POS (0/null = sin). */
         cashRoundingCents: Int = 0,
         cashRoundingMode: String? = null,
+        /** Varias cajas: la caja del aparato al empezar el cobro (`cajaDelCobro`). null = no viaja. */
+        cajaDelCobro: String? = null,
+        /** vc-r7 #2: la gaveta capturada al tocar, ya con el id del servidor; el SERVIDOR no la cambia por la abierta al recibirlo. */
+        cashDrawerSessionId: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1388,6 +1405,8 @@ class OrderRepository @Inject constructor(
                 customerId = customerId,
                 cashRoundingCents = cashRoundingCents,
                 cashRoundingMode = cashRoundingMode,
+                cajaDelCobro = cajaDelCobro,
+                cashDrawerSessionId = cashDrawerSessionId,
             )
 
             val request = Request.Builder()
@@ -1434,7 +1453,14 @@ class OrderRepository @Inject constructor(
                 }
             } else {
                 Log.e("💵", "❌ Fast cash payment failed ($code): $body")
-                Result.failure(ServerException(code, "Error al registrar pago rápido ($code)"))
+                // hz:f32fb920:D9: el «(403)» no le dice nada a la cajera; la ventana global ya dijo el motivo y aquí va el resumen en llano.
+                val texto = when {
+                    code == 403 && com.avoqado.pos.core.data.network.RespuestaProhibida.esVentasApagadas(body) ->
+                        com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS
+                    code == 403 -> COBRO_RECHAZADO_SIN_PERMISO
+                    else -> "Error al registrar pago rápido ($code)"
+                }
+                Result.failure(ServerException(code, texto))
             }
         } catch (e: Exception) {
             Log.e("💵", "❌ Fast cash payment error: ${e.message}")
@@ -1558,8 +1584,9 @@ class OrderRepository @Inject constructor(
          */
         lineasDelTicket: String? = null,
         /**
-         * D12 (Codex r1 #4): la caja de la venta, YA con el id del servidor (`CashDrawerRepository.idDeCajaParaElServidor`). Viaja sólo
-         * con [capturaPrevia], igual que en el replay: el servidor saca de ahí el turno del efectivo ya recibido. null = no viaja.
+         * D12 (Codex r1 #4): la caja de la venta, YA con el id del servidor (`CashDrawerRepository.idDeCajaParaElServidor`). vc-r7 #2:
+         * viaja también en línea (sin [capturaPrevia]): es la gaveta capturada al tocar, y el SERVIDOR no la cambia por la que esté
+         * abierta al recibir el cobro. null = no viaja.
          */
         cashDrawerSessionId: String? = null,
         /** Redondeo de efectivo: el ajuste de caja y su modo, decididos por el POS (0/null = sin; el cuerpo queda como hoy). */
@@ -1571,6 +1598,8 @@ class OrderRepository @Inject constructor(
          * `ORDER_BALANCE_CHANGED` sin registrar nada. Nunca con [capturaPrevia] (lo ya recibido no se rechaza). null = no viaja.
          */
         expectedRemainingCents: Int? = null,
+        /** Varias cajas: la caja del aparato al empezar el cobro (`cajaDelCobro`). null = no viaja. */
+        cajaDelCobro: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1597,7 +1626,7 @@ class OrderRepository @Inject constructor(
                 append("\"source\":\"AVOQADO_ANDROID\",")
                 if (capturaPrevia) append("\"isOfflineReplay\":true,")
                 // Un id inválido para el servidor no viaja (sería un 400 permanente), como `PaymentSyncService.cajaDelCobroParaElServidor`.
-                cashDrawerSessionId?.takeIf { capturaPrevia && it.isNotBlank() && it.length <= 64 }
+                cashDrawerSessionId?.takeIf { it.isNotBlank() && it.length <= 64 }
                     ?.let { append("\"cashDrawerSessionId\":${JsonPrimitive(it)},") }
                 // Un OBJETO JSON (sus textos ya vienen escapados): se pega como valor. Se vuelve a leer antes, porque un texto roto
                 // dejaría el body inválido y el cobro rebotaría por una copia que es sólo texto del ticket: sin objeto, no viaja.
@@ -1606,6 +1635,7 @@ class OrderRepository @Inject constructor(
                 expectedRemainingCents?.takeIf { !capturaPrevia && it >= 0 }?.let { append("\"expectedRemainingCents\":$it,") }
                 append("\"idempotencyKey\":\"$idempotencyKey\"")
                 append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
+                append(campoDeLaCaja(cajaDelCobro))
                 append("}")
             }
 

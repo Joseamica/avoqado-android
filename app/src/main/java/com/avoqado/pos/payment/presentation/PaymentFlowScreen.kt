@@ -452,8 +452,14 @@ fun PaymentFlowScreen(
         }
     }
 
-    LaunchedEffect(aperturaDelCobro, cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas) {
+    // Task 16 (hz:de3ca3e4:D1): la puerta de la caja del aparato, ANTES de empezar el cobro (antes de crear orden o pago). Si la caja
+    // está cerrada, se pinta «Abrir caja «X»» o el aviso y el cobro no empieza; al abrir, `cajaAbiertaDesdeElCobro` sube y este
+    // arranque vuelve a correr con el mismo carrito (la venta sigue sola con el mismo importe).
+    val puertaDeLaCaja by viewModel.puertaDeLaCajaEnPantalla.collectAsState()
+    val cajaAbiertaDesdeElCobro by viewModel.cajaAbiertaDesdeElCobro.collectAsState()
+    LaunchedEffect(aperturaDelCobro, cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas, cajaAbiertaDesdeElCobro) {
         if (viewModel.esElCobroEnCurso(aperturaDelCobro)) { aperturaIniciada = true; return@LaunchedEffect }
+        if (!viewModel.pasaLaPuertaDeLaCaja(aperturaDelCobro)) return@LaunchedEffect
         viewModel.setSplitConfig(
             type = splitConfig.type.toApiSplitType(),
             selectedItemIds = splitConfig.selectedItemIds,
@@ -485,7 +491,15 @@ fun PaymentFlowScreen(
         aperturaIniciada = true
     }
 
-    if (!aperturaIniciada) return
+    if (!aperturaIniciada) {
+        com.avoqado.pos.cashdrawer.presentation.PuertaDeLaCajaUi(
+            estado = puertaDeLaCaja,
+            onAbrir = viewModel::abrirCajaDesdeElCobro,
+            // Cerrar sin abrir: el cobro no empezó (sin orden ni pago); se sale y el carrito queda como estaba.
+            onCerrar = { viewModel.cerrarPuertaDeLaCaja(); onCancel() },
+        )
+        return
+    }
     if (!resultadoDeSaldoVigente(viewModel.cuentaDelResultadoDeSaldo, cuentasDeSaldoCerradas)) {
         LaunchedEffect(Unit) { cancelarEstaApertura() }
         return
@@ -1070,13 +1084,15 @@ fun PaymentFlowScreen(
                         message = com.avoqado.pos.core.data.network.ServerErrorText.humanize(currentState.message, currentState.message),
                         sinRed = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NETWORK,
                         pideGerente = pideGerente,
-                        noSeCobro = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NO_SE_COBRO,
+                        noSeCobro = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NO_SE_COBRO ||
+                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO,
                         retryLabel = when (fuente) {
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN -> "Volver a cobrar"
-                            com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE -> null
+                            com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE,
+                            com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO -> null
                             else -> "Reintentar"
                         },
-                        cancelLabel = if (pideGerente) "Volver al carrito" else "Cancelar",
+                        cancelLabel = if (pideGerente || fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO) "Volver al carrito" else "Cancelar",
                         onRetry = { if (errorVigente()) viewModel.retry() },
                         // Cancelar aquí NO borra la orden a ciegas: primero se resuelve el cobro (si
                         // llegó a existir) y sólo cuando conste que no se cobró se cancela la venta.

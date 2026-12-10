@@ -522,6 +522,62 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
     }
 
+    // D1 (Codex v12 clientes r1 #4): la sesión de caja del efectivo preparado se toma al tocar «Finalizar», antes de leer la cuenta.
+    // Si mientras se lee la cuenta se firma A y la tablet adopta B, el intento conserva A y el cobro se detiene: nunca se registra en B.
+    @Test fun `D1 Finalizar un efectivo preparado no toma la sesion que se abrio mientras leia la cuenta`() = runTest {
+        simularDiscoDePreparacion()
+        val sesionA = com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity(id = "srv-A", venueId = "venue-1",
+            deviceName = "Caja", openedByStaffId = "staff-1", openedByName = "Cajera", openedAt = 1L, startingAmountCents = 0, status = "OPEN")
+        var abierta = sesionA
+        coEvery { cajas.getOpenSession() } coAnswers { abierta }
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(20_000, FormaPreparadaDeMesa.Efectivo(50_000))
+        val leyendo = CompletableDeferred<Unit>()
+        val contestar = CompletableDeferred<Unit>()
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } coAnswers {
+            leyendo.complete(Unit)
+            contestar.await()
+            Result.success(cuenta(total = 100_000, falta = 100_000))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertTrue(leyendo.isCompleted)
+        abierta = sesionA.copy(id = "srv-B", openedAt = 2L)
+        contestar.complete(Unit)
+        runCurrent()
+
+        assertNull(vm.preparacionDeMesa.value.intento)
+        assertTrue(reservas.isEmpty())
+        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
+
+        // Codex v12 clientes r2 B1 (por diseño): la fila preparada conserva importe y recibido, y el SEGUNDO toque es otro toque, con B
+        // abierta y la cajera avisada: registra UNA vez, con llave nueva, y nada del intento viejo se envía.
+        val fila = vm.preparacionDeMesa.value.pagos.single()
+        assertEquals(20_000, fila.montoCents)
+        assertEquals(FormaPreparadaDeMesa.Efectivo(50_000), fila.forma)
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(cuenta(total = 100_000, falta = 100_000))
+        every { cajas.cajaDelCobroParaElServidor(any(), any()) } answers { firstArg() }
+        val llaves = mutableListOf<String>()
+        val cajasEnviadas = mutableListOf<String?>()
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            llaves += arg<String>(5)
+            cajasEnviadas += arg<String?>(12)
+            marcarConciliado(arg(5))
+            publicarSaldoTrasCobro(20_000, 80_000, listOf(abono("p-b", 20_000)))
+            Result.success(OrderRepository.CashPayResult("p-b", null, remainingBalanceCents = 80_000, orderPaymentStatus = "PARTIAL"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        assertEquals(1, llaves.size)
+        assertEquals(listOf("srv-B"), cajasEnviadas)
+        assertEquals(listOf(llaves.single()), reservas.keys.toList())
+    }
+
     // hz:52819893:D3: el efectivo preparado viaja con lo que faltaba al leer la cuenta, igual que la tarjeta del pago mixto.
     @Test fun `D3 el efectivo preparado manda lo que faltaba al leer la cuenta`() = runTest {
         simularDiscoDePreparacion()

@@ -171,7 +171,7 @@ class CobroRechazadoSinConfirmarTest {
         every { terminalPaymentService.contextoDe(any()) } returns null
         every { terminalPaymentService.pendienteDeLaVenta(any()) } returns null
         coEvery { cashDrawerRepository.getOpenSession() } returns null
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
         every { secureStorage.venueId } returns VENUE
         every { secureStorage.userId } returns "user-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-1"
@@ -550,7 +550,7 @@ class CobroRechazadoSinConfirmarTest {
         vm.startPaymentFlow(otroImporte())
         cobrarEnEfectivo()
         assertEquals(1, disco.filas.size)
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     /** A1 (Codex r8 #1): un intento VIEJO que estaba suspendido no borra los apartados de la venta nueva. */
@@ -857,7 +857,7 @@ class CobroRechazadoSinConfirmarTest {
         caja.darPorCobradasLasAbandonadas()
         assertEquals("ni el barrido la toca", "EN_VUELO", disco.filas[b]?.syncStatus)
         // Rediseño r9: el cajón de la venta 1 lo registra su salida de `EN_VUELO` (aquí el repositorio de órdenes es de mentira), no el VM.
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     /** Ronda 1b: lo mismo por el `/pay` legado de «Confirmar» (rama de efectivo de `processPaymentMethod`). */
@@ -888,7 +888,7 @@ class CobroRechazadoSinConfirmarTest {
         assertEquals("EN_VUELO", disco.filas[b]?.syncStatus)
         assertTrue("B sigue del flujo", caja.cobrosSinConfirmar().none { it.id == b })
         assertEquals("ni el barrido la toca", 0, caja.darPorCobradasLasAbandonadas())
-        coVerify { cashDrawerRepository.addCashSale(10_000, "order-1", any(), any(), any(), llaveDelCobro = any()) } // el cajón de la venta 1 sí se registra
+        coVerify { cashDrawerRepository.addCashSale(10_000, "order-1", any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } // el cajón de la venta 1 sí se registra
     }
 
     /** I3: mandar ESTA venta a la tarjeta es volver a cobrarla: antes de la terminal se borra el apartado del efectivo. */

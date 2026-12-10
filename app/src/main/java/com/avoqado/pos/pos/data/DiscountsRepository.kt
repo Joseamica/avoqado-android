@@ -39,41 +39,85 @@ class DiscountsRepository @Inject constructor(
     private val _discounts = MutableStateFlow<List<Discount>>(emptyList())
     val discounts: StateFlow<List<Discount>> = _discounts.asStateFlow()
 
-    suspend fun fetchDiscounts(venueId: String? = null) {
+    /**
+     * hz:3f9045b4:D2 (Codex r3 a r5): cada consulta lleva su número.
+     * - Una respuesta del SERVIDOR se publica si es de la sucursal actual y ninguna más nueva ya publicó: una vieja que llega
+     *   tarde no pisa la lista, y una nueva que se cancela o falla no tira la buena.
+     * - La copia del disco sólo llena la lista si todavía no llegó nada del SERVIDOR para esa sucursal (nunca le gana a una
+     *   respuesta real).
+     * - Al cambiar de sucursal o salir se vacía; lo que venía en camino de otra sucursal no pasa la revisión de sucursal, y el
+     *   contador NO vuelve a cero (Codex r6 #2: si volviera, una respuesta vieja de A entraría al regresar a A).
+     */
+    private val pedidas = java.util.concurrent.atomic.AtomicLong()
+    private var publicada = 0L
+    private var delServidorDe: String? = null
+
+    internal fun siguienteNumero(): Long = pedidas.incrementAndGet()
+
+    internal fun publicar(numero: Long, venue: String, lista: List<Discount>): Boolean = synchronized(this) {
+        if (venue != secureStorage.venueId || numero <= publicada) return false
+        publicada = numero
+        delServidorDe = venue
+        _discounts.value = lista
+        true
+    }
+
+    internal fun publicarCopiaGuardada(venue: String, lista: List<Discount>): Boolean = synchronized(this) {
+        if (venue != secureStorage.venueId || delServidorDe == venue || _discounts.value.isNotEmpty()) return false
+        _discounts.value = lista
+        true
+    }
+
+    /**
+     * @param enFondo la pide la caja sola (al abrir un selector, hz:3f9045b4:D2): un 403 no abre el aviso de permisos ni el PIN
+     * de gerente, y sin `discounts:read` simplemente sigue la lista que ya había.
+     */
+    suspend fun fetchDiscounts(venueId: String? = null, enFondo: Boolean = false) {
         val venue = venueId ?: secureStorage.venueId ?: return
         Log.d("📦", "Fetching discounts for venue: $venue")
+        val numero = siguienteNumero()
 
         try {
             val token = secureStorage.accessToken ?: return
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venue/discounts")
                 .header("Authorization", "Bearer $token")
+                .apply { if (enFondo) header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1") }
                 .build()
 
-            val response = withContext(Dispatchers.IO) {
-                client.newCall(request).execute()
+            // El cuerpo se lee también fuera del hilo de pantalla (Codex r3 #3: con una red lenta trababa los toques).
+            val (exito, codigo, body) = withContext(Dispatchers.IO) {
+                client.newCall(request).execute().use { Triple(it.isSuccessful, it.code, if (it.isSuccessful) it.body?.string() else null) }
             }
-            if (response.isSuccessful) {
-                val body = response.body?.string() ?: return
+            if (exito) {
+                body ?: return
                 val result = json.decodeFromString<DiscountsResponse>(body)
-                _discounts.value = result.data.filter { it.active }
+                if (!publicar(numero, venue, result.data.filter { it.esDeLaListaGeneral })) return
                 // Offline-first: el picker de Descuentos necesita el catálogo sin red.
                 payloadCache.save("discounts", venue, body)
                 Log.d("📦", "✅ Loaded ${_discounts.value.size} discounts")
             } else {
-                Log.e("📦", "❌ Discounts fetch failed: ${response.code}")
+                Log.e("📦", "❌ Discounts fetch failed: $codigo")
+                // Codex r6 #3: un servidor caído (5xx) es como no tener red; un 4xx (p. ej. sin permiso) no abre la copia.
+                if (codigo >= 500) cargarCopiaGuardada(venue)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            // Sin red: hidratar del cache si el estado está vacío.
-            if (_discounts.value.isEmpty()) {
-                payloadCache.load("discounts", venue)?.let { cached ->
-                    runCatching { json.decodeFromString<DiscountsResponse>(cached.json) }.getOrNull()?.let { result ->
-                        _discounts.value = result.data.filter { it.active }
-                        Log.w("📦", "⚠️ Descuentos sin red — cache (hace ${cached.ageMinutes} min)")
-                    }
+            cargarCopiaGuardada(venue)
+            Log.e("📦", "❌ Discounts fetch error: ${e.message}")
+        }
+    }
+
+    /** Sin red: hidratar del caché si el estado está vacío. */
+    private suspend fun cargarCopiaGuardada(venue: String) {
+        if (_discounts.value.isNotEmpty()) return
+        payloadCache.load("discounts", venue)?.let { cached ->
+            runCatching { json.decodeFromString<DiscountsResponse>(cached.json) }.getOrNull()?.let { result ->
+                if (publicarCopiaGuardada(venue, result.data.filter { it.esDeLaListaGeneral })) {
+                    Log.w("📦", "⚠️ Descuentos sin red — cache (hace ${cached.ageMinutes} min)")
                 }
             }
-            Log.e("📦", "❌ Discounts fetch error: ${e.message}")
         }
     }
 
@@ -134,7 +178,9 @@ class DiscountsRepository @Inject constructor(
         }
     }
 
-    fun clearCache() {
+    /** Al cambiar de sucursal o salir: se empieza de cero (lo del anterior lo frena la revisión de sucursal en [publicar]). */
+    fun clearCache() = synchronized(this) {
+        delServidorDe = null
         _discounts.value = emptyList()
     }
 }

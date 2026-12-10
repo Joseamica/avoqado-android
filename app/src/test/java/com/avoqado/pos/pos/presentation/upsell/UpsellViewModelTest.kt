@@ -71,6 +71,7 @@ class UpsellViewModelTest {
         holdoutPercent: Int = 0,
         venueId: String? = "venue-1",
         realDisplay: CustomerDisplayState? = null,
+        descuentos: List<com.avoqado.pos.pos.data.model.Discount> = emptyList(),
     ): UpsellViewModel {
         repo = mockk(relaxed = true)
         every { repo.rules } returns rules
@@ -87,7 +88,7 @@ class UpsellViewModelTest {
         storage = mockk(relaxed = true)
         every { storage.venueId } returns venueId
 
-        return UpsellViewModel(repo, products, display, storage)
+        return UpsellViewModel(repo, products, display, storage, mockk(relaxed = true) { every { discounts } returns MutableStateFlow(descuentos) })
     }
 
     // ── el camino feliz ───────────────────────────────────────────────────────

@@ -642,6 +642,8 @@ class InventoryViewModel @Inject constructor(
         notes: String? = null,
         onSuccess: () -> Unit = {},
     ) {
+        // Un segundo toque antes de que la pantalla se apague crearía otra transferencia igual.
+        if (_isSaving.value) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -653,6 +655,7 @@ class InventoryViewModel @Inject constructor(
                 )
                 result.onSuccess {
                     Log.d(TAG, "✅ Transfer created: ${it.id}")
+                    _avisoDeExito.value = AvisoDeExito("¡Transferencia creada!", "${it.fromLocationName} → ${it.toLocationName}")
                     onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "❌ Create transfer failed: ${e.message}")
@@ -683,6 +686,15 @@ class InventoryViewModel @Inject constructor(
                             _selectedTransfer.value = current.copy(status = status)
                         }
                     }
+                    val titulo = when (status) {
+                        "IN_TRANSIT" -> "¡Transferencia enviada!"
+                        "COMPLETED" -> "¡Transferencia completada!"
+                        "CANCELLED" -> "Transferencia cancelada"
+                        else -> null
+                    }
+                    val ruta = repository.transfers.value.firstOrNull { it.id == transferId }
+                        ?.let { "${it.fromLocationName} → ${it.toLocationName}" }
+                    titulo?.let { _avisoDeExito.value = AvisoDeExito(it, ruta) }
                     onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "Update transfer status failed: ${e.message}")

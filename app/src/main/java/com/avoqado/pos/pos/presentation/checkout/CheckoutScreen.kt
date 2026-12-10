@@ -1203,10 +1203,13 @@ fun CheckoutScreen(
         // La barrera la pone la propia ficha (HojaConAtajo): Esc la cierra (D20) y F12/F3 esperan. Otra aquí dejaría dos
         // barreras y Esc no respondería.
         val discounts by cartViewModel.discountsRepository.discounts.collectAsState()
+        // hz:3f9045b4:D2: al abrir la ficha se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
+        LaunchedEffect(product.id) { cartViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
-            discounts = discounts,
+            // hz:3f9045b4:D2: los de cupón no se ofrecen por producto; se dan con su código.
+            discounts = discounts.filter { it.seOfreceEnCaja },
             motivos = cartViewModel.motivosDeDescuento,
             // D40 (Codex r1 #3/#4): con vales por área la venta puede salir por el vale, que no lleva la nota de cada parte.
             conNotaPorParte = areaOperationsState.settings?.areaTickets?.let { it.entitled && it.enabled } != true,
@@ -1657,11 +1660,15 @@ fun CheckoutScreen(
             // El cliente de ANTES de la consulta: si el cajero lo quitó o eligió otro mientras respondía, su toque gana
             // y la tarjeta escaneada no se vuelve a ligar (Codex, cliente en cobrar r3 #1).
             val clienteAlEscanear = cartViewModel.selectedCustomer.value?.id
+            // hz:9520ac8a:D4 · B (Codex B r3 #1, r4 #1): si mientras respondía la cajera eligió cliente (aunque sea la misma con los
+            // mismos datos), esta lectura ya es vieja: no se aplica NADA de ella (ni la liga ni su ficha).
+            val revisionAlEscanear = cartViewModel.revisionDeCliente
             // D8 (Codex r3 #1): y la VENTA. Tras «Vaciar» a media lectura, la venta nueva (también sin cliente) no recibe la tarjeta
             // que se leyó para la anterior: se vuelve a escanear para ella.
             val ventaAlEscanear = cartViewModel.cartState.value.identidadDeVenta
             val tarjetaSigueVigente = {
-                tarjetaLeidaSeAplica(clienteAlEscanear, ventaAlEscanear, cartViewModel.selectedCustomer.value?.id, cartViewModel.cartState.value.identidadDeVenta)
+                tarjetaLeidaSeAplica(clienteAlEscanear, ventaAlEscanear, cartViewModel.selectedCustomer.value?.id, cartViewModel.cartState.value.identidadDeVenta) &&
+                    cartViewModel.revisionDeCliente == revisionAlEscanear
             }
             // D7: la captura de peso abierta AL LEER; sólo en ella avisa su etiqueta. «Agregar» no espera a la lectura (Codex D7
             // r5 #1: esperar descartaba el toque y la porción se perdía al pasar al siguiente producto): si la cajera lo toca antes
@@ -1727,7 +1734,17 @@ fun CheckoutScreen(
                             .filter { it.isNotBlank() }
                             .joinToString(" ")
                             .ifBlank { null }
-                        cartViewModel.setSelectedCustomer(c.id, nombre)
+                        // hz:9520ac8a:D4 · B: con su ficha, como al elegirla en «Clientes»; sin ficha (servidor viejo o no se pudo leer),
+                        // como siempre: el MISMO cliente conserva el descuento que ya se sabía.
+                        val ficha = result.card.ficha
+                        if (ficha != null) {
+                            cartViewModel.setSelectedCustomerConSuFicha(c.id, nombre, ficha.descuentoDelCliente)
+                        } else {
+                            cartViewModel.setSelectedCustomer(c.id, nombre)
+                            // Codex B r3 #4, r4 #3: su ficha no se leyó y su descuento no está puesto: que la cajera lo sepa (cada vez).
+                            val yaLoTrae = cartViewModel.cartState.value.descuentoEsDelCliente
+                            if (!yaLoTrae) cartViewModel.avisarFichaSinLeer(nombre)
+                        }
                     }
                     scannedCustomerCard = result.card
                 }
