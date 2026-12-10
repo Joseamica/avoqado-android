@@ -1,5 +1,6 @@
 package com.avoqado.pos.giftcards.data
 
+import com.avoqado.pos.core.data.network.ErrorNotifier
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.giftcards.domain.*
 import com.avoqado.pos.loyalty.data.conMontoDelServidor
@@ -257,15 +258,19 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
         if (!mutex.tryLock()) return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.COMPROBANDO_COBRO)
         return try { withContext(NonCancellable) { bloque() } } finally { mutex.unlock() }
     }
-    private fun texto(f: FalloDeTarjeta): String = when {
-        // D21: el PIN del descuento de cuenta no cubre esta venta: el SERVIDOR dice qué hacer (quitarlo y volver a ponerlo).
-        f.http == 403 && f.code == "DESCUENTO_DE_CUENTA_SIN_AUTORIZACION" && !f.message.isNullOrBlank() -> f.message
-        f.http == 403 -> TextosDeTarjetas.SIN_PERMISO_COBRAR
-        f.code == null && f.http == 400 && f.message == "Order is already paid" -> TextosDeTarjetas.CUENTA_YA_PAGADA
-        f.code == null && f.http == 404 -> TextosDeTarjetas.CUENTA_NO_ENCONTRADA
-        else -> f.message ?: TextosDeTarjetas.SIN_RED
-    }
     companion object {
+        /** El texto de un rechazo del SERVIDOR al mover saldo (cobrar o regresarlo). */
+        internal fun texto(f: FalloDeTarjeta): String = when {
+            f.http == 403 && f.code == "VENUE_SALES_DISABLED" -> ErrorNotifier.VENTAS_APAGADAS
+            // Sólo es «falta de permiso» el 403 sin código (llega en inglés) o PERMISSION_DENIED. Los demás 403 traen su motivo
+            // (mesa de otro, tarjetas apagadas, plan, PIN que no cubre el descuento) y se dice tal cual.
+            f.http == 403 && (f.code == null || f.code == "PERMISSION_DENIED" || f.message.isNullOrBlank()) ->
+                TextosDeTarjetas.SIN_PERMISO_COBRAR
+            f.code == null && f.http == 400 && f.message == "Order is already paid" -> TextosDeTarjetas.CUENTA_YA_PAGADA
+            f.code == null && f.http == 404 -> TextosDeTarjetas.CUENTA_NO_ENCONTRADA
+            else -> f.message ?: TextosDeTarjetas.SIN_RED
+        }
+
         // Contrato 1b Q94: sólo red/5xx, 429 y los dos conflictos nombrados conservan llave.
         fun esReintentable(status: Int?, code: String?): Boolean = status == null || status >= 500 || status == 429 ||
             code in setOf("ORDER_PAYMENT_CONFLICT", "ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE")

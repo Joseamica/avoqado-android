@@ -691,6 +691,14 @@ class PaymentFlowConSaldoTest {
             assertNull("Ya hay red: el aviso del intento anterior ya no es cierto", sujeto.cancelFailure.value)
         }
     }
+    @Test fun regresarSaldoEnMesaAjenaDiceDeQuienEs() = runTest {
+        val sujeto = vm(orderId = "o")
+        assertTrue(sujeto.prepararRegresoDeSaldo("o", 1, false))
+        server.enqueue(MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json")
+            .setBody("""{"code":"TABLE_OWNED_BY_OTHER","message":"Solo Ana puede modificar esta mesa"}"""))
+        assertFalse(sujeto.regresarSaldoYCancelar())
+        assertEquals("Solo Ana puede modificar esta mesa", sujeto.cancelFailure.value)
+    }
     @Test fun alVolverLaRedUnRechazoDelServidorSeQueda() = runTest {
         val sujeto = vm(orderId = "o")
         assertTrue(sujeto.prepararRegresoDeSaldo("o", 1, false))
@@ -1627,11 +1635,26 @@ class PaymentFlowConSaldoTest {
         server.enqueue(response(409,"""{"code":"GIFT_CARD_INSUFFICIENT_BALANCE","message":"Quedan 25","saldoDisponible":25}"""))
         assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.SaldoInsuficiente)
         val b=identified.copy(tarjeta=identified.tarjeta.copy(giftCardId="otra",last4="BBBB",balance=450.0))
-        subject.descartarSaldoInsuficienteAlIdentificar()
+        subject.descartarAvisoAlIdentificar()
         assertNull(subject.desenlaceDeSaldo.value)
         assertEquals(450.0,com.avoqado.pos.giftcards.presentation.saldoMostrado(b,subject.desenlaceDeSaldo.value),0.0)
         assertEquals(10000,subject.montoParaSaldo(b).montoCents)
         assertEquals(1,server.requestCount)
+    }
+    @Test fun alReabrirLaHojaNoSeVeElAvisoAnterior() = runTest {
+        val subject=vm(null)
+        server.enqueue(response(403,"""{"code":"GIFT_CARDS_DISABLED","message":"Apagadas"}"""))
+        assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Rechazado)
+        assertNull(subject.cuentaParaContinuarConSaldo)
+        subject.descartarAvisoAlIdentificar()
+        assertNull(subject.desenlaceDeSaldo.value)
+    }
+    @Test fun elRechazoDeUnaCuentaExistenteSigueMandandoLaXaSuCuenta() = runTest {
+        val subject=vm("o")
+        server.enqueue(response(403,"""{"code":"GIFT_CARDS_DISABLED","message":"Apagadas"}"""))
+        assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Rechazado)
+        subject.descartarAvisoAlIdentificar()
+        assertEquals("o",subject.cuentaParaContinuarConSaldo)
     }
     @Test fun r7IdentificarNoDescartaInciertoNiSuLlaveODiario() = runTest {
         val subject=vm("o")
@@ -1640,7 +1663,7 @@ class PaymentFlowConSaldoTest {
         val diario=storage.giftCardRequestsJson
         val llave=subject.llaveDeLaSolicitudDeSaldo
         assertNotNull(llave)
-        subject.descartarSaldoInsuficienteAlIdentificar()
+        subject.descartarAvisoAlIdentificar()
         assertTrue(subject.desenlaceDeSaldo.value is DesenlaceDeCobro.Incierto)
         assertEquals(llave,subject.llaveDeLaSolicitudDeSaldo)
         assertEquals(diario,storage.giftCardRequestsJson)

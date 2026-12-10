@@ -4290,8 +4290,7 @@ class PaymentFlowViewModel @Inject constructor(
                 is Respuesta.Ok -> { regresoDeSaldo = null; secureStorage.venueId == venue }
                 is Respuesta.Rechazo -> { _cancelFailure.value = when {
                     r.fallo.http == 404 -> TextosDeTarjetas.CUENTA_NO_ENCONTRADA
-                    r.fallo.http == 403 -> TextosDeTarjetas.SIN_PERMISO_COBRAR
-                    else -> r.fallo.message ?: TextosDeTarjetas.SIN_RED
+                    else -> com.avoqado.pos.giftcards.data.CobroConSaldoCoordinator.texto(r.fallo)
                 }; false }
                 else -> { _cancelFailure.value = TextosDeTarjetas.SIN_RED; false }
             }
@@ -4304,9 +4303,15 @@ class PaymentFlowViewModel @Inject constructor(
     private var volverAIntentarSaldoEn = 0L
     private val resultadoDeSaldo = MutableStateFlow<DesenlaceDeCobro?>(null)
     val desenlaceDeSaldo = resultadoDeSaldo.asStateFlow()
-    fun descartarSaldoInsuficienteAlIdentificar() {
-        // El 409 no identifica tarjeta; una identificación fresca no debe heredar ese saldo.
-        if (resultadoDeSaldo.value is DesenlaceDeCobro.SaldoInsuficiente) resultadoDeSaldo.value = null
+    fun descartarAvisoAlIdentificar() {
+        // Una hoja que se abre de nuevo no hereda el aviso del intento anterior (ni el saldo del 409, que no dice de qué
+        // tarjeta es). Lo que sigue en duda (Incierto, Reintentable) se queda.
+        // Codex r1 #1: un rechazo sobre una cuenta que ya existe decide a dónde lleva la X (`cuentaParaContinuarConSaldo`): ése se queda.
+        val previo = resultadoDeSaldo.value
+        if (previo is DesenlaceDeCobro.SaldoInsuficiente || previo is DesenlaceDeCobro.NoSalio ||
+            previo is DesenlaceDeCobro.Rechazado && cuentaParaContinuarConSaldo == null) {
+            resultadoDeSaldo.value = null
+        }
     }
     private val saldoEnVuelo = MutableStateFlow(false)
     val procesandoSaldo = saldoEnVuelo.asStateFlow()
