@@ -44,6 +44,7 @@ class RondaRechazadaEnPantallaTest {
     /** La cola de esta tablet, viva como la de Room: cada cambio de una fila avisa a quien la observa. */
     private val colaViva = MutableStateFlow<List<FilaDeLaOrden>>(emptyList())
     private val cola: List<FilaDeLaOrden> get() = colaViva.value
+    private val products = mockk<com.avoqado.pos.pos.data.ProductsRepository>(relaxed = true)
     private fun estado(llave: String, nuevo: String?) {
         colaViva.value = if (nuevo == null) cola.filterNot { it.id == llave } else cola.map { if (it.id == llave) it.copy(estado = nuevo) else it }
     }
@@ -76,7 +77,7 @@ class RondaRechazadaEnPantallaTest {
         every { connectivity.isConnected } returns MutableStateFlow(false)
         session.start(TableSession.Active("t1", "5", "Patio", "o1", "ORD-1", 1, 6000, TableSession.Mode.ORDERING))
         return TableOrderViewModel(repository, session, config, mockk(relaxed = true), mockk<PrinterService>(relaxed = true), storage,
-            outbox, mockk(relaxed = true), connectivity, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+            outbox, products, connectivity, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
             draftStore = drafts)
     }
 
@@ -114,6 +115,37 @@ class RondaRechazadaEnPantallaTest {
             subject.addCustomAmount("Papas", 2500); subject.sendRound(); advanceUntilIdle()
             val llave = cola.single().id
             assertEquals(setOf(llave), subject.rondasRechazadas.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    // Codex r2 #1: el gerente la resuelve mientras «Guardar» todavía termina (descuenta el stock local): al terminar, se quita.
+    @Test fun `resuelta mientras Guardar termina tambien se quita al terminar`() = runTest {
+        val subject = vm()
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            val fin = kotlinx.coroutines.CompletableDeferred<Unit>()
+            coEvery { products.applyLocalSale(any()) } coAnswers { fin.await() }
+            subject.addCustomAmount("Papas", 2500); subject.sendRound(); advanceUntilIdle()
+            val llave = cola.single().id
+            rechazar(llave); advanceUntilIdle()
+            assertEquals(setOf(llave), subject.rondasRechazadas.value)
+            drafts.descartarRonda("v-d3", "o1", llave); estado(llave, null); advanceUntilIdle()
+            fin.complete(Unit); advanceUntilIdle()
+            assertEquals(emptyList<String>(), subject.queued.value.map { it.item.name })
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    // Codex r1 #5 / r2 #3: al quitar la ronda resuelta, el saldo es «por confirmar» hasta que la relectura llegue (aquí falla).
+    @Test fun `tras marcarla resuelta el saldo espera la relectura`() = runTest {
+        val subject = vm()
+        try {
+            val llave = rondaSinRed(subject)
+            rechazar(llave); advanceUntilIdle()
+            subject.loadCheck(); advanceUntilIdle() // una lectura al día con la ronda rechazada todavía pintada
+            coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(java.io.IOException("sin red"))
+            drafts.descartarRonda("v-d3", "o1", llave); estado(llave, null); advanceUntilIdle()
+            assertEquals(emptyList<String>(), subject.queued.value.map { it.item.name })
+            assertEquals(false, subject.saldoDeMesaConocido)
         } finally { subject.viewModelScope.cancel() }
     }
 
