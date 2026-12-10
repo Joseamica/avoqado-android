@@ -6,7 +6,6 @@ import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,9 +14,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -47,13 +44,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.components.DateVisualTransformation
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
-import com.avoqado.pos.inventory.data.CreatePOItemRequest
+import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.inventory.data.NuevaOrdenDeCompra
+import com.avoqado.pos.inventory.data.RenglonNuevo
+import com.avoqado.pos.inventory.data.model.unitSuffixOf
 import com.avoqado.pos.inventory.data.model.Supplier
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import java.text.SimpleDateFormat
@@ -61,12 +62,16 @@ import java.util.Locale
 import java.util.TimeZone
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
-// MARK: - Selected PO Item (local UI state)
+// MARK: - Renglón de la hoja (estado local)
 
-private data class SelectedPOItem(
-    val productId: String,
-    val productName: String,
-    val quantity: Int = 1,
+/** hz:99a60f18:D1: un renglón de la orden. Una sugerencia que llega tarde nunca pisa lo que la persona escribió. */
+private data class RenglonDeLaHoja(
+    val id: String,
+    val nombre: String,
+    val esInsumo: Boolean,
+    val cantidad: String = "1",
+    /** null mientras la persona no lo toque: se ve el sugerido vigente. */
+    val costoTecleado: String? = null,
 )
 
 // MARK: - Date helpers
@@ -107,14 +112,41 @@ fun CreatePurchaseOrderSheet(
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
     val stockItems by viewModel.stockItems.collectAsState()
+    val insumos by viewModel.countableRawMaterials.collectAsState()
     val suppliers by viewModel.suppliers.collectAsState()
+    val sugerencias by viewModel.sugerencias.collectAsState()
+    val calculando by viewModel.calculandoSugerencias.collectAsState()
+    val sugerenciasFallaron by viewModel.sugerenciasFallaron.collectAsState()
+    val hayReintento by viewModel.hayReintento.collectAsState()
+    val avisoDeAlta by viewModel.avisoDeAlta.collectAsState()
     var selectedSupplier by remember { mutableStateOf<Supplier?>(null) }
     val invSheetError by viewModel.errorMessage.collectAsState()
-    LaunchedEffect(Unit) { viewModel.clearErrorMessage() }
+    LaunchedEffect(Unit) {
+        viewModel.clearErrorMessage()
+        viewModel.abrirHoja()
+    }
     // Raw digit-only date string (DDMMYYYY), formatted visually via DateVisualTransformation
     var expectedDate by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
-    var selectedItems by remember { mutableStateOf(listOf<SelectedPOItem>()) }
+    var selectedItems by remember { mutableStateOf(listOf<RenglonDeLaHoja>()) }
+    // Mientras una orden está en duda, la captura no se edita: «Reintentar» manda exactamente lo que se mandó (no otra orden).
+    val editable = !hayReintento && !isSaving
+    val idsDeLaHoja = selectedItems.map { it.id }
+    LaunchedEffect(selectedSupplier?.id, idsDeLaHoja) { viewModel.costosSugeridos(selectedSupplier?.id, idsDeLaHoja) }
+    // Lo que se manda de cada renglón, o por qué todavía no se puede (null = listo).
+    fun costoDe(r: RenglonDeLaHoja): String = costoVisible(r.costoTecleado, sugerencias[r.id]?.costo)
+    fun faltaEn(r: RenglonDeLaHoja): String? =
+        if (calculando || sugerenciasFallaron) null else faltaDelRenglon(r.cantidad, costoDe(r), r.esInsumo, sugerencias[r.id])
+    val listos = selectedItems.isNotEmpty() && !calculando && !sugerenciasFallaron &&
+        selectedItems.all { sugerencias[it.id] != null && faltaEn(it) == null }
+    val estimado = estimar(
+        selectedItems.mapNotNull { r ->
+            val cantidad = leerCantidad(r.cantidad) ?: return@mapNotNull null
+            val costo = leerCosto(costoDe(r), if (r.esInsumo) 8 else 2) ?: return@mapNotNull null
+            val iva = sugerencias[r.id]?.ivaCompra ?: return@mapNotNull null
+            Triple(cantidad.toDouble(), costo, iva)
+        },
+    )
     var showProductPicker by remember { mutableStateOf(false) }
     var showSupplierPicker by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -173,7 +205,7 @@ fun CreatePurchaseOrderSheet(
                         color = MaterialTheme.colorScheme.outlineVariant,
                         shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
                     )
-                    .clickable { showSupplierPicker = true }
+                    .clickable(enabled = editable) { showSupplierPicker = true }
                     .padding(horizontal = AvoqadoTheme.spacing.lg),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -250,7 +282,7 @@ fun CreatePurchaseOrderSheet(
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable { showProductPicker = true },
+                    modifier = Modifier.clickable(enabled = editable) { showProductPicker = true },
                 )
             }
 
@@ -265,107 +297,103 @@ fun CreatePurchaseOrderSheet(
                 )
             } else {
                 selectedItems.forEachIndexed { index, item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            // Initials circle
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = item.productName.take(2).uppercase(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = item.productName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = "Cantidad: ${item.quantity}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        // Quantity controls + remove
+                    val sugerencia = sugerencias[item.id]
+                    val unidad = sugerencia?.unidad ?: (stockItems + insumos).firstOrNull { it.id == item.id }?.unit
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.xs)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            // Decrease qty
                             Text(
-                                text = "-",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (item.quantity > 1) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outlineVariant,
-                                modifier = Modifier
-                                    .clickable(enabled = item.quantity > 1) {
-                                        selectedItems = selectedItems.toMutableList().also {
-                                            it[index] = item.copy(quantity = item.quantity - 1)
-                                        }
-                                    }
-                                    .padding(horizontal = 8.dp),
-                            )
-                            Text(
-                                text = "${item.quantity}",
+                                text = item.nombre,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 4.dp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
                             )
-                            // Increase qty
-                            Text(
-                                text = "+",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .clickable {
-                                        selectedItems = selectedItems.toMutableList().also {
-                                            it[index] = item.copy(quantity = item.quantity + 1)
-                                        }
-                                    }
-                                    .padding(horizontal = 8.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            // Remove item
                             IconButton(
-                                onClick = {
-                                    selectedItems = selectedItems.toMutableList().also {
-                                        it.removeAt(index)
-                                    }
-                                },
-                                modifier = Modifier.size(24.dp),
+                                onClick = { selectedItems = selectedItems.filterIndexed { i, _ -> i != index } },
+                                enabled = editable,
+                                modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
-                                    contentDescription = "Eliminar",
+                                    contentDescription = "Quitar ${item.nombre}",
                                     tint = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxs))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedTextField(
+                                value = item.cantidad,
+                                onValueChange = { texto ->
+                                    selectedItems = selectedItems.toMutableList().also {
+                                        it[index] = item.copy(cantidad = texto.filter(Char::isDigit).take(6))
+                                    }
+                                },
+                                enabled = editable,
+                                label = { Text("Cantidad") },
+                                suffix = unidad?.let { u -> { Text(unitSuffixOf(u).trim()) } },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f).testTag("cantidad-${item.id}"),
+                                shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
+                            )
+                            OutlinedTextField(
+                                value = costoDe(item),
+                                onValueChange = { texto ->
+                                    selectedItems = selectedItems.toMutableList().also {
+                                        it[index] = item.copy(costoTecleado = texto.filter { c -> c.isDigit() || c == '.' || c == ',' })
+                                    }
+                                },
+                                enabled = editable,
+                                label = { Text("Costo") },
+                                prefix = { Text("$") },
+                                placeholder = { Text(if (calculando) "…" else "0.00") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.weight(1f).testTag("costo-${item.id}"),
+                                shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
+                            )
+                        }
+                        faltaEn(item)?.let { falta ->
+                            Text(
+                                text = falta,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = AvoqadoTheme.spacing.xxs),
+                            )
+                        }
                     }
                     if (index < selectedItems.lastIndex) {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            modifier = Modifier.padding(vertical = 2.dp),
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                when {
+                    calculando -> Text(
+                        text = "Calculando IVA…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    sugerenciasFallaron -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Sin conexión: no pudimos calcular el IVA. Toca «Reintentar»",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
                         )
+                        TextButton(onClick = { viewModel.costosSugeridos(selectedSupplier?.id, idsDeLaHoja) }) {
+                            Text("Reintentar")
+                        }
+                    }
+                    else -> Column(modifier = Modifier.fillMaxWidth()) {
+                        LineaDeTotal("Subtotal", estimado.subtotal)
+                        LineaDeTotal("IVA estimado", estimado.iva)
+                        LineaDeTotal("Total estimado", estimado.total, fuerte = true)
                     }
                 }
             }
@@ -383,6 +411,7 @@ fun CreatePurchaseOrderSheet(
             OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
+                enabled = editable,
                 placeholder = { Text("Notas adicionales...") },
                 minLines = 3,
                 maxLines = 5,
@@ -396,27 +425,58 @@ fun CreatePurchaseOrderSheet(
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
-            // Create button - requires a selected supplier and at least one item
+            avisoDeAlta?.let { aviso ->
+                Text(
+                    text = aviso,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(AvoqadoTheme.spacing.md),
+                )
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+            }
+
+            // «Crear orden» sólo con proveedor y cada renglón con cantidad, costo e IVA vigentes. En duda, «Reintentar» manda la misma.
             PrimaryButton(
-                text = if (isSaving) "Creando..." else "Crear orden",
+                text = when {
+                    isSaving -> "Creando..."
+                    hayReintento -> "Reintentar"
+                    else -> "Crear orden"
+                },
                 onClick = {
+                    if (hayReintento) {
+                        viewModel.reintentarOrden { onDismiss() }
+                        return@PrimaryButton
+                    }
                     val supplier = selectedSupplier ?: return@PrimaryButton
-                    val items = selectedItems.map { item ->
-                        CreatePOItemRequest(
-                            productId = item.productId,
-                            productName = item.productName,
-                            orderedQuantity = item.quantity,
+                    val renglones = selectedItems.map { r ->
+                        val sugerencia = sugerencias.getValue(r.id)
+                        RenglonNuevo(
+                            productId = r.id.takeUnless { r.esInsumo },
+                            rawMaterialId = r.id.takeIf { r.esInsumo },
+                            quantity = leerCantidad(r.cantidad)!!,
+                            unitCost = leerCosto(costoDe(r), if (r.esInsumo) 8 else 2)!!,
+                            unit = sugerencia.unidad ?: "PIECE",
+                            ivaCompra = sugerencia.ivaCompra,
                         )
                     }
-                    viewModel.createPurchaseOrder(
-                        supplierName = supplier.name,
-                        items = items,
-                        notes = notes.ifBlank { null },
-                        expectedDeliveryDate = ddMMYYYYToIsoOrNull(expectedDate),
-                        onSuccess = { onDismiss() },
-                    )
+                    viewModel.crearOrdenDeCompra(
+                        NuevaOrdenDeCompra(
+                            operationId = java.util.UUID.randomUUID().toString(),
+                            supplierId = supplier.id,
+                            orderDate = java.time.Instant.now().toString(),
+                            expectedDeliveryDate = ddMMYYYYToIsoOrNull(expectedDate),
+                            notes = notes.ifBlank { null },
+                            items = renglones,
+                        ),
+                        proveedorNombre = supplier.name,
+                    ) { onDismiss() }
                 },
-                enabled = selectedSupplier != null && selectedItems.isNotEmpty() && !isSaving,
+                enabled = !isSaving && (hayReintento || (selectedSupplier != null && listos)),
+                modifier = Modifier.testTag("crear-orden"),
             )
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
@@ -425,15 +485,18 @@ fun CreatePurchaseOrderSheet(
 
     // MARK: - Product picker sheet
     if (showProductPicker) {
-        val alreadySelectedIds = selectedItems.map { it.productId }.toSet()
-        val availableProducts = stockItems.filter { it.id !in alreadySelectedIds }
+        val alreadySelectedIds = selectedItems.map { it.id }.toSet()
+        val idsDeInsumos = insumos.map { it.id }.toSet()
+        // Productos con existencia propia (los de receta no se compran) más los insumos.
+        val availableProducts = (stockItems.filter { it.isCountable && it.id !in idsDeInsumos } + insumos)
+            .filter { it.id !in alreadySelectedIds }
         ProductPickerSheet(
             products = availableProducts,
             onProductSelected = { stock ->
-                selectedItems = selectedItems + SelectedPOItem(
-                    productId = stock.id,
-                    productName = stock.name,
-                    quantity = 1,
+                selectedItems = selectedItems + RenglonDeLaHoja(
+                    id = stock.id,
+                    nombre = stock.name,
+                    esInsumo = stock.id in idsDeInsumos,
                 )
             },
             onDismiss = { showProductPicker = false },
@@ -474,5 +537,23 @@ fun CreatePurchaseOrderSheet(
         ) {
             DatePicker(state = datePickerState)
         }
+    }
+}
+
+@Composable
+private fun LineaDeTotal(etiqueta: String, monto: Double, fuerte: Boolean = false) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(
+            text = etiqueta,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (fuerte) FontWeight.SemiBold else FontWeight.Normal,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = formatMoney(monto),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (fuerte) FontWeight.SemiBold else FontWeight.Normal,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }

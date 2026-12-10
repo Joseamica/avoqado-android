@@ -55,7 +55,7 @@ class RecepcionEnLaFichaTest {
         venueId = "venue-a",
         supplierName = "Proveedor",
         status = if (recibido > 0) "PARTIAL" else "SENT",
-        items = listOf(PurchaseOrderItem(id = "item-1", orderedQuantity = 10, receivedQuantity = recibido)),
+        items = listOf(PurchaseOrderItem(id = "item-1", orderedQuantity = 10.0, receivedQuantity = recibido.toDouble())),
         createdAt = "2026-12-08",
         createdByName = "",
     )
@@ -101,7 +101,7 @@ class RecepcionEnLaFichaTest {
 
         vm.receivePurchaseOrder("po-1", dos, onResuelta = { hojaCerrada = true })
 
-        assertEquals(2, vm.selectedPurchaseOrder.value!!.items.single().receivedQuantity)
+        assertEquals(2.0, vm.selectedPurchaseOrder.value!!.items.single().receivedQuantity, 0.0)
         assertTrue(hojaCerrada)
         assertEquals(NO_SUPIMOS_SI_SE_GUARDO, vm.errorMessage.value)
     }
@@ -123,8 +123,8 @@ class RecepcionEnLaFichaTest {
 
     // Datos que el SERVIDOR sí puede contestar con «¿Son otras?» (primero compara lo que se vio; Codex r20 #4, r21 #4): la orden trae
     // Harina con 2 recibidos y Azúcar sin recibir, y la captura sale de la hoja con el «Ya recibidos» de cada renglón.
-    private val harina = PurchaseOrderItem(id = "item-1", orderedQuantity = 10, receivedQuantity = 2)
-    private val azucar = PurchaseOrderItem(id = "item-2", orderedQuantity = 10, receivedQuantity = 0)
+    private val harina = PurchaseOrderItem(id = "item-1", orderedQuantity = 10.0, receivedQuantity = 2.0)
+    private val azucar = PurchaseOrderItem(id = "item-2", orderedQuantity = 10.0, receivedQuantity = 0.0)
     private val ordenDeDos = orden(2).copy(items = listOf(harina, azucar))
     private val otrasDos = listOf(ReceiveItemRequest(purchaseOrderItemId = "item-1", receivedQuantity = 2, quantityReceivedBefore = 2))
     private val tresDeAzucar = ReceiveItemRequest(purchaseOrderItemId = "item-2", receivedQuantity = 3, quantityReceivedBefore = 0)

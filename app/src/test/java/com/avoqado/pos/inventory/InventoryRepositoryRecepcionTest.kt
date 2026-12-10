@@ -114,7 +114,7 @@ class InventoryRepositoryRecepcionTest {
 
         assertTrue(r.exceptionOrNull() is RecepcionYaResuelta)
         assertEquals(NO_SUPIMOS_SI_SE_GUARDO, r.exceptionOrNull()!!.message)
-        assertEquals(2, repo.purchaseOrders.value.single().items.single().receivedQuantity)
+        assertEquals(2.0, repo.purchaseOrders.value.single().items.single().receivedQuantity, 0.0)
     }
 
     @Test
@@ -127,7 +127,7 @@ class InventoryRepositoryRecepcionTest {
         assertTrue(recepcion().body.readUtf8().contains(""""quantityReceivedBefore":0"""))
 
         assertEquals(LA_ORDEN_CAMBIO, r.exceptionOrNull()!!.message)
-        assertEquals(2, repo.purchaseOrders.value.single().items.single().receivedQuantity)
+        assertEquals(2.0, repo.purchaseOrders.value.single().items.single().receivedQuantity, 0.0)
     }
 
     @Test
@@ -170,7 +170,7 @@ class InventoryRepositoryRecepcionTest {
         assertTrue(repo.receivePurchaseOrder("po-1", dos).isSuccess)
         recepcion()
 
-        assertEquals(2, repo.purchaseOrders.value.single().items.single().receivedQuantity)
+        assertEquals(2.0, repo.purchaseOrders.value.single().items.single().receivedQuantity, 0.0)
     }
 
     @Test
@@ -208,7 +208,7 @@ class InventoryRepositoryRecepcionTest {
         laOrden()
 
         assertEquals(NO_SUPIMOS_SI_SE_GUARDO, r.exceptionOrNull()!!.message)
-        assertEquals(2, repo.purchaseOrders.value.first { it.id == "po-1" }.items.single().receivedQuantity)
+        assertEquals(2.0, repo.purchaseOrders.value.first { it.id == "po-1" }.items.single().receivedQuantity, 0.0)
     }
 
     @Test
@@ -222,7 +222,7 @@ class InventoryRepositoryRecepcionTest {
         laOrden()
 
         assertEquals(NO_SUPIMOS_SI_SE_GUARDO, r.exceptionOrNull()!!.message)
-        assertEquals(2, repo.purchaseOrders.value.first { it.id == "po-1" }.items.single().receivedQuantity)
+        assertEquals(2.0, repo.purchaseOrders.value.first { it.id == "po-1" }.items.single().receivedQuantity, 0.0)
     }
 
     @Test
@@ -242,7 +242,7 @@ class InventoryRepositoryRecepcionTest {
     @Test
     fun `r14 un renglon Danado o No se tramitara sin mercancia no se ofrece al recibir`() {
         val renglon = { estado: String?, recibido: Int ->
-            com.avoqado.pos.inventory.data.model.PurchaseOrderItem(id = "i", receivedQuantity = recibido, orderedQuantity = 10, receiveStatus = estado)
+            com.avoqado.pos.inventory.data.model.PurchaseOrderItem(id = "i", receivedQuantity = recibido.toDouble(), orderedQuantity = 10.0, receiveStatus = estado)
         }
         assertTrue(renglon("DAMAGED", 0).cerradoSinMercancia)
         assertTrue(renglon("NOT_PROCESSED", 0).cerradoSinMercancia)

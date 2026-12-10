@@ -222,7 +222,7 @@ private fun PurchaseOrderRow(
                     text = listOfNotNull(
                         fechaCortaOc(order.createdAt),
                         Plurales.articulos(order.items.size),
-                        order.totalCost?.let { "$" + String.format(java.util.Locale.US, "%,.2f", it) },
+                        importeDeLaOrden(order)?.let { "$" + String.format(java.util.Locale.US, "%,.2f", it) },
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

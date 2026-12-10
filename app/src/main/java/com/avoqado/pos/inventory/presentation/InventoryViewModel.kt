@@ -7,7 +7,9 @@ import com.avoqado.pos.areatickets.data.ScaleIntegrationSettings
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshOutcome
-import com.avoqado.pos.inventory.data.CreatePOItemRequest
+import com.avoqado.pos.inventory.data.CostoSugerido
+import com.avoqado.pos.inventory.data.DesenlaceDeAlta
+import com.avoqado.pos.inventory.data.NuevaOrdenDeCompra
 import com.avoqado.pos.inventory.data.CreateTransferItemRequest
 import com.avoqado.pos.inventory.data.BorradorDeConteo
 import com.avoqado.pos.inventory.data.BorradorDeConteoStore
@@ -55,6 +57,9 @@ import javax.inject.Inject
 import com.avoqado.pos.core.data.network.ServerErrorText
 
 private const val TAG = "📦 InventoryVM"
+
+/** El cuerpo del alta sin campos vacíos: el SERVIDOR los acepta ausentes, no en `null`. */
+private val cuerpoDelAlta = kotlinx.serialization.json.Json { encodeDefaults = false }
 private const val ERROR_GUARDADO_LOCAL =
     "No pudimos guardar este avance en el aparato. Mantén este conteo abierto y vuelve a intentarlo."
 
@@ -491,34 +496,153 @@ class InventoryViewModel @Inject constructor(
         }
     }
 
-    // MARK: - Create Purchase Order
+    // MARK: - Alta de la orden con llave (hz:99a60f18:D1)
 
-    fun createPurchaseOrder(
-        supplierName: String,
-        items: List<CreatePOItemRequest> = emptyList(),
-        notes: String? = null,
-        expectedDeliveryDate: String? = null,
-        onSuccess: () -> Unit = {},
-    ) {
+    /** El alta armada UNA vez: «Reintentar» manda este mismo texto con el sello de quien la capturó. */
+    private data class AltaPendiente(
+        val cuerpo: String,
+        val sello: Long,
+        val venueId: String?,
+        val userId: String?,
+        val proveedor: String,
+        /** Algún intento salió del aparato sin respuesta que leer: la orden pudo crearse. */
+        val salio: Boolean = false,
+    )
+
+    private var altaPendiente: AltaPendiente? = null
+    private var generacionDeLaHoja = 0L
+    private var creandoOrden = false
+
+    private val _hayReintento = MutableStateFlow(false)
+    val hayReintento: StateFlow<Boolean> = _hayReintento.asStateFlow()
+
+    /** El aviso de la hoja «Crear orden». Propio: `errorMessage` también lo pinta el snackbar de la pantalla. */
+    private val _avisoDeAlta = MutableStateFlow<String?>(null)
+    val avisoDeAlta: StateFlow<String?> = _avisoDeAlta.asStateFlow()
+
+    fun avisoDeAltaVisto() { _avisoDeAlta.value = null }
+
+    private val _sugerencias = MutableStateFlow<Map<String, CostoSugerido>>(emptyMap())
+    val sugerencias: StateFlow<Map<String, CostoSugerido>> = _sugerencias.asStateFlow()
+    private val _calculandoSugerencias = MutableStateFlow(false)
+    val calculandoSugerencias: StateFlow<Boolean> = _calculandoSugerencias.asStateFlow()
+    private val _sugerenciasFallaron = MutableStateFlow(false)
+    val sugerenciasFallaron: StateFlow<Boolean> = _sugerenciasFallaron.asStateFlow()
+    private var consultaDeSugerencias = 0L
+    private var ultimaConsulta: Pair<String?, List<String>>? = null
+
+    /** La hoja se abre en limpio: lo que estaba en duda se olvida (lo peor: un borrador repetido, visible en «Compras»). */
+    fun abrirHoja() {
+        generacionDeLaHoja++
+        altaPendiente = null
+        _hayReintento.value = false
+        _avisoDeAlta.value = null
+        consultaDeSugerencias++
+        ultimaConsulta = null
+        _sugerencias.value = emptyMap()
+        _calculandoSugerencias.value = false
+        _sugerenciasFallaron.value = false
+    }
+
+    fun crearOrdenDeCompra(peticion: NuevaOrdenDeCompra, proveedorNombre: String, onCreada: () -> Unit) {
+        if (creandoOrden) return
+        val alta = AltaPendiente(
+            cuerpo = cuerpoDelAlta.encodeToString(NuevaOrdenDeCompra.serializer(), peticion),
+            sello = repository.selloDeSesion(),
+            venueId = repository.venueIdActual(),
+            userId = repository.personaEnSesion(),
+            proveedor = proveedorNombre,
+        )
+        altaPendiente = alta
+        mandarAlta(alta, onCreada)
+    }
+
+    fun reintentarOrden(onCreada: () -> Unit) {
+        if (creandoOrden) return
+        val alta = altaPendiente ?: return
+        if (alta.userId != repository.personaEnSesion() || alta.venueId != repository.venueIdActual()) {
+            altaPendiente = null
+            _hayReintento.value = false
+            return
+        }
+        // La misma persona que volvió a entrar tiene otro sello: es suya, sale con el nuevo (con el viejo nunca saldría).
+        val alDia = alta.copy(sello = repository.selloDeSesion())
+        altaPendiente = alDia
+        mandarAlta(alDia, onCreada)
+    }
+
+    private fun mandarAlta(alta: AltaPendiente, onCreada: () -> Unit) {
+        creandoOrden = true
+        _isSaving.value = true
+        val hoja = generacionDeLaHoja
         viewModelScope.launch {
-            _isSaving.value = true
             try {
-                val result = repository.createPurchaseOrder(
-                    supplierName = supplierName,
-                    items = items,
-                    notes = notes,
-                    expectedDeliveryDate = expectedDeliveryDate,
-                )
-                result.onSuccess {
-                    Log.d(TAG, "✅ Purchase order created: ${it.id}")
-                    onSuccess()
-                }.onFailure { e ->
-                    Log.e(TAG, "❌ Create PO failed: ${e.message}")
-                    _errorMessage.value = ServerErrorText.humanize(e.message, "Error al crear orden de compra")
+                val desenlace = repository.crearOrden(alta.cuerpo, alta.sello)
+                val vigente = hoja == generacionDeLaHoja &&
+                    alta.venueId == repository.venueIdActual() &&
+                    alta.userId == repository.personaEnSesion()
+                if (!vigente) return@launch
+                when (desenlace) {
+                    is DesenlaceDeAlta.Creada -> {
+                        altaPendiente = null
+                        _hayReintento.value = false
+                        _avisoDeAlta.value = null
+                        repository.guardarOrdenCreada(desenlace.orden)
+                        _avisoDeExito.value = AvisoDeExito("¡Orden creada!", alta.proveedor.takeIf { it.isNotBlank() })
+                        onCreada()
+                    }
+                    DesenlaceDeAlta.NoSalio -> if (alta.salio) {
+                        _hayReintento.value = true
+                        _avisoDeAlta.value = "Sin conexión. Toca «Reintentar» cuando vuelva la red: no se va a repetir"
+                    } else {
+                        altaPendiente = null
+                        _hayReintento.value = false
+                        _avisoDeAlta.value = "Sin conexión: la orden no se creó"
+                    }
+                    DesenlaceDeAlta.EnDuda -> {
+                        altaPendiente = alta.copy(salio = true)
+                        _hayReintento.value = true
+                        _avisoDeAlta.value = "No pudimos confirmar la orden. Toca «Reintentar»: no se va a repetir"
+                    }
+                    is DesenlaceDeAlta.Rechazada -> {
+                        if (alta.salio) {
+                            _hayReintento.value = true
+                            _avisoDeAlta.value = "${desenlace.mensaje} Toca «Reintentar»: no se va a repetir"
+                        } else {
+                            altaPendiente = null
+                            _hayReintento.value = false
+                            _avisoDeAlta.value = desenlace.mensaje
+                        }
+                        // Lo que la hoja sabe (unidad, IVA, si se compra) puede ser viejo: se vuelve a pedir.
+                        ultimaConsulta?.let { (s, ids) -> costosSugeridos(s, ids) }
+                    }
                 }
             } finally {
+                creandoOrden = false
                 _isSaving.value = false
             }
+        }
+    }
+
+    /** Costos e IVA de los artículos de la hoja. Sólo cuenta la última consulta: la de otro proveedor que llega tarde se tira. */
+    fun costosSugeridos(supplierId: String?, ids: List<String>) {
+        val consulta = ++consultaDeSugerencias
+        val distintos = ids.distinct()
+        ultimaConsulta = supplierId to distintos
+        _sugerencias.value = emptyMap()
+        _sugerenciasFallaron.value = false
+        if (distintos.isEmpty()) {
+            _calculandoSugerencias.value = false
+            return
+        }
+        _calculandoSugerencias.value = true
+        viewModelScope.launch {
+            val resultado = repository.costosSugeridos(supplierId, distintos)
+            if (consulta != consultaDeSugerencias) return@launch
+            _calculandoSugerencias.value = false
+            resultado
+                .onSuccess { lista -> _sugerencias.value = lista.associateBy { it.id } }
+                .onFailure { _sugerenciasFallaron.value = true }
         }
     }
 

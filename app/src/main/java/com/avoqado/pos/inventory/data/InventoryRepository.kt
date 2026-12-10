@@ -6,6 +6,9 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.SesionCambiada
+import com.avoqado.pos.core.data.network.conSello
+import com.avoqado.pos.core.data.network.peticionNuncaSalio
 import com.avoqado.pos.inventory.data.local.InventoryTransferDao
 import com.avoqado.pos.inventory.data.local.InventoryTransferEntity
 import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
@@ -39,6 +42,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -48,21 +52,56 @@ import javax.inject.Singleton
 
 // MARK: - API Request Models
 
+/** hz:99a60f18:D1: el costo que la hoja «Crear orden» le pone a cada renglón (`GET …/purchase-orders/costos-sugeridos`). */
 @Serializable
-data class CreatePurchaseOrderRequest(
-    val supplierName: String,
-    val items: List<CreatePOItemRequest>,
-    val notes: String? = null,
-    val expectedDeliveryDate: String? = null,
+data class CostoSugerido(
+    val id: String,
+    val tipo: String,
+    val nombre: String,
+    val unidad: String? = null,
+    /** Pesos por unidad del artículo; null = la persona lo escribe. */
+    val costo: Double? = null,
+    val fuente: String? = null,
+    val ivaCompra: String,
+    val comprable: Boolean,
+    val motivo: String? = null,
 )
 
 @Serializable
-data class CreatePOItemRequest(
-    val productId: String,
-    val productName: String,
-    val orderedQuantity: Int,
-    val unitCost: Double? = null,
+private data class CostosSugeridosResponse(val data: List<CostoSugerido> = emptyList())
+
+/** Un renglón del alta con llave: insumo O producto, cantidad entera, costo en pesos y su IVA de compra. */
+@Serializable
+data class RenglonNuevo(
+    val productId: String? = null,
+    val rawMaterialId: String? = null,
+    val quantity: Int,
+    val unitCost: Double,
+    val unit: String,
+    val ivaCompra: String,
 )
+
+/** El alta con llave (hz:99a60f18:D1). El ViewModel lo arma UNA vez; «Reintentar» manda el mismo texto. */
+@Serializable
+data class NuevaOrdenDeCompra(
+    val operationId: String,
+    val supplierId: String,
+    val orderDate: String,
+    val expectedDeliveryDate: String? = null,
+    val notes: String? = null,
+    val items: List<RenglonNuevo>,
+)
+
+/** Cómo terminó el alta. Sólo [Creada] dice que la orden existe; [EnDuda] pudo haber entrado (reintentar con el mismo texto). */
+sealed interface DesenlaceDeAlta {
+    data class Creada(val orden: PurchaseOrder) : DesenlaceDeAlta
+    /** La petición no salió del aparato (sin red, o entró otra persona): no se creó nada. */
+    data object NoSalio : DesenlaceDeAlta
+    /** Salió y no hubo respuesta que leer: pudo crearse. */
+    data object EnDuda : DesenlaceDeAlta
+    /** El SERVIDOR la rechazó y dijo por qué: no se creó nada. */
+    data class Rechazada(val mensaje: String) : DesenlaceDeAlta
+}
 
 @Serializable
 private data class UpdateStatusRequest(
@@ -337,6 +376,11 @@ class InventoryRepository @Inject constructor(
 
     /** El venue activo. La pantalla del conteo llavea con esto su borrador en disco. */
     fun venueIdActual(): String? = secureStorage.venueId
+
+    /** hz:99a60f18:D1: el sello de la sesión y quién la tiene, para que el alta de una persona no salga ni pinte con la de otra. */
+    fun selloDeSesion(): Long = secureStorage.generacion
+
+    fun personaEnSesion(): String? = secureStorage.userId
 
     /**
      * El NOMBRE del venue activo, para nombrar la sucursal en un aviso. Un `venueId` es un cuid:
@@ -927,88 +971,6 @@ class InventoryRepository @Inject constructor(
     }
 
     /**
-     * Create a new purchase order.
-     * @param supplierName Supplier name
-     * @param items List of items with productId, productName, orderedQuantity, unitCost
-     * @param notes Optional notes
-     * @param expectedDeliveryDate Optional expected delivery date (ISO-8601 string)
-     * @return The created PurchaseOrder, or null on failure
-     */
-    suspend fun createPurchaseOrder(
-        supplierName: String,
-        items: List<CreatePOItemRequest>,
-        notes: String? = null,
-        expectedDeliveryDate: String? = null,
-    ): Result<PurchaseOrder> {
-        val base = venueBaseUrl()
-            ?: return Result.failure(Exception("No venue selected"))
-
-        return try {
-            val requestBody = json.encodeToString(
-                CreatePurchaseOrderRequest.serializer(),
-                CreatePurchaseOrderRequest(
-                    supplierName = supplierName,
-                    items = items,
-                    notes = notes,
-                    expectedDeliveryDate = expectedDeliveryDate,
-                ),
-            ).toRequestBody("application/json".toMediaType())
-
-            val request = Request.Builder()
-                .url("$base/purchase-orders")
-                .post(requestBody)
-                .build()
-
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
-                response.code to (response.body?.string() ?: "")
-            }
-
-            if (code in 200..299 && body.isNotEmpty()) {
-                // Response is wrapped: { success: true, data: { ... } }
-                val jsonObj = org.json.JSONObject(body)
-                val dataObj = jsonObj.optJSONObject("data") ?: jsonObj
-
-                val notes = if (dataObj.has("notes") && !dataObj.isNull("notes")) {
-                    dataObj.getString("notes")
-                } else {
-                    null
-                }
-                val expectedDate = if (dataObj.has("expectedDeliveryDate") && !dataObj.isNull("expectedDeliveryDate")) {
-                    dataObj.getString("expectedDeliveryDate")
-                } else {
-                    null
-                }
-
-                val po = PurchaseOrder(
-                    id = dataObj.getString("id"),
-                    venueId = dataObj.getString("venueId"),
-                    supplierName = dataObj.optJSONObject("supplier")?.optString("name")
-                        ?: dataObj.optString("supplierName", ""),
-                    status = dataObj.optString("status", "DRAFT"),
-                    notes = notes,
-                    expectedDate = expectedDate,
-                    createdAt = dataObj.optString("orderDate", dataObj.optString("createdAt", "")),
-                    createdByName = dataObj.optString("createdByName", ""),
-                )
-
-                // Cache to Room
-                purchaseOrderDao.insert(po.toEntity())
-                // Refresh the list
-                fetchPurchaseOrders()
-                Log.d("📦", "✅ Purchase order created: ${po.id}")
-                Result.success(po)
-            } else {
-                Log.e("📦", "❌ Create PO failed: $code - $body")
-                Result.failure(Exception("Error al crear orden de compra ($code)"))
-            }
-        } catch (e: Exception) {
-            Log.e("📦", "❌ Create PO error: ${e.message}")
-            Result.failure(e)
-        }
-    }
-
-    /**
      * Update the status of a purchase order.
      * @param poId Purchase order ID
      * @param status New status (DRAFT, SENT, PARTIALLY_RECEIVED, RECEIVED, CANCELLED)
@@ -1081,6 +1043,80 @@ class InventoryRepository @Inject constructor(
     // Con el SERVIDOR colgado, «Recibir» daba vueltas 90 s: 30 del envío y 30 + 30 de las dos relecturas (full-testing en aparato,
     // 8-dic). Rendirse pronto no duplica: cada renglón lleva sus «Ya recibidos», y un envío que entra tarde hace que la recaptura
     // choque con «La orden cambió». Peor caso ahora: 15 + 6 + 6 s.
+    /**
+     * hz:99a60f18:D1: manda el alta con llave. [cuerpo] es el JSON de [NuevaOrdenDeCompra] tal cual lo armó el ViewModel, y reintentar
+     * es llamar otra vez con el mismo texto: si la primera sí entró, el SERVIDOR devuelve la misma orden. Sale con el [sello] de quien
+     * la capturó: si mientras tanto entró otra persona, no sale. No guarda nada en el aparato: eso lo decide quien llama
+     * ([guardarOrdenCreada]).
+     */
+    suspend fun crearOrden(cuerpo: String, sello: Long): DesenlaceDeAlta {
+        val base = venueBaseUrl() ?: return DesenlaceDeAlta.NoSalio
+        val request = Request.Builder()
+            .url("$base/purchase-orders")
+            .post(cuerpo.toRequestBody("application/json".toMediaType()))
+            .conSello(sello)
+            .build()
+        return try {
+            val (code, body) = withContext(Dispatchers.IO) {
+                clienteDelEnvio.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
+            }
+            val respuesta = try {
+                org.json.JSONObject(body)
+            } catch (_: Exception) {
+                null
+            }
+            when {
+                code in 200..299 && respuesta?.optBoolean("success", false) == true ->
+                    DesenlaceDeAlta.Creada(json.decodeFromString(PurchaseOrder.serializer(), respuesta.getJSONObject("data").toString()))
+                // Sólo un 4xx con el texto del SERVIDOR dice «no se creó». Un 408 o un 429 no prueban nada: con la llave, reintentar es seguro.
+                code in 400..499 && code != 408 && code != 429 && respuesta?.has("message") == true ->
+                    DesenlaceDeAlta.Rechazada(extractApiMessage(body, fallback = "No se pudo crear la orden ($code)"))
+                else -> DesenlaceDeAlta.EnDuda
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("📦", "❌ Alta de orden: ${e.message}")
+            if (e is SesionCambiada || peticionNuncaSalio(e)) DesenlaceDeAlta.NoSalio else DesenlaceDeAlta.EnDuda
+        }
+    }
+
+    /** La orden recién creada: arriba de la lista, en la copia local, y la lista se recarga. */
+    suspend fun guardarOrdenCreada(orden: PurchaseOrder) {
+        _purchaseOrders.update { lista -> listOf(orden) + lista.filterNot { it.id == orden.id } }
+        try {
+            purchaseOrderDao.insert(orden.toEntity())
+        } catch (e: Exception) {
+            Log.e("📦", "❌ Cache PO error: ${e.message}")
+        }
+        fetchPurchaseOrders()
+    }
+
+    /** hz:99a60f18:D1: el costo sugerido de cada artículo, en tandas de 100 (el tope del SERVIDOR). */
+    suspend fun costosSugeridos(supplierId: String?, ids: List<String>): Result<List<CostoSugerido>> {
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        return try {
+            Result.success(
+                ids.distinct().chunked(100).flatMap { tanda ->
+                    val url = "$base/purchase-orders/costos-sugeridos".toHttpUrl().newBuilder()
+                        .addQueryParameter("ids", tanda.joinToString(","))
+                        .apply { supplierId?.let { addQueryParameter("supplierId", it) } }
+                        .build()
+                    val (code, body) = withContext(Dispatchers.IO) {
+                        client.newCall(Request.Builder().url(url).build()).execute().use { it.code to (it.body?.string() ?: "") }
+                    }
+                    if (code !in 200..299) error(extractApiMessage(body, fallback = "No se pudieron calcular los costos ($code)"))
+                    json.decodeFromString(CostosSugeridosResponse.serializer(), body).data
+                },
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("📦", "❌ Costos sugeridos: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
     private val clienteDelEnvio by lazy { client.newBuilder().callTimeout(15, java.util.concurrent.TimeUnit.SECONDS).build() }
     private val clienteDeRelectura by lazy { client.newBuilder().callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build() }
 

@@ -2,6 +2,7 @@ package com.avoqado.pos.inventory.presentation.purchaseorders
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,6 +38,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
+import com.avoqado.pos.inventory.data.model.cantidadLegible
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 
 // MARK: - Purchase Order Detail
@@ -133,14 +135,24 @@ fun PurchaseOrderDetailView(
             )
             InfoCard(
                 label = "Pedidos",
-                value = "${order.totalItems}",
+                value = cantidadLegible(order.totalItems),
                 modifier = Modifier.weight(1f),
             )
             InfoCard(
                 label = "Recibidos",
-                value = "${order.totalReceived}",
+                value = cantidadLegible(order.totalReceived),
                 modifier = Modifier.weight(1f),
             )
+        }
+
+        // Subtotal, IVA y total como los guardó el SERVIDOR (hz:99a60f18:D1). Una versión vieja no los trae: no se inventan.
+        totalesDelServidor(order)?.let { t ->
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg)) {
+                FilaDeTotal("Subtotal", t.subtotal)
+                FilaDeTotal("IVA", t.iva)
+                FilaDeTotal("Total", t.total, fuerte = true)
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+            }
         }
 
         // Notes (if any)
@@ -270,13 +282,13 @@ private fun PurchaseOrderItemRow(item: PurchaseOrderItem) {
             modifier = Modifier.weight(1f),
         )
         Text(
-            text = "${item.orderedQuantity}",
+            text = cantidadConPresentacion(item.orderedQuantity, item),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
         )
         Text(
-            text = "${item.receivedQuantity}",
+            text = cantidadLegible(item.receivedQuantity),
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = if (item.isComplete) FontWeight.SemiBold else FontWeight.Normal,
             color = if (item.isComplete) Success else MaterialTheme.colorScheme.onSurface,
@@ -337,6 +349,24 @@ internal fun AvisoDeLaFicha(titulo: String, texto: String, onCerrar: () -> Unit)
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.verticalScroll(rememberScrollState()),
+        )
+    }
+}
+
+@Composable
+private fun FilaDeTotal(etiqueta: String, monto: Double, fuerte: Boolean = false) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(
+            text = etiqueta,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (fuerte) FontWeight.SemiBold else FontWeight.Normal,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = com.avoqado.pos.core.util.formatMoney(monto),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (fuerte) FontWeight.SemiBold else FontWeight.Normal,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }

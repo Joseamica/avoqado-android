@@ -15,6 +15,11 @@ data class PurchaseOrder(
     val items: List<PurchaseOrderItem> = emptyList(),
     val createdAt: String,
     val createdByName: String,
+    /** Folio y totales de la cabecera en CENTAVOS, como los manda el SERVIDOR (hz:99a60f18:D1). Una copia local o una versión vieja no los trae. */
+    val orderNumber: String? = null,
+    val subtotal: Long? = null,
+    val taxAmount: Long? = null,
+    val total: Long? = null,
 ) {
     val canBeSent: Boolean
         get() = status == "DRAFT"
@@ -50,10 +55,10 @@ data class PurchaseOrder(
             else -> status
         }
 
-    val totalItems: Int
+    val totalItems: Double
         get() = items.sumOf { it.orderedQuantity }
 
-    val totalReceived: Int
+    val totalReceived: Double
         get() = items.sumOf { it.receivedQuantity }
 
     val isFullyReceived: Boolean
@@ -78,9 +83,19 @@ data class PurchaseOrderItem(
     val id: String,
     @SerialName("rawMaterialId") val productId: String? = null,
     @SerialName("rawMaterialName") val productName: String? = null,
-    @SerialName("quantityOrdered") val orderedQuantity: Int = 0,
-    @SerialName("quantityReceived") val receivedQuantity: Int = 0,
+    // Con decimales: el panel pide 2.5 kg, y leerlo como entero tumbaba la lista entera (hz:99a60f18:D1).
+    @SerialName("quantityOrdered") val orderedQuantity: Double = 0.0,
+    @SerialName("quantityReceived") val receivedQuantity: Double = 0.0,
     val unitCost: Double? = null,
+    val unit: String? = null,
+    /** PRODUCT o RAW_MATERIAL (lo manda el SERVIDOR). */
+    val itemKind: String? = null,
+    val presentationName: String? = null,
+    val presentationFactor: Double? = null,
+    /** IVA_16 · IVA_0 · EXENTO. */
+    val ivaCompra: String? = null,
+    /** Importe del renglón en CENTAVOS. */
+    val total: Long? = null,
     /** PENDING · RECEIVED · DAMAGED · NOT_PROCESSED (lo manda el SERVIDOR; una versión vieja no lo trae). */
     val receiveStatus: String? = null,
 ) {
@@ -89,7 +104,7 @@ data class PurchaseOrderItem(
      * (hz:b269897f:D1, Codex r14 #3). Si sí llegó, primero lo regresan a pendiente en el panel.
      */
     val cerradoSinMercancia: Boolean
-        get() = (receiveStatus == "DAMAGED" || receiveStatus == "NOT_PROCESSED") && receivedQuantity == 0
+        get() = (receiveStatus == "DAMAGED" || receiveStatus == "NOT_PROCESSED") && receivedQuantity == 0.0
 
     val isComplete: Boolean
         get() = receivedQuantity >= orderedQuantity
@@ -109,3 +124,7 @@ data class PurchaseOrdersResponse(
     val resolved: List<PurchaseOrder>
         get() = orders.ifEmpty { purchaseOrders.ifEmpty { data } }
 }
+
+/** Una cantidad como la lee una persona: «10», «2.5», «1.125» (hasta 3 decimales, como la guarda el SERVIDOR). */
+fun cantidadLegible(cantidad: Double): String =
+    java.math.BigDecimal.valueOf(cantidad).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
