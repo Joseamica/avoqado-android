@@ -42,6 +42,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -935,6 +936,65 @@ class InventoryRepository @Inject constructor(
             loadCachedPurchaseOrders()
             Result.failure(e)
         }
+    }
+
+    /**
+     * hz:77bc0e80:D54 — lo ya pedido de estos artículos en otras órdenes abiertas de la sucursal. Se pide al servidor cada vez
+     * (nunca de un guardado) y sólo informa: si falla, quien llama no enseña nada. Va «de fondo» para que un 403 no abra el
+     * diálogo de permisos encima de la hoja. Cada id va como producto y como insumo (la hoja no distingue), y cancelar a quien
+     * llama corta la petición en curso (cerrar la hoja no deja trabajo de red).
+     */
+    suspend fun fetchYaPedido(ids: List<String>): Result<List<ArticuloYaPedido>> {
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val articulos = ids.filter { it.isNotBlank() }.distinct()
+        if (articulos.isEmpty()) return Result.success(emptyList())
+        return try {
+            Result.success(
+                articulos.chunked(YA_PEDIDO_POR_CONSULTA).flatMap { lote ->
+                    val url = "$base/purchase-orders/on-order".toHttpUrl().newBuilder()
+                        .addQueryParameter("productIds", lote.joinToString(","))
+                        .addQueryParameter("rawMaterialIds", lote.joinToString(","))
+                        .build()
+                    val body = cuerpoOCancela(clienteDelAviso.newCall(Request.Builder().url(url).marcarDeFondo(true).build()))
+                    json.decodeFromString<YaPedidoResponse>(body).data
+                },
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("📦", "Ya pedido: no se pudo consultar (${e.message})")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * El aviso «Ya pedido» es opcional: si su consulta falla (un 500, un corte), sólo no hay aviso. No mueve la bandera
+     * «Sin conexión» de toda la app (Codex r5 #3); mismo recorte que las escrituras de reservas, el resto del cliente se queda.
+     */
+    private val clienteDelAviso by lazy {
+        client.newBuilder()
+            .apply { interceptors().removeAll { it is com.avoqado.pos.core.data.network.ConnectivityInterceptor } }
+            .build()
+    }
+
+    /** El cuerpo de una respuesta 2xx. Si cancelan la corrutina, se cancela la llamada: no se queda esperando al servidor. */
+    private suspend fun cuerpoOCancela(call: okhttp3.Call): String = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                if (cont.isActive) cont.resumeWith(Result.failure(e))
+            }
+
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                val resultado = runCatching {
+                    response.use { r ->
+                        if (!r.isSuccessful) throw java.io.IOException("Ya pedido HTTP ${r.code}")
+                        r.body?.string().orEmpty()
+                    }
+                }
+                if (cont.isActive) cont.resumeWith(resultado)
+            }
+        })
     }
 
     /**
