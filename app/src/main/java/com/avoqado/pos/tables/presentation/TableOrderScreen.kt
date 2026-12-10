@@ -1404,7 +1404,11 @@ fun TableOrderScreen(
     }
 
     if (showServiceCharges) {
+        val cargoEnCurso by viewModel.cargoEnCurso.collectAsState()
+        val cargosQuitados by viewModel.cargosQuitados.collectAsState()
         ServiceChargesDialog(
+            enCurso = cargoEnCurso,
+            quitados = cargosQuitados,
             options = serviceChargeOptions,
             applied = check?.serviceCharges ?: emptyList(),
             onDismiss = { showServiceCharges = false },
@@ -3701,6 +3705,8 @@ private fun MenusDialog(
 private fun ServiceChargesDialog(
     options: List<com.avoqado.pos.tables.data.ServiceChargeOption>,
     applied: List<com.avoqado.pos.tables.data.AppliedServiceCharge>,
+    enCurso: String?,
+    quitados: Set<String>,
     onDismiss: () -> Unit,
     onApply: (String) -> Unit,
     onRemove: (String) -> Unit,
@@ -3731,7 +3737,17 @@ private fun ServiceChargesDialog(
                             // Un cargo automático se retira solo al corregir los
                             // comensales; quitarlo a mano volvería a aparecer.
                             if (!a.isAutomatic) {
-                                TextButton(onClick = { onRemove(a.id) }) { Text("Quitar", color = MaterialTheme.colorScheme.error) }
+                                val libre = enCurso == null && a.id !in quitados
+                                TextButton(onClick = { onRemove(a.id) }, enabled = libre) {
+                                    Text(
+                                        when {
+                                            enCurso == a.id -> "Quitando…"
+                                            a.id in quitados -> "Quitado"
+                                            else -> "Quitar"
+                                        },
+                                        color = if (libre) MaterialTheme.colorScheme.error else Color.Unspecified,
+                                    )
+                                }
                             }
                         }
                     }
@@ -3761,7 +3777,9 @@ private fun ServiceChargesDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        TextButton(onClick = { onApply(op.id) }) { Text("Aplicar") }
+                        TextButton(onClick = { onApply(op.id) }, enabled = enCurso == null) {
+                            Text(if (enCurso == op.id) "Aplicando…" else "Aplicar")
+                        }
                     }
                 }
             }
