@@ -141,7 +141,8 @@ fun cantidadLegible(cantidad: Double): String =
 
 /**
  * hz:99a60f18:D1 (founder, «A», como Square): el correo al proveedor es un paso aparte de «Enviar orden». El SERVIDOR dice a dónde va,
- * si se puede mandar (si no, `motivo` lo explica en llano) y cómo terminó el último intento.
+ * si se puede mandar (si no, `motivo` lo explica en llano), cómo terminó el último intento (`ultimo`) y el último que sí salió
+ * (`enviado`, Codex r10 #4), aunque después otro no saliera.
  */
 @Serializable
 data class CorreoAlProveedor(
@@ -149,26 +150,39 @@ data class CorreoAlProveedor(
     val puedeMandar: Boolean = false,
     val motivo: String? = null,
     val ultimo: UltimoCorreo? = null,
+    val enviado: UltimoCorreo? = null,
 )
 
-/** `estado`: ENVIADO, NO_SALIO o EN_DUDA (no se supo si salió). `fecha` en UTC. */
+/** El que ya salió. Un SERVIDOR de antes de `enviado` sólo lo dice en `ultimo`. */
+val CorreoAlProveedor.yaSalio: UltimoCorreo?
+    get() = enviado ?: ultimo?.takeIf { it.estado == "ENVIADO" }
+
+/** Lo que dice la ficha: cómo terminó el último intento y, si ése no salió, el que sí salió antes. */
+fun CorreoAlProveedor.textoDeLaFicha(): String? {
+    val ultimo = ultimo ?: return null
+    val antes = yaSalio?.takeIf { ultimo.estado != "ENVIADO" }
+    return listOfNotNull(ultimo.textoDeLaFicha(), antes?.let { "Ya se le había mandado a ${it.correo} · ${cuandoLegible(it.fecha)}" })
+        .joinToString("\n")
+}
+
+/** `estado`: ENVIADO, NO_SALIO o EN_DUDA (no se supo si salió). `fecha` en UTC, es cuándo EMPEZÓ ese intento. */
 @Serializable
 data class UltimoCorreo(val estado: String, val correo: String, val fecha: String)
 
 /** La línea de la ficha con el último intento, con la hora del negocio. */
 fun UltimoCorreo.textoDeLaFicha(): String {
-    val cuando = runCatching {
-        com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.parse(fecha))
-            .format(java.time.format.DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale("es", "MX")))
-    }.getOrDefault("")
+    val cuando = cuandoLegible(fecha)
     return when (estado) {
         "ENVIADO" -> "Correo enviado a $correo · $cuando"
         "EN_DUDA" -> "No sabemos si salió el correo a $correo · $cuando"
-        // Codex r8 #5: Resend avisó que el servidor del proveedor no lo aceptó.
-        "REBOTO" -> "El correo a $correo rebotó: revisa la dirección del proveedor · $cuando"
         else -> "El correo a $correo no salió · $cuando"
     }
 }
+
+private fun cuandoLegible(fecha: String): String = runCatching {
+    com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.parse(fecha))
+        .format(java.time.format.DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale("es", "MX")))
+}.getOrDefault("")
 
 /**
  * El precio de un renglón como el correo al proveedor: 2 decimales si no tiene más, y si los tiene, todos (a lo más los 8 que guarda la

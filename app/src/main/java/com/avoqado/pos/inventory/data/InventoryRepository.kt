@@ -1254,9 +1254,17 @@ class InventoryRepository @Inject constructor(
      * que vio quien confirma: si la orden cambió, no sale. [correo] es la dirección que vio (Codex r8 #1): si el proveedor cambió de
      * correo, no sale a la nueva. Sale con el [sello] de quien tocó.
      */
-    suspend fun mandarCorreo(poId: String, llave: String, version: String, correo: String, sello: Long): DesenlaceDelCorreo {
+    suspend fun mandarCorreo(
+        poId: String,
+        llave: String,
+        version: String,
+        correo: String,
+        ultimoVisto: String?,
+        sello: Long,
+    ): DesenlaceDelCorreo {
         val base = venueBaseUrl() ?: return DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
-        val cuerpo = org.json.JSONObject().put("confirmationKey", llave).put("updatedAt", version).put("correo", correo).toString()
+        val cuerpo = org.json.JSONObject().put("confirmationKey", llave).put("updatedAt", version).put("correo", correo)
+            .put("ultimoVisto", ultimoVisto ?: org.json.JSONObject.NULL).toString()
         val request = Request.Builder()
             .url("$base/purchase-orders/$poId/email")
             .post(cuerpo.toRequestBody("application/json".toMediaType()))
@@ -1270,7 +1278,7 @@ class InventoryRepository @Inject constructor(
             val data = respuesta?.takeIf { code in 200..299 && it.optBoolean("success", false) }?.optJSONObject("data")
             when {
                 data?.optString("estado") == "ENVIADO" -> DesenlaceDelCorreo.Enviado(data.optString("correo"))
-                // Codex r9 #5: «Reintentar» sólo si quedó en duda. Un «no salió» (o un rebote) del SERVIDOR ya terminó: repetir la misma
+                // Codex r9 #5: «Reintentar» sólo si quedó en duda. Un «no salió» del SERVIDOR ya terminó: repetir la misma
                 // llave contestaría lo mismo; quien quiera mandarlo otra vez toca «Mandar por correo» y va con otra.
                 data != null -> DesenlaceDelCorreo.NoSalio(
                     data.optString("mensaje").ifBlank { EN_DUDA_CORREO },
@@ -1280,7 +1288,8 @@ class InventoryRepository @Inject constructor(
                 code in 400..499 && code != 408 && code != 429 && respuesta?.has("message") == true -> DesenlaceDelCorreo.NoSalio(
                     extractApiMessage(body, fallback = "No se pudo mandar el correo ($code)"),
                     reintentar = false,
-                    ordenCambio = respuesta.optString("code") == "PURCHASE_ORDER_CHANGED",
+                    // La orden cambió, o alguien más le mandó el correo mientras tanto (Codex r10 #3): la ficha se pone al día.
+                    ordenCambio = respuesta.optString("code") in setOf("PURCHASE_ORDER_CHANGED", "PURCHASE_ORDER_EMAIL_ATTEMPT_CHANGED"),
                 )
                 else -> DesenlaceDelCorreo.NoSalio(EN_DUDA_CORREO, reintentar = true)
             }

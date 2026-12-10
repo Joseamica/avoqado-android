@@ -444,7 +444,7 @@ private fun LineaDelCorreo(
 ) {
     // Sin intentos registrados no se afirma «todavía no se le manda» (Codex r9 #3): un correo del panel de antes de esta versión no
     // dejó registro. Sólo queda el botón, como Square.
-    val texto = info.ultimo?.textoDeLaFicha()
+    val texto = info.textoDeLaFicha()
         ?: info.motivo?.takeIf { !info.puedeMandar && mostrarMotivo }
     if (texto == null && !puedeMandar) return
     Row(
